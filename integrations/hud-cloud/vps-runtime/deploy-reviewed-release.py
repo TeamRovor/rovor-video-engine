@@ -74,6 +74,7 @@ def prepare(sha,rid):
         tool(release,'clone',DB,snapshot)
         tool(release,'schema',snapshot,release/'integrations/hud-cloud/schema.sql')
         tool(release,'preflight',release,snapshot,CONFIG,sha)
+    command(['docker','run','--rm','--network','none','--memory','128m','--cpus','0.4','-v',str(release/'integrations/hud-cloud')+':/app:ro','-w','/app','oven/bun@sha256:1846adf22496bd711036aae8be147e57bdebbaea2e5264e3e0b5af1db187d9a4','bun','-e',"await import('/app/railway-worker.mjs'); await import('/app/omniroute-door.mjs')"],timeout=45)
     marker.write_text(sha)
     return release
 def health(sha):
