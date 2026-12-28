@@ -449,7 +449,12 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
    const activated=await rpc(PRIVATE+'requesty-activate',{...r,key_id:requestyKey.id,restricted_key_verified:true});
    if(activated.activated!==true||activated.stop_unchanged!==true)throw Error('activation');
    return {...r,key_id:requestyKey.id,proof:{route:r.route,connection_id:r.connection_id,connection_key_marker_sha256:r.connection_key_marker_sha256,observed_at:r.verified_at,evidence:REQUESTY_EVIDENCE,key_id:requestyKey.id,exact_account_catalog:true,raw_zero_pricing:true},catalog_verified_at:clock()};
-  }catch{requestySuppressedUntil=clock()+300000;await clearRequesty(candidate);safeLog('requesty_optional_admission_unconfirmed');return null;}
+  }catch(e){
+    requestySuppressedUntil=clock()+300000;await clearRequesty(candidate);
+    // Only closed diagnostic labels are emitted, never upstream response text.
+    const reason=typeof e?.message==='string'&&/^(?:binding|price|account_catalog|proof|key_creation|key_policy|key_catalog|activation|native_(?:login|keys|providers|read)_[45][0-9]{2}|hud_request_[45][0-9]{2})$/.test(e.message)?e.message:'transport_or_unexpected_response';
+    log({event:'requesty_optional_admission_unconfirmed',reason});return null;
+   }
  }
  const nativeModelMatch=(m,r,connections)=>m?.id===r.route&&(!m.type||m.type==='chat')&&(m.owned_by===r.provider||r.route===KILO_ROUTE&&m.owned_by===connections.find(c=>c.id===r.connection_id)?.provider);
  async function nativeGeminiCandidate(connectionId=null){
