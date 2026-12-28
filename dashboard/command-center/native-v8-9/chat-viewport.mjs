@@ -5,10 +5,14 @@ const PARENT='https://www.rovordigital.com';
 const MESSAGE='rovor:employee-viewport:v1';
 const valid=n=>typeof n==='number'&&Number.isFinite(n);
 const mobileQuery='(max-width:880px)';
-export function viewportGeometry(win){
+export function viewportGeometry(win,embedded=false){
  const v=win.visualViewport;
  const normal=!v||v.scale==null||Math.abs(v.scale-1)<.02;
  if(!normal)return null; // Preserve user pinch zoom rather than counteracting it.
+ // The trusted parent already sizes the iframe to its visual viewport. On
+ // iOS Safari the child visualViewport can shrink a second time. Use the
+ // physically allocated iframe height, not a second keyboard subtraction.
+ if(embedded&&valid(win.innerHeight)&&win.innerHeight>0)return {top:0,height:win.innerHeight,layoutHeight:win.innerHeight};
  const height=v&&valid(v.height)&&v.height>0?v.height:win.innerHeight;
  if(!valid(height)||height<=0)return null;
  return {top:v&&valid(v.offsetTop)?Math.max(0,v.offsetTop):0,height,layoutHeight:win.innerHeight};
@@ -58,7 +62,7 @@ export function installChatViewport(host,panel,win=host.ownerDocument.defaultVie
    }
    return;
   }
-  const geometry=viewportGeometry(win);if(!geometry)return;
+  const geometry=viewportGeometry(win,parentKeyboard!==null&&win.parent!==win);if(!geometry)return;
   const focused=doc.activeElement===input;
   const wasPinned=active?pinned:nearBottom();
   if(!active){active=true;root.dataset.chatViewport='true';doc.documentElement.classList.add('rvc-viewport-active');}
