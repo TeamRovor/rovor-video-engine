@@ -1578,6 +1578,11 @@
       "artifact_dependencies": [
         "rovor-composite-registration-20261228"
       ]
+    },
+    "rovor-original-studio-portfolio-copy-20261228": {
+      "lane": "sales",
+      "requires": [],
+      "objective": "win-qualified-clients"
     }
   }
 }
