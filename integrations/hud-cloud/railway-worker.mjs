@@ -181,8 +181,16 @@ export function providerRequest(route,request,interactive=false){
  // length, no visible answer). Keep the exact zero-cost route and reserve
  // an answer budget. Detailed chat can still reason at medium; employee
  // tool contracts and their output bounds remain unchanged.
- if(interactive===true&&route?.provider==='groq'&&route.route==='groq/openai/gpt-oss-20b'&&route.actual_model==='openai/gpt-oss-20b')
-  return {...request,reasoning_effort:request.max_tokens<=1024?'low':'medium',max_tokens:4096};
+ if(interactive===true&&route?.provider==='groq'&&route.route==='groq/openai/gpt-oss-20b'&&route.actual_model==='openai/gpt-oss-20b'){
+  // A short answer can still require precise reasoning. The owner's actual
+  // quantitative animation-inspection questions were answered incorrectly
+  // under low effort. Preserve low latency for greetings, writing and simple
+  // delegation, but allow the existing bounded medium tier for analytical
+  // questions, without changing the selected model or calling a classifier.
+  const text=request.messages?.at(-1)?.content;
+  const analytical=typeof text==='string'&&(/\b(?:calculat(?:e|ion)|derive|diagnos(?:e|is)|debug|measure(?:ment)?|verify|analy[sz]e|compar(?:e|ison)|troubleshoot|distortion|algorithm|architecture|debugging)\b/i.test(text)||/\d(?:[,.]\d+)?\s*(?:px|mm|cm|ms|fps|%|×\s*\d|x\s*\d)(?=\b|\s|$)/i.test(text));
+  return {...request,reasoning_effort:!(request.max_tokens<=1024)||analytical?'medium':'low',max_tokens:4096};
+ }
  if(route?.provider==='cloudflare-ai'&&route.route===CF_ROUTE&&route.actual_model===CF_MODEL)
   return {...request,reasoning_effort:'low',max_tokens:4096};
  return request;

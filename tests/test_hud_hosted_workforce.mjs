@@ -470,6 +470,11 @@ test('only the exact admitted Cloudflare GLM route receives bounded low reasonin
  const groqInput={...input,model:rule.route};
  assert.deepEqual(providerRequest(rule,groqInput,true),{...groqInput,reasoning_effort:'low',max_tokens:4096});
  assert.deepEqual(providerRequest(rule,{...groqInput,max_tokens:2048},true),{...groqInput,reasoning_effort:'medium',max_tokens:4096});
+ for(const content of ['How should we verify concentric-circle distortion after import?','Check a 100 px reference square.','Diagnose why the API fails.']){
+  const analytical={...groqInput,messages:[{role:'user',content}]};
+  assert.deepEqual(providerRequest(rule,analytical,true),{...analytical,reasoning_effort:'medium',max_tokens:4096});
+ }
+ const quick={...groqInput,messages:[{role:'user',content:'Make yourself useful.'}]};assert.equal(providerRequest(rule,quick,true).reasoning_effort,'low');
  assert.equal(providerRequest(rule,groqInput,false),groqInput);
  assert.equal(providerRequest({...rule,actual_model:'other'},groqInput,true),groqInput);
  assert.equal(providerRequest({...route,actual_model:'@cf/other'},input),input);
