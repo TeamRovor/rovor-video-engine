@@ -1,5 +1,6 @@
 /** The authenticated home has one host and no legacy dashboard fallback. */
 import {mountOperatorWorkspace,SOURCE_REVIEW_FILES} from './operator-workspace.mjs';
+import {installChatViewport} from './chat-viewport.mjs';
 import {createChatDraftStore} from './chat-draft-store.mjs';
 import {groundedIntent,naturalUsageRefresh} from './chat-read-intents.mjs';
 const PRIVATE=new Set(['rovor-hud-telemetry.rovordigital.workers.dev','employees.rovordigital.com']);
@@ -63,7 +64,7 @@ function start(){
  window.ROVOR_HUD_CHAT?.attachReadIntents?.(groundedIntent,naturalUsageRefresh);
  let draftStorage=null;try{draftStorage=window.localStorage;}catch{}
  window.ROVOR_HUD_CHAT?.attachDraftStore?.(createChatDraftStore(draftStorage));
- let lastAsk=null,controller;
+ let lastAsk=null,controller,disposeViewport;
  const panel=document.getElementById('rvc');
  const restoreFocus=panel?new MutationObserver(()=>{
   if(panel.dataset.open==='false'&&lastAsk?.isConnected){lastAsk.focus({preventScroll:true});lastAsk=null;}
@@ -234,6 +235,7 @@ function start(){
   host.hidden=false;document.body.classList.add('rw-active','motion-off');
   window.ROVOR_OPERATOR_WORKSPACE=controller;
   try{organizeWorkspace(host)}catch{console.warn('Workspace sections unavailable')}
+  disposeViewport=installChatViewport(host,panel);
   const release=document.querySelector('script[src="/operator-workspace-start.mjs"]')?.dataset.rovorRelease;
   watchHudRelease(document,window,release,controller);
   if(controller.getView()==='ai')winLatest();
@@ -241,7 +243,7 @@ function start(){
     .catch(() => console.warn('Launch sheet unavailable'));
   function winLatest(){requestAnimationFrame(()=>{const log=panel?.querySelector('#rvc-log');if(log)log.scrollTop=log.scrollHeight;});}
  }catch{
-  restoreFocus?.disconnect();controller?.destroy();
+  restoreFocus?.disconnect();disposeViewport?.();controller?.destroy();
   // Do not silently expose the obsolete dashboard's empty/legacy counters
   // when the authenticated native workspace fails to mount on a restored tab.
   const recovery=document.createElement('section');recovery.className='rw-card';recovery.setAttribute('role','alert');

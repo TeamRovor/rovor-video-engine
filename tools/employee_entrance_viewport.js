@@ -1,0 +1,30 @@
+(()=>{
+const frame=document.querySelector('iframe'),root=document.documentElement,vv=window.visualViewport;
+const employee='https://employees.rovordigital.com',type='rovor:employee-viewport:v1';
+const mobile=matchMedia('(max-width:880px)');
+let raf=null,closed=0,width=0,keyboard=false;
+function sync(){
+ raf=null;
+ if(!mobile.matches){root.style.removeProperty('--employee-height');root.style.removeProperty('--employee-top');closed=0;width=0;keyboard=false;}
+ else{
+  if(vv&&Math.abs(vv.scale-1)>.02)return;
+  const height=vv?.height||innerHeight,top=vv?.offsetTop||0;
+  if(!Number.isFinite(height)||height<=0)return;
+  if(width!==innerWidth){width=innerWidth;closed=Math.max(height,innerHeight);keyboard=false;}
+  const framed=document.activeElement===frame;
+  if(!framed&&!keyboard)closed=Math.max(height,innerHeight);
+  const shrink=Math.max(closed,innerHeight)-height;
+  keyboard=(framed||keyboard)&&shrink>80;
+  root.style.setProperty('--employee-height',height+'px');
+  root.style.setProperty('--employee-top',Math.max(0,top)+'px');
+ }
+ frame.contentWindow?.postMessage({type,keyboard},employee);
+}
+const schedule=()=>{if(raf===null)raf=requestAnimationFrame(sync);};
+addEventListener('resize',schedule);addEventListener('focus',schedule);
+addEventListener('orientationchange',()=>{width=0;closed=0;keyboard=false;schedule();});
+vv?.addEventListener('resize',schedule);vv?.addEventListener('scroll',schedule);
+frame.addEventListener('load',schedule);
+addEventListener('message',event=>{if(event.origin===employee&&event.source===frame.contentWindow&&event.data?.type===type&&event.data.request===true)schedule();});
+schedule();
+})();

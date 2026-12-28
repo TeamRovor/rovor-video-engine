@@ -1783,28 +1783,23 @@
       }
     }
     let pendingJob=null,cancelConfirmed=false,multiPending=[];
-    const setBusy=(b,draft=false)=>{if(b)loadEpoch++;busy=b;send.disabled=b||!ready;quickNewChat.disabled=b;editHud.disabled=b;stop.hidden=!b;input.disabled=b&&!draft;select.disabled=b;sourceSelect.disabled=b;modelBrowse.disabled=b;refreshButton.disabled=b;repoSelect.disabled=b||reviewHost;teamInput.disabled=b||reviewHost||sourceSelect.value!=='omniroute';
+    const setBusy=(b,draft=false)=>{if(b)loadEpoch++;busy=b;send.disabled=b||!ready;quickNewChat.disabled=b;editHud.disabled=b;stop.hidden=true;delete form.dataset.responsePhase;input.disabled=b&&!draft;select.disabled=b;sourceSelect.disabled=b;modelBrowse.disabled=b;refreshButton.disabled=b;repoSelect.disabled=b||reviewHost;teamInput.disabled=b||reviewHost||sourceSelect.value!=='omniroute';
       form.dataset.waiting=String(b);if(projectContext)projectContext.reference.disabled=b;
-      // Don't re-open the software keyboard after a delayed response on iOS.
       if(!b&&panel.dataset.open==='true'&&!window.matchMedia('(pointer:coarse)').matches)input.focus({preventScroll:true});
       if(!b&&reviewHost&&panel.dataset.open==='true'&&!document.hidden){if(!ready||!currentHostedProof(lastHostedProof))void load({background:true});resumePendingReplies();}
     };
+    const responsePhase=phase=>{form.dataset.responsePhase=phase;stop.hidden=phase!=='queued'&&phase!=='running';};
     const syncVisualViewport=()=>{
-      // On iOS the keyboard resizes the visual rather than the layout viewport.
-      // Constrain the fullscreen dialog above the keyboard without browser zoom.
+      if(panel.dataset.workspace==='true')return;
       const mobile=window.matchMedia('(max-width:880px)').matches;
       panel.dataset.composerFocused=String(mobile&&document.activeElement===input);
       if(!window.visualViewport)return;
       const vv=window.visualViewport;
-      // Native mobile workspace has its own dock and toolbar. When the
-      // software keyboard actually reduces the visual viewport, expand the
-      // composer into that available space instead of stacking reserved bars.
       panel.dataset.keyboardOpen=String(mobile&&panel.dataset.workspace==='true'&&
         document.activeElement===input&&vv.scale===1&&window.innerHeight-vv.height>80);
       if(mobile&&panel.dataset.open==='true'){
         panel.style.setProperty('--rvc-vv-top',Math.max(0,vv.offsetTop)+'px');
         panel.style.setProperty('--rvc-vv-height',Math.max(120,vv.height)+'px');
-        // Preserve the message scroll position while the keyboard animates.
       }else{
         panel.style.removeProperty('--rvc-vv-top');
         panel.style.removeProperty('--rvc-vv-height');
@@ -1864,8 +1859,6 @@
         input.blur();
       }
       syncVisualViewport();
-      // Avoid opening the iOS keyboard the moment the app launches.
-      // Desktop typing remains one-step with autofocus.
       if(open){load();refreshProviderInventory();void refreshReviewShortcut();if(reviewHost)void import('/chat-private-read-tools.mjs').catch(()=>{});receiptPass=0;resumePendingReplies();
         if(!workspaceHost&&!window.matchMedia('(max-width:760px)').matches)input.focus({preventScroll:true});}
     };
@@ -2285,7 +2278,7 @@
           ?(reviewHost&&select.value===AUTO_ROUTE&&!input.value.trim()?'Smart · automatic model selection':(plan.routes.length===2?'Two-model review: ':'Selected route: ')+plan.routes.join(' + ')+' · '+plan.reason+(plan.smartAlternate?' · on confirmed 429, try '+plan.smartAlternate+' once':''))
           :sourceSelect.value==='gemini'?'Choose an exact Gemini model or switch to Cloudflare AI.':'No available route. Check model availability.');
       if(!busy)send.disabled=!!warmSend||!action&&!plan.canWarm&&(!ready||!!plan.error||!plan.routes.length);
-      return plan;
+      panel.dispatchEvent(new Event('rvc-composer-layout'));return plan;
     }
     input.addEventListener('input',event=>{
       if(retryDraft&&input.value!==retryDraft.prompt)retryDraft=null;
@@ -2355,7 +2348,7 @@
           const pending={id:jobId,model,phase:'queued'};
           multiPending.push(pending);
           outcomes.set(model,firstResult?.state==='complete'?'Review queued; worker claim pending':'Queued; worker claim pending');show();
-          stop.textContent='Cancel queued requests / stop waiting';
+          responsePhase('queued');stop.textContent='Cancel queued requests';
           for(let i=0;i<105;i++){
             if(signal.aborted)throw Error('stopped_waiting');
             await new Promise(resolve=>setTimeout(resolve,1250));
@@ -2364,15 +2357,15 @@
               {credentials:'same-origin',signal,cache:'no-store'});
             if(!check.ok)throw Error('receipt_unavailable');
             const item=await check.json();
-            if(item.state==='queued'){pending.phase='queued';continue;}
+            if(item.state==='queued'){pending.phase='queued';responsePhase('queued');continue;}
             if(item.state==='running'){
-              pending.phase='running';
+              pending.phase='running';responsePhase('running');stop.textContent='Stop waiting';
               outcomes.set(model,'Worker claimed; awaiting reply');
               show();continue;
             }
             if(item.state==='complete'&&typeof item.output==='string'&&item.output.trim()){
               if(item.requested_model!==model)throw Error('receipt_route_mismatch');
-              pending.phase='complete';recordReceipt(model,'complete',Date.now()-attemptStarted);
+              pending.phase='complete';responsePhase('idle');recordReceipt(model,'complete',Date.now()-attemptStarted);
               outcomes.set(model,'Reply confirmed');show();
               return {state:'complete',model,reply:item.output,receipt:jobId};
             }
@@ -2384,7 +2377,7 @@
           }
           throw Error('no_completion_receipt');
         }catch(error){
-          const message=error.name==='AbortError'?'stopped_waiting':String(error.message||'unverified');
+          responsePhase('idle');const message=error.name==='AbortError'?'stopped_waiting':String(error.message||'unverified');
           outcomes.set(model,'Not confirmed: '+message);show();
           return {state:'failed',model,reason:message,receipt:jobId};
         }
@@ -2502,7 +2495,6 @@
               await refreshSelectedRoute();
             };
           }
-          // Persist the exact handle before Send; no ambiguous replay.
           if(reviewHost){
             payload.client_request_id=crypto.randomUUID();payload.resume_reply=true;if(plan.smartAlternate)payload.smart_alternate=plan.smartAlternate;receiptPass=0;
             savedPending={role:'assistant',platform:'omniroute',model:target,receipt:payload.client_request_id,resume_reply:true,smart_alternate:plan.smartAlternate||null,outcome:'pending',
@@ -2516,7 +2508,7 @@
           }
           pendingJob={id:ack.job_id,phase:'queued'};
           if(savedPending){savedPending.content='Request accepted. The original response is recovered automatically while its private receipt is available.';save();}
-          stop.textContent='Cancel queued request';
+          responsePhase('queued');stop.textContent='Cancel queued request';
           renderText(bubble,'HUD received request · queued, not yet executed');
           for(let i=0;i<(reviewHost?170:100);i++){
             await new Promise(done=>setTimeout(done,i===0?450:i===1?850:i===2?1100:i<10?1500:1300));
@@ -2528,10 +2520,10 @@
             if(reviewHost&&result.state==='redirected'){
               const redirect=(await import('/chat-private-read-tools.mjs')).hostedSmartRedirect(savedPending,result);if(!redirect)throw Error('invalid_receipt');
               recordReceipt(target,'failed',Date.now()-singleStarted);Object.assign(savedPending,redirect);save();target=resolvedModel=redirect.model;pendingJob={id:redirect.receipt,phase:'queued'};
-              renderText(bubble,redirect.content);stop.textContent='Cancel queued request';continue;
+              renderText(bubble,redirect.content);responsePhase('queued');stop.textContent='Cancel queued request';continue;
             }
-            if(result.state==='queued'){pendingJob.phase='queued';stop.textContent='Cancel queued request';if(i%4===0)renderText(bubble,(reviewHost?'Queued · waiting for the cloud worker to claim':'Queued · waiting for Mac bridge to claim'));continue;}
-            if(result.state==='running'){pendingJob.phase='running';stop.textContent='Stop waiting';if(i%4===0)renderText(bubble,(reviewHost?'Claimed by the cloud worker · waiting for actual model response':'Claimed by Mac · waiting for actual model response'));continue;}
+            if(result.state==='queued'){pendingJob.phase='queued';responsePhase('queued');stop.textContent='Cancel queued request';if(i%4===0)renderText(bubble,(reviewHost?'Queued · waiting for the cloud worker to claim':'Queued · waiting for Mac bridge to claim'));continue;}
+            if(result.state==='running'){pendingJob.phase='running';responsePhase('running');stop.textContent='Stop waiting';if(i%4===0)renderText(bubble,(reviewHost?'Claimed by the cloud worker · waiting for actual model response':'Claimed by Mac · waiting for actual model response'));continue;}
             if(result.state==='complete'&&typeof result.output==='string'){
               if(result.requested_model!==target)throw Error('receipt_route_mismatch');
               if(reviewHost){hostedReceipt=await verifyHostedReply(result,target);hostedOutputHash=result.output_sha256;}
@@ -2555,7 +2547,7 @@
             const actual=r.headers.get('X-ROVOR-Resolved-Model');
             if(actual&&/^gemini-[a-z0-9.-]{3,80}$/.test(actual))resolvedModel=actual;
           }
-          if(!r.body)throw Error('empty_stream');
+          if(!r.body)throw Error('empty_stream');responsePhase('running');
           const reader=r.body.getReader(),dec=new TextDecoder();let buf='',completed=false;
           for(;;){
             const {done,value}=await reader.read();if(done)break;
@@ -2572,7 +2564,7 @@
           if(!reply)throw Error('empty_response');
           if(!completed)throw Error('incomplete_stream');
         }
-        painter.finish(reply);
+        responsePhase('idle');painter.finish(reply);
         const completed={role:'assistant',content:reply,platform,model:resolvedModel,repo_file:contextSource?.path||attachedSource||null,repo_snapshot_commit:sourceCommit,receipt:pendingJob?.id||null,...(hostedReceipt?{hosted_receipt:hostedReceipt}:{}),outcome:'complete',recordedAt:Date.now()};
         if(savedPending)Object.assign(savedPending,completed);else history.push(completed);save();
         if(savedPending&&hostedOutputHash)void acknowledgeSavedReply(savedPending,hostedOutputHash);
@@ -2998,9 +2990,6 @@
         stateLabel.textContent=pending.content;save();replaceRecordedMessage(pending);
       }finally{setBusy(false);updatePlan();}
     }
-    // First Send can wait for the existing catalog automatically. The exact
-    // unsent draft stays visible; edits or changing conversation cancel it.
-    // Only the guarded intake can create a durable request.
     async function sendWhenReady(text){
       const token={text,thread:currentId,source:sourceSelect.value};warmSend=token;updatePlan();
       stateLabel.textContent='Connecting to free models… your message will send when ready.';
@@ -3087,7 +3076,7 @@
             return;
           }
           if(r.status===409){
-            pendingJob.phase='running';
+            pendingJob.phase='running';responsePhase('idle');
             stop.textContent='Stop waiting';
             stateLabel.textContent='CANCELLATION TOO LATE · checking the actual result';
             return;

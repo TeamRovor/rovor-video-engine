@@ -1,0 +1,96 @@
+// Single mobile chat viewport shared by the header, scrolling messages and
+// intrinsic-height composer. The embedded entrance physically sizes the
+// iframe; its origin-checked message reports keyboard visibility only.
+const PARENT='https://www.rovordigital.com';
+const MESSAGE='rovor:employee-viewport:v1';
+const valid=n=>typeof n==='number'&&Number.isFinite(n);
+const mobileQuery='(max-width:880px)';
+export function viewportGeometry(win){
+ const v=win.visualViewport;
+ const normal=!v||v.scale==null||Math.abs(v.scale-1)<.02;
+ if(!normal)return null; // Preserve user pinch zoom rather than counteracting it.
+ const height=v&&valid(v.height)&&v.height>0?v.height:win.innerHeight;
+ if(!valid(height)||height<=0)return null;
+ return {top:v&&valid(v.offsetTop)?Math.max(0,v.offsetTop):0,height,layoutHeight:win.innerHeight};
+}
+export function nextComposerHeight(scrollHeight,visibleHeight){
+ return Math.max(44,Math.min(Math.ceil(scrollHeight),Math.max(44,Math.min(132,Math.floor(visibleHeight*.28)))));
+}
+export function trustedKeyboardMessage(event,win){
+ if(event.origin!==PARENT||event.source!==win.parent||win.parent===win)return null;
+ const d=event.data;
+ return d&&d.type===MESSAGE&&typeof d.keyboard==='boolean'?d.keyboard:null;
+}
+export function installChatViewport(host,panel,win=host.ownerDocument.defaultView){
+ const doc=host.ownerDocument,root=host.querySelector('.rw');
+ const input=panel?.querySelector('form textarea'),log=panel?.querySelector('#rvc-log'),footer=panel?.querySelector('footer');
+ if(!root||!input||!log||!footer)return ()=>{};
+ const query=win.matchMedia(mobileQuery),viewport=win.visualViewport;
+ let frame=null,active=false,lastHeight=0,lastWidth=0,closedHeight=0,keyboard=false,parentKeyboard=null,pinned=true,lastComposerHeight=44,lastValue=null;
+ const nearBottom=()=>log.scrollHeight-log.clientHeight-log.scrollTop<=48;
+ function keepPosition(){pinned=nearBottom();}
+ function clear(){
+  if(!active)return;active=false;
+  delete root.dataset.chatViewport;delete root.dataset.chatTyping;delete root.dataset.chatKeyboard;
+  doc.documentElement.classList.remove('rvc-viewport-active');
+  root.style.removeProperty('--rw-chat-top');root.style.removeProperty('--rw-chat-height');
+  input.style.removeProperty('--rvc-composer-height');lastValue=null;
+  lastHeight=0;lastWidth=0;closedHeight=0;keyboard=false;
+ }
+ function render(){
+  frame=null;
+  const enabled=query.matches&&root.dataset.rwView==='ai'&&panel.dataset.workspace==='true'&&panel.dataset.open==='true';
+  if(!enabled){
+   clear();
+   // Desktop still gets intrinsic text growth, without controlling its viewport.
+   if(root.dataset.rwView==='ai'&&panel.dataset.open==='true'){
+    if(input.value!==lastValue){lastValue=input.value;input.style.setProperty('--rvc-composer-height','44px');input.style.setProperty('--rvc-composer-height',nextComposerHeight(input.scrollHeight,win.innerHeight)+'px');}
+   }
+   return;
+  }
+  const geometry=viewportGeometry(win);if(!geometry)return;
+  const focused=doc.activeElement===input;
+  const wasPinned=active?pinned:nearBottom();
+  if(!active){active=true;root.dataset.chatViewport='true';doc.documentElement.classList.add('rvc-viewport-active');}
+  if(lastWidth!==win.innerWidth){lastWidth=win.innerWidth;closedHeight=Math.max(geometry.height,geometry.layoutHeight||0);keyboard=false;}
+  // A physical iframe resize or interactive-widget resize can make
+  // innerHeight equal the keyboard-reduced viewport. Retain a closed height.
+  if(!focused&&!keyboard)closedHeight=Math.max(geometry.height,geometry.layoutHeight||0);
+  const shrink=Math.max(closedHeight,geometry.layoutHeight||0)-geometry.height;
+  const inferred=(focused||keyboard)&&shrink>80;
+  keyboard=parentKeyboard??inferred;
+  root.dataset.chatTyping=String(focused||keyboard);
+  root.dataset.chatKeyboard=String(keyboard);
+  const geometryChanged=lastHeight!==geometry.height;
+  lastHeight=geometry.height;
+  root.style.setProperty('--rw-chat-top',geometry.top+'px');
+  root.style.setProperty('--rw-chat-height',geometry.height+'px');
+  if(lastValue!==input.value||geometryChanged){
+   lastValue=input.value;input.style.setProperty('--rvc-composer-height','44px');
+   lastComposerHeight=nextComposerHeight(input.scrollHeight,geometry.height);
+   input.style.setProperty('--rvc-composer-height',lastComposerHeight+'px');
+  }
+  if(wasPinned){log.scrollTop=log.scrollHeight;pinned=true;}
+ }
+ const schedule=()=>{if(frame===null)frame=win.requestAnimationFrame(render);};
+ const receive=event=>{const value=trustedKeyboardMessage(event,win);if(value===null)return;parentKeyboard=value;schedule();};
+ const orientation=()=>{closedHeight=0;lastWidth=0;keyboard=false;parentKeyboard=null;schedule();};
+ const observer=new win.MutationObserver(schedule);
+ observer.observe(root,{attributes:true,attributeFilter:['data-rw-view']});
+ observer.observe(panel,{attributes:true,attributeFilter:['data-open','data-workspace']});
+ const resize=win.ResizeObserver?new win.ResizeObserver(schedule):null;
+ resize?.observe(footer);
+ input.addEventListener('focus',schedule);input.addEventListener('blur',schedule);input.addEventListener('input',schedule);
+ panel.addEventListener('rvc-composer-layout',schedule);log.addEventListener('scroll',keepPosition,{passive:true});
+ win.addEventListener('resize',schedule);win.addEventListener('orientationchange',orientation);
+ win.addEventListener('message',receive);viewport?.addEventListener('resize',schedule);viewport?.addEventListener('scroll',schedule);
+ // Parent may have resized before the HUD loaded. This carries no private/chat data.
+ if(win.parent!==win)win.parent.postMessage({type:MESSAGE,request:true},PARENT);
+ schedule();
+ return ()=>{if(frame!==null)win.cancelAnimationFrame(frame);observer.disconnect();resize?.disconnect();clear();
+  input.removeEventListener('focus',schedule);input.removeEventListener('blur',schedule);input.removeEventListener('input',schedule);
+  panel.removeEventListener('rvc-composer-layout',schedule);log.removeEventListener('scroll',keepPosition);
+  win.removeEventListener('resize',schedule);win.removeEventListener('orientationchange',orientation);
+  win.removeEventListener('message',receive);viewport?.removeEventListener('resize',schedule);viewport?.removeEventListener('scroll',schedule);
+ };
+}

@@ -52,3 +52,9 @@ For an already installed service, use `launchctl kickstart -k gui/$(id -u)/com.r
 5. Recheck iPhone portrait/landscape, iPad portrait/landscape, macOS and Windows browser sizes and keyboard/touch behavior. Passing mocked browser tests isn't proof of actual Safari hardware testing.
 
 The new cron only removes expired private prompt/result rows. It does not create or dispatch model jobs or paid inference. Chat context stays private to this authenticated worker, and completed prompts are cleared from the private table. Responses are short-lived in private D1; local conversation history remains on each viewer device.
+
+## Embedded iPhone viewport
+
+The public employee entrance at `https://www.rovordigital.com/employees/` owns the top-level VisualViewport; the cross-origin HUD iframe cannot observe the iOS software keyboard directly. The entrance must resize its existing flex frame from the top-level visual viewport and include the exact inline script sourced from `tools/employee_entrance_viewport.js`. Preserve the existing iframe sandbox and restrictive CSP; authorize only the script's SHA-256 hash on the two employee-specific routes. Do not add an unsafe-inline script policy, nor send credentials, model requests, conversation content or viewport dimensions between origins. The HUD controls a single mobile application layout; it accepts a keyboard visibility boolean only from its exact embedding parent window. The chat header/footer are intrinsic rows and only the message log scrolls. The public site and private HUD deployments must both contain this coordinated change.
+
+The mocked Chromium suite exercises keyboard-sized visual viewport geometry (including a nonzero offset), expanding the composer and restoring navigation without sending inference. An actual iPhone Safari portrait and landscape keyboard test remains mandatory before claiming mobile hardware verification.

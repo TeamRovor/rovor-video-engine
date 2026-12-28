@@ -48,7 +48,7 @@ body.rw-active .rw #rvc[data-workspace=true] footer form button[type=submit] {
  border:1px solid #d4f6ff70!important;color:#061b31!important;
  box-shadow:0 3px 14px #318eee32!important; font-weight:700!important;
 }
-body.rw-active .rw #rvc[data-workspace=true] footer form[data-waiting=true]::before{
+body.rw-active .rw #rvc[data-workspace=true] footer form[data-response-phase=running]::before{
  content:"";position:absolute;top:0;left:25%;width:50%;height:2px;
  background:linear-gradient(90deg,transparent,#83e7ff,transparent);pointer-events:none;
 }
@@ -70,8 +70,8 @@ body.rw-active .rw :is(button,select,summary):focus-visible{outline:2px solid #9
  body.rw-active .rw[data-quiet=false] #rvc[data-workspace=true] footer form{
   transition:border-color 150ms ease,box-shadow 170ms ease,translate 170ms cubic-bezier(.2,.8,.2,1)!important;
  }
- body.rw-active .rw[data-quiet=false] #rvc footer form:focus-within{translate:0 -2px}
- body.rw-active .rw[data-quiet=false] #rvc footer form[data-waiting=true]::before{animation:ask-scan 1s ease-in-out infinite alternate!important}
+ 
+ body.rw-active .rw[data-quiet=false] #rvc footer form[data-response-phase=running]::before{animation:ask-scan 1s ease-in-out infinite alternate!important}
  body.rw-active .rw[data-quiet=false] #rvc .rvc-model-sheet:not([hidden]) .rvc-model-sheet-card{animation:ask-sheet 180ms cubic-bezier(.2,.75,.2,1)!important}
  body.rw-active .rw[data-quiet=false] #rvc .rvc-msg:last-child,
  body.rw-active .rw[data-quiet=false] .rw-view:not([hidden])>h1,
@@ -132,7 +132,7 @@ body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] header .rvc-model-s
 }
 body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] footer form{
  --compose-row:1;display:grid!important;grid-template-columns:44px minmax(0,1fr) 44px!important;
- align-items:center!important;gap:5px!important;padding:5px 7px!important;
+ align-items:end!important;gap:5px!important;padding:5px 7px!important;
  border-radius:28px!important;background:#1b2029!important;
  border:1px solid #ffffff20!important;box-shadow:none!important;max-width:760px;width:100%;box-sizing:border-box;
 }
@@ -140,7 +140,7 @@ body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] footer form:has(.as
 body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] form .ask-image-preview:not([hidden]){grid-column:1/-1;grid-row:1;width:100%}
 body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] form textarea{
  grid-column:2!important;grid-row:var(--compose-row)!important;width:100%;box-sizing:border-box;min-height:44px!important;
- height:44px!important;max-height:120px!important;background:transparent!important;
+ height:var(--rvc-composer-height,44px)!important;max-height:none!important;background:transparent!important;
  border:0!important;box-shadow:none!important;padding:8px 4px!important;
 }
 body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] .rw-composer-tray{display:contents!important}
@@ -149,13 +149,14 @@ body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] .rw-composer-tray .
  width:44px!important;min-width:44px!important;min-height:44px!important;padding:0!important;
  border-radius:50%!important;font:23px system-ui!important;color:#d5e9fb!important;background:transparent!important;border:0!important;
 }
-body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] .rw-composer-tray :is(button[type=submit],.rvc-stop:not([hidden])){
+body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] .rw-composer-tray button[type=submit],
+body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] form[data-response-phase=running] .rw-composer-tray .rvc-stop:not([hidden]){
  grid-column:3!important;grid-row:var(--compose-row)!important;width:44px!important;min-width:44px!important;min-height:44px!important;
  border-radius:50%!important;margin:0!important;padding:0!important;font-size:0!important;
  background:#e5e7eb!important;color:#141922!important;border:0!important;box-shadow:none!important;display:grid;place-items:center;
 }
 body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] .rw-composer-tray button[type=submit]::after{content:'↑';font:600 24px/1 system-ui;color:inherit}
-body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] .rw-composer-tray .rvc-stop:not([hidden])::after{content:'■';font:600 17px/1 system-ui;color:inherit}
+body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] form[data-response-phase=running] .rw-composer-tray .rvc-stop:not([hidden])::after{content:'■';font:600 17px/1 system-ui;color:inherit}
 body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] .rw-composer-tray button[type=submit]:disabled{opacity:.38!important}
 @media(max-width:880px){
  body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] header{gap:5px!important;padding-inline:8px!important}
@@ -175,23 +176,56 @@ body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] .rvc-jump-latest:no
  width:40px;min-width:40px;height:40px;min-height:40px;border-radius:50%!important;
  margin:0!important;padding:0!important;font-size:21px;
 }
-@media(max-width:880px){
- body.rw-active .rw[data-rw-view=ai]:has(#rvc form textarea:focus,#rvc[data-composer-focused=true]) :is(.rw-toolbar,.rw-nav){display:none!important}
- body.rw-active .rw[data-rw-view=ai]:has(#rvc form textarea:focus,#rvc[data-composer-focused=true]) .rw-content{padding:4px!important}
- body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true]:is([data-composer-focused=true],:has(form textarea:focus)){
- height:max(120px,calc(var(--rvc-vv-height,100dvh) - 8px))!important;min-height:0!important;
- }
- body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] header{padding:4px 8px!important;min-height:48px}
- body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] footer{padding:5px 7px!important;gap:4px}
- body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] .rw-composer-tray select{font-size:16px!important}
-}
 
 body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] .rw-composer-tray button{flex-shrink:0}
-body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] .rw-composer-tray:has(.rvc-stop:not([hidden])) button[type=submit]:disabled{display:none!important}
+body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] form[data-response-phase=running] .rw-composer-tray button[type=submit]:disabled{display:none!important}
 body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] header strong{display:block!important;flex:1 1 auto;min-width:0;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;letter-spacing:.03em;color:#dbe9f6}
 
+
+/* Mobile app viewport: a single flow, no independent fixed composer or
+   competing document scroll. Header and dock occupy intrinsic rows; only
+   the conversation log can scroll. The keyboard follows true viewport
+   geometry, including when the public entrance resizes the nested iframe. */
+body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] form[data-response-phase=queued] .rw-composer-tray .rvc-stop:not([hidden]){
+ grid-column:1/-1!important;grid-row:calc(var(--compose-row) + 1)!important;
+ justify-self:end;width:auto!important;min-height:44px!important;font-size:12px!important;
+ padding:4px 10px!important;text-align:center;background:transparent!important;color:#b9d6ee!important;
+}
 @media(max-width:880px){
- .rw[data-rw-view=ai][data-chat-composing=true] :is(.rw-toolbar,.rw-nav){display:none!important}
- .rw[data-rw-view=ai][data-chat-composing=true] .rw-content{padding:4px!important}
- .rw[data-rw-view=ai][data-chat-composing=true] #rvc[data-workspace=true]{height:max(120px,calc(var(--rvc-vv-height,100dvh) - 8px))!important;min-height:0!important}
+ html.rvc-viewport-active,html.rvc-viewport-active body{overflow:hidden!important;overscroll-behavior:none}
+ body.rw-active .rw[data-chat-viewport=true][data-rw-view=ai]{
+  position:fixed!important;inset:var(--rw-chat-top,0px) 0 auto!important;
+  height:var(--rw-chat-height,100dvh)!important;min-height:0!important;max-height:none!important;
+  width:100%!important;overflow:hidden!important;display:grid!important;
+  grid-template-columns:minmax(0,1fr)!important;grid-template-rows:minmax(0,1fr) auto!important;
+  z-index:35;box-sizing:border-box;
+ }
+ body.rw-active .rw[data-chat-viewport=true] .rw-sidebar{display:contents!important}
+ body.rw-active .rw[data-chat-viewport=true] .rw-main{
+  grid-row:1;display:flex!important;flex-direction:column;min-height:0!important;height:100%!important;overflow:hidden!important;
+ }
+ body.rw-active .rw[data-chat-viewport=true] .rw-toolbar{position:relative!important;top:auto!important;flex:none;min-height:48px!important;display:flex!important}
+ body.rw-active .rw[data-chat-viewport=true] .rw-content{
+  flex:1;min-height:0!important;width:100%;height:auto!important;overflow:hidden!important;margin:0!important;
+  display:flex;flex-direction:column;padding:0!important;
+ }
+ body.rw-active .rw[data-chat-viewport=true] :is(.rw-view[data-view-section=ai],.rw-ai-shell,.rw-ai-mount){
+  display:flex;flex-direction:column;flex:1;min-height:0;overflow:hidden;width:100%;gap:0;
+ }
+ body.rw-active .rw[data-chat-viewport=true] #rvc.rw-chat-focused[data-workspace=true]{
+  position:relative!important;flex:1;min-height:0!important;height:100%!important;max-height:none!important;
+  grid-template-rows:minmax(0,1fr);border-radius:0!important;
+ }
+ body.rw-active .rw[data-chat-viewport=true] #rvc .rvc-main{display:flex;flex-direction:column;height:100%;min-height:0;overflow:hidden}
+ body.rw-active .rw[data-chat-viewport=true] #rvc header{flex:none;min-height:48px!important;padding-block:2px!important}
+ body.rw-active .rw[data-chat-viewport=true] #rvc .rvc-log-shell{flex:1;min-height:0;overflow:hidden}
+ body.rw-active .rw[data-chat-viewport=true] #rvc #rvc-log{flex:1;min-height:0;overflow-y:auto;overscroll-behavior-y:contain}
+ body.rw-active .rw[data-chat-viewport=true] #rvc footer{flex:none;min-height:0;gap:4px;padding:4px 8px 7px!important}
+ body.rw-active .rw[data-chat-viewport=true] #rvc form textarea{font-size:16px!important;overflow-y:auto!important;min-height:44px!important;height:var(--rvc-composer-height,44px)!important}
+ body.rw-active .rw[data-chat-viewport=true] .rw-nav{
+  grid-row:2;position:relative!important;inset:auto!important;transform:none!important;
+  margin:5px auto max(5px,env(safe-area-inset-bottom));justify-self:center;align-self:end;
+ }
+ body.rw-active .rw[data-chat-viewport=true][data-chat-typing=true] .rw-nav{display:none!important}
+ body.rw-active .rw[data-chat-viewport=true][data-chat-keyboard=true] #rvc footer{padding-bottom:4px!important}
 }

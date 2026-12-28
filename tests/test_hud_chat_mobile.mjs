@@ -1450,3 +1450,40 @@ test('GitHub execution follow-ups route prior HUD instructions or ask for a targ
  }
  for(const question of ['How do I push this to GitHub?', 'Do not push this to GitHub','Explain how to commit it to GitHub'])assert.equal(route(question),null);
 });
+
+
+import {viewportGeometry,nextComposerHeight,trustedKeyboardMessage} from '../dashboard/command-center/native-v8-9/chat-viewport.mjs';
+test('mobile application layout reads actual offset/height without mistaking zoom for keyboard',()=>{
+ assert.deepEqual(viewportGeometry({innerHeight:844,visualViewport:{height:405,offsetTop:23,scale:1}}),{height:405,top:23,layoutHeight:844});
+ assert.equal(viewportGeometry({innerHeight:844,visualViewport:{height:405,offsetTop:23,scale:1.3}}),null);
+ assert.deepEqual(viewportGeometry({innerHeight:380}),{height:380,top:0,layoutHeight:380});
+ assert.equal(nextComposerHeight(31,405),44);
+ assert.equal(nextComposerHeight(85,405),85);
+ assert.equal(nextComposerHeight(400,405),113);
+});
+test('only the exact embedding parent can send keyboard visibility, never chat or dimensions',()=>{
+ const parent={},win={parent},data={type:'rovor:employee-viewport:v1',keyboard:true,height:9999,arbitrary:'ignored'};
+ assert.equal(trustedKeyboardMessage({origin:'https://www.rovordigital.com',source:parent,data},win),true);
+ assert.equal(trustedKeyboardMessage({origin:'https://rovordigital.com',source:parent,data},win),null);
+ assert.equal(trustedKeyboardMessage({origin:'https://www.rovordigital.com',source:{},data},win),null);
+ assert.equal(trustedKeyboardMessage({origin:'https://www.rovordigital.com',source:parent,data:{...data,keyboard:1}},win),null);
+});
+
+
+test('embedded entrance sizes its real iframe parent to VisualViewport and messages the precise origin only',()=>{
+ const src=readFileSync(new URL('../tools/employee_entrance_viewport.js',import.meta.url),'utf8'),props=new Map(),events={},vvEvents={},frameEvents={},messages=[];
+ let raf=null;
+ const frame={contentWindow:{postMessage:(body,origin)=>messages.push({body,origin})},addEventListener:(event,fn)=>frameEvents[event]=fn};
+ const document={activeElement:null,querySelector:()=>frame,documentElement:{style:{setProperty:(key,value)=>props.set(key,value),removeProperty:key=>props.delete(key)}}};
+ const context={document,innerWidth:390,innerHeight:844,window:{visualViewport:{height:844,scale:1,offsetTop:0,addEventListener:(event,fn)=>vvEvents[event]=fn}},matchMedia:()=>({matches:true}),addEventListener:(event,fn)=>events[event]=fn,requestAnimationFrame:fn=>{raf=fn;return 1;}};
+ const flush=()=>{const fn=raf;raf=null;fn();};
+ vm.runInNewContext(src,context);flush();assert.equal(props.get('--employee-height'),'844px');
+ document.activeElement=frame;
+ context.window.visualViewport.height=405;context.window.visualViewport.offsetTop=23;vvEvents.resize();flush();
+ assert.equal(props.get('--employee-height'),'405px');assert.equal(props.get('--employee-top'),'23px');
+ assert.equal(messages.at(-1).body.keyboard,true);assert.equal(messages.at(-1).origin,'https://employees.rovordigital.com');
+ events.message({origin:'https://untrusted.test',source:frame.contentWindow,data:{type:'rovor:employee-viewport:v1',request:true}});
+ assert.equal(raf,null);
+ context.window.visualViewport.height=844;context.window.visualViewport.offsetTop=0;document.activeElement=null;vvEvents.resize();flush();
+ assert.equal(props.get('--employee-height'),'844px');assert.equal(messages.at(-1).body.keyboard,false);
+});

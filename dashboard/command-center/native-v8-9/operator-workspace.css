@@ -715,16 +715,7 @@ body.rw-active #rvc.rw-chat-focused[data-workspace=true] header .rvc-refresh{
 }
 
 
-@media(max-width:880px){
- .rw[data-rw-view=ai]:has(#rvc[data-keyboard-open=true]) :is(.rw-toolbar,.rw-nav){display:none!important}
- .rw[data-rw-view=ai]:has(#rvc[data-keyboard-open=true]) .rw-content{padding:4px!important}
- body.rw-active #rvc[data-workspace=true][data-keyboard-open=true]{height:max(120px,calc(var(--rvc-vv-height,100dvh) - 8px))!important;min-height:0!important}
- body.rw-active #rvc[data-workspace=true][data-keyboard-open=true] :is(.rvc-workspace-options,.rvc-edit-hud,.rvc-connection-bar){display:none!important}
- body.rw-active #rvc[data-workspace=true][data-keyboard-open=true] footer{padding:4px 6px!important;gap:4px}
- body.rw-active #rvc[data-workspace=true][data-keyboard-open=true] form{grid-template-columns:minmax(0,1fr) auto!important;gap:5px;padding:5px}
- body.rw-active #rvc[data-workspace=true][data-keyboard-open=true] form textarea{grid-column:1!important;height:44px!important;min-height:44px!important;max-height:90px}
- body.rw-active #rvc[data-workspace=true][data-keyboard-open=true] form button[type=submit]{grid-column:2!important;min-width:48px}
-}
+
 
 .rw .rw-home-access{align-items:center;justify-content:space-between}
 .rw .rw-home-access .rw-button{flex:0 1 auto}
@@ -941,3 +932,6 @@ body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] #rvc-log .rvc-bot .
  .rw[data-rw-view=creative] :is(button,a){min-height:45px}
  .rw[data-rw-view=creative] [data-view-section=creative] a{display:inline-flex;align-items:center}
 }
+
+/* A one-pixel touch floor avoids fractional rendering below the 44px desktop accessibility target. */
+@media(min-width:881px){.rd-desktop.rw[data-rw-view=overview] :is(.rw-button,.rw-link,.rw-review-mini,.rw-home-mark,.rw-find,.rw-app-finder,.rw-ask){min-height:45px}}
