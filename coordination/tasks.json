@@ -8587,6 +8587,29 @@
         "kind": "plan",
         "prompt": "Build a reusable internal decision matrix CSV with checkpoint, evidence_required, pass_criteria, failure_next_action, decision, evidence_reference. Include concrete checkpoints for scope confirmation, asset rights, independent inspection, approved specifications, editable source packaging, feedback resolution, and authorization before external handoff. Leave actual decision and evidence reference blank. No invented approvals. Output real CSV."
       }
+    },
+    {
+      "id": "rovor-operator-brief-mobile-20261228",
+      "title": "Improve Ask ROVOR decision brief, mobile typing and creative file checks",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / Astra production completion 20261228",
+      "branch": "fix/rovor-operator-brief-mobile-20261228",
+      "scopes": [
+        "dashboard/command-center/native-v8-9/chat-read-intents.mjs",
+        "dashboard/command-center/native-v8-9/chat-private-read-tools.mjs",
+        "dashboard/command-center/native-v8-9/chat-viewport.mjs",
+        "dashboard/command-center/native-v8-9/project-terminal-files.mjs",
+        "dashboard/command-center/native-v8-9/creative-preflight.mjs",
+        "tests/test_rovor_operator_brief.mjs",
+        "tests/test_rovor_creative_preflight.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-28T05:51:44.125Z",
+      "next_update": "After focused regression tests and protected release checks",
+      "next_action": "Test direct reads and viewport changes and add reusable local handoff checks for the two creative disciplines.",
+      "acceptance": "Fresh verified work, project and route evidence in conversational summaries, keyboard layout and browser validation of creative handoffs without external tools or uploads. No mutations to hosted dispatch or Dot's active source files.",
+      "evidence": []
     }
   ]
 }
