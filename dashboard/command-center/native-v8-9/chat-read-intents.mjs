@@ -19,6 +19,8 @@ export function groundedIntent(text,previous=null){
   const q=String(text||'').trim().toLowerCase().replace(/[.!?]+$/,'').replace(/\s+/g,' ')
     .replace(/^(?:please\s+|(?:can|could|would) you\s+|i (?:need|want) (?:you to\s+)?)+/,'');
   if(!q||/^(?:do not|don't|never)\b/.test(q))return null;
+  if(/^(?:who (?:are|is) (?:your|our|the|my) (?:employees|workers|team)|(?:list|show|name|tell me)(?: me)? (?:all |every )?(?:your |our |the |my )?(?:employees|workers|team(?: members)?|employee roster)|(?:what|which) (?:jobs|tasks) (?:are|do|should) (?:your|our|the|my) (?:employees|workers) (?:doing|have|do|work on|assigned))$/.test(q))return {kind:'workforce',roster:true};
+
   // Talking to an employee by name uses their actual private records for
   // status/results, instead of asking a model to impersonate their work.
   // Keep unrelated questions and instructions in the normal chat/action path.

@@ -522,3 +522,19 @@ test('actual template quality gate rejects false model acceptance and queues bou
  assert.equal((await s.env.DB.prepare('SELECT 1 AS ok WHERE '+supervisorAdmissionSql("'"+job.id+"'",NOW+15)).first()).ok,1);
  assert.equal((await maintainSupervisorReviews(s.env,NOW+16)).state,'queue_busy');
 });
+
+import {objectiveTeamPlan} from '../integrations/hud-cloud/objective-work.mjs';
+test('creative staffing plan uses all eight actual named roles and queues permitted work without promising unsupported tools',async()=>{
+ const s=artifactObjectiveFixture(),id='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1';
+ s.db.prepare("INSERT INTO hud_project_revisions(id,revision,request_id,title,objective,next_action,priority,stage,milestones,updated_at) VALUES(?,1,?,'Creative Production Operations','Create assets','','high','active','[]',?)").run(id,id,NOW);
+ const roles=['Jane','Jesse','Gale','Walter','Mike','Hank','Gus','Saul'];
+ const tasks={tasks:roles.map((employee,i)=>({ ...s.packet,id:'team-'+employee.toLowerCase(),priority:i+1,cloud_inference:{...s.packet.cloud_inference,employee}}))};
+ const routing={tasks:Object.fromEntries(tasks.tasks.map(t=>[t.id,{lane:'delivery',requires:[],objective:'develop-content-engine',project:'creative_delivery',...(['Jane','Jesse','Gale'].includes(t.cloud_inference.employee)?{}:{artifact_type:'csv'})}]))};
+ const send=async url=>Response.json(url.endsWith('/tasks.json')?tasks:routing);
+ const plan=await objectiveTeamPlan(s.env,NOW,send);assert.equal(plan.assignments.length,8);
+ assert(plan.assignments.every(a=>a.state==='ready'&&a.job_id===null));
+ assert.equal((await maintainObjectiveWork(s.env,NOW,24,send)).queued,true);
+ const actual=await objectiveTeamPlan(s.env,NOW+1,send);assert.equal(actual.assignments[0].employee,'Jane');assert.equal(actual.assignments[0].state,'queued');
+ assert.equal(s.db.prepare('SELECT employee FROM hud_cloud_workforce_jobs').get().employee,'Jane');
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_native_python_requests').get().n,0);
+});

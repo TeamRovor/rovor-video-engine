@@ -8,8 +8,8 @@ import {fetchCanonicalQueue,planApprovedJobs} from '../ghost-cloud/approved-feed
 import {bootstrapMode} from './hosted-bootstrap.mjs';
 import {nativePythonPrompt,PYTHON_KINDS,BUSINESS_LANDING_JOB} from './native-python-tools.mjs';
 import {readNativePython} from './native-python.mjs';
-const PROJECT='a8c81b20-2dd6-4cf6-a839-881339d22901',CLIENT_PROJECT='1cefd927-4346-4b7e-8fe0-0c84b77a51a1';
-const projectOf=route=>route.project===undefined||route.project==='business'?PROJECT:route.project==='client_delivery'?CLIENT_PROJECT:null;
+const PROJECT='a8c81b20-2dd6-4cf6-a839-881339d22901',CLIENT_PROJECT='1cefd927-4346-4b7e-8fe0-0c84b77a51a1',CREATIVE_PROJECT='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1';
+const projectOf=route=>route.project===undefined||route.project==='business'?PROJECT:route.project==='client_delivery'?CLIENT_PROJECT:route.project==='creative_delivery'?CREATIVE_PROJECT:null;
 const taskIdentity=(task,revision,artifact,project,dependencies=[])=>JSON.stringify([task,revision,...(artifact?[artifact]:[]),...(project===PROJECT?[]:[project]),...(dependencies.length?[dependencies]:[])]);
 const DAY=86400000, SHA=/^[a-f0-9]{40}$/, REV=/^v(?:[2-9]|[1-9][0-9]+)$/;
 const ARTIFACT_EMPLOYEES=new Set(['Mike','Gus','Hank','Saul','Walter']);
@@ -146,7 +146,7 @@ export async function maintainObjectiveWork(env,now=Date.now(),backgroundLimit=2
  const budget=await db.prepare('SELECT '+attemptsSql+' AS n').bind(now-DAY,now-DAY).first();
  if(!Number.isSafeInteger(budget?.n)||budget.n>=backgroundLimit)return done('background_capacity_exhausted');
  const projects=new Map();
- for(const project of [PROJECT,CLIENT_PROJECT]){
+ for(const project of [PROJECT,CLIENT_PROJECT,CREATIVE_PROJECT]){
   const p=await db.prepare('SELECT revision,stage FROM hud_project_revisions WHERE id=? ORDER BY revision DESC LIMIT 1').bind(project).first();
   if(p?.stage!=='active'||!Number.isSafeInteger(p.revision))continue;
   const links=await db.prepare('SELECT ('+projectCapacityLinksSql+') AS n').bind(project).first();
@@ -249,4 +249,24 @@ export async function objectiveWorkStatus(db,now=Date.now()){
   artifact??={artifact_state:'unknown',artifact_verified:false};
  }
  return {last_check:clock&&safeTime(clock.observed_at)&&STATES.has(clock.result_state)?clock:null,last_assignment:valid?{job_id:row.job_id,objective:row.objective,task_id:row.task_id,task_revision:row.task_revision,queued_at:row.queued_at,state:row.state,human_review:row.human_review,positive_zero_cost_receipt:row.positive===1,...(artifact||{})}:null};
+}
+
+// On an explicit owner request, read the current reviewed task feed and
+// discriminate true job records from ready but not yet admitted assignments.
+// This is a projection, not another scheduler or any inference.
+export async function objectiveTeamPlan(env,now=Date.now(),send=fetch){
+ const db=env.DB,commit=env.ROVOR_HUD_RELEASE_SHA;
+ if(!SHA.test(commit||'')||!safeTime(now))return null;
+ const series=await db.prepare('SELECT approved_at FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at>?').bind(now).first();
+ if(!series)return null;
+ const {tasks,routing}=await fetchCanonicalQueue(commit,send);
+ const candidates=await objectiveCandidates(tasks,routing,commit,series.approved_at,now,await verifiedNativeObjectives(env,tasks,routing,commit,now));
+ const project=await db.prepare('SELECT revision,stage FROM hud_project_revisions WHERE id=? ORDER BY revision DESC LIMIT 1').bind(CREATIVE_PROJECT).first();
+ if(project?.stage!=='active')return null;
+ const plan=[];
+ for(const c of candidates.filter(v=>v.project===CREATIVE_PROJECT).slice(0,8)){
+  const row=await db.prepare('SELECT id,state FROM hud_cloud_workforce_jobs WHERE id IN (?,?) OR (task_id=? AND revision=?) ORDER BY created_at DESC LIMIT 1').bind(c.job.id,c.canonical_job_id,c.job.task_id,c.revision).first();
+  plan.push({employee:c.job.employee,title:c.job.title,task_id:c.job.task_id,state:row?.state??'ready',job_id:row?.id??null});
+ }
+ return {source:'reviewed_canonical_team_plan',project_id:CREATIVE_PROJECT,release_sha:commit,observed_at:now,assignments:plan};
 }

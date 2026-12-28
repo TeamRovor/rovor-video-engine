@@ -129,6 +129,14 @@ async function previousPrivateReply(previous,get,now){
     const online=h?.source==='authenticated_private_hosted_policy'&&h.contact_fresh===true&&groundedRecent(h.last_contact_at,now,120000);
     const rows=data.items.filter(r=>r&&groundedText(r.title)&&groundedText(r.employee)&&(!intent.employee||r.employee===intent.employee));
     const labels={queued:'Queued',running:'Running',uncertain:'Outcome uncertain',needs_review:'Needs review',succeeded:'Succeeded',failed:'Failed',cancelled:'Cancelled'};
+    if(intent.roster===true){
+      const roster=data.roster;
+      if(!Array.isArray(roster)||roster.length!==8||new Set(roster.map(x=>x.name)).size!==8||roster.some(x=>!groundedText(x.name)||!groundedText(x.role)))throw Error('workforce_roster_unavailable');
+      const lines=roster.map(x=>{const job=rows.find(r=>r.employee===x.name&&['queued','running','uncertain'].includes(r.state));return x.name+' · '+x.role+' — '+(job?labels[job.state]+': '+groundedText(job.title):'No current assignment in the ledger')+'.';});
+      const text='ROVOR has '+roster.length+' named employees. Current recorded assignments:\n'+lines.join('\n');
+      return view?{text,brief:text}:text;
+    }
+
     const order=r=>r.state==='running'?0:r.state==='queued'?1:2;
     const shown=rows.slice().sort((a,b)=>order(a)-order(b)||(Number(b.created_at)||0)-(Number(a.created_at)||0)).slice(0,5);
     const summary=[data.enabled?'Workforce dispatch is enabled.':'Workforce dispatch is stopped.',
