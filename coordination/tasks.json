@@ -8307,6 +8307,28 @@
           "reference": "tests/test_project_actions.mjs"
         }
       ]
+    },
+    {
+      "id": "ask-project-execution-receipts-1227",
+      "title": "Expose revision-bound action receipts in Projects and Ask",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Astra execution 1227",
+      "branch": "feat/ask-project-execution-receipts-1227",
+      "scopes": [
+        "subsystem:project-action-receipt-display",
+        "dashboard/command-center/native-v8-9/project-terminal-files.mjs",
+        "dashboard/command-center/native-v8-9/chat-autonomy.mjs",
+        "tests/test_ask_project_receipts.mjs"
+      ],
+      "depends_on": [
+        "project-business-actions-20261227"
+      ],
+      "updated_at": "2026-12-28T00:07:09.508468+00:00",
+      "next_update": "After targeted checks and protected release.",
+      "next_action": "Pass current action rows at terminalFiles.load only. Preserve concurrent chat and memory work.",
+      "acceptance": "Show current checks, exact hashes and review state separately. No new inference.",
+      "evidence": []
     }
   ]
 }
