@@ -47,7 +47,7 @@ export function mountWorkforceJobInspector({doc,win,root,make,button,linked,read
  const state=make(doc,'p','rw-source'),rows=make(doc,'div','rw-tool-list'),message=make(doc,'p','rw-source');message.setAttribute('role','status');
  const refresh=button(doc,'Refresh recorded status',()=>void read(),'rw-button'),result=button(doc,'Open result',()=>openCurrent(),'rw-button rw-primary');result.hidden=true;result.dataset.jobInspectorResult='true';
  const desk=linked(doc,'Open complete review desk','/workforce-review.html','rw-button');
- const actions=make(doc,'div','rw-actions');actions.append(refresh,result,desk);dialog.append(header,state,rows,message,actions);root.append(dialog);
+ const actions=make(doc,'div','rw-actions');actions.append(refresh,result);dialog.append(header,state,rows,message,actions);root.append(dialog);
  let selected=null,current=null,trigger=null,ctl=null,busy=false,epoch=0;
  const showTime=v=>new Date(v).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit',second:'2-digit'});
  function paint(info){
@@ -66,7 +66,7 @@ export function mountWorkforceJobInspector({doc,win,root,make,button,linked,read
   if(info.job.usage)fields.push(['Recorded provider',info.job.usage.provider+'/'+info.job.usage.model],['Recorded tokens',info.job.usage.input+' input / '+info.job.usage.output+' output']);
   for(const [label,value] of fields){const row=make(doc,'div','rw-tool-row');row.append(make(doc,'strong','',label),make(doc,'span','',value));rows.append(row);}
   result.textContent=info.job.queueCancellable&&!info.job.saved?'Open queue controls':'Open saved result';
-  message.textContent=info.job.label==='Outcome unknown'?'Unknown outcome blocks new assignments; the exact review desk has the safe recovery controls. No replay or result is assumed.':'Exact private ledger read '+showTime(info.observedAt)+'. No new job or inference started.';
+  message.textContent=info.job.label==='Outcome unknown'?'Recorded outcome is unconfirmed. The workforce handles internal recovery; no replay or result is assumed.':'Exact private ledger read '+showTime(info.observedAt)+'. No new job or inference started.';
  }
  async function read(){
   if(!selected||!dialog.open||busy||typeof readWorkforce!=='function')return;
@@ -177,10 +177,10 @@ export function workforceEvidence(doc,now=Date.now()){
  const contact=transport==='hosted_omniroute'?(contactAt===null?'unknown':
   h.contact_fresh===true&&now-contactAt<=120000?'fresh':'stale'):null;
  const readinessKeys=['prior_owner_pass','stopped','standing_inactive','queue_clear','review_slot_available','attempt_slot_available'];
- const attempts=numeric(a.rolling_day_attempts)&&numeric(a.rolling_day_limit)&&a.rolling_day_limit>0&&
+ const attempts=a.provider_limited===true&&numeric(a.rolling_day_attempts)?{used:a.rolling_day_attempts,providerLimited:true,nextAt:null}:numeric(a.rolling_day_attempts)&&numeric(a.rolling_day_limit)&&a.rolling_day_limit>0&&
   (a.rolling_day_attempts<a.rolling_day_limit?a.earliest_rolling_slot_at===null:Number.isSafeInteger(a.earliest_rolling_slot_at)&&a.earliest_rolling_slot_at>a.observed_at&&a.earliest_rolling_slot_at<=a.observed_at+86400001)
   ?{used:a.rolling_day_attempts,limit:a.rolling_day_limit,nextAt:a.earliest_rolling_slot_at,...(Number.isSafeInteger(a.background_attempt_limit)&&a.background_attempt_limit>0&&a.background_attempt_limit<=a.rolling_day_limit?{backgroundLimit:a.background_attempt_limit,priorityReserve:a.priority_reserve_active===true}:{})}:null;
- if(attempts?.backgroundLimit&&numeric(a.priority_queued_jobs)&&numeric(a.background_queued_jobs)&&
+ if(!attempts?.providerLimited&&attempts?.backgroundLimit&&numeric(a.priority_queued_jobs)&&numeric(a.background_queued_jobs)&&
     a.priority_queued_jobs+a.background_queued_jobs===a.queued_jobs&&
     (a.rolling_day_attempts<attempts.backgroundLimit?a.earliest_background_slot_at===null:Number.isSafeInteger(a.earliest_background_slot_at)&&a.earliest_background_slot_at>a.observed_at&&a.earliest_background_slot_at<=a.observed_at+86400001)){
   attempts.backgroundNextAt=a.earliest_background_slot_at;attempts.priorityQueued=a.priority_queued_jobs;
@@ -232,7 +232,7 @@ export function workforceNext(model){
  if(model.recurring!==true)return {title:'Recurring work not confirmed',detail:'STOP is off, but a current recurring authorization is not confirmed.',action:'Open START / STOP'};
  if(model.transport==='hosted_omniroute'&&model.contact!=='fresh')return {
   title:'Worker contact not current',detail:'The hosted worker has not reported fresh private policy contact. Do not assume it is executing.',action:'Check workforce'};
- if(model.attempts?.used>=model.attempts?.limit)return {title:'Workforce attempt limit reached',detail:'Earliest eligible slot '+time(model.attempts.nextAt)+'. Queued work is preserved; provider checks still apply.',action:model.queued>0?'Inspect queue':'Check workforce'};
+ if(!model.attempts?.providerLimited&&model.attempts?.used>=model.attempts?.limit)return {title:'Workforce attempt limit reached',detail:'Earliest eligible slot '+time(model.attempts.nextAt)+'. Queued work is preserved; provider checks still apply.',action:model.queued>0?'Inspect queue':'Check workforce'};
  if(model.sourceWaiting>0&&model.queued===0)return {title:'Saved source edits waiting for the worker',detail:model.sourceWaiting+' requested change'+(model.sourceWaiting===1?' is':'s are')+' saved in the private queue. They will be picked up automatically when the source lane is available. No repeated instruction or selector is needed.',action:'Open Ask ROVOR',href:'#workspace=ai'};
  if(model.typedWaiting>0&&model.queued===0)return {title:'Saved assignments waiting for the worker',detail:model.typedWaiting+' written assignment'+(model.typedWaiting===1?' is':'s are')+' privately saved for automatic pickup. No repeated instruction is needed.',action:'Open Ask ROVOR',href:'#workspace=ai'};
  if(model.nativeWriter?.queued>0&&model.queued===0){
@@ -240,13 +240,26 @@ export function workforceNext(model){
    (n.next_at!==null?' The next available writer slot is '+time(n.next_at)+'.':' Waiting for the independent writer and exact source checks.');
   return {title:'Reviewed source waiting for publication',detail:detail+' No additional instruction is needed.',action:'Inspect recorded work',href:'#workspace=work'};
  }
- if(model.attempts?.priorityReserve&&model.attempts.priorityQueued===0&&Number.isSafeInteger(model.attempts.backgroundNextAt))
+ if(!model.attempts?.providerLimited&&model.attempts?.priorityReserve&&model.attempts.priorityQueued===0&&Number.isSafeInteger(model.attempts.backgroundNextAt))
   return {title:'Routine work waiting for its next slot',detail:'Background capacity renews '+time(model.attempts.backgroundNextAt)+'. The worker is connected; '+(model.attempts.limit-model.attempts.used)+' attempts remain reserved for explicitly requested work and source repairs, subject to free-route checks.',action:'Open Ask ROVOR',href:'#workspace=ai'};
  if(model.queued>0){const first=model.queuedJobs?.[0];return {title:'Tasks queued',detail:first?first.employee+' · '+first.title+(model.queuedJobs.length>1?' · '+(model.queuedJobs.length-1)+' more queued jobs':'')+'. Waiting for the worker and free-route checks.':'Waiting for the worker and provider admission checks.',action:'Inspect queue'};}
  if(model.reviews>0)return {title:'Results ready for review',detail:'Actual results are available to inspect. Give new public-safe instructions in Ask ROVOR; intake still checks authorization and capacity.',action:reviewAction};
  return {title:'No tasks running',detail:'Workforce authorized, no tasks queued. Describe an outcome in Ask ROVOR; free-route checks apply.',action:'Open Ask ROVOR',href:'#workspace=ai'};
 }
 /** Match the authoritative owner endpoint and independent D1 readback. */
+// The owner sees real status and finished deliverables, never the internal
+// review queue as an instruction. Keep workforceNext's technical readback
+// available for the separately scoped developer surface.
+export function ownerWorkforceNext(model){
+ const n=workforceNext(model),work={href:'#workspace=work',action:'Open workforce'};
+ if(!model)return {...n,...work};
+ if(model.unknownJobs?.length)return {title:'Execution outcome unconfirmed',detail:'The existing attempt is preserved. No result or retry is assumed; internal recovery is a workforce responsibility.',...work};
+ if(n.title==='Review queue full')return {title:'Internal quality checks waiting',detail:'The recorded internal review capacity is full. The workforce must resolve it; no owner code review is requested.',...work};
+ if(n.title==='Results ready for review')return {title:'Results recorded',detail:'Walter handles technical review and corrections. Browse verified deliverables when available, or describe the next outcome.',action:'Open files',href:'#workspace=files'};
+ if(n.action==='Open START / STOP'||/^Review [0-9]+ results?$/.test(n.action))return {...n,detail:model.enabled?'Technical decisions stay with the workforce.':'STOP is active. Check the existing authorization status and controls.',...work};
+ if(n.title==='Reviewed source waiting for publication')return {title:'Change awaiting publication',detail:'The workforce handles the remaining checks. Live publication has not yet been verified.'+(Number.isSafeInteger(model.nativeWriter?.next_at)?' The next available writer slot is '+time(model.nativeWriter.next_at)+'.':'')+'',...work};
+ return {...n,...(n.href?.startsWith('#workspace=')?{}:work)};
+}
 export function confirmedWorkforceControl(action,saved,check,now=Date.now()){
  if(!workforceEvidence(check,now))return false;
  if(action==='stop')return saved?.enabled===false&&check.enabled===false&&check.recurring_execution_authorized===false;
@@ -274,7 +287,7 @@ export function mountChatActions({doc,win,root,make,button,time,readWorkforce,re
    const model=workforceEvidence(await readWorkforce(ctl.signal),now());
    if(reportRead!==ctl||!report.open)return;
    if(!model||ctl.signal.aborted)throw Error('unavailable');
-   const next=workforceNext(model),box=make(doc,'div','rw-ledger');
+   const next=ownerWorkforceNext(model),box=make(doc,'div','rw-ledger');
    renderLedger(box,model);
    reportBody.replaceChildren(make(doc,'strong','',next.title),make(doc,'p','rw-muted',next.detail),box,
     make(doc,'small','rw-source','Private HUD · '+time(model.observedAt)+' · No model call'));
@@ -286,10 +299,14 @@ export function mountChatActions({doc,win,root,make,button,time,readWorkforce,re
   if(action==='report')void openReport();
   else if(action==='work'){if(role&&!roles.includes(role))return false;openAssignment(role);}
   else if(action==='github-edit'){
-   // Retain the unsent request locally. Source selection and approval happen
-   // in the existing review desk, with no model or GitHub write on navigation.
-   if(typeof role==='string'&&role.trim()&&role.length<=500)try{win.sessionStorage.setItem('rovor_github_edit_draft',role);}catch{}
-   win.location.assign('/workforce-review.html#patch-preparation');
+   // The owner can give a natural-language outcome, not choose a patch
+   // packet or inspect code. The existing Ask ROVOR intake checks authority.
+   navigate('ai');
+   const input=root.querySelector('#rvc form textarea');
+   if(input&&!input.disabled&&!input.value.trim()){
+    input.value='Edit GitHub: '+(typeof role==='string'&&role.trim()&&role.length<=500?role:'');
+    input.dispatchEvent(new win.Event('input',{bubbles:true}));input.focus({preventScroll:true});
+   }
   }
   else if(action==='github'){navigate('system');showSystem('developer');}
   else if(action==='network')navigate('network');

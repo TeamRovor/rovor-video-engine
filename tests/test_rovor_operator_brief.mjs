@@ -29,7 +29,7 @@ test('decision questions use two private reads, no catalog, model, or dispatch',
  for(const q of ['What’s next?','What needs my attention?','Give me an executive briefing','What is blocking us?']){
   const {ask,paths}=fixture(),r=await ask(q);
   assert.deepEqual(paths,['/api/hud/workforce/status','/api/hud/projects']);
-  assert.match(r.brief,/13 results await review/);assert.match(r.brief,/24 of 24/);
+  assert.doesNotMatch(r.brief,/13 results await review|owner review|review queue/);assert.match(r.brief,/24 of 24/);
   assert.match(r.brief,/Next eligible/);assert.match(r.brief,/Prepare launch · 1\/3/);
   assert.doesNotMatch(r.brief,/Archived|New draft|will start/);assert.equal(r.links[0].href,'/#workspace=projects');
  }
@@ -50,6 +50,10 @@ test('partial or stale data cannot masquerade as a new verified state or promise
  assert.doesNotMatch((await ask("What's next?")).brief,/Next eligible/);
  workforce.admission.background_attempts=6;workforce.admission.priority_reserve_active=false;
  assert.doesNotMatch((await ask("What's next?")).brief,/Background work/);
+ workforce.admission={...workforce.admission,provider_limited:true,rolling_day_attempts:960,rolling_day_limit:1000000,background_attempts:900,background_attempt_limit:1000000,priority_reserve_active:false};
+ const providerOnly=await ask("What's next?");
+ assert.doesNotMatch(providerOnly.brief,/Background work has used|Next eligible|reserve|960 of|1000000/);
+ assert.doesNotMatch(providerOnly.text,/960 \/ 1000000|remain reserved/);
  workforce.admission.observed_at=now-600000;
  assert.equal((await ask("What's next?")).unavailable,true);
 });

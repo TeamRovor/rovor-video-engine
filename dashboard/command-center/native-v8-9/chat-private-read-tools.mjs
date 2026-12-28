@@ -2,8 +2,8 @@
 // provider credentials, new authority or arbitrary destinations. Isolated
 // from the large chat shell to keep its reviewed-source size bound intact.
 import * as quotaAtlas from './mission-atlas.mjs';
-import {validArtworkProvenance,artworkStatus} from './operator-workspace.mjs';
-import {workforceEvidence,workforceNext} from './workforce-job-detail.mjs';
+import {validArtworkProvenance,artworkStatus,ownerTechnicalRecord} from './operator-workspace.mjs';
+import {workforceEvidence,ownerWorkforceNext} from './workforce-job-detail.mjs';
 const groundedTime=(v,now)=>Number.isSafeInteger(v)&&v>0&&v<=now+60000;
 const groundedRecent=(v,now,age=300000)=>groundedTime(v,now)&&now-v<=age;
 const groundedText=(v,limit=120)=>typeof v==='string'?v.trim().replace(/[\u0000-\u001f\u007f]/g,' ').slice(0,limit):'';
@@ -123,12 +123,12 @@ async function previousPrivateReply(previous,get,now){
     const a=data?.admission;
     if(data?.source!=='existing_cloudflare_hud_gemini_workforce'||data.mac_required!==false||typeof data.enabled!=='boolean'||
        a?.source!=='read_only_private_D1'||!groundedRecent(a.observed_at,now)||
-       !['queued_jobs','running_or_uncertain','pending_reviews','rolling_day_attempts','rolling_day_limit'].every(k=>groundedCount(a[k])!==null)||!Array.isArray(data.items))
+       !['queued_jobs','running_or_uncertain','pending_reviews','rolling_day_attempts'].every(k=>groundedCount(a[k])!==null)||a.provider_limited!==true&&groundedCount(a.rolling_day_limit)===null||!Array.isArray(data.items))
       throw Error('workforce_snapshot_unavailable');
     const h=data.hosted_presence;
     const online=h?.source==='authenticated_private_hosted_policy'&&h.contact_fresh===true&&groundedRecent(h.last_contact_at,now,120000);
     const rows=data.items.filter(r=>r&&groundedText(r.title)&&groundedText(r.employee)&&(!intent.employee||r.employee===intent.employee));
-    const labels={queued:'Queued',running:'Running',uncertain:'Outcome uncertain',needs_review:'Needs review',succeeded:'Succeeded',failed:'Failed',cancelled:'Cancelled'};
+    const labels={queued:'Queued',running:'Running',uncertain:'Outcome uncertain',needs_review:'Saved · internal checks',succeeded:'Succeeded',failed:'Failed',cancelled:'Cancelled'};
     if(intent.roster===true){
       const roster=data.roster;
       if(!Array.isArray(roster)||roster.length!==8||new Set(roster.map(x=>x.name)).size!==8||roster.some(x=>!groundedText(x.name)||!groundedText(x.role)))throw Error('workforce_roster_unavailable');
@@ -141,12 +141,12 @@ async function previousPrivateReply(previous,get,now){
     const shown=rows.slice().sort((a,b)=>order(a)-order(b)||(Number(b.created_at)||0)-(Number(a.created_at)||0)).slice(0,5);
     const summary=[data.enabled?'Workforce dispatch is enabled.':'Workforce dispatch is stopped.',
       online?'Hosted worker contact is current.':'Current hosted worker contact is not verified.',
-      'Jobs: '+a.queued_jobs+' queued, '+a.running_or_uncertain+' running or uncertain, '+a.pending_reviews+' awaiting review.',
-      'Attempts in the rolling day: '+a.rolling_day_attempts+' / '+a.rolling_day_limit+'.'];
+      'Jobs: '+a.queued_jobs+' queued, '+a.running_or_uncertain+' running or uncertain.',
+      a.provider_limited===true?'Attempts in the rolling day: '+a.rolling_day_attempts+' · governed by verified free provider availability.':'Attempts in the rolling day: '+a.rolling_day_attempts+' / '+a.rolling_day_limit+'.'];
     let diagnosis=null;const waiting=[];
     if(intent.diagnose===true){
       const model=workforceEvidence(data,now);if(!model)throw Error('workforce_snapshot_unavailable');
-      const next=workforceNext(model);diagnosis=next.title+'. '+next.detail;summary.unshift(diagnosis);
+      const next=ownerWorkforceNext(model);diagnosis=next.title+'. '+next.detail;summary.unshift(diagnosis);
     }
 
     if(data.enabled&&Number.isSafeInteger(a.source_requests_waiting)&&a.source_requests_waiting>0&&a.source_requests_waiting<=12&&
@@ -158,13 +158,13 @@ async function previousPrivateReply(previous,get,now){
       {waiting.push(a.typed_requests_waiting+' saved written assignment'+(a.typed_requests_waiting===1?'':'s'));
       summary.push(a.typed_requests_waiting+' written assignment'+(a.typed_requests_waiting===1?' is':'s are')+' saved for automatic worker pickup.');}
 
-    if(data.enabled&&online&&a.priority_reserve_active===true&&Number.isSafeInteger(a.background_attempt_limit)&&a.background_attempt_limit>0&&
+    if(a.provider_limited!==true&&data.enabled&&online&&a.priority_reserve_active===true&&Number.isSafeInteger(a.background_attempt_limit)&&a.background_attempt_limit>0&&
        a.rolling_day_attempts>=a.background_attempt_limit&&a.rolling_day_attempts<a.rolling_day_limit&&a.priority_queued_jobs===0&&
        !(a.source_requests_waiting>0)&&Number.isSafeInteger(a.earliest_background_slot_at)&&a.earliest_background_slot_at>a.observed_at&&a.earliest_background_slot_at<=a.observed_at+86400001)
       summary.push('Routine discovery next eligible '+new Date(a.earliest_background_slot_at).toLocaleString()+'. '+(a.rolling_day_limit-a.rolling_day_attempts)+' attempts remain reserved for requested work and source repairs; actual free-route checks still apply.');
 
     const used=groundedCount(a.background_attempts),limit=groundedCount(a.background_attempt_limit);
-    const bounded=used!==null&&limit>0&&used<=a.rolling_day_attempts&&limit<=a.rolling_day_limit;
+    const bounded=a.provider_limited!==true&&used!==null&&limit>0&&used<=a.rolling_day_attempts&&limit<=a.rolling_day_limit;
     const routineFull=bounded&&used>=limit;
     const slot=a.earliest_background_slot_at;
     const nextWindow=Number.isSafeInteger(slot)&&slot>Math.max(now,a.observed_at)&&slot<=a.observed_at+86400001;
@@ -175,24 +175,24 @@ async function previousPrivateReply(previous,get,now){
     if(intent.employee)summary.push(intent.employee+' — '+(shown.length?'recent recorded work:':'no work returned in this recent ledger.'));
     else if(shown.length)summary.push('Recent recorded work:');
     const rowSummary=r=>{
-      const verdict=r.applied_commit?'Applied on main':r.superseded_commit?'Independently superseded':r.native_source_resolution?'Not applied; other work can continue':r.state==='needs_review'&&r.human_review==='passed'?'Human review passed':r.state==='needs_review'&&r.human_review==='failed'?'Human review failed':r.state==='needs_review'&&r.walter_verdict==='walter_accepted'?'Walter reviewed':labels[r.state]||'State unverified';
+      const verdict=r.applied_commit?'Applied on main':r.superseded_commit?'Independently superseded':r.native_source_resolution?'Not applied; other work can continue':r.state==='needs_review'&&r.human_review==='passed'?'Accepted result':r.state==='needs_review'&&r.human_review==='failed'?'Not accepted':r.state==='needs_review'&&r.walter_verdict==='walter_accepted'?'Walter reviewed':labels[r.state]||'State unverified';
       return groundedText(r.employee)+': '+groundedText(r.title)+' — '+verdict+'.';
     };
     for(const r of shown)summary.push('• '+rowSummary(r));
     summary.push('Read from the private workforce ledger at '+groundedStamp(a.observed_at)+'.');
     const text=summary.join('\n');if(!view)return text;
-    const jobs=a.queued_jobs+' queued, '+a.running_or_uncertain+' running or uncertain, '+a.pending_reviews+' awaiting review.';
+    const jobs=a.queued_jobs+' queued, '+a.running_or_uncertain+' running or uncertain.';
     const contact=online?'worker connected':'worker contact unverified';
     const header=(data.enabled?'Workforce enabled':'STOP active')+'; '+contact+'. '+jobs;
     const queueBrief=a.running_or_uncertain===0?(a.queued_jobs?'No employee assignment is running. '+a.queued_jobs+' waiting.':'No employee assignment is running or queued.'):a.running_or_uncertain+' assignment'+(a.running_or_uncertain===1?' is':'s are')+' running or awaiting confirmation'+(a.queued_jobs?'; '+a.queued_jobs+' waiting':'')+'.';
     const supervisor=data.supervisor,supervisorBrief=supervisor?.source==='walter_internal_supervisor'&&['accepted','needs_revision','reviewing','unconfirmed'].every(k=>groundedCount(supervisor[k])!==null)?' Walter: '+supervisor.accepted+' accepted, '+supervisor.reviewing+' in review, '+supervisor.needs_revision+' for internal correction.':'';
-    const overviewHeader=(!data.enabled?'STOP is active. ':!online?'Worker contact is unverified. ':'')+queueBrief+(a.pending_reviews?' '+a.pending_reviews+' results await review.':'')+supervisorBrief+(capacity?' '+capacity:'');
+    const overviewHeader=(!data.enabled?'STOP is active. ':!online?'Worker contact is unverified. ':'')+queueBrief+supervisorBrief+(capacity?' '+capacity:'');
     const latest=shown[0],active=shown.find(r=>['running','queued','uncertain'].includes(r.state));
     let brief;
     if(intent.employee){
       brief=[diagnosis||(!latest?'No recent recorded assignment for '+intent.employee+' in this ledger.':(active?'Current recorded assignment: ':'Latest recorded assignment: ')+rowSummary(active||latest)),diagnosis&&latest?rowSummary(active||latest):null,(!online||!data.enabled)?header:null].filter(Boolean);
     }else brief=[intent.kind==='overview'?overviewHeader:header,diagnosis|| (waiting.length?waiting.join(' and ')+' waiting for pickup.':latest?(active?'Current: ':'Latest recorded: ')+rowSummary(active||latest):null)].filter(Boolean);
-        const result=[...rows].sort((a,b)=>(Number(b.finished_at)||0)-(Number(a.finished_at)||0)).find(r=>r.state==='needs_review'&&r.human_review!=='failed'&&r.error_code!=='native_tool_call_recorded'&&/^[a-z0-9][a-z0-9-]{0,149}$/.test(r.id||'')&&/^[a-f0-9]{64}$/.test(r.output_sha256||''));
+        const result=[...rows].sort((a,b)=>(Number(b.finished_at)||0)-(Number(a.finished_at)||0)).find(r=>r.state==='needs_review'&&r.human_review!=='failed'&&!ownerTechnicalRecord(r)&&r.error_code!=='native_tool_call_recorded'&&/^[a-z0-9][a-z0-9-]{0,149}$/.test(r.id||'')&&/^[a-f0-9]{64}$/.test(r.output_sha256||''));
     const picked=active||latest,reference=workReference(picked&&brief.some(line=>line.includes(rowSummary(picked)))?picked:null,a.observed_at);
     if(reference.job){const index=brief.findIndex(line=>line.includes(rowSummary(picked)));brief[index]+=' '+describedTime(reference);}
     return {text,brief:brief.join('\n'),reference,...(result?{links:[{label:groundedText(result.title),href:'/api/hud/workforce/artifact/'+result.id+'/'+result.output_sha256}]}:{})};
@@ -219,7 +219,7 @@ async function previousPrivateReply(previous,get,now){
      .sort((a,b)=>rank[a.priority]-rank[b.priority])[0];
     const done=groundedCount(focus?.milestones_done),total=groundedCount(focus?.milestones_total);
     const focusLine=focus?(focus.priority==='high'?'High priority':'Open project')+' · '+groundedText(focus.title,70)+
-     (focus.stage==='review'?' awaits review':focus.stage==='quality'?' is in quality checks':'')+
+     (focus.stage==='review'?' awaits feedback':focus.stage==='quality'?' is in quality checks':'')+
      (done!==null&&total>0&&done<=total?' · '+done+'/'+total+' milestones complete':'')+'.':null;
     return {text,brief,focusLine};
   }
@@ -376,7 +376,8 @@ export async function groundedFiles(data,intent={},now=Date.now(),fetcher=fetch,
  if(candidates.some(f=>!fileId.test(f?.id||'')||!artHash.test(f.output_sha256||'')||!fileText(f.title)||!fileText(f.employee))||new Set(candidates.map(f=>f.id)).size!==candidates.length)throw Error('files_snapshot_invalid');
  const handoffs={Jesse:'Draft a reusable 2D animation rig and timing handoff',Gale:'Draft a reusable Blender scene and asset delivery manifest'};
  if(intent.handoff&&(!employee||!Object.hasOwn(handoffs,employee)))throw Error('invalid_handoff');
- const rows=intent.handoff?candidates.filter(f=>f.title===handoffs[employee]):candidates;
+ const safe=candidates.filter(f=>!ownerTechnicalRecord(f)&&f.human_review!=='failed');
+ const rows=intent.handoff?safe.filter(f=>f.title===handoffs[employee]):safe;
  if(intent.handoff&&!rows.length)return {text:'No matching handoff from '+employee+' was found in the latest saved files. No file was validated.',links:[],unavailable:true};
  if(!rows.length)return {text:employee?'No saved deliverables for '+employee+' were returned by the private file index.':'No saved workforce deliverables were returned by the private file index.',links:[]};
  const pythonFile=f=>['csv','html','svg'].includes(f.artifact_type)&&/^gc-native-python-[a-f0-9]{32}$/.test(f.id)&&f.bytes<=22000;
@@ -386,7 +387,7 @@ export async function groundedFiles(data,intent={},now=Date.now(),fetcher=fetch,
   return [{label:fileText(f.title),href},...(pythonFile(f)&&f.artifact_type==='html'?[{label:'Open private preview',href:href.replace('/python-file/','/python-preview/')}]:[])];
  });
  const lines=[employee?'Latest saved deliverables from '+employee+':':'Latest saved workforce deliverables:'];
- for(const f of shown)lines.push('• '+fileText(f.title)+' — '+fileText(f.employee)+(pythonFile(f)?' · verified editable file':['passed','failed','not_recorded'].includes(f.human_review)?' · '+({passed:'owner review passed',failed:'owner review failed',not_recorded:'owner review not recorded'})[f.human_review]:'')+'.');
+ for(const f of shown)lines.push('• '+fileText(f.title)+' — '+fileText(f.employee)+(pythonFile(f)?' · verified editable file':['passed','failed','not_recorded'].includes(f.human_review)?' · '+({passed:'accepted result',failed:'not accepted',not_recorded:'saved result'})[f.human_review]:'')+'.');
  if(data.next)lines.push('More records are available in Files.');
  if(intent.preview===true){
   const first=shown[0];
@@ -449,19 +450,21 @@ export function watchTypedWorkReceipt(id,container,statusLine,isVisible,fetcher=
    else{
     if(!/^gc-chat-task-[a-f0-9]{40}$/.test(r.job_id||'')||!['queued','running','uncertain','needs_review','succeeded','failed'].includes(r.job_state))throw Error('work_status_unverified');
     statusLine.textContent=r.employee+' · '+({queued:'assigned, waiting for worker',running:'working',uncertain:'execution outcome unconfirmed',needs_review:'written result saved',succeeded:'completed',failed:'assignment ended without confirmed result'})[r.job_state];
-    if(!jobLink){jobLink=container.ownerDocument.createElement('a');jobLink.className='rvc-copy';jobLink.textContent='Open assignment and result';container.append(jobLink);}
-    jobLink.href='/workforce-review.html#job-'+r.job_id;
+    if(!jobLink){jobLink=container.ownerDocument.createElement('a');jobLink.className='rvc-copy';jobLink.textContent='Open workforce';container.append(jobLink);}
+    jobLink.href='/#workspace=work';jobLink.dataset.jobId=r.job_id;
     if(r.job_state==='needs_review'){
      const result=await verifiedTypedWorkResult(r,id);
      if(!result){statusLine.textContent=r.employee+' · written result not independently verified';return;}
      if(!container.isConnected)return;
+     // A technical proposal is an internal record, not a finished file.
+     if(result.human_review==='failed'||r.employee==='Mike'&&/(?:^|\n)\s*(?:diff --git |@@ |```(?:js|javascript|ts|typescript|python|css|html|json|bash|sh|sql|diff)\b)/i.test(result.text)){statusLine.textContent='Technical result recorded · Walter handles verification and corrections.';return;}
      const doc=container.ownerDocument,header=doc.createElement('strong'),body=doc.createElement('div'),copy=doc.createElement('button');
      header.textContent=r.employee+' · verified written result · '+result.provider+'/'+result.actual_model+' · $0';
      body.className='rvc-message-body';body.style.whiteSpace='pre-wrap';body.style.overflowWrap='anywhere';
      if(render)render(body,result.text);else body.textContent=result.text;
      copy.className='rvc-copy';copy.type='button';copy.textContent='Copy written result';
      copy.onclick=async()=>{try{await navigator.clipboard.writeText(result.text);copy.textContent='Copied';}catch{copy.textContent='Copy unavailable';}};
-     statusLine.textContent=result.human_review==='failed'?'Saved result · marked rejected':'Saved original written result · no publication claimed';
+     statusLine.textContent='Saved original written result · no publication claimed';
      container.append(header,body,copy);return;
     }
     if(['succeeded','failed','uncertain'].includes(r.job_state))return;
@@ -595,7 +598,7 @@ export function workSubmissionReceipt(r,source){
   if(r.employee!=='Mike'||r.deliverable!=='source_patch'||!request||r.github_written!==false)return null;
   if(r.state==='queued'&&/^gc-(?:patch-src|native-src)-[a-f0-9]{40}$/.test(r.job_id||'')){
    const draft=r.draft_exists===true&&r.patch_state==='opened'&&Number.isSafeInteger(r.pr_number)&&r.pr_number>0;
-   return out(draft?(r.deployment_verified===true?'This exact change is already deployed. Open its verified GitHub change below.':'This request already has a GitHub change. Follow the verified release status below.'):r.reused_existing_request===true?'This exact request is already assigned. Follow the same cloud work here; no duplicate task was created.':r.job_id.startsWith('gc-native-src-')?'Assigned to Mike. He’ll handle the code change.':'Assigned to Mike. He’ll handle the code change.',r.job_id,request);
+   return out(draft?(r.deployment_verified===true?'This exact change is already deployed. Open the updated HUD.':'This request already has a saved change. The workforce will handle publication and report its status.'):r.reused_existing_request===true?'This exact request is already assigned. Follow the same cloud work here; no duplicate task was created.':r.job_id.startsWith('gc-native-src-')?'Assigned to Mike. He’ll handle the code change.':'Assigned to Mike. He’ll handle the code change.',r.job_id,request);
   }
   if(r.state==='waiting'&&r.job_id===null)return out(r.reused_existing_request===true?'This identical request is already waiting in the cloud queue. Follow its progress here.':'Your instruction is saved in the cloud. Mike will pick it up automatically.',null,request);
   if(['blocked','expired'].includes(r.state)&&(r.job_id===null||/^gc-(?:patch-src|native-src)-[a-f0-9]{40}$/.test(r.job_id||''))){
@@ -665,16 +668,14 @@ export async function readSourceStatuses(ids,fetcher=fetch){
  }));
  if(rows.some(r=>!r))throw Error('request_status_unavailable');
  const links=[];
- for(const r of rows){
-  if(r.job)links.push({label:'Open assignment',href:'/workforce-review.html#job-'+r.job});
-  if(r.pr)links.push({label:'Open GitHub change #'+r.pr,href:'https://github.com/TeamRovor/rovor-video-engine/pull/'+r.pr});
- }
+ if(rows.some(r=>r.job))links.push({label:'Workforce',href:'/#workspace=work'});
+ if(rows.some(r=>r.live))links.push({label:'Open updated HUD',href:'/#workspace=overview'});
  return {text:rows.map((r,i)=>(ids.length>1?'Change '+(i+1)+': ':'')+r.text+'. '+(r.live?'This verifies publication, not just a proposed patch.':'No confirmed live change yet.')).join('\n'),links};
 }
 export function watchSourceRequest(id,container,statusLine,visible,job=null,prefix=''){
  let attempts=0,jobLink=null,prLink=null;
  const link=(label,href)=>{const a=container.ownerDocument.createElement('a');a.className='rvc-copy';a.textContent=label;a.href=href;container.append(a);return a;};
- if(/^gc-(?:patch-src|native-src)-[a-f0-9]{40}$/.test(job||''))jobLink=link('Follow this assignment','/workforce-review.html#job-'+job);
+ if(/^gc-(?:patch-src|native-src)-[a-f0-9]{40}$/.test(job||'')){jobLink=link('Open workforce','/#workspace=work');jobLink.dataset.jobId=job;}
  const read=async()=>{
   if(!container.isConnected&&attempts>0)return;
   if(attempts>0&&!visible()){setTimeout(read,60000);return;}
@@ -684,9 +685,9 @@ export function watchSourceRequest(id,container,statusLine,visible,job=null,pref
    const evidence=r.ok?sourceStatusReceipt(await r.json(),id):null;
    if(!evidence)throw Error('request_status_unavailable');
    statusLine.textContent=prefix+evidence.text;
-   if(evidence.job){if(!jobLink)jobLink=link('Follow this assignment','/workforce-review.html#job-'+evidence.job);jobLink.href='/workforce-review.html#job-'+evidence.job;}
+   if(evidence.job){if(!jobLink)jobLink=link('Open workforce','/#workspace=work');jobLink.dataset.jobId=evidence.job;}
    else if(jobLink){jobLink.remove();jobLink=null;}
-   if(evidence.pr){if(!prLink){prLink=link('Open GitHub change','https://github.com/TeamRovor/rovor-video-engine/pull/'+evidence.pr);prLink.target='_blank';prLink.rel='noopener noreferrer';}prLink.href='https://github.com/TeamRovor/rovor-video-engine/pull/'+evidence.pr;prLink.textContent='Open GitHub change #'+evidence.pr;}
+   if(evidence.live){if(!prLink)prLink=link('Open updated HUD','/#workspace=overview');}
    else if(prLink){prLink.remove();prLink=null;}
    if(evidence.terminal)return;
   }catch{statusLine.textContent=prefix+'Saved request · current status unavailable';}

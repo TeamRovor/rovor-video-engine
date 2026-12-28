@@ -559,7 +559,7 @@ async function main(){
       assert.equal(await evaluate('return location.hash'),"#workspace=overview");
       assert.equal(submits,0,'native browser navigation cannot send inference');
     }
-    assert.equal(await evaluate('return document.querySelector(".rw-attention h2").textContent'),"Review queue full");
+    assert.equal(await evaluate('return document.querySelector(".rw-attention h2").textContent'),"Internal quality checks waiting");
     assert.equal(await evaluate('return document.querySelector(".rw-heading h1").textContent'),"Command Center");
     assert(await evaluate('return document.querySelector(".rw-readout").textContent.includes("Connected") && document.querySelector(".rw-readout").textContent.includes("Account limits verified")'));
     assert(await evaluate('const t=[...document.querySelectorAll(".rw-readout .rw-metric")].find(x=>x.textContent.includes("Selectable models"));return t?.querySelector("strong")?.textContent==="Paused"'),'home explicitly distinguishes STOP and model readiness from account limits');
@@ -583,11 +583,11 @@ async function main(){
     assert(mobile?placement.stacked:placement.alongside,'work panel stacks on phones and occupies its own column on desktop');
     assert.equal(await evaluate('return document.querySelectorAll(".rd-pulse button").length'),3);
     assert(await evaluate('const stage=document.querySelector(".rd-stage").getBoundingClientRect();return [...document.querySelectorAll(".rd-pulse button")].every(b=>{const r=b.getBoundingClientRect();return r.width>=64&&r.height>=44&&r.left>=stage.left-1&&r.right<=stage.right+1&&r.bottom<=stage.bottom+1})'),'all three live workload counters are visible within the dashboard');
-    assert.equal(await evaluate('return document.querySelector(".rd-counter:last-child strong").textContent'),'3');
+    assert.equal(await evaluate('return document.querySelector(".rd-counter:last-child strong").textContent'),'1');
 
-    assert.equal(await evaluate('return document.querySelector(".rw-attention a").textContent'),"Review 3 results →");
-    assert.equal(await evaluate('return document.querySelector(".rw-attention a").getAttribute("href")'),"/workforce-review.html");
-    assert(await evaluate('return [...document.querySelectorAll(".rw-attention a")].some(a=>a.getAttribute("href")==="/workforce-review.html#first-pr"&&a.textContent.includes("Advanced source tools"))'));
+    assert.equal(await evaluate('return document.querySelector(".rw-attention a").textContent'),"Open workforce →");
+    assert.equal(await evaluate('return document.querySelector(".rw-attention a").getAttribute("href")'),"#workspace=work");
+    assert(await evaluate('return !document.querySelector(".rw-attention a[href*=workforce-review]")'));
     assert(await evaluate('return document.querySelector(".rw-attention .rw-contact").textContent.includes("Hosted worker connected")'));
     assert(await evaluate('return document.querySelector(".rw-attention").textContent.includes("7 / 24 workforce attempts in the last 24 hours")'),'native attempt budget is measured, separate from provider quota');
     assert.equal(await evaluate('return document.querySelector("#hud")'),null);
@@ -602,15 +602,12 @@ async function main(){
     assert(await evaluate('return document.querySelector(".rw-toolbar-status").textContent.includes("Usage reports · 1/9")'));
     if(width===320){
       await evaluate('document.querySelector(".rw-attention a").click();return true');
-      assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),"activity");
-      assert.equal(await evaluate('return document.querySelector("[data-view-section=activity] .rw-job-filter").value'),"review");
-      assert(await evaluate('return document.querySelector("[data-view-section=activity]").innerText.includes("Open complete review desk")'));
-      assert(await evaluate('return document.querySelector("[data-view-section=activity]").innerText.includes("3 awaiting decisions in the ledger")'));
+      assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),"work");
+      assert(await evaluate('return !document.querySelector("[data-view-section=work] .rw-advanced-source")&&!document.querySelector("[data-view-section=activity] a[href*=workforce-review]")'),'ordinary owner screens contain no technical review desk');
       await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("overview");return true');
-      await evaluate('const b=[...document.querySelectorAll(".rw-quick")].find(x=>x.querySelector("strong")?.textContent==="Review output");b.click();return true');
-      assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),"activity");
-      assert.equal(await evaluate('return document.querySelector("[data-view-section=activity] .rw-job-filter").value'),"review");
-      await evaluate('const f=document.querySelector("[data-view-section=activity] .rw-job-filter");f.value="all";f.dispatchEvent(new Event("change",{bubbles:true}));window.ROVOR_OPERATOR_WORKSPACE.navigate("overview");return true');
+      await evaluate('const b=[...document.querySelectorAll(".rw-quick")].find(x=>x.querySelector("strong")?.textContent==="View results");b.click();return true');
+      assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),"files");
+      await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("overview");return true');
       ownerSessionValid=false;const accessReads=ownerSessionReads;
       await evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
       await waitFor(()=>ownerSessionReads>accessReads,'normal-key browser session checked without admin authorization');
@@ -621,38 +618,9 @@ async function main(){
       assert.equal(canonicalSubmissions,0);assert.equal(typedWorkSubmissions,0);assert.equal(submits,0);
       await evaluate('const box=document.querySelector("#rvc form textarea");box.value="Keep this unsent draft";box.dispatchEvent(new Event("input"));window.ROVOR_OPERATOR_WORKSPACE.navigate("overview");[...document.querySelectorAll(".rw-quick")].find(x=>x.querySelector("strong")?.textContent==="Describe work").click();return true');
       assert.equal(await evaluate('return document.querySelector("#rvc form textarea").value'),'Keep this unsent draft','assignment shortcut does not overwrite a real draft');
-      await evaluate('const box=document.querySelector("#rvc form textarea");box.value="";box.dispatchEvent(new Event("input"));window.ROVOR_OPERATOR_WORKSPACE.navigate("work");document.querySelector(".rw-advanced-source").open=true;[...document.querySelectorAll(".rw-advanced-source button")].find(b=>b.textContent==="Review exact repository tasks").click();return true');
-      await waitFor(()=>evaluate('return document.querySelector(".rw-assign-dialog")?.open&&document.querySelector(".rw-assign-choice")'),'explicit advanced exact-source chooser remains available');
-      await evaluate('document.querySelector(".rw-assign-choice").click();document.querySelector(".rw-assign-consent input").click();return true');
-      assert(await evaluate('return document.querySelector(".rw-assign-dialog .rw-source-excerpt").textContent.includes("Review only the supplied public source")'));
-      assert(await evaluate('return [...document.querySelectorAll(".rw-assign-detail button")].find(b=>b.textContent==="Queue task").disabled'));
-      assert.equal(canonicalSubmissions,0,'STOP forbids submission');
-      canonicalEnabled=true;
-      await evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
-      await waitFor(()=>evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return document.querySelector(".rw-ledger-state")?.textContent.includes("Dispatch enabled")'),'native assignment capacity state');
-      await evaluate('[...document.querySelectorAll(".rw-assign-dialog button")].find(b=>b.textContent==="Reload tasks").click();return true');
-      await waitFor(()=>evaluate('return !!document.querySelector(".rw-assign-choice")'),'ready reviewed task choices');
-      await evaluate('document.querySelector(".rw-assign-choice").click();return true');
-      assert(await evaluate('return [...document.querySelectorAll(".rw-assign-detail button")].find(b=>b.textContent==="Queue task").disabled'));
-      await evaluate('document.querySelector(".rw-assign-consent input").click();return true');
-      await waitFor(()=>evaluate('return ![...document.querySelectorAll(".rw-assign-detail button")].find(b=>b.textContent==="Queue task").disabled'),'explicit consent and ready state');
-      await evaluate('[...document.querySelectorAll(".rw-assign-detail button")].find(b=>b.textContent==="Queue task").click();return true');
-      await waitFor(()=>evaluate('return document.querySelector(".rw-assign-dialog").textContent.includes("queued. The cloud worker")'),'exact queued task receipt');
-      assert.equal(canonicalSubmissions,1);assert.equal(submits,0);
-      await evaluate('[...document.querySelectorAll(".rw-assign-dialog button")].find(b=>b.textContent==="Close").click();return true');
-      batchFixtureMode=true;
-      await evaluate('document.querySelector(".rw-advanced-source").open=true;[...document.querySelectorAll(".rw-advanced-source button")].find(b=>b.textContent==="Review exact repository tasks").click();return true');
-      await waitFor(()=>evaluate('return document.querySelectorAll(".rw-assign-choice").length===2'),'advanced batch eligible public task chooser');
-      await evaluate('document.querySelectorAll(".rw-assign-choice")[0].click();document.querySelector(".rw-assign-detail .rw-assign-consent input").click();[...document.querySelectorAll(".rw-assign-detail button")].find(b=>b.textContent==="Add reviewed task to batch").click();return true');
-      assert.equal(batchSubmissions,0,'reviewing and staging tasks does not queue');
-      await evaluate('document.querySelectorAll(".rw-assign-choice")[1].click();document.querySelector(".rw-assign-detail .rw-assign-consent input").click();[...document.querySelectorAll(".rw-assign-detail button")].find(b=>b.textContent==="Add reviewed task to batch").click();return true');
-      assert.equal(await evaluate('return document.querySelectorAll(".rw-assign-batch-rows .rw-tool-row").length'),2);
-      assert(await evaluate('return document.querySelector(".rw-assign-batch button.rw-primary").disabled'));
-      await evaluate('document.querySelector(".rw-assign-batch input").click();document.querySelector(".rw-assign-batch button.rw-primary").click();return true');
-      await waitFor(()=>evaluate('return document.querySelector(".rw-assign-dialog").textContent.includes("2 exact recorded assignments found in the durable ledger")'),'lost batch response recovered from exact durable records');
-      assert.equal(batchSubmissions,1);assert.equal(submits,0);
-      await evaluate('[...document.querySelectorAll(".rw-assign-dialog button")].find(b=>b.textContent==="Close").click();return true');
-      batchFixtureMode=false;
+      await evaluate('const box=document.querySelector("#rvc form textarea");box.value="";box.dispatchEvent(new Event("input"));window.ROVOR_OPERATOR_WORKSPACE.navigate("system");document.querySelector(".rw-workspace-switch button:last-child").click();return true');
+      assert(await evaluate('return !document.querySelector(".rw-advanced-source")&&!document.querySelector(".rw-source-review")&&!document.querySelector(".rw-shared-mission")&&!document.querySelector("[data-app=review]")'),'technical inspection is not available even in owner system mode');
+      assert.equal(canonicalSubmissions,0);assert.equal(batchSubmissions,0);
       canonicalEnabled=false;await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("overview");window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
       await waitFor(()=>evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return document.querySelector(".rw-ledger-state")?.textContent.includes("STOP active")'),'restore initial STOP state');
       assert(await evaluate('return document.querySelector(".rw-home-controls .rw-start-workforce").disabled'));
@@ -684,7 +652,7 @@ async function main(){
       ownerSessionValid=true;await evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
       controlReady=false;
       await evaluate('document.querySelector("[data-nav=overview]").click();window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
-      await waitFor(()=>evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return document.querySelector(".rw-attention h2").textContent==="Review queue full"'),'restored capacity state');
+      await waitFor(()=>evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return document.querySelector(".rw-attention h2").textContent==="Internal quality checks waiting"'),'restored capacity state');
 
     }
 
@@ -852,7 +820,7 @@ async function main(){
       await runAction('last report');
       await waitFor(()=>evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("rolling day")'),'actual queue report appears as local conversational response');
       await runAction('Why are my workers not working?');
-      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("Workforce dispatch is stopped")&&document.querySelector("#rvc-log").lastElementChild.textContent.includes("Review queue full")'),'natural inactivity question reports actual STOP and review capacity rather than generating an explanation');
+      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("Workforce dispatch is stopped")&&document.querySelector("#rvc-log").lastElementChild.textContent.includes("Internal quality checks waiting")'),'natural inactivity question reports actual STOP and review capacity rather than generating an explanation');
       assert.equal(submits,0);assert.equal(typedWorkSubmissions,0);
 
       // Exercise the portal form and click path using a local ZIP fixture only.
@@ -877,7 +845,7 @@ async function main(){
       assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),"ai");
       assert.equal(submits,0,'private reads and navigation do not send inference');
       await runAction('What changed in GitHub?');
-      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("Latest saved GitHub main-branch checkpoint")&&document.querySelector("#rvc-log").textContent.includes("hud-chat.js")&&[...document.querySelectorAll("#rvc-log a")].some(a=>a.href==="https://github.com/TeamRovor/rovor-video-engine/commit/"+"b".repeat(40))'),'natural GitHub checkpoint and exact commit link');
+      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("Latest saved GitHub main-branch checkpoint")&&document.querySelector("#rvc-log").textContent.includes("hud-chat.js")&&![...document.querySelectorAll("#rvc-log a")].some(a=>a.href.includes("/commit/"))'),'natural GitHub checkpoint without requiring source inspection');
       assert.equal(submits,0,'GitHub status does not send a model call');assert.equal(typedWorkSubmissions,0,'GitHub status does not assign a task');
       await runAction('How many Groq requests are left?');
       await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("16 / 20 left; 4 used")&&document.querySelector("#rvc-log").textContent.includes("2 replies, 90 input / 120 output tokens at $0")&&[...document.querySelectorAll("#rvc-log a")].some(a=>a.getAttribute("href")==="/usage?view=cloud")'),'natural exact provider allowance and usage link');
@@ -917,14 +885,14 @@ async function main(){
       assert.equal(submits,0);assert.equal(canonicalSubmissions,before);
       const roleRequest='Have Mike review the public HUD source';
       await runAction(roleRequest);
-      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("Your task is saved for Mike")&&!!document.querySelector("#rvc-log a[href*=gc-chat-task]")'),'typed request persists during unavailable capacity and automatically links canonical assignment without a picker');
+      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("Your task is saved for Mike")&&!!document.querySelector("#rvc-log a[data-job-id^=gc-chat-task][href*=workspace]")'),'typed request persists during unavailable capacity and automatically links canonical assignment without a picker');
       assert.equal(typedWorkSubmissions,1);assert.deepEqual(typedWorkPayload,{text:roleRequest,confirm:'assign_public_typed_work_v1'});
       assert.equal(await evaluate('return document.querySelector("#rvc textarea").value'),'', 'confirmed assignment clears the composer');
       assert.equal(canonicalSubmissions,before);assert.equal(submits,0);
       await evaluate('window.previousWorkNodes=Array.from(document.querySelector("#rvc-log").children);return true');
       const beforeLostWork=typedWorkSubmissions,beforeLookup=workLookupRequests;
       await runAction('Have Hank draft a public recovery checklist');
-      await waitFor(()=>evaluate('return !!document.querySelector("#rvc-log a[href$=gc-chat-task-"+("8".repeat(40))+"]")'),'lost work acknowledgement restores the exact canonical job automatically');
+      await waitFor(()=>evaluate('return !!document.querySelector("#rvc-log a[data-job-id=gc-chat-task-"+("8".repeat(40))+"]")'),'lost work acknowledgement restores the exact canonical job automatically');
       assert.equal(typedWorkSubmissions,beforeLostWork+1,'no duplicate work submission');
       assert(workLookupRequests>beforeLookup,'only the existing receipt was recovered');
       await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("Public recovery checklist:")&&document.querySelector("#rvc-log").textContent.includes("verified written result")'),'original verified written output appears directly in Ask ROVOR');
@@ -948,9 +916,8 @@ async function main(){
       await evaluate('document.querySelector("#rvc .rvc-workspace-options").open=true;document.querySelector("#rvc .rvc-review-link").click();return true');
       await waitFor(()=>evaluate('return document.querySelector(".rw-resource-grid").textContent.includes("48 MiB")&&document.querySelector(".rw-measured-value").textContent.includes("14 / 20")'),'leaving chat applies the latest actual worker and allowance readings');
       runtimeRss=41943040;usageRemaining=16;await evaluate('return window.ROVOR_OPERATOR_WORKSPACE.refresh().then(()=>true)');
-      assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),"activity");
-      assert.equal(await evaluate('return document.querySelector("[data-view-section=activity] .rw-job-filter").value'),"review");
-      await evaluate('const f=document.querySelector("[data-view-section=activity] .rw-job-filter");f.value="all";f.dispatchEvent(new Event("change",{bubbles:true}));window.ROVOR_OPERATOR_WORKSPACE.navigate("ai");return true');
+      assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),"files");
+      await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("ai");return true');
     }
 
     await waitFor(()=>evaluate('return Array.from(document.querySelectorAll("#rvc-model option")).some(o=>o.value==="openrouter/example:free")'),'hosted exact routes available');
@@ -1116,7 +1083,7 @@ async function main(){
     await evaluate('[...document.querySelectorAll(".rw-live-route")].find(b=>b.textContent==="mistral/owner-approved-test-route").click();return true');
     await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="ai" && document.querySelector("#rvc-model").value==="mistral/owner-approved-test-route"'),'network selection reverified by actual Ask AI '+width);
     assert.equal(submits,0,'opening a selectable model from Network does not send inference');
-    await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-review-link").textContent==="REVIEW 3 RESULTS"'),'authoritative pending count rather than visible draft rows '+width);
+    await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-review-link").textContent==="OPEN RESULTS"'),'results link instead of review count '+width);
     await evaluate('const select=document.querySelector("#rvc-model");select.value="openrouter/example:free";select.dispatchEvent(new Event("change",{bubbles:true}));window.ROVOR_OPERATOR_WORKSPACE.navigate("network");return true');
     await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="network"'),'return to network');
 
@@ -1252,24 +1219,20 @@ async function main(){
     if(process.env.ROVOR_QA_CAPTURE_DIR&&(width===390||width===1440)){const shot=await cmd('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(process.env.ROVOR_QA_CAPTURE_DIR,'network-'+width+'.png'),Buffer.from(shot.data,'base64'));}
     await evaluate('const b=[...document.querySelectorAll(".rw-nav-button")].find(x=>x.textContent.includes("Workforce"));b.click();return true');
     assert(await evaluate('return document.querySelector(".rw [data-view-section=work]").textContent.includes("STOP active")'));
-    assert(await evaluate(`return !!document.querySelector('.rw [data-view-section=work] a[href="/workforce-review.html"]')`));
+    assert(await evaluate(`return !document.querySelector('.rw [data-view-section=work] a[href="/workforce-review.html"]')`));
     if(width===320){
       const before=canonicalSubmissions;
       assert(await evaluate('return !document.querySelector("[data-assignment-preview]")&&!document.querySelector("[data-view-section=work]").textContent.includes("Assignments awaiting approval")&&document.querySelector("[data-view-section=work]").textContent.includes("Workforce instructions")'));
       await evaluate('[...document.querySelectorAll("[data-view-section=work] button")].find(b=>b.textContent==="Describe work in chat").click();return true');
       await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="ai"&&!document.querySelector(".rw-assign-dialog")?.open'),'Workforce directly opens natural composer');
       assert.equal(canonicalSubmissions,before);assert.equal(submits,0);
-      await evaluate('const box=document.querySelector("#rvc form textarea");box.value="";box.dispatchEvent(new Event("input"));window.ROVOR_OPERATOR_WORKSPACE.navigate("work");document.querySelector(".rw-advanced-source").open=true;[...document.querySelectorAll(".rw-advanced-source button")].find(b=>b.textContent==="Review exact repository tasks").click();return true');
-      await waitFor(()=>evaluate('return document.querySelector(".rw-assign-dialog")?.open&&document.querySelector(".rw-assign-dialog [role=status]").textContent.includes("STOP is active")'),'advanced exact-packet workflow preserves STOP');
-      assert(await evaluate('return [...document.querySelectorAll(".rw-assign-dialog button")].find(b=>b.textContent==="Queue task").disabled'));
+      await evaluate('const box=document.querySelector("#rvc form textarea");box.value="";box.dispatchEvent(new Event("input"));window.ROVOR_OPERATOR_WORKSPACE.navigate("work");return true');
+      assert(await evaluate('return !document.querySelector(".rw-advanced-source")&&!document.querySelector("[data-view-section=work] a[href*=workforce-review]")'),'technical review selectors remain absent while STOP guards the normal workflow');
       assert.equal(canonicalSubmissions,before);assert.equal(submits,0);
-      await evaluate('[...document.querySelectorAll(".rw-assign-dialog button")].find(b=>b.textContent==="Close").click();return true');
     }
 
-    await evaluate('const b=[...document.querySelectorAll(".rw [data-view-section=work] button")].find(x=>x.textContent.includes("Open task queue"));b.click();return true');
-    await waitFor(()=>evaluate('return document.querySelector("#screen").hidden===false && document.querySelector("#drawerTitle").textContent.includes("TASK")'),'actual legacy task drawer');
-    await evaluate('document.querySelector("#screen .close").click();return true');
-    await evaluate('const b=[...document.querySelectorAll(".rw-nav-button")].find(x=>x.textContent.includes("System"));b.click();return true');
+    assert(await evaluate('return ![...document.querySelectorAll(".rw button")].some(b=>b.textContent.includes("Open task queue"))'),'owner HUD never offers technical task queue');
+    await evaluate('const b=[...document.querySelectorAll(".rw-nav-button")].find(x=>x.textContent.includes("System"));b.click();document.querySelector(".rw-workspace-switch button:nth-child(2)").click();return true');
     assert(await evaluate('return document.querySelector(".rw [data-view-section=system]").dataset.level==="management"'));
     assert(await evaluate('return document.querySelector("[data-app=drive]").textContent.includes("Private Files") && document.querySelector("[data-app=drive] button").textContent==="Find files" && document.querySelector("[data-app=creative] button").textContent==="Open studio"'));
     assert(await evaluate('return document.querySelector("[data-app=google]").querySelector("button,a")===null'));
@@ -1284,33 +1247,26 @@ async function main(){
     assert.equal(submits,0,'workspace navigation must never dispatch inference');
     await evaluate('const b=[...document.querySelectorAll(".rw-nav-button")].find(x=>x.textContent.includes("Activity"));b.click();return true');
     assert(await evaluate('return document.querySelector("[data-view-section=activity] .rw-job-list").textContent.includes("Review a scoped change")'));
-    assert(await evaluate(`return !!document.querySelector("[data-view-section=activity] a[href='/workforce-review.html#job-gc-timeline-draft']")`));
+    assert(await evaluate('return !document.querySelector("[data-view-section=activity] a[href*=workforce-review]")'));
     if(width===320){
+      assert(await evaluate('const b=document.querySelector("[data-view-section=activity] [data-job-id=gc-timeline-draft]");return b.disabled&&b.textContent.includes("Internal quality check pending")'),'unreviewed result visible as status, not a decision task');
+      // Simulate independent Walter acceptance/publication in authenticated ledger; no owner writes.
+      nativeReviewApplied=true;nativeReviewVerdict='passed';await evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
+      await waitFor(()=>evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return document.querySelector("[data-view-section=activity] [data-job-id=gc-timeline-draft]").textContent.includes("Applied on main")'),'applied exact receipt visible');
       await evaluate('document.querySelector("[data-view-section=activity] [data-job-id=gc-timeline-draft]").click();return true');
-      await waitFor(()=>evaluate('return document.querySelector(".rw-result-dialog")?.open&&document.querySelector(".rw-result-dialog .rw-source-excerpt")?.textContent.length>0'),'verified native result');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-result-dialog")?.open&&document.querySelector(".rw-result-dialog .rw-source-excerpt")?.textContent.length>0'),'verified finished native result');
       assert.equal(await evaluate('return document.querySelector(".rw-result-dialog .rw-source-excerpt").textContent'),fixtureFile);
-      assert.equal(nativeReviewWrites,0,'reading an output must not approve it');
-      await evaluate('[...document.querySelectorAll(".rw-result-dialog button")].find(b=>b.textContent==="Keep work").click();return true');
-      assert.equal(nativeReviewWrites,0,'arming must not approve');
-      await evaluate('[...document.querySelectorAll(".rw-result-dialog button")].find(b=>b.textContent==="Confirm keep").click();return true');
-      await waitFor(()=>evaluate('return document.querySelector(".rw-result-dialog [role=status]").textContent.includes("Keep confirmed in D1")'),'exact D1 review decision');
-      assert.equal(nativeReviewWrites,1);
-      await evaluate('[...document.querySelectorAll(".rw-result-dialog button")].find(b=>b.textContent==="Close").click();return true');
-      nativeReviewApplied=true;await evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
-      await waitFor(()=>evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return document.querySelector("[data-view-section=activity] [data-job-id=gc-timeline-draft]").textContent.includes("Applied on main")'),'applied exact receipt shown');
-      await evaluate('document.querySelector("[data-view-section=activity] [data-job-id=gc-timeline-draft]").click();return true');
-      await waitFor(()=>evaluate('return [...document.querySelectorAll(".rw-result-dialog a")].some(a=>!a.hidden&&a.textContent==="Open applied source commit")'),'exact applied commit link');
-      assert.equal(await evaluate('return [...document.querySelectorAll(".rw-result-dialog a")].find(a=>a.textContent==="Open applied source commit").href'),'https://github.com/TeamRovor/rovor-video-engine/commit/'+'c'.repeat(40));
+      assert(await evaluate('return ![...document.querySelectorAll(".rw-result-dialog button")].some(b=>["Keep work","Reject work","Confirm keep"].includes(b.textContent))&&![...document.querySelectorAll(".rw-result-dialog a")].some(a=>!a.hidden&&a.textContent==="Open applied source commit")'),'owner result viewer has no technical approval or raw commit link');
       assert(await evaluate('return document.querySelector(".rw-result-dialog").textContent.includes("5 input / 7 output tokens")'));
-      assert.equal(nativeReviewWrites,1);
+      assert.equal(nativeReviewWrites,0);
       await evaluate('[...document.querySelectorAll(".rw-result-dialog button")].find(b=>b.textContent==="Edit private copy").click();return true');
       await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="files"&&!document.querySelector(".rw-result-dialog").open&&!document.querySelector(".rw-owner-create").hidden'),'direct employee result editor');
       assert.equal(await evaluate('return document.querySelector("[aria-label=\'New private document text\']").value'),fixtureFile);
       assert(await evaluate('return document.querySelector("[aria-label=\'New private document filename\']").value.startsWith("rovor-deliverable-")'));
-      assert.equal(fixtureOwnerDocs.size,0,'direct result editor stages only');assert.equal(nativeReviewWrites,1);assert.equal(submits,0);
+      assert.equal(fixtureOwnerDocs.size,0);assert.equal(nativeReviewWrites,0);assert.equal(submits,0);
       await evaluate('for(const f of document.querySelectorAll(".rw-owner-create input,.rw-owner-create textarea")){f.value="";f.dispatchEvent(new Event("input",{bubbles:true}));}window.ROVOR_OPERATOR_WORKSPACE.navigate("activity");return true');nativeReviewApplied=false;
       nativeReviewVerdict='not_recorded';await evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
-      await waitFor(()=>evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return document.querySelector("[data-view-section=activity] [data-job-id=gc-timeline-draft]").textContent.includes("Needs your decision")'),'restore review fixture');
+      await waitFor(()=>evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return document.querySelector("[data-view-section=activity] [data-job-id=gc-timeline-draft]").textContent.includes("Internal quality check pending")'),'restore internal review fixture');
       cancelFixture={id:'gc-rec-cancel-fixture',title:'One queued assignment',employee:'Hank',state:'queued',human_review:'not_recorded',created_at:Date.now()-1000,started_at:null,finished_at:null,output:null,output_sha256:null,error_code:null,owner_queue_cancel_ready:1};
       await evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
       await waitFor(()=>evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return !!document.querySelector("[data-view-section=activity] [data-job-id=gc-rec-cancel-fixture]")'),'exact queued job row');
@@ -1335,8 +1291,8 @@ async function main(){
 
       const unknownAt=Date.now();canonicalEnabled=true;uncertainFixture={id:'gc-unknown-fixture',title:'Review model directory',employee:'Mike',state:'uncertain',human_review:'not_recorded',created_at:unknownAt-300000,started_at:unknownAt-290000,finished_at:unknownAt-180000,output_sha256:null,actual_model:null,error_code:'chat_upstream_unavailable',hosted_attempt:{source:'authorized_hosted_claim',requested_route:'groq/openai/gpt-oss-20b',provider:'groq',authorized_at:unknownAt-290000,lease_expires_at:unknownAt-170000,lease_expired:true}};
       await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("overview");window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
-      await waitFor(()=>evaluate('return document.querySelector(".rw-attention h2").textContent==="Unknown result blocks new assignments"'),'exact unknown outcome prioritized instead of active work');
-      assert(await evaluate('return [...document.querySelectorAll(".rw-attention a")].some(a=>a.getAttribute("href")==="/workforce-review.html#job-gc-unknown-fixture"&&a.textContent.includes("Resolve unknown result"))'),'direct recovery link to the exact blocked assignment');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-attention h2").textContent==="Execution outcome unconfirmed"'),'unknown outcome is visible without owner remediation burden');
+      assert(await evaluate('return !document.querySelector(".rw-attention a[href*=workforce-review]")'),'internal recovery stays with workforce');
       await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("work");window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
       await waitFor(()=>evaluate('return document.querySelector("[data-view-section=work] .rw-ledger").textContent.includes("Unknown outcome")'),'workforce distinguishes unknown from running');
       assert.equal(controlWrites.length,beforeUnknownWrites);assert.equal(submits,0);
@@ -1457,7 +1413,7 @@ async function main(){
       await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="ai"&&!document.querySelector(".rw-assign-dialog")?.open'),'role CTA opens real chat');
       await evaluate('const box=document.querySelector("#rvc form textarea");box.value="";box.dispatchEvent(new Event("input"));window.ROVOR_OPERATOR_WORKSPACE.navigate("work");document.querySelector("[data-employee-role=Mike]").click();[...document.querySelectorAll("[data-view-section=work] button")].find(b=>b.textContent==="Give Mike a task").click();return true');
       await waitFor(()=>evaluate('return document.querySelector("#rvc form textarea").value==="Have Mike "&&!document.querySelector(".rw-assign-dialog")?.open'),'role prefix is staged without submission');
-      assert.equal(canonicalSubmissions,1,'viewing a role never queues another task');
+      assert.equal(canonicalSubmissions,0,'viewing a role never queues another task');
       await evaluate('const box=document.querySelector("#rvc form textarea");box.value="Owner draft, do not send";box.dispatchEvent(new Event("input"));window.ROVOR_OPERATOR_WORKSPACE.navigate("work");return true');
     }
     await evaluate(`const f=document.querySelector('[aria-label="Filter by employee"]');f.value="Hank";f.dispatchEvent(new Event("change",{bubbles:true}));return true`);
@@ -1465,37 +1421,12 @@ async function main(){
     assert(await evaluate('return document.querySelector("[data-view-section=work] .rw-job-list").textContent.includes("Rate limited")'));
     await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("projects");return true');
     await waitFor(()=>evaluate('return document.querySelector("[data-view-section=projects] .rw-project-rows").textContent.includes("No projects yet")||document.querySelectorAll(".rw-project-row").length>0'),'project library loaded');
-    await waitFor(()=>evaluate('return document.querySelector(".rw-shared-next")?.textContent.includes("Prove exact free route")'),'pinned canonical mission from source loader');
-    assert(await evaluate('return document.querySelector(".rw-shared-mission a").href.includes("'+missionSha+'")'));
-    assert(await evaluate('return document.querySelector(".rw-shared-register summary").textContent.includes("2 acceptance criteria")'));
-    await evaluate('document.querySelector(".rw-shared-register").open=true;document.querySelector(".rw-shared-phase").open=true;document.querySelector(".rw-shared-handoff").open=true;return true');
-    assert(await evaluate('return document.querySelector(".rw-shared-feature").textContent.includes("Exact free receipt")'));
-    assert(await evaluate('return document.querySelector(".rw-shared-handoff textarea").value.includes("'+missionId+'")'));
-    assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'shared roadmap and handoff fit '+width);
-    await evaluate('document.querySelector(".rw-shared-register").open=false;document.querySelector(".rw-shared-handoff").open=false;return true');
-    assert.equal(submits,0,'reading shared engineering plan never invokes inference');
-    if(width===320){
-      await evaluate('[...document.querySelectorAll(".rw-shared-mission button")].find(x=>x.textContent==="Ask AI about this plan").click();return true');
-      assert.equal(await evaluate('return document.querySelector("#rvc textarea").value'),'Owner draft, do not send','never overwrite an existing unsent chat');
-      await evaluate('const t=document.querySelector("#rvc textarea");t.value="";t.dispatchEvent(new Event("input",{bubbles:true}));window.ROVOR_OPERATOR_WORKSPACE.navigate("projects");return true');
-      await evaluate('[...document.querySelectorAll(".rw-shared-mission button")].find(x=>x.textContent==="Ask AI about this plan").click();return true');
-      await waitFor(()=>evaluate('return document.querySelector("#rvc textarea").value.includes("Fixture shared engineering objective")'),'actual pinned public plan staged');
-      const text=await evaluate('return document.querySelector("#rvc textarea").value');
-      assert(text.includes("Prove exact free route before a real assignment")&&text.includes(missionSha)&&text.includes("Independent account entitlement"));
-      assert(!text.includes("Owner draft, do not send"));assert.equal(submits,0);
-      assert.equal(await evaluate('return document.querySelectorAll("#rvc-log .rvc-msg").length'),0,'no prior conversation context in fresh public plan');
-      await evaluate('const t=document.querySelector("#rvc textarea");t.value="";t.dispatchEvent(new Event("input",{bubbles:true}));window.ROVOR_OPERATOR_WORKSPACE.navigate("projects");return true');
-    }
+    assert(await evaluate('return !document.querySelector("[data-view-section=projects] .rw-source-review")&&!document.querySelector("[data-view-section=projects] .rw-shared-mission")'),'technical inspection is not part of owner Projects');
+    await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("system");document.querySelector(".rw-workspace-switch button:last-child").click();return true');
+    assert(await evaluate('return !document.querySelector(".rw-shared-mission")&&!document.querySelector(".rw-source-review")&&!document.querySelector("[data-app=review]")'),'no raw source inspector or review desk in the owner System area');
+    assert.equal(submits,0,'navigation must never invoke inference');
 
-    await evaluate('document.querySelector(".rw-source-review").open=true;[...document.querySelectorAll(".rw-source-review button")].find(b=>b.textContent==="Compare source revisions").click();return true');
-    await waitFor(()=>evaluate('return document.querySelector(".rw-source-compare-results")?.textContent.includes("Identical")||document.querySelector(".rw-source-review [role=status]")?.textContent.includes("Identical full-file digest")'),'actual pinned source comparison');
-    assert.equal(await evaluate('return document.querySelectorAll(".rw-source-compare-file").length'),2);
-    assert(await evaluate('return document.querySelector(".rw-source-compare-file pre").textContent.includes("real fixture styling")'));
-    assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'source inspection fits '+width);
-    await evaluate('document.querySelector(".rw-source-review").open=false;return true');
-    assert.equal(submits,0,'source comparison does not send source to a model');
-
-    await evaluate('[...document.querySelectorAll("[data-view-section=projects] button")].find(x=>x.textContent==="New project").click();return true');
+    await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("projects");[...document.querySelectorAll("[data-view-section=projects] button")].find(x=>x.textContent==="New project").click();return true');
     const fixtureTitle='Project fixture '+width;
     await evaluate('document.querySelector("[aria-label=\'Project name\']").value='+JSON.stringify(fixtureTitle)+';document.querySelector("[aria-label=Objective]").value="A legitimate fixture objective <script>inert</script>";document.querySelector("[aria-label=\'Next action\']").value="Review source";[...document.querySelectorAll("[data-view-section=projects] button")].find(x=>x.textContent==="Add milestone").click();document.querySelector("[aria-label=\'Milestone name\']").value="Plan source";return true');
     await evaluate('const d=document.querySelector("[aria-label=\'Milestone due date\']");d.value="2050-12-31";d.dispatchEvent(new Event("input",{bubbles:true}));return true');
@@ -1538,7 +1469,7 @@ async function main(){
     await evaluate('[...document.querySelectorAll(".rw-project-knowledge button")].find(x=>x.textContent==="Confirm removal").click();return true');
     await waitFor(()=>evaluate('return document.querySelector(".rw-project-knowledge .rw-project-rows").textContent.includes("No knowledge entries saved")'),'explicit knowledge removal');
 
-    assert(await evaluate('return [...document.querySelectorAll(".rw-project-assignments button")].some(x=>x.textContent==="Prepare new linked assignment"&&!x.disabled)'));
+    assert(await evaluate('return [...document.querySelectorAll(".rw-project-assignments button")].some(x=>x.textContent==="Describe a new assignment"&&!x.disabled)'));
 
     await evaluate('[...document.querySelectorAll("[data-view-section=projects] button")].find(x=>x.textContent==="Find deliverable").click();return true');
     await waitFor(()=>evaluate('return !document.querySelector("[aria-label=\'Choose saved deliverable\']").hidden && document.querySelector("[aria-label=\'Choose saved deliverable\']").options.length>1'),'project artifact selector');
@@ -1570,13 +1501,13 @@ async function main(){
     await evaluate('document.querySelector("[aria-label=\'Find existing assignment\']").value="Mike";[...document.querySelectorAll(".rw-project-assignments button")].find(x=>x.textContent==="Find assignment").click();return true');
     await waitFor(()=>evaluate('return document.querySelector("[aria-label=\'Choose existing assignment\']").options.length>1'),'assignment search result');
     await evaluate('document.querySelector("[aria-label=\'Choose existing assignment\']").selectedIndex=1;[...document.querySelectorAll(".rw-project-assignments button")].find(x=>x.textContent==="Link selected").click();return true');
-    await waitFor(()=>evaluate('return [...document.querySelectorAll(".rw-project-assignments a")].some(a=>a.href.endsWith("/workforce-review.html#job-gc-timeline-draft"))'),'assignment link readback');
-    assert(await evaluate('return [...document.querySelectorAll(".rw-project-assignments a")].some(a=>a.href.endsWith("/workforce-review.html#job-gc-timeline-draft"))'));
+    await waitFor(()=>evaluate('return [...document.querySelectorAll(".rw-project-assignments button")].some(a=>a.textContent==="Open result")'),'assignment link readback');
+    assert(await evaluate('return !document.querySelector(".rw-project-assignments a[href*=workforce-review]")'));
     if(width===320){
-      await evaluate('[...document.querySelectorAll(".rw-project-assignments a")].find(x=>x.textContent==="Inspect").click();return true');
+      await evaluate('[...document.querySelectorAll(".rw-project-assignments button")].find(x=>x.textContent==="Open result").click();return true');
       await waitFor(()=>evaluate('return document.querySelector(".rw-result-dialog")?.open&&document.querySelector(".rw-result-dialog .rw-source-excerpt")?.textContent.length>0'),'project-linked native exact result');
       assert.equal(await evaluate('return document.querySelector(".rw-result-dialog .rw-source-excerpt").textContent'),fixtureFile);
-      assert.equal(nativeReviewWrites,1,'project inspection must not approve another result');
+      assert.equal(nativeReviewWrites,0,'project inspection must not approve results');
       await evaluate('[...document.querySelectorAll(".rw-result-dialog button")].find(x=>x.textContent==="Close").click();return true');
       await evaluate('[...document.querySelectorAll(".rw-project-form button")].find(x=>x.textContent==="Unlink").click();document.querySelector(".rw-project-form").requestSubmit();return true');
       await waitFor(()=>evaluate('return document.querySelector(".rw-project-editor h3").textContent.includes("revision 3")'),'saved project without primary file');
@@ -1586,7 +1517,7 @@ async function main(){
       assert(await evaluate('return document.querySelector(".rw-project-form").textContent.includes("Linked saved output: Review a scoped change")'));
       await evaluate('document.querySelector(".rw-project-form").requestSubmit();return true');
       await waitFor(()=>evaluate('return document.querySelector(".rw-project-editor h3").textContent.includes("revision 4")'),'saved exact selected project file');
-      const updated=[...fixtureProjects.values()].find(rows=>rows[0].title===fixtureTitle);assert.deepEqual(updated[0].artifact,{id:'gc-timeline-draft',sha256:fileDigest});assert.equal(nativeReviewWrites,1);
+      const updated=[...fixtureProjects.values()].find(rows=>rows[0].title===fixtureTitle);assert.deepEqual(updated[0].artifact,{id:'gc-timeline-draft',sha256:fileDigest});assert.equal(nativeReviewWrites,0);
     }
     await evaluate('[...document.querySelectorAll(".rw-project-assignments button")].find(x=>x.textContent==="Unlink").click();return true');
     await waitFor(()=>evaluate('return document.querySelector(".rw-project-assignments").textContent.includes("No assignments linked")'),'assignment unlink readback');
@@ -1594,20 +1525,13 @@ async function main(){
       canonicalEnabled=true;projectTaskMode=true;
       await evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
       await waitFor(()=>evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return document.querySelector(".rw-ledger-state").textContent.includes("Dispatch enabled")'),'project assignment dispatch readiness');
-      await evaluate('[...document.querySelectorAll(".rw-project-assignments button")].find(x=>x.textContent==="Advanced reviewed task link").click();return true');
-      await waitFor(()=>evaluate('return document.querySelector(".rw-assign-dialog")?.open&&document.querySelector(".rw-assign-choice")'),'native project assignment chooser');
-      assert(await evaluate('return document.querySelector(".rw-assign-dialog").textContent.includes("The link stays private")'));
-      await evaluate('document.querySelector(".rw-assign-choice").click();return true');
-      assert.equal(projectCanonicalSubmissions,0);
-      assert(await evaluate('return [...document.querySelectorAll(".rw-assign-dialog button")].find(x=>x.textContent==="Queue and link task").disabled'));
-      await evaluate('document.querySelector(".rw-assign-consent input").click();[...document.querySelectorAll(".rw-assign-dialog button")].find(x=>x.textContent==="Queue and link task").click();return true');
-      await waitFor(()=>evaluate('return document.querySelector(".rw-assign-dialog [role=status]").textContent.includes("queued and linked to")'),'project-linked exact queue receipt');
-      assert.equal(projectCanonicalSubmissions,1);
-      assert(await evaluate('return document.querySelector(".rw-project-assignments").textContent.includes("Review public project source")'));
-      await evaluate('[...document.querySelectorAll(".rw-assign-dialog button")].find(x=>x.textContent==="Close").click();return true');
+      assert(await evaluate('return ![...document.querySelectorAll(".rw-project-assignments button")].some(b=>b.textContent==="Advanced reviewed task link")'),'ordinary project workflow does not require reviewed packet choice');
+      await evaluate('const t=document.querySelector("#rvc textarea");t.value="";t.dispatchEvent(new Event("input",{bubbles:true}));[...document.querySelectorAll(".rw-project-assignments button")].find(x=>x.textContent==="Describe a new assignment").click();return true');
+      assert(await evaluate('return document.querySelector(".rw").dataset.rwView==="ai"&&!document.querySelector(".rw-assign-dialog").open&&document.querySelector("#rvc textarea").value.includes("in project")'),'project work stages a regular natural-language instruction linked to its selected project');
+      assert.equal(projectCanonicalSubmissions,0,'opening owner task composer does not submit source work');
       canonicalEnabled=false;projectTaskMode=false;
-      await evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
-      await waitFor(()=>evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return document.querySelector(".rw-ledger-state").textContent.includes("STOP active")'),'restore project fixture STOP');
+      await evaluate('const t=document.querySelector("#rvc textarea");t.value="";t.dispatchEvent(new Event("input",{bubbles:true}));window.ROVOR_OPERATOR_WORKSPACE.navigate("projects");window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-ledger-state").textContent.includes("STOP active")'),'restore project fixture STOP');
     }
 
     assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'project editor overflow '+width);
@@ -2032,32 +1956,10 @@ async function main(){
   await waitFor(()=>evaluate('return document.querySelector(".rw-owner-documents").textContent.includes("No private text files saved")'),'cleanup exact conversation archive fixture');
   await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("ai");return true');
   await cmd('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
-  await evaluate('const input=document.querySelector("#rvc textarea");input.value="Increase mobile header text size.";input.dispatchEvent(new Event("input",{bubbles:true}));const advanced=document.querySelector("#rvc .rvc-workspace-options");if(advanced&&!advanced.hidden)advanced.open=true;document.querySelector("#rvc .rvc-edit-hud").click();return true');
-  await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-edit-dialog").open&&!document.querySelector("#rvc-edit-area").disabled'),'native edit action available');
-  assert(await evaluate('const r=document.querySelector("#rvc .rvc-edit-dialog").getBoundingClientRect();return r.width<=innerWidth&&r.height<innerHeight'));
-  assert(await evaluate('return document.querySelector("#rvc-edit-area").value==="header"&&document.querySelector("#rvc-edit-brief").value==="Increase mobile header text size."&&document.querySelector("#rvc .rvc-edit-status").textContent.includes("Suggested Mobile panel headers")'),'editor selects the actual available area from a precise request');
-  assert.equal(editQueues,0,'area suggestion cannot queue or approve a change');
-  await evaluate('[...document.querySelectorAll("#rvc .rvc-edit-dialog button")].find(b=>b.textContent==="Preview source").click();return true');
-  await waitFor(()=>evaluate('return !document.querySelector("#rvc .rvc-edit-source").hidden'),'exact CSS source preview');
-  assert.equal(editQueues,0);assert.equal(submits,4);assert(await evaluate('return document.querySelector("#rvc .rvc-edit-start").disabled'));
-  await evaluate('const c=document.querySelector("#rvc-edit-consent");c.checked=true;c.dispatchEvent(new Event("change"));document.querySelector("#rvc .rvc-edit-heading button").click();return true');
-  await waitFor(()=>evaluate('return !document.querySelector("#rvc .rvc-edit-dialog").open'),'edit dialog closes without starting a job');
-  await evaluate('const advanced=document.querySelector("#rvc .rvc-workspace-options");if(advanced&&!advanced.hidden)advanced.open=true;document.querySelector("#rvc .rvc-edit-hud").click();return true');
-  await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-edit-dialog").open&&!document.querySelector("#rvc-edit-area").disabled'),'reopen unsent HUD change');
-  assert(await evaluate('return document.querySelector("#rvc-edit-area").value==="header"&&document.querySelector("#rvc-edit-brief").value==="Increase mobile header text size."&&document.querySelector("#rvc .rvc-edit-source").hidden&&document.querySelector("#rvc .rvc-edit-start").disabled&&!document.querySelector("#rvc-edit-consent").checked'));
-  assert.equal(editQueues,0,'reopening an unsent change cannot reuse approval or queue work');
-  await evaluate('[...document.querySelectorAll("#rvc .rvc-edit-dialog button")].find(b=>b.textContent==="Preview source").click();return true');
-  await waitFor(()=>evaluate('return !document.querySelector("#rvc .rvc-edit-source").hidden'),'fresh source before restored edit');
-  await evaluate('const c=document.querySelector("#rvc-edit-consent");c.checked=true;c.dispatchEvent(new Event("change"));document.querySelector("#rvc .rvc-edit-start").click();return true');
-  await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-edit-status").textContent.includes("Assignment queued")'),'browser edit assignment receipt');
-  assert.equal(editQueues,1);assert.equal(submits,4);assert.deepEqual(editPayload,{area:'header',base_commit:'a'.repeat(40),blob_sha:'b'.repeat(40),snippet_sha256:editFixtureHash,brief:'Increase mobile header text size.',confirm:'authorize_public_hud_css_draft'});
-  await evaluate('document.querySelector("#rvc .rvc-edit-heading button").click();localStorage.removeItem("rovor-last-hud-edit-v1");return true');
-  await evaluate('const advanced=document.querySelector("#rvc .rvc-workspace-options");if(advanced&&!advanced.hidden)advanced.open=true;document.querySelector("#rvc .rvc-edit-hud").click();return true');
-  await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-edit-history summary").textContent.includes("· 1")'),'durable edit history rediscovered');
-  await evaluate('document.querySelector("#rvc .rvc-edit-history").open=true;document.querySelector("#rvc [data-edit-history-id]").click();return true');
-  await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-edit-status").textContent.includes("Waiting for free cloud execution")'),'history opens the existing recorded job');
-  assert.equal(editQueues,1,'history cannot queue another job');assert.equal(submits,4,'history cannot invoke inference');
-  await evaluate('document.querySelector("#rvc .rvc-edit-heading button").click();return true');
+   await evaluate('const input=document.querySelector("#rvc textarea");input.value="Increase mobile header text size.";input.dispatchEvent(new Event("input",{bubbles:true}));const advanced=document.querySelector("#rvc .rvc-workspace-options");if(advanced&&!advanced.hidden)advanced.open=true;document.querySelector("#rvc .rvc-edit-hud").click();return true');
+   assert(await evaluate('return !document.querySelector("#rvc .rvc-edit-dialog").open&&document.querySelector("#rvc textarea").value==="Increase mobile header text size."'),'owner HUD edit stays in natural-language chat without source preview or consent friction');
+   assert.equal(editQueues,0,'opening the editor does not queue or authorize source work');assert.equal(submits,4);
+   await evaluate('const input=document.querySelector("#rvc textarea");input.value="";input.dispatchEvent(new Event("input",{bubbles:true}));return true');
 
   const beforeRetry=submits,retryPrompt='Write a useful creative brief';
   await evaluate('const box=document.querySelector("#rvc textarea");box.value="Draft in my previous conversation";box.dispatchEvent(new Event("input",{bubbles:true}));return true');
@@ -2111,14 +2013,11 @@ async function main(){
   await waitFor(()=>evaluate('return !!document.querySelector("#rvc .rvc-review-proposal")'),'verified HUD suggestion can open real edit review',400);
   assert.equal(submits,beforeProposal+1);
   await evaluate('const box=document.querySelector("#rvc textarea");box.value="Owner unsent note";box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc .rvc-review-proposal").click();return true');
-  await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-edit-dialog").open&&!document.querySelector("#rvc-edit-area").disabled'),'model suggestion opens existing scoped edit dialog');
-  assert(await evaluate('return document.querySelector("#rvc-edit-brief").value==="Increase mobile header text size to improve readability."&&document.querySelector("#rvc-edit-area").value==="header"&&document.querySelector("#rvc .rvc-edit-start").disabled&&document.querySelector("#rvc textarea").value==="Owner unsent note"'),'exact suggestion staged and unrelated composer retained, Start disabled');
-  assert.equal(editQueues,beforeEditProposal);assert.equal(submits,beforeProposal+1);
-  await evaluate('document.querySelector("#rvc .rvc-edit-heading button").click();return true');
-  await evaluate('document.querySelector("#rvc .rvc-review-proposal").click();return true');
-  await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-edit-status").textContent.includes("existing unsent edit is preserved")'),'existing edit protected on reopening suggestion');
-  assert.equal(editQueues,beforeEditProposal);assert.equal(submits,beforeProposal+1);
-  await evaluate('document.querySelector("#rvc .rvc-edit-heading button").click();return true');
+   assert(await evaluate('return !document.querySelector("#rvc .rvc-edit-dialog").open&&document.querySelector("#rvc textarea").value==="Owner unsent note"'),'existing ordinary draft is preserved when selecting a suggested change');
+   assert.equal(editQueues,beforeEditProposal);assert.equal(submits,beforeProposal+1);
+   await evaluate('const t=document.querySelector("#rvc textarea");t.value="";t.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc .rvc-review-proposal").click();return true');
+   assert(await evaluate('return !document.querySelector("#rvc .rvc-edit-dialog").open&&document.querySelector("#rvc textarea").value.includes("Increase mobile header text size")'),'suggested change becomes an editable normal-language instruction, not code approval');
+   assert.equal(editQueues,beforeEditProposal);assert.equal(submits,beforeProposal+1);
 
   const beforeDirect=editQueues,beforeVisualQueue=typedWorkSubmissions,naturalEdit='Make the HUD mobile header text more readable.';
   await evaluate('const box=document.querySelector("#rvc textarea");box.value='+JSON.stringify(naturalEdit)+';box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
@@ -2140,11 +2039,11 @@ async function main(){
   assert.equal(submits,beforeRepair);assert(await evaluate('return !document.querySelector("#rvc .rvc-edit-dialog").open'));
   sourceDraftOpened=true;
   await evaluate('const box=document.querySelector("#rvc textarea");box.value='+JSON.stringify(naturalRepair)+';box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
-  await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("This exact change is already deployed")&&[...document.querySelectorAll("#rvc-log a")].some(a=>a.href==="https://github.com/TeamRovor/rovor-video-engine/pull/899")'),'duplicate request returns verified deployed GitHub link rather than an unconfirmed assignment');
+  await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("This exact change is already deployed")&&[...document.querySelectorAll("#rvc-log a")].some(a=>a.getAttribute("href")==="/#workspace=overview")'),'duplicate request opens verified deployed HUD rather than a raw PR');
   assert.equal(submits,beforeRepair);
   const complaint='It just said please use the HUD edit selector. I should not have to do anything.',beforeComplaint=typedWorkSubmissions;
   await evaluate('const box=document.querySelector("#rvc textarea");box.value='+JSON.stringify(complaint)+';box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
-  await waitFor(async()=>typedWorkSubmissions===beforeComplaint+1&&await evaluate('return document.querySelector("#rvc-log").textContent.includes("Your instruction is saved in the cloud")&&!!document.querySelector("#rvc-log a[href$=gc-patch-src-"+("e".repeat(40))+"]")&&!document.querySelector("#rvc textarea").disabled'),'busy source lane saves request and automatically links the eventual job');
+  await waitFor(async()=>typedWorkSubmissions===beforeComplaint+1&&await evaluate('return document.querySelector("#rvc-log").textContent.includes("Your instruction is saved in the cloud")&&!!document.querySelector("#rvc-log a[data-job-id=gc-patch-src-"+("e".repeat(40))+"]")&&!document.querySelector("#rvc textarea").disabled'),'busy source lane saves request and automatically links the eventual job');
   assert.equal(typedWorkPayload.text,complaint);assert.equal(submits,beforeRepair,'selector complaint never reaches model chat');
   const refusal="It just told me again it can't edit it again.",beforeRefusal=typedWorkSubmissions;
   await evaluate('const box=document.querySelector("#rvc textarea");box.value='+JSON.stringify(refusal)+';box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');

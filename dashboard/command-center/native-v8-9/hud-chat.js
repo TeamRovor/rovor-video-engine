@@ -1045,9 +1045,9 @@
     stateLabel.setAttribute('aria-live','polite');
     const refreshButton=el('button',{type:'button',className:'rvc-refresh',textContent:'↻ Check',title:'Refresh model availability and provider telemetry'});
     refreshButton.setAttribute('aria-label','Refresh model availability and provider status');
-    const reviewLink=el('a',{className:'rvc-review-link',href:'/workforce-review.html',
-      textContent:'WORKFORCE RESULTS',hidden:!reviewHost,
-      title:'Open private D1 review desk for completed cloud worker drafts'});
+    const reviewLink=el('a',{className:'rvc-review-link',href:'/#workspace=files',
+      textContent:'OPEN RESULTS',hidden:!reviewHost,
+      title:'Open saved deliverables; Walter handles internal quality checks'});
     const connectionBar=el('div',{className:'rvc-connection-bar'},stateLabel,reviewLink,refreshButton);
     document.head.append(el('style',{textContent:`
 #rvc .rvc-connection-bar{display:flex;align-items:center;gap:8px;background:#071b30;border-bottom:1px solid #1b4467;min-width:0}
@@ -1129,11 +1129,11 @@
     const ideaPager=el('div',{className:'rvc-idea-pager',hidden:!reviewHost},ideaNewer,ideaOlder,ideaPageStatus);
     const ideaSummary=el('summary',{textContent:reviewHost?'Saved ideas':'Cloud ideas & automatic findings · pending owner review'});
     const ideaInbox=el('details',{className:'rvc-idea-inbox'},ideaSummary,ideaToolbar,ideaList,ideaPager);
-    if(reviewHost)ideaInbox.append(el('a',{href:'/workforce-review.html#github-discovery-state',textContent:'Open automatic GitHub findings'}));
+    // The technical discovery inbox is available only in the developer workspace.
     // Separate Cloudflare pilot ledger. It does not replace or sync the
     // original owner-private ChatGPT Site review queue.
     const workforceList=el('div',{className:'rvc-workforce-list'});
-    const workforceDetails=el('details',{className:'rvc-workforce-review'},
+    const workforceDetails=el('details',{className:'rvc-workforce-review',hidden:reviewHost},
       el('summary',{textContent:'CLOUD GEMINI WORKFORCE · PRIVATE DRAFT REVIEWS'}),workforceList);
     document.head.append(el('style',{textContent:`
 #rvc .rvc-workforce-review{border:1px solid #3275a3;border-radius:10px;background:#061b31;padding:8px 10px;color:#badff6}
@@ -1210,7 +1210,7 @@
 #rvc .rvc-routing-note:not([data-error=true])::before{content:'✦ ';color:#7ed2ff}
 @media(max-width:760px){#rvc .rvc-routing-note{font-size:11px;max-height:70px;overflow:auto}}
 `}));
-    const editHud=el('button',{type:'button',className:'rvc-edit-hud',textContent:'Advanced exact HUD editor',title:'Optional manual scoped source preview and edit',hidden:!reviewHost});
+    const editHud=el('button',{type:'button',className:'rvc-edit-hud',textContent:'Request a HUD change',title:'Describe your visual or functional feedback',hidden:!reviewHost});
     if(reviewHost)document.head.append(el('link',{rel:'stylesheet',href:'/ask-interactions.css'}));
     const form=el('form',{},input,reviewHost?editHud:queueIdea,send,stop);
     const promptNotice=el('small',{className:'rvc-prompt-notice',hidden:true});
@@ -1373,8 +1373,8 @@
         }catch{state.textContent='Editing is not available for this login or the current GitHub scope.';}finally{editBusy=false;editControls();}
         if(dialog.open){void readEditHistory();const openEpoch=historyEpoch;if(editJob)await resultCheck();if(dialog.open&&historyEpoch===openEpoch)editTimer=setInterval(resultCheck,10000);}
       };
-      editHud.onclick=()=>void openEdit();
-      reviewHudResponse=proposal=>void openEdit(proposal);
+      editHud.onclick=()=>{if(!busy&&!input.disabled){if(!input.value.trim()){input.value='Edit the HUD: ';input.dispatchEvent(new Event('input',{bubbles:true}));}input.focus();}};
+      reviewHudResponse=proposal=>{if(!busy&&!input.disabled&&!input.value.trim()){input.value='Edit the HUD: '+proposal;input.dispatchEvent(new Event('input',{bubbles:true}));input.focus();}};
       preview.onclick=async()=>{if(preview.disabled)return;resetEditPreview();editBusy=true;editControls();state.textContent='Reading the current public CSS rule…';const chosen=area.value,objective=brief.value.trim();area.disabled=true;brief.disabled=true;
         try{const p=await rpc('edit-preview',{area:chosen});if(p.area!==chosen||typeof p.snippet!=='string'||!p.snippet||p.github_written!==false||p.provider_called!==false)throw Error('source_mismatch');
           displayed={...p,objective};code.textContent=p.snippet;sourceInfo.textContent='Public CSS · '+p.start_line+'–'+p.end_line+' · '+p.base_commit.slice(0,8);code.hidden=sourceInfo.hidden=consentLabel.hidden=false;consent.disabled=false;state.textContent='Review the exact source before starting the change.';
@@ -1530,9 +1530,9 @@
         const openLink=({href,label},textContent=label,blank=true)=>n.append(el('a',{className:'rvc-copy',href,textContent,...(blank?{target:'_blank',rel:'noopener noreferrer'}:{})}));
         for(const link of Array.isArray(meta.local_links)?meta.local_links.slice(0,meta.local_kind==='source-status'?6:5):[]){
           if(typeof link?.label==='string'&&/^\/api\/hud\/workforce\/artifact\/[a-z0-9][a-z0-9-]{0,149}\/[a-f0-9]{64}$/.test(link.href||''))openLink(link,'Open '+link.label,false);
-          else if(link?.label==='Open assignment'&&/^\/workforce-review\.html#job-gc-(?:patch-src|native-src)-[a-f0-9]{40}$/.test(link.href||''))openLink(link,link.label,false);
-          else if(/^Open GitHub change #[1-9][0-9]*$/.test(link?.label||'')&&link.href==='https://github.com/TeamRovor/rovor-video-engine/pull/'+link.label.split('#')[1])openLink(link);
-          else if(/^Open (?:main )?commit [a-f0-9]{12}$/.test(link?.label||'')&&/^https:\/\/github\.com\/TeamRovor\/rovor-video-engine\/commit\/[a-f0-9]{40}$/.test(link.href||'')&&link.href.split('/').at(-1).startsWith(link.label.split(' ').at(-1)))openLink(link);
+          else if(link?.label==='Open assignment'&&/^\/workforce-review\.html#job-gc-(?:patch-src|native-src)-[a-f0-9]{40}$/.test(link.href||''))openLink({href:'/#workspace=work',label:'Open workforce'},'Open workforce',false);
+          else if(link?.label==='Workforce'&&link.href==='/#workspace=work')openLink(link,'Open workforce',false);
+          else if(link?.label==='Open updated HUD'&&link.href==='/#workspace=overview')openLink(link,'Open updated HUD',false);
           else if(meta.local_kind==='artwork'&&/^(?:Open latest saved artwork|Open saved artwork [2-4])$/.test(link?.label||'')&&/^\/api\/hud\/tools\/concept-image\/[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\/[a-f0-9]{64}$/.test(link.href||'')){
             if(link.label==='Open latest saved artwork'){const preview=el('img',{alt:'Most recent saved ROVOR artwork',loading:'lazy',src:link.href});preview.style.cssText='display:block;max-width:100%;max-height:320px;object-fit:contain;border-radius:12px;margin-top:8px';n.append(preview);}
             openLink(link);
@@ -1591,7 +1591,7 @@
             if(n.isConnected&&attempts<42)setTimeout(read,attempts<12?5000:30000);
           };void read();
         }else if(/^gc-(?:patch-src|native-src|chat-task)-[a-f0-9]{40}$/.test(meta.work_id||'')){
-          n.append(el('a',{className:'rvc-copy',href:'/workforce-review.html#job-'+meta.work_id,textContent:'Follow this assignment'}));
+          const workLink=el('a',{className:'rvc-copy',href:'/#workspace=work',textContent:'Open workforce'});workLink.dataset.jobId=meta.work_id;n.append(workLink);
         }
       }else if(meta&&meta.role==='assistant'&&meta.outcome){
         const receipt=el('div',{className:'rvc-receipt'});
@@ -1612,7 +1612,7 @@
         if(reviewHost&&meta.outcome==='complete'&&verified){
           const detail=el('details',{className:'rvc-receipt-details'});
           detail.append(el('summary',{textContent:verified.workspace_action&&verified.workspace_action.state!=='complete'?'Workspace action not completed · $0':verified.workspace_action?'Verified workspace decision · $0':'Verified reply · $0'}),receipt);n.append(detail);
-          if(verified.workspace_action?.job_id)n.append(el('a',{className:'rvc-copy',href:'/workforce-review.html#job-'+verified.workspace_action.job_id,textContent:'Follow assignment'}));
+          if(verified.workspace_action?.job_id)n.append(el('a',{className:'rvc-copy',href:'/#workspace=work',textContent:'Open workforce'}));
         }else n.append(receipt);
         if(reviewHost&&meta.platform==='omniroute'&&meta.outcome==='pending'&&hostedJobId(meta.receipt)&&exactRoute(meta.model)){
           const recover=el('button',{className:'rvc-copy rvc-recover',type:'button',textContent:'Check response'});
@@ -1634,8 +1634,8 @@
           };
           n.append(copy);
           if(reviewHost&&workspaceHost&&reviewHudResponse&&ownerReplyText(meta.content)===meta.content&&hudResponseProposal(history,meta)!==null){
-            const review=el('button',{className:'rvc-copy rvc-review-proposal',type:'button',textContent:'Review as HUD change'});
-            review.setAttribute('aria-label','Review this model suggestion as a HUD change');
+            const review=el('button',{className:'rvc-copy rvc-review-proposal',type:'button',textContent:'Request this HUD change'});
+            review.setAttribute('aria-label','Request this model suggestion as a HUD change');
             review.onclick=()=>{if(busy)return;const text=hudResponseProposal(history,meta);if(text!==null&&reviewHudResponse)reviewHudResponse(text);};
             n.append(review);
           }
@@ -1821,26 +1821,9 @@
     window.addEventListener('orientationchange',syncVisualViewport);
     async function refreshReviewShortcut(){
       if(!reviewHost)return;
-      try{
-        const reply=await fetch('/api/hud/workforce/status',{
-          credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
-        if(!reply.ok)throw Error('review_status_unavailable');
-        const data=await reply.json();
-        if(data?.source!=='existing_cloudflare_hud_gemini_workforce'||
-           !Array.isArray(data.items)||data.items.length>50)throw Error('review_status_invalid');
-        // The authoritative count excludes exact applied source receipts,
-        // superseded artifacts and independently accepted worker reviews.
-        // Counting raw needs_review rows would bring completed work back.
-        const count=data.admission?.pending_reviews;
-        if(!Number.isSafeInteger(count)||count<0)throw Error('review_status_invalid');
-        reviewLink.textContent=count?'REVIEW '+count+' RESULT'+(count===1?'':'S'):'WORKFORCE RESULTS';
-        reviewLink.dataset.pending=String(count>0);
-        reviewLink.title=count?count+' saved model result(s) need your decision':
-          'Open workforce results and review history';
-      }catch{
-        reviewLink.textContent='WORKFORCE RESULTS';
-        reviewLink.dataset.pending='false';
-      }
+      reviewLink.textContent='OPEN RESULTS';
+      reviewLink.dataset.pending='false';
+      reviewLink.title='Open saved deliverables; Walter handles internal checks.';
     }
     let priorOverflow=null,autoRefresh=null,workspaceHost=null,workspaceDraft=null,workspaceIdea=null;
     const toggle=open=>{
@@ -2621,7 +2604,7 @@
     }
 
     async function refreshCloudWorkforce(){
-      if(!workforceDetails.open)return;
+      if(reviewHost||!workforceDetails.open)return;
       workforceList.textContent='Checking the private Cloudflare workforce ledger…';
       try{
         const response=await fetch('/api/hud/workforce/status',{credentials:'same-origin',
@@ -3147,7 +3130,7 @@
         void projectContext?.loadReference();
       }
       close.hidden=true;advanced.hidden=false;
-      advanced.append(editHud,teamRow,repoRow,workforceDetails,ideaInbox);
+      advanced.append(editHud,teamRow,repoRow,ideaInbox);
       toggle(true);if(!busy){redraw();requestAnimationFrame(()=>{if(workspaceHost===slot)log.scrollTop=log.scrollHeight;});}return true;
     };
     // Stage public context only, without overwriting a draft or inference.
@@ -3186,7 +3169,7 @@
       workspaceRouteIntent=null;toggle(false);workspaceHost=null;workspaceDraft=null;workspaceIdea=null;saveConversation.hidden=savedChats.hidden=true;if(!busy)redraw(true);delete panel.dataset.workspace;close.hidden=false;
       const footer=panel.querySelector('footer');
       footer.insertBefore(teamRow,routingNote);footer.insertBefore(repoRow,routingNote);
-      footer.insertBefore(workforceDetails,advanced);footer.insertBefore(ideaInbox,advanced);
+      if(!reviewHost)footer.insertBefore(workforceDetails,advanced);footer.insertBefore(ideaInbox,advanced);
       form.insertBefore(editHud,send);advanced.hidden=true;advanced.open=false;document.body.append(panel);
     };
     close.onclick=()=>{if(!workspaceHost)toggle(false);};fab.onclick=()=>{if(!workspaceHost)toggle(panel.dataset.open!=='true');};
