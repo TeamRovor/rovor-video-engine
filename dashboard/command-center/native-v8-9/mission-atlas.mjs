@@ -530,7 +530,7 @@ function validGeminiSetup(s,observedAt){
 // Only provider-level metering, never conversation history. Older chat
 // receipts expire and are not reconstructed; presence denotes recorded use.
 export function recordedChatUsage(data,now=Date.now()){
- const day=86400000,validProviders=[...ADMISSION_PROVIDERS,'bazaarlink'];
+ const day=86400000,validProviders=[...ADMISSION_PROVIDERS,'bazaarlink','kilo','requesty'];
  if(data?.source!=='private_hosted_chat_recorded_usage'||Object.keys(data).sort().join(',')!=='observed_at,rows,source,window_start'||
    !Number.isSafeInteger(data.observed_at)||data.observed_at>now+5000||now-data.observed_at>120000||
    data.window_start!==(Math.floor(data.observed_at/day)-29)*day||!Array.isArray(data.rows)||data.rows.length>validProviders.length)return null;
@@ -546,7 +546,7 @@ export function recordedChatUsage(data,now=Date.now()){
 export function hostedAdmissionEvidence(doc,now=Date.now()){
  if(doc?.source!=='private_hosted_route_admission'||Object.keys(doc).filter(k=>!['model_receipts_30d','chat_recorded_usage','catalog_readiness','gemini_extra_models'].includes(k)).sort().join(',')!=='catalog_observed_at,mac_required,observed_at,providers,source,stop_open'||doc.mac_required!==false||typeof doc.stop_open!=='boolean'||
   !Number.isSafeInteger(doc.observed_at)||doc.observed_at>now+5000||now-doc.observed_at>120000||
-  !Array.isArray(doc.providers)||![ADMISSION_PROVIDERS.length,ADMISSION_PROVIDERS.length+1,ADMISSION_PROVIDERS.length+2].includes(doc.providers.length))return null;
+  !Array.isArray(doc.providers)||![ADMISSION_PROVIDERS.length,ADMISSION_PROVIDERS.length+1,ADMISSION_PROVIDERS.length+2,ADMISSION_PROVIDERS.length+3].includes(doc.providers.length))return null;
  const at=doc.catalog_observed_at;
  if(at!==null&&(!Number.isSafeInteger(at)||at>doc.observed_at||doc.observed_at-at>45000))return null;
  const seen=new Set(),rows=[];
@@ -559,7 +559,7 @@ export function hostedAdmissionEvidence(doc,now=Date.now()){
   const dispatchCount=r?.dispatch_count_24h;
   if(Object.hasOwn(r||{},'dispatch_count_24h')&&(!validCount(dispatchCount)||dispatchCount>1000))return null;
   const keys=Object.keys(r||{}).filter(k=>k!=='setup'&&k!=='last_free_check_at'&&k!=='dispatch_count_24h'&&k!=='workforce_only').sort().join(','),receiptTokens=Object.hasOwn(r||{},'tokens_input_30d')||Object.hasOwn(r||{},'tokens_output_30d');
-  if(![...ADMISSION_PROVIDERS,'bazaarlink','kilo'].includes(r?.provider)||(r.provider==='kilo'?r.workforce_only!==true:Object.hasOwn(r,'workforce_only'))||keys!==(receiptTokens?'cooldown_retry_at,held_routes,last_output_at,output_count_30d,owner_paused_at,provider,selectable_routes,state,tokens_input_30d,tokens_output_30d,verified_policy_routes':'cooldown_retry_at,held_routes,last_output_at,output_count_30d,owner_paused_at,provider,selectable_routes,state,verified_policy_routes')||seen.has(r.provider)||!validCount(n)||n>100||!validCount(h)||h>n||
+  if(![...ADMISSION_PROVIDERS,'bazaarlink','kilo','requesty'].includes(r?.provider)||(['kilo','requesty'].includes(r.provider)?r.workforce_only!==true:Object.hasOwn(r,'workforce_only'))||keys!==(receiptTokens?'cooldown_retry_at,held_routes,last_output_at,output_count_30d,owner_paused_at,provider,selectable_routes,state,tokens_input_30d,tokens_output_30d,verified_policy_routes':'cooldown_retry_at,held_routes,last_output_at,output_count_30d,owner_paused_at,provider,selectable_routes,state,verified_policy_routes')||seen.has(r.provider)||!validCount(n)||n>100||!validCount(h)||h>n||
    (at===null?q!==null:!validCount(q)||q>n-h||(pausedAt!==null&&q!==0))||
    (pausedAt!==null&&(!Number.isSafeInteger(pausedAt)||pausedAt<1||pausedAt>doc.observed_at))||
    (h===0?retry!==null:!Number.isSafeInteger(retry)||retry<=doc.observed_at||retry<=now)||
@@ -592,11 +592,11 @@ export function providerCards(usage,admission,at,{historical=false}={}){
  const valid=!historical&&admission&&at-admission.observedAt<=120000&&
   (admission.catalogAt===null||at-admission.catalogAt<=45000)&&
   !admission.rows.some(r=>r.retry!==null&&r.retry<=at);
- const rows=Object.keys(providerLabels).filter(provider=>!['bazaarlink','kilo'].includes(provider)||(valid||historical&&admission)&&admission.rows.some(r=>r.provider===provider)).map(provider=>{
+ const rows=Object.keys(providerLabels).filter(provider=>!['bazaarlink','kilo','requesty'].includes(provider)||(valid||historical&&admission)&&admission.rows.some(r=>r.provider===provider)).map(provider=>{
   const id=provider==='cloudflare-ai'?'cloudflare':provider;
   const saved=inventory?.map.get(id);
   const route=(valid||historical&&admission)&&admission.rows.find(r=>r.provider===provider);
-  const connection=provider==='kilo'?'Public workforce tasks only · no private chat':provider==='bazaarlink'?(route?.policy>0?'Verified native candidate connection':'Candidate · current native connection unverified'):!saved?'Inventory unavailable':!saved.connectionCount?'Not connected':
+  const connection=['kilo','requesty'].includes(provider)?'Public workforce tasks only · no private chat':provider==='bazaarlink'?(route?.policy>0?'Verified native candidate connection':'Candidate · current native connection unverified'):!saved?'Inventory unavailable':!saved.connectionCount?'Not connected':
    saved.enabledCount===null?'Connected · enabled state unknown':saved.enabledCount===0?'Disabled':
    saved.enabledCount===1&&saved.connectionCount===1?'Enabled':saved.enabledCount+' of '+saved.connectionCount+' enabled';
   return {provider,connection,id,limits:limits.filter(q=>q.provider===id),
@@ -607,7 +607,7 @@ export function providerCards(usage,admission,at,{historical=false}={}){
   outputs:valid||historical&&admission?rows.reduce((sum,r)=>sum+(r.outputCount??0),0):null,
   measured:new Set(limits.map(q=>q.provider)).size||null,valid:!!valid};
 }
-export const providerLabels=Object.freeze({'gemini':'Gemini','groq':'Groq','openrouter':'OpenRouter','cloudflare-ai':'Cloudflare AI','nvidia':'NVIDIA','mistral':'Mistral','cohere':'Cohere','sambanova':'SambaNova','huggingface':'Hugging Face','bazaarlink':'BazaarLink','kilo':'Kilo Gateway'});
+export const providerLabels=Object.freeze({'gemini':'Gemini','groq':'Groq','openrouter':'OpenRouter','cloudflare-ai':'Cloudflare AI','nvidia':'NVIDIA','mistral':'Mistral','cohere':'Cohere','sambanova':'SambaNova','huggingface':'Hugging Face','bazaarlink':'BazaarLink','kilo':'Kilo Gateway','requesty':'Requesty'});
 
 
 export function hostedRouteEvidence(doc,now=Date.now()){

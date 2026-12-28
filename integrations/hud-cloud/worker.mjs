@@ -43,6 +43,7 @@ import {intake as workforceIntake,control as workforceControl,status as workforc
 import {prepareBootstrap,activateBootstrap,bootstrapMode,recordHostedContact} from './hosted-bootstrap.mjs';
 import {prepareCloudflareBootstrap,activateCloudflareBootstrap} from './hosted-cloudflare-bootstrap.mjs';
 import {prepareBazaarBootstrap,activateBazaarBootstrap,revokeBazaarBootstrap} from './hosted-bazaarlink-bootstrap.mjs';
+import {prepareRequesty,activateRequesty,revokeRequesty} from './hosted-requesty-free.mjs';
 import {prepareKilo,activateKilo,revokeKilo} from './hosted-kilo-free.mjs';
 import {policyResponse,claimHosted,authorizeHosted,retryHosted,finishHosted,closeHostedUncertain,verifiedHostedChatRoutes,hostedRouteAdmissionSummary,readHostedProviderPause,changeHostedProviderPause} from './hosted-workforce.mjs';
 import {hostedChatCatalog,readyHostedChat,publishHostedChat,enqueueHostedChat,claimHostedChat,authorizeHostedChat,finishHostedChat,statusHostedChat,acknowledgeHostedReply,cancelHostedChat,expireHostedChat,recordHostedChatTransition,hostedChatIntakeStage,pruneHostedChatTransitions,pruneHostedChatUsage} from './hosted-chat-relay.mjs';
@@ -1293,6 +1294,11 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
       if(!await authenticateConsoleWorker(request,env.DB))return response(401,{error:'private_worker_unauthorized'});
       const op=url.pathname.slice('/api/hud/hosted-worker/'.length);
       let body;try{body=await boundedJSON(request);}catch{return response(400,{error:'invalid_hosted_worker_body'});}
+      if(['requesty-bootstrap','requesty-activate','requesty-revoke'].includes(op)){
+        if(!await bootstrapMode(env.DB))return response(409,{error:'bootstrap_not_active'});
+        const result=op==='requesty-bootstrap'?await prepareRequesty(env,body,now,fetcher):op==='requesty-activate'?await activateRequesty(env,body,now):await revokeRequesty(env,body);
+        return response(result.status,result.body);
+      }
       if(['kilo-bootstrap','kilo-activate','kilo-revoke'].includes(op)){
         if(!await bootstrapMode(env.DB))return response(409,{error:'bootstrap_not_active'});
         const result=op==='kilo-bootstrap'?await prepareKilo(env,body,now,fetcher):op==='kilo-activate'?await activateKilo(env,body,now):await revokeKilo(env,body);
