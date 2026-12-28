@@ -580,29 +580,27 @@ export async function claimHosted(env,body,now=Date.now(),send=fetch){
   if(!p)return value(200,{job:null,state:'no_verified_free_route_for_job'});
   phase='prepare_claim';
   const leaseToken=token(),digest=await hash(leaseToken),expires=now+LEASE;
-  // D1's production SQL parser rejected the deeply nested atomic UPDATE.
-  // Factor the same exact guards into independent CTEs in the SAME statement.
-  // No preflight result, second transaction, or provider call can bypass them.
-  const a=db.prepare(`WITH claim_target(job_id) AS (VALUES(?)),
-    native_gate AS (SELECT job_id FROM claim_target WHERE
-      ${nativeTerminalAdmissionSql('claim_target.job_id',now)}
-      AND ${nativePythonAdmissionSql('claim_target.job_id',now)}
-      AND ${pythonExecutionIdleSql(now)}),
-    project_gate AS (SELECT job_id FROM claim_target WHERE
-      ${initialBusinessProjectSql('claim_target.job_id')}
-      AND ${clientOperationsDispatchSql('claim_target.job_id',now)}),
-    objective_gate AS (SELECT job_id FROM claim_target WHERE
-      ${objectiveAdmissionSql('claim_target.job_id',now,env.ROVOR_HUD_RELEASE_SHA||'')}
-      AND ${objectiveDispatchSql('claim_target.job_id',now)}),
-    supervisor_gate AS (SELECT job_id FROM claim_target WHERE
-      ${supervisorAdmissionSql('claim_target.job_id',now)}
-      AND ${supervisorDispatchSql('claim_target.job_id',now)})
-    UPDATE hud_cloud_workforce_jobs SET state='running',started_at=?
-    WHERE id=(SELECT job_id FROM claim_target) AND state='queued'
-     AND EXISTS(SELECT 1 FROM native_gate)
-     AND EXISTS(SELECT 1 FROM project_gate)
-     AND EXISTS(SELECT 1 FROM objective_gate)
-     AND EXISTS(SELECT 1 FROM supervisor_gate)
+  // D1 rejects the full SQL expression (including a CTE rewrite) in
+  // production. Execute each exact admission guard independently inside
+  // the existing D1 transactional batch. Only all gate receipts in THAT
+  // batch permit the final compare-and-swap. Receipts are deleted before
+  // commit; no durable preflight or second transaction conveys authority.
+  const predicates=[
+   nativeTerminalAdmissionSql('candidate_job.id',now),
+   nativePythonAdmissionSql('candidate_job.id',now),
+   pythonExecutionIdleSql(now),
+   initialBusinessProjectSql('candidate_job.id'),
+   clientOperationsDispatchSql('candidate_job.id',now),
+   objectiveAdmissionSql('candidate_job.id',now,env.ROVOR_HUD_RELEASE_SHA||''),
+   objectiveDispatchSql('candidate_job.id',now),
+   supervisorAdmissionSql('candidate_job.id',now),
+   supervisorDispatchSql('candidate_job.id',now)
+  ];
+  const checks=predicates.map((condition,index)=>db.prepare(`INSERT INTO hud_hosted_workforce_batch_checks(batch_id,gate_no)
+   SELECT ?,? FROM hud_cloud_workforce_jobs candidate_job WHERE candidate_job.id=? AND (${condition})`).bind(digest,index,id));
+  const a=db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='running',started_at=?
+    WHERE id=? AND state='queued'
+     AND (SELECT COUNT(*) FROM hud_hosted_workforce_batch_checks WHERE batch_id=?)=?
      AND (id NOT LIKE 'gc-patch-src-%' OR EXISTS(SELECT 1 FROM hud_github_patch_task_sources s WHERE s.job_id=hud_cloud_workforce_jobs.id))
      AND (NOT (id LIKE 'gc-native-src-%' OR (id LIKE 'gc-patch-src-%' AND instr(prompt,'\"native_direct_source_v2\":true')>0)) OR EXISTS(SELECT 1 FROM hud_native_direct_source_stages n JOIN hud_direct_source_requests a ON a.id=n.request_id AND a.job_id=hud_cloud_workforce_jobs.id AND a.state='queued' JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at=a.series_approved_at WHERE (n.stage_job_id=hud_cloud_workforce_jobs.id OR n.continuation_job_id=hud_cloud_workforce_jobs.id) AND a.expires_at>? AND z.expires_at>?))
      AND ((id NOT LIKE 'gc-rec-%' AND id NOT LIKE 'gc-chat-task-%' AND id<>'gc-biz-client-website-package-v1' AND id<>'gc-biz-client-website-copy-v1' AND id<>'gc-biz-client-website-copy-schema-v1' AND id<>'gc-biz-local-website-seo-kit-v1' AND id<>'gc-biz-inquiry-response-kit-v1' AND id<>'gc-biz-social-content-copy-v1' AND id NOT IN ('gc-biz-client-operations-intake-v1','gc-biz-client-operations-delivery-v1') AND id<>'gc-agent-code-tool-v1' AND id NOT GLOB 'wr-gc-biz-client-website-package-v1-part-0[1-4]' AND id NOT IN ${websiteQualityReviewIdsSql}) OR EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at>?))
@@ -617,14 +615,14 @@ export async function claimHosted(env,body,now=Date.now(),send=fetch){
      AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_holds WHERE connection_id=? AND cooldown_until>?)
      AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_rejections r WHERE (r.cooldown_until>? OR r.job_id=?)
        AND (r.connection_id=? OR r.route=? OR (r.job_id=? AND r.provider=?)))`)
-     .bind(id,now,now,now,now,now-DAY,now-DAY,jobDaily,id,p.provider,p.provider,p.provider,p.connection_id,p.connection_id,now,now,id,p.connection_id,p.route,id,p.provider);
+     .bind(now,id,digest,checks.length,now,now,now,now-DAY,now-DAY,jobDaily,id,p.provider,p.provider,p.provider,p.connection_id,p.connection_id,now,now,id,p.connection_id,p.route,id,p.provider);
   const b=db.prepare(`INSERT INTO hud_hosted_workforce_claims(job_id,lease_digest,expires_at,route,provider,actual_model,connection_id)
    SELECT id,?,?,?,?,?,? FROM hud_cloud_workforce_jobs
    WHERE id=? AND state='running' AND started_at=? AND changes()=1 AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_claims WHERE job_id=?)`)
    .bind(digest,expires,p.route,p.provider,p.actual_model,p.connection_id,id,now,id);
   phase='claim_write';
-  const results=await db.batch([a,b]);
-  if(results[0].meta?.changes!==1||results[1].meta?.changes!==1)return value(200,{job:null,state:'idle_or_safety_limited'});
+  const results=await db.batch([...checks,a,b,db.prepare('DELETE FROM hud_hosted_workforce_batch_checks WHERE batch_id=?').bind(digest)]);
+  if(results[checks.length].meta?.changes!==1||results[checks.length+1].meta?.changes!==1)return value(200,{job:null,state:'idle_or_safety_limited'});
   const claimed=await db.prepare('SELECT prompt,employee FROM hud_cloud_workforce_jobs WHERE id=? AND state=\'running\'').bind(id).first();
   if(!claimed)return value(503,{error:'claim_unconfirmed'});
   return value(200,{job:{id,employee:claimed.employee,prompt:claimed.prompt,lease_token:leaseToken,route:p,expires_at:expires},state:'claimed'});
@@ -657,36 +655,36 @@ export async function authorizeHosted(env,body,now=Date.now()){
   // Account verification happens after the initial claim. Give this exact
   // authorized attempt one full bounded result window from authorization,
   // not from the earlier proof collection. The same lease cannot renew again.
-  // Factor the heavy authorization gates as well, preserving the exact
-  // existing lease identity, STOP, independent reviewer, provider and proof checks.
-  const r=await db.prepare(`WITH auth_target(job_id,provider) AS (VALUES(?,?)),
-    project_gate AS (SELECT job_id FROM auth_target WHERE
-      ${initialBusinessProjectSql('auth_target.job_id')}),
-    objective_gate AS (SELECT job_id FROM auth_target WHERE
-      ${objectiveAdmissionSql('auth_target.job_id',now,env.ROVOR_HUD_RELEASE_SHA||'')}
-      AND ${objectiveDispatchSql('auth_target.job_id',now)}),
-    supervisor_gate AS (SELECT job_id FROM auth_target WHERE
-      ${supervisorAdmissionSql('auth_target.job_id',now)}
-      AND ${supervisorDispatchSql('auth_target.job_id',now)}
-      AND ${supervisorIndependentSql('auth_target.job_id','auth_target.provider')}
-      AND ${websiteQualityIndependentSql('auth_target.job_id','auth_target.provider')}),
-    native_gate AS (SELECT job_id FROM auth_target WHERE
-      ${nativeTerminalAdmissionSql('auth_target.job_id',now)}
-      AND ${nativePythonAdmissionSql('auth_target.job_id',now)}
-      AND ${pythonExecutionIdleSql(now)})
-    UPDATE hud_hosted_workforce_claims SET authorized_at=?,expires_at=?
-    WHERE job_id=(SELECT job_id FROM auth_target) AND provider=(SELECT provider FROM auth_target)
-    AND lease_digest=? AND authorized_at IS NULL AND expires_at>?
+  // The same atomic-batch admission pattern protects authorization too.
+  // Every gate is evaluated for this exact still-unstarted lease, not a
+  // mutable route lookup from an earlier query. Final CAS retains its lease
+  // digest, expiry, provider, STOP and exact per-provider proof conditions.
+  const batchId=await hash(token());
+  const predicates=[
+   initialBusinessProjectSql('candidate_claim.job_id'),
+   objectiveAdmissionSql('candidate_claim.job_id',now,env.ROVOR_HUD_RELEASE_SHA||''),
+   objectiveDispatchSql('candidate_claim.job_id',now),
+   supervisorAdmissionSql('candidate_claim.job_id',now),
+   supervisorDispatchSql('candidate_claim.job_id',now),
+   supervisorIndependentSql('candidate_claim.job_id','candidate_claim.provider'),
+   websiteQualityIndependentSql('candidate_claim.job_id','candidate_claim.provider'),
+   nativeTerminalAdmissionSql('candidate_claim.job_id',now),
+   nativePythonAdmissionSql('candidate_claim.job_id',now),
+   pythonExecutionIdleSql(now)
+  ];
+  const checks=predicates.map((condition,index)=>db.prepare(`INSERT INTO hud_hosted_workforce_batch_checks(batch_id,gate_no)
+   SELECT ?,? FROM hud_hosted_workforce_claims candidate_claim
+   WHERE candidate_claim.job_id=? AND candidate_claim.lease_digest=? AND candidate_claim.authorized_at IS NULL
+   AND candidate_claim.expires_at>? AND (${condition})`).bind(batchId,index,c.job_id,c.lease_digest,now));
+  const authorize=db.prepare(`UPDATE hud_hosted_workforce_claims SET authorized_at=?,expires_at=?
+    WHERE job_id=? AND provider=? AND lease_digest=? AND authorized_at IS NULL AND expires_at>?
+    AND (SELECT COUNT(*) FROM hud_hosted_workforce_batch_checks WHERE batch_id=?)=?
     AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE id=? AND state='running')
     AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
     AND NOT EXISTS(SELECT 1 FROM hud_hosted_provider_pause_state p WHERE p.provider=hud_hosted_workforce_claims.provider)
     AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_jobs c WHERE c.state='running' AND (c.provider=hud_hosted_workforce_claims.provider OR c.connection_id=hud_hosted_workforce_claims.connection_id))
     AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_holds WHERE connection_id=? AND cooldown_until>?)
     AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at<=?)
-    AND EXISTS(SELECT 1 FROM project_gate)
-    AND EXISTS(SELECT 1 FROM objective_gate)
-    AND EXISTS(SELECT 1 FROM supervisor_gate)
-    AND EXISTS(SELECT 1 FROM native_gate)
     AND (NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j WHERE j.id=job_id AND (j.id LIKE 'gc-native-src-%' OR (j.id LIKE 'gc-patch-src-%' AND instr(j.prompt,'\"native_direct_source_v2\":true')>0))) OR EXISTS(SELECT 1 FROM hud_native_direct_source_stages n JOIN hud_direct_source_requests a ON a.id=n.request_id AND a.job_id=hud_hosted_workforce_claims.job_id AND a.state='queued' JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at=a.series_approved_at WHERE (n.stage_job_id=hud_hosted_workforce_claims.job_id OR n.continuation_job_id=hud_hosted_workforce_claims.job_id) AND a.expires_at>? AND z.expires_at>?))
     AND ((job_id NOT LIKE 'gc-rec-%' AND job_id NOT LIKE 'gc-chat-task-%' AND job_id<>'gc-biz-client-website-package-v1' AND job_id<>'gc-biz-client-website-copy-v1' AND job_id<>'gc-biz-client-website-copy-schema-v1' AND job_id<>'gc-biz-local-website-seo-kit-v1' AND job_id<>'gc-biz-inquiry-response-kit-v1' AND job_id<>'gc-biz-social-content-copy-v1' AND job_id NOT IN ('gc-biz-client-operations-intake-v1','gc-biz-client-operations-delivery-v1') AND job_id<>'gc-agent-code-tool-v1' AND job_id NOT GLOB 'wr-gc-biz-client-website-package-v1-part-0[1-4]' AND job_id NOT IN ${websiteQualityReviewIdsSql}) OR EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at>?))
     AND (job_id NOT LIKE 'gc-chat-task-%' OR EXISTS(SELECT 1 FROM hud_chat_work_assignments a WHERE a.job_id=hud_hosted_workforce_claims.job_id))
@@ -694,8 +692,9 @@ export async function authorizeHosted(env,body,now=Date.now()){
     ${cloudflareAuthorizeSql}
     ${bazaarAuthorizeSql}
     ${kiloAuthorizeSql}`)
-    .bind(c.job_id,c.provider,now,now+LEASE,c.lease_digest,now,c.job_id,c.connection_id,now,now,now,now,now,...geminiAuthorizeArgs(p,now),...cloudflareAuthorizeArgs(p,now),...bazaarAuthorizeArgs(p,now),...kiloAuthorizeArgs(p,now)).run();
-  if(r.meta?.changes===1)return value(200,{authorized:true});
+    .bind(now,now+LEASE,c.job_id,c.provider,c.lease_digest,now,batchId,checks.length,c.job_id,c.connection_id,now,now,now,now,now,...geminiAuthorizeArgs(p,now),...cloudflareAuthorizeArgs(p,now),...bazaarAuthorizeArgs(p,now),...kiloAuthorizeArgs(p,now));
+  const result=await db.batch([...checks,authorize,db.prepare('DELETE FROM hud_hosted_workforce_batch_checks WHERE batch_id=?').bind(batchId)]);
+  if(result[checks.length].meta?.changes===1)return value(200,{authorized:true});
   // An expired standing window must fail an unstarted claim without making
   // it look like an uncertain provider call. Never touch a newer lease.
   await db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='failed',finished_at=?,error_code='standing_approval_expired'
