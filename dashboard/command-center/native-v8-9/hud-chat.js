@@ -1521,23 +1521,25 @@
         n.classList.add('rvc-work-message');
         if(meta.local_kind==='model-choice')n.classList.add('rvc-model-choice');
         n.append(el('div',{className:'rvc-receipt',textContent:meta.local_kind==='layout'?'DISPLAY PREFERENCE · THIS DEVICE':meta.local_kind==='model-choice'?'LOCAL MODEL CHOICE · NO INFERENCE':meta.local_unavailable?'PRIVATE HUD READ · NOT VERIFIED':'PRIVATE HUD READ · NO MODEL CALL'}));
+        const openLink=({href,label},textContent=label,blank=true)=>n.append(el('a',{className:'rvc-copy',href,textContent,...(blank?{target:'_blank',rel:'noopener noreferrer'}:{})}));
         for(const link of Array.isArray(meta.local_links)?meta.local_links.slice(0,meta.local_kind==='source-status'?6:5):[]){
-          if(typeof link?.label==='string'&&/^\/api\/hud\/workforce\/artifact\/[a-z0-9][a-z0-9-]{0,149}\/[a-f0-9]{64}$/.test(link.href||''))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open '+link.label}));
-          else if(link?.label==='Open assignment'&&/^\/workforce-review\.html#job-gc-(?:patch-src|native-src)-[a-f0-9]{40}$/.test(link.href||''))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label}));
-          else if(/^Open GitHub change #[1-9][0-9]*$/.test(link?.label||'')&&link.href==='https://github.com/TeamRovor/rovor-video-engine/pull/'+link.label.split('#')[1])n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label,target:'_blank',rel:'noopener noreferrer'}));
-          else if(/^Open (?:main )?commit [a-f0-9]{12}$/.test(link?.label||'')&&/^https:\/\/github\.com\/TeamRovor\/rovor-video-engine\/commit\/[a-f0-9]{40}$/.test(link.href||'')&&link.href.split('/').at(-1).startsWith(link.label.split(' ').at(-1)))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label,target:'_blank',rel:'noopener noreferrer'}));
+          if(typeof link?.label==='string'&&/^\/api\/hud\/workforce\/artifact\/[a-z0-9][a-z0-9-]{0,149}\/[a-f0-9]{64}$/.test(link.href||''))openLink(link,'Open '+link.label,false);
+          else if(link?.label==='Open assignment'&&/^\/workforce-review\.html#job-gc-(?:patch-src|native-src)-[a-f0-9]{40}$/.test(link.href||''))openLink(link,link.label,false);
+          else if(/^Open GitHub change #[1-9][0-9]*$/.test(link?.label||'')&&link.href==='https://github.com/TeamRovor/rovor-video-engine/pull/'+link.label.split('#')[1])openLink(link);
+          else if(/^Open (?:main )?commit [a-f0-9]{12}$/.test(link?.label||'')&&/^https:\/\/github\.com\/TeamRovor\/rovor-video-engine\/commit\/[a-f0-9]{40}$/.test(link.href||'')&&link.href.split('/').at(-1).startsWith(link.label.split(' ').at(-1)))openLink(link);
           else if(meta.local_kind==='artwork'&&/^(?:Open latest saved artwork|Open saved artwork [2-4])$/.test(link?.label||'')&&/^\/api\/hud\/tools\/concept-image\/[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\/[a-f0-9]{64}$/.test(link.href||'')){
             if(link.label==='Open latest saved artwork'){const preview=el('img',{alt:'Most recent saved ROVOR artwork',loading:'lazy',src:link.href});preview.style.cssText='display:block;max-width:100%;max-height:320px;object-fit:contain;border-radius:12px;margin-top:8px';n.append(preview);}
-            n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label,target:'_blank',rel:'noopener noreferrer'}));
-          }else if(meta.local_kind==='artwork'&&link?.label==='Creative Studio'&&link.href==='/#workspace=creative')n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open Creative Studio'}));
-          else if(link?.label==='Provider usage and limits'&&link.href==='/usage?view=cloud')n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open provider usage and limits'}));
-          else if(link?.label==='Open website preview'&&/^\/api\/hud\/projects\/website-preview\/a8c81b20-2dd6-4cf6-a839-881339d22901\/gc-biz-client-website-copy-(?:v1|schema-v1)\/[a-f0-9]{64}$/.test(link.href||''))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label,target:'_blank',rel:'noopener noreferrer'}));
-          else if(['terminal','files'].includes(meta.local_kind)&&link?.label==='Open private preview'&&/^\/api\/hud\/tools\/python-preview\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(link.href||''))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label,target:'_blank',rel:'noopener noreferrer'}));
-          else if(['terminal','files'].includes(meta.local_kind)&&typeof link?.label==='string'&&/^\/api\/hud\/tools\/python-file\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(link.href||''))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:meta.local_kind==='files'?'Download '+link.label:link.label,target:'_blank',rel:'noopener noreferrer'}));
-           else if(meta.local_kind==='terminal'&&/^(?:Open terminal run|Download deliverable|Original receipt ZIP|Open preview)$/.test(link?.label||'')&&/^(?:https:\/\/github\.com\/TeamRovor\/rovor-video-engine\/actions\/runs\/[1-9][0-9]*(?:\/artifacts\/[1-9][0-9]*)?|\/api\/hud\/tools\/terminal-(?:file|preview|package)\/[a-f0-9]{32}\/[a-f0-9]{64})$/.test(link.href||''))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label,target:'_blank',rel:'noopener noreferrer'}));
-          else if(link?.label==='Projects'&&link.href==='/#workspace=projects')n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open projects'}));
-          else if(link?.label==='Web Studio'&&link.href==='/#workspace=website')n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open Web Studio'}));
+            openLink(link);
+          }else if(meta.local_kind==='artwork'&&link?.label==='Creative Studio'&&link.href==='/#workspace=creative')openLink(link,'Open Creative Studio',false);
+          else if(link?.label==='Provider usage and limits'&&link.href==='/usage?view=cloud')openLink(link,'Open provider usage and limits',false);
+          else if(link?.label==='Open website preview'&&/^\/api\/hud\/projects\/website-preview\/a8c81b20-2dd6-4cf6-a839-881339d22901\/gc-biz-client-website-copy-(?:v1|schema-v1)\/[a-f0-9]{64}$/.test(link.href||''))openLink(link);
+          else if(['terminal','files'].includes(meta.local_kind)&&link?.label==='Open private preview'&&/^\/api\/hud\/tools\/python-preview\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(link.href||''))openLink(link);
+          else if(['terminal','files'].includes(meta.local_kind)&&typeof link?.label==='string'&&/^\/api\/hud\/tools\/python-file\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(link.href||''))openLink(link,meta.local_kind==='files'?'Download '+link.label:link.label,true);
+           else if(meta.local_kind==='terminal'&&/^(?:Open terminal run|Download deliverable|Original receipt ZIP|Open preview)$/.test(link?.label||'')&&/^(?:https:\/\/github\.com\/TeamRovor\/rovor-video-engine\/actions\/runs\/[1-9][0-9]*(?:\/artifacts\/[1-9][0-9]*)?|\/api\/hud\/tools\/terminal-(?:file|preview|package)\/[a-f0-9]{32}\/[a-f0-9]{64})$/.test(link.href||''))openLink(link);
+          else if(link?.label==='Projects'&&link.href==='/#workspace=projects')openLink(link,'Open projects',false);
+          else if(link?.label==='Web Studio'&&link.href==='/#workspace=website')openLink(link,'Open Web Studio',false);
         }
+        if(meta.local_kind==='projects'&&meta.project_packet)void import('/chat-autonomy.mjs').then(m=>m.zipButton(n,el,meta.project_packet)).catch(()=>{});
         if(meta.local_kind==='terminal'&&terminalTaskId(meta.terminal_task)&&(meta.terminal_pending===true||meta.terminal_unconfirmed===true)){
           const check=el('button',{className:'rvc-copy',type:'button',textContent:'Check existing file or run'});
           check.onclick=()=>void checkTerminalReceipt(meta,check,true);
@@ -2212,9 +2214,6 @@
   return ['terminal','Build',{python:'html',employee:website[1]||'Mike',brief:project?'project '+project[1]+': '+direction+project[2]:direction+website[3].trim()}];
  }
  const py=/^(?:ask (\w+) to )?(?:make|create) (?:a )?(csv|html|svg) with python:\s*(.+)$/is.exec(text);if(py)return ['terminal','Build',{python:py[2],employee:py[1]||'Mike',brief:py[3]}];
-  // An explicit request for an editable file should create a real sandbox
-  // artifact through the same existing authorized worker; no special Python
-  // invocation is needed. General advice/questions remain ordinary chat.
   const file=/^(?:please\s+|(?:can|could|would) you\s+|i (?:want|need) you to\s+)*(?:(?:ask|have)\s+(Mike|Gus|Hank|Saul|Walter)(?:\s+to)?\s+)?(?:make|create|generate|build|produce)\s+(?:me\s+)?(?:an?\s+)?(?:editable\s+)?(csv(?:\s+(?:file|spreadsheet))?|spreadsheet(?:\s+(?:as|in)\s+csv)?|html\s+file|svg\s+(?:file|graphic))(?:\s*:\s*|\s+(?:for|with|containing|of)\s+)([\s\S]+)$/i.exec(text.trim());
   if(file&&!/\b(?:xlsx|excel formulas?|pivot tables?|macros?)\b/i.test(file[3]))return ['terminal','Build',{python:/^html/i.test(file[2])?'html':/^svg/i.test(file[2])?'svg':'csv',employee:file[1]||'Mike',brief:file[3]}];
   const terminal=/^(?:please )?(?:(?:have|ask) (Gus|Mike|Walter|Saul|Hank) (?:to )?)?(?:build|create|make|package|generate|render) (?:the |a |our )?(?:ROVOR )?(website starter kit|brand (?:asset )?kit|logo animation|brand motion clip|brand raster kit|logo PNG kit|logo icon kit)[.!]?$/i.exec(text.trim());
@@ -2235,6 +2234,7 @@
       const web=naturalWebsiteToolIntent(text);if(web)return ['web-tool','Send',web];
       const artwork=naturalArtworkIntent(text);if(artwork)return ['work-artwork','Send',artwork];
       const terminal=naturalTerminalIntent(text);if(terminal)return terminal;
+      const zip=window.ROVOR_OPERATOR_WORKSPACE.projectZipIntent?.(text);if(zip)return ['work-evolve','Build',zip];
       const project=naturalProjectAction(text);if(project)return project;
       const evolution=evolutionCommand(text);
       if(evolution)return evolution==='work'?['work-evolve','Send']:null;
@@ -2806,7 +2806,7 @@
       input.value='';flushDraft();save();drawSessions();appendRecordedExchange();
     }
     function recordPrivateRead(text,result,kind,extra={}){
-      appendPrivateExchange(text,{content:result.text,outcome:'local_read',local_kind:kind,local_unavailable:result.unavailable,local_links:result.links,local_brief:result.brief,...extra});
+      appendPrivateExchange(text,{content:result.text,outcome:'local_read',local_kind:kind,local_unavailable:result.unavailable,local_links:result.links,local_brief:result.brief,project_packet:result.receipt,...extra});
     }
     function recordWorkExchange(text,result,jobId=null,sourceRequest=null,artworkRequest=null,localKind=null,typedRequest=null,workLookup=null){
       appendPrivateExchange(text,{content:result,outcome:localKind?'local_read':jobId?'work_queued':'work_notice',...(localKind?{local_kind:localKind}:{}),...(jobId?{work_id:jobId}:{}),...(sourceRequest?{source_request:sourceRequest}:{}),...(artworkRequest?{artwork_request:artworkRequest}:{}),...(typedRequest?{typed_request:typedRequest}:{}),...(workLookup?{work_lookup:workLookup}:{})});
@@ -2894,9 +2894,11 @@
         stateLabel.textContent=result.unavailable?'Website result not confirmed · no model call.':'Website receipt verified · no model call.';
       }finally{setBusy(false);updatePlan();}
     }
-    async function submitEvolution(text){
-      setBusy(true);stop.hidden=true;stateLabel.textContent='Advancing authorized business and engineering work…';
-      try{const result=await (await import('/chat-autonomy.mjs')).runAutonomyCommand(text);if(result.error){stateLabel.textContent=result.error;return;}
+    async function submitEvolution(text,kind){
+      setBusy(true);stop.hidden=true;stateLabel.textContent='Checking authorized work…';
+      try{const api=await import('/chat-autonomy.mjs');
+        if(kind)return recordPrivateRead(text,await api.exportPacket(kind),'projects');
+        const result=await api.runAutonomyCommand(text);if(result.error){stateLabel.textContent=result.error;return;}
         if(result.source)recordWorkExchange(text,result.text,result.job||null);
         else recordPrivateRead(text,result,'business-autonomy');
         if(result.queued)setTimeout(()=>{if(!busy)void window.ROVOR_OPERATOR_WORKSPACE?.refresh?.();},0);
@@ -3035,7 +3037,7 @@
         if(intent[0]==='project-source-detail'){recordPrivateRead(text,{text:'Project-linked written tasks are available, but source edits still use the independent exact-source repair lane. No task or project information was sent to a model.',unavailable:true},'projects');updatePlan();return;}
         if(intent[0]==='project-detail'){recordPrivateRead(text,{text:'Give the project a short title and goal. Example: Create project Website launch: prepare the customer website and launch checklist.',unavailable:true},'projects');updatePlan();return;}
         if(intent[0]==='work-project'){void submitProjectWork(text,intent[2]);return;}
-        if(intent[0]==='work-evolve'){void submitEvolution(text);return;}
+        if(intent[0]==='work-evolve'){void submitEvolution(text,intent[2]);return;}
         if(['work-source','work-edit','work-text','work-detail'].includes(intent[0])){void submitNaturalWork(text,intent);return;}
         if(intent[0]==='edit'||intent[0]==='github-edit'){void submitNaturalWork(text,['work-detail','Send']);return;}
         if(window.ROVOR_OPERATOR_WORKSPACE.chatAction(intent[0],intent[2]||'')){if(!intent[2])input.value='';updatePlan();}

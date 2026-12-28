@@ -13,8 +13,25 @@ export function mountProjectTerminalFiles({doc,make,linked}){
   card.append(make(doc,'small','',label));
   if(verified&&typeof r.reason==='string'&&r.reason.length>0&&r.reason.length<=800)card.append(make(doc,'small','',r.reason));
  }
- function load(rows,website,python,social){
+ function load(rows,website,python,social,checks,revision){
   list.replaceChildren();box.hidden=true;
+  const states={ready:'Ready',queued:'Queued',executing:'Running',blocked:'Blocked',verified:'File verified',waiting_for_review:'Awaiting owner review'};
+  if(Array.isArray(checks)&&checks.length<=4&&Number.isSafeInteger(revision))for(const c of checks){
+   if(!c||!Object.hasOwn(states,c.state)||!Number.isSafeInteger(c.checked_at)||c.checked_at<1||
+      ![c.objective,c.employee,c.next_action].every(s=>typeof s==='string'&&s.length>0&&s.length<=180))continue;
+   const digest=typeof c.artifact_sha256==='string'&&/^[a-f0-9]{64}$/.test(c.artifact_sha256);
+   const verified=['verified','waiting_for_review'].includes(c.state);
+   const card=make(doc,'div','rw-list-item');
+   card.style.minWidth='0';card.style.overflowWrap='anywhere';
+   card.append(make(doc,'strong','',c.objective),make(doc,'small','',c.employee+' · '+(verified&&!digest?'Receipt unavailable':states[c.state])),
+    make(doc,'span','',verified&&!digest?'Reopen the project to check again.':c.next_action),
+    make(doc,'small','','Revision '+revision+' · Checked '+new Date(c.checked_at).toLocaleString()));
+   if(verified&&digest){
+    const receipt=make(doc,'details','');
+    receipt.append(make(doc,'summary','','File SHA-256'),make(doc,'code','',c.artifact_sha256));card.append(receipt);
+   }
+   list.append(card);box.hidden=false;
+  }
   if(website&&['gc-biz-client-website-copy-v1','gc-biz-client-website-copy-schema-v1'].includes(website.job_id)&&/^[a-f0-9]{64}$/.test(website.sha256||'')&&website.href==='/api/hud/projects/website-preview/a8c81b20-2dd6-4cf6-a839-881339d22901/'+website.job_id+'/'+website.sha256){
    const card=make(doc,'div','rw-list-item'),link=linked(doc,'Open website preview',website.href,'rw-button');link.target='_blank';link.rel='noopener noreferrer';card.append(make(doc,'strong','','Employee-built ROVOR website draft'),make(doc,'small','','Private preview from the verified employee result'));appendReview(card,website);card.append(link);list.append(card);box.hidden=false;
   }
@@ -42,3 +59,8 @@ export function mountProjectTerminalFiles({doc,make,linked}){
  }
  return {box,load,clear:()=>load([])};
 }
+
+export function projectZipIntent(text){
+    const m=/^(?:please |(?:can|could|would) you )*(?:export|package|download|zip|prepare|build|create|make) (?:me )?(?:(?:a|the|our|my) )?(?:private )?(?:rovor (?:digital )?)?(website|client delivery(?: operations)?) (?:project (?:as (?:a )?)?|delivery )?(?:zip(?: file)?|packet|bundle)(?: please)?[.!?]?$/i.exec(text.trim().replace(/\s+/g,' '));
+    return m?(/^website$/i.test(m[1])?'website':'client'):null;
+  }

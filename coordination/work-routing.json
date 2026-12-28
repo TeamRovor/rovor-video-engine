@@ -1436,6 +1436,13 @@
         "github-write"
       ],
       "objective": "deliver-promised-work"
+    },
+    "ask-project-execution-receipts-1227": {
+      "lane": "delivery",
+      "requires": [
+        "github-write"
+      ],
+      "objective": "deliver-promised-work"
     }
   }
 }
