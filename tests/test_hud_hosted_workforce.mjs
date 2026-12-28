@@ -1036,6 +1036,14 @@ test('terminal objective 429 resumes the identical approved task on a revalidate
  const d=db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state) VALUES(?,?,'Hank','plan','past','past',?,'v2',?,?,?,'failed')");
  for(let i=0;i<23;i++)d.run('objective-retry-cap-'+i,'past-'+i,'a'.repeat(40),at-100,at-90,at-80);
  assert.equal(await hostedDemand(f.DB,at,nextRelease),'pending','provider-governed admission ignores obsolete background cap');
+ // The exact approved objective pin may change after read selection but
+ // before the atomic retry batch. It must not revive that stale lease.
+ const original=f.DB.batch.bind(f.DB);
+ f.DB.batch=async stmts=>{f.DB.batch=original;db.prepare('UPDATE hud_project_objective_assignments SET validated_release_sha=? WHERE job_id=?').run('f'.repeat(40),c.id);return original(stmts);};
+ await retryScopedRejection(f.DB,at,NOW-1000,[rule2],nextRelease);
+ assert.equal(state(),'failed');assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_batch_checks').get().n,0);
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_hosted_retry_history WHERE job_id=?').get(c.id).n,0);
+ db.prepare('UPDATE hud_project_objective_assignments SET validated_release_sha=? WHERE job_id=?').run(nextRelease,c.id);
  await retryScopedRejection(f.DB,at,NOW-1000,[rule2],nextRelease);assert.equal(state(),'queued');
  db.prepare("DELETE FROM hud_cloud_workforce_jobs WHERE id LIKE 'objective-retry-cap-%'").run();
  const retry=(await claimObjective(f.env,{proofs:[proof(rule2,at)]},at)).body.job;assert(retry);
