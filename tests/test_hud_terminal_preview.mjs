@@ -170,7 +170,7 @@ test('Blender flat archive requires exact dispatch identity and file digests and
  // repo Blender workflow separately builds and measures the actual scene.
  const chunk=(kind,b)=>{const h=Buffer.alloc(8);h.writeUInt32BE(b.length);h.write(kind,4);const end=Buffer.alloc(4);end.writeUInt32BE(crc32(Buffer.concat([h.subarray(4),b])));return Buffer.concat([h,b,end]);};
  const hdr=Buffer.alloc(13);hdr.writeUInt32BE(640,0);hdr.writeUInt32BE(640,4);hdr[8]=8;hdr[9]=2;
- const raw=Buffer.alloc(640*(1+640*3));for(let y=0;y<640;y++)randomBytes(640*3).copy(raw,y*(1+640*3)+1);
+ const raw=Buffer.alloc(640*(1+640*3));for(let y=0;y<320;y++)randomBytes(640*3).copy(raw,y*(1+640*3)+1);
  const png=Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',hdr),chunk('IDAT',deflateSync(raw)),chunk('IEND',Buffer.alloc(0))]);
  const blend=Buffer.concat([Buffer.from('BLENDER'),randomBytes(180000)]);
  const files=[['rovor-orbital-studio.blend',blend],['rovor-orbital-preview.png',png]];
