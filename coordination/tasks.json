@@ -8592,7 +8592,7 @@
       "id": "rovor-operator-brief-mobile-20261228",
       "title": "Improve Ask ROVOR decision brief, mobile typing and creative file checks",
       "priority": 1,
-      "status": "active",
+      "status": "done",
       "owner": "Amar / Astra production completion 20261228",
       "branch": "fix/rovor-operator-brief-mobile-20261228",
       "scopes": [
@@ -8605,11 +8605,19 @@
         "tests/test_rovor_creative_preflight.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2026-12-28T05:51:44.125Z",
-      "next_update": "After focused regression tests and protected release checks",
-      "next_action": "Test direct reads and viewport changes and add reusable local handoff checks for the two creative disciplines.",
+      "updated_at": "2026-12-28T05:57:21.765Z",
+      "next_update": "Release via the existing protected private HUD workflow.",
+      "next_action": "Confirm protected production release, private readback and physical iPhone keyboard behavior. Native application access and rendering are unverified.",
       "acceptance": "Fresh verified work, project and route evidence in conversational summaries, keyboard layout and browser validation of creative handoffs without external tools or uploads. No mutations to hosted dispatch or Dot's active source files.",
-      "evidence": []
+      "evidence": [
+        {
+          "commit": "8760916a3962a7ed6283e4106309abd7aa5a250f",
+          "platform": "macOS, Node 24",
+          "check": "node --test tests/test_hud_chat_mobile.mjs tests/test_rovor_operator_brief.mjs tests/test_rovor_creative_preflight.mjs",
+          "result": "110 passed. Mocked private responses: four overview reads instead of five, two for decision briefs. Verified fixture hashes, role checks, width reflow, no model calls. No physical iOS test or native application claimed.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/commit/8760916a3962a7ed6283e4106309abd7aa5a250f"
+        }
+      ]
     }
   ]
 }
