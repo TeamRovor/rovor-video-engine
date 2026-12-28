@@ -2809,6 +2809,37 @@ export async function finishRepoWorktree(env,body,now=Date.now()){
  }catch{return result(503,{error:'worktree_result_unconfirmed'});}
 }
 async function maintainMultiPatchDrafts(env,now){
+ const db=env.DB;
+ if(!await gate(db))return;
+ // A definitive failed proposal/review must not reserve the only worktree
+ // lane forever. Never replay a model request or an uncertain worktree.
+ await db.prepare(`UPDATE hud_repo_worktrees SET state='failed' WHERE state='planned' AND EXISTS(
+  SELECT 1 FROM hud_cloud_workforce_jobs j LEFT JOIN hud_cloud_workforce_jobs w ON w.id='wr-'||j.id AND w.revision=j.output_sha256
+  WHERE j.id=hud_repo_worktrees.job_id AND (j.state='failed' OR j.human_review='failed' OR w.state='failed' OR w.error_code='walter_escalated' OR w.human_review='failed'))`).run();
+ // Recover a missing reviewer from the exact immutable, positive-cost-free
+ // original model and authorization receipt. Only the reviewer is queued;
+ // Mike's completed inference is never repeated or rewritten.
+ const missing=await db.prepare(`SELECT r.job_id,j.output,j.output_sha256,j.source_commit FROM hud_repo_worktrees r
+  JOIN hud_cloud_workforce_jobs j ON j.id=r.job_id AND j.state='needs_review' AND j.human_review='not_recorded' AND j.employee='Mike'
+  JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.actual_model=j.actual_model AND u.recorded_at=j.finished_at AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0
+  JOIN hud_hosted_workforce_claims c ON c.job_id=j.id AND c.provider=u.provider AND c.route=u.requested_model AND c.actual_model=u.actual_model AND c.authorized_at>0 AND c.authorized_at<=u.recorded_at
+  JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at=r.series_approved_at
+  WHERE r.state='planned' AND r.expires_at>? AND z.expires_at>? AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs w WHERE w.id='wr-'||j.id)
+  ORDER BY j.created_at LIMIT 1`).bind(now,now).all();
+ for(const j of missing.results||[]){
+  const row=await multiSelect(db,j.job_id);
+  try{
+   if(await digest(j.output)!==j.output_sha256)throw Error('patch_source_scope_mismatch');
+   multiProposal(j.output,j.source_commit,env,row);
+   for(const scope of multiScopeList(row))if(await digest(scope.snippet)!==scope.snippet_sha256)throw Error('patch_source_scope_mismatch');
+   const review=await prepareMultiWalter(env,j.job_id,j.output,j.output_sha256,now,row);
+   if(!review)throw Error('patch_source_scope_mismatch');
+   await review.run();
+  }catch(e){
+   if(['patch_proposal_invalid','patch_source_scope_mismatch'].includes(e?.message))await db.prepare("UPDATE hud_repo_worktrees SET state='failed' WHERE job_id=? AND state='planned'").bind(j.job_id).run();
+   else throw e;
+  }
+ }
  const rows=await env.DB.prepare(`SELECT j.id,j.output_sha256 FROM hud_repo_worktrees r JOIN hud_cloud_workforce_jobs j ON j.id=r.job_id
   JOIN hud_cloud_workforce_jobs w ON w.id='wr-'||j.id AND w.revision=j.output_sha256 AND w.error_code='walter_accepted'
   WHERE r.state='complete' AND r.expires_at>? AND j.state='needs_review' AND NOT EXISTS(SELECT 1 FROM hud_github_patch_jobs p WHERE p.job_id=j.id) LIMIT 1`).bind(now).all();
