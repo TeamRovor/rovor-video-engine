@@ -23,11 +23,12 @@ export async function listArtifacts(db,params,now=Date.now()){
    FROM hud_native_python_requests n JOIN hud_native_python_effective_attempts a ON a.id=n.id
    WHERE a.state='complete' AND a.image='sha256:8f4d8ec8d5b2dfa4e337d6d8daf296a1f71203635ba2a1986873e3f617ec8391' AND a.finished_at<=? AND a.bytes BETWEEN 1 AND 22000
    UNION ALL
-   SELECT t.id,CASE s.profile WHEN 'product_pedestal' THEN 'Editable Blender product pedestal'
-     WHEN 'editorial_tunnel' THEN 'Editable Blender editorial tunnel' ELSE 'Editable Blender orbital studio' END,
+   SELECT t.id,CASE WHEN cp.id IS NOT NULL THEN 'Blender-to-2D compositing handoff' ELSE CASE s.profile WHEN 'product_pedestal' THEN 'Editable Blender product pedestal'
+     WHEN 'editorial_tunnel' THEN 'Editable Blender editorial tunnel' ELSE 'Editable Blender orbital studio' END END,
      COALESCE(n.employee,'Creative Production'),a.saved_at,a.sha256,'not_recorded',a.bytes,'blender_archive'
    FROM hud_public_terminal_tasks_v4 t JOIN hud_public_terminal_archives_v4 a ON a.task_id=t.id
    LEFT JOIN hud_blender_scene_profiles s ON s.id=t.id
+   LEFT JOIN hud_blender_composite_profiles cp ON cp.id=t.id
    LEFT JOIN hud_native_terminal_requests_v2 n ON n.id=t.id AND n.operation=t.operation
    WHERE t.operation='blender_studio_scene' AND t.state='complete' AND a.state='saved'
     AND a.artifact_id=t.artifact_id AND a.bytes=t.artifact_bytes AND t.artifact_digest='sha256:'||a.sha256
