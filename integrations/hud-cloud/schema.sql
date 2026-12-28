@@ -578,6 +578,15 @@ CREATE TABLE IF NOT EXISTS hud_hosted_kilo_receipts (
  tokens_input INTEGER NOT NULL CHECK(tokens_input>0), tokens_output INTEGER NOT NULL CHECK(tokens_output>0),
  cost_usd REAL NOT NULL CHECK(cost_usd=0), observed_at INTEGER NOT NULL, recorded_at INTEGER NOT NULL
 );
+-- Requesty exact public-task route proof: separate optional provider lifecycle.
+CREATE TABLE IF NOT EXISTS hud_hosted_requesty_binding (
+ id INTEGER PRIMARY KEY CHECK(id=1), connection_id TEXT NOT NULL,
+ marker TEXT NOT NULL CHECK(length(marker)=64), verified_at INTEGER NOT NULL,
+ activated_at INTEGER, key_id TEXT
+);
+CREATE TABLE IF NOT EXISTS hud_hosted_requesty_pause (
+ provider TEXT PRIMARY KEY CHECK(provider='requesty'), paused_at INTEGER NOT NULL CHECK(paused_at>0)
+);
 CREATE VIEW IF NOT EXISTS hud_hosted_provider_pause_state AS
  SELECT provider,paused_at FROM hud_hosted_provider_pauses
  UNION ALL SELECT provider,paused_at FROM hud_hosted_bazaarlink_pause;

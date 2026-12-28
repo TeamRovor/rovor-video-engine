@@ -31,6 +31,7 @@ on:
       - 'tests/test_hud_cloudflare_free_account.mjs'
       - 'tests/test_hud_hosted_cloudflare.mjs'
       - 'tests/test_hud_hosted_bazaarlink.mjs'
+      - 'tests/test_hud_hosted_requesty.mjs'
       - 'tests/test_hosted_bazaarlink_proof.mjs'
       - 'tests/test_hud_hosted_chat.mjs'
       - 'tests/test_hud_hosted_bootstrap.mjs'
@@ -88,6 +89,7 @@ on:
       - 'tests/test_hud_cloudflare_free_account.mjs'
       - 'tests/test_hud_hosted_cloudflare.mjs'
       - 'tests/test_hud_hosted_bazaarlink.mjs'
+      - 'tests/test_hud_hosted_requesty.mjs'
       - 'tests/test_hosted_bazaarlink_proof.mjs'
       - 'tests/test_hud_hosted_chat.mjs'
       - 'tests/test_hud_hosted_bootstrap.mjs'
@@ -162,7 +164,7 @@ jobs:
           node --check integrations/hud-cloud/cloud-gemini-chat.mjs
           node --check integrations/hud-cloud/verify-cloud-gemini.mjs
           node --check integrations/hud-cloud/verify-cloudflare-free-account.mjs
-          node --test tests/test_hud_cloudflare_free_account.mjs tests/test_hud_hosted_bazaarlink.mjs tests/test_hosted_bazaarlink_proof.mjs tests/test_hud_hosted_cloudflare.mjs tests/test_hud_hosted_chat.mjs tests/test_hud_hosted_bootstrap.mjs tests/test_hud_hosted_workforce.mjs
+          node --test tests/test_hud_hosted_requesty.mjs tests/test_hud_cloudflare_free_account.mjs tests/test_hud_hosted_bazaarlink.mjs tests/test_hosted_bazaarlink_proof.mjs tests/test_hud_hosted_cloudflare.mjs tests/test_hud_hosted_chat.mjs tests/test_hud_hosted_bootstrap.mjs tests/test_hud_hosted_workforce.mjs
           node --check integrations/hud-cloud/verify-live-gemini-catalog.mjs
           node --check integrations/hud-cloud/private-worker-secret-payload.mjs
           node --check integrations/hud-cloud/prepare-github-deploy.mjs
@@ -246,6 +248,10 @@ jobs:
       # Never pass provider credentials or policy values to PR jobs or logs.
       ROVOR_HOSTED_WORKFORCE: ${{ vars.ROVOR_HOSTED_WORKFORCE }}
       ROVOR_HOSTED_ROUTE_POLICY: ${{ secrets.ROVOR_HOSTED_ROUTE_POLICY }}
+      ROVOR_REQUESTY_FREE_ENABLED: ${{ vars.ROVOR_REQUESTY_FREE_ENABLED }}
+      ROVOR_REQUESTY_ACCOUNT_ATTESTATION: ${{ vars.ROVOR_REQUESTY_ACCOUNT_ATTESTATION }}
+      ROVOR_REQUESTY_CONNECTION_ID: ${{ secrets.ROVOR_REQUESTY_CONNECTION_ID }}
+      ROVOR_REQUESTY_BINDING_SHA256: ${{ secrets.ROVOR_REQUESTY_BINDING_SHA256 }}
       ROVOR_KILO_FREE_ENABLED: ${{ vars.ROVOR_KILO_FREE_ENABLED }}
       ROVOR_KILO_CONNECTION_ID: ${{ secrets.ROVOR_KILO_CONNECTION_ID }}
       ROVOR_KILO_BINDING_SHA256: ${{ secrets.ROVOR_KILO_BINDING_SHA256 }}
