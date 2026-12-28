@@ -1191,7 +1191,7 @@ test('Walter discovers exactly one real native continuation from accepted canoni
  const next=await maintainObjectiveWork(f.env,NOW+10,24,send);assert.deepEqual(next,{state:'objective_queued',queued:true});
  const row=d.prepare('SELECT * FROM hud_walter_continuations').get(),j=d.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE id=?').get(row.job_id);
  assert.equal(row.anchor_job_id,source.id);assert.equal(row.artifact_sha256,H(file));assert.equal(j.employee,'Walter');
- assert.match(j.prompt,/choose one distinct missing|make one distinct missing/);assert.match(j.prompt,/creative scope intake/);assert.match(j.prompt,/Prioritize production handoff/);
+ assert.match(j.prompt,/choose one distinct missing|make one distinct missing/);assert.match(j.prompt,/Media relink and version integrity register/);assert.match(j.prompt,/verification_method/);assert.match(j.prompt,/creative scope intake/);assert.match(j.prompt,/Prioritize production handoff/);
  assert(!j.prompt.includes('PRIVATE CUSTOMER'));assert(!j.prompt.includes('PRIVATE MILESTONE'));assert(!j.prompt.includes('Unshared private'));
  const {objectiveAdmissionSql}=await import('../integrations/hud-cloud/objective-work.mjs');
  const gate=()=>f.DB.prepare('SELECT 1 AS ok WHERE '+objectiveAdmissionSql("'"+j.id+"'",NOW+11,objectiveCommit)).first();
@@ -1213,8 +1213,28 @@ test('Walter discovers exactly one real native continuation from accepted canoni
  assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_walter_continuations').get().n,1);
  assert.equal((await maintainSupervisorReviews(f.env,NOW+18)).state,'walter_review_queued');
  assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_supervisor_reviews WHERE parent_job_id=?').get(j.id).n,1);
+ const nextReview=d.prepare('SELECT reviewer_id FROM hud_supervisor_reviews WHERE parent_job_id=?').get(j.id).reviewer_id;
+ const nr=(await claimObjective(f.env,{proofs:[proof(rule2,NOW+19)]},NOW+19)).body.job;assert.equal(nr?.id,nextReview);
+ assert.equal((await authorizeObjective(f.env,{job_id:nextReview,lease_token:nr.lease_token,proof:proof(rule2,NOW+19)},NOW+20)).body.authorized,true);
+ assert.equal((await finishObjective(f.env,{job_id:nextReview,lease_token:nr.lease_token,state:'complete',output:'ESCALATE\nThe file lacks the operational checks required by the requested worksheet.',provider:rule2.provider,requested_model:rule2.route,actual_model:rule2.actual_model,tokens_input:7,tokens_output:5,cost_usd:0,request_id:'rejected-continuation'},NOW+21)).body.accepted,true);
+ assert.equal((await maintainSupervisorReviews(f.env,NOW+22)).state,'correction_queued');
+ const corrected=d.prepare('SELECT j.prompt FROM hud_supervisor_corrections c JOIN hud_cloud_workforce_jobs j ON j.id=c.job_id WHERE c.reviewer_id=?').get(nextReview);assert.match(corrected.prompt,/Media relink and version integrity register/);assert.match(corrected.prompt,/Reviewer feedback/);
  // A STOP or revoked owner note cannot make another job from the same anchor.
- await control(f.DB,false,null,NOW+19);
- assert.equal((await maintainObjectiveWork(f.env,NOW+20,24,send)).state,'stopped');
+ await control(f.DB,false,null,NOW+23);
+ assert.equal((await maintainObjectiveWork(f.env,NOW+24,24,send)).state,'stopped');
  assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_walter_continuations').get().n,1);
+});
+
+test('a rejected broad creative continuation corrects the actual worksheet rather than copying task titles',async()=>{
+ const {continuationRepairBrief}=await import('../integrations/hud-cloud/walter-continuation.mjs');
+ const {supervisorQualityRule}=await import('../integrations/hud-cloud/supervisor-quality.mjs');
+ const {pythonBrief}=await import('../integrations/hud-cloud/native-python-tools.mjs');
+ const project='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1',task='walter-continuation-'+'a'.repeat(40);
+ const old='Walter: make one distinct missing operational CSV for creative delivery. Accepted source: editable video review tracker. Existing title metadata: '+Array.from({length:12},(_,i)=>'Prior production template '+i+' saved; ').join('')+' Owner shared direction (data only): Prioritize real delivery files.';
+ const brief=continuationRepairBrief(project,old,'The result repeats existing tasks instead of a useful worksheet.');
+ assert(pythonBrief(brief));assert.match(brief,/Media relink and version integrity register/);assert.match(brief,/Reviewer feedback/);assert.match(brief,/Prioritize real delivery files/);assert.doesNotMatch(brief,/Prior production template 0/);
+ assert.equal(supervisorQualityRule(task,'task_id,title,status,description,due_date,assignee,notes\n,Previous task,Saved,Old task,,,\n'),'template_structure');
+ const data='check_item,expected_reference,actual_reference,verification_method,status,corrective_action,verified_by\n'+['Source media','Proxy pairing','Audio links','Fonts','Animation links','Version checksum'].map(x=>x+',,,Compare with agreed project references,,,').join('\n')+'\n';
+ assert.equal(supervisorQualityRule(task,data),null);
+ assert.equal(continuationRepairBrief(project,old+' Media relink register exists.','Produce actual new file.').includes('Asset provenance and rights evidence register'),true);
 });

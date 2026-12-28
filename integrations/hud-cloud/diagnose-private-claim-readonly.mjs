@@ -1,5 +1,6 @@
 // Protected, read-only production claim diagnosis. No credentials or records are printed.
 // Simulate the exact current claim code against D1, using EXPLAIN for every mutation.
+import {maintainSupervisorReviews} from './supervisor.mjs';
 import {claimHosted} from './hosted-workforce.mjs';
 import {NATIVE_PYTHON_FORMAT,PYTHON_IMAGE} from './native-python-tools.mjs';
 import {NATIVE_TERMINAL_FORMAT} from './native-terminal-tools.mjs';
@@ -29,3 +30,8 @@ const now=Date.now(),route={route:'groq/openai/gpt-oss-20b',provider:'groq',actu
 const env={DB,ROVOR_HOSTED_WORKFORCE:'1',ROVOR_HOSTED_ROUTE_POLICY:JSON.stringify([route]),ROVOR_HUD_RELEASE_SHA:release};
 const res=await claimHosted(env,{proofs:[{...route,observed_at:now,catalog_listed:true}],native_tool_contract:'rovor.native_tool_call.v1',native_direct_contract:'rovor.native_direct_source.v2',native_terminal_contract:NATIVE_TERMINAL_FORMAT,native_python_contract:NATIVE_PYTHON_FORMAT,native_python_image:PYTHON_IMAGE},now,async()=>new Response('',{status:503}));
 console.log(JSON.stringify({probe:'read_only_production_claim',status:res.status,state:res.body?.state||res.body?.error,phase:res.body?.phase||null,reason:res.body?.reason||null,total_elapsed_ms:Date.now()-started,steps:counter,lease_written:false,inference_sent:false}));
+
+// The same protected read-only harness also verifies whether the next
+// supervisor scan can parse all SQL for the existing completed artifact.
+try{const next=await maintainSupervisorReviews(env,now);console.log(JSON.stringify({probe:'read_only_supervisor_maintenance',state:next.state,lease_written:false,inference_sent:false}));}
+catch(e){console.log(JSON.stringify({probe:'read_only_supervisor_maintenance',state:'unconfirmed',reason:safeError(e.message),lease_written:false,inference_sent:false}));}
