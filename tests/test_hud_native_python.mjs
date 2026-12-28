@@ -494,6 +494,32 @@ test('a client-delivery objective uses only the existing active client project, 
 
 import {maintainSupervisorReviews,supervisorStatus} from '../integrations/hud-cloud/supervisor.mjs';
 import {supervisorAdmissionSql,nativeSupervisorAdmissionSql,supervisorIndependentSql} from '../integrations/hud-cloud/supervisor-policy.mjs';
+test('full native artifact review no longer strands a valid file above the old prompt cap',async()=>{
+ const {workforcePromptAllowed,NATIVE_REVIEW_ARTIFACT_BYTES,NATIVE_REVIEW_PROMPT_BYTES,WALTER_REVIEW_PREFIX}=await import('../integrations/hud-cloud/supervisor-policy.mjs');
+ const {employeeNativeRequest}=await import('../integrations/hud-cloud/native-code-tools.mjs');
+ const s=artifactObjectiveFixture();
+ const reviewer={provider:'cloudflare-ai',actual_model:'@cf/zai-org/glm-4.7-flash',route:'cloudflare-ai/@cf/zai-org/glm-4.7-flash',connection_id:'cf-test'};
+ s.db.prepare('UPDATE hud_hosted_chat_presence SET models=?').run(JSON.stringify([route.route,reviewer.route]));
+ assert.equal((await maintainObjectiveWork(s.env,NOW,24,s.send)).queued,true);
+ const n=s.db.prepare('SELECT * FROM hud_native_python_requests').get(),parent=n.job_id;
+ const big=Buffer.from('day,task\r\n'+Array.from({length:80},(_,i)=>(i+1)+',Prepare and review the complete production plan for the day.\r\n').join(''));
+ assert(big.length>4000&&big.length<NATIVE_REVIEW_ARTIFACT_BYTES);
+ await actualModelReceipt(s,{job_id:parent,task_id:n.id});
+ const c=(await claimNativePython(s.env,{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE},NOW+6)).body.job;assert(c);
+ assert.equal((await finishNativePython(s.env,{job_id:c.job_id,lease_token:c.lease_token,result:{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,job_id:c.job_id,code_sha256:c.code_sha256,artifact_type:'csv',state:'complete',bytes:big.length,sha256:H(big),content_b64:big.toString('base64')}},NOW+7)).status,200);
+ assert.equal((await maintainSupervisorReviews(s.env,NOW+10)).state,'walter_review_queued');
+ const w=s.db.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE id=?').get('wr-'+parent),sr=s.db.prepare('SELECT * FROM hud_supervisor_reviews').get();
+ assert.equal(sr.artifact_sha256,H(big));assert(w.prompt.length>4000);assert.equal(JSON.parse(w.prompt.slice(WALTER_REVIEW_PREFIX.length)).artifact,big.toString());
+ assert.equal(await hostedPriorityJob(s.env.DB,w.id),false);
+ assert.equal((await s.env.DB.prepare('SELECT 1 AS ok WHERE '+supervisorIndependentSql("'"+w.id+"'","'groq'")).first()),null);
+ assert(workforcePromptAllowed(w));assert.equal((await employeeNativeRequest(w,reviewer)).request.messages[1].content,w.prompt);
+ for(const denied of [{...w,id:'gc-ordinary'},{...w,employee:'Gus'},{...w,prompt:'Unverified '+w.prompt},{...w,prompt:w.prompt+' '},{...w,prompt:WALTER_REVIEW_PREFIX+JSON.stringify({objective:'Review',artifact_sha256:H(big),artifact:'a'.repeat(NATIVE_REVIEW_ARTIFACT_BYTES+1)})},{...w,prompt:WALTER_REVIEW_PREFIX+'x'.repeat(NATIVE_REVIEW_PROMPT_BYTES)}]){
+  assert.equal(!!workforcePromptAllowed(denied),false);assert.equal(await employeeNativeRequest(denied,reviewer),null);
+ }
+ assert.equal((await maintainSupervisorReviews(s.env,NOW+11)).state,'queue_busy');
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_supervisor_reviews').get().n,1);
+});
+
 test('Walter makes a real independent quality decision, then queues one scoped corrective file without human review',async()=>{
  const s=artifactObjectiveFixture();
  const gemini={provider:'gemini',actual_model:'gemini-3.5-flash-lite',route:'gemini/gemini-3.5-flash-lite',connection_id:'gemini-test'};

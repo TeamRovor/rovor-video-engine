@@ -28,6 +28,7 @@ import {OWNER_CHAT_PREFERENCE,actionGuidance,parseHostedAction,internalActionKin
 import {ROVOR_OPERATING_PROFILE,ROVOR_EMPLOYEE_ROLES,rovorEmployeeRole} from './model-operating-profile.mjs';
 import {readHostedRateLimit} from './hosted-rate-limit.mjs';
 import {employeeNativeRequest,nativeCodeReceiptEnvelope,NATIVE_CODE_FORMAT} from './native-code-tools.mjs';
+import {workforcePromptAllowed} from './supervisor-policy.mjs';
 const HUD='https://rovor-hud-telemetry.rovordigital.workers.dev';
 const OMNI='http://omniroute.railway.internal:20128';
 const PREFIX='/api/hud/workforce/hosted/';
@@ -839,7 +840,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
   // request. It never retries the same connection or bypasses STOP.
   for(let attempt=0;attempt<PROVIDERS.size;attempt++){
    const j=result?.job,r=routes.get(j?.route?.route);
-   if(!JOB.test(j?.id||'')||!TOKEN.test(j?.lease_token||'')||!r||r.connection_id!==j.route.connection_id||typeof j.prompt!=='string'||!j.prompt.trim()||j.prompt.length>4000){heldUntil=clock()+120000;return 'employee_claim_unconfirmed';}
+   if(!JOB.test(j?.id||'')||!TOKEN.test(j?.lease_token||'')||!r||r.connection_id!==j.route.connection_id||!workforcePromptAllowed(j)){heldUntil=clock()+120000;return 'employee_claim_unconfirmed';}
    const lease={job_id:j.id,lease_token:j.lease_token};
    let proof=null;try{proof=await connectionProof(r);}catch{}
    const authorizationStarted=clock();
