@@ -73,4 +73,16 @@ class SandboxTests(unittest.TestCase):
             self.assertEqual(calls,["a"*64])
             bot.db.close()
 
+    def test_exact_single_public_root_worktree(self):
+        spec=importlib.util.spec_from_file_location("repo_worktree",ROOT/"integrations/hud-cloud/vps-sandbox/repo-worktree.py")
+        worktree=importlib.util.module_from_spec(spec);spec.loader.exec_module(worktree)
+        root="<html><p>Old public copy</p><form></form></html>"
+        f={"path":"website/public/index.html","blob_sha":worktree.blob(root.encode()),"content":root,"before":"Old public copy","after":"New public copy"}
+        payload={"format":worktree.FORMAT,"job_id":"c"*64,"base_commit":"d"*40,"files":[f]}
+        receipt=worktree.worktree(payload)
+        self.assertEqual(len(receipt["changes"]),1)
+        self.assertEqual(receipt["changes"][0]["new_blob_sha"],worktree.blob(root.replace(f["before"],f["after"]).encode()))
+        for files in ([{**f,"path":"website/public/employees/index.html"}],[{**f,"path":"business/notes.md"}],[f,{**f,"path":"business/notes.md"}],[f,{**f,"path":"website/public/_headers"}]):
+            with self.assertRaises(ValueError):worktree.worktree({**payload,"files":files})
+
 if __name__=="__main__":unittest.main()
