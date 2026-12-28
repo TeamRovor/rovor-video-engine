@@ -1,3 +1,4 @@
+import {PORTFOLIO_JOB,PORTFOLIO_PROJECT,projectPortfolioPreviewReference} from './project-portfolio-preview.mjs';
 // Private read-only index of actual persisted workforce deliverables. It does
 // not grant storage credentials, acceptance, inference or download permission.
 const ID=/^[a-z0-9][a-z0-9-]{0,149}$/,HASH=/^[a-f0-9]{64}$/;
@@ -44,6 +45,8 @@ export async function listArtifacts(db,params,now=Date.now()){
    r.artifact_type==='blender_archive'&&(!/^[a-f0-9]{32}$/.test(r.id)||r.bytes<22)||
    !['not_recorded','passed','failed'].includes(r.human_review)))return ret(503,{error:'artifact_index_invalid'});
   const items=rows.slice(0,ARTIFACT_PAGE_SIZE).map(r=>{if(r.artifact_type===null){const {artifact_type,...rest}=r;return rest;}return r;}),last=items.at(-1);
+  const portfolio=items.find(r=>r.id===PORTFOLIO_JOB);
+  if(portfolio){const ref=await projectPortfolioPreviewReference(db,PORTFOLIO_PROJECT,now);if(ref?.sha256===portfolio.output_sha256)portfolio.portfolio_preview=ref.href;}
   return ret(200,{source:'private_d1_artifact_index',observed_at:now,query:q,items,
    next:rows.length>ARTIFACT_PAGE_SIZE?{before_at:last.finished_at,before_id:last.id}:null});
  }catch{return ret(503,{error:'private_artifact_index_unavailable'});}
