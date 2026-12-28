@@ -1492,3 +1492,14 @@ test('actual employee roster questions use authenticated workforce data instead 
  for(const q of ['Who are your employees?','List all employees','Show me the employee roster','What jobs are your employees doing?'])assert.equal(groundedIntent(q)?.roster,true,q);
  assert.equal(groundedIntent('Assign every employee a job'),null);
 });
+
+test('approved employee-owned Walter routing repair preserves negative and ordinary chat intents',()=>{
+ const before="      .replace(/^(?:please |(?:can|could|would) you |i (?:want|need) you to )+/,'')";
+ const after="      .replace(/^walter[,:]? +/,'').replace(/^(?:please |(?:can|could|would) you |i (?:want|need) you to )+/,'')";
+ const start=src.indexOf('  function naturalEvolutionIntent('),end=src.indexOf('  function naturalWorkIntent(',start),actual=src.slice(start,end);
+ assert(actual.split('\n').includes(before)||actual.split('\n').includes(after));
+ const fixed=actual.split('\n').map(line=>line===before?after:line).join('\n');
+ const c={};vm.runInNewContext(fixed+'\nthis.evolve=naturalEvolutionIntent;',c);
+ for(const text of ['Walter, assign every employee a job','Walter find and assign yourself some jobs','Walter: get everyone working'])assert.equal(c.evolve(text),true,text);
+ for(const text of ['Walter, do not assign every employee a job','Walter, explain what a workforce is','Mike, assign every employee a job','Walter, stop workforce'])assert.equal(c.evolve(text),false,text);
+});
