@@ -2594,7 +2594,7 @@
               renderText(bubble,redirect.content);responsePhase('queued');stop.textContent='Cancel queued request';continue;
             }
             if(result.state==='queued'){pendingJob.phase='queued';responsePhase('queued');stop.textContent='Cancel queued request';if(i===0)renderText(bubble,(reviewHost?'Waiting for pickup…':'Queued · waiting for Mac bridge to claim'));continue;}
-            if(result.state==='running'){if(pendingJob.phase!=='running')measureReply('running-observed');pendingJob.phase='running';responsePhase('running');stop.textContent='Stop waiting';const label=result.action_pending===true?'Running workspace action…':(reviewHost?'Waiting for the model…':'Claimed by Mac · waiting for actual model response');if(bubble.textContent!==label)renderText(bubble,label);continue;}
+            if(result.state==='running'){if(pendingJob.phase!=='running')measureReply('running-observed');pendingJob.phase='running';responsePhase('running');stop.textContent='Stop waiting';const label=result.action_pending===true?'Running workspace action…':(reviewHost?'Claimed by the cloud worker · waiting for the model…':'Claimed by Mac · waiting for actual model response');if(bubble.textContent!==label)renderText(bubble,label);continue;}
             if(result.state==='complete'&&typeof result.output==='string'){
               if(result.requested_model!==target)throw Error('receipt_route_mismatch');
               if(reviewHost){hostedReceipt=await verifyHostedReply(result,target,payload.image_attachment?.sha256);hostedOutputHash=result.output_sha256;if(plan.vision)projectContext?.clearImage(payload.image_attachment.sha256);}
