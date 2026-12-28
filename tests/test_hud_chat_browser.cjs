@@ -54,8 +54,16 @@ async function waitFor(fn,label,attempts=100){
 }
 const respond=(res,data,status=200)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(data));};
 async function main(){
+  let packetFixture=false;
   server=http.createServer(async(req,res)=>{
     const route=new URL(req.url,'http://127.0.0.1').pathname;
+    if(packetFixture&&req.url==='/api/hud/projects?id=a8c81b20-2dd6-4cf6-a839-881339d22901'){
+     res.writeHead(200,{'Content-Type':'application/json'});return res.end(JSON.stringify({source:'private_d1_project_library',project:{id:'a8c81b20-2dd6-4cf6-a839-881339d22901',revision:3}}));
+    }
+    if(packetFixture&&req.url==='/api/hud/projects/delivery-packet?id=a8c81b20-2dd6-4cf6-a839-881339d22901&revision=3'){
+     const bytes=Buffer.from('UEsDBBQAAAAAAKuRm10bqtG+IgAAACIAAAAKAAAAaW5kZXguaHRtbDx0aXRsZT5Mb2NhbCBST1ZPUiBmaXh0dXJlPC90aXRsZT5QSwECFAMUAAAAAACrkZtdG6rRviIAAAAiAAAACgAAAAAAAAAAAAAAgAEAAAAAaW5kZXguaHRtbFBLBQYAAAAAAQABADgAAABKAAAAAAA=','base64');
+     res.writeHead(200,{'Content-Type':'application/zip','X-ROVOR-Packet-SHA256':createHash('sha256').update(bytes).digest('hex')});return res.end(bytes);
+    }
     const assets=path.resolve(__dirname,'../dashboard/command-center/native-v8-9');
     if(route==='/'&&new URL(req.url,'http://127.0.0.1').searchParams.has('workspaceFixture')){
       const home=fs.readFileSync(path.join(assets,'index.html'),'utf8');
@@ -819,6 +827,17 @@ async function main(){
       await runAction('Why are my workers not working?');
       await waitFor(()=>evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("Workforce dispatch is stopped")&&document.querySelector("#rvc-log").lastElementChild.textContent.includes("Review queue full")'),'natural inactivity question reports actual STOP and review capacity rather than generating an explanation');
       assert.equal(submits,0);assert.equal(typedWorkSubmissions,0);
+
+      // Exercise the portal form and click path using a local ZIP fixture only.
+      packetFixture=true;
+      await runAction('Export our website project as a ZIP');
+      await waitFor(()=>evaluate('return [...document.querySelectorAll("#rvc-log button")].some(b=>b.textContent==="Download verified ZIP"&&b.getBoundingClientRect().height>=44)'),'private ZIP ready in phone chat');
+      await evaluate('window.zipClick=HTMLAnchorElement.prototype.click;window.gotZip=false;HTMLAnchorElement.prototype.click=function(){window.gotZip=this.download};[...document.querySelectorAll("#rvc-log button")].find(b=>b.textContent==="Download verified ZIP").click();return true');
+      await waitFor(()=>evaluate('return window.gotZip==="rovor-website-r3.zip"'),'download rechecks authenticated project packet');
+      await evaluate('HTMLAnchorElement.prototype.click=window.zipClick;return true');
+      packetFixture=false;
+      assert.equal(submits,0);assert.equal(typedWorkSubmissions,0);
+      console.log('PASS 320px Ask ROVOR project ZIP fixture and verified download without inference');
 
       await evaluate('window.previousPrivateReadNodes=Array.from(document.querySelector("#rvc-log").children);window.originalPrivateReadFetch=window.fetch;window.releasePrivateRead=null;window.fetch=(...args)=>String(args[0])==="/api/hud/projects"&&!window.releasePrivateRead?new Promise(resolve=>{window.releasePrivateRead=()=>resolve(window.originalPrivateReadFetch(...args));}):window.originalPrivateReadFetch(...args);const box=document.querySelector("#rvc textarea");box.value="Show me my projects";box.dispatchEvent(new Event("input",{bubbles:true}));box.form.requestSubmit();return true');
       await waitFor(()=>evaluate('return typeof window.releasePrivateRead==="function"'),'hold the exact same-origin private project read until the pending UI is inspected');
