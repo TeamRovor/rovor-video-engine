@@ -757,3 +757,17 @@ test('model-selected editable file action queues genuine sandbox bytes rather th
  const stopped=await queueHostedArtifactDecision(s.env,text+' Include another safe check.',NOW+2);
  assert.equal(stopped.failed,true);assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_native_python_requests').get().n,1);
 });
+
+// Technical rows are retained in the private ledger but never consume an owner File page.
+test('owner file paging skips internal calls, reviews and rejected rows without deleting them',async()=>{
+ const s=fixture(),insert=s.db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,finished_at,state,output,output_sha256,error_code,human_review,reviewed_at) VALUES(?,?,'Gale',?,'Shared search label','Public fixture',?,'v2',?,?,'needs_review',?,?,?,?,?)");
+ const add=(id,at,kind='research',error=null,review='not_recorded')=>insert.run(id,id,kind,HEAD,NOW-100,at,'original',H('original'),error,review,review==='not_recorded'?null:at);
+ for(let i=0;i<25;i++)add('gc-file-'+i,NOW-10);
+ for(const id of ['wr-gc-review','gc-patch-src-demo','gc-native-src-demo','gc-native-terminal-demo','gc-native-python-demo','gc-rec-demo','gc-agent-code-tool-v1'])add(id,NOW-1);
+ add('gc-internal-tool',NOW-1,'research','native_tool_call_recorded');add('gc-internal-patch',NOW-1,'patch');add('gc-rejected',NOW-1,'research',null,'failed');
+ const p=await listArtifacts(s.env.DB,new URLSearchParams({q:'Shared search label'}),NOW);
+ assert.equal(p.status,200);assert.equal(p.body.items.length,24);assert(p.body.items.every(r=>r.id.startsWith('gc-file-')));assert(p.body.next);
+ const next=await listArtifacts(s.env.DB,new URLSearchParams({q:'Shared search label',before_at:String(p.body.next.before_at),before_id:p.body.next.before_id}),NOW);
+ assert.equal(next.status,200);assert.equal(next.body.items.length,1);assert.equal(next.body.next,null);assert(!p.body.items.some(r=>r.id===next.body.items[0].id));
+ assert.equal(s.db.prepare('SELECT count(*) n FROM hud_cloud_workforce_jobs').get().n,35);
+});
