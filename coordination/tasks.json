@@ -8618,6 +8618,24 @@
           "reference": "https://github.com/TeamRovor/rovor-video-engine/commit/8760916a3962a7ed6283e4106309abd7aa5a250f"
         }
       ]
+    },
+    {
+      "id": "rovor-customer-entry-20261228",
+      "title": "Speed up customer entry and provide direct inquiry access with accessible metadata",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / Astra production completion 20261228",
+      "branch": "fix/rovor-customer-entry-20261228",
+      "scopes": [
+        "website/public/index.html",
+        "tests/test_rovor_customer_entry.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-28T06:02:44.008Z",
+      "next_update": "After customer path tests and Netlify production check",
+      "next_action": "Keep the approved copy and Netlify form, improve entry speed, sharing previews and direct contact.",
+      "acceptance": "Verified logo metadata, no concept raster before intent, contact reachable in one action, unchanged form and employee paths.",
+      "evidence": []
     }
   ]
 }

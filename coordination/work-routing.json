@@ -1519,6 +1519,14 @@
         "github-write",
         "hosted-ci"
       ]
+    },
+    "rovor-customer-entry-20261228": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci"
+      ]
     }
   }
 }
