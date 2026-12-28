@@ -211,25 +211,25 @@ test('a stale authorization racing an authorized 429 rotation cannot open the ne
  const f=setup(),id=await f.enqueue(1);await control(f.DB,true,null,NOW);
  const first=(await(await f.request(path+'claim',{proofs:[proof(),proof(rule2)]})).json()).job;
  const old={job_id:id,lease_token:first.lease_token};
- const original=f.DB.prepare.bind(f.DB);let rotated;
- f.DB.prepare=q=>{
-  const stmt=original(q);
-  if(q.includes('UPDATE hud_hosted_workforce_claims SET authorized_at=?')){
-   const run=stmt.run.bind(stmt);
-   stmt.run=async()=>{
-    f.DB.prepare=original;
-    assert.equal((await(await f.request(path+'authorize',{...old,proof:proof()})).json()).authorized,true);
-    rotated=(await(await f.request(path+'retry',{...old,http_status:429,error:'chat_rate_limited',proofs:[proof(rule2)]})).json()).job;
-    assert(rotated);return run();
-   };
+ const original=f.DB.prepare.bind(f.DB),originalBatch=f.DB.batch.bind(f.DB);let rotated,intercept=false;
+ f.DB.prepare=q=>{if(q.includes('UPDATE hud_hosted_workforce_claims SET authorized_at=?'))intercept=true;return original(q);};
+ // Race after the stale caller read the lease, but before its atomic D1 batch
+ // starts. The transaction cannot interleave another authorization internally.
+ f.DB.batch=async stmts=>{
+  if(intercept){
+   f.DB.prepare=original;f.DB.batch=originalBatch;intercept=false;
+   assert.equal((await(await f.request(path+'authorize',{...old,proof:proof()})).json()).authorized,true);
+   rotated=(await(await f.request(path+'retry',{...old,http_status:429,error:'chat_rate_limited',proofs:[proof(rule2)]})).json()).job;
+   assert(rotated);
   }
-  return stmt;
+  return originalBatch(stmts);
  };
  const stale=await(await f.request(path+'authorize',{...old,proof:proof()})).json();
  assert.equal(stale.authorized,false);
  const claim=f.sqlite.prepare('SELECT route,authorized_at FROM hud_hosted_workforce_claims WHERE job_id=?').get(id);
  assert.equal(claim.route,rule2.route);assert.equal(claim.authorized_at,null);
  assert.equal((await(await f.request(path+'authorize',{job_id:id,lease_token:rotated.lease_token,proof:proof(rule2)})).json()).authorized,true);
+ assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_batch_checks').get().n,0);
 });
 
 test('an expired never-authorized claim is consumed without blocking the next job; authorized expiry remains uncertain',async()=>{

@@ -593,6 +593,13 @@ CREATE TABLE IF NOT EXISTS hud_hosted_workforce_claims (
  connection_id TEXT NOT NULL,
  authorized_at INTEGER
 );
+-- Transient admission receipts are inserted and deleted in the same atomic
+-- D1 batch. No model output, user data, provider credential or durable lease.
+CREATE TABLE IF NOT EXISTS hud_hosted_workforce_batch_checks (
+ batch_id TEXT NOT NULL CHECK(length(batch_id)=64),
+ gate_no INTEGER NOT NULL CHECK(gate_no>=0),
+ PRIMARY KEY(batch_id,gate_no)
+);
 CREATE TABLE IF NOT EXISTS hud_hosted_workforce_usage (
  job_id TEXT PRIMARY KEY REFERENCES hud_cloud_workforce_jobs(id),
  output_sha256 TEXT NOT NULL CHECK(length(output_sha256)=64),
