@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {continuationRepairBrief} from '../integrations/hud-cloud/walter-continuation.mjs';
-import {supervisorQualityRule,verifiedHandoffTopic} from '../integrations/hud-cloud/supervisor-quality.mjs';
+import {supervisorQualityRule,supervisorQualityReason,verifiedHandoffTopic} from '../integrations/hud-cloud/supervisor-quality.mjs';
 const id='walter-continuation-'+'1'.repeat(40),project='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1';
 const start='Walter: make one distinct missing operational CSV for creative delivery. ';
 const headers=[
@@ -28,4 +28,17 @@ test('preparation requires real steps and no invented observations, approval or 
   rows[1][status]='Pending';assert.equal(rule(),null);
   rows[1][0]='MEDIA';assert.equal(rule(),'template_structure');
  }
+});
+
+test('registration round-trip QA rejects false equal-radii measurements and invented observations',()=>{
+ const task='rovor-composite-roundtrip-20261228';
+ const header='application,check,expected_reference,measurement_method,observed,result,evidence';
+ const labels=['Canvas Aspect','Center Cross','100 Unit Square','Corner Orientation','Concentric Circles','5% Inset','10% Inset'];
+ const make=method=>[header,...['Blender','Moho'].flatMap(app=>labels.map(label=>[app,label,'Compare source',label==='Concentric Circles'?method:'Compare export to source at native resolution','','',''].join(',')))].join('\n');
+ const bad=make('Measure radius differences; ensure equal radii for concentric circles');
+ const good=make('Compare common center and each ring horizontal and vertical diameters to original source');
+ assert.equal(supervisorQualityRule(task,bad),'template_structure');
+ assert.equal(supervisorQualityRule(task,good),null);
+ assert.equal(supervisorQualityRule(task,good.replace(',,,\n',',,PASS,\n')),'template_structure');
+ assert.match(supervisorQualityReason('template_structure',task),/Different rings must not have equal radii/);
 });
