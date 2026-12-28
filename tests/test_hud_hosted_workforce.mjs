@@ -1282,7 +1282,20 @@ test('Walter discovers exactly one real native continuation from accepted canoni
  const nr=(await claimObjective(f.env,{proofs:[proof(rule2,NOW+19)]},NOW+19)).body.job;assert.equal(nr?.id,nextReview);
  assert.equal((await authorizeObjective(f.env,{job_id:nextReview,lease_token:nr.lease_token,proof:proof(rule2,NOW+19)},NOW+20)).body.authorized,true);
  assert.equal((await finishObjective(f.env,{job_id:nextReview,lease_token:nr.lease_token,state:'complete',output:'ESCALATE\nThe file lacks the operational checks required by the requested worksheet.',provider:rule2.provider,requested_model:rule2.route,actual_model:rule2.actual_model,tokens_input:7,tokens_output:5,cost_usd:0,request_id:'rejected-continuation'},NOW+21)).body.accepted,true);
+ // This project has eleven existing links, exactly like the live
+ // stalled project. A verified rejected artifact is not a usable file.
+ const {projectCapacityLinksSql}=await import('../integrations/hud-cloud/project-link-capacity.mjs');
+ for(let i=0;i<9;i++){
+  const id='existing-usable-fixture-'+i;
+  d.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,output) VALUES(?,?, 'Gus','plan','fixture','fixture',?,'v2',?,'needs_review','usable fixture')").run(id,id,objectiveCommit,NOW);
+  d.prepare('INSERT INTO hud_project_assignment_links VALUES(?,?,?)').run(creative,id,NOW);
+ }
+ assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_project_assignment_links WHERE project_id=?').get(creative).n,11);
+ assert.equal((await f.DB.prepare('SELECT ('+projectCapacityLinksSql+') AS n').bind(creative).first()).n,10);
  assert.equal((await maintainSupervisorReviews(f.env,NOW+22)).state,'correction_queued');
+ assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_project_assignment_links WHERE project_id=?').get(creative).n,12);
+ assert(d.prepare('SELECT 1 FROM hud_project_assignment_links WHERE job_id=?').get(j.id));
+ d.prepare("DELETE FROM hud_project_assignment_links WHERE job_id LIKE 'existing-usable-fixture-%'").run();
  const corrected=d.prepare('SELECT j.prompt FROM hud_supervisor_corrections c JOIN hud_cloud_workforce_jobs j ON j.id=c.job_id WHERE c.reviewer_id=?').get(nextReview);assert.match(corrected.prompt,/Media relink and version integrity register/);assert.match(corrected.prompt,/Reviewer feedback/);
  // The previous continuation was rejected, so its exact independently
  // accepted correction, not the rejected original, becomes the next anchor.
