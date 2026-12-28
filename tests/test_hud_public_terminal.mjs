@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 import {generateKeyPairSync,createHash} from 'node:crypto';
-import {archiveTerminalArtifact,terminalArchiveFile,safeArtifactLocation} from '../integrations/hud-cloud/terminal-archive.mjs';
+import {archiveTerminalArtifact,terminalArchiveFile,safeArtifactLocation,deferCompletedBlenderArchive} from '../integrations/hud-cloud/terminal-archive.mjs';
 import {handle} from '../integrations/hud-cloud/worker.mjs';
 import {createSitesHandler} from '../integrations/hud-cloud/sites-adapter.mjs';
 import {startPublicTerminalTask,readPublicTerminalTask,listPublicTerminalTasks,validTerminalRun,validTerminalArtifact,maintainPublicTerminalTasks} from '../integrations/hud-cloud/public-terminal.mjs';
@@ -444,4 +444,42 @@ test('Gale can choose a distinct authorized preset and dispatch only its immutab
  assert.deepEqual(gh.dispatches[0].client_payload,{operation:'blender_studio_scene',request_id:q.body.task_id,profile:'editorial_tunnel'});
  assert.equal((await readNativeTerminal(s.env,q.body.task_id,time+6,gh.send)).body.profile,'editorial_tunnel');
  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_blender_scene_profiles').get().n,1);
+});
+
+test('finished Blender readback starts one exact archive immediately and leaves older work alone',async()=>{
+ const s=fixture(),gh=github(s),id='3'.repeat(32),older='4'.repeat(32),dir=mkdtempSync(join(tmpdir(),'rovor-blender-archive-'));
+ try{
+  const r=spawnSync('python3',['-c',`import hashlib,json,pathlib,struct,sys,zipfile,zlib,random
+p=pathlib.Path(sys.argv[1]); rid,rev=sys.argv[2:4]
+def chunk(t,b): return struct.pack(">I",len(b))+t+b+struct.pack(">I",zlib.crc32(t+b)&0xffffffff)
+raw=b"".join(b"\\0"+random.Random(y).randbytes(640*3) if y<100 else b"\\0"+b"\\0"*(640*3) for y in range(640))
+png=b"\\x89PNG\\r\\n\\x1a\\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",640,640,8,2,0,0,0))+chunk(b"IDAT",zlib.compress(raw))+chunk(b"IEND",b"")
+files={"rovor-orbital-studio.blend":b"BLENDER"+random.Random(123).randbytes(16000),"rovor-orbital-preview.png":png}
+m={"format":"rovor-blender-build-v1","blender":"4.5.14","source_commit":rev,"request_id":rid,"inference_used":False,"website_publication":False,"public_repo_build":True,"width":640,"height":640,"files":[{"name":n,"bytes":len(b),"sha256":hashlib.sha256(b).hexdigest()} for n,b in files.items()]}
+with zipfile.ZipFile(p/"fixture.zip","w",zipfile.ZIP_DEFLATED) as z:
+ for n,b in files.items():z.writestr(n,b)
+ z.writestr("manifest.json",json.dumps(m))
+`,dir,id,head],{encoding:'utf8'});
+  assert.equal(r.status,0,r.stderr);
+  const bytes=readFileSync(join(dir,'fixture.zip')),sha=createHash('sha256').update(bytes).digest('hex');
+  const insert=s.db.prepare("INSERT INTO hud_public_terminal_tasks_v4(id,operation,state,created_at,updated_at,run_id,commit_sha,artifact_id,artifact_bytes,artifact_digest,artifact_expires_at) VALUES(?,?,'complete',?,?,123,?,?,?,?,?)");
+  insert.run(older,'brand_asset_kit',time-500,time-400,head,432,30,'sha256:'+'a'.repeat(64),time+86400000);
+  insert.run(id,'blender_studio_scene',time-300,time-200,head,433,bytes.length,'sha256:'+sha,time+86400000);
+  const read=await readPublicTerminalTask(s.env,id,time,gh.send),signed='https://productionresultssa1.blob.core.windows.net/container/zip?sig=private';
+  let downloads=0;const send=async(url,req)=>{
+   if(url===signed){downloads++;assert(!Object.hasOwn(req.headers,'Authorization'));return new Response(bytes);}
+   if(url.endsWith('/actions/artifacts/433/zip'))return new Response(null,{status:302,headers:{Location:signed}});
+   assert(!url.endsWith('/actions/artifacts/432/zip'));
+   return gh.send(url,req);
+  };
+  const pending=[],defer=promise=>pending.push(promise);
+  assert.equal(deferCompletedBlenderArchive(s.env,read,time,send,defer),true);
+  assert.equal(deferCompletedBlenderArchive(s.env,read,time,send,defer),false);
+  assert.equal(await pending[0],true);assert.equal(downloads,1);assert.equal(pending.length,1);
+  assert.equal(s.db.prepare('SELECT COUNT(*) AS n FROM hud_public_terminal_archives_v4').get().n,1);
+  const complete=await readPublicTerminalTask(s.env,id,time+1,gh.send);
+  assert.equal(complete.body.state,'complete');assert.equal(complete.body.artifact_sha256,sha);
+  assert.equal(deferCompletedBlenderArchive(s.env,complete,time+1,send,defer),false);
+  assert.equal(gh.dispatches.length,0);
+ }finally{rmSync(dir,{recursive:true,force:true});}
 });
