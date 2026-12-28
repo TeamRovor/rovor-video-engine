@@ -21,13 +21,26 @@ export async function listArtifacts(db,params,now=Date.now()){
    UNION ALL
    SELECT n.job_id,'Editable Python '||upper(n.artifact_type)||' file',n.employee,a.finished_at,a.artifact_sha256,'not_recorded',a.bytes,n.artifact_type
    FROM hud_native_python_requests n JOIN hud_native_python_effective_attempts a ON a.id=n.id
-   WHERE a.state='complete' AND a.image='sha256:8f4d8ec8d5b2dfa4e337d6d8daf296a1f71203635ba2a1986873e3f617ec8391' AND a.finished_at<=? AND a.bytes BETWEEN 1 AND 22000)
+   WHERE a.state='complete' AND a.image='sha256:8f4d8ec8d5b2dfa4e337d6d8daf296a1f71203635ba2a1986873e3f617ec8391' AND a.finished_at<=? AND a.bytes BETWEEN 1 AND 22000
+   UNION ALL
+   SELECT t.id,CASE s.profile WHEN 'product_pedestal' THEN 'Editable Blender product pedestal'
+     WHEN 'editorial_tunnel' THEN 'Editable Blender editorial tunnel' ELSE 'Editable Blender orbital studio' END,
+     COALESCE(n.employee,'Creative Production'),a.saved_at,a.sha256,'not_recorded',a.bytes,'blender_archive'
+   FROM hud_public_terminal_tasks_v4 t JOIN hud_public_terminal_archives_v4 a ON a.task_id=t.id
+   LEFT JOIN hud_blender_scene_profiles s ON s.id=t.id
+   LEFT JOIN hud_native_terminal_requests_v2 n ON n.id=t.id AND n.operation=t.operation
+   WHERE t.operation='blender_studio_scene' AND t.state='complete' AND a.state='saved'
+    AND a.artifact_id=t.artifact_id AND a.bytes=t.artifact_bytes AND t.artifact_digest='sha256:'||a.sha256
+    AND a.saved_at>0 AND a.saved_at<=? AND a.bytes BETWEEN 22 AND 2097152
+    AND length(a.sha256)=64 AND a.sha256 NOT GLOB '*[^a-f0-9]*'
+    AND (s.profile IS NULL OR s.profile IN ('product_pedestal','editorial_tunnel')))
    SELECT * FROM originals WHERE (?='' OR instr(lower(title),lower(?))>0 OR instr(lower(employee),lower(?))>0 OR instr(id,lower(?))>0)
    AND (? IS NULL OR finished_at<? OR (finished_at=? AND id<?))
-   ORDER BY finished_at DESC,id DESC LIMIT ?`).bind(now,now,q,q,q,q,at===null?null:+at,+at,+at,id,ARTIFACT_PAGE_SIZE+1).all()).results;
+   ORDER BY finished_at DESC,id DESC LIMIT ?`).bind(now,now,now,q,q,q,q,at===null?null:+at,+at,+at,id,ARTIFACT_PAGE_SIZE+1).all()).results;
   if(!Array.isArray(rows)||rows.length>ARTIFACT_PAGE_SIZE+1||rows.some(r=>typeof r.id!=='string'||!ID.test(r.id)||typeof r.output_sha256!=='string'||!HASH.test(r.output_sha256)||
    typeof r.title!=='string'||!r.title.trim()||r.title.length>180||typeof r.employee!=='string'||!r.employee.trim()||r.employee.length>50||
-   !Number.isSafeInteger(r.finished_at)||r.finished_at<=0||r.finished_at>now||!Number.isSafeInteger(r.bytes)||r.bytes<1||r.bytes>120000||
+   !Number.isSafeInteger(r.finished_at)||r.finished_at<=0||r.finished_at>now||!Number.isSafeInteger(r.bytes)||r.bytes<1||r.bytes>(r.artifact_type==='blender_archive'?2097152:120000)||
+   r.artifact_type==='blender_archive'&&(!/^[a-f0-9]{32}$/.test(r.id)||r.bytes<22)||
    !['not_recorded','passed','failed'].includes(r.human_review)))return ret(503,{error:'artifact_index_invalid'});
   const items=rows.slice(0,ARTIFACT_PAGE_SIZE).map(r=>{if(r.artifact_type===null){const {artifact_type,...rest}=r;return rest;}return r;}),last=items.at(-1);
   return ret(200,{source:'private_d1_artifact_index',observed_at:now,query:q,items,
