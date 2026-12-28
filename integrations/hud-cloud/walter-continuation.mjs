@@ -1,8 +1,8 @@
 import {verifiedHandoffTopic,supervisorQualityRule} from './supervisor-quality.mjs';
 import {readProjectModelMemory,MODEL_MEMORY_PROJECT} from './project-model-memory.mjs';
-import {nativePythonPrompt,pythonBrief} from './native-python-tools.mjs';
+import {nativePythonPrompt,parseNativePythonPrompt,pythonBrief} from './native-python-tools.mjs';
 import {nativePythonFile,readNativePython} from './native-python.mjs';
-import {supervisorReviewProofSql,supervisorQualityFindingSql} from './supervisor-policy.mjs';
+import {supervisorReviewProofSql,supervisorQualityFindingSql,supervisorRequiresCorrectionSql} from './supervisor-policy.mjs';
 import {walterVerdict} from './walter-review-format.mjs';
 
 // This is a continuation of the authoritative objective lane, not a planner
@@ -85,7 +85,7 @@ async function evidence(db,project,revision,candidates,verified){
   context.push({title:r.title,state:validReview&&verifiedSaved?'accepted':verifiedSaved?'saved, review pending':'attempted, not usable'});
  }
  anchors.sort((a,b)=>b.review_finished_at-a.review_finished_at||a.job_id.localeCompare(b.job_id));
- return {anchor:anchors[0]||null,context};
+ return {anchor:anchors[0]||null,anchors,context};
 }
 // Noncanonical owner assignments were already public-safe typed work, but
 // their arbitrary titles may contain private names. Normalize to a known
@@ -105,8 +105,9 @@ const topics=[
  [/website.*(?:preflight|seo|quality)|seo.*(?:website|web)/i,'website delivery/preflight'],
 ];
 async function linkedMetadata(db,project,context){
- const {results}=await db.prepare(`SELECT j.title,j.state,n.artifact_type FROM hud_project_assignment_links l
+ const {results}=await db.prepare(`SELECT j.title,j.state,j.prompt,n.artifact_type,x.state AS artifact_state FROM hud_project_assignment_links l
  JOIN hud_cloud_workforce_jobs j ON j.id=l.job_id LEFT JOIN hud_native_python_requests n ON n.job_id=j.id
+ LEFT JOIN hud_native_python_effective_attempts x ON x.id=n.id
  WHERE l.project_id=? AND j.state IN ('needs_review','failed') AND NOT EXISTS(SELECT 1 FROM hud_project_objective_assignments a WHERE a.job_id=j.id)
  ORDER BY l.linked_at DESC LIMIT 24`).bind(project).all();
  const known=new Set(context.map(x=>normalizeTitle(x.title))),other=[];
@@ -114,8 +115,12 @@ async function linkedMetadata(db,project,context){
  for(const row of results||[]){
   if(typeof row.title!=='string')continue;
   if(known.has(normalizeTitle(row.title)))continue;
-  const tag=topics.find(([pattern])=>pattern.test(row.title))?.[1];
-  if(tag&&!context.some(x=>topics.some(([r,t])=>t===tag&&r.test(x.title)))&&!other.some(x=>x.title===tag))other.push({title:tag,state:row.state==='needs_review'?'saved, review pending':'attempted, not usable'});
+  // A native intake has a generic title. Classify only an exact fixed gap
+  // locally from its retained brief; never expose the brief or its data.
+  const brief=row.artifact_type?parseNativePythonPrompt(row.prompt)?.brief:null;
+  const matches=typeof brief==='string'?creativeGaps.filter(x=>x.seen.test(brief)):[];
+  const tag=matches.length===1?matches[0].title:topics.find(([pattern])=>pattern.test(row.title))?.[1];
+  if(tag&&!context.some(x=>topics.some(([r,t])=>t===tag&&r.test(x.title)))&&!other.some(x=>x.title===tag))other.push({title:tag,state:row.state==='needs_review'&&row.artifact_state!=='failed'?'saved, review pending':'attempted, not usable'});
   else if(!tag)unknown++;
  }
  return [...other,...(unknown?[{title:unknown+' other linked file/task labels withheld (do not recreate)',state:'saved, review pending'}]:[])];
@@ -126,7 +131,8 @@ function compactTitle(s,max){return s.length<=max?s:s.slice(0,max-1)+'…';}
 const creativeGaps=[
  {title:'Media relink and version integrity register',seen:/media relink|version integrity|source relink/i,contract:'Columns check_item,expected_reference,actual_reference,verification_method,status,corrective_action,verified_by. Six check rows: source media paths, proxy/original pairing, audio links, fonts and dependencies, animation asset links, final version/checksum. Leave actual references, status and verifier blank or Pending.'},
  {title:'Asset provenance and rights evidence register',seen:/asset provenance|rights evidence|source provenance/i,contract:'Columns asset_role,source_reference,rights_evidence,usage_scope,restriction,verification_action,status. Six reusable rows: supplied footage, stock media, music, font, illustration, animation asset. Leave source_reference, rights_evidence, usage_scope, restriction and status blank or Pending. Never put suggested usage in usage_scope or claim clearance.'},
- {title:'Moho and Blender interchange preflight',seen:/interchange preflight|handoff_step.*source_requirement/i,contract:'Columns handoff_step,source_requirement,validation_method,recovery_action,observed_result,status,verified_by. Six rows: transparent frames, frame numbering, color handling, audio sync, relative paths, missing frame fallback. Give specific checks and fixes. Leave observed_result, status and verified_by blank. No app or render claims.'}
+ {title:'Moho and Blender interchange preflight',seen:/interchange preflight|handoff_step.*source_requirement/i,contract:'Columns handoff_step,source_requirement,validation_method,recovery_action,observed_result,status,verified_by. Six rows: transparent frames, frame numbering, color handling, audio sync, relative paths, missing frame fallback. Give specific checks and fixes. Leave observed_result, status and verified_by blank. No app or render claims.'},
+ {title:'Moho and Blender connection readiness checklist',seen:/connection readiness checklist|software integration readiness|moho.*blender.*connection readiness/i,contract:'Columns check_item,tool,expected_capability,verification_method,observed_result,status,verified_by. Six checks: Moho executable/version, Blender executable/version, Moho command/export interface, Blender headless interface, authorized workspace paths, render output retrieval. Give precise read-only verification steps; leave observed_result, status and verified_by blank. No guessed paths, versions, access or render claims.'}
 ];
 function creativeGap(context){
  return creativeGaps.find(g=>!g.seen.test(context))||null;
@@ -214,6 +220,40 @@ async function resolvedGap(env,wc,project,revision,series,now){
  return corrected?acceptedGap(env,corrected.job_id,project,revision,series,now):null;
 }
 
+// A verified failed correction closes only this gap's automatic retry,
+// never the objective or proof. It is not an accepted anchor. A different
+// canonical accepted source may authorize an independent missing handoff.
+async function exhaustedRejectedGap(env,wc,project,revision,series,now){
+ const db=env.DB;
+ const r=await db.prepare(`SELECT j.title,j.prompt,w.output review_output,w.output_sha256 review_sha,w.error_code verdict,
+  cw.output correction_review_output,cw.output_sha256 correction_review_sha,cw.error_code correction_verdict,
+  n.id native_id,cj.id correction_job_id,x.artifact_sha256
+ FROM hud_cloud_workforce_jobs j JOIN hud_supervisor_reviews sr ON sr.parent_job_id=j.id AND sr.parent_output_sha256=j.output_sha256
+ JOIN hud_cloud_workforce_jobs w ON w.id=sr.reviewer_id
+ JOIN hud_supervisor_corrections sc ON sc.reviewer_id=sr.reviewer_id AND sc.review_sha256=w.output_sha256
+ JOIN hud_cloud_workforce_jobs cj ON cj.id=sc.job_id
+ JOIN hud_native_python_requests n ON n.job_id=cj.id AND n.project_id=sc.project_id AND n.project_revision=sc.project_revision AND n.series_approved_at=sc.series_approved_at
+ JOIN hud_native_python_effective_attempts x ON x.id=n.id AND x.state='complete'
+ JOIN hud_supervisor_reviews cr ON cr.parent_job_id=cj.id AND cr.parent_output_sha256=cj.output_sha256 AND cr.artifact_sha256=x.artifact_sha256
+ JOIN hud_cloud_workforce_jobs cw ON cw.id=cr.reviewer_id
+ WHERE j.id=? AND sr.project_id=? AND sr.project_revision=? AND sr.series_approved_at=?
+  AND sc.project_id=sr.project_id AND sc.project_revision=sr.project_revision AND sc.series_approved_at=sr.series_approved_at
+  AND cr.project_id=sr.project_id AND cr.project_revision=sr.project_revision AND cr.series_approved_at=sr.series_approved_at
+  AND ${supervisorReviewProofSql('sr')} AND ${supervisorRequiresCorrectionSql('sr','w')}
+  AND ${supervisorReviewProofSql('cr')} AND ${supervisorRequiresCorrectionSql('cr','cw')}
+  AND NOT EXISTS(SELECT 1 FROM hud_supervisor_corrections newer WHERE newer.reviewer_id=cr.reviewer_id)`).bind(wc.job_id,project,revision,series).first();
+ if(!r||!HASH.test(r.review_sha||'')||!HASH.test(r.correction_review_sha||'')||
+   typeof r.review_output!=='string'||typeof r.correction_review_output!=='string'||
+   await sha(r.review_output)!==r.review_sha||await sha(r.correction_review_output)!==r.correction_review_sha||
+   walterVerdict(r.review_output)!==r.verdict||walterVerdict(r.correction_review_output)!==r.correction_verdict)return null;
+ const receipt=await readNativePython(env,r.native_id,now),v=receipt.body;
+ if(receipt.status!==200||v.state!=='complete'||v.inference_used!==true||v.cost_usd!==0||v.job_id!==r.correction_job_id||v.artifact_sha256!==r.artifact_sha256)return null;
+ const file=await nativePythonFile(db,r.native_id,r.artifact_sha256,false,now);if(!file)return null;
+ const brief=parseNativePythonPrompt(r.prompt)?.brief;
+ const gap=creativeGaps.find(x=>r.title==='Walter: '+x.title||typeof brief==='string'&&brief.includes('Build the '+x.title+'.'));
+ return gap?.title||null;
+}
+
 export async function walterContinuationCandidate(env,projects,candidates,verified,series,commit,now){
  const db=env.DB;
  const memory=await readProjectModelMemory(db,true),notes=Array.isArray(memory.body?.notes)?memory.body.notes:[];
@@ -231,15 +271,25 @@ export async function walterContinuationCandidate(env,projects,candidates,verifi
   let resolvedTitles=[];
   if(creative){
    const {results}=await db.prepare('SELECT job_id FROM hud_walter_continuations WHERE project_id=? AND project_revision=? AND series_approved_at=? ORDER BY queued_at DESC LIMIT 12').bind(project,p.p.revision,series.approved_at).all();
-   const resolved=[];
+   const resolved=[],rejected=[];
    for(const wc of results||[]){
     const r=await resolvedGap(env,wc,project,p.p.revision,series.approved_at,now);
-    if(!r){resolved.length=0;break;}
-    resolved.push(r);
+    if(r){resolved.push(r);continue;}
+    const gap=await exhaustedRejectedGap(env,wc,project,p.p.revision,series.approved_at,now);
+    if(gap)rejected.push(gap);
    }
-   if((results||[]).length!==resolved.length)continue;
-   resolvedTitles=resolved.map(r=>r.topic);
-   if(consumed){
+   // Pending, uncertain or unproven failures still stop the dependent chain.
+   if((results||[]).length!==resolved.length+rejected.length)continue;
+   resolvedTitles=[...resolved.map(r=>r.topic),...rejected];
+   if(rejected.length){
+    // An explicitly rejected gap and correction never become a source.
+    // Pick an unused independent accepted canonical source instead.
+    a=null;
+    for(const alternate of e.anchors){
+     if(!await db.prepare('SELECT 1 FROM hud_walter_continuations WHERE project_id=? AND project_revision=? AND anchor_job_id=? AND artifact_sha256=?').bind(project,p.p.revision,alternate.job_id,alternate.artifact_sha256).first()){a=alternate;break;}
+    }
+    if(!a)continue;
+   }else if(consumed){
     const next=resolved[0];if(!next||!await canonicalOrigin(db,next.job_id,project,p.p.revision,series.approved_at,verified))continue;
     a={...next,objective:a.objective};
     if(await db.prepare('SELECT 1 FROM hud_walter_continuations WHERE project_id=? AND project_revision=? AND anchor_job_id=? AND artifact_sha256=?').bind(project,p.p.revision,a.job_id,a.artifact_sha256).first())continue;
