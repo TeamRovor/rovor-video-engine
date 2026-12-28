@@ -868,7 +868,8 @@ test('normal chat claim carries concise owner preference without modifying origi
  assert.match(OWNER_CHAT_PREFERENCE,/1–3 short sentences/);assert.match(OWNER_CHAT_PREFERENCE,/never claim an action without a receipt/);
  const parsed=(await import('../integrations/hud-cloud/railway-worker.mjs')).validatedRequest(job);
  assert.equal(parsed.messages.at(-1).content,messages.at(-1).content);
- assert.equal(parsed.messages.at(-2).content,OWNER_CHAT_PREFERENCE+actionGuidance(await actionTicket(job.id)));
+ assert(parsed.messages[0].content.includes(OWNER_CHAT_PREFERENCE+actionGuidance(await actionTicket(job.id))));
+ assert.deepEqual(parsed.messages.slice(1),messages);
  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_chat_jobs').get().n,1);
  const full={messages:Array.from({length:30},(_,i)=>({role:'user',content:'message '+i}))};assert.equal(withOwnerChatPreference(full),full);
  const max={messages:[{role:'user',content:'x'.repeat(20000)},{role:'user',content:'y'.repeat(20000)}]};assert.equal(withOwnerChatPreference(max),max);
@@ -1177,6 +1178,16 @@ test('ordinary language can select an actual bounded workspace action once throu
  const natural={...prompt,messages:[{role:'user',content:'We still have unfinished business. Let the supervisor decide what moves forward.'}]};
  const a=await enqueueHostedChat(f.DB,natural,NOW,session),id=a.body.job_id;
  const j=(await claimHostedChat(f.DB,routes,NOW)).body.job,ticket=await actionTicket(id);assert(j.request.messages.some(m=>m.content.includes(ticket)));
+ const {validatedRequest}=await import('../integrations/hud-cloud/railway-worker.mjs');
+ assert.equal(j.request.workspace_action_ticket,ticket);
+ const prepared=validatedRequest(j);
+ assert.match(prepared.messages[0].content,/interface-generated action contract/);
+ assert(prepared.messages[0].content.includes(ticket));
+ assert(!prepared.messages.slice(1).some(m=>m.content.includes(ticket)));
+ assert.deepEqual(prepared.messages.at(-1),natural.messages[0]);
+ const untrusted=validatedRequest({...j,request:{...j.request,workspace_action_ticket:'a'.repeat(24)}});
+ assert.doesNotMatch(untrusted.messages[0].content,/interface-generated action contract/);
+
  const b={job_id:id,lease_token:j.lease_token};assert.equal((await authorizeHostedChat(f.DB,b,routes,NOW)).body.authorized,true);
  const raw=JSON.stringify({rovor_action:'ask_walter',ticket}),receipt={...b,state:'complete',requested_model:BOOTSTRAP_ROUTE,provider:'openrouter',actual_model:model,tokens_input:7,tokens_output:5,cost_usd:0,request_id:'actual-action-fixture',output:raw};
  assert.equal(parseHostedAction(raw,'wrong'),null);assert.equal(parseHostedAction(raw+' extra',ticket),null);assert.equal(parseHostedAction('{"rovor_action":"read_workforce","rovor_action":"ask_walter","ticket":"'+ticket+'"}',ticket),null);
@@ -1187,4 +1198,23 @@ test('ordinary language can select an actual bounded workspace action once throu
  await Promise.all([maintainHostedActions(f.DB,NOW+2,execute,id),maintainHostedActions(f.DB,NOW+2,execute,id)]);
  assert.equal(calls,1);const result=(await statusHostedChat(f.DB,id,NOW+3,session)).body;assert.equal(result.output,raw);assert.equal(result.action_receipt.state,'complete');assert.equal(result.action_receipt.source_sha256,result.output_sha256);assert.equal(result.action_receipt.result.state,'waiting');
  assert.equal((await statusHostedChat(f.DB,id,NOW+3,'f'.repeat(64))).status,404);assert.equal(await maintainHostedActions(f.DB,NOW+4,execute,id),null);assert.equal(calls,1);
+});
+
+test('malformed reserved action is a failed human-facing receipt, never ordinary code or execution',async()=>{
+ const f=await enrolled(),routes=await verifiedHostedChatRoutes(f.env,[proof],NOW);
+ await publishHostedChat(f.DB,routes,NOW);
+ const request={...prompt,messages:[{role:'user',content:'It is not my job to find work for you.'}]};
+ const a=await enqueueHostedChat(f.DB,request,NOW,session),id=a.body.job_id;
+ const j=(await claimHostedChat(f.DB,routes,NOW)).body.job;
+ const b={job_id:id,lease_token:j.lease_token};assert.equal((await authorizeHostedChat(f.DB,b,routes,NOW)).body.authorized,true);
+ const raw='{"rovor_action":"assign_task","text":"Draft a reusable Blender scene and asset delivery manifest"}';
+ const receipt={...b,state:'complete',requested_model:BOOTSTRAP_ROUTE,provider:'openrouter',actual_model:model,tokens_input:7,tokens_output:5,cost_usd:0,request_id:'malformed-action-fixture',output:raw};
+ const finished=await finishHostedChat(f.DB,receipt,NOW+1);
+ assert.equal(finished.body.action_pending,undefined);
+ let calls=0;assert.equal(await maintainHostedActions(f.DB,NOW+2,async()=>{calls++;},id),null);assert.equal(calls,0);
+ const result=(await statusHostedChat(f.DB,id,NOW+3,session)).body;
+ assert.equal(result.output,raw);assert.equal(result.action_receipt.state,'failed');assert.equal(result.action_receipt.source_sha256,result.output_sha256);
+ assert.doesNotMatch(result.action_receipt.result.text,/rovor_action|Blender|ticket/);
+ assert.match(result.action_receipt.result.text,/No additional work was started/);
+ assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,0);
 });

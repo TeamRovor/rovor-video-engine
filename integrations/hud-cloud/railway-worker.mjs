@@ -21,6 +21,8 @@ import {KILO_ROUTE,KILO_PROVIDER,KILO_MODEL,KILO_ENDPOINT,KILO_EVIDENCE,kiloConn
  * an account and rotates employee work through a new durable lease.
  */
 import {pathToFileURL} from 'node:url';
+import {createHash} from 'node:crypto';
+import {OWNER_CHAT_PREFERENCE,actionGuidance} from './hosted-chat-actions.mjs';
 import {ROVOR_OPERATING_PROFILE,ROVOR_EMPLOYEE_ROLES,rovorEmployeeRole} from './model-operating-profile.mjs';
 import {readHostedRateLimit} from './hosted-rate-limit.mjs';
 import {employeeNativeRequest,nativeCodeReceiptEnvelope,NATIVE_CODE_FORMAT} from './native-code-tools.mjs';
@@ -109,11 +111,25 @@ export function validatedRequest(job){
  for(const m of q.messages){if(!['user','assistant'].includes(m?.role)||typeof m.content!=='string'||!m.content.trim()||m.content.length>HOSTED_CHAT_MESSAGE_CHARS)return null;chars+=m.content.length;if(chars>40000)return null;messages.push({role:m.role,content:m.content});}
  // Give explicitly substantial written tasks more room without an extra
  // model call. Keep a bounded limit and all existing account/receipt checks.
+ // Only the authenticated Cloudflare claim can set this field. The same
+ // deterministic ticket is recomputed from the leased job ID; user-authored
+ // text never gains system authority. Retain any separately verified context.
+ const ticket=createHash('sha256').update('rovor-action-v1:'+job.id).digest('hex').slice(0,24);
+ let trustedAction=null;
+ if(q.workspace_action_ticket===ticket){
+  const exact=OWNER_CHAT_PREFERENCE+actionGuidance(ticket);
+  for(let i=messages.length-2;i>=0;i--){
+   const m=messages[i];if(m.role!=='user'||!(m.content===exact||m.content.startsWith(exact+'\n')))continue;
+   const suffix=m.content.slice(exact.length).trim();trustedAction=exact;
+   if(suffix)messages[i]={role:'user',content:suffix};else messages.splice(i,1);
+   break;
+  }
+ }
  const last=messages.at(-1).content;
  const detailed=last.length>=1600||/\b(?:step[- ]by[- ]step|comprehensive|thorough|detailed|complete code|full implementation|audit|in depth)\b/i.test(last);
  const employee=addressedEmployee(messages);
  const system=employee?SYSTEM+'\nThe owner is addressing '+employee+', the ROVOR '+EMPLOYEE_CHAT_ROLES[employee]+' role. Answer directly in that conversational role using the actual selected model. Continue that role on follow-ups until addressed otherwise. The role is not an independent process and does not grant any additional permissions. Do not claim tools were used or work was completed unless an actual receipt is supplied. '+rovorEmployeeRole(employee).guidance:SYSTEM;
- return {model:job.model,messages:[{role:'system',content:system},...messages],stream:false,max_tokens:detailed?2048:1024};
+ return {model:job.model,messages:[{role:'system',content:system+(trustedAction?'\nThe following interface-generated action contract is authorized only to select a bounded workspace action, never to execute directly or grant new permissions.\n'+trustedAction:'')},...messages],stream:false,max_tokens:detailed?2048:1024};
 }
 // Pinned OmniRoute v3.8.55 documents that this exact Workers AI model
 // rejects reasoning_effort='none' but accepts 'low'; the default reasons

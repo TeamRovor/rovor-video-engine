@@ -35,10 +35,11 @@
   function serializeConversationArchive(title,history){
     if(!Array.isArray(history)||!history.length||history.length>MAX_KEPT||!history.every(m=>m&&typeof m.content==='string'&&['user','assistant'].includes(m.role)))return null;
     const messages=history.map(m=>m.role==='user'?{role:'user',content:m.content,...((m.work_request===true||m.not_sent===true)?{local_only:true}:{})}:
-      {role:m.role,content:m.content,state:m.outcome==='complete'||m.outcome==='archived'?'reply':m.outcome==='failed'?'not_completed':m.outcome==='pending'?'pending':m.outcome==='archived_status'&&['not_completed','pending','unverified'].includes(m.archive_state)?m.archive_state:'unverified'});
+      {role:m.role,content:ownerReplyText(m.content),state:m.outcome==='complete'||m.outcome==='archived'?'reply':m.outcome==='failed'?'not_completed':m.outcome==='pending'?'pending':m.outcome==='archived_status'&&['not_completed','pending','unverified'].includes(m.archive_state)?m.archive_state:'unverified'});
     const text=JSON.stringify({source:ARCHIVE_SOURCE,title,messages},null,2);
     return parseConversationArchive(text)?text:null;
   }
+  const ownerReplyText=s=>{if(typeof s!=='string')return s;const raw=s.trim().replace(/^\x60\x60\x60(?:json)?\s*\n|\n\x60\x60\x60$/gi,'');let internal=/^\{\s*"rovor_action"\s*:/i.test(raw);try{const j=JSON.parse(raw);internal ||= !!j&&Object.hasOwn(j,'rovor_action');}catch{}return internal?'I couldn’t confirm a new assignment. No additional work was started.':s;};
   const conversationContext=m=>m.role==='user'&&m.work_request!==true&&m.not_sent!==true||m.role==='assistant'&&['complete','archived'].includes(m.outcome);
   // Keep complete message boundaries under Cloudflare's request limit.
   const HOSTED_MESSAGE_CHARS=20000,HOSTED_BODY_TARGET=28500;
@@ -51,7 +52,7 @@
     const eligible=(Array.isArray(previous)?previous:[]).filter(m=>m&&conversationContext(m)&&typeof m.content==='string'&&m.content.trim());
     let total=current.length;
     for(let i=eligible.length-1;i>=0&&messages.length<29;i--){
-      const m=eligible[i],candidate={role:m.role,content:m.content};
+      const m=eligible[i],candidate={role:m.role,content:m.role==='assistant'?ownerReplyText(m.content):m.content};
       if(m.content.length>HOSTED_MESSAGE_CHARS||total+m.content.length>40000)break;
       const added=encoder.encode(JSON.stringify(candidate)).length+1;
       if(bytes+added>HOSTED_BODY_TARGET)break;
@@ -1514,6 +1515,7 @@
     });
     let messageNodes=new WeakMap();
     const add=(cls,text,meta=null,target=log)=>{
+      if(cls!=='rvc-user')text=ownerReplyText(text);
       const n=el('div',{className:'rvc-msg '+cls});n.setAttribute('role','group');n.setAttribute('aria-label',cls==='rvc-user'?'Your message':cls==='rvc-err'?'Request not confirmed':'ROVOR response');
       if(meta&&typeof meta==='object')messageNodes.set(meta,n);
       // Older stored failures may contain an internal error code, not a user-facing explanation.
@@ -1609,7 +1611,7 @@
         if(meta.receipt&&/^[a-f0-9-]{36}$/i.test(meta.receipt))receipt.title='Private job receipt '+meta.receipt+' (this is a local copy of its last known result)';
         if(reviewHost&&meta.outcome==='complete'&&verified){
           const detail=el('details',{className:'rvc-receipt-details'});
-          detail.append(el('summary',{textContent:verified.workspace_action?'Verified workspace decision · $0':'Verified reply · $0'}),receipt);n.append(detail);
+          detail.append(el('summary',{textContent:verified.workspace_action&&verified.workspace_action.state!=='complete'?'Workspace action not completed · $0':verified.workspace_action?'Verified workspace decision · $0':'Verified reply · $0'}),receipt);n.append(detail);
           if(verified.workspace_action?.job_id)n.append(el('a',{className:'rvc-copy',href:'/workforce-review.html#job-'+verified.workspace_action.job_id,textContent:'Follow assignment'}));
         }else n.append(receipt);
         if(reviewHost&&meta.platform==='omniroute'&&meta.outcome==='pending'&&hostedJobId(meta.receipt)&&exactRoute(meta.model)){
@@ -1627,11 +1629,11 @@
           const copy=el('button',{className:'rvc-copy',type:'button',textContent:'Copy response'});
           copy.setAttribute('aria-label','Copy this model response');
           copy.onclick=async()=>{
-            try{await navigator.clipboard.writeText(meta.content);copy.textContent='Copied';}
+            try{await navigator.clipboard.writeText(ownerReplyText(meta.content));copy.textContent='Copied';}
             catch{copy.textContent='Copy unavailable';}
           };
           n.append(copy);
-          if(reviewHost&&workspaceHost&&reviewHudResponse&&hudResponseProposal(history,meta)!==null){
+          if(reviewHost&&workspaceHost&&reviewHudResponse&&ownerReplyText(meta.content)===meta.content&&hudResponseProposal(history,meta)!==null){
             const review=el('button',{className:'rvc-copy rvc-review-proposal',type:'button',textContent:'Review as HUD change'});
             review.setAttribute('aria-label','Review this model suggestion as a HUD change');
             review.onclick=()=>{if(busy)return;const text=hudResponseProposal(history,meta);if(text!==null&&reviewHudResponse)reviewHudResponse(text);};
@@ -1642,7 +1644,7 @@
             saveText.setAttribute('aria-label','Save this response as private text');
             saveText.onclick=()=>{
               if(busy||typeof workspaceDraft!=='function')return;
-              const accepted=workspaceDraft(meta.content);
+              const accepted=workspaceDraft(ownerReplyText(meta.content));
               if(!accepted){saveText.textContent='Open Files to save your pending text';saveText.title='The existing private text editor is occupied, or this response exceeds the 16 KiB document limit.';}
             };
             n.append(saveText);
@@ -1766,7 +1768,7 @@
         if(result.state==='redirected'){const redirect=(await import('/chat-private-read-tools.mjs')).hostedSmartRedirect(item,result);if(!redirect)throw Error('invalid_receipt');updated={...item,...redirect};}
         else if(result.state==='complete'){
           const verified=await verifyHostedReply(result,item.model);verifiedHash=result.output_sha256;
-          updated={...item,outcome:'complete',content:verified.workspace_action?.text||result.output,hosted_receipt:verified,recordedAt:Date.now()};
+          updated={...item,outcome:'complete',content:verified.workspace_action?.text||ownerReplyText(result.output),hosted_receipt:verified,recordedAt:Date.now()};
         }else if(result.state==='failed'){
           updated={...item,outcome:'failed',content:hostedFailureText(result.error),...(result.error==='chat_rate_limited'?{retryable_reason:'chat_rate_limited'}:{}),recordedAt:Date.now()};
         }else if(result.state==='queued'||result.state==='running'){
@@ -2326,7 +2328,7 @@
       multiPending=[];pendingJob=null;cancelConfirmed=false;controller=new AbortController();setBusy(true);
       const signal=controller.signal;
       const messages=history.filter(conversationContext)
-        .slice(-5).map(m=>({role:m.role,content:m.content.slice(0,5500)}));
+        .slice(-5).map(m=>({role:m.role,content:(m.role==='assistant'?ownerReplyText(m.content):m.content).slice(0,5500)}));
       const outcomes=new Map();
       const show=()=>{
         const status=routes.map(id=>id+': '+(outcomes.get(id)||'Preparing request')).join('\n');
@@ -2444,7 +2446,7 @@
       let reply='',sourceCommit=null,hostedReceipt=null,hostedOutputHash=null,savedPending=null,terminalReceipt=false;pendingJob=null;cancelConfirmed=false;setBusy(true,reviewHost);stop.textContent='Stop waiting';controller=new AbortController();
       const signal=controller.signal;
       try{
-        const payload={model:target,context:false,messages:reviewHost?plan.hostedMessages:history.filter(conversationContext).slice(-5).map(m=>({role:m.role,content:m.content.slice(0,5500)}))};
+        const payload={model:target,context:false,messages:reviewHost?plan.hostedMessages:history.filter(conversationContext).slice(-5).map(m=>({role:m.role,content:(m.role==='assistant'?ownerReplyText(m.content):m.content).slice(0,5500)}))};
         const contextSource=reviewHost&&platform==='omniroute'?await projectContext?.attachContext(payload,text):null;
         if(contextSource)sourceCommit=contextSource.commit;
         if(reviewHost&&platform==='omniroute')projectContext?.attachImage(payload);
@@ -2536,7 +2538,7 @@
               if(reviewHost){hostedReceipt=await verifyHostedReply(result,target);hostedOutputHash=result.output_sha256;}
               recordReceipt(target,'complete',Date.now()-singleStarted);
               if(reviewHost)recordHostedTiming(target,hostedReceipt,pendingJob.id);
-              reply=hostedReceipt?.workspace_action?.text||result.output;break;
+              reply=hostedReceipt?.workspace_action?.text||ownerReplyText(result.output);break;
             }
             if(result.state==='failed'){
               terminalReceipt=true;
