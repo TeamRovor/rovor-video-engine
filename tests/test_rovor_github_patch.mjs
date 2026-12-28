@@ -2147,3 +2147,63 @@ test('real two-file scope waits for independent Walter and exact isolated worktr
  assert.equal(calls.filter(x=>x.route==='/pulls'&&x.method==='POST').length,1);
  assert(!calls.some(x=>x.route?.includes('/merge')));
 });
+
+test('one model-normalized coordinated request durably resolves two exact static HUD scopes without a selector or replay',async()=>{
+ const {queueDirectHudRepair,maintainDirectHudRequests,directCoordinatedHudParts,directHudRequestStatus}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const {gitBlobSha}=await import('../integrations/hud-cloud/repo-worktree.mjs');
+ const s=setup(),db=s.sqlite;enable(s);
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ const input='Fix the HUD together:\n1. Improve the chat welcome heading size.\n2. Improve the worker resource display.';
+ const sources=[{path:'dashboard/command-center/native-v8-9/operator-workspace.css',content:'body.rw-active #rvc[data-workspace=true] .rvc-welcome h2{font-size:18px}'},{path:'dashboard/command-center/native-v8-9/operator-workspace.mjs',content:" function renderRuntime(model){\n  state.textContent='Unknown';\n }"}];
+ for(const x of sources)x.blob_sha=await gitBlobSha(x.content);
+ s.env.ROVOR_GITHUB_PATCH_PATHS=JSON.stringify(sources.map(x=>x.path));const calls=[];
+ const send=async(url,init)=>{
+  const route=url.split('/rovor-video-engine')[1],body=init.body?JSON.parse(init.body):null;calls.push({route,method:init.method});
+  if(url.endsWith('/access_tokens'))return Response.json({token:'mock-read-token-123456789',expires_at:new Date(NOW+3600000).toISOString(),permissions:{...body.permissions,metadata:'read'}},{status:201});
+  if(route==='/git/ref/heads/main')return Response.json({object:{sha:base}});
+  if(route==='/git/commits/'+base)return Response.json({sha:base,tree:{sha:tree}});
+  if(route==='/git/trees/'+tree+'?recursive=1')return Response.json({sha:tree,truncated:false,tree:sources.map(x=>({path:x.path,type:'blob',mode:'100644',sha:x.blob_sha}))});
+  const source=sources.find(x=>route==='/git/blobs/'+x.blob_sha);
+  if(source)return Response.json({sha:source.blob_sha,encoding:'base64',size:Buffer.byteLength(source.content),content:Buffer.from(source.content).toString('base64')});
+  throw Error('unexpected scope read '+route);
+ };
+ const auth='a'.repeat(64),request=text=>({confirm:'assign_public_hud_source_v1',text});
+ assert.equal(directCoordinatedHudParts(input).length,2);
+ assert.deepEqual(directCoordinatedHudParts('Fix HUD together:\n1. Fix chat welcome heading.\n2. Fix chat suggestions.'),[]);
+ assert.deepEqual(directCoordinatedHudParts('Fix HUD together:\n1. Fix a mystery widget.\n2. Fix worker resource display.'),[]);
+ assert.equal(directCoordinatedHudParts('Fix HUD:\n1. Fix chat welcome heading.\n2. Fix worker resource display.'),null);
+ assert.equal((await queueDirectHudRepair(s.env,request('Fix HUD together:\n1. Fix a mystery widget.\n2. Fix worker resource display.'),auth,NOW,send)).status,409);
+ assert.equal(calls.length,0);
+ // A busy source lane doesn't lose the coordinated user's request.
+ const busy='gc-patch-src-'+'9'.repeat(40);
+ db.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review)
+  VALUES(?,?,?,?,?,?,?,?,?,'queued','not_recorded')`).run(busy,busy,'Mike','code_review','Busy','Public','a'.repeat(40),'v2',NOW-1000);
+ const pending=await queueDirectHudRepair(s.env,request(input),auth,NOW,send);assert.equal(pending.status,202);assert.equal(pending.body.state,'waiting');assert.equal(calls.length,0);
+ const id=pending.body.request_id;
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed' WHERE id=?").run(busy);
+ const queued=await maintainDirectHudRequests(s.env,NOW+1,send);assert.equal(queued.status,202,JSON.stringify(queued.body));
+ assert.equal(queued.body.state,'queued',JSON.stringify(queued.body));assert.equal(queued.body.files,2);
+ const job=queued.body.job_id,stage=db.prepare('SELECT scope_json,state FROM hud_repo_worktrees WHERE job_id=?').get(job);
+ assert.equal(stage.state,'planned');assert.deepEqual(JSON.parse(stage.scope_json).map(x=>[x.path,x.blob_sha,x.snippet]),sources.map(x=>[x.path,x.blob_sha,x.content]));
+ assert.equal(db.prepare('SELECT target,job_id,state FROM hud_direct_source_requests WHERE id=?').get(id).job_id,job);
+ assert.equal((await directHudRequestStatus(s.env,id,auth)).body.job_id,job);
+ const count=calls.length,dup=await queueDirectHudRepair(s.env,request(input),auth,NOW+2,send);assert.equal(dup.status,200);assert.equal(dup.body.job_id,job);assert.equal(calls.length,count);
+ const alias=await queueDirectHudRepair(s.env,request(input),'b'.repeat(64),NOW+3,send);assert.equal(alias.status,200);assert.equal(alias.body.job_id,job);assert.equal(alias.body.reused_existing_request,true);
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_repo_worktrees').get().n,1);
+ // A v2 proposal must never hit the old v1 single-file correction loop.
+ const changes=[{path:sources[0].path,blob_sha:sources[0].blob_sha,before:sources[0].content,after:sources[0].content.replace('18px','20px')},
+  {path:sources[1].path,blob_sha:sources[1].blob_sha,before:"  state.textContent='Unknown';",after:"  state.textContent='Status unconfirmed.';"}];
+ const output=JSON.stringify({version:2,base_commit:base,title:'Improve coordinated HUD scopes',summary:'Update both exact source ranges.',changes}),hash=digest(output);
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,finished_at=?,actual_model='model' WHERE id=?").run(output,hash,NOW+4,job);
+ db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'groq','groq/model','model',4,5,?,?,0)").run(job,hash,NOW+4,'coordinated-mike');
+ db.prepare("INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)").run(job,'1'.repeat(64),NOW+60000,'groq/model','groq','model','fixture',NOW+3);
+ await maintainDirectHudRequests(s.env,NOW+5,send);
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_direct_source_attempt_outcomes WHERE job_id=?').get(job).n,0);
+ assert.equal((await directHudRequestStatus(s.env,id,auth)).body.state,'queued');
+ await githubPatchTick(s.env,NOW+6,send);
+ assert.equal(db.prepare('SELECT revision FROM hud_cloud_workforce_jobs WHERE id=?').get('wr-'+job).revision,hash);
+ await githubPatchTick(s.env,NOW+7,send);
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE id=?').get('wr-'+job).n,1);
+ assert(!calls.some(c=>c.method==='POST'&&c.route));
+});
