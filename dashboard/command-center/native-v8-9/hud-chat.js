@@ -1537,6 +1537,7 @@
           else if(link?.label==='Projects'&&link.href==='/#workspace=projects')openLink(link,'Open projects',false);
           else if(link?.label==='Web Studio'&&link.href==='/#workspace=website')openLink(link,'Open Web Studio',false);
         }
+        if(meta.local_kind==='worksheet')void import('/chat-autonomy.mjs').then(m=>m.mountWorksheet(n,meta.worksheet)).catch(()=>n.append(' File tools unavailable. Reopen this chat when connected.'));
         if(meta.local_kind==='projects'&&meta.project_packet)void import('/chat-autonomy.mjs').then(m=>m.zipButton(n,el,meta.project_packet)).catch(()=>{});
         if(meta.local_kind==='terminal'&&terminalTaskId(meta.terminal_task)&&(meta.terminal_pending===true||meta.terminal_unconfirmed===true)){
           const check=el('button',{className:'rvc-copy',type:'button',textContent:'Check existing file or run'});
@@ -1715,9 +1716,21 @@
           actions.append(action);
         }
         const shortcuts=el('details',{className:'rvc-welcome-shortcuts'},el('summary',{},'Optional workspace shortcuts'),actions);
+        const tools=el('div',{className:'studio-tools'});
+        for(const [label,prompt] of [['Client intake sheet','Create a client intake sheet'],['Website launch checklist','Build a website launch checklist'],['Draft a landing page','Build a landing page for '],['Check our website','Check our website']]){
+          const b=el('button',{type:'button',className:'studio-choice'},el('small',{},prompt===label||prompt.endsWith(' ')?'Web':'CSV'),label,el('span',{},'↗︎'));
+          b.onclick=()=>{
+            if(busy||warmSend||choosingModel||input.disabled)return;
+            if(input.value.trim()||projectContext?.hasImage()){input.focus();return;}
+            if(prompt.endsWith(' ')){input.value=prompt;input.dispatchEvent(new Event('input',{bubbles:true}));input.focus({preventScroll:true});return;}
+            if(!['worksheet','web-tool'].includes(resolvedIntent(prompt)?.[0]))return;
+            input.value=prompt;input.dispatchEvent(new Event('input',{bubbles:true}));form.requestSubmit();
+          };
+          tools.append(b);
+        }
         log.append(el('div',{className:'rvc-welcome rvc-action-welcome'},
           el('h2',{},'How can ROVOR help?'),
-          el('p',{},'Walter finds and assigns work independently. Ask for results or redirect priorities anytime.'),shortcuts));
+          el('p',{},'Ask anything or start with a tool.'),tools,shortcuts));
         return;
       }
       const chips=el('div',{className:'rvc-chips'});
@@ -2229,7 +2242,7 @@
       return plan;
     }
     function naturalTerminalIntent(text){
- const website=/^(?:please\s+|(?:can|could|would) you\s+|i (?:want|need) you to\s+)*(?:(?:ask|have)\s+(Mike|Gus|Hank|Saul|Walter)(?:\s+to)?\s+)?(?:make|create|generate|build|design|produce|draft)\s+(?:(?:me|us)\s+)?(?:an?\s+)?(?:(?:new|editable|responsive|static|private|simple)\s+){0,3}(landing page|website draft|website prototype|website mockup|website|web page|webpage|homepage)(?:\s*:\s*|\s+(?:for|about|with|showcasing)\s+)([\s\S]+)$/i.exec(text.trim());
+ const website=/^(?:please\s+|(?:can|could|would) you\s+|i (?:want|need) you to\s+)*(?:(?:ask|have)\s+(Mike|Gus|Hank|Saul|Walter)(?:\s+to)?\s+)?(?:make|create|generate|build|design|produce|draft)\s+(?:(?:me|us)\s+)?(?:an?\s+)?(?:(?:new|editable|responsive|static|private|simple)\s+){0,3}(landing page|website draft|website prototype|website mockup|website|web page|webpage|homepage)(?:\s*:\s*|\s+(?:for|about|with|showcasing)\s+)([\s\S]+)$/i.exec(text.trim().replace(/^i (?:need|want) (?:a |an )(?=(?:landing page|website draft|website prototype|website mockup) for )/i,'Build a '));
  if(website&&!/\b(?:hud|github|repo(?:sitory)?|existing (?:site|website)|live (?:site|website)|publish(?: it)?|deploy|upload|connect (?:the |my |a )?domain|replace (?:the |my |our )?(?:existing|current|live) (?:site|website))\b/i.test(website[3].replace(/\b(?:do not|don't|never)\s+(?:publish|deploy|upload)(?: it)?\b/gi,''))){
   const direction='Create a complete attractive static website draft with responsive fluid CSS, readable mobile layout, public supplied content and no invented client facts, prices or testimonials. Use only balanced basic HTML, inline styles or style tags, no @ rules, remote assets, links, forms or scripts. Private preview only. Brief: ';
   const project=/^(?:in |for )?project ([^:\n]+):\s*([\s\S]+)$/i.exec(website[3].trim());
@@ -2249,8 +2262,14 @@
       const last=history.at(-1),explicitScope=/\b(?:hud|github|repository|rovor|workforce|employees?|workers?|jobs?|tasks?|assign|find|discover|choose|pick|useful|get busy|get to work|autonomously)\b/i.test(text);
       return last?.role==='assistant'&&['complete','archived'].includes(last.outcome)&&!explicitScope?'conversation':'work';
     }
+    function studioIntent(text){
+      const sheet=/^(?:please |can you )?(?:make|build|create|generate|prepare) (?:me )?(?:a |an |the )?(client intake|lead tracker|website launch)(?: (?:checklist|form|sheet|spreadsheet|csv|template)){1,2}[.!?]?$/i.exec(text.trim());
+      if(!sheet&&/^(?:create|make|build) (?:me )?a lead tracker[.!]?$/i.test(text.trim()))return ['worksheet','Create','lead tracker'];
+      if(sheet)return ['worksheet','Create',sheet[1].toLowerCase()];
+    }
     function localIntent(text){
       if(!reviewHost||!workspaceHost||typeof window.ROVOR_OPERATOR_WORKSPACE?.chatAction!=='function')return null;
+      const sheet=studioIntent(text);if(sheet)return sheet;
       if(/^\s*(?:fix|improve|update|edit) (?:the |my )?hud:\s*\n/i.test(text))return ['work-source','Send',text.trim()];
       const control=naturalHudControl(text,history);if(control)return ['hud-control','Send',control];
       const usage=naturalUsageRefresh(text);if(usage)return ['usage-refresh','Send',usage];
@@ -2290,7 +2309,7 @@
       const action=projectContext?.hasImage()?null:resolvedIntent(input.value),put=(node,value)=>{if(node.textContent!==value)node.textContent=value;};
       put(send,reviewHost?'Send':action?.[1]||'Send');
       const note=panel.querySelector('.rvc-context-note');
-      if(reviewHost&&note)put(note,projectContext?.hasImage()?'Free Gemini may use inputs for improvement or human review. Public-safe image and current prompt only.':action?.[0]==='hud-control'?(action[2]?.kind==='model-choice'?'Select an eligible model for this conversation. No inference.':'This instruction uses your signed-in HUD control, not a model. Current state will be independently checked.'):action?.[0]==='usage-refresh'?'Refresh the existing hosted usage reading and verify the saved result. No model call.':action?.[0]==='web-tool'?'Run the existing bounded public website check; no model call.':action?.[0]==='work-artwork'?'Generate uses the existing Cloudflare Free artwork account and approved ROVOR mark. Public-safe prompts only.':action?.[0]==='memory'?'Private memory action · no model call.':action?.[0]==='project-create'?'Save a private project directly, without inference.':action?.[0]==='work-project'?'Assign only the public-safe task text and link its result to the private project.':action?.[0]==='work-evolve'?'Continue authorized business work or explicit HUD source improvements. No duplicate assignment.':action?.[0]==='source-status'?'Read the current saved source request. No model or new work.':action?.[0]==='typed-status'?'Read the original employee assignment. No model or new work.':action?.[0]==='grounded-read'?'Read workspace uses existing private HUD records. No model or external data transfer.':action?.[0]==='work-source'?'Repair queues a reviewed change to bounded public HUD source. It does not send a regular model chat.':action?.[0]==='work-edit'?'Send saves your requested visual change in the persistent source queue. The current exact HUD rule is pinned when ready.':action?.[0]==='work-text'?'Assign sends only your public-safe task text to the free workforce. No files or private data.':'Send shares the typed conversation and enabled project context with the selected model.');
+      if(reviewHost&&note)put(note,projectContext?.hasImage()?'Free Gemini may use inputs for improvement or human review. Public-safe image and current prompt only.':action?.[0]==='worksheet'?'Create a private CSV on this device. No model call.':action?.[0]==='hud-control'?(action[2]?.kind==='model-choice'?'Select an eligible model for this conversation. No inference.':'This instruction uses your signed-in HUD control, not a model. Current state will be independently checked.'):action?.[0]==='usage-refresh'?'Refresh the existing hosted usage reading and verify the saved result. No model call.':action?.[0]==='web-tool'?'Run the existing bounded public website check; no model call.':action?.[0]==='work-artwork'?'Generate uses the existing Cloudflare Free artwork account and approved ROVOR mark. Public-safe prompts only.':action?.[0]==='memory'?'Private memory action · no model call.':action?.[0]==='project-create'?'Save a private project directly, without inference.':action?.[0]==='work-project'?'Assign only the public-safe task text and link its result to the private project.':action?.[0]==='work-evolve'?'Continue authorized business work or explicit HUD source improvements. No duplicate assignment.':action?.[0]==='source-status'?'Read the current saved source request. No model or new work.':action?.[0]==='typed-status'?'Read the original employee assignment. No model or new work.':action?.[0]==='grounded-read'?'Read workspace uses existing private HUD records. No model or external data transfer.':action?.[0]==='work-source'?'Repair queues a reviewed change to bounded public HUD source. It does not send a regular model chat.':action?.[0]==='work-edit'?'Send saves your requested visual change in the persistent source queue. The current exact HUD rule is pinned when ready.':action?.[0]==='work-text'?'Assign sends only your public-safe task text to the free workforce. No files or private data.':'Send shares the typed conversation and enabled project context with the selected model.');
       const plan=action?{routes:[]}:currentPlan();
       if(reviewHost){
         const auto=Array.from(select.options).find(o=>o.value===AUTO_ROUTE);
@@ -3057,6 +3076,7 @@
       const intent=projectContext?.hasImage()?null:resolvedIntent(text);
       if(projectContext&&!projectContext.prepareImage(intent))return;
       if(intent){
+        if(intent[0]==='worksheet'){recordPrivateRead(text,{text:'Your '+intent[2]+' template is ready to edit in Numbers, Excel or Sheets.'},'worksheet',{worksheet:intent[2]});updatePlan();return;}
         if(intent[0]==='memory-wait'){stateLabel.textContent='Memory is connecting. Nothing sent.';return;}
         if(intent[0]==='memory'){setBusy(true);stop.hidden=true;void projectContext.runMemory(intent[2]).then(r=>recordPrivateRead(text,r,'projects')).finally(()=>{setBusy(false);updatePlan();});return;}
         if(intent[0]==='terminal'){void submitTerminal(text,intent[2]);return;}

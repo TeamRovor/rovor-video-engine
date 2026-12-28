@@ -359,11 +359,14 @@ function mountOrbit(root,home){
  function tick(){
   clearTimeout(timer);if(document.hidden||!stage.isConnected)return;
   const now=new Date();
+  greeting.textContent='Good '+(now.getHours()<12?'morning':now.getHours()<18?'afternoon':'evening')+'.';
   hours.textContent=(now.getHours()%12||12)+':'+String(now.getMinutes()).padStart(2,'0');
   period.textContent=now.getHours()<12?'AM':'PM';date.textContent=calendar.format(now);clock.dateTime=now.toISOString();
   timer=setTimeout(tick,60010-now.getSeconds()*1000-now.getMilliseconds());
  }
- launch.replaceChildren(date,clock,ask);stage.replaceChildren(visual,launch,counts);
+ const greeting=make('div','studio-greeting');
+ const stamp=make('div','studio-stamp');stamp.append(date,clock);
+ launch.replaceChildren(stamp,greeting,ask);stage.replaceChildren(visual,launch,counts);
  const title=home.querySelector('.rw-command h2');if(title)title.textContent='Launchpad';
  const nav=root.querySelector('.rw-nav');
  const compact=make('button','orbit-collapse','‹');compact.type='button';

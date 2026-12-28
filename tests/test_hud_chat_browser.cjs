@@ -842,6 +842,10 @@ async function main(){
 
       // Exercise the portal form and click path using a local ZIP fixture only.
       packetFixture=true;
+      await runAction('Create a client intake sheet');
+      await waitFor(()=>evaluate('return !!document.querySelector("#rvc-log .studio-download")'),'worksheet download ready');
+      assert(await evaluate('const preview=document.querySelector("#rvc-log .studio-preview");return preview.querySelectorAll("li").length===14&&preview.textContent.includes("approved copy")'),'complete intake questionnaire');
+      assert.equal(submits,0);assert.equal(typedWorkSubmissions,0);
       await runAction('Export our website project as a ZIP');
       await waitFor(()=>evaluate('return [...document.querySelectorAll("#rvc-log button")].some(b=>b.textContent==="Download verified ZIP"&&b.getBoundingClientRect().height>=44)'),'private ZIP ready in phone chat');
       await evaluate('window.zipClick=HTMLAnchorElement.prototype.click;window.gotZip=false;HTMLAnchorElement.prototype.click=function(){window.gotZip=this.download};[...document.querySelectorAll("#rvc-log button")].find(b=>b.textContent==="Download verified ZIP").click();return true');
