@@ -960,6 +960,12 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
   // immediately rather than imposing another normal idle polling interval.
   if(config.bootstrap&&['employee_complete','employee_rate_limited','employee_failed'].includes(result?.state))return Math.min(config.poll,1000);
   if(!config.bootstrap||(!interactiveVisible&&interactiveWaiting!==true))return config.poll;
+  // The authoritative VPS transport is private and has no Cloudflare
+  // request quota. A visible chat should never fall back to a ten-second
+  // pickup delay because of the old six-per-minute edge budget. Closed
+  // browsers retain the existing idle cadence. All lease/key/price checks
+  // remain identical and no model call is made by polling.
+  if(config.hud==='http://rovor-hud-runtime:18332')return Math.min(config.poll,interactiveWaiting===true?500:1000);
   const minute=Math.floor(clock()/60000);
   if(minute!==fastMinute){fastMinute=minute;fastPolls=0;}
   if(fastPolls>=6)return config.poll;
