@@ -1149,6 +1149,36 @@ test('Requesty exact singleton admission, public objective, STOP, explicit recei
  assert.equal((await prepareRequesty(f.env,{...p,observed_at:claimAt+5},claimAt+5,async()=>Response.json(catalog))).status,200);
  assert.notEqual((await activateRequesty(f.env,{...p,verified_at:claimAt+5,key_id,restricted_key_verified:true},claimAt+5)).status,200,'STOP blocks activation');
 });
+test('Walter can review a complete long public objective and releases only settled work capacity',async()=>{
+ const {maintainSupervisorReviews}=await import('../integrations/hud-cloud/supervisor.mjs');
+ const {workforcePromptAllowed}=await import('../integrations/hud-cloud/supervisor-policy.mjs');
+ const {projectCapacityLinksSql,archivedObjectiveLinkSql,settledObjectiveLinkSql}=await import('../integrations/hud-cloud/project-link-capacity.mjs');
+ const f=objectiveFixture(),d=f.sqlite;
+ f.packet.cloud_inference.prompt='Create the final public concept copy. '+ 'Use the supplied public stock study facts, without customer claims or publication. '.repeat(20);
+ d.prepare('INSERT INTO hud_hosted_chat_presence VALUES(1,0,?,?)').run(NOW,JSON.stringify([rule.route,rule2.route]));
+ assert.equal((await maintainObjectiveWork(f.env,NOW,24,f.send)).state,'objective_queued');
+ const parent=d.prepare('SELECT id,created_at FROM hud_cloud_workforce_jobs WHERE task_id=?').get(f.packet.id),at=Math.max(NOW+100,parent.created_at+1);
+ const job=(await claimObjective(f.env,{proofs:[proof(rule,at)]},at)).body.job;assert.equal(job.id,parent.id);
+ assert.equal((await authorizeObjective(f.env,{job_id:job.id,lease_token:job.lease_token,proof:proof(rule,at)},at+1)).body.authorized,true);
+ const output='Original studio studies. '+ 'The editorial composition uses original product geometry and restrained lighting. '.repeat(24);
+ assert.equal((await finishObjective(f.env,{job_id:job.id,lease_token:job.lease_token,state:'complete',provider:rule.provider,requested_model:rule.route,actual_model:rule.actual_model,tokens_input:500,tokens_output:600,cost_usd:0,request_id:'long-public-copy',output},at+2)).body.accepted,true);
+ const count=()=>d.prepare(projectCapacityLinksSql).get(objectiveProject)['COUNT(*)'];
+ assert.equal(count(),1);
+ assert.equal((await maintainSupervisorReviews(f.env,at+3)).state,'walter_review_queued');
+ const review=d.prepare('SELECT id,employee,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get('wr-'+parent.id);
+ assert(review.prompt.length>4000);assert(workforcePromptAllowed(review));assert(!workforcePromptAllowed({...review,id:'wr-ordinary'}));assert(!workforcePromptAllowed({...review,employee:'Mike'}));
+ const rr=(await claimObjective(f.env,{proofs:[proof(rule2,at+4)]},at+4)).body.job;assert.equal(rr.id,review.id);
+ assert.equal((await authorizeObjective(f.env,{job_id:rr.id,lease_token:rr.lease_token,proof:proof(rule2,at+4)},at+5)).body.authorized,true);
+ assert.equal((await finishObjective(f.env,{job_id:rr.id,lease_token:rr.lease_token,state:'complete',provider:rule2.provider,requested_model:rule2.route,actual_model:rule2.actual_model,tokens_input:800,tokens_output:12,cost_usd:0,request_id:'long-public-review',output:'ACCEPT\nUsable original study copy without client claims.'},at+6)).body.accepted,true);
+ assert.equal(count(),0,'exact independent acceptance releases the current slot');
+ assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_project_assignment_links WHERE project_id=?').get(objectiveProject).n,1,'accepted file remains linked');
+ const status=d.prepare('SELECT '+settledObjectiveLinkSql('l')+' AS settled,'+archivedObjectiveLinkSql('l')+' AS rejected FROM hud_project_assignment_links l WHERE l.job_id=?').get(parent.id);
+ assert.equal(status.settled,1);assert.equal(status.rejected,0,'accepted copy remains valid for preview');
+ // A changed digest invalidates the evidence, so it consumes a slot again.
+ d.prepare("UPDATE hud_cloud_workforce_jobs SET output_sha256=? WHERE id=?").run('9'.repeat(64),parent.id);
+ assert.equal(count(),1);
+});
+
 test('Requesty pause or singleton-key change at D1 batch boundary denies dispatch and cleans markers',async()=>{
  const {REQUESTY_ROUTE,REQUESTY_MODEL,REQUESTY_EVIDENCE,prepareRequesty,activateRequesty}=await import('../integrations/hud-cloud/hosted-requesty-free.mjs');
  for(const phase of ['claim','authorize']){
@@ -1299,7 +1329,7 @@ test('Walter discovers exactly one real native continuation from accepted canoni
   d.prepare('INSERT INTO hud_project_assignment_links VALUES(?,?,?)').run(creative,id,NOW);
  }
  assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_project_assignment_links WHERE project_id=?').get(creative).n,11);
- assert.equal((await f.DB.prepare('SELECT ('+projectCapacityLinksSql+') AS n').bind(creative).first()).n,10);
+ assert.equal((await f.DB.prepare('SELECT ('+projectCapacityLinksSql+') AS n').bind(creative).first()).n,9,'accepted and rejected exact reviews free only their settled slots; all links remain');
  assert.equal((await maintainSupervisorReviews(f.env,NOW+22)).state,'correction_queued');
  assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_project_assignment_links WHERE project_id=?').get(creative).n,12);
  assert(d.prepare('SELECT 1 FROM hud_project_assignment_links WHERE job_id=?').get(j.id));

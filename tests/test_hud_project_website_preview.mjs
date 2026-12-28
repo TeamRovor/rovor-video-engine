@@ -198,6 +198,6 @@ test('original portfolio accepts just the fixed four studies and renders inert i
  const {artifactPage}=await import('../dashboard/command-center/native-v8-9/operator-workspace.mjs');
  const digest='a'.repeat(64),href='/api/hud/projects/website-preview/'+project+'/'+PORTFOLIO_JOB+'/'+digest;
  const data={source:'private_d1_artifact_index',query:'',observed_at:now,items:[{id:PORTFOLIO_JOB,title:'Portfolio copy',employee:'Saul',finished_at:now-1,bytes:1000,output_sha256:digest,human_review:'not_recorded',portfolio_preview:href}],next:null};
- const item=artifactPage(data,'',now)?.files[0];assert(item?.portfolio);assert.equal(item.previewHref,href);assert.equal(item.href,href);
+ const item=artifactPage(data,'',now)?.files[0];assert(item?.portfolio);assert.equal(item.previewHref,href);assert.equal(item.href,href+'?download=1');
  assert.equal(artifactPage({...data,items:[{...data.items[0],portfolio_preview:'https://example.com'}]},'',now),null);
 });
