@@ -425,7 +425,9 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
    if(!connections.find(c=>c.id===candidate.connection_id)?.isActive){
     await management(path,'PATCH',{isActive:true});
    }
-   const exact=await management(path+'/models?preview=true&excludeCustom=true&refresh=true');
+   // Requesty is a built-in provider, not a compatible custom node. Its standard
+    // fresh authenticated discovery endpoint returns the scoped account catalog.
+    const exact=await management(path+'/models?excludeCustom=true&refresh=true');
    if(!exactRequestyNativeDiscovery(exact,candidate.connection_id))throw Error('account_catalog');
    if(!await requestyConnectionBinding((await management('/api/providers')).connections,candidate,proxy))throw Error('binding');
    const prepared=await rpc(PRIVATE+'requesty-bootstrap',{...candidate,connection_enabled:true,exact_account_catalog:true,inference_sent:false,observed_at:clock()});
