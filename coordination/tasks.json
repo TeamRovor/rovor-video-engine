@@ -8721,18 +8721,26 @@
       "id": "studio-home-1228",
       "title": "Replace the landing and conversation surfaces and connect usable files",
       "priority": 1,
-      "status": "active",
+      "status": "done",
       "owner": "ROVOR / Astra product",
       "branch": "product/studio-home-1228",
       "scopes": [
         "subsystem:studio-home-and-delivery"
       ],
       "depends_on": [],
-      "updated_at": "2026-12-28T17:51:13Z",
-      "next_update": "After phone browser acceptance",
-      "next_action": "Coordinate shared UI with existing main in a product-only PR.",
+      "updated_at": "2026-12-28T17:56:26Z",
+      "next_update": "Protected release readback",
+      "next_action": "Verify exact release on employees.rovordigital.com, then confirm signed-in Safari and live web audit.",
       "acceptance": "Visible updated workspace, downloadable usable files and no inference on deterministic commands.",
-      "evidence": []
+      "evidence": [
+        {
+          "commit": "3577e5525d5b554838188d7dd3d1b0508e16d828",
+          "platform": "Chromium Linux 390x844",
+          "check": "Home, Workforce, Ask, private intake export and reload",
+          "result": "Observed redesigned screens. Parsed downloaded CSV with 14 four-column questions. Reopened download on reload. Zero model submissions. Production pending.",
+          "reference": "tests/test_hud_chat_browser.cjs"
+        }
+      ]
     }
   ]
 }
