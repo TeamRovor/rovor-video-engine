@@ -8644,6 +8644,31 @@
           "reference": "https://github.com/TeamRovor/rovor-video-engine/commit/9464a6c8b88606a84994a94e0cb4c22f80c1754a"
         }
       ]
+    },
+    {
+      "id": "rovor-creative-video-revision-tracker-20261228",
+      "title": "Create the editable video revision and timecode approval tracker",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Gus",
+      "branch": "feat/creative-video-revision-tracker-20261228",
+      "scopes": [
+        "subsystem:creative-video-revision-tracker"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-28T06:24:37.863Z",
+      "next_update": "After actual editable file is saved and Walter verifies it.",
+      "next_action": "Create the private spreadsheet-readable CSV for real client revision tracking; no preview, publication or claim of approval.",
+      "acceptance": "Actual editable CSV with exact receipt and consistent columns; all customer-specific entries blank or Pending; no sample timecodes, asset IDs, names, versions or approvals.",
+      "evidence": [],
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Gus",
+        "kind": "plan",
+        "prompt": "Create the actual reusable editable video revision and timecode approval tracker as CSV. Exact columns: timestamp, shot_or_asset_ref, requested_change, review_priority, assigned_editor, version, recheck_status, approval_reference, notes. Include six blank or Pending rows for actual feedback. Leave timestamp, asset reference, change, priority, editor, version and approval_reference blank or Pending; status Pending. Do not invent any example timecode, asset ID, editor, version, customer, approval, pricing, dates or commitments. The file bridges edit feedback to final delivery sign-off, independently of the shot list or intake form."
+      }
     }
   ]
 }
