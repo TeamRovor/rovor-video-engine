@@ -214,7 +214,7 @@ test('a stale authorization racing an authorized 429 rotation cannot open the ne
  const original=f.DB.prepare.bind(f.DB);let rotated;
  f.DB.prepare=q=>{
   const stmt=original(q);
-  if(q.startsWith('UPDATE hud_hosted_workforce_claims SET authorized_at=?')){
+  if(q.includes('UPDATE hud_hosted_workforce_claims SET authorized_at=?')){
    const run=stmt.run.bind(stmt);
    stmt.run=async()=>{
     f.DB.prepare=original;
@@ -1145,7 +1145,7 @@ test('Walter discovers exactly one real native continuation from accepted canoni
  const {maintainSupervisorReviews}=await import('../integrations/hud-cloud/supervisor.mjs');
  const {changeProjectModelMemory}=await import('../integrations/hud-cloud/project-model-memory.mjs');
  const f=objectiveFixture(),d=f.sqlite,H=s=>createHash('sha256').update(s).digest('hex');
- const prepare=f.DB.prepare.bind(f.DB);f.DB.prepare=sql=>Object.assign(prepare(sql),{read:/^\s*(?:SELECT|WITH)\b/i.test(sql)});
+ const prepare=f.DB.prepare.bind(f.DB);f.DB.prepare=sql=>Object.assign(prepare(sql),{read:/^\s*SELECT\b/i.test(sql)||/^\s*WITH\b/i.test(sql)&&!(/\b(?:UPDATE|INSERT INTO|DELETE FROM)\s+hud_/i.test(sql))});
  f.DB.batch=async stmts=>{d.exec('BEGIN');try{const out=[];for(const stmt of stmts)out.push(await(stmt.read?stmt.all():stmt.run()));d.exec('COMMIT');return out;}catch(e){d.exec('ROLLBACK');throw e;}};
  const creative='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1';
  d.prepare("INSERT INTO hud_project_revisions(id,revision,request_id,title,objective,next_action,priority,stage,milestones,updated_at) VALUES(?,2,?,'Creative Production Operations','PRIVATE CUSTOMER OBJECTIVE','PRIVATE NEXT','high','active',?,?)").run(creative,creative,JSON.stringify([{title:'PRIVATE MILESTONE',done:false}]),NOW);
