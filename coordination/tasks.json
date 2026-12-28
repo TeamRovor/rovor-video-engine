@@ -8618,6 +8618,32 @@
           "reference": "https://github.com/TeamRovor/rovor-video-engine/commit/8760916a3962a7ed6283e4106309abd7aa5a250f"
         }
       ]
+    },
+    {
+      "id": "rovor-customer-entry-20261228",
+      "title": "Speed up customer entry and provide direct inquiry access with accessible metadata",
+      "priority": 1,
+      "status": "done",
+      "owner": "Amar / Astra production completion 20261228",
+      "branch": "fix/rovor-customer-entry-20261228",
+      "scopes": [
+        "website/public/index.html",
+        "tests/test_rovor_customer_entry.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-28T06:05:28.889Z",
+      "next_update": "After Netlify release on the primary domain.",
+      "next_action": "Check production customer links and exact Netlify commit. No test inquiry or external message sent.",
+      "acceptance": "Verified logo metadata, no concept raster before intent, contact reachable in one action, unchanged form and employee paths.",
+      "evidence": [
+        {
+          "platform": "macOS Node 24",
+          "commit": "9464a6c8b88606a84994a94e0cb4c22f80c1754a",
+          "check": "node --test tests/test_rovor_customer_entry.mjs tests/test_rovor_website_source.mjs tests/test_employee_entrance_pwa.mjs",
+          "result": "6 passed including deep link, contact focus, employee PWA and approved edit scope. Existing 322744-byte portfolio asset deferred until intent. Netlify build marker generated locally.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/commit/9464a6c8b88606a84994a94e0cb4c22f80c1754a"
+        }
+      ]
     }
   ]
 }
