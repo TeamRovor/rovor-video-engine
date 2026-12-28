@@ -17,6 +17,7 @@ import socket
 import sqlite3
 import struct
 import subprocess
+import sys
 import tempfile
 import time
 import xml.etree.ElementTree as ET
@@ -31,6 +32,13 @@ MAX_OUTPUT = 22000
 MAX_REQUEST = 910000
 REPO_FORMAT = 'rovor.repo_worktree.v1'
 REPO_SOURCE = Path(__file__).with_name('repo-worktree.py')
+BROWSER_FORMAT = 'rovor.browser_verify.v1'
+BROWSER_SOURCE = Path(__file__).with_name('browser_verify.py')
+BROWSER_FALLBACK_SOURCE = Path(__file__).resolve().parents[3] / 'tools' / 'browser_verify.py'
+BROWSER_TIMEOUT = 25
+MAX_BROWSER_RECORDS = 128
+APPROVED_BROWSER_HOSTS = frozenset({"www.rovordigital.com", "rovordigital.com"})
+APPROVED_BROWSER_DIRS = frozenset({"website/public"})
 MAX_REPLY = 60000
 MAX_RECORDS = 512
 HOST_TIMEOUT = 12
@@ -302,13 +310,143 @@ def run_repo_docker(image, job, request, runtime):
             except (OSError, subprocess.TimeoutExpired):
                 pass
 
+def browser_script_path():
+    if BROWSER_SOURCE.is_file():
+        return BROWSER_SOURCE
+    if BROWSER_FALLBACK_SOURCE.is_file():
+        return BROWSER_FALLBACK_SOURCE
+    return None
+
+def browser_available():
+    if browser_script_path() is None:
+        return False
+    try:
+        import importlib.util
+        return importlib.util.find_spec("playwright") is not None
+    except (ImportError, ValueError):
+        return False
+
+def validate_browser_request(request):
+    allowed_keys = {"format", "op", "job_id", "target_mode", "target", "viewports", "timeout_ms", "dir"}
+    if not isinstance(request, dict) or not set(request).issubset(allowed_keys):
+        return None
+    if request.get("format") != BROWSER_FORMAT or request.get("op") != "verify":
+        return None
+    job = request.get("job_id")
+    mode = request.get("target_mode")
+    target = request.get("target")
+    timeout_ms = request.get("timeout_ms", 15000)
+    viewports = request.get("viewports", ["desktop:1440x900", "mobile:390x844:mobile"])
+    if not isinstance(job, str) or not DIGEST.fullmatch(job):
+        return None
+    if mode not in ("public_https", "local_dir") or not isinstance(target, str) or not 1 <= len(target) <= 240:
+        return None
+    if not isinstance(timeout_ms, int) or isinstance(timeout_ms, bool) or not 1000 <= timeout_ms <= 30000:
+        return None
+    if not isinstance(viewports, list) or not 1 <= len(viewports) <= 4:
+        return None
+    for vp in viewports:
+        if not isinstance(vp, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,31}:\d{3,4}x\d{3,4}(?::mobile)?", vp):
+            return None
+    payload = {"format": BROWSER_FORMAT, "job_id": job, "target_mode": mode, "target": target, "viewports": viewports, "timeout_ms": timeout_ms}
+    if mode == "public_https":
+        if "dir" in request:
+            return None
+        from urllib.parse import urlsplit
+        parts = urlsplit(target)
+        host = (parts.hostname or "").lower()
+        if parts.scheme != "https" or parts.username or parts.password or host not in APPROVED_BROWSER_HOSTS:
+            return None
+        return payload
+    directory = request.get("dir")
+    if not isinstance(directory, str) or directory not in APPROVED_BROWSER_DIRS:
+        return None
+    if target.startswith("/") or "\\" in target or ".." in target.split("/") or not re.fullmatch(r"[A-Za-z0-9._/-]{1,120}", target):
+        return None
+    payload["dir"] = directory
+    return payload
+
+def run_browser_verify(job, payload, runtime):
+    script = browser_script_path()
+    if script is None or not DIGEST.fullmatch(job):
+        return None
+    stop_file = Path(runtime) / "STOP"
+    with tempfile.TemporaryDirectory(prefix="browser-job-", dir=runtime) as directory:
+        out_dir = Path(directory) / "out"
+        argv = [
+            sys.executable, str(script), "check",
+            "--out", str(out_dir),
+            "--timeout-ms", str(payload["timeout_ms"]),
+            "--no-full-page",
+            "--stop-file", str(stop_file),
+        ]
+        for vp in payload["viewports"]:
+            argv.extend(["--viewport", vp])
+        if payload["target_mode"] == "local_dir":
+            repo_root = BROWSER_FALLBACK_SOURCE.resolve().parents[1]
+            target_dir = (repo_root / payload["dir"]).resolve()
+            if not target_dir.is_relative_to(repo_root) or not target_dir.is_dir():
+                return {"format": BROWSER_FORMAT, "job_id": job, "state": "failed", "error": "browser_dir_unavailable", "model_calls": 0}
+            argv.extend(["--dir", str(target_dir), "--entry", payload["target"]])
+        else:
+            argv.extend(["--url", payload["target"]])
+        safe_env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "LANG": "C.UTF-8", "HOME": directory}
+        browsers_path = os.environ.get("PLAYWRIGHT_BROWSERS_PATH", "")
+        if browsers_path.startswith("/") and not CONTROL.search(browsers_path):
+            safe_env["PLAYWRIGHT_BROWSERS_PATH"] = browsers_path
+        try:
+            proc = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True,
+                                  timeout=BROWSER_TIMEOUT, env=safe_env, check=False)
+            receipt_file = out_dir / "receipt.json"
+            if not receipt_file.is_file() or receipt_file.stat().st_size > 48000:
+                if proc.returncode == 2:
+                    return {"format": BROWSER_FORMAT, "job_id": job, "state": "failed", "error": "browser_rejected", "model_calls": 0}
+                return {"format": BROWSER_FORMAT, "job_id": job, "state": "failed", "error": "browser_receipt_unavailable", "model_calls": 0}
+            receipt = strict_json(receipt_file.read_bytes())
+            if not isinstance(receipt, dict) or receipt.get("format") != BROWSER_FORMAT or receipt.get("model_calls") != 0:
+                return None
+            receipt["job_id"] = job
+            return receipt
+        except (ValueError, OSError, subprocess.TimeoutExpired):
+            return {"format": BROWSER_FORMAT, "job_id": job, "state": "failed", "error": "browser_timeout", "model_calls": 0}
+
 class Broker:
-    def __init__(self, ledger, image, runtime, execute=run_docker, repo_execute=run_repo_docker):
+    def __init__(self, ledger, image, runtime, execute=run_docker, repo_execute=run_repo_docker, browser_execute=run_browser_verify):
         if not IMAGE.fullmatch(image): raise ValueError("unpinned_image")
-        self.image, self.runtime, self.execute, self.repo_execute = image, runtime, execute, repo_execute
+        self.image, self.runtime, self.execute, self.repo_execute, self.browser_execute = image, runtime, execute, repo_execute, browser_execute
         self.db = sqlite3.connect(ledger, isolation_level=None)
         self.db.execute("PRAGMA synchronous=FULL")
         self.db.execute("CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,code_sha TEXT NOT NULL,kind TEXT NOT NULL,result TEXT)")
+    def browser(self, request):
+        payload = validate_browser_request(request)
+        if payload is None:
+            return {"format": BROWSER_FORMAT, "error": "invalid_request"}
+        job = payload["job_id"]
+        raw = json.dumps(payload, separators=(",", ":"), sort_keys=True, ensure_ascii=False).encode()
+        fingerprint = digest(raw)
+        self.db.execute("CREATE TABLE IF NOT EXISTS browser_runs(id TEXT PRIMARY KEY,request_sha TEXT NOT NULL,result TEXT)")
+        existing = self.db.execute("SELECT request_sha,result FROM browser_runs WHERE id=?", (job,)).fetchone()
+        if existing:
+            if existing[0] != fingerprint:
+                return {"format": BROWSER_FORMAT, "error": "nonce_conflict"}
+            return json.loads(existing[1]) if existing[1] else {"format": BROWSER_FORMAT, "error": "browser_uncertain"}
+        if (Path(self.runtime) / "STOP").exists():
+            return {"format": BROWSER_FORMAT, "job_id": job, "state": "stopped", "error": "stop_file_active", "model_calls": 0}
+        if self.db.execute("SELECT count(*) FROM browser_runs").fetchone()[0] >= MAX_BROWSER_RECORDS:
+            return {"format": BROWSER_FORMAT, "error": "browser_storage_cap"}
+        self.db.execute("INSERT INTO browser_runs VALUES(?,?,NULL)", (job, fingerprint))
+        try:
+            result = self.browser_execute(job, payload, self.runtime)
+        except (ValueError, OSError, subprocess.TimeoutExpired):
+            result = None
+        if not isinstance(result, dict) or result.get("format") != BROWSER_FORMAT or result.get("model_calls") != 0:
+            result = {"format": BROWSER_FORMAT, "job_id": job, "state": "failed", "error": "browser_failed", "model_calls": 0}
+        encoded = json.dumps(result, separators=(",", ":"))
+        if len(encoded.encode()) > 48000:
+            result = {"format": BROWSER_FORMAT, "job_id": job, "state": "failed", "error": "browser_reply_cap", "model_calls": 0}
+            encoded = json.dumps(result, separators=(",", ":"))
+        self.db.execute("UPDATE browser_runs SET result=? WHERE id=? AND result IS NULL", (encoded, job))
+        return result
     def repo(self, request):
         if not isinstance(request, dict) or set(request) != {"format", "op", "job_id", "base_commit", "files"} or not isinstance(request.get("job_id"), str) or not DIGEST.fullmatch(request["job_id"]) or request.get("format") != REPO_FORMAT or request.get("op") != "verify":
             return {"format": REPO_FORMAT, "error": "invalid_request"}
@@ -337,8 +475,10 @@ class Broker:
     def handle(self, request):
         if isinstance(request,dict) and request.get("format") == REPO_FORMAT:
             return self.repo(request)
+        if isinstance(request,dict) and request.get("format") == BROWSER_FORMAT:
+            return self.browser(request)
         if request == {"format": FORMAT, "op": "hello"}:
-            return {"format":FORMAT,"ready":True,"image":self.image,"csv_stdlib_v1":True,**({"repo_worktree_v1":True} if REPO_SOURCE.is_file() else {})}
+            return {"format":FORMAT,"ready":True,"image":self.image,"csv_stdlib_v1":True,**({"repo_worktree_v1":True} if REPO_SOURCE.is_file() else {}),**({"browser_verify_v1":True} if browser_available() else {})}
         if not isinstance(request,dict) or set(request)!={"format","op","job_id","code","code_sha256","artifact_type"} or request["format"]!=FORMAT or request["op"]!="execute":
             return {"format":FORMAT,"error":"invalid_request"}
         job, code, code_sha, kind = (request[k] for k in ("job_id","code","code_sha256","artifact_type"))

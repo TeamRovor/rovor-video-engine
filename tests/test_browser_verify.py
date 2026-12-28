@@ -222,6 +222,95 @@ class BrowserVerifyPlaywrightIntegrationTests(unittest.TestCase):
             self.assertTrue(any("horizontal_overflow" in f for f in receipt["failures"]))
             self.assertTrue(any("missing_viewport_meta" in f for f in receipt["failures"]))
 
+    def test_bounded_actions_and_receipt_cache_reuse(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            site = Path(tmp) / "site"
+            cache_dir = Path(tmp) / "cache"
+            cache_key = "e" * 64
+            site.mkdir()
+            (site / "index.html").write_text(
+                """<!doctype html><html lang="en"><head>
+                <meta charset="utf-8">
+                <meta name="viewport" content="width=device-width,initial-scale=1">
+                <title>Actions Fixture</title>
+                <style>body{margin:0;font-family:sans-serif;padding:24px}input,button{min-height:48px;font-size:16px}</style>
+                </head><body>
+                <input id="q" type="text" value="">
+                <button id="go" onclick="document.getElementById('out').textContent='Hello '+document.getElementById('q').value">Apply</button>
+                <p id="out">waiting</p>
+                </body></html>""",
+                encoding="utf-8",
+            )
+            actions = json.dumps([
+                {"type": "fill", "selector": "#q", "value": "ROVOR"},
+                {"type": "click", "selector": "#go"},
+                {"type": "read_text", "selector": "#out"},
+            ])
+            out1 = Path(tmp) / "out1"
+            rc1 = bv.main([
+                "check", "--dir", str(site), "--out", str(out1),
+                "--viewport", "mobile:390x844:mobile",
+                "--actions-json", actions,
+                "--cache-dir", str(cache_dir), "--cache-key", cache_key,
+                "--wait-ms", "50", "--no-full-page",
+            ])
+            self.assertEqual(rc1, 0)
+            r1 = json.loads((out1 / "receipt.json").read_text(encoding="utf-8"))
+            self.assertFalse(r1["reused"])
+            self.assertTrue(r1["viewports"][0]["dom"]["untrusted_page_data"])
+            read_step = r1["viewports"][0]["actions"][-1]
+            self.assertEqual(read_step["text"], "Hello ROVOR")
+            self.assertTrue(read_step["untrusted_page_data"])
+
+            out2 = Path(tmp) / "out2"
+            rc2 = bv.main([
+                "check", "--dir", str(site), "--out", str(out2),
+                "--viewport", "mobile:390x844:mobile",
+                "--actions-json", actions,
+                "--cache-dir", str(cache_dir), "--cache-key", cache_key,
+                "--wait-ms", "50", "--no-full-page",
+            ])
+            self.assertEqual(rc2, 0)
+            r2 = json.loads((out2 / "receipt.json").read_text(encoding="utf-8"))
+            self.assertTrue(r2["reused"])
+            self.assertEqual(r2["model_calls"], 0)
+
+
+class BrowserVerifySecurityHardeningTests(unittest.TestCase):
+    def test_extra_non_public_ips_blocked(self):
+        for url in ("https://100.64.0.1/", "https://198.18.0.1/", "https://[::ffff:127.0.0.1]/"):
+            with self.subTest(url=url):
+                with self.assertRaises(ValueError):
+                    bv.validate_public_url(url, resolve_dns=False)
+
+    def test_validate_actions_enforces_allowlist_and_secret_hygiene(self):
+        cleaned = bv.validate_actions([{"type": "wait", "ms": 100}, {"type": "read_text", "selector": "h1"}])
+        self.assertEqual(len(cleaned), 2)
+        with self.assertRaises(ValueError):
+            bv.validate_actions([{"type": "eval", "code": "alert(1)"}])
+        with self.assertRaises(ValueError):
+            bv.validate_actions([{"type": "wait", "ms": 9999}])
+        with self.assertRaises(ValueError):
+            bv.validate_actions([{"type": "fill", "selector": "#k", "value": "ghp_" + "a" * 30}])
+        with self.assertRaises(ValueError):
+            bv.validate_actions([{"type": "wait", "ms": 1}] * 9)
+
+    def test_load_auth_token_restricts_env_and_origin(self):
+        import os
+        with self.assertRaises(ValueError):
+            bv.load_auth_token("OPENAI_API_KEY", bv.DEFAULT_AUTH_ORIGIN)
+        with self.assertRaises(ValueError):
+            bv.load_auth_token("ROVOR_HUD_READER_TOKEN", "https://evil.example")
+        old = os.environ.get("ROVOR_HUD_READER_TOKEN")
+        try:
+            os.environ["ROVOR_HUD_READER_TOKEN"] = "x" * 40
+            self.assertEqual(bv.load_auth_token("ROVOR_HUD_READER_TOKEN", bv.DEFAULT_AUTH_ORIGIN), "x" * 40)
+        finally:
+            if old is None:
+                os.environ.pop("ROVOR_HUD_READER_TOKEN", None)
+            else:
+                os.environ["ROVOR_HUD_READER_TOKEN"] = old
+
 
 if __name__ == "__main__":
     unittest.main()

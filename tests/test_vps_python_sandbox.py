@@ -85,4 +85,26 @@ class SandboxTests(unittest.TestCase):
         for files in ([{**f,"path":"website/public/employees/index.html"}],[{**f,"path":"business/notes.md"}],[f,{**f,"path":"business/notes.md"}],[f,{**f,"path":"website/public/_headers"}]):
             with self.assertRaises(ValueError):worktree.worktree({**payload,"files":files})
 
+    def test_browser_verify_broker_contract_and_nonce_reuse(self):
+        with tempfile.TemporaryDirectory() as d:
+            calls=[]
+            def fake_browser(job,payload,runtime):
+                calls.append((job,payload["target_mode"],payload["target"]))
+                return {"format":runner.BROWSER_FORMAT,"job_id":job,"state":"passed","model_calls":0,"failures":[],"warnings":[]}
+            bot=runner.Broker(pathlib.Path(d)/"runs.db",IMAGE,d,browser_execute=fake_browser)
+            req={"format":runner.BROWSER_FORMAT,"op":"verify","job_id":"f"*64,"target_mode":"public_https","target":"https://www.rovordigital.com/"}
+            first=bot.handle(req)
+            self.assertEqual(first["state"],"passed")
+            self.assertEqual(bot.handle(req),first)
+            self.assertEqual(len(calls),1)
+            conflict={**req,"target":"https://rovordigital.com/"}
+            self.assertEqual(bot.handle(conflict)["error"],"nonce_conflict")
+            self.assertEqual(bot.handle({**req,"job_id":"0"*64,"target":"https://evil.example/"})["error"],"invalid_request")
+            self.assertEqual(bot.handle({**req,"job_id":"1"*64,"target":"http://www.rovordigital.com/"})["error"],"invalid_request")
+            self.assertEqual(bot.handle({**req,"job_id":"2"*64,"target_mode":"local_dir","dir":"website/public","target":"../secret.html"})["error"],"invalid_request")
+            (pathlib.Path(d)/"STOP").write_text("1",encoding="utf-8")
+            self.assertEqual(bot.handle({**req,"job_id":"3"*64})["state"],"stopped")
+            self.assertEqual(len(calls),1)
+            bot.db.close()
+
 if __name__=="__main__":unittest.main()

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
  BROWSER_VERIFY_FORMAT,
+ buildBrowserVerifyRpcRequest,
  parseBrowserVerifyReceipt,
  summarizeBrowserReceipt,
  validateBrowserVerifyRequest,
@@ -113,4 +114,27 @@ test('summarizeBrowserReceipt produces compact deterministic text', () => {
   model_calls: 0,
  });
  assert.match(stopped, /STOPPED/);
+});
+
+test('buildBrowserVerifyRpcRequest emits validated VPS broker payload', () => {
+ const jobId = 'c'.repeat(64);
+ const ok = buildBrowserVerifyRpcRequest(jobId, { url: 'https://www.rovordigital.com/' });
+ assert.equal(ok.ok, true);
+ assert.equal(ok.request.format, BROWSER_VERIFY_FORMAT);
+ assert.equal(ok.request.op, 'verify');
+ assert.equal(ok.request.job_id, jobId);
+ assert.equal(ok.request.target_mode, 'public_https');
+
+ const local = buildBrowserVerifyRpcRequest(jobId, { dir: 'website/public', entry: 'index.html' });
+ assert.equal(local.ok, true);
+ assert.equal(local.request.dir, 'website/public');
+ assert.equal(local.request.target, 'index.html');
+
+ assert.equal(buildBrowserVerifyRpcRequest('short', { url: 'https://www.rovordigital.com/' }).ok, false);
+ assert.equal(buildBrowserVerifyRpcRequest(jobId, { url: 'https://evil.example/' }).ok, false);
+
+ const summary = summarizeBrowserReceipt(validReceipt({ reused: true, authenticated: true }));
+ assert.match(summary, /reused=true/);
+ assert.match(summary, /auth=hud_reader/);
+ assert.match(summary, /untrusted data/i);
 });
