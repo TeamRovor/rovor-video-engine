@@ -131,6 +131,18 @@ export function naturalExecutionIntent(value){
   return ['work-text','Assign task','business-deliverable'];
  return null;
 }
+// A broad delegation is an instruction to the existing workforce, not
+// a missing task description. Corrections require matching recent context.
+export function delegatedAutonomyIntent(value,history=[]){
+ const normalize=v=>String(v||'').trim().toLowerCase().replace(/[’]/g,"'").replace(/[.!?]+$/,'').replace(/\s+/g,' ');
+ const broad=q=>/^(?:please )?(?:make yourself useful|be useful|get busy|get to work|find your own (?:jobs?|tasks?|work)|assign (?:every|all|each) employees? (?:a |some )?(?:jobs?|tasks?|work)|choose what to work on|work autonomously)(?: now| please)?$/.test(q);
+ const q=normalize(value);
+ if(broad(q))return true;
+ const last=history.at(-1),prior=history.at(-2);
+ const context=last?.role==='assistant'&&(last.local_kind==='business-autonomy'||/^(?:what would you like me to (?:change|do|work on)|could you (?:provide|specify|tell me).*?(?:jobs|tasks|employees)|which (?:job|task|employee))/i.test(last.content||'')||prior?.role==='user'&&broad(normalize(prior.content)));
+ if(!context)return false;
+ return /^(?:get to it|keep working|(?:it's|it is) not my job to (?:figure out what you (?:have to(?: do)?|should(?: do| work on)|need to do)|do that)(?:[.! ]+it is your job to (?:know and )?decide (?:that )?for yourself)?|don.t ask me what (?:to work on|you should (?:do|work on)))$/.test(q);
+}
 export function mountContext({el,input,form,repoOptions,getHost,limit,getThread,onImageChange=()=>{}}){
  const reviewHost=true;
     // Keep the original user turn and reply receipt intact. References are
@@ -304,5 +316,5 @@ export function mountContext({el,input,form,repoOptions,getHost,limit,getThread,
       payload.image_attachment={...image};payload.image_consent='public_safe_gemini_vision_v2';
       return true;
     }
- return {loadReference,attachContext,reference,hasImage,imageReady,imageConsent,prepareImage,attachImage,clearImage,memoryIntent:modelMemoryIntent,runMemory:runModelMemory,executionIntent:naturalExecutionIntent,followupIntent:privateFollowupIntent};
+ return {loadReference,attachContext,reference,hasImage,imageReady,imageConsent,prepareImage,attachImage,clearImage,memoryIntent:modelMemoryIntent,runMemory:runModelMemory,executionIntent:naturalExecutionIntent,delegationIntent:delegatedAutonomyIntent,followupIntent:privateFollowupIntent};
 }
