@@ -1010,8 +1010,8 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   if(!input.value.trim()){input.value='Edit the HUD: ';input.dispatchEvent(new win.Event('input',{bubbles:true}));}
   input.focus({preventScroll:true});
  }
- const projects=views.get('projects'),projectStart=group(doc,'EXECUTION','Assign work','Describe what needs doing in Ask ROVOR; the workforce chooses a role. Link saved results to this private project separately.');
- projectStart.append(button(doc,'Describe work in chat',()=>openTaskComposer(),'rw-button rw-primary'),button(doc,'View saved results',()=>navigate('files')));
+ const projects=views.get('projects'),projectStart=group(doc,'EXECUTION','Autonomous work','Walter finds meaningful next assignments, prioritizes them and reviews results. You can redirect priorities, but do not need to supply jobs.');
+ projectStart.append(button(doc,'Redirect priorities in chat',()=>openTaskComposer(),'rw-button rw-primary'),button(doc,'View saved results',()=>navigate('files')));
  const projectLibrary=group(doc,'PRIVATE WORKSPACE','Project library','Your plans are saved in the cloud, available on the phone or desktop. Status and milestones are your own decisions.');
  const projectStatus=make(doc,'p','rw-source','Open Projects to load saved plans.');projectStatus.setAttribute('role','status');
  const projectActions=make(doc,'div','rw-actions'),projectRows=make(doc,'div','rw-project-rows'),projectEdit=make(doc,'section','rw-project-editor');
@@ -1473,13 +1473,13 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
 
  const work=views.get('work'),workCard=group(doc,'LIVE PRIVATE LEDGER','Job status'),workLedger=make(doc,'div','rw-ledger');
  const workReview=followInWorkspace(linked(doc,'Open results →','/#workspace=files','rw-button'),followPriority);
- workCard.append(workLedger,addWorkforceControls(),button(doc,'Describe work in chat',()=>openTaskComposer(),'rw-button rw-primary'),workReview);
+ workCard.append(workLedger,addWorkforceControls(),button(doc,'Redirect priorities in chat',()=>openTaskComposer(),'rw-button rw-primary'),workReview);
  const taskCard=group(doc,'ENGINEERING','Repository task queue','Find the next verified source task without confusing claims with execution.');
  taskCard.append(button(doc,'Open task queue →',()=>openNative('tasks')),button(doc,'Search commands →',()=>openNative('command')));
  const assignmentDigest=async text=>Array.from(new Uint8Array(await win.crypto.subtle.digest('SHA-256',new TextEncoder().encode(text))),b=>b.toString(16).padStart(2,'0')).join('');
- const autonomousWork=group(doc,'AUTONOMOUS WORK','Workforce instructions','Describe an outcome in ordinary language. Typed work uses the live queue and current standing authorization; no predefined task or role choice is required.');
+ const autonomousWork=group(doc,'AUTONOMOUS WORK','Autonomous assignments','Walter discovers, prioritizes and assigns useful work using your existing projects. No owner instructions are required to keep the queue moving.');
  const autonomousState=make(doc,'p','rw-source','Reading current workforce state…');autonomousState.setAttribute('role','status');
- autonomousWork.append(autonomousState,button(doc,'Give instructions in Ask AI',()=>openTaskComposer(),'rw-button rw-primary'));
+ autonomousWork.append(autonomousState,button(doc,'Request a result or redirect',()=>openTaskComposer(),'rw-button rw-primary'));
  // Advanced exact packet tools stay optional.
  const advancedSource=make(doc,'details','rw-advanced-source');
  advancedSource.append(make(doc,'summary','','Advanced source task controls'),make(doc,'p','rw-muted','Inspect or queue exact reviewed repository packets only when this specific workflow is needed.'),

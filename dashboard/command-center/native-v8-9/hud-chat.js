@@ -15,9 +15,7 @@
     ready:'Owner-approved cloud inference available'
   });
   const groqAdmissionLabel=data=>GROQ_ADMISSION_LABELS[data?.admission?.reason]||'Inference approval unverified';
-  // A resumable archive is an owner-chosen private text document, not an
-  // inference receipt. Only inert user/assistant text and display state cross
-  // devices; never copy job IDs, model credentials, source context or proof.
+  // Private conversation archives contain inert display text, never receipts or credentials.
   const ARCHIVE_SOURCE='rovor_private_conversation_v1',ARCHIVE_MAX=16384;
   const archiveBytes=s=>new TextEncoder().encode(s).length;
   function parseConversationArchive(text){
@@ -59,8 +57,7 @@
     }
     return {messages,omitted:eligible.length-(messages.length-1)};
   }
-  // Group only by explicit route prefixes. A :free name or configured key
-  // alone does not prove a live free entitlement or successful inference.
+  // Group only by explicit route prefixes. Exact verified routes only.
   function routeGroup(id){
     if(id.startsWith('rovor-'))return 'Owner-approved OmniRoute combos';
     const prefix=id.split('/')[0].toLowerCase();
@@ -411,6 +408,7 @@
       .replace(/(?:[.!] |, | )(?:we are|we're) (?:super |so |very )?behind$/,'').replace(/ please$/,'');
     if(!q||/\b(?:do not|don't|never|stop)\b/.test(q))return false;
     if(/^(?:assign|give) (?:all|each|every) (?:of )?(?:the |our |my )?(?:employees?|workers?) (?:a |some )?(?:jobs?|tasks?|work)(?: now)?$|^(?:find|discover|look for|identify|pick) (?:and assign )?(?:(?:yourself|itself|themselves|the employees|each employee) )?(?:some |useful |meaningful |new )?(?:jobs?|tasks?|work)(?: to do)?$|^(?:get|put) (?:everyone|every employee|all employees|the workforce) (?:working|to work)$/.test(q))return true;
+    if(/^(?:get busy|get to work|find (?:something|things) (?:useful )?to (?:do|work on)|find your own (?:jobs?|tasks?|work)|(?:choose|pick) what to work on|work autonomously)$/.test(q))return true;
     return /^(?:work|keep working|continue working|work hard|work hard and innovative|(?:work |work hard and )?make (?:useful changes|things happen|shit happen)|(?:keep )?looking for (?:things|ways) to (?:work on|improve)|keep looking for ways to (?:evolve and improve|improve and evolve) (?:this|the hud|rovor)|keep (?:improving|evolving|making useful changes)|continue (?:improving|evolving))$/.test(q)||
       /^(?:keep |continue )?(?:improve|improving|improve and evolve|improving and evolving|evolving and improving|evolve|evolving|edit|fix|repair|work on|working on|make (?:useful |active )?changes to) (?:the |my |our )?(?:hud|github|repository|rovor)(?: and (?:the )?(?:hud|github|repository|rovor))?(?: now| please| automatically| continuously)?$/.test(q)||
       /^(?:keep )?make (?:the |my |our )?(?:hud|github|repository|rovor)(?: and (?:the )?(?:hud|github|repository|rovor))? better(?: now)?$/.test(q);
@@ -1517,7 +1515,6 @@
       if(cls!=='rvc-user')text=ownerReplyText(text);
       const n=el('div',{className:'rvc-msg '+cls});n.setAttribute('role','group');n.setAttribute('aria-label',cls==='rvc-user'?'Your message':cls==='rvc-err'?'Request not confirmed':'ROVOR response');
       if(meta&&typeof meta==='object')messageNodes.set(meta,n);
-      // Older stored failures may contain an internal error code, not a user-facing explanation.
       if(reviewHost&&meta?.outcome==='failed'&&text==='No confirmed model reply: invalid_receipt')text='The model returned a response that ROVOR could not verify. No answer was accepted. Use Smart or select another available model for your next message.';
       const brief=meta?.outcome==='local_read'&&typeof meta.local_brief==='string'&&meta.local_brief.trim()&&meta.local_brief!==text?meta.local_brief:null;
       const inner=el('div',{className:'rvc-message-body'});if(cls==='rvc-user'&&meta?.image_attached===true)n.append(el('small',{className:'ask-evidence',textContent:'Image attached'}));renderText(inner,brief||text);n.append(inner);
@@ -1685,7 +1682,7 @@
         const shortcuts=el('details',{className:'rvc-welcome-shortcuts'},el('summary',{},'Optional workspace shortcuts'),actions);
         log.append(el('div',{className:'rvc-welcome rvc-action-welcome'},
           el('h2',{},'How can ROVOR help?'),
-          el('p',{},'Chat normally or describe what you want the team to do. ROVOR chooses the task and model.'),shortcuts));
+          el('p',{},'Walter finds and assigns work independently. Ask for results or redirect priorities anytime.'),shortcuts));
         return;
       }
       const chips=el('div',{className:'rvc-chips'});
@@ -2212,8 +2209,9 @@
   return null;
  }
     function evolutionCommand(text){
+      if(/^\s*get to it[.!]*$/i.test(text)&&naturalEvolutionIntent(previousSourceUser(history)))return 'work';
       if(!naturalEvolutionIntent(text))return null;
-      const last=history.at(-1),explicitScope=/\b(?:hud|github|repository|rovor|workforce|employees?|workers?|jobs?|tasks?|assign)\b/i.test(text);
+      const last=history.at(-1),explicitScope=/\b(?:hud|github|repository|rovor|workforce|employees?|workers?|jobs?|tasks?|assign|find|discover|choose|pick|get busy|get to work|autonomously)\b/i.test(text);
       return last?.role==='assistant'&&['complete','archived'].includes(last.outcome)&&!explicitScope?'conversation':'work';
     }
     function localIntent(text){
