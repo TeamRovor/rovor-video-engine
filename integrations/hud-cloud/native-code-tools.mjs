@@ -2,6 +2,7 @@
 // public source reader. Cloudflare, not this process, executes the read and
 // admits the separately leased continuation. No model-selected filesystem,
 // network, terminal, credential or arbitrary tool access is granted here.
+import {workforcePromptAllowed} from './supervisor-policy.mjs';
 import {ROVOR_OPERATING_PROFILE,rovorEmployeeProfile} from './model-operating-profile.mjs';
 export const NATIVE_CODE_JOB='gc-agent-code-tool-v1';
 export const NATIVE_CODE_PATH='dashboard/command-center/native-v8-9/hud-chat.js';
@@ -46,7 +47,7 @@ const sha256=async text=>Array.from(new Uint8Array(await crypto.subtle.digest('S
 const ordinarySystem='Produce the requested bounded employee deliverable as a draft for owner review. No tools, external actions, publication, fabricated execution or private data.';
 const packetKeys=new Set(['path','base_commit','blob_sha','snippet_sha256','source_excerpt','objective','autonomous_functional','native_tool_call','functional_corrective','expected_exact_after','corrective_attempt']);
 export async function employeeNativeRequest(job,route){
- if(!job||typeof job.prompt!=='string'||!job.prompt.trim()||job.prompt.length>4000)return null;
+ if(!workforcePromptAllowed(job))return null;
  const request={model:route.route,stream:false,max_tokens:2048,messages:[{role:'system',content:[ROVOR_OPERATING_PROFILE,rovorEmployeeProfile(job.employee),ordinarySystem].join('\n')},{role:'user',content:job.prompt}]};
  if(job.id===NATIVE_CODE_JOB){
   // This fixed pilot has the exact prior message used by a continuation.
