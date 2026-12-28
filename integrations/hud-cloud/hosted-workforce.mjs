@@ -1,3 +1,4 @@
+import {supervisorAdmissionSql,supervisorDispatchSql,supervisorIndependentSql,supervisorReviewJobSql} from './supervisor-policy.mjs';
 import {attemptCount} from './attempt-budget.mjs';
 import {objectiveAdmissionSql,objectiveDispatchSql} from './objective-work.mjs';
 import {WEBSITE_QUALITY_REVIEW_IDS,websiteQualityReviewIdsSql,websiteQualityIndependentSql} from './website-copy-quality.mjs';
@@ -329,6 +330,10 @@ async function chooseVerifiedJobRoute(db,id,routes,now){
    WHERE j.id=? AND j.output_sha256=u.output_sha256 AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0`).bind(job.task_id).first();
   if(PROVIDERS.has(parent?.provider))priorProvider=parent.provider;
  }
+ if(job?.employee==='Walter'&&job.id.startsWith('wr-')&&await db.prepare('SELECT 1 WHERE '+supervisorReviewJobSql('?')).bind(id).first()){
+  if(!priorProvider)return null;
+  routes=routes.filter(r=>r.provider!==priorProvider);if(!routes.length)return null;
+ }
  const evidence=job?.employee==='Walter'&&job.id.startsWith('wr-')&&routes.length>1?await verifiedReviewRouteEvidence(db,now):null;
  if(routes.length>1&&['gc-biz-client-operations-intake-v1','gc-biz-client-operations-delivery-v1'].includes(id)){
   const previous=(await db.prepare('SELECT DISTINCT provider FROM hud_hosted_retry_history WHERE job_id=?').bind(id).all()).results||[];
@@ -571,6 +576,8 @@ export async function claimHosted(env,body,now=Date.now(),send=fetch){
      AND ${initialBusinessProjectSql('hud_cloud_workforce_jobs.id')}
      AND ${objectiveAdmissionSql('hud_cloud_workforce_jobs.id',now,env.ROVOR_HUD_RELEASE_SHA||'')}
      AND ${objectiveDispatchSql('hud_cloud_workforce_jobs.id',now)}
+     AND ${supervisorAdmissionSql('hud_cloud_workforce_jobs.id',now)}
+     AND ${supervisorDispatchSql('hud_cloud_workforce_jobs.id',now)}
      AND ${clientOperationsDispatchSql('hud_cloud_workforce_jobs.id',now)}
      AND (NOT (id LIKE 'gc-native-src-%' OR (id LIKE 'gc-patch-src-%' AND instr(prompt,'\"native_direct_source_v2\":true')>0)) OR EXISTS(SELECT 1 FROM hud_native_direct_source_stages n JOIN hud_direct_source_requests a ON a.id=n.request_id AND a.job_id=hud_cloud_workforce_jobs.id AND a.state='queued' JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at=a.series_approved_at WHERE (n.stage_job_id=hud_cloud_workforce_jobs.id OR n.continuation_job_id=hud_cloud_workforce_jobs.id) AND a.expires_at>? AND z.expires_at>?))
      AND ((id NOT LIKE 'gc-rec-%' AND id NOT LIKE 'gc-chat-task-%' AND id<>'gc-biz-client-website-package-v1' AND id<>'gc-biz-client-website-copy-v1' AND id<>'gc-biz-client-website-copy-schema-v1' AND id<>'gc-biz-local-website-seo-kit-v1' AND id<>'gc-biz-inquiry-response-kit-v1' AND id<>'gc-biz-social-content-copy-v1' AND id NOT IN ('gc-biz-client-operations-intake-v1','gc-biz-client-operations-delivery-v1') AND id<>'gc-agent-code-tool-v1' AND id NOT GLOB 'wr-gc-biz-client-website-package-v1-part-0[1-4]' AND id NOT IN ${websiteQualityReviewIdsSql}) OR EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at>?))
@@ -627,6 +634,9 @@ export async function authorizeHosted(env,body,now=Date.now()){
     AND ${initialBusinessProjectSql('hud_hosted_workforce_claims.job_id')}
     AND ${objectiveAdmissionSql('hud_hosted_workforce_claims.job_id',now,env.ROVOR_HUD_RELEASE_SHA||'')}
     AND ${objectiveDispatchSql('hud_hosted_workforce_claims.job_id',now)}
+    AND ${supervisorAdmissionSql('hud_hosted_workforce_claims.job_id',now)}
+    AND ${supervisorDispatchSql('hud_hosted_workforce_claims.job_id',now)}
+    AND ${supervisorIndependentSql('hud_hosted_workforce_claims.job_id','hud_hosted_workforce_claims.provider')}
     AND ${websiteQualityIndependentSql('hud_hosted_workforce_claims.job_id','hud_hosted_workforce_claims.provider')}
     AND ${nativeTerminalAdmissionSql('hud_hosted_workforce_claims.job_id',now)}
     AND ${nativePythonAdmissionSql('hud_hosted_workforce_claims.job_id',now)}

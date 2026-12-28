@@ -29,6 +29,18 @@ export function workforceJobDetails(document,selected,now,validateTimeline){
  const attempt=authorizedAttempt(raw,now);
  return {job,observedAt:timeline.observedAt,times,rateLimited,reroutes,lastRefusal,retry,...(attempt?{attempt}:{})};
 }
+// A model's native tool call is not a delivered artifact. Resolve the exact
+// existing private sandbox receipt on demand without invoking another model.
+export function nativePythonResult(receipt,jobId){
+ const m=/^gc-native-python-([a-f0-9]{32})$/.exec(jobId||'');
+ if(!m||receipt?.source!=='private_python_artifact'||receipt.job_id!==jobId||receipt.task_id!==m[1]||
+  !['csv','html','svg'].includes(receipt.artifact_type)||!['submitted','running','failed','uncertain','complete'].includes(receipt.state))return null;
+ if(receipt.state!=='complete')return {state:receipt.state};
+ const sha=receipt.artifact_sha256,href='/api/hud/tools/python-file/'+m[1]+'/'+sha;
+ if(receipt.inference_used!==true||receipt.cost_usd!==0||!count(receipt.tokens_input)||receipt.tokens_input<1||!count(receipt.tokens_output)||receipt.tokens_output<1||
+  !/^[a-f0-9]{64}$/.test(sha||'')||receipt.artifact_url!==href||!Number.isSafeInteger(receipt.artifact_bytes)||receipt.artifact_bytes<1||receipt.artifact_bytes>22000)return {state:'uncertain'};
+ return {state:'complete',href,bytes:receipt.artifact_bytes,artifactType:receipt.artifact_type};
+}
 export function mountWorkforceJobInspector({doc,win,root,make,button,linked,readWorkforce,now,validateTimeline,isDestroyed,openResult}){
  const dialog=make(doc,'dialog','rw-job-inspector');dialog.setAttribute('aria-label','Recorded employee assignment');
  const title=make(doc,'h2','','Assignment status'),close=button(doc,'Close',()=>stop(),'rw-button'),header=make(doc,'header','rw-assign-head');header.append(title,close);
@@ -60,7 +72,24 @@ export function mountWorkforceJobInspector({doc,win,root,make,button,linked,read
   if(!selected||!dialog.open||busy||typeof readWorkforce!=='function')return;
   const currentEpoch=++epoch,control=new AbortController();ctl=control;busy=true;refresh.disabled=true;message.textContent='Reading exact recorded assignment…';
   const timer=win.setTimeout(()=>control.abort(),10000);
-  try{const d=await readWorkforce(control.signal);if(dialog.open&&!isDestroyed()&&epoch===currentEpoch&&ctl===control)paint(workforceJobDetails(d,selected,now(),validateTimeline));}
+  try{
+   const d=await readWorkforce(control.signal),same=()=>dialog.open&&!isDestroyed()&&epoch===currentEpoch&&ctl===control;
+   if(!same())return;
+   const info=workforceJobDetails(d,selected,now(),validateTimeline);paint(info);
+   const native=/^gc-native-python-([a-f0-9]{32})$/.exec(info?.job.id||'');
+   if(!native)return;
+   let proof=null;
+   try{
+    const r=await win.fetch('/api/hud/tools/python/'+native[1],{method:'GET',credentials:'same-origin',cache:'no-store',signal:control.signal});
+    if(r.ok)proof=nativePythonResult(await r.json(),info.job.id);
+   }catch{} // Keep the exact ledger visible even if its artifact read fails.
+   if(!same())return;
+   const labels={submitted:'Waiting for the file tool',running:'File tool executing',failed:'File not produced',uncertain:'File outcome not confirmed',complete:'Verified editable '+(proof?.artifactType||'').toUpperCase()+' · '+(proof?.bytes||0)+' bytes'};
+   const row=make(doc,'div','rw-tool-row');
+   row.append(make(doc,'strong','','Native file'),make(doc,'span','',labels[proof?.state]||'File receipt unavailable'));
+   if(proof?.state==='complete')row.append(linked(doc,'Download verified editable file',proof.href,'rw-button rw-primary'));
+   rows.append(row);
+  }
   catch{if(dialog.open&&epoch===currentEpoch)paint(null);}
   finally{win.clearTimeout(timer);if(ctl===control){ctl=null;busy=false;refresh.disabled=false;}}
  }

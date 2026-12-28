@@ -2,6 +2,7 @@
 // lease -> verified private editable bytes. Never a second model turn.
 import {PYTHON_SANDBOX_FORMAT,PYTHON_IMAGE,PYTHON_KINDS,nativePythonPrompt,parseNativePythonPrompt,parseNativePythonReceipt,pythonBrief,repairRejectedCsvSource,BUSINESS_LANDING_ID,BUSINESS_LANDING_JOB,BUSINESS_LANDING_PROJECT} from './native-python-tools.mjs';
 import {projectCapacityLinksSql} from './project-link-capacity.mjs';
+import {supervisorAdmissionSql,supervisorCorrectionJobSql} from './supervisor-policy.mjs';
 const ID=/^[a-f0-9]{32}$/,HASH=/^[a-f0-9]{64}$/,UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,DAY=86400000,MAX=22000,CAP=512;
 const EMPLOYEES=['Mike','Gus','Hank','Saul','Walter'];
 const ret=(status,body)=>({status,body}),fail=(status,error)=>ret(status,{error});
@@ -48,7 +49,7 @@ const BUSINESS_PAGE_BRIEF='Create a private reusable ROVOR Digital Social & cont
 const unstartedBusiness=(alias='j')=>`${alias}.id='${BUSINESS_LANDING_JOB}' AND ${alias}.state='queued' AND ${alias}.started_at IS NULL AND ${alias}.finished_at IS NULL AND ${alias}.output IS NULL AND ${alias}.output_sha256 IS NULL AND ${alias}.human_review='not_recorded' AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_claims k WHERE k.job_id=${alias}.id) AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage k WHERE k.job_id=${alias}.id) AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_usage k WHERE k.job_id=${alias}.id)`;
 // Objective-native jobs may wait behind explicit native file work without
 // losing their immutable assignment. Only the legacy fixed page is canceled.
-const unstartedObjective=(alias='j')=>`${alias}.state='queued' AND ${alias}.started_at IS NULL AND ${alias}.finished_at IS NULL AND ${alias}.output IS NULL AND ${alias}.output_sha256 IS NULL AND EXISTS(SELECT 1 FROM hud_project_objective_assignments a WHERE a.job_id=${alias}.id) AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_claims c WHERE c.job_id=${alias}.id)`;
+const unstartedObjective=(alias='j')=>`${alias}.state='queued' AND ${alias}.started_at IS NULL AND ${alias}.finished_at IS NULL AND ${alias}.output IS NULL AND ${alias}.output_sha256 IS NULL AND (EXISTS(SELECT 1 FROM hud_project_objective_assignments a WHERE a.job_id=${alias}.id) OR ${supervisorCorrectionJobSql(alias+'.id')}) AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_claims c WHERE c.job_id=${alias}.id)`;
 export async function queueNativePython(env,b,now=Date.now()){
  return enqueueNativePython(env,b,now,null);
 }
@@ -118,9 +119,9 @@ export async function queueBusinessLandingDraft(env,now=Date.now()){
  const r=await enqueueNativePython(env,{artifact_type:'html',employee:'Mike',brief:BUSINESS_PAGE_BRIEF,confirm:'public_safe_python_v1',project:{id:BUSINESS_LANDING_PROJECT,revision:prior.revision}},now,{approvedAt:prior.approved_at,sourceCommit:prior.source_commit,priorSha:prior.output_sha256});
  return r.status===202;
 }
-const candidateWhere=` WHERE (a.id IS NULL OR a.corrected=0 AND a.state='failed' AND a.error_code='sandbox_source_rejected') AND g.enabled=1 AND z.active=1 AND n.series_approved_at=z.approved_at AND n.expires_at>? AND z.expires_at>? AND j.state='needs_review' AND j.error_code='native_tool_call_recorded' AND ${objectiveScope} AND (n.id<>'${BUSINESS_LANDING_ID}' OR EXISTS(SELECT 1 FROM hud_project_revisions p WHERE p.id=n.project_id AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id) AND p.stage<>'closed'))`;
+const candidateWhere=now=>` WHERE (a.id IS NULL OR a.corrected=0 AND a.state='failed' AND a.error_code='sandbox_source_rejected') AND g.enabled=1 AND z.active=1 AND n.series_approved_at=z.approved_at AND n.expires_at>? AND z.expires_at>? AND j.state='needs_review' AND j.error_code='native_tool_call_recorded' AND ${objectiveScope} AND ${supervisorAdmissionSql('n.job_id',now)} AND (n.id<>'${BUSINESS_LANDING_ID}' OR EXISTS(SELECT 1 FROM hud_project_revisions p WHERE p.id=n.project_id AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id) AND p.stage<>'closed'))`;
 async function nextCandidate(db,now,allowRepair=false){
- const {results}=await db.prepare(query+candidateWhere+(allowRepair?"":" AND a.id IS NULL")+" AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('running','uncertain')) AND NOT EXISTS(SELECT 1 FROM hud_native_python_effective_attempts WHERE state='running') ORDER BY n.created_at LIMIT 48").bind(now,now).all();
+ const {results}=await db.prepare(query+candidateWhere(now)+(allowRepair?"":" AND a.id IS NULL")+" AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('running','uncertain')) AND NOT EXISTS(SELECT 1 FROM hud_native_python_effective_attempts WHERE state='running') ORDER BY n.created_at LIMIT 48").bind(now,now).all();
  for(const r of results||[]){const call=await validCall(r);if(!call||!live(r,now))continue;
   if(r.attempt_state===null)return {r,code:call.arguments.code,corrected:false};
   const code=allowRepair&&await correctionFor(r,call);if(code)return {r,code,corrected:true};
@@ -152,7 +153,7 @@ export async function claimNativePython(env,b,now=Date.now()){
     JOIN hud_hosted_workforce_claims c ON c.job_id=j.id AND c.provider=u.provider AND c.route=u.requested_model AND c.actual_model=u.actual_model
     JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at=n.series_approved_at
     WHERE n.id=? AND n.expires_at>? AND z.expires_at>? AND j.state='needs_review' AND j.error_code='native_tool_call_recorded' AND j.output_sha256=? AND j.human_review='not_recorded'
-    AND ${objectiveScope} AND (n.id<>'${BUSINESS_LANDING_ID}' OR EXISTS(SELECT 1 FROM hud_project_revisions p WHERE p.id=n.project_id AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id) AND p.stage<>'closed'))
+    AND ${objectiveScope} AND ${supervisorAdmissionSql('n.job_id',now)} AND (n.id<>'${BUSINESS_LANDING_ID}' OR EXISTS(SELECT 1 FROM hud_project_revisions p WHERE p.id=n.project_id AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id) AND p.stage<>'closed'))
     AND u.provider='groq' AND u.requested_model='groq/openai/gpt-oss-20b' AND u.actual_model='openai/gpt-oss-20b' AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0 AND u.recorded_at=j.finished_at AND c.authorized_at>0 AND c.authorized_at<=j.finished_at)
     AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
     AND EXISTS(SELECT 1 FROM hud_native_python_contact WHERE id=1 AND observed_at BETWEEN ? AND ?)

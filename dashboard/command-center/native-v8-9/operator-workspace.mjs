@@ -146,7 +146,8 @@ export function workforceTimeline(doc,now=Date.now()){
   const correction=functionalRejected&&/^gc-patch-src-[a-f0-9]{40}$/.test(x.functional_corrective_job_id||'')?x.functional_corrective_job_id:null;
   const nativeResolved=verifiedHosted&&saved&&['proposal_invalid','review_preflight_failed','review_attempt_failed','independent_review_escalated'].includes(x.native_source_resolution)&&observedTime(x.native_source_resolved_at,now)&&x.native_source_resolved_at>=x.finished_at&&!sourceApplied&&!sourceSuperseded;
   const sourceWrite=saved&&verifiedHosted&&!sourceApplied&&!sourceSuperseded&&!functionalRejected&&!nativeResolved?sourceWriteEvidence(x,now):null;
-  const needsDecision=saved&&!toolStage&&!sourceApplied&&!sourceSuperseded&&!functionalRejected&&!nativeResolved&&!sourceWrite&&x.human_review==='not_recorded'&&x.walter_verdict!=='walter_accepted'&&!['queued','running'].includes(x.walter_state);
+  const disposition=/^(?:archived_plan|walter_pending|walter_accepted|walter_escalated)$/.test(x.supervisor_disposition||'')?x.supervisor_disposition:null;
+  const needsDecision=saved&&!disposition&&!toolStage&&!sourceApplied&&!sourceSuperseded&&!functionalRejected&&!nativeResolved&&!sourceWrite&&x.human_review==='not_recorded'&&x.walter_verdict!=='walter_accepted'&&!['queued','running'].includes(x.walter_state);
   const ownerVerdict=saved&&observedTime(x.reviewed_at,now)&&['passed','failed'].includes(x.human_review);
   const unavailable=x.state==='uncertain'||x.error_code==='owner_closed_unknown_result';
   let category='problem',label='Not completed';
@@ -158,6 +159,7 @@ export function workforceTimeline(doc,now=Date.now()){
   else if(functionalRejected){category='problem';label=correction?'Source proposal rejected · correction queued':'Source proposal rejected · no release';}
   else if(nativeResolved){category='problem';label='Source not applied · worker can continue';}
   else if(sourceWrite){category=['failed','uncertain'].includes(sourceWrite.state)?'problem':sourceWrite.state==='opened'?'result':'active';label=sourceWrite.label;}
+  else if(saved&&disposition){category='result';label={archived_plan:'Historical plan · no decision',walter_pending:'With Walter',walter_accepted:'Walter accepted',walter_escalated:'Walter requires correction'}[disposition];}
   else if(toolStage){category='result';label='Native tool stage · no owner decision';}
   else if(needsDecision){category='review';label='Needs your decision';}
   else if(saved&&ownerVerdict){category='result';label=x.human_review==='passed'?'Owner accepted':'Owner rejected';}
@@ -171,10 +173,11 @@ export function workforceTimeline(doc,now=Date.now()){
   const usage=saved&&typeof x.actual_model==='string'&&x.actual_model.length<=200&&typeof x.provider==='string'&&x.provider.length<=60&&
    numeric(x.tokens_input)&&x.tokens_input>0&&numeric(x.tokens_output)&&x.tokens_output>0?
    {model:x.actual_model,provider:x.provider,input:x.tokens_input,output:x.tokens_output}:null;
-  rows.push({id:x.id,title:x.title,employee:x.employee,category,label,saved:saved&&!toolStage,usage,verifiedHosted,...(toolStage?{toolStage:true}:{}),...(functionalRejected?{functionalRejected:true,correction}:{}),digest:saved&&!toolStage?x.output_sha256:null,queueCancellable:x.state==='queued'&&x.owner_queue_cancel_ready===1,
+  rows.push({id:x.id,title:x.title,employee:x.employee,category,label,supervised:!!disposition&&disposition!=='archived_plan',saved:saved&&!toolStage,usage,verifiedHosted,...(toolStage?{toolStage:true}:{}),...(functionalRejected?{functionalRejected:true,correction}:{}),digest:saved&&!toolStage?x.output_sha256:null,queueCancellable:x.state==='queued'&&x.owner_queue_cancel_ready===1,
    at:Math.max(x.created_at,x.started_at||0,x.finished_at||0,x.reviewed_at||0)});
  }
- return {observedAt:doc.admission.observed_at,hostedOutputs:{count:hostedCount,applied:hostedApplied,visibleJobs:rows.length},rows:rows.sort((a,b)=>b.at-a.at||a.id.localeCompare(b.id))};
+ const supervisor=doc.supervisor?.source==='walter_internal_supervisor'&&['accepted','needs_revision','reviewing','unconfirmed'].every(k=>numeric(doc.supervisor[k]))?doc.supervisor:null;
+ return {supervisor,observedAt:doc.admission.observed_at,hostedOutputs:{count:hostedCount,applied:hostedApplied,visibleJobs:rows.length},rows:rows.sort((a,b)=>b.at-a.at||a.id.localeCompare(b.id))};
 }
 
 // Validate only the dedicated authenticated artifact index. File paths are
@@ -232,7 +235,6 @@ export function workspaceDockPreference(value){
  const selectable=new Set(navItems.filter(x=>x[0]!=='overview'&&x[0]!=='system').map(x=>x[0]));
  return Array.isArray(value)&&value.length===3&&value.every(x=>selectable.has(x))&&new Set(value).size===3?value.slice():dockDefaults.slice();
 }
-// Only generic workspace names belong in a link, never a private project,
  // conversation, model, task ID, search query or credential.
 export function workspaceViewFromHash(hash){
  const match=typeof hash==='string'&&/^#workspace=([a-z]+)$/.exec(hash);
@@ -374,14 +376,9 @@ export function workspaceSearch(data,query,now=Date.now()){
  return {...data,knowledge_available:true};
 }
 
-// The native task picker consumes exactly the same reviewed public packets
-// as the existing owner assignment desk. No free-form private prompt and
 // no inference when opening/previewing the picker.
 export {canonicalAssignmentEvidence};
 
-// A lost queue acknowledgement is not permission to send the request again.
-// Only a fresh durable ledger with the exact immutable assignment identity can
-// confirm an existing record. A limited recent list cannot prove absence.
 export function recoveredCanonicalAssignments(doc,selected,submittedAt,now=Date.now()){
  const timeline=workforceTimeline(doc,now);
  if(!timeline||!Number.isSafeInteger(submittedAt)||timeline.observedAt<submittedAt-5000||
@@ -458,7 +455,6 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const accessRow=make(doc,'div','rw-actions rw-home-access'),signInAgain=linked(doc,'Sign in with your existing access key','/login');signInAgain.hidden=true;
  accessRow.append(accessState,signInAgain,customize);views.get('overview').append(accessRow);
 
- // Keep native links usable with modified clicks.
 
  function followInWorkspace(link,action){
   link.addEventListener('click',event=>{
@@ -672,7 +668,6 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    if(r?.source!=='hosted_omniroute_owner_refresh'||!['refreshed','reused'].includes(r.state)||r.model_call_started!==false||!Number.isSafeInteger(r.observed_at)||r.observed_at<=0||Math.abs(now()-r.observed_at)>120000)throw Error('hosted_reading_unconfirmed');
    const report=await readHostedUsage(ctl.signal);
    if(destroyed||usageRefreshCtl!==ctl||current!=='network')return;
- // Only a newer timestamp confirms refresh.
 
    if(report?.source!=='hosted_omniroute_saved_usage'||!Number.isSafeInteger(report.observed_at)||report.observed_at<r.observed_at||report.observed_at>now()+60000)throw Error('hosted_reading_unconfirmed');
    const rendered=updateUsage(report);void loadDirectAllowance(true);void loadAdmission(true);
@@ -816,7 +811,6 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  }
  async function loadLiveRoutes(explicit=false){
   if(typeof readChatRoutes!=='function'||typeof requestChatRoutes!=='function')return;
- // Keep valid evidence until the fresh read returns.
 
   if(explicit||!routeView||routeView.state!=='selectable'||now()-routeView.observedAt>45000)clearLiveRoutes();
   else {routeCtl?.abort();win.clearTimeout(routeTimer);win.clearTimeout(routeDeadline);}
@@ -837,7 +831,6 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
     }
     if(saved?.state==='selectable'){
      paintLiveRoutes(saved);void loadAdmission(false);
- // Avoid duplicate Home and Network readiness wakes. Focus gates later renewals.
 
 
 
@@ -992,7 +985,6 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  function leaveFocusedChat(){aiFocusCleanup?.();unmountChat?.();}
  function openHudEditor(){
   navigate('ai');
-  // A shortcut starts the same ordinary conversation. The optional exact
   // editor remains under advanced tools; never overwrite an unsent draft.
   const input=aiMount.querySelector('#rvc form textarea');
   if(!input||input.disabled)return;
@@ -1082,7 +1074,6 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
       assignmentNotice.textContent='This exact result is already selected as the project file.';return;
      }
      // Stage the exact file reference in the owner's editable project only.
-     // Existing project Save verifies the immutable artifact and revision.
      projectCurrent.artifact={id:x.id,sha256:x.output_sha256};artifactDisplay={...projectCurrent.artifact,title:x.title};
      projectDirty=true;paintProjectArtifact();assignmentNotice.textContent='Selected '+x.title+'. Save the project revision to keep this file reference. Its review state is unchanged.';
     });
@@ -1478,11 +1469,12 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  recent.classList.add('rd-recent');
  overview.append(recent);
  overview.append(accessRow);
- const jobFeed=group(doc,'PRIVATE D1 LEDGER','Workforce activity','Recent recorded assignments and decisions. GitHub revisions appear separately.');
+ const jobFeed=group(doc,'SUPERVISOR','Workforce activity','Walter handles internal reviews. Full history is available below.');
  const filter=make(doc,'select','rw-job-filter');filter.setAttribute('aria-label','Filter workforce activity');
- for(const [id,label] of [['all','All recorded jobs'],['review','Needs decision'],['active','Queued or in progress'],['result','Saved results'],['problem','Failed or uncertain']]){
+ for(const [id,label] of [['summary','Walter summary'],['all','All recorded jobs'],['review','Owner exceptions'],['active','Queued or in progress'],['result','Saved results'],['problem','Failed or uncertain']]){
   const option=make(doc,'option','',label);option.value=id;filter.append(option);
  }
+ filter.value='all';
  const jobRows=make(doc,'div','rw-job-list'),jobMeta=make(doc,'p','rw-source'),inboxBoundary=make(doc,'p','rw-source');inboxBoundary.setAttribute('role','status');inboxBoundary.hidden=true;jobFeed.append(filter,jobMeta,inboxBoundary,jobRows,linked(doc,'Open complete review desk','/workforce-review.html','rw-button'));
  let lastTimeline=null;const paintedJobLists=new WeakMap();
  const files=views.get('files'),filePanel=group(doc,'PRIVATE OUTPUTS','Saved deliverables','Search every recorded deliverable by title, employee or job ID. Downloads are original digest-checked text.');
@@ -1738,18 +1730,20 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   const outputs=(model||lastVerifiedTimeline)?.hostedOutputs;
   readSuccess.value.textContent=showCount(outputs?.count??null);
   readSuccessSub.textContent=outputs?(model?'':'Last verified '+time(lastVerifiedTimeline.observedAt)+' · ')+outputs.applied+' applied on main · latest '+outputs.visibleJobs+' jobs':'Workforce evidence unavailable';
-  const rows=model?.rows||[],selected=filter.value;
+  const rows=model?.rows||[],sup=model?.supervisor;
+  if(sup&&!filter.dataset.supervisorReady){filter.dataset.supervisorReady='1';filter.value='summary';}
+  const selected=filter.value;
   recentMeta.textContent=model?'Latest ledger snapshot · '+time(model.observedAt):'Private workforce activity unavailable';
-  jobMeta.textContent=model?'Showing the latest '+rows.length+' recorded jobs · '+time(model.observedAt):'Private workforce activity unavailable';
+  jobMeta.textContent=sup?'Walter: '+sup.accepted+' accepted · '+sup.reviewing+' reviewing · '+sup.needs_revision+' need correction · '+sup.unconfirmed+' unconfirmed.':model?'Showing the latest '+rows.length+' recorded jobs · '+time(model.observedAt):'Private workforce activity unavailable';
   const shownReviews=rows.filter(r=>r.category==='review').length,reportedReviews=latestLedger?.reviews;
   inboxBoundary.hidden=selected!=='review';
   inboxBoundary.textContent=!model?'Recent results could not be verified. Open the complete review desk.':
    Number.isSafeInteger(reportedReviews)&&reportedReviews>shownReviews?
     'Showing '+shownReviews+' recent reviewable '+(shownReviews===1?'result':'results')+'; '+reportedReviews+' awaiting decisions in the ledger. Open the complete review desk for the remainder.':
-    'Open a recorded result to inspect and decide without leaving this workspace. Complete review history is available below.';
+    'Only unresolved exceptions need attention; Walter handles internal reviews.';
   const empty=model?'No recorded jobs in this snapshot.':'No verified job activity available.';
   paintJobList(recentRows,rows.slice(0,3),empty);
-  paintJobList(jobRows,selected==='all'?rows:rows.filter(r=>r.category===selected),model&&selected!=='all'?'No jobs match this filter.':empty);
+  paintJobList(jobRows,selected==='summary'?(sup?rows.filter(r=>r.supervised||['active','review','problem'].includes(r.category)).slice(0,5):rows):selected==='all'?rows:rows.filter(r=>r.category===selected),model&&selected!=='all'?'No jobs match this filter.':empty);
   const employees=[...new Set([...workforceRoles.map(r=>r.name),...rows.map(r=>r.employee)])];
   const currentEmployee=employeeSelect.value;
   if(JSON.stringify([...employeeSelect.options].slice(1).map(o=>o.value))!==JSON.stringify(employees)){
@@ -1863,8 +1857,6 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  syncLayout();
  appearance.append(appearanceSummary,appearanceChoices,appearanceStatus,button(doc,'Reset appearance',()=>{layout={};saveLayout();}),button(doc,'View Home',()=>navigate('overview')));
  launch.prepend(appearance);launch.append(dockSettings);
- // The same safe presentation controls now work as direct chat commands.
- // No model, source write, provider/STOP mutation, or navigation is needed.
  function setAppearance(intent){
   if(destroyed||current!=='ai'||intent?.kind!=='layout'||!options.some(([id])=>id===intent.key))throw Error('layout_unavailable');
   const {key,value,position}=intent;
@@ -2587,7 +2579,6 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   const hash='#workspace='+id;if(win.location.hash===hash)return;
   try{const url=new URL(win.location.href);url.hash=hash;win.history[replace?'replaceState':'pushState'](null,'',url.href);}catch{}
  }
- // Link to the mounted sections themselves. Never copy controls or fetch
  // additional records when navigating a long workspace.
  const jumps=make(doc,'div','rd-jumps');jumps.setAttribute('role','group');
  jumps.setAttribute('aria-label','Jump to section');hero.after(jumps);

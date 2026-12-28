@@ -168,7 +168,8 @@ async function previousPrivateReply(previous,get,now){
     const contact=online?'worker connected':'worker contact unverified';
     const header=(data.enabled?'Workforce enabled':'STOP active')+'; '+contact+'. '+jobs;
     const queueBrief=a.running_or_uncertain===0?(a.queued_jobs?'No employee assignment is running. '+a.queued_jobs+' waiting.':'No employee assignment is running or queued.'):a.running_or_uncertain+' assignment'+(a.running_or_uncertain===1?' is':'s are')+' running or awaiting confirmation'+(a.queued_jobs?'; '+a.queued_jobs+' waiting':'')+'.';
-    const overviewHeader=(!data.enabled?'STOP is active. ':!online?'Worker contact is unverified. ':'')+queueBrief+(a.pending_reviews?' '+a.pending_reviews+' results await review.':'');
+    const supervisor=data.supervisor,supervisorBrief=supervisor?.source==='walter_internal_supervisor'&&['accepted','needs_revision','reviewing','unconfirmed'].every(k=>groundedCount(supervisor[k])!==null)?' Walter: '+supervisor.accepted+' accepted, '+supervisor.reviewing+' in review, '+supervisor.needs_revision+' for internal correction.':'';
+    const overviewHeader=(!data.enabled?'STOP is active. ':!online?'Worker contact is unverified. ':'')+queueBrief+(a.pending_reviews?' '+a.pending_reviews+' results await review.':'')+supervisorBrief;
     const latest=shown[0],active=shown.find(r=>['running','queued','uncertain'].includes(r.state));
     let brief;
     if(intent.employee){

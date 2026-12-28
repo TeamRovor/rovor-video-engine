@@ -533,7 +533,7 @@ function sourceApplied(entry){return entry.state==='needs_review'&&/^[a-f0-9]{40
 function sourceSuperseded(entry){return entry.state==='needs_review'&&entry.superseded_reason==='independent_header_repair'&&/^[a-f0-9]{40}$/.test(entry.superseded_commit||'')&&Number.isSafeInteger(entry.superseded_at)&&entry.superseded_at>0;}
 function nativeToolReceipt(entry){return entry.state==='needs_review'&&entry.error_code==='native_tool_call_recorded'&&SHA.test(entry.output_sha256||'')&&(entry.id==='gc-agent-code-tool-v1'||/^gc-native-src-[a-f0-9]{40}$/.test(entry.id)||/^gc-native-(?:terminal|python)-[a-f0-9]{32}$/.test(entry.id));}
 function needsOwner(entry){
- return !nativeToolReceipt(entry)&&entry.state==='needs_review'&&!sourceApplied(entry)&&!sourceSuperseded(entry)&&entry.human_review==='not_recorded'&&
+ return !entry.supervisor_disposition&&!nativeToolReceipt(entry)&&entry.state==='needs_review'&&!sourceApplied(entry)&&!sourceSuperseded(entry)&&entry.human_review==='not_recorded'&&
   entry.walter_verdict!=='walter_accepted'&&!['queued','running'].includes(entry.walter_state);
 }
 function safeJob(entry){
@@ -549,6 +549,7 @@ function actionButton(label,handler,extra=''){
 // All labels are derived from the saved task kind/ID, not model claims.
 // The source link is generated from the validated numeric discovery key.
 function reviewContext(entry){
+ if(entry.supervisor_disposition==='archived_plan')return {type:'Historical planning note',title:entry.title,why:'An earlier evidence-only discovery produced a plan, not an executable result.',completed:'Retained for history; no delivery or fix is claimed.',benefit:'Current discovery checks actual evidence before new work.',concerns:'No owner decision is required for this planning-only note.',decision:'Internal triage complete.',next:'Walter and the existing scheduler handle new work.',criteria:'Optional history only.'};
  if(nativeToolReceipt(entry)&&/^gc-native-(?:terminal|python)-/.test(entry.id))return {type:'Native artifact tool stage',title:entry.title,
   why:'The employee made an actual bounded tool request.',
   completed:'An immutable native tool-call receipt was recorded. Its separate execution and actual file require their own verification.',
@@ -984,7 +985,7 @@ async function refresh(clearNotice=true){
    const unknownClosed=entry.error_code==='owner_closed_unknown_result'&&Number.isSafeInteger(entry.unknown_closed_at);
    const ownerCancelled=entry.state==='failed'&&entry.error_code==='owner_cancelled_before_claim';
    const technical=entry.state==='uncertain'||entry.hosted_uncertain_closable===1;
-   const humanState=sourceApplied(entry)?'APPLIED ON MAIN':sourceSuperseded(entry)?'INDEPENDENT FIX · NOT MODEL APPLIED':unknownClosed?'CLOSED · OUTCOME UNKNOWN':ownerCancelled?'CANCELLED BY OWNER':technical?'NEEDS TECHNICAL CHECK':nativeToolReceipt(entry)?'NATIVE TOOL CALL RECORDED':awaiting?'NEEDS DECISION':entry.human_review==='passed'?'KEPT · PASS':
+   const humanState=sourceApplied(entry)?'APPLIED ON MAIN':sourceSuperseded(entry)?'INDEPENDENT FIX · NOT MODEL APPLIED':unknownClosed?'CLOSED · OUTCOME UNKNOWN':ownerCancelled?'CANCELLED BY OWNER':technical?'NEEDS TECHNICAL CHECK':entry.supervisor_disposition==='archived_plan'?'HISTORICAL PLAN · NO DECISION':entry.supervisor_disposition==='walter_accepted'?'WALTER ACCEPTED':entry.supervisor_disposition==='walter_escalated'?'WALTER REQUESTED REVISION':entry.supervisor_disposition==='walter_pending'?'WITH WALTER':nativeToolReceipt(entry)?'NATIVE TOOL CALL RECORDED':awaiting?'NEEDS DECISION':entry.human_review==='passed'?'KEPT · PASS':
     entry.human_review==='failed'?'REJECTED · FAIL':entry.walter_verdict==='walter_accepted'?'REVIEWED BY WALTER':
     ['queued','running'].includes(entry.walter_state)?'WALTER REVIEW PENDING':superseded?'SKIPPED · OUTDATED':
     entry.state==='running'?'IN PROGRESS':
