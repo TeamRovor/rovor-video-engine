@@ -65,6 +65,7 @@ export function readConfig(env) {
  const bootstrap=env.ROVOR_AUTO_BOOTSTRAP==='1';
  const consoleOrigin=env.WORKER_CONSOLE_ORIGIN||'';
  const portable=consoleOrigin==='https://omni.rovordigital.com';
+ const hudTransport=bootstrap&&portable&&env.ROVOR_VPS_HUD_LOCAL==='1'?'http://rovor-hud-runtime:18332':u.origin;
  const serviceId=portable?env.ROVOR_WORKER_INSTANCE_ID:env.RAILWAY_SERVICE_ID;
  if(!secret(env.OMNIROUTE_MANAGEMENT_PASSWORD))throw Error('native_management_reference_required');
  if(bootstrap){
@@ -83,7 +84,7 @@ export function readConfig(env) {
   typeof env.ROVOR_BAZAARLINK_KEY_LABEL==='string'&&env.ROVOR_BAZAARLINK_KEY_LABEL.trim()&&env.ROVOR_BAZAARLINK_KEY_LABEL.length<=120&&
   CONNECTION.test(env.ROVOR_BAZAARLINK_CONNECTION_ID||'')&&TOKEN.test(env.ROVOR_BAZAARLINK_KEY_MARKER_SHA256||'')?{
   key:env.ROVOR_BAZAARLINK_API_KEY,label:env.ROVOR_BAZAARLINK_KEY_LABEL,connectionId:env.ROVOR_BAZAARLINK_CONNECTION_ID,marker:env.ROVOR_BAZAARLINK_KEY_MARKER_SHA256}:null;
- return {pythonSandbox:bootstrap&&portable&&env.ROVOR_PYTHON_SANDBOX_ENABLED==='1',bazaar,cfAccount,cfBilling,hud:u.origin,writer:bootstrap?env.WORKER_CONSOLE_SECRET:env.HUD_WRITER_TOKEN,key:env.OMNIROUTE_API_KEY,password:env.OMNIROUTE_MANAGEMENT_PASSWORD,keyId:env.OMNIROUTE_API_KEY_ID,poll,routes:new Set(routes),usePolicy,rotate:env.AUTO_FALLBACK!=='0',bootstrap,consoleOrigin,serviceId};
+ return {pythonSandbox:bootstrap&&portable&&env.ROVOR_PYTHON_SANDBOX_ENABLED==='1',bazaar,cfAccount,cfBilling,hud:hudTransport,writer:bootstrap?env.WORKER_CONSOLE_SECRET:env.HUD_WRITER_TOKEN,key:env.OMNIROUTE_API_KEY,password:env.OMNIROUTE_MANAGEMENT_PASSWORD,keyId:env.OMNIROUTE_API_KEY_ID,poll,routes:new Set(routes),usePolicy,rotate:env.AUTO_FALLBACK!=='0',bootstrap,consoleOrigin,serviceId};
 }
 async function json(r,max=1024*1024){
  if(!r.body)throw Error('empty_response');
