@@ -591,7 +591,7 @@ async function main(){
     assert(await evaluate('return document.querySelector(".rw-attention").textContent.includes("7 / 24 workforce attempts in the last 24 hours")'),'native attempt budget is measured, separate from provider quota');
     assert.equal(await evaluate('return document.querySelector("#hud")'),null);
     assert(await evaluate('const bar=document.querySelector(".rw-toolbar");return bar.scrollWidth<=bar.clientWidth+1 && bar.offsetHeight<78'),'compact toolbar fits on one row at '+width);
-    assert(await evaluate('return [...document.querySelectorAll(".rw-mark")].some(m=>m.getBoundingClientRect().width>0&&getComputedStyle(m).backgroundImage.includes("data:image/webp"))'),'original brand asset stays visible');
+    assert(await evaluate('return [...document.querySelectorAll(".rw-mark")].some(m=>m.getBoundingClientRect().width>0&&m.getBoundingClientRect().height>0&&["data:image/svg+xml","M215%20302","circle%20cx%3D%22385%22","circle%20cx%3D%22819%22"].every(part=>getComputedStyle(m).backgroundImage.includes(part)))'),'wheeled ROVOR SVG with both wheels stays visible');
     assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'workspace overflow at '+width);
     assert(await evaluate('return [...document.querySelectorAll(".rw button,.rw a")].filter(b=>b.getClientRects().length).every(b=>b.getBoundingClientRect().height>=44)'),'workspace touch targets at '+width);
     await evaluate('const b=[...document.querySelectorAll(".rw-nav-button")].find(x=>x.textContent.includes("Overview"));b.click();return true');
