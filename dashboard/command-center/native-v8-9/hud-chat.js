@@ -1606,7 +1606,26 @@
         if(reviewHost&&meta.outcome==='complete'&&verified){
           const detail=el('details',{className:'rvc-receipt-details'});
           detail.append(el('summary',{textContent:verified.workspace_action&&verified.workspace_action.state!=='complete'?'Workspace action not completed · $0':verified.workspace_action?'Verified workspace decision · $0':'Verified reply · $0'}),receipt);n.append(detail);
-          if(verified.workspace_action?.job_id)n.append(el('a',{className:'rvc-copy',href:'/#workspace=work',textContent:'Open workforce'}));
+          const nativeFile=/^gc-native-python-([a-f0-9]{32})$/.exec(verified.workspace_action?.job_id||'');
+          if(nativeFile&&verified.workspace_action.kind==='assign_task'&&verified.workspace_action.state==='complete'){
+            const status=el('div',{className:'rvc-receipt',textContent:'Checking the actual file…'}),files=el('div',{}),check=el('button',{type:'button',className:'rvc-copy',textContent:'Check file'});
+            const id='py-'+nativeFile[1],visible=()=>n.isConnected&&panel.dataset.open==='true'&&!document.hidden;
+            let checking=false;const read=async()=>{
+              if(checking)return;checking=true;check.disabled=true;
+              const update=result=>{
+                if(!n.isConnected||result.task_id!==id)return;
+                status.textContent=result.text;files.replaceChildren();
+                for(const link of result.links||[])files.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label,target:'_blank',rel:'noopener noreferrer'}));
+                check.hidden=result.terminal;
+              };
+              try{
+                const tools=await import('/chat-private-read-tools.mjs'),result=await tools.readPublicTerminal(id);
+                update(result);if(!result.terminal&&visible())await tools.pollPublicTerminal(id,visible,update);
+              }catch{if(n.isConnected)status.textContent='File status unavailable. Check the original request again.';}
+              finally{checking=false;check.disabled=false;}
+            };
+            check.onclick=()=>void read();n.append(status,files,check);void read();
+          }else if(verified.workspace_action?.job_id)n.append(el('a',{className:'rvc-copy',href:'/#workspace=work',textContent:'Open workforce'}));
         }else if(reviewHost){const d=el('details',{});d.append(el('summary',{textContent:'Details'}),receipt);n.append(d);}else n.append(receipt);
         if(reviewHost&&meta.platform==='omniroute'&&meta.outcome==='pending'&&hostedJobId(meta.receipt)&&exactRoute(meta.model)){
           const recover=el('button',{className:'rvc-copy rvc-recover',type:'button',textContent:'Check response'});
