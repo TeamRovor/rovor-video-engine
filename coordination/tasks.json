@@ -8691,7 +8691,7 @@
       "id": "ask-continuity-20261228",
       "title": "Resume verified work in Ask ROVOR and deliver private files",
       "priority": 1,
-      "status": "active",
+      "status": "done",
       "owner": "ROVOR / Astra product 20261228",
       "branch": "product/ask-continuity",
       "scopes": [
@@ -8703,11 +8703,19 @@
         "integrations/hud-cloud/supervisor-quality.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2026-12-28T10:28:30Z",
-      "next_update": "After browser verification",
-      "next_action": "Validate return from suspension and prevent duplicate creative handoffs using verified worksheet headers. Coordinate the one mismatched browser fixture with Dot through this PR.",
+      "updated_at": "2026-12-28T10:40:48Z",
+      "next_update": "Dot protected release readback on employees.rovordigital.com",
+      "next_action": "After PR 1067 passes, verify exact main SHA and worker readiness on the VPS. Exercise a real owner conversation and background written result on iPhone. Hosted OmniRoute still returns complete receipts only. Measure rovor.ask.accepted, running-observed and verified separately before changing transport.",
       "acceptance": "Only matched receipts unlock results. No duplicate dispatch or false deployment status.",
-      "evidence": []
+      "evidence": [
+        {
+          "commit": "345a879fbc05db3a765d0eb526b4a91e50ab772f",
+          "platform": "Linux Node 24 and Chromium 131 with simulated providers",
+          "check": "node --test tests/test_hud_hosted_{workforce,chat,bootstrap}.mjs tests/test_hud_chat_mobile.mjs tests/test_ask_handoff.mjs tests/test_hud_native_python.mjs and node tests/test_ask_delivery.cjs",
+          "result": "277 passed on PR including capacity notice fix. Verified local search and reading position, shared GET, recovery, exact download and tamper rejection. Reuses worksheet schemas and rejects explicitly incomplete provider results. Production pending protected release.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1067"
+        }
+      ]
     }
   ]
 }

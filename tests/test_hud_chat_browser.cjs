@@ -2218,6 +2218,12 @@ async function main(){
     return rows.map(s=>s.id)`);
   await cmd('Page.navigate',{url:origin+'/?workspaceFixture=1#workspace=ai'});
   await waitFor(()=>evaluate('return document.querySelector("#rvc-log")?.textContent.includes("Saved conversation 3")'),'reload restores previously selected conversation');
+  await evaluate('document.querySelector("#rvc .rvc-new").click();return true');
+  assert(await evaluate('return document.querySelector("#rvc .rvc-state").textContent.includes("16 conversations saved")'));
+  assert.deepEqual(await evaluate('return JSON.parse(localStorage.getItem("rovor_chat_sessions_v2")).map(s=>s.id)'),seeded);
+  assert.equal(await evaluate('return JSON.parse(localStorage.getItem("rovor_chat_sessions_v2"))[3].history.length'),45,'opening another chat must not truncate its older messages');
+  assert.equal(await evaluate('return window.ROVOR_HUD_CHAT.restoreConversation(JSON.stringify({source:"rovor_private_conversation_v1",title:"Saved archive",messages:[{role:"user",content:"Archive text"}]}))'),false);
+  assert.equal(await evaluate('return window.ROVOR_HUD_CHAT.stagePublicContext("A public source","website")'),false);
   const reading=await evaluate(`
     const log=document.querySelector('#rvc-log'),search=document.querySelector('.rvc-sidebar input[type=search]');
     log.scrollTop=90;
@@ -2231,12 +2237,6 @@ async function main(){
     return before>0&&Math.abs(log.scrollTop-before)<2;
   `);
   assert(reading,'search saved messages locally and return to the prior reading position');
-  await evaluate('document.querySelector("#rvc .rvc-new").click();return true');
-  assert(await evaluate('return document.querySelector("#rvc .rvc-state").textContent.includes("16 conversations saved")'));
-  assert.deepEqual(await evaluate('return JSON.parse(localStorage.getItem("rovor_chat_sessions_v2")).map(s=>s.id)'),seeded);
-  assert.equal(await evaluate('return JSON.parse(localStorage.getItem("rovor_chat_sessions_v2"))[3].history.length'),45,'opening another chat must not truncate its older messages');
-  assert.equal(await evaluate('return window.ROVOR_HUD_CHAT.restoreConversation(JSON.stringify({source:"rovor_private_conversation_v1",title:"Saved archive",messages:[{role:"user",content:"Archive text"}]}))'),false);
-  assert.equal(await evaluate('return window.ROVOR_HUD_CHAT.stagePublicContext("A public source","website")'),false);
   await evaluate('document.querySelectorAll("#rvc .rvc-sessions button")[15].click();return true');
   assert.equal(await evaluate('return document.querySelector("#rvc textarea").value'),'Unsent draft in last conversation');
   await evaluate('const box=document.querySelector("#rvc textarea");box.value="";box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc .rvc-new").click();return true');

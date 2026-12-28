@@ -1032,6 +1032,7 @@
 @media(max-width:560px){#rvc .rvc-library-filter{grid-template-columns:minmax(0,1fr);gap:5px}#rvc .rvc-library-segments button{flex:1;min-height:46px!important}#rvc .rvc-model-sheet-card{padding:12px!important}#rvc .rvc-model-option{font-size:13px}}
 `}));
     modelSheet.append(el('div',{className:'rvc-model-sheet-card'},modelSheetHeader,modelSearch,modelFilterBar,modelCount,modelSheetInfo,modelCatalogLink,modelRows));
+    const capacityNotice='16 conversations saved. Clear an unused conversation to open another; existing chats and drafts are preserved.';
     const stateLabel=el('div',{className:'rvc-state',textContent:'Checking available models…'});
     stateLabel.setAttribute('role','status');
     stateLabel.setAttribute('aria-live','polite');
@@ -2167,7 +2168,7 @@
         else if(omni)select.value=AUTO_ROUTE;
         else if(requestedSource==='gemini'&&models.includes('gemini-auto-free'))select.value='gemini-auto-free';
         else if(explicitGemini)select.value='';
-        stateLabel.textContent=omni?(reviewHost?models.length+' selectable model'+(models.length===1?'':'s')+' · free-route check on send':'Mac bridge reported · '+models.length+' allowed routes · confirm a reply to verify use · optional local execution'):
+        if(!stateLabel.textContent?.startsWith('16 conversations saved.'))stateLabel.textContent=omni?(reviewHost?models.length+' selectable model'+(models.length===1?'':'s')+' · free-route check on send':'Mac bridge reported · '+models.length+' allowed routes · confirm a reply to verify use · optional local execution'):
           requestedSource==='gemini'?'Google key lists '+Math.max(0,models.length-(models.includes('gemini-auto-free')?1:0))+
              ' approved text routes · '+(info.verified_model_count??'unknown')+' recently verified · external quota UNKNOWN'+(explicitGemini?' · Smart unavailable; choose an exact model or Cloudflare AI':''):
           requestedSource==='groq'?'Groq cloud route available · no Mac required · remaining quota unverified':
@@ -3143,7 +3144,7 @@
     clear.onclick=()=>{if(busy)return;readingPositions.delete(currentId);history=[];save();redraw();};
     const reserveConversation=()=>{
       const slot=conversationSlot(sessions,currentId,history,input.value,drafts?id=>drafts.get(id):reviewHost?null:()=> '');
-      if(!slot){stateLabel.textContent='16 conversations saved. Clear an unused conversation to open another; existing chats and drafts are preserved.';return false;}
+      if(!slot){stateLabel.textContent=capacityNotice;return false;}
       rememberReading();historySearch.value='';
       if(slot.removeId!==null)readingPositions.delete(slot.removeId);
       if(slot.removeId!==null)sessions=sessions.filter(s=>s.id!==slot.removeId);
