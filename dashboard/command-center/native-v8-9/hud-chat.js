@@ -1225,7 +1225,7 @@
     const advanced=el('details',{className:'rvc-workspace-options',hidden:true},el('summary',{textContent:'Advanced options & saved ideas'}));
     if(reviewHost)advanced.append(queueIdea);
     const panel=el('section',{id:'rvc'},
-      el('aside',{className:'rvc-sidebar'},el('div',{className:'rvc-brand'},'R O V O R',
+      el('aside',{className:'rvc-sidebar'},el('div',{className:'rvc-brand'},el('img',{alt:'',src:'data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%22210%20296%20850%20625%22%20fill%3D%22white%22%3E%3Cpath%20d%3D%22M215%20302H806C1008%20302%201067%20590%20879%20678L1053%20903H898A90%2090%200%201%200%20736%20889H467A90%2090%200%201%200%20301%20884H265Q215%20884%20215%20839V623L245%20580H400Q438%20580%20458%20608L620%20820H695L513%20580H759C833%20580%20833%20454%20759%20454H215Z%22%2F%3E%3Ccircle%20cx%3D%22385%22%20cy%3D%22852%22%20r%3D%2263%22%2F%3E%3Ccircle%20cx%3D%22819%22%20cy%3D%22852%22%20r%3D%2263%22%2F%3E%3C%2Fsvg%3E',width:32,height:24}),' ROVOR',
         el('small',{},'MULTI-MODEL INTELLIGENCE')),newChat,el('div',{className:'rvc-label'},'CONVERSATIONS'),sessionsList,
         exportChat,saveConversation,savedChats,el('small',{},'History is stored on this device. Save to Files to resume on another device. Imported text is not a verified model receipt.')),
       el('div',{className:'rvc-main'},
