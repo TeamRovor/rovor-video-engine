@@ -1,5 +1,5 @@
 import {supervisorCorrectionJobSql,supervisorReviewJobSql} from './supervisor-policy.mjs';
-import {attemptCount} from './attempt-budget.mjs';
+import {attemptCount,HOSTED_BACKGROUND_DAILY} from './attempt-budget.mjs';
 import {projectCapacityLinksSql} from './project-link-capacity.mjs';
 // The canonical GitHub queue already owns work. Promote a newly approved,
 // public-safe objective packet into the existing D1 queue once, never invent
@@ -107,8 +107,8 @@ async function record(db,now,state,queued=false,sourceCommit=null,seriesApproved
  return {state,queued};
 }
 const attemptsSql=attemptCount();
-export async function maintainObjectiveWork(env,now=Date.now(),backgroundLimit=24,send=fetch,clock=null){
- const db=env.DB;if(!safeTime(now)||backgroundLimit!==24)return {state:'invalid_context',queued:false};
+export async function maintainObjectiveWork(env,now=Date.now(),backgroundLimit=HOSTED_BACKGROUND_DAILY,send=fetch,clock=null){
+ const db=env.DB;if(!safeTime(now)||!Number.isSafeInteger(backgroundLimit)||backgroundLimit<1||backgroundLimit>HOSTED_BACKGROUND_DAILY)return {state:'invalid_context',queued:false};
  // Never revive a queued task after the project/series changed. No started,
  // authorized, uncertain or saved result is touched.
  await db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='failed',finished_at=?,error_code='objective_scope_changed'

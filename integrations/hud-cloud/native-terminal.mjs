@@ -1,3 +1,4 @@
+import {HOSTED_PRIORITY_DAILY} from './attempt-budget.mjs';
 // Explicit existing-key employee tool work; one actual Groq call, followed by
 // the same bounded public terminal lane. Artifact receipt is separate from the
 // immutable tool-call response; no second model is needed.
@@ -57,7 +58,7 @@ export async function queueNativeTerminal(env,body,now=Date.now(),send=fetch){
     AND NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v3 t WHERE t.created_at>=? AND (t.operation=? OR t.state IN ('dispatching','submitted','running','uncertain')))
     AND (SELECT COUNT(*) FROM hud_public_terminal_tasks_v3 WHERE created_at>=?)<3
     AND ((SELECT COUNT(*) FROM hud_public_terminal_tasks_v3 WHERE created_at>=?)<2 OR NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v3 t JOIN hud_native_terminal_requests n ON n.id=t.id WHERE t.created_at>=?))
-    AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<48`)
+    AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<${HOSTED_PRIORITY_DAILY}`)
    .bind(job,job,body.employee,nativeTerminalPrompt(operation),now,now,now-120000,now,now,operation,now-DAY,now-DAY,operation,now-DAY,now-DAY,now-DAY,now-DAY,now-DAY),
    db.prepare(`INSERT INTO hud_native_terminal_requests(id,job_id,operation,employee,created_at,series_approved_at,expires_at)
     SELECT ?,?,?,?,?,z.approved_at,MIN(z.expires_at,?) FROM hud_cloud_workforce_series z WHERE z.id=1 AND changes()=1 AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j WHERE j.id=? AND j.state='queued')`).bind(id,job,operation,body.employee,now,now+DAY,job)]);

@@ -1174,7 +1174,7 @@ async function aggregateHostedStatus(env,now){
       workforce={status:'live',observed_at:a.observed_at,dispatch_enabled:d.enabled,
        worker_contact:p?{fresh:p.contact_fresh,last_contact_at:p.last_contact_at}:null,
        queued:a.queued_jobs,running_or_uncertain:a.running_or_uncertain,pending_reviews:a.pending_reviews,
-       rolling_attempts:a.rolling_day_attempts,rolling_limit:a.rolling_day_limit,background_attempts:a.background_attempts,background_limit:a.background_attempt_limit,
+       rolling_attempts:a.rolling_day_attempts,provider_limited:a.provider_limited===true,rolling_limit:a.provider_limited===true?null:a.rolling_day_limit,background_attempts:a.background_attempts,background_limit:a.provider_limited===true?null:a.background_attempt_limit,
        fresh_unattempted_discoveries:a.fresh_unattempted_discoveries,
        objective_replenishment:o?{last_check:o.last_check?{observed_at:o.last_check.observed_at,result_state:o.last_check.result_state}:null,
         last_assignment:o.last_assignment?{job_id:o.last_assignment.job_id,task_id:o.last_assignment.task_id,queued_at:o.last_assignment.queued_at,state:o.last_assignment.state,positive_zero_cost_receipt:o.last_assignment.positive_zero_cost_receipt}:null}:null};
@@ -1212,7 +1212,7 @@ async function dispatchHostedDecision(env,action,session,now,fetcher=fetch){
   if(d.state==='queued'||Number.isSafeInteger(q)&&q>0)return {text:prefix+(d.state==='queued'?'The next authorized assignment was queued. ':'An authorized assignment is already queued. ')+(Number.isSafeInteger(q)&&q>0?q+' queued.':''),state:'queued'};
   if(d.state==='already_working'||Number.isSafeInteger(active)&&active>0)return {text:prefix+'Existing authorized work is already underway. '+(Number.isSafeInteger(active)&&active>0?active+' running or unconfirmed.':''),state:'active'};
   const t=d.throughput;
-  if(t&&t.background_attempts>=t.background_limit&&Number.isSafeInteger(t.background_slot)&&t.background_slot>now)
+  if(t&&t.provider_limited!==true&&t.background_attempts>=t.background_limit&&Number.isSafeInteger(t.background_slot)&&t.background_slot>now)
    return {text:prefix+'The current autonomous work allowance is full. The next eligible slot is '+new Date(t.background_slot).toISOString().slice(11,16)+' UTC; no additional assignment was started.',state:'waiting',next_at:t.background_slot};
   return {text:prefix+(d.state==='partial'?'Could not confirm the next assignment.':d.state==='waiting_capacity'?'Waiting for the next authorized execution slot.':'No additional eligible assignment was queued on this pass.'),state:'waiting'};
  }

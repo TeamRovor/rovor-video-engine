@@ -272,7 +272,7 @@ test('scoped 429 retries honor STOP, cooldown, fresh leases and a two-retry ceil
  assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_hosted_retry_history').get().n,2);
 });
 
-test('a definitive client operations 429 resumes the same active linked job without bypassing the cap',async()=>{
+test('a definitive client operations 429 resumes the same active linked job without an artificial cap',async()=>{
  const {retryScopedRejection,findDueScopedRejection,hostedDemand}=await import('../integrations/hud-cloud/hosted-workforce.mjs');
  const f=setup(),db=f.sqlite,id='gc-biz-client-operations-intake-v1',project='1cefd927-4346-4b7e-8fe0-0c84b77a51a1',at=NOW+950000;
  db.prepare("UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=?").run('a'.repeat(40),NOW,NOW+86400000);
@@ -287,7 +287,7 @@ test('a definitive client operations 429 resumes the same active linked job with
  db.prepare('INSERT INTO hud_project_assignment_links VALUES(?,?,?)').run(project,id,NOW);
  assert.equal(await findDueScopedRejection(f.DB,NOW+150000,NOW),null,'cooldown');
  for(let i=0;i<47;i++)seed('gc-cap-fixture-'+i);
- assert.equal(await hostedDemand(f.DB,at),'idle','48 attempts is the absolute cap');
+ assert.equal(await hostedDemand(f.DB,at),'pending','historical attempts do not block a valid provider');
  db.prepare("UPDATE hud_cloud_workforce_jobs SET started_at=? WHERE id='gc-cap-fixture-0'").run(at-86400001);
  assert.equal(await hostedDemand(f.DB,at),'pending');
  const state=()=>db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(id).state;
@@ -647,28 +647,30 @@ test('employee inference deadline reserves result time and uncertain transport i
  assert.deepEqual(f.posts,[rule.route]);assert.equal(f.sqlite.prepare('SELECT count(*) n FROM hud_hosted_workforce_usage').get().n,0);
 });
 
-test('full background budget still dispatches real pinned source work using bounded extra reserve, never generic or beyond total cap',async()=>{
+test('provider-governed capacity admits ordinary and pinned work beyond old caps while preserving STOP',async()=>{
  const f=setup();await control(f.DB,true,null,NOW);
  f.sqlite.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run('a'.repeat(40),NOW-1000,NOW+86400000);
  const history=f.sqlite.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,started_at,finished_at) VALUES(?,?,'Hank','research','History','Draft',?,'v2',?,'failed',?,?)");
  for(let i=0;i<24;i++)history.run('gc-hist-priority-'+i,'history-'+i,'a'.repeat(40),NOW,NOW,NOW);
  const generic=await f.enqueue('generic-at-cap');
- assert.equal((await(await f.request(path+'claim',{proofs:[proof()]})).json()).job,null);
+ const prior=(await(await f.request(path+'claim',{proofs:[proof()]})).json()).job;assert.equal(prior.id,generic);
+ await f.request(path+'authorize',{job_id:generic,lease_token:prior.lease_token,proof:proof()});
+ f.sqlite.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed',finished_at=? WHERE id=?").run(NOW,generic);
  const priority='gc-patch-src-'+'b'.repeat(40);
  f.sqlite.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review) VALUES(?,?,'Mike','code_review','Real source repair','Pinned public code replacement',?,'v2',?,'queued','not_recorded')").run(priority,'real-source','a'.repeat(40),NOW+1);
  f.sqlite.prepare('INSERT INTO hud_github_patch_task_sources(job_id,path,base_commit,blob_sha,snippet_sha256,snippet,start_line,end_line,authorized_at) VALUES(?,?,?,?,?,?,?,?,?)').run(priority,'dashboard/command-center/native-v8-9/hud-chat.js','a'.repeat(40),'b'.repeat(40),'c'.repeat(64),'public excerpt',1,1,NOW);
  const picked=(await(await f.request(path+'claim',{proofs:[proof()]})).json()).job;
- assert.equal(picked.id,priority);assert.equal(f.sqlite.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(generic).state,'queued');
+ assert.equal(picked.id,priority);assert.equal(f.sqlite.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(generic).state,'failed');
  assert.equal((await(await f.request(path+'authorize',{job_id:priority,lease_token:picked.lease_token,proof:proof()})).json()).authorized,true);
  await control(f.DB,false,null,NOW+1);
- // No pending claim replay, and an entirely full reserve blocks all claims.
+ // Historical volume does not block an exact authorized source claim.
  const g=setup();await control(g.DB,true,null,NOW);
  const h=g.sqlite.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,started_at,finished_at) VALUES(?,?,'Hank','research','History','Draft',?,'v2',?,'failed',?,?)");
  for(let i=0;i<48;i++)h.run('gc-full-'+i,'full-'+i,'a'.repeat(40),NOW,NOW,NOW);
  const candidate='gc-patch-src-'+'d'.repeat(40);
  g.sqlite.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review) VALUES(?,?,'Mike','code_review','Real repair','Public code',?,'v2',?,'queued','not_recorded')").run(candidate,'full-source','a'.repeat(40),NOW);
  g.sqlite.prepare('INSERT INTO hud_github_patch_task_sources(job_id,path,base_commit,blob_sha,snippet_sha256,snippet,start_line,end_line,authorized_at) VALUES(?,?,?,?,?,?,?,?,?)').run(candidate,'dashboard/command-center/native-v8-9/hud-chat.js','a'.repeat(40),'b'.repeat(40),'c'.repeat(64),'public excerpt',1,1,NOW);
- assert.equal((await(await g.request(path+'claim',{proofs:[proof()]})).json()).job,null);
+ assert.equal((await(await g.request(path+'claim',{proofs:[proof()]})).json()).job.id,candidate);
 });
 
 test('workforce chooses fit among exact available free routes and prefers an independent review provider',()=>{
@@ -943,6 +945,16 @@ test('repeated old rate refusals and invalid receipts stop wasting routine work 
  assert.deepEqual(await recentInvalidTextReceiptRoutes(f.DB,NOW),new Set([kilo.route]));
 });
 
+test('a definitive terminal rate refusal without quota headers deprioritizes the same routine route',async()=>{
+ const f=setup(),d=f.sqlite,kilo={provider:'kilo',route:'kilo/prime-intellect/intellect-4:free'},id='gc-objective-'+'d'.repeat(40);
+ d.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,error_code) VALUES(?,?,'Jane','plan','Shot list','Public task',?,'v2',?,?,?,'failed','chat_rate_limited')").run(id,'video-outline','a'.repeat(40),NOW-600,NOW-500,NOW-100);
+ d.prepare("INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)").run(id,'a'.repeat(64),NOW+1000,kilo.route,kilo.provider,kilo.route.split('/').slice(1).join('/'),'keyless',NOW-450);
+ const low=await recentInvalidTextReceiptRoutes(f.DB,NOW);
+ assert.deepEqual(low,new Set([kilo.route]));
+ const groq={provider:'groq',route:rule.route},job={employee:'Jane',kind:'plan'};
+ assert.equal(chooseHostedTaskRoute(job,[kilo,groq],null,null,null,new Map([['groq',20]]),low),groq);
+ assert.equal(chooseHostedTaskRoute(job,[kilo],null,null,null,new Map(),low),kilo);
+});
 test('Gemma routes reuse exact unbilled Gemini project and restricted native key proof, with no paid or stale fallback',async()=>{
  const {GEMINI_ROUTE,GEMINI_MODEL,GEMINI_EXTRA_MODELS,GEMINI_EXTRA_ROUTES,geminiExtraBindings,geminiBinding,prepareGeminiBinding}=await import('../integrations/hud-cloud/hosted-gemini-free.mjs');
  const {policyResponse,claimHosted,authorizeHosted,finishHosted,verifiedHostedChatRoutes}=await import('../integrations/hud-cloud/hosted-workforce.mjs');
@@ -1018,8 +1030,8 @@ test('terminal objective 429 resumes the identical approved task on a revalidate
  db.prepare('INSERT INTO hud_hosted_rate_limit_evidence VALUES(?,?,?,?,?,?)').run(evidence.job_id,evidence.lease_digest,evidence.rejected_at,evidence.limit_source,evidence.retry_not_before,evidence.hint_kind);
  const d=db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state) VALUES(?,?,'Hank','plan','past','past',?,'v2',?,?,?,'failed')");
  for(let i=0;i<23;i++)d.run('objective-retry-cap-'+i,'past-'+i,'a'.repeat(40),at-100,at-90,at-80);
- assert.equal(await hostedDemand(f.DB,at,nextRelease),'idle','background cap remains binding');
- await retryScopedRejection(f.DB,at,NOW-1000,[rule2],nextRelease);assert.equal(state(),'failed');
+ assert.equal(await hostedDemand(f.DB,at,nextRelease),'pending','provider-governed admission ignores obsolete background cap');
+ await retryScopedRejection(f.DB,at,NOW-1000,[rule2],nextRelease);assert.equal(state(),'queued');
  db.prepare("DELETE FROM hud_cloud_workforce_jobs WHERE id LIKE 'objective-retry-cap-%'").run();
  const retry=(await claimObjective(f.env,{proofs:[proof(rule2,at)]},at)).body.job;assert(retry);
  assert.equal(retry.id,c.id);assert.equal(retry.route.provider,rule2.provider);

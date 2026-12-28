@@ -1,3 +1,4 @@
+import {HOSTED_PRIORITY_DAILY} from './attempt-budget.mjs';
 // One useful follow-up to the independently reviewed website service package.
 // Reuse the actual ROVOR offer/template evidence; do not invent a new project,
 // client, paid route or public publication. No repeated discovery loop.
@@ -31,7 +32,7 @@ export async function queueNextBusinessProject(env,now=Date.now()){
   AND (SELECT COUNT(*) FROM hud_project_assignment_links WHERE project_id=?)<12
   AND ${stagingAvailable('site')}
   AND NOT EXISTS(SELECT 1 FROM hud_pending_typed_work WHERE state='waiting')
-  AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<48`)
+  AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<${HOSTED_PRIORITY_DAILY}`)
  .bind(ID,'rovor-website-copy-package-v1',title,prompt,plan.source_commit,now,plan.approved_at,plan.source_commit,now,now-120000,now,PROJECT,project.request_id,PROJECT,PROJECT,now-DAY,now-DAY);
  const link=db.prepare('INSERT INTO hud_project_assignment_links(project_id,job_id,linked_at) SELECT ?,?,? WHERE changes()=1').bind(PROJECT,ID,now);
  const r=await db.batch([write,link]);if(r[0]?.meta?.changes!==1)return false;if(r[1]?.meta?.changes!==1)throw Error('business_followup_link_unconfirmed');

@@ -1,4 +1,4 @@
-import {events,backgroundEvents} from './attempt-budget.mjs';
+import {events,backgroundEvents,HOSTED_PROVIDER_LIMITED} from './attempt-budget.mjs';
 import {prioritizeActions,reconcileProjectActions} from './project-actions.mjs';
 import {maintainObjectiveWork,objectiveTeamPlan} from './objective-work.mjs';
 import {maintainSupervisorReviews} from './supervisor.mjs';
@@ -31,7 +31,7 @@ export async function maintainBusinessLanes(env,now=Date.now(),clock=null){
   ['website_quality',()=>advanceWebsiteQuality(db,now)],
   ['project_actions',()=>reconcileProjectActions(db,typeof clock==='function'?Math.max(now,clock()):now,validateClientFile)],
   ['supervisor_review',()=>maintainSupervisorReviews(env,typeof clock==='function'?Math.max(now,clock()):now)],
-  ['objective_replenishment',()=>maintainObjectiveWork(env,typeof clock==='function'?Math.max(now,clock()):now,24,fetch,clock)]
+  ['objective_replenishment',()=>maintainObjectiveWork(env,typeof clock==='function'?Math.max(now,clock()):now,HOSTED_BACKGROUND_DAILY,fetch,clock)]
  ];
  const ordered=await prioritizeActions(db,stages).catch(()=>stages);
  for(const [stage,execute] of ordered){try{results[stage]=await execute();if(stage==='client_operations'&&CLIENT_OPERATIONS_ERRORS.includes(results[stage]?.stage_error)){errors.push(results[stage].stage_error);console.warn('business_lane_unconfirmed:'+results[stage].stage_error);}}catch{errors.push(stage+'_unconfirmed');console.warn('business_lane_unconfirmed:'+stage);}}
@@ -90,7 +90,7 @@ export async function businessThroughput(db,now){
  if(!r||![r.total,r.background_count,r.saved,r.executing,r.queued,r.uncertain].every(n=>Number.isSafeInteger(n)&&n>=0)||r.background_count>r.total)return null;
  const next=at=>Number.isSafeInteger(at)&&at>=start&&at<=now?at+day+1:null;
  const overall=next(r.overall_boundary),background=next(r.background_boundary);
- return {observed_at:now,attempts:r.total,overall_limit:HOSTED_PRIORITY_DAILY,
+ return {observed_at:now,provider_limited:HOSTED_PROVIDER_LIMITED,attempts:r.total,overall_limit:HOSTED_PRIORITY_DAILY,
   background_attempts:r.background_count,background_limit:HOSTED_BACKGROUND_DAILY,
   overall_slot:overall,background_slot:Math.max(overall||0,background||0)||null,
   saved_outputs:r.saved,executing:r.executing,queued:r.queued,uncertain:r.uncertain};

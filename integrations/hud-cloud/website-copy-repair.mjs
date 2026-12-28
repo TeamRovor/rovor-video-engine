@@ -1,3 +1,4 @@
+import {HOSTED_PRIORITY_DAILY} from './attempt-budget.mjs';
 import {stagingAvailable} from './business-quality.mjs';
 // One correction only for an actual immutable creative result that cannot
 // render. Preserve the original, use only public-safe reference evidence,
@@ -34,7 +35,7 @@ export async function queueWebsiteCopyRepair(env,now=Date.now()){
  AND (SELECT COUNT(*) FROM hud_project_assignment_links WHERE project_id=?)<12
  AND ${stagingAvailable('site')}
  AND NOT EXISTS(SELECT 1 FROM hud_pending_typed_work WHERE state='waiting')
- AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<48`)
+ AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<${HOSTED_PRIORITY_DAILY}`)
  .bind(ID,'rovor-website-copy-schema-v1',prompt,series.source_commit,row.output_sha256,now,series.approved_at,now,now-120000,now,PROJECT,row.revision,PROJECT,PARENT,row.output_sha256,PROJECT,now-DAY,now-DAY);
  const r=await db.batch([insert,db.prepare('INSERT INTO hud_project_assignment_links(project_id,job_id,linked_at) SELECT ?,?,? WHERE changes()=1').bind(PROJECT,ID,now)]);
  if(r[0]?.meta?.changes!==1)return false;if(r[1]?.meta?.changes!==1)throw Error('website_repair_link_unconfirmed');return true;

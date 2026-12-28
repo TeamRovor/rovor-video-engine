@@ -556,18 +556,14 @@ test('rolling slot is the first moment below the cap even with extra retry histo
  const at3=(await status(s.DB,v.earliest_rolling_slot_at)).body.admission;assert.equal(at3.rolling_day_attempts,2);assert.equal(at3.earliest_rolling_slot_at,null);
 });
 
-test('hosted reserve reports the first exact routine slot, not the absolute priority cap',async()=>{
+test('hosted status records actual attempts without an artificial daily ceiling',async()=>{
  const s=setup();await control(s.DB,true);
  const insert=s.db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state) VALUES(?,?,?,?,?,?,?,?,?,?,?,'failed')");
  for(let i=0;i<28;i++)insert.run('gc-budget-'+i,'budget-'+i,'Mike','code_review','Public work','Public prompt','a'.repeat(40),'v2',now-60000+i*1000,now-60000+i*1000,now-59999+i*1000);
  s.db.prepare('INSERT INTO hud_hosted_workforce_rejections VALUES(?,?,?,?,?,?,1)').run('gc-budget-0','route','provider','connection',now-57500,now-57400);
  const a=(await status(s.DB,now,true)).body.admission;
- assert.equal(a.rolling_day_attempts,29);assert.equal(a.background_attempt_limit,24);assert.equal(a.rolling_day_limit,48);assert.equal(a.priority_reserve_active,true);
- assert.equal(a.earliest_rolling_slot_at,null);
- // Sorted attempts: -60,-59,-58,-57.5,-57,-56 seconds. Six must expire.
- assert.equal(a.earliest_background_slot_at,now-56000+86400001);
- const before=(await status(s.DB,a.earliest_background_slot_at-1,true)).body.admission;assert.equal(before.rolling_day_attempts,24);assert.equal(before.earliest_background_slot_at,a.earliest_background_slot_at);
- const after=(await status(s.DB,a.earliest_background_slot_at,true)).body.admission;assert.equal(after.rolling_day_attempts,23);assert.equal(after.priority_reserve_active,false);assert.equal(after.earliest_background_slot_at,null);
+ assert.equal(a.rolling_day_attempts,29);assert.equal(a.provider_limited,true);assert.equal(a.priority_reserve_active,false);
+ assert.equal(a.earliest_rolling_slot_at,null);assert.equal(a.earliest_background_slot_at,null);
 });
 
 test('stale GitHub issue is discarded before any Gemini tokens, remains consumed after START',async()=>{
@@ -1610,9 +1606,7 @@ test('actual website draft autonomously unlocks a real source-backed local SEO d
  s.db.prepare('UPDATE hud_cloud_workforce_jobs SET output=? WHERE id=?').run(output,j.id);
  const old=s.db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,state) VALUES(?,?,'Hank','research','History','Draft',?,'v2',?,?,'failed')");
  for(let i=0;i<22;i++)old.run('gc-response-history-'+i,'history-'+i,h,now,now);
- assert.equal(await queueBusinessResearchNext(s.env,now+2,send),false,'24-attempt background cap is preserved');
- s.db.prepare("DELETE FROM hud_cloud_workforce_jobs WHERE id='gc-response-history-0'").run();
- assert.equal(await queueBusinessResearchNext(s.env,now+2,send),true);
+ assert.equal(await queueBusinessResearchNext(s.env,now+2,send),true,'valid project work remains eligible after 24 attempts');
  const kit=s.db.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE id=?').get(INQUIRY_KIT_ID);
  assert.equal(kit.employee,'Saul');assert.equal(kit.state,'queued');assert.equal(kit.revision,digest);assert.match(kit.prompt,/seven short copy-ready first response messages/);
  assert(!kit.prompt.includes(output));assert(!kit.prompt.includes('Never disclose'));
@@ -1690,7 +1684,7 @@ test('client project adoption reports fixed failing phase without exposing D1 ex
  s.DB.batch=originalBatch;const made=await ensureClientOperationsFromVerifiedWork(s.DB,now+3);assert.equal(made.state,'created');assert.equal((await ensureClientOperationsFromVerifiedWork(s.DB,now+4)).state,'existing_project');assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_project_revisions WHERE id=?').get(CLIENT_OPERATIONS_PROJECT).n,1);
 });
 
-test('one client delivery assignment persists at the rolling 48 cap, never claims, and yields the next available slot to a saved explicit request',async()=>{
+test('client delivery remains eligible at 48 historical attempts and yields to a saved explicit request',async()=>{
  const {advanceClientOperations,CLIENT_OPERATIONS_JOB_IDS}=await import('../integrations/hud-cloud/client-operations-next.mjs');
  const {claimHosted,hostedDemand}=await import('../integrations/hud-cloud/hosted-workforce.mjs');
  const {requestBusinessWork}=await import('../integrations/hud-cloud/business-autonomy.mjs');
@@ -1707,14 +1701,12 @@ test('one client delivery assignment persists at the rolling 48 cap, never claim
  assert.equal((await ensureClientOperationsFromVerifiedWork(s.DB,now+2)).state,'created');
  for(let i=0;i<47;i++){const id='gc-cap-fixture-'+i,at=i===0?now-day+1000:now-1000; s.db.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,human_review) VALUES(?,?,'Hank','plan','Prior attempt','Prior attempt',?,'v2',?,?,?,'failed','not_recorded')`).run(id,id,'a'.repeat(40),at-1,at,at+1);}
  const [intakeId]=CLIENT_OPERATIONS_JOB_IDS;
- const first=await requestBusinessWork(s.env,{confirm:'continue_public_business_work_v1'},now+3);assert.equal(first.status,200);assert.equal(first.body.state,'waiting_capacity');assert.equal(first.body.queued_project_jobs,1);assert.equal(first.body.in_flight_project_jobs,0);assert.equal(first.body.client_operations_state,'waiting_capacity');
- assert.equal((await advanceClientOperations(s.env,now+4)).state,'waiting_capacity');assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE id IN (?,?)').get(...CLIENT_OPERATIONS_JOB_IDS).n,1);
+ const first=await requestBusinessWork(s.env,{confirm:'continue_public_business_work_v1'},now+3);assert.equal(first.status,200);assert.equal(first.body.state,'queued');assert.equal(first.body.queued_project_jobs,1);assert.equal(first.body.in_flight_project_jobs,0);assert.equal(first.body.client_operations_state,'queued');
+ assert.equal((await advanceClientOperations(s.env,now+4)).state,'already_working');assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE id IN (?,?)').get(...CLIENT_OPERATIONS_JOB_IDS).n,1);
  const proof=at=>({route:route.route,connection_id:route.connection_id,connection_key_marker_sha256:route.connection_key_marker_sha256,observed_at:at});
- assert.equal(await hostedDemand(s.DB,now+4),'idle');const capped=await claimHosted(s.env,{proofs:[proof(now+4)]},now+4);assert.equal(capped.body.job,null);assert.equal(s.db.prepare('SELECT state,started_at FROM hud_cloud_workforce_jobs WHERE id=?').get(intakeId).state,'queued');assert.equal(s.db.prepare('SELECT started_at FROM hud_cloud_workforce_jobs WHERE id=?').get(intakeId).started_at,null);
- const user=await queueNaturalWork(s.env,{confirm:'assign_public_typed_work_v1',text:'Write a public business service brochure.'},session,now+5);assert.equal(user.status,202);assert.equal(user.body.state,'waiting');
- const at=now+1001;const waiting=await claimHosted(s.env,{proofs:[proof(at)]},at);assert.equal(waiting.body.job,null,'parked assignment must yield to the saved unpromoted explicit request');
- await maintainPendingTypedWork(s.env,at);const promoted=s.db.prepare('SELECT job_id,state FROM hud_pending_typed_work WHERE id=?').get(user.body.request_id);assert.equal(promoted.state,'queued');
- assert.equal(await hostedDemand(s.DB,at),'pending');const chosen=await claimHosted(s.env,{proofs:[proof(at)]},at);assert.equal(chosen.body.job?.id,promoted.job_id);assert.equal(s.db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(intakeId).state,'queued');
- assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE started_at>=?').get(at-day).n,48,'no attempt above existing hard cap');
+ assert.equal(await hostedDemand(s.DB,now+4),'pending');assert.equal(s.db.prepare('SELECT state,started_at FROM hud_cloud_workforce_jobs WHERE id=?').get(intakeId).state,'queued');assert.equal(s.db.prepare('SELECT started_at FROM hud_cloud_workforce_jobs WHERE id=?').get(intakeId).started_at,null);
+ const user=await queueNaturalWork(s.env,{confirm:'assign_public_typed_work_v1',text:'Write a public business service brochure.'},session,now+5);assert.equal(user.status,201);
+ const at=now+6;assert.equal(await hostedDemand(s.DB,at),'pending');const chosen=await claimHosted(s.env,{proofs:[proof(at)]},at);assert.equal(chosen.body.job?.id,user.body.job_id);assert.equal(s.db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(intakeId).state,'queued');
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE started_at>=?').get(at-day).n,49,'valid provider admits work beyond former cap');
  await control(s.DB,false,null,at+1);assert.equal(s.db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(intakeId).state,'failed');
 });

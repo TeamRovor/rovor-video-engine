@@ -1,11 +1,11 @@
-import {attemptCount} from './attempt-budget.mjs';
+import {attemptCount,HOSTED_BACKGROUND_DAILY} from './attempt-budget.mjs';
 import {nativePythonPrompt,parseNativePythonPrompt,pythonBrief} from './native-python-tools.mjs';
 import {nativePythonFile,readNativePython} from './native-python.mjs';
 import {walterVerdict,walterReviewFormat} from './walter-review-format.mjs';
 import {supervisorAdmissionSql,supervisorReviewProofSql,supervisorCorrectionJobSql,supervisorQualityFindingSql,supervisorRequiresCorrectionSql} from './supervisor-policy.mjs';
 import {supervisorQualityRule,SUPERVISOR_QUALITY_REASONS} from './supervisor-quality.mjs';
 import {projectCapacityLinksSql} from './project-link-capacity.mjs';
-const DAY=86400000,MAX=24,HASH=/^[a-f0-9]{64}$/;
+const DAY=86400000,MAX=HOSTED_BACKGROUND_DAILY,HASH=/^[a-f0-9]{64}$/;
 const encoder=new TextEncoder();
 const hash=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',encoder.encode(s))),x=>x.toString(16).padStart(2,'0')).join('');
 const secret=/-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:gh[pousr]_|github_pat_|AIza|sk-|xox[baprs]-)[A-Za-z0-9_-]{12,}|(?:api[_ -]?key|password|access[_ -]?token|secret)\s*[:=]\s*[^\s]{8,}|\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b/i;
@@ -31,7 +31,7 @@ const guard=(now)=>`EXISTS(SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 
  AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain'))
  AND NOT EXISTS(SELECT 1 FROM hud_pending_typed_work WHERE state='waiting' AND expires_at>${now})
  AND NOT EXISTS(SELECT 1 FROM hud_direct_source_requests WHERE state='waiting' AND expires_at>${now})
- AND ${attemptCount()}<24`;
+ AND ${attemptCount()}<${MAX}`;
 async function parentContent(env,p,now){
  if(!HASH.test(p.output_sha256||'')||typeof p.output!=='string'||await hash(p.output)!==p.output_sha256)return null;
  if(p.native_id){
