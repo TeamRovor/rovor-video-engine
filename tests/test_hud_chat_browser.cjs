@@ -729,6 +729,9 @@ async function main(){
         await evaluate('const i=document.querySelector("#rvc textarea");i.value="";i.dispatchEvent(new Event("input",{bubbles:true}));delete visualViewport.height;delete visualViewport.offsetTop;visualViewport.dispatchEvent(new Event("resize"));i.blur();return true');
         await waitFor(()=>evaluate('const root=document.querySelector(".rw"),f=document.querySelector("#rvc footer").getBoundingClientRect(),nav=document.querySelector(".rw-nav").getBoundingClientRect();return root.dataset.chatKeyboard==="false"&&getComputedStyle(document.querySelector(".rw-nav")).display!=="none"&&f.bottom<=nav.top+1'),'keyboard dismissal restores normal navigation');
       }else await evaluate('document.querySelector("#rvc textarea").blur();return true');
+      // Blur is not the same as the viewport controller's next painted frame.
+      // Let the real dock reappear before measuring unrelated drawer geometry.
+      await waitFor(()=>evaluate('const root=document.querySelector(".rw"),nav=document.querySelector(".rw-nav");return root.dataset.chatTyping==="false"&&root.dataset.chatKeyboard==="false"&&getComputedStyle(nav).display!=="none"'),'mobile keyboard closed and dock restored '+width);
     }
     await waitFor(()=>evaluate('const form=document.querySelector("#rvc form"),tools=document.querySelector("#rvc .rvc-workspace-options");return !!form.querySelector(".rw-composer-tray .ask-image")&&!!form.querySelector("input[type=file]")&&!!tools.querySelector(".ask-source")&&!!tools.querySelector(".ask-evidence")'),'real attachment action, private context and provenance placement');
     assert.equal(await evaluate('return document.querySelectorAll("#rvc form").length'),1);
@@ -742,12 +745,16 @@ async function main(){
     await evaluate('document.querySelector("#rvc .rvc-mobile-menu").click();return true');
     await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-mobile-menu").getAttribute("aria-expanded")==="true" && !document.querySelector("#rvc .rvc-sidebar").inert'),'open conversation history '+width);
     assert(await evaluate('return !!document.querySelector("#rvc .rvc-new").getClientRects().length && !!document.querySelector("#rvc .rvc-export").getClientRects().length'));
-    const chatHeight=await evaluate('return document.querySelector("#rvc-log").getBoundingClientRect().height');
+    // Measure both states after paint, not during a pending viewport resize.
+    // This is the same strict height check; diagnostics distinguish keyboard,
+    // composer or viewport changes from the absolute-positioned tools drawer.
+    const chatGeometry=()=>evaluate('return new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>{const r=document.querySelector(".rw"),height=q=>document.querySelector(q).getBoundingClientRect().height;resolve({log:height("#rvc-log"),footer:height("#rvc footer"),viewport:height(".rw"),keyboard:r.dataset.chatKeyboard||null,typing:r.dataset.chatTyping||null,dock:getComputedStyle(r.querySelector(".rw-nav")).display});})))');
+    const beforeTools=await chatGeometry();
     await evaluate('document.querySelector("#rvc .rvc-workspace-options summary").click();return true');
     assert(await evaluate('return document.querySelector("#rvc .rvc-workspace-options").open'));
+    const afterTools=await chatGeometry();
     // Chromium can report 511.999969 instead of 512 during a compositor transform.
-    const expandedHeight=await evaluate('return document.querySelector("#rvc-log").getBoundingClientRect().height');
-    assert(Math.abs(expandedHeight-chatHeight)<0.001,'opening optional tools cannot shrink chat');
+    assert(Math.abs(afterTools.log-beforeTools.log)<0.001,'opening optional tools cannot shrink chat '+width+' '+JSON.stringify({before:beforeTools,after:afterTools}));
     await evaluate('document.querySelector("#rvc .rw-chat-history-done").click();return true');
     await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-mobile-menu").getAttribute("aria-expanded")==="false" && document.querySelector("#rvc .rvc-sidebar").inert'),'close conversation history '+width);
     assert.equal(await evaluate('return document.querySelector("#rvc .rvc-workspace-options").open'),false,'closing menu collapses optional tools');
