@@ -247,3 +247,12 @@ body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] form[data-response-
  body.rw-active .rw[data-chat-keyboard=true][data-chat-typing=true] #rvc.rw-chat-focused[data-workspace=true] .rvc-main > header{display:none!important}
  body.rw-active .rw[data-chat-keyboard=true] #rvc.rw-chat-focused[data-workspace=true] #rvc-log{padding-block:6px!important}
 }
+
+body.rw-active #rvc .ask-step{display:flex;gap:9px;align-items:center;color:#becde4;font-size:14px;font-weight:600;margin-bottom:10px}
+body.rw-active #rvc .ask-step svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+body.rw-active #rvc .ask-step:is([data-phase=failed],[data-phase=uncertain],[data-phase=expired]){color:#e7bc91}
+body.rw-active #rvc .ask-step:is([data-phase=complete],[data-phase=inspected]){color:#b8d9ff}
+body.rw-active #rvc .rvc-msg:has(.ask-step[data-phase=complete]) a.rvc-copy[href^="/api/hud/tools/"]{display:inline-flex;align-items:center;min-height:44px;border-radius:14px;padding:0 15px;background:#deeaff;color:#12233b;text-decoration:none;font-weight:600}
+@media(prefers-reduced-motion:no-preference){
+ body.rw-active .rw[data-quiet=false] #rvc .ask-step svg{animation:ask-arrive .2s ease-out}
+}

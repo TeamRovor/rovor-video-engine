@@ -1517,6 +1517,7 @@
       if(brief&&meta.local_kind!=='business-autonomy'){const detail=el('details',{className:'rvc-private-reading'}),body=el('div',{className:'rvc-message-body'});renderText(body,text);detail.append(el('summary',{textContent:'Details'}),body);n.append(detail);}
       if(meta?.role==='assistant'&&meta.outcome==='local_read'&&meta.local_kind!=='business-autonomy'){
         n.classList.add('rvc-work-message');
+        if(meta.phase)window.ROVOR_OPERATOR_WORKSPACE?.showStep?.(n,meta.phase,meta.terminal_artifact_type);
         if(meta.local_kind==='model-choice')n.classList.add('rvc-model-choice');
         n.append(el('div',{className:'rvc-receipt',hidden:true,textContent:meta.local_kind==='layout'?'DISPLAY PREFERENCE · THIS DEVICE':meta.local_kind==='model-choice'?'LOCAL MODEL CHOICE · NO INFERENCE':meta.local_unavailable?'PRIVATE HUD READ · NOT VERIFIED':'PRIVATE HUD READ · NO MODEL CALL'}));
         const openLink=({href,label},textContent=label,blank=true)=>n.append(el('a',{className:'rvc-copy',href,textContent,...(blank?{target:'_blank',rel:'noopener noreferrer'}:{})}));
@@ -2946,11 +2947,12 @@
     }
     async function submitWebsiteTool(text,intent){
       setBusy(true);stop.hidden=true;stateLabel.textContent='Checking your public website…';
+      const pending=beginPrivateRead(text,'website-tool','Website check requested. No result confirmed yet.');
       let result;
       try{result=await window.ROVOR_OPERATOR_WORKSPACE.runPublicWebsiteTool(intent.kind,intent);}
       catch(e){result={text:e?.message==='browser_access_required'?'Use your existing HUD access key to run this check.':'The website check outcome could not be confirmed. Open Web Studio to read the original saved result; I did not retry.',unavailable:true};}
       try{
-        recordPrivateRead(text,{...result,links:[{href:'/#workspace=website',label:'Web Studio'}]},'website-tool');
+        pending.phase=result.unavailable?'uncertain':'inspected';finishPrivateRead(pending,{...result,links:[{href:'/#workspace=website',label:'Web Studio'}]});
         stateLabel.textContent=result.unavailable?'Website result not confirmed · no model call.':'Website receipt verified · no model call.';
       }finally{setBusy(false);updatePlan();}
     }
@@ -2990,6 +2992,8 @@
       terminalChecks.add(id);if(button){button.disabled=true;button.textContent='Checking…';}
       const update=value=>{
         if(!visible()||value.task_id!==id||item.terminal_artifact_type&&value.artifact_type!==item.terminal_artifact_type)return;
+        if(item.phase===value.phase&&item.content===value.text&&!value.terminal)return;
+        item.phase=value.phase;
         if(value.artifact_type)item.terminal_artifact_type=value.artifact_type;
         item.terminal_pending=!value.terminal;item.terminal_unconfirmed=!!value.unavailable;
         finishPrivateRead(item,value);
@@ -3003,11 +3007,17 @@
     }
     async function submitTerminal(text,operation){
       setBusy(true);stop.hidden=true;stateLabel.textContent='Checking the private terminal lane…';
-      try{const tools=await import('/chat-private-read-tools.mjs'),result=await tools.runPublicTerminal(operation);
-        const id=result.task_id;recordPrivateRead(text,result,'terminal',terminalTaskId(id)?{terminal_task:id,terminal_artifact_type:result.artifact_type,terminal_pending:!result.terminal,terminal_unconfirmed:!!result.unavailable}:{});
-        const pending=history.at(-1);
+      const pending=beginPrivateRead(text,'terminal','Checking the original request. No file confirmed yet.');
+      try{
+        const tools=await import('/chat-private-read-tools.mjs'),result=await tools.runPublicTerminal(operation);
+        const id=result.task_id;
+        if(terminalTaskId(id))Object.assign(pending,{phase:result.phase,terminal_task:id,terminal_artifact_type:result.artifact_type,terminal_pending:!result.terminal,terminal_unconfirmed:!!result.unavailable});
+        finishPrivateRead(pending,result);
         if(terminalTaskId(id)&&!result.terminal)void checkTerminalReceipt(pending);
-      }catch{recordPrivateRead(text,{text:'Terminal receipt unavailable. Use Show terminal tasks to recover its original result; no retry was sent.',unavailable:true},'terminal',terminalTaskId(operation?.task_id)?{terminal_task:operation.task_id,terminal_pending:true,terminal_unconfirmed:true}:{});}
+      }catch{
+        if(terminalTaskId(operation?.task_id))Object.assign(pending,{terminal_task:operation.task_id,terminal_pending:true,terminal_unconfirmed:true});
+        pending.phase='uncertain';finishPrivateRead(pending,{text:'Terminal receipt unavailable. Use Show terminal tasks to recover its original result; no retry was sent.',unavailable:true});
+      }
       finally{setBusy(false);updatePlan();}
     }
     async function submitProjectCreate(text,plan){

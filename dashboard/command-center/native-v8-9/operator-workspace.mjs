@@ -2844,7 +2844,23 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   box.append(crown,make(doc,'h2','','How can ROVOR help?'),row,tray,inbox,historyLinks,shortcuts);
   return box;
  }
- return {navigate,chatAction,conversationStart,projectZipIntent,setAppearance,readAppearance,runPublicWebsiteTool,refresh,updateUsage,getView:()=>current,destroy(){
+ function showStep(node,phase,kind){
+  const title={html:'Website',csv:'Spreadsheet',svg:'Artwork'}[kind]||'File';
+  const steps={
+   dispatching:['Sending request','M3 11L21 3l-7 18-3-8z M11 13L21 3'],
+   submitted:[title+' queued','M5 3h14M5 21h14M7 3v5l10 8v5M17 3v5L7 16v5'],
+   running:['Creating '+title.toLowerCase(),'M4 20l4-1L21 6l-3-3L5 16z M14 7l3 3'],
+   complete:[title+' ready','M3 12l6 6L21 6'],
+   inspected:['Website check complete','M12 2l8 3v7q0 6-8 10-8-4-8-10V5z M8 11l3 3 5-5'],
+   uncertain:['Awaiting confirmation','M3 5v6h6 M3 11a9 9 0 1 1 2 7'],
+   failed:['Could not finish','M12 4v10 M12 18v2'],
+   expired:['Download expired','M12 4v10 M12 18v2']
+  };
+  if(!Object.hasOwn(steps,phase))return;
+  const [label,path]=steps[phase],step=make(doc,'div','ask-step',label);
+  step.dataset.phase=phase;step.setAttribute('role','status');step.prepend(icon(doc,path));node.prepend(step);
+ }
+ return {navigate,chatAction,showStep,conversationStart,projectZipIntent,setAppearance,readAppearance,runPublicWebsiteTool,refresh,updateUsage,getView:()=>current,destroy(){
    destroyed=true;homeModels.clear();closeActions();revisions.clear();docLinks.clear();jobInspector.clear();resultCtrl?.abort();controlCtl?.abort();assignCtrl?.abort();assignCtrl=null;clearLiveRoutes();clearAdmission();clearDirectAllowance();providerPauseCtl?.abort();usageRefreshCtl?.abort();ownerCtl?.abort();ownerMutation?.abort();closeOwnerPreview();pendingOwnerFile=null;pendingOwnerText=null;reportCtl?.abort();toolFiles.clear();discoveryCtl?.abort();sourceCtl?.abort();leaveFocusedChat();pending?.abort();websiteController?.abort();websiteLink.clear();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);win.clearTimeout(conceptRequestTimer);clearConceptPreview();mediaTools.clear();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);win.removeEventListener('focus',visible);win.removeEventListener('popstate',followWorkspaceLocation);win.removeEventListener('hashchange',followWorkspaceLocation);win.removeEventListener('rovor:open-model-directory',openModelDirectory);root.remove();
  }};
 }
