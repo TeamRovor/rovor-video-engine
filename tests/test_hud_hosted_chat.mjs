@@ -1218,3 +1218,25 @@ test('malformed reserved action is a failed human-facing receipt, never ordinary
  assert.match(result.action_receipt.result.text,/No additional work was started/);
  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,0);
 });
+
+test('verified Groq native workspace call uses server-bound ticket, not model-generated ticket text',async()=>{
+ const {validatedRequest,nativeWorkspaceActionReceipt,completionReceipt,completionReceiptProblem}=await import('../integrations/hud-cloud/railway-worker.mjs');
+ const id='a1111111-1111-4111-8111-111111111111',ticket=await actionTicket(id),model='groq/openai/gpt-oss-20b',actual_model='openai/gpt-oss-20b';
+ const user={role:'user',content:'Walter, take care of the next useful work and the problems yourself.'};
+ const job={id,model,request:{model,context:false,workspace_action_ticket:ticket,messages:[{role:'user',content:OWNER_CHAT_PREFERENCE+actionGuidance(ticket)},user]}};
+ const req=validatedRequest(job);assert.equal(req.tool_choice,'auto');assert.equal(req.parallel_tool_calls,false);assert.equal(req.tools.length,5);
+ assert(!JSON.stringify(req).includes(ticket));assert.deepEqual(req.messages.at(-1),user);
+ assert.match(req.tools.find(t=>t.function.name==='rovor_read_workforce').function.description,/Only use when the user wants information/);
+ const bad=validatedRequest({...job,request:{...job.request,workspace_action_ticket:'b'.repeat(24)}});assert(!bad.tools);
+ const modelRoute={route:model,provider:'groq',actual_model},mode={kind:'native_workspace_action',ticket};
+ const h=new Headers({'X-OmniRoute-Provider':'groq','X-OmniRoute-Model':actual_model,'X-OmniRoute-Tokens-In':'1852','X-OmniRoute-Tokens-Out':'65','X-OmniRoute-Response-Cost':'0.0000000000','X-OmniRoute-Cache':'MISS','X-OmniRoute-Request-Id':'native-workspace-fixture'});
+ const tool=(name,args)=>({model,usage:{prompt_tokens:1852,completion_tokens:65},choices:[{finish_reason:'tool_calls',message:{role:'assistant',content:null,tool_calls:[{id:'call_exact',type:'function',function:{name,arguments:args}}]}}]});
+ const actual=tool('rovor_ask_walter','{}'),out=completionReceipt(actual,h,modelRoute,mode);assert.equal(out.state,'complete');assert.deepEqual(parseHostedAction(out.output,ticket),{kind:'ask_walter'});
+ assert.deepEqual(parseHostedAction(nativeWorkspaceActionReceipt(tool('rovor_repair_hud','{"text":"Fix the HUD chat keyboard positioning."}'),ticket),ticket),{kind:'repair_hud',text:'Fix the HUD chat keyboard positioning.'});
+ for(const invalid of [tool('rovor_ask_walter','{"ticket":"fake"}'),tool('rovor_assign_task','{"text":"a","text":"b"}'),tool('constructor','{}'),tool('not_authorized','{}')])assert.equal(completionReceiptProblem(invalid,h,modelRoute,mode),'workspace_tool_call_invalid');
+ const multi=tool('rovor_continue_work','{}');multi.choices[0].message.tool_calls.push(multi.choices[0].message.tool_calls[0]);assert.equal(completionReceipt(multi,h,modelRoute,mode).state,'failed');
+ const ordinary={model,usage:{prompt_tokens:1852,completion_tokens:65},choices:[{finish_reason:'stop',message:{role:'assistant',content:'Ordinary conversational answer.'}}]};
+ assert.equal(completionReceipt(ordinary,h,modelRoute,mode).output,'Ordinary conversational answer.');
+ const raw={...ordinary,choices:[{finish_reason:'stop',message:{content:JSON.stringify({rovor_action:'continue_work',ticket})}}]};assert.equal(completionReceipt(raw,h,modelRoute,mode).state,'failed');
+ assert.equal(completionReceipt(actual,new Headers({...Object.fromEntries(h),'X-OmniRoute-Response-Cost':'0.0000000100'}),modelRoute,mode).state,'failed');
+});
