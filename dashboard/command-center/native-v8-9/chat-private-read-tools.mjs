@@ -163,6 +163,15 @@ async function previousPrivateReply(previous,get,now){
        !(a.source_requests_waiting>0)&&Number.isSafeInteger(a.earliest_background_slot_at)&&a.earliest_background_slot_at>a.observed_at&&a.earliest_background_slot_at<=a.observed_at+86400001)
       summary.push('Routine discovery next eligible '+new Date(a.earliest_background_slot_at).toLocaleString()+'. '+(a.rolling_day_limit-a.rolling_day_attempts)+' attempts remain reserved for requested work and source repairs; actual free-route checks still apply.');
 
+    const used=groundedCount(a.background_attempts),limit=groundedCount(a.background_attempt_limit);
+    const bounded=used!==null&&limit>0&&used<=a.rolling_day_attempts&&limit<=a.rolling_day_limit;
+    const routineFull=bounded&&used>=limit;
+    const slot=a.earliest_background_slot_at;
+    const nextWindow=Number.isSafeInteger(slot)&&slot>Math.max(now,a.observed_at)&&slot<=a.observed_at+86400001;
+    const capacity=!data.enabled||!online||!routineFull?'':'Background work has used '+used+' of '+limit+' attempts.'+
+      (nextWindow?' Next eligible '+new Date(slot).toLocaleString([], {weekday:'short',hour:'numeric',minute:'2-digit',timeZoneName:'short'})+'.':'')+
+      (a.priority_reserve_active===true&&a.rolling_day_attempts<a.rolling_day_limit?' Requested work has a separate reserve.':'');
+    if(capacity)summary.push(capacity);
     if(intent.employee)summary.push(intent.employee+' — '+(shown.length?'recent recorded work:':'no work returned in this recent ledger.'));
     else if(shown.length)summary.push('Recent recorded work:');
     const rowSummary=r=>{
@@ -177,7 +186,7 @@ async function previousPrivateReply(previous,get,now){
     const header=(data.enabled?'Workforce enabled':'STOP active')+'; '+contact+'. '+jobs;
     const queueBrief=a.running_or_uncertain===0?(a.queued_jobs?'No employee assignment is running. '+a.queued_jobs+' waiting.':'No employee assignment is running or queued.'):a.running_or_uncertain+' assignment'+(a.running_or_uncertain===1?' is':'s are')+' running or awaiting confirmation'+(a.queued_jobs?'; '+a.queued_jobs+' waiting':'')+'.';
     const supervisor=data.supervisor,supervisorBrief=supervisor?.source==='walter_internal_supervisor'&&['accepted','needs_revision','reviewing','unconfirmed'].every(k=>groundedCount(supervisor[k])!==null)?' Walter: '+supervisor.accepted+' accepted, '+supervisor.reviewing+' in review, '+supervisor.needs_revision+' for internal correction.':'';
-    const overviewHeader=(!data.enabled?'STOP is active. ':!online?'Worker contact is unverified. ':'')+queueBrief+(a.pending_reviews?' '+a.pending_reviews+' results await review.':'')+supervisorBrief;
+    const overviewHeader=(!data.enabled?'STOP is active. ':!online?'Worker contact is unverified. ':'')+queueBrief+(a.pending_reviews?' '+a.pending_reviews+' results await review.':'')+supervisorBrief+(capacity?' '+capacity:'');
     const latest=shown[0],active=shown.find(r=>['running','queued','uncertain'].includes(r.state));
     let brief;
     if(intent.employee){
@@ -205,7 +214,14 @@ async function previousPrivateReply(previous,get,now){
     lines.push('Read from the private project library at '+groundedStamp(data.observed_at)+'.');
     const text=lines.join('\n');if(!view)return text;
     const brief=rows.length+' recorded project'+(rows.length===1?'':'s')+': '+lines[1].replace(/^• /,'')+(rows.length>1?'\n'+lines[2].replace(/^• /,''):'')+(rows.length>2?' '+(rows.length-2)+' more in the full reading.':'');
-    return {text,brief};
+    const rank={high:0,normal:1,low:2};
+    const focus=rows.filter(p=>Object.hasOwn(rank,p.priority)&&['active','quality','review','draft'].includes(p.stage))
+     .sort((a,b)=>rank[a.priority]-rank[b.priority])[0];
+    const done=groundedCount(focus?.milestones_done),total=groundedCount(focus?.milestones_total);
+    const focusLine=focus?(focus.priority==='high'?'High priority':'Open project')+' · '+groundedText(focus.title,70)+
+     (focus.stage==='review'?' awaits review':focus.stage==='quality'?' is in quality checks':'')+
+     (done!==null&&total>0&&done<=total?' · '+done+'/'+total+' milestones complete':'')+'.':null;
+    return {text,brief,focusLine};
   }
 export function groundedGithub(data,now=Date.now()){
     const snap=data?.snapshot,sha=/^[a-f0-9]{40}$/,ids=v=>Array.isArray(v)&&v.length<=8&&v.every(n=>Number.isSafeInteger(n)&&n>0)&&new Set(v).size===v.length;
@@ -358,7 +374,10 @@ export async function groundedFiles(data,intent={},now=Date.now(),fetcher=fetch,
     (employee&&data.query!==employee))throw Error('files_snapshot_unavailable');
  const candidates=data.items.filter(f=>!employee||f?.employee===employee);
  if(candidates.some(f=>!fileId.test(f?.id||'')||!artHash.test(f.output_sha256||'')||!fileText(f.title)||!fileText(f.employee))||new Set(candidates.map(f=>f.id)).size!==candidates.length)throw Error('files_snapshot_invalid');
- const rows=candidates;
+ const handoffs={Jesse:'Draft a reusable 2D animation rig and timing handoff',Gale:'Draft a reusable Blender scene and asset delivery manifest'};
+ if(intent.handoff&&(!employee||!Object.hasOwn(handoffs,employee)))throw Error('invalid_handoff');
+ const rows=intent.handoff?candidates.filter(f=>f.title===handoffs[employee]):candidates;
+ if(intent.handoff&&!rows.length)return {text:'No matching handoff from '+employee+' was found in the latest saved files. No file was validated.',links:[],unavailable:true};
  if(!rows.length)return {text:employee?'No saved deliverables for '+employee+' were returned by the private file index.':'No saved workforce deliverables were returned by the private file index.',links:[]};
  const pythonFile=f=>['csv','html','svg'].includes(f.artifact_type)&&/^gc-native-python-[a-f0-9]{32}$/.test(f.id)&&f.bytes<=22000;
  if(rows.some(f=>f.artifact_type!==undefined&&!pythonFile(f)))throw Error('files_snapshot_invalid');
@@ -382,9 +401,17 @@ export async function groundedFiles(data,intent={},now=Date.now(),fetcher=fetch,
    const original=new TextDecoder('utf-8',{fatal:true}).decode(raw),limit=intent.full===true?9000:1200;
    const excerpt=original.slice(0,limit).replace(/[\uD800-\uDBFF]$/,'');
    const complete=intent.full===true&&excerpt.length===original.length;
+   if(first.title===handoffs[first.employee]&&Object.hasOwn(handoffs,first.employee)){
+    const {prepareHandoff}=await import('./creative-preflight.mjs');
+    const report=prepareHandoff(original,first.employee==='Jesse'?'moho':'blender');
+    lines.unshift(report.summary,...report.issues.slice(0,4));
+    if(report.csv)lines.splice(1,0,'Open a project and choose Animation handoffs to download the checked copy.');
+    if(intent.handoff)return {text:lines.join('\n'),brief:lines.slice(0,1+Number(!!report.csv)+Math.min(report.issues.length,4)).join('\n'),links,handoff:report};
+   }
    if(pythonFile(first)&&first.artifact_type==='html'&&intent.full!==true)lines.push('Verified original — '+fileText(first.title)+'. Open the private preview to see the page; download the editable source if needed.');
    else lines.push((complete?'Verified original — ':'Verified original excerpt — ')+fileText(first.title)+':\n'+excerpt+(excerpt.length<original.length?'\n[Preview ends; open the original for the full deliverable.]':''));
-  }catch{lines.push('The saved file preview could not be independently verified. No output text was guessed or rerun.');}
+  }catch{if(intent.handoff)return {text:'The saved handoff could not be verified. No file was validated.',unavailable:true,links:[]};
+  lines.push('The saved file preview could not be independently verified. No output text was guessed or rerun.');}
  }
  lines.push('Read from the private file index at '+new Date(data.observed_at).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})+'.');
  return {text:lines.join('\n'),links};
@@ -468,7 +495,8 @@ export async function readGroundedWorkspace(intent,fetcher=fetch,now=null,provid
     };
     if(intent.kind==='previous-reply')return previousPrivateReply(intent.previous,get,suppliedNow??Date.now());
     const catalog=async()=>{const c=await get('/api/hud/chat/models').catch(()=>null),at=suppliedNow??Date.now();return recoverCatalog&&!groundedLiveCatalog(c,at,providers)?await recoverCatalog().catch(()=>null)||c:c;};
-    const kinds=intent.kind==='overview'?['workforce','projects','providers']:[intent.kind];
+    const overview=intent.kind==='overview',decisions=overview&&intent.decisions===true;
+    const kinds=overview?(decisions?['workforce','projects']:['workforce','projects','providers']):[intent.kind];
     const results=await Promise.all(kinds.map(async kind=>{
       try{
         if(kind==='website-preview'){
@@ -482,7 +510,7 @@ export async function readGroundedWorkspace(intent,fetcher=fetch,now=null,provid
           return kind==='workforce'?groundedWork(data,intent,suppliedNow??Date.now(),true):groundedProjects(data,suppliedNow??Date.now(),true);
         }
         if(kind==='providers'){
-          const [d,u,c]=await Promise.all([get('/api/hud/omniroute/route-admission').catch(()=>null),get('/api/hud/omniroute/hosted-usage?view=summary').catch(()=>null),catalog()]);
+          const [d,u,c]=await Promise.all([get('/api/hud/omniroute/route-admission').catch(()=>null),overview?null:get('/api/hud/omniroute/hosted-usage?view=summary').catch(()=>null),catalog()]);
           return groundedProviders(d,u,suppliedNow??Date.now(),c,providers,{provider:intent.provider,overview:intent.kind==='overview'});
         }
         if(kind==='capacity'){
@@ -502,11 +530,14 @@ export async function readGroundedWorkspace(intent,fetcher=fetch,now=null,provid
       }catch{}
       return {text:'I could not verify the current '+kind+' reading. I will not guess or send it to a model.',unavailable:true};
     }));
+    if(intent.kind==='files'&&intent.handoff===true)return results[0];
     const text=results.map(r=>r.text).join('\n\n');
-    // Overview is three factual top-lines, not three concatenated reports.
-    const brief=intent.kind==='overview'?
-      [results[0].brief||results[0].text,results[2].brief||results[2].text].join('\n'):
+    const project=overview?results[1]:null;
+    const brief=overview?
+      [results[0].brief||results[0].text,project.focusLine||(decisions||project.unavailable?project.brief||project.text:null),
+       decisions?null:results[2].brief||results[2].text].filter(Boolean).join('\n'):
       results.map(r=>r.brief||r.text).join('\n');
+    if(project?.focusLine)project.links=[{label:'Projects',href:'/#workspace=projects'}];
     return {text,...(brief!==text?{brief}:{}),...(results[0].reference?{reference:results[0].reference}:{}),links:results.flatMap(r=>r.links||[]),
       unavailable:results.every(r=>r.unavailable===true)};
   }

@@ -46,6 +46,68 @@ export function mountProjectTerminalFiles({doc,make,linked}){
    if(r.artifact_type==='html'){const preview=linked(doc,'Open private preview',r.href.replace('/python-file/','/python-preview/'),'rw-button');preview.target='_blank';preview.rel='noopener noreferrer';card.append(preview);}
    card.append(link);list.append(card);box.hidden=false;
   }
+  if(Number.isSafeInteger(revision)&&revision>0){
+   const tools=make(doc,'details','rw-list-item');
+   tools.append(make(doc,'summary','','Animation handoffs'));
+   tools.addEventListener('toggle',()=>{
+    if(!tools.open||tools.childElementCount>1)return;
+    const actions=make(doc,'div','rw-actions'),notice=make(doc,'small','','Choose a template or check a filled CSV on this device. No upload or native app required.');
+    notice.setAttribute('role','status');
+    function download(label,csv){
+     const link=doc.createElement('a'),url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));
+     link.href=url;link.download='ROVOR-'+label+'-handoff.csv';actions.append(link);link.click();link.remove();
+     setTimeout(()=>URL.revokeObjectURL(url),30000);
+    }
+    let check=0;
+    for(const [kind,label] of [['moho','Moho'],['blender','Blender']]){
+     const template=make(doc,'button','rw-button',label+' template'),choose=make(doc,'button','rw-button','Check '+label+' CSV');
+     template.type=choose.type='button';
+     const file=make(doc,'input','');file.type='file';file.accept='.csv,text/csv';file.hidden=true;
+     template.onclick=async()=>{
+      try{
+       const {handoffTemplate}=await import('./creative-preflight.mjs');
+       if(!tools.isConnected)return;
+       download(label,handoffTemplate(kind));
+      }catch{notice.textContent='The template did not load. Reopen this project to try again.';}
+     };
+     choose.onclick=()=>file.click();
+     file.onchange=async()=>{
+      const candidate=file.files?.[0];if(!candidate)return;
+      const current=++check;file.value='';
+      if(candidate.size>120000||!candidate.size){notice.textContent='Choose a nonempty CSV up to 120 KB.';return;}
+      notice.textContent='Checking '+label+' sheet…';
+      try{
+       const [{inspectHandoff},raw]=await Promise.all([import('./creative-preflight.mjs'),candidate.arrayBuffer()]);
+       if(check!==current||!tools.isConnected)return;
+       const report=inspectHandoff(new TextDecoder('utf-8',{fatal:true}).decode(raw),kind);
+       notice.textContent=[report.summary,...report.issues].join(' ');
+      }catch{if(check===current)notice.textContent='Could not check this file. Use a UTF-8 CSV.';}
+     };
+     const employee=kind==='moho'?'Jesse':'Gale';
+     const saved=make(doc,'button','rw-button','Check '+employee+'’s draft');
+     saved.type='button';
+     saved.onclick=async()=>{
+      const current=++check;saved.disabled=true;notice.textContent='Verifying '+employee+'’s saved handoff…';
+      try{
+       const {readGroundedWorkspace}=await import('./chat-private-read-tools.mjs');
+       const result=await readGroundedWorkspace({kind:'files',employee,handoff:true,preview:true});
+       if(current!==check||!tools.isConnected)return;
+       const report=result.handoff;
+       if(!report){notice.textContent='No matching draft could be verified. The blank template is still available.';return;}
+       notice.textContent=[report.summary,...report.issues].join(' ');
+       if(report.valid&&report.csv){
+        const copy=make(doc,'button','rw-button','Download checked '+label+' copy');
+        copy.type='button';copy.onclick=()=>download(label+'-checked',report.csv);notice.append(' ',copy);
+       }
+      }catch{if(current===check)notice.textContent='The saved draft could not be checked.';}
+      finally{saved.disabled=false;}
+     };
+     const group=make(doc,'div','rw-actions');group.append(saved,template,choose,file);actions.append(group);
+    }
+    tools.append(actions,notice);
+   });
+   list.append(tools);box.hidden=false;
+  }
   if(!Array.isArray(rows)||rows.length>8)return;
   for(const r of rows){
    if(!r||!Object.hasOwn(names,r.operation)||!/^[a-f0-9]{32}$/.test(r.id||'')||!/^[a-f0-9]{64}$/.test(r.sha256||'')||

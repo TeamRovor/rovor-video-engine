@@ -24,6 +24,15 @@ export function groundedIntent(text,previous=null){
   // Talking to an employee by name uses their actual private records for
   // status/results, instead of asking a model to impersonate their work.
   // Keep unrelated questions and instructions in the normal chat/action path.
+  const handoff=/^(?:check|validate|inspect|review|show(?: me)?) (?:the |our |my )?(?:latest |saved )?(?:(jesse|gale)['’]s )?(moho|blender)?\s*(?:rig |scene |asset )?(?:handoff|manifest)(?: file| csv)?$/.exec(q);
+  if(handoff&&(handoff[1]||handoff[2])){
+    const employee=handoff[1]|| (handoff[2]==='moho'?'jesse':'gale');
+    if(handoff[2]&&((employee==='jesse')!==(handoff[2]==='moho')))return null;
+    return {kind:'files',employee:employee==='jesse'?'Jesse':'Gale',handoff:true,preview:true};
+  }
+  // A decision brief needs only the ledger and project index. Leave commands
+  // and hypothetical questions to the existing action and conversation paths.
+  if(/^(?:what(?:['’]s| is) (?:next(?: for (?:us|rovor))?|blocking (?:us|the team|the workforce))|what (?:needs|requires) (?:my|our) (?:attention|review|approval)|(?:show(?: me)?|give me) (?:the |my |our |a |an )?(?:daily |executive |morning )?brief(?:ing)?|what should (?:i|we) (?:review|prioritize|focus on))(?: today| now| right now| first)?$/.test(q))return {kind:'overview',decisions:true};
   const addressed=/^(?:(?:hey|hi|hello)\s+)?(walter|mike|jane|jesse|gale|gus|saul|hank)(?:\s*[:,]\s*|\s+)(.+)$/.exec(q);
   if(addressed){
     const employee=addressed[1][0].toUpperCase()+addressed[1].slice(1);
@@ -49,7 +58,7 @@ export function groundedIntent(text,previous=null){
     return {kind:'workforce',diagnose:true,employee};
   }
   const status=/^(?:where (?:are|were|we|we're) (?:we |things )?at|where we at|where are we now|how far (?:are we|along (?:are we))|what (?:have we (?:got|done|finished|accomplished)|do we (?:have|got)|we got|has been (?:done|completed)|is (?:the |our )?(?:current |latest )?(?:status|progress)|(?:are|is) (?:we|things) (?:doing|going)|(?:is|what's) (?:happening|going on))|what's (?:the |our )?(?:current |latest )?(?:status|progress)|(?:current |latest |last )?(?:status|progress|report)|how (?:are we doing|is (?:it|everything|rovor) going)|what got done)(?: (?:right )?now| today| so far| on rovor)?$/;
-  if(status.test(q)||/^(?:where are we|where do we stand|what are we working on|what's going on|what's new|what did we get done|what did we accomplish|how's (?:the )?progress|update me|give me an update)$/.test(q))return {kind:'overview'};
+  if(/^(?:what (?:do )?we got|where (?:are )?we at) rn$/.test(q)||status.test(q)||/^(?:where are we|where do we stand|what are we working on|what's going on|what's new|what did we get done|what did we accomplish|how's (?:the )?progress|update me|give me an update)$/.test(q))return {kind:'overview'};
   if(/^(?:explain|write|draft|design|implement|assign|give (?!me)|have (?!we|i)|ask|tell (?!me)|fix|edit|update|create|research|compare|open|manage|view|navigate)\b/.test(q))return null;
   if(/^(?:what (?:about|else)|and (?:the|our|my)?)\b/.test(q)||/^(?:what about|and)\s+/.test(q)){
     if(!['overview','projects','workforce','providers','files','github','capacity','artwork'].includes(previous))return null;
