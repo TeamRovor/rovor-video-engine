@@ -146,7 +146,7 @@ body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] .rw-composer-tray .
  color:#d5e9fb!important;background:transparent!important;border:1px solid #a4d9ff36!important;
 }
 body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] .rw-composer-tray button[type=submit]{
- flex:none;width:42px!important;min-width:42px;min-height:42px!important;border-radius:50%!important;margin-left:auto;
+ flex:none;width:44px!important;min-width:44px;min-height:44px!important;border-radius:50%!important;margin-left:auto;
  padding:0!important;font-size:0!important;background:#e5e7eb!important;color:#141922!important;
  border:0!important;box-shadow:none!important;display:grid;place-items:center;
 }
