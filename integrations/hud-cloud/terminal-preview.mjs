@@ -5,6 +5,7 @@
 import {terminalArchiveFile} from './terminal-archive.mjs';
 const ID=/^[a-f0-9]{32}$/,HASH=/^[a-f0-9]{64}$/,COMMIT=/^[a-f0-9]{40}$/;
 const MAX_ARCHIVE=131072,MAX_EXPANDED=196608,MANIFEST='manifest.json';
+import {validBlenderProfile,profileSql,publicProfile} from './blender-profiles.mjs';
 const BLENDER='blender_studio_scene',BLENDER_ARCHIVE=2097152,BLENDER_EXPANDED=3145728;
 const LOGO_PATH='dashboard/command-center/rovor-mark.svg';
 const LOGO_SHA='b216cfcf97912ee299b0a034e5411085ceffc42038f36da46de76d117f4851ce';
@@ -136,32 +137,36 @@ function verifiedRaster(profile,inner){
 // The Blender build is already one flat GitHub ZIP. It contains only an
 // editable scene, a real PNG, and the fixed signed-run-bound manifest. Do
 // not execute the scene, render untrusted content, or expose an arbitrary URL.
-async function verifyBlenderPreview(outer,{id,commit,sha}){
- const inner=await readTerminalZip(outer,{...filesFor[BLENDER],[MANIFEST]:8192},true);
+async function verifyBlenderPreview(outer,{id,commit,sha,profile=null}){
+ if(profile!==null&&!validBlenderProfile(profile))invalid();
+ const prefix=profile?'rovor-'+profile.replaceAll('_','-'):'rovor-orbital';
+ const blendName=profile?prefix+'.blend':prefix+'-studio.blend',pngName=prefix+'-preview.png';
+ const allowed={[blendName]:2097152,[pngName]:1048576};
+ const inner=await readTerminalZip(outer,{...allowed,[MANIFEST]:8192},true);
  const m=json(inner.get(MANIFEST));
- if(!keys(m,['format','blender','source_commit','request_id','inference_used','website_publication','public_repo_build','width','height','files'])||
-   m.format!=='rovor-blender-build-v1'||m.blender!=='4.5.14'||m.request_id!==id||m.source_commit!==commit||
+ if(!keys(m,['format','blender','source_commit','request_id','inference_used','website_publication','public_repo_build','width','height','files',...(profile?['profile']:[])])||
+   m.format!==(profile?'rovor-blender-build-v2':'rovor-blender-build-v1')||profile&&m.profile!==profile||m.blender!=='4.5.14'||m.request_id!==id||m.source_commit!==commit||
    m.inference_used!==false||m.website_publication!==false||m.public_repo_build!==true||m.width!==640||m.height!==640||
    !Array.isArray(m.files)||m.files.length!==2)invalid();
  const seen=new Set();
  for(const f of m.files){
-  if(!keys(f,['name','bytes','sha256'])||!Object.hasOwn(filesFor[BLENDER],f.name)||seen.has(f.name)||
+  if(!keys(f,['name','bytes','sha256'])||!Object.hasOwn(allowed,f.name)||seen.has(f.name)||
     !Number.isSafeInteger(f.bytes)||f.bytes!==inner.get(f.name)?.length||!HASH.test(f.sha256||'')||await hash(inner.get(f.name))!==f.sha256)invalid();
   seen.add(f.name);
  }
- const blend=inner.get('rovor-orbital-studio.blend'),png=inner.get('rovor-orbital-preview.png');
+ const blend=inner.get(blendName),png=inner.get(pngName);
  if(blend.length<10000||fatal.decode(blend.subarray(0,7))!=='BLENDER'||png.length<10000)invalid();
  const v=new DataView(png.buffer,png.byteOffset,png.byteLength);
  if(v.getUint32(0)!==0x89504e47||v.getUint32(4)!==0x0d0a1a0a||v.getUint32(8)!==13||
     v.getUint32(12)!==0x49484452||v.getUint32(16)!==640||v.getUint32(20)!==640||
     png[24]!==8||![2,6].includes(png[25])||v.getUint32(png.length-12)!==0||v.getUint32(png.length-8)!==0x49454e44)invalid();
- return {operation:BLENDER,inner,archive:outer,archive_sha256:sha};
+ return {operation:BLENDER,inner,archive:outer,archive_sha256:sha,pngName};
 }
 export async function verifyTerminalPreview(outer,identity){
- const {id,operation,commit,sha}=identity||{};
+ const {id,operation,commit,sha,profile=null}=identity||{};
  if(!ID.test(id||'')||!COMMIT.test(commit||'')||!HASH.test(sha||'')||!Object.hasOwn(filesFor,operation)||
   !(outer instanceof Uint8Array)||outer.length>(operation===BLENDER?BLENDER_ARCHIVE:MAX_ARCHIVE)||await hash(outer)!==sha)invalid();
- if(operation===BLENDER)return verifyBlenderPreview(outer,{id,commit,sha});
+ if(operation===BLENDER)return verifyBlenderPreview(outer,{id,commit,sha,profile});
  const nestedName=operation+'.zip',outerFiles=await readTerminalZip(outer,{[nestedName]:MAX_ARCHIVE,'receipt.json':8192});
  const receipt=json(outerFiles.get('receipt.json')),archive=outerFiles.get(nestedName),motion=operation==='brand_motion_clip',raster=operation==='brand_raster_kit';
  const fields=['format','operation','request_id','source_commit','inference_used','external_publication','source_assets','files',...(motion?['media']:[]),...(raster?['raster']:[])];
@@ -231,11 +236,11 @@ function videoResponse(bytes,range,h){
 // standard byte range for the direct video player (including iPhone Safari).
 async function verifiedSavedTerminal(db,id,sha){
  if(!ID.test(id||'')||!HASH.test(sha||''))return null;
- const row=await db.prepare("SELECT operation,commit_sha FROM hud_public_terminal_tasks_v4 WHERE id=? AND state='complete' AND artifact_digest='sha256:'||?").bind(id,sha).first();
+ const row=await db.prepare("SELECT operation,commit_sha,"+profileSql('t')+" AS scene_profile FROM hud_public_terminal_tasks_v4 t WHERE id=? AND state='complete' AND artifact_digest='sha256:'||?").bind(id,sha).first();
  if(!row||!Object.hasOwn(filesFor,row.operation)||!COMMIT.test(row.commit_sha||''))return null;
  const saved=await terminalArchiveFile(db,id,sha);
  if(!saved||saved.headers.get('X-ROVOR-Artifact-SHA256')!==sha)return null;
- return verifyTerminalPreview(new Uint8Array(await saved.arrayBuffer()),{id,sha,operation:row.operation,commit:row.commit_sha});
+ return verifyTerminalPreview(new Uint8Array(await saved.arrayBuffer()),{id,sha,operation:row.operation,commit:row.commit_sha,profile:publicProfile(row.scene_profile)});
 }
 // Return the inner, already validated recipe ZIP, not the Actions wrapper.
 // The original outer archive remains immutable and independently accessible.
@@ -261,7 +266,7 @@ export async function terminalPreviewFile(db,id,sha,range=null){
   }
   if(range!==null)return null;
   if(operation==='brand_raster_kit')return rasterPreviewResponse(inner,sha);
-  if(operation===BLENDER)return new Response(inner.get('rovor-orbital-preview.png'),{headers:headers('image/png',sha)});
+  if(operation===BLENDER)return new Response(inner.get(verified.pngName),{headers:headers('image/png',sha)});
   return new Response(operation==='website_starter_kit'?await sitePreview(inner):brandPreview(inner),{headers:headers('text/html; charset=utf-8',sha)});
  }catch{return null;}
 }

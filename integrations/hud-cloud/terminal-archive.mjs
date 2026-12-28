@@ -4,6 +4,7 @@
 // the installation token to the redirected host.
 // https://docs.github.com/en/rest/actions/artifacts#download-an-artifact
 // https://docs.github.com/en/actions/reference/runners/github-hosted-runners
+import {profileSql,publicProfile} from './blender-profiles.mjs';
 import {mintGithubTerminalReadToken} from './github-app.mjs';
 const API='https://api.github.com/repos/TeamRovor/rovor-video-engine/actions/artifacts/';
 const ID=/^[a-f0-9]{32}$/,HASH=/^[a-f0-9]{64}$/,MAX=131072,BLENDER_MAX=2097152,CAP=128,RETRY=300000;
@@ -34,7 +35,7 @@ export async function archiveTerminalArtifact(env,now=Date.now(),send=fetch){
  await scan('scanning');
  // One attempt per wake, bounded total lifetime storage, no deletion of
  // distinct saved outputs. A definitive failure is not retried indefinitely.
- candidate=await db.prepare(`SELECT t.id,t.operation,t.commit_sha,t.artifact_id,t.artifact_bytes,t.artifact_digest
+ candidate=await db.prepare(`SELECT t.id,t.operation,t.commit_sha,t.artifact_id,t.artifact_bytes,t.artifact_digest,${profileSql('t')} AS scene_profile
   FROM hud_public_terminal_tasks_v4 t LEFT JOIN hud_public_terminal_archives_v4 a ON a.task_id=t.id
   LEFT JOIN hud_public_terminal_archive_diagnostics_v4 d ON d.task_id=t.id
   WHERE t.state='complete' AND t.artifact_expires_at>? AND t.artifact_bytes BETWEEN 22 AND CASE WHEN t.operation='blender_studio_scene' THEN ? ELSE 131072 END
@@ -61,7 +62,7 @@ export async function archiveTerminalArtifact(env,now=Date.now(),send=fetch){
   if(!target)throw Error('archive_redirect_unverified');
   stage='storage_fetch';const bytes=await exactBytes(await send(target,{method:'GET',redirect:'manual',signal:AbortSignal.timeout(10000),headers:{Accept:'application/zip'}}),candidate.artifact_bytes,maxFor(candidate.operation));
   stage='archive_digest';if(await digest(bytes)!==sha)throw Error('archive_digest');
-  if(candidate.operation==='blender_studio_scene'){const {verifyTerminalPreview}=await import('./terminal-preview.mjs');await verifyTerminalPreview(bytes,{id:candidate.id,operation:candidate.operation,commit:candidate.commit_sha,sha});}
+  if(candidate.operation==='blender_studio_scene'){const {verifyTerminalPreview}=await import('./terminal-preview.mjs');await verifyTerminalPreview(bytes,{id:candidate.id,operation:candidate.operation,commit:candidate.commit_sha,sha,profile:publicProfile(candidate.scene_profile)});}
   stage='private_write';const r=await db.prepare(`UPDATE hud_public_terminal_archives_v4 SET state='saved',saved_at=?,content_b64=?
    WHERE task_id=? AND state='pending' AND artifact_id=? AND sha256=? AND bytes=?`).bind(now,encode(bytes),candidate.id,candidate.artifact_id,sha,bytes.length).run();
   if(r.meta?.changes!==1)throw Error('archive_write');

@@ -42,7 +42,7 @@ function github(s,options={}){
   if(url.endsWith('/repos/'+repo))return Response.json({full_name:repo,private:options.privateRepo??false,default_branch:'main',disabled:false,archived:false});
   if(url.endsWith('/dispatches')){
    const p=JSON.parse(req.body);dispatches.push(p);assert.equal(p.event_type,'rovor-public-terminal-v1');
-   assert.deepEqual(Object.keys(p.client_payload).sort(),['operation','request_id']);assert.match(p.client_payload.request_id,/^[a-f0-9]{32}$/);
+   assert.deepEqual(Object.keys(p.client_payload).sort(),p.client_payload.profile?['operation','profile','request_id']:['operation','request_id']);if(p.client_payload.profile)assert(['product_pedestal','editorial_tunnel'].includes(p.client_payload.profile));assert.match(p.client_payload.request_id,/^[a-f0-9]{32}$/);
    if(options.uncertain)throw Error('lost network response');
    return new Response(null,{status:204});
   }
@@ -415,4 +415,33 @@ test('v4 schema preserves actual v3 rows and does not restore deliberately unlin
  assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_project_terminal_links').get().n,1);
  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
  db.close();
+});
+
+test('preset dispatches only closed public options and preserves prior orbital identity',async()=>{
+ const s=fixture(),gh=github(s);
+ const orbital='d'.repeat(32);
+ s.db.prepare("INSERT INTO hud_public_terminal_tasks_v4(id,operation,state,created_at,updated_at) VALUES(?,'blender_studio_scene','complete',?,?)").run(orbital,time-1000,time-1000);
+ assert.throws(()=>s.db.prepare("INSERT INTO hud_blender_scene_profiles VALUES(?,?)").run(orbital,'product_pedestal'));
+ assert.equal((await startPublicTerminalTask(s.env,{operation:'blender_studio_scene',profile:'private asset'},time,gh.send)).status,400);
+ assert.equal((await startPublicTerminalTask(s.env,{operation:'brand_asset_kit',profile:'product_pedestal'},time,gh.send)).status,400);
+ const first=await startPublicTerminalTask(s.env,{operation:'blender_studio_scene',profile:'product_pedestal'},time,gh.send);
+ assert.equal(first.status,202);assert.notEqual(first.body.task_id,orbital);assert.equal(first.body.profile,'product_pedestal');
+ assert.deepEqual(gh.dispatches[0].client_payload,{operation:'blender_studio_scene',request_id:first.body.task_id,profile:'product_pedestal'});
+ assert.equal((await startPublicTerminalTask(s.env,{operation:'blender_studio_scene',profile:'product_pedestal'},time+10,gh.send)).body.task_id,first.body.task_id);
+ assert.equal((await startPublicTerminalTask(s.env,{operation:'blender_studio_scene',profile:'editorial_tunnel'},time+10,gh.send)).status,409);
+ assert.throws(()=>s.db.prepare("UPDATE hud_blender_scene_profiles SET profile='editorial_tunnel' WHERE id=?").run(first.body.task_id));
+ assert.equal((await startPublicTerminalTask(s.env,{operation:'blender_studio_scene'},time+10,gh.send)).body.task_id,orbital);
+ assert.equal(gh.dispatches.length,1);
+});
+test('Gale can choose a distinct authorized preset and dispatch only its immutable request profile',async()=>{
+ const s=fixture(),gh=github(s);enableNative(s);
+ const old='d'.repeat(32);s.db.prepare("INSERT INTO hud_public_terminal_tasks_v4(id,operation,state,created_at,updated_at) VALUES(?,'blender_studio_scene','complete',?,?)").run(old,time-1000,time-1000);
+ const q=await queueNativeTerminal(s.env,{operation:'blender_studio_scene',profile:'editorial_tunnel',employee:'Gale'},time,gh.send);
+ assert.equal(q.status,202);assert.equal(q.body.profile,'editorial_tunnel');
+ assert.equal((await queueNativeTerminal(s.env,{operation:'blender_studio_scene',profile:'editorial_tunnel',employee:'Gale'},time+1,gh.send)).body.task_id,q.body.task_id);
+ await actualToolReceipt(s,q.body.job_id,'blender_studio_scene');
+ const d=await maintainNativeTerminal(s.env,time+5,gh.send);assert.equal(d.status,202);
+ assert.deepEqual(gh.dispatches[0].client_payload,{operation:'blender_studio_scene',request_id:q.body.task_id,profile:'editorial_tunnel'});
+ assert.equal((await readNativeTerminal(s.env,q.body.task_id,time+6,gh.send)).body.profile,'editorial_tunnel');
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_blender_scene_profiles').get().n,1);
 });

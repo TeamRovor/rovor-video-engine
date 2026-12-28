@@ -198,8 +198,8 @@ async function main(){
     }
     if(route==='/api/hud/tools/concept-images')return respond(res,{source:'private_d1_concept_images',observed_at:Date.now(),items:fixtureConcepts,next:null,saved_count:fixtureConcepts.length,saved_limit:100,attempts_rolling_day:fixtureConcepts.length,attempt_limit:12,hold_until:0,stop_open:conceptEnabled});
     if(route==='/api/hud/tools/terminal'&&req.method==='POST'){
-      let raw='';for await(const part of req)raw+=part.toString();const operation=JSON.parse(raw).operation;assert(['website_starter_kit','brand_motion_clip','brand_raster_kit','blender_studio_scene'].includes(operation));terminalFixtureCalls++;
-      return respond(res,{source:'github_public_terminal',task_id:'a'.repeat(32),operation,state:'complete',inference_used:false,external_publication:false,...(['brand_motion_clip','brand_raster_kit','blender_studio_scene'].includes(operation)?{archive_url:'/api/hud/tools/terminal-file/'+'a'.repeat(32)+'/'+'b'.repeat(64)}:{}),run_url:'https://github.com/TeamRovor/rovor-video-engine/actions/runs/123',artifact_url:'https://github.com/TeamRovor/rovor-video-engine/actions/runs/123/artifacts/456',artifact_sha256:'b'.repeat(64),source_commit:'c'.repeat(40)});
+      let raw='';for await(const part of req)raw+=part.toString();const body=JSON.parse(raw),operation=body.operation;assert(['website_starter_kit','brand_motion_clip','brand_raster_kit','blender_studio_scene'].includes(operation));terminalFixtureCalls++;
+      return respond(res,{source:'github_public_terminal',task_id:'a'.repeat(32),operation,...(body.profile?{profile:body.profile}:{}),state:'complete',inference_used:false,external_publication:false,...(['brand_motion_clip','brand_raster_kit','blender_studio_scene'].includes(operation)?{archive_url:'/api/hud/tools/terminal-file/'+'a'.repeat(32)+'/'+'b'.repeat(64)}:{}),run_url:'https://github.com/TeamRovor/rovor-video-engine/actions/runs/123',artifact_url:'https://github.com/TeamRovor/rovor-video-engine/actions/runs/123/artifacts/456',artifact_sha256:'b'.repeat(64),source_commit:'c'.repeat(40)});
     }
     if(route==='/api/hud/tools/artwork-request'&&req.method==='POST'){
       let raw='';for await(const part of req)raw+=part.toString();const b=JSON.parse(raw);assert.equal(b.confirm_public_prompt,'cloudflare_free_brand_artwork_v1');assert(conceptEnabled);conceptSubmits++;
@@ -2168,6 +2168,8 @@ async function main(){
 
   await evaluate('const box=document.querySelector("#rvc textarea");box.value="Create a Blender studio scene with a rendered preview";box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
   await waitFor(async()=>terminalFixtureCalls===4&&await evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("Blender studio scene")&&[...document.querySelectorAll("#rvc-log a")].some(a=>a.textContent==="Download deliverable"&&a.getAttribute("href")==="/api/hud/tools/terminal-package/"+"a".repeat(32)+"/"+"b".repeat(64))'), 'plain Blender request invokes actual public terminal tool without chat inference');
+  await evaluate('const box=document.querySelector("#rvc textarea");box.value="Create a Blender product pedestal scene with a rendered preview";box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
+  await waitFor(async()=>terminalFixtureCalls===5&&await evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("Blender product pedestal scene")&&[...document.querySelectorAll("#rvc-log a")].some(a=>a.textContent==="Download deliverable")'),'natural public preset opens distinct editable Blender file without a model call');
   assert.equal(submits,terminalModelBefore);
 
   const projectsBeforeChat=fixtureProjects.size,projectTasksBefore=typedWorkSubmissions,projectModelBefore=submits;

@@ -799,7 +799,9 @@ export function watchSourceRequest(id,container,statusLine,visible,job=null,pref
 const terminalId=/^[a-f0-9]{32}$/;
 const terminalName=op=>op==='website_starter_kit'?'Website starter kit':op==='brand_asset_kit'?'ROVOR brand asset kit':op==='brand_motion_clip'?'ROVOR silent logo animation':op==='brand_raster_kit'?'ROVOR logo PNG and icon kit':op==='blender_studio_scene'?'Blender studio scene and rendered preview':null;
 function terminalReceipt(r){
- const name=terminalName(r?.operation),base='https://github.com/TeamRovor/rovor-video-engine/actions/runs/';
+ const preset=r?.operation==='blender_studio_scene'?({product_pedestal:'Blender product pedestal scene',editorial_tunnel:'Blender editorial tunnel scene'})[r.profile]:null;
+ if(r?.profile&&!preset)throw Error('terminal_profile_invalid');
+ const name=preset||terminalName(r?.operation),base='https://github.com/TeamRovor/rovor-video-engine/actions/runs/';
  const employee=r?.source==='github_employee_terminal';
  if((!employee&&r?.source!=='github_public_terminal')||!name||!terminalId.test(r.task_id||'')||(!employee&&r.inference_used!==false)||r.external_publication!==false||
   !['dispatching','submitted','running','uncertain','complete','failed','expired'].includes(r.state))throw Error('terminal_receipt_invalid');

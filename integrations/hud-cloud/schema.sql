@@ -1512,3 +1512,18 @@ CREATE TRIGGER IF NOT EXISTS hud_native_terminal_requests_v2_insert AFTER INSERT
  BEGIN INSERT OR IGNORE INTO hud_native_terminal_requests_v2 VALUES(NEW.id,NEW.job_id,NEW.operation,NEW.employee,NEW.created_at,NEW.series_approved_at,NEW.expires_at); END;
 
 INSERT OR IGNORE INTO hud_terminal_v4_migration VALUES(1);
+
+-- Exact optional public-safe Blender preset; legacy recipes and old orbital
+-- archives remain unchanged. The preset is set atomically with a verified
+-- task or native request, immutable, and never carries owner text or assets.
+CREATE TABLE IF NOT EXISTS hud_blender_scene_profiles (
+ id TEXT PRIMARY KEY CHECK(length(id)=32 AND id NOT GLOB '*[^a-f0-9]*'),
+ profile TEXT NOT NULL CHECK(profile IN ('product_pedestal','editorial_tunnel'))
+);
+CREATE TRIGGER IF NOT EXISTS hud_blender_scene_profile_scope BEFORE INSERT ON hud_blender_scene_profiles
+ WHEN NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v4 WHERE id=NEW.id AND operation='blender_studio_scene' AND state='dispatching') AND NOT EXISTS(SELECT 1 FROM hud_native_terminal_requests_v2 n JOIN hud_cloud_workforce_jobs j ON j.id=n.job_id WHERE n.id=NEW.id AND n.operation='blender_studio_scene' AND j.state='queued')
+ BEGIN SELECT RAISE(ABORT,'blender_profile_scope'); END;
+CREATE TRIGGER IF NOT EXISTS hud_blender_scene_profile_immutable BEFORE UPDATE ON hud_blender_scene_profiles
+ BEGIN SELECT RAISE(ABORT,'blender_profile_immutable'); END;
+CREATE TRIGGER IF NOT EXISTS hud_blender_scene_profile_retain BEFORE DELETE ON hud_blender_scene_profiles
+ BEGIN SELECT RAISE(ABORT,'blender_profile_immutable'); END;

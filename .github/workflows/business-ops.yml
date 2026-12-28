@@ -213,3 +213,4 @@ jobs:
     uses: ./.github/workflows/rovor-blender-scene.yml
     with:
       request_id: ${{ github.event.client_payload.request_id }}
+      profile: ${{ github.event.client_payload.profile || '' }}

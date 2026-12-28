@@ -43,12 +43,14 @@ function recipe(operation){
 function wrap(operation,kit,descriptor=true){
  return zip([[operation+'.zip',kit.inner],['receipt.json',kit.receipt]],{descriptor});
 }
-function fixture(operation,outer,{id=ID,commit=REV,sha=hash(outer)}={}){
+function fixture(operation,outer,{id=ID,commit=REV,sha=hash(outer),profile=null}={}){
  const sqlite=new DatabaseSync(':memory:');
  sqlite.exec(`CREATE TABLE hud_public_terminal_tasks_v4(id TEXT,operation TEXT,commit_sha TEXT,state TEXT,artifact_id INTEGER,artifact_digest TEXT);
+ CREATE TABLE hud_blender_scene_profiles(id TEXT,profile TEXT);
  CREATE TABLE hud_public_terminal_archives_v4(task_id TEXT,artifact_id INTEGER,sha256 TEXT,bytes INTEGER,state TEXT,content_b64 TEXT);`);
  sqlite.prepare("INSERT INTO hud_public_terminal_tasks_v4 VALUES(?,?,?,'complete',123,?)").run(id,operation,commit,'sha256:'+sha);
  sqlite.prepare("INSERT INTO hud_public_terminal_archives_v4 VALUES(?,123,?,?,'saved',?)").run(id,sha,outer.length,outer.toString('base64'));
+ if(profile)sqlite.prepare('INSERT INTO hud_blender_scene_profiles VALUES(?,?)').run(id,profile);
  const db={prepare(sql){const stmt=sqlite.prepare(sql);return{bind(...args){return{async first(){return stmt.get(...args)||null;}};}};}};
  return {db,sha,sqlite,id};
 }
@@ -182,6 +184,16 @@ test('Blender flat archive requires exact dispatch identity and file digests and
   const result=await terminalPreviewFile(s.db,ID,s.sha);assert(result);assert.equal(result.headers.get('Content-Type'),'image/png');assert.deepEqual(Buffer.from(await result.arrayBuffer()),png);
   const archive=await terminalPackageFile(s.db,ID,s.sha);assert(archive);assert.deepEqual(Buffer.from(await archive.arrayBuffer()),outer);
   await assert.rejects(verifyTerminalPreview(outer,{id:'b'.repeat(32),operation:'blender_studio_scene',commit:REV,sha:s.sha}));
+  const preset='product_pedestal',files2=[['rovor-product-pedestal.blend',blend],['rovor-product-pedestal-preview.png',png]];
+  const manifest2={...manifest,format:'rovor-blender-build-v2',profile:preset,files:files2.map(([name,b])=>({name,bytes:b.length,sha256:hash(b)}))};
+  const outer2=zip([...files2,['manifest.json',JSON.stringify(manifest2)]],{descriptor:true});
+  const testPreset=fixture('blender_studio_scene',outer2,{profile:preset});
+  try{
+   const pp=await terminalPreviewFile(testPreset.db,ID,testPreset.sha);assert(pp);assert.deepEqual(Buffer.from(await pp.arrayBuffer()),png);
+   await assert.rejects(verifyTerminalPreview(outer2,{id:ID,operation:'blender_studio_scene',commit:REV,sha:testPreset.sha}));
+   await assert.rejects(verifyTerminalPreview(outer2,{id:ID,operation:'blender_studio_scene',commit:REV,sha:testPreset.sha,profile:'editorial_tunnel'}));
+   await assert.rejects(verifyTerminalPreview(outer,{id:ID,operation:'blender_studio_scene',commit:REV,sha:s.sha,profile:preset}));
+  }finally{testPreset.sqlite.close();}
   await assert.rejects(readTerminalZip(outer,{'manifest.json':8192,'rovor-orbital-preview.png':2097152,'rovor-orbital-studio.blend':2097152}));
   const bad=zip([...files,['manifest.json',JSON.stringify({...manifest,files:[{...manifest.files[0],sha256:'0'.repeat(64)},manifest.files[1]]})]]);
   await assert.rejects(verifyTerminalPreview(bad,{id:ID,operation:'blender_studio_scene',commit:REV,sha:hash(bad)}));
