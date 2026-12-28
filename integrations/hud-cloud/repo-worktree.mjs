@@ -12,7 +12,10 @@ export async function gitBlobSha(content){
 }
 export function parseMultiPatch(raw,base,allowed,sensitive){
  if(!text(raw,10000)||!sha.test(base))throw Error('patch_proposal_invalid');
- let p;try{p=JSON.parse(raw);}catch{throw Error('patch_proposal_invalid');}
+ // Providers may transport a correct object inside one complete JSON fence.
+ // Keep the original stored output/digest unchanged and revalidate every field.
+ const fenced=/^```json[ \t]*\r?\n([\s\S]+)\r?\n```$/i.exec(raw.trim());
+ let p;try{p=JSON.parse(fenced?fenced[1]:raw);}catch{throw Error('patch_proposal_invalid');}
  if(!own(p,'base_commit,changes,summary,title,version')||p.version!==2||p.base_commit!==base||!text(p.title,90)||/[\r\n\x00-\x1f]/.test(p.title)||!text(p.summary,500)||sensitive(p.title)||sensitive(p.summary)||!Array.isArray(p.changes)||p.changes.length!==2||new Set(p.changes.map(c=>c?.path)).size!==2)throw Error('patch_proposal_invalid');
  for(const c of p.changes)if(!own(c,'after,before,blob_sha,path')||!allowed.includes(c.path)||!sha.test(c.blob_sha)||!text(c.before,2000)||!text(c.after,2000)||c.before===c.after||sensitive(c.after))throw Error('patch_proposal_invalid');
  return p;
