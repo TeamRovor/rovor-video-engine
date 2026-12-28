@@ -112,6 +112,23 @@ export function naturalExecutionIntent(value){
  const project=/\s+(?:in|under) (?:the )?project ([^\n:]{1,120})[.!]?$/i.exec(q);
  const scope=/\b(?:rovor(?: digital)?|rovordigital\.com|(?:our|my)\s+(?:public\s+)?(?:website|site|homepage|business|company|clients?|services?|marketing|brand|content|projects?))\b/i.test(q)||!!project;
  const work=project?q.slice(0,project.index).trim():q;
+ // Explicit, concrete new file requests are execution, not a chat-model
+ // decision. Preserve the complete brief and the actual named project.
+ const typed=/^(?:create|make|build|generate|prepare|produce|draft)\s+(?:(?:me|us|an?|one|new|editable|private|reusable|actual|public-safe)\s+){0,7}(csv|html|svg)\b\s+([\s\S]+)$/i.exec(work);
+ if(typed&&!/\b(?:xlsx|excel formulas?|pivot tables?|macros?|https?:\/\/|overwrite|edit the existing|convert the existing)\b/i.test(work)&&
+    !/^(?:file\s+)?(?:for|about)\s+(?:rovor(?: digital)?|our company)[.!]?$/i.test(typed[2].trim())){
+  const kind=typed[1].toLowerCase();
+  const named=/\b(?:save|store|attach|link)\b[^.\n]{0,75}\b(?:in|to|under)\s+(?:the\s+)?(?:project\s+)?(Creative Production(?: Operations)?|Client Delivery(?: Operations)?|ROVOR Digital Operating System|ROVOR Business Operations)(?=\s+and\b|\s+project\b|[.!?]|$)/i.exec(work);
+  // Unknown project references stay with the normal scoped model path;
+  // never create a file outside the explicitly requested project.
+  const saveScoped=/\b(?:save|store|attach|link)\b[^.\n]{0,75}\b(?:in|to|under)\b/i.test(work);
+  if((scope||named)&&(!saveScoped||named||project)){
+   const title=project?.[1]?.trim()||named?.[1];
+   const detail=work+(kind==='csv'?'\nTransport: verified_csv_source_v1':'');
+   const brief=(title?'project '+title+': ':'')+detail;
+   if(new TextEncoder().encode(brief).length<=1200)return ['terminal','Build',{python:kind,employee:kind==='html'?'Mike':kind==='svg'?'Hank':'Gus',brief,explicitFile:true}];
+  }
+ }
  // Specific new-page requests and an explicit redesign of our site produce
  // an editable preview. The sandbox must not pretend it changed live code.
  const website=/^(?:build|create|make|design|generate|produce|redesign|improve)\s+(?:(?:me|us|a|an|the|our|my|new|private|editable|responsive|static|professional|public|rovor|digital)\s+)*(?:landing page|home page|homepage|web page|website(?: draft| preview| mockup| section)?|site preview)\b/i.test(work);

@@ -42,7 +42,9 @@ export function internalActionKind(output){
  if(typeof output!=='string'||output.length>12000)return null;
  let raw=output.trim();const fence=/^\x60\x60\x60(?:json)?\s*\n([\s\S]+?)\n\x60\x60\x60$/i.exec(raw);if(fence)raw=fence[1].trim();
  try{const a=JSON.parse(raw);if(a&&typeof a==='object'&&!Array.isArray(a)&&Object.hasOwn(a,'rovor_action'))return KINDS.has(a.rovor_action)?a.rovor_action:'continue_work';}catch{}
- return /^(?:\x60\x60\x60(?:json)?\s*)?\{\s*"rovor_action"\s*:/i.test(raw)?'continue_work':null;
+ // An invalid model can append a fake action after prose. Never render
+ // that false completion as an executed workspace action.
+ return /(?:^|\n)\s*(?:\x60\x60\x60(?:json)?\s*)?\{\s*"rovor_action"\s*:/i.test(raw)?'continue_work':null;
 }
 export function parseHostedAction(output,ticket){
  if(typeof output!=='string'||output.length>3000||!ticket)return null;
