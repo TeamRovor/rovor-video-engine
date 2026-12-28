@@ -1,0 +1,12 @@
+/employees/*
+  Content-Security-Policy: default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'sha256-8kKFajPgrYUFMqk9611g6MFPe0NLYXbgnM89VeYclgk='; frame-src https://employees.rovordigital.com; frame-ancestors 'none'; base-uri 'none'; form-action 'none'
+  Cache-Control: no-store
+  Referrer-Policy: no-referrer
+  X-Content-Type-Options: nosniff
+  X-Robots-Tag: noindex, nofollow
+/employees
+  Content-Security-Policy: default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'sha256-8kKFajPgrYUFMqk9611g6MFPe0NLYXbgnM89VeYclgk='; frame-src https://employees.rovordigital.com; frame-ancestors 'none'; base-uri 'none'; form-action 'none'
+  Cache-Control: no-store
+  Referrer-Policy: no-referrer
+  X-Content-Type-Options: nosniff
+  X-Robots-Tag: noindex, nofollow
