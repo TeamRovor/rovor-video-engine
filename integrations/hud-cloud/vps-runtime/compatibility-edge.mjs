@@ -17,4 +17,4 @@ export async function forward(request,env,send=fetch){
   return new Response(upstream.body,{status:upstream.status,statusText:upstream.statusText,headers:out});
  }catch{return new Response('Private workspace temporarily unavailable',{status:503,headers:{'Cache-Control':'no-store'}});}
 }
-export default {fetch:forward};
+export default {fetch(request,env){return forward(request,env);}};
