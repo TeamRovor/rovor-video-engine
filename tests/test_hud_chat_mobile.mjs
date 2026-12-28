@@ -1546,3 +1546,22 @@ test('definitions and comparisons do not open private company records',()=>{
  assert.equal(groundedIntent('What are our current projects?').kind,'projects');
  assert.equal(groundedIntent('Who are our employees?').roster,true);
 });
+
+test('Ask connects an explicit homepage edit to the website gateway and links only a verified release',async()=>{
+ const {naturalExecutionIntent}=await import('../dashboard/command-center/native-v8-9/ask-context.mjs');
+ const {websiteRepairTarget}=await import('../integrations/hud-cloud/website-source-tools.mjs');
+ const {sourceStatusReceipt,readSourceStatuses,workSubmissionReceipt}=await import('../dashboard/command-center/native-v8-9/chat-private-read-tools.mjs');
+ const request=naturalExecutionIntent('Please shorten our website hero description.');
+ assert.equal(request[0],'work-source');
+ assert.equal(websiteRepairTarget(request[2]).id,'hero_copy');
+ for(const q of ['How should we change our website hero description?','Suggest a homepage headline','Do not update our homepage title','Update our website hero heading and deploy it','Build a landing page for a studio']){
+  assert.notEqual(naturalExecutionIntent(q)?.[0],'work-source');
+ }
+ const id='b'.repeat(64),r={request_id:id,employee:'Mike',deliverable:'source_patch',state:'queued',deployment_target:'public_website',route_policy:'hosted_verified_free',job_id:'gc-patch-src-'+'c'.repeat(40),files:1,worktree_state:'complete',github_written:true,patch_state:'opened',draft_exists:true,pr_number:77,main_applied:true,release_state:'merged',deployment_verified:false};
+ assert.equal(workSubmissionReceipt(r,true).source_request,id);
+ assert.equal(sourceStatusReceipt(r,id).live,false);
+ assert.equal(sourceStatusReceipt({...r,files:2},id),null);
+ assert.equal(sourceStatusReceipt({...r,deployment_verified:true,main_applied:false},id).live,false);
+ const answer=await readSourceStatuses([id],async()=>Response.json({...r,deployment_verified:true}));
+ assert.deepEqual(answer.links.map(x=>x.href),['/#workspace=work','https://www.rovordigital.com/']);
+});
