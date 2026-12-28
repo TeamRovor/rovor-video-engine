@@ -2266,6 +2266,8 @@ html.private-workspace,html.private-workspace body{background:#040c18!important}
  #rovor-workspace-host .orbit-ui[data-rw-view=overview] .rw-readout{grid-template-columns:minmax(0,1fr);padding:5px 10px}
  #rovor-workspace-host .orbit-ui[data-rw-view=overview] .rw-readout .rw-metric+.rw-metric{border-top:1px solid #c6e6ff1a}
  #rovor-workspace-host .orbit-ui[data-rw-view=system] :is(.rw-button,.rw-link,.rw-review-mini,.rw-home-mark,.rw-find,.rw-app-finder,.rw-ask,.rw-mode,.rw-nav-button),#rovor-workspace-host .orbit-ui[data-rw-view=system] .rw-workspace-switch button{min-height:45px}
+ /* A 1px cushion preserves 44px actual touch height after fractional viewport composition. */
+ #rovor-workspace-host .orbit-ui[data-rw-view=ai] #rvc :is(.rvc-mobile-menu,.rvc-quick-new){min-height:45px!important}
 }
 </style></head>
 <body>
