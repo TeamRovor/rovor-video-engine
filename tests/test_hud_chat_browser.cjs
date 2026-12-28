@@ -707,6 +707,14 @@ async function main(){
       await waitFor(()=>evaluate('const root=document.querySelector(".rw"),nav=document.querySelector(".rw-nav");return root.dataset.chatTyping==="false"&&root.dataset.chatKeyboard==="false"&&getComputedStyle(nav).display!=="none"'),'mobile keyboard closed and dock restored '+width);
     }
     await waitFor(()=>evaluate('const form=document.querySelector("#rvc form"),tools=document.querySelector("#rvc .rvc-workspace-options");return !!form.querySelector(".rw-composer-tray .ask-image")&&!!form.querySelector("input[type=file]")&&!!tools.querySelector(".ask-source")&&!!tools.querySelector(".ask-evidence")'),'real attachment action, private context and provenance placement');
+    if(width===390){
+      // Actual browser image decoding/normalization, not a text color map.
+      await evaluate('const p=document.querySelector("#rvc input[type=file]"),d=new DataTransfer();d.items.add(new File([Uint8Array.from(atob('+JSON.stringify(fixtureJpeg.toString('base64'))+'),x=>x.charCodeAt(0))],"sample.jpg",{type:"image/jpeg"}));p.files=d.files;p.dispatchEvent(new Event("change"));return true');
+      await waitFor(()=>evaluate('const card=document.querySelector("#rvc .ask-image-preview");return !card.hidden&&card.textContent.includes("64 × 64")&&card.textContent.includes("Gemini vision only")'),'actual locally prepared JPEG and exact route disclosure');
+      assert.equal(await evaluate('const card=document.querySelector("#rvc .ask-image-preview");return card.querySelector("canvas").width'),64);
+      await evaluate('document.querySelector("#rvc .ask-image-preview button").click();return true');
+      assert(await evaluate('return document.querySelector("#rvc .ask-image-preview").hidden'));
+    }
     assert.equal(await evaluate('return document.querySelectorAll("#rvc form").length'),1);
     assert.equal(await evaluate('return document.querySelectorAll("#rvc .rvc-model-slot").length'),1);
     assert.equal(await evaluate('return document.querySelector("#rvc .rvc-workspace-options").open'),false);

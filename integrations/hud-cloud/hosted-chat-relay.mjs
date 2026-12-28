@@ -8,6 +8,7 @@ import {bazaarAuthorizeSql,bazaarAuthorizeArgs,validBazaarResult,bazaarReceiptUn
 import {parseHostedChatRequest} from '../../tools/hud_chat.mjs';
 import {normalizeHostedRateLimit} from './hosted-rate-limit.mjs';
 import {OWNER_CHAT_PREFERENCE,actionTicket,actionGuidance,parseHostedAction,internalActionKind,ACTION_NOT_EXECUTED,actionReceipt} from './hosted-chat-actions.mjs';
+import {VISION_ROUTE,verifyVisionAttachment} from './hosted-chat-vision.mjs';
 const ID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i,HASH=/^[a-f0-9]{64}$/;
 const ROUTE=/^[A-Za-z0-9][A-Za-z0-9._:/+@-]{0,199}$/;
 const RECEIPT=/^[A-Za-z0-9._:-]{1,160}$/;
@@ -152,17 +153,22 @@ export async function publishHostedChat(db,routes,now){
 }
 export async function enqueueHostedChat(db,b,now,session,newId=()=>crypto.randomUUID()){
  if(!HASH.test(session||''))return ret(403,{error:'chat_session_required'});
- if(!b||Array.isArray(b)||!['confirm_send,context,messages,model','client_request_id,confirm_send,context,messages,model','client_request_id,confirm_send,context,messages,model,resume_reply','client_request_id,confirm_send,context,messages,model,resume_reply,smart_alternate'].includes(Object.keys(b).filter(k=>k!=='context_mode').sort().join(','))||
+ if(!b||Array.isArray(b)||!['confirm_send,context,messages,model','client_request_id,confirm_send,context,messages,model','client_request_id,confirm_send,context,messages,model,resume_reply','client_request_id,confirm_send,context,messages,model,resume_reply,smart_alternate'].includes(Object.keys(b).filter(k=>!['context_mode','image_attachment','image_consent'].includes(k)).sort().join(','))||
     (Object.hasOwn(b,'context_mode')&&b.context_mode!=='off')||
     (Object.hasOwn(b,'client_request_id')&&!ID.test(b.client_request_id||''))||
     (Object.hasOwn(b,'resume_reply')&&b.resume_reply!==true)||
     (Object.hasOwn(b,'smart_alternate')&&(!ROUTE.test(b.smart_alternate||'')||b.resume_reply!==true))||b.confirm_send!==HOSTED_CHAT_CONSENT||b.context!==false)return ret(400,{error:'hosted_chat_consent_required'});
+ const hasImage=Object.hasOwn(b,'image_attachment');
+ if(hasImage!==Object.hasOwn(b,'image_consent')||hasImage&&(b.image_consent!=='selected_gemini_vision_v1'||b.model!==VISION_ROUTE||Object.hasOwn(b,'smart_alternate')))return ret(400,{error:'image_vision_consent_required'});
+ const image=hasImage?await verifyVisionAttachment(b.image_attachment):null;
+ if(hasImage&&!image)return ret(400,{error:'image_attachment_invalid'});
  await expireHostedChat(db,now);
  const cat=await hostedChatCatalog(db,now);
  if(!cat.online)return ret(503,{error:cat.stopped?'workforce_stopped':'omniroute_offline'});
  let request;try{request=parseHostedChatRequest(JSON.stringify({model:b.model,messages:b.messages,context:false}),cat.models);}
  catch(e){return ret(400,{error:e.message==='model_not_available'?'model_not_available':'invalid_chat'});}
  if(b.context_mode==='off')request.context_mode='off';
+ if(image)request.image_attachment=image;
  if(request.messages.some(m=>containsCredential(m.content)))return ret(400,{error:'credential_in_prompt'});
  // An optional alternate is a separate, explicit Smart routing choice.
  // Never accept a combo/auto direction, a duplicate provider or an
@@ -182,14 +188,16 @@ export async function enqueueHostedChat(db,b,now,session,newId=()=>crypto.random
  const access=sql(db,`INSERT INTO hud_hosted_chat_access(job_id,session_sha256) SELECT ?,? WHERE changes()=1`,id,session);
  const mailbox=b.resume_reply===true?sql(db,'INSERT INTO hud_hosted_chat_mailboxes(job_id) SELECT ? WHERE changes()=1',id):null;
  const alt=alternate?sql(db,'INSERT INTO hud_hosted_chat_alternates(parent_job_id,child_job_id,alternate_model) SELECT ?,?,? WHERE changes()=1',id,crypto.randomUUID(),alternate):null;
- const [r,a,m,z]=await db.batch([job,access,...mailbox?[mailbox]:[],...alt?[alt]:[]]);
+ const vision=image?sql(db,`INSERT INTO hud_hosted_chat_vision_receipts(job_id,sha256,mime_type,width,height,bytes) SELECT ?,?,?,?,?,? WHERE changes()=1`,id,image.sha256,image.mime_type,image.width,image.height,image.bytes):null;
+ const writes=await db.batch([job,access,...vision?[vision]:[],...mailbox?[mailbox]:[],...alt?[alt]:[]]);
+ const r=writes[0];
  if(r.meta?.changes!==1){
   // A client-generated ID is the receipt handle, recorded before transport.
   // A repeated ID must never create a second job or reveal another browser.
   if(b.client_request_id&&await sql(db,'SELECT job_id FROM hud_hosted_chat_access WHERE job_id=? AND session_sha256=?',id,session).first())return ret(409,{error:'chat_request_id_already_used'});
   return ret(429,{error:'chat_busy'});
  }
- if(a.meta?.changes!==1||mailbox&&m?.meta?.changes!==1||alt&&z?.meta?.changes!==1)throw Error('chat_access_binding_unconfirmed');
+ if(writes.slice(1).some(x=>x?.meta?.changes!==1))throw Error('chat_access_binding_unconfirmed');
  return ret(202,{job_id:id,state:'queued',requested_model:request.model});
 }
 // The owner's explicitly requested conversational preference is public-safe
@@ -234,7 +242,7 @@ export async function claimHostedChat(db,routes,now){
   await recordHostedChatTransition(db,now,'claim_unconfirmed');return ret(503,{error:'chat_claim_unconfirmed'});
  }
  await recordHostedChatTransition(db,now,'claim_accepted');
- return ret(200,{job:{id:row.id,model:row.model,request:withOwnerChatPreference(request,await actionTicket(row.id)),lease_token:token,route:p,expires_at:expires}});
+ return ret(200,{job:{id:row.id,model:row.model,request:withOwnerChatPreference(request,request.image_attachment?null:await actionTicket(row.id)),lease_token:token,route:p,expires_at:expires}});
 }
 async function lease(db,b,now){
  if(!ID.test(b?.job_id||'')||!HASH.test(b?.lease_token||''))return null;
@@ -276,7 +284,14 @@ export async function finishHostedChat(db,b,now){
   await recordHostedChatTransition(db,now,'result_unconfirmed');return ret(409,{error:'chat_lease_expired'});
  }
  let statements=[];
+ let vision=null;try{const a=JSON.parse(j.request_body)?.image_attachment;if(a){
+   vision=await sql(db,'SELECT sha256,mime_type,width,height,bytes FROM hud_hosted_chat_vision_receipts WHERE job_id=?',j.id).first();
+   if(!vision||vision.sha256!==a.sha256||j.model!==VISION_ROUTE||j.provider!=='gemini'||j.actual_model!==VISION_ROUTE.split('/')[1])throw Error('vision_receipt_invalid');
+  }}catch{await recordHostedChatTransition(db,now,'result_unconfirmed');return ret(400,{error:'invalid_exact_receipt'});}
  if(b.state==='complete'){
+  if(vision?(b.vision_sha256!==vision.sha256||internalActionKind(b.output)):Object.hasOwn(b,'vision_sha256')){
+   await recordHostedChatTransition(db,now,'result_unconfirmed');return ret(400,{error:'invalid_exact_receipt'});
+  }
   if(b.requested_model!==j.model||b.provider!==j.provider||b.actual_model!==j.actual_model||
      !Number.isSafeInteger(b.tokens_input)||b.tokens_input<1||!Number.isSafeInteger(b.tokens_output)||b.tokens_output<1||
      b.cost_usd!==0||!RECEIPT.test(b.request_id||'')||typeof b.output!=='string'||!b.output.trim()||b.output.length>12000||!validBazaarResult(b,j.authorized_at,now))
@@ -284,6 +299,7 @@ export async function finishHostedChat(db,b,now){
   statements.push(sql(db,`UPDATE hud_hosted_chat_jobs SET state='complete',output=?,output_sha256=?,tokens_input=?,tokens_output=?,cost_usd=0,request_id=?,finished_at=?,request_body=NULL
    WHERE id=? AND lease_digest=? AND authorized_at=? AND lease_expires_at>? AND state='running'
    ${bazaarReceiptUnusedSql}`,b.output,await digest(b.output),b.tokens_input,b.tokens_output,b.request_id,now,j.id,j.lease_digest,j.authorized_at,now,...bazaarReceiptUnusedArgs(b)));
+  if(vision)statements.push(sql(db,`UPDATE hud_hosted_chat_vision_receipts SET verified_at=? WHERE job_id=? AND sha256=? AND verified_at IS NULL AND changes()=1`,now,j.id,vision.sha256));
   if(b.provider==='bazaarlink')statements.push(sql(db,`INSERT INTO hud_hosted_bazaarlink_receipts(receipt_sha256,kind,tokens_input,tokens_output,cost_usd,observed_at,recorded_at)
    SELECT ?,'chat',?,?,0,?,? WHERE changes()=1`,b.bazaar_receipt.receipt_sha256,b.tokens_input,b.tokens_output,b.bazaar_receipt.observed_at,now));
  }else{
@@ -295,7 +311,7 @@ export async function finishHostedChat(db,b,now){
     SELECT ?,?,?,? WHERE changes()=1 ON CONFLICT(connection_id) DO UPDATE SET cooldown_until=MAX(cooldown_until,excluded.cooldown_until)`,j.connection_id,j.model,j.provider,until));
    const a=await sql(db,`SELECT a.* FROM hud_hosted_chat_alternates a JOIN hud_hosted_chat_mailboxes m ON m.job_id=a.parent_job_id
     JOIN hud_hosted_chat_access s ON s.job_id=a.parent_job_id WHERE a.parent_job_id=? AND m.delivered_at IS NULL`,j.id).first();
-   if(a&&ID.test(a.child_job_id||'')&&ROUTE.test(a.alternate_model||'')&&a.alternate_model.split('/')[0]!==j.provider){
+   if(!vision&&a&&ID.test(a.child_job_id||'')&&ROUTE.test(a.alternate_model||'')&&a.alternate_model.split('/')[0]!==j.provider){
     const cat=await hostedChatCatalog(db,now);
     let request=null;try{const raw=JSON.parse(j.request_body);if(cat.online&&cat.models.includes(a.alternate_model)){request=parseHostedChatRequest(JSON.stringify({model:a.alternate_model,messages:raw.messages,context:false}),cat.models);if(raw.context_mode==='off')request.context_mode='off';}}catch{}
     if(request){
@@ -320,13 +336,13 @@ export async function finishHostedChat(db,b,now){
  }
  // Record a model-selected permitted action atomically with the actual
  // positive-token zero-cost chat decision, never from an unverified answer.
- const action=b.state==='complete'?parseHostedAction(b.output,await actionTicket(j.id)):null;
+ const action=b.state==='complete'&&!vision?parseHostedAction(b.output,await actionTicket(j.id)):null;
  if(action)statements.push(sql(db,`INSERT OR IGNORE INTO hud_hosted_chat_actions(job_id,output_sha256,kind,state,created_at)
  SELECT id,output_sha256,?,'pending',? FROM hud_hosted_chat_jobs WHERE id=? AND state='complete' AND output_sha256=?`,action.kind,now,j.id,await digest(b.output)));
- const malformed=b.state==='complete'&&!action?internalActionKind(b.output):null;
+ const malformed=b.state==='complete'&&!vision&&!action?internalActionKind(b.output):null;
  if(malformed)statements.push(sql(db,`INSERT OR IGNORE INTO hud_hosted_chat_actions(job_id,output_sha256,kind,state,created_at,finished_at,result_json)
  SELECT id,output_sha256,?,'failed',?,?,? FROM hud_hosted_chat_jobs WHERE id=? AND state='complete' AND output_sha256=?`,malformed,now,now,JSON.stringify({text:ACTION_NOT_EXECUTED}),j.id,await digest(b.output)));
- const result=await db.batch(statements),accepted=result[0]?.meta?.changes===1&&(b.provider!=='bazaarlink'||b.state!=='complete'||result[1]?.meta?.changes===1);
+ const result=await db.batch(statements),accepted=result[0]?.meta?.changes===1&&(b.provider!=='bazaarlink'||b.state!=='complete'||result[1]?.meta?.changes===1)&&(!vision||b.state!=='complete'||result[1]?.meta?.changes===1);
  if(accepted&&b.state==='complete')await recordHostedChatUsage(db,now,b);
  await recordHostedChatTransition(db,now,accepted?(b.state==='complete'?'result_complete':'result_failed'):'result_unconfirmed');
  return accepted?ret(200,{accepted:true,...(action?{action_pending:true}:{})}):ret(409,{error:'chat_lease_changed'});
@@ -336,7 +352,7 @@ export async function statusHostedChat(db,id,now,session){
  if(!ID.test(id))return ret(400,{error:'invalid_job_id'});
  // Polling is frequent. Read the exact session-bound row first, without
  // global maintenance writes. Scheduled/claim/intake cleanup still runs.
- const read=()=>sql(db,'SELECT state,model,provider,actual_model,output,output_sha256,tokens_input,tokens_output,cost_usd,request_id,error,created_at,started_at,authorized_at,lease_expires_at,finished_at,EXISTS(SELECT 1 FROM hud_hosted_chat_mailboxes m WHERE m.job_id=hud_hosted_chat_jobs.id AND m.delivered_at IS NULL) AS mailbox_pending,EXISTS(SELECT 1 FROM hud_hosted_chat_alternates a JOIN hud_hosted_chat_jobs c ON c.id=a.child_job_id WHERE a.parent_job_id=hud_hosted_chat_jobs.id) AS has_alternate FROM hud_hosted_chat_jobs WHERE id=? AND EXISTS(SELECT 1 FROM hud_hosted_chat_access WHERE job_id=? AND session_sha256=?)',id,id,session).first();
+ const read=()=>sql(db,'SELECT state,model,provider,actual_model,output,output_sha256,tokens_input,tokens_output,cost_usd,request_id,error,created_at,started_at,authorized_at,lease_expires_at,finished_at,EXISTS(SELECT 1 FROM hud_hosted_chat_mailboxes m WHERE m.job_id=hud_hosted_chat_jobs.id AND m.delivered_at IS NULL) AS mailbox_pending,EXISTS(SELECT 1 FROM hud_hosted_chat_alternates a JOIN hud_hosted_chat_jobs c ON c.id=a.child_job_id WHERE a.parent_job_id=hud_hosted_chat_jobs.id) AS has_alternate,EXISTS(SELECT 1 FROM hud_hosted_chat_vision_receipts v WHERE v.job_id=hud_hosted_chat_jobs.id) AS has_vision FROM hud_hosted_chat_jobs WHERE id=? AND EXISTS(SELECT 1 FROM hud_hosted_chat_access WHERE job_id=? AND session_sha256=?)',id,id,session).first();
  let j=await read();if(!j)return ret(404,{error:'job_not_found'});
  if((j.state==='queued'&&j.created_at<now-TTL)||(j.state==='running'&&Number.isSafeInteger(j.lease_expires_at)&&j.lease_expires_at<now)){
   // An authorization or completion may race this read. Only expire the
@@ -358,8 +374,13 @@ export async function statusHostedChat(db,id,now,session){
   if(next)return ret(200,{state:'redirected',requested_model:j.model,alternate_model:next.alternate_model,alternate_job_id:next.child_job_id,error:'chat_rate_limited'});
  }
  const completed=j.state==='complete';
- let action=null;
- if(completed&&internalActionKind(j.output)){
+ let action=null,vision=null;
+ if(completed&&j.has_vision){
+  const v=await sql(db,'SELECT sha256,mime_type,width,height,bytes,verified_at FROM hud_hosted_chat_vision_receipts WHERE job_id=?',id).first();
+  if(!v||v.verified_at!==j.finished_at||j.model!==VISION_ROUTE||j.provider!=='gemini')return ret(409,{error:'image_receipt_unconfirmed'});
+  vision={...v,route:VISION_ROUTE};
+ }
+ if(completed&&!vision&&internalActionKind(j.output)){
   const row=await sql(db,'SELECT kind,state,output_sha256,result_json FROM hud_hosted_chat_actions WHERE job_id=?',id).first();
   action=actionReceipt(row,id,j.output_sha256)||{job_id:id,kind:internalActionKind(j.output),state:'failed',source_sha256:j.output_sha256,result:{text:ACTION_NOT_EXECUTED}};
   if(action&&['pending','running'].includes(action.state))return ret(200,{state:'running',requested_model:j.model,action_pending:true});
@@ -369,7 +390,7 @@ export async function statusHostedChat(db,id,now,session){
  const timing=completed&&stamps.every(Number.isSafeInteger)&&stamps[0]>0&&stamps.every((v,i)=>i===0||v>=stamps[i-1])&&stamps[3]<=now&&stamps[3]-stamps[0]<=TTL+LEASE
   ?{queue_ms:stamps[1]-stamps[0],preflight_ms:stamps[2]-stamps[1],response_ms:stamps[3]-stamps[2]}:null;
  return ret(200,{state:j.state,requested_model:j.model,output:completed?j.output:null,error:j.error??null,
-  ...(completed?{actual_model:j.actual_model,provider:j.provider,tokens_input:j.tokens_input,tokens_output:j.tokens_output,cost_usd:j.cost_usd,request_id:j.request_id,output_sha256:j.output_sha256,model_attribution:'exact_hosted_receipt',...(action?{action_receipt:action}:{}),...(timing?{timing}:{})}:{})});
+  ...(completed?{actual_model:j.actual_model,provider:j.provider,tokens_input:j.tokens_input,tokens_output:j.tokens_output,cost_usd:j.cost_usd,request_id:j.request_id,output_sha256:j.output_sha256,model_attribution:'exact_hosted_receipt',...(action?{action_receipt:action}:{}),...(vision?{vision_receipt:vision}:{}),...(timing?{timing}:{})}:{})});
 }
 // A receipt ack is not an inference, cancellation, or read by another
 // viewer. Require the exact verified response digest and original browser.

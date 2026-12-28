@@ -94,7 +94,7 @@
   const AUTO_ROUTE='__rovor_smart_route__';
   const hostedJobId=id=>typeof id==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id);
   const exactRoute=id=>typeof id==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:/+@-]{0,199}$/.test(id);
-  async function verifyHostedReply(result,route){
+  async function verifyHostedReply(result,route,visionSha=null){
     if(result?.state!=='complete'||!exactRoute(route)||result.requested_model!==route||
       result.model_attribution!=='exact_hosted_receipt'||typeof result.provider!=='string'||typeof result.actual_model!=='string'||result.provider+'/'+result.actual_model!==route||
       !Number.isSafeInteger(result.tokens_input)||result.tokens_input<1||!Number.isSafeInteger(result.tokens_output)||result.tokens_output<1||
@@ -104,6 +104,8 @@
     if(hash!==result.output_sha256)throw Error('invalid_receipt');
     const t=result.timing,keys=['queue_ms','preflight_ms','response_ms'];
     const timing=t&&Object.keys(t).sort().join(',')==='preflight_ms,queue_ms,response_ms'&&keys.every(k=>Number.isSafeInteger(t[k])&&t[k]>=0)&&keys.reduce((n,k)=>n+t[k],0)<=210000?t:null;
+    const vision=result.vision_receipt;
+    if((visionSha||vision)&&(route!=='gemini/gemini-3.5-flash-lite'||!vision||!(/^[a-f0-9]{64}$/).test(vision.sha256||'')||visionSha&&vision.sha256!==visionSha||vision.mime_type!=='image/jpeg'||!Number.isSafeInteger(vision.bytes)||vision.bytes<1||vision.bytes>196608||![vision.width,vision.height].every(n=>Number.isSafeInteger(n)&&n>0&&n<=1280)||!Number.isSafeInteger(vision.verified_at)||vision.verified_at<=0||result.action_receipt!==undefined))throw Error('invalid_receipt');
     let workspaceAction=null;
     if(result.action_receipt!==undefined){
       const a=result.action_receipt,r=a?.result;
@@ -111,7 +113,7 @@
          !['complete','failed','uncertain'].includes(a.state)||typeof r?.text!=='string'||!r.text.trim()||r.text.length>600)throw Error('invalid_receipt');
       workspaceAction={kind:a.kind,state:a.state,text:r.text,...(typeof r.job_id==='string'&&/^gc-[a-z0-9-]{1,146}$/i.test(r.job_id)?{job_id:r.job_id}:{}),...(Number.isSafeInteger(r.next_at)&&r.next_at>0?{next_at:r.next_at}:{})};
     }
-    return {provider:result.provider,actual_model:result.actual_model,tokens_input:result.tokens_input,tokens_output:result.tokens_output,cost_usd:0,...(timing?{timing}:{}),...(workspaceAction?{workspace_action:workspaceAction}:{})};
+    return {provider:result.provider,actual_model:result.actual_model,tokens_input:result.tokens_input,tokens_output:result.tokens_output,cost_usd:0,...(timing?{timing}:{}),...(vision?{vision_receipt:vision}:{}),...(workspaceAction?{workspace_action:workspaceAction}:{})};
   }
   const hostedFailureText=error=>({
     user_cancelled:'Request cancelled before the cloud worker claimed it. No inference started.',
@@ -1112,7 +1114,7 @@
     let drafts=null;
     const rememberDraft=()=>drafts?.stage(currentId,input.value,sessions.map(s=>s.id));
     const flushDraft=()=>{rememberDraft();drafts?.flush();};
-    const restoreDraft=()=>{projectContext?.clearImage();if(drafts)input.value=drafts.get(currentId);};
+    const restoreDraft=()=>{if(drafts)input.value=drafts.get(currentId);projectContext?.clearImage();};
     window.ROVOR_HUD_CHAT.attachDraftStore=s=>{drafts=s;if(!busy&&!input.value)restoreDraft();updatePlan();};
     window.addEventListener('pagehide',flushDraft);
     const send=el('button',{type:'submit',textContent:'Send'});send.setAttribute('aria-label','Send');
@@ -1239,7 +1241,7 @@
         el('footer',{},teamRow,repoRow,routingNote,workforceDetails,ideaInbox,advanced,ideaFeedback,el('div',{className:'rvc-context-note',textContent:reviewHost?'Send shares your typed conversation with the selected model. An undelivered reply can be recovered on this browser for up to 24 hours. No files or HUD data are attached.':'Send asks a model; Save idea stores a draft for owner review only. No automatic GitHub writes or AI execution.'}),promptNotice,form)));
     let projectContext=null;
     if(reviewHost)void import('/ask-context.mjs').then(({mountContext})=>{
-      projectContext=mountContext({el,input,form,repoOptions,getHost:()=>workspaceHost,getThread:()=>currentId,limit:HOSTED_BODY_TARGET});
+      projectContext=mountContext({el,input,form,repoOptions,getHost:()=>workspaceHost,getThread:()=>currentId,limit:HOSTED_BODY_TARGET,onImageChange:()=>updatePlan()});
       if(workspaceHost)void projectContext.loadReference();
     }).catch(()=>{});
     panel.setAttribute('aria-label','ROVOR chat');
@@ -1521,7 +1523,7 @@
       // Older stored failures may contain an internal error code, not a user-facing explanation.
       if(reviewHost&&meta?.outcome==='failed'&&text==='No confirmed model reply: invalid_receipt')text='The model returned a response that ROVOR could not verify. No answer was accepted. Use Smart or select another available model for your next message.';
       const brief=meta?.outcome==='local_read'&&typeof meta.local_brief==='string'&&meta.local_brief.trim()&&meta.local_brief!==text?meta.local_brief:null;
-      const inner=el('div',{className:'rvc-message-body'});renderText(inner,brief||text);n.append(inner);
+      const inner=el('div',{className:'rvc-message-body'});if(cls==='rvc-user'&&meta?.image_attached===true)n.append(el('small',{className:'ask-evidence',textContent:'Image attached'}));renderText(inner,brief||text);n.append(inner);
       if(brief){const detail=el('details',{className:'rvc-private-reading'}),body=el('div',{className:'rvc-message-body'});renderText(body,text);detail.append(el('summary',{textContent:'Full reading'}),body);n.append(detail);}
       if(meta?.role==='assistant'&&meta.outcome==='local_read'){
         n.classList.add('rvc-work-message');
@@ -1767,7 +1769,7 @@
         if(result.requested_model!==item.model)throw Error('receipt_route_mismatch');
         if(result.state==='redirected'){const redirect=(await import('/chat-private-read-tools.mjs')).hostedSmartRedirect(item,result);if(!redirect)throw Error('invalid_receipt');updated={...item,...redirect};}
         else if(result.state==='complete'){
-          const verified=await verifyHostedReply(result,item.model);verifiedHash=result.output_sha256;
+          const verified=await verifyHostedReply(result,item.model,item.vision_sha256||null);verifiedHash=result.output_sha256;
           updated={...item,outcome:'complete',content:verified.workspace_action?.text||ownerReplyText(result.output),hosted_receipt:verified,recordedAt:Date.now()};
         }else if(result.state==='failed'){
           updated={...item,outcome:'failed',content:hostedFailureText(result.error),...(result.error==='chat_rate_limited'?{retryable_reason:'chat_rate_limited'}:{}),recordedAt:Date.now()};
@@ -2170,6 +2172,13 @@
         }
         return {routes:[],error:reviewHost?'Connecting to your available free models…':'Check model availability first.'};
       }
+      if(reviewHost&&projectContext?.hasImage()){
+        const route='gemini/gemini-3.5-flash-lite';
+        if(!projectContext.imageReady())return {routes:[],error:'Your image is still preparing.'};
+        if(sourceSelect.value!=='omniroute'||!currentHostedProof(lastHostedProof,route))return {routes:[],error:'The private Gemini vision route is unavailable. No image will be sent to another model.'};
+        const packed=packHostedConversation(history,message,route);
+        return packed.error?{routes:[],error:packed.error,promptError:true}:{routes:[route],reason:'Gemini vision · attached image only',vision:true,hostedMessages:packed.messages,omittedContext:packed.omitted,smartAlternate:null};
+      }
       if(reviewHost&&!select.value)return {routes:[],error:'Choose a hosted model to start a conversation.'};
       if(sourceSelect.value!=='omniroute')return {routes:Array.from(select.options).some(o=>!o.disabled&&o.value&&o.value===select.value)?[select.value]:[],reason:sourceSelect.value==='gemini'?'Google Gemini cloud · direct model, no Mac':sourceSelect.value==='groq'?'Groq cloud · direct model, no Mac':'Cloudflare AI · hosted model'};
       const retry=reviewHost&&select.value===AUTO_ROUTE&&retryDraft?.thread===currentId&&retryDraft.prompt===message&&history.at(-1)?.receipt===retryDraft.receipt;
@@ -2246,10 +2255,10 @@
     function updatePlan(){
       rememberDraft();
       if(planFrame!==null){cancelAnimationFrame(planFrame);planFrame=null;}
-      const action=resolvedIntent(input.value),put=(node,value)=>{if(node.textContent!==value)node.textContent=value;};
+      const action=projectContext?.hasImage()?null:resolvedIntent(input.value),put=(node,value)=>{if(node.textContent!==value)node.textContent=value;};
       put(send,reviewHost?'Send':action?.[1]||'Send');
       const note=panel.querySelector('.rvc-context-note');
-      if(reviewHost&&note)put(note,action?.[0]==='hud-control'?(action[2]?.kind==='model-choice'?'Select an eligible model for this conversation. No inference.':'This instruction uses your signed-in HUD control, not a model. Current state will be independently checked.'):action?.[0]==='usage-refresh'?'Refresh the existing hosted usage reading and verify the saved result. No model call.':action?.[0]==='web-tool'?'Run the existing bounded public website check; no model call.':action?.[0]==='work-artwork'?'Generate uses the existing Cloudflare Free artwork account and approved ROVOR mark. Public-safe prompts only.':action?.[0]==='memory'?'Private memory action · no model call.':action?.[0]==='project-create'?'Save a private project directly, without inference.':action?.[0]==='work-project'?'Assign only the public-safe task text and link its result to the private project.':action?.[0]==='work-evolve'?'Continue authorized business work or explicit HUD source improvements. No duplicate assignment.':action?.[0]==='source-status'?'Read the current saved source request. No model or new work.':action?.[0]==='typed-status'?'Read the original employee assignment. No model or new work.':action?.[0]==='grounded-read'?'Read workspace uses existing private HUD records. No model or external data transfer.':action?.[0]==='work-source'?'Repair queues a reviewed change to bounded public HUD source. It does not send a regular model chat.':action?.[0]==='work-edit'?'Send saves your requested visual change in the persistent source queue. The current exact HUD rule is pinned when ready.':action?.[0]==='work-text'?'Assign sends only your public-safe task text to the free workforce. No files or private data.':'Send shares the typed conversation and enabled project context with the selected model.');
+      if(reviewHost&&note)put(note,projectContext?.hasImage()?'Your actual image will be shared only with the approved Gemini vision route. No image is saved in chat history.':action?.[0]==='hud-control'?(action[2]?.kind==='model-choice'?'Select an eligible model for this conversation. No inference.':'This instruction uses your signed-in HUD control, not a model. Current state will be independently checked.'):action?.[0]==='usage-refresh'?'Refresh the existing hosted usage reading and verify the saved result. No model call.':action?.[0]==='web-tool'?'Run the existing bounded public website check; no model call.':action?.[0]==='work-artwork'?'Generate uses the existing Cloudflare Free artwork account and approved ROVOR mark. Public-safe prompts only.':action?.[0]==='memory'?'Private memory action · no model call.':action?.[0]==='project-create'?'Save a private project directly, without inference.':action?.[0]==='work-project'?'Assign only the public-safe task text and link its result to the private project.':action?.[0]==='work-evolve'?'Continue authorized business work or explicit HUD source improvements. No duplicate assignment.':action?.[0]==='source-status'?'Read the current saved source request. No model or new work.':action?.[0]==='typed-status'?'Read the original employee assignment. No model or new work.':action?.[0]==='grounded-read'?'Read workspace uses existing private HUD records. No model or external data transfer.':action?.[0]==='work-source'?'Repair queues a reviewed change to bounded public HUD source. It does not send a regular model chat.':action?.[0]==='work-edit'?'Send saves your requested visual change in the persistent source queue. The current exact HUD rule is pinned when ready.':action?.[0]==='work-text'?'Assign sends only your public-safe task text to the free workforce. No files or private data.':'Send shares the typed conversation and enabled project context with the selected model.');
       const plan=action?{routes:[]}:currentPlan();
       if(reviewHost){
         const auto=Array.from(select.options).find(o=>o.value===AUTO_ROUTE);
@@ -2413,13 +2422,13 @@
       }
       if(platform==='omniroute'&&plan.routes.length>1)return askBoth(text,plan);
       retryDraft=null;
-      const wasSmart=reviewHost&&select.value===AUTO_ROUTE;
+      const wasSmart=reviewHost&&select.value===AUTO_ROUTE&&!plan.vision;
       let prepareAfterFailure=false;
       let target=plan.routes[0];const attachedSource=reviewHost?'':repoSelect.value;
       let resolvedModel=target;
       const thread=sessions.find(s=>s.id===currentId);if(thread){thread.source=platform;thread.model=select.value||target;}
       if(!history.length)log.textContent='';else retireLastReplyActions();
-      const userMessage={role:'user',content:text};history.push(userMessage);add('rvc-user',text,userMessage);
+      const userMessage={role:'user',content:text,...(plan.vision?{image_attached:true}:{})};history.push(userMessage);add('rvc-user',text,userMessage);
       const active=sessions.find(s=>s.id===currentId);
       if(active?.title==='New conversation')active.title=text.replace(/\s+/g,' ').slice(0,55);
       save();drawSessions();
@@ -2430,9 +2439,9 @@
       const signal=controller.signal;
       try{
         const payload={model:target,context:false,messages:reviewHost?plan.hostedMessages:history.filter(conversationContext).slice(-5).map(m=>({role:m.role,content:(m.role==='assistant'?ownerReplyText(m.content):m.content).slice(0,5500)}))};
-        const contextSource=reviewHost&&platform==='omniroute'?await projectContext?.attachContext(payload,text):null;
+        const contextSource=reviewHost&&platform==='omniroute'&&!plan.vision?await projectContext?.attachContext(payload,text):null;
         if(contextSource)sourceCommit=contextSource.commit;
-        if(reviewHost&&platform==='omniroute')projectContext?.attachImage(payload);
+        if(plan.vision&&!projectContext?.attachImage(payload))throw Error('image_vision_route_required');
         if(attachedSource && platform==='omniroute')payload.repo_file=attachedSource;
         if(attachedSource && platform!=='omniroute'){
           // Explicit opt-in: the browser alone attaches a deployment-pinned
@@ -2489,7 +2498,7 @@
           }
           if(reviewHost){
             payload.client_request_id=crypto.randomUUID();payload.resume_reply=true;if(plan.smartAlternate)payload.smart_alternate=plan.smartAlternate;receiptPass=0;
-            savedPending={role:'assistant',platform:'omniroute',model:target,receipt:payload.client_request_id,resume_reply:true,smart_alternate:plan.smartAlternate||null,outcome:'pending',
+            savedPending={role:'assistant',platform:'omniroute',model:target,receipt:payload.client_request_id,resume_reply:true,smart_alternate:plan.smartAlternate||null,...(payload.image_attachment?{vision_sha256:payload.image_attachment.sha256}:{}),outcome:'pending',
               content:'Sending request · awaiting confirmation. The original receipt will be checked automatically.',submittedAt:Date.now(),recordedAt:Date.now()};
             history.push(savedPending);save();
           }
@@ -2518,7 +2527,7 @@
             if(result.state==='running'){pendingJob.phase='running';responsePhase('running');stop.textContent='Stop waiting';if(i%4===0)renderText(bubble,result.action_pending===true?'Executing the authorized workspace action…':(reviewHost?'Claimed by the cloud worker · waiting for actual model response':'Claimed by Mac · waiting for actual model response'));continue;}
             if(result.state==='complete'&&typeof result.output==='string'){
               if(result.requested_model!==target)throw Error('receipt_route_mismatch');
-              if(reviewHost){hostedReceipt=await verifyHostedReply(result,target);hostedOutputHash=result.output_sha256;}
+              if(reviewHost){hostedReceipt=await verifyHostedReply(result,target,payload.image_attachment?.sha256);hostedOutputHash=result.output_sha256;if(plan.vision)projectContext?.clearImage(payload.image_attachment.sha256);}
               recordReceipt(target,'complete',Date.now()-singleStarted);
               if(reviewHost)recordHostedTiming(target,hostedReceipt,pendingJob.id);
               reply=hostedReceipt?.workspace_action?.text||ownerReplyText(result.output);break;
@@ -2583,9 +2592,9 @@
           request_not_accepted:'The cloud worker did not accept this request. Check model availability before sending again.',
         };
         const unsent=reviewHost&&terminalReceipt&&!pendingJob&&!cancelConfirmed&&!signal.aborted;
-        const restored=unsent&&!input.value.trim();
-        if(unsent){userMessage.not_sent=true;if(restored){input.value=text;flushDraft();}}
-        const failureMessage=cancelConfirmed?messages.user_cancelled:(messages[e.message]|| (e.name==='AbortError'?messages.stopped_waiting:savedPending&&!terminalReceipt?'Connection interrupted. Recovering original request without resending.':('No confirmed model reply: '+(e.message||'unknown'))));
+        const restored=(unsent||plan.vision&&terminalReceipt)&&!input.value.trim();
+        if(unsent)userMessage.not_sent=true;if(restored){input.value=text;flushDraft();}
+        const failureMessage=plan.vision&&terminalReceipt?'No verified image analysis. Your image was not sent to an alternate model.':cancelConfirmed?messages.user_cancelled:(messages[e.message]|| (e.name==='AbortError'?messages.stopped_waiting:savedPending&&!terminalReceipt?'Connection interrupted. Recovering original request without resending.':('No confirmed model reply: '+(e.message||'unknown'))));
         const message=failureMessage+(restored?' Your original message is back in the composer. Edit it or press Send when ready.':unsent?' Your current unsent draft was preserved.':'');
         painter.cancel();
         paintChatLog(log,()=>renderText(bubble,message));bubble.parentElement.className='rvc-msg rvc-err';
@@ -2593,7 +2602,7 @@
         // Keep failures in local conversation history, but never send their
         // text to the next model as if it were an assistant answer.
         const failed={role:'assistant',content:message,platform,model:target,receipt:pendingJob?.id||savedPending?.receipt||null,
-          outcome:savedPending&&!terminalReceipt&&!cancelConfirmed?'pending':'failed',...(reviewHost&&terminalReceipt&&e.message==='chat_rate_limited'&&!cancelConfirmed&&hostedJobId(pendingJob?.id)?{retryable_reason:'chat_rate_limited'}:{}),recordedAt:Date.now()};
+          outcome:savedPending&&!terminalReceipt&&!cancelConfirmed?'pending':'failed',...(reviewHost&&!plan.vision&&terminalReceipt&&e.message==='chat_rate_limited'&&!cancelConfirmed&&hostedJobId(pendingJob?.id)?{retryable_reason:'chat_rate_limited'}:{}),recordedAt:Date.now()};
         if(savedPending)Object.assign(savedPending,failed);else history.push(failed);save();
         prepareAfterFailure=wasSmart&&!savedPending?.rerouted_from&&failed.retryable_reason==='chat_rate_limited';
         const finalMessage=savedPending||failed;
@@ -2987,13 +2996,13 @@
       stateLabel.textContent='Connecting to free models… your message will send when ready.';
       try{
         await load();
-        if(warmSend!==token||currentId!==token.thread||sourceSelect.value!==token.source||input.value!==text||localIntent(text)||busy||panel.dataset.open!=='true')return;
+        if(warmSend!==token||currentId!==token.thread||sourceSelect.value!==token.source||input.value!==text||(!projectContext?.hasImage()&&localIntent(text))||busy||panel.dataset.open!=='true')return;
         const plan=currentPlan(text);if(!ready||readySource!==token.source||plan.error||!plan.routes.length)return;
         warmSend=null;input.value='';flushDraft();void ask(text,plan);
       }finally{if(warmSend===token){warmSend=null;updatePlan();}}
     }
     form.onsubmit=e=>{e.preventDefault();const text=reviewHost?input.value:input.value.trim();if(!text.trim()||busy||choosingModel||warmSend)return;
-      const intent=resolvedIntent(text);
+      const intent=projectContext?.hasImage()?null:resolvedIntent(text);
       if(projectContext&&!projectContext.prepareImage(intent))return;
       if(intent){
         if(intent[0]==='memory-wait'){stateLabel.textContent='Memory is connecting. Nothing sent.';return;}

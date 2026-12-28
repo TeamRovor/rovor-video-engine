@@ -1,3 +1,4 @@
+import {VISION_BODY_MAX} from './hosted-chat-vision.mjs';
 import {EMPLOYEE_GATEWAY,employeeGateway} from './employee-portal-gateway.mjs';
 import {readProjectModelMemory,changeProjectModelMemory} from './project-model-memory.mjs';
 import {withHostedPublicBusinessReference} from './hosted-chat-public-reference.mjs';
@@ -531,8 +532,8 @@ async function continueAccess(request,env,now){
  return new Response(null,{status:204,headers});
 }
 
-async function boundedJSON(request) {
-  if (Number(request.headers.get('Content-Length') || 0) > LIMIT) fail();
+async function boundedJSON(request,max=LIMIT,accept=null) {
+  if (Number(request.headers.get('Content-Length') || 0) > max) fail();
   if (!request.body) fail();
   const reader = request.body.getReader();
   const chunks = []; let size = 0;
@@ -541,12 +542,13 @@ async function boundedJSON(request) {
       const {done, value} = await reader.read();
       if (done) break;
       size += value.byteLength;
-      if (size > LIMIT) { await reader.cancel(); fail(); }
+      if (size > max) { await reader.cancel(); fail(); }
       chunks.push(value);
     }
     const bytes = new Uint8Array(size); let offset = 0;
     for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
-    return JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes));
+    const value=JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes));
+    if(accept&&!accept(value,size))fail();return value;
   } finally { reader.releaseLock(); }
 }
 
@@ -1614,7 +1616,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
       }
       let result;
       if(url.pathname==='/api/hud/chat/submit'&&request.method==='POST'){
-        let data;try{data=await boundedJSON(request);}catch{
+        let data;try{data=await boundedJSON(request,VISION_BODY_MAX,(v,size)=>size<=LIMIT||v&&Object.hasOwn(v,'image_attachment'));}catch{
           await recordHostedChatTransition(env.DB,now,'submit_invalid');return response(400,{error:'invalid_chat'});
         }
         try{result=await enqueueHostedChat(env.DB,data,now,session);}

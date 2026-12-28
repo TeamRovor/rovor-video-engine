@@ -31,6 +31,7 @@ async function compactPublicMemory(env,request){
 export async function withHostedPublicBusinessReference(env,request,result){
  const job=result?.body?.job,q=job?.request,m=q?.messages;
  if(result?.status!==200||q?.context!==false||q.context_mode==='off'||q.repo_file!==undefined||!Array.isArray(m)||!m.length||m.length>30||m.at(-1)?.role!=='user')return result;
+ if(q.image_attachment!==undefined)return result;
  const prompt=m.at(-1).content;
  if(typeof prompt!=='string'||prompt.length>20000||decline.test(prompt)||projectContextDeclined(prompt)||secret.test(prompt))return result;
  try{

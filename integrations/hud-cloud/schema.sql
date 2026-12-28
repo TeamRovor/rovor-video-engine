@@ -1387,3 +1387,14 @@ CREATE TABLE IF NOT EXISTS hud_repo_worktrees (
  lease_sha256 TEXT, lease_expires_at INTEGER, expected_json TEXT, result_json TEXT,
  CHECK(length(scope_json)<=6000)
 );
+
+-- Content-free, session-bound proof of the actual attached image. The raw JPEG is only in the short-lived chat request and removed by completion/expiry.
+CREATE TABLE IF NOT EXISTS hud_hosted_chat_vision_receipts (
+ job_id TEXT PRIMARY KEY REFERENCES hud_hosted_chat_jobs(id) ON DELETE CASCADE,
+ sha256 TEXT NOT NULL CHECK(length(sha256)=64),
+ mime_type TEXT NOT NULL CHECK(mime_type='image/jpeg'),
+ width INTEGER NOT NULL CHECK(width BETWEEN 1 AND 1280),
+ height INTEGER NOT NULL CHECK(height BETWEEN 1 AND 1280),
+ bytes INTEGER NOT NULL CHECK(bytes BETWEEN 1 AND 196608),
+ verified_at INTEGER
+);
