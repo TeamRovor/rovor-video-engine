@@ -1538,3 +1538,11 @@ test('a workspace action renews only a definitely missing chat session, never re
  assert.deepEqual(calls[1][1],{workspace_action:true});assert.match(result.ownerText,/Walter is checking existing projects/);
  let count=0;const denied=await runAutonomyCommand('Work',async()=>{count++;return Response.json({error:'origin_denied'},{status:403});});assert(denied.error);assert.equal(count,1);
 });
+
+test('definitions and comparisons do not open private company records',()=>{
+ for(const q of ['What is a project brief?','What’s an employee handbook?','What is the difference between a task and a project?',
+  'What does a provider quota mean?', 'What is a file extension?'])assert.equal(groundedIntent(q),null,q);
+ assert.equal(groundedIntent('Show my projects').kind,'projects');
+ assert.equal(groundedIntent('What are our current projects?').kind,'projects');
+ assert.equal(groundedIntent('Who are our employees?').roster,true);
+});

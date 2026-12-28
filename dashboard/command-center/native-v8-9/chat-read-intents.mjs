@@ -66,6 +66,10 @@ export function groundedIntent(text,previous=null){
   // Restrict these to questions or read/list requests about real HUD data.
   // Generic coding/educational prompts (e.g. "how do I build a queue?")
   // remain regular chat.
+  // Definitions and comparisons are ordinary conversation. An incidental
+  // noun in "What is a project brief?" must not open the private ledger.
+  if(/^(?:what(?: is|['’]s) (?:a|an) |what(?: is|['’]s) the difference between |what does (?:a|an) .+ mean$|how (?:does|do) (?:a|an) )/.test(q)&&
+    !/\b(?:my|our|your|rovor|currently|right now|in this workspace)\b/.test(q))return null;
   // Asking for wording is ordinary conversation even when the copy mentions
   // real files, employees, projects or providers. Do not substitute a private
   // status report just because those nouns occur in the example.
