@@ -5,7 +5,7 @@ const mobile=matchMedia('(max-width:880px)');
 let raf=null,closed=0,width=0,keyboard=false;
 function sync(){
  raf=null;
- if(!mobile.matches){root.style.removeProperty('--employee-height');root.style.removeProperty('--employee-top');closed=0;width=0;keyboard=false;}
+ if(!mobile.matches){root.style.removeProperty('--employee-height');root.style.removeProperty('--employee-top');root.style.removeProperty('--employee-header-display');root.style.removeProperty('--employee-keyboard-inset');closed=0;width=0;keyboard=false;}
  else{
   if(vv&&Math.abs(vv.scale-1)>.02)return;
   const height=vv?.height||innerHeight,top=vv?.offsetTop||0;
@@ -17,6 +17,9 @@ function sync(){
   keyboard=(framed||keyboard)&&shrink>80;
   root.style.setProperty('--employee-height',height+'px');
   root.style.setProperty('--employee-top',Math.max(0,top)+'px');
+  // Reclaim only the outer entrance chrome; Safari owns the keyboard toolbar.
+  root.style.setProperty('--employee-header-display',keyboard?'none':'flex');
+  root.style.setProperty('--employee-keyboard-inset',keyboard?'env(safe-area-inset-top)':'0px');
  }
  frame.contentWindow?.postMessage({type,keyboard},employee);
 }
