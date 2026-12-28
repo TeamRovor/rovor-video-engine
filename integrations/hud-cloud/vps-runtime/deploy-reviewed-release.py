@@ -94,12 +94,18 @@ def graph_digest(root,entry):
             stack.append(p.parent/name)
     return result.hexdigest()
 def mount_source(container):
-    return command(['docker','inspect','--format','{{range .Mounts}}{{if eq .Destination "/app"}}{{.Source}}{{end}}{{end}}',container])
+    target='/app/omniroute-door.mjs' if container=='rovor-owner-owner-console-1' else '/app'
+    source=command(['docker','inspect','--format','{{range .Mounts}}{{if eq .Destination "'+target+'"}}{{.Source}}{{end}}{{end}}',container])
+    if not source: raise Fail('worker_mount_missing')
+    return str(Path(source).parent) if target.endswith('.mjs') else source
 def compose_update(service,release,backup):
     project='worker' if service=='worker' else 'owner'
     override=ROOT/(project+'-local-hud.override.yml')
     backup[service]=override.read_bytes()
-    override.write_text("services:\n  "+service+":\n    environment:\n      ROVOR_VPS_HUD_LOCAL: '1'\n    volumes:\n      - "+str(release/'integrations/hud-cloud')+":/app:ro\n")
+    source=release/'integrations/hud-cloud'
+    destination='/app'
+    if service=='owner-console': source=source/'omniroute-door.mjs';destination='/app/omniroute-door.mjs'
+    override.write_text("services:\n  "+service+":\n    environment:\n      ROVOR_VPS_HUD_LOCAL: '1'\n    volumes:\n      - "+str(source)+":"+destination+":ro\n")
     command(['docker','compose','-f',str(ROOT/(project+'-compose.yaml')),'-f',str(override),'config','-q'])
     command(['docker','compose','-f',str(ROOT/(project+'-compose.yaml')),'-f',str(override),'up','-d','--no-deps',service],timeout=90)
 def restore_compose(service,original):
