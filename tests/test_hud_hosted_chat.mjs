@@ -171,9 +171,9 @@ test('definitive chat rate limit durably blocks that account for employee and ch
  assert.equal((await claimHosted(f.env,{proofs:[proof]},NOW)).body.job,null);
  assert.equal((await claimHostedChat(f.DB,[],NOW)).body.job,null);
 });
-test('actual Railway loop with SQLite: explicit chat and employee queues both progress under sustained chat demand',async()=>{
+for(const local of [false,true])test('actual '+(local?'private VPS':'edge Railway')+' loop with SQLite: chat and employee queues both progress under sustained chat demand',async()=>{
  const f=await enrolled();let now=NOW,posts=0,auth=0,catalogReads=0,chatClaims=0,providerReads=0,bindDue=false;
- const cfg=readConfig({ROVOR_AUTO_BOOTSTRAP:'1',WORKER_CONSOLE_SECRET:'d'.repeat(64),WORKER_CONSOLE_ORIGIN:'https://fixture.up.railway.app',OMNIROUTE_MANAGEMENT_PASSWORD:'p'.repeat(64),ALLOWED_ROUTES:'policy',RAILWAY_SERVICE_ID:'fixture-service-123'});
+ const cfg=readConfig({ROVOR_AUTO_BOOTSTRAP:'1',WORKER_CONSOLE_SECRET:'d'.repeat(64),OMNIROUTE_MANAGEMENT_PASSWORD:'p'.repeat(64),ALLOWED_ROUTES:'policy',...(local?{WORKER_CONSOLE_ORIGIN:'https://omni.rovordigital.com',ROVOR_WORKER_INSTANCE_ID:'fixture-service-123',ROVOR_VPS_HUD_LOCAL:'1'}:{WORKER_CONSOLE_ORIGIN:'https://fixture.up.railway.app',RAILWAY_SERVICE_ID:'fixture-service-123'})});
  let allowedModels=[],allowedConnections=[],events=[];
  const send=async(url,o)=>{
   if(url.includes('/api/hud/hosted-worker/')){
@@ -206,7 +206,7 @@ test('actual Railway loop with SQLite: explicit chat and employee queues both pr
  };
  const worker=createWorker(cfg,{send,clock:()=>now,log:e=>events.push(e.event)});assert.equal((await worker.runOnce()).state,'idle');
  assert.equal((await hostedChatCatalog(f.DB,now)).online,true,'fresh verified models without browser demand');assert.equal(chatClaims,0,'no empty chat claim');assert.equal(worker.nextPollDelay(),10000);
- await readyHostedChat(f.DB,now);assert.equal((await worker.runOnce()).state,'idle');assert.equal(posts,0);assert.equal(chatClaims,0);for(let i=0;i<6;i++)assert.equal(worker.nextPollDelay(),3000);assert.equal(worker.nextPollDelay(),10000,'bounded visible-session burst');
+ await readyHostedChat(f.DB,now);assert.equal((await worker.runOnce()).state,'idle');assert.equal(posts,0);assert.equal(chatClaims,0);if(local){for(let i=0;i<60;i++)assert.equal(worker.nextPollDelay(),1000,'no obsolete edge budget on private VPS');}else{for(let i=0;i<6;i++)assert.equal(worker.nextPollDelay(),3000);assert.equal(worker.nextPollDelay(),10000,'bounded edge visible-session burst');}
  assert.equal((await hostedChatCatalog(f.DB,now)).online,true);const a=await enqueueHostedChat(f.DB,prompt,now,session);assert.equal(a.status,202);
  bindDue=true;const priorCatalog=catalogReads,priorProviders=providerReads;assert.equal((await worker.runOnce()).state,'chat_complete');assert.equal(posts,1);assert.equal(catalogReads,priorCatalog,'queued chat uses current catalog and still gets separate authorization');assert.equal(providerReads-priorProviders,1,'waiting chat uses the selected-route proof before unrelated Groq binding');
  assert.equal((await statusHostedChat(f.DB,a.body.job_id,now,session)).body.output,'Fixture response');
