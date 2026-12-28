@@ -658,8 +658,8 @@ test('fresh registered readiness reply renders selectable models without a secon
  }
 });
 
-test('native Ask AI uses authoritative pending count, avoids unfocused wakeups and refreshes on return',()=>{
- assert.match(src,/const count=data\.admission\?\.pending_reviews/);
+test('native Ask AI offers saved results rather than technical review, avoids unfocused wakeups and refreshes on return',()=>{
+ assert.match(src,/className:'rvc-review-link',href:'\/#workspace=files'/);assert.match(src,/reviewLink.textContent='OPEN RESULTS'/);assert.doesNotMatch(src,/const count=data\.admission\?\.pending_reviews/);
  assert.match(src,/!document\.hasFocus\(\)&&!window\.matchMedia\('\(pointer:coarse\)'\)\.matches/);
  assert.match(src,/window\.addEventListener\('focus',resumeVisibleChat\)/);assert.match(src,/window\.addEventListener\('pageshow',resumeVisibleChat\)/);assert.match(src,/document\.addEventListener\('visibilitychange',resumeVisibleChat\)/);
  assert.match(src,/payload\.confirm_send='selected_hosted_provider_v1'/);
@@ -859,8 +859,8 @@ test('private workspace reads use only existing same-origin read routes, truthfu
  const mike=await api.readGroundedWorkspace(groundedIntent('Mike, list your files'),fetcher,now,async()=>privateReadTools);
  assert.equal(mike.links[0].href,'/api/hud/workforce/artifact/gc-test/'+'a'.repeat(64));
 
- assert.match(result.text,/2 queued, 1 running or uncertain, 3 awaiting review/);
- assert.match(result.brief,/1 assignment is running or awaiting confirmation; 2 waiting. 3 results await review/);assert.equal(result.brief.split('\n').length,3);assert(result.brief.length<result.text.length/2);assert.doesNotMatch(result.brief,/configured|enabled providers|ROVOR Workspace|Attempts in the rolling day/);
+ assert.match(result.text,/2 queued, 1 running or uncertain\./);
+ assert.match(result.brief,/1 assignment is running or awaiting confirmation; 2 waiting\./);assert.equal(result.brief.split('\n').length,3);assert(result.brief.length<result.text.length/2);assert.doesNotMatch(result.brief,/configured|enabled providers|ROVOR Workspace|Attempts in the rolling day/);
  assert.match(jane.brief,/No recent recorded assignment for Jane/);assert.doesNotMatch(jane.brief,/Mike|7 \/ 24/);
  const focused=await api.readGroundedWorkspace(groundedIntent('Is Groq available?'),fetcher,now,async()=>privateReadTools);
  assert.match(focused.brief,/Groq: 2 selectable routes/);assert.doesNotMatch(focused.brief,/Gemini|configured providers/);
@@ -903,12 +903,16 @@ test('natural workforce inactivity diagnosis reuses actual writer, attempt reser
   admission:{source:'read_only_private_D1',observed_at:now,queued_jobs:0,running_or_uncertain:0,pending_reviews:0,pending_review_limit:4,rolling_day_attempts:26,rolling_day_limit:48,earliest_rolling_slot_at:null,background_attempt_limit:24,priority_reserve_active:true,priority_queued_jobs:0,background_queued_jobs:0,earliest_background_slot_at:next,source_requests_waiting:0,oldest_source_request_at:null,typed_requests_waiting:0,oldest_typed_request_at:null},items:[]};
  const calls=[],fetcher=async(path,opts)=>{calls.push([path,opts]);return Response.json(doc);};
  const result=await privateReadTools.readGroundedWorkspace(groundedIntent("Why are my workers not working?"),fetcher,now);
- assert.match(result.text,/Reviewed source waiting for publication/);assert.match(result.text,/next available writer slot/);assert.match(result.text,/22 attempts remain reserved/);assert.match(result.text,/Hosted worker contact is current/);
+ assert.match(result.text,/Change awaiting publication/);assert.match(result.text,/next available writer slot/);assert.match(result.text,/22 attempts remain reserved/);assert.match(result.text,/Hosted worker contact is current/);
  assert.equal(calls.length,1);assert(calls.every(([path,o])=>path==='/api/hud/workforce/status'&&o.method==='GET'&&o.credentials==='same-origin'&&!o.body));
  const stop=privateReadTools.groundedWork({...doc,enabled:false,recurring_execution_authorized:false},{diagnose:true},now);
  assert.match(stop,/Workforce paused/);assert.match(stop,/STOP is active/);assert.doesNotMatch(stop,/22 attempts remain reserved/);
  const unverified=privateReadTools.groundedWork({...doc,hosted_presence:null},{diagnose:true},now);
- assert.match(unverified,/Worker contact not current/);assert.doesNotMatch(unverified,/Reviewed source waiting for publication/);
+ assert.match(unverified,/Worker contact not current/);assert.doesNotMatch(unverified,/Change awaiting publication/);
+ const providerLimited={...doc,native_writer_budget:null,admission:{...doc.admission,provider_limited:true,rolling_day_attempts:960,rolling_day_limit:1000000,priority_reserve_active:false}};
+ const freeOnly=privateReadTools.groundedWork(providerLimited,{diagnose:true},now);
+ assert.match(freeOnly,/Attempts in the rolling day: 960 · governed by verified free provider availability/);
+ assert.doesNotMatch(freeOnly,/960 \/ 1000000|attempt limit reached|remain reserved/);
 });
 test('natural GitHub status reads one authenticated saved checkpoint and safely separates history from live deployment',async()=>{
  const start=src.indexOf('  function groundedIntent('),end=src.indexOf('  // Only currently advertised free-eligible routes',start);
@@ -1148,7 +1152,7 @@ test('lazy source receipt read checks all exact IDs in parallel without mutation
  const getter=async(path,o)=>{calls.push([path,o]);return Response.json(items.find(row=>path.endsWith(row.request_id)));};
  const result=await privateReadTools.readSourceStatuses(ids,getter);
  assert.match(result.text,/Change 1: HUD change deployed/);assert.match(result.text,/Change 2: Assigned to Mike/);
- assert.equal(result.links.length,3);assert.equal(calls.length,2);assert(calls.every(([p,o])=>p.startsWith('/api/hud/chat/source-request/')&&o.method==='GET'&&o.credentials==='same-origin'&&!o.body));
+ assert.deepEqual(result.links.map(x=>x.href),['/#workspace=work','/#workspace=overview']);assert.equal(calls.length,2);assert(calls.every(([p,o])=>p.startsWith('/api/hud/chat/source-request/')&&o.method==='GET'&&o.credentials==='same-origin'&&!o.body));
  await assert.rejects(()=>privateReadTools.readSourceStatuses([ids[0],ids[0]],getter),/request_status_unavailable/);assert.equal(calls.length,2);
  await assert.rejects(()=>privateReadTools.readSourceStatuses(ids,async path=>path.endsWith(ids[1])?Response.json({error:'denied'},{status:403}):Response.json(items[0])),/request_status_unavailable/);
 });

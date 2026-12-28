@@ -19,7 +19,8 @@ export async function runAutonomyCommand(text,fetcher=fetch){
  if(d.source!=='authorized_business_autonomy'||typeof d.project_present!=='boolean'&&d.project_present!==null||!['queued','already_working','project_created','waiting','no_current_project','partial','waiting_capacity'].includes(d.state)||![d.active_jobs,d.active_terminal,d.saved_project_results].every(known)||!Array.isArray(errors)||errors.length>16||errors.some(e=>!Object.hasOwn(diagnosticNames,e)))throw Error('business_autonomy_unconfirmed');
  const labels={queued:'A real project assignment or independent review is queued. The VPS will execute it without another instruction.',already_working:'The workforce is already doing real project or terminal work. No duplicate assignment was created.',project_created:'The actual private project has been created from verified work.',waiting:'The current project has no additional ready task at this moment; the existing authorized workforce continues.',no_current_project:'No current verified business project is available yet; no placeholder task was fabricated.',partial:'Some business steps could not be confirmed; other authorized steps continued.',waiting_capacity:'The next client delivery assignment is saved in the queue. The existing rolling inference allowance is full; no inference has started. The VPS will dispatch it when capacity and a verified free route are available.'};
  const amount=(n,singular,plural)=>n===null?plural+' unknown':n+' '+(n===1?singular:plural);
- const brief=d.state==='already_working'?'The workforce is already working.':d.state==='waiting_capacity'?'The next assignment is queued. It will start when the free inference allowance resets.':d.state==='queued'?'The next assignment is queued for the workforce.':d.state==='project_created'?'The project is saved.':d.state==='waiting'?'No additional assignment is ready yet.':d.state==='partial'?'Some work went ahead, but a few steps could not be verified.':'No verified business project is ready yet.';
+ const providerLimited=d.throughput?.provider_limited===true;
+ const brief=d.state==='already_working'?'The workforce is already working.':d.state==='waiting_capacity'?(providerLimited?'The next assignment is queued. It will start when a verified free provider is available.':'The next assignment is queued. It will start when the free inference allowance resets.'):d.state==='queued'?'The next assignment is queued for the workforce.':d.state==='project_created'?'The project is saved.':d.state==='waiting'?'No additional assignment is ready yet.':d.state==='partial'?'Some work went ahead, but a few steps could not be verified.':'No verified business project is ready yet.';
  const links=d.project_present?[{label:'Projects',href:'/#workspace=projects'}]:[];
  const actions=Array.isArray(d.project_actions)?d.project_actions.slice(0,4):[];
  const page=actions.find(a=>a?.action==='services'&&a.state==='verified');
@@ -32,11 +33,11 @@ export async function runAutonomyCommand(text,fetcher=fetch){
   .map(a=>names[a.action]+' is '+a.state.replaceAll('_',' ')+'. '+a.next_action).join('\n');
  const stats=d.throughput;
  let pressure='',activity='';
- if(stats&&[stats.attempts,stats.background_attempts,stats.saved_outputs,stats.executing,stats.queued,stats.uncertain].every(n=>Number.isSafeInteger(n)&&n>=0)&&stats.overall_limit===48&&stats.background_limit===24&&stats.background_attempts<=stats.attempts){
+ if(stats&&[stats.attempts,stats.background_attempts,stats.saved_outputs,stats.executing,stats.queued,stats.uncertain].every(n=>Number.isSafeInteger(n)&&n>=0)&&(stats.provider_limited===true||stats.overall_limit===48&&stats.background_limit===24)&&stats.background_attempts<=stats.attempts){
   activity='Workforce • '+stats.executing+' running, '+stats.queued+' queued, '+stats.uncertain+' unresolved.';
-  pressure='Last 24 hours • '+stats.saved_outputs+' saved free outputs. Application attempts '+stats.attempts+'/48 overall, '+stats.background_attempts+'/24 background.';
+  pressure='Last 24 hours • '+stats.saved_outputs+' saved free outputs. '+(providerLimited?stats.attempts+' total workforce attempts, '+stats.background_attempts+' background; governed by verified free provider availability.':'Application attempts '+stats.attempts+'/48 overall, '+stats.background_attempts+'/24 background.');
   const at=stats.overall_slot||stats.background_slot;
-  if(Number.isSafeInteger(at)&&at>stats.observed_at&&at<=stats.observed_at+86400001&&at<8640000000000000)
+  if(!providerLimited&&Number.isSafeInteger(at)&&at>stats.observed_at&&at<=stats.observed_at+86400001&&at<8640000000000000)
    pressure+=' Next '+(stats.overall_slot?'overall':'background')+' slot at '+new Date(at).toISOString().slice(0,19).replace('T',' ')+' UTC if no further attempts are made.';
  }
  const team=d.team_plan?.source==='reviewed_canonical_team_plan'&&Array.isArray(d.team_plan.assignments)?d.team_plan.assignments.filter(x=>x&&typeof x.employee==='string'&&typeof x.title==='string'&&x.title.length<=180&&['ready','queued','running','uncertain','needs_review','failed'].includes(x.state)).slice(0,8):[];
@@ -44,10 +45,10 @@ export async function runAutonomyCommand(text,fetcher=fetch){
  const progress=team.length?'\n'+teamLines.slice(0,3).join('\n')+(team.length>3?'\n'+(team.length-3)+' more planned assignments in the full reading.':''):summary?'\n'+summary:'';
 
  const lead=activity&&['already_working','waiting_capacity','waiting','queued'].includes(d.state)
-  ?activity+(d.state==='waiting_capacity'?' The application attempt limit is full.':''):brief;
+  ?activity+(d.state==='waiting_capacity'?(providerLimited?' Waiting for verified free provider availability.':' The application attempt limit is full.'):''):brief;
  const milestone=d.client_operations_state==='complete'&&!actions.length?' The client intake and delivery packet are saved.'
   :d.client_operations_state==='milestone_completed'?' A project milestone was saved.':'';
- const details=[activity?lead+'\n'+pressure:labels[d.state]];
+ const details=[activity?lead+'\n'+pressure:(d.state==='waiting_capacity'&&providerLimited?'The next client delivery assignment is saved in the queue. No model call has started; the VPS will dispatch when a verified free provider is available.':labels[d.state])];
  if(team.length)details.push('Verified canonical team assignments:',...teamLines);
  else if(summary)details.push(summary);
  const counts=[amount(d.saved_project_results,'project result with a saved receipt','project results with saved receipts')];
@@ -61,7 +62,7 @@ export async function runAutonomyCommand(text,fetcher=fetch){
  if(d.operations_project_present===true)details.push('Client Delivery Operations is available in Projects.');
  if(d.client_operations_adoption==='artifact_unverified')details.push('The saved client result could not be verified against its digest.');
  if(d.client_operations_adoption==='not_created')details.push('The client project admission did not produce a saved record.');
- if(d.client_operations_state==='result_needs_completion')details.push('The client file failed verification. Check the draft fields and packet before advancing.');
+ if(d.client_operations_state==='result_needs_completion')details.push('The client file failed verification. Internal correction is needed before delivery.');
  if(errors.length)details.push('Could not verify '+errors.map(e=>diagnosticNames[e]).join(', ')+'.');
  return {source:false,brief:lead+progress+milestone,text:details.join('\n'),links,queued:d.state==='queued'||d.state==='waiting_capacity'};
 }
@@ -108,7 +109,7 @@ export async function exportPacket(kind){
  const links=[{label:'Projects',href:'/#workspace=projects'}];
  try{
   const {receipt,bytes,filename}=await prepareProjectZip(kind);
-  return {receipt,links,brief:filename+' is ready for private review.',
+  return {receipt,links,brief:filename+' is ready to download.',
    text:filename+' · '+bytes.length+' bytes. Verified against the private project receipt. Nothing was sent or published.\nSHA-256 '+receipt.sha};
  }catch{return {text:'Could not verify the current ZIP. Check the project and retry the export.',unavailable:true,links};}
 }
