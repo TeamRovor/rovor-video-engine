@@ -1390,3 +1390,21 @@ test('nonempty clipped text never becomes a completed chat or employee deliverab
  headers.set('X-OmniRoute-Response-Cost','1');
  assert.equal(completionReceiptProblem(reply('stop'),headers,route),'zero_cost_not_attested');
 });
+
+test('connection-readiness review rejects guessed Moho command-line access or export formats',async()=>{
+ const {supervisorQualityRule}=await import('../integrations/hud-cloud/supervisor-quality.mjs');
+ const task='walter-continuation-'+'a'.repeat(40);
+ const rows=[
+  'check_item,tool,expected_capability,verification_method,observed_result,status,verified_by',
+  'Moho executable/version,Moho,Installed app identifies its version,Inspect application metadata,,,',
+  'Blender executable/version,Blender,Installed app identifies its version,Inspect bundle metadata,,,',
+  'Moho command/export interface,Moho,Determine supported render interface,Read installed edition vendor documentation,,,',
+  'Blender headless interface,Blender,Determine documented headless capability,Read the documented CLI arguments,,,',
+  'Authorized workspace paths,Both,Approved workspace only,Compare configured allowlist and accessible directory,,,',
+  'Render output retrieval,Both,Approved output location,Check explicit delivery destination configuration,,,'
+ ].join('\n');
+ assert.equal(supervisorQualityRule(task,rows),null);
+ assert.equal(supervisorQualityRule(task,rows.replace('Inspect application metadata','Run Moho --version')), 'template_structure');
+ assert.equal(supervisorQualityRule(task,rows.replace('Determine supported render interface','Supports FBX and OBJ CLI export')), 'template_structure');
+ assert.equal(supervisorQualityRule(task,rows.replace('Read installed edition vendor documentation','Execute an export now')), 'template_structure');
+});
