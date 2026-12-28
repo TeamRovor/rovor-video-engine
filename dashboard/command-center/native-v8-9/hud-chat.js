@@ -2683,7 +2683,7 @@
           }
           workforceList.append(item);
         }
-      }catch{workforceList.textContent='Private workforce status unavailable. No online inference is implied.';}
+      }catch{workforceList.textContent='Current workforce status unconfirmed. No activity is assumed.';}
     }
     workforceDetails.addEventListener('toggle',()=>{if(workforceDetails.open)void refreshCloudWorkforce();});
 
