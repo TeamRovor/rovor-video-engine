@@ -1,4 +1,4 @@
-import {mountProjectTerminalFiles} from './project-terminal-files.mjs';
+import {mountProjectTerminalFiles,projectZipIntent} from './project-terminal-files.mjs';
 /** Native private operator workspace. No secondary scheduler, inference trigger,
  *  credentials, arbitrary destinations, or simulated status. Existing private
  *  actions and validated authenticated readbacks are injected by the host. */
@@ -2773,7 +2773,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   try{if(kind==='website-link')return await runWebsitePathTool({checkWebsiteLink,inspectWebsite,path:intent?.path,mode:intent?.mode,signal:ctl.signal,now});const result=publicWebToolSummary(kind,await tool(ctl.signal),now());if(!result)throw Error('website_read_unconfirmed');return result;}
   finally{win.clearTimeout(timer);}
  }
- return {navigate,chatAction,setAppearance,readAppearance,runPublicWebsiteTool,refresh,updateUsage,getView:()=>current,destroy(){
+ return {navigate,chatAction,projectZipIntent,setAppearance,readAppearance,runPublicWebsiteTool,refresh,updateUsage,getView:()=>current,destroy(){
    destroyed=true;homeModels.clear();closeActions();revisions.clear();docLinks.clear();jobInspector.clear();resultCtrl?.abort();controlCtl?.abort();assignCtrl?.abort();assignCtrl=null;clearLiveRoutes();clearAdmission();clearDirectAllowance();providerPauseCtl?.abort();usageRefreshCtl?.abort();ownerCtl?.abort();ownerMutation?.abort();closeOwnerPreview();pendingOwnerFile=null;pendingOwnerText=null;reportCtl?.abort();toolFiles.clear();discoveryCtl?.abort();sourceCtl?.abort();leaveFocusedChat();pending?.abort();websiteController?.abort();websiteLink.clear();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);win.clearTimeout(conceptRequestTimer);clearConceptPreview();mediaTools.clear();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);win.removeEventListener('focus',visible);win.removeEventListener('popstate',followWorkspaceLocation);win.removeEventListener('hashchange',followWorkspaceLocation);win.removeEventListener('rovor:open-model-directory',openModelDirectory);root.remove();
  }};
 }

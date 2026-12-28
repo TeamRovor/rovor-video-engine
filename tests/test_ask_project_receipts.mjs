@@ -3,14 +3,13 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {prepareProjectZip} from '../dashboard/command-center/native-v8-9/chat-autonomy.mjs';
-import {mountProjectTerminalFiles} from '../dashboard/command-center/native-v8-9/project-terminal-files.mjs';
+import {mountProjectTerminalFiles,projectZipIntent as intent} from '../dashboard/command-center/native-v8-9/project-terminal-files.mjs';
 const chat=readFileSync(new URL('../dashboard/command-center/native-v8-9/hud-chat.js',import.meta.url),'utf8');
-const intent=Function('return '+chat.slice(chat.indexOf('function projectZipIntent'),chat.indexOf('function naturalProjectAction')))();
 test('only explicit packet requests dispatch',()=>{
  for(const s of ['Export our website project as a ZIP','Could you prepare the website packet?','Download my ROVOR website ZIP'])assert.equal(intent(s),'website');
  assert.equal(intent('Package our client delivery operations bundle'),'client');
  for(const s of ['Do not download our website ZIP','What is a website ZIP?','How can I export our website packet?','Export the website ZIP and publish it','Build a website','Show an example of a client packet'])assert.equal(intent(s),null);
- assert.match(chat,/project-zip.*submitProjectZip/);
+ assert.match(chat,/projectZipIntent.*work-evolve/);
 });
 const bytes=Buffer.from('504b0304'+'00'.repeat(30),'hex'),sha=createHash('sha256').update(bytes).digest('hex');
 function server({revision=2,hash=sha,status=200,wrong=false}={}){

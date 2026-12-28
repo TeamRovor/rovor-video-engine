@@ -59,3 +59,8 @@ export function mountProjectTerminalFiles({doc,make,linked}){
  }
  return {box,load,clear:()=>load([])};
 }
+
+export function projectZipIntent(text){
+    const m=/^(?:please |(?:can|could|would) you )*(?:export|package|download|zip|prepare|build|create|make) (?:me )?(?:(?:a|the|our|my) )?(?:private )?(?:rovor (?:digital )?)?(website|client delivery(?: operations)?) (?:project (?:as (?:a )?)?|delivery )?(?:zip(?: file)?|packet|bundle)(?: please)?[.!?]?$/i.exec(text.trim().replace(/\s+/g,' '));
+    return m?(/^website$/i.test(m[1])?'website':'client'):null;
+  }

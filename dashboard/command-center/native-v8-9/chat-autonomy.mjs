@@ -83,3 +83,28 @@ export async function prepareProjectZip(kind,previous=null,fetcher=fetch){
  if(previous&&previous.sha!==sha)throw Error('packet_changed');
  return {bytes,receipt:{kind,revision,sha},filename:'rovor-'+kind+'-r'+revision+'.zip'};
 }
+
+export function zipButton(n,el,ref){
+          const button=el('button',{type:'button',className:'rvc-copy',textContent:'Download verified ZIP'});
+          button.style.cssText='min-height:44px;max-width:100%;white-space:normal';
+          button.onclick=async()=>{
+            button.disabled=true;button.textContent='Checking ZIP…';
+            try{
+              const file=await prepareProjectZip(ref.kind,ref);
+              if(!button.isConnected)return;
+              const url=URL.createObjectURL(new Blob([file.bytes],{type:'application/zip'}));
+              const a=el('a',{href:url,download:file.filename});button.after(a);a.click();a.remove();
+              setTimeout(()=>URL.revokeObjectURL(url),60000);button.textContent='Download verified ZIP';
+            }catch(e){button.textContent=e.message==='packet_changed'?'Project changed. Request a fresh ZIP.':'Check ZIP again';}
+            finally{button.disabled=false;}
+          };n.append(button);
+        }
+
+export async function exportPacket(kind){
+ const links=[{label:'Projects',href:'/#workspace=projects'}];
+ try{
+  const {receipt,bytes,filename}=await prepareProjectZip(kind);
+  return {receipt,links,brief:filename+' is ready for private review.',
+   text:filename+' · '+bytes.length+' bytes. Verified against the private project receipt. Nothing was sent or published.\nSHA-256 '+receipt.sha};
+ }catch{return {text:'Could not verify the current ZIP. Check the project and retry the export.',unavailable:true,links};}
+}
