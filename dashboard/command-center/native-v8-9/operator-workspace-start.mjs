@@ -235,6 +235,11 @@ function start(){
   host.hidden=false;document.body.classList.add('rw-active','motion-off');
   window.ROVOR_OPERATOR_WORKSPACE=controller;
   try{organizeWorkspace(host)}catch{console.warn('Workspace sections unavailable')}
+  // The controller must exist before the first welcome is drawn.
+  if(!location.hash||location.hash==='#workspace=ai'){
+   if(!location.hash)try{history.replaceState(history.state,'',location.pathname+location.search+'#workspace=ai');}catch{}
+   controller.navigate('ai');
+  }
   disposeViewport=installChatViewport(host,panel);
   const release=document.querySelector('script[src="/operator-workspace-start.mjs"]')?.dataset.rovorRelease;
   watchHudRelease(document,window,release,controller);
@@ -359,7 +364,7 @@ function mountOrbit(root,home){
  function tick(){
   clearTimeout(timer);if(document.hidden||!stage.isConnected)return;
   const now=new Date();
-  greeting.textContent='Good '+(now.getHours()<12?'morning':now.getHours()<18?'afternoon':'evening')+'.';
+  greeting.textContent='Workspace';
   hours.textContent=(now.getHours()%12||12)+':'+String(now.getMinutes()).padStart(2,'0');
   period.textContent=now.getHours()<12?'AM':'PM';date.textContent=calendar.format(now);clock.dateTime=now.toISOString();
   timer=setTimeout(tick,60010-now.getSeconds()*1000-now.getMilliseconds());
@@ -367,7 +372,7 @@ function mountOrbit(root,home){
  const greeting=make('div','studio-greeting');
  const stamp=make('div','studio-stamp');stamp.append(date,clock);
  launch.replaceChildren(stamp,greeting,ask);stage.replaceChildren(visual,launch,counts);
- const title=home.querySelector('.rw-command h2');if(title)title.textContent='Launchpad';
+ const title=home.querySelector('.rw-command h2');if(title)title.textContent='Shortcuts';
  const nav=root.querySelector('.rw-nav');
  const compact=make('button','orbit-collapse','‹');compact.type='button';
  function resizeRail(value){root.classList.toggle('orbit-mini',value);compact.textContent=value?'›':'‹';compact.setAttribute('aria-expanded',String(!value));compact.setAttribute('aria-label',value?'Expand sidebar':'Collapse sidebar')}

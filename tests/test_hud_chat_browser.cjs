@@ -540,7 +540,7 @@ async function main(){
     const mobile=width<900;
     await cmd('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile});
     await cmd('Emulation.setTouchEmulationEnabled',{enabled:mobile});
-    await cmd('Page.navigate',{url:origin+'/?workspaceFixture=1'});
+    await cmd('Page.navigate',{url:origin+'/?workspaceFixture=1&width='+width+'#workspace=overview'});
     await waitFor(()=>evaluate('return document.body.classList.contains("rw-active") && document.querySelector(".rw-ledger-state")?.textContent.includes("STOP active")'),'native workspace ledger '+width);
     await waitFor(()=>evaluate('return document.querySelector(".rw-toolbar-status")?.textContent.includes("1/9")'),'hosted source '+width);
     assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),"overview");
@@ -1885,7 +1885,7 @@ async function main(){
   // only the newly typed conversation, exact model and consent marker.
   await cmd('Page.navigate',{url:origin+'/?workspaceFixture=1'});
   await waitFor(()=>evaluate('return !!window.ROVOR_OPERATOR_WORKSPACE'),'native workspace for explicit send');
-  await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("ai");return true');
+  await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="ai"&&!!document.querySelector(".rvc-main form")'),'direct entry opens conversation');
   await waitFor(()=>evaluate('return Array.from(document.querySelectorAll("#rvc-model option")).some(o=>o.value==="openrouter/example:free")'),'native hosted catalog ready');
   await evaluate('document.querySelector("#rvc .rvc-quick-new").click();return true');
   await waitFor(()=>evaluate('return Array.from(document.querySelectorAll("#rvc-model option")).some(o=>o.value==="openrouter/example:free")'),'new native conversation catalog');

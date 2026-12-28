@@ -815,7 +815,7 @@ function terminalReceipt(r){
   if(archived&&r.preview_url==='/api/hud/tools/terminal-preview/'+r.task_id+'/'+r.artifact_sha256)links.unshift({label:'Open preview',href:r.preview_url});
  }
  const complete=r.state==='complete',ended=['complete','failed','expired'].includes(r.state);
- return {task_id:r.task_id,terminal:ended,unavailable:r.state==='uncertain',links,
+ return {phase:r.state,task_id:r.task_id,terminal:ended,unavailable:r.state==='uncertain',links,
   text:(employee?r.employee+' · ':'')+name+': '+(complete?(r.archive_url?'The verified ZIP is saved in private HUD storage.':'Download the verified ZIP generated in the hosted terminal sandbox.')+(employee?' Nothing was published; the actual Groq tool call cost $0.':' Nothing was published; no AI inference was used.'):r.state==='expired'?'The recorded GitHub artifact has expired.':r.state==='failed'?'The fixed task did not deliver an artifact.':r.state==='uncertain'?'Dispatch or artifact confirmation is pending; nothing was retried.':employee?(r.inference_used?'The employee’s verified native tool call cost $0. Awaiting the actual sandbox artifact.':'Employee assignment is queued for the verified free Groq tool call. No model response yet.'):'The terminal request is recorded. The cloud runner will create the ZIP; you can close the HUD. No inference is used.')};
 }
 // Verified editable Python files use the same normal authenticated chat flow.
@@ -825,7 +825,7 @@ function pythonReceipt(r){
  if(r.inference_used&&(r.provider!=='groq'||r.cost_usd!==0||!Number.isSafeInteger(r.tokens_input)||r.tokens_input<1||!Number.isSafeInteger(r.tokens_output)||r.tokens_output<1||!artHash.test(r.tool_call_sha256||'')))throw Error('python_usage_invalid');
  const complete=r.state==='complete',links=[];
  if(complete){if(!r.inference_used||!artHash.test(r.artifact_sha256||'')||!artHash.test(r.code_sha256||'')||!Number.isSafeInteger(r.artifact_bytes)||r.artifact_bytes<1||r.artifact_bytes>22000||r.artifact_url!=='/api/hud/tools/python-file/'+id+'/'+r.artifact_sha256)throw Error('python_artifact_invalid');if(kind==='html'&&r.preview_url!==undefined){if(r.preview_url!=='/api/hud/tools/python-preview/'+id+'/'+r.artifact_sha256)throw Error('python_preview_invalid');links.push({label:'Open private preview',href:r.preview_url});}links.push({label:'Download editable '+kind.toUpperCase(),href:r.artifact_url});}
- return {task_id:'py-'+id,artifact_type:kind,terminal:complete||r.state==='failed'||r.state==='uncertain',unavailable:r.state==='uncertain'||r.state==='failed',links,text:employee+' · '+(kind==='html'?'Page draft':kind.toUpperCase())+': '+(complete?(kind==='html'?'Private draft saved. Open the preview or download the editable file. $0; not published.':'The actual Python sandbox created a verified editable file. Download it or open Files. The Groq tool call cost $0; nothing was published.'):r.state==='failed'?'No verified file was created.':r.state==='uncertain'?'The original run is unconfirmed. No blind retry was sent.':r.inference_used?(kind==='html'?'Creating the private draft.':'The $0 native Python tool call is recorded. The isolated VPS is creating the file.'):(kind==='html'?'Queued to build your private page.':'The public-safe task is queued for the verified free model and sandbox.'))};
+ return {phase:r.state,task_id:'py-'+id,artifact_type:kind,terminal:complete||r.state==='failed'||r.state==='uncertain',unavailable:r.state==='uncertain'||r.state==='failed',links,text:employee+' · '+(kind==='html'?'Page draft':kind.toUpperCase())+': '+(complete?(kind==='html'?'Private draft saved. Open the preview or download the editable file. $0; not published.':'The actual Python sandbox created a verified editable file. Download it or open Files. The Groq tool call cost $0; nothing was published.'):r.state==='failed'?'No verified file was created.':r.state==='uncertain'?'The original run is unconfirmed. No blind retry was sent.':r.inference_used?(kind==='html'?'Creating the private draft.':'The $0 native Python tool call is recorded. The isolated VPS is creating the file.'):(kind==='html'?'Queued to build your private page.':'The public-safe task is queued for the verified free model and sandbox.'))};
 }
 async function requestPython(op,fetcher){
  let brief=String(op.brief||'').trim(),project;
@@ -869,7 +869,17 @@ export async function runPublicTerminal(operation,fetcher=fetch){
 }
 export async function pollPublicTerminal(id,visible,confirmed,fetcher=fetch,delay=ms=>new Promise(r=>setTimeout(r,ms))){
  const python=/^py-[a-f0-9]{32}$/.test(id||'');if(!python&&!terminalId.test(id||''))return;
- for(let i=0;i<12;i++){await delay(12000);if(!visible())return;
-  try{const receipt=await readPublicTerminal(id,fetcher);if(receipt.terminal){confirmed(receipt);return;}}catch{}
+ let previous='';
+ // Bound reads and preserve the long-job window. A visibility change never
+ // authorizes a second POST or a different task.
+ for(const interval of [900,1600,3000,5000,8000,12000,14000,16000,18000,20000,22000,24000]){
+  await delay(interval);if(!visible())return;
+  try{
+   const receipt=await readPublicTerminal(id,fetcher);if(!visible())return;
+   const signature=receipt.phase+'|'+receipt.text;
+   if(signature!==previous)confirmed(receipt);
+   if(receipt.terminal)return;
+   previous=signature;
+  }catch{}
  }
 }
