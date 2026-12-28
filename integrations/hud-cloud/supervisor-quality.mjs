@@ -84,6 +84,16 @@ export function supervisorQualityRule(taskId,artifact){
     keys.add(name);
    }
    if(schema.checks&&schema.checks.some(pattern=>![...keys].some(name=>pattern.test(name))))return 'template_structure';
+   if(schema.title==='Moho and Blender connection readiness checklist'){
+    const at=k=>header.indexOf(k),val=(r,k)=>(r[at(k)]||'').trim();
+    const mohoVersion=rows.find(r=>/moho.*(?:executable|version)|(?:executable|version).*moho/i.test(val(r,'check_item')));
+    const mohoExport=rows.find(r=>/moho.*(?:command|export)|(?:command|export).*moho/i.test(val(r,'check_item')));
+    // Installation evidence is not an executed CLI; supported export
+    // formats and exact command flags depend on the installed edition.
+    if(!mohoVersion||!mohoExport||!/(?:bundle|plist|application metadata|installed app|about dialog)/i.test(val(mohoVersion,'verification_method'))||
+      !/(?:vendor|manual|documentation|documented)/i.test(val(mohoExport,'verification_method'))||
+      [mohoVersion,mohoExport].some(r=>/(?:--version|\bFBX\b|\bOBJ\b)/i.test(val(r,'expected_capability')+' '+val(r,'verification_method'))))return 'template_structure';
+   }
   }
   const taskSummary=['task_id','title','status','description'].every(k=>header.includes(k));
   return taskSummary||rows.length<6||header.length<4||rows.some(r=>r.length!==header.length)||(!schema&&new Set(rows.map(r=>r[0]?.trim()).filter(Boolean)).size<6)?'template_structure':null;
