@@ -22,7 +22,7 @@ async function query(sql,params,mode){
   return r.results||[];
  }catch(e){console.log(JSON.stringify({step:i,mode,error:safeError(e.message)}));throw e;}
 }
-const DB={prepare(sql){let params=[];const s={bind(...p){params=p;return s},first:async()=>(await query(sql,params,'read'))[0]||null,all:async()=>({results:await query(sql,params,'read')}),run:async()=>{await query(sql,params,'explain');return {meta:{changes:0}}}};return s;},async batch(stmts){const out=[];for(const s of stmts)out.push(await s.run());return out;}};
+const DB={prepare(sql){let params=[];const s={bind(...p){params=p;return s},first:async()=>(await query(sql,params,'read'))[0]||null,all:async()=>({results:await query(sql,params,'read')}),run:async()=>{await query(sql,params,'explain');const claim=/^UPDATE hud_cloud_workforce_jobs SET state='running',started_at=\?\s+WHERE (.+)$/s.exec(sql);if(claim){const rows=await query('SELECT COUNT(*) AS eligible FROM hud_cloud_workforce_jobs WHERE '+claim[1],params.slice(1),'read');console.log(JSON.stringify({claim_predicate_matches:rows[0]?.eligible??null}));}return {meta:{changes:0}}}};return s;},async batch(stmts){const out=[];for(const s of stmts)out.push(await s.run());return out;}};
 const b=await DB.prepare('SELECT connection_id,marker FROM hud_hosted_groq_binding WHERE id=1').first();
 if(!b||!(/^[A-Za-z0-9_-]{1,128}$/.test(b.connection_id)&&/^[a-f0-9]{64}$/.test(b.marker)))throw Error('groq_binding_unavailable');
 const now=Date.now(),route={route:'groq/openai/gpt-oss-20b',provider:'groq',actual_model:'openai/gpt-oss-20b',connection_id:b.connection_id,connection_key_marker_sha256:b.marker,hard_zero_cost:true,production_terms_verified:true,restricted_connection:true,no_fallback:true};
