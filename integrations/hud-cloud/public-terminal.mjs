@@ -52,6 +52,25 @@ const businessRecipes=Object.freeze([
  {operation:'brand_motion_clip',ready:brandCompleteSql},
  {operation:'brand_raster_kit',ready:motionCompleteSql}
 ]);
+// An independently verified creative project gap: two genuinely generated
+// scene packages already exist. A third distinct editorial environment is
+// useful for future title cards and product work. This is a closed, one-time
+// deterministic build, not a repeating provider prompt.
+const creativeProjectId='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1';
+const creativeSaved=profile=>`EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v4 t
+ JOIN hud_public_terminal_archives_v4 a ON a.task_id=t.id AND a.artifact_id=t.artifact_id AND a.sha256=substr(t.artifact_digest,8) AND a.bytes=t.artifact_bytes AND a.state='saved'
+ JOIN hud_project_terminal_links_v4 l ON l.task_id=t.id AND l.sha256=a.sha256 AND l.project_id='${creativeProjectId}'
+ WHERE t.operation='blender_studio_scene' AND t.state='complete' AND t.run_id>0 AND t.artifact_id>0 AND t.artifact_bytes>10000
+ AND ${profileSql('t')}='${profile}')`;
+const creativeScopeSql=`EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at>?)
+ AND EXISTS(SELECT 1 FROM hud_project_revisions p WHERE p.id='${creativeProjectId}' AND p.stage='active' AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id))
+ AND ${creativeSaved('orbital')} AND ${creativeSaved('product_pedestal')}
+ AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain'))
+ AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_jobs WHERE state IN ('queued','running','uncertain'))
+ AND NOT EXISTS(SELECT 1 FROM hud_pending_typed_work WHERE state='waiting')
+ AND NOT EXISTS(SELECT 1 FROM hud_direct_source_requests WHERE state='waiting')`;
+const creativeMissingSql="NOT EXISTS(SELECT 1 FROM hud_blender_scene_profiles WHERE profile='editorial_tunnel')";
+const creativeScope=async(db,now)=>!!await db.prepare('SELECT 1 WHERE '+creativeScopeSql).bind(now).first();
 const predecessorSql=operation=>' AND '+(businessRecipes.find(r=>r.operation===operation)?.ready||'0');
 const activeBusinessProject=async(db,now,operation)=>!!await db.prepare('SELECT 1 WHERE '+activeBusinessProjectSql+predecessorSql(operation)).bind(now).first();
 const withArchive=`SELECT t.*,${profileSql('t')} AS scene_profile,a.saved_at AS archive_saved_at,a.attempts AS archive_attempts,a.state AS archive_state,d.stage AS archive_stage FROM hud_public_terminal_tasks_v4 t
@@ -106,7 +125,8 @@ const linkedTerminalSql=`EXISTS(SELECT 1 FROM hud_native_terminal_requests_v2 n 
  WHERE n.id=? AND n.operation=? AND ${profileSql('n')}=? AND j.output_sha256=? AND n.expires_at>? AND z.expires_at>? AND j.state='needs_review' AND j.error_code='native_tool_call_recorded' AND j.human_review='not_recorded'
  AND u.provider='groq' AND u.requested_model='groq/openai/gpt-oss-20b' AND u.actual_model='openai/gpt-oss-20b' AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0 AND u.recorded_at=j.finished_at AND c.authorized_at>0 AND c.authorized_at<=j.finished_at)`;
 export async function startPublicTerminalTask(env,body,now=Date.now(),send=fetch,autonomous=false,linked=null){
- if(autonomous&&!businessRecipes.some(r=>r.operation===body?.operation))return fail(400,'terminal_invalid_operation');
+ const creative=autonomous&&body?.operation===BLENDER&&body?.profile==='editorial_tunnel';
+ if(autonomous&&!creative&&!businessRecipes.some(r=>r.operation===body?.operation))return fail(400,'terminal_invalid_operation');
  if(!validNow(now)||!body||typeof body!=='object'||Array.isArray(body)||
    !['operation','operation,profile'].includes(Object.keys(body).sort().join(','))||!validOperation(body.operation)||!validTerminalProfile(body))return fail(400,'terminal_invalid_operation');
  if(!configured(env))return fail(503,'terminal_github_not_configured');
@@ -124,10 +144,10 @@ export async function startPublicTerminalTask(env,body,now=Date.now(),send=fetch
    SELECT ?,?,'dispatching',?,? WHERE EXISTS(SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1)
    AND NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v4 t WHERE operation=? AND ${profileSql('t')}=? AND created_at>=?)
    AND NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v4 WHERE state IN ('dispatching','submitted','running','uncertain') AND created_at>=?)
-   AND (SELECT COUNT(*) FROM hud_public_terminal_tasks_v4 WHERE created_at>=?)<${linked?3:2}
+   ${creative?'':`AND (SELECT COUNT(*) FROM hud_public_terminal_tasks_v4 WHERE created_at>=?)<${linked?3:2}`}
    ${linked?" AND ((SELECT COUNT(*) FROM hud_public_terminal_tasks_v4 WHERE created_at>=?)<2 OR NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v4 t JOIN hud_native_terminal_requests_v2 n ON n.id=t.id WHERE t.created_at>=?)) AND "+linkedTerminalSql:''}
-   ${autonomous?' AND '+activeBusinessProjectSql+" AND NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v4 WHERE operation=?)"+predecessorSql(operation):''} RETURNING id`)
-   .bind(id,operation,now,now,operation,profile,now-DAY,now-DAY,now-DAY,...(linked?[now-DAY,now-DAY]:[]),...linkArgs,...(autonomous?[now,operation]:[]));
+   ${creative?' AND '+creativeScopeSql+' AND '+creativeMissingSql:autonomous?' AND '+activeBusinessProjectSql+" AND NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v4 WHERE operation=?)"+predecessorSql(operation):''} RETURNING id`)
+   .bind(id,operation,now,now,operation,profile,now-DAY,now-DAY,...(creative?[]:[now-DAY]),...(linked?[now-DAY,now-DAY]:[]),...linkArgs,...(creative?[now]:autonomous?[now,operation]:[]));
   let reserved;
   if(publicProfile(profile)&&!linked){
    const result=await db.batch([reservationStatement,db.prepare(`INSERT INTO hud_blender_scene_profiles(id,profile)
@@ -150,7 +170,7 @@ export async function startPublicTerminalTask(env,body,now=Date.now(),send=fetch
    await updateClaim(db,id,'failed',now,'terminal_repository_not_public_ready');
    return result(409,receipt(await getRow(db,id),now));
   }
-  if(!await gate(db)||autonomous&&!await activeBusinessProject(db,now,operation)||linked&&!await db.prepare('SELECT 1 WHERE '+linkedTerminalSql).bind(...linkArgs).first()){
+  if(!await gate(db)||creative&&!await creativeScope(db,now)||autonomous&&!creative&&!await activeBusinessProject(db,now,operation)||linked&&!await db.prepare('SELECT 1 WHERE '+linkedTerminalSql).bind(...linkArgs).first()){
    await updateClaim(db,id,'failed',now,'terminal_stopped_before_dispatch');
    return result(409,receipt(await getRow(db,id),now));
   }
@@ -262,5 +282,9 @@ export async function maintainPublicTerminalTasks(env,now=Date.now(),send=fetch)
  if(!await gate(db))return;
  const candidates=businessRecipes.map(r=>"WHEN ("+r.ready+") AND NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v4 WHERE operation='"+r.operation+"') THEN '"+r.operation+"'").join('\n');
  const next=await db.prepare("SELECT CASE "+candidates+" ELSE NULL END AS operation WHERE "+activeBusinessProjectSql).bind(now).first();
- if(next?.operation)await startPublicTerminalTask(env,{operation:next.operation},now,send,true);
+ if(next?.operation){await startPublicTerminalTask(env,{operation:next.operation},now,send,true);return;}
+ // Standard public runner and manifest-only data, no inference. Prior
+ // attempts are retained, including uncertain or failed ones; never replay.
+ const gap=await db.prepare('SELECT 1 WHERE '+creativeScopeSql+' AND '+creativeMissingSql).bind(now).first();
+ if(gap)await startPublicTerminalTask(env,{operation:BLENDER,profile:'editorial_tunnel'},now,send,true);
 }
