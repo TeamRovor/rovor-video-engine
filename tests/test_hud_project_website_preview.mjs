@@ -180,3 +180,24 @@ test('project card shows an actual review reason without treating it as publicat
  assert(card.children.some(x=>x.text==='Independent copy review not verified'));
  assert(!card.children.some(x=>x.text==='The offer is clear.'));
 });
+
+test('original portfolio accepts just the fixed four studies and renders inert image-only editable HTML',async()=>{
+ const {parsePortfolioCopy,renderPortfolio,PORTFOLIO_JOB}=await import('../integrations/hud-cloud/project-portfolio-preview.mjs');
+ const p={headline:'Original studio studies for creative production',intro:'Explore an original collection of product design, visual environments and layered compositing studies developed as internal creative production experiments, not client work.',closing:'Discuss a creative project',entries:[
+  {id:'orbital',title:'Orbital forms',caption:'Brushed titanium and ice cyan shapes frame a porcelain core against a dark studio base.',alt:'Metal rings and a porcelain sphere above a dark circular stage.'},
+  {id:'product_pedestal',title:'Warm product study',caption:'A limestone and ivory stage supports an unbranded product proxy with champagne metal accents.',alt:'Graphite cylinder on a warm architectural product pedestal.'},
+  {id:'editorial_tunnel',title:'Editorial tunnel',caption:'Petrol architectural frames and subtle amber edges establish a quiet central product stage.',alt:'Repeated deep blue green frames with narrow warm lights.'},
+  {id:'product_composite_handoff',title:'Compositing study',caption:'Three numbered transparent foreground poses demonstrate product motion against a fixed original stage; Moho import is not verified.',alt:'Three product positions shown on light and dark backgrounds.'}
+ ]};
+ assert.deepEqual(parsePortfolioCopy(JSON.stringify(p)),p);
+ for(const bad of [{...p,headline:'<script>alert(1)</script>'},{...p,entries:p.entries.slice(0,3)},{...p,entries:p.entries.map((x,i)=>i===3?{...x,caption:'Moho rendering was successfully executed for client delivery.'}:x)},{...p,closing:'https://example.com'}])assert.equal(parsePortfolioCopy(JSON.stringify(bad)),null);
+ const imgs=Array(4).fill('data:image/png;base64,iVBORw0KGgo=');
+ const html=renderPortfolio(p,imgs);
+ assert.equal((html.match(/<img /g)||[]).length,4);assert(html.includes('Original studio studies, not client work'));assert(html.includes('Moho import unverified'));
+ assert(!/<script|<form|https?:\/\//i.test(html));assert.throws(()=>renderPortfolio(p,['https://example.com',...imgs.slice(1)]));
+ const {artifactPage}=await import('../dashboard/command-center/native-v8-9/operator-workspace.mjs');
+ const digest='a'.repeat(64),href='/api/hud/projects/website-preview/'+project+'/'+PORTFOLIO_JOB+'/'+digest;
+ const data={source:'private_d1_artifact_index',query:'',observed_at:now,items:[{id:PORTFOLIO_JOB,title:'Portfolio copy',employee:'Saul',finished_at:now-1,bytes:1000,output_sha256:digest,human_review:'not_recorded',portfolio_preview:href}],next:null};
+ const item=artifactPage(data,'',now)?.files[0];assert(item?.portfolio);assert.equal(item.previewHref,href);assert.equal(item.href,href);
+ assert.equal(artifactPage({...data,items:[{...data.items[0],portfolio_preview:'https://example.com'}]},'',now),null);
+});
