@@ -50,4 +50,27 @@ class SandboxTests(unittest.TestCase):
             self.assertEqual(other.handle({**body,"job_id":"2"*32})["state"],"uncertain");self.assertEqual(len(calls),1)
             other.db.close()
 
+    def test_exact_two_file_worktree_and_durable_receipt(self):
+        spec=importlib.util.spec_from_file_location("repo_worktree",ROOT/"integrations/hud-cloud/vps-sandbox/repo-worktree.py")
+        worktree=importlib.util.module_from_spec(spec);spec.loader.exec_module(worktree)
+        content="Status: pending";old=worktree.blob(content.encode())
+        files=[{"path":name,"blob_sha":old,"content":content,"before":"pending","after":"confirmed"} for name in ("business/a.md","design/b.md")]
+        payload={"format":worktree.FORMAT,"job_id":"a"*64,"base_commit":"b"*40,"files":files}
+        expected=worktree.worktree(payload)
+        self.assertEqual(len(expected["changes"]),2)
+        self.assertEqual(expected["changes"][0]["new_blob_sha"],worktree.blob(b"Status: confirmed"))
+        with self.assertRaises(ValueError):worktree.worktree({**payload,"files":[{**files[0],"path":"business/../secrets.md"},files[1]]})
+        with self.assertRaises(ValueError):worktree.worktree({**payload,"files":[{**files[0],"content":"changed"},files[1]]})
+        with tempfile.TemporaryDirectory() as d:
+            calls=[]
+            def execute(image,job,request,runtime):
+                calls.append(job);return worktree.worktree(request)
+            bot=runner.Broker(pathlib.Path(d)/"runs.db",IMAGE,d,repo_execute=execute)
+            request={**payload,"op":"verify"}
+            self.assertEqual(bot.handle(request),expected)
+            self.assertEqual(bot.handle(request),expected)
+            self.assertEqual(bot.handle({**request,"files":[{**files[0],"after":"other"},files[1]]})["error"],"nonce_conflict")
+            self.assertEqual(calls,["a"*64])
+            bot.db.close()
+
 if __name__=="__main__":unittest.main()

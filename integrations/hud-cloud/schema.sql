@@ -1348,3 +1348,13 @@ CREATE TABLE IF NOT EXISTS hud_supervisor_quality_findings (
  rule TEXT NOT NULL CHECK(rule IN ('manifest_unverified_fields','qc_unverified_specs','qc_recorded_decision','template_structure')),
  observed_at INTEGER NOT NULL
 );
+
+-- Atomic two-file engineering work. Scope is fixed before inference, source
+-- is re-read at the original revision, and one isolated VPS receipt is required.
+CREATE TABLE IF NOT EXISTS hud_repo_worktrees (
+ job_id TEXT PRIMARY KEY REFERENCES hud_cloud_workforce_jobs(id),
+ scope_json TEXT NOT NULL, series_approved_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
+ state TEXT NOT NULL CHECK(state IN ('planned','running','complete','failed','uncertain')),
+ lease_sha256 TEXT, lease_expires_at INTEGER, expected_json TEXT, result_json TEXT,
+ CHECK(length(scope_json)<=6000)
+);

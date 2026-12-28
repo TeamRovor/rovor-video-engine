@@ -34,7 +34,7 @@ import {nativeDiscoveryTick,nativeDiscoveryStatus} from './native-github-discove
 import {runCloudScheduledLanes} from './scheduled-lanes.mjs';
 import {repoCatchupStatus,refreshRepoCatchup} from './repo-catchup.mjs';
 import {reviewEvidence} from './review-evidence.mjs';
-import {queueGithubPatch,githubPatchStatus,githubPatchTick,previewGithubPatchSource,queueGithubPatchTask,queueDirectHudRepair,directHudBatchParts,recoverDirectHudBatch,directHudRequestStatus,requestAutonomousHudWork,continueNativeCodePilotAfterResult,maintainDirectHudRequests,queueOwnerPassedHostedPatch,hudChatEditOptions,previewHudChatEdit,queueHudChatEdit,hudChatEditStatus,hudChatEditHistory,browserPatchPath} from './github-patch-gateway.mjs';
+import {queueGithubPatch,githubPatchStatus,githubPatchTick,previewGithubPatchSource,queueGithubPatchTask,queueMultiFilePatchTask,repoWorktreeDemand,claimRepoWorktree,finishRepoWorktree,queueDirectHudRepair,directHudBatchParts,recoverDirectHudBatch,directHudRequestStatus,requestAutonomousHudWork,continueNativeCodePilotAfterResult,maintainDirectHudRequests,queueOwnerPassedHostedPatch,hudChatEditOptions,previewHudChatEdit,queueHudChatEdit,hudChatEditStatus,hudChatEditHistory,browserPatchPath} from './github-patch-gateway.mjs';
 import {cloudGeminiModels,cloudGeminiChat,cloudGeminiUsage} from './cloud-gemini-chat.mjs';
 import {intake as workforceIntake,control as workforceControl,status as workforceStatus,
   draft as workforceDraft,review as workforceReview,tick as workforceTick,recordNativeTick,cancelQueuedWorkforce,queueNaturalWork,typedWorkRequestStatus,typedWorkRequestId,validOwnerAssignmentProject,queueInitialBusinessProject}
@@ -1280,6 +1280,11 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
         const inner=new Request(url.origin+'/api/hud/workforce/tools/website-inspect',{method:'POST',headers:{Authorization:'Bearer '+env.HUD_WRITER_TOKEN,'Content-Type':'application/json'},body:JSON.stringify(body)});
         return await handle(inner,env,now,fetcher);
       }
+      if(op==='repo-worktree-claim'||op==='repo-worktree-result'){
+        if(request.headers.get('X-ROVOR-Console-Origin')!=='https://omni.rovordigital.com'||!await bootstrapMode(env.DB))return response(403,{error:'worktree_vps_only'});
+        const result=op==='repo-worktree-claim'?await claimRepoWorktree(env,body,now,fetcher):await finishRepoWorktree(env,body,now);
+        return response(result.status,result.body);
+      }
       if(op==='python-claim'||op==='python-result'){
         if(request.headers.get('X-ROVOR-Console-Origin')!=='https://omni.rovordigital.com'||!await bootstrapMode(env.DB))return response(403,{error:'python_vps_only'});
         const result=op==='python-claim'?await claimNativePython(env,body,now):await finishNativePython(env,body,now);
@@ -1306,7 +1311,8 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
          if(repair)await env.DB.prepare(`INSERT INTO hud_native_python_correction_contact(id,observed_at) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET observed_at=excluded.observed_at WHERE observed_at<=excluded.observed_at-30000`).bind(now).run();
          sandboxDemand=await pythonDemand(env.DB,now,repair);
         }catch{}
-        return response(200,{...await result.json(),contact_recorded:recorded,runtime_recorded:runtimeRecorded,...(body?.native_python_contract?{sandbox_demand:sandboxDemand}:{})});
+        const repoDemand=body?.repo_worktree_contract==='rovor.repo_worktree.v1'&&request.headers.get('X-ROVOR-Console-Origin')==='https://omni.rovordigital.com'?await repoWorktreeDemand(env.DB,now):false;
+        return response(200,{...await result.json(),contact_recorded:recorded,runtime_recorded:runtimeRecorded,...(body?.native_python_contract?{sandbox_demand:sandboxDemand}:{}),...(body?.repo_worktree_contract?{repo_worktree_demand:repoDemand}:{})});
       }
       return result;
     }catch{return response(503,{error:'private_worker_unavailable'});}
@@ -1644,7 +1650,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
         return response(preview.status,preview.body);
       }
       if(url.pathname==='/api/hud/owner/patch-task'){
-        const queued=await queueGithubPatchTask(env,body,now,fetcher);
+        const queued=body?.confirm==='authorize_public_safe_multi_patch_v2'?await queueMultiFilePatchTask(env,body,now,fetcher):await queueGithubPatchTask(env,body,now,fetcher);
         return response(queued.status,queued.body);
       }
       if(url.pathname==='/api/hud/owner/github-patch'){
