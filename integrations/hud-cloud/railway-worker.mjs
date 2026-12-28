@@ -207,6 +207,11 @@ export function completionReceiptProblem(doc,headers,route,mode=null){
  if(Number(headers.get('X-OmniRoute-Fallback-Attempts')||'0')!==0)return 'fallback_detected';
  const requestId=headers.get('X-OmniRoute-Request-Id'),text=doc?.choices?.[0]?.message?.content;
  if(!requestId||! /^[A-Za-z0-9._:-]{1,160}$/.test(requestId))return 'request_id_missing';
+ // A valid usage receipt does not prove the provider finished the answer.
+ // Check before any tool parser can accept a clipped but parseable payload.
+ const finish=doc.choices?.[0]?.finish_reason;
+ if(finish!=null&&!['stop','tool_calls'].includes(finish))
+  return typeof text==='string'&&text.trim()?'response_incomplete':'response_text_missing';
  if(mode?.kind==='vision'&&(route.route!==VISION_ROUTE||route.provider!=='gemini'||doc?.choices?.length!==1||doc.choices[0]?.finish_reason==='tool_calls'||doc.choices[0]?.message?.tool_calls?.length||doc.choices[0]?.message?.function_call||internalActionKind(text)))return 'image_receipt_invalid';
  if(mode?.kind==='native_workspace_action'){
   const choice=doc?.choices?.[0],message=choice?.message;
@@ -221,6 +226,7 @@ export function completionReceiptProblem(doc,headers,route,mode=null){
  if(mode?.kind==='native_direct_read')return nativeDirectReceiptEnvelope(doc,mode.path)?null:'native_tool_call_invalid';
  if((mode==='native_continuation'||mode?.kind==='native_direct_continuation')&&(doc?.choices?.length!==1||doc.choices[0]?.finish_reason==='tool_calls'||doc.choices[0]?.message?.tool_calls?.length||doc.choices[0]?.message?.function_call))return 'native_tool_call_invalid';
  if(typeof text!=='string'||!text.trim())return 'response_text_missing';
+ if(finish==='tool_calls')return 'response_incomplete';
  return null;
 }
 export function completionReceipt(doc,headers,route,mode=null){

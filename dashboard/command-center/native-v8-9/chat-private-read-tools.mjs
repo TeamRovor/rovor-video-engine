@@ -501,6 +501,14 @@ function followWork(container,line,visible,read){
   }finally{busy=false;}
   if(!container.isConnected)return close();
   attempts++;
+  if(failures>=6||attempts>=42){
+   close();
+   if(failures)show('attention','Status unavailable. Your original request is saved.');
+   const check=doc.createElement('button');
+   check.className='rvc-copy';check.type='button';check.textContent='Refresh status';check.style.minHeight='44px';
+   check.onclick=()=>{check.remove();followWork(container,line,visible,read);};
+   line.after(check);return;
+  }
   timer=setTimeout(wake,failures?Math.min(60000,3000*2**Math.min(5,failures-1)):attempts<5?2500:attempts<12?10000:60000);
  }
  doc.addEventListener('visibilitychange',wake);win?.addEventListener('pageshow',wake);win?.addEventListener('online',wake);

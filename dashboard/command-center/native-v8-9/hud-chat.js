@@ -1644,12 +1644,51 @@
       }
       target.append(n);if(target===log)log.scrollTop=log.scrollHeight;return inner;
     };
+    // Use the existing in-memory session list. No secondary archive, network
+    // search, or draft indexing. Keep the query out of local storage.
+    const historySearch=el('input',{type:'search',placeholder:'Search conversations',autocomplete:'off',spellcheck:false});
+    historySearch.setAttribute('aria-label','Search conversation titles and messages on this device');
+    historySearch.style.cssText='width:100%;min-width:0;flex:none;box-sizing:border-box;height:44px;border:1px solid #b2d6ff32;border-radius:14px;background:#92bdff0d;color:#eef6ff;font:400 16px system-ui;padding:0 12px';
+    const historyNotice=el('small',{hidden:true});
+    historyNotice.setAttribute('role','status');
+    sessionsList.before(historySearch,historyNotice);
+    const filterSessions=()=>{
+      const query=historySearch.value.trim().toLowerCase();
+      let hits=0;
+      sessions.forEach((s,i)=>{
+        const button=sessionsList.children[i];if(!button)return;
+        const match=!query||String(s.title||'').toLowerCase().includes(query)||
+          s.history.some(m=>typeof m?.content==='string'&&m.content.toLowerCase().includes(query));
+        button.hidden=!match;button.style.display=match?'':'none';
+        if(match)hits++;
+      });
+      historyNotice.hidden=!query;
+      historyNotice.textContent=!query?'':hits?hits+(hits===1?' conversation':' conversations'):'No matching conversations';
+    };
+    historySearch.oninput=filterSessions;
+    historySearch.onkeydown=e=>{
+      if(e.key==='Escape'&&historySearch.value){e.stopPropagation();e.preventDefault();historySearch.value='';filterSessions();}
+      if(e.key==='Enter'&&!e.isComposing){e.preventDefault();sessionsList.querySelector('button:not([hidden])')?.click();}
+    };
+    const readingPositions=new Map();
+    const rememberReading=()=>{
+      if(!log.clientHeight)return;
+      if(log.scrollHeight-log.scrollTop-log.clientHeight<=48)readingPositions.delete(currentId);
+      else readingPositions.set(currentId,log.scrollTop);
+    };
+    const restoreReading=()=>{
+      if(!readingPositions.has(currentId))return;
+      log.scrollTop=readingPositions.get(currentId);
+      log.dispatchEvent(new Event('scroll'));
+    };
     const drawSessions=()=>{
       sessionsList.textContent='';
       sessions.forEach(s=>{const b=el('button',{type:'button',textContent:s.title, title:s.title});
         b.setAttribute('aria-current',String(s.id===currentId));
-        b.onclick=()=>{if(busy)return;warmSend=null;flushDraft();save();retryDraft=null;currentId=s.id;history=s.history.slice();restoreDraft();save();panel.dataset.sideOpen='false';sourceSelect.value=reviewHost?'omniroute':['cloudflare','gemini','groq','omniroute'].includes(s.source)?s.source:'gemini';load();redraw();drawSessions();receiptPass=0;resumePendingReplies();};
+        b.onclick=()=>{if(busy)return;warmSend=null;flushDraft();save();retryDraft=null;
+          rememberReading();historySearch.value='';currentId=s.id;history=s.history.slice();restoreDraft();save();panel.dataset.sideOpen='false';sourceSelect.value=reviewHost?'omniroute':['cloudflare','gemini','groq','omniroute'].includes(s.source)?s.source:'gemini';load();redraw();restoreReading();drawSessions();receiptPass=0;resumePendingReplies();};
         sessionsList.append(b);});
+      filterSessions();
     };
     const welcome=()=>{
       if(reviewHost&&workspaceHost&&typeof window.ROVOR_OPERATOR_WORKSPACE?.chatAction==='function'){
@@ -2427,6 +2466,14 @@
       const bubble=add('rvc-bot','Preparing request · no model call confirmed');
       const painter=createStreamPainter(log,bubble,renderText);
       const singleStarted=Date.now();
+      // Local, bounded User Timing measures. No text, job IDs or provider keys.
+      const measureReply=stage=>{
+        try{
+          const name='rovor.ask.'+stage;
+          performance.clearMeasures(name);
+          performance.measure(name,{start:Math.max(0,singleStarted-performance.timeOrigin),end:performance.now()});
+        }catch{}
+      };
       let reply='',sourceCommit=null,hostedReceipt=null,hostedOutputHash=null,savedPending=null,terminalReceipt=false;pendingJob=null;cancelConfirmed=false;setBusy(true,reviewHost);stop.textContent='Stop waiting';controller=new AbortController();
       const signal=controller.signal;
       try{
@@ -2499,12 +2546,25 @@
             if(reviewHost&&([400,401,403,429].includes(status)||status===503&&['omniroute_offline','workforce_stopped'].includes(ack?.error)))terminalReceipt=true;
             throw Error(ack?.error||'request_not_accepted');
           }
+          measureReply('accepted');
           pendingJob={id:ack.job_id,phase:'queued'};
           if(savedPending){savedPending.content='Request accepted. The original response is recovered automatically while its private receipt is available.';save();}
           responsePhase('queued');stop.textContent='Cancel queued request';
-          renderText(bubble,'HUD received request · queued, not yet executed');
+          renderText(bubble,reviewHost?'Request received · waiting for pickup':'HUD received request · queued, not yet executed');
           for(let i=0;i<(reviewHost?170:100);i++){
-            await new Promise(done=>setTimeout(done,i===0?450:i===1?850:i===2?1100:i<10?1500:1300));
+            // A foregrounded tab should reconcile its existing receipt now.
+            // Never send another prompt to recover from a suspended timer.
+            await new Promise(done=>{
+              const resume=()=>{if(!document.hidden)finish();};
+              const finish=()=>{
+                clearTimeout(timer);signal.removeEventListener('abort',finish);
+                document.removeEventListener('visibilitychange',resume);done();
+              };
+              const timer=setTimeout(finish,i===0?350:i<4?550:i<10?1500:1300);
+              signal.addEventListener('abort',finish,{once:true});
+              document.addEventListener('visibilitychange',resume);
+              if(signal.aborted)finish();
+            });
             if(signal.aborted)throw Error('stopped_waiting');
             const r=await fetch('/api/hud/chat/status/'+encodeURIComponent(pendingJob.id),{credentials:'same-origin',cache:'no-store',signal});
             if(!r.ok)throw Error('receipt_unavailable');
@@ -2516,12 +2576,12 @@
               renderText(bubble,redirect.content);responsePhase('queued');stop.textContent='Cancel queued request';continue;
             }
             if(result.state==='queued'){pendingJob.phase='queued';responsePhase('queued');stop.textContent='Cancel queued request';if(i%4===0)renderText(bubble,(reviewHost?'Queued · waiting for the cloud worker to claim':'Queued · waiting for Mac bridge to claim'));continue;}
-            if(result.state==='running'){pendingJob.phase='running';responsePhase('running');stop.textContent='Stop waiting';if(i%4===0)renderText(bubble,result.action_pending===true?'Executing the authorized workspace action…':(reviewHost?'Claimed by the cloud worker · waiting for actual model response':'Claimed by Mac · waiting for actual model response'));continue;}
+            if(result.state==='running'){if(pendingJob.phase!=='running')measureReply('running-observed');pendingJob.phase='running';responsePhase('running');stop.textContent='Stop waiting';if(i%4===0)renderText(bubble,result.action_pending===true?'Executing the authorized workspace action…':(reviewHost?'Claimed by the cloud worker · waiting for actual model response':'Claimed by Mac · waiting for actual model response'));continue;}
             if(result.state==='complete'&&typeof result.output==='string'){
               if(result.requested_model!==target)throw Error('receipt_route_mismatch');
               if(reviewHost){hostedReceipt=await verifyHostedReply(result,target,payload.image_attachment?.sha256);hostedOutputHash=result.output_sha256;if(plan.vision)projectContext?.clearImage(payload.image_attachment.sha256);}
               recordReceipt(target,'complete',Date.now()-singleStarted);
-              if(reviewHost)recordHostedTiming(target,hostedReceipt,pendingJob.id);
+              if(reviewHost){recordHostedTiming(target,hostedReceipt,pendingJob.id);measureReply('verified');}
               reply=hostedReceipt?.workspace_action?.text||ownerReplyText(result.output);break;
             }
             if(result.state==='failed'){
@@ -2550,7 +2610,7 @@
               if(line==='data: [DONE]'){completed=true;continue;}
               if(!line.startsWith('data:'))continue;
               try{const piece=JSON.parse(line.slice(5).trim()).choices?.[0]?.delta?.content;
-                if(typeof piece==='string'){reply+=piece;painter.queue(reply);}}
+                if(typeof piece==='string'&&piece){if(!reply)measureReply('first-delta');reply+=piece;painter.queue(reply);}}
               catch{}
             }
           }
@@ -3080,10 +3140,12 @@
       }
       controller.abort(); // Already running: only stops this device waiting.
     };
-    clear.onclick=()=>{if(busy)return;history=[];save();redraw();};
+    clear.onclick=()=>{if(busy)return;readingPositions.delete(currentId);history=[];save();redraw();};
     const reserveConversation=()=>{
       const slot=conversationSlot(sessions,currentId,history,input.value,drafts?id=>drafts.get(id):reviewHost?null:()=> '');
       if(!slot){stateLabel.textContent='16 conversations saved. Clear an unused conversation to open another; existing chats and drafts are preserved.';return false;}
+      rememberReading();historySearch.value='';
+      if(slot.removeId!==null)readingPositions.delete(slot.removeId);
       if(slot.removeId!==null)sessions=sessions.filter(s=>s.id!==slot.removeId);
       return true;
     };
@@ -3131,7 +3193,7 @@
       }
       close.hidden=true;advanced.hidden=false;
       advanced.append(editHud,teamRow,repoRow,ideaInbox);
-      toggle(true);if(!busy){redraw();requestAnimationFrame(()=>{if(workspaceHost===slot)log.scrollTop=log.scrollHeight;});}return true;
+      toggle(true);if(!busy){redraw();requestAnimationFrame(()=>{if(workspaceHost===slot&&!busy){if(readingPositions.has(currentId))restoreReading();else log.scrollTop=log.scrollHeight;}});}return true;
     };
     // Stage public context only, without overwriting a draft or inference.
     window.ROVOR_HUD_CHAT.stagePublicContext=(text,kind='plan')=>{
@@ -3166,7 +3228,7 @@
       !panel.querySelector('dialog[open]')&&!panel.querySelector('#rvc-edit-brief')?.value?.trim();
     window.ROVOR_HUD_CHAT.unmountWorkspace=()=>{
       if(!workspaceHost)return;
-      workspaceRouteIntent=null;toggle(false);workspaceHost=null;workspaceDraft=null;workspaceIdea=null;saveConversation.hidden=savedChats.hidden=true;if(!busy)redraw(true);delete panel.dataset.workspace;close.hidden=false;
+      rememberReading();workspaceRouteIntent=null;toggle(false);workspaceHost=null;workspaceDraft=null;workspaceIdea=null;saveConversation.hidden=savedChats.hidden=true;if(!busy)redraw(true);delete panel.dataset.workspace;close.hidden=false;
       const footer=panel.querySelector('footer');
       footer.insertBefore(teamRow,routingNote);footer.insertBefore(repoRow,routingNote);
       if(!reviewHost)footer.insertBefore(workforceDetails,advanced);footer.insertBefore(ideaInbox,advanced);
