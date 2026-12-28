@@ -8686,6 +8686,24 @@
       "next_action": "Store the approved restricted single-model key directly in the existing OmniRoute provider connection, keep inference disabled until exact zero-cost proof, and preserve all existing providers.",
       "acceptance": "Actual company account remains zero balance with no payment method, auto-topup or BYOK. Only exact pinned Google Gemma free route allowed. Existing STOP, restricted key, $0 receipt, no fallback and no paid inference safeguards remain. No secrets in repository.",
       "evidence": []
+    },
+    {
+      "id": "ask-continuity-20261228",
+      "title": "Resume verified work in Ask ROVOR and deliver private files",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Astra product 20261228",
+      "branch": "product/ask-continuity",
+      "scopes": [
+        "dashboard/command-center/native-v8-9/chat-private-read-tools.mjs",
+        "subsystem:ask-receipt-continuity"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-28T10:28:30Z",
+      "next_update": "After browser verification",
+      "next_action": "Implement verified downloads, receipt recovery and selective reuse without changing Dot runtime or composer.",
+      "acceptance": "Only matched receipts unlock results. No duplicate dispatch or false deployment status.",
+      "evidence": []
     }
   ]
 }
