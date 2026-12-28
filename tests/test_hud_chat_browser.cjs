@@ -582,6 +582,7 @@ async function main(){
     assert(placement.launch&&placement.ordered,'chat, STOP and shortcuts are separate usable surfaces');
     assert(mobile?placement.stacked:placement.alongside,'work panel stacks on phones and occupies its own column on desktop');
     assert.equal(await evaluate('return document.querySelectorAll(".rd-pulse button").length'),3);
+    assert(await evaluate('const stage=document.querySelector(".rd-stage").getBoundingClientRect();return [...document.querySelectorAll(".rd-pulse button")].every(b=>{const r=b.getBoundingClientRect();return r.width>=64&&r.height>=44&&r.left>=stage.left-1&&r.right<=stage.right+1&&r.bottom<=stage.bottom+1})'),'all three live workload counters are visible within the dashboard');
     assert.equal(await evaluate('return document.querySelector(".rd-counter:last-child strong").textContent'),'3');
 
     assert.equal(await evaluate('return document.querySelector(".rw-attention a").textContent'),"Review 3 results →");
