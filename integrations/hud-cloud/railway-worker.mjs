@@ -265,6 +265,14 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
  // an employee's separate provider is actually executing.
  let activeEmployee=null,foregroundTask=null,foregroundReservedProvider=null;
  const safeLog=(event,num)=>log({event,...(count(num)?{count:num}:{})});
+ let lastClaimDiagnostic=null;
+ const claimStates=new Set(['claimed','stopped_or_disabled','standing_approval_expired','no_verified_free_route','no_verified_free_route_for_job','idle_or_safety_limited','discovery_source_unverified','discovery_no_longer_actionable','artifact_tool_unavailable','employee_claim_unconfirmed']);
+ function claimDiagnostic(state){
+  const reason=claimStates.has(state)?state:'other_unconfirmed';
+  const current=reason+':'+pythonAvailable+':'+repoWorktreeAvailable;
+  if(lastClaimDiagnostic===current)return;
+  lastClaimDiagnostic=current;log({event:'employee_claim_state',state:reason,native_python_ready:pythonAvailable,repo_worktree_ready:repoWorktreeAvailable});
+ }
  const hud=(path,body)=>{
   const target=config.bootstrap&&path.startsWith(PREFIX)?PRIVATE+path.slice(PREFIX.length):path;
   return send(config.hud+target,{method:'POST',redirect:'error',signal:AbortSignal.timeout(target.endsWith('/repo-worktree-claim')||target.endsWith('/bootstrap')&&body?.route===GEMINI_ROUTE?35000:15000),headers:{Authorization:'Bearer '+config.writer,'Content-Type':'application/json',Accept:'application/json',...(config.bootstrap?{'X-ROVOR-Console-Origin':config.consoleOrigin}:{})},body:JSON.stringify(body)});
@@ -739,8 +747,9 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
   const start=config.rotate?rotation%options.length:0;
   const order=[...options.slice(start),...options.slice(0,start)];
   let result;
-  try{result=await rpc(PREFIX+'claim',{proofs:order.map(r=>r.proof),...(config.bootstrap&&config.consoleOrigin==='https://omni.rovordigital.com'?{native_tool_contract:NATIVE_CODE_FORMAT,native_direct_contract:DIRECT_NATIVE_FORMAT,native_terminal_contract:NATIVE_TERMINAL_FORMAT,...(pythonAvailable?{native_python_contract:NATIVE_PYTHON_FORMAT,native_python_image:PYTHON_IMAGE,...(pythonRepairAvailable?{native_python_correction:'csv_stdlib_v1'}:{}),...(repoWorktreeAvailable?{repo_worktree_contract:'rovor.repo_worktree.v1'}:{})}:{})}:{})});}catch{heldUntil=clock()+120000;return 'employee_claim_unconfirmed';}
-  if(result?.job===null)return result.state;
+  try{result=await rpc(PREFIX+'claim',{proofs:order.map(r=>r.proof),...(config.bootstrap&&config.consoleOrigin==='https://omni.rovordigital.com'?{native_tool_contract:NATIVE_CODE_FORMAT,native_direct_contract:DIRECT_NATIVE_FORMAT,native_terminal_contract:NATIVE_TERMINAL_FORMAT,...(pythonAvailable?{native_python_contract:NATIVE_PYTHON_FORMAT,native_python_image:PYTHON_IMAGE,...(pythonRepairAvailable?{native_python_correction:'csv_stdlib_v1'}:{}),...(repoWorktreeAvailable?{repo_worktree_contract:'rovor.repo_worktree.v1'}:{})}:{})}:{})});}catch{claimDiagnostic('employee_claim_unconfirmed');heldUntil=clock()+120000;return 'employee_claim_unconfirmed';}
+  if(result?.job===null){claimDiagnostic(result.state);return result.state;}
+  claimDiagnostic('claimed');
   // Each 429 yields a fresh durable lease and is distinct from an uncertain
   // request. It never retries the same connection or bypasses STOP.
   for(let attempt=0;attempt<PROVIDERS.size;attempt++){
