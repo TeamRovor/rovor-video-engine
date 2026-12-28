@@ -57,7 +57,7 @@
     }
     return {messages,omitted:eligible.length-(messages.length-1)};
   }
-  // Only exact verified routes are eligible.
+  // Group only by explicit route prefixes. Exact verified routes only.
   function routeGroup(id){
     if(id.startsWith('rovor-'))return 'Owner-approved OmniRoute combos';
     const prefix=id.split('/')[0].toLowerCase();
