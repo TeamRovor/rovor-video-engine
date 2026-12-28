@@ -40,9 +40,7 @@
     return parseConversationArchive(text)?text:null;
   }
   const conversationContext=m=>m.role==='user'&&m.work_request!==true&&m.not_sent!==true||m.role==='assistant'&&['complete','archived'].includes(m.outcome);
-  // Native hosted requests keep complete message boundaries. The composer
-  // never cuts the current prompt or silently clips a previous message.
-  // Keep room below Cloudflare's existing 32 KiB request limit.
+  // Keep complete message boundaries under Cloudflare's request limit.
   const HOSTED_MESSAGE_CHARS=20000,HOSTED_BODY_TARGET=28500;
   function packHostedConversation(previous,current,model){
     if(typeof current!=='string'||!current.trim())return {messages:[],omitted:0};
@@ -2257,7 +2255,7 @@
       const memory=projectContext?.memoryIntent(text);if(memory)return ['memory','Send',memory];
       if(!projectContext&&/^\s*(?:remember (?:this|that|for rovor)|show rovor memory|forget rovor memory)/i.test(text))return ['memory-wait','Send'];
       }
-      const action=localIntent(text);return action?.[0]==='terminal'?action:projectContext?.executionIntent(text)||action;
+      const action=projectContext?.followupIntent(text,history)||localIntent(text);return action?.[0]==='terminal'?action:projectContext?.executionIntent(text)||action;
     }
     let planFrame=null;
     function updatePlan(){
@@ -2806,7 +2804,7 @@
       input.value='';flushDraft();save();drawSessions();appendRecordedExchange();
     }
     function recordPrivateRead(text,result,kind,extra={}){
-      appendPrivateExchange(text,{content:result.text,outcome:'local_read',local_kind:kind,local_unavailable:result.unavailable,local_links:result.links,local_brief:result.brief,project_packet:result.receipt,...extra});
+      appendPrivateExchange(text,{content:result.text,outcome:'local_read',local_kind:kind,local_unavailable:result.unavailable,local_links:result.links,local_brief:result.brief,local_reference:result.reference,project_packet:result.receipt,...extra});
     }
     function recordWorkExchange(text,result,jobId=null,sourceRequest=null,artworkRequest=null,localKind=null,typedRequest=null,workLookup=null){
       appendPrivateExchange(text,{content:result,outcome:localKind?'local_read':jobId?'work_queued':'work_notice',...(localKind?{local_kind:localKind}:{}),...(jobId?{work_id:jobId}:{}),...(sourceRequest?{source_request:sourceRequest}:{}),...(artworkRequest?{artwork_request:artworkRequest}:{}),...(typedRequest?{typed_request:typedRequest}:{}),...(workLookup?{work_lookup:workLookup}:{})});
@@ -2818,7 +2816,7 @@
     }
     function finishPrivateRead(pending,result){
       if(!history.includes(pending))return;
-      Object.assign(pending,{content:result.text,local_unavailable:!!result.unavailable,local_links:result.links,local_brief:result.brief});
+      Object.assign(pending,{content:result.text,local_unavailable:!!result.unavailable,local_links:result.links,local_brief:result.brief,local_reference:result.reference});
       save();replaceRecordedMessage(pending);
     }
     async function submitGroundedRead(text,intent){
@@ -3023,7 +3021,7 @@
         if(intent[0]==='hud-control'){void submitHudControl(text,intent[2]);return;}
         if(intent[0]==='usage-refresh'){void submitUsageRefresh(text,intent[2]);return;}
         if(intent[0]==='grounded-read'){void submitGroundedRead(text,intent[2]);return;}
-        if(intent[0]==='read-details'){const saved=intent[2];recordPrivateRead(text,{text:'Earlier saved reading (not a new check):\n'+saved.content,links:saved.local_links,unavailable:saved.local_unavailable},saved.local_kind);updatePlan();return;}
+        if(intent[0]==='read-details'){const saved=intent[2];recordPrivateRead(text,{text:'Earlier saved reading (not a new check):\n'+saved.content,links:saved.local_links,unavailable:saved.local_unavailable,reference:saved.local_reference},saved.local_kind);updatePlan();return;}
         if(intent[0]==='layout-status'){
           try{recordPrivateRead(text,window.ROVOR_OPERATOR_WORKSPACE.readAppearance(intent[2]),'layout',{layout_intent:intent[2]});}
           catch{recordPrivateRead(text,{text:'I couldn’t verify that display setting.',unavailable:true},'layout');}

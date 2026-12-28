@@ -1109,3 +1109,32 @@ test('ordinary company requests use real existing work routes without magic word
  });
  assert.equal(submitted,1);assert.equal(result.task_id,'py-'+'c'.repeat(32));assert.match(result.text,/Queued to build your private page/);
 });
+
+test('private status follow-up keeps the exact previously displayed assignment and actual event date with no provider call',async()=>{
+ const {privateFollowupIntent,referentialFollowup,projectContextAnchor}=await import('../dashboard/command-center/native-v8-9/ask-context.mjs');
+ const {groundedWork,readGroundedWorkspace}=await import('../dashboard/command-center/native-v8-9/chat-private-read-tools.mjs');
+ const row={id:'gc-fixture-job',employee:'Hank',title:'Verify release bundle',state:'needs_review',created_at:NOW-120000,started_at:NOW-100000,finished_at:NOW-95000};
+ const data={source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,enabled:true,admission:{source:'read_only_private_D1',observed_at:NOW,queued_jobs:0,running_or_uncertain:0,pending_reviews:1,rolling_day_attempts:1,rolling_day_limit:24},hosted_presence:{source:'authenticated_private_hosted_policy',contact_fresh:true,last_contact_at:NOW-1000},items:[row]};
+ const result=groundedWork(data,{kind:'workforce'},NOW,true);
+ assert.match(result.brief,/Latest recorded: Hank: Verify release bundle/);
+ assert.match(result.brief,/Finished:/);
+ const last={role:'assistant',outcome:'local_read',local_kind:'workforce',content:result.text,local_brief:result.brief,local_reference:result.reference,recordedAt:NOW};
+ const history=[{role:'user',content:'What are employees doing?',work_request:true},last];
+ for(const question of ['When was this?','Oh, okay, when was this?','Could you please clarify what this refers to?','What does this refer to?']){
+  assert(referentialFollowup(question),question);const a=privateFollowupIntent(question,history);assert.equal(a[0],'grounded-read');
+  const next=await readGroundedWorkspace(a[2],()=>{throw Error('No network for exact saved reference');},NOW+10000);
+  assert.match(next.text,/Hank’s assignment: Verify release bundle/);assert.match(next.text,/Started:/);assert.match(next.text,/Finished:/);assert.equal(next.reference.job.finished_at,row.finished_at);
+ }
+ const legacy={...last,local_reference:undefined,local_brief:'Latest recorded: Hank: Verify release bundle — Needs review.'};
+ let reads=0;
+ const b=privateFollowupIntent('When was this?',[legacy]);
+ const answer=await readGroundedWorkspace(b[2],async(url,options)=>{reads++;assert.equal(url,'/api/hud/workforce/status');assert.equal(options.method,'GET');return Response.json({...data,items:[{...row,id:'gc-newer',title:'Unrelated newer job',finished_at:NOW-1},row]});},NOW);
+ assert.equal(reads,1);assert.equal(answer.reference.job.id,row.id);assert.equal(answer.reference.job.finished_at,row.finished_at);
+ const ambiguous=await readGroundedWorkspace(b[2],async()=>Response.json({...data,items:[row,{...row,id:'gc-other-same-title'}]}),NOW);
+ assert.match(ambiguous.text,/could not uniquely match/);assert(ambiguous.unavailable);
+ const recovery=privateFollowupIntent('Could you please clarify what this refers to?',[legacy,{role:'user',content:'When was this?'},{role:'assistant',outcome:'complete',content:'Could you clarify what you are referring to?'}]);assert.equal(recovery[0],'grounded-read');
+ const twice=privateFollowupIntent('When was this?',[legacy,{role:'user',content:'When was this?'},{role:'assistant',outcome:'complete',content:'Could you clarify what you are referring to?'},{role:'user',content:'Could you please clarify what this refers to?'},{role:'assistant',outcome:'complete',content:'I need more context.'}]);assert.equal(twice[0],'grounded-read');
+ assert.equal(privateFollowupIntent('What is the weather?',history),null);
+ assert.equal(privateFollowupIntent('When was this?',[{role:'assistant',outcome:'complete',content:'Normal chat reply.'}]),null);
+ assert.equal(projectContextAnchor([{role:'user',content:'Explain our ROVOR provider usage.'},{role:'assistant',content:'A reply.'},{role:'user',content:'When was this?'}]),'Explain our ROVOR provider usage.');
+});
