@@ -1082,3 +1082,28 @@ test('Kilo uses one anonymous exact public objective route, never private chat o
  const {hostedAdmissionEvidence,providerCards}=await import('../dashboard/command-center/native-v8-9/mission-atlas.mjs');
  const atlas=hostedAdmissionEvidence(summary.body,NOW+24);assert(atlas);assert.equal(providerCards(null,atlas,NOW+24).rows.find(r=>r.provider==='kilo').workforceOnly,true);
 });
+
+test('exact owner-scoped source reviewer consumes the same priority reserve, not a background slot',async()=>{
+ const {attemptCount,backgroundEvents}=await import('../integrations/hud-cloud/attempt-budget.mjs');
+ const {hostedPriorityJob}=await import('../integrations/hud-cloud/approved-workforce.mjs');
+ const {sqlite,DB}=setup();
+ const insert=sqlite.prepare(`INSERT INTO hud_cloud_workforce_jobs
+  (id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,state,human_review)
+  VALUES(?,?,?,?,?,?,?,?,?,?,'needs_review','not_recorded')`);
+ const job=(id,employee='Hank')=>insert.run(id,id,employee,'code_review','Exact fixture','Public source packet','a'.repeat(40),'v2',NOW-1000,NOW-500);
+ for(let i=0;i<24;i++)job('gc-background-'+i);
+ const parent='gc-patch-src-'+'a'.repeat(40),review='wr-'+parent,orphan='wr-gc-patch-src-'+'b'.repeat(40);
+ job(parent,'Mike');job(review,'Walter');
+ sqlite.prepare('INSERT INTO hud_github_patch_task_sources VALUES(?,?,?,?,?,?,?,?,?)').run(parent,'business/source.md','a'.repeat(40),'c'.repeat(40),'d'.repeat(64),'source',1,1,NOW-1000);
+ assert.equal(await hostedPriorityJob(DB,parent),true);
+ assert.equal(await hostedPriorityJob(DB,review),true);
+ const readBg=()=>sqlite.prepare('SELECT COUNT(*) n FROM ('+backgroundEvents+')').get(NOW-86400000,NOW-86400000).n;
+ const readCap=priority=>sqlite.prepare('SELECT '+attemptCount(priority)+' AS n').get(NOW-86400000,NOW-86400000).n;
+ assert.equal(readBg(),24);assert.equal(readCap('1'),26);assert.equal(readCap('0'),24);
+ job(orphan,'Walter');assert.equal(await hostedPriorityJob(DB,orphan),false);
+ assert.equal(readBg(),25);assert.equal(readCap('1'),27);assert.equal(readCap('0'),25);
+ // Even when all remaining attempts are explicit source work, total 48
+ // still closes the priority lane and cannot increase the background cap.
+ for(let i=0;i<21;i++){const id='gc-patch-src-'+String(i).padStart(40,'0');job(id,'Mike');sqlite.prepare('INSERT INTO hud_github_patch_task_sources VALUES(?,?,?,?,?,?,?,?,?)').run(id,'business/source.md','a'.repeat(40),'c'.repeat(40),'d'.repeat(64),'source',1,1,NOW-1000);}
+ assert.equal(readBg(),25);assert.equal(readCap('1'),48);assert.equal(readCap('0'),25);
+});

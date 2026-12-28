@@ -9,7 +9,7 @@ export const events = `SELECT job_id, at FROM (
 )`;
 const background = `NOT EXISTS(SELECT 1 FROM hud_chat_work_assignments a WHERE a.job_id=ev.job_id)
  AND NOT EXISTS(SELECT 1 FROM hud_owner_canonical_assignments a WHERE a.job_id=ev.job_id)
- AND NOT EXISTS(SELECT 1 FROM hud_github_patch_task_sources a WHERE a.job_id=ev.job_id)
+ AND NOT EXISTS(SELECT 1 FROM hud_github_patch_task_sources a WHERE a.job_id=ev.job_id OR (ev.job_id LIKE 'wr-gc-patch-src-%' AND a.job_id=substr(ev.job_id,4)))
  AND NOT EXISTS(SELECT 1 FROM hud_native_direct_source_stages a WHERE a.stage_job_id=ev.job_id)`;
 export const backgroundEvents = `SELECT at FROM (${events}) ev WHERE ${background}`;
 // With a threshold of 24, max(background,total-24)<24 requires BOTH
