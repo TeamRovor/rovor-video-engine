@@ -41,6 +41,19 @@ test('dedicated Site status key can read only production route admission, never 
  f.env.ROVOR_SITE_STATUS_READER_ENABLED='1';delete f.env.ROVOR_SITE_STATUS_READER_TOKEN;assert.equal((await request(origin+path)).status,401);
  assert.equal(f.sqlite.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').get().enabled,0);
 });
+test('authenticated MCP shares live aggregate authority instead of local telemetry; stale counts stay unknown',async()=>{
+ const f=setup(),origin='https://rovor-hud-telemetry.rovordigital.workers.dev',site='a'.repeat(96);
+ await prepareBootstrap(f.env,proof,NOW,price());await activateBootstrap(f.env,{...proof,key_id:id,restricted_key_verified:true},NOW);
+ f.env.ROVOR_SITE_STATUS_READER_TOKEN=site;f.env.ROVOR_SITE_STATUS_READER_ENABLED='1';
+ const call=(at=NOW,token=f.env.HUD_READER_TOKEN)=>handle(new Request(origin+'/mcp',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'rovor_workforce_status',arguments:{period:'24h'}}})}),f.env,at,()=>{throw Error('no outside requests');});
+ const read=async at=>JSON.parse((await (await call(at)).json()).result.content[0].text);
+ let data=await read(NOW);assert.equal(data.source,'production_hud');assert.equal(data.production_status,'live');assert.equal(data.stop_open,false);assert.equal(data.selectable_providers,null);assert.equal(data.selectable_routes,null);assert.equal(data.verified_outputs_30d,0);assert.equal(data.providers.find(p=>p.provider==='openrouter').verified_policy_routes,1);
+ assert.equal((await call(NOW,site)).status,401);assert(!JSON.stringify(data).includes(connection));assert(!JSON.stringify(data).includes(marker));
+ f.sqlite.prepare('UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1').run();
+ await publishHostedChat(f.DB,await verifiedHostedChatRoutes(f.env,[{route:BOOTSTRAP_ROUTE,connection_id:connection,connection_key_marker_sha256:marker,observed_at:NOW}],NOW),NOW);
+ data=await read(NOW);assert.equal(data.stop_open,true);assert.equal(data.catalog_observed_at,NOW);assert.equal(data.selectable_providers,1);assert.equal(data.selectable_routes,1);
+ data=await read(NOW+46000);assert.equal(data.selectable_providers,null);assert.equal(data.selectable_routes,null);assert.equal(data.verified_outputs_30d,0);
+});
 test('reject paid, different provider, fake route or unverified key',async()=>{
  const f=setup();
  for(const p of [price({pricing:{prompt:'0.00001',completion:'0'}}),price({tag:'nvidia'}),price({status:1})])

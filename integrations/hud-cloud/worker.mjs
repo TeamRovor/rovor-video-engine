@@ -1159,6 +1159,40 @@ async function recoverWorkSubmission(env,b,session,now){
  }catch{return bad(503,'work_lookup_unconfirmed');}
 }
 
+// Private aggregate reporting shared by the owner-approved Site reader and MCP.
+// No model calls, old Mac snapshots, private job content, or owner-only usage.
+async function aggregateHostedStatus(env,now){
+    const result=await hostedRouteAdmissionSummary(env,now,false,false);
+    if(result.status!==200)return result;
+    // Keep this credential on the exact same aggregate-only route. Never
+    // return normal HUD job rows, prompts, files, source, or credentials.
+    let workforce={status:'unavailable'};
+    try{
+     const read=await workforceStatus(env.DB,now,true),d=read.body,a=d?.admission,p=d?.hosted_presence,o=d?.objective_replenishment;
+     if(read.status===200&&d?.source==='existing_cloudflare_hud_gemini_workforce'&&d.execution_transport==='hosted_omniroute'&&a?.source==='read_only_private_D1'){
+      workforce={status:'live',observed_at:a.observed_at,dispatch_enabled:d.enabled,
+       worker_contact:p?{fresh:p.contact_fresh,last_contact_at:p.last_contact_at}:null,
+       queued:a.queued_jobs,running_or_uncertain:a.running_or_uncertain,pending_reviews:a.pending_reviews,
+       rolling_attempts:a.rolling_day_attempts,rolling_limit:a.rolling_day_limit,background_attempts:a.background_attempts,background_limit:a.background_attempt_limit,
+       fresh_unattempted_discoveries:a.fresh_unattempted_discoveries,
+       objective_replenishment:o?{last_check:o.last_check?{observed_at:o.last_check.observed_at,result_state:o.last_check.result_state}:null,
+        last_assignment:o.last_assignment?{job_id:o.last_assignment.job_id,task_id:o.last_assignment.task_id,queued_at:o.last_assignment.queued_at,state:o.last_assignment.state,positive_zero_cost_receipt:o.last_assignment.positive_zero_cost_receipt}:null}:null};
+     }
+    }catch{} // Independent provider status remains available on a queue read failure.
+    return {status:result.status,body:{...result.body,workforce}};
+}
+function productionMcpStatus(result,period,now){
+ const body=result?.body;
+ if(result?.status!==200||body?.source!=='private_hosted_route_admission'||!Array.isArray(body.providers))
+  return {source:'production_hud',production_status:'unavailable',observed_at:now,requested_period:period,selectable_providers:null,selectable_routes:null,successful_output_providers_30d:null,verified_outputs_30d:null,providers:[],workforce:{status:'unavailable'},message:'Live production status unavailable; historical local telemetry is not current workforce evidence.'};
+ const providers=body.providers.map(p=>({provider:p.provider,verified_policy_routes:p.verified_policy_routes,selectable_routes:p.selectable_routes,output_count_30d:p.output_count_30d,state:p.state,...(p.workforce_only?{workforce_only:true}:{})}));
+ const current=Number.isSafeInteger(body.catalog_observed_at)&&providers.every(p=>Number.isSafeInteger(p.selectable_routes));
+ const receiptCounts=providers.every(p=>Number.isSafeInteger(p.output_count_30d));
+ return {source:'production_hud',production_status:'live',observed_at:body.observed_at,catalog_observed_at:body.catalog_observed_at,requested_period:period,stop_open:body.stop_open,mac_required:body.mac_required,
+  selectable_providers:current?providers.filter(p=>p.selectable_routes>0).length:null,selectable_routes:current?providers.reduce((n,p)=>n+p.selectable_routes,0):null,
+  successful_output_providers_30d:receiptCounts?providers.filter(p=>p.output_count_30d>0).length:null,verified_outputs_30d:receiptCounts?providers.reduce((n,p)=>n+p.output_count_30d,0):null,providers,workforce:body.workforce,
+  message:'Current selectable routes and historical positive-token zero-cost receipts are separate. Unknown route availability is not zero. No inference sent.'};
+}
 export async function handle(request, env, now = Date.now(), fetcher = fetch, artworkWait = ms => new Promise(resolve => setTimeout(resolve,ms)), defer = null) {
   const url = new URL(request.url);
   if(url.pathname===EMPLOYEE_GATEWAY.slice(0,-1)||url.pathname.startsWith(EMPLOYEE_GATEWAY))return employeeGateway(request,inner=>handle(inner,env,now,fetcher,artworkWait,defer));
@@ -1291,24 +1325,8 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
      ![env.HUD_READER_TOKEN,env.HUD_WRITER_TOKEN,env.HUD_OWNER_TOKEN,env.GHOST_SITE_SERVICE_TOKEN].includes(siteStatusKey)&&
      await authorized(request,siteStatusKey)){
     if(!env.DB||env.HUD_WRITER_TOKEN===env.HUD_READER_TOKEN)return response(503,{error:'service_not_configured'});
-    const result=await hostedRouteAdmissionSummary(env,now,false,false);
-    if(result.status!==200)return response(result.status,result.body);
-    // Keep this credential on the exact same aggregate-only route. Never
-    // return normal HUD job rows, prompts, files, source, or credentials.
-    let workforce={status:'unavailable'};
-    try{
-     const read=await workforceStatus(env.DB,now,true),d=read.body,a=d?.admission,p=d?.hosted_presence,o=d?.objective_replenishment;
-     if(read.status===200&&d?.source==='existing_cloudflare_hud_gemini_workforce'&&d.execution_transport==='hosted_omniroute'&&a?.source==='read_only_private_D1'){
-      workforce={status:'live',observed_at:a.observed_at,dispatch_enabled:d.enabled,
-       worker_contact:p?{fresh:p.contact_fresh,last_contact_at:p.last_contact_at}:null,
-       queued:a.queued_jobs,running_or_uncertain:a.running_or_uncertain,pending_reviews:a.pending_reviews,
-       rolling_attempts:a.rolling_day_attempts,rolling_limit:a.rolling_day_limit,background_attempts:a.background_attempts,background_limit:a.background_attempt_limit,
-       fresh_unattempted_discoveries:a.fresh_unattempted_discoveries,
-       objective_replenishment:o?{last_check:o.last_check?{observed_at:o.last_check.observed_at,result_state:o.last_check.result_state}:null,
-        last_assignment:o.last_assignment?{job_id:o.last_assignment.job_id,task_id:o.last_assignment.task_id,queued_at:o.last_assignment.queued_at,state:o.last_assignment.state,positive_zero_cost_receipt:o.last_assignment.positive_zero_cost_receipt}:null}:null};
-     }
-    }catch{} // Independent provider status remains available on a queue read failure.
-    return response(result.status,{...result.body,workforce});
+    const result=await aggregateHostedStatus(env,now);
+    return response(result.status,result.body);
   }
   const ingest = url.pathname === '/api/hud/ingest';
   const discoveryWriter = url.pathname === '/api/hud/discovery' || url.pathname === '/api/hud/discovery/status';
@@ -2066,11 +2084,11 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
       if (rpc.method === 'server/discover') return reply({supportedVersions: ['2026-07-28'], capabilities: {tools: {}}});
       if (rpc.method === 'initialize') return reply({protocolVersion: '2025-03-26', capabilities: {tools: {}}, serverInfo: {name: 'rovor-hud', version: '1.0.0'}});
       if (rpc.method === 'notifications/initialized') return new Response(null, {status: 204});
-      if (rpc.method === 'tools/list') return reply({tools: [{name: 'rovor_workforce_status', description: 'Read recorded OmniRoute usage and employee evidence, including last contact and staleness. Does not establish human approval or ongoing inference.', inputSchema: {type: 'object', properties: {period: {type: 'string', enum: [...PERIODS]}}, additionalProperties: false}}]});
+      if (rpc.method === 'tools/list') return reply({tools: [{name: 'rovor_workforce_status', description: 'Read the current production VPS route admission and recorded zero-cost workforce output; never substitute historical local telemetry.', inputSchema: {type: 'object', properties: {period: {type: 'string', enum: [...PERIODS]}}, additionalProperties: false}}]});
       if (rpc.method === 'tools/call' && rpc.params?.name === 'rovor_workforce_status') {
         const args = rpc.params.arguments || {}, period = args.period || '24h';
         if (!PERIODS.has(period) || Object.keys(args).some(k => k !== 'period')) return reply({isError: true, content: [{type: 'text', text: 'Invalid period'}]});
-        return reply({content: [{type: 'text', text: JSON.stringify(await latest(env.DB, period, now))}]});
+        return reply({content: [{type: 'text', text: JSON.stringify(productionMcpStatus(await aggregateHostedStatus(env,now),period,now))}]});
       }
       return response(200, {jsonrpc: '2.0', id: rpc.id ?? null, error: {code: -32601, message: 'Method not found'}});
     }

@@ -166,7 +166,8 @@ test('read-only MCP returns evidence and staleness without dispatch tools', asyn
   const rpc = async (method, params) => (await handle(request('/mcp', {method: 'POST', body: {jsonrpc: '2.0', id: 1, method, params}}), env, NOW + 60000)).json();
   const list = await rpc('tools/list'); assert.deepEqual(list.result.tools.map(t => t.name), ['rovor_workforce_status']);
   const call = await rpc('tools/call', {name: 'rovor_workforce_status', arguments: {period: '24h'}});
-  assert.equal(JSON.parse(call.result.content[0].text).connection, 'stale');
+  const data=JSON.parse(call.result.content[0].text);
+  assert.equal(data.source,'production_hud');assert.equal(data.production_status,'unavailable');assert.equal(data.selectable_providers,null);assert.equal(data.selectable_routes,null);assert.equal(data.verified_outputs_30d,null);assert(!Object.hasOwn(data,'snapshot'));
   assert.equal((await rpc('tools/call', {name: 'run_job'})).error.code, -32601);
 });
 test('publisher uses only pinned HTTPS ingest, no cookies or redirects, exact evidence', async () => {
