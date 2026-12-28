@@ -646,3 +646,39 @@ test('native worker logs only fixed claim phase and HTTP category while retainin
  assert.deepEqual(events.find(e=>e.event==='native_python_handoff_unconfirmed'),{event:'native_python_handoff_unconfirmed',stage:'claim',reason:'hud_python-claim_503'});
  assert(!JSON.stringify(events).includes('do not disclose'));assert.equal((await worker.runOnce()).state,'reconciling_previous_claim');assert.equal(claims,1);assert.equal(executions,0);
 });
+
+test('exact failed Creative Production revision tracker permits one deterministic sandbox-only recovery without rewriting original tool receipt',async()=>{
+ const s=fixture(),bad="import csv, io\nbuffer = io.StringIO()\nwriter = csv.writer(buffer)\nwriter.writerow([\"timestamp\",\"shot_or_asset_ref\",\"requested_change\",\"review_priority\",\"assigned_editor\",\"version\",\"recheck_status\",\"approval_reference\",\"notes\")\nfor _ in range(6):\n    writer.writerow([\"\", \"\", \"\", \"\", \"\", \"\", \"Pending\", \"\", \"\"])  # Pending status, other fields blank\nprint(buffer.getvalue(), end=\"\")";
+ assert.equal(H(bad),'947895369e5f218745e026b3114516ad5419a2ebaefd032cb3a703bdedcf2eac');
+ const corrected=bad.replace('"notes")','"notes"])').replace('for _ in range(6):','for row_index in range(6):');
+ assert.equal(H(corrected),'c664e29214f3502e594882829d113ae7888e00c5298bdc6146789e00019ec00f');
+ assert.equal(repairRejectedCsvSource(bad,'csv'),corrected);
+ for(const other of [bad+'\nprint("unrelated")',bad.replace('range(6)','range(7)'),bad.replace('"Pending"','"Approved"'),bad.replace('"timestamp"','"actual_timestamp"'),bad.replace('for _ in range(6):','for __ in range(6):'),corrected,bad.replace('"notes")','"notes"])')]){
+  assert.equal(repairRejectedCsvSource(other,'csv'),null);
+ }
+ assert.equal(repairRejectedCsvSource(bad,'html'),null);
+ const expected=Buffer.from('timestamp,shot_or_asset_ref,requested_change,review_priority,assigned_editor,version,recheck_status,approval_reference,notes\r\n'+',,,,,,Pending,,\r\n'.repeat(6));
+ assert.equal(expected.length,228);assert.equal(H(expected),'5194282684ef4d5c232baccead85f654a3e86c238b0e1e8b4aa5e44b4446c93b');
+ const q=await queueNativePython(s.env,body,NOW);assert.equal(q.status,202);
+ const tool=await actualModelReceipt(s,q.body,bad);
+ const req={format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE};
+ const first=(await claimNativePython(s.env,req,NOW+5)).body.job;assert(first);assert.equal(first.code,bad);assert.equal(first.code_sha256,H(bad));
+ const reject={format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,job_id:first.job_id,code_sha256:first.code_sha256,artifact_type:'csv',state:'failed',error:'sandbox_source_rejected'};
+ assert.equal((await finishNativePython(s.env,{job_id:first.job_id,lease_token:first.lease_token,result:reject},NOW+6)).status,200);
+ const original=s.db.prepare('SELECT * FROM hud_native_python_attempts WHERE id=?').get(q.body.task_id);
+ const model=s.db.prepare('SELECT output,output_sha256,finished_at FROM hud_cloud_workforce_jobs WHERE id=?').get(q.body.job_id);
+ assert.equal((await claimNativePython(s.env,req,NOW+7)).body.job,null);
+ s.db.prepare('INSERT INTO hud_native_python_correction_contact VALUES(1,?)').run(NOW+8);
+ const repairReq={...req,correction:'csv_stdlib_v1'},repair=(await claimNativePython(s.env,repairReq,NOW+8)).body.job;
+ assert(repair);assert.notEqual(repair.job_id,first.job_id);assert.equal(repair.code,corrected);assert.equal(repair.code_sha256,H(corrected));
+ assert.equal((await claimNativePython(s.env,repairReq,NOW+9)).body.job,null);
+ const result={format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,job_id:repair.job_id,code_sha256:repair.code_sha256,artifact_type:'csv',state:'complete',bytes:expected.length,sha256:H(expected),content_b64:expected.toString('base64')};
+ assert.equal((await finishNativePython(s.env,{job_id:repair.job_id,lease_token:repair.lease_token,result},NOW+10)).status,200);
+ assert.deepEqual(s.db.prepare('SELECT * FROM hud_native_python_attempts WHERE id=?').get(q.body.task_id),original);
+ assert.deepEqual(s.db.prepare('SELECT output,output_sha256,finished_at FROM hud_cloud_workforce_jobs WHERE id=?').get(q.body.job_id),model);
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage WHERE job_id=?').get(q.body.job_id).n,1);
+ const saved=await readNativePython(s.env,q.body.task_id,NOW+11);
+ assert.equal(saved.body.state,'complete');assert.equal(saved.body.artifact_sha256,H(expected));assert.equal(saved.body.code_sha256,H(corrected));assert.equal(saved.body.original_code_sha256,H(bad));assert.equal(saved.body.correction,'csv_stdlib_v1');
+ const file=await nativePythonFile(s.env.DB,q.body.task_id,H(expected),false,NOW+12);assert(file instanceof Response);assert.deepEqual(Buffer.from(await file.arrayBuffer()),expected);
+ assert.equal((await claimNativePython(s.env,repairReq,NOW+13)).body.job,null);
+});
