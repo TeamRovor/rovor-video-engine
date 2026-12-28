@@ -2082,3 +2082,60 @@ test('structural HUD requests never spend inference on the chat intent regex or 
  assert.equal(result?.path,path);assert.match(result.snippet,/group\(doc,"ACTIVITY","Recent activity"/);
  assert.equal(rankHudRepairSource('Add a new widget to the HUD that shows employees working',[{path,content:real},{path:chat,content:routing}]),null);
 });
+
+test('real two-file scope waits for independent Walter and exact isolated worktree before one atomic draft',async()=>{
+ const {queueMultiFilePatchTask,claimRepoWorktree,finishRepoWorktree,repoWorktreeDemand}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const {gitBlobSha,worktreeExpected}=await import('../integrations/hud-cloud/repo-worktree.mjs');
+ const s=setup(),db=s.sqlite;enable(s);
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ const sources=[{path:'dashboard/command-center/native-v8-9/workforce-job-detail.mjs',content:"state.textContent='Current exact assignment unavailable.';",before:"state.textContent='Current exact assignment unavailable.';",after:"state.textContent='Assignment status unconfirmed.';"},{path:'dashboard/command-center/native-v8-9/hud-chat.js',content:"workforceList.textContent='Private workforce status unavailable. No online inference is implied.';",before:"workforceList.textContent='Private workforce status unavailable. No online inference is implied.';",after:"workforceList.textContent='Current workforce status unconfirmed. No activity is assumed.';"}];
+ for(const x of sources)x.blob_sha=await gitBlobSha(x.content);
+ s.env.ROVOR_GITHUB_PATCH_PATHS=JSON.stringify(sources.map(x=>x.path));
+ const calls=[];let branch;
+ const send=async(url,init)=>{
+  const route=url.split('/rovor-video-engine')[1],body=init.body?JSON.parse(init.body):null;calls.push({route,method:init.method,body});
+  if(url.endsWith('/access_tokens'))return Response.json({token:'mock-write-token-123456789',expires_at:new Date(NOW+3600000).toISOString(),permissions:{...body.permissions,metadata:'read'}},{status:201});
+  if(route==='/git/ref/heads/main')return Response.json({object:{sha:base}});
+  if(route==='/git/commits/'+base)return Response.json({sha:base,tree:{sha:tree}});
+  if(route==='/git/trees/'+tree+'?recursive=1')return Response.json({sha:tree,truncated:false,tree:sources.map(x=>({path:x.path,type:'blob',mode:'100644',sha:x.blob_sha}))});
+  const source=sources.find(x=>route==='/git/blobs/'+x.blob_sha);
+  if(source)return Response.json({sha:source.blob_sha,encoding:'base64',size:Buffer.byteLength(source.content),content:Buffer.from(source.content).toString('base64')});
+  if(route==='/git/trees'&&init.method==='POST'){assert.deepEqual(body.tree,sources.map(x=>({path:x.path,mode:'100644',type:'blob',content:x.content.replace(x.before,x.after)})));return Response.json({sha:newTree},{status:201});}
+  if(route==='/git/commits'&&init.method==='POST')return Response.json({sha:commit,tree:{sha:newTree},parents:[{sha:base}]},{status:201});
+  if(route==='/git/refs'&&init.method==='POST'){branch=body.ref.slice('refs/heads/'.length);return Response.json({ref:body.ref,object:{sha:commit}},{status:201});}
+  if(route==='/pulls'&&init.method==='POST'){assert.equal(body.draft,true);return Response.json({number:99,draft:true,head:{sha:commit,ref:branch},base:{ref:'main',repo:{full_name:'TeamRovor/rovor-video-engine'}}},{status:201});}
+  throw Error('unexpected mock route '+route);
+ };
+ const scopes=sources.map(x=>({path:x.path,start_line:1,end_line:1,base_commit:base,blob_sha:x.blob_sha,snippet_sha256:digest(x.content)}));
+ const request={brief:'Make both status documents use the same confirmed label.',confirm:'authorize_public_safe_multi_patch_v2',scopes};
+ const origin='https://hud.test',login=await handle(new Request(origin+'/login',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({token:R})}),s.env,NOW,send);
+ assert.equal(login.status,204);
+ const cookie=login.headers.getSetCookie().filter(c=>!c.includes('Max-Age=0')).map(c=>c.split(';')[0]).join('; ');
+ const post=body=>handle(new Request(origin+'/api/hud/owner/patch-task',{method:'POST',headers:{Cookie:cookie,Origin:origin,'Content-Type':'application/json'},body:JSON.stringify(body)}),s.env,NOW,send);
+ assert.equal((await post({...request,scopes:[scopes[0],{...scopes[1],path:'business/secret.md'}]})).status,403);
+ const queued=await post(request),saved=await queued.json();assert.equal(queued.status,202,JSON.stringify(saved));const id=saved.job_id;
+ const raw=JSON.stringify({version:2,base_commit:base,title:'Align status labels',summary:'Apply the same label across both documents.',changes:sources.map(({content,...x})=>x)});
+ const hash=digest(raw),verdict='ACCEPT\nBoth exact edits use the requested consistent label.',whash=digest(verdict);
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,finished_at=? WHERE id=?").run(raw,hash,NOW,id);
+ const usage=db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,4,5,?,?,0)");
+ usage.run(id,hash,'groq','groq/model','model',NOW,'multi-mike');
+ assert.equal((await(await prepareWalterReview(s.env,id,raw,hash,NOW)).run()).meta.changes,1);
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,error_code='walter_accepted',finished_at=? WHERE id=?").run(verdict,whash,NOW,'wr-'+id);
+ usage.run('wr-'+id,whash,'gemini','gemini/model','model',NOW,'multi-walter');
+ const claimRow=db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)');claimRow.run(id,'1'.repeat(64),NOW+60000,'groq/model','groq','model','groq-test',NOW-1);claimRow.run('wr-'+id,'2'.repeat(64),NOW+60000,'gemini/model','gemini','model','gemini-test',NOW-1);
+ assert.equal((await queueGithubPatch(s.env,{job_id:id,output_sha256:hash},NOW)).status,409);
+ assert.equal((await githubPatchTick(s.env,NOW,send)).state,'idle_or_safety_limited');
+ assert.equal(calls.filter(x=>x.route==='/git/trees'&&x.method==='POST').length,0);
+ assert.equal(await repoWorktreeDemand(s.env.DB,NOW),true);
+ const claim=await claimRepoWorktree(s.env,{format:'rovor.repo_worktree.v1'},NOW,send);assert.equal(claim.status,200,JSON.stringify(claim.body));assert(claim.body.job);
+ assert.equal((await claimRepoWorktree(s.env,{format:'rovor.repo_worktree.v1'},NOW,send)).body.job,null);
+ const j=claim.body.job,receipt=await worktreeExpected(j.payload);
+ assert.equal((await finishRepoWorktree(s.env,{job_id:id,lease_token:j.lease_token,result:receipt},NOW+10)).body.state,'complete');
+ assert.equal((await finishRepoWorktree(s.env,{job_id:id,lease_token:j.lease_token,result:receipt},NOW+11)).status,409);
+ assert.equal((await queueGithubPatch(s.env,{job_id:id,output_sha256:hash},NOW+11)).status,202);
+ const done=await githubPatchTick(s.env,NOW+12,send);assert.equal(done.state,'opened',JSON.stringify(done));assert.equal(done.pr_number,99);
+ assert.equal(calls.filter(x=>x.route==='/git/trees'&&x.method==='POST').length,1);
+ assert.equal(calls.filter(x=>x.route==='/pulls'&&x.method==='POST').length,1);
+ assert(!calls.some(x=>x.route?.includes('/merge')));
+});

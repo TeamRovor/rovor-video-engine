@@ -28,7 +28,9 @@ DIGEST = re.compile(r"^[a-f0-9]{64}$")
 IMAGE = re.compile(r"^sha256:[a-f0-9]{64}$")
 MAX_SOURCE = 8192
 MAX_OUTPUT = 22000
-MAX_REQUEST = 20000
+MAX_REQUEST = 910000
+REPO_FORMAT = 'rovor.repo_worktree.v1'
+REPO_SOURCE = Path(__file__).with_name('repo-worktree.py')
 MAX_REPLY = 60000
 MAX_RECORDS = 512
 HOST_TIMEOUT = 12
@@ -263,16 +265,80 @@ def run_docker(image, job, source, runtime):
             except (OSError,subprocess.TimeoutExpired): pass
         tmp.cleanup()
 
+def run_repo_docker(image, job, request, runtime):
+    # Fixed trusted executable, model text only in one read-only JSON input.
+    if not IMAGE.fullmatch(image) or not DIGEST.fullmatch(job) or not REPO_SOURCE.is_file():
+        raise ValueError("invalid_launch")
+    with tempfile.TemporaryDirectory(prefix="repo-job-", dir=runtime) as directory:
+        input_path = Path(directory) / "request.json"
+        code_path = Path(directory) / "repo-worktree.py"
+        input_path.write_text(json.dumps(request, separators=(",", ":"), ensure_ascii=False), encoding="utf-8")
+        code_path.write_bytes(REPO_SOURCE.read_bytes())
+        input_path.chmod(0o444)
+        code_path.chmod(0o444)
+        name = "rovor-repo-" + job
+        launch = [DOCKER, "run", "--rm", "--pull=never", "--name", name,
+                  "--network=none", "--ipc=none", "--read-only", "--user=65534:65534",
+                  "--cap-drop=ALL", "--security-opt=no-new-privileges=true",
+                  "--memory=96m", "--memory-swap=96m", "--cpus=0.5", "--pids-limit=16",
+                  "--ulimit=cpu=6:6", "--ulimit=nofile=32:32", "--ulimit=core=0:0",
+                  "--ulimit=fsize=320000:320000", "--log-driver=none", "--no-healthcheck",
+                  "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=4m,mode=1777",
+                  "--mount=type=bind,source="+str(input_path)+",target=/request.json,readonly",
+                  "--mount=type=bind,source="+str(code_path)+",target=/repo-worktree.py,readonly",
+                  "--entrypoint=/usr/bin/timeout", image, "-s", "KILL", "8",
+                  "/usr/local/bin/python3", "-I", "-B", "-S", "/repo-worktree.py"]
+        try:
+            proc = subprocess.run(launch, stdin=subprocess.DEVNULL, capture_output=True,
+                                  timeout=HOST_TIMEOUT, env=docker_env(), check=False)
+            if proc.returncode or not 0 < len(proc.stdout) <= 6000 or len(proc.stderr) > 4096:
+                return None
+            return strict_json(proc.stdout)
+        finally:
+            try:
+                subprocess.run([DOCKER, "rm", "-f", name], stdin=subprocess.DEVNULL,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3,
+                               env=docker_env(), check=False)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+
 class Broker:
-    def __init__(self, ledger, image, runtime, execute=run_docker):
+    def __init__(self, ledger, image, runtime, execute=run_docker, repo_execute=run_repo_docker):
         if not IMAGE.fullmatch(image): raise ValueError("unpinned_image")
-        self.image, self.runtime, self.execute = image, runtime, execute
+        self.image, self.runtime, self.execute, self.repo_execute = image, runtime, execute, repo_execute
         self.db = sqlite3.connect(ledger, isolation_level=None)
         self.db.execute("PRAGMA synchronous=FULL")
         self.db.execute("CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,code_sha TEXT NOT NULL,kind TEXT NOT NULL,result TEXT)")
+    def repo(self, request):
+        if not isinstance(request, dict) or set(request) != {"format", "op", "job_id", "base_commit", "files"} or not isinstance(request.get("job_id"), str) or not DIGEST.fullmatch(request["job_id"]) or request.get("format") != REPO_FORMAT or request.get("op") != "verify":
+            return {"format": REPO_FORMAT, "error": "invalid_request"}
+        payload = {k:v for k,v in request.items() if k != "op"}
+        job = payload["job_id"]
+        raw = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode()
+        if len(raw) > 900000:
+            return {"format": REPO_FORMAT, "error": "request_cap"}
+        fingerprint = digest(raw)
+        self.db.execute("CREATE TABLE IF NOT EXISTS repo_runs(id TEXT PRIMARY KEY,request_sha TEXT NOT NULL,result TEXT)")
+        existing = self.db.execute("SELECT request_sha,result FROM repo_runs WHERE id=?",(job,)).fetchone()
+        if existing:
+            if existing[0] != fingerprint: return {"format": REPO_FORMAT, "error": "nonce_conflict"}
+            return json.loads(existing[1]) if existing[1] else {"format": REPO_FORMAT, "error": "worktree_uncertain"}
+        if self.db.execute("SELECT count(*) FROM repo_runs").fetchone()[0] >= 128:
+            return {"format": REPO_FORMAT, "error": "worktree_storage_cap"}
+        self.db.execute("INSERT INTO repo_runs VALUES(?,?,NULL)",(job,fingerprint))
+        try:
+            result = self.repo_execute(self.image,job,payload,self.runtime)
+        except (ValueError,OSError,subprocess.TimeoutExpired):
+            result = None
+        if not isinstance(result,dict) or result.get("format") != REPO_FORMAT or result.get("job_id") != job:
+            result = {"format":REPO_FORMAT,"error":"worktree_failed"}
+        self.db.execute("UPDATE repo_runs SET result=? WHERE id=? AND result IS NULL",(json.dumps(result,separators=(",",":")),job))
+        return result
     def handle(self, request):
+        if isinstance(request,dict) and request.get("format") == REPO_FORMAT:
+            return self.repo(request)
         if request == {"format": FORMAT, "op": "hello"}:
-            return {"format":FORMAT,"ready":True,"image":self.image,"csv_stdlib_v1":True}
+            return {"format":FORMAT,"ready":True,"image":self.image,"csv_stdlib_v1":True,**({"repo_worktree_v1":True} if REPO_SOURCE.is_file() else {})}
         if not isinstance(request,dict) or set(request)!={"format","op","job_id","code","code_sha256","artifact_type"} or request["format"]!=FORMAT or request["op"]!="execute":
             return {"format":FORMAT,"error":"invalid_request"}
         job, code, code_sha, kind = (request[k] for k in ("job_id","code","code_sha256","artifact_type"))
@@ -317,7 +383,9 @@ def serve():
                     if not part: break
                     raw.extend(part)
                     if len(raw)>MAX_REQUEST: raise ValueError("request_cap")
-                result=broker.handle(strict_json(bytes(raw)))
+                request=strict_json(bytes(raw))
+                if len(raw)>20000 and (not isinstance(request,dict) or request.get('format')!=REPO_FORMAT):raise ValueError('request_cap')
+                result=broker.handle(request)
                 output=json.dumps(result,separators=(",",":")).encode()
                 if len(output)>MAX_REPLY: raise ValueError("response_cap")
                 conn.settimeout(3);conn.sendall(output)
