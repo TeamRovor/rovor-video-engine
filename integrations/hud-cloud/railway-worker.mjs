@@ -22,7 +22,7 @@ import {KILO_ROUTE,KILO_PROVIDER,KILO_MODEL,KILO_ENDPOINT,KILO_EVIDENCE,kiloConn
  */
 import {pathToFileURL} from 'node:url';
 import {createHash} from 'node:crypto';
-import {OWNER_CHAT_PREFERENCE,actionGuidance} from './hosted-chat-actions.mjs';
+import {OWNER_CHAT_PREFERENCE,actionGuidance,parseHostedAction,internalActionKind} from './hosted-chat-actions.mjs';
 import {ROVOR_OPERATING_PROFILE,ROVOR_EMPLOYEE_ROLES,rovorEmployeeRole} from './model-operating-profile.mjs';
 import {readHostedRateLimit} from './hosted-rate-limit.mjs';
 import {employeeNativeRequest,nativeCodeReceiptEnvelope,NATIVE_CODE_FORMAT} from './native-code-tools.mjs';
@@ -102,6 +102,37 @@ function addressedEmployee(messages){
  for(let i=messages.length-1;i>=0;i--){if(messages[i].role!=='user')continue;const t=messages[i].content,match=address.exec(t);if(match)return Object.keys(EMPLOYEE_CHAT_ROLES).find(n=>n.toLowerCase()===match[1].toLowerCase())||null;if(/^\s*(?:hey|hi|hello|okay|ok)?\s*(?:Ask ROVOR|ROVOR)\s*[:,!?]/i.test(t))return null;}
  return null;
 }
+// Exact tool capabilities for the already authorized Groq chat route. The
+// model no longer has to copy a per-job ticket into ordinary prose. The
+// signed-in Cloudflare job, actual model tool call, and positive $0 receipt
+// retain the existing action authorization and durable idempotent dispatcher.
+const WORKSPACE_TOOLS=Object.freeze({
+ rovor_continue_work:{kind:'continue_work',description:'Find and advance the next genuine authorized business assignment using active ROVOR projects, results and objectives. Use this for requests to get busy, figure out what to do, find work, make progress, or delegate decisions without a specific deliverable.'},
+ rovor_ask_walter:{kind:'ask_walter',description:'Have Walter manage current priorities, internal quality review, failed assignments, corrections and next work. Use when requested to ask Walter or handle a problem internally, not merely report on it.'},
+ rovor_read_workforce:{kind:'read_workforce',description:'Read current actual workforce and provider status. Only use when the user wants information about the current state, not when asking to find, assign, fix or do work.'},
+ rovor_assign_task:{kind:'assign_task',text:true,description:'Assign a concrete public-safe business deliverable explicitly requested by the owner, using the correct employee and an actual deliverable instruction. Do not create a mere draft or test.'},
+ rovor_repair_hud:{kind:'repair_hud',text:true,description:'Queue actual authorized source editing of the HUD or existing public website. Preserve the requested target, use a concise specific repair, no expanded permission or invented target.'}
+});
+const GROQ_WORKSPACE='groq/openai/gpt-oss-20b';
+const nativeWorkspaceGuidance=OWNER_CHAT_PREFERENCE+' You are Ask ROVOR, the business operator for the existing ROVOR workforce. Use the actual workspace functions provided to act; never print function JSON, internal tickets, code or a claim of execution. Reason from the owner’s most recent request and conversation, not exact phrases. An instruction to work or find internal jobs means advance existing business objectives unless unmistakably about personal employment. Use the action function (not read-only status) whenever the owner delegates work, asks you to find something useful or handle corrections; Walter chooses the next task rather than asking the owner for work. Ordinary questions, brainstorming and feedback remain natural conversation unless execution is requested. For a concrete HUD source repair preserve the actual target. For two distinct coordinated HUD changes, use text "Fix the HUD together:\n1. <first precise repair>\n2. <second precise repair>" with real newline characters; for the existing public website use "Fix the public website: <precise specific change>". No external publication, purchase, credential, security or permission expansion. The actual server result will be shown to the owner; do not report success before it returns.';
+function workspaceTools(){return Object.entries(WORKSPACE_TOOLS).map(([name,tool])=>({type:'function',function:{name,description:tool.description,parameters:{type:'object',properties:tool.text?{text:{type:'string'}}:{},required:tool.text?['text']:[],additionalProperties:false}}}));}
+const workspaceTicket=id=>createHash('sha256').update('rovor-action-v1:'+id).digest('hex').slice(0,24);
+function workspaceMode(job,req){return job?.model===GROQ_WORKSPACE&&job.request?.workspace_action_ticket===workspaceTicket(job.id)&&Array.isArray(req?.tools)&&req.tools.length===Object.keys(WORKSPACE_TOOLS).length?{kind:'native_workspace_action',ticket:workspaceTicket(job.id)}:null;}
+export function nativeWorkspaceActionReceipt(doc,ticket){
+ if(!/^[a-f0-9]{24}$/.test(ticket||'')||doc?.choices?.length!==1)return null;
+ const c=doc.choices[0],m=c?.message,calls=m?.tool_calls;
+ if(c?.finish_reason!=='tool_calls'||m?.role!==undefined&&m.role!=='assistant'||(m?.content!==null&&m?.content!==undefined&&m.content!=='')||m?.function_call||!Array.isArray(calls)||calls.length!==1)return null;
+ const call=calls[0],f=call?.function,tool=WORKSPACE_TOOLS[f?.name];
+ if(!Object.hasOwn(WORKSPACE_TOOLS,f?.name||'')||!tool||call.type!=='function'||typeof call.id!=='string'||! /^[A-Za-z0-9_-]{1,160}$/.test(call.id)||typeof f.arguments!=='string'||f.arguments.length>3000)return null;
+ let a;try{a=JSON.parse(f.arguments);}catch{return null;}
+ if(!a||typeof a!=='object'||Array.isArray(a))return null;
+ if(tool.text){
+  // A single JSON string property, never duplicate keys or extra arguments.
+  if(Object.keys(a).join(',')!=='text'||typeof a.text!=='string'||!/^\s*\{\s*"text"\s*:\s*"(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"\s*\}\s*$/.test(f.arguments))return null;
+ }else if(Object.keys(a).length||!/^\s*\{\s*\}\s*$/.test(f.arguments))return null;
+ const out=JSON.stringify({rovor_action:tool.kind,ticket,...(tool.text?{text:a.text}:{})});
+ return parseHostedAction(out,ticket)?out:null;
+}
 export function validatedRequest(job){
  if(!job||!UUID.test(job.id||'')||!ID.test(job.model||'')||job.request?.model!==job.model)return null;
  const q=job.request;
@@ -129,7 +160,8 @@ export function validatedRequest(job){
  const detailed=last.length>=1600||/\b(?:step[- ]by[- ]step|comprehensive|thorough|detailed|complete code|full implementation|audit|in depth)\b/i.test(last);
  const employee=addressedEmployee(messages);
  const system=employee?SYSTEM+'\nThe owner is addressing '+employee+', the ROVOR '+EMPLOYEE_CHAT_ROLES[employee]+' role. Answer directly in that conversational role using the actual selected model. Continue that role on follow-ups until addressed otherwise. The role is not an independent process and does not grant any additional permissions. Do not claim tools were used or work was completed unless an actual receipt is supplied. '+rovorEmployeeRole(employee).guidance:SYSTEM;
- return {model:job.model,messages:[{role:'system',content:system+(trustedAction?'\nThe following interface-generated action contract is authorized only to select a bounded workspace action, never to execute directly or grant new permissions.\n'+trustedAction:'')},...messages],stream:false,max_tokens:detailed?2048:1024};
+ const native=trustedAction&&job.model===GROQ_WORKSPACE;
+ return {model:job.model,messages:[{role:'system',content:system+(trustedAction?'\nThe following interface-generated action contract is authorized only to select a bounded workspace action, never to execute directly or grant new permissions.\n'+(native?nativeWorkspaceGuidance:trustedAction):'')},...messages],stream:false,max_tokens:detailed?2048:1024,...(native?{tools:workspaceTools(),tool_choice:'auto',parallel_tool_calls:false}:{})};
 }
 // Pinned OmniRoute v3.8.55 documents that this exact Workers AI model
 // rejects reasoning_effort='none' but accepts 'low'; the default reasons
@@ -167,6 +199,12 @@ export function completionReceiptProblem(doc,headers,route,mode=null){
  if(Number(headers.get('X-OmniRoute-Fallback-Attempts')||'0')!==0)return 'fallback_detected';
  const requestId=headers.get('X-OmniRoute-Request-Id'),text=doc?.choices?.[0]?.message?.content;
  if(!requestId||! /^[A-Za-z0-9._:-]{1,160}$/.test(requestId))return 'request_id_missing';
+ if(mode?.kind==='native_workspace_action'){
+  const choice=doc?.choices?.[0],message=choice?.message;
+  if(doc?.choices?.length!==1)return 'workspace_tool_call_invalid';
+  if(choice?.finish_reason==='tool_calls'||message?.tool_calls?.length||message?.function_call)return nativeWorkspaceActionReceipt(doc,mode.ticket)?null:'workspace_tool_call_invalid';
+  if(internalActionKind(text))return 'workspace_tool_call_invalid';
+ }
  if(mode?.kind==='native_python')return nativePythonReceipt(doc,mode.artifact_type)?null:'native_tool_call_invalid';
  if(mode?.kind==='native_python_text')return nativePythonTextReceipt(doc,mode.artifact_type,requestId)?null:'native_tool_call_invalid';
  if(mode?.kind==='native_terminal')return nativeTerminalReceipt(doc,mode.operation)?null:'native_tool_call_invalid';
@@ -179,7 +217,7 @@ export function completionReceiptProblem(doc,headers,route,mode=null){
 export function completionReceipt(doc,headers,route,mode=null){
  if(completionReceiptProblem(doc,headers,route,mode))return failure('invalid_receipt');
  const input=numericHeader(headers,'X-OmniRoute-Tokens-In'),output=numericHeader(headers,'X-OmniRoute-Tokens-Out');
- const text=mode?.kind==='native_python_text'?JSON.stringify(nativePythonTextReceipt(doc,mode.artifact_type,headers.get('X-OmniRoute-Request-Id'))):mode?.kind==='native_python'?JSON.stringify(nativePythonReceipt(doc,mode.artifact_type)):mode?.kind==='native_terminal'?JSON.stringify(nativeTerminalReceipt(doc,mode.operation)):mode==='native_read'?JSON.stringify(nativeCodeReceiptEnvelope(doc)):mode?.kind==='native_direct_read'?JSON.stringify(nativeDirectReceiptEnvelope(doc,mode.path)):doc.choices[0].message.content,requestId=headers.get('X-OmniRoute-Request-Id');
+ const text=mode?.kind==='native_workspace_action'&&doc.choices[0].finish_reason==='tool_calls'?nativeWorkspaceActionReceipt(doc,mode.ticket):mode?.kind==='native_python_text'?JSON.stringify(nativePythonTextReceipt(doc,mode.artifact_type,headers.get('X-OmniRoute-Request-Id'))):mode?.kind==='native_python'?JSON.stringify(nativePythonReceipt(doc,mode.artifact_type)):mode?.kind==='native_terminal'?JSON.stringify(nativeTerminalReceipt(doc,mode.operation)):mode==='native_read'?JSON.stringify(nativeCodeReceiptEnvelope(doc)):mode?.kind==='native_direct_read'?JSON.stringify(nativeDirectReceiptEnvelope(doc,mode.path)):doc.choices[0].message.content,requestId=headers.get('X-OmniRoute-Request-Id');
  if(text.length>12000)return failure('response_too_large');
  return {state:'complete',output:text,provider:route.provider,requested_model:route.route,actual_model:route.actual_model,tokens_input:input,tokens_output:output,cost_usd:0,request_id:requestId};
 }
@@ -702,7 +740,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
   if(auth.authorized!==true)return 'chat_not_authorized';
   // Authorization only occurs for a valid request and current selected route.
   // Never replay an uncertain response, silently switch models or forward source files.
-  const answer=req&&!req.error?await execute(r,req,75000,null,true):failure('model_not_available');
+  const answer=req&&!req.error?await execute(r,req,75000,workspaceMode(j,req),true):failure('model_not_available');
   try{const done=await rpc(PRIVATE+'chat-result',{...lease,...answer});if(done.accepted!==true)throw Error('unconfirmed');}
   catch{heldUntil=clock()+120000;return 'chat_result_unconfirmed';}
   if(answer.state!=='complete')lastRefresh=0;else if(proof)r.proof=proof;rotation++;safeLog(answer.state==='complete'?'hosted_chat_completed':'hosted_chat_failed');
@@ -752,7 +790,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
   let answer;
   if(req?.error)answer=failure(req.error);
   else if(!req||!r)answer=failure('model_not_available');
-  else {let proof=null;try{proof=await connectionProof(r);}catch{};answer=proof?await execute(r,req,75000,null,true):failure('model_not_available');}
+  else {let proof=null;try{proof=await connectionProof(r);}catch{};answer=proof?await execute(r,req,75000,workspaceMode(j,req),true):failure('model_not_available');}
   const wire=answer.state==='complete'?{state:'complete',output:answer.output}:failure(answer.error==='invalid_receipt'?'chat_upstream_failed':answer.error);
   try{const done=await rpc('/api/hud/chat/result/'+j.id,wire);if(done.accepted!==true)throw Error('unconfirmed');}catch{heldUntil=clock()+120000;return 'chat_result_unconfirmed';}
   lastRefresh=0;safeLog(wire.state==='complete'?'chat_completed':'chat_failed');return 'chat_'+wire.state;
