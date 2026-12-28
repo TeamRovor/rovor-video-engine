@@ -1,4 +1,4 @@
-import {verifiedHandoffTopic} from './supervisor-quality.mjs';
+import {verifiedHandoffTopic,supervisorQualityRule} from './supervisor-quality.mjs';
 import {readProjectModelMemory,MODEL_MEMORY_PROJECT} from './project-model-memory.mjs';
 import {nativePythonPrompt,pythonBrief} from './native-python-tools.mjs';
 import {nativePythonFile,readNativePython} from './native-python.mjs';
@@ -54,7 +54,7 @@ export const walterContinuationAdmissionSql=a=>`(${a}.task_id NOT LIKE '${PREFIX
 // Exhaustion is cached by the existing objective clock. A new actual
 // independent decision or changed active project/memory is a reason to
 // reconsider; ordinary polling is not another decision or inference.
-export const walterContinuationChangedSql=`EXISTS(SELECT 1 FROM hud_project_objective_assignments oa JOIN hud_supervisor_reviews sr ON sr.parent_job_id=oa.job_id JOIN hud_cloud_workforce_jobs w ON w.id=sr.reviewer_id WHERE oa.task_id NOT LIKE '${PREFIX}%' AND w.error_code='walter_accepted' AND w.finished_at>=?)
+export const walterContinuationChangedSql=`EXISTS(SELECT 1 FROM hud_native_python_requests n JOIN hud_supervisor_reviews sr ON sr.parent_job_id=n.job_id JOIN hud_cloud_workforce_jobs w ON w.id=sr.reviewer_id WHERE w.error_code='walter_accepted' AND w.finished_at>=?)
  OR EXISTS(SELECT 1 FROM hud_project_revisions p WHERE p.stage='active' AND p.id IN (${Object.keys(scopes).map(id=>"'"+id+"'").join(',')}) AND p.updated_at>=?)
  OR EXISTS(SELECT 1 FROM hud_project_model_memory WHERE project_id='${MODEL_MEMORY_PROJECT}' AND model_allowed=1 AND updated_at>=?)`;
 
@@ -162,6 +162,58 @@ function promptFor(scope,anchor,context,notes,previous){
  return {brief,refs,gap:gap?.title||null};
 }
 
+// Follow only recorded continuation/correction lineage back to a still
+// verified canonical source. The unique anchor receipt still forbids replay.
+async function canonicalOrigin(db,job,project,revision,series,verified){
+ const seen=new Set();let expected=null;
+ for(let depth=0;depth<8&&job&&!seen.has(job);depth++){
+  seen.add(job);
+  const task=await db.prepare('SELECT task_id FROM hud_cloud_workforce_jobs WHERE id=?').bind(job).first();
+  const exact=task&&verified.get(task.task_id);
+  if(exact?.job_id===job&&exact.project===project&&expected!==null&&exact.sha===expected)return true;
+  const parent=await db.prepare(`SELECT wc.anchor_job_id,wc.artifact_sha256 FROM hud_walter_continuations wc
+   WHERE wc.project_id=? AND wc.project_revision=? AND wc.series_approved_at=? AND
+   (wc.job_id=? OR EXISTS(SELECT 1 FROM hud_supervisor_corrections sc
+     JOIN hud_supervisor_reviews sr ON sr.reviewer_id=sc.reviewer_id AND sr.parent_job_id=wc.job_id
+     JOIN hud_cloud_workforce_jobs w ON w.id=sr.reviewer_id AND w.output_sha256=sc.review_sha256
+     WHERE sc.job_id=? AND sc.project_id=wc.project_id AND sc.project_revision=wc.project_revision AND sc.series_approved_at=wc.series_approved_at AND ${supervisorReviewProofSql('sr')}))`).bind(project,revision,series,job,job).first();
+  job=parent?.anchor_job_id;expected=parent?.artifact_sha256;
+ }
+ return false;
+}
+async function acceptedGap(env,job,project,revision,series,now){
+ const db=env.DB;
+ const r=await db.prepare(`SELECT q.id job_id,q.title,n.id native_id,sr.artifact_sha256,sr.reviewer_id,
+   w.output review_output,w.output_sha256 review_sha256,w.finished_at review_finished_at
+  FROM hud_cloud_workforce_jobs q JOIN hud_native_python_requests n ON n.job_id=q.id
+  JOIN hud_native_python_effective_attempts x ON x.id=n.id AND x.state='complete'
+  JOIN hud_supervisor_reviews sr ON sr.parent_job_id=q.id AND sr.parent_output_sha256=q.output_sha256 AND sr.artifact_sha256=x.artifact_sha256
+  JOIN hud_cloud_workforce_jobs w ON w.id=sr.reviewer_id AND w.error_code='walter_accepted'
+  ${proofJoins}
+  WHERE q.id=? AND q.state='needs_review' AND q.human_review<>'failed' AND n.project_id=? AND n.project_revision=? AND n.series_approved_at=?
+   AND n.artifact_type='csv' AND sr.project_id=n.project_id AND sr.project_revision=n.project_revision AND sr.series_approved_at=n.series_approved_at AND ${proofMatch}`).bind(job,project,revision,series).first();
+ if(!r||!safePublicTitle(r.title)||!HASH.test(r.review_sha256||'')||typeof r.review_output!=='string'||await sha(r.review_output)!==r.review_sha256||walterVerdict(r.review_output)!=='walter_accepted')return null;
+ const receipt=await readNativePython(env,r.native_id,now),v=receipt.body;
+ if(receipt.status!==200||v.state!=='complete'||v.artifact_sha256!==r.artifact_sha256||v.artifact_type!=='csv')return null;
+ const file=await nativePythonFile(db,r.native_id,r.artifact_sha256,false,now);
+ if(!file)return null;
+ const csv=await file.text();if(supervisorQualityRule('walter-continuation-'+'0'.repeat(40),csv))return null;
+ const header=csv.split(/\r?\n/,1)[0].split(',').map(x=>x.trim().replace(/^"([^"]*)"$/,'$1'));
+ const topic=verifiedHandoffTopic(header);
+ if(!topic||!creativeGaps.some(g=>g.title===topic))return null;
+ return {...r,topic};
+}
+async function resolvedGap(env,wc,project,revision,series,now){
+ const direct=await acceptedGap(env,wc.job_id,project,revision,series,now);
+ if(direct)return direct;
+ const corrected=await env.DB.prepare(`SELECT sc.job_id FROM hud_supervisor_corrections sc
+  JOIN hud_supervisor_reviews sr ON sr.reviewer_id=sc.reviewer_id AND sr.parent_job_id=?
+  JOIN hud_cloud_workforce_jobs w ON w.id=sr.reviewer_id AND w.output_sha256=sc.review_sha256
+  WHERE sc.project_id=? AND sc.project_revision=? AND sc.series_approved_at=?
+  AND (w.error_code='walter_escalated' OR ${supervisorQualityFindingSql('sr')}) AND ${supervisorReviewProofSql('sr')}`).bind(wc.job_id,project,revision,series).first();
+ return corrected?acceptedGap(env,corrected.job_id,project,revision,series,now):null;
+}
+
 export async function walterContinuationCandidate(env,projects,candidates,verified,series,commit,now){
  const db=env.DB;
  const memory=await readProjectModelMemory(db,true),notes=Array.isArray(memory.body?.notes)?memory.body.notes:[];
@@ -169,16 +221,35 @@ export async function walterContinuationCandidate(env,projects,candidates,verifi
   .sort((a,b)=>(a[1].p.priority==='high'?0:a[1].p.priority==='normal'?1:2)-(b[1].p.priority==='high'?0:b[1].p.priority==='normal'?1:2)||b[1].p.updated_at-a[1].p.updated_at);
  for(const [project,p] of active){
   if(await db.prepare(`SELECT 1 FROM hud_native_python_requests n JOIN hud_native_python_effective_attempts x ON x.id=n.id WHERE n.project_id=? AND n.project_revision=? AND x.state='uncertain' LIMIT 1`).bind(project,p.p.revision).first())continue;
-  const e=await evidence(db,project,p.p.revision,candidates,verified),a=e.anchor;if(!a)continue;
-  // Do not backfill older accepted history. Only the latest exact accepted
-  // canonical source is eligible and its acceptance is consumed forever by
-  // this project revision; a generated continuation can never anchor itself.
-  if(await db.prepare('SELECT 1 FROM hud_walter_continuations WHERE project_id=? AND project_revision=? AND anchor_job_id=? AND artifact_sha256=?').bind(project,p.p.revision,a.job_id,a.artifact_sha256).first())continue;
+  const e=await evidence(db,project,p.p.revision,candidates,verified);let a=e.anchor;if(!a)continue;
+  // For creative production only, an independently accepted, exact named
+  // handoff (including its accepted correction) can anchor the next distinct
+  // known gap. Other scopes retain one continuation per canonical source.
+  const creative=project==='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1';
+  const consumed=await db.prepare('SELECT 1 FROM hud_walter_continuations WHERE project_id=? AND project_revision=? AND anchor_job_id=? AND artifact_sha256=?').bind(project,p.p.revision,a.job_id,a.artifact_sha256).first();
+  if(consumed&&!creative)continue;
+  let resolvedTitles=[];
+  if(creative){
+   const {results}=await db.prepare('SELECT job_id FROM hud_walter_continuations WHERE project_id=? AND project_revision=? AND series_approved_at=? ORDER BY queued_at DESC LIMIT 12').bind(project,p.p.revision,series.approved_at).all();
+   const resolved=[];
+   for(const wc of results||[]){
+    const r=await resolvedGap(env,wc,project,p.p.revision,series.approved_at,now);
+    if(!r){resolved.length=0;break;}
+    resolved.push(r);
+   }
+   if((results||[]).length!==resolved.length)continue;
+   resolvedTitles=resolved.map(r=>r.topic);
+   if(consumed){
+    const next=resolved[0];if(!next||!await canonicalOrigin(db,next.job_id,project,p.p.revision,series.approved_at,verified))continue;
+    a={...next,objective:a.objective};
+    if(await db.prepare('SELECT 1 FROM hud_walter_continuations WHERE project_id=? AND project_revision=? AND anchor_job_id=? AND artifact_sha256=?').bind(project,p.p.revision,a.job_id,a.artifact_sha256).first())continue;
+   }
+  }
   // Display actual existing file labels, not private data. A continuation
   // title identifies its source and prevents repeating the same delivery.
-  const previous=(await db.prepare(`SELECT j.title,n.id AS native_id,sr.artifact_sha256,CASE WHEN sr.reviewer_id IS NOT NULL AND w.error_code='walter_accepted' AND ${supervisorReviewProofSql('sr')} AND NOT ${supervisorQualityFindingSql('sr')} THEN 1 ELSE 0 END accepted FROM hud_walter_continuations wc JOIN hud_cloud_workforce_jobs j ON j.id=wc.job_id JOIN hud_native_python_requests n ON n.job_id=j.id LEFT JOIN hud_supervisor_reviews sr ON sr.parent_job_id=j.id LEFT JOIN hud_cloud_workforce_jobs w ON w.id=sr.reviewer_id WHERE wc.project_id=? AND wc.project_revision=? ORDER BY wc.queued_at DESC LIMIT 12`).bind(project,p.p.revision).all()).results||[];
+  const previous=creative?[]:(await db.prepare(`SELECT j.title,n.id AS native_id,sr.artifact_sha256,CASE WHEN sr.reviewer_id IS NOT NULL AND w.error_code='walter_accepted' AND ${supervisorReviewProofSql('sr')} AND NOT ${supervisorQualityFindingSql('sr')} THEN 1 ELSE 0 END accepted FROM hud_walter_continuations wc JOIN hud_cloud_workforce_jobs j ON j.id=wc.job_id JOIN hud_native_python_requests n ON n.job_id=j.id LEFT JOIN hud_supervisor_reviews sr ON sr.parent_job_id=j.id LEFT JOIN hud_cloud_workforce_jobs w ON w.id=sr.reviewer_id WHERE wc.project_id=? AND wc.project_revision=? ORDER BY wc.queued_at DESC LIMIT 12`).bind(project,p.p.revision).all()).results||[];
   if(previous.some(r=>r.accepted!==1))continue;
-  const previousTitles=[];
+  const previousTitles=[...resolvedTitles];
   let priorMetadataValid=true;
   for(const r of previous){
    const receipt=await readNativePython(env,r.native_id,now),value=receipt.body;
@@ -218,7 +289,7 @@ export const walterContinuationQueueGuard=(c,project,revision,series)=>({
  args:[c.job.id,project,revision,series.approved_at,c.continuation.anchor_job_id,c.continuation.artifact_sha256,c.continuation.reviewer_id,c.continuation.review_sha256,c.continuation.memory_refs,c.continuation.memory_checked_at]
 });
 export async function revalidateWalterContinuation(db,pending,verified){
- const row=await db.prepare(`SELECT wc.anchor_job_id,wc.artifact_sha256,p.task_id FROM hud_walter_continuations wc JOIN hud_project_objective_assignments a ON a.job_id=wc.job_id JOIN hud_cloud_workforce_jobs p ON p.id=wc.anchor_job_id WHERE wc.job_id=? AND ${walterContinuationAdmissionSql('a')}`).bind(pending.job_id).first();
+ const row=await db.prepare(`SELECT wc.anchor_job_id,wc.artifact_sha256,p.task_id,wc.project_id,wc.project_revision,wc.series_approved_at FROM hud_walter_continuations wc JOIN hud_project_objective_assignments a ON a.job_id=wc.job_id JOIN hud_cloud_workforce_jobs p ON p.id=wc.anchor_job_id WHERE wc.job_id=? AND ${walterContinuationAdmissionSql('a')}`).bind(pending.job_id).first();
  const exact=row&&verified.get(row.task_id);
- return !!exact&&exact.job_id===row.anchor_job_id&&exact.sha===row.artifact_sha256;
+ return !!row&&(!!exact&&exact.job_id===row.anchor_job_id&&exact.sha===row.artifact_sha256||!exact&&row.project_id==='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1'&&await canonicalOrigin(db,row.anchor_job_id,row.project_id,row.project_revision,row.series_approved_at,verified));
 }
