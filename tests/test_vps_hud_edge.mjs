@@ -1,0 +1,9 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {signEdgeRequest,createEdgeVerifier} from '../integrations/hud-cloud/vps-runtime/edge-envelope.mjs';
+const secret='local-fixture-only-'.repeat(3),now=1798450000000;
+const origin='https://employees.rovordigital.com/api/hud/chat/evolve?x=1';
+async function request(){const original=new Request(origin,{method:'POST',headers:{'Content-Type':'application/json',Origin:'https://employees.rovordigital.com',Cookie:'fixture=only'},body:'{"fixture":true}'});return signEdgeRequest(original,secret,now);}
+const wire=(envelope,headers=envelope.headers,body=envelope.body)=>new Request('https://private.example.invalid/internal', {method:'POST',headers,body});
+test('auth preserves original host, cookie, origin, method and bytes',async()=>{const v=createEdgeVerifier(secret,{clock:()=>now});const e=await request();const r=await v(wire(e));assert.equal(r.url,origin);assert.equal(r.headers.get('origin'),'https://employees.rovordigital.com');assert.equal(r.headers.get('cookie'),'fixture=only');assert.equal(await r.text(),'{"fixture":true}');assert.equal(r.headers.get('x-rovor-edge-signature'),null);});
+test('direct ingress, tampering, expiration and concurrent replay fail closed',async()=>{const v=createEdgeVerifier(secret,{clock:()=>now});let e=await request();assert.equal(await v(new Request('https://private.example.invalid/internal')),null);let changed=new Headers(e.headers);changed.set('cookie','different=1');assert.equal(await v(wire(e,changed)),null);assert.equal(await v(wire(e,e.headers,new TextEncoder().encode('untrusted'))),null);const results=await Promise.all([v(wire(e)),v(wire(e))]);assert.equal(results.filter(Boolean).length,1);const late=createEdgeVerifier(secret,{clock:()=>now+31000});e=await request();assert.equal(await late(wire(e)),null);});

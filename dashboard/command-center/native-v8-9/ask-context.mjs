@@ -137,12 +137,12 @@ export function delegatedAutonomyIntent(value,history=[]){
  const normalize=v=>String(v||'').trim().toLowerCase().replace(/[’]/g,"'").replace(/[.!?]+$/,'').replace(/\s+/g,' ');
  const broad=q=>/^(?:please )?(?:(?:get to work and )?make yourself useful(?: for once)?|work,? do something (?:actually )?useful|be useful|get busy|get to work|work(?: then)?|ask walter|find your own (?:jobs?|tasks?|work)|assign (?:every|all|each) employees? (?:a |some )?(?:jobs?|tasks?|work)|choose what to work on|work autonomously)(?: now| please)?$/.test(q);
  const q=normalize(value);
- if(/\?\s*$/.test(String(value||'')))return false;
- if(broad(q))return true;
+ if(broad(q)&&!/\?\s*$/.test(String(value||'')))return true;
  const last=history.at(-1),prior=history.at(-2);
- const context=last?.role==='assistant'&&(last.local_kind==='business-autonomy'||/^(?:what (?:would you like me to (?:change|do|work on)|specific (?:task|deliverable))|sure[!—–,: ]*what (?:specific |would you like)|could you (?:provide|specify|tell me).*?(?:jobs|tasks|employees)|which (?:job|task|employee))/i.test(last.content||'')||prior?.role==='user'&&broad(normalize(prior.content)));
+ const context=last?.role==='assistant'&&(last.local_kind==='business-autonomy'||/^(?:what (?:would you like me to (?:change|do|work on)|specific (?:task|deliverable))|sure[!—–,: ]*what (?:specific |would you like)|could you (?:provide|specify|tell me).*?(?:jobs|tasks|employees)|which (?:job|task|employee|of (?:the |those )?listed items|of (?:these|those) items))/i.test(last.content||'')||prior?.role==='user'&&broad(normalize(prior.content)));
  if(!context)return false;
- return /^(?:get (?:fucking )?to it|figure it out|keep working|(?:excuse me[? ]+)?(?:it's|its|it is) not my job to (?:figure out what you (?:have to(?: do)?|should(?: do| work on)|need to do)|do that|find that for you)(?:[.! ]+it is your job to (?:know and )?decide (?:that )?for yourself)?|don.t ask me what (?:to work on|you should (?:do|work on)))$/.test(q);
+ if(/^\s*\?+\s*$/.test(String(value||''))&&prior?.role==='user'&&broad(normalize(prior.content)))return true;
+ return /^(?:get (?:fucking )?to it|figure it out|keep working|(?:excuse me[? ]+)?(?:it's|its|it is) not my job to (?:figure out what you (?:have to(?: do)?|should(?: do| work on)|need to do)|do that|find that for you)(?:[.! ]+it is your job to (?:know and )?decide (?:that )?for yourself)?|don.t ask me what (?:to work on|you should (?:do|work on))|(?:that.s|that is|it.s|it is) not my job(?:[.! ]+i (?:already )?told you (?:the work|what to do|what to work on))?)$/.test(q);
 }
 export function mountContext({el,input,form,repoOptions,getHost,limit,getThread,onImageChange=()=>{}}){
  const reviewHost=true;
