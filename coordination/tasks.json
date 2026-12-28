@@ -8587,6 +8587,24 @@
         "kind": "plan",
         "prompt": "Build a reusable internal decision matrix CSV with checkpoint, evidence_required, pass_criteria, failure_next_action, decision, evidence_reference. Include concrete checkpoints for scope confirmation, asset rights, independent inspection, approved specifications, editable source packaging, feedback resolution, and authorization before external handoff. Leave actual decision and evidence reference blank. No invented approvals. Output real CSV."
       }
+    },
+    {
+      "id": "rovor-customer-entry-20261228",
+      "title": "Speed up customer entry and provide direct inquiry access with accessible metadata",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / Astra production completion 20261228",
+      "branch": "fix/rovor-customer-entry-20261228",
+      "scopes": [
+        "website/public/index.html",
+        "tests/test_rovor_customer_entry.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-28T06:02:44.008Z",
+      "next_update": "After customer path tests and Netlify production check",
+      "next_action": "Keep the approved copy and Netlify form, improve entry speed, sharing previews and direct contact.",
+      "acceptance": "Verified logo metadata, no concept raster before intent, contact reachable in one action, unchanged form and employee paths.",
+      "evidence": []
     }
   ]
 }

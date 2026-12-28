@@ -1511,6 +1511,14 @@
       "objective": "develop-content-engine",
       "project": "creative_delivery",
       "artifact_type": "csv"
+    },
+    "rovor-customer-entry-20261228": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci"
+      ]
     }
   }
 }
