@@ -310,4 +310,42 @@ function organizeWorkspace(host){
   }
  }
  root.classList.add('desk-live');
+ // Keep all editors mounted so deep links and pending drafts survive section changes.
+ const projects=root.querySelector('[data-view-section="projects"]');
+ const mission=projects?.querySelector('.rw-shared-mission');
+ if(mission?.nextElementSibling)projects.prepend(mission.nextElementSibling);
+ for(const [id,names] of [['projects',['Library','Mission','Source','Assign','Queue']],['files',['Outputs','Reports','Notes','Storage']]]){
+  const view=root.querySelector('[data-view-section="'+id+'"]');
+  if(!view||view.children.length!==names.length)continue;
+  const nav=document.createElement('nav');nav.className='desk-index';nav.setAttribute('aria-label',id+' sections');
+  [...view.children].forEach((item,i)=>{
+   const button=document.createElement('button');button.type='button';button.textContent=names[i];
+   button.onclick=()=>{
+    if(item.tagName==='DETAILS')item.open=true;
+    const heading=item.querySelector('h2,summary')||item;
+    heading.tabIndex=-1;heading.focus({preventScroll:true});item.scrollIntoView({block:'start'});
+   };
+   nav.append(button);
+  });
+  view.prepend(nav);
+ }
+ const jobs=work?.querySelector('.rw-job-list');
+ if(jobs){
+  const next=document.createElement('button');next.type='button';next.className='rw-button desk-more';jobs.after(next);
+  let limit=6;
+  const render=()=>{
+   const rows=[...jobs.children].filter(row=>row.classList.contains('rw-job-row'));
+   rows.forEach((row,i)=>row.classList.toggle('desk-older',i>=limit&&!row.contains(document.activeElement)));
+   next.hidden=rows.length<=6;
+   next.textContent=limit>=rows.length?'Show latest six':'Show '+Math.min(6,rows.length-limit)+' older · '+Math.min(rows.length,limit)+' of '+rows.length;
+  };
+  next.onclick=()=>{
+   const reset=limit>=jobs.querySelectorAll('.rw-job-row').length;
+   limit=reset?6:limit+6;render();
+   if(reset)jobs.scrollIntoView({block:'start'});
+  };
+  work.querySelector('.rw-job-filter')?.addEventListener('change',()=>{limit=6;render()});
+  new MutationObserver(render).observe(jobs,{childList:true});render();
+ }
+
 }

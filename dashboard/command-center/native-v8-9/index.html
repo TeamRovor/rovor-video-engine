@@ -2127,6 +2127,20 @@ html.private-workspace,html.private-workspace body{background:#040c18!important}
  .rw.desk-live[data-quiet=false] .desk-sections>:not(.desk-away,.desk-switch){animation:desk-enter .16s ease-out}
  @keyframes desk-enter{from{opacity:.55;transform:translateY(4px)}to{opacity:1;transform:none}}
 }
+</style><style id="library-workspace">
+.rw.desk-live:is([data-rw-view=projects],[data-rw-view=files]):has(.rw-view:not([hidden])>.desk-index) .rd-jumps{display:none!important}
+.rw.desk-live .desk-index{display:flex;gap:6px;flex-wrap:wrap;grid-column:1/-1}
+.rw.desk-live .desk-index button{flex:1 1 auto;min-height:44px;font:550 14px system-ui;color:#cae7ff;border:1px solid #b4dcff21;background:#152231;border-radius:13px;padding:6px 10px;cursor:pointer}
+.rw.desk-live .desk-index button:focus-visible,.rw.desk-live .desk-index button:hover{background:#28445c}
+.rw.desk-live .desk-index~*{scroll-margin-top:18px}
+.rw.desk-live .desk-index~.rw-card.rw-card{background:#101923!important;border:1px solid #b7d4f01c!important;box-shadow:none!important;border-radius:20px}
+.rw.desk-live .rw-job-list>.desk-older{display:none!important}
+.rw.desk-live .desk-more:not([hidden]){width:100%;margin-top:10px;min-height:44px}
+.rw.desk-live .rw-file-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,355px),1fr));gap:9px}
+.rw.desk-live .rw-file-row{background:#162230;border:1px solid #b8deff1a;border-radius:15px;padding:12px;grid-template-columns:32px minmax(0,1fr);gap:8px;min-width:0;overflow-wrap:anywhere}
+.rw.desk-live .rw-file-row .rw-file-actions{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px}
+.rw.desk-live .rw-file-row .rw-file-icon{width:32px}
+.rw.desk-live .rw-file-row .rw-file-actions>*{min-height:44px}
 </style></head>
 <body>
 <div id="workspace-start" role="status"><span class="launch-name">ROVOR DIGITAL</span><span class="launch-wait">Opening workspace…</span><a hidden id="workspace-reload" href="">Reload workspace</a></div>
