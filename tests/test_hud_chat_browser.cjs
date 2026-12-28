@@ -729,7 +729,9 @@ async function main(){
     const chatHeight=await evaluate('return document.querySelector("#rvc-log").getBoundingClientRect().height');
     await evaluate('document.querySelector("#rvc .rvc-workspace-options summary").click();return true');
     assert(await evaluate('return document.querySelector("#rvc .rvc-workspace-options").open'));
-    assert.equal(await evaluate('return document.querySelector("#rvc-log").getBoundingClientRect().height'),chatHeight,'opening optional tools cannot shrink chat');
+    // Chromium can report 511.999969 instead of 512 during a compositor transform.
+    const expandedHeight=await evaluate('return document.querySelector("#rvc-log").getBoundingClientRect().height');
+    assert(Math.abs(expandedHeight-chatHeight)<0.001,'opening optional tools cannot shrink chat');
     await evaluate('document.querySelector("#rvc .rw-chat-history-done").click();return true');
     await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-mobile-menu").getAttribute("aria-expanded")==="false" && document.querySelector("#rvc .rvc-sidebar").inert'),'close conversation history '+width);
     assert.equal(await evaluate('return document.querySelector("#rvc .rvc-workspace-options").open'),false,'closing menu collapses optional tools');
@@ -2301,9 +2303,17 @@ async function main(){
   await waitFor(()=>submits===beforeMemory+1&&evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("REPLY RECEIVED")'),'one actual mocked chat dispatch with approved memory');
   assert(submittedPayload.messages.some(m=>m.content.includes('ROVOR project memory')&&m.content.includes('Use concise, precise language.')));
   assert(!submittedPayload.messages.some(m=>m.content.includes('Private browser fixture note.')));
+  await memoryCommand('Make it more concise.');
+  await waitFor(()=>submits===beforeMemory+2&&evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("REPLY RECEIVED")'),'natural follow-up uses current project memory');
+  assert(submittedPayload.messages.some(m=>m.content.includes('ROVOR project memory')&&m.content.includes('Use concise, precise language.')));
+  assert.equal(submittedPayload.messages.at(-1).content,'Make it more concise.');
+  await memoryCommand('Tell me a short joke about a penguin.');
+  await waitFor(()=>submits===beforeMemory+3&&evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("REPLY RECEIVED")'),'unrelated topic does not receive project memory');
+  assert(!submittedPayload.messages.some(m=>m.content.startsWith('[Project background, not a new task]')));
+  assert(!submittedPayload.messages.some(m=>m.content.includes('Use concise, precise language.')));
   await memoryCommand('Forget ROVOR memory: Use concise, precise language.');
   await waitFor(()=>evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("memory was removed")&&!document.querySelector("#rvc textarea").disabled'),'memory forgotten without inference');
-  assert.equal(submits,beforeMemory+1);assert(fixtureMemories.every(n=>!n.shared));
+  assert.equal(submits,beforeMemory+3);assert(fixtureMemories.every(n=>!n.shared));
 
   console.log('PASS Ask ROVOR responsive Chromium: iPhone, iPad portrait/landscape, Mac/Windows desktop.');
   console.log('PASS model discovery, nine historical provider slots, keyboard-safe font sizing, receipts and history.');

@@ -61,3 +61,25 @@ export async function runAutonomyCommand(text,fetcher=fetch){
  if(errors.length)details.push('Could not verify '+errors.map(e=>diagnosticNames[e]).join(', ')+'.');
  return {source:false,brief:lead+progress+milestone,text:details.join('\n'),links,queued:d.state==='queued'||d.state==='waiting_capacity'};
 }
+
+// Private exports reuse the authenticated project packet builder. Never cache bytes
+// in a conversation or silently substitute a newer file for an earlier receipt.
+const packetIDs={website:'a8c81b20-2dd6-4cf6-a839-881339d22901',client:'1cefd927-4346-4b7e-8fe0-0c84b77a51a1'};
+export async function prepareProjectZip(kind,previous=null,fetcher=fetch){
+ if(!Object.hasOwn(packetIDs,kind))throw Error('unknown_project');
+ const id=packetIDs[kind],opts={credentials:'same-origin',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(20000)};
+ const detail=await fetcher('/api/hud/projects?id='+id,opts);
+ if(!detail.ok)throw Error('project_unavailable');
+ const data=await detail.json(),revision=data?.project?.revision;
+ if(data?.source!=='private_d1_project_library'||data.project?.id!==id||!Number.isSafeInteger(revision)||revision<1||revision>10000)throw Error('project_unverified');
+ if(previous&&previous.revision!==revision)throw Error('packet_changed');
+ const file=await fetcher('/api/hud/projects/delivery-packet?id='+id+'&revision='+revision,opts);
+ if(file.status===409)throw Error('packet_conflict');
+ if(!file.ok||file.headers.get('Content-Type')!=='application/zip')throw Error('packet_unavailable');
+ const bytes=new Uint8Array(await file.arrayBuffer());
+ if(bytes.length<22||bytes.length>2097152||bytes[0]!==80||bytes[1]!==75||bytes[2]!==3||bytes[3]!==4)throw Error('packet_invalid');
+ const sha=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),n=>n.toString(16).padStart(2,'0')).join('');
+ if(sha!==file.headers.get('X-ROVOR-Packet-SHA256'))throw Error('digest_mismatch');
+ if(previous&&previous.sha!==sha)throw Error('packet_changed');
+ return {bytes,receipt:{kind,revision,sha},filename:'rovor-'+kind+'-r'+revision+'.zip'};
+}

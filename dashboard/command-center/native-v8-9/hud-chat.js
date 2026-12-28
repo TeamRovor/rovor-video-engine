@@ -411,6 +411,10 @@
   }
   // Project commands are explicit, private workspace actions. Never infer
   // creation or an assignment from ordinary conversation or a model reply.
+  function projectZipIntent(text){
+    const m=/^(?:please |(?:can|could|would) you )*(?:export|package|download|zip|prepare|build|create|make) (?:me )?(?:(?:a|the|our|my) )?(?:private )?(?:rovor (?:digital )?)?(website|client delivery(?: operations)?) (?:project (?:as (?:a )?)?|delivery )?(?:zip(?: file)?|packet|bundle)(?: please)?[.!?]?$/i.exec(text.trim().replace(/\s+/g,' '));
+    return m?(/^website$/i.test(m[1])?'website':'client'):null;
+  }
   function naturalProjectAction(text){
     const raw=String(text||'').trim(),asked=/^(?:please )?(?:can|could|would) you\b/i.test(raw);
     let q=raw.replace(/^(?:please |(?:can|could|would) you |i (?:want|need) you to )+/i,'');if(asked)q=q.replace(/\?$/,'').trim();
@@ -1538,6 +1542,21 @@
           else if(link?.label==='Projects'&&link.href==='/#workspace=projects')n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open projects'}));
           else if(link?.label==='Web Studio'&&link.href==='/#workspace=website')n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open Web Studio'}));
         }
+        if(meta.local_kind==='projects'&&meta.project_packet){
+          const ref=meta.project_packet,button=el('button',{type:'button',className:'rvc-copy',textContent:'Download verified ZIP'});
+          button.style.cssText='min-height:44px;max-width:100%;white-space:normal';
+          button.onclick=async()=>{
+            button.disabled=true;button.textContent='Checking ZIP…';
+            try{
+              const file=await (await import('/chat-autonomy.mjs')).prepareProjectZip(ref.kind,ref);
+              if(!button.isConnected)return;
+              const url=URL.createObjectURL(new Blob([file.bytes],{type:'application/zip'}));
+              const a=el('a',{href:url,download:file.filename});button.after(a);a.click();a.remove();
+              setTimeout(()=>URL.revokeObjectURL(url),60000);button.textContent='Download verified ZIP';
+            }catch(e){button.textContent=e.message==='packet_changed'?'Project changed. Request a fresh ZIP.':'Check ZIP again';}
+            finally{button.disabled=false;}
+          };n.append(button);
+        }
         if(meta.local_kind==='terminal'&&terminalTaskId(meta.terminal_task)&&(meta.terminal_pending===true||meta.terminal_unconfirmed===true)){
           const check=el('button',{className:'rvc-copy',type:'button',textContent:'Check existing file or run'});
           check.onclick=()=>void checkTerminalReceipt(meta,check,true);
@@ -2235,6 +2254,7 @@
       const web=naturalWebsiteToolIntent(text);if(web)return ['web-tool','Send',web];
       const artwork=naturalArtworkIntent(text);if(artwork)return ['work-artwork','Send',artwork];
       const terminal=naturalTerminalIntent(text);if(terminal)return terminal;
+      const packet=projectZipIntent(text);if(packet)return ['project-zip','Build',packet];
       const project=naturalProjectAction(text);if(project)return project;
       const evolution=evolutionCommand(text);
       if(evolution)return evolution==='work'?['work-evolve','Send']:null;
@@ -2894,6 +2914,18 @@
         stateLabel.textContent=result.unavailable?'Website result not confirmed · no model call.':'Website receipt verified · no model call.';
       }finally{setBusy(false);updatePlan();}
     }
+    async function submitProjectZip(text,kind){
+      const origin=currentId;
+      setBusy(true);stop.hidden=true;stateLabel.textContent='Preparing and checking the private ZIP…';
+      try{
+        const {receipt,bytes,filename}=await (await import('/chat-autonomy.mjs')).prepareProjectZip(kind);
+        if(currentId!==origin)return;
+        recordPrivateRead(text,{text:filename+' · '+bytes.length+' bytes. Verified against the private project receipt. Nothing was sent or published.\nSHA-256 '+receipt.sha,
+          brief:filename+' is ready for private review.',links:[{label:'Projects',href:'/#workspace=projects'}]},'projects',{project_packet:receipt});
+      }catch{
+        if(currentId===origin)recordPrivateRead(text,{text:'Could not verify the current ZIP. Check the project and retry the export.',unavailable:true,links:[{label:'Projects',href:'/#workspace=projects'}]},'projects');
+      }finally{setBusy(false);updatePlan();}
+    }
     async function submitEvolution(text){
       setBusy(true);stop.hidden=true;stateLabel.textContent='Advancing authorized business and engineering work…';
       try{const result=await (await import('/chat-autonomy.mjs')).runAutonomyCommand(text);if(result.error){stateLabel.textContent=result.error;return;}
@@ -3035,6 +3067,7 @@
         if(intent[0]==='project-source-detail'){recordPrivateRead(text,{text:'Project-linked written tasks are available, but source edits still use the independent exact-source repair lane. No task or project information was sent to a model.',unavailable:true},'projects');updatePlan();return;}
         if(intent[0]==='project-detail'){recordPrivateRead(text,{text:'Give the project a short title and goal. Example: Create project Website launch: prepare the customer website and launch checklist.',unavailable:true},'projects');updatePlan();return;}
         if(intent[0]==='work-project'){void submitProjectWork(text,intent[2]);return;}
+        if(intent[0]==='project-zip'){void submitProjectZip(text,intent[2]);return;}
         if(intent[0]==='work-evolve'){void submitEvolution(text);return;}
         if(['work-source','work-edit','work-text','work-detail'].includes(intent[0])){void submitNaturalWork(text,intent);return;}
         if(intent[0]==='edit'||intent[0]==='github-edit'){void submitNaturalWork(text,['work-detail','Send']);return;}
