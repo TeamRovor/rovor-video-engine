@@ -432,48 +432,147 @@ export async function verifiedTypedWorkResult(r,id){
  const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(x.text))),b=>b.toString(16).padStart(2,'0')).join('');
  return digest===x.output_sha256?x:null;
 }
-export function watchTypedWorkReceipt(id,container,statusLine,isVisible,fetcher=fetch,render=null){
- if(!/^[a-f0-9]{64}$/.test(id||''))return;
- let attempts=0,jobLink=null;
- const read=async()=>{
-  if(!container.isConnected&&attempts>0)return;
-  if(attempts>0&&!isVisible()){setTimeout(read,60000);return;}
-  attempts++;
-  try{
-   const response=await fetcher('/api/hud/chat/work-request/'+id,{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
-   if(!response.ok)throw Error('work_status_unavailable');
-   const r=await response.json();
-   if(r.source!=='private_typed_work_request'||r.request_id!==id||!['waiting','queued','blocked','expired'].includes(r.state)||
-      !['Walter','Mike','Jane','Jesse','Gale','Gus','Saul','Hank'].includes(r.employee))throw Error('work_status_unverified');
-   if(r.state==='waiting'){statusLine.textContent='Saved for '+r.employee+' · automatically awaiting worker capacity';}
-   else if(r.state==='blocked'||r.state==='expired'){statusLine.textContent=r.state==='blocked'?'The unstarted assignment was blocked.':'The approved work window ended before pickup.';return;}
-   else{
-    if(!/^gc-chat-task-[a-f0-9]{40}$/.test(r.job_id||'')||!['queued','running','uncertain','needs_review','succeeded','failed'].includes(r.job_state))throw Error('work_status_unverified');
-    statusLine.textContent=r.employee+' · '+({queued:'assigned, waiting for worker',running:'working',uncertain:'execution outcome unconfirmed',needs_review:'written result saved',succeeded:'completed',failed:'assignment ended without confirmed result'})[r.job_state];
-    if(!jobLink){jobLink=container.ownerDocument.createElement('a');jobLink.className='rvc-copy';jobLink.textContent='Open workforce';container.append(jobLink);}
-    jobLink.href='/#workspace=work';jobLink.dataset.jobId=r.job_id;
-    if(r.job_state==='needs_review'){
-     const result=await verifiedTypedWorkResult(r,id);
-     if(!result){statusLine.textContent=r.employee+' · written result not independently verified';return;}
-     if(!container.isConnected)return;
-     // A technical proposal is an internal record, not a finished file.
-     if(result.human_review==='failed'||r.employee==='Mike'&&/(?:^|\n)\s*(?:diff --git |@@ |```(?:js|javascript|ts|typescript|python|css|html|json|bash|sh|sql|diff)\b)/i.test(result.text)){statusLine.textContent='Technical result recorded · Walter handles verification and corrections.';return;}
-     const doc=container.ownerDocument,header=doc.createElement('strong'),body=doc.createElement('div'),copy=doc.createElement('button');
-     header.textContent=r.employee+' · verified written result · '+result.provider+'/'+result.actual_model+' · $0';
-     body.className='rvc-message-body';body.style.whiteSpace='pre-wrap';body.style.overflowWrap='anywhere';
-     if(render)render(body,result.text);else body.textContent=result.text;
-     copy.className='rvc-copy';copy.type='button';copy.textContent='Copy written result';
-     copy.onclick=async()=>{try{await navigator.clipboard.writeText(result.text);copy.textContent='Copied';}catch{copy.textContent='Copy unavailable';}};
-     statusLine.textContent='Saved original written result · no publication claimed';
-     container.append(header,body,copy);return;
-    }
-    if(['succeeded','failed','uncertain'].includes(r.job_state))return;
-   }
-  }catch{statusLine.textContent='Saved assignment · current status unavailable';}
-  if(container.isConnected)setTimeout(read,attempts<6?15000:60000);
- };void read();
+// Share only in-flight GETs in this tab. Never cache a private result or replay a POST.
+const receiptReads=new WeakMap();
+function readReceipt(fetcher,url){
+ let reads=receiptReads.get(fetcher);
+ if(!reads){reads=new Map();receiptReads.set(fetcher,reads);}
+ if(!reads.has(url)){
+  const request=Promise.resolve().then(async()=>{
+   const response=await fetcher(url,{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
+   if(!response.ok)throw Error('receipt_unavailable');
+   return response.json();
+  }).finally(()=>reads.delete(url));
+  reads.set(url,request);
+ }
+ return reads.get(url);
 }
 
+const progressPaths={
+ waiting:'M12 7v5l3 2 M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0',
+ creating:'M4 16 16 4l4 4L8 20H4z M13 7l4 4',
+ inspecting:'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0 M15 15l6 6',
+ review:'M12 2 4 5v6q0 7 8 11 8-4 8-11V5z M9 12l2 2 4-5',
+ ready:'M4 12l5 5L20 6',
+ attention:'M12 7v6m0 4v.1 M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0',
+ recovering:'M4 4v6h6 M4 10a8.5 8.5 0 1 1 1 7'
+};
+function workProgress(line){
+ const doc=line.ownerDocument,ns='http://www.w3.org/2000/svg';
+ const icon=doc.createElementNS(ns,'svg'),path=doc.createElementNS(ns,'path'),label=doc.createElement('span');
+ for(const [key,value] of Object.entries({viewBox:'0 0 24 24',width:20,height:20,fill:'none',stroke:'currentColor','stroke-width':1.8,'stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':true}))icon.setAttribute(key,value);
+ icon.style.flex='none';icon.append(path);
+ line.style.cssText='display:flex;align-items:center;gap:11px;max-width:100%;box-sizing:border-box;padding:12px 14px;border-radius:15px;border:1px solid #b0dcff26;background:#81baff0b;color:#e5effb;font:500 14px/1.45 system-ui;letter-spacing:normal;text-transform:none';
+ line.setAttribute('role','status');line.replaceChildren(icon,label);
+ return (stage,text)=>{
+  if(line.dataset.stage===stage&&label.textContent===text)return;
+  line.dataset.stage=stage;path.setAttribute('d',progressPaths[stage]);label.textContent=text;
+  icon.style.color=stage==='ready'?'#82e3c5':stage==='attention'?'#ffd095':'#89caff';
+  if(!doc.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
+   icon.animate?.([{opacity:.45,transform:'scale(.9)'},{opacity:1,transform:'scale(1)'}],{duration:180});
+ };
+}
+
+// One timer per mounted receipt. Suspension never spends an attempt. A resumed
+// tab checks the original job immediately, even during a long backoff.
+function followWork(container,line,visible,read){
+ const doc=container.ownerDocument,win=doc.defaultView,show=workProgress(line);
+ let timer,busy=false,closed=false,attempts=0,failures=0;
+ function close(){
+  closed=true;clearTimeout(timer);
+  doc.removeEventListener('visibilitychange',wake);win?.removeEventListener('pageshow',wake);win?.removeEventListener('online',wake);
+ }
+ function wake(){
+  if(closed||busy)return;
+  clearTimeout(timer);
+  if(!container.isConnected)return close();
+  if(!visible()){timer=setTimeout(wake,15000);return;}
+  busy=true;
+  void run();
+ }
+ async function run(){
+  try{
+   const terminal=await read(show);
+   failures=0;
+   if(terminal)return close();
+  }catch{
+   failures++;
+   show('recovering','Can’t confirm progress yet. Checking again automatically.');
+  }finally{busy=false;}
+  if(!container.isConnected)return close();
+  attempts++;
+  if(failures>=6||attempts>=42){
+   close();
+   if(failures)show('attention','Status unavailable. Your original request is saved.');
+   const check=doc.createElement('button');
+   check.className='rvc-copy';check.type='button';check.textContent='Refresh status';check.style.minHeight='44px';
+   check.onclick=()=>{check.remove();followWork(container,line,visible,read);};
+   line.after(check);return;
+  }
+  timer=setTimeout(wake,failures?Math.min(60000,3000*2**Math.min(5,failures-1)):attempts<5?2500:attempts<12?10000:60000);
+ }
+ doc.addEventListener('visibilitychange',wake);win?.addEventListener('pageshow',wake);win?.addEventListener('online',wake);
+ show('inspecting','Checking saved work…');wake();
+}
+
+function addWrittenResult(container,r,result,render,jobLink){
+ const doc=container.ownerDocument,body=doc.createElement('div'),copy=doc.createElement('button'),download=doc.createElement('button');
+ body.className='rvc-message-body';body.style.whiteSpace='pre-wrap';body.style.overflowWrap='anywhere';
+ if(render)render(body,result.text);else body.textContent=result.text;
+ for(const b of [copy,download]){b.className='rvc-copy';b.type='button';b.style.minHeight='44px';}
+ copy.textContent='Copy text';
+ copy.onclick=async()=>{try{await navigator.clipboard.writeText(result.text);copy.textContent='Copied';}catch{copy.textContent='Copy unavailable';}};
+ download.textContent='Download text';
+ download.onclick=()=>{
+  const url=URL.createObjectURL(new Blob([result.text],{type:'text/plain;charset=utf-8'}));
+  const a=doc.createElement('a');a.href=url;a.download='ROVOR-'+r.employee+'-'+result.output_sha256.slice(0,10)+'.txt';
+  doc.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
+ };
+ const details=doc.createElement('details'),summary=doc.createElement('summary'),actions=doc.createElement('div');
+ summary.textContent='Result details';summary.style.cssText='cursor:pointer;min-height:44px;line-height:44px';
+ details.style.cssText='overflow-wrap:anywhere;color:#adc1d6;font:400 13px/1.55 system-ui';
+ details.append(summary,jobLink,doc.createElement('br'),'Hash-verified written result · '+result.provider+'/'+result.actual_model+' · $0 · SHA-256 '+result.output_sha256);
+ body.style.marginBlock='14px';
+ actions.style.cssText='display:flex;gap:8px;flex-wrap:wrap;align-items:center';
+ for(const b of [download,copy])b.style.cssText='min-height:44px;padding:0 16px;margin:0;font:550 14px system-ui;border-radius:14px;border:1px solid #b9dcff26';
+ download.style.background='#a6daff';download.style.color='#082339';
+ actions.append(download,copy);
+ container.append(body,actions,details);
+}
+
+export function watchTypedWorkReceipt(id,container,statusLine,isVisible,fetcher=fetch,render=null){
+ if(!/^[a-f0-9]{64}$/.test(id||''))return;
+ let jobLink;
+ followWork(container,statusLine,isVisible,async show=>{
+  const r=await readReceipt(fetcher,'/api/hud/chat/work-request/'+id);
+  if(!container.isConnected)return true;
+  if(r.source!=='private_typed_work_request'||r.request_id!==id||!['waiting','queued','blocked','expired'].includes(r.state)||
+     !['Walter','Mike','Jane','Jesse','Gale','Gus','Saul','Hank'].includes(r.employee))throw Error('work_status_unverified');
+  if(r.state==='waiting'){show('waiting','Waiting for '+r.employee+' to pick this up');return false;}
+  if(r.state!=='queued'){show('attention',r.state==='blocked'?'Assignment blocked before pickup.':'The work window ended before pickup.');return true;}
+  const states={queued:['waiting','waiting to start'],running:['creating','working on your request'],uncertain:['attention','outcome unconfirmed'],needs_review:['inspecting','checking saved text'],succeeded:['ready','assignment completed'],failed:['attention','no confirmed result']};
+  if(r.job_id!=='gc-chat-task-'+id.slice(0,40)||!Object.hasOwn(states,r.job_state))throw Error('work_status_unverified');
+  const [stage,label]=states[r.job_state];show(stage,r.employee+' · '+label);
+  if(!jobLink){
+   jobLink=container.ownerDocument.createElement('a');jobLink.className='rvc-copy';jobLink.textContent='View assignment';
+   jobLink.href='/#workspace=work';jobLink.dataset.jobId=r.job_id;container.append(jobLink);
+  }
+  if(r.job_state!=='needs_review')return ['succeeded','failed'].includes(r.job_state);
+  const result=await verifiedTypedWorkResult(r,id);
+  if(!container.isConnected)return true;
+  if(!result){show('attention','Couldn’t verify the saved text. Download withheld.');return true;}
+  if(result.human_review==='failed'){show('attention','This draft did not pass review.');return true;}
+  if(r.employee==='Mike'&&/(?:^|\n)\s*(?:diff --git |@@ |```(?:js|javascript|ts|typescript|python|css|html|json|bash|sh|sql|diff)\b)/i.test(result.text)){
+   show('review','Technical proposal saved. No live change confirmed.');return true;
+  }
+  show(result.human_review==='passed'?'ready':'review',r.employee+(result.human_review==='passed'?' · text passed review':' · draft ready for review'));
+  // Retain the original acknowledgement in history, but don't display a
+  // stale queued notice above an already verified result.
+  const previous=statusLine.previousElementSibling;
+  if(previous?.classList.contains('rvc-message-body'))previous.hidden=true;
+  addWrittenResult(container,r,result,render,jobLink);return true;
+ });
+}
 
 // Verify the exact alternate selected by the user-visible Smart plan.
 // A redirect does not create a browser-side POST or accept a new route.
@@ -598,7 +697,7 @@ export function workSubmissionReceipt(r,source){
   if(r.employee!=='Mike'||r.deliverable!=='source_patch'||!request||r.github_written!==false)return null;
   if(r.state==='queued'&&/^gc-(?:patch-src|native-src)-[a-f0-9]{40}$/.test(r.job_id||'')){
    const draft=r.draft_exists===true&&r.patch_state==='opened'&&Number.isSafeInteger(r.pr_number)&&r.pr_number>0;
-   return out(draft?(r.deployment_verified===true?'This exact change is already deployed. Open the updated HUD.':'This request already has a saved change. The workforce will handle publication and report its status.'):r.reused_existing_request===true?'This exact request is already assigned. Follow the same cloud work here; no duplicate task was created.':r.job_id.startsWith('gc-native-src-')?'Assigned to Mike. He’ll handle the code change.':'Assigned to Mike. He’ll handle the code change.',r.job_id,request);
+   return out(draft?(sourceStatusReceipt(r,request)?.live?'This exact change is already deployed. Open the updated HUD.':'This request already has a saved change. The workforce will handle publication and report its status.'):r.reused_existing_request===true?'This exact request is already assigned. Follow the same cloud work here; no duplicate task was created.':r.job_id.startsWith('gc-native-src-')?'Assigned to Mike. He’ll handle the code change.':'Assigned to Mike. He’ll handle the code change.',r.job_id,request);
   }
   if(r.state==='waiting'&&r.job_id===null)return out(r.reused_existing_request===true?'This identical request is already waiting in the cloud queue. Follow its progress here.':'Your instruction is saved in the cloud. Mike will pick it up automatically.',null,request);
   if(['blocked','expired'].includes(r.state)&&(r.job_id===null||/^gc-(?:patch-src|native-src)-[a-f0-9]{40}$/.test(r.job_id||''))){
@@ -611,7 +710,7 @@ export function workSubmissionReceipt(r,source){
  if(request&&r.source==='private_typed_work_request'&&r.deliverable==='written_work'&&['waiting','blocked','expired'].includes(r.state)&&r.job_id===null)
   return out(r.state==='waiting'?'Your task is saved for '+r.employee+'. The VPS workforce will pick it up automatically when capacity opens'+(r.project_link&&!r.project_link.linked?' and link it to your private project':'')+'. You can leave the HUD.':r.error_code==='project_revision_closed_or_link_capacity'?'The project changed, closed or reached its assignment limit before execution. No inference was sent.':'This saved assignment ended before execution.',null,request);
  if(!/^gc-chat-task-[a-f0-9]{40}$/.test(r.job_id||'')||(!r.duplicate&&(r.state!=='queued'||r.deliverable!=='written_work')))return null;
- return out(r.duplicate?'This assignment already exists. Follow its recorded result below.':'Assigned to '+r.employee+'. The written deliverable is queued in the cloud workforce'+(r.project_link?.linked===true&&projectUuid.test(r.project_link.id||'')?' and linked to the private project':'')+'; no completion has been claimed.',r.job_id,request);
+ return out(r.duplicate?'This assignment already exists. Follow its recorded result below.':'Assigned to '+r.employee+(r.project_link?.linked===true&&projectUuid.test(r.project_link.id||'')?' and linked to the private project.':'.'),r.job_id,request);
 }
 export function watchUnconfirmedWork(lookup,container,line,visible,confirmed,fetcher=fetch){
  let attempts=0;
@@ -673,27 +772,25 @@ export async function readSourceStatuses(ids,fetcher=fetch){
  return {text:rows.map((r,i)=>(ids.length>1?'Change '+(i+1)+': ':'')+r.text+'. '+(r.live?'This verifies publication, not just a proposed patch.':'No confirmed live change yet.')).join('\n'),links};
 }
 export function watchSourceRequest(id,container,statusLine,visible,job=null,prefix=''){
- let attempts=0,jobLink=null,prLink=null;
+ if(!/^[a-f0-9]{64}$/.test(id||''))return;
+ let jobLink=null;
  const link=(label,href)=>{const a=container.ownerDocument.createElement('a');a.className='rvc-copy';a.textContent=label;a.href=href;container.append(a);return a;};
- if(/^gc-(?:patch-src|native-src)-[a-f0-9]{40}$/.test(job||'')){jobLink=link('Open workforce','/#workspace=work');jobLink.dataset.jobId=job;}
- const read=async()=>{
-  if(!container.isConnected&&attempts>0)return;
-  if(attempts>0&&!visible()){setTimeout(read,60000);return;}
-  attempts++;
-  try{
-   const r=await fetch('/api/hud/chat/source-request/'+id,{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
-   const evidence=r.ok?sourceStatusReceipt(await r.json(),id):null;
-   if(!evidence)throw Error('request_status_unavailable');
-   statusLine.textContent=prefix+evidence.text;
-   if(evidence.job){if(!jobLink)jobLink=link('Open workforce','/#workspace=work');jobLink.dataset.jobId=evidence.job;}
-   else if(jobLink){jobLink.remove();jobLink=null;}
-   if(evidence.live){if(!prLink)prLink=link('Open updated HUD','/#workspace=overview');}
-   else if(prLink){prLink.remove();prLink=null;}
-   if(evidence.terminal)return;
-  }catch{statusLine.textContent=prefix+'Saved request · current status unavailable';}
-  if(container.isConnected)setTimeout(read,attempts<12?15000:60000);
- };
- void read();
+ followWork(container,statusLine,visible,async show=>{
+  const r=await readReceipt(fetch,'/api/hud/chat/source-request/'+id);
+  if(!container.isConnected)return true;
+  const evidence=sourceStatusReceipt(r,id);
+  if(!evidence)throw Error('request_status_unavailable');
+  const stage=evidence.live?'ready':evidence.terminal?'attention':r.state==='waiting'?(r.error_code?'recovering':'waiting'):
+   r.release_state==='merged'||r.main_applied===true||r.patch_state==='opened'?'review':
+   ['failed','uncertain','cancelled'].includes(r.job_state)?'attention':
+   r.job_state==='running'?(evidence.job?.startsWith('gc-native-src-')?'inspecting':'creating'):
+   ['needs_review','succeeded'].includes(r.job_state)?'review':'waiting';
+  show(stage,prefix+evidence.text);
+  if(evidence.job){if(!jobLink)jobLink=link('View assignment','/#workspace=work');jobLink.dataset.jobId=evidence.job;}
+  else if(jobLink){jobLink.remove();jobLink=null;}
+  if(evidence.live)link('Open updated HUD','/#workspace=overview');
+  return evidence.terminal;
+ });
 }
 
 // Fixed public terminal commands are local workspace actions, not model

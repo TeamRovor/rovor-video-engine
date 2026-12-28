@@ -4,7 +4,7 @@
 const PARENT='https://www.rovordigital.com';
 const MESSAGE='rovor:employee-viewport:v1';
 const valid=n=>typeof n==='number'&&Number.isFinite(n);
-const mobileQuery='(max-width:880px)';
+const mobileQuery='(max-width:880px), (min-width:881px) and (max-width:1024px) and (max-height:500px)';
 export function viewportGeometry(win,embedded=false){
  const v=win.visualViewport;
  const normal=!v||v.scale==null||Math.abs(v.scale-1)<.02;
@@ -86,6 +86,13 @@ export function installChatViewport(host,panel,win=host.ownerDocument.defaultVie
  }
  const schedule=()=>{if(frame===null)frame=win.requestAnimationFrame(render);};
  const receive=event=>{const value=trustedKeyboardMessage(event,win);if(value===null)return;parentKeyboard=value;schedule();};
+ const resume=()=>{
+  if(doc.hidden)return;
+  // A suspended Safari tab can miss viewport or parent resize events.
+  lastValue=null;
+  if(win.parent!==win)win.parent.postMessage({type:MESSAGE,request:true},PARENT);
+  schedule();
+ };
  const orientation=()=>{closedHeight=0;lastWidth=0;keyboard=false;parentKeyboard=null;schedule();};
  const observer=new win.MutationObserver(schedule);
  observer.observe(root,{attributes:true,attributeFilter:['data-rw-view']});
@@ -94,6 +101,7 @@ export function installChatViewport(host,panel,win=host.ownerDocument.defaultVie
  resize?.observe(footer);resize?.observe(input);
  input.addEventListener('focus',schedule);input.addEventListener('blur',schedule);input.addEventListener('input',schedule);
  panel.addEventListener('rvc-composer-layout',schedule);log.addEventListener('scroll',keepPosition,{passive:true});
+ win.addEventListener('pageshow',resume);doc.addEventListener('visibilitychange',resume);
  win.addEventListener('resize',schedule);win.addEventListener('orientationchange',orientation);
  win.addEventListener('message',receive);viewport?.addEventListener('resize',schedule);viewport?.addEventListener('scroll',schedule);
  // Parent may have resized before the HUD loaded. This carries no private/chat data.
@@ -102,6 +110,7 @@ export function installChatViewport(host,panel,win=host.ownerDocument.defaultVie
  return ()=>{if(frame!==null)win.cancelAnimationFrame(frame);observer.disconnect();resize?.disconnect();clear();
   input.removeEventListener('focus',schedule);input.removeEventListener('blur',schedule);input.removeEventListener('input',schedule);
   panel.removeEventListener('rvc-composer-layout',schedule);log.removeEventListener('scroll',keepPosition);
+  win.removeEventListener('pageshow',resume);doc.removeEventListener('visibilitychange',resume);
   win.removeEventListener('resize',schedule);win.removeEventListener('orientationchange',orientation);
   win.removeEventListener('message',receive);viewport?.removeEventListener('resize',schedule);viewport?.removeEventListener('scroll',schedule);
  };

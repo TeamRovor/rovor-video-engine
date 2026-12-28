@@ -232,3 +232,18 @@ body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] form[data-response-
  body.rw-active .rw[data-chat-viewport=true][data-chat-typing=true] .rw-nav{display:none!important}
  body.rw-active .rw[data-chat-viewport=true][data-chat-keyboard=true] #rvc footer{padding-bottom:4px!important}
 }
+/* Wide iPhones in landscape keep the side rail. Resize the workspace to
+   the visual viewport when the keyboard contracts the available height. */
+@media(min-width:881px) and (max-width:1024px) and (max-height:500px){
+ body.rw-active .rw[data-chat-viewport=true][data-chat-typing=true]{
+  position:fixed!important;inset:var(--rw-chat-top,0px) 0 auto!important;
+  height:var(--rw-chat-height,100dvh)!important;min-height:0!important;overflow:hidden!important;
+ }
+ body.rw-active .rw[data-chat-viewport=true][data-chat-typing=true] #rvc.rw-chat-focused[data-workspace=true]{
+  min-height:0!important;height:calc(var(--rw-chat-height,100dvh) - 80px)!important;
+ }
+}
+@media(min-width:600px) and (max-width:1024px) and (max-height:500px){
+ body.rw-active .rw[data-chat-keyboard=true][data-chat-typing=true] #rvc.rw-chat-focused[data-workspace=true] .rvc-main > header{display:none!important}
+ body.rw-active .rw[data-chat-keyboard=true] #rvc.rw-chat-focused[data-workspace=true] #rvc-log{padding-block:6px!important}
+}

@@ -8686,6 +8686,36 @@
       "next_action": "Store the approved restricted single-model key directly in the existing OmniRoute provider connection, keep inference disabled until exact zero-cost proof, and preserve all existing providers.",
       "acceptance": "Actual company account remains zero balance with no payment method, auto-topup or BYOK. Only exact pinned Google Gemma free route allowed. Existing STOP, restricted key, $0 receipt, no fallback and no paid inference safeguards remain. No secrets in repository.",
       "evidence": []
+    },
+    {
+      "id": "ask-continuity-20261228",
+      "title": "Resume verified work in Ask ROVOR and deliver private files",
+      "priority": 1,
+      "status": "done",
+      "owner": "ROVOR / Astra product 20261228",
+      "branch": "product/ask-continuity",
+      "scopes": [
+        "dashboard/command-center/native-v8-9/chat-private-read-tools.mjs",
+        "subsystem:ask-receipt-continuity",
+        "subsystem:ask-session-navigation",
+        "dashboard/command-center/native-v8-9/chat-viewport.mjs",
+        "integrations/hud-cloud/walter-continuation.mjs",
+        "integrations/hud-cloud/supervisor-quality.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-28T10:40:48Z",
+      "next_update": "Dot protected release readback on employees.rovordigital.com",
+      "next_action": "After PR 1067 passes, verify exact main SHA and worker readiness on the VPS. Exercise a real owner conversation and background written result on iPhone. Hosted OmniRoute still returns complete receipts only. Measure rovor.ask.accepted, running-observed and verified separately before changing transport.",
+      "acceptance": "Only matched receipts unlock results. No duplicate dispatch or false deployment status.",
+      "evidence": [
+        {
+          "commit": "345a879fbc05db3a765d0eb526b4a91e50ab772f",
+          "platform": "Linux Node 24 and Chromium 131 with simulated providers",
+          "check": "node --test tests/test_hud_hosted_{workforce,chat,bootstrap}.mjs tests/test_hud_chat_mobile.mjs tests/test_ask_handoff.mjs tests/test_hud_native_python.mjs and node tests/test_ask_delivery.cjs",
+          "result": "277 passed on PR including capacity notice fix. Verified local search and reading position, shared GET, recovery, exact download and tamper rejection. Reuses worksheet schemas and rejects explicitly incomplete provider results. Production pending protected release.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1067"
+        }
+      ]
     }
   ]
 }

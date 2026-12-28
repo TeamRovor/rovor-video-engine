@@ -1238,3 +1238,20 @@ test('a rejected broad creative continuation corrects the actual worksheet rathe
  assert.equal(supervisorQualityRule(task,data),null);
  assert.equal(continuationRepairBrief(project,old+' Media relink register exists.','Produce actual new file.').includes('Asset provenance and rights evidence register'),true);
 });
+
+test('nonempty clipped text never becomes a completed chat or employee deliverable',async()=>{
+ const {completionReceipt,completionReceiptProblem}=await import('../integrations/hud-cloud/railway-worker.mjs');
+ const route={provider:'groq',route:'groq/example',actual_model:'example'};
+ const headers=new Headers({'X-OmniRoute-Provider':'groq','X-OmniRoute-Model':'example','X-OmniRoute-Tokens-In':'15',
+  'X-OmniRoute-Tokens-Out':'25','X-OmniRoute-Response-Cost':'0.0000000000','X-OmniRoute-Request-Id':'receipt-test'});
+ const reply=finish_reason=>({model:'example',usage:{prompt_tokens:15,completion_tokens:25},
+  choices:[{finish_reason,message:{role:'assistant',content:'The first steps are'}}]});
+ assert.equal(completionReceipt(reply('stop'),headers,route).state,'complete');
+ for(const reason of ['length','max_tokens','content_filter','error','tool_calls']){
+  assert.equal(completionReceiptProblem(reply(reason),headers,route),'response_incomplete');
+  const result=completionReceipt(reply(reason),headers,route);
+  assert.equal(result.state,'failed');assert.equal(result.output,undefined);
+ }
+ headers.set('X-OmniRoute-Response-Cost','1');
+ assert.equal(completionReceiptProblem(reply('stop'),headers,route),'zero_cost_not_attested');
+});
