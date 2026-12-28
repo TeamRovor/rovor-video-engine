@@ -840,12 +840,16 @@ export async function closeHostedUncertain(db,id,now=Date.now()){
  }catch{return value(503,{error:'uncertain_closure_unconfirmed'});}
 }
 
+const scopedRetryPredicates=(now,release)=>[
+ initialBusinessProjectSql('j.id'),clientOperationsDispatchSql('j.id',now),
+ objectiveAdmissionSql('j.id',now,release||''),objectiveDispatchSql('j.id',now)
+];
 export async function findDueScopedRejection(db,now,approvedAt,release=null){
  if(!Number.isSafeInteger(approvedAt))return null;
- return db.prepare(`SELECT j.id,j.prompt,c.lease_digest,c.route,c.provider,c.connection_id FROM hud_cloud_workforce_jobs j
+ const candidates=(await db.prepare(`SELECT j.id,j.prompt,c.lease_digest,c.route,c.provider,c.connection_id FROM hud_cloud_workforce_jobs j
  JOIN hud_hosted_workforce_claims c ON c.job_id=j.id
  JOIN hud_hosted_workforce_rejections r ON r.job_id=j.id AND r.route=c.route
- WHERE (j.id LIKE 'gc-patch-src-%' OR j.id LIKE 'wr-gc-patch-src-%' OR (j.id LIKE 'gc-native-src-%' AND EXISTS(SELECT 1 FROM hud_native_direct_source_stages n JOIN hud_direct_source_requests a ON a.id=n.request_id AND a.job_id=j.id AND a.state='queued' WHERE n.stage_job_id=j.id AND n.continuation_job_id IS NULL AND a.expires_at>?)) OR (j.id IN ('gc-biz-client-operations-intake-v1','gc-biz-client-operations-delivery-v1') AND ${initialBusinessProjectSql('j.id')} AND ${clientOperationsDispatchSql('j.id',now)}) OR (j.id LIKE 'gc-objective-%' AND ${objectiveAdmissionSql('j.id',now,release||'')} AND ${objectiveDispatchSql('j.id',now)}
+ WHERE (j.id LIKE 'gc-patch-src-%' OR j.id LIKE 'wr-gc-patch-src-%' OR (j.id LIKE 'gc-native-src-%' AND EXISTS(SELECT 1 FROM hud_native_direct_source_stages n JOIN hud_direct_source_requests a ON a.id=n.request_id AND a.job_id=j.id AND a.state='queued' WHERE n.stage_job_id=j.id AND n.continuation_job_id IS NULL AND a.expires_at>?)) OR j.id IN ('gc-biz-client-operations-intake-v1','gc-biz-client-operations-delivery-v1') OR (j.id LIKE 'gc-objective-%'
  AND EXISTS(SELECT 1 FROM hud_hosted_rate_limit_evidence e WHERE e.job_id=j.id AND e.lease_digest=c.lease_digest AND e.rejected_at=r.rejected_at))) AND j.created_at>=? AND j.state='failed'
  AND j.error_code='chat_rate_limited' AND j.output IS NULL AND j.human_review='not_recorded'
  AND c.authorized_at IS NOT NULL AND r.rerouted=0 AND r.cooldown_until<=?
@@ -863,7 +867,18 @@ export async function findDueScopedRejection(db,now,approvedAt,release=null){
  AND (SELECT COUNT(*) FROM hud_hosted_retry_history WHERE job_id=j.id)<2
  AND r.rejected_at + CASE WHEN EXISTS(SELECT 1 FROM hud_hosted_retry_history WHERE job_id=j.id)
  THEN 900000 ELSE 300000 END<=?
- ORDER BY r.rejected_at LIMIT 1`).bind(now,approvedAt,now,RETIRED_MOBILE_MATRIX_OBJECTIVE,RETIRED_MOBILE_MATRIX_OBJECTIVE,now).first();
+ ORDER BY r.rejected_at,j.id`).bind(now,approvedAt,now,RETIRED_MOBILE_MATRIX_OBJECTIVE,RETIRED_MOBILE_MATRIX_OBJECTIVE,now).all()).results||[];
+ // D1's parser has a smaller expression limit than local SQLite. Select
+ // definitive rejected candidates first, then evaluate each scope predicate
+ // independently. This is only read selection; the write repeats all checks.
+ for(const candidate of candidates){
+  let allowed=true;
+  for(const predicate of scopedRetryPredicates(now,release)){
+   if(!await db.prepare('SELECT 1 FROM hud_cloud_workforce_jobs j WHERE j.id=? AND ('+predicate+')').bind(candidate.id).first()){allowed=false;break;}
+  }
+  if(allowed)return candidate;
+ }
+ return null;
 }
 export async function retryScopedRejection(db,now,approvedAt,eligible,release=null){
  // Requeue only if an independently admitted, ready route would be usable
@@ -880,15 +895,18 @@ export async function retryScopedRejection(db,now,approvedAt,eligible,release=nu
  const nativeDirect=NATIVE_PYTHON_JOB.test(id)||NATIVE_TERMINAL_JOB.test(id)||DIRECT_NATIVE_JOB.test(id)||id.startsWith('gc-patch-src-')&&prior.prompt.includes('\"native_direct_source_v2\":true');
  const ready=eligible.find(p=>(p.provider!==KILO_PROVIDER||kiloPublicJob(id))&&(!nativeDirect||p.route==='groq/openai/gpt-oss-20b')&&!rows.some(r=>r.connection_id===p.connection_id||r.route===p.route||(r.job_id===id&&r.provider===p.provider)));
  if(!ready)return;
- await db.batch([
+ const batchId=token(),predicates=scopedRetryPredicates(now,release);
+ const gates=predicates.map((condition,index)=>db.prepare(`INSERT INTO hud_hosted_workforce_batch_checks(batch_id,gate_no)
+  SELECT ?,? FROM hud_cloud_workforce_jobs j JOIN hud_hosted_workforce_claims c ON c.job_id=j.id
+  WHERE j.id=? AND c.lease_digest=? AND j.state='failed' AND (${condition})`).bind(batchId,index,id,key));
+ await db.batch([...gates,
   db.prepare(`INSERT OR IGNORE INTO hud_hosted_retry_history
    SELECT c.job_id,c.lease_digest,c.route,c.provider,c.connection_id,c.actual_model,c.authorized_at,
     c.expires_at,r.rejected_at,r.cooldown_until,?
    FROM hud_hosted_workforce_claims c JOIN hud_hosted_workforce_rejections r ON c.job_id=r.job_id AND r.route=c.route
    JOIN hud_cloud_workforce_jobs j ON j.id=c.job_id
    WHERE c.job_id=? AND c.lease_digest=? AND j.state='failed' AND j.error_code='chat_rate_limited'
-    AND ${initialBusinessProjectSql('j.id')} AND ${clientOperationsDispatchSql('j.id',now)}
-    AND ${objectiveAdmissionSql('j.id',now,release||'')} AND ${objectiveDispatchSql('j.id',now)}
+    AND (SELECT COUNT(*) FROM hud_hosted_workforce_batch_checks WHERE batch_id=?)=?
     AND (j.id NOT LIKE 'gc-objective-%' OR (
       EXISTS(SELECT 1 FROM hud_hosted_rate_limit_evidence e WHERE e.job_id=j.id AND e.lease_digest=c.lease_digest AND e.rejected_at=r.rejected_at)
       AND ${attemptCount()}<${MAX_DAILY}))
@@ -910,12 +928,13 @@ export async function retryScopedRejection(db,now,approvedAt,eligible,release=nu
       WHERE (other.cooldown_until>? OR other.job_id=?)
       AND NOT (other.job_id=? AND other.route=? AND other.rerouted=0 AND other.cooldown_until<=?)
       AND (other.connection_id=? OR other.route=? OR (other.job_id=? AND other.provider=?)))`)
-    .bind(now,id,key,now-DAY,now-DAY,RETIRED_MOBILE_MATRIX_OBJECTIVE,RETIRED_MOBILE_MATRIX_OBJECTIVE,approvedAt,now,now,
+    .bind(now,id,key,batchId,gates.length,now-DAY,now-DAY,RETIRED_MOBILE_MATRIX_OBJECTIVE,RETIRED_MOBILE_MATRIX_OBJECTIVE,approvedAt,now,now,
       now,id,id,prior.route,now,ready.connection_id,ready.route,id,ready.provider),
   db.prepare(`DELETE FROM hud_hosted_workforce_rejections WHERE job_id=? AND rerouted=0 AND changes()=1
    AND route=(SELECT route FROM hud_hosted_workforce_claims WHERE job_id=?)`).bind(id,id),
   db.prepare('DELETE FROM hud_hosted_workforce_claims WHERE job_id=? AND lease_digest=? AND changes()=1').bind(id,key),
   db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='queued',started_at=NULL,finished_at=NULL,error_code=NULL
-   WHERE id=? AND changes()=1`).bind(id)
+   WHERE id=? AND changes()=1`).bind(id),
+  db.prepare('DELETE FROM hud_hosted_workforce_batch_checks WHERE batch_id=?').bind(batchId)
  ]);
 }
