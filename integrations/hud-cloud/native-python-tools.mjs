@@ -126,3 +126,16 @@ export function repairRejectedCsvSource(code,kind){
  const corrected=lines.join('\n');
  return corrected!==code&&codeValid(corrected)?corrected:null;
 }
+
+// A valid XML declaration must be the first bytes of an SVG. The exact
+// multiline print spelling below puts a newline before it. Remove only
+// that newline; do not alter any SVG element, attribute, code or validator.
+export function repairRejectedArtifactSource(code,kind){
+ if(kind==='csv')return repairRejectedCsvSource(code,kind);
+ if(kind!=='svg'||!codeValid(code)||code.includes('\\'))return null;
+ const prefix="print('''\n<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\"";
+ if(!code.startsWith(prefix))return null;
+ const corrected=code.replace("print('''\n<?xml","print('''<?xml");
+ return corrected!==code&&codeValid(corrected)?corrected:null;
+}
+export const nativeCorrectionLabel=kind=>kind==='svg'?'svg_xml_prefix_v1':'csv_stdlib_v1';
