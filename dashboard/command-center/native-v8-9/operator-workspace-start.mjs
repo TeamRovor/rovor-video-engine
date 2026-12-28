@@ -233,6 +233,7 @@ function start(){
   if(panel)restoreFocus?.observe(panel,{attributes:true,attributeFilter:['data-open']});
   host.hidden=false;document.body.classList.add('rw-active','motion-off');
   window.ROVOR_OPERATOR_WORKSPACE=controller;
+  try{organizeWorkspace(host)}catch{console.warn('Workspace sections unavailable')}
   const release=document.querySelector('script[src="/operator-workspace-start.mjs"]')?.dataset.rovorRelease;
   watchHudRelease(document,window,release,controller);
   if(controller.getView()==='ai')winLatest();
@@ -253,3 +254,57 @@ function start(){
 // Module scripts execute at interactive before DOMContentLoaded. The existing
 // classic chat creates its FAB on DOMContentLoaded, so initialize afterward.
 if(document.readyState!=='complete')document.addEventListener('DOMContentLoaded',start,{once:true});else start();
+
+function organizeWorkspace(host){
+ const root=host.querySelector('.rw'),home=root?.querySelector('[data-view-section="overview"]');
+ if(!home)return;
+ const title=home.querySelector('.rd-question'),counts=home.querySelector('.rd-pulse');
+ if(title&&counts){
+  const update=()=>{
+   const [queued,active,review]=Array.from(counts.querySelectorAll('strong'),n=>n.textContent.trim());
+   title.textContent=+review>0?review+' to review':+active>0?'Work in progress':+queued>0?'Up next':'Workspace';
+  };
+  update();new MutationObserver(update).observe(counts,{subtree:true,childList:true,characterData:true});
+  home.querySelector('.rd-launch').insertBefore(counts,home.querySelector('.rd-ask'));
+ }
+ const work=root.querySelector('[data-view-section="work"]'),network=root.querySelector('[data-view-section="network"]');
+ function sections(view,groups,label){
+  if(!view||groups.some(([,items])=>items.some(x=>!x)))return;
+  const bar=document.createElement('div');bar.className='desk-switch';bar.setAttribute('role','group');bar.setAttribute('aria-label',label);
+  const select=index=>{
+   groups.forEach(([,items],i)=>{
+    for(const item of items)item.classList.toggle('desk-away',i!==index);
+    bar.children[i].setAttribute('aria-pressed',String(i===index));
+   });
+  };
+  groups.forEach(([name],i)=>{
+   const b=document.createElement('button');b.type='button';b.textContent=name;
+   b.onclick=()=>{select(i);bar.scrollIntoView({block:'nearest'})};bar.append(b);
+  });
+  view.prepend(bar);select(0);view.classList.add('desk-sections');
+  return select;
+ }
+ if(work){
+  const [status,brief,queue,team,history]=work.children;
+  const choose=sections(work,[['Status',[status]],['Team',[team,history]],['Tasks',[brief,queue]]],'Workforce views');
+  if(choose){
+   const controls=status.querySelector('.rw-workforce-controls');
+   if(controls)work.insertBefore(controls,status);
+   work.addEventListener('click',e=>{if(e.target.closest('.rw-role-button'))history.scrollIntoView({block:'start'})});
+  }
+ }
+ if(network){
+  const [providers,usage,catalog]=network.children;
+  const choose=sections(network,[['Providers',[providers]],['Usage',[usage]],['Catalog',[catalog]]],'Network views');
+  if(choose){
+   network.addEventListener('click',e=>{if(e.target.closest('.rw-inspect')?.textContent==='View models')choose(2)},true);
+   const details=catalog.querySelector('.ma-model-details');
+   if(details)details.addEventListener('toggle',()=>{if(details.open)choose(2)});
+   root.addEventListener('click',e=>{
+    if(e.target.closest('[data-nav="network"],.rw-quick')&&!network.hidden)choose(0);
+    if(!network.hidden&&catalog.querySelector('.ma-model-details[open]')&&!e.target.closest('[data-view-section="network"],[data-nav]'))choose(2);
+   });
+  }
+ }
+ root.classList.add('desk-live');
+}
