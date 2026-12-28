@@ -1,6 +1,6 @@
 // Deterministic checks for authorized reusable creative-production files.
 // No guessing about live customer assets or project specifications.
-const MANIFEST='rovor-video-asset-manifest-20261228',QC='rovor-video-export-qc-20261228';
+const MANIFEST='rovor-video-asset-manifest-20261228',QC='rovor-video-export-qc-20261228',ROUNDTRIP='rovor-composite-roundtrip-20261228';
 const pending=s=>/^(?:\s*|pending|unknown|not yet (?:confirmed|assigned|verified)|tbd|to be (?:confirmed|assigned|verified))$/i.test(s.trim());
 export const SUPERVISOR_QUALITY_REASONS=Object.freeze({
  manifest_unverified_fields:'Leave all unverified rights statuses, filenames, formats, specifications, versions and delivery locations blank or Pending; use clearly labeled reusable role rows, not fictional asset facts.',
@@ -39,11 +39,35 @@ function handoffSchema(header){
 export function verifiedHandoffTopic(header){
  return handoffSchema(header.map(column))?.title||null;
 }
+// A registration chart is an actual calibration instrument, not merely a
+// worksheet with seven named rows. Distinct concentric circles have distinct
+// radii; an equal-radii check rejects a correct original. Check each ring's
+// center and horizontal/vertical dimensions against the source instead.
+export function supervisorQualityReason(rule,taskId){
+ if(rule==='template_structure'&&taskId===ROUNDTRIP)return 'For both Blender and Moho, compare source and exported chart first; each concentric ring must share a common center, have matching horizontal and vertical diameters within that ring, and retain its own source diameter. Different rings must not have equal radii. Keep observed, result and evidence blank.';
+ return SUPERVISOR_QUALITY_REASONS[rule];
+}
+function roundtripQuality(header,rows){
+ const required='application,check,expected_reference,measurement_method,observed,result,evidence'.split(',');
+ if(header.length!==required.length||new Set(header).size!==header.length||required.some(k=>!header.includes(k))||rows.some(r=>r.length!==header.length))return 'template_structure';
+ const value=(r,k)=>r[header.indexOf(k)].trim();
+ if(rows.some(r=>!['blender','moho'].includes(value(r,'application').toLowerCase())||!value(r,'check')||!value(r,'expected_reference')||!value(r,'measurement_method')||['observed','result','evidence'].some(k=>value(r,k)!=='')))return 'template_structure';
+ for(const app of ['blender','moho']){
+  const group=rows.filter(r=>value(r,'application').toLowerCase()===app);
+  const checks=[/canvas|aspect/i,/center|centre.*cross/i,/100.*square|square/i,/corner/i,/concentric|circle/i,/5\s*%|5 percent/i,/10\s*%|10 percent/i];
+  if(checks.some(pattern=>!group.some(r=>pattern.test(value(r,'check')))))return 'template_structure';
+  const circle=group.find(r=>/concentric|circle/i.test(value(r,'check')));
+  const method=value(circle,'measurement_method');
+  if(!/\b(?:horizontal|x.axis|x diameter)\b/i.test(method)||!/\b(?:vertical|y.axis|y diameter)\b/i.test(method)||!/\b(?:centers?|centres?)\b/i.test(method)||!/\b(?:source|original|reference)\b/i.test(method)||!/\b(?:diameters?|radii|radius)\b/i.test(method)||/\b(?:all|different|distinct) (?:rings|circles) (?:must have|should have|have|require) (?:equal|the same|same) (?:radii|radius|diameters?)/i.test(method))return 'template_structure';
+ }
+ return null;
+}
 export function supervisorQualityRule(taskId,artifact){
  const continuation=/^walter-continuation-[a-f0-9]{40}$/.test(taskId);
- if((!continuation&&![MANIFEST,QC].includes(taskId))||typeof artifact!=='string')return null;
+ if((!continuation&&![MANIFEST,QC,ROUNDTRIP].includes(taskId))||typeof artifact!=='string')return null;
  const rows=csv(artifact);if(!rows||rows.length<2)return 'template_structure';
  const header=rows.shift().map(column);
+ if(taskId===ROUNDTRIP)return roundtripQuality(header,rows);
  if(continuation){
   // A task/status summary is not a usable operational worksheet. The
   // program must produce actual process-specific entries, not old titles.

@@ -3,7 +3,7 @@ import {nativePythonPrompt,parseNativePythonPrompt,pythonBrief} from './native-p
 import {nativePythonFile,readNativePython} from './native-python.mjs';
 import {walterVerdict,walterReviewFormat} from './walter-review-format.mjs';
 import {supervisorAdmissionSql,supervisorReviewProofSql,supervisorCorrectionJobSql,supervisorQualityFindingSql,supervisorRequiresCorrectionSql} from './supervisor-policy.mjs';
-import {supervisorQualityRule,SUPERVISOR_QUALITY_REASONS} from './supervisor-quality.mjs';
+import {supervisorQualityRule,supervisorQualityReason,SUPERVISOR_QUALITY_REASONS} from './supervisor-quality.mjs';
 import {isWalterContinuation,continuationRepairBrief} from './walter-continuation.mjs';
 import {projectCapacityLinksSql} from './project-link-capacity.mjs';
 const DAY=86400000,MAX=HOSTED_BACKGROUND_DAILY,HASH=/^[a-f0-9]{64}$/;
@@ -76,7 +76,7 @@ async function checkReviewedTemplates(env,now){
  LEFT JOIN hud_supervisor_corrections sc ON sc.job_id=p.id
  LEFT JOIN hud_supervisor_reviews old ON old.reviewer_id=sc.reviewer_id
  LEFT JOIN hud_cloud_workforce_jobs original ON original.id=old.parent_job_id
- WHERE (COALESCE(original.task_id,p.task_id) IN ('rovor-video-asset-manifest-20261228','rovor-video-export-qc-20261228') OR COALESCE(original.task_id,p.task_id) LIKE 'walter-continuation-%')
+ WHERE (COALESCE(original.task_id,p.task_id) IN ('rovor-video-asset-manifest-20261228','rovor-video-export-qc-20261228','rovor-composite-roundtrip-20261228') OR COALESCE(original.task_id,p.task_id) LIKE 'walter-continuation-%')
  AND ${supervisorReviewProofSql('sr')} AND NOT ${supervisorQualityFindingSql('sr')}
  ORDER BY sr.queued_at DESC LIMIT 10`).all();
  for(const row of results||[]){
@@ -102,7 +102,7 @@ async function queueCorrection(env,series,now){
  // A single unusable older review must not starve the other exact candidates.
  for(const row of results||[]){
  if(!HASH.test(row.review_sha||'')||await hash(row.review_output)!==row.review_sha||(!row.quality_rule&&walterReviewFormat(row.review_output)!=='explicit_escalation'))continue;
- const p=parseNativePythonPrompt(row.prompt),reason=SUPERVISOR_QUALITY_REASONS[row.quality_rule]||row.review_output.trim().split(/\r?\n/)[1];
+ const p=parseNativePythonPrompt(row.prompt),reason=supervisorQualityReason(row.quality_rule,row.parent_task_id)||row.review_output.trim().split(/\r?\n/)[1];
  if(!p||!safe(reason)||reason.length>350)continue;
  // Keep the original prompt in full. Shorten only repeated supervisor boilerplate.
  const continuation=isWalterContinuation(row.parent_task_id)?continuationRepairBrief(row.project_id,p.brief,reason):null;
