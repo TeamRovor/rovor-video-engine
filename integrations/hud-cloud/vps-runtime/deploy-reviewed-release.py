@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 """Single-authority VPS deployment. A verified protected main run may request
 one exact reviewed release; no remote shell or database state is accepted."""
-import grp, json, os, re, stat, subprocess, tempfile, time, urllib.request
+import grp, hashlib, json, os, re, stat, subprocess, tempfile, time, urllib.request
 from pathlib import Path
 
 ROOT=Path('/opt/rovor/runtime')
@@ -82,11 +82,37 @@ def health(sha):
         if command(['docker','exec',HUD,'node','--input-type=module','-e',code],timeout=15,check=False): return True
         time.sleep(2)
     return False
+def graph_digest(root,entry):
+    root=Path(root).resolve();seen=set();stack=[root/entry];result=hashlib.sha256()
+    while stack:
+        p=stack.pop().resolve()
+        if p in seen: continue
+        if root not in p.parents or not p.is_file(): raise Fail('worker_dependency_missing')
+        seen.add(p);raw=p.read_bytes();result.update(str(p.relative_to(root)).encode());result.update(raw)
+        for name in sorted(re.findall(r"(?:from\\s+|import\\s*\\(\\s*)['\"]((?:\\./)[^'\"]+\\.mjs)['\"]",raw.decode()),reverse=True):
+            stack.append(p.parent/name)
+    return result.hexdigest()
+def mount_source(container):
+    return command(['docker','inspect','--format','{{range .Mounts}}{{if eq .Destination "/app"}}{{.Source}}{{end}}{{end}}',container])
+def compose_update(service,release,backup):
+    project='worker' if service=='worker' else 'owner'
+    override=ROOT/(project+'-local-hud.override.yml')
+    backup[service]=override.read_bytes()
+    override.write_text("services:\\n  "+service+":\\n    environment:\\n      ROVOR_VPS_HUD_LOCAL: '1'\\n    volumes:\\n      - "+str(release/'integrations/hud-cloud')+":/app:ro\\n")
+    command(['docker','compose','-f',str(ROOT/(project+'-compose.yaml')),'-f',str(override),'config','-q'])
+    command(['docker','compose','-f',str(ROOT/(project+'-compose.yaml')),'-f',str(override),'up','-d','--no-deps',service],timeout=90)
+def restore_compose(service,original):
+    project='worker' if service=='worker' else 'owner'
+    override=ROOT/(project+'-local-hud.override.yml');override.write_bytes(original)
+    command(['docker','compose','-f',str(ROOT/(project+'-compose.yaml')),'-f',str(override),'up','-d','--no-deps',service],timeout=90,check=False)
 def activate(release,sha,rid):
     if int(tool(release,'active',DB))!=0: raise Wait('active_work_preserved')
     if head()!=sha: raise Fail('superseded_by_main')
     old='rovor-hud-rollback-'+str(rid)
-    paused=stopped=renamed=new=False; migrated=False
+    new_modules=release/'integrations/hud-cloud'
+    changed_worker=graph_digest(mount_source(WORKER),'railway-worker.mjs')!=graph_digest(new_modules,'railway-worker.mjs')
+    changed_door=graph_digest(mount_source('rovor-owner-owner-console-1'),'omniroute-door.mjs')!=graph_digest(new_modules,'omniroute-door.mjs')
+    paused=stopped=renamed=new=worker_stopped=False; compose_backups={}
     backup=ROOT/'hud-releases'/('pre-'+sha+'.sqlite')
     try:
         command(['docker','pause',WORKER]);paused=True
@@ -94,18 +120,25 @@ def activate(release,sha,rid):
         command(['docker','stop','-t','90',HUD],timeout=105);stopped=True
         if int(tool(release,'active',DB))!=0: raise Wait('work_started_during_drain')
         tool(release,'clone',DB,backup)
-        tool(release,'schema',DB,release/'integrations/hud-cloud/schema.sql');migrated=True
+        tool(release,'schema',DB,release/'integrations/hud-cloud/schema.sql')
+        if changed_worker:
+            command(['docker','unpause',WORKER]);paused=False
+            command(['docker','stop','-t','15',WORKER],timeout=25);worker_stopped=True
         command(['docker','rename',HUD,old]);renamed=True
         command(['docker','run','-d','--name',HUD,'--restart','unless-stopped','--network','rovor-private','--memory','384m','--cpus','0.65','--cap-drop','ALL','--security-opt','no-new-privileges','--read-only','--tmpfs','/tmp:rw,noexec,nosuid,size=32m','-e','ROVOR_HUD_PRIVATE_CONTAINER=1','-e','ROVOR_HUD_ACTIVE=1','-e','ROVOR_HUD_D1_FENCE_VERIFIED=1','-e','ROVOR_HUD_RELEASE_SHA='+sha,'-v',str(release)+':/app:ro','-v',str(PRIVATE)+':/private:rw',IMAGE,'node','/app/integrations/hud-cloud/vps-runtime/container-entry.mjs'],timeout=30);new=True
         if not health(sha): raise Fail('release_readback_failed')
         # Do not restore an older data snapshot after any new runtime could
         # have accepted a write. The same live SQLite file is retained.
-        command(['docker','unpause',WORKER]);paused=False
+        if changed_worker: compose_update('worker',release,compose_backups);worker_stopped=False
+        elif paused: command(['docker','unpause',WORKER]);paused=False
+        if changed_door: compose_update('owner-console',release,compose_backups)
         (ROOT/'current-hud-release').write_text(sha)
     except Exception:
         if new: command(['docker','rm','-f',HUD],timeout=30,check=False)
         if renamed: command(['docker','rename',old,HUD],check=False)
         if stopped: command(['docker','start',HUD],check=False)
+        for service,original in compose_backups.items(): restore_compose(service,original)
+        if worker_stopped and 'worker' not in compose_backups: command(['docker','start',WORKER],check=False)
         if paused: command(['docker','unpause',WORKER],check=False)
         raise
 def main():
