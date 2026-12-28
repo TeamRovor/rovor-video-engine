@@ -1331,3 +1331,12 @@ CREATE TABLE IF NOT EXISTS hud_supervisor_corrections (
  queued_at INTEGER NOT NULL,
  FOREIGN KEY(project_id,project_revision) REFERENCES hud_project_revisions(id,revision)
 );
+
+-- A deterministic artifact check can overrule a model's acceptance without
+-- rewriting that model receipt or impersonating an owner.
+CREATE TABLE IF NOT EXISTS hud_supervisor_quality_findings (
+ reviewer_id TEXT PRIMARY KEY REFERENCES hud_supervisor_reviews(reviewer_id),
+ artifact_sha256 TEXT NOT NULL,
+ rule TEXT NOT NULL CHECK(rule IN ('manifest_unverified_fields','qc_unverified_specs','qc_recorded_decision','template_structure')),
+ observed_at INTEGER NOT NULL
+);

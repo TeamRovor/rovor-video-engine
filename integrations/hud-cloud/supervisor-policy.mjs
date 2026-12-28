@@ -10,6 +10,8 @@ export const supervisorReviewProofSql=r=>`EXISTS(SELECT 1 FROM hud_cloud_workfor
  WHERE w.id=${r}.reviewer_id AND w.task_id=${r}.parent_job_id AND w.revision=${r}.parent_output_sha256
  AND w.employee='Walter' AND w.state='needs_review' AND w.error_code IN ('walter_accepted','walter_escalated') AND w.human_review<>'failed'
  AND u.provider<>${r}.parent_provider AND length(w.output_sha256)=64)`;
+export const supervisorQualityFindingSql=r=>`EXISTS(SELECT 1 FROM hud_supervisor_quality_findings q WHERE q.reviewer_id=${r}.reviewer_id AND q.artifact_sha256=${r}.artifact_sha256 AND q.rule IN ('manifest_unverified_fields','qc_unverified_specs','qc_recorded_decision','template_structure'))`;
+export const supervisorRequiresCorrectionSql=(r,w)=>`(${w}.error_code='walter_escalated' OR ${supervisorQualityFindingSql(r)})`;
 const parentScope=(r,now)=>`EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs p
  JOIN hud_project_assignment_links l ON l.job_id=p.id AND l.project_id=${r}.project_id
  JOIN hud_project_revisions pr ON pr.id=l.project_id AND pr.revision=${r}.project_revision AND pr.stage='active'
@@ -21,10 +23,10 @@ const parentScope=(r,now)=>`EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs p
  AND (${r}.artifact_sha256 IS NULL OR EXISTS(SELECT 1 FROM hud_native_python_requests n JOIN hud_native_python_effective_attempts x ON x.id=n.id WHERE n.job_id=p.id AND n.project_id=pr.id AND n.project_revision=pr.revision AND x.state='complete' AND x.artifact_sha256=${r}.artifact_sha256)))`;
 export const supervisorAdmissionSql=(id,now)=>`((NOT ${supervisorReviewJobSql(id)} OR EXISTS(SELECT 1 FROM hud_supervisor_reviews sr WHERE sr.reviewer_id=${id} AND ${parentScope('sr',now)}))
  AND (NOT ${supervisorCorrectionJobSql(id)} OR EXISTS(SELECT 1 FROM hud_supervisor_corrections sc JOIN hud_supervisor_reviews sr ON sr.reviewer_id=sc.reviewer_id JOIN hud_cloud_workforce_jobs w ON w.id=sr.reviewer_id
- WHERE sc.job_id=${id} AND sc.review_sha256=w.output_sha256 AND w.error_code='walter_escalated'
+ WHERE sc.job_id=${id} AND sc.review_sha256=w.output_sha256 AND ${supervisorRequiresCorrectionSql('sr','w')}
  AND sr.project_id=sc.project_id AND sr.project_revision=sc.project_revision AND sr.series_approved_at=sc.series_approved_at AND ${parentScope('sr',now)} AND ${supervisorReviewProofSql('sr')})))`;
 export const supervisorIndependentSql=(id,provider)=>`(NOT ${supervisorReviewJobSql(id)} OR EXISTS(SELECT 1 FROM hud_supervisor_reviews sr WHERE sr.reviewer_id=${id} AND sr.parent_provider<>${provider}))`;
-export const supervisorDecisionSql=id=>`(SELECT CASE WHEN ${supervisorReviewProofSql('sr')} THEN (SELECT error_code FROM hud_cloud_workforce_jobs WHERE id=sr.reviewer_id) ELSE 'walter_pending' END FROM hud_supervisor_reviews sr WHERE sr.parent_job_id=${id})`;
+export const supervisorDecisionSql=id=>`(SELECT CASE WHEN ${supervisorReviewProofSql('sr')} THEN CASE WHEN ${supervisorQualityFindingSql('sr')} THEN 'quality_gate_rejected' ELSE (SELECT error_code FROM hud_cloud_workforce_jobs WHERE id=sr.reviewer_id) END ELSE 'walter_pending' END FROM hud_supervisor_reviews sr WHERE sr.parent_job_id=${id})`;
 // New explicit owner tasks go first; review and correction remain durable.
 export const supervisorDispatchSql=(id,now)=>`((NOT ${supervisorReviewJobSql(id)} AND NOT ${supervisorCorrectionJobSql(id)}) OR (
  NOT EXISTS(SELECT 1 FROM hud_pending_typed_work a WHERE a.state='waiting' AND a.expires_at>${liveAt(now)})
