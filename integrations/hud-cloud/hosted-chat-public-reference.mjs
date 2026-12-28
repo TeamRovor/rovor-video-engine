@@ -4,7 +4,7 @@
 // remain unchanged. No private project memory or arbitrary repo path is read.
 import {businessTemplateContext,businessTemplatePaths} from './business-template-context.mjs';
 import {readPublicProjectMemory} from './public-project-memory.mjs';
-const publicScope=/\b(?:rovor(?:\s+digital)?|our)\b/i;
+import {projectContextAnchor,projectContextDeclined} from '../../dashboard/command-center/native-v8-9/ask-context.mjs';
 const progress=/\b(?:progress|backlog|roadmap|prior work|past work|completed|finished|outstanding|unfinished|project history|task history|next task|next milestone|project status)\b/i;
 const useReference=/\b(?:template|intake|onboarding|proposal|quote|offer|delivery|handoff|acceptance|statement of work|business direction)\b/i;
 const decline=/\b(?:do not|don't|never|without|no)\b[^.\n]{0,60}\b(?:repo(?:sitory)?|source|reference|template|context)\b/i;
@@ -13,10 +13,12 @@ export async function withHostedPublicBusinessReference(env,request,result){
  const job=result?.body?.job,q=job?.request,m=q?.messages;
  if(result?.status!==200||q?.context!==false||q.context_mode==='off'||q.repo_file!==undefined||!Array.isArray(m)||!m.length||m.length>=30||m.at(-1)?.role!=='user')return result;
  const prompt=m.at(-1).content;
- if(typeof prompt!=='string'||prompt.length>2000||!publicScope.test(prompt)||decline.test(prompt)||secret.test(prompt))return result;
- const task={kind:'plan',title:'Explicit ROVOR business reference request',prompt,task_id:'rovor-chat-public-reference'};
- const template=useReference.test(prompt)&&businessTemplatePaths(task).length>0;
- if(!template&&!progress.test(prompt))return result;
+ if(typeof prompt!=='string'||prompt.length>2000||decline.test(prompt)||projectContextDeclined(prompt)||secret.test(prompt))return result;
+ const anchor=projectContextAnchor(m);
+ if(!anchor||anchor.length>2000||decline.test(anchor)||secret.test(anchor))return result;
+ const task={kind:'plan',title:'Current ROVOR business reference request',prompt:anchor,task_id:'rovor-chat-public-reference'};
+ const template=useReference.test(anchor)&&businessTemplatePaths(task).length>0;
+ if(!template&&!progress.test(anchor))return result;
  try{
   let text=null;
   if(template){

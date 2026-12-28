@@ -1037,3 +1037,53 @@ test('explicit no-project-context mode survives chat claim and prevents the auto
  assert.equal(result,claim);assert.equal(reads,0);
  assert.equal((await enqueueHostedChat(f.DB,{...prompt,context_mode:'arbitrary'},NOW,session)).status,400);
 });
+
+
+test('project context follows only the current conversational topic, never unrelated earlier turns',async()=>{
+ const {projectContextAnchor,projectContextDeclined}=await import('../dashboard/command-center/native-v8-9/ask-context.mjs');
+ const msg=content=>({role:'user',content}),reply={role:'assistant',content:'A response.'};
+ const project=msg('Create our ROVOR client intake template.');
+ const follow=msg('Make it more concise.');
+ assert.equal(projectContextAnchor([project,reply,follow]),project.content);
+ assert.equal(projectContextAnchor([project,reply,follow,reply,msg('Keep going.')]),project.content);
+ assert.equal(projectContextAnchor([project,reply,msg('Tell me a joke.'),reply,follow]),null);
+ assert.equal(projectContextAnchor([project,reply,msg('Create a website for my sister.')]),null);
+ assert.equal(projectContextAnchor([project,reply,msg('New topic: plan a trip.')]),null);
+ assert.equal(projectContextAnchor([project,reply,msg('Make it shorter without project context.')]),null);
+ assert(projectContextDeclined('Please use no project context.'));
+ assert.equal(projectContextAnchor([msg('Tell me a joke.'),reply,follow]),null);
+ assert.equal(projectContextAnchor([project,reply,{role:'user',content:'[Project background, not a new task] ROVOR company'},follow]),project.content);
+ const next=msg('What is our ROVOR project progress?');
+ assert.equal(projectContextAnchor([project,reply,next,reply,follow]),next.content);
+ const tooFar=[project,reply,...Array.from({length:5},()=>[follow,reply]).flat(),follow];
+ assert.equal(projectContextAnchor(tooFar),null);
+});
+
+test('hosted claim refreshes verified business references for a natural follow-up, not after a topic change',async()=>{
+ const {withHostedPublicBusinessReference}=await import('../integrations/hud-cloud/hosted-chat-public-reference.mjs');
+ const {createRepoSnapshot}=await import('../integrations/hud-cloud/repo-source.mjs');
+ const {validatedRequest}=await import('../integrations/hud-cloud/railway-worker.mjs');
+ const release='f'.repeat(40),fingerprint=s=>createHash('sha256').update(s).digest('hex');
+ const snapshot=createRepoSnapshot(release,path=>path==='business/templates/client-intake.md'?'# Client intake\nVerified follow-up field: goals.\n':'# Public reference\nBusiness direction.\n',fingerprint);
+ let reads=0;
+ const env={ROVOR_HUD_RELEASE_SHA:release,ASSETS:{fetch:async()=>{reads++;return Response.json(snapshot);}}};
+ const request=new Request(origin+'/api/hud/hosted-worker/chat-claim');
+ const msg=content=>({role:'user',content}),reply={role:'assistant',content:'Draft intake.'};
+ const start=msg('Create our ROVOR client intake form using our onboarding template.');
+ const follow=msg('Make it more concise.');
+ const model=BOOTSTRAP_ROUTE,id='123e4567-e89b-42d3-a456-426614174000';
+ const claim=messages=>({status:200,body:{job:{id,model,lease_token:'unchanged',request:{model,context:false,messages}}}});
+ const original=claim([start,reply,follow]);
+ const enriched=await withHostedPublicBusinessReference(env,request,original);
+ assert.equal(reads,1);assert.equal(enriched.body.job.lease_token,'unchanged');
+ assert.deepEqual(original.body.job.request.messages,[start,reply,follow]);
+ const outbound=validatedRequest(enriched.body.job);
+ assert.match(outbound.messages.at(-2).content,/Verified follow-up field: goals/);
+ assert.deepEqual(outbound.messages.at(-1),follow);
+ for(const final of [msg('Tell me a joke.'),msg('Write a website for my sister.'),msg('New topic: ROVOR project history.'),msg('Make it shorter without project context.')]){
+  const changed=claim([start,reply,final]);assert.equal(await withHostedPublicBusinessReference(env,request,changed),changed);
+ }
+ const switched=claim([start,reply,msg('Tell me a joke.'),reply,follow]);
+ assert.equal(await withHostedPublicBusinessReference(env,request,switched),switched);
+ assert.equal(reads,1);
+});
