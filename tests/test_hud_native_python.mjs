@@ -709,3 +709,23 @@ test('definitive SVG XML-leading-newline failure gets exactly one deterministic 
  const f=await nativePythonFile(s.env.DB,q.body.task_id,H(bytes),false,NOW+12);assert.deepEqual(Buffer.from(await f.arrayBuffer()),bytes);
  assert.equal((await claimNativePython(s.env,repairReq,NOW+13)).body.job,null);
 });
+
+test('model-selected editable file action queues genuine sandbox bytes rather than a written task',async()=>{
+ const {hostedArtifactFormat,queueHostedArtifactDecision}=await import('../integrations/hud-cloud/hosted-artifact-decision.mjs');
+ const s=fixture(),creative='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1';
+ s.db.prepare("INSERT INTO hud_project_revisions(id,revision,request_id,title,objective,next_action,priority,stage,milestones,updated_at) VALUES(?,1,?,'Creative Production Operations','Create assets','','high','active','[]',?)").run(creative,creative,NOW);
+ const text='Create an editable CSV for Moho and Blender interchange preflight with actual observations blank. Save file in existing creative production project.';
+ assert.equal(hostedArtifactFormat(text),'csv');
+ for(const prompt of ['Review this CSV','Explain how to create a CSV','Create an editable CSV and SVG','Create HTML and publish the existing website','Create a plan for the HTML'])assert.equal(hostedArtifactFormat(prompt),null);
+ assert.equal(await queueHostedArtifactDecision(s.env,'Write a summary of animation steps.',NOW),null);
+ const r=await queueHostedArtifactDecision(s.env,text,NOW);
+ assert.equal(r.state,'queued');assert.match(r.text,/Gus \(file execution for Jesse\)/);
+ const n=s.db.prepare('SELECT * FROM hud_native_python_requests WHERE job_id=?').get(r.job_id);
+ assert.equal(n.artifact_type,'csv');assert.equal(n.project_id,creative);assert.equal(n.employee,'Gus');
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_pending_typed_work').get().n,0);
+ const repeated=await queueHostedArtifactDecision(s.env,text,NOW+1);assert.equal(repeated.job_id,r.job_id);
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_native_python_requests').get().n,1);
+ s.db.prepare('UPDATE hud_cloud_workforce_control SET enabled=0 WHERE id=1').run();
+ const stopped=await queueHostedArtifactDecision(s.env,text+' Include another safe check.',NOW+2);
+ assert.equal(stopped.failed,true);assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_native_python_requests').get().n,1);
+});
