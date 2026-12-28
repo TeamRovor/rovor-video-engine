@@ -30,13 +30,13 @@ export function requestyStaticPolicyAllowed(p){
 }
 // Read a masked key marker only; reject plaintext even if it resembles the
 // provider's credential format. A duplicate account or any override fails.
-export async function requestyConnectionBinding(rows,expected,proxy){
+export async function requestyConnectionBinding(rows,expected,proxy,allowDisabled=false){
  if(!Array.isArray(rows)||!CONNECTION.test(expected?.connection_id||'')||
   !HASH.test(expected?.connection_key_marker_sha256||'')||proxy?.level!=='direct'||proxy.proxy!==null)return null;
  const found=rows.filter(x=>x?.provider===REQUESTY_PROVIDER);
  if(found.length!==1)return null;
  const c=found[0],p=c.providerSpecificData;
- if(c.id!==expected.connection_id||c.authType!=='apikey'||c.isActive!==true||!MASK.test(c.apiKey||'')||
+ if(c.id!==expected.connection_id||c.authType!=='apikey'||(c.isActive!==true&&!(allowDisabled&&c.isActive===false))||!MASK.test(c.apiKey||'')||
   !object(p)||p.importFreeModelsOnly!==true||p.validationModelId!==REQUESTY_MODEL||
   c.perKeyProxyEnabled===true||p.perKeyProxyEnabled===true||
   [c.baseUrl,c.proxyUrl,c.customHeaders,c.accessToken,c.refreshToken,c.extraApiKeys,p.baseUrl,p.proxyUrl,p.customHeaders,p.extraApiKeys,p.customUserAgent,p.requestDefaults,p.customJson].some(x=>!empty(x)))return null;
@@ -148,3 +148,58 @@ export function validRequestyResult(body,jobId,connectionId,authorizedAt,now){
 // reject replayed upstream digest before attempting the result UPDATE.
 export const requestyReceiptUnusedSql='AND (?=0 OR NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage WHERE request_id=?))';
 export const requestyReceiptUnusedArgs=b=>[b.provider===REQUESTY_PROVIDER?1:0,b.request_id||''];
+
+// Existing protected Worker/VPS private RPC lifecycle. No route is exposed
+// until a fresh exact authenticated listing, independent raw free price check
+// and existing restricted OmniRoute key readback have all succeeded.
+const ret=(status,body)=>({status,body});
+export function requestyConfigured(env){
+ return env?.ROVOR_REQUESTY_FREE_ENABLED==='1'&&
+  env.ROVOR_REQUESTY_ACCOUNT_ATTESTATION===REQUESTY_EVIDENCE&&
+  CONNECTION.test(env.ROVOR_REQUESTY_CONNECTION_ID||'')&&HASH.test(env.ROVOR_REQUESTY_BINDING_SHA256||'');
+}
+export function requestyCandidate(env){
+ return requestyConfigured(env)?{route:REQUESTY_ROUTE,provider:REQUESTY_PROVIDER,actual_model:REQUESTY_MODEL,
+  connection_id:env.ROVOR_REQUESTY_CONNECTION_ID,connection_key_marker_sha256:env.ROVOR_REQUESTY_BINDING_SHA256,
+  workforce_only:true,evidence:REQUESTY_EVIDENCE}:null;
+}
+const exact=(env,b)=>{const c=requestyCandidate(env);return c&&b?.route===c.route&&b.connection_id===c.connection_id&&
+ b.connection_key_marker_sha256===c.connection_key_marker_sha256;};
+const boundRoute=(env,at)=>({...requestyCandidate(env),verified_at:at});
+export async function prepareRequesty(env,b,now,send=fetch){
+ if(!exact(env,b)||b.evidence!==REQUESTY_EVIDENCE||b.connection_enabled!==true||
+  b.exact_account_catalog!==true||b.inference_sent!==false||!goodTime(b.observed_at)||
+  b.observed_at>now+5000||now-b.observed_at>REQUESTY_FRESH)return ret(400,{error:'requesty_binding_invalid'});
+ try{
+  if(!await requestyPublicPriceVerified(send)){await revokeRequesty(env,b);return ret(409,{error:'requesty_exact_zero_price_unconfirmed'});}
+  const at=Math.min(now,b.observed_at);
+  const r=await env.DB.prepare('INSERT INTO hud_hosted_requesty_binding(id,connection_id,marker,verified_at) VALUES(1,?,?,?) ON CONFLICT(id) DO UPDATE SET verified_at=excluded.verified_at WHERE connection_id=excluded.connection_id AND marker=excluded.marker AND verified_at<=excluded.verified_at')
+   .bind(b.connection_id,b.connection_key_marker_sha256,at).run();
+  return r.meta?.changes===1?ret(200,{route:boundRoute(env,at),inference_sent:false,raw_zero_pricing:true}):ret(409,{error:'requesty_binding_changed'});
+ }catch{await revokeRequesty(env,b);return ret(503,{error:'requesty_proof_unavailable'});}
+}
+export async function activateRequesty(env,b,now){
+ if(!exact(env,b)||b.restricted_key_verified!==true||!CONNECTION.test(b.key_id||'')||!goodTime(b.verified_at))return ret(400,{error:'requesty_restricted_key_required'});
+ try{
+  const r=await env.DB.prepare("UPDATE hud_hosted_requesty_binding SET activated_at=COALESCE(activated_at,?),key_id=? WHERE id=1 AND connection_id=? AND marker=? AND verified_at=? AND verified_at BETWEEN ? AND ? AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1 AND NOT EXISTS(SELECT 1 FROM hud_hosted_requesty_pause WHERE provider='requesty')")
+   .bind(now,b.key_id,b.connection_id,b.connection_key_marker_sha256,b.verified_at,now-REQUESTY_FRESH,now).run();
+  return r.meta?.changes===1?ret(200,{activated:true,stop_unchanged:true,inference_sent:false}):ret(409,{error:'requesty_activation_unconfirmed'});
+ }catch{return ret(503,{error:'requesty_activation_unavailable'});}
+}
+export async function revokeRequesty(env,b){
+ if(!exact(env,b))return ret(400,{error:'requesty_binding_changed'});
+ try{
+  await env.DB.prepare('UPDATE hud_hosted_requesty_binding SET verified_at=0,activated_at=NULL,key_id=NULL WHERE connection_id=? AND marker=?')
+   .bind(b.connection_id,b.connection_key_marker_sha256).run();
+  return ret(200,{revoked:true,stop_unchanged:true,inference_sent:false});
+ }catch{return ret(503,{error:'requesty_revoke_unavailable'});}
+}
+export async function requestyPolicy(env,now){
+ if(!requestyConfigured(env))return [];
+ const r=await env.DB.prepare('SELECT * FROM hud_hosted_requesty_binding WHERE id=1').first();
+ return r?.connection_id===env.ROVOR_REQUESTY_CONNECTION_ID&&r.marker===env.ROVOR_REQUESTY_BINDING_SHA256&&
+  CONNECTION.test(r.key_id||'')&&goodTime(r.activated_at)&&goodTime(r.verified_at)&&r.verified_at<=now&&now-r.verified_at<=REQUESTY_FRESH?
+  [boundRoute(env,r.verified_at)]:[];
+}
+export const requestyAuthorizeSql="AND (?=0 OR (job_id GLOB 'gc-objective-*' AND length(job_id)=53 AND EXISTS(SELECT 1 FROM hud_hosted_requesty_binding b WHERE b.id=1 AND b.connection_id=? AND b.marker=? AND b.verified_at=? AND b.verified_at BETWEEN ? AND ? AND b.activated_at>0 AND b.key_id IS NOT NULL) AND NOT EXISTS(SELECT 1 FROM hud_hosted_requesty_pause WHERE provider='requesty')))";
+export const requestyAuthorizeArgs=(p,now)=>[p.route===REQUESTY_ROUTE?1:0,p.connection_id,p.connection_key_marker_sha256||'',p.verified_at||0,now-REQUESTY_FRESH,now];
