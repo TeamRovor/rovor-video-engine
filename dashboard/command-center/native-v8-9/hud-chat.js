@@ -794,7 +794,7 @@
     const active=sessions.find(s=>s.id===selected)||sessions[0];currentId=active.id;history=active.history;}else{
     currentId=crypto.randomUUID();sessions=[{id:currentId,title:'New conversation',source:'gemini',model:null,history:[]}];
   }
-  // New sessions have isolated histories.
+  // Isolated sessions.
   let historyPersistenceFailed=false;
   const save=()=>{try{
     // The portable archive and model request remain bounded independently.
@@ -1585,7 +1585,7 @@
         }else if(/^gc-(?:patch-src|native-src|chat-task)-[a-f0-9]{40}$/.test(meta.work_id||'')){
           const workLink=el('a',{className:'rvc-copy',href:'/#workspace=work',textContent:'Open workforce'});workLink.dataset.jobId=meta.work_id;n.append(workLink);
         }
-      }else if(meta&&meta.role==='assistant'&&meta.outcome){
+      }else if(meta?.role==='assistant'&&meta.outcome&&meta.outcome!=='local_read'){
         const receipt=el('div',{className:'rvc-receipt'});
         const state=meta.outcome==='complete'?'REPLY RECEIVED':meta.outcome==='pending'?'REQUEST RECEIVED · RESULT NOT YET VERIFIED':meta.outcome==='failed'?'NOT COMPLETED':'UNVERIFIED';
         const provider=meta.platform==='omniroute'?'OMNIROUTE REQUEST':meta.platform==='gemini'?'GOOGLE GEMINI':meta.platform==='groq'?'GROQ':meta.platform==='cloudflare'?'CLOUDFLARE AI':'SOURCE UNVERIFIED';

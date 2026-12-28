@@ -37,7 +37,7 @@ export async function maintainBusinessLanes(env,now=Date.now(),clock=null){
  for(const [stage,execute] of ordered){try{results[stage]=await execute();if(stage==='client_operations'&&CLIENT_OPERATIONS_ERRORS.includes(results[stage]?.stage_error)){errors.push(results[stage].stage_error);console.warn('business_lane_unconfirmed:'+results[stage].stage_error);}}catch{errors.push(stage+'_unconfirmed');console.warn('business_lane_unconfirmed:'+stage);}}
  return {results,errors};
 }
-export async function requestBusinessWork(env,body,now=Date.now()){
+export async function requestBusinessWork(env,body,now=Date.now(),defer=null){
  if(!body||Object.keys(body).join(',')!=='confirm'||body.confirm!=='continue_public_business_work_v1'||!Number.isSafeInteger(now)||now<=0)
   return ret(400,{error:'explicit_autonomy_request_required'});
  const db=env.DB;
@@ -46,6 +46,24 @@ export async function requestBusinessWork(env,body,now=Date.now()){
   if(!await db.prepare('SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1').first())return ret(409,{error:'workforce_stopped'});
   if(!await db.prepare('SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND approved_at<=? AND expires_at>?').bind(now,now).first())return ret(409,{error:'standing_authorization_inactive'});
  }catch{return ret(503,{error:'business_autonomy_unconfirmed',stage_errors:['authorization_unconfirmed']});}
+ // Interactive delegation never waits for twelve maintenance stages, GitHub
+ // reference reads, or team-plan formatting. The same authorized scheduler
+ // continues in the request's existing background lifetime; cron recovers it.
+ if(typeof defer==='function'){
+  try{
+   const stats=await businessThroughput(db,now);
+   if(!stats)return ret(503,{error:'business_autonomy_unconfirmed'});
+   const active=stats.executing+stats.queued+stats.uncertain;
+   const recent=await db.prepare('SELECT observed_at FROM hud_project_objective_clock WHERE id=1').first();
+   const requested=!Number.isSafeInteger(recent?.observed_at)||recent.observed_at<now-30000||recent.observed_at>now;
+   const started=Date.now(),clock=()=>now+Math.max(0,Date.now()-started);
+   if(requested)defer((async()=>{
+    if(!await bootstrapMode(db)||(await db.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first())?.enabled!==1)return;
+    await maintainBusinessLanes(env,clock(),clock);
+   })().catch(()=>console.warn('interactive_business_continuation_unconfirmed')));
+   return ret(200,{source:'authorized_business_autonomy',state:stats.executing?'already_working':stats.queued?'queued':'waiting',project_present:null,active_jobs:active<=100?active:null,active_terminal:null,saved_project_results:stats.saved_outputs<=100?stats.saved_outputs:null,throughput:stats,background_requested:requested,inference_started:false,mac_required:false,stage_errors:[]});
+  }catch{return ret(503,{error:'business_autonomy_unconfirmed'});}
+ }
  const {results,errors}=await maintainBusinessLanes(env,now);
  let project=null,operations=null,counts=null,reviews=null,terminals=null;
  const integer=n=>Number.isSafeInteger(n)&&n>=0;

@@ -72,6 +72,7 @@ export async function runAutonomyCommand(text,fetcher=fetch){
   :d.state==='queued'||d.state==='waiting_capacity'?'The next assignment is queued. Walter is responsible for getting it started.'
   :d.state==='project_created'?'A project was saved. Walter is responsible for selecting its next task.'
   :d.state==='partial'?'I could not verify every step. Walter is responsible for recovery.'
+  :d.background_requested===true?'Walter is checking existing projects for the next useful assignment. Nothing is running yet.'
   :'Nothing new is running yet. Walter is responsible for finding the next useful assignment.';
  return {source:false,ownerText,brief:lead+progress+milestone,text:details.join('\n'),links,queued:d.state==='queued'||d.state==='waiting_capacity'};
 }

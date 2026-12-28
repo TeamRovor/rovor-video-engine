@@ -1546,6 +1546,24 @@ test('ordinary broad business Work prioritizes the real existing project, exact 
  assert.equal((await requestBusinessWork(s.env,{confirm:'continue_public_business_work_v1',shell:'fake'},now+2)).status,400);
 });
 
+test('interactive delegation returns current truth immediately and continues the same protected maintenance in the background',async()=>{
+ const {requestBusinessWork}=await import('../integrations/hud-cloud/business-autonomy.mjs');
+ const {saveProject}=await import('../integrations/hud-cloud/project-library.mjs');
+ const s=setup(),id='a8c81b20-2dd6-4cf6-a839-881339d22901',request={confirm:'continue_public_business_work_v1'},tasks=[];
+ await saveProject(s.DB,{id,request_id:'a8c81b20-2dd6-4cf6-a839-881339d22902',base_revision:0,title:'ROVOR project',objective:'Business work',next_action:'',priority:'high',stage:'draft',milestones:[],artifact:null},now);
+ s.db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','d'.repeat(64),now,now,'fixture-key');
+ s.db.prepare('INSERT INTO hud_hosted_worker_contact VALUES(1,?)').run(now);
+ s.db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=?').run('a'.repeat(40),now-1000,now+3600000);
+ const defer=p=>tasks.push(p);
+ assert.equal((await requestBusinessWork(s.env,request,now,defer)).status,409);assert.equal(tasks.length,0);
+ s.db.exec('UPDATE hud_cloud_workforce_control SET enabled=1');
+ const fast=await requestBusinessWork(s.env,request,now,defer);
+ assert.equal(fast.status,200);assert.equal(fast.body.state,'waiting');assert.equal(fast.body.active_jobs,0);assert.equal(fast.body.inference_started,false);assert.equal(fast.body.background_requested,true);assert.equal(tasks.length,1);
+ assert.equal(Object.hasOwn(fast.body,'team_plan'),false);
+ await tasks[0];assert.equal(s.db.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE id='gc-biz-client-website-package-v1'").get().n,1);
+ const existing=await requestBusinessWork(s.env,request,now+100,defer);assert.equal(existing.body.state,'queued');assert.equal(existing.body.active_jobs,1);assert.equal(existing.body.background_requested,false);assert.equal(tasks.length,1);
+});
+
 test('one exact website schema correction is autonomously queued from the real original without overwriting or repeating it',async()=>{
  const {queueWebsiteCopyRepair}=await import('../integrations/hud-cloud/website-copy-repair.mjs');
  const {saveProject}=await import('../integrations/hud-cloud/project-library.mjs');
