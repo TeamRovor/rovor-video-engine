@@ -1131,20 +1131,23 @@ test('Requesty exact singleton admission, public objective, STOP, explicit recei
  assert.equal((await claimObjective(f.env,{proofs:[proof]},NOW)).body.job,null,'ordinary cannot use Requesty');
  d.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed',finished_at=? WHERE id=?").run(NOW,ordinary);
  assert.equal((await maintainObjectiveWork(f.env,NOW,24,f.send)).queued,true);
- const c=(await claimObjective(f.env,{proofs:[proof]},NOW+20)).body.job;assert(c);assert.equal(c.route.provider,REQUESTY_PROVIDER);
- const auth=await authorizeObjective(f.env,{job_id:c.id,lease_token:c.lease_token,proof},NOW+21);assert.equal(auth.body.authorized,true);
+ // Objective discovery adds its real elapsed time to the job creation stamp.
+ // Use the actual queued-at boundary, even on a slower CI runner.
+ const claimAt=Math.max(NOW+20,d.prepare("SELECT MAX(created_at) AS at FROM hud_cloud_workforce_jobs WHERE id LIKE 'gc-objective-%'").get().at+1);
+ const c=(await claimObjective(f.env,{proofs:[proof]},claimAt)).body.job;assert(c);assert.equal(c.route.provider,REQUESTY_PROVIDER);
+ const auth=await authorizeObjective(f.env,{job_id:c.id,lease_token:c.lease_token,proof},claimAt+1);assert.equal(auth.body.authorized,true);
  const response={id:'rqsty-cmpl-fixture',object:'chat.completion',model:REQUESTY_MODEL,choices:[{finish_reason:'stop',message:{role:'assistant',content:'Actual public FAQ draft.'}}],usage:{prompt_tokens:123,completion_tokens:47,total_tokens:170,cost:0}};
  const headers=new Headers({'X-OmniRoute-Provider':REQUESTY_PROVIDER,'X-OmniRoute-Model':REQUESTY_MODEL,'X-OmniRoute-Response-Cost':'0.0000000000','X-OmniRoute-Cache':'MISS','X-OmniRoute-Request-Id':'request-fixture','X-OmniRoute-Tokens-In':'123','X-OmniRoute-Tokens-Out':'47'});
- const result=await requestyCompletionReceipt(response,headers,{...c.route,connection_id:conn},NOW+22);assert(result);assert.equal(result.cost_usd,0);
- const done=await finishObjective(f.env,{job_id:c.id,lease_token:c.lease_token,...result},NOW+23);assert.equal(done.body.accepted,true);
+ const result=await requestyCompletionReceipt(response,headers,{...c.route,connection_id:conn},claimAt+2);assert(result);assert.equal(result.cost_usd,0);
+ const done=await finishObjective(f.env,{job_id:c.id,lease_token:c.lease_token,...result},claimAt+3);assert.equal(done.body.accepted,true);
  assert.equal((await objectiveWorkStatus(f.DB)).last_assignment.positive_zero_cost_receipt,true);
- const summary=await hostedRouteAdmissionSummary(f.env,NOW+24);
+ const summary=await hostedRouteAdmissionSummary(f.env,claimAt+4);
  const row=summary.body.providers.find(r=>r.provider==='requesty');assert.equal(row.output_count_30d,1);assert.equal(row.workforce_only,true);
  const {hostedAdmissionEvidence,providerCards}=await import('../dashboard/command-center/native-v8-9/mission-atlas.mjs');
- const atlas=hostedAdmissionEvidence(summary.body,NOW+24);assert(atlas);assert.equal(providerCards(null,atlas,NOW+24).rows.find(r=>r.provider==='requesty').workforceOnly,true);
- await control(f.DB,false,null,NOW+25);
- assert.equal((await prepareRequesty(f.env,{...p,observed_at:NOW+25},NOW+25,async()=>Response.json(catalog))).status,200);
- assert.notEqual((await activateRequesty(f.env,{...p,verified_at:NOW+25,key_id,restricted_key_verified:true},NOW+25)).status,200,'STOP blocks activation');
+ const atlas=hostedAdmissionEvidence(summary.body,claimAt+4);assert(atlas);assert.equal(providerCards(null,atlas,claimAt+4).rows.find(r=>r.provider==='requesty').workforceOnly,true);
+ await control(f.DB,false,null,claimAt+5);
+ assert.equal((await prepareRequesty(f.env,{...p,observed_at:claimAt+5},claimAt+5,async()=>Response.json(catalog))).status,200);
+ assert.notEqual((await activateRequesty(f.env,{...p,verified_at:claimAt+5,key_id,restricted_key_verified:true},claimAt+5)).status,200,'STOP blocks activation');
 });
 test('Requesty pause or singleton-key change at D1 batch boundary denies dispatch and cleans markers',async()=>{
  const {REQUESTY_ROUTE,REQUESTY_MODEL,REQUESTY_EVIDENCE,prepareRequesty,activateRequesty}=await import('../integrations/hud-cloud/hosted-requesty-free.mjs');
