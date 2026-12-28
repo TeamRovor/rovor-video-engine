@@ -926,7 +926,9 @@ export async function selectPreflightJob(db,plan,now,checkFreshness,daily=MAX_DA
  const args=[now-DAY,now-DAY,...(routeJSON===null?[daily]:[priorityDaily,daily])];
  let next=null,staleDiscarded=0,lastStaleId=null;
  for(let check=0;check<MAX_DISCOVERY_PREFLIGHTS_PER_TICK;check++){
-  if(plan?.active===1)await refillDiscovery(db,plan,now,daily);
+  // Refill would refuse an occupied queue anyway; skip the extra discovery
+  // scan before selecting an already-durable business assignment.
+  if(plan?.active===1&&!await db.prepare("SELECT id FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain') LIMIT 1").first())await refillDiscovery(db,plan,now,daily);
   const candidate=await db.prepare(baseQuery+(routeJSON===null?'':routeFilter)+ordered)
    .bind(...args,...(routeJSON===null?[]:[routeJSON,now])).first();
   if(!candidate){
