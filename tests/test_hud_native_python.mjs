@@ -525,6 +525,16 @@ test('Walter makes a real independent quality decision, then queues one scoped c
  const completed=await readNativePython(s.env,correction.id,NOW+24);assert.equal(completed.body.state,'complete');assert.equal(completed.body.execution_state,'complete');assert.equal(completed.body.artifact_sha256,H(files));
  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_native_python_attempts WHERE id=?').get(correction.id).n,1);
  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage WHERE job_id=?').get(job.id).n,1);
+ // A later independently accepted replacement resolves the earlier
+ // decision; the original immutable escalation and artifact still exist.
+ assert.equal((await maintainSupervisorReviews(s.env,NOW+25)).state,'walter_review_queued');
+ const childReview='wr-'+job.id,rt='d'.repeat(64);
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='running',started_at=? WHERE id=?").run(NOW+26,childReview);
+ s.db.prepare("INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)").run(childReview,H(rt),NOW+90000,gemini.route,gemini.provider,gemini.actual_model,gemini.connection_id,NOW+27);
+ assert.equal((await finishHosted(s.env,{job_id:childReview,lease_token:rt,state:'complete',output:'ACCEPT\nThe replacement now meets the brief.',provider:gemini.provider,actual_model:gemini.actual_model,requested_model:gemini.route,tokens_input:15,tokens_output:20,cost_usd:0,request_id:'supervisor-correction-review-fixture'},NOW+28)).status,200);
+ const current=await supervisorStatus(s.env.DB);
+ assert.equal(current.accepted,1);assert.equal(current.needs_revision,0);assert.equal(current.resolved_earlier_reviews,1);
+ assert.equal(s.db.prepare('SELECT output FROM hud_cloud_workforce_jobs WHERE id=?').get(w.id).output,decision);
 });
 
 import {supervisorQualityRule} from '../integrations/hud-cloud/supervisor-quality.mjs';
@@ -532,6 +542,9 @@ import {supervisorDecisionSql} from '../integrations/hud-cloud/supervisor-policy
 test('actual template quality gate rejects false model acceptance and queues bounded correction without changing original receipt',async()=>{
  const s=artifactObjectiveFixture(),id='rovor-video-export-qc-20261228';
  s.routing.tasks[id]={...s.routing.tasks[s.packet.id]};delete s.routing.tasks[s.packet.id];s.packet.id=id;
+ // Reproduce the actual production 698-character QC brief, not a short fixture.
+ const actualTask=JSON.parse(readFileSync(new URL('../coordination/tasks.json',import.meta.url),'utf8')).tasks.find(t=>t.id===id);
+ assert(actualTask);s.packet.cloud_inference.prompt=actualTask.cloud_inference.prompt;
  const gemini={provider:'gemini',actual_model:'gemini-3.5-flash-lite',route:'gemini/gemini-3.5-flash-lite',connection_id:'gemini-test'};
  s.db.prepare('UPDATE hud_hosted_chat_presence SET models=?').run(JSON.stringify([route.route,gemini.route]));
  assert.equal((await maintainObjectiveWork(s.env,NOW,24,s.send)).queued,true);

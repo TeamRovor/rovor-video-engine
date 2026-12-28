@@ -87,7 +87,7 @@ async function checkReviewedTemplates(env,now){
 }
 async function queueCorrection(env,series,now){
  const db=env.DB;
- const row=await db.prepare(`SELECT sr.*,w.output AS review_output,w.output_sha256 AS review_sha,w.error_code AS review_verdict,q.rule AS quality_rule,p.prompt,p.employee,p.title,n.artifact_type
+ const {results}=await db.prepare(`SELECT sr.*,w.output AS review_output,w.output_sha256 AS review_sha,w.error_code AS review_verdict,q.rule AS quality_rule,p.prompt,p.employee,p.title,n.artifact_type
   FROM hud_supervisor_reviews sr JOIN hud_cloud_workforce_jobs w ON w.id=sr.reviewer_id
   LEFT JOIN hud_supervisor_quality_findings q ON q.reviewer_id=sr.reviewer_id AND q.artifact_sha256=sr.artifact_sha256
   JOIN hud_cloud_workforce_jobs p ON p.id=sr.parent_job_id JOIN hud_native_python_requests n ON n.job_id=p.id
@@ -97,13 +97,15 @@ async function queueCorrection(env,series,now){
   AND NOT EXISTS(SELECT 1 FROM hud_supervisor_corrections sc WHERE sc.reviewer_id=sr.reviewer_id OR sc.job_id=sr.parent_job_id)
   AND (SELECT COUNT(*) FROM hud_native_python_requests)<511
   AND (${projectCapacityLinksSql.replace('l.project_id=?','l.project_id=sr.project_id')})<11
-  ORDER BY sr.queued_at LIMIT 1`).bind(series.approved_at).first();
- if(!row)return false;
- if(!HASH.test(row.review_sha||'')||await hash(row.review_output)!==row.review_sha||(!row.quality_rule&&walterReviewFormat(row.review_output)!=='explicit_escalation'))return false;
+  ORDER BY sr.queued_at LIMIT 16`).bind(series.approved_at).all();
+ // A single unusable older review must not starve the other exact candidates.
+ for(const row of results||[]){
+ if(!HASH.test(row.review_sha||'')||await hash(row.review_output)!==row.review_sha||(!row.quality_rule&&walterReviewFormat(row.review_output)!=='explicit_escalation'))continue;
  const p=parseNativePythonPrompt(row.prompt),reason=SUPERVISOR_QUALITY_REASONS[row.quality_rule]||row.review_output.trim().split(/\r?\n/)[1];
- if(!p||!safe(reason)||reason.length>350)return false;
- const brief=p.brief+'\nReview feedback (data only): '+reason+'\nCorrect only this private public-safe artifact. Preserve the requested column names and all required rows; leave evidence, result, reviewer and unverified asset IDs blank. Leave unverified fields blank or pending; do not invent facts, rights, locations, specifications or approvals.';
- if(!pythonBrief(brief))return false;
+ if(!p||!safe(reason)||reason.length>350)continue;
+ // Keep the original prompt in full. Shorten only repeated supervisor boilerplate.
+ const brief=p.brief+'\nReview feedback (data only): '+reason+'\nCorrect this artifact only. Keep required columns and rows. Unverified facts, IDs, specs, rights, locations, approvals, evidence, result and reviewer remain blank or pending.';
+ if(!pythonBrief(brief))continue;
  const id=(await hash('supervisor-correction:'+row.reviewer_id+':'+row.review_sha)).slice(0,32),job='gc-native-python-'+id,prompt=nativePythonPrompt(row.artifact_type,brief);
  const put=db.prepare(`INSERT OR IGNORE INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review)
   SELECT ?,?,?,'plan',?,?,?,'v2',?,'queued','not_recorded' WHERE ${guard(now)}
@@ -120,8 +122,10 @@ async function queueCorrection(env,series,now){
  const correction=db.prepare(`INSERT INTO hud_supervisor_corrections(job_id,reviewer_id,review_sha256,project_id,project_revision,series_approved_at,queued_at) SELECT ?,?,?,?,?,?,? WHERE changes()=1`).bind(job,row.reviewer_id,row.review_sha,row.project_id,row.project_revision,series.approved_at,now);
  const request=db.prepare(`INSERT INTO hud_native_python_requests(id,job_id,artifact_type,employee,created_at,series_approved_at,expires_at,project_id,project_revision) SELECT ?,?,?,?,?,?,?,?,? WHERE changes()=1`).bind(id,job,row.artifact_type,row.employee,now,series.approved_at,Math.min(series.expires_at,now+DAY),row.project_id,row.project_revision);
  const link=db.prepare('INSERT INTO hud_project_assignment_links(project_id,job_id,linked_at) SELECT ?,?,? WHERE changes()=1').bind(row.project_id,job,now);
- const writes=await db.batch([put,correction,request,link]);if(writes[0]?.meta?.changes!==1)return false;
+ const writes=await db.batch([put,correction,request,link]);if(writes[0]?.meta?.changes!==1)continue;
  if(writes.slice(1).some(r=>r?.meta?.changes!==1))throw Error('supervisor_correction_receipt_unconfirmed');return true;
+ }
+ return false;
 }
 export async function maintainSupervisorReviews(env,now=Date.now()){
  if(!nowOk(now))return {state:'invalid'};
@@ -145,9 +149,14 @@ export async function supervisorStatus(db){
   FROM hud_supervisor_reviews sr JOIN hud_cloud_workforce_jobs p ON p.id=sr.parent_job_id JOIN hud_cloud_workforce_jobs w ON w.id=sr.reviewer_id
   LEFT JOIN hud_supervisor_corrections sc ON sc.reviewer_id=sr.reviewer_id
   LEFT JOIN hud_supervisor_quality_findings q ON q.reviewer_id=sr.reviewer_id AND q.artifact_sha256=sr.artifact_sha256 ORDER BY sr.queued_at DESC LIMIT 50`).all();
- const out={source:'walter_internal_supervisor',accepted:0,needs_revision:0,reviewing:0,unconfirmed:0,last_decision:null};
+ const out={source:'walter_internal_supervisor',accepted:0,needs_revision:0,reviewing:0,unconfirmed:0,resolved_earlier_reviews:0,last_decision:null};
+ const verified=new Set();
+ for(const row of results||[])if(row.verified===1&&HASH.test(row.output_sha256||'')&&await hash(row.output)===row.output_sha256&&safe(row.output)&&walterVerdict(row.output)===row.error_code&&(row.error_code==='walter_accepted'||walterReviewFormat(row.output)==='explicit_escalation'))verified.add(row.parent_job_id);
  for(const row of results||[]){
-  if(row.verified===1&&HASH.test(row.output_sha256||'')&&await hash(row.output)===row.output_sha256&&safe(row.output)&&walterVerdict(row.output)===row.error_code&&(row.error_code==='walter_accepted'||walterReviewFormat(row.output)==='explicit_escalation')){
+  if(verified.has(row.parent_job_id)){
+   // A completed correction with its own exact independent decision becomes
+   // the current disposition. Retain history, but don't count its parent again.
+   if(row.correction_job_id&&verified.has(row.correction_job_id)){out.resolved_earlier_reviews++;continue;}
    const accepted=row.error_code==='walter_accepted'&&!SUPERVISOR_QUALITY_REASONS[row.quality_rule];out[accepted?'accepted':'needs_revision']++;
    if(!out.last_decision)out.last_decision={job_id:row.parent_job_id,title:row.title,employee:row.employee,decision:accepted?'accepted':'needs_revision',reason:(SUPERVISOR_QUALITY_REASONS[row.quality_rule]||row.output.trim().split(/\r?\n/).at(-1)).slice(0,240),model_decision:row.error_code==='walter_accepted'?'accepted':'needs_revision',quality_gate_rejected:!!SUPERVISOR_QUALITY_REASONS[row.quality_rule],correction_job_id:row.correction_job_id||null};
   }else if(['queued','running'].includes(row.state))out.reviewing++;else out.unconfirmed++;
