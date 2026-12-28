@@ -63,11 +63,14 @@ export function referentialFollowup(value){
 export function privateFollowupIntent(value,history){
  if(!Array.isArray(history)||!referentialFollowup(value))return null;
  const privateReply=m=>m?.role==='assistant'&&['local_read','work_notice','work_queued'].includes(m.outcome);
- let prior=history.at(-1);
- // Recover the exact local answer if the last hosted response asked for
- // clarification to a short follow-up that should have stayed local.
- if(!privateReply(prior)&&prior?.role==='assistant'&&/\b(?:clarify|more context|not sure|specify|what .*refer)\b/i.test(prior.content||'')&&
-  history.at(-2)?.role==='user'&&referentialFollowup(history.at(-2).content)&&privateReply(history.at(-3)))prior=history.at(-3);
+ let index=history.length-1,prior=history[index];
+ // Recover the exact local answer through a small run of failed clarifying
+ // replies, but stop at a substantive assistant answer or unrelated prompt.
+ for(let n=0;n<3&&!privateReply(prior);n++){
+  const user=history[index-1];
+  if(prior?.role!=='assistant'||!/\b(?:clarify|more context|not sure|specify|what .*refer)\b/i.test(prior.content||'')||user?.role!=='user'||!referentialFollowup(user.content))break;
+  index-=2;prior=history[index];
+ }
  if(!privateReply(prior)||typeof prior.content!=='string'||!prior.content.trim())return null;
  return ['grounded-read','Read workspace',{kind:'previous-reply',previous:{
   content:prior.content,brief:prior.local_brief||null,reference:prior.local_reference||null,recordedAt:prior.recordedAt||null,kind:prior.local_kind||null}}];

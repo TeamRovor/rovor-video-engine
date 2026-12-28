@@ -1133,6 +1133,7 @@ test('private status follow-up keeps the exact previously displayed assignment a
  const ambiguous=await readGroundedWorkspace(b[2],async()=>Response.json({...data,items:[row,{...row,id:'gc-other-same-title'}]}),NOW);
  assert.match(ambiguous.text,/could not uniquely match/);assert(ambiguous.unavailable);
  const recovery=privateFollowupIntent('Could you please clarify what this refers to?',[legacy,{role:'user',content:'When was this?'},{role:'assistant',outcome:'complete',content:'Could you clarify what you are referring to?'}]);assert.equal(recovery[0],'grounded-read');
+ const twice=privateFollowupIntent('When was this?',[legacy,{role:'user',content:'When was this?'},{role:'assistant',outcome:'complete',content:'Could you clarify what you are referring to?'},{role:'user',content:'Could you please clarify what this refers to?'},{role:'assistant',outcome:'complete',content:'I need more context.'}]);assert.equal(twice[0],'grounded-read');
  assert.equal(privateFollowupIntent('What is the weather?',history),null);
  assert.equal(privateFollowupIntent('When was this?',[{role:'assistant',outcome:'complete',content:'Normal chat reply.'}]),null);
  assert.equal(projectContextAnchor([{role:'user',content:'Explain our ROVOR provider usage.'},{role:'assistant',content:'A reply.'},{role:'user',content:'When was this?'}]),'Explain our ROVOR provider usage.');
