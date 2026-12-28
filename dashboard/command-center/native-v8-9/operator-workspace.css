@@ -605,11 +605,14 @@ body.rw-active #rvc[data-workspace=true].rw-chat-focused{
  font-family:-apple-system,BlinkMacSystemFont,system-ui,sans-serif!important}
 body.rw-active #rvc.rw-chat-focused[data-workspace=true] :is(header,.rvc-connection-bar,.rvc-main,footer,#rvc-log,.rvc-log-shell){background:#050d1a!important;border-color:transparent!important}
 body.rw-active #rvc.rw-chat-focused[data-workspace=true] :is(.rvc-mobile-menu,.rvc-model-browse,select,.rvc-copy,.rvc-edit-hud){background:#152b44!important;border-color:transparent!important;border-radius:13px!important;color:#ebebf0!important}
-body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-user .rvc-message-body{background:#095c9b!important;color:white!important;border:0!important;width:fit-content;max-width:88%;margin-left:auto;border-radius:19px 19px 5px 19px!important;padding:10px 15px!important;overflow-wrap:anywhere}
+body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-user .rvc-message-body{background:#0875a9!important;color:#f3f4f6!important;border:0!important;width:fit-content;max-width:min(78%,640px);margin-left:auto;border-radius:20px!important;padding:10px 15px!important;overflow-wrap:anywhere;box-shadow:none!important}
 body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-user{text-align:right}
+body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-bot .rvc-message-body{width:fit-content;max-width:88%;padding:10px 15px!important;color:#f1f3f5;line-height:1.6;background:#2d3036!important;border-radius:20px!important;border:0!important;box-shadow:none!important;text-align:left;overflow-wrap:anywhere}
+body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-message-body pre{background:#151a21;border-color:#ffffff18;border-radius:12px}
+@media(max-width:880px){body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-user .rvc-message-body{max-width:87%}}
 body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-user .rvc-message-body{text-align:left}
 body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-msg{letter-spacing:normal;font-size:16px;line-height:1.48}
-body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-receipt{font-size:12px;letter-spacing:normal;text-transform:none;color:#9db8d5}
+body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-receipt{font-size:11px;font-weight:500;letter-spacing:normal;text-transform:none;color:#a0a9b5;margin:6px 0 0}
 body.rw-active #rvc.rw-chat-focused[data-workspace=true] form{grid-template-columns:minmax(0,1fr) auto;background:#10253c!important;border:1px solid #ffffff26!important;border-radius:21px;box-shadow:none}
 body.rw-active #rvc.rw-chat-focused[data-workspace=true] form textarea{grid-column:1}
 body.rw-active #rvc.rw-chat-focused[data-workspace=true] form button[type=submit]{grid-column:2}
@@ -776,7 +779,7 @@ body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-sidebar .rw-chat-h
 body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-msg{font-size:16px;line-height:1.55;overflow-wrap:anywhere}
 body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-message-body{letter-spacing:normal}
 body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-user .rvc-message-body{
- background:linear-gradient(145deg,#1a3854,#132b45)!important;border:1px solid #99dbff2b!important;border-radius:19px 19px 5px 19px
+ background:#0875a9!important;border:0!important;border-radius:20px!important
 }
 body.rw-active #rvc.rw-chat-focused[data-workspace=true] form textarea{font-size:16px!important;line-height:1.4}
 body.rw-active #rvc.rw-chat-focused[data-workspace=true] header .rvc-state{max-height:3.9em;overflow:auto;font-size:12px}
@@ -811,9 +814,9 @@ body.rw-active #rvc.rw-chat-focused[data-workspace=true] form textarea{padding:9
  .rw:not([data-quiet=true]) .rw-toolbar,.rw:not([data-quiet=true]) .rw-nav:where(nav){backdrop-filter:blur(16px) saturate(135%)}
 }
 body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] .rvc-user .rvc-message-body{
- background:linear-gradient(120deg,#144c72,#1c3860)!important;border:1px solid #98deff40!important;box-shadow:inset 0 1px #fff1}
+ background:#0875a9!important;border:0!important;box-shadow:none!important}
 body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] form{
- background:linear-gradient(120deg,#1d354c,#102139)!important;border:1px solid #99e2ff55!important;box-shadow:inset 0 1px #fff2,0 6px 22px #0004}
+ background:#1b2029!important;border:1px solid #ffffff20!important;box-shadow:none!important}
 body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] form:focus-within{border-color:#86edff!important;box-shadow:0 0 0 3px #5edefb18}
 
 .rd-desktop.rw[data-rw-view] .rw-main{background:radial-gradient(ellipse at 7% 5%,#16263a66,transparent 52%),#060911}
@@ -912,8 +915,8 @@ body.rw-active .rd-desktop.rw[data-rw-view=ai] #rvc.rw-chat-focused[data-workspa
 body.rw-active .rd-desktop.rw #rvc.rw-chat-focused[data-workspace=true] :is(.rvc-main,footer,#rvc-log,header){background:#060911!important;box-shadow:none!important}
 body.rw-active .rd-desktop.rw #rvc.rw-chat-focused[data-workspace=true] #rvc-log:has(.rvc-welcome){background:radial-gradient(ellipse at 50% 38%,#16355a66,transparent 61%),#060911!important}
 body.rw-active .rd-desktop.rw #rvc .rvc-welcome:before{content:'';display:block;width:64px;height:50px;background:var(--rd-logo) center/contain no-repeat;margin:0 auto 20px}
-body.rw-active .rd-desktop.rw #rvc.rw-chat-focused[data-workspace=true] form{border-radius:30px!important;background:#162232!important;border-color:#ceeaff42!important;box-shadow:0 10px 35px #0005}
-body.rw-active .rd-desktop.rw #rvc.rw-chat-focused[data-workspace=true] form button[type=submit]{border-radius:24px!important}
+body.rw-active .rd-desktop.rw #rvc.rw-chat-focused[data-workspace=true] form{border-radius:24px!important;background:#1b2029!important;border-color:#ffffff20!important;box-shadow:none}
+body.rw-active .rd-desktop.rw #rvc.rw-chat-focused[data-workspace=true] form button[type=submit]{border-radius:50%!important}
 @media(max-width:880px){
  .rd-desktop.rw[data-rw-view=ai] .rw-content{padding-inline:0}
  .rd-desktop.rw .rw-view h2{scroll-margin-top:82px}

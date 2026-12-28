@@ -935,7 +935,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   move(advanced,sidebar,q('.rvc-sessions')||null);
   const tray=make(doc,'div','rw-composer-tray');
   form.append(tray);restores.push(()=>tray.remove());
-  move(q('.rvc-model-slot'),tray);
+  move(q('.rvc-model-slot'),header,q('.rvc-quick-new'));
   move(q('.rvc-model-browse'),advanced);
   move(form.querySelector('button[type=submit]'),tray);
   move(form.querySelector('.rvc-stop'),tray);
