@@ -1525,6 +1525,7 @@
           if(typeof link?.label==='string'&&/^\/api\/hud\/workforce\/artifact\/[a-z0-9][a-z0-9-]{0,149}\/[a-f0-9]{64}$/.test(link.href||''))openLink(link,'Open '+link.label,false);
           else if(link?.label==='Open assignment'&&/^\/workforce-review\.html#job-gc-(?:patch-src|native-src)-[a-f0-9]{40}$/.test(link.href||''))openLink({href:'/#workspace=work',label:'Open workforce'},'Open workforce',false);
           else if(link?.label==='Workforce'&&link.href==='/#workspace=work')openLink(link,'Open workforce',false);
+          else if(meta.local_kind==='source-status'&&link?.label==='Open website'&&link.href==='https://www.rovordigital.com/')openLink(link);
           else if(link?.label==='Open updated HUD'&&link.href==='/#workspace=overview')openLink(link,'Open updated HUD',false);
           else if(meta.local_kind==='artwork'&&/^(?:Open latest saved artwork|Open saved artwork [2-4])$/.test(link?.label||'')&&/^\/api\/hud\/tools\/concept-image\/[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\/[a-f0-9]{64}$/.test(link.href||'')){
             if(link.label==='Open latest saved artwork'){const preview=el('img',{alt:'Most recent saved ROVOR artwork',loading:'lazy',src:link.href});preview.style.cssText='display:block;max-width:100%;max-height:320px;object-fit:contain;border-radius:12px;margin-top:8px';n.append(preview);}
@@ -1709,8 +1710,7 @@
           action.dataset.action=key;
           action.onclick=()=>{
             if(busy)return;
-            // Use the same existing owner tools as the typed commands. Opening
-            // a tool never submits inference, queues a job, or discards a draft.
+            // Opening a tool preserves drafts and never submits work.
             if(key==='edit'||key==='github-edit')stageEditInstruction(key);
             else window.ROVOR_OPERATOR_WORKSPACE.chatAction(key);
           };
@@ -1732,7 +1732,6 @@
       }
       const chips=el('div',{className:'rvc-chips'});
       PROMPTS.forEach(q=>chips.append(el('button',{type:'button',textContent:q,onclick:()=>{
-        // A suggestion is a draft, never an implicit model execution.
         input.value=q;input.dispatchEvent(new Event('input',{bubbles:true}));
         if(!window.matchMedia('(pointer:coarse)').matches)input.focus({preventScroll:true});
       }})));
@@ -2308,7 +2307,7 @@
       const action=projectContext?.hasImage()?null:resolvedIntent(input.value),put=(node,value)=>{if(node.textContent!==value)node.textContent=value;};
       put(send,reviewHost?'Send':action?.[1]||'Send');
       const note=panel.querySelector('.rvc-context-note');
-      if(reviewHost&&note)put(note,projectContext?.hasImage()?'Free Gemini may use inputs for improvement or human review. Public-safe image and current prompt only.':action?.[0]==='worksheet'?'Create a private CSV on this device. No model call.':action?.[0]==='hud-control'?(action[2]?.kind==='model-choice'?'Select an eligible model for this conversation. No inference.':'This instruction uses your signed-in HUD control, not a model. Current state will be independently checked.'):action?.[0]==='usage-refresh'?'Refresh the existing hosted usage reading and verify the saved result. No model call.':action?.[0]==='web-tool'?'Run the existing bounded public website check; no model call.':action?.[0]==='work-artwork'?'Generate uses the existing Cloudflare Free artwork account and approved ROVOR mark. Public-safe prompts only.':action?.[0]==='memory'?'Private memory action · no model call.':action?.[0]==='project-create'?'Save a private project directly, without inference.':action?.[0]==='work-project'?'Assign only the public-safe task text and link its result to the private project.':action?.[0]==='work-evolve'?'Continue authorized business work or explicit HUD source improvements. No duplicate assignment.':action?.[0]==='source-status'?'Read the current saved source request. No model or new work.':action?.[0]==='typed-status'?'Read the original employee assignment. No model or new work.':action?.[0]==='grounded-read'?'Read workspace uses existing private HUD records. No model or external data transfer.':action?.[0]==='work-source'?'Repair queues a reviewed change to bounded public HUD source. It does not send a regular model chat.':action?.[0]==='work-edit'?'Send saves your requested visual change in the persistent source queue. The current exact HUD rule is pinned when ready.':action?.[0]==='work-text'?'Assign sends only your public-safe task text to the free workforce. No files or private data.':'Send shares the typed conversation and enabled project context with the selected model.');
+      if(reviewHost&&note)put(note,projectContext?.hasImage()?'Free Gemini may use inputs for improvement or human review. Public-safe image and current prompt only.':action?.[0]==='worksheet'?'Create a private CSV on this device. No model call.':action?.[0]==='hud-control'?(action[2]?.kind==='model-choice'?'Select an eligible model for this conversation. No inference.':'This instruction uses your signed-in HUD control, not a model. Current state will be independently checked.'):action?.[0]==='usage-refresh'?'Refresh the existing hosted usage reading and verify the saved result. No model call.':action?.[0]==='web-tool'?'Run the existing bounded public website check; no model call.':action?.[0]==='work-artwork'?'Generate uses the existing Cloudflare Free artwork account and approved ROVOR mark. Public-safe prompts only.':action?.[0]==='memory'?'Private memory action · no model call.':action?.[0]==='project-create'?'Save a private project directly, without inference.':action?.[0]==='work-project'?'Assign only the public-safe task text and link its result to the private project.':action?.[0]==='work-evolve'?'Continue authorized business work or explicit HUD source improvements. No duplicate assignment.':action?.[0]==='source-status'?'Read the current saved source request. No model or new work.':action?.[0]==='typed-status'?'Read the original employee assignment. No model or new work.':action?.[0]==='grounded-read'?'Read workspace uses existing private HUD records. No model or external data transfer.':action?.[0]==='work-source'?'Send requests a reviewed source change. Use public information only.':action?.[0]==='work-edit'?'Send saves your requested visual change in the persistent source queue. The current exact HUD rule is pinned when ready.':action?.[0]==='work-text'?'Assign sends only your public-safe task text to the free workforce. No files or private data.':'Send shares the typed conversation and enabled project context with the selected model.');
       const plan=action?{routes:[]}:currentPlan();
       if(reviewHost){
         const auto=Array.from(select.options).find(o=>o.value===AUTO_ROUTE);
@@ -3040,6 +3039,7 @@
     }
     async function submitNaturalWork(text,intent,project=null,projectTask=null){
       if(intent[0]==='work-detail'){
+        if(intent[2]==='site-copy'){promptNotice.hidden=false;promptNotice.textContent='Add the replacement wording before sending.';input.focus();return;}
         recordWorkExchange(text,intent[2]==='github-target'?'Which HUD element should change, and what should it do? I need a specific target before I can queue a reviewed GitHub edit.':'What would you like me to change or get done?');
         updatePlan();return;
       }
@@ -3064,7 +3064,9 @@
         Object.assign(pending,receipt);delete pending.work_lookup;save();replaceRecordedMessage(pending);
       }catch(e){
         const messages={invalid_source_batch:'Use two or three separately actionable numbered HUD changes. Your draft is preserved.',hud_repair_target_unclear:'Which part of the HUD should I change? I have your original request.',patch_source_scope_invalid:'The current source no longer matches its safe repair boundary. Your request is preserved.',patch_source_unavailable:'Current public source could not be pinned. Your request is preserved.',project_revision_closed_or_link_capacity:'The project changed, closed or reached its assignment limit. Your task was not sent; your draft is preserved.',workforce_stopped:'STOP is active; no assignment was created.',standing_authorization_inactive:'The recurring work window is not active.',source_request_capacity_unavailable:'The source queue has no room for the entire list. Your draft is preserved.',hosted_queue_or_capacity_unavailable:'The bounded cloud queue is busy or at its daily limit. Your request is preserved.',patch_task_duplicate_or_queue_busy:'A source assignment is already in progress. Your request is preserved.',exact_source_change_required:'What exactly should change? I have your original request.',public_safe_work_required:'Remove any credentials or private data and keep the task under 1,800 bytes.',patch_source_changed_preview_again:'The source changed during preview. Your request is preserved.'};
-        const definite=e.status===400||e.status===401||e.status===403||e.status===409&&['hud_repair_target_unclear','workforce_stopped','standing_authorization_inactive','exact_source_change_required','source_request_capacity_unavailable','project_revision_closed_or_link_capacity'].includes(e.message);
+        if(trimmed.startsWith('Fix the public website:'))messages.hud_repair_target_unclear='Choose one public website heading or paragraph to change.';
+        messages.github_patch_not_enabled='Website or HUD edits are unavailable. Your draft is preserved.';
+        const definite=e.message==='github_patch_not_enabled'||e.status===400||e.status===401||e.status===403||e.status===409&&['hud_repair_target_unclear','workforce_stopped','standing_authorization_inactive','exact_source_change_required','source_request_capacity_unavailable','project_revision_closed_or_link_capacity'].includes(e.message);
         if(definite){pending.content=messages[e.message]||'I couldn’t start that assignment. Your request is saved.';if(sourceRepair&&['hud_repair_target_unclear','exact_source_change_required'].includes(e.message))pending.source_clarification=true;delete pending.work_lookup;input.value=text;}
         else pending.content='Checking whether your request was accepted. I won’t send it twice.';
         stateLabel.textContent=pending.content;save();replaceRecordedMessage(pending);
@@ -3217,8 +3219,7 @@
       if(panel.dataset.open==='true')toggle(false);
       workspaceHost=slot;panel.dataset.workspace='true';slot.append(panel);
       if(reviewHost){
-        // The launcher has a second focus listener in the same click.
-        // Inert only during that dispatch, so a real tap still opens the keyboard.
+        // Suppress launcher focus for one frame on touch devices.
         if(window.matchMedia('(max-width:880px), (any-pointer:coarse)').matches){
           input.inert=true;requestAnimationFrame(()=>{input.inert=false;});
         }

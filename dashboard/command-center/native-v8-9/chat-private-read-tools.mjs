@@ -683,6 +683,14 @@ export async function findPrivateProject(title,fetcher=fetch){
  if(matches.length!==1||!projectUuid.test(matches[0].id||'')||!Number.isSafeInteger(matches[0].revision)||matches[0].revision<1)throw Error('project_unavailable');
  return {id:matches[0].id,revision:matches[0].revision};
 }
+// The protected source gateway reports a written worktree after opening
+// an independently checked branch. That receipt alone never proves a release.
+function scopedWebsiteReceipt(r){
+ return r?.deployment_target==='public_website'&&r.state==='queued'&&
+  /^gc-patch-src-[a-f0-9]{40}$/.test(r.job_id||'')&&r.files===1&&r.worktree_state==='complete'&&
+  r.route_policy==='hosted_verified_free'&&r.github_written===true&&r.draft_exists===true&&
+  r.patch_state==='opened'&&Number.isSafeInteger(r.pr_number)&&r.pr_number>0;
+}
 export function workSubmissionReceipt(r,source){
  if(!r)return null;
  if(source&&r.source==='private_hud_source_batch'){
@@ -694,7 +702,12 @@ export function workSubmissionReceipt(r,source){
  const out=(content,job=null,request=null)=>({content,outcome:job?'work_queued':'work_notice',...(job?{work_id:job}:{}),...(request?{[source?'source_request':'typed_request']:request}:{})});
  const request=/^[a-f0-9]{64}$/.test(r.request_id||'')?r.request_id:null;
  if(source){
-  if(r.employee!=='Mike'||r.deliverable!=='source_patch'||!request||r.github_written!==false)return null;
+  if(r.employee!=='Mike'||r.deliverable!=='source_patch'||!request||r.github_written!==false&&!scopedWebsiteReceipt(r))return null;
+  if(r.deployment_target==='public_website'){
+   const evidence=sourceStatusReceipt(r,request);
+   if(!evidence)return null;
+   return out(evidence.text,evidence.job,request);
+  }
   if(r.state==='queued'&&/^gc-(?:patch-src|native-src)-[a-f0-9]{40}$/.test(r.job_id||'')){
    const draft=r.draft_exists===true&&r.patch_state==='opened'&&Number.isSafeInteger(r.pr_number)&&r.pr_number>0;
    return out(draft?(sourceStatusReceipt(r,request)?.live?'This exact change is already deployed. Open the updated HUD.':'This request already has a saved change. The workforce will handle publication and report its status.'):r.reused_existing_request===true?'This exact request is already assigned. Follow the same cloud work here; no duplicate task was created.':r.job_id.startsWith('gc-native-src-')?'Assigned to Mike. He’ll handle the code change.':'Assigned to Mike. He’ll handle the code change.',r.job_id,request);
@@ -733,14 +746,15 @@ export function watchUnconfirmedWork(lookup,container,line,visible,confirmed,fet
 }
 
 export function sourceStatusReceipt(r,id){
-    if(!/^[a-f0-9]{64}$/.test(id||'')||r?.request_id!==id||r.employee!=='Mike'||r.deliverable!=='source_patch'||r.github_written!==false||
+    if(!/^[a-f0-9]{64}$/.test(id||'')||r?.request_id!==id||r.employee!=='Mike'||r.deliverable!=='source_patch'||(r.github_written!==false&&!scopedWebsiteReceipt(r))||
       !['queued','waiting','blocked','expired'].includes(r.state))return null;
     const job=/^gc-(?:patch-src|native-src)-[a-f0-9]{40}$/.test(r.job_id||'')?r.job_id:null;
     if(r.state==='queued'&&!job)return null;
     const pr=r.draft_exists===true&&r.patch_state==='opened'&&Number.isSafeInteger(r.pr_number)&&r.pr_number>0?r.pr_number:null;
-    const live=r.state==='queued'&&r.deployment_verified===true&&(r.release_state==='merged'||r.main_applied===true);
+    const website=r.deployment_target==='public_website';
+    const live=(!website||scopedWebsiteReceipt(r)&&r.release_state==='merged'&&r.main_applied===true)&&r.state==='queued'&&r.deployment_verified===true&&(r.release_state==='merged'||r.main_applied===true);
     let text,terminal=false;
-    if(live){text='HUD change deployed · production verified';terminal=true;}
+    if(live){text=website?'Your website change is live':'HUD change deployed · production verified';terminal=true;}
     else if(r.state==='blocked'||r.state==='expired'){
       text=r.error_code==='matching_source_already_attempted'?'An identical pinned source attempt already exists; no duplicate was started.':r.state==='blocked'&&['source_proposal_invalid','source_review_preflight_failed','worker_attempt_failed','review_attempt_failed','independent_review_escalated'].includes(r.error_code)?'The preserved attempts did not yield a publishable change.':'The saved request is blocked or its work authorization expired.';terminal=true;
     }else if(r.state==='waiting')text=r.error_code?'Corrective attempt waiting · previous result preserved':'Saved in cloud queue · starts when source lane is free';
@@ -755,7 +769,7 @@ export function sourceStatusReceipt(r,id){
     else if(r.job_state==='needs_review')text='Source proposal saved · independent review/release';
     else if(r.job_state==='succeeded')text='Source task finished · release not verified';
     else text='Assigned to Mike · exact source pinned';
-    return {text,job:r.state==='waiting'?null:job,pr,live,terminal};
+    return {text,...(website?{website:true}:{}),job:r.state==='waiting'?null:job,pr,live,terminal};
   }
 
 // All-or-none same-origin read of existing exact source receipts.
@@ -768,7 +782,8 @@ export async function readSourceStatuses(ids,fetcher=fetch){
  if(rows.some(r=>!r))throw Error('request_status_unavailable');
  const links=[];
  if(rows.some(r=>r.job))links.push({label:'Workforce',href:'/#workspace=work'});
- if(rows.some(r=>r.live))links.push({label:'Open updated HUD',href:'/#workspace=overview'});
+ if(rows.some(r=>r.live&&r.website))links.push({label:'Open website',href:'https://www.rovordigital.com/'});
+ if(rows.some(r=>r.live&&!r.website))links.push({label:'Open updated HUD',href:'/#workspace=overview'});
  return {text:rows.map((r,i)=>(ids.length>1?'Change '+(i+1)+': ':'')+r.text+'. '+(r.live?'This verifies publication, not just a proposed patch.':'No confirmed live change yet.')).join('\n'),links};
 }
 export function watchSourceRequest(id,container,statusLine,visible,job=null,prefix=''){
@@ -788,7 +803,8 @@ export function watchSourceRequest(id,container,statusLine,visible,job=null,pref
   show(stage,prefix+evidence.text);
   if(evidence.job){if(!jobLink)jobLink=link('View assignment','/#workspace=work');jobLink.dataset.jobId=evidence.job;}
   else if(jobLink){jobLink.remove();jobLink=null;}
-  if(evidence.live)link('Open updated HUD','/#workspace=overview');
+  if(evidence.live&&evidence.website){const a=link('Open website','https://www.rovordigital.com/');a.target='_blank';a.rel='noopener noreferrer';}
+  else if(evidence.live)link('Open updated HUD','/#workspace=overview');
   return evidence.terminal;
  });
 }

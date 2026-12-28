@@ -2822,7 +2822,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    ['Inspect','M10 3a7 7 0 1 0 0 14 7 7 0 1 0 0-14 M15 15l6 6',[
     ['Check our website','Check our website'],['Check search visibility','Audit our search discovery'],['Read workforce status','Why are my workers not working?']]],
    ['Work','M3 6h7l2 2h9v12H3z',[
-    ['Your projects',()=>navigate('projects')],['All files',()=>navigate('files')],['Workforce',()=>navigate('work')],['Website studio',()=>navigate('website')]]]
+    ['Your projects',()=>navigate('projects')],['All files',()=>navigate('files')],['Workforce',()=>navigate('work')],['Website studio',()=>navigate('website')],['Homepage headline','Change our homepage headline to '],['Services text','Update our website services copy to ']]]
   ];
   tray.hidden=true;
   for(const [label,path,choices] of options){

@@ -109,6 +109,20 @@ export function naturalExecutionIntent(value){
  if(/\b(?:hud|ask rovor|github|repository|repo|source code|api|provider|dashboard)\b/i.test(q))return null;
  const ordinary=q.replace(/\b(?:do not|don't|never)\s+(?:publish|deploy|send)(?:\s+it)?\b/gi,'');
  if(/\b(?:publish|deploy|push|merge|send (?:it|this|an|a|the) (?:to|email)|contact a client)\b/i.test(ordinary))return null;
+ // Only direct public site instructions may select the existing reviewed
+ // website lane. Untrusted material, page drafts and questions stay outside.
+ const site=/^(?:edit|change|improve|rewrite|update|shorten|replace|revise|simplify|fix)\s+(?:(?:our|my|the|rovor|digital|public|existing)\s+)*(?:website(?:[’']s)?|site(?:[’']s)?|homepage(?:[’']s)?)\s+(.+)$/i.exec(q);
+ const explicit=/^fix the public website:\s*(.+)$/i.exec(q);
+ if((explicit||site&&/\b(?:our|my|rovor|public)\b/i.test(q.slice(0,q.length-site[1].length)))&&!/[\r\n]/.test(q)&&!/(?:https?:|@|\b(?:draft|preview|example|demo|mockup|client|proposal|maybe|if|never|not|without|don['’]t|publish|deploy|form|login|security|script|redirect|tracking|analytics|credentials?|dns|payment|netlify|employee|authentication|domain)\b)/i.test(q)){
+  const detail=explicit?explicit[1]:site[1];
+  const field=/^(?:hero (?:headline|heading|title|copy|description|paragraph)|services (?:heading|headline|title|intro|description|copy|paragraph)|(?:proof|trust|approach) (?:headline|heading|title)|contact (?:heading|headline|title|copy|intro|description|paragraph))\b/i;
+  const headline=/^(?:headline|heading|title|copy|description|paragraph)\b/i.test(detail)&&/\bhomepage\b/i.test(q);
+  if(explicit||field.test(detail)||headline){
+   if(/\b(?:to|with)\s*$/i.test(detail))return ['work-detail','Send','site-copy'];
+   const normalized=explicit?q:'Fix the public website: '+q.split(/\s/)[0]+' the '+(headline?'hero ':'')+detail;
+   if(new TextEncoder().encode(normalized).length<=500)return ['work-source','Send',normalized];
+  }
+ }
  const project=/\s+(?:in|under) (?:the )?project ([^\n:]{1,120})[.!]?$/i.exec(q);
  const scope=/\b(?:rovor(?: digital)?|rovordigital\.com|(?:our|my)\s+(?:public\s+)?(?:website|site|homepage|business|company|clients?|services?|marketing|brand|content|projects?))\b/i.test(q)||!!project;
  const work=project?q.slice(0,project.index).trim():q;
