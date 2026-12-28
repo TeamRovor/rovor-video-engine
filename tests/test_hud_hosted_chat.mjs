@@ -1240,3 +1240,42 @@ test('verified Groq native workspace call uses server-bound ticket, not model-ge
  const raw={...ordinary,choices:[{finish_reason:'stop',message:{content:JSON.stringify({rovor_action:'continue_work',ticket})}}]};assert.equal(completionReceipt(raw,h,modelRoute,mode).state,'failed');
  assert.equal(completionReceipt(actual,new Headers({...Object.fromEntries(h),'X-OmniRoute-Response-Cost':'0.0000000100'}),modelRoute,mode).state,'failed');
 });
+
+test('private vision attachment transports actual normalized bytes, session-bound receipt, never text fallback or workspace action',async()=>{
+ const {VISION_ROUTE,verifyVisionAttachment,parseVisionAttachment}=await import('../integrations/hud-cloud/hosted-chat-vision.mjs');
+ const {validatedRequest,exactVisionKeyPolicy}=await import('../integrations/hud-cloud/railway-worker.mjs');
+ const b=Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCABAAEADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDj6KKK9s8oKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA/9k=','base64');
+ const image={mime_type:'image/jpeg',width:64,height:64,bytes:b.length,sha256:createHash('sha256').update(b).digest('hex'),base64:b.toString('base64')};
+ assert.deepEqual(await verifyVisionAttachment(image),image);
+ for(const bad of [{...image,mime_type:'image/png'},{...image,width:1},{...image,bytes:1},{...image,sha256:'f'.repeat(64)},{...image,filename:'secret.jpg'},{...image,base64:'https://example.invalid/private.jpg'}])assert.equal(await verifyVisionAttachment(bad),null);
+ const extra=Buffer.concat([b.subarray(0,2),Buffer.from([255,225,0,4,1,2]),b.subarray(2)]);assert.equal(parseVisionAttachment({...image,bytes:extra.length,base64:extra.toString('base64')}),null);
+ const f=await enrolled(),g={route:VISION_ROUTE,provider:'gemini',actual_model:VISION_ROUTE.split('/')[1],connection_id:'fixture-gemini'};
+ await publishHostedChat(f.DB,[g,route],NOW);
+ const request={...prompt,model:VISION_ROUTE,image_attachment:image,image_consent:'selected_gemini_vision_v1',messages:[{role:'user',content:'Describe visual hierarchy without copying.'}]};
+ assert.equal((await enqueueHostedChat(f.DB,{...request,model:BOOTSTRAP_ROUTE},NOW,session)).status,400);
+ assert.equal((await enqueueHostedChat(f.DB,{...request,image_consent:undefined},NOW,session)).status,400);
+ assert.equal((await enqueueHostedChat(f.DB,{...request,client_request_id:'12345678-1234-1234-1234-123456789012',resume_reply:true,smart_alternate:BOOTSTRAP_ROUTE},NOW,session)).status,400);
+ const a=await enqueueHostedChat(f.DB,request,NOW,session);assert.equal(a.status,202);
+ const id=a.body.job_id;assert.equal((await statusHostedChat(f.DB,id,NOW,'d'.repeat(64))).status,404);
+ const j=(await claimHostedChat(f.DB,[g,route],NOW)).body.job;assert(!j.request.workspace_action_ticket);
+ const req=validatedRequest(j);assert.equal(req.model,VISION_ROUTE);assert.equal(req.tools,undefined);
+ assert.deepEqual(req.messages.at(-1).content,[{type:'text',text:request.messages[0].content},{type:'image_url',image_url:{url:'data:image/jpeg;base64,'+image.base64}}]);
+ assert.match(req.messages[0].content,/actual visual attachment/);
+ assert.equal(validatedRequest({...j,request:{...j.request,image_attachment:{...image,sha256:'f'.repeat(64)}}}),null);
+ assert.equal(validatedRequest({...j,request:{...j.request,workspace_action_ticket:'a'.repeat(24)}}),null);
+ const lease={job_id:id,lease_token:j.lease_token};
+ // This isolated fixture bypasses the account binding network only; the SQL
+ // authorization lease and tested result/receipt are real.
+ assert.equal((await authorizeHostedChat(f.DB,lease,[g],NOW)).body.authorized,true);
+ const receipt={...lease,state:'complete',requested_model:VISION_ROUTE,actual_model:g.actual_model,provider:'gemini',tokens_input:20,tokens_output:10,cost_usd:0,request_id:'fixture-vision',output:'Observed compact typography and contrast.'};
+ assert.equal((await finishHostedChat(f.DB,receipt,NOW)).status,400);
+ assert.equal((await finishHostedChat(f.DB,{...receipt,vision_sha256:image.sha256,output:'{"rovor_action":"continue_work"}'},NOW)).status,400);
+ assert.equal((await finishHostedChat(f.DB,{...receipt,vision_sha256:image.sha256},NOW)).status,200);
+ assert.equal(f.sqlite.prepare('SELECT request_body FROM hud_hosted_chat_jobs WHERE id=?').get(id).request_body,null);
+ const result=(await statusHostedChat(f.DB,id,NOW,session)).body;
+ assert.deepEqual(result.vision_receipt,{sha256:image.sha256,mime_type:image.mime_type,width:64,height:64,bytes:b.length,verified_at:NOW,route:VISION_ROUTE});
+ assert.equal(result.action_receipt,undefined);assert(!JSON.stringify(result).includes(image.base64));
+ const policy={key:key.slice(0,8)+'****'+key.slice(-4),isActive:true,modelAccessMode:'restricted',allowedModels:[VISION_ROUTE],allowedConnections:[g.connection_id],allowAutoCombos:false,autoResolve:false,allowedCombos:[],noLog:true,scopes:['inference'],expiresAt:new Date(NOW+600000).toISOString()};
+ assert(exactVisionKeyPolicy(policy,key,g.connection_id,NOW));assert(exactVisionKeyPolicy({...policy,scopes:['inference','self:usage']},key,g.connection_id,NOW));
+ for(const mutation of [{allowedModels:[VISION_ROUTE,'nvidia/other']},{allowedConnections:[g.connection_id,'other']},{noLog:false},{autoResolve:true},{allowAutoCombos:true},{scopes:['inference','manage']},{expiresAt:new Date(NOW).toISOString()}])assert(!exactVisionKeyPolicy({...policy,...mutation},key,g.connection_id,NOW));
+});

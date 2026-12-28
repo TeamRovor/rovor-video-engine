@@ -131,7 +131,7 @@ export function naturalExecutionIntent(value){
   return ['work-text','Assign task','business-deliverable'];
  return null;
 }
-export function mountContext({el,input,form,repoOptions,getHost,limit,getThread}){
+export function mountContext({el,input,form,repoOptions,getHost,limit,getThread,onImageChange=()=>{}}){
  const reviewHost=true;
     // Keep the original user turn and reply receipt intact. References are
     // ephemeral and bounded, never a substitute for a verified tool result.
@@ -211,11 +211,11 @@ export function mountContext({el,input,form,repoOptions,getHost,limit,getThread}
       return x;
     }
 
-    // Text routes can use a small, explicit colour raster for composition work.
-    // Never forward the original file, EXIF, its filename or hidden alpha data.
+    // Images are normalized locally before the exact approved Gemini vision route.
+    // Never forward source files, EXIF, filenames, or hidden alpha data.
     const choose=el('button',{type:'button',className:'ask-image',textContent:'＋'});
-    choose.setAttribute('aria-label','Attach image for color and layout analysis');
-    choose.title='Share a color map only · no native vision';
+    choose.setAttribute('aria-label','Attach image for visual analysis');
+    choose.title='Attach a private image for Gemini visual analysis';
     const picker=el('input',{type:'file',accept:'image/png,image/jpeg,image/webp',hidden:true});
     const card=el('div',{className:'ask-image-preview',hidden:true});
     const thumb=el('canvas',{width:32,height:32});
@@ -224,17 +224,23 @@ export function mountContext({el,input,form,repoOptions,getHost,limit,getThread}
     contextBar.prepend(choose);
     form.append(picker);
     form.parentNode.insertBefore(card,form);
-    let raster='',thread=null,generation=0;
-    function clearImage(){
-      generation++;raster='';thread=null;card.hidden=true;picker.value='';
-      thumb.width=32;
+    // Compress only the explicitly attached image in this browser, stripping
+    // its source filename/metadata. No image bytes enter drafts or chat history.
+    const MAX_IMAGE_BYTES=192*1024,MAX_IMAGE_EDGE=1280;
+    let image=null,thread=null,generation=0;
+    function clearImage(expected){
+      if(typeof expected==='string'&&image?.sha256!==expected)return;
+      generation++;image=null;thread=null;card.hidden=true;picker.value='';
+      thumb.width=32;onImageChange();
     }
+    const hasImage=()=>!card.hidden&&thread===getThread();
+    const imageReady=()=>hasImage()&&!!image;
     choose.onclick=()=>picker.click();
     remove.onclick=clearImage;
     async function stage(file){
       if(!file||reference.disabled)return;
       clearImage();thread=getThread();const token=generation;
-      card.hidden=false;label.textContent='Preparing locally…';
+      card.hidden=false;label.textContent='Preparing image locally…';onImageChange();
       let bitmap;
       try{
         if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>8*1024*1024)throw Error();
@@ -242,26 +248,37 @@ export function mountContext({el,input,form,repoOptions,getHost,limit,getThread}
         if(generation!==token||thread!==getThread())return;
         const w=bitmap.width,h=bitmap.height;
         if(!w||!h||w*h>24000000)throw Error();
-        const scale=32/Math.max(w,h);
-        thumb.width=Math.max(1,Math.round(w*scale));thumb.height=Math.max(1,Math.round(h*scale));
-        const ctx=thumb.getContext('2d');
-        ctx.fillStyle='#fff';ctx.fillRect(0,0,thumb.width,thumb.height);
-        ctx.drawImage(bitmap,0,0,thumb.width,thumb.height);
-        const d=ctx.getImageData(0,0,thumb.width,thumb.height).data,rows=[],hist=new Map();
-        for(let y=0;y<thumb.height;y++){
-          const row=[];
-          for(let x=0;x<thumb.width;x++){
-            const i=4*(y*thumb.width+x);
-            const hex=[0,1,2].map(j=>Math.round(d[i+j]/17).toString(16)).join('');
-            row.push(hex);hist.set(hex,(hist.get(hex)||0)+1);
+        // Keep real visual details (not a color map). Bound decoded pixels
+        // and compressed bytes independently using the local canvas encoder.
+        const canvas=el('canvas',{});let blob=null;
+        for(const edge of [MAX_IMAGE_EDGE,1024,800,640]){
+          const scale=Math.min(1,edge/Math.max(w,h));
+          canvas.width=Math.max(1,Math.round(w*scale));canvas.height=Math.max(1,Math.round(h*scale));
+          const ctx=canvas.getContext('2d');if(!ctx)throw Error();
+          ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);
+          for(const quality of [.88,.78,.66]){
+            blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',quality));
+            if(generation!==token||thread!==getThread())return;
+            if(blob?.type==='image/jpeg'&&blob.size>0&&blob.size<=MAX_IMAGE_BYTES)break;
+            blob=null;
           }
-          rows.push(row.join(' '));
+          if(blob)break;
         }
-        const top=[...hist].sort((a,b)=>b[1]-a[1]).slice(0,5).map(([hex,n])=>'#'+hex+' '+Math.round(100*n/(d.length/4))+'%');
-        raster='[Color map only, not a full-resolution image. Original '+w+' × '+h+'. Approximate palette '+top.join(', ')+'. Rows top down, RGB hex shorthand, left to right. Analyze color and layout only. Do not claim to read text or identify objects.]\n'+rows.join('\n');
-        label.textContent=w+' × '+h+' · Sends a small color map for layout analysis only. No text recognition.';
-      }catch{if(token===generation)label.textContent='Use a PNG, JPEG or WebP under 8 MB and 24 MP.';}
-      finally{bitmap?.close();}
+        if(!blob)throw Error();
+        const bytes=new Uint8Array(await blob.arrayBuffer());
+        if(generation!==token||thread!==getThread())return;
+        const sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),v=>v.toString(16).padStart(2,'0')).join('');
+        if(generation!==token||thread!==getThread())return;
+        let binary='';for(let at=0;at<bytes.length;at+=8192)binary+=String.fromCharCode(...bytes.subarray(at,at+8192));
+        image={mime_type:'image/jpeg',width:canvas.width,height:canvas.height,bytes:bytes.length,sha256,base64:btoa(binary)};
+        // The thumbnail is merely a local UI preview; full bounded pixels
+        // are attached to the selected vision model, never the thumbnail.
+        const thumbScale=Math.min(1,96/Math.max(w,h));
+        thumb.width=Math.max(1,Math.round(w*thumbScale));thumb.height=Math.max(1,Math.round(h*thumbScale));
+        const preview=thumb.getContext('2d');preview.fillStyle='#fff';preview.fillRect(0,0,thumb.width,thumb.height);preview.drawImage(bitmap,0,0,thumb.width,thumb.height);
+        label.textContent='Image ready · '+image.width+' × '+image.height+' · Gemini vision only, sent with your message.';
+      }catch{if(token===generation){image=null;label.textContent='Image unavailable. Try a PNG, JPEG or WebP under 8 MB and 24 MP.';}}
+      finally{bitmap?.close();if(token===generation)onImageChange();}
     }
     picker.onchange=()=>stage(picker.files?.[0]);
     input.addEventListener('paste',e=>{
@@ -271,18 +288,17 @@ export function mountContext({el,input,form,repoOptions,getHost,limit,getThread}
     function prepareImage(intent){
       if(thread!==null&&thread!==getThread())clearImage();
       if(card.hidden)return true;
-      if(intent||!raster){
-        label.textContent=intent?'Use a normal chat question for the image, or remove it before a workspace action.':'Image unavailable. Wait for processing or remove it.';
+      if(intent||!imageReady()){
+        label.textContent=intent?'Images use private visual chat; remove the image before an executable workspace action.':'Image unavailable. Wait for processing or remove it.';
         return false;
       }
       return true;
     }
     function attachImage(payload){
-      if(!raster||thread!==getThread())return;
-      const last=payload.messages.at(-1);
-      const rows=[...payload.messages.slice(0,-1),{role:'user',content:raster},last];
-      while(rows.length>29||new TextEncoder().encode(JSON.stringify({...payload,messages:rows})).length>limit){if(rows.length<=2)throw Error('image_context_too_large');rows.shift();}
-      payload.messages=rows;clearImage();
+      if(!hasImage())return false;
+      if(!imageReady()||payload.model!=='gemini/gemini-3.5-flash-lite'||!payload.messages?.length||payload.messages.at(-1)?.role!=='user')throw Error('image_vision_route_required');
+      payload.image_attachment={...image};payload.image_consent='selected_gemini_vision_v1';
+      return true;
     }
- return {loadReference,attachContext,reference,prepareImage,attachImage,clearImage,memoryIntent:modelMemoryIntent,runMemory:runModelMemory,executionIntent:naturalExecutionIntent,followupIntent:privateFollowupIntent};
+ return {loadReference,attachContext,reference,hasImage,imageReady,prepareImage,attachImage,clearImage,memoryIntent:modelMemoryIntent,runMemory:runModelMemory,executionIntent:naturalExecutionIntent,followupIntent:privateFollowupIntent};
 }
