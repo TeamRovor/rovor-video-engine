@@ -18,6 +18,8 @@ const secret=/-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:gh[pousr]_|github_pat_|AIza|
 const clean=(s,max)=>typeof s==='string'&&s.trim()&&bytes(s)<=max&&!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(s)&&!secret.test(s);
 export const pythonBrief=s=>clean(s,1200)&&!/(?:https?:\/\/|\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b|\b(?:ssh|api key|credential|private key|password)\b)/i.test(s);
 const codeValid=s=>clean(s,8192);
+const JSON_STRING_TOKEN=String.raw`"(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"`;
+const EXACT_ARGUMENT_PAIRS=new RegExp(String.raw`^\s*\{\s*${JSON_STRING_TOKEN}\s*:\s*${JSON_STRING_TOKEN}\s*,\s*${JSON_STRING_TOKEN}\s*:\s*${JSON_STRING_TOKEN}\s*\}\s*$`);
 export function nativePythonPrompt(kind,brief){return PYTHON_KINDS.includes(kind)&&pythonBrief(brief)?JSON.stringify({format:NATIVE_PYTHON_FORMAT,artifact_type:kind,brief}):null;}
 export function parseNativePythonPrompt(text){try{const p=JSON.parse(text);return keys(p,'artifact_type,brief,format')&&nativePythonPrompt(p.artifact_type,p.brief)===text?p:null;}catch{return null;}}
 const envelope=(id,kind,code)=>({format:NATIVE_PYTHON_FORMAT,id,name:NAME,arguments:{artifact_type:kind,code}});
@@ -32,16 +34,19 @@ function nativePythonValidation(doc,kind){
  const c=doc.choices[0],m=c?.message,t=m?.tool_calls?.[0],f=t?.function;
  if(c?.finish_reason!=='tool_calls')return reject('finish_not_tool_calls');
  if(!m||m.role!==undefined&&m.role!=='assistant'||m.content!=null&&(typeof m.content!=='string'||m.content.trim())||m.function_call!=null)return reject('message_shape');
- if(!Array.isArray(m.tool_calls)||m.tool_calls.length!==1||t?.type!=='function'||typeof t.id!=='string'||!ID.test(t.id)||f?.name!==NAME)return reject('tool_identity');
+ if(!Array.isArray(m.tool_calls)||m.tool_calls.length!==1)return reject('tool_count');
+ if(t?.type!=='function')return reject('tool_type');
+ if(typeof t.id!=='string'||!ID.test(t.id))return reject('tool_id');
+ if(f?.name!==NAME)return reject('tool_name');
  if(typeof f.arguments!=='string'||f.arguments.length>10500)return reject('argument_size_or_type');
  let a;try{a=JSON.parse(f.arguments);}catch{return reject('argument_json');}
  if(!keys(a,'artifact_type,code')||a.artifact_type!==kind)return reject('argument_schema');
  if(!codeValid(a.code))return reject('code_bounds');
- // Preserve the actual string-byte content and reject duplicate keys or
- // alternate object encodings that would disappear under JSON.parse.
- const compact=f.arguments.replace(/"(?:[^"\\]|\\.)*"|\s+/gs,m=>m[0]==='"'?m:'');
- const expected=JSON.stringify({artifact_type:kind,code:a.code}),reverse=JSON.stringify({code:a.code,artifact_type:kind});
- if(compact!==expected&&compact!==reverse)return reject('argument_encoding');
+ // JSON.parse has validated syntax and the decoded object has exactly the
+ // two permitted keys. Require exactly two original string pairs as well:
+ // duplicate keys cannot disappear under parsing. Equivalent standard JSON
+ // string escapes preserve decoded Python bytes and are not malformed calls.
+ if(!EXACT_ARGUMENT_PAIRS.test(f.arguments))return reject('argument_encoding');
  const e=envelope(t.id,kind,a.code);
  return JSON.stringify(e).length<=11500?{receipt:e,problem:null}:reject('receipt_size');
 }
@@ -52,7 +57,7 @@ export function prepareNativePythonRequest(job,route){
  const p=parseNativePythonPrompt(job.prompt);if(!p)return null;
  return {mode:{kind:'native_python',artifact_type:p.artifact_type},request:{model:route.route,stream:false,max_tokens:4096,messages:[
  {role:'system',content:'You must call the real run_python_artifact function exactly once, with no accompanying message. Keep the UTF-8 Python source under 6000 bytes; use a compact complete design, rather than a long tutorial. Generate substantive Python 3 code to satisfy the public task. Print ONLY the final complete UTF-8 CSV, HTML, or SVG to stdout (no explanation, markdown fences, file writes, or network). Standard library safe modules math, statistics, decimal, fractions, itertools, functools, collections, csv, json, io.StringIO, re, datetime, calendar, textwrap, html, string and random only. HTML has strict balanced ordinary document tags, optional safe inline CSS, no scripts, external resources or forms. SVG uses simple local shapes and text, no external references. CSV must have a header and consistent columns without formulas. Use only the correct Python CSV pattern: import csv, io; buffer = io.StringIO(); writer = csv.writer(buffer); writer.writerow(["column1","column2"]); print(buffer.getvalue(), end=""). Never import sys; csv has no StringIO. Do not use sys.stdout. CSV quoting may be omitted or use csv.QUOTE_MINIMAL. No credentials, private data, external actions, requests for a host shell, file access or publication. The trusted broker runs the script in an isolated container; never claim it already ran.'},
- {role:'user',content:job.prompt}],tools:[{type:'function',function:{name:NAME,description:'Execute Python in the restricted networkless artifact sandbox and save its exact stdout as the requested file type.',parameters:{type:'object',properties:{artifact_type:{type:'string',enum:[p.artifact_type]},code:{type:'string',description:'Complete bounded Python script printing only the requested file.'}},required:['artifact_type','code'],additionalProperties:false},strict:true}}],tool_choice:'required'}};
+ {role:'user',content:job.prompt}],tools:[{type:'function',function:{name:NAME,description:'Execute Python in the restricted networkless artifact sandbox and save its exact stdout as the requested file type.',parameters:{type:'object',properties:{artifact_type:{type:'string',enum:[p.artifact_type]},code:{type:'string',description:'Complete bounded Python script printing only the requested file.'}},required:['artifact_type','code'],additionalProperties:false},strict:true}}],tool_choice:{type:'function',function:{name:NAME}}}};
 }
 export const nativePythonAdmissionSql=(job,now)=>`(${job} NOT LIKE 'gc-native-python-%' OR EXISTS(SELECT 1 FROM hud_native_python_requests n JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at=n.series_approved_at WHERE n.job_id=${job} AND n.expires_at>${now} AND z.expires_at>${now}
  AND (n.id<>'${BUSINESS_LANDING_ID}' OR (
