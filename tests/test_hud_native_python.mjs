@@ -352,3 +352,99 @@ test('actual verified website copy receives a bounded independent review through
  assert.equal(s.db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(review).state,'failed');
  assert.equal(s.db.prepare('SELECT human_review FROM hud_cloud_workforce_jobs WHERE id=?').get(id).human_review,'not_recorded');
 });
+
+import {maintainObjectiveWork,objectiveCandidates} from '../integrations/hud-cloud/objective-work.mjs';
+function artifactObjectiveFixture(){
+ const s=fixture();
+ s.db.prepare("INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)").run('test','b'.repeat(64),NOW,NOW,'key-id');
+ s.db.prepare('INSERT INTO hud_hosted_worker_contact VALUES(1,?)').run(NOW);
+ s.db.prepare('INSERT INTO hud_hosted_chat_presence VALUES(1,0,?,?)').run(NOW,JSON.stringify([route.route]));
+ s.env.ROVOR_HUD_RELEASE_SHA=HEAD;
+ const packet={id:'approved-native-artifact',title:'Produce editable public asset manifest',priority:1,status:'active',owner:'ROVOR',scopes:['subsystem:asset-manifest'],depends_on:[],updated_at:new Date(NOW-10).toISOString(),cloud_inference:{revision:'v2',approved_for_cloud:true,data_class:'public_repository',employee:'Mike',kind:'plan',prompt:body.brief}};
+ const tasks={tasks:[packet]},routing={tasks:{[packet.id]:{lane:'efficiency',requires:[],objective:'reduce-repeat-work',artifact_type:'csv'}}};
+ const send=async url=>Response.json(url.endsWith('/tasks.json')?tasks:routing);
+ return {...s,packet,tasks,routing,send};
+}
+test('approved background artifact goes through actual native tool, existing sandbox result and project download, never owner reserve or prose',async()=>{
+ const s=artifactObjectiveFixture();
+ assert.equal((await maintainObjectiveWork(s.env,NOW,24,s.send)).state,'objective_queued');
+ const j=s.db.prepare('SELECT * FROM hud_cloud_workforce_jobs').get(),n=s.db.prepare('SELECT * FROM hud_native_python_requests').get();
+ assert.equal(j.task_id,s.packet.id);assert.equal(j.id,n.job_id);assert.equal(n.artifact_type,'csv');
+ assert.equal(j.prompt,nativePythonPrompt('csv',body.brief));assert.equal(await hostedPriorityJob(s.env.DB,j.id),false);
+ assert.equal((await selectPreflightJob(s.env.DB,{active:0},NOW+20,()=>true,24,[route],48,true,true,true,true,HEAD)).next.id,j.id);
+ const nativeJob={job_id:j.id,task_id:n.id};
+ await actualModelReceipt(s,nativeJob);
+ const c=await claimNativePython(s.env,{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE},NOW+6);assert(c.body.job);
+ const b=c.body.job;
+ assert.equal((await finishNativePython(s.env,{job_id:b.job_id,lease_token:b.lease_token,result:{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,job_id:b.job_id,code_sha256:b.code_sha256,artifact_type:'csv',state:'complete',bytes:files.length,sha256:H(files),content_b64:files.toString('base64')}},NOW+7)).body.accepted,true);
+ const r=await readNativePython(s.env,n.id,NOW+8);assert.equal(r.body.state,'complete');assert.equal(r.body.cost_usd,0);
+ const file=await nativePythonFile(s.env.DB,n.id,H(files));assert.deepEqual(Buffer.from(await file.arrayBuffer()),files);
+ assert.equal((await projectPythonFiles(s.env.DB,PROJECT))[0].href,r.body.artifact_url);
+ assert.equal((await maintainObjectiveWork(s.env,NOW+2000,24,s.send)).state,'already_attempted');
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,1);
+});
+test('background artifact waits without burning calls when sandbox or free native route unavailable; invalid tool requests never fall back',async()=>{
+ const s=artifactObjectiveFixture();
+ s.db.prepare("UPDATE hud_hosted_chat_presence SET models='[]'").run();
+ assert.equal((await maintainObjectiveWork(s.env,NOW,24,s.send)).state,'artifact_tool_unavailable');
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,0);
+ s.routing.tasks[s.packet.id].artifact_type='arbitrary_shell';
+ assert.equal((await objectiveCandidates(s.tasks,s.routing,HEAD,NOW-1000,NOW)).length,0);
+ s.routing.tasks[s.packet.id].artifact_type='csv';
+ s.db.prepare('UPDATE hud_hosted_chat_presence SET models=?').run(JSON.stringify([route.route]));
+ assert.equal((await maintainObjectiveWork(s.env,NOW+100,24,s.send)).queued,true);
+});
+test('background artifact is denied after project revision changes even after a valid model result',async()=>{
+ const s=artifactObjectiveFixture();assert.equal((await maintainObjectiveWork(s.env,NOW,24,s.send)).queued,true);
+ const n=s.db.prepare('SELECT * FROM hud_native_python_requests').get();
+ await actualModelReceipt(s,{job_id:n.job_id,task_id:n.id});
+ s.db.prepare("INSERT INTO hud_project_revisions(id,revision,request_id,title,objective,next_action,priority,stage,milestones,updated_at) VALUES(?,2,?,'Changed','Private objective','','high','active','[]',?)").run(PROJECT,'b8c81b20-2dd6-4cf6-a839-881339d22901',NOW+4);
+ assert.equal((await claimNativePython(s.env,{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE},NOW+6)).body.job,null);
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_native_python_attempts').get().n,0);
+});
+
+test('explicit native artifact gets the foreground slot; queued objective survives and remains on the background cap',async()=>{
+ const s=artifactObjectiveFixture();assert.equal((await maintainObjectiveWork(s.env,NOW,24,s.send)).queued,true);
+ const n=s.db.prepare('SELECT * FROM hud_native_python_requests').get();
+ const owner=await queueNativePython(s.env,{...body,brief:'Make a distinct requested public asset inventory.'},NOW+10);
+ assert.equal(owner.status,202);assert.notEqual(owner.body.job_id,n.job_id);
+ assert.equal(s.db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(n.job_id).state,'queued');
+ assert.equal(await hostedPriorityJob(s.env.DB,n.job_id),false);
+ assert.equal(await hostedPriorityJob(s.env.DB,owner.body.job_id),true);
+ const next=await selectPreflightJob(s.env.DB,{active:0},NOW+20,()=>true,24,[route],48,true,true,true,true,HEAD);
+ assert.equal(next.next.id,owner.body.job_id);
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed',finished_at=? WHERE id=?").run(NOW+30,owner.body.job_id);
+ assert.equal((await selectPreflightJob(s.env.DB,{active:0},NOW+40,()=>true,24,[route],48,true,true,true,true,HEAD)).next.id,n.job_id);
+});
+
+
+for(const tamper of [false,true])test('scheduler '+(tamper?'does not advance on tampered bytes':'advances exact dependent artifact without a release or manual queue edit'),async()=>{
+ const s=artifactObjectiveFixture(),p=s.packet;
+ const second={...p,id:'next-native-artifact',title:'Create the next asset',depends_on:[],cloud_inference:{...p.cloud_inference,prompt:'Create a distinct public ROVOR checklist.'}};
+ s.tasks.tasks.push(second);s.routing.tasks[second.id]={...s.routing.tasks[p.id],artifact_dependencies:[p.id]};
+ assert.equal((await objectiveCandidates(s.tasks,s.routing,HEAD,NOW-1000,NOW)).length,1);
+ assert.equal((await maintainObjectiveWork(s.env,NOW,24,s.send)).queued,true);
+ const n=s.db.prepare('SELECT * FROM hud_native_python_requests').get();await actualModelReceipt(s,{job_id:n.job_id,task_id:n.id});
+ assert.equal((await maintainObjectiveWork(s.env,NOW+4,24,s.send)).state,'artifact_execution_pending');
+ const c=(await claimNativePython(s.env,{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE},NOW+6)).body.job;assert(c);
+ assert.equal((await finishNativePython(s.env,{job_id:c.job_id,lease_token:c.lease_token,result:{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,job_id:c.job_id,code_sha256:c.code_sha256,artifact_type:'csv',state:'complete',bytes:files.length,sha256:H(files),content_b64:files.toString('base64')}},NOW+7)).status,200);
+ if(tamper)s.db.prepare("UPDATE hud_native_python_attempts SET content_b64='dGFtcGVyZWQ=' WHERE id=?").run(n.id);
+ assert.equal((await maintainObjectiveWork(s.env,NOW+8,24,s.send)).state,tamper?'already_attempted':'objective_queued');
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,tamper?1:2);
+ if(!tamper)assert.equal(s.db.prepare('SELECT task_id FROM hud_cloud_workforce_jobs WHERE id<>?').get(n.job_id).task_id,second.id);
+ assert.equal(s.packet.status,'active','no fake canonical completion or owner approval');
+});
+
+test('a client-delivery objective uses only the existing active client project, even when the default project is closed',async()=>{
+ const s=artifactObjectiveFixture(),client='1cefd927-4346-4b7e-8fe0-0c84b77a51a1';
+ s.db.prepare("UPDATE hud_project_revisions SET stage='closed' WHERE id=?").run(PROJECT);
+ s.db.prepare("INSERT INTO hud_project_revisions(id,revision,request_id,title,objective,next_action,priority,stage,milestones,updated_at) VALUES(?,3,?,'Client delivery','Private details','','high','active','[]',?)").run(client,client,NOW);
+ s.routing.tasks[s.packet.id].project='unapproved_project';
+ assert.equal((await objectiveCandidates(s.tasks,s.routing,HEAD,NOW-1000,NOW)).length,0);
+ s.routing.tasks[s.packet.id].project='client_delivery';
+ assert.equal((await maintainObjectiveWork(s.env,NOW,24,s.send)).queued,true);
+ const n=s.db.prepare('SELECT * FROM hud_native_python_requests').get();
+ assert.equal(n.project_id,client);assert.equal(n.project_revision,3);
+ assert.equal(s.db.prepare('SELECT project_id FROM hud_project_assignment_links').get().project_id,client);
+ assert.doesNotMatch(s.db.prepare('SELECT prompt FROM hud_cloud_workforce_jobs').get().prompt,/Private details/);
+});

@@ -8337,6 +8337,56 @@
           "reference": "tests/test_ask_project_receipts.mjs"
         }
       ]
+    },
+    {
+      "id": "rovor-video-asset-manifest-20261228",
+      "title": "Create an editable video project asset and delivery manifest",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / hosted client delivery",
+      "branch": "feat/objective-artifact-continuation-20261228",
+      "scopes": [
+        "subsystem:video-project-asset-manifest"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-28T01:44:02.659Z",
+      "next_update": "On verified private artifact receipt or definitive refusal.",
+      "next_action": "Create the actual editable file in Client Delivery Operations using the existing private tool. Do not publish.",
+      "acceptance": "Actual editable CSV with reusable blank template rows for source assets and video exports, saved to Client Delivery Operations. No invented client, locations, pricing or commitments.",
+      "evidence": [],
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Gus",
+        "kind": "plan",
+        "prompt": "Create a reusable editable video production asset and delivery manifest CSV for ROVOR Digital. Output useful columns for asset ID, asset role, filename, format, aspect ratio, duration, rights status, version, delivery location and notes. Include clearly labeled blank template rows for source footage, audio, brand artwork, caption file, master video export, and social cut; use Pending or empty cells for unverified fields. No actual customer data, links, commitments, prices, or publication. The result must be a usable spreadsheet-readable CSV, not a checklist of instructions or a Markdown explanation."
+      }
+    },
+    {
+      "id": "rovor-video-export-qc-20261228",
+      "title": "Create an editable video export quality-control worksheet",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / hosted client delivery",
+      "branch": "feat/objective-artifact-continuation-20261228",
+      "scopes": [
+        "subsystem:video-export-quality-control"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-28T01:44:02.659Z",
+      "next_update": "On verified private artifact receipt or definitive refusal.",
+      "next_action": "Create the actual editable file in Client Delivery Operations using the existing private tool. Do not publish.",
+      "acceptance": "Actual editable CSV with concrete checks, evidence fields and blank review decisions. Continues after exact private asset manifest verification; no invented review or acceptance.",
+      "evidence": [],
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Walter",
+        "kind": "plan",
+        "prompt": "Create a directly usable video export quality-control worksheet CSV for ROVOR Digital. Columns: check_id, asset_id, category, inspection, evidence, result, notes, reviewer. Include concise concrete checks for correct aspect ratio and frame size, frame rate, duration, master codec and version, audio peaks and intelligibility, captions spelling and sync, title-safe layout, branding consistency, source rights confirmation, final playback, and delivery filename. Leave evidence, result and reviewer blank for real inspection. Do not claim a review or customer acceptance occurred. No real client details, links, prices, or publication. Return an editable spreadsheet-readable CSV, not instructions."
+      }
     }
   ]
 }

@@ -1443,6 +1443,21 @@
         "github-write"
       ],
       "objective": "deliver-promised-work"
+    },
+    "rovor-video-asset-manifest-20261228": {
+      "lane": "delivery",
+      "requires": [],
+      "objective": "deliver-promised-work",
+      "project": "client_delivery",
+      "artifact_type": "csv"
+    },
+    "rovor-video-export-qc-20261228": {
+      "lane": "delivery",
+      "requires": [],
+      "objective": "deliver-promised-work",
+      "project": "client_delivery",
+      "artifact_type": "csv",
+      "artifact_dependencies": ["rovor-video-asset-manifest-20261228"]
     }
   }
 }
