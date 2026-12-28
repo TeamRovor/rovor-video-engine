@@ -1225,11 +1225,11 @@
     const advanced=el('details',{className:'rvc-workspace-options',hidden:true},el('summary',{textContent:'Advanced options & saved ideas'}));
     if(reviewHost)advanced.append(queueIdea);
     const panel=el('section',{id:'rvc'},
-      el('aside',{className:'rvc-sidebar'},el('div',{className:'rvc-brand'},'R O V O R',
+      el('aside',{className:'rvc-sidebar'},el('div',{className:'rvc-brand'},el('span',{style:'display:inline-block;width:32px;height:24px;vertical-align:middle;background:var(--rd-logo) center/contain no-repeat'}),' ROVOR',
         el('small',{},'MULTI-MODEL INTELLIGENCE')),newChat,el('div',{className:'rvc-label'},'CONVERSATIONS'),sessionsList,
         exportChat,saveConversation,savedChats,el('small',{},'History is stored on this device. Save to Files to resume on another device. Imported text is not a verified model receipt.')),
       el('div',{className:'rvc-main'},
-        el('header',{},mobileMenu,el('strong',{textContent:'ASK ROVOR'}),sourceSelect,modelSlot,quickNewChat,clear,close),
+        el('header',{},mobileMenu,el('strong',{},el('span',{style:'display:inline-block;width:24px;height:18px;vertical-align:middle;background:#bdf3ff;mask:var(--rd-logo) center/contain no-repeat;filter:drop-shadow(0 0 4px #66dfff80)'}),' ASK ROVOR'),sourceSelect,modelSlot,quickNewChat,clear,close),
         connectionBar,providerDetails,logShell,
         el('footer',{},teamRow,repoRow,routingNote,workforceDetails,ideaInbox,advanced,ideaFeedback,el('div',{className:'rvc-context-note',textContent:reviewHost?'Send shares your typed conversation with the selected model. An undelivered reply can be recovered on this browser for up to 24 hours. No files or HUD data are attached.':'Send asks a model; Save idea stores a draft for owner review only. No automatic GitHub writes or AI execution.'}),promptNotice,form)));
     let projectContext=null;
