@@ -515,7 +515,7 @@ function followWork(container,line,visible,read){
  show('inspecting','Checking saved work…');wake();
 }
 
-function addWrittenResult(container,r,result,render){
+function addWrittenResult(container,r,result,render,jobLink){
  const doc=container.ownerDocument,body=doc.createElement('div'),copy=doc.createElement('button'),download=doc.createElement('button');
  body.className='rvc-message-body';body.style.whiteSpace='pre-wrap';body.style.overflowWrap='anywhere';
  if(render)render(body,result.text);else body.textContent=result.text;
@@ -528,10 +528,16 @@ function addWrittenResult(container,r,result,render){
   const a=doc.createElement('a');a.href=url;a.download='ROVOR-'+r.employee+'-'+result.output_sha256.slice(0,10)+'.txt';
   doc.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
  };
- const details=doc.createElement('details'),summary=doc.createElement('summary');
- summary.textContent='Result details';details.style.overflowWrap='anywhere';
- details.append(summary,'Hash-verified written result · '+result.provider+'/'+result.actual_model+' · $0 · SHA-256 '+result.output_sha256);
- container.append(body,download,copy,details);
+ const details=doc.createElement('details'),summary=doc.createElement('summary'),actions=doc.createElement('div');
+ summary.textContent='Result details';summary.style.cssText='cursor:pointer;min-height:44px;line-height:44px';
+ details.style.cssText='overflow-wrap:anywhere;color:#adc1d6;font:400 13px/1.55 system-ui';
+ details.append(summary,jobLink,doc.createElement('br'),'Hash-verified written result · '+result.provider+'/'+result.actual_model+' · $0 · SHA-256 '+result.output_sha256);
+ body.style.marginBlock='14px';
+ actions.style.cssText='display:flex;gap:8px;flex-wrap:wrap;align-items:center';
+ for(const b of [download,copy])b.style.cssText='min-height:44px;padding:0 16px;margin:0;font:550 14px system-ui;border-radius:14px;border:1px solid #b9dcff26';
+ download.style.background='#a6daff';download.style.color='#082339';
+ actions.append(download,copy);
+ container.append(body,actions,details);
 }
 
 export function watchTypedWorkReceipt(id,container,statusLine,isVisible,fetcher=fetch,render=null){
@@ -560,7 +566,11 @@ export function watchTypedWorkReceipt(id,container,statusLine,isVisible,fetcher=
    show('review','Technical proposal saved. No live change confirmed.');return true;
   }
   show(result.human_review==='passed'?'ready':'review',r.employee+(result.human_review==='passed'?' · text passed review':' · draft ready for review'));
-  addWrittenResult(container,r,result,render);return true;
+  // Retain the original acknowledgement in history, but don't display a
+  // stale queued notice above an already verified result.
+  const previous=statusLine.previousElementSibling;
+  if(previous?.classList.contains('rvc-message-body'))previous.hidden=true;
+  addWrittenResult(container,r,result,render,jobLink);return true;
  });
 }
 
@@ -700,7 +710,7 @@ export function workSubmissionReceipt(r,source){
  if(request&&r.source==='private_typed_work_request'&&r.deliverable==='written_work'&&['waiting','blocked','expired'].includes(r.state)&&r.job_id===null)
   return out(r.state==='waiting'?'Your task is saved for '+r.employee+'. The VPS workforce will pick it up automatically when capacity opens'+(r.project_link&&!r.project_link.linked?' and link it to your private project':'')+'. You can leave the HUD.':r.error_code==='project_revision_closed_or_link_capacity'?'The project changed, closed or reached its assignment limit before execution. No inference was sent.':'This saved assignment ended before execution.',null,request);
  if(!/^gc-chat-task-[a-f0-9]{40}$/.test(r.job_id||'')||(!r.duplicate&&(r.state!=='queued'||r.deliverable!=='written_work')))return null;
- return out(r.duplicate?'This assignment already exists. Follow its recorded result below.':'Assigned to '+r.employee+'. The written deliverable is queued in the cloud workforce'+(r.project_link?.linked===true&&projectUuid.test(r.project_link.id||'')?' and linked to the private project':'')+'; no completion has been claimed.',r.job_id,request);
+ return out(r.duplicate?'This assignment already exists. Follow its recorded result below.':'Assigned to '+r.employee+(r.project_link?.linked===true&&projectUuid.test(r.project_link.id||'')?' and linked to your project.':'.'),r.job_id,request);
 }
 export function watchUnconfirmedWork(lookup,container,line,visible,confirmed,fetcher=fetch){
  let attempts=0;
