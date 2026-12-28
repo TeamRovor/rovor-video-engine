@@ -215,12 +215,14 @@ export function mountContext({el,input,form,repoOptions,getHost,limit,getThread,
     // Never forward source files, EXIF, filenames, or hidden alpha data.
     const choose=el('button',{type:'button',className:'ask-image',textContent:'＋'});
     choose.setAttribute('aria-label','Attach image for visual analysis');
-    choose.title='Attach a private image for Gemini visual analysis';
+    choose.title='Attach public-safe inspiration for free Gemini visual analysis';
     const picker=el('input',{type:'file',accept:'image/png,image/jpeg,image/webp',hidden:true});
     const card=el('div',{className:'ask-image-preview',hidden:true});
     const thumb=el('canvas',{width:32,height:32});
     const label=el('span',{}),remove=el('button',{type:'button',textContent:'Remove'});
-    card.append(thumb,label,remove);
+    const publicSafe=el('input',{type:'checkbox'}),consentLabel=el('label',{textContent:'I confirm this image and prompt are public-safe.'});
+    consentLabel.className='ask-image-consent';consentLabel.prepend(publicSafe);publicSafe.setAttribute('aria-label','Confirm image and prompt are public-safe');publicSafe.onchange=()=>onImageChange();
+    card.append(thumb,label,consentLabel,remove);
     contextBar.prepend(choose);
     form.append(picker);
     form.parentNode.insertBefore(card,form);
@@ -231,11 +233,12 @@ export function mountContext({el,input,form,repoOptions,getHost,limit,getThread,
     function clearImage(expected){
       if(typeof expected==='string'&&image?.sha256!==expected)return;
       const changed=!card.hidden||image!==null||thread!==null;
-      generation++;image=null;thread=null;card.hidden=true;picker.value='';
+      generation++;image=null;thread=null;card.hidden=true;picker.value='';publicSafe.checked=false;
       thumb.width=32;if(changed)onImageChange();
     }
     const hasImage=()=>!card.hidden&&thread===getThread();
     const imageReady=()=>hasImage()&&!!image;
+    const imageConsent=()=>imageReady()&&publicSafe.checked;
     choose.onclick=()=>picker.click();
     remove.onclick=clearImage;
     async function stage(file){
@@ -277,7 +280,7 @@ export function mountContext({el,input,form,repoOptions,getHost,limit,getThread,
         const thumbScale=Math.min(1,96/Math.max(w,h));
         thumb.width=Math.max(1,Math.round(w*thumbScale));thumb.height=Math.max(1,Math.round(h*thumbScale));
         const preview=thumb.getContext('2d');preview.fillStyle='#fff';preview.fillRect(0,0,thumb.width,thumb.height);preview.drawImage(bitmap,0,0,thumb.width,thumb.height);
-        label.textContent='Image ready · '+image.width+' × '+image.height+' · Gemini vision only, sent with your message.';
+        label.textContent='Image ready · '+image.width+' × '+image.height+' · Gemini vision only. Free Gemini may use submitted content to improve products; human review is possible. No sensitive, personal or confidential content. Only this image and current message are sent.';
       }catch{if(token===generation){image=null;label.textContent='Image unavailable. Try a PNG, JPEG or WebP under 8 MB and 24 MP.';}}
       finally{bitmap?.close();if(token===generation)onImageChange();}
     }
@@ -289,17 +292,17 @@ export function mountContext({el,input,form,repoOptions,getHost,limit,getThread,
     function prepareImage(intent){
       if(thread!==null&&thread!==getThread())clearImage();
       if(card.hidden)return true;
-      if(intent||!imageReady()){
-        label.textContent=intent?'Images use private visual chat; remove the image before an executable workspace action.':'Image unavailable. Wait for processing or remove it.';
+      if(intent||!imageConsent()){
+        if(intent)label.textContent='Remove the image before an executable workspace action.';
         return false;
       }
       return true;
     }
     function attachImage(payload){
       if(!hasImage())return false;
-      if(!imageReady()||payload.model!=='gemini/gemini-3.5-flash-lite'||!payload.messages?.length||payload.messages.at(-1)?.role!=='user')throw Error('image_vision_route_required');
-      payload.image_attachment={...image};payload.image_consent='selected_gemini_vision_v1';
+      if(!imageConsent()||payload.model!=='gemini/gemini-3.5-flash-lite'||payload.messages?.length!==1||payload.messages[0]?.role!=='user')throw Error('image_vision_route_required');
+      payload.image_attachment={...image};payload.image_consent='public_safe_gemini_vision_v2';
       return true;
     }
- return {loadReference,attachContext,reference,hasImage,imageReady,prepareImage,attachImage,clearImage,memoryIntent:modelMemoryIntent,runMemory:runModelMemory,executionIntent:naturalExecutionIntent,followupIntent:privateFollowupIntent};
+ return {loadReference,attachContext,reference,hasImage,imageReady,imageConsent,prepareImage,attachImage,clearImage,memoryIntent:modelMemoryIntent,runMemory:runModelMemory,executionIntent:naturalExecutionIntent,followupIntent:privateFollowupIntent};
 }

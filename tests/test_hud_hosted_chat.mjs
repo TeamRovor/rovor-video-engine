@@ -1251,18 +1251,22 @@ test('private vision attachment transports actual normalized bytes, session-boun
  const extra=Buffer.concat([b.subarray(0,2),Buffer.from([255,225,0,4,1,2]),b.subarray(2)]);assert.equal(parseVisionAttachment({...image,bytes:extra.length,base64:extra.toString('base64')}),null);
  const f=await enrolled(),g={route:VISION_ROUTE,provider:'gemini',actual_model:VISION_ROUTE.split('/')[1],connection_id:'fixture-gemini'};
  await publishHostedChat(f.DB,[g,route],NOW);
- const request={...prompt,model:VISION_ROUTE,image_attachment:image,image_consent:'selected_gemini_vision_v1',messages:[{role:'user',content:'Describe visual hierarchy without copying.'}]};
+ const request={...prompt,model:VISION_ROUTE,image_attachment:image,image_consent:'public_safe_gemini_vision_v2',messages:[{role:'user',content:'Describe visual hierarchy without copying.'}]};
  assert.equal((await enqueueHostedChat(f.DB,{...request,model:BOOTSTRAP_ROUTE},NOW,session)).status,400);
  assert.equal((await enqueueHostedChat(f.DB,{...request,image_consent:undefined},NOW,session)).status,400);
+ assert.equal((await enqueueHostedChat(f.DB,{...request,image_consent:'selected_gemini_vision_v1'},NOW,session)).status,400);
+ assert.equal((await enqueueHostedChat(f.DB,{...request,messages:[{role:'user',content:'Unrelated personal conversation.'},...request.messages]},NOW,session)).status,400);
  assert.equal((await enqueueHostedChat(f.DB,{...request,client_request_id:'12345678-1234-1234-1234-123456789012',resume_reply:true,smart_alternate:BOOTSTRAP_ROUTE},NOW,session)).status,400);
  const a=await enqueueHostedChat(f.DB,request,NOW,session);assert.equal(a.status,202);
  const id=a.body.job_id;assert.equal((await statusHostedChat(f.DB,id,NOW,'d'.repeat(64))).status,404);
  const j=(await claimHostedChat(f.DB,[g,route],NOW)).body.job;assert(!j.request.workspace_action_ticket);
- const req=validatedRequest(j);assert.equal(req.model,VISION_ROUTE);assert.equal(req.tools,undefined);
+ const req=validatedRequest(j);assert.equal(req.model,VISION_ROUTE);assert.equal(req.tools,undefined);assert.equal(req.messages.length,2);assert.deepEqual(j.request.messages,request.messages);
  assert.deepEqual(req.messages.at(-1).content,[{type:'text',text:request.messages[0].content},{type:'image_url',image_url:{url:'data:image/jpeg;base64,'+image.base64}}]);
  assert.match(req.messages[0].content,/actual visual attachment/);
  assert.equal(validatedRequest({...j,request:{...j.request,image_attachment:{...image,sha256:'f'.repeat(64)}}}),null);
  assert.equal(validatedRequest({...j,request:{...j.request,workspace_action_ticket:'a'.repeat(24)}}),null);
+ assert.equal(validatedRequest({...j,request:{...j.request,image_consent:undefined}}),null);
+ assert.equal(validatedRequest({...j,request:{...j.request,messages:[{role:'user',content:'Prior private data'},...j.request.messages]}}),null);
  const lease={job_id:id,lease_token:j.lease_token};
  // This isolated fixture bypasses the account binding network only; the SQL
  // authorization lease and tested result/receipt are real.

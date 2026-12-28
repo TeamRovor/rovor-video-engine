@@ -41,7 +41,6 @@
   }
   const ownerReplyText=s=>{if(typeof s!=='string')return s;const raw=s.trim().replace(/^\x60\x60\x60(?:json)?\s*\n|\n\x60\x60\x60$/gi,'');let internal=/^\{\s*"rovor_action"\s*:/i.test(raw);try{const j=JSON.parse(raw);internal ||= !!j&&Object.hasOwn(j,'rovor_action');}catch{}return internal?'I couldn’t confirm a new assignment. No additional work was started.':s;};
   const conversationContext=m=>m.role==='user'&&m.work_request!==true&&m.not_sent!==true||m.role==='assistant'&&['complete','archived'].includes(m.outcome);
-  // Keep complete message boundaries under Cloudflare's request limit.
   const HOSTED_MESSAGE_CHARS=20000,HOSTED_BODY_TARGET=28500;
   function packHostedConversation(previous,current,model){
     if(typeof current!=='string'||!current.trim())return {messages:[],omitted:0};
@@ -71,9 +70,7 @@
     const match=provider==='bazaarlink'?['bazaarlink','BazaarLink']:PROVIDERS.find(([key])=>key===provider);
     return match?match[1]+' · Mac-advertised chat routes':'Other eligible routes (provider unverified)';
   }
-  // Retry only exact session-required or catalog-offline pre-enqueue
-  // rejection. The server gates both before writing any job. Interrupted,
-  // malformed or ambiguous acknowledgement never replays a send.
+  // Retry only confirmed pre-enqueue rejection, never an ambiguous send.
   async function submitChatIntake(payload,signal,recoverSession=null,fetcher=fetch){
     const body=JSON.stringify(payload);
     const post=async()=>{
@@ -2174,10 +2171,11 @@
       }
       if(reviewHost&&projectContext?.hasImage()){
         const route='gemini/gemini-3.5-flash-lite';
-        if(!projectContext.imageReady())return {routes:[],error:'Your image is still preparing.'};
-        if(sourceSelect.value!=='omniroute'||!currentHostedProof(lastHostedProof,route))return {routes:[],error:'The private Gemini vision route is unavailable. No image will be sent to another model.'};
-        const packed=packHostedConversation(history,message,route);
-        return packed.error?{routes:[],error:packed.error,promptError:true}:{routes:[route],reason:'Gemini vision · attached image only',vision:true,hostedMessages:packed.messages,omittedContext:packed.omitted,smartAlternate:null};
+        if(!projectContext.imageReady())return {routes:[],error:'Preparing image.'};
+        if(!projectContext.imageConsent())return {routes:[],error:'Confirm public-safe image and prompt.'};
+        if(sourceSelect.value!=='omniroute'||!currentHostedProof(lastHostedProof,route))return {routes:[],error:'Gemini vision unavailable. No alternate receives the image.'};
+        const packed=packHostedConversation([],message,route);
+        return packed.error?{routes:[],error:packed.error,promptError:true}:{routes:[route],reason:'Gemini vision · public-safe turn',vision:true,hostedMessages:packed.messages,omittedContext:packed.omitted,smartAlternate:null};
       }
       if(reviewHost&&!select.value)return {routes:[],error:'Choose a hosted model to start a conversation.'};
       if(sourceSelect.value!=='omniroute')return {routes:Array.from(select.options).some(o=>!o.disabled&&o.value&&o.value===select.value)?[select.value]:[],reason:sourceSelect.value==='gemini'?'Google Gemini cloud · direct model, no Mac':sourceSelect.value==='groq'?'Groq cloud · direct model, no Mac':'Cloudflare AI · hosted model'};
@@ -2258,7 +2256,7 @@
       const action=projectContext?.hasImage()?null:resolvedIntent(input.value),put=(node,value)=>{if(node.textContent!==value)node.textContent=value;};
       put(send,reviewHost?'Send':action?.[1]||'Send');
       const note=panel.querySelector('.rvc-context-note');
-      if(reviewHost&&note)put(note,projectContext?.hasImage()?'Your actual image will be shared only with the approved Gemini vision route. No image is saved in chat history.':action?.[0]==='hud-control'?(action[2]?.kind==='model-choice'?'Select an eligible model for this conversation. No inference.':'This instruction uses your signed-in HUD control, not a model. Current state will be independently checked.'):action?.[0]==='usage-refresh'?'Refresh the existing hosted usage reading and verify the saved result. No model call.':action?.[0]==='web-tool'?'Run the existing bounded public website check; no model call.':action?.[0]==='work-artwork'?'Generate uses the existing Cloudflare Free artwork account and approved ROVOR mark. Public-safe prompts only.':action?.[0]==='memory'?'Private memory action · no model call.':action?.[0]==='project-create'?'Save a private project directly, without inference.':action?.[0]==='work-project'?'Assign only the public-safe task text and link its result to the private project.':action?.[0]==='work-evolve'?'Continue authorized business work or explicit HUD source improvements. No duplicate assignment.':action?.[0]==='source-status'?'Read the current saved source request. No model or new work.':action?.[0]==='typed-status'?'Read the original employee assignment. No model or new work.':action?.[0]==='grounded-read'?'Read workspace uses existing private HUD records. No model or external data transfer.':action?.[0]==='work-source'?'Repair queues a reviewed change to bounded public HUD source. It does not send a regular model chat.':action?.[0]==='work-edit'?'Send saves your requested visual change in the persistent source queue. The current exact HUD rule is pinned when ready.':action?.[0]==='work-text'?'Assign sends only your public-safe task text to the free workforce. No files or private data.':'Send shares the typed conversation and enabled project context with the selected model.');
+      if(reviewHost&&note)put(note,projectContext?.hasImage()?'Free Gemini may use inputs for improvement or human review. Public-safe image and current prompt only.':action?.[0]==='hud-control'?(action[2]?.kind==='model-choice'?'Select an eligible model for this conversation. No inference.':'This instruction uses your signed-in HUD control, not a model. Current state will be independently checked.'):action?.[0]==='usage-refresh'?'Refresh the existing hosted usage reading and verify the saved result. No model call.':action?.[0]==='web-tool'?'Run the existing bounded public website check; no model call.':action?.[0]==='work-artwork'?'Generate uses the existing Cloudflare Free artwork account and approved ROVOR mark. Public-safe prompts only.':action?.[0]==='memory'?'Private memory action · no model call.':action?.[0]==='project-create'?'Save a private project directly, without inference.':action?.[0]==='work-project'?'Assign only the public-safe task text and link its result to the private project.':action?.[0]==='work-evolve'?'Continue authorized business work or explicit HUD source improvements. No duplicate assignment.':action?.[0]==='source-status'?'Read the current saved source request. No model or new work.':action?.[0]==='typed-status'?'Read the original employee assignment. No model or new work.':action?.[0]==='grounded-read'?'Read workspace uses existing private HUD records. No model or external data transfer.':action?.[0]==='work-source'?'Repair queues a reviewed change to bounded public HUD source. It does not send a regular model chat.':action?.[0]==='work-edit'?'Send saves your requested visual change in the persistent source queue. The current exact HUD rule is pinned when ready.':action?.[0]==='work-text'?'Assign sends only your public-safe task text to the free workforce. No files or private data.':'Send shares the typed conversation and enabled project context with the selected model.');
       const plan=action?{routes:[]}:currentPlan();
       if(reviewHost){
         const auto=Array.from(select.options).find(o=>o.value===AUTO_ROUTE);

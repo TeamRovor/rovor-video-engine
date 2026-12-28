@@ -159,7 +159,7 @@ export async function enqueueHostedChat(db,b,now,session,newId=()=>crypto.random
     (Object.hasOwn(b,'resume_reply')&&b.resume_reply!==true)||
     (Object.hasOwn(b,'smart_alternate')&&(!ROUTE.test(b.smart_alternate||'')||b.resume_reply!==true))||b.confirm_send!==HOSTED_CHAT_CONSENT||b.context!==false)return ret(400,{error:'hosted_chat_consent_required'});
  const hasImage=Object.hasOwn(b,'image_attachment');
- if(hasImage!==Object.hasOwn(b,'image_consent')||hasImage&&(b.image_consent!=='selected_gemini_vision_v1'||b.model!==VISION_ROUTE||Object.hasOwn(b,'smart_alternate')))return ret(400,{error:'image_vision_consent_required'});
+ if(hasImage!==Object.hasOwn(b,'image_consent')||hasImage&&(b.image_consent!=='public_safe_gemini_vision_v2'||b.model!==VISION_ROUTE||Object.hasOwn(b,'smart_alternate')||!Array.isArray(b.messages)||b.messages.length!==1||b.messages[0]?.role!=='user'))return ret(400,{error:'image_vision_consent_required'});
  const image=hasImage?await verifyVisionAttachment(b.image_attachment):null;
  if(hasImage&&!image)return ret(400,{error:'image_attachment_invalid'});
  await expireHostedChat(db,now);
@@ -168,7 +168,7 @@ export async function enqueueHostedChat(db,b,now,session,newId=()=>crypto.random
  let request;try{request=parseHostedChatRequest(JSON.stringify({model:b.model,messages:b.messages,context:false}),cat.models);}
  catch(e){return ret(400,{error:e.message==='model_not_available'?'model_not_available':'invalid_chat'});}
  if(b.context_mode==='off')request.context_mode='off';
- if(image)request.image_attachment=image;
+ if(image){request.image_attachment=image;request.image_consent='public_safe_gemini_vision_v2';}
  if(request.messages.some(m=>containsCredential(m.content)))return ret(400,{error:'credential_in_prompt'});
  // An optional alternate is a separate, explicit Smart routing choice.
  // Never accept a combo/auto direction, a duplicate provider or an
@@ -242,7 +242,7 @@ export async function claimHostedChat(db,routes,now){
   await recordHostedChatTransition(db,now,'claim_unconfirmed');return ret(503,{error:'chat_claim_unconfirmed'});
  }
  await recordHostedChatTransition(db,now,'claim_accepted');
- return ret(200,{job:{id:row.id,model:row.model,request:withOwnerChatPreference(request,request.image_attachment?null:await actionTicket(row.id)),lease_token:token,route:p,expires_at:expires}});
+ return ret(200,{job:{id:row.id,model:row.model,request:request.image_attachment?request:withOwnerChatPreference(request,await actionTicket(row.id)),lease_token:token,route:p,expires_at:expires}});
 }
 async function lease(db,b,now){
  if(!ID.test(b?.job_id||'')||!HASH.test(b?.lease_token||''))return null;
