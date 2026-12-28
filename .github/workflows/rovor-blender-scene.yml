@@ -1,0 +1,58 @@
+name: ROVOR Blender scene build
+on:
+  pull_request:
+    paths:
+      - 'tools/build_rovor_blender_scene.py'
+      - '.github/workflows/rovor-blender-scene.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  render:
+    if: github.repository == 'TeamRovor/rovor-video-engine' && (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Obtain exact Blender 4.5 LTS executable
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/blender-4.5.14-linux-x64.tar.xz"
+          curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location --retry 2 --max-time 180 -o "$archive" https://download.blender.org/release/Blender4.5/blender-4.5.14-linux-x64.tar.xz
+          printf '%s  %s\n' 9ba871ff2ecd36526b77432745980b7e6664ecd0c7ca11c48849073dcfe06da3 "$archive" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/blender"
+          tar -xJf "$archive" -C "$RUNNER_TEMP/blender" --strip-components 1
+      - name: Build original editable scene and real rendered still without network
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/rovor-blender-result" "$RUNNER_TEMP/rovor-blender-home"
+          sudo unshare --net --setuid="$(id -u)" --setgid="$(id -g)" -- env -i HOME="$RUNNER_TEMP/rovor-blender-home" PATH=/usr/bin:/bin TMPDIR="$RUNNER_TEMP" LANG=C.UTF-8 timeout 240 "$RUNNER_TEMP/blender/blender" --background --factory-startup --disable-autoexec --threads 2 --python-exit-code 1 --python tools/build_rovor_blender_scene.py -- "$RUNNER_TEMP/rovor-blender-result"
+      - name: Verify the exact repository-generated artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, struct
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])/"rovor-blender-result"
+          blend=root/"rovor-orbital-studio.blend"
+          png=root/"rovor-orbital-preview.png"
+          assert blend.stat().st_size>10000
+          assert blend.read_bytes()[:7]==b"BLENDER"
+          data=png.read_bytes()
+          assert data[:8]==b"\x89PNG\r\n\x1a\n" and len(data)>10000
+          width,height=struct.unpack(">II",data[16:24])
+          assert (width,height)==(640,640)
+          manifest={"format":"rovor-blender-build-v1","blender":"4.5.14","source_commit":os.environ["GITHUB_SHA"],"inference_used":False,"website_publication":False,"public_repo_build":True,"width":width,"height":height,"files":[{"name":p.name,"bytes":p.stat().st_size,"sha256":hashlib.sha256(p.read_bytes()).hexdigest()} for p in (blend,png)]}
+          (root/"manifest.json").write_text(json.dumps(manifest,indent=2)+"\n")
+          print(json.dumps(manifest))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rovor-blender-studio-scene
+          path: ${{ runner.temp }}/rovor-blender-result/
+          if-no-files-found: error
+          retention-days: 3
