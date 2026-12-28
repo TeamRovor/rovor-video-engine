@@ -146,7 +146,7 @@ export function workforceTimeline(doc,now=Date.now()){
   const correction=functionalRejected&&/^gc-patch-src-[a-f0-9]{40}$/.test(x.functional_corrective_job_id||'')?x.functional_corrective_job_id:null;
   const nativeResolved=verifiedHosted&&saved&&['proposal_invalid','review_preflight_failed','review_attempt_failed','independent_review_escalated'].includes(x.native_source_resolution)&&observedTime(x.native_source_resolved_at,now)&&x.native_source_resolved_at>=x.finished_at&&!sourceApplied&&!sourceSuperseded;
   const sourceWrite=saved&&verifiedHosted&&!sourceApplied&&!sourceSuperseded&&!functionalRejected&&!nativeResolved?sourceWriteEvidence(x,now):null;
-  const disposition=/^(?:archived_plan|walter_pending|walter_accepted|walter_escalated)$/.test(x.supervisor_disposition||'')?x.supervisor_disposition:null;
+  const disposition=/^(?:archived_plan|walter_pending|walter_accepted|walter_escalated|quality_gate_rejected)$/.test(x.supervisor_disposition||'')?x.supervisor_disposition:null;
   const needsDecision=saved&&!disposition&&!toolStage&&!sourceApplied&&!sourceSuperseded&&!functionalRejected&&!nativeResolved&&!sourceWrite&&x.human_review==='not_recorded'&&x.walter_verdict!=='walter_accepted'&&!['queued','running'].includes(x.walter_state);
   const ownerVerdict=saved&&observedTime(x.reviewed_at,now)&&['passed','failed'].includes(x.human_review);
   const unavailable=x.state==='uncertain'||x.error_code==='owner_closed_unknown_result';
@@ -159,7 +159,7 @@ export function workforceTimeline(doc,now=Date.now()){
   else if(functionalRejected){category='problem';label=correction?'Source proposal rejected · correction queued':'Source proposal rejected · no release';}
   else if(nativeResolved){category='problem';label='Source not applied · worker can continue';}
   else if(sourceWrite){category=['failed','uncertain'].includes(sourceWrite.state)?'problem':sourceWrite.state==='opened'?'result':'active';label=sourceWrite.label;}
-  else if(saved&&disposition){category='result';label={archived_plan:'Historical plan · no decision',walter_pending:'With Walter',walter_accepted:'Walter accepted',walter_escalated:'Walter requires correction'}[disposition];}
+  else if(saved&&disposition){category='result';label={archived_plan:'Historical plan · no decision',walter_pending:'With Walter',walter_accepted:'Walter accepted',walter_escalated:'Walter requires correction',quality_gate_rejected:'Quality check requires correction'}[disposition];}
   else if(toolStage){category='result';label='Native tool stage · no owner decision';}
   else if(needsDecision){category='review';label='Needs your decision';}
   else if(saved&&ownerVerdict){category='result';label=x.human_review==='passed'?'Owner accepted':'Owner rejected';}
