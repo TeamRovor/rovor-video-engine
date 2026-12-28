@@ -1644,7 +1644,8 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
       if(!(url.pathname==='/api/hud/owner/workforce'?browser:owner||((sourceAction||draftAction)&&browser)))return response(403,{error:'browser_or_restricted_session_required'});
       let body;try{body=await boundedJSON(request);}catch{return response(400,{error:'invalid_owner_operation'});}
       if(!body||typeof body!=='object'||Array.isArray(body))return response(400,{error:'invalid_owner_operation'});
-      if(sourceAction&&!owner&&(!browserPatchPath(env,body.path)||Object.hasOwn(body,'project')))return response(403,{error:'reviewed_browser_source_scope_required'});
+      const browserMulti=url.pathname==='/api/hud/owner/patch-task'&&body.confirm==='authorize_public_safe_multi_patch_v2'&&Array.isArray(body.scopes)&&body.scopes.length===2&&body.scopes.every(s=>browserPatchPath(env,s?.path));
+      if(sourceAction&&!owner&&(!(browserMulti||browserPatchPath(env,body.path))||Object.hasOwn(body,'project')))return response(403,{error:'reviewed_browser_source_scope_required'});
       if(url.pathname==='/api/hud/owner/patch-source'){
         const preview=await previewGithubPatchSource(env,body,now,fetcher);
         return response(preview.status,preview.body);

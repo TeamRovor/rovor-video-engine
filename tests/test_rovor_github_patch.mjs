@@ -2089,7 +2089,7 @@ test('real two-file scope waits for independent Walter and exact isolated worktr
  const s=setup(),db=s.sqlite;enable(s);
  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
  db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
- const sources=[{path:'business/a.md',content:'Status: pending',before:'pending',after:'confirmed'},{path:'design/b.md',content:'Result: pending',before:'pending',after:'confirmed'}];
+ const sources=[{path:'dashboard/command-center/native-v8-9/workforce-job-detail.mjs',content:"state.textContent='Current exact assignment unavailable.';",before:"state.textContent='Current exact assignment unavailable.';",after:"state.textContent='Assignment status unconfirmed.';"},{path:'dashboard/command-center/native-v8-9/hud-chat.js',content:"workforceList.textContent='Private workforce status unavailable. No online inference is implied.';",before:"workforceList.textContent='Private workforce status unavailable. No online inference is implied.';",after:"workforceList.textContent='Current workforce status unconfirmed. No activity is assumed.';"}];
  for(const x of sources)x.blob_sha=await gitBlobSha(x.content);
  s.env.ROVOR_GITHUB_PATCH_PATHS=JSON.stringify(sources.map(x=>x.path));
  const calls=[];let branch;
@@ -2109,7 +2109,12 @@ test('real two-file scope waits for independent Walter and exact isolated worktr
  };
  const scopes=sources.map(x=>({path:x.path,start_line:1,end_line:1,base_commit:base,blob_sha:x.blob_sha,snippet_sha256:digest(x.content)}));
  const request={brief:'Make both status documents use the same confirmed label.',confirm:'authorize_public_safe_multi_patch_v2',scopes};
- const queued=await queueMultiFilePatchTask(s.env,request,NOW,send);assert.equal(queued.status,202,JSON.stringify(queued.body));const id=queued.body.job_id;
+ const origin='https://hud.test',login=await handle(new Request(origin+'/login',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({token:R})}),s.env,NOW,send);
+ assert.equal(login.status,204);
+ const cookie=login.headers.getSetCookie().filter(c=>!c.includes('Max-Age=0')).map(c=>c.split(';')[0]).join('; ');
+ const post=body=>handle(new Request(origin+'/api/hud/owner/patch-task',{method:'POST',headers:{Cookie:cookie,Origin:origin,'Content-Type':'application/json'},body:JSON.stringify(body)}),s.env,NOW,send);
+ assert.equal((await post({...request,scopes:[scopes[0],{...scopes[1],path:'business/secret.md'}]})).status,403);
+ const queued=await post(request),saved=await queued.json();assert.equal(queued.status,202,JSON.stringify(saved));const id=saved.job_id;
  const raw=JSON.stringify({version:2,base_commit:base,title:'Align status labels',summary:'Apply the same label across both documents.',changes:sources.map(({content,...x})=>x)});
  const hash=digest(raw),verdict='ACCEPT\nBoth exact edits use the requested consistent label.',whash=digest(verdict);
  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,finished_at=? WHERE id=?").run(raw,hash,NOW,id);
