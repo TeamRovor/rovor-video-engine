@@ -201,6 +201,7 @@ jobs:
     # serialized deployments and live private readback stay mandatory.
     if: >-
       github.ref == 'refs/heads/main' &&
+      vars.ROVOR_HUD_VPS_AUTHORITY != '1' &&
       (github.event_name == 'workflow_dispatch' ||
        github.event_name == 'push')
     runs-on: ubuntu-latest
