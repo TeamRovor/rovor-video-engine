@@ -1233,15 +1233,15 @@ test('Walter discovers exactly one real native continuation from accepted canoni
  const source=d.prepare("SELECT * FROM hud_cloud_workforce_jobs WHERE task_id=?").get(packet.id),n=d.prepare('SELECT * FROM hud_native_python_requests WHERE job_id=?').get(source.id);
  const nativeCode="import csv, io\nb=io.StringIO()\nw=csv.writer(b)\nw.writerow(['field','value'])\nw.writerow(['scope',''])\nprint(b.getvalue(),end='')";
  const file=Buffer.from('field,value\r\nscope,\r\n');
- const finishArtifact=async(job,base,requestId)=>{
+ const finishArtifact=async(job,base,requestId,artifact=file)=>{
   const claimed=await claimObjective(f.env,{proofs:[proof(rule,base)],native_tool_contract:'rovor.native_tool_call.v1',native_python_contract:NATIVE_PYTHON_FORMAT,native_python_image:PYTHON_IMAGE},base),claim=claimed.body.job;
   assert.equal(claim?.id,job.id,JSON.stringify(claimed.body));
   assert.equal((await authorizeObjective(f.env,{job_id:claim.id,lease_token:claim.lease_token,proof:proof(rule,base)},base+1)).body.authorized,true);
-  const receipt=completionReceipt({model:rule.actual_model,usage:{prompt_tokens:7,completion_tokens:10},choices:[{finish_reason:'tool_calls',message:{role:'assistant',content:null,tool_calls:[{id:'native-test',type:'function',function:{name:'run_python_artifact',arguments:JSON.stringify({artifact_type:'csv',code:nativeCode})}}]}}]},new Headers({'X-OmniRoute-Provider':rule.provider,'X-OmniRoute-Model':rule.actual_model,'X-OmniRoute-Tokens-In':'7','X-OmniRoute-Tokens-Out':'10','X-OmniRoute-Response-Cost':'0.0000000000','X-OmniRoute-Cache':'MISS','X-OmniRoute-Request-Id':requestId}),rule,{kind:'native_python',artifact_type:'csv'});
+  const receipt=completionReceipt({model:rule.actual_model,usage:{prompt_tokens:7,completion_tokens:10},choices:[{finish_reason:'tool_calls',message:{role:'assistant',content:null,tool_calls:[{id:'native-test',type:'function',function:{name:'run_python_artifact',arguments:JSON.stringify({artifact_type:'csv',code:artifact===file?nativeCode:'print('+JSON.stringify(artifact.toString())+',end="")'})}}]}}]},new Headers({'X-OmniRoute-Provider':rule.provider,'X-OmniRoute-Model':rule.actual_model,'X-OmniRoute-Tokens-In':'7','X-OmniRoute-Tokens-Out':'10','X-OmniRoute-Response-Cost':'0.0000000000','X-OmniRoute-Cache':'MISS','X-OmniRoute-Request-Id':requestId}),rule,{kind:'native_python',artifact_type:'csv'});
   assert.equal(receipt.state,'complete');
   assert.equal((await finishObjective(f.env,{job_id:claim.id,lease_token:claim.lease_token,...receipt},base+2)).body.accepted,true);
   const started=await claimNativePython(f.env,{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE},base+3),run=started.body.job;assert(run,JSON.stringify(started.body));
-  assert.equal((await finishNativePython(f.env,{job_id:run.job_id,lease_token:run.lease_token,result:{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,job_id:run.job_id,code_sha256:run.code_sha256,artifact_type:'csv',state:'complete',bytes:file.length,sha256:H(file),content_b64:file.toString('base64')}},base+4)).body.accepted,true);
+  assert.equal((await finishNativePython(f.env,{job_id:run.job_id,lease_token:run.lease_token,result:{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,job_id:run.job_id,code_sha256:run.code_sha256,artifact_type:'csv',state:'complete',bytes:artifact.length,sha256:H(artifact),content_b64:artifact.toString('base64')}},base+4)).body.accepted,true);
  };
  await finishArtifact(source,NOW,'canonical-source');
  // Completion alone does not authorize new work. An actual different-provider
@@ -1284,10 +1284,24 @@ test('Walter discovers exactly one real native continuation from accepted canoni
  assert.equal((await finishObjective(f.env,{job_id:nextReview,lease_token:nr.lease_token,state:'complete',output:'ESCALATE\nThe file lacks the operational checks required by the requested worksheet.',provider:rule2.provider,requested_model:rule2.route,actual_model:rule2.actual_model,tokens_input:7,tokens_output:5,cost_usd:0,request_id:'rejected-continuation'},NOW+21)).body.accepted,true);
  assert.equal((await maintainSupervisorReviews(f.env,NOW+22)).state,'correction_queued');
  const corrected=d.prepare('SELECT j.prompt FROM hud_supervisor_corrections c JOIN hud_cloud_workforce_jobs j ON j.id=c.job_id WHERE c.reviewer_id=?').get(nextReview);assert.match(corrected.prompt,/Media relink and version integrity register/);assert.match(corrected.prompt,/Reviewer feedback/);
- // A STOP or revoked owner note cannot make another job from the same anchor.
- await control(f.DB,false,null,NOW+23);
- assert.equal((await maintainObjectiveWork(f.env,NOW+24,24,send)).state,'stopped');
- assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_walter_continuations').get().n,1);
+ // The previous continuation was rejected, so its exact independently
+ // accepted correction, not the rejected original, becomes the next anchor.
+ const correction=d.prepare('SELECT j.* FROM hud_supervisor_corrections c JOIN hud_cloud_workforce_jobs j ON j.id=c.job_id WHERE c.reviewer_id=?').get(nextReview);
+ const correctedFile=Buffer.from('check_item,expected_reference,actual_reference,verification_method,status,corrective_action,verified_by\r\nmedia path,relative,,Check linked footage,,Relink original,\r\nproxy,proxy file,,Compare source,,Rebuild proxy,\r\nsound,source audio,,Check duration,,Relink audio,\r\nversion,approved revision,,Compare revision,,Restore approved file,\r\nframe,frame sequence,,Check numbering,,Restore missing frame,\r\nasset,asset folder,,Check dependencies,,Relink asset,\r\n');
+ await finishArtifact(correction,NOW+23,'accepted-correction-artifact',correctedFile);
+ assert.equal((await maintainObjectiveWork(f.env,NOW+28,24,send)).state,'already_attempted');
+ assert.equal((await maintainSupervisorReviews(f.env,NOW+29)).state,'walter_review_queued');
+ const cr=d.prepare('SELECT reviewer_id FROM hud_supervisor_reviews WHERE parent_job_id=?').get(correction.id).reviewer_id;
+ const cc=(await claimObjective(f.env,{proofs:[proof(rule2,NOW+30)]},NOW+30)).body.job;assert.equal(cc?.id,cr);
+ assert.equal((await authorizeObjective(f.env,{job_id:cr,lease_token:cc.lease_token,proof:proof(rule2,NOW+30)},NOW+31)).body.authorized,true);
+ assert.equal((await finishObjective(f.env,{job_id:cr,lease_token:cc.lease_token,state:'complete',output:'ACCEPT\nUsable relink register with unresolved facts blank.',provider:rule2.provider,requested_model:rule2.route,actual_model:rule2.actual_model,tokens_input:7,tokens_output:5,cost_usd:0,request_id:'accepted-repaired-gap'},NOW+32)).body.accepted,true);
+ const resumed=await maintainObjectiveWork(f.env,NOW+33,24,send);assert.deepEqual(resumed,{state:'objective_queued',queued:true});
+ const subsequent=d.prepare('SELECT wc.*,j.prompt FROM hud_walter_continuations wc JOIN hud_cloud_workforce_jobs j ON j.id=wc.job_id WHERE wc.anchor_job_id=?').get(correction.id);
+ assert(subsequent);assert.equal(subsequent.artifact_sha256,H(correctedFile));assert.match(subsequent.prompt,/Asset provenance and rights evidence register/);assert(!subsequent.prompt.includes('Build the Media relink'));
+ assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_walter_continuations').get().n,2);
+ await control(f.DB,false,null,NOW+34);
+ assert.equal((await maintainObjectiveWork(f.env,NOW+35,24,send)).state,'stopped');
+ assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_walter_continuations').get().n,2);
 });
 
 test('a rejected broad creative continuation corrects the actual worksheet rather than copying task titles',async()=>{
