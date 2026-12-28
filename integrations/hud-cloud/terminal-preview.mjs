@@ -5,6 +5,7 @@
 import {terminalArchiveFile} from './terminal-archive.mjs';
 const ID=/^[a-f0-9]{32}$/,HASH=/^[a-f0-9]{64}$/,COMMIT=/^[a-f0-9]{40}$/;
 const MAX_ARCHIVE=131072,MAX_EXPANDED=196608,MANIFEST='manifest.json';
+const BLENDER='blender_studio_scene',BLENDER_ARCHIVE=2097152,BLENDER_EXPANDED=3145728;
 const LOGO_PATH='dashboard/command-center/rovor-mark.svg';
 const LOGO_SHA='b216cfcf97912ee299b0a034e5411085ceffc42038f36da46de76d117f4851ce';
 const SITE_HASH='1c88fd4f9a9d78c35287b1b2051ad85edacd57b8fa1baf1e4ecf73a8503c2ce5';
@@ -22,7 +23,8 @@ const filesFor=Object.freeze({
  website_starter_kit:{'index.html':16384,'styles.css':16384,'preview.js':4096,'README.md':8192},
  brand_asset_kit:{'rovor-mark.svg':16384,'preview.html':16384,'README.md':8192},
  brand_motion_clip:{[MOTION]:MAX_ARCHIVE,'preview.jpg':32768,'rovor-mark.svg':16384,'README.md':8192},
- brand_raster_kit:{...Object.fromEntries(rasterProfile.map(x=>[x.name,65536])),'rovor-mark.svg':16384,'README.md':8192}
+ brand_raster_kit:{...Object.fromEntries(rasterProfile.map(x=>[x.name,65536])),'rovor-mark.svg':16384,'README.md':8192},
+ blender_studio_scene:{'rovor-orbital-studio.blend':2097152,'rovor-orbital-preview.png':1048576}
 });
 const fatal=new TextDecoder('utf-8',{fatal:true});
 const invalid=()=>{throw Error('terminal_preview_invalid');};
@@ -51,8 +53,9 @@ async function inflateExact(bytes,size,method){
 // ZIP central directory and every local header must agree. No ZIP64,
 // multi-disk, comments, directories, symlinks, encryption, gaps or overlap.
 // Streaming decompression is bounded by independently validated declared size.
-export async function readTerminalZip(bytes,limits){
- if(!(bytes instanceof Uint8Array)||bytes.length<22||bytes.length>MAX_ARCHIVE||!limits||typeof limits!=='object')invalid();
+export async function readTerminalZip(bytes,limits,blender=false){
+ const maxArchive=blender===true?BLENDER_ARCHIVE:MAX_ARCHIVE,maxExpanded=blender===true?BLENDER_EXPANDED:MAX_EXPANDED;
+ if(!(bytes instanceof Uint8Array)||bytes.length<22||bytes.length>maxArchive||!limits||typeof limits!=='object')invalid();
  const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),u16=a=>view.getUint16(a,true),u32=a=>view.getUint32(a,true);
  const e=bytes.length-22,count=u16(e+10),central=u32(e+16),centralSize=u32(e+12);
  const expected=Object.keys(limits);
@@ -64,12 +67,12 @@ export async function readTerminalZip(bytes,limits){
   const flags=u16(at+8),method=u16(at+10),crc=u32(at+16),compressed=u32(at+20),size=u32(at+24),
    nl=u16(at+28),xl=u16(at+30),cl=u16(at+32),external=u32(at+38),offset=u32(at+42);
   if(u16(at+6)>20||u16(at+34)!==0||cl!==0||nl<1||nl>64||xl>512||at+46+nl+xl>e||
-   (flags&~0x080e)!==0||![0,8].includes(method)||compressed<1||size<1||compressed>MAX_ARCHIVE||size>MAX_EXPANDED||
+   (flags&~0x080e)!==0||![0,8].includes(method)||compressed<1||size<1||compressed>maxArchive||size>maxExpanded||
    size>compressed*300||offset>=central||(external&0x10)!==0)invalid();
   const mode=(external>>>16)&0xf000;if(mode!==0&&mode!==0x8000)invalid();
   const name=fatal.decode(bytes.subarray(at+46,at+46+nl));
   if(!/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/.test(name)||!Object.hasOwn(limits,name)||seen.has(name)||size>limits[name])invalid();
-  extraSafe(view,at+46+nl,xl);seen.add(name);total+=size;if(total>MAX_EXPANDED)invalid();
+  extraSafe(view,at+46+nl,xl);seen.add(name);total+=size;if(total>maxExpanded)invalid();
   entries.push({name,flags,method,crc,compressed,size,offset});at+=46+nl+xl;
  }
  if(at!==e||seen.size!==expected.length)invalid();
@@ -130,10 +133,35 @@ function verifiedRaster(profile,inner){
  }
  return true;
 }
+// The Blender build is already one flat GitHub ZIP. It contains only an
+// editable scene, a real PNG, and the fixed signed-run-bound manifest. Do
+// not execute the scene, render untrusted content, or expose an arbitrary URL.
+async function verifyBlenderPreview(outer,{id,commit,sha}){
+ const inner=await readTerminalZip(outer,{...filesFor[BLENDER],[MANIFEST]:8192},true);
+ const m=json(inner.get(MANIFEST));
+ if(!keys(m,['format','blender','source_commit','request_id','inference_used','website_publication','public_repo_build','width','height','files'])||
+   m.format!=='rovor-blender-build-v1'||m.blender!=='4.5.14'||m.request_id!==id||m.source_commit!==commit||
+   m.inference_used!==false||m.website_publication!==false||m.public_repo_build!==true||m.width!==640||m.height!==640||
+   !Array.isArray(m.files)||m.files.length!==2)invalid();
+ const seen=new Set();
+ for(const f of m.files){
+  if(!keys(f,['name','bytes','sha256'])||!Object.hasOwn(filesFor[BLENDER],f.name)||seen.has(f.name)||
+    !Number.isSafeInteger(f.bytes)||f.bytes!==inner.get(f.name)?.length||!HASH.test(f.sha256||'')||await hash(inner.get(f.name))!==f.sha256)invalid();
+  seen.add(f.name);
+ }
+ const blend=inner.get('rovor-orbital-studio.blend'),png=inner.get('rovor-orbital-preview.png');
+ if(blend.length<10000||fatal.decode(blend.subarray(0,7))!=='BLENDER'||png.length<10000)invalid();
+ const v=new DataView(png.buffer,png.byteOffset,png.byteLength);
+ if(v.getUint32(0)!==0x89504e47||v.getUint32(4)!==0x0d0a1a0a||v.getUint32(8)!==13||
+    v.getUint32(12)!==0x49484452||v.getUint32(16)!==640||v.getUint32(20)!==640||
+    png[24]!==8||![2,6].includes(png[25])||v.getUint32(png.length-12)!==0||v.getUint32(png.length-8)!==0x49454e44)invalid();
+ return {operation:BLENDER,inner,archive:outer,archive_sha256:sha};
+}
 export async function verifyTerminalPreview(outer,identity){
  const {id,operation,commit,sha}=identity||{};
  if(!ID.test(id||'')||!COMMIT.test(commit||'')||!HASH.test(sha||'')||!Object.hasOwn(filesFor,operation)||
-  !(outer instanceof Uint8Array)||outer.length>MAX_ARCHIVE||await hash(outer)!==sha)invalid();
+  !(outer instanceof Uint8Array)||outer.length>(operation===BLENDER?BLENDER_ARCHIVE:MAX_ARCHIVE)||await hash(outer)!==sha)invalid();
+ if(operation===BLENDER)return verifyBlenderPreview(outer,{id,commit,sha});
  const nestedName=operation+'.zip',outerFiles=await readTerminalZip(outer,{[nestedName]:MAX_ARCHIVE,'receipt.json':8192});
  const receipt=json(outerFiles.get('receipt.json')),archive=outerFiles.get(nestedName),motion=operation==='brand_motion_clip',raster=operation==='brand_raster_kit';
  const fields=['format','operation','request_id','source_commit','inference_used','external_publication','source_assets','files',...(motion?['media']:[]),...(raster?['raster']:[])];
@@ -203,7 +231,7 @@ function videoResponse(bytes,range,h){
 // standard byte range for the direct video player (including iPhone Safari).
 async function verifiedSavedTerminal(db,id,sha){
  if(!ID.test(id||'')||!HASH.test(sha||''))return null;
- const row=await db.prepare("SELECT operation,commit_sha FROM hud_public_terminal_tasks_v3 WHERE id=? AND state='complete' AND artifact_digest='sha256:'||?").bind(id,sha).first();
+ const row=await db.prepare("SELECT operation,commit_sha FROM hud_public_terminal_tasks_v4 WHERE id=? AND state='complete' AND artifact_digest='sha256:'||?").bind(id,sha).first();
  if(!row||!Object.hasOwn(filesFor,row.operation)||!COMMIT.test(row.commit_sha||''))return null;
  const saved=await terminalArchiveFile(db,id,sha);
  if(!saved||saved.headers.get('X-ROVOR-Artifact-SHA256')!==sha)return null;
@@ -233,6 +261,7 @@ export async function terminalPreviewFile(db,id,sha,range=null){
   }
   if(range!==null)return null;
   if(operation==='brand_raster_kit')return rasterPreviewResponse(inner,sha);
+  if(operation===BLENDER)return new Response(inner.get('rovor-orbital-preview.png'),{headers:headers('image/png',sha)});
   return new Response(operation==='website_starter_kit'?await sitePreview(inner):brandPreview(inner),{headers:headers('text/html; charset=utf-8',sha)});
  }catch{return null;}
 }

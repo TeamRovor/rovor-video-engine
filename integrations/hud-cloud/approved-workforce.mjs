@@ -34,7 +34,7 @@ export const clientOperationsDispatchSql=(id,now)=>`(${id} NOT IN ${clientOperat
 export const hostedPriorityJobSql=id=>`(EXISTS(SELECT 1 FROM hud_github_patch_task_sources p WHERE p.job_id=${id} OR (${id} LIKE 'wr-gc-patch-src-%' AND p.job_id=substr(${id},4)))
  OR EXISTS(SELECT 1 FROM hud_chat_work_assignments a WHERE a.job_id=${id})
  OR EXISTS(SELECT 1 FROM hud_owner_canonical_assignments a WHERE a.job_id=${id})
- OR EXISTS(SELECT 1 FROM hud_native_terminal_requests t WHERE t.job_id=${id})
+ OR EXISTS(SELECT 1 FROM hud_native_terminal_requests_v2 t WHERE t.job_id=${id})
  OR EXISTS(SELECT 1 FROM hud_native_python_requests t WHERE t.job_id=${id} AND t.job_id<>'${BUSINESS_LANDING_JOB}' AND NOT EXISTS(SELECT 1 FROM hud_project_objective_assignments oa WHERE oa.job_id=t.job_id) AND NOT ${supervisorCorrectionJobSql('t.job_id')})
  OR (${id} IN ${clientOperationsIdsSql} AND ${clientOperationsProjectSql(id)})
  OR ${id}='gc-agent-code-tool-v1' OR (${id} LIKE 'gc-native-src-%' AND EXISTS(SELECT 1 FROM hud_native_direct_source_stages n WHERE n.stage_job_id=${id}))
@@ -918,7 +918,7 @@ export async function selectPreflightJob(db,plan,now,checkFreshness,daily=MAX_DA
      OR EXISTS(SELECT 1 FROM hud_chat_work_assignments a WHERE a.job_id=j.id)
      OR EXISTS(SELECT 1 FROM hud_github_patch_chat_edits a WHERE a.job_id=j.id AND a.cancelled_at IS NULL)
      OR EXISTS(SELECT 1 FROM hud_direct_source_requests a WHERE a.job_id=j.id AND a.state='queued')
-     OR EXISTS(SELECT 1 FROM hud_native_terminal_requests n WHERE n.job_id=j.id)
+     OR EXISTS(SELECT 1 FROM hud_native_terminal_requests_v2 n WHERE n.job_id=j.id)
      OR EXISTS(SELECT 1 FROM hud_native_python_requests n WHERE n.job_id=j.id AND n.job_id<>'${BUSINESS_LANDING_JOB}' AND NOT EXISTS(SELECT 1 FROM hud_project_objective_assignments oa WHERE oa.job_id=n.job_id) AND NOT ${supervisorCorrectionJobSql('n.job_id')}) THEN 1
    WHEN j.id IN ${clientOperationsIdsSql} THEN 2
    WHEN j.id LIKE 'gc-patch-src-%' OR j.id='gc-agent-code-tool-v1' THEN 3

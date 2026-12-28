@@ -100,6 +100,11 @@ export const projectContextDeclined=text=>typeof text==='string'&&CONTEXT_DECLIN
 // A static site preview is not a live site edit; publishing remains separate.
 export function naturalExecutionIntent(value){
  const raw=String(value||'').trim();
+ // A fixed public Blender build is a real tool, not a chat answer or a
+ // model-supplied script. Gale's explicit assignment uses the same lane.
+ const blender=/^(?:please\s+|(?:can|could|would) you\s+)*(?:(?:ask|have|tell|assign)\s+(Gale)\s+(?:to\s+)?)?(?:build|create|make|render|generate)\s+(?:(?:me|us|an?|the|new|editable|original|ROVOR)\s+){0,6}(?:Blender\s+(?:3D\s+)?studio scene|(?:3D\s+)?studio scene\s+in\s+Blender|ROVOR\s+Blender\s+scene)(?:\s+(?:and\s+(?:render (?:a|the) preview|give me the download)|with\s+(?:a|an)\s+(?:rendered\s+)?preview))?[.!?]?$/i.exec(raw);
+ if(blender)return ['terminal','Build',blender[1]?{operation:'blender_studio_scene',employee:'Gale'}:'blender_studio_scene'];
+
  if(!raw||new TextEncoder().encode(raw).length>850||/[\x00-\x08\x0b-\x1f\x7f]/.test(raw)||
   /(?:-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:gh[pousr]_|github_pat_|AIza|sk-|xox[baprs]-)[A-Za-z0-9_-]{12,}|\b(?:ssh|api key|credential|private key|password)\b|\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b)/i.test(raw))return null;
  const question=/^(?:please\s+)?(?:can|could|would) you\b/i.test(raw);

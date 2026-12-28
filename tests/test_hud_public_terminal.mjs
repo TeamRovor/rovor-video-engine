@@ -36,7 +36,7 @@ function github(s,options={}){
    const p=JSON.parse(req.body);permissions.push(p.permissions);
    assert.deepEqual(p.repositories,['rovor-video-engine']);
    if(options.stopOnMint)s.db.prepare('UPDATE hud_cloud_workforce_control SET enabled=0').run();
-   return Response.json({token:'t'.repeat(40),expires_at:new Date((s.db.prepare('SELECT MAX(updated_at) AS stamp FROM hud_public_terminal_tasks_v3').get().stamp||time)+3600000).toISOString(),permissions:{...p.permissions,metadata:'read'}},{status:201});
+   return Response.json({token:'t'.repeat(40),expires_at:new Date((s.db.prepare('SELECT MAX(updated_at) AS stamp FROM hud_public_terminal_tasks_v4').get().stamp||time)+3600000).toISOString(),permissions:{...p.permissions,metadata:'read'}},{status:201});
   }
   assert.equal(req.headers.Authorization,'Bearer '+'t'.repeat(40));
   if(url.endsWith('/repos/'+repo))return Response.json({full_name:repo,private:options.privateRepo??false,default_branch:'main',disabled:false,archived:false});
@@ -46,7 +46,7 @@ function github(s,options={}){
    if(options.uncertain)throw Error('lost network response');
    return new Response(null,{status:204});
   }
-  const row=s.db.prepare('SELECT * FROM hud_public_terminal_tasks_v3 ORDER BY created_at DESC LIMIT 1').get();
+  const row=s.db.prepare('SELECT * FROM hud_public_terminal_tasks_v4 ORDER BY created_at DESC LIMIT 1').get();
   if(url.includes('/actions/workflows/business-ops.yml/runs?'))return Response.json({workflow_runs:options.noRun?[]:[run(row,options.run)]});
   if(url.endsWith('/actions/runs/123'))return Response.json(run(row,options.run));
   if(url.includes('/actions/runs/123/artifacts?'))return Response.json({artifacts:options.noArtifact?[]:[artifact(row,options.artifact)]});
@@ -141,8 +141,8 @@ test('autonomous brand, motion and raster packages each run once and reconcile w
  await maintainPublicTerminalTasks(s.env,time+32000,gh.send);
  assert.equal((await listPublicTerminalTasks(s.env,time+33000)).body.items.filter(x=>x.state==='complete').length,2);
  await maintainPublicTerminalTasks(s.env,time+86400000+1,gh.send);assert.equal(gh.dispatches.length,2); // no durable motion archive yet
- const motion=s.db.prepare("SELECT * FROM hud_public_terminal_tasks_v3 WHERE operation='brand_motion_clip'").get();
- s.db.prepare("INSERT INTO hud_public_terminal_archives_v3 VALUES(?,?,?,?,1,?,'saved',?,?)").run(motion.id,motion.artifact_id,motion.artifact_digest.slice(7),motion.artifact_bytes,time+33000,time+33000,'fixture');
+ const motion=s.db.prepare("SELECT * FROM hud_public_terminal_tasks_v4 WHERE operation='brand_motion_clip'").get();
+ s.db.prepare("INSERT INTO hud_public_terminal_archives_v4 VALUES(?,?,?,?,1,?,'saved',?,?)").run(motion.id,motion.artifact_id,motion.artifact_digest.slice(7),motion.artifact_bytes,time+33000,time+33000,'fixture');
  await maintainPublicTerminalTasks(s.env,time+34000,gh.send);assert.equal(gh.dispatches.length,2); // shared cap
  s.db.prepare('UPDATE hud_cloud_workforce_control SET enabled=0').run();
  await maintainPublicTerminalTasks(s.env,time+86400000+2,gh.send);assert.equal(gh.dispatches.length,2);
@@ -160,7 +160,7 @@ test('exact terminal ZIP is archived privately and survives remote expiration wi
  const done=await readPublicTerminalTask(s.env,first.body.task_id,time+15000,gh.send);
  assert.equal(done.body.state,'complete');
  const bytes=Buffer.concat([Buffer.from([0x50,0x4b,3,4]),Buffer.alloc(36,7)]),sha=createHash('sha256').update(bytes).digest('hex');
- s.db.prepare('UPDATE hud_public_terminal_tasks_v3 SET artifact_bytes=?,artifact_digest=? WHERE id=?').run(bytes.length,'sha256:'+sha,first.body.task_id);
+ s.db.prepare('UPDATE hud_public_terminal_tasks_v4 SET artifact_bytes=?,artifact_digest=? WHERE id=?').run(bytes.length,'sha256:'+sha,first.body.task_id);
  const signed='https://productionresultssa1.blob.core.windows.net/container/zip?sig=private';
  const send=async(url,req)=>{
   if(url===signed){assert(!Object.hasOwn(req.headers,'Authorization'));assert.equal(req.redirect,'manual');return new Response(bytes);}
@@ -175,7 +175,7 @@ test('exact terminal ZIP is archived privately and survives remote expiration wi
  assert.equal(file.headers.get('X-ROVOR-Artifact-SHA256'),sha);assert.deepEqual(Buffer.from(await file.arrayBuffer()),bytes);
  assert.equal(await archiveTerminalArtifact(s.env,time+21000,send),false);
  assert.equal(gh.dispatches.length,1);
- s.db.prepare('UPDATE hud_public_terminal_archives_v3 SET content_b64=?').run(Buffer.from('tampered').toString('base64'));
+ s.db.prepare('UPDATE hud_public_terminal_archives_v4 SET content_b64=?').run(Buffer.from('tampered').toString('base64'));
  assert.equal(await terminalArchiveFile(s.env.DB,first.body.task_id,sha),null);
  for(const bad of ['http://productionresultssa1.blob.core.windows.net/x','https://productionresultssa1.blob.core.windows.net.attacker.test/x','https://169.254.169.254/x','https://user@productionresultssa1.blob.core.windows.net/x'])assert.equal(safeArtifactLocation(bad),null);
 });
@@ -184,15 +184,15 @@ test('forward-only terminal migration preserves prior results and late legacy up
  const s=fixture(),gh=github(s),old='1'.repeat(32);
  // Old deployed isolate may still start a fixed task before the new release.
  s.db.prepare("INSERT INTO hud_public_terminal_tasks(id,operation,state,created_at,updated_at) VALUES(?,'brand_asset_kit','dispatching',?,?)").run(old,time,time);
- assert.equal(s.db.prepare("SELECT state FROM hud_public_terminal_tasks_v3 WHERE id=?").get(old).state,'dispatching');
+ assert.equal(s.db.prepare("SELECT state FROM hud_public_terminal_tasks_v4 WHERE id=?").get(old).state,'dispatching');
  assert.equal((await startPublicTerminalTask(s.env,{operation:'brand_motion_clip'},time+1,gh.send)).status,409);
  s.db.prepare("UPDATE hud_public_terminal_tasks SET state='complete',run_id=123,commit_sha=?,artifact_id=432,artifact_bytes=4000,artifact_digest=?,artifact_expires_at=?,updated_at=? WHERE id=?").run(head,'sha256:'+'d'.repeat(64),time+86400000,time+2,old);
- assert.equal(s.db.prepare("SELECT state FROM hud_public_terminal_tasks_v3 WHERE id=?").get(old).state,'complete');
+ assert.equal(s.db.prepare("SELECT state FROM hud_public_terminal_tasks_v4 WHERE id=?").get(old).state,'complete');
  const motion=await startPublicTerminalTask(s.env,{operation:'brand_motion_clip'},time+3,gh.send);assert.equal(motion.status,202);
  assert.equal((await startPublicTerminalTask(s.env,{operation:'website_starter_kit'},time+4,gh.send)).status,409);
  assert.throws(()=>s.db.prepare("INSERT INTO hud_public_terminal_tasks(id,operation,state,created_at,updated_at) VALUES(?,'website_starter_kit','dispatching',?,?)").run('2'.repeat(32),time+5,time+5));
  s.db.exec(readFileSync(new URL('../integrations/hud-cloud/schema.sql',import.meta.url),'utf8'));
- assert.equal(s.db.prepare("SELECT COUNT(*) n FROM hud_public_terminal_tasks_v3").get().n,2);
+ assert.equal(s.db.prepare("SELECT COUNT(*) n FROM hud_public_terminal_tasks_v4").get().n,2);
  assert.equal(s.db.prepare("SELECT COUNT(*) n FROM hud_public_terminal_tasks").get().n,1);
  assert.equal(gh.dispatches.length,1);
 });
@@ -203,19 +203,19 @@ test('v3 migration preserves saved old bytes and late old updates; old isolate c
  s.db.prepare("INSERT INTO hud_public_terminal_tasks_current(id,operation,state,created_at,updated_at) VALUES(?,'brand_motion_clip','dispatching',?,?)").run(id,time,time);
  s.db.prepare("UPDATE hud_public_terminal_tasks_current SET state='complete',run_id=123,commit_sha=?,artifact_id=432,artifact_bytes=?,artifact_digest=?,artifact_expires_at=?,updated_at=? WHERE id=?").run(head,bytes.length,'sha256:'+sha,time+86400000,time+1,id);
  s.db.prepare("INSERT INTO hud_public_terminal_archives VALUES(?,432,?,?,0,?,'pending',NULL,NULL)").run(id,sha,bytes.length,time);
- s.db.prepare("UPDATE hud_public_terminal_archives_v3 SET attempts=1,next_at=? WHERE task_id=?").run(time+300000,id);
+ s.db.prepare("UPDATE hud_public_terminal_archives_v4 SET attempts=1,next_at=? WHERE task_id=?").run(time+300000,id);
  assert.throws(()=>s.db.prepare("UPDATE hud_public_terminal_archives SET attempts=attempts+1,next_at=? WHERE task_id=?").run(time+300000,id));
  s.db.prepare("UPDATE hud_public_terminal_archives SET state='saved',saved_at=?,content_b64=? WHERE task_id=?").run(time+20000,bytes.toString('base64'),id);
  assert.deepEqual(Buffer.from(await (await terminalArchiveFile(s.env.DB,id,sha)).arrayBuffer()),bytes);
  // Late old mutable reconciliation cannot revert an already terminal v3 result.
  s.db.prepare("UPDATE hud_public_terminal_tasks_current SET state='running',updated_at=? WHERE id=?").run(time+30000,id);
- assert.equal(s.db.prepare('SELECT state FROM hud_public_terminal_tasks_v3 WHERE id=?').get(id).state,'complete');
+ assert.equal(s.db.prepare('SELECT state FROM hud_public_terminal_tasks_v4 WHERE id=?').get(id).state,'complete');
  assert.equal((await startPublicTerminalTask(s.env,{operation:'brand_raster_kit'},time+31000,gh.send)).status,202);
  assert.throws(()=>s.db.prepare("INSERT INTO hud_public_terminal_tasks_current(id,operation,state,created_at,updated_at) VALUES(?,'website_starter_kit','dispatching',?,?)").run(id2,time+31001,time+31001));
  s.db.exec(readFileSync(new URL('../integrations/hud-cloud/schema.sql',import.meta.url),'utf8'));
  assert.deepEqual(Buffer.from(await (await terminalArchiveFile(s.env.DB,id,sha)).arrayBuffer()),bytes);
  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_public_terminal_tasks_current').get().n,1);
- assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_public_terminal_tasks_v3').get().n,2);
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_public_terminal_tasks_v4').get().n,2);
 });
 
 test('existing pre-v3 database is upgraded without altering old archived bytes or receipts',async()=>{
@@ -227,9 +227,9 @@ test('existing pre-v3 database is upgraded without altering old archived bytes o
  db.prepare("INSERT INTO hud_public_terminal_archives VALUES(?,432,?,?,1,?,'saved',?,?)").run(id,sha,bytes.length,time,time,bytes.toString('base64'));
  db.prepare("INSERT INTO hud_public_terminal_archive_diagnostics VALUES(?,'saved',?)").run(id,time);
  db.exec(schema);db.exec(schema);
- assert.deepEqual(db.prepare("SELECT * FROM hud_public_terminal_tasks_v3 WHERE id=?").get(id),db.prepare("SELECT * FROM hud_public_terminal_tasks_current WHERE id=?").get(id));
- assert.deepEqual(db.prepare("SELECT * FROM hud_public_terminal_archives_v3 WHERE task_id=?").get(id),db.prepare("SELECT * FROM hud_public_terminal_archives WHERE task_id=?").get(id));
- assert.deepEqual(db.prepare("SELECT * FROM hud_public_terminal_archive_diagnostics_v3 WHERE task_id=?").get(id),db.prepare("SELECT * FROM hud_public_terminal_archive_diagnostics WHERE task_id=?").get(id));
+ assert.deepEqual(db.prepare("SELECT * FROM hud_public_terminal_tasks_v4 WHERE id=?").get(id),db.prepare("SELECT * FROM hud_public_terminal_tasks_current WHERE id=?").get(id));
+ assert.deepEqual(db.prepare("SELECT * FROM hud_public_terminal_archives_v4 WHERE task_id=?").get(id),db.prepare("SELECT * FROM hud_public_terminal_archives WHERE task_id=?").get(id));
+ assert.deepEqual(db.prepare("SELECT * FROM hud_public_terminal_archive_diagnostics_v4 WHERE task_id=?").get(id),db.prepare("SELECT * FROM hud_public_terminal_archive_diagnostics WHERE task_id=?").get(id));
 });
 
 import {queueNativeTerminal,readNativeTerminal,maintainNativeTerminal} from '../integrations/hud-cloud/native-terminal.mjs';
@@ -271,13 +271,13 @@ test('normal employee request links one exact native receipt to one actual sandb
   const r=spawnSync('python3',['tools/employee_public_terminal.py','--operation','brand_asset_kit','--request-id',q.body.task_id,'--revision',head,'--logo','dashboard/command-center/rovor-mark.svg','--output',dir],{encoding:'utf8'});assert.equal(r.status,0,r.stderr);
   const wrap=spawnSync('python3',['-c','import zipfile,sys,pathlib; p=pathlib.Path(sys.argv[1]); z=zipfile.ZipFile(p/"outer.zip","w",zipfile.ZIP_DEFLATED); z.write(p/"brand_asset_kit.zip","brand_asset_kit.zip"); z.write(p/"receipt.json","receipt.json"); z.close()',dir],{encoding:'utf8'});assert.equal(wrap.status,0,wrap.stderr);
   const bytes=readFileSync(join(dir,'outer.zip')),sha=h(bytes);
-  s.db.prepare("UPDATE hud_public_terminal_tasks_v3 SET artifact_bytes=?,artifact_digest=? WHERE id=?").run(bytes.length,'sha256:'+sha,q.body.task_id);
-  s.db.prepare("INSERT INTO hud_public_terminal_archives_v3 VALUES(?,432,?,?,1,?,'saved',?,?)").run(q.body.task_id,sha,bytes.length,time+16000,time+16000,bytes.toString('base64'));
+  s.db.prepare("UPDATE hud_public_terminal_tasks_v4 SET artifact_bytes=?,artifact_digest=? WHERE id=?").run(bytes.length,'sha256:'+sha,q.body.task_id);
+  s.db.prepare("INSERT INTO hud_public_terminal_archives_v4 VALUES(?,432,?,?,1,?,'saved',?,?)").run(q.body.task_id,sha,bytes.length,time+16000,time+16000,bytes.toString('base64'));
   const result=await readNativeTerminal(s.env,q.body.task_id,time+16001,gh.send);assert.equal(result.body.state,'complete');assert.equal(result.body.archive_url,'/api/hud/tools/terminal-file/'+q.body.task_id+'/'+sha);assert.equal(result.body.cost_usd,0);
   const user=await runPublicTerminal({operation:'brand_asset_kit',employee:'Mike'},async()=>Response.json(result.body));assert.match(user.text,/Mike.*actual Groq tool call cost \$0/);assert.equal(user.terminal,true);
   assert.equal(s.db.prepare('SELECT output FROM hud_cloud_workforce_jobs WHERE id=?').get(q.body.job_id).output,output);
   assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage').get().n,1);
-  s.db.prepare("UPDATE hud_public_terminal_archives_v3 SET content_b64='dGFtcGVyZWQ=' WHERE task_id=?").run(q.body.task_id);
+  s.db.prepare("UPDATE hud_public_terminal_archives_v4 SET content_b64='dGFtcGVyZWQ=' WHERE task_id=?").run(q.body.task_id);
   assert.equal((await readNativeTerminal(s.env,q.body.task_id,time+16002,gh.send)).body.state,'uncertain');
  }finally{rmSync(dir,{recursive:true,force:true});}
 });
@@ -295,14 +295,14 @@ test('STOP, expired standing window or unavailable native worker never authorize
 
 test('one explicitly requested native employee artifact may use the reserved public runner slot after two regular attempts',async()=>{
  const s=fixture(),gh=github(s);enableNative(s);
- const old=s.db.prepare("INSERT INTO hud_public_terminal_tasks_v3(id,operation,state,created_at,updated_at) VALUES(?,?,'complete',?,?)");
+ const old=s.db.prepare("INSERT INTO hud_public_terminal_tasks_v4(id,operation,state,created_at,updated_at) VALUES(?,?,'complete',?,?)");
  old.run('1'.repeat(32),'website_starter_kit',time-100,time-100);
  old.run('2'.repeat(32),'brand_motion_clip',time-50,time-50);
  assert.equal((await startPublicTerminalTask(s.env,{operation:'brand_raster_kit'},time,gh.send)).status,409,'regular work cannot take reserved employee slot');
  const q=await queueNativeTerminal(s.env,{operation:'brand_asset_kit',employee:'Mike'},time,gh.send);
  assert.equal(q.status,202);await actualToolReceipt(s,q.body.job_id,'brand_asset_kit');
  assert.equal((await maintainNativeTerminal(s.env,time+5,gh.send)).status,202);
- assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_public_terminal_tasks_v3').get().n,3);
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_public_terminal_tasks_v4').get().n,3);
  assert.equal(gh.dispatches.length,1);
  assert.equal((await queueNativeTerminal(s.env,{operation:'brand_raster_kit',employee:'Gus'},time+6,gh.send)).status,409,'no fourth attempt or second reserve');
 });
@@ -323,7 +323,7 @@ test('missing reusable website source is selected after independent copy receipt
   claim.run(parent,'a'.repeat(64),time+1000,'openrouter/free-model','openrouter','free-model','source-connection',time-800);
   usage.run(review,bSha,'gemini','gemini/free-model','free-model',20,30,time-400,'review-receipt',0);
   claim.run(review,'b'.repeat(64),time+1000,'gemini/free-model','gemini','free-model','review-connection',time-500);
-  for(const [i,operation] of ['brand_asset_kit','brand_motion_clip','brand_raster_kit'].entries())s.db.prepare("INSERT INTO hud_public_terminal_tasks_v3(id,operation,state,created_at,updated_at) VALUES(?,?,'failed',?,?)").run(String(i+1).repeat(32),operation,time-86400000-1000,time-86400000-1000);
+  for(const [i,operation] of ['brand_asset_kit','brand_motion_clip','brand_raster_kit'].entries())s.db.prepare("INSERT INTO hud_public_terminal_tasks_v4(id,operation,state,created_at,updated_at) VALUES(?,?,'failed',?,?)").run(String(i+1).repeat(32),operation,time-86400000-1000,time-86400000-1000);
   return {s,gh};
  };
  for(const sql of [
@@ -363,16 +363,56 @@ test('verified reusable site archive joins client delivery operations once witho
   s.db.prepare('INSERT INTO hud_project_assignment_links VALUES(?,?,?)').run(id,job,time-600);
   s.db.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,?)').run(job,digest,'gemini','gemini/free-model','free-model',20,30,time-700,'delivery-receipt',0);
   s.db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(job,'a'.repeat(64),time+1000,'gemini/free-model','gemini','free-model','connection',time-800);
-  s.db.prepare("INSERT INTO hud_public_terminal_tasks_v3(id,operation,state,created_at,updated_at,run_id,commit_sha,artifact_id,artifact_bytes,artifact_digest,artifact_expires_at) VALUES(?,'website_starter_kit','complete',?,?,123,?,432,?,?,?)").run(task,time-500,time-400,head,bytes.length,'sha256:'+sha,time+86400000);
-  s.db.prepare("INSERT INTO hud_public_terminal_archives_v3 VALUES(?,?,?,?,1,?,'saved',?,?)").run(task,432,sha,bytes.length,time-400,time-400,bytes.toString('base64'));
+  s.db.prepare("INSERT INTO hud_public_terminal_tasks_v4(id,operation,state,created_at,updated_at,run_id,commit_sha,artifact_id,artifact_bytes,artifact_digest,artifact_expires_at) VALUES(?,'website_starter_kit','complete',?,?,123,?,432,?,?,?)").run(task,time-500,time-400,head,bytes.length,'sha256:'+sha,time+86400000);
+  s.db.prepare("INSERT INTO hud_public_terminal_archives_v4 VALUES(?,?,?,?,1,?,'saved',?,?)").run(task,432,sha,bytes.length,time-400,time-400,bytes.toString('base64'));
   const project=s.db.prepare('SELECT * FROM hud_project_revisions WHERE id=?').get(id),series={approved_at:time-1000};
   s.db.prepare('UPDATE hud_cloud_workforce_control SET enabled=0').run();assert.equal((await attachClientWebsiteStarter(s.env.DB,project,series,time)).state,'stopped');
   s.db.prepare('UPDATE hud_cloud_workforce_control SET enabled=1').run();
   assert.equal((await attachClientWebsiteStarter(s.env.DB,project,series,time)).state,'reusable_starter_linked');
   assert.equal((await attachClientWebsiteStarter(s.env.DB,project,series,time+1)).state,'reusable_starter_linked');
-  const linked=s.db.prepare('SELECT * FROM hud_project_terminal_links').all();
+  const linked=s.db.prepare('SELECT * FROM hud_project_terminal_links_v4').all();
   assert.equal(linked.length,1);assert.equal(linked[0].project_id,id);assert.equal(linked[0].task_id,task);assert.equal(linked[0].sha256,sha);
   assert.equal(JSON.parse(s.db.prepare('SELECT milestones FROM hud_project_revisions WHERE id=?').get(id).milestones)[0].done,false);
-  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_public_terminal_archives_v3').get().n,1);
+  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_public_terminal_archives_v4').get().n,1);
  }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test('fixed Blender request shares terminal STOP, dispatch and ledger and waits for archived proof',async()=>{
+ const s=fixture(),gh=github(s,{artifact:{size_in_bytes:923500}});enableNative(s);
+ assert.equal((await queueNativeTerminal(s.env,{operation:'brand_asset_kit',employee:'Gale'},time,gh.send)).status,400);
+ const q=await queueNativeTerminal(s.env,{operation:'blender_studio_scene',employee:'Gale'},time,gh.send);
+ assert.equal(q.status,202);assert.equal(q.body.employee,'Gale');
+ await actualToolReceipt(s,q.body.job_id,'blender_studio_scene');
+ const d=await maintainNativeTerminal(s.env,time+5,gh.send);assert.equal(d.status,202);
+ assert.deepEqual(gh.dispatches[0],{event_type:'rovor-public-terminal-v1',client_payload:{operation:'blender_studio_scene',request_id:q.body.task_id}});
+ const run=await readPublicTerminalTask(s.env,q.body.task_id,time+15005,gh.send);
+ assert.equal(run.body.state,'running');assert.equal(run.body.artifact_url,undefined);
+ assert.equal((await readNativeTerminal(s.env,q.body.task_id,time+15006,gh.send)).body.state,'running');
+ assert.equal((await queueNativeTerminal(s.env,{operation:'blender_studio_scene',employee:'Gale'},time+15007,gh.send)).body.task_id,q.body.task_id);
+ assert.equal(gh.dispatches.length,1);
+ assert.equal((await startPublicTerminalTask(s.env,{operation:'blender_studio_scene'},time+15008,gh.send)).body.task_id,q.body.task_id);
+ assert.equal(gh.dispatches.length,1);
+});
+
+test('v4 schema preserves actual v3 rows and does not restore deliberately unlinked project files',()=>{
+ const db=new DatabaseSync(':memory:');
+ const schema=readFileSync(new URL('../integrations/hud-cloud/schema.sql',import.meta.url),'utf8');
+ db.exec(schema.split('-- Forward-only terminal lane expansion for the fixed public Blender build.')[0]);
+ const id='e'.repeat(32),blender='f'.repeat(32),sha='a'.repeat(64);
+ db.prepare("INSERT INTO hud_public_terminal_tasks_v3(id,operation,state,created_at,updated_at) VALUES(?,'brand_asset_kit','complete',?,?)").run(id,time,time);
+ db.prepare("INSERT INTO hud_public_terminal_archives_v3 VALUES(?,432,?,99,1,?,'saved',?,'fixture')").run(id,sha,time,time);
+ db.prepare("INSERT INTO hud_project_terminal_links VALUES('creative',?,?,1,?)").run(id,sha,time);
+ db.exec(schema);
+ assert.deepEqual(db.prepare('SELECT * FROM hud_public_terminal_tasks_v4 WHERE id=?').get(id),db.prepare('SELECT * FROM hud_public_terminal_tasks_v3 WHERE id=?').get(id));
+ assert.deepEqual(db.prepare('SELECT * FROM hud_public_terminal_archives_v4 WHERE task_id=?').get(id),db.prepare('SELECT * FROM hud_public_terminal_archives_v3 WHERE task_id=?').get(id));
+ db.prepare("INSERT INTO hud_public_terminal_tasks_v4(id,operation,state,created_at,updated_at) VALUES(?,'blender_studio_scene','complete',?,?)").run(blender,time,time);
+ db.prepare("INSERT INTO hud_public_terminal_archives_v4 VALUES(?,433,?,900000,1,?,'saved',?,'fixture')").run(blender,sha,time,time);
+ assert.throws(()=>db.prepare("INSERT INTO hud_public_terminal_archives_v4 VALUES(?,434,?,900000,1,?,'saved',?,'fixture')").run('0'.repeat(32),sha,time,time));
+ db.prepare('DELETE FROM hud_project_terminal_links_v4 WHERE task_id=?').run(id);
+ db.exec(schema);
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_public_terminal_tasks_v4').get().n,2);
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_project_terminal_links_v4').get().n,0);
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_project_terminal_links').get().n,1);
+ assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
+ db.close();
 });

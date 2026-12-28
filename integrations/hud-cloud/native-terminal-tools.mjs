@@ -2,7 +2,7 @@
 // or GitHub credentials. The user has authorized exactly one public recipe.
 export const NATIVE_TERMINAL_FORMAT='rovor.native_terminal.v1';
 export const NATIVE_TERMINAL_JOB=/^gc-native-terminal-[a-f0-9]{32}$/;
-export const NATIVE_TERMINAL_OPERATIONS=Object.freeze(['website_starter_kit','brand_asset_kit','brand_motion_clip','brand_raster_kit']);
+export const NATIVE_TERMINAL_OPERATIONS=Object.freeze(['website_starter_kit','brand_asset_kit','brand_motion_clip','brand_raster_kit','blender_studio_scene']);
 const ID=/^[A-Za-z0-9_-]{1,128}$/,name='run_public_terminal_recipe';
 const valid=op=>NATIVE_TERMINAL_OPERATIONS.includes(op);
 const keys=(o,k)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).sort().join(',')===k;
@@ -34,4 +34,4 @@ export function prepareNativeTerminalRequest(job,route){
 }
 // Used by both selection and authorization. Only the actual queue record in
 // the still-active standing window confers inference authority.
-export const nativeTerminalAdmissionSql=(job,now)=>`(${job} NOT LIKE 'gc-native-terminal-%' OR EXISTS(SELECT 1 FROM hud_native_terminal_requests n JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at=n.series_approved_at WHERE n.job_id=${job} AND n.expires_at>${now} AND z.expires_at>${now}))`;
+export const nativeTerminalAdmissionSql=(job,now)=>`(${job} NOT LIKE 'gc-native-terminal-%' OR EXISTS(SELECT 1 FROM hud_native_terminal_requests_v2 n JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at=n.series_approved_at WHERE n.job_id=${job} AND n.expires_at>${now} AND z.expires_at>${now}))`;

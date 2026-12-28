@@ -1,6 +1,6 @@
 // Existing project library, not a second storage system. Only exact saved
 // archive paths from the authenticated project response are rendered.
-const names={website_starter_kit:'Website starter kit',brand_asset_kit:'ROVOR brand kit',brand_motion_clip:'Silent logo animation',brand_raster_kit:'Transparent logo PNG and app icon kit'};
+const names={website_starter_kit:'Website starter kit',brand_asset_kit:'ROVOR brand kit',brand_motion_clip:'Silent logo animation',brand_raster_kit:'Transparent logo PNG and app icon kit',blender_studio_scene:'Editable Blender studio scene and preview'};
 export function mountProjectTerminalFiles({doc,make,linked}){
  const box=make(doc,'section','rw-panel');box.hidden=true;
  const title=make(doc,'h3','','Generated project files'),list=make(doc,'div','rw-list');
@@ -112,7 +112,7 @@ export function mountProjectTerminalFiles({doc,make,linked}){
   for(const r of rows){
    if(!r||!Object.hasOwn(names,r.operation)||!/^[a-f0-9]{32}$/.test(r.id||'')||!/^[a-f0-9]{64}$/.test(r.sha256||'')||
     r.href!=='/api/hud/tools/terminal-file/'+r.id+'/'+r.sha256||r.preview!=='/api/hud/tools/terminal-preview/'+r.id+'/'+r.sha256||
-    !Number.isSafeInteger(r.bytes)||r.bytes<22||r.bytes>131072)continue;
+    !Number.isSafeInteger(r.bytes)||r.bytes<22||r.bytes>(r.operation==='blender_studio_scene'?2097152:131072))continue;
    const card=make(doc,'div','rw-list-item'),actions=make(doc,'div','rw-actions');
    const preview=linked(doc,'Open preview',r.preview,'rw-button'),download=linked(doc,'Download files (ZIP)',r.href.replace('/terminal-file/','/terminal-package/'),'rw-button'),receipt=linked(doc,'Original receipt ZIP',r.href,'rw-button');
    preview.target='_blank';preview.rel='noopener noreferrer';download.rel=receipt.rel='noreferrer';download.download=receipt.download='';

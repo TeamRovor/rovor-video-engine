@@ -797,13 +797,13 @@ export function watchSourceRequest(id,container,statusLine,visible,job=null,pref
 // messages. Only exact operation IDs reach GitHub; links come from verified
 // native D1 receipts and are revalidated before being rendered.
 const terminalId=/^[a-f0-9]{32}$/;
-const terminalName=op=>op==='website_starter_kit'?'Website starter kit':op==='brand_asset_kit'?'ROVOR brand asset kit':op==='brand_motion_clip'?'ROVOR silent logo animation':op==='brand_raster_kit'?'ROVOR logo PNG and icon kit':null;
+const terminalName=op=>op==='website_starter_kit'?'Website starter kit':op==='brand_asset_kit'?'ROVOR brand asset kit':op==='brand_motion_clip'?'ROVOR silent logo animation':op==='brand_raster_kit'?'ROVOR logo PNG and icon kit':op==='blender_studio_scene'?'Blender studio scene and rendered preview':null;
 function terminalReceipt(r){
  const name=terminalName(r?.operation),base='https://github.com/TeamRovor/rovor-video-engine/actions/runs/';
  const employee=r?.source==='github_employee_terminal';
  if((!employee&&r?.source!=='github_public_terminal')||!name||!terminalId.test(r.task_id||'')||(!employee&&r.inference_used!==false)||r.external_publication!==false||
   !['dispatching','submitted','running','uncertain','complete','failed','expired'].includes(r.state))throw Error('terminal_receipt_invalid');
- if(employee&&(!['Mike','Gus','Hank','Saul','Walter'].includes(r.employee)||r.job_id!=='gc-native-terminal-'+r.task_id||typeof r.inference_used!=='boolean'||r.inference_used&&(r.provider!=='groq'||r.cost_usd!==0||!Number.isSafeInteger(r.tokens_input)||r.tokens_input<1||!Number.isSafeInteger(r.tokens_output)||r.tokens_output<1||!/^[a-f0-9]{64}$/.test(r.tool_call_sha256||''))||r.state==='complete'&&(!r.inference_used||!r.archive_url)))throw Error('terminal_employee_receipt_invalid');
+ if(employee&&(!(['Mike','Gus','Hank','Saul','Walter'].includes(r.employee)||r.employee==='Gale'&&r.operation==='blender_studio_scene')||r.job_id!=='gc-native-terminal-'+r.task_id||typeof r.inference_used!=='boolean'||r.inference_used&&(r.provider!=='groq'||r.cost_usd!==0||!Number.isSafeInteger(r.tokens_input)||r.tokens_input<1||!Number.isSafeInteger(r.tokens_output)||r.tokens_output<1||!/^[a-f0-9]{64}$/.test(r.tool_call_sha256||''))||r.state==='complete'&&(!r.inference_used||!r.archive_url)))throw Error('terminal_employee_receipt_invalid');
  const links=[],run=typeof r.run_url==='string'&&r.run_url.startsWith(base)&&/^[1-9][0-9]*$/.test(r.run_url.slice(base.length))?r.run_url:null;
  if(run)links.push({label:'Open terminal run',href:run});
  if(r.state==='complete'){
