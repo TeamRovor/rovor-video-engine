@@ -223,11 +223,15 @@ test('sign-in preserves only allowlisted native workspace deep links with the sa
  assert.match(page.headers.get('Content-Security-Policy'),/connect-src 'self'/);
  assert(!html.includes(READER)&&!html.includes(WRITER));
  const script=/<script>([\s\S]*?)<\/script>/.exec(html)[1],{runInNewContext}=await import('node:vm');
- async function redirect(search,hash,ok=true){
-  let target=null,submitted=0;const nodes={login:{},key:{value:'fixture',focus(){}},submit:{disabled:false},status:{}};
-  runInNewContext(script,{document:{getElementById:id=>nodes[id]},URLSearchParams,location:{search,hash,replace:path=>{target=path;}},fetch:async(url,options)=>{submitted++;assert.equal(url,'/login');assert.equal(options.credentials,'same-origin');assert.equal(JSON.parse(options.body).token,'fixture');return {ok};}});
+ async function redirect(search,hash,ok=true,sessionStatus=204,input='fixture',loginStatus=ok?204:401){
+  let target=null,submitted=0;const nodes={login:{},key:{value:input,focus(){}},submit:{disabled:false},status:{},'direct-login':{hidden:true}};
+  runInNewContext(script,{document:{getElementById:id=>nodes[id]},URLSearchParams,location:{search,hash,replace:path=>{target=path;}},fetch:async(url,options)=>{
+   submitted++;assert.equal(options.credentials,'same-origin');
+   if(url==='/login'){assert.equal(JSON.parse(options.body).token,input.replace(/^[\s\u200B\uFEFF]+|[\s\u200B\uFEFF]+$/g,''));return {ok,status:loginStatus};}
+   assert.equal(url,'/login/check');assert.equal(options.method,'GET');return {status:sessionStatus};
+  }});
   await nodes.login.onsubmit({preventDefault(){}});
-  assert.equal(submitted,1);assert.equal(nodes.key.value,'');return {target,status:nodes.status.textContent};
+  assert.equal(submitted,ok?2:1);assert.equal(nodes.key.value,'');return {target,status:nodes.status.textContent,direct:nodes['direct-login'].hidden};
  }
  assert.equal((await redirect('','#workspace=network')).target,'/#workspace=network');
  assert.equal((await redirect('','#workspace=projects')).target,'/#workspace=projects');
@@ -235,6 +239,9 @@ test('sign-in preserves only allowlisted native workspace deep links with the sa
  assert.equal((await redirect('?next=%2Fusage%3Fview%3Dcloud','#workspace=network')).target,'/usage?view=cloud');
  assert.equal((await redirect('?next=%2Fworkforce-review.html','#workspace=network')).target,'/workforce-review.html');
  const failed=await redirect('','#workspace=ai',false);assert.equal(failed.target,null);assert.match(failed.status,/Sign-in failed/);
+ const blocked=await redirect('','#workspace=ai',true,401);assert.equal(blocked.target,null);assert.match(blocked.status,/key was accepted, but this browser did not retain/);assert.equal(blocked.direct,false);
+ const rejected=await redirect('','#workspace=ai',false,401,'fixture',403);assert.match(rejected.status,/embedded browser rejected/);assert.equal(rejected.direct,false);
+ assert.equal((await redirect('','#workspace=ai',true,204,'\u200B '+ 'a'.repeat(64)+' \uFEFF')).target,'/#workspace=ai');
 });
 test('original HUD is served behind authentication with automatic same-origin telemetry', async () => {
   const env = environment(); env.ASSETS = {fetch: async () => new Response('<html><body>Original HUD</body></html>', {headers: {'Content-Type': 'text/html'}})};
@@ -1058,8 +1065,12 @@ test('employee website gateway uses the real hosted HUD login and exact cookie-b
  const direct=await handle(new Request(upstream+'/login'),env,NOW);assert.equal(direct.headers.get('X-Frame-Options'),'DENY');assert.match(direct.headers.get('Content-Security-Policy'),/frame-ancestors 'none'/);
  const login=(origin,site='same-origin',token=READER)=>call('login',{method:'POST',headers:{'Content-Type':'application/json',Origin:origin,'Sec-Fetch-Site':site},body:JSON.stringify({token})});
  for(const origin of [parent,upstream,'https://unrelated.example'])assert.equal((await login(origin)).status,403);
- assert.equal((await login(alias,'same-site')).status,403);assert.equal((await login(alias,'same-origin','incorrect')).status,401);
+ assert.equal((await login(alias,'same-site')).status,204);assert.equal((await login(alias,'cross-site')).status,403);assert.equal((await login(parent,'same-site')).status,403);assert.equal((await login(alias,'same-origin','incorrect')).status,401);
  const signed=await login(alias);assert.equal(signed.status,204);const cookie=signed.headers.getSetCookie().find(v=>v.startsWith('rovor_hud_reader='));assert.ok(cookie);assert.match(cookie,/Secure; HttpOnly; SameSite=Strict/);assert.doesNotMatch(cookie,/Domain=/i);
+ assert.equal((await call('login/check')).status,401);
+ assert.equal((await call('login/check',{headers:{Cookie:cookie.split(';')[0]}})).status,204);
+ assert.equal((await call('login/check',{headers:{Cookie:'rovor_hud_reader=invalid'}})).status,401);
+ assert.equal((await call('login/check',{headers:{Authorization:'Bearer '+READER}})).status,403);
  assert.equal((await call('api/hud/status')).status,401);
  const actual=await call('api/hud/status',{headers:{Cookie:cookie.split(';')[0]+'; _ga=unrelated'}});assert.equal(actual.status,200);assert.equal((await actual.json()).connection,'fresh');assert.match(actual.headers.get('Cache-Control'),/no-store/);
  const gated=await call('usage');assert.equal(gated.status,303);assert.equal(new URL(gated.headers.get('Location')).origin,alias);
