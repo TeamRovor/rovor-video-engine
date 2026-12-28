@@ -4,16 +4,11 @@
 import {queueNativePython} from './native-python.mjs';
 import {naturalWorkRole} from './approved-workforce.mjs';
 import {pythonBrief} from './native-python-tools.mjs';
+import {hostedArtifactFormat} from './hosted-chat-actions.mjs';
+export {hostedArtifactFormat} from './hosted-chat-actions.mjs';
 const capable=new Set(['Mike','Gus','Hank','Saul','Walter']);
 const projects=[[/\bcreative production(?: operations)? project\b/i,'7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1','Creative Production'],[/\bclient delivery(?: operations)? project\b/i,'1cefd927-4346-4b7e-8fe0-0c84b77a51a1','Client Delivery'],[/\b(?:rovor digital operating system|rovor business operations|business operations) project\b/i,'a8c81b20-2dd6-4cf6-a839-881339d22901','Business Operations']];
 const blocked=text=>({failed:true,text});
-export function hostedArtifactFormat(text){
- if(typeof text!=='string'||/^\s*(?:explain|describe|teach|how to|how do)\b/i.test(text)||!/\b(?:create|make|build|generate|prepare|produce|draft)\b/i.test(text)||/\b(?:deploy|publish|overwrite|merge|push|edit the existing)\b/i.test(text))return null;
- const formats=['csv','html','svg'].filter(f=>new RegExp('\\b'+f+'\\b','i').test(text));
- // Don't reinterpret a request to inspect a format or convert multiple
- // files; require the actual requested deliverable to name its format.
- return formats.length===1&&new RegExp('\\b(?:create|make|build|generate|prepare|produce|draft)\\s+(?:(?:an?|one|new|editable|private|reusable|actual|public-safe)\\s+){0,5}'+formats[0]+'\\b','i').test(text)?formats[0]:null;
-}
 export async function queueHostedArtifactDecision(env,text,now){
  const format=hostedArtifactFormat(text);
  if(!format)return null;
