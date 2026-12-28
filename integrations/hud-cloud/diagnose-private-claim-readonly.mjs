@@ -8,7 +8,7 @@ const {CLOUDFLARE_ACCOUNT_ID:account,ROVOR_HUD_D1_ID:database,CLOUDFLARE_API_TOK
 if(process.env.GITHUB_REPOSITORY!=='TeamRovor/rovor-video-engine'||process.env.GITHUB_REF!=='refs/heads/main'||!(/^[a-f0-9]{32}$/i.test(account||'')&&/^[a-f0-9-]{36}$/i.test(database||'')&&token))throw Error('missing protected read access');
 const target='https://api.cloudflare.com/client/v4/accounts/'+account+'/d1/database/'+database+'/query';
 let counter=0;const started=Date.now();
-const safeError=msg=>{const m=String(msg||'').match(/(?:no such (?:table|column)|ambiguous column name):\s*([A-Za-z0-9_.]{1,100})/i);return m?m[0]:/parser stack|expression tree/i.test(msg)?'sql_complexity':/bind|parameter|too many SQL variables/i.test(msg)?'binding':/timeout|deadline|CPU time|query execution/i.test(msg)?'timeout':/not authorized|permission/i.test(msg)?'access_denied':'other_d1_failure';};
+const safeError=msg=>{const m=String(msg||'').match(/(?:no such (?:table|column)|ambiguous column name):\s*([A-Za-z0-9_.]{1,100})/i);return /(?:daily|free tier).*row read limit|row read limit.*(?:exceeded|maximum)/i.test(msg)?'daily_read_limit':/(?:daily|free tier).*row write limit|row write limit.*(?:exceeded|maximum)/i.test(msg)?'daily_write_limit':/too many resources consumed|rate limit/i.test(msg)?'database_rate_limit':m?m[0]:/parser stack|expression tree/i.test(msg)?'sql_complexity':/bind|parameter|too many SQL variables/i.test(msg)?'binding':/timeout|deadline|CPU time|query execution/i.test(msg)?'timeout':/not authorized|permission/i.test(msg)?'access_denied':'other_d1_failure';};
 async function query(sql,params,mode){
  const i=++counter,t=Date.now();
  const read=/^SELECT\b/i.test(sql.trim());
@@ -17,7 +17,7 @@ async function query(sql,params,mode){
  try{
   const resp=await fetch(target,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({sql:statement,params}),signal:AbortSignal.timeout(20000)});
   const d=await resp.json(),r=d.result?.[0];
-  if(!resp.ok||d.success!==true||r?.success!==true){const reason=safeError(d.errors?.[0]?.message||r?.error||'');console.log(JSON.stringify({step:i,mode,kind:sql.trim().split(/\s+/).slice(0,2).join(' '),reason,elapsed_ms:Date.now()-t}));throw Error(reason);}
+  if(!resp.ok||d.success!==true||r?.success!==true){const reason=safeError(d.errors?.[0]?.message||r?.error||'');console.log(JSON.stringify({step:i,mode,kind:sql.trim().split(/\s+/).slice(0,2).join(' '),reason,http_status:resp.status,api_error_code:Number.isSafeInteger(d.errors?.[0]?.code)?d.errors[0].code:null,elapsed_ms:Date.now()-t}));throw Error(reason);}
   if(r.meta?.changes>0)throw Error('unexpected_mutation');
   console.log(JSON.stringify({step:i,mode,kind:sql.trim().split(/\s+/).slice(0,2).join(' '),ok:true,elapsed_ms:Date.now()-t}));
   return r.results||[];
