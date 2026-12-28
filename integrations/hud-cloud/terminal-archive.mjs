@@ -26,8 +26,8 @@ async function exactBytes(response,n,max=MAX){
 }
 const encode=bytes=>{let s='';for(let i=0;i<bytes.length;i+=8192)s+=String.fromCharCode(...bytes.subarray(i,i+8192));return btoa(s);};
 const decode=s=>Uint8Array.from(atob(s),x=>x.charCodeAt(0));
-export async function archiveTerminalArtifact(env,now=Date.now(),send=fetch){
- if(!positive(now))return false;
+export async function archiveTerminalArtifact(env,now=Date.now(),send=fetch,taskId=null){
+ if(!positive(now)||taskId!==null&&!ID.test(taskId))return false;
  const db=env.DB;
  const scan=state=>db.prepare("INSERT INTO hud_public_terminal_archive_scan(id,observed_at,state) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET observed_at=excluded.observed_at,state=excluded.state WHERE observed_at<=excluded.observed_at").bind(now,state).run();
  let candidate,claim;
@@ -38,9 +38,9 @@ export async function archiveTerminalArtifact(env,now=Date.now(),send=fetch){
  candidate=await db.prepare(`SELECT t.id,t.operation,t.commit_sha,t.artifact_id,t.artifact_bytes,t.artifact_digest,${profileSql('t')} AS scene_profile
   FROM hud_public_terminal_tasks_v4 t LEFT JOIN hud_public_terminal_archives_v4 a ON a.task_id=t.id
   LEFT JOIN hud_public_terminal_archive_diagnostics_v4 d ON d.task_id=t.id
-  WHERE t.state='complete' AND t.artifact_expires_at>? AND t.artifact_bytes BETWEEN 22 AND CASE WHEN t.operation='blender_studio_scene' THEN ? ELSE 131072 END
+  WHERE t.state='complete' AND (? IS NULL OR t.id=?) AND t.artifact_expires_at>? AND t.artifact_bytes BETWEEN 22 AND CASE WHEN t.operation='blender_studio_scene' THEN ? ELSE 131072 END
    AND (a.task_id IS NULL OR (a.state='pending' AND a.attempts<3 AND (a.next_at<=? OR d.task_id IS NULL AND a.next_at BETWEEN ? AND ?)))
-  ORDER BY t.updated_at,t.id LIMIT 1`).bind(now,BLENDER_MAX,now,now+600000,now+1500000).first();
+  ORDER BY t.updated_at,t.id LIMIT 1`).bind(taskId,taskId,now,BLENDER_MAX,now,now+600000,now+1500000).first();
  if(!candidate||!ID.test(candidate.id||'')||!positive(candidate.artifact_id)||!/^sha256:[a-f0-9]{64}$/.test(candidate.artifact_digest||'')){await scan('no_candidate');return false;}
  const sha=candidate.artifact_digest.slice(7);
  await db.prepare(`INSERT OR IGNORE INTO hud_public_terminal_archives_v4(task_id,artifact_id,sha256,bytes,attempts,next_at,state)
@@ -78,4 +78,20 @@ export async function terminalArchiveFile(db,id,sha){
  try{const bytes=decode(row.content_b64);if(bytes.length!==row.bytes||await digest(bytes)!==sha||!['website_starter_kit','brand_asset_kit','brand_motion_clip','brand_raster_kit','blender_studio_scene'].includes(row.operation))return null;
  return new Response(bytes,{headers:{'Content-Type':'application/zip','Content-Disposition':'attachment; filename="rovor-'+row.operation+'.zip"','X-ROVOR-Artifact-SHA256':sha,'Cache-Control':'private, no-store','Vary':'Authorization, Cookie','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; sandbox",'Cross-Origin-Resource-Policy':'same-origin','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex, nofollow, noarchive'}});
  }catch{return null;}
+}
+
+// Begin the same bounded, digest-checked archive when a signed-in browser
+// discovers a finished Blender job. No new job, model, or second dispatch;
+// periodic maintenance still owns retries and unattended recovery.
+const expeditedArchives=new Set();
+export function deferCompletedBlenderArchive(env,result,now,send,defer){
+ const r=result?.body,id=r?.task_id;
+ if(typeof defer!=='function'||result?.status!==200||r?.operation!=='blender_studio_scene'||
+  !['github_public_terminal','github_employee_terminal'].includes(r.source)||r.state!=='running'||
+  !ID.test(id||'')||!HASH.test(r.artifact_sha256||'')||!positive(r.artifact_bytes)||r.artifact_bytes>BLENDER_MAX||
+  r.archive_url||(r.archive_attempts??0)!==0||expeditedArchives.has(id))return false;
+ expeditedArchives.add(id);
+ const promise=archiveTerminalArtifact(env,now,send,id).catch(()=>false).finally(()=>expeditedArchives.delete(id));
+ try{defer(promise);}catch{}
+ return true;
 }

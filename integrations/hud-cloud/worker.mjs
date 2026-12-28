@@ -6,7 +6,7 @@ import {queueNativePython,readNativePython,claimNativePython,finishNativePython,
 import {queueHostedArtifactDecision} from './hosted-artifact-decision.mjs';
 import {queueNativeTerminal,readNativeTerminal,listNativeTerminal,maintainNativeTerminal} from './native-terminal.mjs';
 import {startPublicTerminalTask,readPublicTerminalTask,listPublicTerminalTasks,maintainPublicTerminalTasks} from './public-terminal.mjs';
-import {archiveTerminalArtifact,terminalArchiveFile} from './terminal-archive.mjs';
+import {archiveTerminalArtifact,terminalArchiveFile,deferCompletedBlenderArchive} from './terminal-archive.mjs';
 import {advanceBusinessQuality} from './business-quality.mjs';
 import {queueNextBusinessProject} from './business-next.mjs';
 import {terminalPreviewFile,terminalPackageFile} from './terminal-preview.mjs';
@@ -1844,7 +1844,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
         if(url.pathname.endsWith('/terminal')){
          result=await listPublicTerminalTasks(env,now);
          if(result.status===200){const native=await listNativeTerminal(env,now,fetcher);const ids=new Set(native.map(x=>x.task_id));result.body.items=[...native,...result.body.items.filter(x=>!ids.has(x.task_id))].slice(0,12);}
-        }else{const id=url.pathname.slice('/api/hud/tools/terminal/'.length);result=await readNativeTerminal(env,id,now,fetcher)||await readPublicTerminalTask(env,id,now,fetcher);}
+        }else{const id=url.pathname.slice('/api/hud/tools/terminal/'.length);result=await readNativeTerminal(env,id,now,fetcher)||await readPublicTerminalTask(env,id,now,fetcher);deferCompletedBlenderArchive(env,result,now,fetcher,defer);}
         return response(result.status,result.body);
       }
       if(request.method!=='POST'||!url.pathname.endsWith('/terminal'))return response(405,{error:'method_not_allowed'});
