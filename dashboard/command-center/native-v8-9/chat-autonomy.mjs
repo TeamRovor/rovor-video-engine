@@ -3,9 +3,15 @@
 const SOURCE=/\b(?:hud|github|repository|source code|interface)\b/i;
 export async function runAutonomyCommand(text,fetcher=fetch){
  const source=SOURCE.test(text),options={method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'}};
- const ready=await fetcher('/api/hud/chat/ready',{...options,body:'{}',signal:AbortSignal.timeout(8000)});
- if(!ready.ok)return {error:'Use your existing signed-in HUD access.'};
- const r=await fetcher('/api/hud/chat/evolve',{...options,cache:'no-store',body:JSON.stringify({confirm:source?'continue_public_hud_improvements_v1':'continue_public_business_work_v1'}),signal:AbortSignal.timeout(30000)}),d=await r.json();
+ const submit=()=>fetcher('/api/hud/chat/evolve',{...options,cache:'no-store',body:JSON.stringify({confirm:source?'continue_public_hud_improvements_v1':'continue_public_business_work_v1'}),signal:AbortSignal.timeout(30000)});
+ let r=await submit(),d=await r.json();
+ // Existing signed-in chat sessions need one request. Only a definitive
+ // missing-session rejection occurs before execution and permits renewal.
+ if(r.status===403&&d.error==='chat_session_required'){
+  const ready=await fetcher('/api/hud/chat/ready',{...options,body:'{"workspace_action":true}',signal:AbortSignal.timeout(8000)});
+  if(!ready.ok||(await ready.json()).workspace_ready!==true)return {error:'I couldn’t verify your workspace session.'};
+  r=await submit();d=await r.json();
+ }
  if(!r.ok)return {error:d.error==='workforce_stopped'?'STOP is active. Type Start workforce to resume authorized work.':d.error==='standing_authorization_inactive'?'The recurring work window is inactive.':'Autonomous work was not confirmed. Your instruction is preserved.'};
  if(d.inference_started!==false||d.mac_required!==false)throw Error('autonomy_unconfirmed');
  if(source){
@@ -64,10 +70,11 @@ export async function runAutonomyCommand(text,fetcher=fetch){
  if(d.client_operations_adoption==='not_created')details.push('The client project admission did not produce a saved record.');
  if(d.client_operations_state==='result_needs_completion')details.push('The client file failed verification. Internal correction is needed before delivery.');
  if(errors.length)details.push('Could not verify '+errors.map(e=>diagnosticNames[e]).join(', ')+'.');
- const ownerText=activity&&stats.executing>0
-  ?'The workforce has '+amount(stats.executing,'assignment','assignments')+' in progress. Walter will choose the next useful work.'
-  :activity&&stats.queued>0?'Walter has '+amount(stats.queued,'assignment','assignments')+' queued. Nothing is running yet; the workforce must resolve that without another instruction.'
-  :activity&&stats.uncertain>0?'No assignment is confirmed running. Walter is responsible for recovery.'
+ const wc=d.work_counts,actual=wc&&[wc.executing,wc.queued,wc.uncertain].every(n=>Number.isSafeInteger(n)&&n>=0)?wc:activity?stats:null;
+ const ownerText=actual&&actual.executing>0
+  ?'The workforce has '+amount(actual.executing,'assignment','assignments')+' in progress. Walter will choose the next useful work.'
+  :actual&&actual.queued>0?'Walter has '+amount(actual.queued,'assignment','assignments')+' queued. Nothing is running yet; the workforce must resolve that without another instruction.'
+  :actual&&actual.uncertain>0?'No assignment is confirmed running. Walter is responsible for recovery.'
   :d.state==='already_working'?'The workforce has active work. Walter will choose the next assignment.'
   :d.state==='queued'||d.state==='waiting_capacity'?'The next assignment is queued. Walter is responsible for getting it started.'
   :d.state==='project_created'?'A project was saved. Walter is responsible for selecting its next task.'
