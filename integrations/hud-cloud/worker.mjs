@@ -1224,7 +1224,8 @@ async function dispatchHostedDecision(env,action,session,now,fetcher=fetch){
  if(![200,201,202].includes(r.status)||d.state==='blocked')return failure(d.error||d.error_code);
  const job=safeId(d.job_id||d.id),employee=/^(Walter|Mike|Jane|Jesse|Gale|Gus|Saul|Hank)$/.test(d.employee||'')?d.employee:null,queued=d.state==='queued'||d.queued===true;
  const request=safeId(d.request_id);
- return {text:queued?(employee?employee+' has the assignment queued.':'The authorized assignment is queued.'):(employee?employee+' has the work request.':'The authorized work request is saved.')+' '+(d.state==='running'?'Execution is in progress.':'Waiting for the existing execution slot.'),state:queued?'queued':d.state==='running'?'running':'waiting',...(job?{job_id:job}:{}),...(request?{request_id:request}:{})};
+ const scope=action.kind==='repair_hud'&&/^Fix the public website:/i.test(action.text||'')?'public website repair':d.files===2?'coordinated two-file HUD repair':'assignment';
+ return {text:queued?(employee?employee+' has the '+scope+' queued.':'The authorized '+scope+' is queued.'):(employee?employee+' has the '+scope+' request.':'The authorized '+scope+' request is saved.')+' '+(d.state==='running'?'Execution is in progress.':'Waiting for the existing execution slot.'),state:queued?'queued':d.state==='running'?'running':'waiting',...(job?{job_id:job}:{}),...(request?{request_id:request}:{})};
 }
 export async function handle(request, env, now = Date.now(), fetcher = fetch, artworkWait = ms => new Promise(resolve => setTimeout(resolve,ms)), defer = null) {
   const url = new URL(request.url);

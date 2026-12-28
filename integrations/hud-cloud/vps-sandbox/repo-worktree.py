@@ -11,7 +11,8 @@ from pathlib import Path
 FORMAT = "rovor.repo_worktree.v1"
 SHA = re.compile(r"^[a-f0-9]{40}$")
 HASH = re.compile(r"^[a-f0-9]{64}$")
-PATH = re.compile(r"^(?:dashboard/command-center/native-v8-9/(?:hud-chat\.js|operator-workspace\.mjs|workforce-job-detail\.mjs|hud-mobile\.css|workload-popup\.css|operator-workspace\.css)|(?:architecture|business|design)/[A-Za-z0-9_./-]+\.md|evan-engine/[A-Za-z0-9_./-]+\.(?:py|mjs|js|ts|md))$")
+WEBSITE_ROOT = 'website/public/index.html'
+PATH = re.compile(r"^(?:website/public/index\.html|dashboard/command-center/native-v8-9/(?:hud-chat\.js|operator-workspace\.mjs|workforce-job-detail\.mjs|hud-mobile\.css|workload-popup\.css|operator-workspace\.css)|(?:architecture|business|design)/[A-Za-z0-9_./-]+\.md|evan-engine/[A-Za-z0-9_./-]+\.(?:py|mjs|js|ts|md))$")
 def blob(data):
     return hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
 
@@ -19,8 +20,10 @@ def text(value, cap):
     return isinstance(value, str) and 0 < len(value.encode("utf-8")) <= cap and "\0" not in value
 
 def worktree(request):
-    if set(request) != {"format", "job_id", "base_commit", "files"} or request["format"] != FORMAT or not HASH.fullmatch(request["job_id"]) or not SHA.fullmatch(request["base_commit"]) or not isinstance(request["files"], list) or len(request["files"]) != 2:
+    if set(request) != {"format", "job_id", "base_commit", "files"} or request["format"] != FORMAT or not HASH.fullmatch(request["job_id"]) or not SHA.fullmatch(request["base_commit"]) or not isinstance(request["files"], list) or len(request["files"]) not in (1,2):
         raise ValueError("scope")
+    if len(request['files']) == 1 and request['files'][0].get('path') != WEBSITE_ROOT or len(request['files']) == 2 and any(f.get('path') == WEBSITE_ROOT for f in request['files']):
+        raise ValueError('scope')
     seen = set()
     changes = []
     with tempfile.TemporaryDirectory(prefix="repo-", dir="/tmp") as directory:
