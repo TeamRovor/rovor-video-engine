@@ -1231,8 +1231,8 @@ async function main(){
     assert(await evaluate(`return !document.querySelector('.rw [data-view-section=work] a[href="/workforce-review.html"]')`));
     if(width===320){
       const before=canonicalSubmissions;
-      assert(await evaluate('return !document.querySelector("[data-assignment-preview]")&&!document.querySelector("[data-view-section=work]").textContent.includes("Assignments awaiting approval")&&document.querySelector("[data-view-section=work]").textContent.includes("Workforce instructions")'));
-      await evaluate('[...document.querySelectorAll("[data-view-section=work] button")].find(b=>b.textContent==="Describe work in chat").click();return true');
+      assert(await evaluate('return !document.querySelector("[data-assignment-preview]")&&!document.querySelector("[data-view-section=work]").textContent.includes("Assignments awaiting approval")&&document.querySelector("[data-view-section=work]").textContent.includes("Autonomous assignments")'));
+      await evaluate('[...document.querySelectorAll("[data-view-section=work] button")].find(b=>b.textContent==="Redirect priorities in chat").click();return true');
       await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="ai"&&!document.querySelector(".rw-assign-dialog")?.open'),'Workforce directly opens natural composer');
       assert.equal(canonicalSubmissions,before);assert.equal(submits,0);
       await evaluate('const box=document.querySelector("#rvc form textarea");box.value="";box.dispatchEvent(new Event("input"));window.ROVOR_OPERATOR_WORKSPACE.navigate("work");return true');

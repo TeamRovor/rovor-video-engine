@@ -243,8 +243,8 @@ export function workforceNext(model){
  if(!model.attempts?.providerLimited&&model.attempts?.priorityReserve&&model.attempts.priorityQueued===0&&Number.isSafeInteger(model.attempts.backgroundNextAt))
   return {title:'Routine work waiting for its next slot',detail:'Background capacity renews '+time(model.attempts.backgroundNextAt)+'. The worker is connected; '+(model.attempts.limit-model.attempts.used)+' attempts remain reserved for explicitly requested work and source repairs, subject to free-route checks.',action:'Open Ask ROVOR',href:'#workspace=ai'};
  if(model.queued>0){const first=model.queuedJobs?.[0];return {title:'Tasks queued',detail:first?first.employee+' · '+first.title+(model.queuedJobs.length>1?' · '+(model.queuedJobs.length-1)+' more queued jobs':'')+'. Waiting for the worker and free-route checks.':'Waiting for the worker and provider admission checks.',action:'Inspect queue'};}
- if(model.reviews>0)return {title:'Results ready for review',detail:'Actual results are available to inspect. Give new public-safe instructions in Ask ROVOR; intake still checks authorization and capacity.',action:reviewAction};
- return {title:'No tasks running',detail:'Workforce authorized, no tasks queued. Describe an outcome in Ask ROVOR; free-route checks apply.',action:'Open Ask ROVOR',href:'#workspace=ai'};
+ if(model.reviews>0)return {title:'Results ready for review',detail:'Actual results are available. Walter handles review and uses accepted work to choose the next assignment.',action:reviewAction};
+ return {title:'No tasks running',detail:'Workforce authorized, no tasks queued. Walter is responsible for finding the next useful assignment; no owner action is needed.',action:'Open Ask ROVOR',href:'#workspace=ai'};
 }
 /** Match the authoritative owner endpoint and independent D1 readback. */
 // The owner sees real status and finished deliverables, never the internal
@@ -255,7 +255,7 @@ export function ownerWorkforceNext(model){
  if(!model)return {...n,...work};
  if(model.unknownJobs?.length)return {title:'Execution outcome unconfirmed',detail:'The existing attempt is preserved. No result or retry is assumed; internal recovery is a workforce responsibility.',...work};
  if(n.title==='Review queue full')return {title:'Internal quality checks waiting',detail:'The recorded internal review capacity is full. The workforce must resolve it; no owner code review is requested.',...work};
- if(n.title==='Results ready for review')return {title:'Results recorded',detail:'Walter handles technical review and corrections. Browse verified deliverables when available, or describe the next outcome.',action:'Open files',href:'#workspace=files'};
+ if(n.title==='Results ready for review')return {title:'Results recorded',detail:'Walter handles technical review, corrections and next-work selection. Browse verified deliverables when available.',action:'Open files',href:'#workspace=files'};
  if(n.action==='Open START / STOP'||/^Review [0-9]+ results?$/.test(n.action))return {...n,detail:model.enabled?'Technical decisions stay with the workforce.':'STOP is active. Check the existing authorization status and controls.',...work};
  if(n.title==='Reviewed source waiting for publication')return {title:'Change awaiting publication',detail:'The workforce handles the remaining checks. Live publication has not yet been verified.'+(Number.isSafeInteger(model.nativeWriter?.next_at)?' The next available writer slot is '+time(model.nativeWriter.next_at)+'.':'')+'',...work};
  return {...n,...(n.href?.startsWith('#workspace=')?{}:work)};
@@ -318,4 +318,4 @@ export function mountChatActions({doc,win,root,make,button,time,readWorkforce,re
  return {chatAction,destroy:()=>reportRead?.abort()};
 }
 
-export function workforceAutonomyText(ledger,next=workforceNext(ledger)){return !ledger?'Current worker state unavailable. No activity is assumed.':!ledger.enabled?'STOP is active. You can draft instructions, but work cannot be queued until dispatch is authorized.':ledger.recurring!==true?'Dispatch is enabled, but current recurring authorization is not confirmed.':ledger.running>0||ledger.queued>0?next.detail:(ledger.sourceWaiting>0||ledger.typedWaiting>0)?next.detail:ledger.contact==='fresh'?'Recurring work is authorized and worker contact is current. No task is currently recorded in flight.':'Recurring work is authorized; current worker contact is not confirmed.';}
+export function workforceAutonomyText(ledger,next=workforceNext(ledger)){return !ledger?'Current worker state unavailable. No activity is assumed.':!ledger.enabled?'STOP is active. You can draft instructions, but work cannot be queued until dispatch is authorized.':ledger.recurring!==true?'Dispatch is enabled, but current recurring authorization is not confirmed.':ledger.running>0||ledger.queued>0?next.detail:(ledger.sourceWaiting>0||ledger.typedWaiting>0)?next.detail:ledger.contact==='fresh'?'Recurring work is authorized and worker contact is current. No task is recorded in flight; the workforce must select its next objective, not ask you for a job.':'Recurring work is authorized; current worker contact is not confirmed.';}
