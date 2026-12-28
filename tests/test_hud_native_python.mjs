@@ -43,7 +43,7 @@ async function actualModelReceipt(s,q,source=code,kind='csv'){
 }
 test('actual native code call transport, strict argument validation and no alternate route or cost',()=>{
  const q=prepareNativePythonRequest({id:'gc-native-python-'+'a'.repeat(32),prompt:nativePythonPrompt('csv',body.brief)},route);
- assert.equal(q.request.tool_choice,'required');assert.equal(q.request.tools.length,1);assert.equal(q.request.tools[0].function.name,'run_python_artifact');assert.deepEqual(q.request.tools[0].function.parameters.properties.artifact_type.enum,['csv']);
+ assert.deepEqual(q.request.tool_choice,{type:'function',function:{name:'run_python_artifact'}});assert.equal(q.request.tools.length,1);assert.equal(q.request.tools[0].function.name,'run_python_artifact');assert.deepEqual(q.request.tools[0].function.parameters.properties.artifact_type.enum,['csv']);
  assert.equal(nativePythonReceipt(native(),'csv').arguments.code,code);
  assert.equal(prepareNativePythonRequest({id:'gc-native-python-'+'a'.repeat(32),prompt:nativePythonPrompt('csv',body.brief)},{...route,provider:'other'}),null);
  for(const args of ['{"artifact_type":"csv","code":"print(1)","code":"print(2)"}','{"artifact_type":"html","code":"print(2)"}','{"artifact_type":"csv","code":"print(2)","path":"private"}']){
@@ -55,6 +55,30 @@ test('actual native code call transport, strict argument validation and no alter
  const oversized=native('x'.repeat(8193));assert.equal(nativePythonReceiptProblem(oversized,'csv'),'code_bounds');
  assert.equal(nativePythonReceiptProblem(native(),'csv'),null);
  const paid=new Headers(hdr);paid.set('X-OmniRoute-Response-Cost','0.0001');assert.equal(completionReceipt(native(),paid,route,q.mode).state,'failed');
+});
+test('native response accepts standard equivalent JSON escaping without allowing duplicates, wrong tools or altered code',()=>{
+ const original="print('a/b')";
+ const doc=native(original);
+ doc.choices[0].message.tool_calls[0].function.arguments='{"\\u0061rtifact_type":"c\\u0073v","code":"\\u0070rint(\'a\\/b\')"}';
+ const normalized=nativePythonReceipt(doc,'csv');
+ assert.equal(normalized.arguments.code,original);
+ assert.deepEqual(normalized,nativePythonReceipt(native(original),'csv'));
+ assert.equal(nativePythonReceiptProblem(doc,'csv'),null);
+ const receipt=completionReceipt(doc,hdr,route,{kind:'native_python',artifact_type:'csv'});
+ assert.equal(receipt.state,'complete');assert.equal(JSON.parse(receipt.output).arguments.code,original);
+ for(const args of [
+  '{"code":"print(1)","code":"print(2)","artifact_type":"csv"}',
+  '{"code":"print(1)","\\u0063ode":"print(2)","artifact_type":"csv"}',
+  '{"artifact_type":"csv","code":"print(2)","\\u0061rtifact_type":"csv"}'
+ ]){
+  const d=native();d.choices[0].message.tool_calls[0].function.arguments=args;
+  assert.equal(nativePythonReceiptProblem(d,'csv'),'argument_encoding');assert.equal(nativePythonReceipt(d,'csv'),null);
+ }
+ for(const [field,val,reason] of [['id','bad id','tool_id'],['type','other','tool_type']]){
+  const d=native();d.choices[0].message.tool_calls[0][field]=val;assert.equal(nativePythonReceiptProblem(d,'csv'),reason);
+ }
+ const wrong=native();wrong.choices[0].message.tool_calls[0].function.name='not_the_tool';assert.equal(nativePythonReceiptProblem(wrong,'csv'),'tool_name');
+ const multiple=native();multiple.choices[0].message.tool_calls.push(multiple.choices[0].message.tool_calls[0]);assert.equal(nativePythonReceiptProblem(multiple,'csv'),'tool_count');
 });
 test('same singleton performs one already authorized native Python execution stage; exact file is linked to project and Files',async()=>{
  const s=fixture();
