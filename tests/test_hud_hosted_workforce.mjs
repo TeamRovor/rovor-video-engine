@@ -1108,6 +1108,70 @@ test('Kilo uses one anonymous exact public objective route, never private chat o
  const atlas=hostedAdmissionEvidence(summary.body,NOW+24);assert(atlas);assert.equal(providerCards(null,atlas,NOW+24).rows.find(r=>r.provider==='kilo').workforceOnly,true);
 });
 
+test('Requesty exact singleton admission, public objective, STOP, explicit receipt and HUD readback',async()=>{
+ const {REQUESTY_ROUTE,REQUESTY_MODEL,REQUESTY_PROVIDER,REQUESTY_EVIDENCE,prepareRequesty,activateRequesty,requestyCompletionReceipt,requestyPolicy}=await import('../integrations/hud-cloud/hosted-requesty-free.mjs');
+ const {verifiedHostedChatRoutes,hostedRouteAdmissionSummary}=await import('../integrations/hud-cloud/hosted-workforce.mjs');
+ const f=objectiveFixture(),d=f.sqlite;
+ const conn='requesty-fixture',marker='f'.repeat(64),key_id='requesty-singleton';
+ Object.assign(f.env,{ROVOR_REQUESTY_FREE_ENABLED:'1',ROVOR_REQUESTY_ACCOUNT_ATTESTATION:REQUESTY_EVIDENCE,ROVOR_REQUESTY_CONNECTION_ID:conn,ROVOR_REQUESTY_BINDING_SHA256:marker});
+ const p={route:REQUESTY_ROUTE,connection_id:conn,connection_key_marker_sha256:marker,evidence:REQUESTY_EVIDENCE,connection_enabled:true,exact_account_catalog:true,inference_sent:false,observed_at:NOW};
+ const catalog={object:'list',data:[{id:REQUESTY_MODEL,api:'chat',pricing:[{prompt_tokens_threshold:0,input_price:0,output_price:0}]}]};
+ assert.equal((await prepareRequesty(f.env,p,NOW,async()=>Response.json(catalog))).status,200);
+ assert.deepEqual(await requestyPolicy(f.env,NOW),[],'not active until singleton readback');
+ assert.equal((await activateRequesty(f.env,{...p,verified_at:NOW,key_id,restricted_key_verified:true},NOW)).status,200);
+ const proof={route:REQUESTY_ROUTE,connection_id:conn,connection_key_marker_sha256:marker,observed_at:NOW,evidence:REQUESTY_EVIDENCE,exact_account_catalog:true,raw_zero_pricing:true,key_id};
+ assert.deepEqual(await verifiedHostedChatRoutes(f.env,[proof],NOW),[]);
+ const ordinary=await f.enqueue(3);
+ assert.equal((await claimObjective(f.env,{proofs:[proof]},NOW)).body.job,null,'ordinary cannot use Requesty');
+ d.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed',finished_at=? WHERE id=?").run(NOW,ordinary);
+ assert.equal((await maintainObjectiveWork(f.env,NOW,24,f.send)).queued,true);
+ const c=(await claimObjective(f.env,{proofs:[proof]},NOW+20)).body.job;assert(c);assert.equal(c.route.provider,REQUESTY_PROVIDER);
+ const auth=await authorizeObjective(f.env,{job_id:c.id,lease_token:c.lease_token,proof},NOW+21);assert.equal(auth.body.authorized,true);
+ const response={id:'rqsty-cmpl-fixture',object:'chat.completion',model:REQUESTY_MODEL,choices:[{finish_reason:'stop',message:{role:'assistant',content:'Actual public FAQ draft.'}}],usage:{prompt_tokens:123,completion_tokens:47,total_tokens:170,cost:0}};
+ const headers=new Headers({'X-OmniRoute-Provider':REQUESTY_PROVIDER,'X-OmniRoute-Model':REQUESTY_MODEL,'X-OmniRoute-Response-Cost':'0.0000000000','X-OmniRoute-Cache':'MISS','X-OmniRoute-Request-Id':'request-fixture','X-OmniRoute-Tokens-In':'123','X-OmniRoute-Tokens-Out':'47'});
+ const result=await requestyCompletionReceipt(response,headers,{...c.route,connection_id:conn},NOW+22);assert(result);assert.equal(result.cost_usd,0);
+ const done=await finishObjective(f.env,{job_id:c.id,lease_token:c.lease_token,...result},NOW+23);assert.equal(done.body.accepted,true);
+ assert.equal((await objectiveWorkStatus(f.DB)).last_assignment.positive_zero_cost_receipt,true);
+ const summary=await hostedRouteAdmissionSummary(f.env,NOW+24);
+ const row=summary.body.providers.find(r=>r.provider==='requesty');assert.equal(row.output_count_30d,1);assert.equal(row.workforce_only,true);
+ const {hostedAdmissionEvidence,providerCards}=await import('../dashboard/command-center/native-v8-9/mission-atlas.mjs');
+ const atlas=hostedAdmissionEvidence(summary.body,NOW+24);assert(atlas);assert.equal(providerCards(null,atlas,NOW+24).rows.find(r=>r.provider==='requesty').workforceOnly,true);
+ await control(f.DB,false,null,NOW+25);
+ assert.equal((await prepareRequesty(f.env,{...p,observed_at:NOW+25},NOW+25,async()=>Response.json(catalog))).status,200);
+ assert.notEqual((await activateRequesty(f.env,{...p,verified_at:NOW+25,key_id,restricted_key_verified:true},NOW+25)).status,200,'STOP blocks activation');
+});
+test('Requesty pause or singleton-key change at D1 batch boundary denies dispatch and cleans markers',async()=>{
+ const {REQUESTY_ROUTE,REQUESTY_MODEL,REQUESTY_EVIDENCE,prepareRequesty,activateRequesty}=await import('../integrations/hud-cloud/hosted-requesty-free.mjs');
+ for(const phase of ['claim','authorize']){
+  const f=objectiveFixture(),d=f.sqlite,conn='requesty-boundary-fixture',marker='f'.repeat(64),key_id='singleton-before-race';
+  Object.assign(f.env,{ROVOR_REQUESTY_FREE_ENABLED:'1',ROVOR_REQUESTY_ACCOUNT_ATTESTATION:REQUESTY_EVIDENCE,ROVOR_REQUESTY_CONNECTION_ID:conn,ROVOR_REQUESTY_BINDING_SHA256:marker});
+  const binding={route:REQUESTY_ROUTE,connection_id:conn,connection_key_marker_sha256:marker,evidence:REQUESTY_EVIDENCE,connection_enabled:true,exact_account_catalog:true,inference_sent:false,observed_at:NOW};
+  const catalog={object:'list',data:[{id:REQUESTY_MODEL,api:'chat',pricing:[{prompt_tokens_threshold:0,input_price:0,output_price:0}]}]};
+  assert.equal((await prepareRequesty(f.env,binding,NOW,async()=>Response.json(catalog))).status,200);
+  assert.equal((await activateRequesty(f.env,{...binding,verified_at:NOW,key_id,restricted_key_verified:true},NOW)).status,200);
+  const proof={...binding,key_id,raw_zero_pricing:true};
+  assert.equal((await maintainObjectiveWork(f.env,NOW,24,f.send)).queued,true);
+  const claimed=phase==='authorize'?(await claimObjective(f.env,{proofs:[proof]},NOW+1)).body.job:null;
+  const original=f.DB.batch.bind(f.DB);let intercepted=false;
+  f.DB.batch=async stmts=>{
+   f.DB.batch=original;intercepted=true;
+   if(phase==='claim')d.prepare("INSERT INTO hud_hosted_requesty_pause VALUES('requesty',?)").run(NOW+2);
+   else d.prepare("UPDATE hud_hosted_requesty_binding SET key_id='replacement-singleton' WHERE id=1").run();
+   return original(stmts);
+  };
+  if(phase==='claim'){
+   assert.equal((await claimObjective(f.env,{proofs:[proof]},NOW+2)).body.job,null);
+   assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_claims').get().n,0);
+  }else{
+   assert(claimed);
+   assert.equal((await authorizeObjective(f.env,{job_id:claimed.id,lease_token:claimed.lease_token,proof},NOW+2)).body.authorized,false);
+   assert.equal(d.prepare('SELECT authorized_at FROM hud_hosted_workforce_claims').get().authorized_at,null);
+  }
+  assert.equal(intercepted,true);
+  assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_batch_checks').get().n,0);
+ }
+});
+
 test('exact owner-scoped source reviewer consumes the same priority reserve, not a background slot',async()=>{
  const {attemptCount,backgroundEvents}=await import('../integrations/hud-cloud/attempt-budget.mjs');
  const {hostedPriorityJob}=await import('../integrations/hud-cloud/approved-workforce.mjs');
