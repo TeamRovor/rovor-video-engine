@@ -712,6 +712,7 @@ async function main(){
       await evaluate('const p=document.querySelector("#rvc input[type=file]"),d=new DataTransfer();d.items.add(new File([Uint8Array.from(atob('+JSON.stringify(fixtureJpeg.toString('base64'))+'),x=>x.charCodeAt(0))],"sample.jpg",{type:"image/jpeg"}));p.files=d.files;p.dispatchEvent(new Event("change"));return true');
       await waitFor(()=>evaluate('const card=document.querySelector("#rvc .ask-image-preview");return !card.hidden&&card.textContent.includes("64 × 64")&&card.textContent.includes("Gemini vision only")'),'actual locally prepared JPEG and exact route disclosure');
       assert.equal(await evaluate('const card=document.querySelector("#rvc .ask-image-preview");return card.querySelector("canvas").width'),64);
+      assert(await evaluate('const card=document.querySelector("#rvc .ask-image-preview");return !card.querySelector("input[type=checkbox]").checked&&card.textContent.includes("human review")&&card.textContent.includes("public-safe")'));
       await evaluate('document.querySelector("#rvc .ask-image-preview button").click();return true');
       assert(await evaluate('return document.querySelector("#rvc .ask-image-preview").hidden'));
     }

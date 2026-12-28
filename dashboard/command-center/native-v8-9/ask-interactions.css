@@ -103,9 +103,12 @@ body.rw-active #rvc[data-workspace=true] footer .ask-tools button.ask-image{
  background:#162b44!important;border:1px solid #8dd2ff45!important;
 }
 body.rw-active #rvc[data-workspace=true] footer .ask-image-preview:not([hidden]){
- display:flex;align-items:center;gap:10px;max-width:760px;margin:4px auto;
+ display:grid;grid-template-columns:48px minmax(0,1fr) auto;align-items:center;gap:6px 10px;max-width:760px;margin:4px auto;
  padding:6px 10px;background:#14243a;border-radius:14px;font:13px/1.35 system-ui;color:#d0e4f8;
 }
+body.rw-active #rvc .ask-image-preview .ask-image-consent{grid-column:1/-1;grid-row:2;display:flex;align-items:center;gap:8px;min-height:32px}
+body.rw-active #rvc .ask-image-preview .ask-image-consent input{width:20px;height:20px;flex:none}
+body.rw-active #rvc .ask-image-preview>button{grid-column:3;grid-row:1}
 body.rw-active #rvc .ask-image-preview canvas{width:48px;height:48px;object-fit:contain}
 body.rw-active #rvc .ask-image-preview[hidden]{display:none!important}
 
