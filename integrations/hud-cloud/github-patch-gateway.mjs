@@ -382,8 +382,10 @@ export async function githubPatchStatus(env){
  try{
   const rows=await env.DB.prepare(`SELECT p.job_id,p.output_sha256,p.base_commit,p.path,p.branch,p.authorized_at,
    p.expires_at,p.started_at,p.finished_at,p.state,p.error_code,p.commit_sha,p.pr_number,
-   r.commit_sha AS applied_commit,r.observed_at AS applied_at
+   r.commit_sha AS applied_commit,r.observed_at AS applied_at,o.merge_sha AS observed_merge_sha,o.deployed_at AS observed_deployed_at,
+   CASE WHEN p.path='website/public/index.html' THEN 'public_website' WHEN p.path LIKE 'dashboard/command-center/native-v8-9/%' THEN 'private_hud' ELSE NULL END AS deployment_target
    FROM hud_github_patch_jobs p LEFT JOIN hud_github_patch_applied_sources r ON r.job_id=p.job_id AND r.output_sha256=p.output_sha256
+   LEFT JOIN hud_github_direct_release_observations o ON o.job_id=p.job_id AND o.head_sha=p.commit_sha AND o.pr_number=p.pr_number
    ORDER BY p.authorized_at DESC LIMIT 30`).bind().all();
   return {source:'rovor_independent_github_patch',configured:cfg.configured,readiness,
    write_scope_verified_at:verifiedAt,
@@ -1367,6 +1369,7 @@ export async function githubPatchTick(env,now=Date.now(),send=fetch){
   try{await maintainMultiPatchDrafts(env,now);}catch{console.warn('repo_worktree_draft_maintenance_failed');}
   try{await maintainFunctionalDraft(env,now,send);}catch{console.warn('functional_draft_maintenance_failed');}
   try{await observeDirectCodeReleases(env,now,send);}catch{console.warn('direct_release_observation_failed');}
+  try{await releaseScopedWorktreeDraft(env,now,send);}catch{console.warn('scoped_worktree_release_unconfirmed');}
  }
  if(pathPolicy(env).some(cssPath)&&await bootstrapMode(db)){
   try{if(pathPolicy(env).includes(MOBILE)){await maintainStandingHeaderApplied(env,now,send);await maintainStandingDrawerApplied(env,now,send);await maintainStandingFootnoteApplied(env,now,send);await maintainMobileDraft(env,now,send);}}catch{console.warn('mobile_draft_maintenance_failed');}
@@ -2251,7 +2254,8 @@ export async function maintainNativeDraft(env,now=Date.now(),send=fetch){
 }
 const PRIVATE_HUD_CHECK_ID=398705089;
 const NATIVE_REQUIRED_PR_CHECKS=[PRIVATE_HUD_CHECK_ID,393717671,393727147];
-function nativeReleaseCheck(runs,head,event,branch=null){
+const PUBLIC_WEBSITE_CHECK_ID=471142205;
+function nativeReleaseCheck(runs,head,event,branch=null,required=NATIVE_REQUIRED_PR_CHECKS,protectedId=PRIVATE_HUD_CHECK_ID){
  if(!runs||!Number.isSafeInteger(runs.total_count)||runs.total_count<1||runs.total_count>25||
     !Array.isArray(runs.workflow_runs)||runs.workflow_runs.length!==runs.total_count)return null;
  const rows=runs.workflow_runs;
@@ -2265,8 +2269,8 @@ function nativeReleaseCheck(runs,head,event,branch=null){
  for(const r of rows){const prev=latest.get(r.workflow_id);if(!prev||r.id>prev.id)latest.set(r.workflow_id,r);}
  const current=[...latest.values()];
  if(current.some(r=>r.status!=='completed'||r.conclusion!=='success'))return null;
- if(event==='pull_request'&&NATIVE_REQUIRED_PR_CHECKS.some(id=>!latest.has(id)))return null;
- const protectedRun=latest.get(PRIVATE_HUD_CHECK_ID);
+ if(event==='pull_request'&&required.some(id=>!latest.has(id)))return null;
+ const protectedRun=latest.get(protectedId);
  return protectedRun||null;
 }
 // Observe a genuine independent GitHub release of a user-requested public
@@ -2280,6 +2284,115 @@ export async function verifiedWebsiteRelease(merged,change,send=fetch){
  const marker=await bounded(response,1024);
  return exact(marker,'bytes,commit,root_blob_sha,root_sha256,source')&&marker.source==='rovor_netlify_public_website'&&marker.commit===merged&&marker.root_blob_sha===change.new_blob_sha&&marker.root_sha256===change.sha256&&Number.isSafeInteger(marker.bytes)&&marker.bytes>0&&marker.bytes<=300000;
  }catch{return false;}
+}
+// Publish only a previously owner-directed, independently reviewed and
+// actually executed isolated worktree. Do not accept generic source worktrees,
+// unrelated main advances, rebases, or unobserved external writes.
+export async function releaseScopedWorktreeDraft(env,now=Date.now(),send=fetch){
+ const db=env.DB;
+ if(!ready(env)||!await bootstrapMode(db)||!await gate(db))return {state:'disabled_or_stopped'};
+ const series=await db.prepare('SELECT active,source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1').first();
+ if(!validDirectRequestSeries(series,now))return {state:'standing_inactive'};
+ if(await db.prepare("SELECT job_id FROM hud_github_native_releases WHERE state IN ('claimed','uncertain') LIMIT 1").first())return {state:'release_reconciliation_required'};
+ if(await db.prepare("SELECT r.job_id FROM hud_github_native_releases r JOIN hud_repo_worktrees w ON w.job_id=r.job_id WHERE r.state='merged' AND r.deployed_at IS NULL LIMIT 1").first())return {state:'scoped_release_pending_publication'};
+ if(await db.prepare("SELECT job_id FROM hud_github_patch_jobs WHERE state IN ('running','uncertain') LIMIT 1").first())return {state:'writer_busy_or_uncertain'};
+ const rows=(await db.prepare(`SELECT p.*,d.id AS request_id,d.target,d.request_text,r.series_approved_at,r.scope_json,r.expected_json,r.result_json
+  FROM hud_github_patch_jobs p JOIN hud_repo_worktrees r ON r.job_id=p.job_id
+  JOIN hud_direct_source_requests d ON d.job_id=p.job_id
+  JOIN hud_cloud_workforce_jobs j ON j.id=p.job_id AND j.output_sha256=p.output_sha256
+  WHERE p.state='opened' AND p.expires_at>? AND r.state='complete' AND r.expires_at>? AND r.series_approved_at=?
+   AND d.state='queued' AND d.expires_at>? AND d.series_approved_at=r.series_approved_at
+   AND (d.target='multi_worktree_v1' OR d.target LIKE 'website_root:%') AND j.state='needs_review' AND j.human_review<>'failed'
+   AND NOT EXISTS(SELECT 1 FROM hud_github_native_releases n WHERE n.job_id=p.job_id)
+   AND NOT EXISTS(SELECT 1 FROM hud_github_direct_release_observations o WHERE o.job_id=p.job_id)
+  ORDER BY p.finished_at LIMIT 8`).bind(now,now,series.approved_at,now).all()).results||[];
+ if(!rows.length)return {state:'no_scoped_release_ready'};
+ let row=null,claimed=false,wrote=false,mergeSha=null;
+ try{
+  const read=client(await mintGithubReadToken(env,now,send),send),ref=await read('/git/ref/heads/main'),base=ref.object?.sha;
+  if(!SHA.test(base||''))return {state:'source_changed'};
+  row=rows.find(x=>x.base_commit===base&&SHA.test(x.commit_sha||'')&&Number.isSafeInteger(x.pr_number)&&x.pr_number>0);
+  if(!row)return {state:'source_changed'};
+  const job=await reviewedJob(db,row.job_id,row.output_sha256,env,now),scoped=await multiSelect(db,row.job_id);
+  if(job.human_review==='failed'||scoped?.state!=='complete'||row.branch!=='rovor/patch-'+(await digest(row.job_id)).slice(0,24))return {state:'scoped_release_proof_invalid'};
+  const scopes=multiScopeList(scoped),proposal=multiProposal(job.output,job.source_commit,env,scoped),website=row.target.startsWith('website_root:');
+  const pkt=JSON.parse((await db.prepare('SELECT prompt FROM hud_cloud_workforce_jobs WHERE id=?').bind(job.id).first()).prompt.split('\n').at(-1));
+  if(pkt.objective!==row.request_text||job.source_commit!==base||proposal.base_commit!==base||row.path!==scopes[0].path)return {state:'source_changed'};
+  if(website){
+   const target=websiteRepairTarget(row.request_text);
+   if(!target||row.target!=='website_root:'+target.id||scopes.length!==1||scopes[0].path!==WEBSITE_ROOT_PATH||scopes[0].target_id!==target.id)return {state:'scoped_release_proof_invalid'};
+  }else{
+   const parts=directCoordinatedHudParts(row.request_text);
+   if(row.target!=='multi_worktree_v1'||parts?.length!==2||!scopes.every((x,i)=>HUD_BROWSER_PATHS.has(x.path)&&parts[i].target.path===x.path&&targetAllowed(env,parts[i].target)))return {state:'scoped_release_proof_invalid'};
+  }
+  const expected=JSON.parse(row.expected_json),receipt=JSON.parse(row.result_json);
+  if(!sameWorktreeReceipt(receipt,expected)||receipt.job_id!==await digest(row.job_id)||receipt.base_commit!==base||receipt.changes.length!==scopes.length)return {state:'scoped_release_proof_invalid'};
+  const exactPr=p=>p?.number===row.pr_number&&p.state==='open'&&p.merged===false&&typeof p.draft==='boolean'&&p.mergeable===true&&p.changed_files===scopes.length&&p.commits===1&&p.head?.sha===row.commit_sha&&p.head?.ref===row.branch&&p.head?.repo?.full_name===REPO&&p.base?.sha===base&&p.base?.ref==='main'&&p.base?.repo?.full_name===REPO;
+  const pr=await read('/pulls/'+row.pr_number);
+  if(!exactPr(pr))return {state:'pr_not_exact_or_mergeable'};
+  const check=nativeReleaseCheck(await read('/actions/runs?event=pull_request&head_sha='+row.commit_sha+'&per_page=25'),row.commit_sha,'pull_request',row.branch,website?[PUBLIC_WEBSITE_CHECK_ID]:NATIVE_REQUIRED_PR_CHECKS,website?PUBLIC_WEBSITE_CHECK_ID:PRIVATE_HUD_CHECK_ID);
+  if(!check)return {state:'exact_ci_not_green'};
+  const files=await read('/pulls/'+row.pr_number+'/files?per_page='+(scopes.length+1));
+  const head=await read('/git/commits/'+row.commit_sha),parent=await read('/git/commits/'+base);
+  if(!Array.isArray(files)||files.length!==scopes.length||head.sha!==row.commit_sha||head.parents?.length!==1||head.parents[0].sha!==base||parent.sha!==base||!SHA.test(head.tree?.sha||'')||!SHA.test(parent.tree?.sha||''))return {state:'pr_file_scope_invalid'};
+  const oldTree=await read('/git/trees/'+parent.tree.sha+'?recursive=1'),newTree=await read('/git/trees/'+head.tree.sha+'?recursive=1');
+  if(oldTree.sha!==parent.tree.sha||newTree.sha!==head.tree.sha||oldTree.truncated!==false||newTree.truncated!==false||!Array.isArray(oldTree.tree)||!Array.isArray(newTree.tree))return {state:'pr_tree_invalid'};
+  const payload={format:REPO_WORKTREE_FORMAT,job_id:await digest(row.job_id),base_commit:base,files:[]};
+  for(const [i,c] of proposal.changes.entries()){
+   const scope=scopes[i],proof=receipt.changes[i],file=files.find(x=>x.filename===scope.path);
+   if(c.path!==scope.path||proof.path!==scope.path||proof.blob_sha!==c.blob_sha||!file||file.status!=='modified'||file.previous_filename||file.sha!==proof.new_blob_sha||
+     oldTree.tree.filter(x=>x.path===c.path&&x.type==='blob'&&x.mode==='100644'&&x.sha===c.blob_sha).length!==1||
+     newTree.tree.filter(x=>x.path===c.path&&x.type==='blob'&&x.mode==='100644'&&x.sha===proof.new_blob_sha).length!==1)return {state:'pr_file_scope_invalid'};
+   const content=await exactGithubText(read,c.blob_sha,c.path),next=replaceExact(content,c.before,c.after,c.path);
+   if(website&&!verifyWebsiteRootDelta(content,next)||await exactGithubText(read,proof.new_blob_sha,c.path)!==next)return {state:'pr_blob_mismatch'};
+   payload.files.push({...c,content});
+  }
+  if(!sameWorktreeReceipt(receipt,await worktreeExpected(payload)))return {state:'scoped_release_proof_invalid'};
+  const active=async()=>{
+   const at=Math.max(now,Date.now());
+   return await gate(db)&&!!await db.prepare(`SELECT 1 ok FROM hud_direct_source_requests d JOIN hud_repo_worktrees w ON w.job_id=d.job_id
+     JOIN hud_cloud_workforce_jobs j ON j.id=d.job_id JOIN hud_github_patch_jobs p ON p.job_id=d.job_id
+     JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at=d.series_approved_at
+     WHERE d.id=? AND d.job_id=? AND d.target=? AND d.request_text=? AND d.state='queued' AND d.expires_at>?
+     AND w.state='complete' AND w.expires_at>? AND w.scope_json=? AND w.expected_json=? AND w.result_json=?
+     AND z.approved_at=? AND z.source_commit=? AND z.expires_at>? AND j.state='needs_review' AND j.human_review<>'failed' AND j.output_sha256=?
+     AND p.state='opened' AND p.commit_sha=? AND p.expires_at>? AND NOT EXISTS(SELECT 1 FROM hud_github_patch_jobs WHERE state IN ('running','uncertain'))`)
+    .bind(row.request_id,row.job_id,row.target,row.request_text,at,at,row.scope_json,row.expected_json,row.result_json,series.approved_at,series.source_commit,at,row.output_sha256,row.commit_sha,at).first();
+  };
+  if(!await active())return {state:'stopped_or_expired'};
+  const writeToken=await mintGithubPatchToken(env,now,send),write=client(writeToken,send);
+  const inserted=await db.prepare(`INSERT OR IGNORE INTO hud_github_native_releases(job_id,head_sha,pr_number,started_at,state)
+   SELECT ?,?,?,?,'claimed' WHERE (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
+   AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND approved_at=? AND source_commit=? AND expires_at>?)
+   AND NOT EXISTS(SELECT 1 FROM hud_github_native_releases WHERE state IN ('claimed','uncertain'))
+   AND NOT EXISTS(SELECT 1 FROM hud_github_patch_jobs WHERE state IN ('running','uncertain'))`).bind(row.job_id,row.commit_sha,row.pr_number,now,series.approved_at,series.source_commit,now).run();
+  if(inserted.meta?.changes!==1)return {state:'release_already_claimed'};
+  claimed=true;
+  if(!await active())throw Error('native_release_stopped');
+  const latest=await read('/pulls/'+row.pr_number);
+  if(!exactPr(latest))throw Error('native_release_pr_changed');
+  if(latest.draft){wrote=true;await markNativeReady(writeToken,latest,send);}
+  if(!await active())throw Error('native_release_stopped');
+  const final=await read('/pulls/'+row.pr_number),main=await read('/git/ref/heads/main');
+  if(!exactPr(final)||final.draft!==false||main.object?.sha!==base)throw Error('native_release_pr_changed');
+  if(!nativeReleaseCheck(await read('/actions/runs?event=pull_request&head_sha='+row.commit_sha+'&per_page=25'),row.commit_sha,'pull_request',row.branch,website?[PUBLIC_WEBSITE_CHECK_ID]:NATIVE_REQUIRED_PR_CHECKS,website?PUBLIC_WEBSITE_CHECK_ID:PRIVATE_HUD_CHECK_ID))throw Error('native_release_pr_changed');
+  if(!await active())throw Error('native_release_stopped');
+  wrote=true;
+  const merged=await write('/pulls/'+row.pr_number+'/merge','PUT',{sha:row.commit_sha,merge_method:'squash',commit_title:'ROVOR reviewed scoped improvement (#'+row.pr_number+')'});
+  if(merged.merged!==true||!SHA.test(merged.sha||''))throw Error('native_release_merge_unconfirmed');
+  mergeSha=merged.sha;
+  // GitHub's normal merge API has an expected head, not an atomic expected
+  // base. Verify the actual squash parent and full tree before claiming a
+  // clean release. A race or lost read is retained as uncertain, never replayed.
+  const applied=await read('/git/commits/'+mergeSha);
+  if(applied.sha!==mergeSha||applied.parents?.length!==1||applied.parents[0].sha!==base||applied.tree?.sha!==head.tree.sha)throw Error('native_release_merge_unconfirmed');
+  const saved=await db.prepare("UPDATE hud_github_native_releases SET state='merged',finished_at=?,merge_sha=? WHERE job_id=? AND state='claimed' AND head_sha=?").bind(Math.max(now,Date.now()),mergeSha,row.job_id,row.commit_sha).run();
+  if(saved.meta?.changes!==1)throw Error('native_release_receipt_unconfirmed');
+  return {state:'merged_pending_protected_deploy',job_id:row.job_id,pr_number:row.pr_number,merge_sha:mergeSha};
+ }catch(e){
+  if(claimed)await db.prepare("UPDATE hud_github_native_releases SET state=?,error_code=?,finished_at=?,merge_sha=? WHERE job_id=? AND state='claimed'").bind(wrote?'uncertain':'failed',e.message==='native_release_stopped'?'stopped':'release_unconfirmed',Math.max(now,Date.now()),mergeSha,row.job_id).run();
+  return {state:claimed&&wrote?'release_reconciliation_required':'release_not_completed'};
+ }
 }
 export async function observeDirectCodeReleases(env,now=Date.now(),send=fetch){
  const db=env.DB;
@@ -2315,13 +2428,19 @@ export async function observeDirectCodeReleases(env,now=Date.now(),send=fetch){
    // Website publication is independently proven by the canonical public
    // Netlify build marker, never by Cloudflare or a fabricated run ID.
    if(website){
-    if(await verifiedWebsiteRelease(merged,proof.changes[0],send))await db.prepare(`UPDATE hud_github_direct_release_observations SET deployed_at=?
-     WHERE job_id=? AND head_sha=? AND pr_number=? AND merge_sha=? AND deployed_at IS NULL AND deployment_run_id IS NULL`).bind(now,row.job_id,row.commit_sha,row.pr_number,merged).run();
+    if(await verifiedWebsiteRelease(merged,proof.changes[0],send))await db.batch([
+     db.prepare(`UPDATE hud_github_direct_release_observations SET deployed_at=?
+      WHERE job_id=? AND head_sha=? AND pr_number=? AND merge_sha=? AND deployed_at IS NULL AND deployment_run_id IS NULL`).bind(now,row.job_id,row.commit_sha,row.pr_number,merged),
+     db.prepare(`UPDATE hud_github_native_releases SET deployed_at=? WHERE job_id=? AND state='merged' AND head_sha=? AND pr_number=? AND merge_sha=? AND deployed_at IS NULL AND deployment_run_id IS NULL`).bind(now,row.job_id,row.commit_sha,row.pr_number,merged)]);
+
     count++;continue;
    }
    const run=nativeReleaseCheck(await read('/actions/runs?event=push&head_sha='+merged+'&per_page=25'),merged,'push','main');
-   if(run)await db.prepare(`UPDATE hud_github_direct_release_observations SET deployed_at=?,deployment_run_id=?
-    WHERE job_id=? AND head_sha=? AND pr_number=? AND merge_sha=? AND deployed_at IS NULL`).bind(now,run.id,row.job_id,row.commit_sha,row.pr_number,merged).run();
+   if(run)await db.batch([
+    db.prepare(`UPDATE hud_github_direct_release_observations SET deployed_at=?,deployment_run_id=?
+     WHERE job_id=? AND head_sha=? AND pr_number=? AND merge_sha=? AND deployed_at IS NULL`).bind(now,run.id,row.job_id,row.commit_sha,row.pr_number,merged),
+    db.prepare(`UPDATE hud_github_native_releases SET deployed_at=?,deployment_run_id=? WHERE job_id=? AND state='merged' AND head_sha=? AND pr_number=? AND merge_sha=? AND deployed_at IS NULL`).bind(now,run.id,row.job_id,row.commit_sha,row.pr_number,merged)]);
+
    count++;
   }catch{} // Never reinterpret an unavailable or ambiguous release as deployed.
  }
@@ -2365,7 +2484,7 @@ export async function releaseNativeHudDraft(env,now=Date.now(),send=fetch){
  const active=async()=>await gate(db)&&!!await db.prepare('SELECT 1 ok FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND approved_at=? AND source_commit=? AND expires_at>?').bind(series.approved_at,series.source_commit,Math.max(now,Date.now())).first();
  // A previously merged exact change is observed through the protected push
  // workflow. No write, new model call or inferred live status is involved.
- const pending=await db.prepare("SELECT * FROM hud_github_native_releases WHERE state='merged' AND deployed_at IS NULL ORDER BY finished_at LIMIT 1").first();
+ const pending=await db.prepare("SELECT r.* FROM hud_github_native_releases r WHERE r.state='merged' AND r.deployed_at IS NULL AND NOT EXISTS(SELECT 1 FROM hud_repo_worktrees w WHERE w.job_id=r.job_id) ORDER BY r.finished_at LIMIT 1").first();
  if(pending&&SHA.test(pending.merge_sha||'')){
   try{
    const read=client(await mintGithubReadToken(env,now,send),send);
@@ -2376,6 +2495,7 @@ export async function releaseNativeHudDraft(env,now=Date.now(),send=fetch){
  // Any lost release claim blocks new automatic mutations. Read-only
  // deployment observation above may continue, but no blind retry.
  if(await db.prepare("SELECT job_id FROM hud_github_native_releases WHERE state IN ('claimed','uncertain') LIMIT 1").first())return {state:'release_reconciliation_required'};
+ if(await db.prepare("SELECT r.job_id FROM hud_github_native_releases r JOIN hud_repo_worktrees w ON w.job_id=r.job_id WHERE r.state='merged' AND r.deployed_at IS NULL LIMIT 1").first())return {state:'scoped_release_pending_publication'};
  const candidates=await db.prepare(`SELECT p.*,j.prompt,j.created_at,s.start_line,s.end_line,a.area AS chat_area,a.authorized_at AS chat_authorized,d.id AS direct_request_id
   FROM hud_github_patch_jobs p JOIN hud_cloud_workforce_jobs j ON j.id=p.job_id
   JOIN hud_github_patch_task_sources s ON s.job_id=j.id
