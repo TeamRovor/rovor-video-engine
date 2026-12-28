@@ -258,15 +258,7 @@ if(document.readyState!=='complete')document.addEventListener('DOMContentLoaded'
 function organizeWorkspace(host){
  const root=host.querySelector('.rw'),home=root?.querySelector('[data-view-section="overview"]');
  if(!home)return;
- const title=home.querySelector('.rd-question'),counts=home.querySelector('.rd-pulse');
- if(title&&counts){
-  const update=()=>{
-   const [queued,active,review]=Array.from(counts.querySelectorAll('strong'),n=>n.textContent.trim());
-   title.textContent=+review>0?review+' to review':+active>0?'Work in progress':+queued>0?'Up next':'Workspace';
-  };
-  update();new MutationObserver(update).observe(counts,{subtree:true,childList:true,characterData:true});
-  home.querySelector('.rd-launch').insertBefore(counts,home.querySelector('.rd-ask'));
- }
+ mountOrbit(root,home);
  const work=root.querySelector('[data-view-section="work"]'),network=root.querySelector('[data-view-section="network"]');
  function sections(view,groups,label){
   if(!view||groups.some(([,items])=>items.some(x=>!x)))return;
@@ -348,4 +340,34 @@ function organizeWorkspace(host){
   new MutationObserver(render).observe(jobs,{childList:true});render();
  }
 
+}
+
+function mountOrbit(root,home){
+ const stage=home.querySelector('.rd-stage'),launch=home.querySelector('.rd-launch'),counts=home.querySelector('.rd-pulse'),ask=home.querySelector('.rd-ask');
+ if(!stage||!launch||!counts||!ask)return;
+ const make=(tag,name,text)=>{const el=document.createElement(tag);el.className=name;if(text)el.textContent=text;return el};
+ const visual=make('div','orbit-visual');visual.setAttribute('aria-hidden','true');
+ const globe=make('div','orbit-earth'),surface=make('div','orbit-map');
+ globe.append(surface);
+ visual.append(globe,make('i','orbit-band'),make('i','orbit-band orbit-second'));
+ const clock=make('time','orbit-time'),date=make('div','orbit-date'),period=make('span','orbit-meridian');
+ const hours=make('span','orbit-hours');clock.append(hours,period);
+ const calendar=new Intl.DateTimeFormat('en-US',{weekday:'long',month:'short',day:'numeric'});
+ let timer;
+ function tick(){
+  clearTimeout(timer);if(document.hidden||!stage.isConnected)return;
+  const now=new Date();
+  hours.textContent=(now.getHours()%12||12)+':'+String(now.getMinutes()).padStart(2,'0');
+  period.textContent=now.getHours()<12?'AM':'PM';date.textContent=calendar.format(now);clock.dateTime=now.toISOString();
+  timer=setTimeout(tick,60010-now.getSeconds()*1000-now.getMilliseconds());
+ }
+ launch.replaceChildren(date,clock,ask);stage.replaceChildren(visual,launch,counts);
+ const title=home.querySelector('.rw-command h2');if(title)title.textContent='Launchpad';
+ const nav=root.querySelector('.rw-nav');
+ const compact=make('button','orbit-collapse','‹');compact.type='button';
+ function resizeRail(value){root.classList.toggle('orbit-mini',value);compact.textContent=value?'›':'‹';compact.setAttribute('aria-expanded',String(!value));compact.setAttribute('aria-label',value?'Expand sidebar':'Collapse sidebar')}
+ try{resizeRail(localStorage.getItem('rovor.rail.compact')==='yes')}catch{resizeRail(false)}
+ compact.onclick=()=>{resizeRail(!root.classList.contains('orbit-mini'));try{localStorage.setItem('rovor.rail.compact',root.classList.contains('orbit-mini')?'yes':'no')}catch{}};
+ if(nav)nav.before(compact);
+ root.classList.add('orbit-ui');document.addEventListener('visibilitychange',tick);tick();
 }
