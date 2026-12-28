@@ -8716,6 +8716,23 @@
           "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1067"
         }
       ]
+    },
+    {
+      "id": "studio-home-1228",
+      "title": "Replace the landing and conversation surfaces and connect usable files",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Astra product",
+      "branch": "product/studio-home-1228",
+      "scopes": [
+        "subsystem:studio-home-and-delivery"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-28T17:51:13Z",
+      "next_update": "After phone browser acceptance",
+      "next_action": "Coordinate shared UI with existing main in a product-only PR.",
+      "acceptance": "Visible updated workspace, downloadable usable files and no inference on deterministic commands.",
+      "evidence": []
     }
   ]
 }

@@ -1553,6 +1553,14 @@
         "github-write",
         "hosted-ci"
       ]
+    },
+    "studio-home-1228": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci"
+      ]
     }
   }
 }
