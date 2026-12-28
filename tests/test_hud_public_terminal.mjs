@@ -483,3 +483,40 @@ with zipfile.ZipFile(p/"fixture.zip","w",zipfile.ZIP_DEFLATED) as z:
   assert.equal(gh.dispatches.length,0);
  }finally{rmSync(dir,{recursive:true,force:true});}
 });
+
+test('creative project automatically fills one distinct scene gap from two exact linked archives without inference or replay',async()=>{
+ const setup=()=>{
+  const s=fixture(),gh=github(s);enableNative(s);s.db.prepare('UPDATE hud_cloud_workforce_series SET expires_at=? WHERE id=1').run(time+3*86400000);
+  const project='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1',old='a'.repeat(32),product='b'.repeat(32),sha='9'.repeat(64);
+  s.db.prepare(`INSERT INTO hud_project_revisions(id,revision,request_id,title,objective,next_action,priority,stage,milestones,updated_at)
+     VALUES(?,1,'a8c81b20-2dd6-4cf6-a839-881339d22902','Creative production','Editable scenes','','high','active','[]',?)`).run(project,time-1000);
+  const insert=s.db.prepare("INSERT INTO hud_public_terminal_tasks_v4(id,operation,state,created_at,updated_at,run_id,commit_sha,artifact_id,artifact_bytes,artifact_digest,artifact_expires_at) VALUES(?,'blender_studio_scene',?,?,?,123,?,?,20000,?,?)");
+  insert.run(old,'complete',time-800,time-750,head,432,'sha256:'+sha,time+86400000);
+  insert.run(product,'dispatching',time-600,time-550,head,433,'sha256:'+sha,time+86400000);
+  s.db.prepare("INSERT INTO hud_blender_scene_profiles VALUES(?,'product_pedestal')").run(product);
+  s.db.prepare("UPDATE hud_public_terminal_tasks_v4 SET state='complete' WHERE id=?").run(product);
+  for(const [id,artifact] of [[old,432],[product,433]]){
+   s.db.prepare("INSERT INTO hud_public_terminal_archives_v4 VALUES(?,?,?,?,1,?,'saved',?,'fixture')").run(id,artifact,sha,20000,time-300,time-300);
+   s.db.prepare("INSERT INTO hud_project_terminal_links_v4 VALUES(?,?,?,1,?)").run(project,id,sha,time-300);
+  }
+  return {s,gh,product};
+ };
+ for(const sql of [
+  "UPDATE hud_cloud_workforce_control SET enabled=0",
+  "UPDATE hud_project_revisions SET stage='closed'",
+  "DELETE FROM hud_project_terminal_links_v4 WHERE task_id='"+'b'.repeat(32)+"'",
+  "UPDATE hud_public_terminal_archives_v4 SET state='pending',saved_at=NULL,content_b64=NULL WHERE task_id='"+'b'.repeat(32)+"'",
+ ]){
+  const {s,gh}=setup();s.db.exec(sql);await maintainPublicTerminalTasks(s.env,time,gh.send);assert.equal(gh.dispatches.length,0,sql);
+ }
+ const {s,gh}=setup();assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_public_terminal_tasks_v4').get().n,2);
+ await maintainPublicTerminalTasks(s.env,time,gh.send);
+ assert.equal(gh.dispatches.length,1);
+ assert.equal(gh.dispatches[0].client_payload.profile,'editorial_tunnel');
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage').get().n,0);
+ const id=gh.dispatches[0].client_payload.request_id;
+ s.db.prepare("UPDATE hud_public_terminal_tasks_v4 SET state='failed' WHERE id=?").run(id);
+ await maintainPublicTerminalTasks(s.env,time+86400000+1,gh.send);
+ assert.equal(gh.dispatches.length,1);
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_blender_scene_profiles').get().n,2);
+});
