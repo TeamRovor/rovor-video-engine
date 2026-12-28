@@ -192,6 +192,13 @@ jobs:
             echo "ROVOR private HUD anonymous GET ${resource}: ${code}"
           done
 
+      - name: Verify persistent VPS runtime and protected release scripts
+        run: |
+          node --test tests/test_vps_hud_sqlite.mjs tests/test_vps_hud_edge.mjs tests/test_vps_hud_runtime.mjs tests/test_vps_hud_import.mjs
+          node --check integrations/hud-cloud/vps-runtime/container-entry.mjs
+          node --check integrations/hud-cloud/vps-runtime/release-tools.mjs
+          python3 -c 'from pathlib import Path; [compile(Path(p).read_text(),p,"exec") for p in ("integrations/hud-cloud/vps-runtime/release-receiver.py","integrations/hud-cloud/vps-runtime/deploy-reviewed-release.py")]'
+
   deploy:
     needs: safety-tests
     # Never expose secrets to pull_request, untrusted branches, or AI PR code.
@@ -366,3 +373,62 @@ jobs:
           # Never reissue a consumed digest, including when this run is retried.
           wrangler d1 execute DB --remote --config wrangler.github.jsonc --command="INSERT INTO hud_owner_access_links(digest,issued_at,expires_at) VALUES('$digest',$now,$expires)" >/dev/null
           echo 'One use access link issued; expires in 15 minutes. No login token or link recorded.'
+
+  deploy-vps:
+    needs: safety-tests
+    # Same protected workflow and checks, one authority. The VPS receiver
+    # accepts only an exact reviewed release reference, never remote shell.
+    if: >-
+      github.repository == 'TeamRovor/rovor-video-engine' &&
+      github.ref == 'refs/heads/main' &&
+      vars.ROVOR_HUD_VPS_AUTHORITY == '1' &&
+      (github.event_name == 'workflow_dispatch' || github.event_name == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: rovor-hud-production
+    concurrency:
+      group: rovor-hud-private-deployment
+      cancel-in-progress: false
+    env:
+      RELEASE_HOST: ${{ secrets.ROVOR_VPS_RELEASE_HOST }}
+      RELEASE_KEY: ${{ secrets.ROVOR_VPS_RELEASE_SSH_KEY }}
+      RELEASE_KNOWN_HOST: ${{ secrets.ROVOR_VPS_RELEASE_KNOWN_HOST }}
+    steps:
+      - name: Request exact trusted main VPS release and wait for real readback
+        shell: bash
+        run: |
+          set -eu
+          umask 077
+          python3 - <<'PY'
+          import ipaddress,json,os,re,subprocess,tempfile,time
+          from pathlib import Path
+          host=os.environ.get('RELEASE_HOST','');key=os.environ.get('RELEASE_KEY','');known=os.environ.get('RELEASE_KNOWN_HOST','')
+          sha=os.environ.get('GITHUB_SHA','');rid=int(os.environ.get('GITHUB_RUN_ID','0'))
+          if not re.fullmatch(r'[a-f0-9]{40}',sha) or rid<=0 or not key or not known: raise SystemExit('release_configuration_invalid')
+          try:
+              if ipaddress.ip_address(host).version!=4: raise ValueError()
+          except ValueError: raise SystemExit('release_host_invalid')
+          with tempfile.TemporaryDirectory(prefix='rovor-vps-release-') as tmp:
+              p=Path(tmp);identity=p/'ssh';identity.write_text(key.rstrip()+'\n');identity.chmod(0o600)
+              hosts=p/'hosts';hosts.write_text(known.rstrip()+'\n');hosts.chmod(0o600)
+              ssh=['ssh','-T','-o','BatchMode=yes','-o','IdentitiesOnly=yes','-o','ConnectTimeout=10','-o','StrictHostKeyChecking=yes','-o','UserKnownHostsFile='+str(hosts),'-i',str(identity),'rovor-hud-release@'+host]
+              def call(command,body=None):
+                  try:r=subprocess.run(ssh+[command],input=body,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=20)
+                  except (OSError,subprocess.TimeoutExpired): return None
+                  if r.returncode or len(r.stdout)>2048: return None
+                  try:return json.loads(r.stdout)
+                  except Exception:return None
+              sent=call('request',json.dumps({'sha':sha,'run_id':rid}).encode())
+              if not sent or sent.get('accepted') is not True or sent.get('sha')!=sha: raise SystemExit('release_request_unconfirmed')
+              deadline=time.monotonic()+730;previous=None
+              while time.monotonic()<deadline:
+                  result=call('status '+sha)
+                  if result is not None and result.get('sha')==sha:
+                      state=result.get('state')
+                      if state in ('pending','staging','waiting_idle','complete','failed','superseded') and state!=previous:
+                          print('VPS release:',state,flush=True);previous=state
+                      if state=='complete' and result.get('run_id')==rid: print('Exact protected release verified on the live employee domain.');break
+                      if state in ('failed','superseded') and result.get('run_id')==rid: raise SystemExit('vps_release_'+state)
+                  time.sleep(8)
+              else: raise SystemExit('vps_release_unconfirmed')
+          PY

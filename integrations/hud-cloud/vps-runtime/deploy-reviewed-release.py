@@ -1,0 +1,170 @@
+#!/usr/bin/python3
+"""Single-authority VPS deployment. A verified protected main run may request
+one exact reviewed release; no remote shell or database state is accepted."""
+import grp, hashlib, json, os, re, stat, subprocess, tempfile, time, urllib.request
+from pathlib import Path
+
+ROOT=Path('/opt/rovor/runtime')
+SPOOL=Path('/var/lib/rovor-hud-release')
+PRIVATE=ROOT/'hud-authority-stage-415f6da8/private'
+DB=PRIVATE/'staging.sqlite'
+CONFIG=PRIVATE/'runtime-config.json'
+NODE=str(ROOT/'node24-hud')
+IMAGE='node@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202'
+GITHUB='https://api.github.com/repos/TeamRovor/rovor-video-engine'
+REPO='https://github.com/TeamRovor/rovor-video-engine.git'
+SHA=re.compile(r'[a-f0-9]{40}\Z')
+WORKER='rovor-worker-worker-1'
+HUD='rovor-hud-runtime'
+class Wait(Exception): pass
+class Fail(Exception): pass
+def command(args,timeout=90,check=True):
+    try: r=subprocess.run(args,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=timeout)
+    except (OSError,subprocess.TimeoutExpired): raise Fail('command_unavailable')
+    if check and r.returncode: raise Fail('command_failed')
+    return r.stdout.decode('utf8',errors='replace').strip() if check else r.returncode==0
+def api(path):
+    try:
+        req=urllib.request.Request(GITHUB+path,headers={'Accept':'application/vnd.github+json','User-Agent':'ROVOR-VPS-protected-release'})
+        with urllib.request.urlopen(req,timeout=15) as response: return json.load(response)
+    except Exception: raise Wait('github_verification_unavailable')
+def head():
+    parts=command(['git','ls-remote',REPO,'refs/heads/main'],timeout=20).split()
+    if len(parts)!=2 or not SHA.fullmatch(parts[0]): raise Fail('main_unverified')
+    return parts[0]
+def status(sha,run_id,state,reason=None):
+    value={'sha':sha,'run_id':run_id,'state':state}
+    if reason: value['reason']=reason
+    directory=SPOOL/'status'
+    with tempfile.NamedTemporaryFile(dir=directory,prefix='.status-',delete=False) as f:
+        f.write(json.dumps(value).encode());f.flush();os.fsync(f.fileno());tmp=f.name
+    os.chmod(tmp,0o640);os.chown(tmp,0,grp.getgrnam('rovor-hud-release').gr_gid);os.replace(tmp,directory/(sha+'.json'))
+def request(path):
+    fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW)
+    try:
+        st=os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size>2048: raise Fail('invalid_request')
+        value=json.loads(os.read(fd,2048))
+    finally: os.close(fd)
+    if not isinstance(value,dict) or set(value)!={'sha','run_id'} or value['sha']+'.json'!=path.name or not SHA.fullmatch(value['sha']) or type(value['run_id']) is not int or value['run_id']<=0: raise Fail('invalid_request')
+    return value['sha'],value['run_id']
+def verify(sha,rid):
+    if head()!=sha: raise Fail('superseded_by_main')
+    run=api(f'/actions/runs/{rid}')
+    if run.get('id')!=rid or run.get('workflow_id')!=398705089 or run.get('head_sha')!=sha or run.get('head_branch')!='main' or run.get('event') not in ('push','workflow_dispatch') or run.get('path','').split('@')[0]!='.github/workflows/deploy-private-hud-cloudflare.yml': raise Fail('unapproved_workflow')
+    jobs=api(f'/actions/runs/{rid}/jobs?per_page=100').get('jobs',[])
+    if not any(j.get('name')=='safety-tests' and j.get('conclusion')=='success' for j in jobs): raise Wait('safety_checks_pending')
+    if not any(j.get('name')=='deploy-vps' and j.get('status')=='in_progress' for j in jobs): raise Fail('protected_deploy_not_active')
+def tool(release,*args,timeout=120):
+    return command([NODE,str(release/'integrations/hud-cloud/vps-runtime/release-tools.mjs'),*map(str,args)],timeout=timeout)
+def prepare(sha,rid):
+    release=ROOT/'hud-releases'/sha
+    marker=release/'.vps-prepared'
+    if marker.is_file() and marker.read_text()==sha: return release
+    if release.exists(): raise Fail('incomplete_candidate_requires_review')
+    release.parent.mkdir(mode=0o700,exist_ok=True)
+    command(['git','clone','--quiet','--depth','1','--filter=blob:none','--sparse',REPO,str(release)],timeout=150)
+    if command(['git','-C',str(release),'rev-parse','HEAD'])!=sha: raise Fail('candidate_head_mismatch')
+    command(['git','-C',str(release),'sparse-checkout','set','integrations','dashboard','business','architecture','coordination','tools','tests'],timeout=150)
+    command([NODE,str(release/'integrations/hud-cloud/build-repo-snapshot.mjs')],timeout=60)
+    for name in ('test_vps_hud_sqlite.mjs','test_vps_hud_edge.mjs','test_vps_hud_import.mjs','test_vps_hud_runtime.mjs'):
+        command([NODE,'--test',str(release/'tests'/name)],timeout=30)
+    with tempfile.TemporaryDirectory(prefix='hud-release-preflight-',dir=ROOT/'hud-releases') as tmp:
+        snapshot=Path(tmp)/'candidate.sqlite'
+        tool(release,'clone',DB,snapshot)
+        tool(release,'schema',snapshot,release/'integrations/hud-cloud/schema.sql')
+        tool(release,'preflight',release,snapshot,CONFIG,sha)
+    command(['docker','run','--rm','--network','none','--memory','128m','--cpus','0.4','-v',str(release/'integrations/hud-cloud')+':/app:ro','-w','/app','oven/bun@sha256:1846adf22496bd711036aae8be147e57bdebbaea2e5264e3e0b5af1db187d9a4','bun','-e',"await import('/app/railway-worker.mjs'); await import('/app/omniroute-door.mjs')"],timeout=45)
+    marker.write_text(sha)
+    return release
+def health(sha):
+    code="""import {readFileSync} from 'node:fs';const c=JSON.parse(readFileSync('/private/runtime-config.json','utf8'));const h={Cookie:'rovor_hud_reader='+c.HUD_READER_TOKEN,Accept:'text/html'};const a=await fetch('http://127.0.0.1:18331/',{headers:h});if(a.status!==200||!(await a.text()).includes('data-rovor-release="'+process.env.ROVOR_HUD_RELEASE_SHA+'"'))process.exit(1);const b=await fetch('https://employees.rovordigital.com/api/hud/workforce/status',{headers:{Cookie:h.Cookie,Accept:'application/json'}});if(b.status!==200)process.exit(2);"""
+    for _ in range(8):
+        if command(['docker','exec',HUD,'node','--input-type=module','-e',code],timeout=15,check=False): return True
+        time.sleep(2)
+    return False
+def graph_digest(root,entry):
+    root=Path(root).resolve();seen=set();stack=[root/entry];result=hashlib.sha256()
+    while stack:
+        p=stack.pop().resolve()
+        if p in seen: continue
+        if root not in p.parents or not p.is_file(): raise Fail('worker_dependency_missing')
+        seen.add(p);raw=p.read_bytes();result.update(str(p.relative_to(root)).encode());result.update(raw)
+        for name in sorted(re.findall(r"(?:from\s+|import\s*\(\s*)['\"]((?:\./)[^'\"]+\.mjs)['\"]",raw.decode()),reverse=True):
+            stack.append(p.parent/name)
+    return result.hexdigest()
+def mount_source(container):
+    target='/app/omniroute-door.mjs' if container=='rovor-owner-owner-console-1' else '/app'
+    source=command(['docker','inspect','--format','{{range .Mounts}}{{if eq .Destination "'+target+'"}}{{.Source}}{{end}}{{end}}',container])
+    if not source: raise Fail('worker_mount_missing')
+    return str(Path(source).parent) if target.endswith('.mjs') else source
+def compose_update(service,release,backup):
+    project='worker' if service=='worker' else 'owner'
+    override=ROOT/(project+'-local-hud.override.yml')
+    backup[service]=override.read_bytes()
+    source=release/'integrations/hud-cloud'
+    destination='/app'
+    if service=='owner-console': source=source/'omniroute-door.mjs';destination='/app/omniroute-door.mjs'
+    override.write_text("services:\n  "+service+":\n    environment:\n      ROVOR_VPS_HUD_LOCAL: '1'\n    volumes:\n      - "+str(source)+":"+destination+":ro\n")
+    command(['docker','compose','-f',str(ROOT/(project+'-compose.yaml')),'-f',str(override),'config','-q'])
+    command(['docker','compose','-f',str(ROOT/(project+'-compose.yaml')),'-f',str(override),'up','-d','--no-deps',service],timeout=90)
+def restore_compose(service,original):
+    project='worker' if service=='worker' else 'owner'
+    override=ROOT/(project+'-local-hud.override.yml');override.write_bytes(original)
+    command(['docker','compose','-f',str(ROOT/(project+'-compose.yaml')),'-f',str(override),'up','-d','--no-deps',service],timeout=90,check=False)
+def activate(release,sha,rid):
+    if int(tool(release,'active',DB))!=0: raise Wait('active_work_preserved')
+    if head()!=sha: raise Fail('superseded_by_main')
+    old='rovor-hud-rollback-'+str(rid)
+    new_modules=release/'integrations/hud-cloud'
+    changed_worker=graph_digest(mount_source(WORKER),'railway-worker.mjs')!=graph_digest(new_modules,'railway-worker.mjs')
+    changed_door=graph_digest(mount_source('rovor-owner-owner-console-1'),'omniroute-door.mjs')!=graph_digest(new_modules,'omniroute-door.mjs')
+    paused=stopped=renamed=new=worker_stopped=False; compose_backups={}
+    backup=ROOT/'hud-releases'/('pre-'+sha+'.sqlite')
+    try:
+        command(['docker','pause',WORKER]);paused=True
+        if int(tool(release,'active',DB))!=0: raise Wait('active_work_preserved')
+        command(['docker','stop','-t','90',HUD],timeout=105);stopped=True
+        if int(tool(release,'active',DB))!=0: raise Wait('work_started_during_drain')
+        tool(release,'clone',DB,backup)
+        tool(release,'schema',DB,release/'integrations/hud-cloud/schema.sql')
+        if changed_worker:
+            command(['docker','unpause',WORKER]);paused=False
+            command(['docker','stop','-t','15',WORKER],timeout=25);worker_stopped=True
+        command(['docker','rename',HUD,old]);renamed=True
+        command(['docker','run','-d','--name',HUD,'--restart','unless-stopped','--network','rovor-private','--memory','384m','--cpus','0.65','--cap-drop','ALL','--security-opt','no-new-privileges','--read-only','--tmpfs','/tmp:rw,noexec,nosuid,size=32m','-e','ROVOR_HUD_PRIVATE_CONTAINER=1','-e','ROVOR_HUD_ACTIVE=1','-e','ROVOR_HUD_D1_FENCE_VERIFIED=1','-e','ROVOR_HUD_RELEASE_SHA='+sha,'-v',str(release)+':/app:ro','-v',str(PRIVATE)+':/private:rw',IMAGE,'node','/app/integrations/hud-cloud/vps-runtime/container-entry.mjs'],timeout=30);new=True
+        if not health(sha): raise Fail('release_readback_failed')
+        # Do not restore an older data snapshot after any new runtime could
+        # have accepted a write. The same live SQLite file is retained.
+        if changed_worker: compose_update('worker',release,compose_backups);worker_stopped=False
+        elif paused: command(['docker','unpause',WORKER]);paused=False
+        if changed_door: compose_update('owner-console',release,compose_backups)
+        (ROOT/'current-hud-release').write_text(sha)
+    except Exception:
+        if new: command(['docker','rm','-f',HUD],timeout=30,check=False)
+        if renamed: command(['docker','rename',old,HUD],check=False)
+        if stopped: command(['docker','start',HUD],check=False)
+        for service,original in compose_backups.items(): restore_compose(service,original)
+        if worker_stopped and 'worker' not in compose_backups: command(['docker','start',WORKER],check=False)
+        if paused: command(['docker','unpause',WORKER],check=False)
+        raise
+def main():
+    for path in sorted((SPOOL/'pending').glob('*.json'),key=lambda x:x.stat().st_mtime,reverse=True):
+        try: sha,rid=request(path)
+        except Exception: continue
+        try:
+            verify(sha,rid)
+            if (ROOT/'current-hud-release').is_file() and (ROOT/'current-hud-release').read_text()==sha:
+                if not health(sha): raise Fail('current_release_unhealthy')
+            else:
+                status(sha,rid,'staging');release=prepare(sha,rid)
+                activate(release,sha,rid)
+            status(sha,rid,'complete');path.unlink();return
+        except Wait as e: status(sha,rid,'waiting_idle',str(e));return
+        except Fail as e:
+            reason=str(e)
+            status(sha,rid,'superseded' if reason=='superseded_by_main' else 'failed',reason);path.unlink()
+        except Exception:
+            status(sha,rid,'failed','unexpected_release_failure');path.unlink()
+
+if __name__=='__main__': main()
