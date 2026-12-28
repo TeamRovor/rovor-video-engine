@@ -8,12 +8,19 @@ body.rw-active .rw #rvc[data-workspace=true] .rvc-main > header {
 body.rw-active .rw #rvc[data-workspace=true] .rvc-msg {
  line-height:1.58!important; letter-spacing:.002em; overflow-wrap:anywhere;
 }
+/* A message row is layout only. The user text itself is the one bubble. */
 body.rw-active .rw #rvc[data-workspace=true] .rvc-user {
- background:linear-gradient(125deg,#1e3954,#182e49)!important;
- border:1px solid #a9d9ff26!important; border-radius:22px 22px 6px 22px!important;
- color:var(--ask-text)!important; padding:12px 17px!important;
+ background:transparent!important;border:0!important;border-radius:0!important;
+ box-shadow:none!important;padding:0!important;text-align:right;
+}
+body.rw-active .rw #rvc[data-workspace=true] :is(.rvc-user,.rvc-bot)::before {
+ content:none!important;display:none!important;
+}
+body.rw-active .rw #rvc[data-workspace=true] .rvc-bot {
+ background:transparent!important;border:0!important;box-shadow:none!important;padding:0!important;
 }
 body.rw-active .rw #rvc[data-workspace=true] .rvc-bot .rvc-message-body {color:var(--ask-text)}
+body.rw-active .rw #rvc[data-workspace=true] .rvc-bot .rvc-heading-text{display:inline-block;font-size:1.08em;line-height:1.4;font-weight:650;margin:.25em 0 .08em}
 body.rw-active .rw #rvc[data-workspace=true] .rvc-message-body pre {
  border:1px solid #93c5fd30; border-radius:14px; padding:14px; overflow:auto;
 }
@@ -105,7 +112,7 @@ body.rw-active #rvc .ask-image-preview[hidden]{display:none!important}
 body.rw-active .rw #rvc[data-workspace=true] footer .ask-tools{box-sizing:border-box;padding-inline:4px;gap:7px}
 body.rw-active .rw #rvc[data-workspace=true] footer .ask-tools .ask-source{width:146px!important;flex:none}
 body.rw-active .rw #rvc[data-workspace=true] footer .ask-tools .ask-evidence{min-width:0;flex:1}
-body.rw-active .rw #rvc[data-workspace=true] .rvc-user .rvc-message-body{background:transparent!important;box-shadow:none!important;padding:0!important;border:0!important}
+/* Bubble styling belongs to the focused conversation layout, not the outer interaction layer. */
 body.rw-active .rd-desktop.rw #rvc.rw-chat-focused[data-workspace=true] footer form:focus-within{
  border-color:#8ad9ffcf!important;box-shadow:0 0 0 3px #55bfff20,0 9px 28px #00162980,inset 0 1px #fff2!important;
 }
@@ -115,8 +122,8 @@ body.rw-active .rd-desktop.rw #rvc.rw-chat-focused[data-workspace=true] footer f
 body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] footer form{
  display:grid!important;grid-template-columns:minmax(0,1fr)!important;
  align-items:stretch!important;gap:4px!important;padding:8px 10px!important;
- border-radius:26px!important;background:#142234!important;
- border:1px solid #a4d9ff30!important;max-width:760px;width:100%;box-sizing:border-box;
+ border-radius:24px!important;background:#1b2029!important;
+ border:1px solid #ffffff20!important;box-shadow:none!important;max-width:760px;width:100%;box-sizing:border-box;
 }
 body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] form textarea{
  grid-column:1/-1!important;width:100%;box-sizing:border-box;min-height:52px!important;
@@ -127,11 +134,11 @@ body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] .rw-composer-tray{
  display:flex;align-items:center;gap:8px;min-width:0;width:100%;grid-column:1/-1;
 }
 body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] .rw-composer-tray .rvc-model-slot{
- flex:1 1 auto;max-width:100%!important;min-width:0;
+ flex:0 1 270px;width:min(100%,270px);max-width:100%!important;min-width:0;margin:0!important;
 }
 body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] .rw-composer-tray select{
  background:transparent!important;border:0!important;color:#e2ecf7!important;
- font:500 15px system-ui!important;min-height:44px!important;width:100%;text-overflow:ellipsis;
+ font:500 14px system-ui!important;min-height:44px!important;width:100%;text-overflow:ellipsis;padding-inline:8px!important;
 }
 body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] .rw-composer-tray .ask-image{
  display:grid!important;place-items:center;width:44px;min-width:44px;min-height:44px;
@@ -139,8 +146,12 @@ body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] .rw-composer-tray .
  color:#d5e9fb!important;background:transparent!important;border:1px solid #a4d9ff36!important;
 }
 body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] .rw-composer-tray button[type=submit]{
- flex:none;min-width:56px;min-height:44px!important;border-radius:22px!important;
+ flex:none;width:42px!important;min-width:42px;min-height:42px!important;border-radius:50%!important;margin-left:auto;
+ padding:0!important;font-size:0!important;background:#e5e7eb!important;color:#141922!important;
+ border:0!important;box-shadow:none!important;display:grid;place-items:center;
 }
+body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] .rw-composer-tray button[type=submit]::after{content:'↑';font:600 24px/1 system-ui;color:inherit}
+body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] .rw-composer-tray button[type=submit]:disabled{opacity:.38!important}
 body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] .rvc-sidebar .ask-tools{
  display:grid;gap:7px;margin:10px 0;min-width:0;
 }

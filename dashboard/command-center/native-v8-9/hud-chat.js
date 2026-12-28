@@ -858,7 +858,7 @@
       if(part.startsWith('```')){const code=part.replace(/^```[^\n]*\n?/,'').replace(/```$/,'');node.append(el('pre',{textContent:code}));return;}
       part.split('\n').forEach((line,index,lines)=>{
         const heading=line.match(/^#{1,4}\s+(.+)$/),bullet=line.match(/^\s*[-*+]\s+(.+)$/);
-        if(heading){const strong=el('strong',{});inline(strong,heading[1]);node.append(strong);}
+        if(heading){const strong=el('strong',{className:'rvc-heading-text'});inline(strong,heading[1]);node.append(strong);}
         else if(bullet){node.append(document.createTextNode('• '));inline(node,bullet[1]);}
         else inline(node,line);
         if(index<lines.length-1)node.append(document.createTextNode('\n'));
@@ -1110,7 +1110,7 @@
     const restoreDraft=()=>{projectContext?.clearImage();if(drafts)input.value=drafts.get(currentId);};
     window.ROVOR_HUD_CHAT.attachDraftStore=s=>{drafts=s;if(!busy&&!input.value)restoreDraft();updatePlan();};
     window.addEventListener('pagehide',flushDraft);
-    const send=el('button',{type:'submit',textContent:'Send'});
+    const send=el('button',{type:'submit',textContent:'Send'});send.setAttribute('aria-label','Send');
     const queueIdea=el('button',{type:'button',className:'rvc-queue-idea',textContent:reviewHost?'Save idea':'Queue idea',title:reviewHost?'Save this idea privately. No model or GitHub job runs.':'Store this idea in the private cloud inbox for owner review. No model or GitHub job runs.'});
     queueIdea.setAttribute('aria-label',reviewHost?'Save idea without starting a model':'Queue idea for owner review without starting a model');
     const ideaFeedback=el('div',{className:'rvc-idea-feedback',textContent:'Ideas are private and need owner approval before any model or GitHub work. Do not include secrets.'});
@@ -1510,7 +1510,7 @@
     });
     let messageNodes=new WeakMap();
     const add=(cls,text,meta=null,target=log)=>{
-      const n=el('div',{className:'rvc-msg '+cls});
+      const n=el('div',{className:'rvc-msg '+cls});n.setAttribute('role','group');n.setAttribute('aria-label',cls==='rvc-user'?'Your message':cls==='rvc-err'?'Request not confirmed':'ROVOR response');
       if(meta&&typeof meta==='object')messageNodes.set(meta,n);
       // Older stored failures may contain an internal error code, not a user-facing explanation.
       if(reviewHost&&meta?.outcome==='failed'&&text==='No confirmed model reply: invalid_receipt')text='The model returned a response that ROVOR could not verify. No answer was accepted. Use Smart or select another available model for your next message.';
