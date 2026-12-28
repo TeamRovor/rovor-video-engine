@@ -1521,7 +1521,7 @@
         if(meta.local_kind==='model-choice')n.classList.add('rvc-model-choice');
         n.append(el('div',{className:'rvc-receipt',hidden:true,textContent:meta.local_kind==='layout'?'DISPLAY PREFERENCE · THIS DEVICE':meta.local_kind==='model-choice'?'LOCAL MODEL CHOICE · NO INFERENCE':meta.local_unavailable?'PRIVATE HUD READ · NOT VERIFIED':'PRIVATE HUD READ · NO MODEL CALL'}));
         const openLink=({href,label},textContent=label,blank=true)=>n.append(el('a',{className:'rvc-copy',href,textContent,...(blank?{target:'_blank',rel:'noopener noreferrer'}:{})}));
-        for(const link of Array.isArray(meta.local_links)?meta.local_links.slice(0,meta.local_kind==='source-status'?6:5):[]){
+        for(const link of Array.isArray(meta.local_links)?meta.local_links.slice(0,meta.local_kind==='source-status'?6:meta.local_kind==='files'?10:5):[]){
           if(typeof link?.label==='string'&&/^\/api\/hud\/workforce\/artifact\/[a-z0-9][a-z0-9-]{0,149}\/[a-f0-9]{64}$/.test(link.href||''))openLink(link,'Open '+link.label,false);
           else if(link?.label==='Open assignment'&&/^\/workforce-review\.html#job-gc-(?:patch-src|native-src)-[a-f0-9]{40}$/.test(link.href||''))openLink({href:'/#workspace=work',label:'Open workforce'},'Open workforce',false);
           else if(link?.label==='Workforce'&&link.href==='/#workspace=work')openLink(link,'Open workforce',false);
@@ -1532,6 +1532,8 @@
           }else if(meta.local_kind==='artwork'&&link?.label==='Creative Studio'&&link.href==='/#workspace=creative')openLink(link,'Open Creative Studio',false);
           else if(link?.label==='Provider usage and limits'&&link.href==='/usage?view=cloud')openLink(link,'Open provider usage and limits',false);
           else if(link?.label==='Open website preview'&&/^\/api\/hud\/projects\/website-preview\/a8c81b20-2dd6-4cf6-a839-881339d22901\/gc-biz-client-website-copy-(?:v1|schema-v1)\/[a-f0-9]{64}$/.test(link.href||''))openLink(link);
+          else if(meta.local_kind==='files'&&typeof link?.label==='string'&&/^\/api\/hud\/tools\/terminal-(?:preview|package)\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(link.href||''))openLink(link);
+          else if(meta.local_kind==='files'&&typeof link?.label==='string'&&/^\/api\/hud\/projects\/website-preview\/a8c81b20-2dd6-4cf6-a839-881339d22901\/gc-objective-2e6f5d222b6f0a7eb91a7dbb5f8b2a96d81c54d9\/[a-f0-9]{64}(?:\?download=1)?$/.test(link.href||''))openLink(link);
           else if(['terminal','files'].includes(meta.local_kind)&&link?.label==='Open private preview'&&/^\/api\/hud\/tools\/python-preview\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(link.href||''))openLink(link);
           else if(['terminal','files'].includes(meta.local_kind)&&typeof link?.label==='string'&&/^\/api\/hud\/tools\/python-file\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(link.href||''))openLink(link,meta.local_kind==='files'?'Download '+link.label:link.label,true);
            else if(meta.local_kind==='terminal'&&/^(?:Open terminal run|Download deliverable|Original receipt ZIP|Open preview)$/.test(link?.label||'')&&/^(?:https:\/\/github\.com\/TeamRovor\/rovor-video-engine\/actions\/runs\/[1-9][0-9]*(?:\/artifacts\/[1-9][0-9]*)?|\/api\/hud\/tools\/terminal-(?:file|preview|package)\/[a-f0-9]{32}\/[a-f0-9]{64})$/.test(link.href||''))openLink(link);

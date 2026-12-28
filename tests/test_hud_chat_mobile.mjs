@@ -1546,3 +1546,26 @@ test('definitions and comparisons do not open private company records',()=>{
  assert.equal(groundedIntent('What are our current projects?').kind,'projects');
  assert.equal(groundedIntent('Who are our employees?').roster,true);
 });
+
+test('Requesty is reported as workforce-only, with actual hosted receipt, never as a selectable chat model',async()=>{
+ const now=Date.now(),admission={source:'private_hosted_route_admission',mac_required:false,observed_at:now,providers:[{provider:'groq',state:'selectable',selectable_routes:1},{provider:'requesty',state:'selectable',selectable_routes:1,workforce_only:true,output_count_30d:1}]};
+ const catalog={source:'registered_private_railway_chat',transport:'hosted_omniroute',mac_required:false,online:true,last_seen_at:now,models:['groq/test']};
+ const report=privateReadTools.groundedProviders(admission,null,now,catalog,[['groq','Groq']],{provider:'requesty'});
+ assert.match(report.text,/Requesty: public workforce only · 1 verified \$0 outputs/);assert.match(report.brief,/Requesty: public workforce only/);assert.match(report.text,/1 providers have 1 selectable free model/);assert.doesNotMatch(report.text,/requesty\/google/);
+ assert.deepEqual(groundedIntent('Is Requesty working?'),{kind:'providers',provider:'requesty'});
+ const {verifiedHostedWorkforceReceipt,ownerTechnicalRecord}=await import('../dashboard/command-center/native-v8-9/operator-workspace.mjs');
+ assert.equal(verifiedHostedWorkforceReceipt({id:'gc-real',state:'needs_review',transport:'hosted_omniroute',provider:'requesty',actual_model:'google/gemma-4-31b-it',requested_model:'requesty/google/gemma-4-31b-it',output_sha256:'a'.repeat(64),tokens_input:709,tokens_output:1365,created_at:now-3,started_at:now-2,finished_at:now-1},now),true);
+ assert.equal(ownerTechnicalRecord({id:'gc-native-terminal-'+'a'.repeat(32)}),true);assert.equal(ownerTechnicalRecord({id:'a'.repeat(32)}),false);
+});
+
+test('Ask ROVOR lists actual Blender archives and portfolio links instead of rejecting the entire Files index',async()=>{
+ const now=Date.now(),sha='a'.repeat(64),id='b'.repeat(32),portfolioId='gc-objective-2e6f5d222b6f0a7eb91a7dbb5f8b2a96d81c54d9',preview='/api/hud/projects/website-preview/a8c81b20-2dd6-4cf6-a839-881339d22901/'+portfolioId+'/'+sha;
+ const archive={id,title:'Editable Blender scene',employee:'Gale',output_sha256:sha,artifact_type:'blender_archive',bytes:1000000,human_review:'not_recorded',finished_at:now-2};
+ const portfolio={id:portfolioId,title:'Original portfolio',employee:'Saul',output_sha256:sha,portfolio_preview:preview,bytes:1823,human_review:'not_recorded',finished_at:now-1};
+ const projection={source:'private_d1_artifact_index',query:'',observed_at:now,next:null,items:[portfolio,archive]};
+ const result=await privateReadTools.groundedFiles(projection,{preview:true},now,()=>{throw Error('do not fetch binary or HTML as text');});
+ assert.deepEqual(result.links.map(x=>x.href),[preview+'?download=1',preview,'/api/hud/tools/terminal-package/'+id+'/'+sha,'/api/hud/tools/terminal-preview/'+id+'/'+sha]);
+ assert.match(result.text,/private portfolio preview/);assert.match(result.text,/verified creative archive/);
+ await assert.rejects(()=>privateReadTools.groundedFiles({...projection,items:[{...portfolio,portfolio_preview:'https://example.com/unsafe'}]}, {},now),/files_snapshot_invalid/);
+ await assert.rejects(()=>privateReadTools.groundedFiles({...projection,items:[{...archive,id:'invalid'}]}, {},now),/files_snapshot_invalid/);
+});

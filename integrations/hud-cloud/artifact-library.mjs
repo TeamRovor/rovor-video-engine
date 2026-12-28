@@ -15,7 +15,14 @@ export async function listArtifacts(db,params,now=Date.now()){
   // output/prompt text. Search is literal metadata only, not content search.
   const q=query.trim(),rows=(await db.prepare(`WITH originals AS (
    SELECT id,title,employee,finished_at,output_sha256,human_review,LENGTH(CAST(output AS BLOB)) AS bytes,NULL AS artifact_type
-   FROM hud_cloud_workforce_jobs WHERE id NOT LIKE 'gc-native-python-%' AND state='needs_review' AND finished_at IS NOT NULL AND finished_at>0 AND finished_at<=?
+   FROM hud_cloud_workforce_jobs WHERE state='needs_review' AND finished_at IS NOT NULL AND finished_at>0 AND finished_at<=?
+   -- Only owner-visible results consume file pages. The original technical
+   -- records and their independently saved native files remain untouched.
+   AND id NOT LIKE 'wr-%' AND id NOT LIKE 'gc-patch-src-%' AND id NOT LIKE 'gc-native-src-%'
+   AND id NOT LIKE 'gc-native-terminal-%' AND id NOT LIKE 'gc-native-python-%' AND id NOT LIKE 'gc-rec-%'
+   AND id<>'gc-agent-code-tool' AND id NOT LIKE 'gc-agent-code-tool-%'
+   AND kind NOT IN ('patch','code_review') AND COALESCE(error_code,'')<>'native_tool_call_recorded'
+   AND human_review<>'failed'
    AND length(output_sha256)=64 AND output_sha256 NOT GLOB '*[^0-9a-f]*'
    AND output IS NOT NULL AND length(output)>0 AND length(output)<=30000
    AND LENGTH(CAST(output AS BLOB))<=120000
