@@ -466,6 +466,11 @@ test('only the exact admitted Cloudflare GLM route receives bounded low reasonin
  assert.deepEqual(adjusted,{...input,reasoning_effort:'low',max_tokens:4096});
  assert.equal(input.max_tokens,1024);
  assert.equal(providerRequest(rule,input),input);
+ const groqInput={...input,model:rule.route};
+ assert.deepEqual(providerRequest(rule,groqInput,true),{...groqInput,reasoning_effort:'low',max_tokens:4096});
+ assert.deepEqual(providerRequest(rule,{...groqInput,max_tokens:2048},true),{...groqInput,reasoning_effort:'medium',max_tokens:4096});
+ assert.equal(providerRequest(rule,groqInput,false),groqInput);
+ assert.equal(providerRequest({...rule,actual_model:'other'},groqInput,true),groqInput);
  assert.equal(providerRequest({...route,actual_model:'@cf/other'},input),input);
  assert.equal(providerRequest({...route,route:'cloudflare-ai/other'},input),input);
  const headers=new Headers({'X-OmniRoute-Provider':'cf','X-OmniRoute-Model':actual_model,'X-OmniRoute-Tokens-In':'20','X-OmniRoute-Tokens-Out':'1024','X-OmniRoute-Response-Cost':'0.0000000000','X-OmniRoute-Cache':'MISS','X-OmniRoute-Request-Id':'fixture-cf-empty'});
@@ -1118,4 +1123,18 @@ test('exact owner-scoped source reviewer consumes the same priority reserve, not
  // still closes the priority lane and cannot increase the background cap.
  for(let i=0;i<21;i++){const id='gc-patch-src-'+String(i).padStart(40,'0');job(id,'Mike');sqlite.prepare('INSERT INTO hud_github_patch_task_sources VALUES(?,?,?,?,?,?,?,?,?)').run(id,'business/source.md','a'.repeat(40),'c'.repeat(40),'d'.repeat(64),'source',1,1,NOW-1000);}
  assert.equal(readBg(),25);assert.equal(readCap('1'),48);assert.equal(readCap('0'),25);
+});
+
+test('only a newly accepted exact business receipt wakes existing scheduler, never repeated callbacks or failures',async()=>{
+ const f=setup(),id=await f.enqueue('receipt-continuation');await control(f.DB,true,null,NOW);
+ const claimed=(await(await f.request(path+'claim',{proofs:[proof()]})).json()).job;assert.equal(claimed.id,id);
+ const lease={job_id:id,lease_token:claimed.lease_token};
+ assert.equal((await(await f.request(path+'authorize',{...lease,proof:proof()})).json()).authorized,true);
+ const pending=[];
+ const send=body=>handle(new Request(HUD+path+'result',{method:'POST',headers:{Authorization:'Bearer '+writer,'Content-Type':'application/json'},body:JSON.stringify(body)}),f.env,NOW,undefined,undefined,p=>pending.push(p));
+ const receipt={...lease,state:'complete',provider:rule.provider,requested_model:rule.route,actual_model:rule.actual_model,tokens_input:7,tokens_output:5,cost_usd:0,request_id:'receipt-continuation-exact',output:'Useful completed business output.'};
+ assert.equal((await send({...receipt,cost_usd:1})).status,400);assert.equal(pending.length,0);
+ assert.equal((await send(receipt)).status,200);assert.equal(pending.length,1);await Promise.all(pending);
+ assert.equal((await send(receipt)).status,409);assert.equal(pending.length,1);
+ assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage WHERE job_id=?').get(id).n,1);
 });
