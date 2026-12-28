@@ -1604,7 +1604,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
       }
       if(url.pathname==='/api/hud/chat/evolve'&&request.method==='POST'){
         let data;try{data=await boundedJSON(request);}catch{return response(400,{error:'invalid_autonomy_request'});}
-        const work=data?.confirm==='continue_public_business_work_v1'?await requestBusinessWork(env,data,now):await requestAutonomousHudWork(env,data,now,fetcher);return response(work.status,work.body);
+        const work=data?.confirm==='continue_public_business_work_v1'?await requestBusinessWork(env,data,now,defer):await requestAutonomousHudWork(env,data,now,fetcher);return response(work.status,work.body);
       }
       if(url.pathname==='/api/hud/chat/work-lookup'&&request.method==='POST'){
         let data;try{data=await boundedJSON(request);}catch{return response(400,{error:'invalid_work_lookup'});}
