@@ -1,6 +1,7 @@
 // Fixed public terminal lane. Existing GitHub App scope and workflow, no
 // private task text, arbitrary commands, model calls, Mac or paid fallback.
 // Reservation is atomic and a lost dispatch receipt is never replayed.
+import {validTerminalProfile,profileSql,publicProfile} from './blender-profiles.mjs';
 import {githubAppConfigured,mintGithubPublicTerminalToken,mintGithubTerminalReadToken} from './github-app.mjs';
 
 const REPO='TeamRovor/rovor-video-engine',API='https://api.github.com/repos/'+REPO;
@@ -53,7 +54,7 @@ const businessRecipes=Object.freeze([
 ]);
 const predecessorSql=operation=>' AND '+(businessRecipes.find(r=>r.operation===operation)?.ready||'0');
 const activeBusinessProject=async(db,now,operation)=>!!await db.prepare('SELECT 1 WHERE '+activeBusinessProjectSql+predecessorSql(operation)).bind(now).first();
-const withArchive=`SELECT t.*,a.saved_at AS archive_saved_at,a.attempts AS archive_attempts,a.state AS archive_state,d.stage AS archive_stage FROM hud_public_terminal_tasks_v4 t
+const withArchive=`SELECT t.*,${profileSql('t')} AS scene_profile,a.saved_at AS archive_saved_at,a.attempts AS archive_attempts,a.state AS archive_state,d.stage AS archive_stage FROM hud_public_terminal_tasks_v4 t
  LEFT JOIN hud_public_terminal_archives_v4 a ON a.task_id=t.id AND a.artifact_id=t.artifact_id AND a.sha256=substr(t.artifact_digest,8) AND a.bytes=t.artifact_bytes LEFT JOIN hud_public_terminal_archive_diagnostics_v4 d ON d.task_id=t.id`;
 const getRow=(db,id)=>db.prepare(withArchive+' WHERE t.id=?').bind(id).first();
 
@@ -74,7 +75,7 @@ function receipt(row,now){
  const archived=artifactValid&&validNow(row.archive_saved_at);
  const state=row.operation===BLENDER&&row.state==='complete'&&!archived?(row.archive_attempts>=3||row.artifact_expires_at<=now?'uncertain':'running'):row.state==='complete'?(artifactValid?(row.artifact_expires_at>now||archived?'complete':'expired'):'uncertain'):row.state;
  const body={source:'github_public_terminal',task_id:row.id,operation:row.operation,state,
-  created_at:row.created_at,updated_at:row.updated_at,inference_used:false,external_publication:false};
+  created_at:row.created_at,updated_at:row.updated_at,inference_used:false,external_publication:false,...(row.operation===BLENDER&&publicProfile(row.scene_profile)?{profile:row.scene_profile}:{})};
  if(row.run_id&&isPositive(row.run_id))body.run_url='https://github.com/'+REPO+'/actions/runs/'+row.run_id;
  if(SHA.test(row.commit_sha||''))body.source_commit=row.commit_sha;
  if(artifactValid){body.artifact_sha256=row.artifact_digest.slice(7);body.artifact_bytes=row.artifact_bytes;body.expires_at=row.artifact_expires_at;}
@@ -86,8 +87,8 @@ function receipt(row,now){
  if(typeof row.error_code==='string'&&/^terminal_[a-z0-9_]{1,80}$/.test(row.error_code))body.error_code=row.error_code;
  return body;
 }
-async function recent(db,operation,now){
- return db.prepare(withArchive+' WHERE t.operation=? AND t.created_at>=? ORDER BY t.created_at DESC LIMIT 1').bind(operation,now-DAY).first();
+async function recent(db,operation,now,profile='orbital'){
+ return db.prepare(withArchive+' WHERE t.operation=? AND '+profileSql('t')+'=? AND t.created_at>=? ORDER BY t.created_at DESC LIMIT 1').bind(operation,profile,now-DAY).first();
 }
 async function updateClaim(db,id,state,now,error=null){
  await db.prepare("UPDATE hud_public_terminal_tasks_v4 SET state=?,updated_at=?,error_code=? WHERE id=? AND state='dispatching'").bind(state,now,error,id).run();
@@ -102,33 +103,39 @@ const linkedTerminalSql=`EXISTS(SELECT 1 FROM hud_native_terminal_requests_v2 n 
  JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.actual_model=j.actual_model
  JOIN hud_hosted_workforce_claims c ON c.job_id=j.id AND c.provider=u.provider AND c.route=u.requested_model AND c.actual_model=u.actual_model
  JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at=n.series_approved_at
- WHERE n.id=? AND n.operation=? AND j.output_sha256=? AND n.expires_at>? AND z.expires_at>? AND j.state='needs_review' AND j.error_code='native_tool_call_recorded' AND j.human_review='not_recorded'
+ WHERE n.id=? AND n.operation=? AND ${profileSql('n')}=? AND j.output_sha256=? AND n.expires_at>? AND z.expires_at>? AND j.state='needs_review' AND j.error_code='native_tool_call_recorded' AND j.human_review='not_recorded'
  AND u.provider='groq' AND u.requested_model='groq/openai/gpt-oss-20b' AND u.actual_model='openai/gpt-oss-20b' AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0 AND u.recorded_at=j.finished_at AND c.authorized_at>0 AND c.authorized_at<=j.finished_at)`;
 export async function startPublicTerminalTask(env,body,now=Date.now(),send=fetch,autonomous=false,linked=null){
  if(autonomous&&!businessRecipes.some(r=>r.operation===body?.operation))return fail(400,'terminal_invalid_operation');
  if(!validNow(now)||!body||typeof body!=='object'||Array.isArray(body)||
-   Object.keys(body).length!==1||!validOperation(body.operation))return fail(400,'terminal_invalid_operation');
+   !['operation','operation,profile'].includes(Object.keys(body).sort().join(','))||!validOperation(body.operation)||!validTerminalProfile(body))return fail(400,'terminal_invalid_operation');
  if(!configured(env))return fail(503,'terminal_github_not_configured');
- const db=env.DB,operation=body.operation,id=linked?.id??nonce();
+ const db=env.DB,operation=body.operation,id=linked?.id??nonce(),profile=body.profile||'orbital';
  if(linked&&(autonomous||!validId(id)||! /^[a-f0-9]{64}$/.test(linked.hash||'')))return fail(400,'terminal_invalid_operation');
- const linkArgs=linked?[id,operation,linked.hash,now,now]:[];
+ const linkArgs=linked?[id,operation,profile,linked.hash,now,now]:[];
  try{
   if(!await gate(db))return fail(409,'terminal_stopped');
-  const existing=linked?await getRow(db,id):await recent(db,operation,now);if(existing)return existing.operation===operation?result(200,receipt(existing,now)):fail(409,'terminal_invalid_operation');
+  const existing=linked?await getRow(db,id):await recent(db,operation,now,profile);if(existing)return existing.operation===operation&&existing.scene_profile===profile?result(200,receipt(existing,now)):fail(409,'terminal_invalid_operation');
   // Four fixed no-inference recipes, two regular attempts per rolling day
   // plus one explicitly requested, independently verified native employee
   // execution when regular capacity is spent. One in flight. Public-repo
   // proof, STOP and exact linked receipt remain mandatory.
-  const reservation=await db.prepare(`INSERT INTO hud_public_terminal_tasks_v4(id,operation,state,created_at,updated_at)
+  const reservationStatement=db.prepare(`INSERT INTO hud_public_terminal_tasks_v4(id,operation,state,created_at,updated_at)
    SELECT ?,?,'dispatching',?,? WHERE EXISTS(SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1)
-   AND NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v4 WHERE operation=? AND created_at>=?)
+   AND NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v4 t WHERE operation=? AND ${profileSql('t')}=? AND created_at>=?)
    AND NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v4 WHERE state IN ('dispatching','submitted','running','uncertain') AND created_at>=?)
    AND (SELECT COUNT(*) FROM hud_public_terminal_tasks_v4 WHERE created_at>=?)<${linked?3:2}
    ${linked?" AND ((SELECT COUNT(*) FROM hud_public_terminal_tasks_v4 WHERE created_at>=?)<2 OR NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v4 t JOIN hud_native_terminal_requests_v2 n ON n.id=t.id WHERE t.created_at>=?)) AND "+linkedTerminalSql:''}
    ${autonomous?' AND '+activeBusinessProjectSql+" AND NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v4 WHERE operation=?)"+predecessorSql(operation):''} RETURNING id`)
-   .bind(id,operation,now,now,operation,now-DAY,now-DAY,now-DAY,...(linked?[now-DAY,now-DAY]:[]),...linkArgs,...(autonomous?[now,operation]:[])).first();
-  if(reservation?.id!==id){
-   const same=linked?await getRow(db,id):await recent(db,operation,now);if(same)return same.operation===operation?result(200,receipt(same,now)):fail(409,'terminal_invalid_operation');
+   .bind(id,operation,now,now,operation,profile,now-DAY,now-DAY,now-DAY,...(linked?[now-DAY,now-DAY]:[]),...linkArgs,...(autonomous?[now,operation]:[]));
+  let reserved;
+  if(publicProfile(profile)&&!linked){
+   const result=await db.batch([reservationStatement,db.prepare(`INSERT INTO hud_blender_scene_profiles(id,profile)
+    SELECT ?,? WHERE changes()=1 AND EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v4 WHERE id=? AND state='dispatching')`).bind(id,profile,id)]);
+   reserved=result.every(x=>x.meta?.changes===1);
+  }else reserved=(await reservationStatement.first())?.id===id;
+  if(!reserved){
+   const same=linked?await getRow(db,id):await recent(db,operation,now,profile);if(same)return same.operation===operation&&same.scene_profile===profile?result(200,receipt(same,now)):fail(409,'terminal_invalid_operation');
    return fail(409,await gate(db)?'terminal_attempt_in_progress_or_cap':'terminal_stopped');
   }
  }catch{return fail(503,'terminal_ledger_unavailable');}
@@ -150,7 +157,7 @@ export async function startPublicTerminalTask(env,body,now=Date.now(),send=fetch
   mayHaveDispatched=true;
   const response=await send(API+'/dispatches',{method:'POST',redirect:'manual',
    headers:{...headers(token),'Content-Type':'application/json'},signal:AbortSignal.timeout(10000),
-   body:JSON.stringify({event_type:'rovor-public-terminal-v1',client_payload:{operation,request_id:id}})});
+   body:JSON.stringify({event_type:'rovor-public-terminal-v1',client_payload:{operation,request_id:id,...(publicProfile(profile)?{profile}:{})}})});
   await response.body?.cancel();
   // HTTP 204 proves request acceptance, never execution or a completed asset.
   // Non-204 or network failure is nonreplayable, even with no run visible yet.

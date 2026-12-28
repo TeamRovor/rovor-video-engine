@@ -102,6 +102,8 @@ export function naturalExecutionIntent(value){
  const raw=String(value||'').trim();
  // A fixed public Blender build is a real tool, not a chat answer or a
  // model-supplied script. Gale's explicit assignment uses the same lane.
+ const scene=/^(?:please\s+|(?:can|could|would) you\s+)*(?:(?:ask|have|tell|assign)\s+(Gale)\s+(?:to\s+)?)?(?:build|create|make|render|generate)\s+(?:(?:me|us|an?|the|new|editable|original|ROVOR)\s+){0,6}Blender\s+(product pedestal|editorial tunnel)\s+(?:studio\s+)?scene(?:\s+(?:and\s+(?:render (?:a|the) preview|give me the download)|with\s+(?:a|an)\s+(?:rendered\s+)?preview))?[.!?]?$/i.exec(raw);
+ if(scene)return ['terminal','Build',{operation:'blender_studio_scene',profile:scene[2].toLowerCase().replace(' ','_'),...(scene[1]?{employee:'Gale'}:{})}];
  const blender=/^(?:please\s+|(?:can|could|would) you\s+)*(?:(?:ask|have|tell|assign)\s+(Gale)\s+(?:to\s+)?)?(?:build|create|make|render|generate)\s+(?:(?:me|us|an?|the|new|editable|original|ROVOR)\s+){0,6}(?:Blender\s+(?:3D\s+)?studio scene|(?:3D\s+)?studio scene\s+in\s+Blender|ROVOR\s+Blender\s+scene)(?:\s+(?:and\s+(?:render (?:a|the) preview|give me the download)|with\s+(?:a|an)\s+(?:rendered\s+)?preview))?[.!?]?$/i.exec(raw);
  if(blender)return ['terminal','Build',blender[1]?{operation:'blender_studio_scene',employee:'Gale'}:'blender_studio_scene'];
 
