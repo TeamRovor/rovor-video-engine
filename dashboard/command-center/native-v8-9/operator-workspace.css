@@ -605,9 +605,9 @@ body.rw-active #rvc[data-workspace=true].rw-chat-focused{
  font-family:-apple-system,BlinkMacSystemFont,system-ui,sans-serif!important}
 body.rw-active #rvc.rw-chat-focused[data-workspace=true] :is(header,.rvc-connection-bar,.rvc-main,footer,#rvc-log,.rvc-log-shell){background:#050d1a!important;border-color:transparent!important}
 body.rw-active #rvc.rw-chat-focused[data-workspace=true] :is(.rvc-mobile-menu,.rvc-model-browse,select,.rvc-copy,.rvc-edit-hud){background:#152b44!important;border-color:transparent!important;border-radius:13px!important;color:#ebebf0!important}
-body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-user .rvc-message-body{background:#0875a9!important;color:#f3f4f6!important;border:0!important;width:fit-content;max-width:min(78%,640px);margin-left:auto;border-radius:20px!important;padding:10px 15px!important;overflow-wrap:anywhere;box-shadow:none!important}
+body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-user .rvc-message-body{background:#213f56!important;color:#f3f4f6!important;border:0!important;width:fit-content;max-width:min(78%,640px);margin-left:auto;border-radius:20px!important;padding:10px 15px!important;overflow-wrap:anywhere;box-shadow:none!important}
 body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-user{text-align:right}
-body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-bot .rvc-message-body{width:fit-content;max-width:88%;padding:10px 15px!important;color:#f1f3f5;line-height:1.6;background:#2d3036!important;border-radius:20px!important;border:0!important;box-shadow:none!important;text-align:left;overflow-wrap:anywhere}
+body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-bot .rvc-message-body{width:100%;max-width:100%;box-sizing:border-box;padding:0!important;color:#edf2f7;line-height:1.62;background:transparent!important;border-radius:0!important;border:0!important;box-shadow:none!important;text-align:left;overflow-wrap:anywhere}
 body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-message-body pre{background:#151a21;border-color:#ffffff18;border-radius:12px}
 @media(max-width:880px){body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-user .rvc-message-body{max-width:87%}}
 body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-user .rvc-message-body{text-align:left}
@@ -779,13 +779,13 @@ body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-sidebar .rw-chat-h
 body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-msg{font-size:16px;line-height:1.55;overflow-wrap:anywhere}
 body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-message-body{letter-spacing:normal}
 body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-user .rvc-message-body{
- background:#0875a9!important;border:0!important;border-radius:20px!important
+ background:#213f56!important;border:0!important;border-radius:20px!important
 }
 body.rw-active #rvc.rw-chat-focused[data-workspace=true] form textarea{font-size:16px!important;line-height:1.4}
 body.rw-active #rvc.rw-chat-focused[data-workspace=true] header .rvc-state{max-height:3.9em;overflow:auto;font-size:12px}
 @media(max-width:880px){
  body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-context-note{font-size:12px;line-height:1.35}
- body.rw-active #rvc.rw-chat-focused[data-workspace=true] #rvc-log{padding:12px 14px!important;overscroll-behavior-y:contain}
+ body.rw-active #rvc.rw-chat-focused[data-workspace=true] #rvc-log{padding:16px clamp(16px,4.6vw,28px)!important;overscroll-behavior-y:contain;scroll-padding-block:16px}
 }
 @media(max-height:500px) and (max-width:880px){
  .rw[data-rw-view=ai] .rw-toolbar{position:static;min-height:48px;padding-block:2px}
@@ -814,7 +814,7 @@ body.rw-active #rvc.rw-chat-focused[data-workspace=true] form textarea{padding:9
  .rw:not([data-quiet=true]) .rw-toolbar,.rw:not([data-quiet=true]) .rw-nav:where(nav){backdrop-filter:blur(16px) saturate(135%)}
 }
 body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] .rvc-user .rvc-message-body{
- background:#0875a9!important;border:0!important;box-shadow:none!important}
+ background:#213f56!important;border:0!important;box-shadow:none!important}
 body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] form{
  background:#1b2029!important;border:1px solid #ffffff20!important;box-shadow:none!important}
 body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] form:focus-within{border-color:#86edff!important;box-shadow:0 0 0 3px #5edefb18}
@@ -927,3 +927,10 @@ body.rw-active .rd-desktop.rw #rvc.rw-chat-focused[data-workspace=true] form but
  .rd-desktop[data-quiet=false][data-globe=false] .rd-stage:before{animation:rd-drift 48s ease-in-out infinite alternate}
 }
 @keyframes rd-drift{from{transform:scale(1.04) translateX(-1%)}to{transform:scale(1.1) translateX(2%)}}
+
+/* Keep long replies readable without widening the conversation. */
+body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] #rvc-log .rvc-msg{min-width:0;box-sizing:border-box}
+body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] #rvc-log .rvc-message-body :is(pre,table){max-width:100%;box-sizing:border-box;overflow-x:auto}
+body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] #rvc-log .rvc-message-body table{display:block}
+body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] #rvc-log .rvc-user .rvc-message-body{box-sizing:border-box;line-height:1.45}
+body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] #rvc-log .rvc-bot .rvc-message-body a{text-underline-offset:.2em;color:#a2dcff}
