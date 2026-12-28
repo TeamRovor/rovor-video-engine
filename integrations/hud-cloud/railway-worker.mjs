@@ -191,7 +191,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
   const target=config.bootstrap&&path.startsWith(PREFIX)?PRIVATE+path.slice(PREFIX.length):path;
   return send(config.hud+target,{method:'POST',redirect:'error',signal:AbortSignal.timeout(target.endsWith('/bootstrap')&&body?.route===GEMINI_ROUTE?35000:15000),headers:{Authorization:'Bearer '+config.writer,'Content-Type':'application/json',Accept:'application/json',...(config.bootstrap?{'X-ROVOR-Console-Origin':config.consoleOrigin}:{})},body:JSON.stringify(body)});
  };
- async function rpc(path,body){const r=await hud(path,body);if(!r.ok){const op=path.split('/').at(-1);if(config.bootstrap&&op==='bootstrap'){let code;try{code=(await json(r,4096))?.error;}catch{};if(['bootstrap_price_transport_unavailable','bootstrap_store_unavailable','private_worker_unavailable','exact_public_free_price_unavailable','bootstrap_connection_changed','bootstrap_candidate_invalid'].includes(code))throw Error(code);}else await r.body?.cancel();throw Error('hud_'+(['bootstrap','activate','policy','claim','authorize','retry','result','bridge'].includes(op)?op:'request')+'_'+r.status);}return json(r,512*1024);}
+ async function rpc(path,body){const r=await hud(path,body);if(!r.ok){const op=path.split('/').at(-1);if(config.bootstrap&&op==='bootstrap'){let code;try{code=(await json(r,4096))?.error;}catch{};if(['bootstrap_price_transport_unavailable','bootstrap_store_unavailable','private_worker_unavailable','exact_public_free_price_unavailable','bootstrap_connection_changed','bootstrap_candidate_invalid'].includes(code))throw Error(code);}else await r.body?.cancel();throw Error('hud_'+(['bootstrap','activate','policy','claim','authorize','retry','result','bridge','python-claim','python-result'].includes(op)?op:'request')+'_'+r.status);}return json(r,512*1024);}
  const native=(path,body,extra={},timeout=10000)=>send(OMNI+path,{method:body===undefined?'GET':'POST',redirect:'error',signal:AbortSignal.timeout(timeout),headers:{Authorization:'Bearer '+config.key,Accept:'application/json',...(body===undefined?{}:{'Content-Type':'application/json'}),...extra},...(body===undefined?{}:{body:JSON.stringify(body)})});
  async function management(path,method='GET',body){
   const origin=config.bootstrap?config.consoleOrigin:OMNI,forward=config.bootstrap?{'X-Forwarded-Proto':'https','X-Forwarded-Host':new URL(origin).host}:{};
@@ -817,23 +817,32 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
     }
     maintenanceDeferred=false;
     if(pythonAvailable&&policy.sandbox_demand===true){
+     let pythonStage='claim';
      try{
       const work=await rpc(PRIVATE+'python-claim',{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,...(pythonRepairAvailable?{correction:'csv_stdlib_v1'}:{})}),j=work?.job;
       if(j){
+       pythonStage='claim_validation';
        if(!/^[a-f0-9]{32}$/.test(j.job_id||'')||!TOKEN.test(j.lease_token||'')||!TOKEN.test(j.code_sha256||'')||typeof j.code!=='string'||new TextEncoder().encode(j.code).length>8192||await sha(j.code)!==j.code_sha256||!PYTHON_KINDS.includes(j.artifact_type)||j.image!==PYTHON_IMAGE||!count(j.expires_at)||j.expires_at-clock()<30000)throw Error('sandbox_claim_invalid');
        const base={format:PYTHON_SANDBOX_FORMAT,job_id:j.job_id,code_sha256:j.code_sha256,artifact_type:j.artifact_type,image:PYTHON_IMAGE};
-       let result;
+       let result;pythonStage='broker';
        try{result=await sandboxCall({op:'execute',job_id:j.job_id,code:j.code,code_sha256:j.code_sha256,artifact_type:j.artifact_type});}catch{}
        if(result?.format!==PYTHON_SANDBOX_FORMAT||result.job_id!==j.job_id||result.code_sha256!==j.code_sha256||result.artifact_type!==j.artifact_type||result.image!==PYTHON_IMAGE){
         const definitive=result?.format===PYTHON_SANDBOX_FORMAT&&['invalid_source','sandbox_storage_cap'].includes(result.error);
         result={...base,state:definitive?'failed':'uncertain',error:definitive?(result.error==='invalid_source'?'sandbox_source_rejected':'sandbox_storage_cap'):'sandbox_attempt_unconfirmed'};
        }
+       pythonStage='result';
        const saved=await rpc(PRIVATE+'python-result',{job_id:j.job_id,lease_token:j.lease_token,result});
        if(saved.accepted!==true)throw Error('sandbox_result_unconfirmed');
        safeLog(result.state==='complete'?'python_artifact_completed':'python_artifact_unconfirmed');
        return {state:'python_'+result.state};
       }
-     }catch{heldUntil=clock()+120000;return {state:'python_result_unconfirmed'};}
+      safeLog('native_python_claim_empty');
+     }catch(error){
+      const message=typeof error?.message==='string'?error.message:'';
+      const reason=/^hud_python-(?:claim|result)_[1-5][0-9]{2}$/.test(message)||['sandbox_claim_invalid','sandbox_result_unconfirmed'].includes(message)?message:['TimeoutError','AbortError'].includes(error?.name)?'timeout_or_aborted':'transport_or_unexpected_response';
+      log({event:'native_python_handoff_unconfirmed',stage:pythonStage,reason});
+      heldUntil=clock()+120000;return {state:'python_result_unconfirmed'};
+     }
     }
     if(policy.bind_groq===true&&clock()>=nextGroqBind)await bindGroq();
     if(policy.bind_gemini===true&&clock()>=nextGeminiBind)await bindGemini();

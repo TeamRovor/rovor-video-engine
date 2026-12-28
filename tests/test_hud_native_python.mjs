@@ -578,3 +578,14 @@ test('a committed native lease with a lost D1 batch reply is never replayed or r
  assert.equal(s.db.prepare('SELECT lease_sha256 FROM hud_native_python_attempts').get().lease_sha256,originalAttempt.lease_sha256);
  assert.equal((await readNativePython(s.env,q.body.task_id,NOW+61001)).body.state,'uncertain');
 });
+
+
+test('native worker logs only fixed claim phase and HTTP category while retaining ambiguous handoff hold',async()=>{
+ const events=[];let executions=0,claims=0;
+ const worker=createWorker({bootstrap:true,consoleOrigin:'https://omni.rovordigital.com',hud:'https://rovor-hud-telemetry.rovordigital.workers.dev',writer:'w'.repeat(64),pythonSandbox:true},{clock:()=>NOW,log:e=>events.push(e),sampleRuntime:()=>null,
+  sandboxCall:async b=>{if(b.op==='hello')return {format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,ready:true,csv_stdlib_v1:true};executions++;throw Error('must not run');},
+  send:async url=>{if(url.endsWith('/policy'))return Response.json({enabled:true,stop_open:true,contact_recorded:true,sandbox_demand:true});if(url.endsWith('/python-claim')){claims++;return Response.json({error:'python_claim_unconfirmed',private:'do not disclose raw provider or D1 errors'},{status:503});}throw Error('unexpected transport');}});
+ assert.equal((await worker.runOnce()).state,'python_result_unconfirmed');assert.equal(claims,1);assert.equal(executions,0);
+ assert.deepEqual(events.find(e=>e.event==='native_python_handoff_unconfirmed'),{event:'native_python_handoff_unconfirmed',stage:'claim',reason:'hud_python-claim_503'});
+ assert(!JSON.stringify(events).includes('do not disclose'));assert.equal((await worker.runOnce()).state,'reconciling_previous_claim');assert.equal(claims,1);assert.equal(executions,0);
+});
