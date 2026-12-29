@@ -4,11 +4,13 @@ import {QUOTE_FEEDBACK_HTML} from './quote-feedback-template.mjs';
 import {LAUNCH_DECISION_HTML} from './launch-decision-template.mjs';
 import {QUOTE_MESSAGE_HTML} from './quote-message-template.mjs';
 import {WEBSITE_CONTENT_PACK_HTML} from './website-content-pack-template.mjs';
+import {STUDIO_SERVICE_PAGE_HTML} from './studio-service-page-recovery.mjs';
+import {ownerArtifactRejectedSql,supervisorReviewProofSql} from './supervisor-policy.mjs';
 import {isWalterContinuation,websiteCopyPackTitle,websiteCopyPackRecoveryPrompt,walterContinuationAdmissionSql,revalidateWalterContinuation} from './walter-continuation.mjs';
 import {fetchCanonicalQueue} from '../ghost-cloud/approved-feed.mjs';
 import {objectiveCandidates} from './objective-work.mjs';
 import {bootstrapMode} from './hosted-bootstrap.mjs';
-import {nativePythonPrompt,artifactDownloadName} from './native-python-tools.mjs';
+import {nativePythonPrompt,artifactDownloadName,PYTHON_IMAGE} from './native-python-tools.mjs';
 // Fixed, public, already-approved creative objective. This does not retry
 // inference or turn a failed model receipt into a successful model receipt.
 const TASK='rovor-creative-campaign-brief-20261228',PROJECT='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1',VERSION='v1';
@@ -16,6 +18,9 @@ const SCOPE_TASK='rovor-client-project-scope-agreement-20261229',CLIENT_PROJECT=
 const QUOTE_TASK='rovor-quote-feedback-component-20261227',SYSTEM_PROJECT='a8c81b20-2dd6-4cf6-a839-881339d22901';
 const LAUNCH_TASK="rovor-launch-handoff-20261227",LAUNCH_PROMPT="Write two ready-to-edit plain-text emails for a service-business website project. First ask the client to review a preview and choose approve this version or hold for changes. Second acknowledge a hold, list the open items with owners and explain the retest step. Use placeholders for client, business, preview URL, version, fixes and contact. Match our launch sheet checks for phone layout, desktop navigation, contact action, test quote delivery and content rights. Give each a subject and a concise body under 130 words. Never imply a launch occurred. Draft only. No outreach, publishing, external actions, real client data, invented deadlines, prices or guarantees.";
 const COPY_PACK_VERSION='website-copy-pack-v1';
+const STUDIO_TASK='rovor-original-3d-creative-service-page-20261229',STUDIO_VERSION='studio-service-page-recovery-v1';
+const STUDIO_PROMPT="Create one complete standalone responsive HTML service page for ROVOR Digital's original studio work: concept product visualization, video creative and 3D presentation. This is a private draft, not a publication. Use truthful public portfolio concepts only: orbital plinth with cyan rings, warm limestone product pedestal, petrol editorial tunnel and 2D/3D compositing handoff. Make a premium restrained editorial layout with concise services, project fit, what clients supply, a concept-only portfolio note and clear inquiry action text, editable copy blocks, semantic responsive layout and accessible contrast. Do not use external assets, links, scripts, forms, guessed logos, prices, fake clients, endorsements or guaranteed outcomes. Do not claim Moho access or paid client work. Return a real complete HTML artifact, not a strategy or code explanation.";
+
 const QUOTE_MESSAGE_TASK="rovor-quote-confirmation-20261227",QUOTE_MESSAGE_PROMPT="Produce final interface copy for a local home-service quote form. For each state write a heading, one short sentence, and button label. Cover missing service area, invalid contact, confirmed delivery, confirmed failure, unknown delivery after timeout and duplicate request. Do not encourage a duplicate submission after timeout. Use [business phone] where appropriate. Include a plain-text acknowledgement for a confirmed submission. Distinguish a request from an accepted order. Draft only. No outreach, publishing, external actions, real client data, invented deadlines, prices or guarantees.";
 const QUOTE_PROMPT='Build actual complete standalone HTML/CSS/JS for a reusable responsive service-business quote-request feedback component. Include accessible status messages and four local demo state controls: validation error, confirmed delivery, confirmed failure, and unknown delivery; do not encourage duplicate submission after timeout. Use semantic HTML, clear mobile-first styling, focus-visible and aria-live. All controls are demonstrations only, with no fetch/network, real submission, data storage, client information, or invented prices or guarantees. Return complete HTML source under 1000 output tokens, not a plan, explanation or markdown. This is a private editable draft for owner review, not publication.';
 const SCOPE_PROMPT='Build a complete editable responsive standalone HTML working template for the scope agreement and delivery commitment after the separate quote workbook. Include blank client/project identifiers, objective, in-scope and out-of-scope deliverables, dependencies, delivery milestones, agreed revision/change-control process, client-provided assets and rights, acceptance criteria, and a clearly unapproved acceptance/sign-off section. Use accessible headings, editable placeholders, print-friendly layout and no sample clients, rates, dates, signatures, terms pretending to be legal advice, forms, scripts, external resources, publication or outreach. It is a blank working copy, not a signed agreement. Deliver a real usable HTML artifact.';
@@ -88,6 +93,7 @@ const acceptanceChecks=[
  ]
 ];
 export function failedArtifactRecipe(taskId,version=VERSION){
+ if(version===STUDIO_VERSION&&taskId===STUDIO_TASK)return {title:'Original studio service page · review pending',artifact_type:'html',text:STUDIO_SERVICE_PAGE_HTML,recipe_version:STUDIO_VERSION};
  if(version===COPY_PACK_VERSION&&isWalterContinuation(taskId))return {title:'Website content preparation pack',artifact_type:'html',text:WEBSITE_CONTENT_PACK_HTML,recipe_version:COPY_PACK_VERSION};
  if(version!==VERSION)return null;
  if(taskId===QUOTE_TASK)return {title:'Quote request feedback component',artifact_type:'html',text:QUOTE_FEEDBACK_HTML,recipe_version:VERSION};
@@ -182,6 +188,68 @@ async function maintainCopyPackRecovery(env,now,send){
  }
  return {state:'no_recovery_due',saved:false};
 }
+// The existing independently rejected studio page and its one authorized
+// upstream-failed correction remain immutable. Provide a separate offline
+// recovery for the exact public brief, not independent acceptance or a model
+// output. The record references the failed correction, never fulfills the
+// original objective's native receipt or independent review requirement.
+const studioCandidate=`SELECT oa.task_id,oa.task_revision,oa.project_id,oa.project_revision,oa.series_approved_at,
+ oa.canonical_job_id,j.id AS parent_job_id,j.prompt,sr.reviewer_id,sc.review_sha256,sc.job_id AS failed_job_id,x.artifact_sha256
+ FROM hud_project_objective_assignments oa
+ JOIN hud_cloud_workforce_jobs j ON j.id=oa.job_id AND j.task_id=oa.task_id AND j.revision=oa.task_revision AND j.source_commit=oa.source_commit
+ JOIN hud_project_assignment_links l ON l.project_id=oa.project_id AND l.job_id=j.id
+ JOIN hud_project_revisions p ON p.id=oa.project_id AND p.revision=oa.project_revision AND p.stage='active'
+ JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at=oa.series_approved_at
+ JOIN hud_native_python_requests n ON n.job_id=j.id AND n.project_id=oa.project_id AND n.project_revision=oa.project_revision AND n.series_approved_at=oa.series_approved_at AND n.artifact_type='html' AND n.employee='Mike'
+ JOIN hud_native_python_effective_attempts x ON x.id=n.id AND x.state='complete' AND x.image='${PYTHON_IMAGE}'
+ JOIN hud_supervisor_reviews sr ON sr.parent_job_id=j.id AND sr.parent_output_sha256=j.output_sha256 AND sr.artifact_sha256=x.artifact_sha256 AND sr.project_id=oa.project_id AND sr.project_revision=oa.project_revision AND sr.series_approved_at=oa.series_approved_at AND sr.reviewer_id='wr-'||j.id
+ JOIN hud_supervisor_corrections sc ON sc.reviewer_id=sr.reviewer_id AND sc.project_id=oa.project_id AND sc.project_revision=oa.project_revision AND sc.series_approved_at=oa.series_approved_at
+ JOIN hud_cloud_workforce_jobs w ON w.id=sr.reviewer_id AND w.output_sha256=sc.review_sha256
+ JOIN hud_cloud_workforce_jobs cj ON cj.id=sc.job_id AND cj.employee=j.employee AND cj.kind='plan' AND cj.revision='v2'
+ JOIN hud_project_assignment_links clink ON clink.job_id=cj.id AND clink.project_id=oa.project_id
+ JOIN hud_native_python_requests cn ON cn.job_id=cj.id AND cn.id=substr(cj.id,18) AND cn.project_id=oa.project_id AND cn.project_revision=oa.project_revision AND cn.series_approved_at=oa.series_approved_at AND cn.artifact_type='html' AND cn.employee='Mike'
+ JOIN hud_hosted_workforce_claims cl ON cl.job_id=cj.id
+ WHERE oa.task_id=? AND oa.task_revision='v2' AND oa.project_id=? AND oa.objective='win-qualified-clients'
+ AND j.employee='Mike' AND j.kind='plan' AND j.prompt=? AND j.state='needs_review' AND j.error_code='native_tool_call_recorded' AND j.human_review='not_recorded'
+ AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id)
+ AND z.approved_at<=? AND z.expires_at>?
+ AND EXISTS(SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1)
+ AND EXISTS(SELECT 1 FROM hud_hosted_worker_contact WHERE id=1 AND observed_at BETWEEN ? AND ?)
+ AND EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u JOIN hud_hosted_workforce_claims c ON c.job_id=u.job_id AND c.provider=u.provider AND c.route=u.requested_model AND c.actual_model=u.actual_model AND c.authorized_at BETWEEN 1 AND u.recorded_at
+  WHERE u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.actual_model=j.actual_model AND u.recorded_at=j.finished_at AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0 AND u.provider=sr.parent_provider)
+ AND ${ownerArtifactRejectedSql('j','x.artifact_sha256')} AND ${supervisorReviewProofSql('sr')}
+ AND cj.state='failed' AND cj.error_code='chat_upstream_failed' AND cj.human_review='not_recorded' AND cj.output IS NULL AND cj.output_sha256 IS NULL
+ AND cj.started_at>=cn.created_at AND cj.created_at=sc.queued_at AND cl.authorized_at BETWEEN cj.started_at AND cj.finished_at AND cj.finished_at<=? AND cl.expires_at<=?
+ AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u WHERE u.job_id=cj.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_native_python_effective_attempts f WHERE f.id=cn.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_supervisor_reviews r WHERE r.parent_job_id=cj.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain'))
+ AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_jobs WHERE state IN ('queued','running','uncertain'))
+ AND NOT EXISTS(SELECT 1 FROM hud_pending_typed_work WHERE state='waiting')
+ AND NOT EXISTS(SELECT 1 FROM hud_direct_source_requests WHERE state='waiting')
+ AND NOT EXISTS(SELECT 1 FROM hud_project_recovered_templates r WHERE r.task_id=oa.task_id AND r.task_revision=oa.task_revision AND r.project_id=oa.project_id AND r.project_revision=oa.project_revision)
+ AND NOT EXISTS(SELECT 1 FROM hud_project_failed_artifact_recoveries r WHERE r.task_id=oa.task_id AND r.task_revision=oa.task_revision AND r.project_id=oa.project_id AND r.project_revision=oa.project_revision)
+ LIMIT 1`;
+async function maintainStudioRecovery(env,now,send){
+ const db=env.DB,commit=env.ROVOR_HUD_RELEASE_SHA;
+ const params=[STUDIO_TASK,SYSTEM_PROJECT,nativePythonPrompt('html',STUDIO_PROMPT),now,now,now-120000,now,now,now];
+ const row=await db.prepare(studioCandidate).bind(...params).first();
+ if(!row)return {state:'no_recovery_due',saved:false};
+ if(!SHA.test(row.artifact_sha256||'')||!SHA.test(row.review_sha256||''))return {state:'no_recovery_due',saved:false};
+ const correctionId=(await hash('supervisor-correction:'+row.reviewer_id+':'+row.review_sha256)).slice(0,32);
+ if(row.failed_job_id!=='gc-native-python-'+correctionId)return {state:'no_recovery_due',saved:false};
+ let candidates;
+ try{const {tasks,routing}=await fetchCanonicalQueue(commit,send);candidates=await objectiveCandidates(tasks,routing,commit,row.series_approved_at,now);}
+ catch{return {state:'unavailable',saved:false};}
+ if(!candidates.some(c=>c.job.task_id===STUDIO_TASK&&c.job.id===row.parent_job_id&&c.job.prompt===row.prompt&&c.canonical_job_id===row.canonical_job_id&&c.revision==='v2'&&c.project===SYSTEM_PROJECT&&c.artifact_type==='html'&&c.objective==='win-qualified-clients'))return {state:'no_recovery_due',saved:false};
+ const recipe=failedArtifactRecipe(STUDIO_TASK,STUDIO_VERSION),sha=await hash(recipe.text),bytes=enc.encode(recipe.text).length;
+ const id=(await hash(JSON.stringify([STUDIO_TASK,row.task_revision,row.project_id,row.project_revision,row.parent_job_id,row.artifact_sha256,row.failed_job_id,STUDIO_VERSION]))).slice(0,32);
+ const result=await db.prepare(`INSERT OR IGNORE INTO hud_project_failed_artifact_recoveries(id,task_id,task_revision,project_id,project_revision,series_approved_at,failed_job_id,recipe_version,source_commit,artifact_type,title,content,sha256,bytes,saved_at)
+  SELECT ?,g.task_id,g.task_revision,g.project_id,g.project_revision,g.series_approved_at,g.failed_job_id,?,?,?,?,?,?,?,? FROM (${studioCandidate}) g
+  WHERE g.parent_job_id=? AND g.failed_job_id=? AND g.artifact_sha256=? AND g.review_sha256=? AND g.canonical_job_id=? AND g.project_revision=? AND g.series_approved_at=?`)
+  .bind(id,STUDIO_VERSION,commit,recipe.artifact_type,recipe.title,recipe.text,sha,bytes,now,...params,row.parent_job_id,row.failed_job_id,row.artifact_sha256,row.review_sha256,row.canonical_job_id,row.project_revision,row.series_approved_at).run();
+ return {state:result.meta?.changes===1?'recovered':'unchanged',saved:result.meta?.changes===1};
+}
 export async function maintainFailedArtifactRecovery(env,now=Date.now(),send=fetch){
  const db=env.DB,commit=env.ROVOR_HUD_RELEASE_SHA;
  if(!Number.isSafeInteger(now)||now<=0||!COMMIT.test(commit||'')||!await bootstrapMode(db))return {state:'unavailable',saved:false};
@@ -199,6 +267,8 @@ export async function maintainFailedArtifactRecovery(env,now=Date.now(),send=fet
    .bind(id,VERSION,commit,recipe.artifact_type,recipe.title,recipe.text,sha,bytes,now,...params,row.failed_job_id,row.project_revision,row.series_approved_at).run();
   return {state:result.meta?.changes===1?'recovered':'unchanged',saved:result.meta?.changes===1};
  }
+ const studio=await maintainStudioRecovery(env,now,send);
+ if(studio.state!=='no_recovery_due')return studio;
  return maintainCopyPackRecovery(env,now,send);
 }
 export async function failedArtifactRecoveryFile(db,id,sha,preview=false){
