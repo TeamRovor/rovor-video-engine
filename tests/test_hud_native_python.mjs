@@ -1306,7 +1306,9 @@ test('Walter recovers exact failed quote feedback assignment as a working local 
  const s=artifactObjectiveFixture(),taskId='rovor-quote-feedback-component-20261227';
  const task=JSON.parse(readFileSync(new URL('../coordination/tasks.json',import.meta.url),'utf8')).tasks.find(t=>t.id===taskId);
  const routing=JSON.parse(readFileSync(new URL('../coordination/work-routing.json',import.meta.url),'utf8')).tasks[taskId];
- s.tasks.tasks.splice(0,1,{...task,updated_at:new Date(NOW-10).toISOString()});s.routing.tasks[taskId]=routing;
+ // The current source records the separately verified fulfillment as done.
+ // Recreate the original active packet for this historical recovery fixture.
+ s.tasks.tasks.splice(0,1,{...task,status:'active',updated_at:new Date(NOW-10).toISOString()});s.routing.tasks[taskId]=routing;
  assert.equal((await maintainObjectiveWork(s.env,NOW,24,s.send)).queued,true);
  const job=s.db.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE task_id=?').get(taskId);assert(job);assert(job.id.startsWith('gc-objective-'));
  const at=job.created_at+100;
@@ -1336,7 +1338,9 @@ test('Walter saves the exact failed public launch-decision assignment as two edi
  const s=artifactObjectiveFixture(),taskId='rovor-launch-handoff-20261227';
  const task=JSON.parse(readFileSync(new URL('../coordination/tasks.json',import.meta.url),'utf8')).tasks.find(t=>t.id===taskId);
  const routing=JSON.parse(readFileSync(new URL('../coordination/work-routing.json',import.meta.url),'utf8')).tasks[taskId];
- s.tasks.tasks.splice(0,1,{...task,updated_at:new Date(NOW-10).toISOString()});s.routing.tasks[taskId]=routing;
+ // The current source records the separately verified fulfillment as done.
+ // Recreate the original active packet for this historical recovery fixture.
+ s.tasks.tasks.splice(0,1,{...task,status:'active',updated_at:new Date(NOW-10).toISOString()});s.routing.tasks[taskId]=routing;
  assert.equal((await maintainObjectiveWork(s.env,NOW,24,s.send)).queued,true);
  const j=s.db.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE task_id=?').get(taskId),at=j.created_at+50;
  const {maintainFailedArtifactRecovery,failedArtifactRecipe,failedArtifactRecoveryFile,projectFailedArtifactRecoveries}=await import('../integrations/hud-cloud/failed-artifact-recovery.mjs');
@@ -1365,7 +1369,9 @@ test('Walter recovers quote confirmation copy after a real terminal upstream fai
  const s=artifactObjectiveFixture(),taskId='rovor-quote-confirmation-20261227';
  const task=JSON.parse(readFileSync(new URL('../coordination/tasks.json',import.meta.url),'utf8')).tasks.find(t=>t.id===taskId);
  const routing=JSON.parse(readFileSync(new URL('../coordination/work-routing.json',import.meta.url),'utf8')).tasks[taskId];
- s.tasks.tasks.splice(0,1,{...task,updated_at:new Date(NOW-10).toISOString()});s.routing.tasks[taskId]=routing;
+ // The current source records the separately verified fulfillment as done.
+ // Recreate the original active packet for this historical recovery fixture.
+ s.tasks.tasks.splice(0,1,{...task,status:'active',updated_at:new Date(NOW-10).toISOString()});s.routing.tasks[taskId]=routing;
  assert.equal((await maintainObjectiveWork(s.env,NOW,24,s.send)).queued,true);
  const j=s.db.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE task_id=?').get(taskId),at=j.created_at+50;
  const {maintainFailedArtifactRecovery,failedArtifactRecipe,failedArtifactRecoveryFile,projectFailedArtifactRecoveries}=await import('../integrations/hud-cloud/failed-artifact-recovery.mjs');
