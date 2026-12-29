@@ -8835,6 +8835,25 @@
       "next_action": "Repair the deterministic overview presentation and exact-file action labels; preserve raw evidence and identity; fix welcome scroll anchoring without changing Dot-owned CSS or composer shell.",
       "acceptance": "No workflow IDs or CSV headers in default status replies or links; exact file references retained; compact mobile chat begins at visible top when composing; no model call or policy change.",
       "evidence": []
+    },
+    {
+      "id": "rovor-quiet-owner-shell-20261228",
+      "title": "Simplify the owner-facing HUD into a coherent mobile-first application",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / ChatGPT premium owner shell 20261228",
+      "branch": "fix/quiet-owner-shell-20261228",
+      "scopes": [
+        "dashboard/command-center/native-v8-9/index.html",
+        "website/public/employees/index.html",
+        "tests/test_employee_entrance_pwa.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-29T01:49:50.920Z",
+      "next_update": "After focused visual review and protected release check.",
+      "next_action": "Replace the final competing presentation layer with a consistent quiet owner UI; remove redundant mobile entrance chrome; promote Ask, Projects, Files and saved work; leave Dot-owned player, chat internals and operator data unchanged.",
+      "acceptance": "One compact mobile shell with preserved STOP and access, legible conversation and files, no clipped controls or duplicate visible entrance branding; live protected release checks and user visual review.",
+      "evidence": []
     }
   ]
 }
