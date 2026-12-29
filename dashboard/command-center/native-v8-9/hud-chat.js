@@ -41,22 +41,34 @@
   const conversationContext=m=>m.role==='user'&&m.work_request!==true&&m.not_sent!==true||m.role==='assistant'&&['complete','archived'].includes(m.outcome);
   const HOSTED_MESSAGE_CHARS=20000,HOSTED_BODY_TARGET=28500;
   function packHostedConversation(previous,current,model){
-    if(typeof current!=='string'||!current.trim())return {messages:[],omitted:0};
-    if(current.length>HOSTED_MESSAGE_CHARS)return {error:'Message exceeds 20,000 characters. Split it into smaller messages. Your draft is preserved. Nothing will be sent.'};
-    const latest={role:'user',content:current},messages=[latest],encoder=new TextEncoder();
-    let bytes=encoder.encode(JSON.stringify({model,context:false,messages,confirm_send:'selected_hosted_provider_v1'})).length;
-    if(bytes>HOSTED_BODY_TARGET)return {error:'Message exceeds the cloud request size. Split it into smaller messages. Your draft is preserved. Nothing will be sent.'};
-    const eligible=(Array.isArray(previous)?previous:[]).filter(m=>m&&conversationContext(m)&&typeof m.content==='string'&&m.content.trim());
-    let total=current.length;
-    for(let i=eligible.length-1;i>=0&&messages.length<29;i--){
-      const m=eligible[i],candidate={role:m.role,content:m.role==='assistant'?ownerReplyText(m.content):m.content};
-      if(m.content.length>HOSTED_MESSAGE_CHARS||total+m.content.length>40000)break;
-      const added=encoder.encode(JSON.stringify(candidate)).length+1;
-      if(bytes+added>HOSTED_BODY_TARGET)break;
-      messages.unshift(candidate);bytes+=added;total+=m.content.length;
+  if(typeof current!=='string'||!current.trim())return {messages:[],omitted:0};
+  if(current.length>HOSTED_MESSAGE_CHARS)return {error:'Message exceeds 20,000 characters. Split it into smaller messages. Your draft is preserved. Nothing will be sent.'};
+  const latest={role:'user',content:current},messages=[latest],enc=new TextEncoder();
+  let bytes=enc.encode(JSON.stringify({model,context:false,messages,confirm_send:'selected_hosted_provider_v1'})).length;
+  if(bytes>HOSTED_BODY_TARGET)return {error:'Message exceeds the cloud request size. Split it into smaller messages. Your draft is preserved. Nothing will be sent.'};
+  const prior=(Array.isArray(previous)?previous:[]).filter(m=>m&&conversationContext(m)&&typeof m.content==='string'&&m.content.trim());
+  let total=current.length,cuts=0;
+  for(let i=prior.length-1;i>=0&&messages.length<29;i--){
+    const m=prior[i],item={role:m.role,content:m.role==='assistant'?ownerReplyText(m.content):m.content};
+    const cost=()=>enc.encode(JSON.stringify(item)).length+1;
+    const fits=()=>item.content.length<=HOSTED_MESSAGE_CHARS&&total+item.content.length<=40000&&bytes+cost()<=HOSTED_BODY_TARGET;
+    if(!fits()){
+      if(m.role!=='assistant')break;
+      const full=item.content;
+      let size=Math.min(1200,Math.floor(full.length/3));
+      for(;size>=32;size=Math.floor(size/2)){
+        const head=full.slice(0,size).replace(/[\uD800-\uDBFF]$/,'');
+        const tail=full.slice(-size).replace(/^[\uDC00-\uDFFF]/,'');
+        item.content=head+'\n[… middle of previous reply omitted …]\n'+tail;
+        if(fits())break;
+      }
+      if(size<32)continue;
+      cuts++;
     }
-    return {messages,omitted:eligible.length-(messages.length-1)};
+    messages.unshift(item);bytes+=cost();total+=item.content.length;
   }
+  return {messages,omitted:prior.length-(messages.length-1),shortened:cuts};
+}
   // Group only by explicit route prefixes
   function routeGroup(id){
     if(id.startsWith('rovor-'))return 'Owner-approved OmniRoute combos';
@@ -2223,7 +2235,7 @@
         const packed=packHostedConversation(previous,message,plan.routes[0]);
         if(packed.error)return {...plan,routes:[],error:packed.error,promptError:true};
         const alternate=!retry&&select.value===AUTO_ROUTE&&plan.reason.startsWith('Automatic ·')?plan.smartAlternate:null;
-        return {...plan,hostedMessages:packed.messages,omittedContext:packed.omitted,retryPrepared:!!retry,smartAlternate:alternate};
+        return {...plan,hostedMessages:packed.messages,shortenedContext:packed.shortened,omittedContext:packed.omitted,retryPrepared:!!retry,smartAlternate:alternate};
       }
       return plan;
     }
@@ -2313,7 +2325,7 @@
       }
       const storageNotice=historyPersistenceFailed?'Chat history is not saving on this device. Keep this chat open and export it before leaving.':drafts?.notice()||'';
       const visiblePlanError=reviewHost&&!action&&input.value.trim()&&!plan.canWarm&&plan.error;
-      const notice=visiblePlanError||storageNotice||(reviewHost&&!action&&plan.retryPrepared?'Another eligible model is selected. Press Send if you want to retry; nothing has been sent.':reviewHost&&!action&&plan.omittedContext?'Keeping the full current prompt; '+plan.omittedContext+' older message'+(plan.omittedContext===1?' stays':'s stay')+' in history.':'');
+      const notice=visiblePlanError||storageNotice||(reviewHost&&!action&&plan.retryPrepared?'Another eligible model is selected. Press Send if you want to retry; nothing has been sent.':reviewHost&&!action&&plan.shortenedContext?'Long replies shortened for this request only.':reviewHost&&!action&&plan.omittedContext?'Keeping the full current prompt; '+plan.omittedContext+' older message'+(plan.omittedContext===1?' stays':'s stay')+' in history.':'');
       promptNotice.hidden=!notice;put(promptNotice,notice);promptNotice.dataset.error=String(!!(visiblePlanError||storageNotice));
       routingNote.dataset.error=String(!action&&!!plan.error);
       put(routingNote,action?'Workspace action · works independently of chat-model readiness.':plan.error
