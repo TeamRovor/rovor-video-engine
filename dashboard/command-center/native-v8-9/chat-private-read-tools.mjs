@@ -1,3 +1,4 @@
+import {clientMediaWorkbookLink} from './chat-autonomy.mjs';
 // Existing authenticated workspace data only. No model route selection,
 // provider credentials, new authority or arbitrary destinations. Isolated
 // from the large chat shell to keep its reviewed-source size bound intact.
@@ -753,6 +754,11 @@ export async function readGroundedWorkspace(intent,fetcher=fetch,now=null,provid
     const kinds=overview?(decisions?['workforce','projects']:['workforce','projects','providers','ready-file']):[intent.kind];
     const results=await Promise.all(kinds.map(async kind=>{
       try{
+        if(kind==='files'&&intent.mediaWorkbook===true){
+          const d=await get('/api/hud/projects?id=1cefd927-4346-4b7e-8fe0-0c84b77a51a1'),link=clientMediaWorkbookLink(d,suppliedNow??Date.now());
+          if(!link)return {text:'The combined media handoff workbook is not yet verified.',unavailable:true};
+          return {text:'Your editable Excel workbook combines the asset manifest, export checks, media handoff, change control and rights evidence. Actual client media and approvals remain unverified.',links:[link]};
+        }
         if(kind==='website-preview'){
           const id='a8c81b20-2dd6-4cf6-a839-881339d22901';
           const d=await get('/api/hud/projects?id='+id),v=d?.website_preview;

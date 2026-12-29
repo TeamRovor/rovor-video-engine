@@ -365,7 +365,9 @@ export function mountContext({el,input,form,repoOptions,getHost,limit,getThread,
 const inlinePath=/^\/api\/hud\/tools\/(recovered|python|terminal)-(file|preview|package)\/([a-f0-9]{32})\/([a-f0-9]{64})$/;
 const inlineArtifact=/^\/api\/hud\/workforce\/artifact\/([a-z0-9][a-z0-9-]{0,149})\/([a-f0-9]{64})$/;
 const inlineWebsite=/^\/api\/hud\/projects\/website-preview\/a8c81b20-2dd6-4cf6-a839-881339d22901\/([a-z0-9-]{1,90})\/([a-f0-9]{64})(?:\?download=1)?$/;
+const inlineMediaWorkbook=/^\/api\/hud\/projects\/client-media-workbook\?id=1cefd927-4346-4b7e-8fe0-0c84b77a51a1&revision=([1-9][0-9]{0,4})&sha256=([a-f0-9]{64})$/;
 function inlineReference(href){
+ const book=inlineMediaWorkbook.exec(href||'');if(book)return {key:'media-workbook-'+book[1]+book[2],kind:'workbook',operation:'file',sha:book[2]};
  const f=inlinePath.exec(href||'');if(f)return {key:f[1]+f[3]+f[4],kind:f[1],operation:f[2],sha:f[4]};
  const t=inlineArtifact.exec(href||'');if(t)return {key:t[1]+t[2],kind:'document',operation:'file',sha:t[2]};
  const w=inlineWebsite.exec(href||'');if(w)return {key:w[1]+w[2],kind:'website',operation:href.endsWith('?download=1')?'file':'preview',sha:w[2]};
@@ -536,6 +538,8 @@ export function mountOwnerStatusCards(host,reading,unavailable,links,mode='overv
    if(playable){
     const video=el('video',{src:preview.href,poster:preview.href+'?poster=1',controls:true,playsInline:true,preload:'metadata'});image.append(video);
    }else{const img=el('img',{alt:title,src:preview.href,loading:'lazy'});img.onerror=()=>{image.hidden=true;};image.append(img);}
+  }else if(r.kind==='workbook'){
+   image.classList.add('rvc-inline-package');image.append(mark('file'),el('strong',{textContent:'Editable Excel workbook'}),el('small',{textContent:'Five verified working sheets, organized together. Download to edit the original values.'}));
   }else if(r.kind==='terminal'){
    image.classList.add('rvc-inline-package');image.append(mark('folder'),el('strong',{textContent:'Editable files saved'}),el('small',{textContent:'Download the actual project package. A media preview was not provided for this file.'}));
   }else{
