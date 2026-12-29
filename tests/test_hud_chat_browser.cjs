@@ -294,12 +294,14 @@ async function main(){
     }
     if(route==='/api/hud/workforce/artifacts'){
       const params=new URL(req.url,'http://127.0.0.1').searchParams,q=(params.get('q')||'').trim(),cursor=params.get('before_id'),view=params.get('view');
+      if(q==='motion clip'&&view==='ready')return respond(res,{source:'private_d1_artifact_index',observed_at:Date.now(),query:q,view,items:[{id:'a'.repeat(32),title:'Original Blender product motion clip',employee:'Creative Studio',human_review:'not_recorded',finished_at:fileStamp,output_sha256:'b'.repeat(64),bytes:85000,artifact_type:'blender_archive'}],next:null});
       const all=[{id:'gc-timeline-draft',title:'Review a scoped change',employee:'Mike',human_review:'not_recorded',finished_at:fileStamp,output_sha256:fileDigest,bytes:Buffer.byteLength(fixtureFile)},
        ...Array.from({length:24},(_,i)=>({id:'gc-older-'+String(i).padStart(2,'0'),title:'Older project '+i,employee:'Gale',human_review:'passed',finished_at:fileStamp-(i+1)*1000,output_sha256:fileDigest,bytes:Buffer.byteLength(fixtureFile)}))]
        .filter(r=>(view!=='ready'||r.human_review==='passed')&&(!q||(r.title+' '+r.employee+' '+r.id).toLowerCase().includes(q.toLowerCase())));
       const start=cursor?all.findIndex(r=>r.id===cursor)+1:0,items=all.slice(start,start+24),last=items.at(-1);
       return respond(res,{source:'private_d1_artifact_index',observed_at:Date.now(),query:q,...(view?{view}:{}),items,next:start+24<all.length?{before_at:last.finished_at,before_id:last.id}:null});
     }
+    if(route==='/api/hud/tools/terminal-preview/'+'a'.repeat(32)+'/'+'b'.repeat(64)&&new URL(req.url,'http://127.0.0.1').searchParams.get('poster')==='1'){res.writeHead(200,{'Content-Type':'image/jpeg'});return res.end(fixtureJpeg);}
     if(route==='/api/hud/workforce/artifact/gc-timeline-draft/'+fileDigest){res.writeHead(200,{'Content-Type':'text/plain; charset=utf-8','X-ROVOR-Output-SHA256':fileDigest});return res.end(fixtureFile);}
     if(route==='/api/hud/owner/canonical-assignments'){
       if(req.method==='POST'){
@@ -568,10 +570,10 @@ async function main(){
     assert(await evaluate('return [...document.querySelectorAll(".rw-job-usage")].some(x=>x.textContent.includes("groq")&&x.textContent.includes("$0"))'));
     assert.equal(await evaluate('return document.querySelector(".rw-priority-status").textContent'),"STOP active");
     assert.equal(await evaluate('return document.querySelectorAll(".rw-quick").length'),7);
-    if(width===390){assert(await evaluate('const b=[...document.querySelectorAll(".rw-quick")].find(x=>x.querySelector("strong")?.textContent==="Files");return b.getBoundingClientRect().bottom<innerHeight-65&&document.querySelector(".rw-home-controls").getBoundingClientRect().bottom<innerHeight-65'),'phone can see Files and workforce controls before scrolling');}
-    if(width===320){for(const [label,view] of [['Projects','projects'],['Files','files']]){await evaluate(`const b=[...document.querySelectorAll(".rw-quick")].find(x=>x.querySelector("strong")?.textContent===${JSON.stringify(label)});b.click();return true`);assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),view);await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("overview");return true');}}
+    if(width===390){assert(await evaluate('const b=[...document.querySelectorAll(".rw-quick")].find(x=>x.querySelector("strong")?.textContent==="Videos");return b.getBoundingClientRect().bottom<innerHeight-65&&document.querySelector(".rw-home-controls").getBoundingClientRect().bottom<innerHeight-65'),'phone can see Videos and workforce controls before scrolling');}
+    if(width===320){for(const [label,view] of [['Projects','projects'],['Videos','files'],['View results','files']]){await evaluate(`const b=[...document.querySelectorAll(".rw-quick")].find(x=>x.querySelector("strong")?.textContent===${JSON.stringify(label)});b.click();return true`);assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),view);await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("overview");return true');}}
     const visibleNav=await evaluate('return [...document.querySelectorAll(".rw-nav-button")].filter(b=>b.getClientRects().length).map(b=>b.dataset.nav)');
-    if(mobile){assert.deepEqual(visibleNav,['overview','ai','work','network','system']);assert(await evaluate('return document.querySelector("[data-nav=ai] .rw-nav-mobile-label").getClientRects().length>0'));}
+    if(mobile){assert.deepEqual(visibleNav,['overview','ai','projects','files','system']);assert(await evaluate('return document.querySelector("[data-nav=ai] .rw-nav-mobile-label").getClientRects().length>0'));}
     else assert.equal(visibleNav.length,11);
 
     const placement=await evaluate(`const rect=s=>document.querySelector(s).getBoundingClientRect();
@@ -1356,12 +1358,22 @@ async function main(){
       await evaluate('const s=document.querySelectorAll(".rw-dock-settings select");s[1].value="projects";[...document.querySelectorAll(".rw-dock-settings button")].find(b=>b.textContent==="Save shortcuts").click();return true');
       assert(await evaluate('return document.querySelector(".rw-dock-settings [role=status]").textContent.includes("three different")'));
       await evaluate('[...document.querySelectorAll(".rw-dock-settings button")].find(b=>b.textContent==="Reset defaults").click();document.querySelector(".rw-dock-settings").open=false;return true');
-      assert.deepEqual(await evaluate('return [...document.querySelectorAll(".rw-nav-button")].filter(b=>b.getClientRects().length).map(b=>b.dataset.nav)'),['overview','ai','work','network','system']);
+      assert.deepEqual(await evaluate('return [...document.querySelectorAll(".rw-nav-button")].filter(b=>b.getClientRects().length).map(b=>b.dataset.nav)'),['overview','ai','projects','files','system']);
     }
     await evaluate('const b=[...document.querySelectorAll(".rw-launch")].find(x=>x.textContent==="FilesWorkspace");b.click();return true');
     assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),"files");
+    await evaluate('[...document.querySelectorAll("[data-view-section=files] .desk-switch button")].find(b=>b.textContent==="Videos").click();return true');
+    await waitFor(()=>evaluate('return document.querySelector(".rv-card img")?.naturalWidth>0&&!document.querySelector(".rv-gallery").classList.contains("desk-away")'),'video gallery shows a real poster surface');
+    assert(await evaluate('const r=document.querySelector(".rv-card").getBoundingClientRect();return r.width>200&&r.left>=0&&r.right<=innerWidth+1&&document.querySelector("[data-view-section=files] .rw-file-list").closest(".rw-card").classList.contains("desk-away")'));
+    await evaluate('document.querySelector(".rv-caption a").click();return true');
+    await waitFor(()=>evaluate('return document.querySelector(".rw-motion-dialog")?.open'),'in-HUD video player opens');
+    assert(await evaluate('const v=document.querySelector(".rw-motion-dialog video"),r=v.closest("dialog").getBoundingClientRect();return v.controls&&v.playsInline&&v.getAttribute("src").startsWith("/api/hud/tools/terminal-preview/")&&v.getAttribute("poster").endsWith("?poster=1")&&r.left>=0&&r.right<=innerWidth+1&&r.top>=0&&r.bottom<=innerHeight+1'));
+    await evaluate('document.querySelector(".rw-motion-close").click();[...document.querySelectorAll("[data-view-section=files] .desk-switch button")].find(b=>b.textContent==="Results").click();return true');
     await waitFor(()=>evaluate('return document.querySelectorAll(".rw-file-row[data-file-id]").length===24'),'ready artifact index');
     assert(await evaluate('return [...document.querySelectorAll(".rw-file-row[data-file-id]")].every(r=>!r.textContent.includes("Saved draft"))&&document.querySelector(".rw-file-filter [aria-pressed=true]").textContent==="Ready to open"'));
+    assert.equal(await evaluate('return [...document.querySelectorAll(".rw-file-row[data-file-id]")].filter(r=>r.getClientRects().length).length'),6,'compact Results opens with six visible files');
+    await evaluate('[...document.querySelectorAll("[data-view-section=files] button")].find(b=>b.textContent==="Show 6 more").click();return true');
+    assert.equal(await evaluate('return [...document.querySelectorAll(".rw-file-row[data-file-id]")].filter(r=>r.getClientRects().length).length'),12,'owner can reveal more results');
     await evaluate('[...document.querySelectorAll(".rw-file-filter button")].find(b=>b.textContent==="All saved work").click();return true');
     await waitFor(()=>evaluate('return document.querySelector(".rw-file-row[data-file-id]")?.textContent.includes("Review a scoped change")'),'all saved work retains original draft');
     assert(await evaluate('return document.querySelector(".rw-file-row[data-file-id]").textContent.includes("Review a scoped change")'));
@@ -1382,13 +1394,14 @@ async function main(){
       await waitFor(()=>evaluate('return document.querySelector(".rw-owner-documents").textContent.includes("No private text files saved")'),'fixture copy removed');
       assert.equal(fixtureOwnerDocs.size,0);
     }
-    await evaluate('[...document.querySelectorAll(".rw [data-view-section=files] button")].find(x=>x.textContent==="Close preview").click();return true');
+    await evaluate('[...document.querySelectorAll("[data-view-section=files] .desk-switch button")].find(b=>b.textContent==="Results").click();[...document.querySelectorAll(".rw [data-view-section=files] button")].find(x=>x.textContent==="Close preview").click();return true');
     await evaluate('const b=[...document.querySelectorAll(".rw [data-view-section=files] button")].find(x=>x.textContent==="Next");b.click();return true');
     await waitFor(()=>evaluate('return document.querySelectorAll(".rw-file-row[data-file-id]").length===1 && document.querySelector(".rw-file-row[data-file-id]").textContent.includes("Older project 23")'),'keyset next page');
     await evaluate('const field=document.querySelector(".rw-search");field.value="Hank";field.dispatchEvent(new Event("input",{bubbles:true}));return true');
     await waitFor(()=>evaluate('return document.querySelector(".rw-file-list").textContent.includes("No matching deliverables")'),'server no match');
     await evaluate('const field=document.querySelector(".rw-search");field.value="Mike";field.dispatchEvent(new Event("input",{bubbles:true}));return true');
     await waitFor(()=>evaluate('return document.querySelectorAll(".rw-file-row[data-file-id]").length===1 && document.querySelector(".rw-file-row[data-file-id]").textContent.includes("Mike")'),'server employee search');
+    await evaluate('[...document.querySelectorAll("[data-view-section=files] .desk-switch button")].find(b=>b.textContent==="Notes").click();return true');
     await waitFor(()=>evaluate('return !document.querySelector("[aria-label=\'Choose private text document\']").closest("form").hidden'),'owner document library ready');
     const privateText='Private original '+width+' <script>inert</script> 🎬',privateName='Notes-'+width+'.md';
     await evaluate('const f=document.querySelector("[aria-label=\'Choose private text document\']");const dt=new DataTransfer();dt.items.add(new File(['+JSON.stringify(privateText)+'],'+JSON.stringify(privateName)+',{type:"text/plain"}));f.files=dt.files;f.dispatchEvent(new Event("change",{bubbles:true}));return true');
@@ -1577,7 +1590,7 @@ async function main(){
       }
 
       assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'app overflow '+app+' '+width);
-      const tooSmall=await evaluate('return [...document.querySelectorAll(".rw button,.rw a")].filter(b=>b.getClientRects().length&&b.getBoundingClientRect().height<44).map(b=>({label:(b.getAttribute("aria-label")||b.textContent||"").trim().slice(0,80),height:b.getBoundingClientRect().height,className:String(b.className).slice(0,100)}))');
+      const tooSmall=await evaluate('return [...document.querySelectorAll(".rw button,.rw a")].filter(b=>b.getClientRects().length&&Math.round(b.getBoundingClientRect().height*1000)/1000<44).map(b=>({label:(b.getAttribute("aria-label")||b.textContent||"").trim().slice(0,80),height:b.getBoundingClientRect().height,className:String(b.className).slice(0,100)}))');
       assert.deepEqual(tooSmall,[],'app touch targets '+app+' '+width+' '+JSON.stringify(tooSmall));
     }
     conceptEnabled=false;

@@ -114,6 +114,7 @@ test('actual rendered silent logo MP4 is returned byte-exact, including Safari s
   const bytes=verified.inner.get('rovor-brand-motion-silent.mp4');
   const full=await terminalPreviewFile(s.db,s.id,s.sha);assert(full);assert.equal(full.headers.get('Content-Type'),'video/mp4');assert.equal(full.headers.get('Accept-Ranges'),'bytes');
   assert.deepEqual(Buffer.from(await full.arrayBuffer()),Buffer.from(bytes));
+  const poster=await terminalPreviewFile(s.db,s.id,s.sha,null,true);assert.equal(poster.headers.get('Content-Type'),'image/jpeg');assert.deepEqual(Buffer.from(await poster.arrayBuffer()),Buffer.from(verified.inner.get('preview.jpg')));assert.equal(await terminalPreviewFile(s.db,s.id,s.sha,'bytes=0-1',true),null);
   const range=await terminalPreviewFile(s.db,s.id,s.sha,'bytes=0-1');assert.equal(range.status,206);assert.equal(range.headers.get('Content-Range'),'bytes 0-1/'+bytes.length);assert.deepEqual(Buffer.from(await range.arrayBuffer()),Buffer.from(bytes.subarray(0,2)));
   const suffix=await terminalPreviewFile(s.db,s.id,s.sha,'bytes=-15');assert.equal(suffix.status,206);assert.deepEqual(Buffer.from(await suffix.arrayBuffer()),Buffer.from(bytes.subarray(-15)));
   assert.equal((await terminalPreviewFile(s.db,s.id,s.sha,'bytes=0-1,4-5')).status,416);
@@ -150,6 +151,8 @@ test('native preview endpoint denies anonymous reads and returns actual verified
   assert.equal((await handle(new Request(path),{DB:s.db,HUD_READER_TOKEN:token})).status,401);
   const response=await handle(new Request(path,{headers:{Authorization:'Bearer '+token}}),{DB:s.db,HUD_READER_TOKEN:token});
   assert.equal(response.status,200);assert.match(await response.text(),/PRIVATE PREVIEW/);
+  assert.equal((await handle(new Request(path+'?poster=1'),{DB:s.db,HUD_READER_TOKEN:token})).status,401);
+  assert.equal((await handle(new Request(path+'?poster=1',{headers:{Authorization:'Bearer '+token}}),{DB:s.db,HUD_READER_TOKEN:token})).status,404);
   assert.equal((await handle(new Request(path+'?unexpected=1',{headers:{Authorization:'Bearer '+token}}),{DB:s.db,HUD_READER_TOKEN:token})).status,405);
  }finally{s.sqlite.close();}
 });
@@ -240,6 +243,9 @@ test('product motion validates exact original editable scene, real silent MP4, a
   const outer=zip([...files,['manifest.json',JSON.stringify(manifest)]]),f=fixture('blender_studio_scene',outer,{profile:'product_motion'});
   try{
    const preview=await terminalPreviewFile(f.db,ID,f.sha,'bytes=0-127');assert.equal(preview.status,206);assert.equal(preview.headers.get('Content-Type'),'video/mp4');assert.deepEqual(Buffer.from(await preview.arrayBuffer()),video.subarray(0,128));
+   const poster=await terminalPreviewFile(f.db,ID,f.sha,null,true);assert.equal(poster.headers.get('Content-Type'),'image/png');assert.deepEqual(Buffer.from(await poster.arrayBuffer()),png);
+   const {handle}=await import('../integrations/hud-cloud/worker.mjs'),token='r'.repeat(40),path='https://rovor-hud-telemetry.rovordigital.workers.dev/api/hud/tools/terminal-preview/'+ID+'/'+f.sha+'?poster=1';
+   assert.equal((await handle(new Request(path),{DB:f.db,HUD_READER_TOKEN:token})).status,401);const authorized=await handle(new Request(path,{headers:{Authorization:'Bearer '+token}}),{DB:f.db,HUD_READER_TOKEN:token});assert.equal(authorized.status,200);assert.deepEqual(Buffer.from(await authorized.arrayBuffer()),png);
    const packageFile=await terminalPackageFile(f.db,ID,f.sha);assert.match(packageFile.headers.get('Content-Disposition'),/product-motion/);assert.deepEqual(Buffer.from(await packageFile.arrayBuffer()),outer);
    const bad=zip([...files,['manifest.json',JSON.stringify({...manifest,media:{...manifest.media,audio:true}})]]);await assert.rejects(verifyTerminalPreview(bad,{id:ID,operation:'blender_studio_scene',commit:REV,sha:hash(bad),profile:'product_motion'}));
    await assert.rejects(verifyTerminalPreview(outer,{id:ID,operation:'blender_studio_scene',commit:REV,sha:f.sha,profile:'product_pedestal'}));

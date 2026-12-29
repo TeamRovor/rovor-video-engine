@@ -248,7 +248,7 @@ const navItems=[
  ['network','AI network','M12 5v14M5 12h14M8 8l8 8M16 8l-8 8','Infrastructure'],
  ['system','System','M4 7h16M4 12h16M4 17h16M8 4v6m7-1v6m-5-1v6','Infrastructure']
 ];
-const dockDefaults=Object.freeze(['ai','work','network']);
+const dockDefaults=Object.freeze(['ai','projects','files']);
 const mobileTabLabels=Object.freeze({overview:'Home',ai:'AI',projects:'Projects',work:'Work',files:'Files',activity:'Activity',creative:'Studio',website:'Web',google:'Google',network:'Models',system:'More'});
 export function workspaceDockPreference(value){
  const selectable=new Set(navItems.filter(x=>x[0]!=='overview'&&x[0]!=='system').map(x=>x[0]));
@@ -449,7 +449,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const titles={overview:['Command Center',''],
   ai:['Ask ROVOR',''],
   projects:['Projects','Plan the work, track milestones and connect saved deliverables.'],
-  files:['Files','Find and retrieve exact saved employee deliverables.'],
+  files:['Files','Saved work, videos and private documents.'],
   creative:['Creative Studio','Image, audio, video and rendering tools.'],
   website:['Web Studio','Repository changes and website delivery.'],
   google:['Google Workspace','Company mail, documents, calendar and storage.'],
@@ -1511,9 +1511,9 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  filter.value='summary';
  const jobRows=make(doc,'div','rw-job-list'),jobMeta=make(doc,'p','rw-source'),inboxBoundary=make(doc,'p','rw-source');inboxBoundary.setAttribute('role','status');inboxBoundary.hidden=true;jobFeed.append(filter,jobMeta,jobRows,button(doc,'Open files',()=>navigate('files')));
  let lastTimeline=null;const paintedJobLists=new WeakMap();
- const files=views.get('files'),filePanel=group(doc,'PRIVATE OUTPUTS','Saved deliverables','Ready files and reviewed results first. Switch to All saved work to find earlier drafts.');
+ const files=views.get('files'),filePanel=group(doc,'RESULTS','Saved deliverables','Finished work first. Earlier drafts are under All saved work.');
  const fileFilters=make(doc,'div','rw-file-filter'),readyFiles=button(doc,'Ready to open',()=>setFileView('ready')),allFiles=button(doc,'All saved work',()=>setFileView('all'));readyFiles.setAttribute('aria-pressed','true');allFiles.setAttribute('aria-pressed','false');fileFilters.setAttribute('role','group');fileFilters.setAttribute('aria-label','Saved work view');fileFilters.append(readyFiles,allFiles);
- const fileSearch=make(doc,'input','rw-search');fileSearch.type='search';fileSearch.maxLength=80;fileSearch.placeholder='Search title, employee or job ID';fileSearch.setAttribute('aria-label','Search saved deliverables');
+ const fileSearch=make(doc,'input','rw-search');fileSearch.type='search';fileSearch.maxLength=80;fileSearch.placeholder='Search files';fileSearch.setAttribute('aria-label','Search saved deliverables');
  const fileMeta=make(doc,'p','rw-source'),fileRows=make(doc,'div','rw-file-list');fileMeta.setAttribute('role','status');
  const fileNav=make(doc,'div','rw-actions'),previousFilePage=button(doc,'Previous',()=>{if(fileStack.length>1){fileStack.pop();void loadFiles();}}),nextFilePage=button(doc,'Next',()=>{if(filePage?.next){fileStack.push(filePage.next);void loadFiles();}}),refreshFiles=button(doc,'Refresh',()=>{fileStack=[null];void loadFiles();});
  fileNav.append(previousFilePage,nextFilePage,refreshFiles);previousFilePage.disabled=true;nextFilePage.disabled=true;
@@ -1700,7 +1700,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   const entries=rows.map(f=>{
    const row=make(doc,'article','rw-file-row');row.dataset.fileId=f.id;
    const fileIcon=make(doc,'span','rw-file-icon');fileIcon.append(icon(doc,'M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6'));
-   const name=make(doc,'div','rw-file-name');name.append(make(doc,'strong','',f.title),make(doc,'small','',f.employee+' · '+f.status+' · '+time(f.at)+' · '+f.bytes.toLocaleString()+' B'));
+   const name=make(doc,'div','rw-file-name');name.append(make(doc,'strong','',f.title),make(doc,'small','',f.employee+' · '+(f.terminal||f.portfolio?'Ready':f.status)+' · '+time(f.at)));
    const actions=make(doc,'div','rw-file-actions'),open=f.previewHref?linked(doc,'Preview',f.previewHref,'rw-button'):button(doc,'Preview',()=>void openPreview(f,open)),download=linked(doc,'Download',f.href,'rw-button rw-primary');
    open.dataset.fileAction='preview';if(f.previewHref){open.target='_blank';open.rel='noopener noreferrer';}else open.disabled=typeof readArtifact!=='function';bindMotionPreview(open,f.terminal&&f.title);download.dataset.fileAction='download';download.download=f.edition?'rovor-studio-motion-portfolio.html':f.portfolio?'rovor-original-studio-portfolio.html':'';actions.append(open,download);row.append(fileIcon,name,actions);return row;
   });
@@ -2867,7 +2867,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   const [label,path]=steps[phase],step=make(doc,'div','ask-step',label);
   step.dataset.phase=phase;step.setAttribute('role','status');step.prepend(icon(doc,path));node.prepend(step);
  }
- return {navigate,chatAction,showStep,conversationStart,projectZipIntent,setAppearance,readAppearance,runPublicWebsiteTool,refresh,updateUsage,getView:()=>current,destroy(){
+ return {navigate,chatAction,showStep,conversationStart,projectZipIntent,setAppearance,readAppearance,runPublicWebsiteTool,refresh,updateUsage,getView:()=>current,canReloadForUpdate:()=>current==='files'&&!projectDirty&&!ownerMutation&&!pendingOwnerFile&&!ownerTitle.value&&!ownerText.value&&!ownerPreviewId&&preview.hidden,destroy(){
    destroyed=true;homeModels.clear();closeActions();revisions.clear();docLinks.clear();jobInspector.clear();resultCtrl?.abort();controlCtl?.abort();assignCtrl?.abort();assignCtrl=null;clearLiveRoutes();clearAdmission();clearDirectAllowance();providerPauseCtl?.abort();usageRefreshCtl?.abort();ownerCtl?.abort();ownerMutation?.abort();closeOwnerPreview();pendingOwnerFile=null;pendingOwnerText=null;reportCtl?.abort();toolFiles.clear();discoveryCtl?.abort();sourceCtl?.abort();leaveFocusedChat();pending?.abort();websiteController?.abort();websiteLink.clear();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);win.clearTimeout(conceptRequestTimer);clearConceptPreview();mediaTools.clear();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);win.removeEventListener('focus',visible);win.removeEventListener('popstate',followWorkspaceLocation);win.removeEventListener('hashchange',followWorkspaceLocation);win.removeEventListener('rovor:open-model-directory',openModelDirectory);root.remove();
  }};
 }

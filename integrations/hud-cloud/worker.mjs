@@ -1825,10 +1825,10 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
       return await terminalPackageFile(env.DB,match[1],match[2])||response(404,{error:'terminal_package_unavailable'});
     }
     if(url.pathname.startsWith('/api/hud/tools/terminal-preview/')){
-      if(request.method!=='GET'||url.search||url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev')return response(405,{error:'native_terminal_preview_only'});
+      if(request.method!=='GET'||(url.search&&url.search!=='?poster=1')||url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev')return response(405,{error:'native_terminal_preview_only'});
       const match=/^\/api\/hud\/tools\/terminal-preview\/([a-f0-9]{32})\/([a-f0-9]{64})$/.exec(url.pathname);
       if(!match)return response(400,{error:'invalid_preview_reference'});
-      return await terminalPreviewFile(env.DB,match[1],match[2],request.headers.get('Range'))||response(404,{error:'terminal_preview_unavailable'});
+      return await terminalPreviewFile(env.DB,match[1],match[2],request.headers.get('Range'),url.search==='?poster=1')||response(404,{error:'terminal_preview_unavailable'});
     }
     if(url.pathname.startsWith('/api/hud/tools/terminal-file/')){
       if(request.method!=='GET'||url.search||url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev')return response(405,{error:'native_terminal_file_only'});

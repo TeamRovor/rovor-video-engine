@@ -156,9 +156,9 @@ export function projectZipIntent(text){
    const previous=doc.querySelector('dialog.rw-motion-dialog');if(previous?.open)previous.close();
    dialog.className='rw-motion-dialog';dialog.setAttribute('aria-label',title);
    const header=doc.createElement('header'),copy=doc.createElement('div'),eyebrow=doc.createElement('small'),heading=doc.createElement('h2'),close=doc.createElement('button');
-   eyebrow.textContent='ROVOR STUDIO · VIDEO';heading.textContent=title;copy.append(eyebrow,heading);
+   eyebrow.textContent='ROVOR STUDIO · VIDEO';heading.textContent=title==='ROVOR brand motion clip'?'ROVOR logo animation':'Product animation';copy.append(eyebrow,heading);
    close.type='button';close.className='rw-motion-close';close.textContent='×';close.setAttribute('aria-label','Close video');close.onclick=()=>dialog.close();header.append(copy,close);
-   const video=doc.createElement('video');video.controls=true;video.playsInline=true;video.preload='metadata';video.src=href;video.setAttribute('aria-label',title);
+   const video=doc.createElement('video');video.controls=true;video.playsInline=true;video.preload='metadata';video.poster=href+'?poster=1';video.src=href;video.setAttribute('aria-label',title);
    const footer=doc.createElement('footer'),status=doc.createElement('span'),save=doc.createElement('a');status.textContent='Original • MP4 • Silent';status.setAttribute('role','status');
    save.textContent='Download MP4';save.href=href;save.download=title==='ROVOR brand motion clip'?'rovor-brand-motion-silent.mp4':'rovor-product-motion-silent.mp4';save.className='rw-motion-save';footer.append(status,save);
    video.addEventListener('error',()=>{status.textContent='Playback unavailable. Try downloading the original.'});
@@ -168,4 +168,42 @@ export function projectZipIntent(text){
   });
  }
 
-const motionViewerCSS="\n/* Native, private media viewer: one calm full-width player, no new tab. */\n.rw-motion-dialog{box-sizing:border-box;color:#ecf5fc;background:#111b28;border:1px solid #3b5369;border-radius:24px;padding:clamp(14px,3vw,24px);width:min(620px,calc(100% - 24px));max-height:calc(100dvh - 24px);overflow:auto;box-shadow:0 24px 85px #0009;font:15px/1.45 system-ui,sans-serif}\n.rw-motion-dialog::backdrop{background:#040b16d9;backdrop-filter:blur(7px)}\n.rw-motion-dialog header,.rw-motion-dialog footer{display:flex;align-items:center;justify-content:space-between;gap:12px}\n.rw-motion-dialog header{margin-bottom:16px}.rw-motion-dialog header div{min-width:0}\n.rw-motion-dialog small{display:block;color:#8bbbd1;font-size:10px;font-weight:700;letter-spacing:.16em}\n.rw-motion-dialog h2{margin:4px 0 0;font-size:clamp(17px,4vw,21px);line-height:1.25;letter-spacing:-.025em}\n.rw-motion-close{flex:none;width:44px;height:44px;border:1px solid #3b5268;background:#233347;color:#fff;border-radius:50%;font:26px/1 system-ui;cursor:pointer}\n.rw-motion-dialog video{display:block;width:100%;max-height:min(58dvh,520px);aspect-ratio:1;object-fit:contain;background:#05090f;border-radius:15px}\n.rw-motion-dialog footer{margin-top:16px;flex-wrap:wrap;color:#a4becf;font-size:12px}\n.rw-motion-save{display:inline-flex;align-items:center;min-height:44px;padding:0 15px;border:1px solid #42667d;border-radius:12px;background:#204058;color:#f5fbff;font-weight:650;font-size:14px;text-decoration:none}\n.rw-motion-save:focus-visible,.rw-motion-close:focus-visible{outline:2px solid #9de4ff;outline-offset:3px}\n@media(prefers-reduced-motion:reduce){.rw-motion-dialog::backdrop{backdrop-filter:none}}\n";
+const motionViewerCSS="\n/* Native, private media viewer: one calm full-width player, no new tab. */\n.rw-motion-dialog{box-sizing:border-box;color:#ecf5fc;background:#111b28;border:1px solid #3b5369;border-radius:24px;padding:clamp(14px,3vw,24px);width:min(620px,calc(100% - 24px));max-height:calc(100dvh - 24px);overflow:auto;box-shadow:0 24px 85px #0009;font:15px/1.45 system-ui,sans-serif}\n.rw-motion-dialog::backdrop{background:#040b16d9;backdrop-filter:blur(7px)}\n.rw-motion-dialog header,.rw-motion-dialog footer{display:flex;align-items:center;justify-content:space-between;gap:12px}\n.rw-motion-dialog header{margin-bottom:16px}.rw-motion-dialog header div{min-width:0}\n.rw-motion-dialog small{display:block;color:#8bbbd1;font-size:10px;font-weight:700;letter-spacing:.16em}\n.rw-motion-dialog h2{margin:4px 0 0;font-size:clamp(17px,4vw,21px);line-height:1.25;letter-spacing:-.025em}\n.rw-motion-close{flex:none;width:44px;height:44px;border:1px solid #3b5268;background:#233347;color:#fff;border-radius:50%;font:26px/1 system-ui;cursor:pointer}\n.rw-motion-dialog video{display:block;width:100%;max-height:min(58dvh,520px);aspect-ratio:1;object-fit:contain;background:#05090f;border-radius:15px}\n.rw-motion-dialog footer{margin-top:16px;flex-wrap:wrap;color:#a4becf;font-size:12px}\n.rw-motion-save{display:inline-flex;align-items:center;min-height:44px;padding:0 15px;border:1px solid #42667d;border-radius:12px;background:#204058;color:#f5fbff;font-weight:650;font-size:14px;text-decoration:none}\n.rw-motion-save:focus-visible,.rw-motion-close:focus-visible{outline:2px solid #9de4ff;outline-offset:3px}\n@media(max-height:500px){.rw-motion-dialog{padding:12px;max-height:calc(100dvh - 16px)}.rw-motion-dialog header{margin-bottom:8px}.rw-motion-dialog footer{margin-top:8px}.rw-motion-dialog video{max-height:calc(100dvh - 152px)}}\n@media(prefers-reduced-motion:reduce){.rw-motion-dialog::backdrop{backdrop-filter:none}}\n";
+
+export function mountMotionGallery(doc,{load}){
+ const el=(tag,cls,text)=>{const e=doc.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e};
+ const root=el('section','rw-card rv-gallery'),heading=el('h2','','Videos'),text=el('p','rw-muted','Watch completed studio work. Everything here is saved and ready to play.');
+ const cards=el('div','rv-gallery-grid'),status=el('p','rw-muted','Select Videos to load saved clips.');status.setAttribute('role','status');
+ const retry=el('button','rw-button','Refresh videos');retry.type='button';retry.hidden=true;retry.onclick=()=>void refresh(true);
+ const style=el('style');style.textContent=`
+  .rv-result-older{display:none!important}.rv-gallery{min-width:0}.rv-gallery h2{font-size:clamp(22px,6vw,30px);letter-spacing:-.04em}.rv-gallery-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:16px;margin:16px 0}
+ .rv-card{min-width:0;overflow:hidden;border:1px solid #b1d9fe28;border-radius:20px;background:#101d2d;box-shadow:0 9px 26px #0002}
+ .rv-visual{display:block;position:relative;aspect-ratio:1.4;background:#0a111c;overflow:hidden;color:white;text-decoration:none}
+ .rv-visual img{width:100%;height:100%;object-fit:cover;display:block}
+ .rv-play-symbol{display:grid;place-items:center;position:absolute;inset:50% auto auto 50%;transform:translate(-50%,-50%);width:58px;height:58px;border-radius:50%;background:#0f1e30cc;border:1px solid #ffffff75;color:#fff;font:21px system-ui;backdrop-filter:blur(8px)}
+ .rv-caption{padding:15px;display:flex;flex-direction:column;gap:10px}.rv-caption strong{font-size:17px;letter-spacing:-.02em}.rv-caption small{color:#b4cbdc;font-size:13px}
+ .rv-caption .rw-button{min-height:44px;justify-content:center;text-align:center}.rv-visual:focus-visible{outline:3px solid #b6ebff;outline-offset:-3px}
+ @media(max-width:500px){.rv-gallery-grid{grid-template-columns:1fr;gap:12px}.rv-card{border-radius:17px}.rv-visual{aspect-ratio:1.6}.rv-caption{padding:12px}}`;
+ root.append(style,heading,text,cards,status,retry);
+ let saved=false,ctl=null;
+ async function refresh(force=false){
+  if(ctl||saved&&!force)return;ctl=new AbortController();const controller=ctl;
+  const timer=doc.defaultView.setTimeout(()=>controller.abort(),10000);status.textContent='Loading videos…';retry.hidden=true;
+  try{
+   const model=await load(controller.signal);if(!model)throw Error('Video library unavailable');
+   const files=model.files.filter(f=>f.terminal&&motionTitles.has(f.title)&&/^\/api\/hud\/tools\/terminal-preview\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(f.previewHref));
+   const rows=[];
+   for(const f of files){
+    const card=el('article','rv-card'),cover=el('a','rv-visual');cover.href=f.previewHref;
+    bindMotionPreview(cover,f.title);cover.setAttribute('aria-label','Play '+f.title);
+    const img=el('img');img.src=f.previewHref+'?poster=1';img.alt='';img.loading='lazy';img.addEventListener('error',()=>{img.hidden=true});
+    cover.replaceChildren(img,el('span','rv-play-symbol','▶'));
+    const details=el('div','rv-caption'),name=el('strong','',f.title==='ROVOR brand motion clip'?'ROVOR logo animation':'Product animation'),meta=el('small','','Saved video · MP4'),play=el('a','rw-button rw-primary');play.href=f.previewHref;bindMotionPreview(play,f.title);
+    details.append(name,meta,play);card.append(cover,details);rows.push(card);
+   }
+   cards.replaceChildren(...rows);status.textContent=rows.length?'':'No saved videos yet.';saved=true;
+  }catch{status.textContent='Videos could not load. Refresh to try again.';retry.hidden=false;}
+  finally{doc.defaultView.clearTimeout(timer);if(ctl===controller)ctl=null;}
+ }
+ return {root,refresh};
+}

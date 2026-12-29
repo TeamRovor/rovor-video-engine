@@ -1223,6 +1223,11 @@ test('new live HUD release refreshes after a safe return, never during an unsent
  safe=true;doc.activeElement={tagName:'TEXTAREA'};callbacks.focus();await new Promise(resolve=>setImmediate(resolve));assert.equal(reloads,0);
  doc.activeElement={tagName:'BODY'};callbacks.visibilitychange();await new Promise(resolve=>setImmediate(resolve));assert.equal(reloads,1);assert.equal(JSON.parse(stored.get('rovor-hud-release-reload')).target,'b'.repeat(40));
  stop();
+ let fileSafe=false;reloads=0;stored.clear();
+ const stopFiles=ctx.watch(doc,win,'a'.repeat(40),{getView:()=> 'files',canReloadForUpdate:()=>fileSafe},{readRelease:async()=>({source:'private_hud_release',release_sha:'c'.repeat(40)}),chat:()=>({canReloadForUpdate:()=>true}),clock:()=>now});
+ await new Promise(resolve=>setImmediate(resolve));assert.equal(reloads,0,'never interrupt an open preview or document draft');
+ fileSafe=true;callbacks.visibilitychange();await new Promise(resolve=>setImmediate(resolve));assert.equal(reloads,1,'idle Files receives the new release on return');
+ stopFiles();
 });
 
 test('explicit natural artwork uses Cloudflare action rather than ordinary chat or a source-edit selector',()=>{
