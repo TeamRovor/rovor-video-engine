@@ -482,6 +482,12 @@ test('only the exact admitted Cloudflare GLM route receives bounded low reasonin
  assert.equal(providerRequest(rule,ordinary,false,{kind:'native_python'}),ordinary);
  const independent={...ordinary,messages:[{role:'user',content:'You are Walter, ROVOR internal supervisor. Review the exact output.'}]};
  assert.equal(providerRequest(rule,independent,false,null),independent);
+ const service={...ordinary,max_tokens:1800},serviceMode={kind:'native_python_text',artifact_type:'html',service_content:'Complete digital renovation'};
+ assert.deepEqual(providerRequest(rule,service,false,serviceMode),{...service,reasoning_effort:'low',max_tokens:4096});
+ assert.equal(providerRequest(rule,service,false,{...serviceMode,service_content:'unrecognized'}),service);
+ assert.equal(providerRequest({...rule,actual_model:'other'},service,false,serviceMode),service);
+ assert.equal(providerRequest(rule,{...service,tools:[{type:'function'}]},false,serviceMode).max_tokens,1800);
+
  const staticRequest={...input,max_tokens:4096,messages:[{role:'system',content:'Return only one complete editable static SVG document.'},{role:'user',content:'Verified original visual brief.'}]};
  assert.deepEqual(providerRequest(route,staticRequest,false,{kind:'native_python_text',artifact_type:'svg'}),{...staticRequest,reasoning_effort:'low',max_tokens:8192});
  assert.equal(providerRequest(route,staticRequest,false,{kind:'native_python_text',artifact_type:'csv'}).max_tokens,4096);
