@@ -902,7 +902,7 @@ test('private workspace reads use only existing same-origin read routes, truthfu
  assert.match(exactSaved.text,/Creative delivery status page.*Saved:.*Index checked:/);
  delete fixtures['/api/hud/workforce/artifacts?view=ready'];
  fixtures['/api/hud/workforce/status'].items.shift();savedRow.human_review='not_recorded';
- savedRow.error_code='native_tool_call_recorded';assert.equal((await api.readGroundedWorkspace({kind:'overview'},fetcher,now,async()=>privateReadTools)).links.length,0);delete savedRow.error_code;delete savedRow.output_sha256;
+ savedRow.error_code='native_tool_call_recorded';assert(!(await api.readGroundedWorkspace({kind:'overview'},fetcher,now,async()=>privateReadTools)).links.some(l=>l.href.startsWith('/api/hud/workforce/artifact/')));delete savedRow.error_code;delete savedRow.output_sha256;
  Object.assign(fixtures['/api/hud/workforce/status'].admission,{rolling_day_attempts:29,rolling_day_limit:48,background_attempt_limit:24,priority_reserve_active:true,priority_queued_jobs:0,earliest_background_slot_at:now+60000});
  const reserve=await api.readGroundedWorkspace({kind:'workforce'},fetcher,now,async()=>privateReadTools);
  assert.match(reserve.text,/Routine discovery next eligible/);assert.match(reserve.text,/19 attempts remain reserved/);

@@ -768,7 +768,9 @@ export async function readGroundedWorkspace(intent,fetcher=fetch,now=null,provid
       overview?[results[0].brief||results[0].text,project.focusLine||project.brief||project.text].filter(Boolean).join('\n'):
       results.map(r=>r.brief||r.text).join('\n');
     if(project?.focusLine)project.links=[{label:'Projects',href:'/#workspace=projects'}];
-    return {text,...(brief!==text?{brief}:{}),...((ready?.reference||results[0].reference)?{reference:ready?.reference||results[0].reference}:{}),links:ready?[...ready.links,...results.slice(1,3).flatMap(r=>r.links||[])]:results.flatMap((r,i)=>i===3?[]:r.links||[]),
+    const links=ready?[...ready.links,...results.slice(1,3).flatMap(r=>r.links||[])]:results.flatMap((r,i)=>i===3?[]:r.links||[]);
+    if(overview&&!decisions&&!links.some(l=>l.href==='/#workspace=files'))links.push({label:'Files',href:'/#workspace=files'});
+    return {text,...(brief!==text?{brief}:{}),...((ready?.reference||results[0].reference)?{reference:ready?.reference||results[0].reference}:{}),links,
       unavailable:results.every(r=>r.unavailable===true)};
   }
 
