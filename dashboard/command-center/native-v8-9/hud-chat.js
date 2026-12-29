@@ -1507,7 +1507,7 @@
       if(reviewHost&&meta?.outcome==='failed'&&text==='No confirmed model reply: invalid_receipt')text='I couldn’t verify that response. No answer was accepted.';
       const brief=meta?.outcome==='local_read'&&typeof meta.local_brief==='string'&&meta.local_brief.trim()&&meta.local_brief!==text?meta.local_brief:null;
       const inner=el('div',{className:'rvc-message-body'});if(cls==='rvc-user'&&meta?.image_attached===true)n.append(el('small',{className:'ask-evidence',textContent:'Image attached'}));
-      const ownerView=meta?.role==='assistant'&&meta.outcome==='local_read'&&meta.local_kind==='overview'&&!/^Earlier saved reading \(not a new check\):/.test(text||'')?[]:null;
+      const ownerView=meta?.role==='assistant'&&meta.outcome==='local_read'&&meta.local_kind==='overview'&&!/^(?:Reading the private workspace\.|Earlier saved reading \(not a new check\):)/.test(text||'')?[]:null;
       if(!ownerView)renderText(inner,meta?.local_kind==='business-autonomy'&&brief?brief.split('\n')[0]:brief||text);n.append(inner);
       if(!ownerView&&brief&&meta.local_kind!=='business-autonomy'){const detail=el('details',{className:'rvc-private-reading'}),body=el('div',{className:'rvc-message-body'});renderText(body,text);detail.append(el('summary',{textContent:'Details'}),body);n.append(detail);}
       if(meta?.role==='assistant'&&meta.outcome==='local_read'&&meta.local_kind!=='business-autonomy'){
