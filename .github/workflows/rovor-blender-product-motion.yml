@@ -5,18 +5,30 @@ on:
       - 'tools/build_rovor_product_motion.py'
       - '.github/workflows/rovor-blender-product-motion.yml'
   workflow_dispatch:
+    inputs:
+      profile:
+        description: Fixed public motion format
+        type: choice
+        options: [product_motion, product_motion_portrait]
+        default: product_motion
   workflow_call:
     inputs:
       request_id:
         required: true
         type: string
+      profile:
+        type: string
+        required: false
+        default: product_motion
 permissions:
   contents: read
 jobs:
   render:
-    if: github.repository == 'TeamRovor/rovor-video-engine' && (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository || github.event_name == 'repository_dispatch' && github.ref == 'refs/heads/main' && github.event.repository.private == false && github.actor == 'rovor-cloud-workforce[bot]' && github.event.client_payload.operation == 'blender_studio_scene' && github.event.client_payload.profile == 'product_motion')
+    if: github.repository == 'TeamRovor/rovor-video-engine' && (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository || github.event_name == 'repository_dispatch' && github.ref == 'refs/heads/main' && github.event.repository.private == false && github.actor == 'rovor-cloud-workforce[bot]' && github.event.client_payload.operation == 'blender_studio_scene' && (github.event.client_payload.profile == 'product_motion' || github.event.client_payload.profile == 'product_motion_portrait'))
     runs-on: ubuntu-latest
-    timeout-minutes: 14
+    timeout-minutes: 18
+    env:
+      ROVOR_MOTION_PROFILE: ${{ github.event_name == 'pull_request' && 'product_motion_portrait' || inputs.profile || 'product_motion' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -27,7 +39,7 @@ jobs:
         env:
           REQUEST_ID: ${{ inputs.request_id }}
         run: |
-          jq -e --arg id "$REQUEST_ID" '.action == "rovor-public-terminal-v1" and (.client_payload | type=="object" and (keys|sort)==["operation","profile","request_id"] and .operation=="blender_studio_scene" and .profile=="product_motion" and .request_id==$id and (.request_id|test("^[a-f0-9]{32}$")))' "$GITHUB_EVENT_PATH" >/dev/null
+          jq -e --arg id "$REQUEST_ID" --arg profile "$ROVOR_MOTION_PROFILE" '.action == "rovor-public-terminal-v1" and (.client_payload | type=="object" and (keys|sort)==["operation","profile","request_id"] and .operation=="blender_studio_scene" and .profile==$profile and (.profile=="product_motion" or .profile=="product_motion_portrait") and .request_id==$id and (.request_id|test("^[a-f0-9]{32}$")))' "$GITHUB_EVENT_PATH" >/dev/null
       - name: Verify or install distribution video encoder before rendering
         shell: bash
         run: |
@@ -52,8 +64,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          case "$ROVOR_MOTION_PROFILE" in product_motion|product_motion_portrait) ;; *) exit 1;; esac
           mkdir -p "$RUNNER_TEMP/rovor-product-motion-result" "$RUNNER_TEMP/rovor-blender-home"
-          sudo unshare --net --setuid="$(id -u)" --setgid="$(id -g)" -- env -i HOME="$RUNNER_TEMP/rovor-blender-home" PATH=/usr/bin:/bin TMPDIR="$RUNNER_TEMP" LANG=C.UTF-8 timeout 600 "$RUNNER_TEMP/blender/blender" --background --factory-startup --disable-autoexec --threads 4 --python-exit-code 1 --python tools/build_rovor_product_motion.py -- "$RUNNER_TEMP/rovor-product-motion-result"
+          sudo unshare --net --setuid="$(id -u)" --setgid="$(id -g)" -- env -i HOME="$RUNNER_TEMP/rovor-blender-home" PATH=/usr/bin:/bin TMPDIR="$RUNNER_TEMP" LANG=C.UTF-8 timeout 600 "$RUNNER_TEMP/blender/blender" --background --factory-startup --disable-autoexec --threads 4 --python-exit-code 1 --python tools/build_rovor_product_motion.py -- "$RUNNER_TEMP/rovor-product-motion-result" "$ROVOR_MOTION_PROFILE"
           test "$(find "$RUNNER_TEMP/rovor-product-motion-frames" -maxdepth 1 -type f -name 'product_*.png' | wc -l)" -eq 60
           cp "$RUNNER_TEMP/rovor-product-motion-frames/product_0030.png" "$RUNNER_TEMP/rovor-product-motion-result/rovor-product-motion-preview.png"
           sudo unshare --net --setuid="$(id -u)" --setgid="$(id -g)" -- env -i HOME="$RUNNER_TEMP/rovor-blender-home" PATH=/usr/bin:/bin TMPDIR="$RUNNER_TEMP" LANG=C.UTF-8 timeout 90 "$(command -v ffmpeg)" -hide_banner -loglevel error -framerate 24 -i "$RUNNER_TEMP/rovor-product-motion-frames/product_%04d.png" -frames:v 60 -an -c:v libx264 -crf 20 -pix_fmt yuv420p -movflags +faststart -threads 2 "$RUNNER_TEMP/rovor-product-motion-result/rovor-product-motion-silent.mp4"
@@ -67,15 +80,17 @@ jobs:
           import hashlib, json, os, pathlib, struct, subprocess
           root=pathlib.Path(os.environ["RUNNER_TEMP"])/"rovor-product-motion-result"
           frames=pathlib.Path(os.environ["RUNNER_TEMP"])/"rovor-product-motion-frames"
+          profile=os.environ["ROVOR_MOTION_PROFILE"]; assert profile in ("product_motion","product_motion_portrait")
+          width,height=(432,768) if profile=="product_motion_portrait" else (480,480)
           names=["rovor-product-motion.blend","rovor-product-motion-preview.png","rovor-product-motion-silent.mp4"]
           assert sorted(p.name for p in root.iterdir())==sorted(names)
           scene=(root/names[0]).read_bytes()
           assert scene.startswith(b"BLENDER") and 10000<len(scene)<=2097152
           png=(root/names[1]).read_bytes()
-          assert png[:8]==b"\x89PNG\r\n\x1a\n" and struct.unpack(">II",png[16:24])==(480,480) and 4096<len(png)<=1048576
+          assert png[:8]==b"\x89PNG\r\n\x1a\n" and struct.unpack(">II",png[16:24])==(width,height) and 4096<len(png)<=1048576
           for i in range(1,61):
               data=(frames/f"product_{i:04d}.png").read_bytes()
-              assert data[:8]==b"\x89PNG\r\n\x1a\n" and struct.unpack(">II",data[16:24])==(480,480)
+              assert data[:8]==b"\x89PNG\r\n\x1a\n" and struct.unpack(">II",data[16:24])==(width,height)
           first=hashlib.sha256((frames/"product_0001.png").read_bytes()).hexdigest()
           last=hashlib.sha256((frames/"product_0060.png").read_bytes()).hexdigest()
           assert first!=last
@@ -83,9 +98,9 @@ jobs:
           assert 4096<mp4.stat().st_size<=1048576
           info=json.loads(subprocess.check_output(["ffprobe","-v","error","-show_streams","-show_format","-of","json",str(mp4)]))
           streams=info["streams"]; assert len(streams)==1
-          video=streams[0];assert video["codec_type"]=="video" and video["codec_name"]=="h264" and video["width"]==480 and video["height"]==480 and video["r_frame_rate"]=="24/1" and int(video["nb_frames"])==60 and abs(float(video["duration"])-2.5)<0.04
+          video=streams[0];assert video["codec_type"]=="video" and video["codec_name"]=="h264" and video["width"]==width and video["height"]==height and video["r_frame_rate"]=="24/1" and int(video["nb_frames"])==60 and abs(float(video["duration"])-2.5)<0.04
           subprocess.run(["ffmpeg","-v","error","-i",str(mp4),"-f","null","-"],check=True)
-          manifest={"format":"rovor-blender-product-motion-v1","blender":"4.5.14","source_commit":os.environ["GITHUB_SHA"],"profile":"product_motion","request_id":os.environ.get("ROVOR_MOTION_REQUEST_ID") or None,"inference_used":False,"website_publication":False,"public_repo_build":True,"media":{"width":480,"height":480,"fps":24,"frames":60,"duration_ms":2500,"codec":"h264","audio":False},"first_frame_sha256":first,"last_frame_sha256":last,"files":[{"name":name,"bytes":(root/name).stat().st_size,"sha256":hashlib.sha256((root/name).read_bytes()).hexdigest()} for name in names]}
+          manifest={"format":"rovor-blender-product-motion-v1","blender":"4.5.14","source_commit":os.environ["GITHUB_SHA"],"profile":profile,"request_id":os.environ.get("ROVOR_MOTION_REQUEST_ID") or None,"inference_used":False,"website_publication":False,"public_repo_build":True,"media":{"width":width,"height":height,"fps":24,"frames":60,"duration_ms":2500,"codec":"h264","audio":False},"first_frame_sha256":first,"last_frame_sha256":last,"files":[{"name":name,"bytes":(root/name).stat().st_size,"sha256":hashlib.sha256((root/name).read_bytes()).hexdigest()} for name in names]}
           (root/"manifest.json").write_text(json.dumps(manifest,indent=2)+"\n")
           print(json.dumps(manifest))
           PY
