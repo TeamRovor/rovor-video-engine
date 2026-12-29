@@ -4,7 +4,9 @@ import {parseNativePythonPrompt} from './native-python-tools.mjs';
 // Deterministic recovery of an actual failed, source-grounded service assignment.
 // No inference, result fabrication, publication, or new authorization.
 import {serviceCoverageAdmissionSql,serviceCoverageLabels} from './service-coverage-opportunities.mjs';
-import {renderPublicServiceContent} from './service-page-renderer.mjs';
+import {renderPublicServiceContent,SERVICE_FIT_LABEL} from './service-page-renderer.mjs';
+import {serviceCatalogRecoveryAdmissionSql,isServiceCatalogFollowthrough} from './service-catalog-followthrough-policy.mjs';
+import {revalidateServiceCatalogFollowthrough} from './service-catalog-followthrough.mjs';
 import {PYTHON_IMAGE} from './native-python-tools.mjs';
 import {supervisorReviewProofSql,supervisorRequiresCorrectionSql} from './supervisor-policy.mjs';
 
@@ -35,8 +37,18 @@ const COPY={
    ['Verify and prepare handoff','Use the approved scope to check navigation, accessibility, content, customer actions and editable deliverables. Agree revisions, acceptance criteria and release responsibilities before publishing.']],
   'Share your existing website, brand materials and biggest business frustrations. We can define which changes should come first and what a completed renovation should include.']
 };
+const FIT_COPY=[
+ 'Start with the business problem, not the service name',
+ 'Choose the primary obstacle your business needs to address, then combine services when fixing one customer touchpoint depends on another. Use the questions below to prepare for a focused discovery conversation.',
+ [['Branding','Start here when your identity is inconsistent, outdated or difficult to recognize across your website and content. Bring current brand materials, audience and intended impression. Combine with renovation when the website needs the same coherent identity.'],
+ ['Advertising & local presence','Start here when the right customers struggle to find or understand your local services. Bring current listings, service area, campaign assets and inquiry baseline. Combine with customer experience if customers find you but struggle to take the next step.'],
+ ['Customer experience','Start here when people hesitate, get confused or drop out between discovery, inquiry, quote and delivery. Bring examples of confusing handoffs, forms and common customer questions. Combine with branding if the experience communicates inconsistent identity.'],
+ ['Complete digital renovation','Choose renovation when the website, identity, content and inquiry journey need coordinated improvement. Bring the existing website and working assets, list the essential repairs and agree which changes can happen in phases. Combine the relevant services in a single scoped plan.']],
+ 'Bring your main business problem, audience, existing materials and desired outcome to discovery. Choose a primary service first; agree any companion services, scope and acceptance criteria together.'
+];
 export function servicePageRecoveryRecipe(taskId,version){
  if(version!==SERVICE_RECOVERY_VERSION)return null;
+ if(isServiceCatalogFollowthrough(taskId)){const text=renderPublicServiceContent(JSON.stringify(FIT_COPY),SERVICE_FIT_LABEL);return text?{title:"Service fit and project discovery guide · review pending",artifact_type:"html",text,recipe_version:version}:null;}
  const service=serviceCoverageLabels.find(({key})=>taskId==='service-coverage-'+key+'-v1');
  if(!service)return null;
  const text=renderPublicServiceContent(JSON.stringify(COPY[service.key]),service.label);
@@ -52,7 +64,7 @@ const candidate=now=>`SELECT a.task_id,a.task_revision,a.project_id,a.project_re
  JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at=a.series_approved_at
  JOIN hud_native_python_requests n ON n.job_id=j.id AND n.id=substr(j.id,18) AND n.project_id=a.project_id AND n.project_revision=a.project_revision AND n.series_approved_at=a.series_approved_at AND n.artifact_type='html' AND n.employee=j.employee
  JOIN hud_hosted_workforce_claims cl ON cl.job_id=j.id
- WHERE a.task_id LIKE 'service-coverage-%' AND ${serviceCoverageAdmissionSql('a',now)}
+ WHERE ((a.task_id LIKE 'service-coverage-%' AND ${serviceCoverageAdmissionSql('a',now)}) OR ${serviceCatalogRecoveryAdmissionSql('a')})
  AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id)
  AND z.approved_at<=${now} AND z.expires_at>${now} AND n.expires_at>${now}
  AND j.state='failed' AND j.error_code IN ('invalid_receipt','chat_upstream_failed','chat_rate_limited')
@@ -145,6 +157,7 @@ export async function maintainServicePageRecovery(env,now){
  if(!row){sql=rejectedCandidate(now);row=await db.prepare(sql+' ORDER BY j.finished_at,j.id LIMIT 1').first();}
  if(!row){sql=qualityCandidate(now);row=await db.prepare(sql+' ORDER BY j.finished_at,j.id LIMIT 1').first();}
  if(!row)return {state:'no_recovery_due',saved:false};
+ if(isServiceCatalogFollowthrough(row.task_id)&&!await revalidateServiceCatalogFollowthrough(db,{job_id:row.failed_job_id},now))return {state:'no_recovery_due',saved:false};
  if(row.quality_sha){const original=await nativePythonFile(db,row.native_id,row.quality_sha,true,now);if(!original||serviceHtmlQualityRule(row.task_id,parseNativePythonPrompt(row.original_prompt)?.brief,await original.text())!=='template_structure')return {state:'no_recovery_due',saved:false};}
  const recipe=servicePageRecoveryRecipe(row.task_id,SERVICE_RECOVERY_VERSION);
  if(!recipe||row.correction_id&&(!/^[a-f0-9]{64}$/.test(row.parent_sha||'')||!/^[a-f0-9]{64}$/.test(row.correction_sha||'')))return {state:'no_recovery_due',saved:false};

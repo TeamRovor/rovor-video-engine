@@ -2165,11 +2165,38 @@ test('all four accepted service files automatically become one verified editable
  const {serviceHtmlQualityRule}=await import('../integrations/hud-cloud/supervisor-quality.mjs');assert.equal(serviceHtmlQualityRule(nextJob.task_id,parseNativePythonPrompt(nextJob.prompt).brief,guideHtml),null);
  assert.equal(completionReceipt({...guideDoc,choices:[{finish_reason:'stop',message:{role:'assistant',content:guideCopy.replace('Advertising & local presence','Something else')}}]},hdr,route,guideInput.mode).state,'failed');
 
+ // The exact live failure was a malformed structured text receipt. Never
+ // replay it or mark it successful; save a distinct trusted guide, grounded
+ // in the same accepted sources, after the producer's lease expires.
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='running',started_at=? WHERE id=?").run(at+10,nextJob.id);
+ s.db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(nextJob.id,H(token),at+90000,route.route,route.provider,route.actual_model,route.connection_id,at+11);
+ assert.equal((await finishHosted(s.env,{job_id:nextJob.id,lease_token:token,state:'failed',error:'invalid_receipt'},at+12)).status,200);
+ assert.equal((await maintainFailedArtifactRecovery(s.env,at+13,s.send)).saved,false,'no recovery while producer lease remains live');
+ at+=100000;
+ for(const t of ['hud_hosted_worker_contact','hud_native_python_contact'])s.db.prepare('UPDATE '+t+' SET observed_at=?').run(at);
+ s.db.prepare('UPDATE hud_hosted_chat_presence SET updated_at=?').run(at);
+ assert.equal((await maintainFailedArtifactRecovery(s.env,at,s.send)).saved,true);
+ const recovered=s.db.prepare("SELECT * FROM hud_project_failed_artifact_recoveries WHERE task_id=?").get(nextJob.task_id);
+ assert(recovered);assert.equal(H(recovered.content),recovered.sha256);assert.equal(serviceHtmlQualityRule(nextJob.task_id,parseNativePythonPrompt(nextJob.prompt).brief,recovered.content),null);
+ assert.match(recovered.content,/Start with the business problem/);assert.match(recovered.content,/Combine with customer experience/);
+ assert.equal(spawnSync('python3',['-B','-c','import importlib.util,sys; s=importlib.util.spec_from_file_location("runner","integrations/hud-cloud/vps-sandbox/runner.py"); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); assert m.output_valid(sys.stdin.buffer.read(),"html")'],{input:recovered.content,encoding:'utf8'}).status,0);
+ assert.equal(s.db.prepare("SELECT COUNT(*) n FROM hud_hosted_workforce_usage WHERE job_id=?").get(nextJob.id).n,0);
+ assert.equal((await maintainSupervisorReviews(s.env,at+1)).state,'walter_review_queued');
+ const review=s.db.prepare("SELECT * FROM hud_cloud_workforce_jobs WHERE id=?").get('wr-service-recovery-'+recovered.id);assert(review);
+ const {recoveryReviewScopeSql}=await import('../integrations/hud-cloud/recovered-service-review-policy.mjs');
+ assert.ok(await s.env.DB.prepare('SELECT 1 WHERE '+recoveryReviewScopeSql("'"+review.id+"'",at+2)).first());
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='running',started_at=? WHERE id=?").run(at+2,review.id);
+ s.db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(review.id,H(token),at+90000,qa.route,qa.provider,qa.actual_model,qa.connection_id,at+3);
+ assert.equal((await finishHosted(s.env,{job_id:review.id,lease_token:token,state:'complete',output:'ACCEPT\nClear primary service choices and discovery questions.',provider:qa.provider,actual_model:qa.actual_model,requested_model:qa.route,tokens_input:150,tokens_output:15,cost_usd:0,request_id:'guide-review'},at+4)).status,200);
+ const listed=(await projectFailedArtifactRecoveries(s.env.DB,PROJECT)).find(x=>x.id===recovered.id);assert.equal(listed.independent_review.verdict,'walter_accepted');assert(listed.independent_review.verified);
+ assert.equal((await maintainFailedArtifactRecovery(s.env,at+5,s.send)).saved,false,'never duplicate recovery');
+ at+=10;
  const sources=['branding','advertising','experience','renovation'].map(key=>{const html=servicePageRecoveryRecipe('service-coverage-'+key+'-v1',SERVICE_RECOVERY_VERSION).text;return {key,sha256:H(html),html};});
  assert.equal(renderServiceCatalog(sources),html);const unsafe=sources.map(e=>({...e}));unsafe[0].html=unsafe[0].html.replace('</body>','<script>bad()</script></body>');assert.equal(renderServiceCatalog(unsafe),null);
  s.db.prepare("UPDATE hud_cloud_workforce_jobs SET human_review='failed',reviewed_at=? WHERE id LIKE 'wr-service-recovery-%' AND task_id=(SELECT id FROM hud_project_failed_artifact_recoveries WHERE task_id='service-coverage-experience-v1')").run(at+2);
  assert.equal(await serviceCatalog(s.env.DB,PROJECT,1,at+3),null,'withdrawn source approval invalidates old catalog reference');
  assert.equal(await s.env.DB.prepare('SELECT 1 WHERE '+objectiveAdmissionSql("'"+nextJob.id+"'",at+3,HEAD)).first(),null,'revoked review prevents dispatch of new task');
+ assert.equal(await s.env.DB.prepare('SELECT 1 WHERE '+recoveryReviewScopeSql("'"+review.id+"'",at+3)).first(),null,'revoked source blocks recovery review admission');
 });
 
 test('Walter catches an accepted model page with unapproved commercial commitments and independently reviews its safe replacement',async()=>{
