@@ -1526,7 +1526,7 @@ async function main(){
     await evaluate('const a=document.querySelector("[aria-label=\'Choose saved deliverable\']");a.selectedIndex=1;a.dispatchEvent(new Event("change",{bubbles:true}));const stage=document.querySelector("[aria-label=Stage]");stage.value="review";document.querySelector("[aria-label=\'Milestone done\']").checked=true;document.querySelector(".rw-project-form").requestSubmit();return true');
     await waitFor(()=>evaluate('return document.querySelector(".rw-project-editor h3").textContent.includes("revision 2")&&!document.querySelector(".rw-project-editor").inert&&document.querySelector(".rw-project-editor").textContent.includes("Saved revision 2.")'),'second revision');
     await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("ai");window.ROVOR_OPERATOR_WORKSPACE.navigate("projects");return true');
-    await waitFor(()=>evaluate('return [...document.querySelectorAll(".rw-project-row")].some(x=>x.textContent.includes('+JSON.stringify(fixtureTitle)+')&&x.textContent.includes("1/1 milestones"))'),'project revision readback');
+    await waitFor(()=>evaluate('return [...document.querySelectorAll(".rw-project-row")].some(x=>x.textContent.includes('+JSON.stringify(fixtureTitle)+')&&x.textContent.includes("Plan complete"))'),'project revision readback');
     assert(await evaluate('return ![...document.querySelectorAll(".rw-project-agenda-row")].some(x=>x.textContent.includes('+JSON.stringify(fixtureTitle)+'))'),'completed milestone leaves agenda');
 
     await evaluate('[...document.querySelectorAll(".rw-project-row")].find(x=>x.textContent.includes('+JSON.stringify(fixtureTitle)+')).click();return true');
