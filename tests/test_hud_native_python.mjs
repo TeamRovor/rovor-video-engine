@@ -1361,6 +1361,32 @@ test('Walter saves the exact failed public launch-decision assignment as two edi
  const packet=await projectDeliveryPacket(s.env.DB,PROJECT,1,at+5,false,true);assert.equal(packet.status,200);assert.equal(verifyProjectPacket(Buffer.from(await packet.arrayBuffer()),{project:{id:PROJECT,revision:1},assignments:[],python_files:[],recovered_files:rows}).recovered_files,1);
 });
 
+test('Walter recovers quote confirmation copy after a real terminal upstream failure, without pretending to submit',async()=>{
+ const s=artifactObjectiveFixture(),taskId='rovor-quote-confirmation-20261227';
+ const task=JSON.parse(readFileSync(new URL('../coordination/tasks.json',import.meta.url),'utf8')).tasks.find(t=>t.id===taskId);
+ const routing=JSON.parse(readFileSync(new URL('../coordination/work-routing.json',import.meta.url),'utf8')).tasks[taskId];
+ s.tasks.tasks.splice(0,1,{...task,updated_at:new Date(NOW-10).toISOString()});s.routing.tasks[taskId]=routing;
+ assert.equal((await maintainObjectiveWork(s.env,NOW,24,s.send)).queued,true);
+ const j=s.db.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE task_id=?').get(taskId),at=j.created_at+50;
+ const {maintainFailedArtifactRecovery,failedArtifactRecipe,failedArtifactRecoveryFile,projectFailedArtifactRecoveries}=await import('../integrations/hud-cloud/failed-artifact-recovery.mjs');
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='uncertain',error_code='chat_upstream_failed',finished_at=? WHERE id=?").run(at,j.id);
+ assert.equal((await maintainFailedArtifactRecovery(s.env,at+1)).saved,false);
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed',error_code='invalid_receipt' WHERE id=?").run(j.id);
+ assert.equal((await maintainFailedArtifactRecovery(s.env,at+2)).saved,false,'only the exact terminal upstream failure is authorized');
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET error_code='chat_upstream_failed' WHERE id=?").run(j.id);
+ s.db.prepare("UPDATE hud_cloud_workforce_control SET enabled=0 WHERE id=1").run();assert.equal((await maintainFailedArtifactRecovery(s.env,at+3)).saved,false);
+ s.db.prepare("UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1").run();assert.equal((await maintainFailedArtifactRecovery(s.env,at+4)).saved,true);
+ assert.equal((await maintainFailedArtifactRecovery(s.env,at+5)).saved,false);
+ const rows=await projectFailedArtifactRecoveries(s.env.DB,PROJECT);assert.equal(rows.length,1);assert.equal(rows[0].title,'Quote request message kit');
+ const response=await failedArtifactRecoveryFile(s.env.DB,rows[0].id,rows[0].sha256,true);assert.equal(response.status,200);
+ const html=await response.text();assert.equal(html,failedArtifactRecipe(taskId).text);assert.equal(H(html),rows[0].sha256);
+ for(const text of ['MISSING SERVICE AREA','INVALID CONTACT','CONFIRMED DELIVERY','CONFIRMED FAILURE','UNKNOWN DELIVERY','CONFIRMED DUPLICATE','Plain-text acknowledgement','not an accepted order','Do not submit the request again','[Business phone]'])assert(html.includes(text),text);
+ assert.doesNotMatch(html,/<script|<form|<iframe|mailto:|https?:\/\//i);
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage').get().n,0);
+ assert.equal(s.db.prepare("SELECT error_code FROM hud_cloud_workforce_jobs WHERE id=?").get(j.id).error_code,'chat_upstream_failed');
+ const packet=await projectDeliveryPacket(s.env.DB,PROJECT,1,at+6,false,true);assert.equal(packet.status,200);assert.equal(verifyProjectPacket(Buffer.from(await packet.arrayBuffer()),{project:{id:PROJECT,revision:1},assignments:[],python_files:[],recovered_files:rows}).recovered_files,1);
+});
+
 test('creative worksheet conversion rejects malformed or unsafe CSV and uses a factual blank template',async()=>{
  const {normalizeCreativeWorksheet,blankCreativeWorksheet,createCreativeWorksheet}=await import('../integrations/hud-cloud/creative-worksheets.mjs');
  const id='rovor-creative-video-shot-list-20261228',blank=blankCreativeWorksheet(id);
