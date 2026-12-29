@@ -46,8 +46,12 @@ const canonicalJob={job_id:'gc-'+'e'.repeat(48),task_id:'fixture-owner-task',rev
 canonicalJob.packet_sha256=hash(JSON.stringify([canonicalJob.job_id,canonicalJob.task_id,canonicalJob.employee,canonicalJob.kind,canonicalJob.title,canonicalJob.prompt,canonicalJob.source_commit]));
 let canonicalReads=0;const canonicalQueues=[];
 async function main(){
+ const {QUOTE_FEEDBACK_HTML}=await import('../integrations/hud-cloud/quote-feedback-template.mjs');
  server=http.createServer(async(req,res)=>{
   const route=new URL(req.url,'http://127.0.0.1').pathname;
+  if(route==='/quote-demo'||route==='/quote-sandbox'){
+   res.writeHead(200,{'Content-Type':'text/html','Cache-Control':'no-store',...(route==='/quote-sandbox'?{'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'; sandbox"}:{})});return res.end(QUOTE_FEEDBACK_HTML);
+  }
   if(route==='/workforce-review.html'){res.writeHead(200,{'Content-Type':'text/html','Cache-Control':'no-store'});return res.end(html);}
   if(route==='/workforce-review.js'){res.writeHead(200,{'Content-Type':'text/javascript','Cache-Control':'no-store'});return res.end(js);}
   if(route==='/api/hud/workforce/status')return respond(res,{source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,enabled:projectMode||!ownerMode,recurring_execution_authorized:!ownerMode,site_review_ledger_synced:false,items:records,
@@ -297,6 +301,24 @@ async function main(){
  await waitFor(()=>evaluate('return document.querySelector("#canonical-assignment-status").textContent.includes("Assignment queued")'),'actual canonical queue receipt');
  assert.equal(canonicalQueues.length,1);assert(await evaluate('return document.querySelector("#canonical-submit").disabled'));
  console.log('PASS native owner canonical task chooser: explicit read and exact packet preview, one queue receipt, no arbitrary prompt or automatic inference.');
+ // Actual project recovery demo remains fully interactive on the protected
+ // script-free preview as well as the standalone offline file.
+ for(const [width,height,name] of [[390,844,'phone'],[1440,900,'desktop']]){
+  await cmd('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:name==='phone'});
+  for(const preview of [false,true]){
+   await cmd('Page.navigate',{url:origin+(preview?'/quote-sandbox':'/quote-demo')});
+   await waitFor(()=>evaluate('return location.pathname==='+JSON.stringify(preview?'/quote-sandbox':'/quote-demo')+' && document.title==="ROVOR · Quote request feedback" && !!document.querySelector("#unknown")'),'quote feedback demo');
+   assert(!await evaluate('return document.documentElement.scrollWidth>innerWidth+3'),name+' feedback overflow');
+   for(const [id,heading] of [['validation','Check your information'],['delivered','Request received'],['failure','We could not deliver your request'],['unknown','Delivery status unknown']]){
+    const shown=await evaluate(`document.querySelector('label[for="${id}"]').click(); const panels=[...document.querySelectorAll(".panel")].filter(p=>getComputedStyle(p).display!=="none"); return panels.map(p=>p.querySelector("h2").textContent);`);
+    assert.deepEqual(shown,[heading],name+' '+id+' visible');
+   }
+   assert(await evaluate('return document.querySelector(".unknown").textContent.includes("Do not submit it again immediately")'));
+   assert.equal(await evaluate('return document.querySelector("#announcement").textContent'),preview?'':'Delivery status unknown');
+   assert.equal(await evaluate('return document.querySelectorAll("form,a,iframe,img").length'),0);
+  }
+ }
+ console.log('PASS recovered quote feedback: all four outcomes at phone and desktop widths, with and without preview scripts.');
  console.log('PASS decision-first review on iPhone, iPad portrait/landscape and desktop; defer, resume, mutually exclusive confirmation, hash rejection, PASS/FAIL readback, explicit unknown closure, history, no auto-mutation.');
 }
 main().catch(e=>{console.error(e.stack||e);process.exitCode=1;}).finally(()=>{

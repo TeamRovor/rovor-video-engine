@@ -1,11 +1,14 @@
 import {CREATIVE_DELIVERY_HTML} from './creative-delivery-template.mjs';
 import {CLIENT_SCOPE_HTML} from './client-scope-template.mjs';
+import {QUOTE_FEEDBACK_HTML} from './quote-feedback-template.mjs';
 import {bootstrapMode} from './hosted-bootstrap.mjs';
 import {nativePythonPrompt} from './native-python-tools.mjs';
 // Fixed, public, already-approved creative objective. This does not retry
 // inference or turn a failed model receipt into a successful model receipt.
 const TASK='rovor-creative-campaign-brief-20261228',PROJECT='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1',VERSION='v1';
 const SCOPE_TASK='rovor-client-project-scope-agreement-20261229',CLIENT_PROJECT='1cefd927-4346-4b7e-8fe0-0c84b77a51a1';
+const QUOTE_TASK='rovor-quote-feedback-component-20261227',SYSTEM_PROJECT='a8c81b20-2dd6-4cf6-a839-881339d22901';
+const QUOTE_PROMPT='Build actual complete standalone HTML/CSS/JS for a reusable responsive service-business quote-request feedback component. Include accessible status messages and four local demo state controls: validation error, confirmed delivery, confirmed failure, and unknown delivery; do not encourage duplicate submission after timeout. Use semantic HTML, clear mobile-first styling, focus-visible and aria-live. All controls are demonstrations only, with no fetch/network, real submission, data storage, client information, or invented prices or guarantees. Return complete HTML source under 1000 output tokens, not a plan, explanation or markdown. This is a private editable draft for owner review, not publication.';
 const SCOPE_PROMPT='Build a complete editable responsive standalone HTML working template for the scope agreement and delivery commitment after the separate quote workbook. Include blank client/project identifiers, objective, in-scope and out-of-scope deliverables, dependencies, delivery milestones, agreed revision/change-control process, client-provided assets and rights, acceptance criteria, and a clearly unapproved acceptance/sign-off section. Use accessible headings, editable placeholders, print-friendly layout and no sample clients, rates, dates, signatures, terms pretending to be legal advice, forms, scripts, external resources, publication or outreach. It is a blank working copy, not a signed agreement. Deliver a real usable HTML artifact.';
 const PAGE_TASK='rovor-creative-delivery-interface-20261228',PAGE_PROMPT="Create a standalone responsive HTML preview for communicating creative project delivery status. Include neutral editable sections for scope, assigned next milestones, deliverable files, feedback, and delivery readiness; use blank or Pending placeholders and restrained accessible layout. No fake customer, progress, links, forms, scripts, external resources, publication or actual source deployment. Produce actual HTML file, not code explanation.";
 const INSPECTION_TASK='rovor-creative-delivery-inspection-20261228',INSPECTION_PROMPT="Create a reusable spreadsheet-readable creative production acceptance checklist for video, 2D and 3D projects. Columns: check_id, deliverable_type, check, expected_from_approved_brief, evidence, outcome, reviewer. Cover playback, content accuracy, source rights, accessibility, file integrity, editable project handoff, missing assets, version and delivery. Actual expected technical specs blank pending approved brief; evidence, outcome and reviewer blank. No invented acceptance or fixed codec/resolution.";
@@ -76,31 +79,33 @@ const acceptanceChecks=[
  ]
 ];
 export function failedArtifactRecipe(taskId){
+ if(taskId===QUOTE_TASK)return {title:'Quote request feedback component',artifact_type:'html',text:QUOTE_FEEDBACK_HTML,recipe_version:VERSION};
  if(taskId===SCOPE_TASK)return {title:'Project scope and delivery worksheet',artifact_type:'html',text:CLIENT_SCOPE_HTML,recipe_version:VERSION};
  if(taskId===INSPECTION_TASK)return {title:'Creative delivery acceptance checklist',artifact_type:'csv',text:csv([['check_id','deliverable_type','check','expected_from_approved_brief','evidence','outcome','reviewer'],...acceptanceChecks.map(([type,check],i)=>['QC-'+String(i+1).padStart(2,'0'),type,check,'','','',''])]),recipe_version:VERSION};
  if(taskId===PAGE_TASK)return {title:'Creative delivery status page',artifact_type:'html',text:CREATIVE_DELIVERY_HTML,recipe_version:VERSION};
  if(taskId!==TASK)return null;
  return {title:'Creative campaign brief',artifact_type:'csv',text:csv([['category','decision_prompt','proposed_content','evidence','status'],...decisions.map(([category,question])=>[category,question,'','','Pending'])]),recipe_version:VERSION};
 }
-const candidateFor=(terminal=false)=>`SELECT oa.task_id,oa.task_revision,oa.project_id,oa.project_revision,oa.series_approved_at,j.id AS failed_job_id
+const candidateFor=(terminal=false,written=false)=>`SELECT oa.task_id,oa.task_revision,oa.project_id,oa.project_revision,oa.series_approved_at,j.id AS failed_job_id
  FROM hud_project_objective_assignments oa
  JOIN hud_cloud_workforce_jobs j ON j.id=oa.job_id AND j.task_id=oa.task_id AND j.revision=oa.task_revision AND j.source_commit=oa.source_commit
  JOIN hud_project_assignment_links l ON l.project_id=oa.project_id AND l.job_id=j.id
  JOIN hud_project_revisions p ON p.id=oa.project_id AND p.revision=oa.project_revision AND p.stage='active'
  JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at=oa.series_approved_at
- JOIN hud_native_python_requests n ON n.job_id=j.id AND n.project_id=oa.project_id AND n.project_revision=oa.project_revision AND n.series_approved_at=oa.series_approved_at AND n.artifact_type=? AND n.employee=?
- WHERE oa.task_id=? AND oa.task_revision='v2' AND oa.project_id=? AND oa.objective='${terminal?'deliver-promised-work':'develop-content-engine'}'
+ ${written?'':`JOIN hud_native_python_requests n ON n.job_id=j.id AND n.project_id=oa.project_id AND n.project_revision=oa.project_revision AND n.series_approved_at=oa.series_approved_at AND n.artifact_type=? AND n.employee=?`}
+ WHERE oa.task_id=? AND oa.task_revision='v2' AND oa.project_id=? AND oa.objective='${written?'win-qualified-clients':terminal?'deliver-promised-work':'develop-content-engine'}'
  AND j.id=? AND j.employee=? AND j.kind='plan' AND j.prompt=? AND j.human_review='not_recorded'
+ ${written?`AND oa.canonical_job_id=? AND NOT EXISTS(SELECT 1 FROM hud_native_python_requests n WHERE n.job_id=j.id) AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u WHERE u.job_id=j.id)`:''}
  AND ${terminal?`j.state='needs_review' AND j.error_code='native_tool_call_recorded' AND length(j.output_sha256)=64 AND EXISTS(
   SELECT 1 FROM hud_native_python_effective_attempts x JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.actual_model=j.actual_model AND u.recorded_at=j.finished_at AND u.tokens_input>0 AND u.tokens_output>0 AND u.cost_usd=0
   JOIN hud_hosted_workforce_claims c ON c.job_id=j.id AND c.route=u.requested_model AND c.provider=u.provider AND c.actual_model=u.actual_model AND c.authorized_at BETWEEN 1 AND u.recorded_at
   WHERE x.id=n.id AND x.state='failed' AND x.corrected=1 AND x.error_code='sandbox_artifact_invalid' AND x.artifact_sha256 IS NULL AND x.content_b64 IS NULL AND x.finished_at>=j.finished_at)`:`j.state='failed' AND j.error_code='invalid_receipt' AND j.output IS NULL AND j.output_sha256 IS NULL`}
- AND j.finished_at BETWEEN n.created_at AND ?
+ AND j.finished_at BETWEEN ${written?'j.created_at':'n.created_at'} AND ?
  AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id)
  AND z.approved_at<=? AND z.expires_at>?
  AND EXISTS(SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1)
  AND EXISTS(SELECT 1 FROM hud_hosted_worker_contact WHERE id=1 AND observed_at BETWEEN ? AND ?)
- AND NOT EXISTS(SELECT 1 FROM hud_native_python_effective_attempts x WHERE x.id=n.id AND x.state IN ('complete','running','uncertain'))
+ ${written?'':`AND NOT EXISTS(SELECT 1 FROM hud_native_python_effective_attempts x WHERE x.id=n.id AND x.state IN ('complete','running','uncertain'))`}
  AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_claims c WHERE c.job_id=j.id AND c.expires_at>?)
  AND NOT EXISTS(SELECT 1 FROM hud_supervisor_reviews sr WHERE sr.parent_job_id=j.id)
  AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain'))
@@ -113,11 +118,12 @@ const candidateFor=(terminal=false)=>`SELECT oa.task_id,oa.task_revision,oa.proj
 export async function maintainFailedArtifactRecovery(env,now=Date.now()){
  const db=env.DB,commit=env.ROVOR_HUD_RELEASE_SHA;
  if(!Number.isSafeInteger(now)||now<=0||!COMMIT.test(commit||'')||!await bootstrapMode(db))return {state:'unavailable',saved:false};
- for(const [task,artifactType,employee,prompt,project,terminal] of [[PAGE_TASK,'html','Mike',PAGE_PROMPT,PROJECT,false],[TASK,'csv','Saul',PROMPT,PROJECT,false],[INSPECTION_TASK,'csv','Hank',INSPECTION_PROMPT,PROJECT,false],[SCOPE_TASK,'html','Gus',SCOPE_PROMPT,CLIENT_PROJECT,true]]){
-  const candidate=candidateFor(terminal);
+ for(const [task,artifactType,employee,prompt,project,terminal,written] of [[PAGE_TASK,'html','Mike',PAGE_PROMPT,PROJECT,false],[TASK,'csv','Saul',PROMPT,PROJECT,false],[INSPECTION_TASK,'csv','Hank',INSPECTION_PROMPT,PROJECT,false],[SCOPE_TASK,'html','Gus',SCOPE_PROMPT,CLIENT_PROJECT,true],[QUOTE_TASK,'html','Gus',QUOTE_PROMPT,SYSTEM_PROJECT,false,true]]){
+  const candidate=candidateFor(terminal,written);
   if(await db.prepare('SELECT 1 FROM hud_project_failed_artifact_recoveries WHERE task_id=? AND task_revision=\'v2\' AND project_id=?').bind(task,project).first())continue;
-  const jobId='gc-native-python-'+(await hash(JSON.stringify([task,'v2',artifactType,project]))).slice(0,32);
-  const params=[artifactType,employee,task,project,jobId,employee,nativePythonPrompt(artifactType,prompt),now,now,now,now-120000,now,now];
+  const jobId=written?'gc-objective-'+(await hash(JSON.stringify([task,'v2']))).slice(0,40):'gc-native-python-'+(await hash(JSON.stringify([task,'v2',artifactType,project]))).slice(0,32);
+  const canonical=written?'gc-'+(await hash(JSON.stringify([task,'v2',employee,'plan',prompt]))).slice(0,48):null;
+  const params=[...(written?[]:[artifactType,employee]),task,project,jobId,employee,written?prompt:nativePythonPrompt(artifactType,prompt),...(written?[canonical]:[]),now,now,now,now-120000,now,now];
   const row=await db.prepare(candidate).bind(...params).first();if(!row)continue;
   const recipe=failedArtifactRecipe(task),sha=await hash(recipe.text),bytes=enc.encode(recipe.text).length;
   const id=(await hash(JSON.stringify([task,row.task_revision,project,row.project_revision,row.failed_job_id,VERSION]))).slice(0,32);
@@ -137,5 +143,5 @@ export async function failedArtifactRecoveryFile(db,id,sha,preview=false){
 }
 export async function projectFailedArtifactRecoveries(db,project){
  const rows=(await db.prepare('SELECT id,title,sha256,bytes,saved_at,task_id,recipe_version,artifact_type FROM hud_project_failed_artifact_recoveries WHERE project_id=? ORDER BY saved_at DESC,id DESC LIMIT 8').bind(project).all()).results||[];
- return rows.filter(r=>[TASK,PAGE_TASK,INSPECTION_TASK,SCOPE_TASK].includes(r.task_id)&&r.recipe_version===VERSION&&r.artifact_type===failedArtifactRecipe(r.task_id).artifact_type&&ID.test(r.id||'')&&SHA.test(r.sha256||'')&&Number.isSafeInteger(r.bytes)&&r.bytes>0&&r.bytes<=22000&&r.title===failedArtifactRecipe(r.task_id).title).map(({artifact_type,...r})=>({...r,...(artifact_type==='html'?{artifact_type}:{}),href:'/api/hud/tools/recovered-file/'+r.id+'/'+r.sha256}));
+ return rows.filter(r=>[TASK,PAGE_TASK,INSPECTION_TASK,SCOPE_TASK,QUOTE_TASK].includes(r.task_id)&&r.recipe_version===VERSION&&r.artifact_type===failedArtifactRecipe(r.task_id).artifact_type&&ID.test(r.id||'')&&SHA.test(r.sha256||'')&&Number.isSafeInteger(r.bytes)&&r.bytes>0&&r.bytes<=22000&&r.title===failedArtifactRecipe(r.task_id).title).map(({artifact_type,...r})=>({...r,...(artifact_type==='html'?{artifact_type}:{}),href:'/api/hud/tools/recovered-file/'+r.id+'/'+r.sha256}));
 }

@@ -1252,3 +1252,33 @@ test('terminally failed approved client scope worksheet automatically becomes a 
  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage').get().n,1,'preserve actual failed generation receipt, add no fake model usage');assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_supervisor_reviews').get().n,0);
  assert.equal((await listArtifacts(s.env.DB,new URLSearchParams({q:'Project scope and delivery worksheet',view:'ready'}),at+2)).body.items.length,1);
 });
+
+test('Walter recovers exact failed quote feedback assignment as a working local demo without inference or replay',async()=>{
+ const s=artifactObjectiveFixture(),taskId='rovor-quote-feedback-component-20261227';
+ const task=JSON.parse(readFileSync(new URL('../coordination/tasks.json',import.meta.url),'utf8')).tasks.find(t=>t.id===taskId);
+ const routing=JSON.parse(readFileSync(new URL('../coordination/work-routing.json',import.meta.url),'utf8')).tasks[taskId];
+ s.tasks.tasks.splice(0,1,{...task,updated_at:new Date(NOW-10).toISOString()});s.routing.tasks[taskId]=routing;
+ assert.equal((await maintainObjectiveWork(s.env,NOW,24,s.send)).queued,true);
+ const job=s.db.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE task_id=?').get(taskId);assert(job);assert(job.id.startsWith('gc-objective-'));
+ const at=job.created_at+100;
+ const {maintainFailedArtifactRecovery,failedArtifactRecipe,failedArtifactRecoveryFile,projectFailedArtifactRecoveries}=await import('../integrations/hud-cloud/failed-artifact-recovery.mjs');
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='uncertain',error_code='invalid_receipt',finished_at=? WHERE id=?").run(at,job.id);
+ assert.equal((await maintainFailedArtifactRecovery(s.env,at+1)).saved,false);
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed',prompt=prompt||' changed' WHERE id=?").run(job.id);
+ assert.equal((await maintainFailedArtifactRecovery(s.env,at+2)).saved,false,'changed approved request denied');
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET prompt=? WHERE id=?").run(job.prompt,job.id);
+ s.db.prepare('UPDATE hud_cloud_workforce_control SET enabled=0 WHERE id=1').run();assert.equal((await maintainFailedArtifactRecovery(s.env,at+3)).saved,false);
+ s.db.prepare('UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1').run();assert.equal((await maintainFailedArtifactRecovery(s.env,at+4)).saved,true);
+ assert.equal((await maintainFailedArtifactRecovery(s.env,at+5)).saved,false,'same exact failure never repeats');
+ const rows=await projectFailedArtifactRecoveries(s.env.DB,PROJECT);assert.equal(rows.length,1);assert.equal(rows[0].title,'Quote request feedback component');
+ const preview=await failedArtifactRecoveryFile(s.env.DB,rows[0].id,rows[0].sha256,true);
+ assert.equal(preview.status,200);assert.match(preview.headers.get('Content-Security-Policy'),/default-src 'none'/);assert.doesNotMatch(preview.headers.get('Content-Security-Policy'),/allow-scripts/);
+ const html=await preview.text();assert.equal(html,failedArtifactRecipe(taskId).text);assert.equal(H(html),rows[0].sha256);
+ for(const label of ['Required information missing','Delivery confirmed','Delivery failed','Delivery uncertain','Do not submit it again immediately'])assert(html.includes(label));
+ assert.doesNotMatch(html,/<form|<iframe|https?:\/\/|fetch\s*\(|XMLHttpRequest|localStorage|sessionStorage/i);
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage').get().n,0);
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,1);
+ assert.equal(s.db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(job.id).state,'failed');
+ const packet=await projectDeliveryPacket(s.env.DB,PROJECT,1,at+6,false,true);assert.equal(packet.status,200);
+ assert.equal(verifyProjectPacket(Buffer.from(await packet.arrayBuffer()),{project:{id:PROJECT,revision:1},assignments:[],python_files:[],recovered_files:rows}).recovered_files,1);
+});
