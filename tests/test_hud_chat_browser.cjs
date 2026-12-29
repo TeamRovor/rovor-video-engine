@@ -293,12 +293,12 @@ async function main(){
       return respond(res,{source,observed_at:Date.now(),capacity:100,deadline_agenda:{total:dates.length,items:dates.slice(0,8)},items:current.map(({id,revision,title,priority,stage,updated_at,milestones_total,milestones_done})=>({id,revision,title,priority,stage,updated_at,milestones_total,milestones_done}))});
     }
     if(route==='/api/hud/workforce/artifacts'){
-      const params=new URL(req.url,'http://127.0.0.1').searchParams,q=(params.get('q')||'').trim(),cursor=params.get('before_id');
+      const params=new URL(req.url,'http://127.0.0.1').searchParams,q=(params.get('q')||'').trim(),cursor=params.get('before_id'),view=params.get('view');
       const all=[{id:'gc-timeline-draft',title:'Review a scoped change',employee:'Mike',human_review:'not_recorded',finished_at:fileStamp,output_sha256:fileDigest,bytes:Buffer.byteLength(fixtureFile)},
        ...Array.from({length:24},(_,i)=>({id:'gc-older-'+String(i).padStart(2,'0'),title:'Older project '+i,employee:'Gale',human_review:'passed',finished_at:fileStamp-(i+1)*1000,output_sha256:fileDigest,bytes:Buffer.byteLength(fixtureFile)}))]
-       .filter(r=>!q||(r.title+' '+r.employee+' '+r.id).toLowerCase().includes(q.toLowerCase()));
+       .filter(r=>(view!=='ready'||r.human_review==='passed')&&(!q||(r.title+' '+r.employee+' '+r.id).toLowerCase().includes(q.toLowerCase())));
       const start=cursor?all.findIndex(r=>r.id===cursor)+1:0,items=all.slice(start,start+24),last=items.at(-1);
-      return respond(res,{source:'private_d1_artifact_index',observed_at:Date.now(),query:q,items,next:start+24<all.length?{before_at:last.finished_at,before_id:last.id}:null});
+      return respond(res,{source:'private_d1_artifact_index',observed_at:Date.now(),query:q,...(view?{view}:{}),items,next:start+24<all.length?{before_at:last.finished_at,before_id:last.id}:null});
     }
     if(route==='/api/hud/workforce/artifact/gc-timeline-draft/'+fileDigest){res.writeHead(200,{'Content-Type':'text/plain; charset=utf-8','X-ROVOR-Output-SHA256':fileDigest});return res.end(fixtureFile);}
     if(route==='/api/hud/owner/canonical-assignments'){
@@ -1360,7 +1360,10 @@ async function main(){
     }
     await evaluate('const b=[...document.querySelectorAll(".rw-launch")].find(x=>x.textContent==="FilesWorkspace");b.click();return true');
     assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),"files");
-    await waitFor(()=>evaluate('return document.querySelectorAll(".rw-file-row[data-file-id]").length===24'),'server artifact index');
+    await waitFor(()=>evaluate('return document.querySelectorAll(".rw-file-row[data-file-id]").length===24'),'ready artifact index');
+    assert(await evaluate('return [...document.querySelectorAll(".rw-file-row[data-file-id]")].every(r=>!r.textContent.includes("Saved draft"))&&document.querySelector(".rw-file-filter [aria-pressed=true]").textContent==="Ready to open"'));
+    await evaluate('[...document.querySelectorAll(".rw-file-filter button")].find(b=>b.textContent==="All saved work").click();return true');
+    await waitFor(()=>evaluate('return document.querySelector(".rw-file-row[data-file-id]")?.textContent.includes("Review a scoped change")'),'all saved work retains original draft');
     assert(await evaluate('return document.querySelector(".rw-file-row[data-file-id]").textContent.includes("Review a scoped change")'));
     assert(await evaluate('return document.querySelector(".rw-file-row [data-file-action=download]").getAttribute("href")==='+JSON.stringify('/api/hud/workforce/artifact/gc-timeline-draft/'+fileDigest)));
     await evaluate('document.querySelector(".rw-file-row [data-file-action=preview]").click();return true');

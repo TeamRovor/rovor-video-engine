@@ -1,4 +1,5 @@
-import {ownerArtifactRejectedSql} from './supervisor-policy.mjs';
+import {ownerArtifactRejectedSql,supervisorReviewProofSql,supervisorRequiresCorrectionSql} from './supervisor-policy.mjs';
+import {WEBSITE_QUALITY_REVIEW_IDS,websiteQualityReference} from './website-copy-quality.mjs';
 import {nativeOwnerTitleSql} from './native-python-tools.mjs';
 import {PORTFOLIO_JOB,PORTFOLIO_PROJECT,projectPortfolioPreviewReference} from './project-portfolio-preview.mjs';
 // Private read-only index of actual persisted workforce deliverables. It does
@@ -6,17 +7,28 @@ import {PORTFOLIO_JOB,PORTFOLIO_PROJECT,projectPortfolioPreviewReference} from '
 const ID=/^[a-z0-9][a-z0-9-]{0,149}$/,HASH=/^[a-f0-9]{64}$/;
 export const ARTIFACT_PAGE_SIZE=24;
 const ret=(status,body)=>({status,body});
+// A text review binds the original output digest, not a native artifact digest.
+const textReview=(accepted)=>`EXISTS(SELECT 1 FROM hud_supervisor_reviews sr JOIN hud_cloud_workforce_jobs verdict ON verdict.id=sr.reviewer_id WHERE sr.parent_job_id=j.id AND sr.parent_output_sha256=j.output_sha256 AND (sr.artifact_sha256 IS NULL OR sr.artifact_sha256=j.output_sha256) AND ${supervisorReviewProofSql('sr')} AND ${accepted?`verdict.error_code='walter_accepted' AND NOT ${supervisorRequiresCorrectionSql('sr','verdict')}`:supervisorRequiresCorrectionSql('sr','verdict')})`;
 export async function listArtifacts(db,params,now=Date.now()){
- const keys=[...params.keys()],query=params.get('q')||'',at=params.get('before_at'),id=params.get('before_id');
- if(keys.some(k=>!['q','before_at','before_id'].includes(k))||new Set(keys).size!==keys.length||
-    query.length>80||/[\x00-\x1f\x7f]/.test(query)||((at===null)!==(id===null))||
+ const keys=[...params.keys()],query=params.get('q')||'',at=params.get('before_at'),id=params.get('before_id'),view=params.get('view');
+ if(keys.some(k=>!['q','before_at','before_id','view'].includes(k))||new Set(keys).size!==keys.length||
+    (view!==null&&!['ready','all'].includes(view))||query.length>80||/[\x00-\x1f\x7f]/.test(query)||((at===null)!==(id===null))||
     (at!==null&&(!/^[1-9][0-9]{0,15}$/.test(at)||!Number.isSafeInteger(+at)||+at>now||!ID.test(id))))
   return ret(400,{error:'invalid_artifact_query'});
  try{
   // Stable keyset pagination, including ties. Bound the response, never emit
   // output/prompt text. Search is literal metadata only, not content search.
-  const q=query.trim(),rows=(await db.prepare(`WITH originals AS (
-   SELECT j.id,j.title,j.employee,j.finished_at,j.output_sha256,j.human_review,LENGTH(CAST(j.output AS BLOB)) AS bytes,NULL AS artifact_type
+  const q=query.trim(),legacyAccepted=[];
+  // Older website copy reviews use a distinct exact verified receipt path.
+  // Only explicit owner library views need this optional bounded lookup.
+  if(view!==null){
+   const ids=WEBSITE_QUALITY_REVIEW_IDS.map(id=>id.slice(3)),legacy=(await db.prepare('SELECT id,output_sha256 FROM hud_cloud_workforce_jobs WHERE id IN ('+ids.map(()=>'?').join(',')+') AND state=\'needs_review\' AND human_review<>\'failed\'').bind(...ids).all()).results||[];
+   for(const r of legacy){const checked=await websiteQualityReference(db,{job_id:r.id,sha256:r.output_sha256},now);if(checked?.independent_review?.verified===true&&checked.independent_review.verdict==='walter_accepted')legacyAccepted.push(r.id+':'+r.output_sha256);}
+  }
+  const readyPortfolio=view==='ready'?await projectPortfolioPreviewReference(db,PORTFOLIO_PROJECT,now):null;
+  const rows=(await db.prepare(`WITH originals AS (
+   SELECT j.id,j.title,j.employee,j.finished_at,j.output_sha256,j.human_review,LENGTH(CAST(j.output AS BLOB)) AS bytes,NULL AS artifact_type,
+   CASE WHEN ${textReview(true)} OR j.id||':'||j.output_sha256 IN (SELECT value FROM json_each(?)) THEN 'accepted' ELSE NULL END AS review_state
    FROM hud_cloud_workforce_jobs j WHERE state='needs_review' AND finished_at IS NOT NULL AND finished_at>0 AND finished_at<=?
    -- Only owner-visible results consume file pages. The original technical
    -- records and their independently saved native files remain untouched.
@@ -24,18 +36,18 @@ export async function listArtifacts(db,params,now=Date.now()){
    AND id NOT LIKE 'gc-native-terminal-%' AND id NOT LIKE 'gc-native-python-%' AND id NOT LIKE 'gc-rec-%'
    AND id<>'gc-agent-code-tool' AND id NOT LIKE 'gc-agent-code-tool-%'
    AND kind NOT IN ('patch','code_review') AND COALESCE(error_code,'')<>'native_tool_call_recorded'
-   AND human_review<>'failed' AND NOT ${ownerArtifactRejectedSql('j','j.output_sha256')}
+   AND human_review<>'failed' AND NOT ${ownerArtifactRejectedSql('j','j.output_sha256')} AND NOT ${textReview(false)}
    AND length(output_sha256)=64 AND output_sha256 NOT GLOB '*[^0-9a-f]*'
    AND output IS NOT NULL AND length(output)>0 AND length(output)<=30000
    AND LENGTH(CAST(output AS BLOB))<=120000
    UNION ALL
-   SELECT n.job_id,${nativeOwnerTitleSql('j','n')},n.employee,a.finished_at,a.artifact_sha256,j.human_review,a.bytes,n.artifact_type
+   SELECT n.job_id,${nativeOwnerTitleSql('j','n')},n.employee,a.finished_at,a.artifact_sha256,j.human_review,a.bytes,n.artifact_type,NULL
    FROM hud_native_python_requests n JOIN hud_native_python_effective_attempts a ON a.id=n.id JOIN hud_cloud_workforce_jobs j ON j.id=n.job_id
    WHERE a.state='complete' AND j.state='needs_review' AND j.error_code='native_tool_call_recorded' AND j.human_review<>'failed' AND NOT ${ownerArtifactRejectedSql('j','a.artifact_sha256')} AND a.image='sha256:8f4d8ec8d5b2dfa4e337d6d8daf296a1f71203635ba2a1986873e3f617ec8391' AND a.finished_at<=? AND a.bytes BETWEEN 1 AND 22000
    UNION ALL
    SELECT t.id,CASE WHEN mp.id IS NOT NULL THEN 'Original Blender product motion clip' WHEN cp.id IS NOT NULL THEN 'Blender-to-2D compositing handoff' ELSE CASE s.profile WHEN 'product_pedestal' THEN 'Editable Blender product pedestal'
      WHEN 'editorial_tunnel' THEN 'Editable Blender editorial tunnel' ELSE 'Editable Blender orbital studio' END END,
-     COALESCE(n.employee,'Creative Production'),a.saved_at,a.sha256,'not_recorded',a.bytes,'blender_archive'
+     COALESCE(n.employee,'Creative Production'),a.saved_at,a.sha256,'not_recorded',a.bytes,'blender_archive',NULL
    FROM hud_public_terminal_tasks_v4 t JOIN hud_public_terminal_archives_v4 a ON a.task_id=t.id
    LEFT JOIN hud_blender_scene_profiles s ON s.id=t.id
    LEFT JOIN hud_blender_composite_profiles cp ON cp.id=t.id
@@ -51,28 +63,29 @@ export async function listArtifacts(db,params,now=Date.now()){
      WHEN 'brand_asset_kit' THEN 'ROVOR brand vector kit' WHEN 'brand_motion_clip' THEN 'ROVOR brand motion clip'
      WHEN 'brand_raster_kit' THEN 'ROVOR brand raster kit' END,
      CASE WHEN t.operation='website_starter_kit' THEN 'Web Studio' ELSE 'Creative Studio' END,
-     a.saved_at,a.sha256,'not_recorded',a.bytes,'terminal_archive'
+     a.saved_at,a.sha256,'not_recorded',a.bytes,'terminal_archive',NULL
    FROM hud_public_terminal_tasks_v4 t JOIN hud_public_terminal_archives_v4 a ON a.task_id=t.id
    WHERE t.operation IN ('website_starter_kit','brand_asset_kit','brand_motion_clip','brand_raster_kit')
     AND t.state='complete' AND a.state='saved' AND t.run_id>0 AND t.artifact_id>0 AND length(t.commit_sha)=40 AND a.artifact_id=t.artifact_id AND a.bytes=t.artifact_bytes
     AND t.artifact_digest='sha256:'||a.sha256 AND a.saved_at>0 AND a.saved_at<=? AND a.bytes BETWEEN 22 AND 131072
     AND length(a.sha256)=64 AND a.sha256 NOT GLOB '*[^a-f0-9]*'
    UNION ALL
-   SELECT r.id,r.title,'ROVOR Recovery',r.saved_at,r.sha256,'not_recorded',r.bytes,'recovered_csv'
+   SELECT r.id,r.title,'ROVOR Recovery',r.saved_at,r.sha256,'not_recorded',r.bytes,'recovered_csv',NULL
    FROM hud_project_recovered_templates r WHERE r.saved_at>0 AND r.saved_at<=? AND r.bytes BETWEEN 1 AND 22000
     AND length(r.sha256)=64 AND r.sha256 NOT GLOB '*[^a-f0-9]*')
    SELECT * FROM originals WHERE (?='' OR instr(lower(title),lower(?))>0 OR instr(lower(employee),lower(?))>0 OR instr(id,lower(?))>0)
+   AND (? IS NULL OR ?='all' OR artifact_type IS NOT NULL OR human_review='passed' OR review_state='accepted' OR id||':'||output_sha256=?)
    AND (? IS NULL OR finished_at<? OR (finished_at=? AND id<?))
-   ORDER BY finished_at DESC,id DESC LIMIT ?`).bind(now,now,now,now,now,q,q,q,q,at===null?null:+at,+at,+at,id,ARTIFACT_PAGE_SIZE+1).all()).results;
+   ORDER BY finished_at DESC,id DESC LIMIT ?`).bind(JSON.stringify(legacyAccepted),now,now,now,now,now,q,q,q,q,view,view,readyPortfolio?.job_id+':'+readyPortfolio?.sha256,at===null?null:+at,+at,+at,id,ARTIFACT_PAGE_SIZE+1).all()).results;
   if(!Array.isArray(rows)||rows.length>ARTIFACT_PAGE_SIZE+1||rows.some(r=>typeof r.id!=='string'||!ID.test(r.id)||typeof r.output_sha256!=='string'||!HASH.test(r.output_sha256)||
    typeof r.title!=='string'||!r.title.trim()||r.title.length>180||typeof r.employee!=='string'||!r.employee.trim()||r.employee.length>50||
    !Number.isSafeInteger(r.finished_at)||r.finished_at<=0||r.finished_at>now||!Number.isSafeInteger(r.bytes)||r.bytes<1||r.bytes>(r.artifact_type==='blender_archive'?2097152:r.artifact_type==='terminal_archive'?131072:120000)||
    ['blender_archive','terminal_archive'].includes(r.artifact_type)&&(!/^[a-f0-9]{32}$/.test(r.id)||r.bytes<22)||r.artifact_type==='recovered_csv'&&(!/^[a-f0-9]{32}$/.test(r.id)||r.bytes>22000)||
    !['not_recorded','passed','failed'].includes(r.human_review)))return ret(503,{error:'artifact_index_invalid'});
-  const items=rows.slice(0,ARTIFACT_PAGE_SIZE).map(r=>{if(r.artifact_type===null){const {artifact_type,...rest}=r;return rest;}return r;}),last=items.at(-1);
+  const items=rows.slice(0,ARTIFACT_PAGE_SIZE).map(r=>{const {artifact_type,review_state,...rest}=r;return {...rest,...(artifact_type===null?{}:{artifact_type}),...(review_state==='accepted'?{review_state}: {})};}),last=items.at(-1);
   const portfolio=items.find(r=>r.id===PORTFOLIO_JOB);
-  if(portfolio){const ref=await projectPortfolioPreviewReference(db,PORTFOLIO_PROJECT,now);if(ref?.sha256===portfolio.output_sha256){portfolio.portfolio_preview=ref.href;portfolio.title='Original studio portfolio';}}
-  return ret(200,{source:'private_d1_artifact_index',observed_at:now,query:q,items,
+  if(portfolio){const ref=readyPortfolio??await projectPortfolioPreviewReference(db,PORTFOLIO_PROJECT,now);if(ref?.sha256===portfolio.output_sha256){portfolio.portfolio_preview=ref.href;portfolio.title='Original studio portfolio';}}
+  return ret(200,{source:'private_d1_artifact_index',observed_at:now,query:q,...(view===null?{}:{view}),items,
    next:rows.length>ARTIFACT_PAGE_SIZE?{before_at:last.finished_at,before_id:last.id}:null});
  }catch{return ret(503,{error:'private_artifact_index_unavailable'});}
 }

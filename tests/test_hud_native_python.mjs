@@ -798,6 +798,9 @@ test('owner file paging skips internal calls, reviews and rejected rows without 
  const next=await listArtifacts(s.env.DB,new URLSearchParams({q:'Shared search label',before_at:String(p.body.next.before_at),before_id:p.body.next.before_id}),NOW);
  assert.equal(next.status,200);assert.equal(next.body.items.length,1);assert.equal(next.body.next,null);assert(!p.body.items.some(r=>r.id===next.body.items[0].id));
  assert.equal(s.db.prepare('SELECT count(*) n FROM hud_cloud_workforce_jobs').get().n,35);
+ const ready=await listArtifacts(s.env.DB,new URLSearchParams({q:'Shared search label',view:'ready'}),NOW);assert.equal(ready.status,200);assert.equal(ready.body.view,'ready');assert.equal(ready.body.items.length,0);
+ const all=await listArtifacts(s.env.DB,new URLSearchParams({q:'Shared search label',view:'all'}),NOW);assert.equal(all.body.items.length,24);assert.equal(all.body.view,'all');assert.equal((await listArtifacts(s.env.DB,new URLSearchParams({view:'bogus'}),NOW)).status,400);
+ assert.equal(artifactPage(all.body,'Shared search label',NOW,'ready'),null);
 });
 
 test('owner file index includes all completed exact project archives, not pending or mismatched archive rows',async()=>{
@@ -808,7 +811,22 @@ test('owner file index includes all completed exact project archives, not pendin
  for(const [n,shaState] of [['a','mismatch'],['b','pending']]){const id=n.repeat(32),sha=H(id);task.run(id,'brand_motion_clip',NOW-10,NOW-1,HEAD,'sha256:'+sha,NOW+1000);add.run(id,shaState==='mismatch'?'f'.repeat(64):sha,shaState==='pending'?'pending':'saved',shaState==='pending'?null:NOW-1,shaState==='pending'?null:'dGVzdA==');}
  const result=await listArtifacts(s.env.DB,new URLSearchParams(),NOW);
  assert.equal(result.status,200);assert.equal(result.body.items.length,4);assert(result.body.items.every(r=>r.artifact_type==='terminal_archive'));
+ const ready=await listArtifacts(s.env.DB,new URLSearchParams({view:'ready'}),NOW);assert.equal(ready.status,200);assert.equal(ready.body.items.length,4);assert.equal(artifactPage(ready.body,'',NOW,'ready').files.length,4);
  const motion=await listArtifacts(s.env.DB,new URLSearchParams({q:'brand motion clip'}),NOW);assert.equal(motion.body.items.length,1);assert.equal(motion.body.items[0].title,'ROVOR brand motion clip');
  assert.match(artifactPage(motion.body,'brand motion clip',NOW).files[0].href,/^\/api\/hud\/tools\/terminal-package\//);
 });
 
+
+test('ready file filter uses only exact positive independent review and owner acceptance, retaining unreviewed history',async()=>{
+ const s=fixture(),d=s.db,insert=d.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,actual_model,output,output_sha256,error_code,human_review,reviewed_at) VALUES(?,?,?,'research',?,'Public fixture',?,?,?, ?,?,'needs_review',?,?,?,?,?,?)");
+ const add=(id,review='not_recorded')=>insert.run(id,id,'Gale',id,HEAD,'v2',NOW-200,NOW-150,NOW-100,'free-model','original',H('original'),null,review,review==='passed'?NOW-99:null);
+ for(const id of ['gc-accepted','gc-rejected-by-review','gc-unproven','gc-stale-review','gc-draft'])add(id);add('gc-owner-accepted','passed');
+ for(const [id,verdict,proof,stale] of [['gc-accepted','walter_accepted',true,false],['gc-rejected-by-review','walter_escalated',true,false],['gc-unproven','walter_accepted',false,false],['gc-stale-review','walter_accepted',true,true]]){
+  const rid='wr-'+id,sha=H(stale?'previous output':'original'),output=verdict==='walter_accepted'?'ACCEPT\nUseful.':'ESCALATE\nNeeds correction.';
+  insert.run(rid,id,'Walter',rid,HEAD,sha,NOW-90,NOW-80,NOW-60,'free-review',output,H(output),verdict,'not_recorded',null);
+  d.prepare('INSERT INTO hud_supervisor_reviews VALUES(?,?,?,?,?,?,?,?,?)').run(rid,id,sha,null,'groq',PROJECT,1,NOW-1000,NOW-90);
+  if(proof){d.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(rid,H(rid),NOW+1000,'cloudflare-ai/free-review','cloudflare-ai','free-review','fixture',NOW-80);d.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,?)').run(rid,H(output),'cloudflare-ai','cloudflare-ai/free-review','free-review',10,10,NOW-60,'request-'+rid,0);}
+ }
+ const r=await listArtifacts(s.env.DB,new URLSearchParams({view:'ready'}),NOW),names=r.body.items.map(x=>x.id).sort();assert.equal(r.status,200);assert.deepEqual(names,['gc-accepted','gc-owner-accepted']);const page=artifactPage(r.body,'',NOW,'ready');assert.equal(page.files.find(x=>x.id==='gc-accepted').status,'Independently reviewed');assert.equal(page.files.find(x=>x.id==='gc-owner-accepted').status,'Owner accepted');
+ const all=await listArtifacts(s.env.DB,new URLSearchParams({view:'all'}),NOW);assert(all.body.items.some(x=>x.id==='gc-draft'));assert(all.body.items.some(x=>x.id==='gc-unproven'));assert(all.body.items.some(x=>x.id==='gc-stale-review'));assert(!all.body.items.some(x=>x.id==='gc-rejected-by-review'));assert.equal(d.prepare("SELECT count(*) n FROM hud_cloud_workforce_jobs WHERE id='gc-rejected-by-review'").get().n,1);
+});
