@@ -8,6 +8,8 @@ import {projectRecoveredTemplates} from './recovered-templates.mjs';
 import {projectWebsitePreviewReference,projectSocialContentPreviewReference} from './project-website-preview.mjs';
 import {businessQualityStatus} from './business-quality.mjs';
 import {projectReviewedBusinessFiles} from './supervisor.mjs';
+import {projectCreativeWorksheets} from './creative-worksheets.mjs';
+export {creativeWorksheetFile} from './creative-worksheets.mjs';
 import {clientQuoteTemplateReference,CLIENT_QUOTE_PROJECT} from './client-quote-workbook.mjs';
 // Private owner-managed project plans. Revisions are append-only. No job,
 // model, sharing, publishing, or provider calls occur on this path.
@@ -133,7 +135,7 @@ export async function readProjects(db,params,now=Date.now(),includeAgenda=false)
  if(id){
   const r=await latest(db,id);if(!r)return ret(404,{error:'project_not_found'});
   const history=(await db.prepare('SELECT revision,stage,updated_at FROM hud_project_revisions WHERE id=? ORDER BY revision DESC LIMIT 12').bind(id).all()).results;
-  return ret(200,{source,observed_at:now,project:details(r),history,actions:await readProjectActions(db,id,r.revision).catch(()=>null),assignments:await linkedAssignments(db,id),knowledge:await knowledgeRows(db,id),python_files:await projectPythonFiles(db,id),recovered_files:await projectRecoveredTemplates(db,id),terminal_files:await projectTerminalFiles(db,id),reviewed_business_files:await projectReviewedBusinessFiles(db,id,r.revision).catch(()=>[]),...(id===CLIENT_QUOTE_PROJECT?{quote:await clientQuoteTemplateReference(db,id,r.revision).catch(()=>null)}:{}),...(id==='a8c81b20-2dd6-4cf6-a839-881339d22901'?{business_quality:await businessQualityStatus(db),website_preview:await websiteQualityReference(db,await projectWebsitePreviewReference(db,id,now),now),social_content_preview:await websiteQualityReference(db,await projectSocialContentPreviewReference(db,id,now),now),portfolio_preview:await projectPortfolioPreviewReference(db,id,now),motion_portfolio:await projectMotionEdition(db,id)}:{})});
+  return ret(200,{source,observed_at:now,project:details(r),history,actions:await readProjectActions(db,id,r.revision).catch(()=>null),assignments:await linkedAssignments(db,id),knowledge:await knowledgeRows(db,id),python_files:await projectPythonFiles(db,id),recovered_files:await projectRecoveredTemplates(db,id),terminal_files:await projectTerminalFiles(db,id),reviewed_business_files:await projectReviewedBusinessFiles(db,id,r.revision).catch(()=>[]),creative_worksheets:await projectCreativeWorksheets(db,id,r.revision,now).catch(()=>[]),...(id===CLIENT_QUOTE_PROJECT?{quote:await clientQuoteTemplateReference(db,id,r.revision).catch(()=>null)}:{}),...(id==='a8c81b20-2dd6-4cf6-a839-881339d22901'?{business_quality:await businessQualityStatus(db),website_preview:await websiteQualityReference(db,await projectWebsitePreviewReference(db,id,now),now),social_content_preview:await websiteQualityReference(db,await projectSocialContentPreviewReference(db,id,now),now),portfolio_preview:await projectPortfolioPreviewReference(db,id,now),motion_portfolio:await projectMotionEdition(db,id)}:{})});
  }
  const {results}=await db.prepare(`SELECT r.id,r.revision,r.title,r.priority,r.stage,r.updated_at,r.milestones
    FROM hud_project_revisions r JOIN (SELECT id,MAX(revision) revision FROM hud_project_revisions GROUP BY id) h

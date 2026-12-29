@@ -58,7 +58,7 @@ export function bundleSitesWorker(core, adapter, html, quotaJS = '') {
 
   if(core.split(conceptImport).length!==2)throw Error('Unexpected concept image import');
   const conceptUnavailable='const conceptIndex=__cloudflareOnlyWorkforce,generateConcept=__cloudflareOnlyWorkforce,conceptFile=__cloudflareOnlyWorkforce;\n';
-  const projectImport="import {readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,projectHandoff,projectReportQuery,readProjectRevision,ensureRovorProjectFromVerifiedWork,ensureClientOperationsFromVerifiedWork} from './project-library.mjs';";
+  const projectImport="import {readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,projectHandoff,projectReportQuery,readProjectRevision,ensureRovorProjectFromVerifiedWork,ensureClientOperationsFromVerifiedWork,creativeWorksheetFile} from './project-library.mjs';";
   if(core.split(projectImport).length!==2)throw Error('Unexpected project library import');
   const projectPacketImport="import {projectDeliveryPacket} from './project-delivery-packet.mjs';";
   if(core.split(projectPacketImport).length!==2)throw Error('Unexpected project packet import');
@@ -66,7 +66,7 @@ export function bundleSitesWorker(core, adapter, html, quotaJS = '') {
   if(core.split(quoteTemplateImport).length!==2)throw Error('Unexpected private client quote template import');
   const quoteTemplateUnavailable='const clientQuoteTemplateFile=async()=>null,CLIENT_QUOTE_PROJECT="1cefd927-4346-4b7e-8fe0-0c84b77a51a1";\n';
   const projectPacketUnavailable='const projectDeliveryPacket=__cloudflareOnlyWorkforce;\n';
-  const projectUnavailable='const readProjects=__cloudflareOnlyWorkforce,saveProject=__cloudflareOnlyWorkforce,changeProjectAssignment=__cloudflareOnlyWorkforce,changeProjectKnowledge=__cloudflareOnlyWorkforce,projectHandoff=__cloudflareOnlyWorkforce,projectReportQuery=__cloudflareOnlyWorkforce,readProjectRevision=__cloudflareOnlyWorkforce,ensureRovorProjectFromVerifiedWork=__cloudflareOnlyWorkforce,ensureClientOperationsFromVerifiedWork=__cloudflareOnlyWorkforce;\n';
+  const projectUnavailable='const readProjects=__cloudflareOnlyWorkforce,saveProject=__cloudflareOnlyWorkforce,changeProjectAssignment=__cloudflareOnlyWorkforce,changeProjectKnowledge=__cloudflareOnlyWorkforce,projectHandoff=__cloudflareOnlyWorkforce,projectReportQuery=__cloudflareOnlyWorkforce,readProjectRevision=__cloudflareOnlyWorkforce,ensureRovorProjectFromVerifiedWork=__cloudflareOnlyWorkforce,ensureClientOperationsFromVerifiedWork=__cloudflareOnlyWorkforce,creativeWorksheetFile=__cloudflareOnlyWorkforce;\n';
   const documentsImport="import {ownerDocumentIndex,saveOwnerDocument,removeOwnerDocument,ownerDocumentFile,readProjectDocuments,changeProjectDocument} from './owner-documents.mjs';";
   if(core.split(documentsImport).length!==2)throw Error('Unexpected owner documents import');
   const documentsUnavailable='const ownerDocumentIndex=__cloudflareOnlyWorkforce,saveOwnerDocument=__cloudflareOnlyWorkforce,removeOwnerDocument=__cloudflareOnlyWorkforce,ownerDocumentFile=__cloudflareOnlyWorkforce,readProjectDocuments=__cloudflareOnlyWorkforce,changeProjectDocument=__cloudflareOnlyWorkforce;\n';
