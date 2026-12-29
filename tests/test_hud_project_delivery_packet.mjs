@@ -1,4 +1,4 @@
-import {CLIENT_QUOTE_PROJECT,CLIENT_QUOTE_JOB,CLIENT_QUOTE_PATH,CLIENT_QUOTE_SHA256,CLIENT_QUOTE_BYTES,clientQuoteWorkbookBytes} from '../integrations/hud-cloud/client-quote-workbook.mjs';
+import {CLIENT_QUOTE_PROJECT,CLIENT_QUOTE_JOB,CLIENT_QUOTE_PATH,CLIENT_QUOTE_SHA256,CLIENT_QUOTE_BYTES,clientQuoteWorkbookBytes,clientQuoteTemplateReference,clientQuoteTemplateFile} from '../integrations/hud-cloud/client-quote-workbook.mjs';
 import {SOCIAL_CONTENT_COPY_JOB,SOCIAL_CONTENT_COPY_TASK,WEBSITE_COPY_DISCLAIMER,renderWebsitePreview} from '../integrations/hud-cloud/project-website-preview.mjs';
 import {verifyProjectPacket} from '../tools/rovor-private-live-readback.mjs';
 import test from 'node:test';
@@ -179,11 +179,15 @@ test('blank Excel quote and intake workbook is included only with exact authoriz
  f.sqlite.prepare('INSERT INTO hud_project_assignment_links VALUES(?,?,?)').run(CLIENT_QUOTE_PROJECT,id,now-2000);
  const read=async()=>Buffer.from(await (await projectDeliveryPacket(f.db,CLIENT_QUOTE_PROJECT,3,now)).arrayBuffer());
  assert(!members(await read()).has(CLIENT_QUOTE_PATH),'no authorized claim');
+ assert.equal(await clientQuoteTemplateReference(f.db,CLIENT_QUOTE_PROJECT,3),null,'standalone template also requires the exact authorized receipt');
  f.sqlite.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(id,'e'.repeat(64),now+1000,'groq/'+model,'groq',model,'fixture',now-2000);
  const packet=await read(),m=members(packet),workbook=m.get(CLIENT_QUOTE_PATH),manifest=JSON.parse(m.get('MANIFEST.json'));
  assert.deepEqual(workbook,Buffer.from(clientQuoteWorkbookBytes()));
  assert.equal(workbook.length,CLIENT_QUOTE_BYTES);assert.equal(hash(workbook),CLIENT_QUOTE_SHA256);
  assert.equal(workbook.readUInt32LE(0),0x04034b50);
+ const ref=await clientQuoteTemplateReference(f.db,CLIENT_QUOTE_PROJECT,3);assert.equal(ref.kind,'blank_client_quote_template');assert.equal(ref.sha256,CLIENT_QUOTE_SHA256);assert.equal(ref.revision,3);
+ assert.equal(await clientQuoteTemplateReference(f.db,other,3),null);assert.equal(await clientQuoteTemplateReference(f.db,CLIENT_QUOTE_PROJECT,2),null);
+ const blank=await clientQuoteTemplateFile(f.db,CLIENT_QUOTE_PROJECT,3);assert.equal(blank.headers.get('Content-Type'),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');assert.deepEqual(Buffer.from(await blank.arrayBuffer()),workbook);
  assert.deepEqual(m.get('employee/'+id+'.txt'),output);
  assert.equal(manifest.entries.find(e=>e.path===CLIENT_QUOTE_PATH).output_sha256,sha);
  assert(!members(Buffer.from(await (await projectDeliveryPacket(f.db,project,1,now)).arrayBuffer())).has(CLIENT_QUOTE_PATH));
@@ -191,8 +195,20 @@ test('blank Excel quote and intake workbook is included only with exact authoriz
  assert.equal(verifyProjectPacket(packet,detail).client_quote_workbook_verified,true);
  const tamper=Buffer.from(packet);tamper[tamper.indexOf(workbook)+20]^=1;
  assert.throws(()=>verifyProjectPacket(tamper,detail),/private_project_packet_unverified/);
+ const reviewer='wr-'+id,feedback='ESCALATE\nRevise the public intake instructions before using them.',feedbackSha=hash(Buffer.from(feedback));
+ f.sqlite.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,actual_model,output,output_sha256,human_review,error_code) VALUES(?,?,'Walter','plan','Review intake','Public review',?,?,?, ?,?,'needs_review',?,?,?,'not_recorded','walter_escalated')`).run(reviewer,id,commit,sha,now-900,now-800,now-500,'other-free-model',feedback,feedbackSha);
+ f.sqlite.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,0)').run(reviewer,feedbackSha,'cloudflare-ai','cloudflare-ai/other-free-model','other-free-model',20,45,now-500,'exact-review-fixture');
+ f.sqlite.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(reviewer,'f'.repeat(64),now+1000,'cloudflare-ai/other-free-model','cloudflare-ai','other-free-model','fixture',now-800);
+ f.sqlite.prepare('INSERT INTO hud_supervisor_reviews(reviewer_id,parent_job_id,parent_output_sha256,artifact_sha256,parent_provider,project_id,project_revision,series_approved_at,queued_at) VALUES(?,?,?,NULL,?,?,?,?,?)').run(reviewer,id,sha,'groq',CLIENT_QUOTE_PROJECT,3,now-4000,now-900);
+ const rejected=await read(),safeMembers=members(rejected),safeManifest=JSON.parse(safeMembers.get('MANIFEST.json'));
+ assert(!safeMembers.has('employee/'+id+'.txt'),'exact independently rejected prose never appears in the owner packet');
+ assert.deepEqual(safeMembers.get(CLIENT_QUOTE_PATH),workbook,'the independent blank template remains useful');
+ assert.equal(safeManifest.entries.find(e=>e.path===CLIENT_QUOTE_PATH).kind,'blank_client_quote_template');
+ assert.equal(verifyProjectPacket(rejected,{...detail,quote:ref}).client_quote_template_only,true);
+ assert.throws(()=>verifyProjectPacket(rejected,detail),/private_project_packet_unverified/);
  f.sqlite.prepare("UPDATE hud_cloud_workforce_jobs SET human_review='failed',reviewed_at=? WHERE id=?").run(now,id);
  assert(!members(await read()).has(CLIENT_QUOTE_PATH),'rejected source does not expose new workbook');
+ assert.equal(await clientQuoteTemplateFile(f.db,CLIENT_QUOTE_PROJECT,3),null,'explicit human rejection withholds the template');
 });
 
 test('older website preview reference can be independently verified by exact linked packet bytes even outside the bounded workforce summary',async()=>{

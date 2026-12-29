@@ -48,7 +48,7 @@ export function verifyProjectPacket(bytes,detail){
  if(off+4>bytes.length||bytes.readUInt32LE(off)!==0x02014b50||!members.has('README.txt')||!members.has('PROJECT-BRIEF.txt')||!members.has('MANIFEST.json'))return fail();
  let manifest;try{manifest=JSON.parse(members.get('MANIFEST.json').toString('utf8'));}catch{return fail();}
  if(manifest?.schema!=='rovor.private_delivery_packet.v1'||manifest.private!==true||manifest.owner_document_access!==false||manifest.project_id!==detail.project.id||manifest.revision!==detail.project.revision||!Array.isArray(manifest.entries)||manifest.entries.length!==members.size-2)return fail();
- const seen=new Set();let employees=0,terminals=0,python=0,recovered=0,motionPortfolios=0,inquiryKit=null,landingPage=false,servicesPage=false,socialPage=false,handoff=false,quoteWorkbook=false,websiteCopyReference=false;const objectiveDeliverables=[];
+ const seen=new Set();let employees=0,terminals=0,python=0,recovered=0,motionPortfolios=0,inquiryKit=null,landingPage=false,servicesPage=false,socialPage=false,handoff=false,quoteWorkbook=false,blankQuote=false,websiteCopyReference=false;const objectiveDeliverables=[];
  for(const entry of manifest.entries){
   const b=members.get(entry.path);if(!b||seen.has(entry.path)||entry.bytes!==b.length||createHash('sha256').update(b).digest('hex')!==entry.sha256)return fail();seen.add(entry.path);
   if(entry.kind==='owner_project_brief'){if(entry.path!=='PROJECT-BRIEF.txt'||entry.revision!==detail.project.revision)return fail();}
@@ -85,6 +85,13 @@ export function verifyProjectPacket(bytes,detail){
     !source||createHash('sha256').update(source).digest('hex')!==entry.output_sha256||
     !manifest.entries.some(v=>v.kind==='verified_employee_result'&&v.path===sourcePath&&v.job_id===HANDOFF_JOB&&v.employee==='Jane'&&v.output_sha256===entry.output_sha256&&v.source_commit===entry.source_commit))return fail();
    handoff=true;
+  }else if(entry.kind==='blank_client_quote_template'){
+   const ref=detail.quote;
+   if(detail.project.id!==CLIENT_QUOTE_PROJECT||entry.path!==CLIENT_QUOTE_PATH||entry.authorized_job_id!==CLIENT_QUOTE_JOB||
+    entry.rendering!=='blank_quote_workbook_v1'||entry.sha256!==CLIENT_QUOTE_SHA256||b.length!==CLIENT_QUOTE_BYTES||!b.equals(Buffer.from(clientQuoteWorkbookBytes()))||
+    ref?.kind!=='blank_client_quote_template'||ref.project_id!==detail.project.id||ref.revision!==detail.project.revision||ref.sha256!==entry.sha256||ref.bytes!==entry.bytes||
+    ref.href!=='/api/hud/projects/client-quote-template?id='+detail.project.id+'&revision='+detail.project.revision||members.has('employee/'+CLIENT_QUOTE_JOB+'.txt'))return fail();
+   blankQuote=true;
   }else if(entry.kind==='derived_client_quote_workbook'){
    const sourcePath='employee/'+CLIENT_QUOTE_JOB+'.txt',source=members.get(sourcePath);
    if(detail.project.id!==CLIENT_QUOTE_PROJECT||entry.path!==CLIENT_QUOTE_PATH||entry.job_id!==CLIENT_QUOTE_JOB||
@@ -95,8 +102,8 @@ export function verifyProjectPacket(bytes,detail){
    quoteWorkbook=true;
   }else return fail();
  }
- if(employees>13||terminals>8||python>12||recovered>8||motionPortfolios>1||(manifest.verified_motion_portfolios??0)!==motionPortfolios||manifest.verified_employee_results!==employees||(manifest.verified_python_files??0)!==python||(manifest.verified_recovered_files??0)!==recovered||employees+python+recovered<1)return fail();
- return {verified:true,employee_files:employees,terminal_files:terminals,...(python?{python_files:python}:{}),...(recovered?{recovered_files:recovered}:{}),...(motionPortfolios?{motion_portfolio_verified:true}:{}),...(inquiryKit?{inquiry_kit:inquiryKit}:{}),...(landingPage?{landing_page_verified:true}:{}),...(servicesPage?{services_page_verified:true}:{}),...(socialPage?{social_content_page_verified:true}:{}),...(handoff?{client_handoff_verified:true}:{}),...(quoteWorkbook?{client_quote_workbook_verified:true}:{}),...(objectiveDeliverables.length?{objective_deliverables:objectiveDeliverables}:{}),...(websiteCopyReference?{website_copy_reference_verified:true}:{}),bytes:bytes.length};
+ if(employees>13||terminals>8||python>12||recovered>8||motionPortfolios>1||(manifest.verified_motion_portfolios??0)!==motionPortfolios||manifest.verified_employee_results!==employees||(manifest.verified_python_files??0)!==python||(manifest.verified_recovered_files??0)!==recovered||employees+python+recovered+Number(blankQuote)<1)return fail();
+ return {verified:true,employee_files:employees,terminal_files:terminals,...(python?{python_files:python}:{}),...(recovered?{recovered_files:recovered}:{}),...(motionPortfolios?{motion_portfolio_verified:true}:{}),...(inquiryKit?{inquiry_kit:inquiryKit}:{}),...(landingPage?{landing_page_verified:true}:{}),...(servicesPage?{services_page_verified:true}:{}),...(socialPage?{social_content_page_verified:true}:{}),...(handoff?{client_handoff_verified:true}:{}),...(quoteWorkbook||blankQuote?{client_quote_workbook_verified:true,...(blankQuote?{client_quote_template_only:true}:{})}:{}),...(objectiveDeliverables.length?{objective_deliverables:objectiveDeliverables}:{}),...(websiteCopyReference?{website_copy_reference_verified:true}:{}),bytes:bytes.length};
 }
 
 class PrivateReadFailure extends Error {

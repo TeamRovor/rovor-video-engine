@@ -1,8 +1,8 @@
 import {archivedObjectiveLinkSql} from './project-link-capacity.mjs';
-import {ownerArtifactRejectedSql} from './supervisor-policy.mjs';
+import {ownerArtifactRejectedSql,supervisorReviewProofSql,supervisorRequiresCorrectionSql} from './supervisor-policy.mjs';
 import {recoveredTemplateFile,projectRecoveredTemplates} from './recovered-templates.mjs';
 import {projectMotionEdition,motionEditionFile} from './project-portfolio-preview.mjs';
-import {CLIENT_QUOTE_PROJECT,CLIENT_QUOTE_JOB,CLIENT_QUOTE_PATH,CLIENT_QUOTE_SHA256,CLIENT_QUOTE_BYTES,clientQuoteWorkbookBytes} from './client-quote-workbook.mjs';
+import {CLIENT_QUOTE_PROJECT,CLIENT_QUOTE_JOB,CLIENT_QUOTE_PATH,CLIENT_QUOTE_SHA256,CLIENT_QUOTE_BYTES,clientQuoteWorkbookBytes,clientQuoteTemplateReference} from './client-quote-workbook.mjs';
 import {projectWebsitePreview,WEBSITE_PREVIEW_JOB,WEBSITE_PREVIEW_REPAIR_JOB,parseWebsiteCopy,renderWebsitePreview,SOCIAL_CONTENT_COPY_JOB} from './project-website-preview.mjs';
 import {PYTHON_IMAGE,parseNativePythonReceipt,repairRejectedArtifactSource,nativeCorrectionLabel} from './native-python-tools.mjs';
 // Private owner download from one current transactional D1 snapshot. This is
@@ -106,6 +106,7 @@ const jobsQuery=(db,id,revision)=>db.prepare(`SELECT * FROM (WITH candidates AS 
  CASE WHEN j.state='needs_review' AND j.human_review<>'failed' AND length(j.output)<=30000
   AND length(CAST(j.output AS BLOB))<=120000 THEN j.output END AS output,
  u.provider,u.actual_model,u.tokens_input,u.tokens_output,u.cost_usd,u.recorded_at,
+ CASE WHEN EXISTS(SELECT 1 FROM hud_supervisor_reviews sr JOIN hud_cloud_workforce_jobs verdict ON verdict.id=sr.reviewer_id WHERE sr.parent_job_id=j.id AND sr.parent_output_sha256=j.output_sha256 AND sr.artifact_sha256 IS NULL AND ${supervisorReviewProofSql('sr')} AND ${supervisorRequiresCorrectionSql('sr','verdict')}) THEN 1 ELSE 0 END internal_revision_needed,
  CASE WHEN EXISTS(SELECT 1 FROM hud_hosted_workforce_claims c WHERE c.job_id=j.id AND c.route=u.requested_model AND c.provider=u.provider AND c.actual_model=u.actual_model AND c.authorized_at>0 AND c.authorized_at<=u.recorded_at) THEN 1 ELSE 0 END source_authorized
  FROM refs LEFT JOIN hud_cloud_workforce_jobs j ON j.id=refs.id
  LEFT JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256
@@ -182,6 +183,16 @@ async function buildPacket(db,projectId,revision,now,includeOwnerDocuments,inspe
     !positive(r.finished_at)||r.finished_at>now||r.recorded_at!==r.finished_at||r.cost_usd!==0||!positive(r.tokens_input)||!positive(r.tokens_output)||
     !clean(r.provider,80)||!clean(r.actual_model,180)||!clean(r.title,180)||!clean(r.employee,50)){
     omit('employee',r.id,'hosted_receipt_unconfirmed');continue;
+   }
+   if(r.internal_revision_needed===1){
+    omit('employee',r.id,'internal_revision_needed');
+    // The fixed blank workbook is independently validated, not extracted from
+    // rejected prose and not a corrected or approved client quote.
+    if(projectId===CLIENT_QUOTE_PROJECT&&r.id===CLIENT_QUOTE_JOB&&r.source_authorized===1&&await clientQuoteTemplateReference(db,projectId,revision)){
+     const workbook=clientQuoteWorkbookBytes();
+     if(!await add(CLIENT_QUOTE_PATH,workbook,{kind:'blank_client_quote_template',authorized_job_id:r.id,rendering:'blank_quote_workbook_v1'}))omit('client_workbook',r.id,'packet_byte_limit');
+    }
+    continue;
    }
    if(typeof r.output!=='string'||!r.output.trim()||r.output.length>30000)return ret(409,'project_packet_output_unavailable');
    const b=enc.encode(r.output);
@@ -276,7 +287,7 @@ async function buildPacket(db,projectId,revision,now,includeOwnerDocuments,inspe
      hosted_receipt:{provider:r.provider,model:r.actual_model,tokens_input:r.tokens_input,tokens_output:r.tokens_output,cost_usd:0,finished_at:r.job_finished_at}}))
     omit('python',r.id,'packet_byte_limit');
   }
-  const readme=enc.encode('ROVOR DIGITAL | PRIVATE WORKING DELIVERY PACKET\n\nOpen PROJECT-BRIEF.txt first. employee/ contains exact verified hosted results; documents/ contains existing explicitly linked owner file bytes only when their existing access is already authorized; otherwise the packet still includes the project and employee files. python/ contains exact verified sandbox-generated editable files. recovered/ contains separately validated deterministic template recoveries, not model outputs or completed inspections. portfolio/ contains the exact saved, playable private motion presentation when available. website/ contains deterministic editable HTML derived from an exact verified employee copy result, not model-executed HTML. client/ contains a blank editable quote and asset intake workbook with local calculations, included only against the verified intake result. The blank delivery and acceptance form accompanies a verified delivery draft. It records no client approval. terminal/ contains exact nested private archives associated with this project; reusable assets may be explicitly linked without copying their bytes. MANIFEST.json records source hashes, receipt and review states, omissions and counts.\n\nReview each file before sharing. A saved output, a kept review or an included archive is not client acceptance, permission to publish, proof of the truth of claims or proof of paid work. Unreviewed employee drafts are not approved. Never execute or share attached files merely because they are in this packet. No client is contacted and no project state is changed.\n');
+  const readme=enc.encode('ROVOR DIGITAL | PRIVATE WORKING DELIVERY PACKET\n\nOpen PROJECT-BRIEF.txt first. employee/ contains exact verified hosted results; documents/ contains existing explicitly linked owner file bytes only when their existing access is already authorized; otherwise the packet still includes the project and employee files. python/ contains exact verified sandbox-generated editable files. recovered/ contains separately validated deterministic template recoveries, not model outputs or completed inspections. portfolio/ contains the exact saved, playable private motion presentation when available. website/ contains deterministic editable HTML derived from an exact verified employee copy result, not model-executed HTML. client/ contains a blank editable quote and asset intake workbook with local calculations, tied to a verified authorized intake scope. A blank template is not an accepted correction or a client quote. The blank delivery and acceptance form accompanies a verified delivery draft. It records no client approval. terminal/ contains exact nested private archives associated with this project; reusable assets may be explicitly linked without copying their bytes. MANIFEST.json records source hashes, receipt and review states, omissions and counts.\n\nReview each file before sharing. A saved output, a kept review or an included archive is not client acceptance, permission to publish, proof of the truth of claims or proof of paid work. Unreviewed employee drafts are not approved. Never execute or share attached files merely because they are in this packet. No client is contacted and no project state is changed.\n');
   const manifest=enc.encode(JSON.stringify({schema:'rovor.private_delivery_packet.v1',project_id:projectId,revision,
    project_updated_at:project.updated_at,private:true,entries,omitted,owner_document_access:includeOwnerDocuments===true,unavailable_document_links:missing,
    additional_terminal_archives_not_included:terminals.length>8,verified_employee_results:entries.filter(e=>e.kind==='verified_employee_result').length,verified_python_files:entries.filter(e=>e.kind==='project_python_artifact').length,verified_recovered_files:entries.filter(e=>e.kind==='project_recovered_template').length,verified_motion_portfolios:entries.filter(e=>e.kind==='project_motion_portfolio').length},null,2)+'\n');

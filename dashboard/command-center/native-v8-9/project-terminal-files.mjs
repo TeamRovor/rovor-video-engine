@@ -72,7 +72,7 @@ export function mountProjectTerminalFiles({doc,make,linked,icon}){
   card.append(make(doc,'small','',label));
   if(verified&&typeof r.reason==='string'&&r.reason.length>0&&r.reason.length<=800){const detail=make(doc,'details','rw-project-original');detail.append(make(doc,'summary','','Internal review details'),make(doc,'small','',r.reason));card.append(detail);}
  }
- function load(rows,website,python,social,checks,revision,portfolio,recovered,motionEdition,businessDocs){
+ function load(rows,website,python,social,checks,revision,portfolio,recovered,motionEdition,businessDocs,quote){
   list.replaceChildren();media.replaceChildren();progress.replaceChildren();toolsList.replaceChildren();box.hidden=true;media.hidden=mediaTitle.hidden=progress.hidden=progressTitle.hidden=studioJump.hidden=progressJump.hidden=true;
   const states={ready:'Ready',queued:'Queued',executing:'Running',blocked:'Needs internal work',verified:'Verified',waiting_for_review:'Private draft ready'};
   if(Array.isArray(checks)&&checks.length<=4&&Number.isSafeInteger(revision))for(const c of checks){
@@ -85,6 +85,9 @@ export function mountProjectTerminalFiles({doc,make,linked,icon}){
    cardHeader(card,'check',c.objective,verified&&!digest?'Still being verified':states[c.state]);
    card.append(make(doc,'span','',verified&&!digest?'Internal verification is pending.':c.next_action));
    progress.append(card);progress.hidden=progressTitle.hidden=progressJump.hidden=false;box.hidden=false;
+  }
+  if(quote?.kind==='blank_client_quote_template'&&quote.project_id==='1cefd927-4346-4b7e-8fe0-0c84b77a51a1'&&quote.revision===revision&&quote.bytes===7550&&quote.sha256==='aa3f1b38b0a535d5733f9730f68cf131bb839b0e26c27ff2dbb059f021cefa46'&&quote.href==='/api/hud/projects/client-quote-template?id='+quote.project_id+'&revision='+revision){
+   const card=make(doc,'div','rw-list-item'),download=linked(doc,'Download editable workbook',quote.href,'rw-button');download.download='';download.rel='noreferrer';cardHeader(card,'doc','Quote and asset intake workbook','Blank working template · ready to edit');card.append(download);list.append(card);box.hidden=false;
   }
   const approvedBusinessIds=['gc-biz-client-operations-intake-v1','gc-biz-client-operations-intake-correction-v1','gc-biz-client-operations-delivery-v1','gc-biz-inquiry-response-kit-v1','gc-biz-local-website-seo-kit-v1'];
   if(Array.isArray(businessDocs)&&businessDocs.length<=5)for(const file of businessDocs){
@@ -241,7 +244,10 @@ export function bindChatMotionLinks(panel){
  const selector='a.rvc-copy[href^="/api/hud/tools/terminal-preview/"]';
  const bind=link=>{
   const label=link.textContent,href=link.getAttribute('href');if(!Object.hasOwn(labels,label)||link.dataset.motionBound||!/^\/api\/hud\/tools\/terminal-preview\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(href||''))return;
-  link.dataset.motionBound='true';bindMotionPreview(link,labels[label]);link.textContent=label;
+  const inline=!!link.closest('.rvc-inline-card'),original=inline?[...link.childNodes]:null;
+  link.dataset.motionBound='true';bindMotionPreview(link,labels[label]);
+  if(inline){link.classList.remove('rw-video-play');link.replaceChildren(...original);}
+  else link.textContent=label;
  };
  const scan=node=>{if(node.nodeType!==1)return;if(node.matches(selector))bind(node);for(const link of node.querySelectorAll(selector))bind(link);};
  scan(log);
