@@ -174,7 +174,7 @@ export function liveAutonomyReading(data,now=Date.now()){
 export function mountAutonomyProgress(message,fetcher=fetch){
  const doc=message?.ownerDocument,log=message?.closest('#rvc-log');if(!doc||!log||log.lastElementChild!==message||message.querySelector('.rvc-autonomy-live'))return;
  const make=(tag,text='')=>{const x=doc.createElement(tag);x.textContent=text;return x};
- const card=make('section'),head=make('div'),mark=make('span','◉'),copy=make('div'),title=make('strong','Checking real work'),detail=make('small','Reading the current VPS workforce.'),check=make('button','Refresh status'),resultHost=make('div'),stagesHost=make('div');
+ const card=make('section'),head=make('div'),mark=make('span','◉'),copy=make('div'),title=make('strong','Checking work'),detail=make('small','Refreshing current assignments.'),check=make('button','Refresh status'),resultHost=make('div'),stagesHost=make('div');
  card.className='rvc-autonomy-live ask-step';card.setAttribute('role','status');card.style.cssText='display:grid!important;grid-template-columns:minmax(0,1fr);align-items:stretch;width:100%;max-width:100%;min-width:0;box-sizing:border-box;font:14px/1.45 system-ui';
  head.className='ask-step-head';copy.className='ask-step-copy';head.style.cssText='display:flex;align-items:center;gap:10px;min-width:0';mark.style.cssText='font-size:22px;color:#a6dbff;display:grid;place-items:center;width:38px;height:38px;flex:none;border-radius:12px;background:#a4d7ff12;border:1px solid #9cd8ff48';copy.style.cssText='display:grid;gap:3px;min-width:0';detail.style.cssText='color:#bdd2e4;overflow-wrap:anywhere;font-size:13px;letter-spacing:normal;text-transform:none';
  check.type='button';check.className='rvc-copy';check.hidden=true;check.style.minHeight='44px';copy.append(make('small','ROVOR · LIVE WORK'),title,detail);head.append(mark,copy);resultHost.hidden=true;stagesHost.hidden=true;card.append(head,stagesHost,resultHost,check);message.append(card);
@@ -194,6 +194,8 @@ export function mountAutonomyProgress(message,fetcher=fetch){
   finally{busy=false;}
   attempts++;if(visible()&&attempts<15)timer=setTimeout(read,4000);else if(message.isConnected)check.hidden=false;
  }
+  const resume=()=>{if(!message.isConnected||log.lastElementChild!==message){doc.removeEventListener('visibilitychange',resume);doc.defaultView?.removeEventListener('pageshow',resume);clearTimeout(timer);return;}if(!doc.hidden){clearTimeout(timer);attempts=0;void read();}};
+ doc.addEventListener('visibilitychange',resume);doc.defaultView?.addEventListener('pageshow',resume);
  check.onclick=()=>{clearTimeout(timer);attempts=0;void read();};void read();
 }
 // Private exports reuse the authenticated project packet builder. Never cache bytes
