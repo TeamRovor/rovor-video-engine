@@ -1674,6 +1674,13 @@
         "github-read",
         "github-write"
       ]
+    },
+    "rovor-visual-source-starvation-20261229": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write"
+      ]
     }
   }
 }
