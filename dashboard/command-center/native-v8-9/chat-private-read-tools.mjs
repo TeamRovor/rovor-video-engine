@@ -440,10 +440,10 @@ export async function groundedFiles(data,intent={},now=Date.now(),fetcher=fetch,
  const handoffs={Jesse:'Draft a reusable 2D animation rig and timing handoff',Gale:'Draft a reusable Blender scene and asset delivery manifest'};
  if(intent.handoff&&(!employee||!Object.hasOwn(handoffs,employee)))throw Error('invalid_handoff');
  const safe=candidates.filter(f=>!ownerTechnicalRecord(f)&&f.human_review!=='failed');
- const motion=f=>f.artifact_type==='blender_archive'&&f.title==='Original Blender product motion clip'||
+ const motion=f=>f.artifact_type==='blender_archive'&&['Original Blender product motion clip','Portrait Blender product motion clip'].includes(f.title)||
   f.artifact_type==='terminal_archive'&&f.title==='ROVOR brand motion clip';
- const play=f=>({label:f.title==='ROVOR brand motion clip'?'Play ROVOR logo animation':'Play product animation',href:'/api/hud/tools/terminal-preview/'+f.id+'/'+f.output_sha256});
- const rows=intent.videos?safe.filter(f=>motion(f)&&(intent.query==='motion clip'||f.title.toLowerCase().endsWith(intent.query))):intent.handoff?safe.filter(f=>f.title===handoffs[employee]):safe;
+ const play=f=>({label:f.title==='ROVOR brand motion clip'?'Play ROVOR logo animation':f.title==='Portrait Blender product motion clip'?'Play portrait product animation':'Play product animation',href:'/api/hud/tools/terminal-preview/'+f.id+'/'+f.output_sha256});
+ const rows=intent.videos?safe.filter(f=>motion(f)&&(intent.query==='motion clip'||(intent.query==='product motion clip'?f.title==='Original Blender product motion clip':f.title.toLowerCase().endsWith(intent.query)))):intent.handoff?safe.filter(f=>f.title===handoffs[employee]):safe;
  if(intent.ready&&!rows.length)return {text:'No finished deliverables found. Drafts are under Files → All saved work.',links:[]};
  if(intent.handoff&&!rows.length)return {text:'No matching handoff from '+employee+' was found in the latest saved files. No file was validated.',links:[],unavailable:true};
  if(!rows.length)return {text:intent.videos?'No saved videos were found.':intent.query?'No saved deliverable matching “'+fileText(intent.query,80)+'” was found.':employee?'No saved deliverables for '+employee+' were returned by the private file index.':'No saved workforce deliverables were returned by the private file index.',links:[]};
@@ -1038,7 +1038,7 @@ export function watchSourceRequest(id,container,statusLine,visible,job=null,pref
 const terminalId=/^[a-f0-9]{32}$/;
 const terminalName=op=>op==='website_starter_kit'?'Website starter kit':op==='brand_asset_kit'?'ROVOR brand asset kit':op==='brand_motion_clip'?'ROVOR silent logo animation':op==='brand_raster_kit'?'ROVOR logo PNG and icon kit':op==='blender_studio_scene'?'Blender studio scene and rendered preview':null;
 function terminalReceipt(r){
- const preset=r?.operation==='blender_studio_scene'?({product_pedestal:'Blender product pedestal scene',editorial_tunnel:'Blender editorial tunnel scene',product_motion:'Original Blender product motion clip'})[r.profile]:null;
+ const preset=r?.operation==='blender_studio_scene'?({product_pedestal:'Blender product pedestal scene',editorial_tunnel:'Blender editorial tunnel scene',product_motion:'Original Blender product motion clip',product_motion_portrait:'Portrait Blender product motion clip'})[r.profile]:null;
  if(r?.profile&&!preset)throw Error('terminal_profile_invalid');
  const name=preset||terminalName(r?.operation),base='https://github.com/TeamRovor/rovor-video-engine/actions/runs/';
  const employee=r?.source==='github_employee_terminal';

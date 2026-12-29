@@ -2181,6 +2181,10 @@ test('all four accepted service files automatically become one verified editable
  assert.match(recovered.content,/Start with the business problem/);assert.match(recovered.content,/Combine with customer experience/);
  assert.equal(spawnSync('python3',['-B','-c','import importlib.util,sys; s=importlib.util.spec_from_file_location("runner","integrations/hud-cloud/vps-sandbox/runner.py"); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); assert m.output_valid(sys.stdin.buffer.read(),"html")'],{input:recovered.content,encoding:'utf8'}).status,0);
  assert.equal(s.db.prepare("SELECT COUNT(*) n FROM hud_hosted_workforce_usage WHERE job_id=?").get(nextJob.id).n,0);
+ const guideQuery='service fit and project discovery guide',readyParams=new URLSearchParams({q:guideQuery,view:'ready'});
+ assert.equal((await listArtifacts(s.env.DB,readyParams,at)).body.items.length,0,'pending independent review is not ready work');
+ const allPending=(await listArtifacts(s.env.DB,new URLSearchParams({q:guideQuery,view:'all'}),at)).body.items.find(x=>x.id===recovered.id);assert.match(allPending.title,/review pending/);assert.equal(allPending.review_state,undefined);
+
  assert.equal((await maintainSupervisorReviews(s.env,at+1)).state,'walter_review_queued');
  const review=s.db.prepare("SELECT * FROM hud_cloud_workforce_jobs WHERE id=?").get('wr-service-recovery-'+recovered.id);assert(review);
  const {recoveryReviewScopeSql}=await import('../integrations/hud-cloud/recovered-service-review-policy.mjs');
@@ -2189,6 +2193,10 @@ test('all four accepted service files automatically become one verified editable
  s.db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(review.id,H(token),at+90000,qa.route,qa.provider,qa.actual_model,qa.connection_id,at+3);
  assert.equal((await finishHosted(s.env,{job_id:review.id,lease_token:token,state:'complete',output:'ACCEPT\nClear primary service choices and discovery questions.',provider:qa.provider,actual_model:qa.actual_model,requested_model:qa.route,tokens_input:150,tokens_output:15,cost_usd:0,request_id:'guide-review'},at+4)).status,200);
  const listed=(await projectFailedArtifactRecoveries(s.env.DB,PROJECT)).find(x=>x.id===recovered.id);assert.equal(listed.independent_review.verdict,'walter_accepted');assert(listed.independent_review.verified);
+ const index=await listArtifacts(s.env.DB,readyParams,at+4);assert.equal(index.status,200);assert.equal(index.body.items.length,1);
+ assert.equal(index.body.items[0].title,'Service fit and project discovery guide');assert.equal(index.body.items[0].review_state,'accepted');assert.equal(index.body.items[0].output_sha256,recovered.sha256);
+ const readyFile=artifactPage(index.body,guideQuery,at+4,'ready').files[0];assert.equal(readyFile.status,'Independently reviewed');assert(readyFile.previewHref.endsWith(recovered.id+'/'+recovered.sha256));
+
  assert.equal((await maintainFailedArtifactRecovery(s.env,at+5,s.send)).saved,false,'never duplicate recovery');
  at+=10;
  const sources=['branding','advertising','experience','renovation'].map(key=>{const html=servicePageRecoveryRecipe('service-coverage-'+key+'-v1',SERVICE_RECOVERY_VERSION).text;return {key,sha256:H(html),html};});
