@@ -1,6 +1,6 @@
 import {HOSTED_BACKGROUND_DAILY} from './attempt-budget.mjs';
 import {stagingAvailable} from './business-quality.mjs';
-import {walterVerdict,walterReviewFormat} from './walter-review-format.mjs';
+import {walterVerdict,walterReviewFormat,walterReviewReason} from './walter-review-format.mjs';
 // Independent quality check of actual, already verified public-safe website
 // drafts. No owner/customer data, new project, auto-acceptance, or publication.
 // Review IDs bind to exact immutable parent output; the normal hosted queue
@@ -101,8 +101,7 @@ export async function websiteQualityReference(db,ref,now=Date.now()){
    new Set(['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface','bazaarlink']).has(row.provider)&&row.provider!==row.parent_provider&&
    Number.isSafeInteger(row.tokens_input)&&row.tokens_input>0&&Number.isSafeInteger(row.tokens_output)&&row.tokens_output>0){
   Object.assign(review,{verified:true,verdict:row.error_code,provider:row.provider,tokens_input:row.tokens_input,tokens_output:row.tokens_output,format:walterReviewFormat(row.output)});
-  const lines=row.output.trim().split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
-  const reason=lines.length===2?lines[1]:lines.length===1&&/^ACCEPT\s*:\s+/.test(lines[0])?lines[0].replace(/^ACCEPT\s*:\s+/,''):null;
+  const reason=walterReviewReason(row.output);
   if(['exact_accept','accept_normalizable','explicit_escalation'].includes(review.format)&&typeof reason==='string'&&reason.length>=1&&reason.length<=800&&!/[\x00-\x1f\x7f]/.test(reason))review.reason=reason;
  }
  return {...ref,independent_review:review};

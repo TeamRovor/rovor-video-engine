@@ -1,7 +1,7 @@
 import {attemptCount,HOSTED_BACKGROUND_DAILY} from './attempt-budget.mjs';
 import {nativePythonPrompt,parseNativePythonPrompt,pythonBrief,activeNativeRequestsSql,isStaticNativePythonJob,nativeStaticAlternativeRouteSql,CROSSWALK_TASK} from './native-python-tools.mjs';
 import {nativePythonFile,readNativePython} from './native-python.mjs';
-import {walterVerdict,walterReviewFormat} from './walter-review-format.mjs';
+import {walterVerdict,walterReviewFormat,walterReviewReason} from './walter-review-format.mjs';
 import {publicBusinessReviewParent,publicBusinessReviewProjects,PUBLIC_INTAKE_JOB,PUBLIC_INTAKE_PROJECT,PUBLIC_INTAKE_CORRECTION,PUBLIC_INTAKE_CORRECTION_TASK,INTAKE_CORRECTION_PREFIX,parseIntakeCorrectionPrompt,intakeCorrectionParentSql,supervisorAdmissionSql,supervisorReviewProofSql,supervisorCorrectionJobSql,supervisorQualityFindingSql,supervisorRequiresCorrectionSql,NATIVE_REVIEW_ARTIFACT_BYTES,NATIVE_REVIEW_PROMPT_BYTES,PUBLIC_OBJECTIVE_REVIEW_ARTIFACT_BYTES,PUBLIC_OBJECTIVE_REVIEW_PROMPT_BYTES,WALTER_REVIEW_PREFIX} from './supervisor-policy.mjs';
 import {supervisorQualityRule,clientHtmlQualityRule,supervisorQualityReason,SUPERVISOR_QUALITY_REASONS} from './supervisor-quality.mjs';
 import {isWalterContinuation,continuationRepairBrief} from './walter-continuation.mjs';
@@ -105,7 +105,7 @@ async function queueCorrection(env,series,now){
  // A single unusable older review must not starve the other exact candidates.
  for(const row of results||[]){
  if(!HASH.test(row.review_sha||'')||await hash(row.review_output)!==row.review_sha||(!row.quality_rule&&walterReviewFormat(row.review_output)!=='explicit_escalation'))continue;
- const p=parseNativePythonPrompt(row.prompt),reason=supervisorQualityReason(row.quality_rule,row.parent_task_id,row.artifact_type,p?.brief)||row.review_output.trim().split(/\r?\n/)[1];
+ const p=parseNativePythonPrompt(row.prompt),reason=supervisorQualityReason(row.quality_rule,row.parent_task_id,row.artifact_type,p?.brief)||walterReviewReason(row.review_output);
  const visualStudy=row.artifact_type==='svg'&&/^visual-study-[a-f0-9]{40}$/.test(row.parent_task_id||'')&&p?.brief.startsWith('Walter: create a distinct SVG companion for ROVOR Creative Production.');
  // Keep full verified editorial feedback. This narrow study format has its
  // own redundant first-pass instruction; remove that only for a correction.
@@ -200,7 +200,7 @@ export async function supervisorStatus(db){
    // the current disposition. Retain history, but don't count its parent again.
    if(row.correction_job_id&&verified.has(row.correction_job_id)){out.resolved_earlier_reviews++;continue;}
    const accepted=row.error_code==='walter_accepted'&&!SUPERVISOR_QUALITY_REASONS[row.quality_rule];out[accepted?'accepted':'needs_revision']++;
-   if(!out.last_decision)out.last_decision={job_id:row.parent_job_id,title:row.title,employee:row.employee,decision:accepted?'accepted':'needs_revision',reason:(supervisorQualityReason(row.quality_rule,null,row.artifact_type)||row.output.trim().split(/\r?\n/).at(-1)).slice(0,240),model_decision:row.error_code==='walter_accepted'?'accepted':'needs_revision',quality_gate_rejected:!!SUPERVISOR_QUALITY_REASONS[row.quality_rule],correction_job_id:row.correction_job_id||null};
+   if(!out.last_decision)out.last_decision={job_id:row.parent_job_id,title:row.title,employee:row.employee,decision:accepted?'accepted':'needs_revision',reason:(supervisorQualityReason(row.quality_rule,null,row.artifact_type)||walterReviewReason(row.output)||'').slice(0,240),model_decision:row.error_code==='walter_accepted'?'accepted':'needs_revision',quality_gate_rejected:!!SUPERVISOR_QUALITY_REASONS[row.quality_rule],correction_job_id:row.correction_job_id||null};
   }else if(['queued','running'].includes(row.state))out.reviewing++;else out.unconfirmed++;
  }
  return out;

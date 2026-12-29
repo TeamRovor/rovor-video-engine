@@ -1,3 +1,4 @@
+import {walterReviewFormat,walterReviewReason} from './walter-review-format.mjs';
 // Walter's private business review is not human approval or publication.
 // These gates bind the exact delegated review and any single native correction.
 // Only digest-bound native artifact reviews may carry the full verified file.
@@ -32,9 +33,9 @@ export function parseIntakeCorrectionPrompt(prompt){
  try{
   const raw=prompt.slice(INTAKE_CORRECTION_PREFIX.length),x=JSON.parse(raw);
   if(!x||typeof x.objective!=='string'||!x.objective.trim()||reviewBytes(x.objective)>4000||typeof x.artifact!=='string'||!x.artifact.trim()||reviewBytes(x.artifact)>PUBLIC_OBJECTIVE_REVIEW_ARTIFACT_BYTES||typeof x.feedback!=='string'||reviewBytes(x.feedback)>1200||!(/^[a-f0-9]{64}$/.test(x.artifact_sha256||'')&&/^[a-f0-9]{64}$/.test(x.review_sha256||'')))return null;
-  const lines=x.feedback.trim().split(/\r?\n/).map(t=>t.trim()).filter(Boolean);
-  if(lines.length!==2||lines[0]!=='ESCALATE'||!lines[1]||reviewBytes(lines[1])>350||raw!==JSON.stringify({objective:x.objective,artifact_sha256:x.artifact_sha256,review_sha256:x.review_sha256,artifact:x.artifact,feedback:x.feedback}))return null;
-  return {...x,reason:lines[1]};
+  const reason=walterReviewReason(x.feedback);
+  if(walterReviewFormat(x.feedback)!=='explicit_escalation'||!reason||reviewBytes(reason)>350||raw!==JSON.stringify({objective:x.objective,artifact_sha256:x.artifact_sha256,review_sha256:x.review_sha256,artifact:x.artifact,feedback:x.feedback}))return null;
+  return {...x,reason};
  }catch{return null;}
 }
 export function workforcePromptAllowed(job){
