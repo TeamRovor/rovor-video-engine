@@ -166,7 +166,7 @@ export async function maintainObjectiveWork(env,now=Date.now(),backgroundLimit=H
   if(!SHA.test(commit||''))return done('source_unavailable');
   let current,verified;
   try{const {tasks,routing}=await fetchCanonicalQueue(commit,send);verified=await verifiedNativeObjectives(env,tasks,routing,commit,now);current=await objectiveCandidates(tasks,routing,commit,z.approved_at,now,verified);}catch{return done('source_unavailable');}
-  const same=isVisualStudy(pending.task_id)?await revalidateVisualStudy(env,pending,now):isWalterContinuation(pending.task_id)?await revalidateWalterContinuation(db,pending,verified):current.some(c=>c.job.id===pending.job_id&&c.canonical_job_id===pending.canonical_job_id&&c.job.task_id===pending.task_id&&c.revision===pending.task_revision);
+  const same=isVisualStudy(pending.task_id)?await revalidateVisualStudy(env,pending,now):isWalterContinuation(pending.task_id)?await revalidateWalterContinuation(db,pending,verified,current):current.some(c=>c.job.id===pending.job_id&&c.canonical_job_id===pending.canonical_job_id&&c.job.task_id===pending.task_id&&c.revision===pending.task_revision);
   if(same){
    await db.prepare(`UPDATE hud_project_objective_assignments SET validated_release_sha=? WHERE job_id=? AND validated_release_sha=?
     AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j WHERE j.id=hud_project_objective_assignments.job_id AND j.state='queued' AND j.started_at IS NULL)`).bind(commit,pending.job_id,pending.validated_release_sha).run();

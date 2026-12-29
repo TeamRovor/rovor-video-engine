@@ -1627,3 +1627,36 @@ test('worker watchdog distinguishes a genuinely hung turn from normal idle, shut
  assert.equal(workerMainStalled(20,20+WORKER_STALL_MS,true),false,'explicit shutdown must not trigger restart');
  assert.equal(workerMainStalled(100,50),false,'invalid clock order');
 });
+
+test('Walter uses independently accepted public canonical copy for a distinct business artifact',async()=>{
+ const {maintainSupervisorReviews}=await import('../integrations/hud-cloud/supervisor.mjs');
+ const {parseNativePythonPrompt}=await import('../integrations/hud-cloud/native-python-tools.mjs');
+ const {walterContinuationAdmissionSql,revalidateWalterContinuation}=await import('../integrations/hud-cloud/walter-continuation.mjs');
+ const f=objectiveFixture(),d=f.sqlite;
+ f.packet.title='Write copy-ready website-service FAQ';
+ d.prepare('UPDATE hud_project_revisions SET milestones=? WHERE id=?').run(JSON.stringify([{title:'Unfinished authorized business objective',done:false}]),objectiveProject);
+ d.prepare('INSERT INTO hud_native_python_contact VALUES(1,?)').run(NOW);
+ d.prepare('INSERT INTO hud_hosted_chat_presence VALUES(1,0,?,?)').run(NOW,JSON.stringify([rule.route,rule2.route]));
+ assert.equal((await maintainObjectiveWork(f.env,NOW,24,f.send)).state,'objective_queued');
+ const parent=d.prepare('SELECT id,created_at FROM hud_cloud_workforce_jobs WHERE task_id=?').get(f.packet.id),at=Math.max(NOW+100,parent.created_at+1);
+ const job=(await claimObjective(f.env,{proofs:[proof(rule,at)]},at)).body.job;assert.equal(job.id,parent.id);
+ assert.equal((await authorizeObjective(f.env,{job_id:job.id,lease_token:job.lease_token,proof:proof(rule,at)},at+1)).body.authorized,true);
+ const output='Accepted public FAQ draft: confirm supplied assets and scope before website production.';
+ assert.equal((await finishObjective(f.env,{job_id:job.id,lease_token:job.lease_token,state:'complete',provider:rule.provider,requested_model:rule.route,actual_model:rule.actual_model,tokens_input:7,tokens_output:15,cost_usd:0,request_id:'approved-public-copy-anchor',output},at+2)).body.accepted,true);
+ assert.equal((await maintainSupervisorReviews(f.env,at+3)).state,'walter_review_queued');
+ const review=(await claimObjective(f.env,{proofs:[proof(rule2,at+4)]},at+4)).body.job;assert.equal(review.id,'wr-'+parent.id);
+ assert.equal((await authorizeObjective(f.env,{job_id:review.id,lease_token:review.lease_token,proof:proof(rule2,at+4)},at+5)).body.authorized,true);
+ assert.equal((await finishObjective(f.env,{job_id:review.id,lease_token:review.lease_token,state:'complete',provider:rule2.provider,requested_model:rule2.route,actual_model:rule2.actual_model,tokens_input:15,tokens_output:8,cost_usd:0,request_id:'independent-public-copy-anchor',output:'ACCEPT\nUseful public FAQ.'},at+6)).body.accepted,true);
+ assert.equal((await maintainObjectiveWork(f.env,at+7,24,f.send)).state,'objective_queued');
+ const next=d.prepare('SELECT wc.*,j.title,j.prompt FROM hud_walter_continuations wc JOIN hud_cloud_workforce_jobs j ON j.id=wc.job_id').get();
+ assert.equal(next.anchor_job_id,parent.id);assert.equal(next.artifact_sha256,createHash('sha256').update(output).digest('hex'));
+ assert.match(next.title,/Website client onboarding guide/);assert.equal(parseNativePythonPrompt(next.prompt).artifact_type,'html');assert(!next.prompt.includes(output));assert(!next.prompt.includes('DO NOT SEND PRIVATE'));
+ const gate=()=>d.prepare('SELECT 1 ok FROM hud_project_objective_assignments a WHERE job_id=? AND '+walterContinuationAdmissionSql('a')).get(next.job_id);
+ assert(gate());
+ const candidates=await objectiveCandidates(f.tasks,f.routing,objectiveCommit,NOW-1000,at+8);
+ assert.equal(await revalidateWalterContinuation(f.DB,{job_id:next.job_id},new Map(),candidates),true);
+ assert.equal(await revalidateWalterContinuation(f.DB,{job_id:next.job_id},new Map(),[]),false,'revoked canonical source cannot validate on deployment');
+ d.prepare('UPDATE hud_cloud_workforce_jobs SET output=? WHERE id=?').run('changed output',parent.id);
+ assert.equal(await revalidateWalterContinuation(f.DB,{job_id:next.job_id},new Map(),candidates),false,'changed evidence bytes cannot validate');
+ d.prepare('UPDATE hud_cloud_workforce_jobs SET output=?,output_sha256=? WHERE id=?').run(output,'a'.repeat(64),parent.id);assert.equal(gate(),undefined,'changed digest blocks claim');
+});
