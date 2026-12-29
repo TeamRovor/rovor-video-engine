@@ -1163,15 +1163,38 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
  }
  return {runOnce,nextPollDelay,serviceForeground,async listEligible(){await refresh(false);return [...routes.keys()];},async clear(){routes.clear();try{await publish();}catch{}}};
 }
+// A stuck asynchronous poll is different from idle/no free capacity. The
+// host's restart policy recovers a crashed process, but a hung promise would
+// otherwise run forever. This conservative eight-minute ceiling is well
+// beyond the existing inference/lease budget; authoritative claims are left
+// untouched so the new process reconciles uncertain work rather than replaying.
+export const WORKER_STALL_MS=8*60000;
+export function workerMainStalled(turnStartedAt,now,stopping=false){
+ return stopping!==true&&Number.isFinite(turnStartedAt)&&turnStartedAt>=0&&Number.isFinite(now)&&now>=turnStartedAt&&now-turnStartedAt>=WORKER_STALL_MS;
+}
 async function main(){
  const config=readConfig(process.env),worker=createWorker(config,{log:e=>console.log(JSON.stringify({...e,message:e.event}))});
  if(process.argv.includes('--print-routes')){if(config.bootstrap)throw Error('bootstrap_print_read_only_use_existing_key');console.log('ALLOWED_ROUTES='+(await worker.listEligible()).join(','));return;}
  if(process.env.ROVOR_BOOTSTRAP_ONLY==='1'){const list=await worker.listEligible();if(!list.length)throw Error('bootstrap_not_verified');return;}
- let stopping=false;
+ let stopping=false,turnStartedAt=null;
  process.on('SIGTERM',()=>{stopping=true;});process.on('SIGINT',()=>{stopping=true;});
  const foregroundTimer=config.bootstrap?setInterval(()=>{if(!stopping)void worker.serviceForeground();},3000):null;
- while(!stopping){let result=null;try{result=await worker.runOnce();}catch{console.log(JSON.stringify({event:'worker_transport_unavailable'}));}if(!stopping)await sleep(worker.nextPollDelay(result));}
- if(foregroundTimer)clearInterval(foregroundTimer);
+ const watchdog=setInterval(()=>{
+  if(!workerMainStalled(turnStartedAt,performance.now(),stopping))return;
+  console.error(JSON.stringify({event:'worker_turn_stalled_restart'}));
+  // Docker's existing unless-stopped policy restarts this process. Do not
+  // clear/alter durable claims, STOP, catalog or provider credentials.
+  process.exit(1);
+ },15000);
+ watchdog.unref?.();
+ try{
+  while(!stopping){
+   let result=null;turnStartedAt=performance.now();
+   try{result=await worker.runOnce();}catch{console.log(JSON.stringify({event:'worker_transport_unavailable'}));}
+   finally{turnStartedAt=null;}
+   if(!stopping)await sleep(worker.nextPollDelay(result));
+  }
+ }finally{clearInterval(watchdog);if(foregroundTimer)clearInterval(foregroundTimer);}
  await worker.clear();
 }
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url)main().catch(()=>{console.error(JSON.stringify({event:'worker_configuration_invalid'}));process.exitCode=1;});
