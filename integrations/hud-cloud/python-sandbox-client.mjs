@@ -3,6 +3,7 @@
 import {createConnection} from 'node:net';
 import {PYTHON_SANDBOX_FORMAT,PYTHON_IMAGE} from './native-python-tools.mjs';
 const REPO='rovor.repo_worktree.v1';
+const BROWSER='rovor.browser_verify.v1';
 const SOCKET='/run/rovor-python-sandbox.sock',MAX=60000;
 export function sandboxRPC(body,{connect=createConnection,timeout=22000}={}){
  return new Promise((resolve,reject)=>{
@@ -18,7 +19,11 @@ export function sandboxRPC(body,{connect=createConnection,timeout=22000}={}){
   sock.once('close',()=>close(Error('sandbox_closed')));
  });
 }
+export function browserVerifyRPC(body,{connect=createConnection,timeout=30000}={}){
+ if(!body||typeof body!=='object'||Array.isArray(body))return Promise.reject(Error('browser_request_invalid'));
+ return sandboxRPC({...body,format:BROWSER,op:'verify'},{connect,timeout});
+}
 export async function sandboxCapabilities(call=sandboxRPC){
- try{const r=await call({op:'hello'},{timeout:5000}),ready=r?.format===PYTHON_SANDBOX_FORMAT&&r.ready===true&&r.image===PYTHON_IMAGE;return {ready,repair:ready&&r.csv_stdlib_v1===true,...(ready&&r.repo_worktree_v1===true?{worktree:true}:{})};}catch{return {ready:false,repair:false};}
+ try{const r=await call({op:'hello'},{timeout:5000}),ready=r?.format===PYTHON_SANDBOX_FORMAT&&r.ready===true&&r.image===PYTHON_IMAGE;return {ready,repair:ready&&r.csv_stdlib_v1===true,...(ready&&r.repo_worktree_v1===true?{worktree:true}:{}),...(ready&&r.browser_verify_v1===true?{browser_verify:true}:{})};}catch{return {ready:false,repair:false};}
 }
 export async function sandboxReady(call=sandboxRPC){return (await sandboxCapabilities(call)).ready;}
