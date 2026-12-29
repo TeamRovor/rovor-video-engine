@@ -885,3 +885,31 @@ test('definitively failed approved campaign brief is recovered once as an actual
  assert.equal((await handle(new Request(origin+rows[0].href),env,at+7)).status,401);
  assert.equal(await (await handle(new Request(origin+rows[0].href,{headers:{Cookie:'rovor_hud_reader='+'r'.repeat(48)}}),env,at+7)).text(),content);
 });
+
+test('definitively failed delivery page becomes an exact private responsive preview and downloadable HTML; no public links or raw markup',async()=>{
+ const s=artifactObjectiveFixture(),taskId='rovor-creative-delivery-interface-20261228',project='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1';
+ const task=JSON.parse(readFileSync(new URL('../coordination/tasks.json',import.meta.url),'utf8')).tasks.find(t=>t.id===taskId);
+ const routing=JSON.parse(readFileSync(new URL('../coordination/work-routing.json',import.meta.url),'utf8')).tasks[taskId];
+ s.tasks.tasks.splice(0,1,{...task,updated_at:new Date(NOW-10).toISOString()});s.routing.tasks[taskId]=routing;
+ s.db.prepare("INSERT INTO hud_project_revisions(id,revision,request_id,title,objective,next_action,priority,stage,milestones,updated_at) VALUES(?,1,?,'Creative Production','Develop content','','high','active','[]',?)").run(project,project,NOW);
+ assert.equal((await maintainObjectiveWork(s.env,NOW,24,s.send)).queued,true);
+ const job=s.db.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE task_id=?').get(taskId);assert(job);const at=job.created_at+100;
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed',error_code='invalid_receipt',finished_at=? WHERE id=?").run(at+1,job.id);
+ const {maintainRecoveredTemplates,projectRecoveredTemplates}=await import('../integrations/hud-cloud/recovered-templates.mjs');
+ assert.equal((await maintainRecoveredTemplates(s.env,at+2)).saved,true);
+ assert.equal((await maintainRecoveredTemplates(s.env,at+3)).saved,false);
+ const [row]=await projectRecoveredTemplates(s.env.DB,project);assert.equal(row.artifact_type,'html');assert.equal(row.title,'Creative delivery status page');
+ const env={...s.env,HUD_READER_TOKEN:'r'.repeat(48),HUD_WRITER_TOKEN:'w'.repeat(48)},origin='https://rovor-hud-telemetry.rovordigital.workers.dev',headers={Cookie:'rovor_hud_reader='+'r'.repeat(48)};
+ const preview=row.href.replace('/recovered-file/','/recovered-preview/');
+ assert.equal((await handle(new Request(origin+preview),env,at+4)).status,401);
+ const inline=await handle(new Request(origin+preview,{headers}),env,at+4);assert.equal(inline.status,200);assert.match(inline.headers.get('Content-Disposition'),/^inline;.*\.html"$/);assert.match(inline.headers.get('Content-Security-Policy'),/default-src 'none'/);assert.match(inline.headers.get('Content-Security-Policy'),/sandbox/);assert.equal(inline.headers.get('X-Frame-Options'),'DENY');const html=await inline.text();
+ assert.equal(H(html),row.sha256);assert.match(html,/meta name="viewport"/);assert.match(html,/@media\(max-width:620px\)/);assert.match(html,/contenteditable="true"/);
+ for(const heading of ['Project scope','Next milestones','Feedback','Deliverable files','Delivery readiness'])assert(html.includes(heading));
+ assert.doesNotMatch(html,/<\s*(?:script|iframe|object|embed|form|base|link|a|img|svg|math|template|audio|video|source|input|button|select|textarea)\b|<[^>]*\b(?:href|src|srcset|action|formaction|http-equiv|ping|target|on[a-z]+)\s*=|javascript:|<!ENTITY/i);
+ const download=await handle(new Request(origin+row.href,{headers}),env,at+4);assert.equal(download.status,200);assert.match(download.headers.get('Content-Disposition'),/^attachment;.*\.html"$/);assert.equal(await download.text(),html);
+ const index=await listArtifacts(s.env.DB,new URLSearchParams({q:row.title,view:'ready'}),at+5);assert.equal(index.status,200);assert.equal(index.body.items[0].artifact_type,'recovered_html');
+ const projected=artifactPage(index.body,row.title,at+5,'ready');assert.equal(projected.files[0].previewHref,preview);assert.equal(projected.files[0].href,row.href);
+ const packet=await projectDeliveryPacket(s.env.DB,project,1,at+5,false);assert.equal(packet.status,200);
+ assert.equal(verifyProjectPacket(Buffer.from(await packet.arrayBuffer()),{project:{id:project,revision:1},assignments:[],python_files:[],recovered_files:[row]}).recovered_files,1);
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage').get().n,0);
+});

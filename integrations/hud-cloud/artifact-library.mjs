@@ -74,8 +74,8 @@ export async function listArtifacts(db,params,now=Date.now()){
    FROM hud_project_recovered_templates r WHERE r.saved_at>0 AND r.saved_at<=? AND r.bytes BETWEEN 1 AND 22000
     AND length(r.sha256)=64 AND r.sha256 NOT GLOB '*[^a-f0-9]*'
    UNION ALL
-   SELECT r.id,r.title,'ROVOR Recovery',r.saved_at,r.sha256,'not_recorded',r.bytes,'recovered_csv',NULL
-   FROM hud_project_failed_artifact_recoveries r WHERE r.artifact_type='csv' AND r.saved_at>0 AND r.saved_at<=? AND r.bytes BETWEEN 1 AND 22000
+   SELECT r.id,r.title,'ROVOR Recovery',r.saved_at,r.sha256,'not_recorded',r.bytes,'recovered_'||r.artifact_type,NULL
+   FROM hud_project_failed_artifact_recoveries r WHERE r.artifact_type IN ('csv','html') AND r.saved_at>0 AND r.saved_at<=? AND r.bytes BETWEEN 1 AND 22000
     AND length(r.sha256)=64 AND r.sha256 NOT GLOB '*[^a-f0-9]*'
    UNION ALL
    SELECT m.id,m.title,'ROVOR Studio',m.saved_at,m.sha256,'not_recorded',m.bytes,'portfolio_html',NULL
@@ -88,7 +88,7 @@ export async function listArtifacts(db,params,now=Date.now()){
   if(!Array.isArray(rows)||rows.length>ARTIFACT_PAGE_SIZE+1||rows.some(r=>typeof r.id!=='string'||!ID.test(r.id)||typeof r.output_sha256!=='string'||!HASH.test(r.output_sha256)||
    typeof r.title!=='string'||!r.title.trim()||r.title.length>180||typeof r.employee!=='string'||!r.employee.trim()||r.employee.length>50||
    !Number.isSafeInteger(r.finished_at)||r.finished_at<=0||r.finished_at>now||!Number.isSafeInteger(r.bytes)||r.bytes<1||r.bytes>(r.artifact_type==='blender_archive'?2097152:r.artifact_type==='terminal_archive'?131072:r.artifact_type==='portfolio_html'?MOTION_EDITION_LIMIT:120000)||
-   ['blender_archive','terminal_archive'].includes(r.artifact_type)&&(!/^[a-f0-9]{32}$/.test(r.id)||r.bytes<22)||r.artifact_type==='recovered_csv'&&(!/^[a-f0-9]{32}$/.test(r.id)||r.bytes>22000)||
+   ['blender_archive','terminal_archive'].includes(r.artifact_type)&&(!/^[a-f0-9]{32}$/.test(r.id)||r.bytes<22)||['recovered_csv','recovered_html'].includes(r.artifact_type)&&(!/^[a-f0-9]{32}$/.test(r.id)||r.bytes>22000)||
    r.artifact_type==='portfolio_html'&&(!/^motion-edition-[a-f0-9]{32}$/.test(r.id)||r.title!==MOTION_EDITION_TITLE||r.bytes<1000)||!['not_recorded','passed','failed'].includes(r.human_review)))return ret(503,{error:'artifact_index_invalid'});
   const items=rows.slice(0,ARTIFACT_PAGE_SIZE).map(r=>{const {artifact_type,review_state,...rest}=r;return {...rest,...(artifact_type===null?{}:{artifact_type}),...(review_state==='accepted'?{review_state}: {})};}),last=items.at(-1);
   for(const item of items)if(item.artifact_type==='portfolio_html')item.portfolio_preview='/api/hud/projects/website-preview/'+PORTFOLIO_PROJECT+'/'+item.id+'/'+item.output_sha256;

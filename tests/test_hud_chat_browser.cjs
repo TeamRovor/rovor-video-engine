@@ -812,10 +812,10 @@ async function main(){
       const reconnectChecks=readinessRequests;groundedAdmissionCold=true;routeCatalogStale=true;
       await evaluate('Object.defineProperty(document,"hasFocus",{configurable:true,value:()=>false});document.dispatchEvent(new Event("visibilitychange"));return true');
       await runAction('What do we got');
-      await waitFor(()=>evaluate('return !!document.querySelector("#rvc-log").lastElementChild.querySelector(".rvc-owner-overview")&&document.querySelector("#rvc-log").lastElementChild.textContent.includes("PRIVATE HUD READ")'),'grounded status appears as an owner dashboard');
+      await waitFor(()=>evaluate('return !!document.querySelector("#rvc-log").lastElementChild.querySelector(".rvc-overview-action")&&document.querySelector("#rvc-log").lastElementChild.textContent.includes("PRIVATE HUD READ")'),'grounded status appears as an owner dashboard');
       const ownerStatus=await evaluate('const m=document.querySelector("#rvc-log").lastElementChild,o=m.querySelector(".rvc-owner-overview");return {work:o.textContent.includes("Workforce"),ai:o.textContent.includes("AI connections"),rows:o.querySelectorAll(".rvc-overview-row").length,actions:o.querySelectorAll(".rvc-overview-action").length,icons:o.querySelectorAll("svg").length,detail:!!m.querySelector(".rvc-private-reading"),raw:m.textContent.includes("Attempts in the rolling day")||m.textContent.includes("Jobs:")}');
       assert(ownerStatus.work&&ownerStatus.ai&&ownerStatus.rows>=2&&ownerStatus.icons>=ownerStatus.rows+ownerStatus.actions&&!ownerStatus.detail&&!ownerStatus.raw,'default overview is succinct, icon-based and has no raw ledger or hidden technical dump: '+JSON.stringify(ownerStatus));
-      assert(await evaluate('const a=[...document.querySelectorAll("#rvc-log .rvc-overview-action")];return a.length>0&&a.every(n=>n.getBoundingClientRect().height>=44&&n.querySelector("svg"))'),'saved work and workspace links are easy to tap and use consistent icons');
+      const actionGeometry=await evaluate('const a=[...document.querySelectorAll("#rvc-log").item(0).lastElementChild.querySelectorAll(".rvc-overview-action")];return a.map(n=>({height:n.getBoundingClientRect().height,icon:!!n.querySelector("svg")}))');assert(actionGeometry.length>0&&actionGeometry.every(n=>n.height>=44&&n.icon),'saved work and workspace links are easy to tap and use consistent icons: '+JSON.stringify(actionGeometry));
       assert(readinessRequests>reconnectChecks,'the visible mobile session reconnects before a status reply even with focus false');
       await waitFor(()=>evaluate('return !document.querySelector("#rvc textarea").disabled'),'overview composer ready');
       await runAction('Show me the full reading');
@@ -823,10 +823,10 @@ async function main(){
       assert.equal(submits,0);assert.equal(typedWorkSubmissions,0);
       await waitFor(()=>evaluate('return !document.querySelector("#rvc textarea").disabled'),'private reading composer restored');
       await runAction('When was this?');
-      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("Review a scoped change")&&document.querySelector("#rvc-log").lastElementChild.textContent.includes("Finished:")'),'follow-up uses the exact previous assignment and real event date');
+      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("Older project 0")&&document.querySelector("#rvc-log").lastElementChild.textContent.includes("Saved:")'),'follow-up uses the exact previous assignment and real event date');
       await waitFor(()=>evaluate('return !document.querySelector("#rvc textarea").disabled'),'prior-reply composer restored');
       await runAction('Could you please clarify what this refers to?');
-      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("Review a scoped change")&&document.querySelector("#rvc-log").lastElementChild.textContent.includes("Ledger checked:")'),'second referential question preserves the same saved reference');
+      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("Older project 0")&&document.querySelector("#rvc-log").lastElementChild.textContent.includes("Index checked:")'),'second referential question preserves the same saved reference');
       assert.equal(submits,0);assert.equal(typedWorkSubmissions,0);
 
       await waitFor(()=>evaluate('return !!document.querySelector("#rvc-model").value&&Array.from(document.querySelectorAll("#rvc-model option")).some(o=>o.value==="openrouter/example:free")'),'actual selectable model restored without blocking private status reply');
@@ -841,6 +841,7 @@ async function main(){
       groundedAdmissionCold=false;
       await runAction('last report');
       await waitFor(()=>evaluate('return !!document.querySelector("#rvc-log").lastElementChild.querySelector(".rvc-owner-overview")'),'actual queue report appears as owner-facing cards');
+      assert(await evaluate('return document.querySelector("#rvc-log").lastElementChild.querySelector(".rvc-owner-overview").textContent.includes("Paused · STOP is active")'),'STOP remains explicit in the graphical overview');
       await waitFor(()=>evaluate('return !document.querySelector("#rvc .rvc-quick-new").disabled&&document.querySelector("#rvc textarea").value===""'),'status read completes before the next question');
       await runAction('Why are my workers not working?');
       try{await waitFor(()=>evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("Workforce dispatch is stopped")&&document.querySelector("#rvc-log").lastElementChild.textContent.includes("Internal quality checks waiting")'),'natural inactivity question reports actual STOP and review capacity rather than generating an explanation');}catch(e){throw Error(e.message+'; '+await evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.slice(0,450)'));}
@@ -2346,6 +2347,19 @@ async function main(){
   await waitFor(()=>submits===beforeNativeDecision+1&&evaluate('return [...document.querySelectorAll("#rvc-log .rvc-bot:last-child a")].some(a=>a.textContent==="Download editable CSV"&&a.getAttribute("href")==="/api/hud/tools/python-file/"+"f".repeat(32)+"/"+"b".repeat(64))'),'model-selected file action exposes exact verified download in its originating response',200);
   assert.equal(pythonDirectCalls,beforeNativeIntake,'no duplicate native intake or additional inference when displaying action output');
   hostedFileDecisionFixture=false;
+
+
+  // The real deterministic delivery page is a responsive, editable document,
+  // not a text report. Render its exact saved source in the same Chromium gate.
+  const {CREATIVE_DELIVERY_HTML}=await import('../integrations/hud-cloud/creative-delivery-template.mjs');
+  for(const width of [390,1180]){
+    await cmd('Emulation.setDeviceMetricsOverride',{width,height:844,deviceScaleFactor:1,mobile:width===390});
+    await cmd('Page.navigate',{url:'data:text/html;charset=utf-8,'+encodeURIComponent(CREATIVE_DELIVERY_HTML)});
+    await waitFor(()=>evaluate('return document.title.includes("Creative delivery status")&&document.querySelectorAll("section").length===5'),'actual delivery page ready at '+width);
+    const layout=await evaluate('return {width:innerWidth,scroll:document.documentElement.scrollWidth,fields:document.querySelectorAll("[contenteditable=true]").length,resources:performance.getEntriesByType("resource").length}');
+    assert.equal(layout.width,width);assert(layout.scroll<=width,'no horizontal overflow in actual delivery page');assert(layout.fields>=12,'actual editable project fields');assert.equal(layout.resources,0,'no external resources');
+    assert(await evaluate('const x=document.querySelector("[contenteditable=true]");x.focus();return x===document.activeElement&&x.textContent==="Pending"'));
+  }
 
   console.log('PASS Ask ROVOR responsive Chromium: iPhone, iPad portrait/landscape, Mac/Windows desktop.');
   console.log('PASS model discovery, nine historical provider slots, keyboard-safe font sizing, receipts and history.');

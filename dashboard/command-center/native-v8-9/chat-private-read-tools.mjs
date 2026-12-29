@@ -114,6 +114,11 @@ function explainReference(ref,prefix='I was referring to'){
   'I was referring to the workforce status checked at '+fullStamp(ref.observed_at)+'. No specific assignment was shown.';
 }
 async function previousPrivateReply(previous,get,now){
+ const fileRef=previous?.reference;
+ if(fileRef?.kind==='files'&&fileRef.items?.length===1&&fileId.test(fileRef.items[0]?.id||'')&&artHash.test(fileRef.items[0]?.sha256||'')&&fileText(fileRef.items[0]?.title)&&groundedTime(fileRef.observed_at,now)){
+  const f=fileRef.items[0],at=groundedTime(f.finished_at,now)&&f.finished_at<=fileRef.observed_at?f.finished_at:null;
+  return {text:'The earlier reading referred to your saved file: '+ownerFacingTitle(f.title,'Saved deliverable')+'.'+(at?' Saved: '+fullStamp(at)+'.':' Saved time not confirmed.')+' Index checked: '+fullStamp(fileRef.observed_at)+'.',reference:fileRef};
+ }
  const saved=validWorkReference(previous?.reference,now);
  if(saved)return {text:explainReference(saved),reference:saved};
  const text=typeof previous?.content==='string'?previous.content.trim():'';
@@ -218,7 +223,19 @@ async function previousPrivateReply(previous,get,now){
     const result=ordered.filter(r=>r.state==='needs_review'&&eligible(r)&&!/^investigate verified github discovery run-/i.test(r.title)&&r.error_code!=='native_tool_call_recorded'&&/^[a-z0-9][a-z0-9-]{0,149}$/.test(r.id||'')&&/^[a-f0-9]{64}$/.test(r.output_sha256||'')).sort((a,b)=>Number(accepted(b))-Number(accepted(a))||(Number(b.finished_at)||0)-(Number(a.finished_at)||0))[0];
     const reference=workReference(picked&&brief.some(line=>line.includes(rowSummary(picked,true)))?picked:null,a.observed_at);
     if(reference.job){const index=brief.findIndex(line=>line.includes(rowSummary(picked,true)));brief[index]+=' '+describedTime(reference);}
-    return {text,brief:brief.join('\n'),reference,...(result?{links:[{label:ownerFileTitle(result),href:'/api/hud/workforce/artifact/'+result.id+'/'+result.output_sha256}]}:{})};
+    // A normal owner overview is a useful-work briefing, not a system ledger.
+    // The exact ledger and capacity readings still appear in Details and explicit questions.
+    const ordinaryOverview=intent.kind==='overview'&&intent.decisions!==true;
+    const ownerRecord=result||latest||null;
+    const ownerLead=result?
+      (accepted(result)?'Reviewed work you can open: ':'Saved work still being checked: ')+ownerFileTitle(result)+' — '+groundedText(result.employee)+'.':
+      latest?'Recorded work: '+ownerWorkTitle(latest)+' — '+groundedText(latest.employee)+'. No verified file link in this reading.':
+      'No verified saved deliverable was returned in this reading.';
+    const ownerState=(!data.enabled?'Workforce is paused. ':!online?'Workforce connection could not be confirmed. ':'')+queueBrief+
+      (routineFull&&data.enabled&&online?' Background work is waiting for its next available slot.':'');
+    const ownerBrief=ordinaryOverview?[ownerLead,ownerState].join('\n'):null;
+    const ownerReference=ordinaryOverview?workReference(ownerRecord,a.observed_at):reference;
+    return {text,brief:brief.join('\n'),reference:ownerReference,...(ownerBrief?{ownerBrief}:{}),...(result?{links:[{label:ownerFileTitle(result),href:'/api/hud/workforce/artifact/'+result.id+'/'+result.output_sha256}]}:{})};
   }
   export function groundedProjects(data,now,view=false){
     if(data?.source!=='private_d1_project_library'||!groundedRecent(data.observed_at,now)||!Array.isArray(data.items))throw Error('projects_snapshot_unavailable');
@@ -244,7 +261,10 @@ async function previousPrivateReply(previous,get,now){
     const focusLine=focus?(focus.priority==='high'?'High priority':'Open project')+' · '+groundedText(focus.title,70)+
      (focus.stage==='review'?' awaits feedback':focus.stage==='quality'?' is in quality checks':'')+
      (done!==null&&total>0&&done<=total?' · '+done+'/'+total+' milestones complete':'')+'.':null;
-    return {text,brief,focusLine};
+    const ownerProject=focus||rows[0],ownerDone=groundedCount(ownerProject.milestones_done),ownerTotal=groundedCount(ownerProject.milestones_total);
+    const ownerFocus=(focus&&focus.priority==='high'?'Priority project: ':'Project: ')+ownerFacingTitle(ownerProject.title,'Saved project')+
+      (ownerDone!==null&&ownerTotal>0&&ownerDone<=ownerTotal?' — '+ownerDone+' of '+ownerTotal+' milestones complete':'')+'.';
+    return {text,brief,focusLine,ownerFocus};
   }
 export function groundedGithub(data,now=Date.now()){
     const snap=data?.snapshot,sha=/^[a-f0-9]{40}$/,ids=v=>Array.isArray(v)&&v.length<=8&&v.every(n=>Number.isSafeInteger(n)&&n>0)&&new Set(v).size===v.length;
@@ -408,7 +428,7 @@ export async function groundedFiles(data,intent={},now=Date.now(),fetcher=fetch,
  if(intent.ready&&!rows.length)return {text:'No finished deliverables found. Drafts are under Files → All saved work.',links:[]};
  if(intent.handoff&&!rows.length)return {text:'No matching handoff from '+employee+' was found in the latest saved files. No file was validated.',links:[],unavailable:true};
  if(!rows.length)return {text:intent.videos?'No saved videos were found.':intent.query?'No saved deliverable matching “'+fileText(intent.query,80)+'” was found.':employee?'No saved deliverables for '+employee+' were returned by the private file index.':'No saved workforce deliverables were returned by the private file index.',links:[]};
- const recovered=f=>f.artifact_type==='recovered_csv'&&/^[a-f0-9]{32}$/.test(f.id)&&Number.isSafeInteger(f.bytes)&&f.bytes>=1&&f.bytes<=22000;
+ const recovered=f=>['recovered_csv','recovered_html'].includes(f.artifact_type)&&/^[a-f0-9]{32}$/.test(f.id)&&Number.isSafeInteger(f.bytes)&&f.bytes>=1&&f.bytes<=22000;
  const pythonFile=f=>['csv','html','svg'].includes(f.artifact_type)&&/^gc-native-python-[a-f0-9]{32}$/.test(f.id)&&f.bytes<=22000;
  const terminal=f=>['blender_archive','terminal_archive'].includes(f.artifact_type)&&/^[a-f0-9]{32}$/.test(f.id)&&Number.isSafeInteger(f.bytes)&&f.bytes>=22&&f.bytes<=(f.artifact_type==='blender_archive'?2097152:131072);
  const portfolio=f=>((f.artifact_type===undefined&&f.id==='gc-objective-2e6f5d222b6f0a7eb91a7dbb5f8b2a96d81c54d9')||(f.artifact_type==='portfolio_html'&&/^motion-edition-[a-f0-9]{32}$/.test(f.id)&&Number.isSafeInteger(f.bytes)&&f.bytes>=1000&&f.bytes<=6291456))&&f.portfolio_preview==='/api/hud/projects/website-preview/a8c81b20-2dd6-4cf6-a839-881339d22901/'+f.id+'/'+f.output_sha256;
@@ -417,23 +437,23 @@ export async function groundedFiles(data,intent={},now=Date.now(),fetcher=fetch,
   if(rows.some(f=>!groundedTime(f.finished_at,now)||f.finished_at>data.observed_at))throw Error('files_snapshot_invalid');
   rows.sort((a,b)=>b.finished_at-a.finished_at);
  }
- const shown=rows.slice(0,intent.latest?1:5),reference={kind:'files',observed_at:data.observed_at,focused:intent.preview===true?0:null,items:shown.map(f=>({id:f.id,sha256:f.output_sha256,title:fileText(f.title)}))},links=shown.flatMap(f=>{
+ const shown=rows.slice(0,intent.latest?1:5),reference={kind:'files',observed_at:data.observed_at,focused:intent.preview===true?0:null,items:shown.map(f=>({id:f.id,sha256:f.output_sha256,title:fileText(f.title),...(groundedTime(f.finished_at,now)&&f.finished_at<=data.observed_at?{finished_at:f.finished_at}:{})}))},links=shown.flatMap(f=>{
   if(terminal(f)){if(motion(f))return [{label:ownerFileTitle(f)+' · Download',href:'/api/hud/tools/terminal-package/'+f.id+'/'+f.output_sha256},play(f)];const path=f.id+'/'+f.output_sha256;return [{label:ownerFileTitle(f)+' · Download',href:'/api/hud/tools/terminal-package/'+path},{label:'Open creative preview',href:'/api/hud/tools/terminal-preview/'+path}];}
   if(portfolio(f))return [{label:ownerFileTitle(f)+' · Download',href:f.portfolio_preview+'?download=1'},{label:'Open private portfolio',href:f.portfolio_preview}];
   const href=recovered(f)?'/api/hud/tools/recovered-file/'+f.id+'/'+f.output_sha256:pythonFile(f)?'/api/hud/tools/python-file/'+f.id.slice(17)+'/'+f.output_sha256:'/api/hud/workforce/artifact/'+f.id+'/'+f.output_sha256;
-  return [{label:ownerFileTitle(f),href},...(pythonFile(f)&&f.artifact_type==='html'?[{label:'Open private preview',href:href.replace('/python-file/','/python-preview/')}]:[])];
+  return [{label:ownerFileTitle(f),href},...(recovered(f)&&f.artifact_type==='recovered_html'?[{label:'Open private preview',href:href.replace('/recovered-file/','/recovered-preview/')}]:pythonFile(f)&&f.artifact_type==='html'?[{label:'Open private preview',href:href.replace('/python-file/','/python-preview/')}]:[])];
  });
  if(intent.videos)return {text:shown.length===1?'Your saved video is ready to play.':'Your saved videos are ready to play.',reference,links:shown.map(play)};
  if(intent.ready)return {text:'Ready to open\n'+shown.map((f,i)=>(i+1)+'. '+ownerFileTitle(f)+' · '+fileText(f.employee)).join('\n')+(rows.length>shown.length||data.next?'\nSee Files → Results for more.':''),reference,links};
  const lines=[intent.exactFile?'Here is the original saved deliverable:':intent.query?'Saved deliverables matching “'+fileText(intent.query,80)+'”:':employee?'Latest saved deliverables from '+employee+':':'Latest saved workforce deliverables:'];
- for(const f of shown)lines.push('• '+ownerFileTitle(f)+' — '+fileText(f.employee)+(terminal(f)?(f.artifact_type==='blender_archive'?' · verified creative archive':' · verified project archive'):portfolio(f)?(f.artifact_type==='portfolio_html'?' · verified playable portfolio':' · private portfolio preview'):recovered(f)?' · validated recovered CSV (no AI call)':pythonFile(f)?' · verified editable file':['passed','failed','not_recorded'].includes(f.human_review)?' · '+({passed:'accepted result',failed:'not accepted',not_recorded:'saved result'})[f.human_review]:'')+'.');
+ for(const f of shown)lines.push('• '+ownerFileTitle(f)+' — '+fileText(f.employee)+(terminal(f)?(f.artifact_type==='blender_archive'?' · verified creative archive':' · verified project archive'):portfolio(f)?(f.artifact_type==='portfolio_html'?' · verified playable portfolio':' · private portfolio preview'):recovered(f)?(f.artifact_type==='recovered_html'?' · editable delivery page':' · validated recovered CSV (no AI call)'):pythonFile(f)?' · verified editable file':['passed','failed','not_recorded'].includes(f.human_review)?' · '+({passed:'accepted result',failed:'not accepted',not_recorded:'saved result'})[f.human_review]:'')+'.');
  if(data.next)lines.push('More records are available in Files.');
  if(intent.preview===true){
   const first=shown[0];
   const previewSummary=lines.join('\n');
   // Binary archives and composed HTML have a dedicated authenticated preview.
   // Never decode a ZIP as text or substitute the portfolio source copy.
-  if(terminal(first)||portfolio(first)){lines.push('Open the private preview or download the original using the links below.');return {text:lines.join('\n'),links,reference};}
+  if(terminal(first)||portfolio(first)||first.artifact_type==='recovered_html'){lines.push('Open the private preview or download the original using the links below.');return {text:lines.join('\n'),links,reference};}
   try{
    if(!Number.isSafeInteger(first.bytes)||first.bytes<1||first.bytes>120000||!crypt?.subtle)throw Error('artifact_preview_unavailable');
    const r=await fetcher(links[0].href,{method:'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
@@ -698,7 +718,7 @@ export async function readGroundedWorkspace(intent,fetcher=fetch,now=null,provid
     if(intent.kind==='previous-reply')return previousPrivateReply(intent.previous,get,suppliedNow??Date.now());
     const catalog=async()=>{const c=await get('/api/hud/chat/models').catch(()=>null),at=suppliedNow??Date.now();return recoverCatalog&&!groundedLiveCatalog(c,at,providers)?await recoverCatalog().catch(()=>null)||c:c;};
     const overview=intent.kind==='overview',decisions=overview&&intent.decisions===true;
-    const kinds=overview?(decisions?['workforce','projects']:['workforce','projects','providers']):[intent.kind];
+    const kinds=overview?(decisions?['workforce','projects']:['workforce','projects','providers','ready-file']):[intent.kind];
     const results=await Promise.all(kinds.map(async kind=>{
       try{
         if(kind==='website-preview'){
@@ -726,6 +746,7 @@ export async function readGroundedWorkspace(intent,fetcher=fetch,now=null,provid
           // Validate against completion time, not the earlier request start.
           return groundedCapacity(u,d,intent,suppliedNow??Date.now(),undefined,a);
         }
+        if(kind==='ready-file')return await groundedFiles(await get('/api/hud/workforce/artifacts?view=ready'),{ready:true,latest:true},suppliedNow??Date.now(),fetcher);
         if(kind==='files'){if(intent.file_reference)return await readReferencedFile(intent.file_reference,get,suppliedNow??Date.now(),fetcher);const query=intent.employee||intent.query;
           const params=[query?'q='+encodeURIComponent(query):'',intent.videos||intent.ready?'view=ready':''].filter(Boolean);
           const data=await get('/api/hud/workforce/artifacts'+(params.length?'?'+params.join('&'):''));
@@ -736,14 +757,20 @@ export async function readGroundedWorkspace(intent,fetcher=fetch,now=null,provid
       return {text:'I could not verify the current '+kind+' reading. I will not guess or send it to a model.',unavailable:true};
     }));
     if(intent.kind==='files'&&intent.handoff===true)return results[0];
-    const text=results.map(r=>r.text).join('\n\n');
+    const ready=overview&&!decisions&&results[3]?.reference?.items?.length===1&&results[3]?.links?.length?results[3]:null;
+    const text=results.filter((r,i)=>i!==3||ready).map(r=>r.text).join('\n\n');
     const project=overview?results[1]:null;
-    const brief=overview?
-      [results[0].brief||results[0].text,project.focusLine||(decisions||project.unavailable?project.brief||project.text:null),
-       decisions?null:results[2].brief||results[2].text].filter(Boolean).join('\n'):
+    const ownerWork=results[0].ownerBrief||results[0].brief||results[0].text;
+    const ownerLead=ready?'Ready to open: '+ownerFacingTitle(ready.reference.items[0].title,'Saved deliverable')+'.\n'+(results[0].ownerBrief?ownerWork.split('\n').slice(1).join('\n'):ownerWork):ownerWork;
+    const availability=overview&&!decisions&&/^(?:\d+) providers? available for chat(?:; \d+ additional for employee work)?\./i.test(results[2]?.brief||'')?results[2].brief:null;
+    const brief=overview&&!decisions?
+      [ownerLead,project.ownerFocus||(project.unavailable?project.text:null),availability].filter(Boolean).join('\n'):
+      overview?[results[0].brief||results[0].text,project.focusLine||project.brief||project.text].filter(Boolean).join('\n'):
       results.map(r=>r.brief||r.text).join('\n');
     if(project?.focusLine)project.links=[{label:'Projects',href:'/#workspace=projects'}];
-    return {text,...(brief!==text?{brief}:{}),...(results[0].reference?{reference:results[0].reference}:{}),links:results.flatMap(r=>r.links||[]),
+    const links=ready?[...ready.links,...results.slice(1,3).flatMap(r=>r.links||[])]:results.flatMap((r,i)=>i===3?[]:r.links||[]);
+    if(overview&&!decisions&&!links.some(l=>l.href==='/#workspace=files'))links.push({label:'Files',href:'/#workspace=files'});
+    return {text,...(brief!==text?{brief}:{}),...((ready?.reference||results[0].reference)?{reference:ready?.reference||results[0].reference}:{}),links,
       unavailable:results.every(r=>r.unavailable===true)};
   }
 
