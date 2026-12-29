@@ -72,7 +72,7 @@ export function mountProjectTerminalFiles({doc,make,linked,icon}){
   card.append(make(doc,'small','',label));
   if(verified&&typeof r.reason==='string'&&r.reason.length>0&&r.reason.length<=800){const detail=make(doc,'details','rw-project-original');detail.append(make(doc,'summary','','Internal review details'),make(doc,'small','',r.reason));card.append(detail);}
  }
- function load(rows,website,python,social,checks,revision,portfolio,recovered,motionEdition,businessDocs,quote,creativeWorksheets,mediaWorkbook){
+ function load(rows,website,python,social,checks,revision,portfolio,recovered,motionEdition,businessDocs,quote,creativeWorksheets,mediaWorkbook,serviceCatalog){
   list.replaceChildren();media.replaceChildren();progress.replaceChildren();toolsList.replaceChildren();box.hidden=true;media.hidden=mediaTitle.hidden=progress.hidden=progressTitle.hidden=studioJump.hidden=progressJump.hidden=true;
   const states={ready:'Ready',queued:'Queued',executing:'Running',blocked:'Needs internal work',verified:'Verified',waiting_for_review:'Private draft ready'};
   if(Array.isArray(checks)&&checks.length<=4&&Number.isSafeInteger(revision))for(const c of checks){
@@ -85,6 +85,10 @@ export function mountProjectTerminalFiles({doc,make,linked,icon}){
    cardHeader(card,'check',c.objective,verified&&!digest?'Still being verified':states[c.state]);
    card.append(make(doc,'span','',verified&&!digest?'Internal verification is pending.':c.next_action));
    progress.append(card);progress.hidden=progressTitle.hidden=progressJump.hidden=false;box.hidden=false;
+  }
+  if(/^service-catalog-v1-[a-f0-9]{32}$/.test(serviceCatalog?.id||'')&&/^[a-f0-9]{64}$/.test(serviceCatalog.sha256||'')&&serviceCatalog.revision===revision&&serviceCatalog.source_count===4&&Number.isSafeInteger(serviceCatalog.bytes)&&serviceCatalog.bytes>=1000&&serviceCatalog.bytes<=40000&&serviceCatalog.href==='/api/hud/projects/website-preview/a8c81b20-2dd6-4cf6-a839-881339d22901/'+serviceCatalog.id+'/'+serviceCatalog.sha256){
+   const card=make(doc,'div','rw-list-item'),actions=make(doc,'div','rw-actions'),preview=linked(doc,'Open service catalog',serviceCatalog.href,'rw-button'),download=linked(doc,'Download editable HTML',serviceCatalog.href+'?download=1','rw-button');
+   preview.target='_blank';preview.rel='noopener noreferrer';download.rel='noreferrer';download.download='rovor-service-catalog.html';cardHeader(card,'page','ROVOR service catalog','Four independently reviewed service pages');actions.append(preview,download);card.append(actions);list.append(card);box.hidden=false;
   }
   if(mediaWorkbook?.kind==='verified_client_media_workbook'&&mediaWorkbook.project_id==='1cefd927-4346-4b7e-8fe0-0c84b77a51a1'&&mediaWorkbook.revision===revision&&mediaWorkbook.source_count===5&&Number.isSafeInteger(mediaWorkbook.bytes)&&mediaWorkbook.bytes>0&&mediaWorkbook.bytes<=250000&&/^[a-f0-9]{64}$/.test(mediaWorkbook.sha256||'')&&mediaWorkbook.href==='/api/hud/projects/client-media-workbook?id='+mediaWorkbook.project_id+'&revision='+revision+'&sha256='+mediaWorkbook.sha256){
    const card=make(doc,'div','rw-list-item'),download=linked(doc,'Download editable workbook',mediaWorkbook.href,'rw-button');download.download='';download.rel='noreferrer';cardHeader(card,'doc','Client media handoff workbook','Excel · 5 verified working sheets');card.append(download);list.append(card);box.hidden=false;

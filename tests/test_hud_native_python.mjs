@@ -2102,3 +2102,53 @@ test('Walter independently reviews the exact deterministic service recovery usin
  assert.equal(s.db.prepare('SELECT count(*) n FROM hud_hosted_workforce_usage').get().n,1,'only the real independent review spent free inference');
  assert.equal((await maintainSupervisorReviews(s.env,later+6)).state,'no_new_supervisor_work');
 });
+
+test('all four accepted service files automatically become one verified editable catalog, without another model request',async()=>{
+ const {serviceCatalog,serviceCatalogFile,renderServiceCatalog}=await import('../integrations/hud-cloud/project-service-catalog.mjs');
+ const {servicePageRecoveryRecipe,SERVICE_RECOVERY_VERSION}=await import('../integrations/hud-cloud/service-page-recovery.mjs');
+ const {maintainFailedArtifactRecovery,projectFailedArtifactRecoveries}=await import('../integrations/hud-cloud/failed-artifact-recovery.mjs');
+ const {readProjects}=await import('../integrations/hud-cloud/project-library.mjs');
+ const s=await coverageFixture(),token='a'.repeat(64),qa={provider:'cloudflare-ai',actual_model:'@cf/zai-org/glm-4.7-flash',route:'cloudflare-ai/@cf/zai-org/glm-4.7-flash',connection_id:'catalog-qa'};
+ s.db.prepare('UPDATE hud_hosted_chat_presence SET models=?').run(JSON.stringify([route.route,qa.route]));
+ let at=NOW;
+ for(const key of ['branding','advertising','experience','renovation']){
+  s.db.prepare('UPDATE hud_hosted_worker_contact SET observed_at=?').run(at);s.db.prepare('UPDATE hud_hosted_chat_presence SET updated_at=?').run(at);s.db.prepare('UPDATE hud_native_python_contact SET observed_at=?').run(at);
+  assert.equal((await maintainObjectiveWork(s.env,at,24,s.send)).queued,true,key);
+  const j=s.db.prepare("SELECT * FROM hud_cloud_workforce_jobs WHERE state='queued'").get();assert.equal(j.task_id,'service-coverage-'+key+'-v1');
+  if(key==='branding'){
+   const html=servicePageRecoveryRecipe(j.task_id,SERVICE_RECOVERY_VERSION).text,bytes=Buffer.from(html),n=s.db.prepare('SELECT * FROM hud_native_python_requests WHERE job_id=?').get(j.id);
+   await actualModelReceipt(s,{job_id:j.id},'print('+JSON.stringify(html)+', end="")','html',at+1000);
+   const c=(await claimNativePython(s.env,{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE},at+1005)).body.job;assert.equal(c.job_id,n.id);
+   assert.equal((await finishNativePython(s.env,{job_id:c.job_id,lease_token:c.lease_token,result:{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,job_id:c.job_id,code_sha256:c.code_sha256,artifact_type:'html',state:'complete',bytes:bytes.length,sha256:H(bytes),content_b64:bytes.toString('base64')}},at+1006)).status,200);
+   at+=1010;
+  }else{
+  s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='running',started_at=? WHERE id=?").run(at+1000,j.id);
+  s.db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(j.id,H(token),at+90000,route.route,route.provider,route.actual_model,route.connection_id,at+1001);
+  assert.equal((await finishHosted(s.env,{job_id:j.id,lease_token:token,state:'failed',error:'invalid_receipt'},at+1002)).status,200);
+  at+=100000;s.db.prepare('UPDATE hud_hosted_worker_contact SET observed_at=?').run(at);s.db.prepare('UPDATE hud_hosted_chat_presence SET updated_at=?').run(at);s.db.prepare('UPDATE hud_native_python_contact SET observed_at=?').run(at);
+  assert.equal((await maintainFailedArtifactRecovery(s.env,at,s.send)).saved,true,key);
+  }
+  assert.equal(await serviceCatalog(s.env.DB,PROJECT,1,at),null,'unreviewed page does not enter catalog');
+  assert.equal((await maintainSupervisorReviews(s.env,at+1)).state,'walter_review_queued');
+  const w=s.db.prepare("SELECT * FROM hud_cloud_workforce_jobs WHERE state='queued'").get();assert.match(w.id,key==='branding'?/^wr-gc-native-python-/:/^wr-service-recovery-/);
+  s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='running',started_at=? WHERE id=?").run(at+2,w.id);
+  s.db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(w.id,H(token),at+90000,qa.route,qa.provider,qa.actual_model,qa.connection_id,at+3);
+  assert.equal((await finishHosted(s.env,{job_id:w.id,lease_token:token,state:'complete',output:'ACCEPT\nSpecific service scope, deliverables and acceptance described.',provider:qa.provider,actual_model:qa.actual_model,requested_model:qa.route,tokens_input:150,tokens_output:15,cost_usd:0,request_id:'review-'+key},at+4)).status,200);
+  at+=10;
+ }
+ const {reconcileProjectActions,readProjectActions}=await import('../integrations/hud-cloud/project-actions.mjs');
+ await reconcileProjectActions(s.env.DB,at);
+ const checked=(await readProjectActions(s.env.DB,PROJECT,1)).find(a=>a.action==='service-catalog');assert.equal(checked.state,'verified');
+ const catalog=await serviceCatalog(s.env.DB,PROJECT,1,at);assert(catalog);assert.equal(checked.artifact_sha256,catalog.ref.sha256);assert.equal(catalog.ref.source_count,4);
+ const html=Buffer.from(catalog.bytes).toString('utf8');assert.match(html,/Explore our services/);assert.match(html,/Map the actual journey/);assert.match(html,/Diagnose before redesigning/);assert.match(html,/Define the visual system/);assert.match(html,/Choose the right channels/);
+ assert.equal(catalog.ref.sha256,H(html));assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage').get().n,5);
+ const ref=(await serviceCatalog(s.env.DB,PROJECT,1,at+1)).ref;assert.deepEqual(ref,catalog.ref);
+ const detail=(await readProjects(s.env.DB,new URLSearchParams({id:PROJECT}),at)).body;assert.deepEqual(detail.service_catalog,ref);
+ const file=await serviceCatalogFile(s.env.DB,PROJECT,ref.id,ref.sha256,at,true);assert.equal(file.status,200);assert.match(file.headers.get('Content-Disposition'),/^attachment/);assert.equal(H(Buffer.from(await file.arrayBuffer())),ref.sha256);
+ assert.equal(await serviceCatalogFile(s.env.DB,PROJECT,ref.id,'a'.repeat(64),at),null);
+ const pack=await projectDeliveryPacket(s.env.DB,PROJECT,1,at,false);assert.equal(pack.status,200);const bytes=Buffer.from(await pack.arrayBuffer());assert.ok(bytes.includes(Buffer.from('website/service-catalog.html')));assert.ok(verifyProjectPacket(bytes,detail));
+ const sources=['branding','advertising','experience','renovation'].map(key=>{const html=servicePageRecoveryRecipe('service-coverage-'+key+'-v1',SERVICE_RECOVERY_VERSION).text;return {key,sha256:H(html),html};});
+ assert.equal(renderServiceCatalog(sources),html);const unsafe=sources.map(e=>({...e}));unsafe[0].html=unsafe[0].html.replace('</body>','<script>bad()</script></body>');assert.equal(renderServiceCatalog(unsafe),null);
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET human_review='failed',reviewed_at=? WHERE id LIKE 'wr-service-recovery-%' AND task_id=(SELECT id FROM hud_project_failed_artifact_recoveries WHERE task_id='service-coverage-experience-v1')").run(at+2);
+ assert.equal(await serviceCatalog(s.env.DB,PROJECT,1,at+3),null,'withdrawn source approval invalidates old catalog reference');
+});
