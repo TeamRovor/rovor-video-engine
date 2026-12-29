@@ -309,3 +309,62 @@ test('project start page shows friendly actual file labels, never treats metadat
  assert.match(html,/href="employee\/gc-fixture.txt"/);
  assert.match(html,/<details><summary>Saved employee drafts<\/summary>/);
 });
+
+test('project checkpoints recognize existing independent reviews without implying publication or client sign-off',async()=>{
+ const f=fixture(),d=f.sqlite,source='a'.repeat(40),series=now-4000;
+ const {reconcileProjectActions,readProjectActions}=await import('../integrations/hud-cloud/project-actions.mjs');
+ const {validateClientFile}=await import('../integrations/hud-cloud/client-operations-next.mjs');
+ const {WEBSITE_PREVIEW_JOB,WEBSITE_PREVIEW_TASK,WEBSITE_PREVIEW_REPAIR_JOB,WEBSITE_PREVIEW_REPAIR_TASK}=await import('../integrations/hud-cloud/project-website-preview.mjs');
+ const actionDb={prepare(sql){const stmt=d.prepare(sql);let args=[];const x={read:/^\s*(?:SELECT|WITH)\b/i.test(sql),bind(...a){args=a;return x;},async first(){return stmt.get(...args)??null;},async all(){return {results:stmt.all(...args)};},async run(){return {meta:{changes:Number(stmt.run(...args).changes)}};}};return x;},
+  async batch(stmts){d.exec('BEGIN');try{const rows=[];for(const st of stmts)rows.push(await (st.read?st.all():st.run()));d.exec('COMMIT');return rows;}catch(e){d.exec('ROLLBACK');throw e;}}};
+ d.prepare('UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1').run();
+ d.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(source,series,now+100000);
+ const client=CLIENT_QUOTE_PROJECT,delivery='gc-biz-client-operations-delivery-v1',quote=CLIENT_QUOTE_JOB,web=WEBSITE_PREVIEW_REPAIR_JOB;
+ const form=headings=>headings.map(h=>'## '+h+'\n[Editable details] Confirm the relevant project requirements, supplied assets and agreed review before recording actual information. Keep real approvals blank.').join('\n\n');
+ const quoteText=form(['Client and project details','Scope and quote','Asset intake','Rights and permissions','Approval and revisions']);
+ const deliveryText=form(['Delivery checklist','File handoff','Acceptance and revisions','Rights and retention','Client sign-off']);
+ const webText=JSON.stringify({version:1,headline:'A clearer digital presence for your business',subheadline:'Bring your services and inquiries together in a focused website.',services:[{title:'Website pages',description:'Create an easy to read page around a clear customer action.'},{title:'Brand and content',description:'Organize approved copy and visual identity into a cohesive presentation.'},{title:'Customer inquiries',description:'Plan a straightforward contact and quote request flow around agreed scope.'}],cta:'Discuss your website',disclaimer:WEBSITE_COPY_DISCLAIMER});
+ const put=(id,task,employee,kind,projectId,text,provider,revision='v2',at=now-1000,error=null)=>{
+  const digest=hash(Buffer.from(text)),model='free-model';
+  d.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,actual_model,output,output_sha256,human_review,error_code)
+   VALUES(?,?,?,?,?,'Public task',?,?,?,?,?,'needs_review',?,?,?,'not_recorded',?)`).run(id,task,employee,kind,id,source,revision,at-1000,at-500,at,model,text,digest,error);
+  d.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,0)').run(id,digest,provider,provider+'/'+model,model,20,45,at,'receipt-'+id);
+  d.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(id,'e'.repeat(64),now+1000,provider+'/'+model,provider,model,'fixture',at-500);
+  if(projectId)d.prepare('INSERT INTO hud_project_assignment_links VALUES(?,?,?)').run(projectId,id,at-1000);
+  return digest;
+ };
+ const qsha=put(quote,'rovor-'+quote,'Gus','plan',client,quoteText,'groq');
+ const hsha=put(delivery,'rovor-'+delivery,'Jane','plan',client,deliveryText,'cloudflare-ai');
+ const originalSha=put(WEBSITE_PREVIEW_JOB,WEBSITE_PREVIEW_TASK,'Jane','plan',project,'Existing original public service copy, not structured JSON.','cloudflare-ai');
+ const wsha=put(web,WEBSITE_PREVIEW_REPAIR_TASK,'Jane','plan',project,webText,'cloudflare-ai',originalSha);
+ d.prepare(`INSERT INTO hud_project_revisions(id,revision,request_id,title,objective,next_action,priority,stage,milestones,artifact_id,artifact_sha256,updated_at)
+  VALUES(?,3,'client-action-fixture','Client Delivery Operations','Reusable client handoff','Private files','high','active','[]',?,?,?)`).run(client,delivery,hsha,now-1000);
+ const check=async at=>{
+  await reconcileProjectActions(actionDb,at,validateClientFile);
+  const [siteActions,clientActions]=await Promise.all([readProjectActions(actionDb,project,1),readProjectActions(actionDb,client,3)]);
+  return {site:siteActions.find(x=>x.action==='copy-review'),handoff:clientActions.find(x=>x.action==='handoff')};
+ };
+ assert.equal(await validateClientFile(actionDb,0,qsha,now),true);
+ assert.equal(await validateClientFile(actionDb,1,hsha,now),true);
+ let a=await check(now);assert.equal(a.site.state,'ready');assert.equal(a.handoff.state,'waiting_for_review');assert.match(a.handoff.next_action,/Walter’s independent review is still pending/);
+ const review='ACCEPT\nThe exact private reusable file is clear and usable.';
+ const wreview=put('wr-'+web,web,'Walter','checklist',null,review,'gemini',wsha,now-100,'walter_accepted');
+ const hreview=put('wr-'+delivery,delivery,'Walter','plan',null,review,'groq',hsha,now-100,'walter_accepted');
+ d.prepare('INSERT INTO hud_supervisor_reviews(reviewer_id,parent_job_id,parent_output_sha256,artifact_sha256,parent_provider,project_id,project_revision,series_approved_at,queued_at) VALUES(?,?,?,NULL,?,?,?,?,?)').run('wr-'+delivery,delivery,hsha,'cloudflare-ai',client,3,series,now-200);
+ a=await check(now+1);assert.equal(a.site.state,'verified');assert.match(a.site.next_action,/Publication remains separate/);
+ assert.equal(a.handoff.state,'verified');assert.match(a.handoff.next_action,/No client sharing or sign-off/);
+ assert.equal(d.prepare('SELECT human_review FROM hud_cloud_workforce_jobs WHERE id=?').get(web).human_review,'not_recorded');
+ assert.equal(d.prepare('SELECT human_review FROM hud_cloud_workforce_jobs WHERE id=?').get(delivery).human_review,'not_recorded');
+ assert.equal(d.prepare('SELECT COUNT(*) AS n FROM hud_cloud_workforce_jobs WHERE output_sha256 IN (?,?) AND employee=?').get(wreview,hreview,'Walter').n,2);
+ assert.equal(d.prepare('SELECT stage FROM hud_project_revisions WHERE id=? AND revision=3').get(client).stage,'active');
+ // An explicit rejection of Walter's review also removes the internal
+ // checkmark; no owner rejection becomes a publication or delivery result.
+ d.prepare("UPDATE hud_cloud_workforce_jobs SET human_review='failed',reviewed_at=? WHERE id=?").run(now+2,'wr-'+web);
+ a=await check(now+2);assert.notEqual(a.site.state,'verified');assert.equal(a.handoff.state,'verified');
+ d.prepare("UPDATE hud_cloud_workforce_jobs SET human_review='not_recorded',reviewed_at=NULL WHERE id=?").run('wr-'+web);
+ // Same-provider or missing claim cannot satisfy these checkpoints.
+ d.prepare('UPDATE hud_hosted_workforce_usage SET provider=?,requested_model=? WHERE job_id=?').run('cloudflare-ai','cloudflare-ai/free-model','wr-'+web);
+ d.prepare('UPDATE hud_hosted_workforce_claims SET provider=?,route=? WHERE job_id=?').run('cloudflare-ai','cloudflare-ai/free-model','wr-'+web);
+ d.prepare('DELETE FROM hud_hosted_workforce_claims WHERE job_id=?').run('wr-'+delivery);
+ a=await check(now+3);assert.notEqual(a.site.state,'verified');assert.equal(a.handoff.state,'waiting_for_review');
+});

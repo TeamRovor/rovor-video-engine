@@ -5,6 +5,7 @@ import {WEBSITE_PREVIEW_PROJECT as site, WEBSITE_PREVIEW_JOB as original,
  WEBSITE_PREVIEW_REPAIR_JOB as repair, projectWebsitePreviewReference} from './project-website-preview.mjs';
 import {CLIENT_QUOTE_PROJECT as client, CLIENT_QUOTE_JOB as intake,CLIENT_QUOTE_PATH,clientQuoteTemplateReference} from './client-quote-workbook.mjs';
 import {websiteQualityReference} from './website-copy-quality.mjs';
+import {projectReviewedBusinessFiles} from './supervisor.mjs';
 import {inspectProjectPacket} from './project-delivery-packet.mjs';
 
 const delivery='gc-biz-client-operations-delivery-v1';
@@ -71,7 +72,7 @@ async function evaluate(db,p,now,validateClient){
   const result=!review&&job(ref.job_id)?.human_review==='passed'
    ?outcome('blocked','Owner review already recorded. Verify independent evidence separately.')
    :review?.verified&&review.verdict==='walter_accepted'
-   ?outcome('waiting_for_review','Review the private draft before publication.',ref.sha256)
+   ?outcome('verified','Walter independently checked the private service copy. Publication remains separate.',ref.sha256)
    :review?.state==='needs_review'?outcome('blocked','Resolve the independent review or verify its receipt.'):pending(review);
   return [{...outcome('verified','Open the editable service page.',file.sha256),preview:ref.href},result,capability];
  }
@@ -87,9 +88,15 @@ async function evaluate(db,p,now,validateClient){
  if(!first)return [outcome('blocked','Restore the verified intake and workbook link.'),wait,media];
  if(p.revision<3)return [first,pending(job(b)),media];
  const file=packet.entries?.find(e=>e.kind==='derived_client_handoff'&&e.job_id===b&&e.output_sha256===p.artifact_sha256&&p.artifact_id===b);
- return [first,file&&await validateClient(db,1,file.output_sha256,now)
-  ?outcome('waiting_for_review','Review client/delivery-and-acceptance.md in the project ZIP before sharing.',file.sha256)
-  :outcome('blocked','Verify delivery fields and the authorized file digest.'),media];
+ if(!file||!await validateClient(db,1,file.output_sha256,now))return [first,outcome('blocked','Verify delivery fields and the authorized file digest.'),media];
+ // The editable private packet is not a real delivery or signed client
+ // acceptance. Only Walter's existing exact independent accepted document
+ // makes routine internal review complete; a pending review stays pending.
+ const reviewed=(await projectReviewedBusinessFiles(db,client,p.revision).catch(()=>[]))
+  .some(r=>r.id===b&&r.sha256===file.output_sha256&&r.verified===true);
+ return [first,reviewed
+  ?outcome('verified','Walter independently checked the editable delivery packet. No client sharing or sign-off is recorded.',file.sha256)
+  :outcome('waiting_for_review','Private delivery packet saved. Walter’s independent review is still pending.',file.sha256),media];
 }
 
 export async function reconcileProjectActions(db,now,validateClient){
