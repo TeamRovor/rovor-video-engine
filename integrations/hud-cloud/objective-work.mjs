@@ -1,4 +1,5 @@
-import {supervisorCorrectionJobSql,supervisorReviewJobSql,ownerArtifactRejectedSql} from './supervisor-policy.mjs';
+import {supervisorCorrectionJobSql,supervisorReviewJobSql,ownerArtifactRejectedSql,supervisorReviewProofSql,supervisorQualityFindingSql} from './supervisor-policy.mjs';
+import {walterVerdict} from './walter-review-format.mjs';
 import {recoveredTemplateFile} from './recovered-templates.mjs';
 import {RECOVERY_RECIPE_VERSION} from './recovered-template-recipes.mjs';
 import {objectiveDependencyAdmissionSql,objectiveDependencyProofSql} from './objective-dependencies.mjs';
@@ -277,6 +278,19 @@ export async function maintainObjectiveWork(env,now=Date.now(),backgroundLimit=H
  return unavailable?done('artifact_tool_unavailable'):capacity?done('project_link_capacity'):record(db,now,candidates.length?'already_attempted':'no_fresh_approved_objective',false,commit,z.approved_at);
 }
 
+// A valid file digest is not independent approval. Only Walter's exact
+// verified decision (and the absence of a deterministic quality finding)
+// authorizes an owner-facing completed stage.
+async function objectiveArtifactReview(db,job,sha){
+ const r=await db.prepare(`SELECT sr.reviewer_id,verdict.output,verdict.output_sha256,verdict.error_code,
+  CASE WHEN ${supervisorQualityFindingSql('sr')} THEN 1 ELSE 0 END AS quality_rejected
+  FROM hud_supervisor_reviews sr JOIN hud_cloud_workforce_jobs verdict ON verdict.id=sr.reviewer_id
+  JOIN hud_cloud_workforce_jobs parent ON parent.id=sr.parent_job_id AND parent.output_sha256=sr.parent_output_sha256
+  WHERE sr.parent_job_id=? AND sr.artifact_sha256=? AND ${supervisorReviewProofSql('sr')}
+  ORDER BY verdict.finished_at DESC LIMIT 1`).bind(job,sha).first();
+ if(!r||typeof r.output!=='string'||!(/^[a-f0-9]{64}$/).test(r.output_sha256||'')||await hash(r.output)!==r.output_sha256||walterVerdict(r.output)!==r.error_code)return {state:'pending'};
+ return {state:r.error_code==='walter_accepted'&&!r.quality_rejected?'accepted':'changes_requested',reviewer_id:r.reviewer_id,review_sha:r.output_sha256};
+}
 export async function objectiveWorkStatus(db,now=Date.now()){
  const clock=await db.prepare('SELECT observed_at,result_state FROM hud_project_objective_clock WHERE id=1').first();
  const row=await db.prepare(`SELECT a.job_id,a.objective,a.task_id,a.task_revision,a.queued_at,j.state,j.human_review,j.employee,j.title,
@@ -298,6 +312,24 @@ export async function objectiveWorkStatus(db,now=Date.now()){
    if(r.status===200&&value.job_id===row.job_id&&PYTHON_KINDS.includes(value.artifact_type)&&['submitted','running','failed','uncertain','complete'].includes(value.state)){
     const verified=value.state==='complete'&&row.positive===1&&value.inference_used===true&&value.cost_usd===0&&/^[a-f0-9]{64}$/.test(value.artifact_sha256||'')&&Number.isSafeInteger(value.artifact_bytes)&&value.artifact_bytes>0;
     artifact={artifact_type:value.artifact_type,artifact_state:value.state==='complete'&&!verified?'uncertain':value.state,artifact_verified:verified,...(verified?{artifact_sha256:value.artifact_sha256,artifact_bytes:value.artifact_bytes}:{})};
+    if(verified){
+     const decision=await objectiveArtifactReview(db,row.job_id,value.artifact_sha256);
+     artifact.artifact_review_state=decision.state;
+     if(decision.state==='changes_requested'){
+      // A single exact approved correction is a separate file; never use
+      // the old rejected digest as its download or completion evidence.
+      const corrected=await db.prepare(`SELECT n.id,n.job_id FROM hud_supervisor_corrections sc JOIN hud_native_python_requests n ON n.job_id=sc.job_id
+       WHERE sc.reviewer_id=? AND sc.review_sha256=? AND n.artifact_type=?`).bind(decision.reviewer_id,decision.review_sha,value.artifact_type).first();
+      if(corrected&&/^gc-native-python-[a-f0-9]{32}$/.test(corrected.job_id||'')&&corrected.id===corrected.job_id.slice('gc-native-python-'.length)){
+       const c=await readNativePython({DB:db},corrected.id,now),v=c.body;
+       if(c.status===200&&v.job_id===corrected.job_id&&v.state==='complete'&&v.artifact_type===value.artifact_type&&v.inference_used===true&&v.cost_usd===0&&/^[a-f0-9]{64}$/.test(v.artifact_sha256||'')&&Number.isSafeInteger(v.artifact_bytes)&&v.artifact_bytes>0){
+        const review=await objectiveArtifactReview(db,corrected.job_id,v.artifact_sha256);
+        artifact.artifact_review_state=review.state;
+        if(review.state==='accepted')artifact={...artifact,artifact_delivery_job_id:corrected.job_id,artifact_sha256:v.artifact_sha256,artifact_bytes:v.artifact_bytes};
+       }
+      }
+     }
+    }
    }
   }catch{}
   artifact??={artifact_state:'unknown',artifact_verified:false};

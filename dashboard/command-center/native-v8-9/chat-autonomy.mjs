@@ -141,7 +141,10 @@ function autonomyArtifact(data,now){
  if(!teamNames.has(employee)||typeof name!=='string')return null;
  const title=employee+' · '+liveWorkTitle(name);
  if(record.artifact_state==='complete'&&record.artifact_verified===true&&['csv','html','svg'].includes(record.artifact_type)&&/^[a-f0-9]{64}$/.test(record.artifact_sha256||'')&&Number.isSafeInteger(record.artifact_bytes)&&record.artifact_bytes>0&&record.artifact_bytes<=22000){
-  const path=id[1]+'/'+record.artifact_sha256;
+  if(record.artifact_review_state!=='accepted')return {state:record.artifact_review_state==='changes_requested'?'changes_requested':'review_pending',title};
+  const deliveryId=record.artifact_delivery_job_id===undefined?id:/^gc-native-python-([a-f0-9]{32})$/.exec(record.artifact_delivery_job_id||'');
+  if(!deliveryId)return null;
+  const path=deliveryId[1]+'/'+record.artifact_sha256;
   return {state:'complete',key:path,title,links:[{label:'Download '+title,href:'/api/hud/tools/python-file/'+path,compactAction:true},...(record.artifact_type==='html'?[{label:'Open private preview',href:'/api/hud/tools/python-preview/'+path}]:[])]};
  }
  return record.queued_at>=now-1800000&&['submitted','running','failed','uncertain','unknown'].includes(record.artifact_state)?{state:record.artifact_state,title}:null;
@@ -159,17 +162,19 @@ export function liveAutonomyReading(data,now=Date.now()){
  if(a.running_or_uncertain>0)return {state:'attention',title:'Work awaiting confirmation',detail:'Walter is reconciling the actual result.'};
  if(a.queued_jobs>0)return {state:'queued',title:'Ready for pickup',detail:queued?queued.employee+' · '+liveWorkTitle(queued.title):'An authorized assignment is saved.',...saved};
  if(result?.state==='complete')return {state:'complete',title:'Latest file ready',detail:result.title+' · No other assignment confirmed running.',result};
+ if(result?.state==='changes_requested')return {state:'attention',title:'Walter is handling revisions',detail:result.title+' · Not approved for delivery yet.'};
+ if(result?.state==='review_pending')return {state:'review',title:'Awaiting quality review',detail:result.title+' · File created; independent approval is still pending.'};
  if(result?.state==='submitted'||result?.state==='running')return {state:'running',title:'Finishing the file',detail:result.title+' · Waiting for the verified file.'};
  if(result?.state==='failed'||result?.state==='uncertain')return {state:'attention',title:'Internal correction needed',detail:result.title+' · No verified file yet.'};
  const check=data.objective_replenishment?.last_check||a.objective_replenishment?.last_check;
- return {state:'idle',title:'No assignment running',detail:recent(check?.observed_at,180000)&&['already_attempted','no_fresh_approved_objective'].includes(check.result_state)?'The existing backlog is exhausted. Walter must discover the next useful objective.':'The worker is connected. A new assignment has not yet been confirmed.'};
+ return {state:'idle',title:'No assignment running',detail:recent(check?.observed_at,180000)&&['already_attempted','no_fresh_approved_objective'].includes(check.result_state)?'No new approved assignment is ready. Walter is responsible for finding the next useful objective.':'The worker is connected. A new assignment has not yet been confirmed.'};
 }
 // A low-cost read-only companion to the existing scheduler. Old answers remain
 // saved as originally received; this card labels its current live read.
 export function mountAutonomyProgress(message,fetcher=fetch){
  const doc=message?.ownerDocument,log=message?.closest('#rvc-log');if(!doc||!log||log.lastElementChild!==message||message.querySelector('.rvc-autonomy-live'))return;
  const make=(tag,text='')=>{const x=doc.createElement(tag);x.textContent=text;return x};
- const card=make('section'),head=make('div'),mark=make('span','◉'),copy=make('div'),title=make('strong','Checking real work'),detail=make('small','Reading the current VPS workforce.'),check=make('button','Refresh status'),resultHost=make('div'),stagesHost=make('div');
+ const card=make('section'),head=make('div'),mark=make('span','◉'),copy=make('div'),title=make('strong','Checking work'),detail=make('small','Refreshing current assignments.'),check=make('button','Refresh status'),resultHost=make('div'),stagesHost=make('div');
  card.className='rvc-autonomy-live ask-step';card.setAttribute('role','status');card.style.cssText='display:grid!important;grid-template-columns:minmax(0,1fr);align-items:stretch;width:100%;max-width:100%;min-width:0;box-sizing:border-box;font:14px/1.45 system-ui';
  head.className='ask-step-head';copy.className='ask-step-copy';head.style.cssText='display:flex;align-items:center;gap:10px;min-width:0';mark.style.cssText='font-size:22px;color:#a6dbff;display:grid;place-items:center;width:38px;height:38px;flex:none;border-radius:12px;background:#a4d7ff12;border:1px solid #9cd8ff48';copy.style.cssText='display:grid;gap:3px;min-width:0';detail.style.cssText='color:#bdd2e4;overflow-wrap:anywhere;font-size:13px;letter-spacing:normal;text-transform:none';
  check.type='button';check.className='rvc-copy';check.hidden=true;check.style.minHeight='44px';copy.append(make('small','ROVOR · LIVE WORK'),title,detail);head.append(mark,copy);resultHost.hidden=true;stagesHost.hidden=true;card.append(head,stagesHost,resultHost,check);message.append(card);
@@ -180,14 +185,17 @@ export function mountAutonomyProgress(message,fetcher=fetch){
   try{const r=await fetcher('/api/hud/workforce/status',{method:'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(6000)}),v=r.ok?liveAutonomyReading(await r.json()):null;
    if(!v)throw Error('workforce_read_unconfirmed');if(!visible())return;
    card.dataset.state=v.state;title.textContent=v.title;detail.textContent=v.detail;mark.textContent=v.state==='running'?'▶':v.state==='queued'?'◷':v.state==='paused'?'■':v.state==='attention'?'!':v.state==='complete'?'✓':'◉';mark.style.color=v.state==='running'||v.state==='complete'?'#82e3c5':v.state==='attention'?'#ffd095':'#a6dbff';
-   const phase=v.state==='complete'?'complete':v.state==='queued'?'submitted':v.state==='running'?(v.title==='Finishing the file'?'verifying':'running'):'';
+   const phase=v.state==='complete'?'complete':v.state==='queued'?'submitted':v.state==='review'?'verifying':v.state==='running'?(v.title==='Finishing the file'?'verifying':'running'):'';
    if(phase!==lastPhase){lastPhase=phase;stagesHost.replaceChildren();stagesHost.hidden=true;if(phase){const grid=mountExecutionStages(doc,phase);if(grid){stagesHost.append(grid);stagesHost.hidden=false;}}}
+   if(!v.result&&lastSaved){lastSaved='';resultHost.hidden=true;resultHost.replaceChildren();}
    if(v.result&&lastSaved!==v.result.key){lastSaved=v.result.key;resultHost.hidden=false;resultHost.replaceChildren();const saved=v.result;void import('/ask-context.mjs').then(m=>{if(visible()&&lastSaved===saved.key)m.mountOwnerStatusCards(resultHost,'Latest private deliverable',false,saved.links,'files');}).catch(()=>{if(visible()&&lastSaved===saved.key){const link=make('a','Download verified file');link.href=saved.links[0].href;link.download='';resultHost.replaceChildren(link);}});}
    if(v.state==='paused'){check.hidden=false;return;}
-  }catch{if(visible()){title.textContent='Live status unconfirmed';detail.textContent='The original request is preserved.';}}
+  }catch{if(visible()){title.textContent='Live status unconfirmed';detail.textContent='The original request is preserved.';lastSaved='';resultHost.hidden=true;resultHost.replaceChildren();lastPhase='';stagesHost.hidden=true;stagesHost.replaceChildren();}}
   finally{busy=false;}
   attempts++;if(visible()&&attempts<15)timer=setTimeout(read,4000);else if(message.isConnected)check.hidden=false;
  }
+  const resume=()=>{if(!message.isConnected||log.lastElementChild!==message){doc.removeEventListener('visibilitychange',resume);doc.defaultView?.removeEventListener('pageshow',resume);clearTimeout(timer);return;}if(!doc.hidden){clearTimeout(timer);attempts=0;void read();}};
+ doc.addEventListener('visibilitychange',resume);doc.defaultView?.addEventListener('pageshow',resume);
  check.onclick=()=>{clearTimeout(timer);attempts=0;void read();};void read();
 }
 // Private exports reuse the authenticated project packet builder. Never cache bytes

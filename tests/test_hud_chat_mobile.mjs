@@ -1706,7 +1706,7 @@ test('owner workforce labels hide raw CSV rows and rank verified accepted delive
 test('autonomy live status never claims unconfirmed work and shows the real queued or running assignment',async()=>{
  const {liveAutonomyReading}=await import('../dashboard/command-center/native-v8-9/chat-autonomy.mjs');
  const now=Date.now(),data={source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,enabled:true,admission:{source:'read_only_private_D1',observed_at:now,queued_jobs:0,running_or_uncertain:0},hosted_presence:{source:'authenticated_private_hosted_policy',contact_fresh:true,last_contact_at:now},items:[],objective_replenishment:{last_check:{observed_at:now,result_state:'already_attempted'}}};
- assert.match(liveAutonomyReading(data,now).detail,/backlog is exhausted/);
+ assert.match(liveAutonomyReading(data,now).detail,/No new approved assignment is ready/);
  assert.equal(liveAutonomyReading({...data,enabled:false},now).state,'paused');
  assert.equal(liveAutonomyReading({...data,admission:{...data.admission,running_or_uncertain:1}},now).state,'attention');
  const q={...data,admission:{...data.admission,queued_jobs:1},items:[{employee:'Gus',state:'queued',title:'Create editable client agreement'}]};
@@ -1714,7 +1714,15 @@ test('autonomy live status never claims unconfirmed work and shows the real queu
  const a={...data,admission:{...data.admission,running_or_uncertain:1},items:[{employee:'Walter',state:'running',title:'Prepare operational change register'}]};
  assert.equal(liveAutonomyReading(a,now).state,'running');assert.match(liveAutonomyReading(a,now).detail,/Walter · operational change register/);
  const id='a'.repeat(32),sha='b'.repeat(64),job_id='gc-native-python-'+id;
- const complete={...data,items:[{id:job_id,employee:'Saul',title:'Create actual editable original social study',state:'needs_review'}],objective_replenishment:{last_assignment:{job_id,state:'needs_review',queued_at:now-2000,positive_zero_cost_receipt:true,artifact_state:'complete',artifact_verified:true,artifact_type:'svg',artifact_sha256:sha,artifact_bytes:872}}};
+ const complete={...data,items:[{id:job_id,employee:'Saul',title:'Create actual editable original social study',state:'needs_review'}],objective_replenishment:{last_assignment:{job_id,state:'needs_review',queued_at:now-2000,positive_zero_cost_receipt:true,artifact_state:'complete',artifact_verified:true,artifact_review_state:'accepted',artifact_type:'svg',artifact_sha256:sha,artifact_bytes:872}}};
+ const pending={...complete,objective_replenishment:{last_assignment:{...complete.objective_replenishment.last_assignment,artifact_review_state:'pending'}}};
+ assert.equal(liveAutonomyReading(pending,now).state,'review');assert.equal(liveAutonomyReading(pending,now).result,undefined);
+ const rejected={...complete,objective_replenishment:{last_assignment:{...complete.objective_replenishment.last_assignment,artifact_review_state:'changes_requested'}}};
+ assert.equal(liveAutonomyReading(rejected,now).state,'attention');assert.equal(liveAutonomyReading(rejected,now).result,undefined);
+ const missingReview={...complete,objective_replenishment:{last_assignment:{...complete.objective_replenishment.last_assignment,artifact_review_state:undefined}}};
+ assert.equal(liveAutonomyReading(missingReview,now).state,'review');assert.equal(liveAutonomyReading(missingReview,now).result,undefined);
+ const correctedId='e'.repeat(32),correctedSha='d'.repeat(64),correctedResult={...complete,objective_replenishment:{last_assignment:{...complete.objective_replenishment.last_assignment,artifact_delivery_job_id:'gc-native-python-'+correctedId,artifact_sha256:correctedSha}}};
+ assert.equal(liveAutonomyReading(correctedResult,now).result.links[0].href,'/api/hud/tools/python-file/'+correctedId+'/'+correctedSha);
  const file=liveAutonomyReading(complete,now);assert.equal(file.state,'complete');assert.match(file.detail,/Saul · original social study/);assert.equal(file.result.links[0].href,'/api/hud/tools/python-file/'+id+'/'+sha);
  const truncated={...complete,items:[],objective_replenishment:{last_assignment:{...complete.objective_replenishment.last_assignment,display_employee:'Saul',display_title:'Create actual editable original social study'}}};assert.equal(liveAutonomyReading(truncated,now).result.links[0].href,file.result.links[0].href);
  const old={...truncated,objective_replenishment:{last_assignment:{...truncated.objective_replenishment.last_assignment,queued_at:now-7200000}}};assert.equal(liveAutonomyReading(old,now).state,'complete');
@@ -1745,4 +1753,21 @@ test('ordinary team duty instructions never need a hosted model or ask the owner
  const {delegatedAutonomyIntent}=await import('../dashboard/command-center/native-v8-9/ask-context.mjs');
  for(const prompt of ['Everybody must be working','Everyone should stay busy','All employees need to work','All of them must be working at all times'])assert.equal(delegatedAutonomyIntent(prompt,[]),true,prompt);
  for(const prompt of ['Everybody must stop working','Should everybody be working?','Everybody must be working on a specific website instead of this'])assert.equal(delegatedAutonomyIntent(prompt,[]),false,prompt);
+});
+
+
+test('autonomy card resumes on mobile visibility return instead of remaining on Checking work',async()=>{
+ const {mountAutonomyProgress}=await import('../dashboard/command-center/native-v8-9/chat-autonomy.mjs');
+ const node=(tag)=>({tag,textContent:'',style:{},dataset:{},children:[],append(...items){this.children.push(...items)},replaceChildren(...items){this.children=items},setAttribute(){}});
+ const doc=new EventTarget();doc.hidden=true;doc.defaultView=new EventTarget();doc.createElement=node;
+ const message={...node('message'),ownerDocument:doc,isConnected:true,querySelector:()=>null};
+ const log={lastElementChild:message};message.closest=()=>log;
+ let calls=0;const status={source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,enabled:false,admission:{source:'read_only_private_D1',observed_at:Date.now(),queued_jobs:0,running_or_uncertain:0},items:[]};
+ mountAutonomyProgress(message,async()=>{calls++;return {ok:true,json:async()=>status}});
+ assert.equal(calls,0);assert.equal(message.children.length,1);
+ doc.hidden=false;doc.dispatchEvent(new Event('visibilitychange'));
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(calls,1);assert.equal(message.children[0].dataset.state,'paused');
+ message.isConnected=false;doc.dispatchEvent(new Event('visibilitychange'));doc.defaultView.dispatchEvent(new Event('pageshow'));
+ assert.equal(calls,1);
 });

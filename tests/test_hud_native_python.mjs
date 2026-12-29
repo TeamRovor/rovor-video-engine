@@ -420,7 +420,7 @@ test('approved background artifact goes through actual native tool, existing san
  const b=c.body.job;
  assert.equal((await finishNativePython(s.env,{job_id:b.job_id,lease_token:b.lease_token,result:{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,job_id:b.job_id,code_sha256:b.code_sha256,artifact_type:'csv',state:'complete',bytes:files.length,sha256:H(files),content_b64:files.toString('base64')}},NOW+7)).body.accepted,true);
  const r=await readNativePython(s.env,n.id,NOW+8);assert.equal(r.body.state,'complete');assert.equal(r.body.cost_usd,0);
- const status=(await objectiveWorkStatus(s.env.DB,NOW+8)).last_assignment;assert.equal(status.job_id,j.id);assert.equal(status.positive_zero_cost_receipt,true);assert.equal(status.artifact_state,'complete');assert.equal(status.artifact_verified,true);assert.equal(status.artifact_sha256,H(files));
+ const status=(await objectiveWorkStatus(s.env.DB,NOW+8)).last_assignment;assert.equal(status.job_id,j.id);assert.equal(status.positive_zero_cost_receipt,true);assert.equal(status.artifact_state,'complete');assert.equal(status.artifact_verified,true);assert.equal(status.artifact_review_state,'pending');assert.equal(status.artifact_sha256,H(files));
  const file=await nativePythonFile(s.env.DB,n.id,H(files));assert.deepEqual(Buffer.from(await file.arrayBuffer()),files);
  assert.equal((await projectPythonFiles(s.env.DB,PROJECT))[0].href,r.body.artifact_url);
  assert.equal((await maintainObjectiveWork(s.env,NOW+2000,24,s.send)).state,'already_attempted');
@@ -1093,7 +1093,7 @@ test('verified Cloudflare route can complete a static source companion without g
  assert.equal((await nativePythonFile(s.env.DB,q.body.task_id,H(b))).headers.get('X-ROVOR-Artifact-SHA256'),H(b));
 });
 
-for(const outcome of ['accepted','rejected_correction'])test('an active collateral goal discovers a distinct new visual after '+outcome,async()=>{
+for(const outcome of ['accepted','rejected_correction','accepted_correction'])test('an active collateral goal discovers a distinct new visual after '+outcome,async()=>{
  const {visualStudyCandidate,creativeStudyDesign}=await import('../integrations/hud-cloud/creative-study-opportunities.mjs');
  const s=artifactObjectiveFixture(),p='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1',milestones=JSON.stringify([{title:'Commercial and delivery collateral independently verified',done:false}]),cf={provider:'cloudflare-ai',route:'cloudflare-ai/@cf/zai-org/glm-4.7-flash',actual_model:'@cf/zai-org/glm-4.7-flash',connection_id:'cf-fixture'};
  s.db.prepare("INSERT INTO hud_project_revisions(id,revision,request_id,title,objective,next_action,priority,stage,milestones,updated_at) VALUES(?,1,?,'Creative Production Operations','Private project goal','Private next action','high','active',?,?)").run(p,p,milestones,NOW);
@@ -1134,10 +1134,11 @@ for(const outcome of ['accepted','rejected_correction'])test('an active collater
  const study=s.db.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE id=?').get(a.job_id);
  await complete(study,NOW+15,cf,visual('#d6b89c'));
  let nextSource=study,nextAt=NOW+25;
- if(outcome==='rejected_correction'){
+ if(outcome!=='accepted'){
   const detailed='The composition needs a clear focal hierarchy and deliberate alignment. Remove the extra editorial caption and guessed brand mark; retain the explicitly requested palette and dominant shape. Use the specified canvas format and negative space, crisp edges and layered depth, and make the main silhouette clearly distinct from the earlier visual. Keep every requested element legible.';
   assert(detailed.length>350&&detailed.length<=500);
   await accept(study,NOW+21,route,'ESCALATE\n'+detailed);
+  assert.equal((await objectiveWorkStatus(s.env.DB,NOW+24)).last_assignment.artifact_review_state,'changes_requested');
   assert.equal((await maintainSupervisorReviews(s.env,NOW+25)).state,'correction_queued');
   const corrected=s.db.prepare('SELECT j.* FROM hud_supervisor_corrections c JOIN hud_cloud_workforce_jobs j ON j.id=c.job_id JOIN hud_supervisor_reviews r ON r.reviewer_id=c.reviewer_id WHERE r.parent_job_id=?').get(study.id);assert(corrected);
   const repairBrief=JSON.parse(corrected.prompt).brief;
@@ -1145,8 +1146,12 @@ for(const outcome of ['accepted','rejected_correction'])test('an active collater
   assert(repairBrief.includes(JSON.parse(study.prompt).brief.split('Compose ')[1].split(' Use generous')[0]),'retain exact original composition, palette and canvas format');
   assert(!repairBrief.includes('not a retry or copy'),'remove contradictory first-pass boilerplate only');
   await complete(corrected,NOW+26,cf,visual('#495d72'));
-  await accept(corrected,NOW+32,route,'ESCALATE\nThe visual is technically complete but needs a distinct editorial direction.');nextSource=corrected;nextAt=NOW+36;
- }else await accept(study,NOW+21,route);
+  assert.equal((await objectiveWorkStatus(s.env.DB,NOW+31)).last_assignment.artifact_review_state,'pending');
+  await accept(corrected,NOW+32,route,outcome==='accepted_correction'?'ACCEPT\nThe corrected editorial visual is coherent and meets the original brief.':'ESCALATE\nThe visual is technically complete but needs a distinct editorial direction.');
+  const projected=(await objectiveWorkStatus(s.env.DB,NOW+35)).last_assignment;assert.equal(projected.artifact_review_state,outcome==='accepted_correction'?'accepted':'changes_requested');
+  if(outcome==='accepted_correction'){assert.equal(projected.artifact_delivery_job_id,corrected.id);assert.equal(projected.artifact_sha256,H(visual('#495d72')));}else assert.equal(projected.artifact_delivery_job_id,undefined);
+  nextSource=corrected;nextAt=NOW+36;
+ }else {await accept(study,NOW+21,route);assert.equal((await objectiveWorkStatus(s.env.DB,NOW+24)).last_assignment.artifact_review_state,'accepted');}
  assert.equal((await maintainObjectiveWork(s.env,nextAt,24,s.send)).queued,true);
  const second=s.db.prepare('SELECT * FROM hud_project_visual_studies WHERE source_job_id=?').get(nextSource.id);assert(second);assert.notEqual(second.design_key,a.design_key);assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_project_visual_studies').get().n,2);
  const duplicate=creativeStudyDesign(H('another'),new Set([a.design_key,second.design_key]));assert(duplicate);assert.notEqual(duplicate.key,a.design_key);
