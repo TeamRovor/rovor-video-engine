@@ -1511,9 +1511,9 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  filter.value='summary';
  const jobRows=make(doc,'div','rw-job-list'),jobMeta=make(doc,'p','rw-source'),inboxBoundary=make(doc,'p','rw-source');inboxBoundary.setAttribute('role','status');inboxBoundary.hidden=true;jobFeed.append(filter,jobMeta,jobRows,button(doc,'Open files',()=>navigate('files')));
  let lastTimeline=null;const paintedJobLists=new WeakMap();
- const files=views.get('files'),filePanel=group(doc,'PRIVATE OUTPUTS','Saved deliverables','Ready files and reviewed results first. Switch to All saved work to find earlier drafts.');
+ const files=views.get('files'),filePanel=group(doc,'PRIVATE OUTPUTS','Saved deliverables','Finished work first. Earlier drafts are under All saved work.');
  const fileFilters=make(doc,'div','rw-file-filter'),readyFiles=button(doc,'Ready to open',()=>setFileView('ready')),allFiles=button(doc,'All saved work',()=>setFileView('all'));readyFiles.setAttribute('aria-pressed','true');allFiles.setAttribute('aria-pressed','false');fileFilters.setAttribute('role','group');fileFilters.setAttribute('aria-label','Saved work view');fileFilters.append(readyFiles,allFiles);
- const fileSearch=make(doc,'input','rw-search');fileSearch.type='search';fileSearch.maxLength=80;fileSearch.placeholder='Search title, employee or job ID';fileSearch.setAttribute('aria-label','Search saved deliverables');
+ const fileSearch=make(doc,'input','rw-search');fileSearch.type='search';fileSearch.maxLength=80;fileSearch.placeholder='Search files';fileSearch.setAttribute('aria-label','Search saved deliverables');
  const fileMeta=make(doc,'p','rw-source'),fileRows=make(doc,'div','rw-file-list');fileMeta.setAttribute('role','status');
  const fileNav=make(doc,'div','rw-actions'),previousFilePage=button(doc,'Previous',()=>{if(fileStack.length>1){fileStack.pop();void loadFiles();}}),nextFilePage=button(doc,'Next',()=>{if(filePage?.next){fileStack.push(filePage.next);void loadFiles();}}),refreshFiles=button(doc,'Refresh',()=>{fileStack=[null];void loadFiles();});
  fileNav.append(previousFilePage,nextFilePage,refreshFiles);previousFilePage.disabled=true;nextFilePage.disabled=true;
@@ -1700,7 +1700,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   const entries=rows.map(f=>{
    const row=make(doc,'article','rw-file-row');row.dataset.fileId=f.id;
    const fileIcon=make(doc,'span','rw-file-icon');fileIcon.append(icon(doc,'M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6'));
-   const name=make(doc,'div','rw-file-name');name.append(make(doc,'strong','',f.title),make(doc,'small','',f.employee+' · '+f.status+' · '+time(f.at)+' · '+f.bytes.toLocaleString()+' B'));
+   const name=make(doc,'div','rw-file-name');name.append(make(doc,'strong','',f.title),make(doc,'small','',f.employee+' · '+(f.terminal||f.portfolio?'Ready':f.status)+' · '+time(f.at)));
    const actions=make(doc,'div','rw-file-actions'),open=f.previewHref?linked(doc,'Preview',f.previewHref,'rw-button'):button(doc,'Preview',()=>void openPreview(f,open)),download=linked(doc,'Download',f.href,'rw-button rw-primary');
    open.dataset.fileAction='preview';if(f.previewHref){open.target='_blank';open.rel='noopener noreferrer';}else open.disabled=typeof readArtifact!=='function';bindMotionPreview(open,f.terminal&&f.title);download.dataset.fileAction='download';download.download=f.edition?'rovor-studio-motion-portfolio.html':f.portfolio?'rovor-original-studio-portfolio.html':'';actions.append(open,download);row.append(fileIcon,name,actions);return row;
   });

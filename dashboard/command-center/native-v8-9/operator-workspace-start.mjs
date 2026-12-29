@@ -338,6 +338,18 @@ function organizeWorkspace(host){
     const action=document.createElement('button');action.type='button';action.className='rw-button rw-primary';action.textContent='Watch saved videos';action.onclick=watch;creative.prepend(action);
    }
    const feature=document.createElement('button');feature.type='button';feature.className='rw-button';feature.textContent='Watch saved videos';feature.onclick=()=>choose(0);outputs.insertBefore(feature,outputs.querySelector('.rw-file-filter'));
+   const list=outputs.querySelector('.rw-file-list');
+   if(list){
+    const more=document.createElement('button');more.type='button';more.className='rw-button desk-more';list.after(more);
+    let limit=6;
+    const render=()=>{
+     const rows=[...list.querySelectorAll(':scope > .rw-file-row')];
+     rows.forEach((row,i)=>row.classList.toggle('rv-result-older',i>=limit&&!row.contains(document.activeElement)));
+     more.hidden=rows.length<=6;more.textContent=limit>=rows.length?'Show latest six':'Show '+Math.min(6,rows.length-limit)+' more';
+    };
+    more.onclick=()=>{limit=limit>=list.querySelectorAll(':scope > .rw-file-row').length?6:limit+6;render()};
+    new MutationObserver(()=>{limit=6;render()}).observe(list,{childList:true});render();
+   }
    const draft=notes.querySelector('.rw-owner-create');
    if(draft)new MutationObserver(()=>{if(!files.hidden&&draft.open)choose(3)}).observe(draft,{attributes:true,attributeFilter:['open']});
    const ownerPreview=[...notes.children].find(e=>e.querySelector(':scope > h2')?.textContent==='Document preview');

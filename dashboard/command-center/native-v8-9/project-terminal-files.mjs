@@ -176,7 +176,7 @@ export function mountMotionGallery(doc,{load}){
  const cards=el('div','rv-gallery-grid'),status=el('p','rw-muted','Select Videos to load saved clips.');status.setAttribute('role','status');
  const retry=el('button','rw-button','Refresh videos');retry.type='button';retry.hidden=true;retry.onclick=()=>void refresh(true);
  const style=el('style');style.textContent=`
- .rv-gallery{min-width:0}.rv-gallery h2{font-size:clamp(22px,6vw,30px);letter-spacing:-.04em}.rv-gallery-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:16px;margin:16px 0}
+  .rv-result-older{display:none!important}.rv-gallery{min-width:0}.rv-gallery h2{font-size:clamp(22px,6vw,30px);letter-spacing:-.04em}.rv-gallery-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:16px;margin:16px 0}
  .rv-card{min-width:0;overflow:hidden;border:1px solid #b1d9fe28;border-radius:20px;background:#101d2d;box-shadow:0 9px 26px #0002}
  .rv-visual{display:block;position:relative;aspect-ratio:1.4;background:#0a111c;overflow:hidden;color:white;text-decoration:none}
  .rv-visual img{width:100%;height:100%;object-fit:cover;display:block}

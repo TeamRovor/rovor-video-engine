@@ -570,8 +570,8 @@ async function main(){
     assert(await evaluate('return [...document.querySelectorAll(".rw-job-usage")].some(x=>x.textContent.includes("groq")&&x.textContent.includes("$0"))'));
     assert.equal(await evaluate('return document.querySelector(".rw-priority-status").textContent'),"STOP active");
     assert.equal(await evaluate('return document.querySelectorAll(".rw-quick").length'),7);
-    if(width===390){assert(await evaluate('const b=[...document.querySelectorAll(".rw-quick")].find(x=>x.querySelector("strong")?.textContent==="Files");return b.getBoundingClientRect().bottom<innerHeight-65&&document.querySelector(".rw-home-controls").getBoundingClientRect().bottom<innerHeight-65'),'phone can see Files and workforce controls before scrolling');}
-    if(width===320){for(const [label,view] of [['Projects','projects'],['Files','files']]){await evaluate(`const b=[...document.querySelectorAll(".rw-quick")].find(x=>x.querySelector("strong")?.textContent===${JSON.stringify(label)});b.click();return true`);assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),view);await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("overview");return true');}}
+    if(width===390){assert(await evaluate('const b=[...document.querySelectorAll(".rw-quick")].find(x=>x.querySelector("strong")?.textContent==="Videos");return b.getBoundingClientRect().bottom<innerHeight-65&&document.querySelector(".rw-home-controls").getBoundingClientRect().bottom<innerHeight-65'),'phone can see Videos and workforce controls before scrolling');}
+    if(width===320){for(const [label,view] of [['Projects','projects'],['Videos','files'],['View results','files']]){await evaluate(`const b=[...document.querySelectorAll(".rw-quick")].find(x=>x.querySelector("strong")?.textContent===${JSON.stringify(label)});b.click();return true`);assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),view);await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("overview");return true');}}
     const visibleNav=await evaluate('return [...document.querySelectorAll(".rw-nav-button")].filter(b=>b.getClientRects().length).map(b=>b.dataset.nav)');
     if(mobile){assert.deepEqual(visibleNav,['overview','ai','work','network','system']);assert(await evaluate('return document.querySelector("[data-nav=ai] .rw-nav-mobile-label").getClientRects().length>0'));}
     else assert.equal(visibleNav.length,11);
@@ -1371,6 +1371,9 @@ async function main(){
     await evaluate('document.querySelector(".rw-motion-close").click();[...document.querySelectorAll("[data-view-section=files] .desk-switch button")].find(b=>b.textContent==="Results").click();return true');
     await waitFor(()=>evaluate('return document.querySelectorAll(".rw-file-row[data-file-id]").length===24'),'ready artifact index');
     assert(await evaluate('return [...document.querySelectorAll(".rw-file-row[data-file-id]")].every(r=>!r.textContent.includes("Saved draft"))&&document.querySelector(".rw-file-filter [aria-pressed=true]").textContent==="Ready to open"'));
+    assert.equal(await evaluate('return [...document.querySelectorAll(".rw-file-row[data-file-id]")].filter(r=>r.getClientRects().length).length'),6,'compact Results opens with six visible files');
+    await evaluate('[...document.querySelectorAll("[data-view-section=files] button")].find(b=>b.textContent==="Show 6 more").click();return true');
+    assert.equal(await evaluate('return [...document.querySelectorAll(".rw-file-row[data-file-id]")].filter(r=>r.getClientRects().length).length'),12,'owner can reveal more results');
     await evaluate('[...document.querySelectorAll(".rw-file-filter button")].find(b=>b.textContent==="All saved work").click();return true');
     await waitFor(()=>evaluate('return document.querySelector(".rw-file-row[data-file-id]")?.textContent.includes("Review a scoped change")'),'all saved work retains original draft');
     assert(await evaluate('return document.querySelector(".rw-file-row[data-file-id]").textContent.includes("Review a scoped change")'));
@@ -1391,13 +1394,14 @@ async function main(){
       await waitFor(()=>evaluate('return document.querySelector(".rw-owner-documents").textContent.includes("No private text files saved")'),'fixture copy removed');
       assert.equal(fixtureOwnerDocs.size,0);
     }
-    await evaluate('[...document.querySelectorAll(".rw [data-view-section=files] button")].find(x=>x.textContent==="Close preview").click();return true');
+    await evaluate('[...document.querySelectorAll("[data-view-section=files] .desk-switch button")].find(b=>b.textContent==="Results").click();[...document.querySelectorAll(".rw [data-view-section=files] button")].find(x=>x.textContent==="Close preview").click();return true');
     await evaluate('const b=[...document.querySelectorAll(".rw [data-view-section=files] button")].find(x=>x.textContent==="Next");b.click();return true');
     await waitFor(()=>evaluate('return document.querySelectorAll(".rw-file-row[data-file-id]").length===1 && document.querySelector(".rw-file-row[data-file-id]").textContent.includes("Older project 23")'),'keyset next page');
     await evaluate('const field=document.querySelector(".rw-search");field.value="Hank";field.dispatchEvent(new Event("input",{bubbles:true}));return true');
     await waitFor(()=>evaluate('return document.querySelector(".rw-file-list").textContent.includes("No matching deliverables")'),'server no match');
     await evaluate('const field=document.querySelector(".rw-search");field.value="Mike";field.dispatchEvent(new Event("input",{bubbles:true}));return true');
     await waitFor(()=>evaluate('return document.querySelectorAll(".rw-file-row[data-file-id]").length===1 && document.querySelector(".rw-file-row[data-file-id]").textContent.includes("Mike")'),'server employee search');
+    await evaluate('[...document.querySelectorAll("[data-view-section=files] .desk-switch button")].find(b=>b.textContent==="Notes").click();return true');
     await waitFor(()=>evaluate('return !document.querySelector("[aria-label=\'Choose private text document\']").closest("form").hidden'),'owner document library ready');
     const privateText='Private original '+width+' <script>inert</script> 🎬',privateName='Notes-'+width+'.md';
     await evaluate('const f=document.querySelector("[aria-label=\'Choose private text document\']");const dt=new DataTransfer();dt.items.add(new File(['+JSON.stringify(privateText)+'],'+JSON.stringify(privateName)+',{type:"text/plain"}));f.files=dt.files;f.dispatchEvent(new Event("change",{bubbles:true}));return true');
