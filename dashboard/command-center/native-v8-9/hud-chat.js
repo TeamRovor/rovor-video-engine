@@ -67,7 +67,6 @@
     const match=provider==='bazaarlink'?['bazaarlink','BazaarLink']:PROVIDERS.find(([key])=>key===provider);
     return match?match[1]+' · Mac-advertised chat routes':'Other eligible routes (provider unverified)';
   }
-  // Retry only confirmed pre-enqueue rejection, never an ambiguous send.
   async function submitChatIntake(payload,signal,recoverSession=null,fetcher=fetch){
     const body=JSON.stringify(payload);
     const post=async()=>{
@@ -615,9 +614,6 @@
       if(category==='reason')points+=(reasoning?10:0)+(/120b|70b/.test(value)?3:0)+(/gemini|nemotron/.test(value)?3:0);
       if(category==='speed')points+=(compact?8:0)+(provider==='groq'?4:0);
       if(category==='creative')points+=(language?7:0)+(/gemma|gemini|mistral/.test(value)?4:0)+(specialist?-4:0);
-      // Default conversation needs a responsive model, not cumulative
-      // reasoning+language bonuses for a slow reasoning model. Explicit
-      // complex work is still scored separately above.
       if(category==='general')points+=(reasoning||language?4:0)+(compact?2:0)+(provider==='groq'?2:0);
       const advisory=hosted&&Object.hasOwn(HOSTED_ROUTE_ADVICE,id)?HOSTED_ROUTE_ADVICE[id]:null;
       if(advisory?.primary.includes(category))points+=4;
@@ -625,15 +621,12 @@
       if(!hosted&&value.startsWith('rovor-'))points+=2;
       const evidence=localEvidence(id);
       if(evidence){
-        // Modest reliability tiebreaker only after >=3 real completion receipts.
-        // No synthetic accuracy, tokens, price or quota scores.
         points+=Math.round(3*(evidence.ok-evidence.failed)/(evidence.ok+evidence.failed));
       }
       return points;
     };
     const scores=new Map(routes.map(id=>[id,score(id)]));
     const sorted=[...routes].sort((a,b)=>scores.get(b)-scores.get(a)||a.localeCompare(b));
-    // Verified speed breaks equal-fit automatic ties; unknowns keep their slots.
     if(hosted&&!manual&&!named.length&&['speed','general'].includes(category)){
       const latency=new Map(sorted.map(id=>[id,hostedLatency(id)]));
       for(const score of new Set(scores.values())){
@@ -2250,6 +2243,7 @@
   return null;
  }
     function evolutionCommand(text){
+      if(/^(?:everybody|everyone|all of them|(?:all|each|every) (?:employees?|workers?)) (?:must|should|needs? to|have to) (?:be |keep |stay )?(?:work(?:ing)?|busy)(?: now| at all times)?[.! ]*$/i.test(text.trim()))return 'work';
       if(/^\s*(?:are you (?:still |actually |currently )?working|what are you working on|is the workforce working)[.!? ]*$/i.test(text))return 'work';
       if(/^\s*get to it[.!]*$/i.test(text)&&naturalEvolutionIntent(previousSourceUser(history)))return 'work';
       if(!naturalEvolutionIntent(text))return null;
@@ -2528,18 +2522,15 @@
           let recoverSession=null;
           if(reviewHost){
             payload.context=false;payload.confirm_send='selected_hosted_provider_v1';
-            // The guarded intake independently verifies current admission,
-            // STOP and selected route. Submit directly; only a definitive
-            // pre-enqueue rejection can reconnect the same immutable body.
-            const refreshSelectedRoute=async()=>{
+              const refreshSelectedRoute=async()=>{
               const start=await fetch('/api/hud/chat/ready',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:'{}',signal});
               if(start.status===401||start.status===403)throw Error('signed_in_browser_required');
               if(!start.ok)throw Error('omniroute_offline');
               let available=await start.json().catch(()=>({}));
-              for(let i=0;i<24&&!currentHostedProof(available,target);i++){
+              for(let i=0;i<6&&!currentHostedProof(available,target);i++){
                 if(available.stopped)throw Error('workforce_stopped');
-                renderText(bubble,'Connecting to selected hosted model. Nothing sent yet.');
-                await new Promise(done=>setTimeout(done,1500));if(signal.aborted)throw Error('stopped_waiting');
+                renderText(bubble,'Checking the available free model. Your message is safe.');
+                await new Promise(done=>setTimeout(done,1000));if(signal.aborted)throw Error('stopped_waiting');
                 const q=await fetch('/api/hud/chat/models',{credentials:'same-origin',cache:'no-store',signal});
                 if(!q.ok)throw Error('omniroute_offline');available=await q.json();
               }
@@ -2668,8 +2659,6 @@
         painter.cancel();
         paintChatLog(log,()=>renderText(bubble,message));bubble.parentElement.className='rvc-msg rvc-err';
         stateLabel.textContent='NO COMPLETION CONFIRMED · '+message;
-        // Keep failures in local conversation history, but never send their
-        // text to the next model as if it were an assistant answer.
         const failed={role:'assistant',content:message,platform,model:target,receipt:pendingJob?.id||savedPending?.receipt||null,
           outcome:savedPending&&!terminalReceipt&&!cancelConfirmed?'pending':'failed',...(reviewHost&&!plan.vision&&terminalReceipt&&e.message==='chat_rate_limited'&&!cancelConfirmed&&hostedJobId(pendingJob?.id)?{retryable_reason:'chat_rate_limited'}:{}),recordedAt:Date.now()};
         if(savedPending)Object.assign(savedPending,failed);else history.push(failed);save();

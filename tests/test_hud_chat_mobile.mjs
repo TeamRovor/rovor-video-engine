@@ -1740,3 +1740,9 @@ test('execution stages advance only on confirmed workflow phases',async()=>{
  assert.deepEqual(states('complete'),['done','done','done','done']);
  for(const phase of ['idle','failed','uncertain','expired'])assert.deepEqual(states(phase),[]);
 });
+
+test('ordinary team duty instructions never need a hosted model or ask the owner for jobs',async()=>{
+ const {delegatedAutonomyIntent}=await import('../dashboard/command-center/native-v8-9/ask-context.mjs');
+ for(const prompt of ['Everybody must be working','Everyone should stay busy','All employees need to work','All of them must be working at all times'])assert.equal(delegatedAutonomyIntent(prompt,[]),true,prompt);
+ for(const prompt of ['Everybody must stop working','Should everybody be working?','Everybody must be working on a specific website instead of this'])assert.equal(delegatedAutonomyIntent(prompt,[]),false,prompt);
+});
