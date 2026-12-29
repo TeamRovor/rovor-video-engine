@@ -1,3 +1,4 @@
+import {serviceCatalog} from './project-service-catalog.mjs';
 import {clientMediaWorkbook,CLIENT_MEDIA_WORKBOOK_PATH,CLIENT_MEDIA_WORKBOOK_KIND} from './client-media-workbook.mjs';
 import {storedZip as zip} from './stored-zip.mjs';
 import {archivedObjectiveLinkSql} from './project-link-capacity.mjs';
@@ -279,6 +280,9 @@ async function buildPacket(db,projectId,revision,now,includeOwnerDocuments,inspe
      artifact_sha256:r.artifact_sha256,code_sha256:r.code_sha256,...(r.corrected===1?{original_code_sha256:r.prior_code_sha256,correction:nativeCorrectionLabel(r.artifact_type,call.arguments.code,r.source_task_id)}:{}),tool_call_sha256:r.output_sha256,
      hosted_receipt:{provider:r.provider,model:r.actual_model,tokens_input:r.tokens_input,tokens_output:r.tokens_output,cost_usd:0,finished_at:r.job_finished_at}}))
     omit('python',r.id,'packet_byte_limit');
+  }
+  if(!inspect&&projectId===ROVOR){const catalog=await serviceCatalog(db,projectId,revision,now);
+   if(catalog&&catalog.ref.source_refs.every(s=>entries.some(e=>e.sha256===s.sha256&&['project_python_artifact','project_recovered_template'].includes(e.kind)))&&!await add('website/service-catalog.html',catalog.bytes,{kind:'reviewed_service_catalog',source_count:catalog.ref.source_count,sources:catalog.ref.source_refs,rendering:'verified_service_catalog_v1'}))omit('website','service-catalog','packet_byte_limit');
   }
   // The workbook is included only when all five immutable source members
   // are actually present in this same packet. The plain source files remain.

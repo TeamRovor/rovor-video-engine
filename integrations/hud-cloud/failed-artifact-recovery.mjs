@@ -290,7 +290,7 @@ export async function failedArtifactRecoveryFile(db,id,sha,preview=false){
 }
 // Recovered page review belongs to the exact recovered bytes, not to
 // either rejected producer receipt. Owner approval remains separate.
-async function recoveredServiceReview(db,r,recipe){
+export async function recoveredServiceReview(db,r,recipe){
  if(!servicePageRecoveryRecipe(r.task_id,r.recipe_version))return null;
  const row=await db.prepare(`SELECT w.state,w.error_code,w.output,w.output_sha256,w.prompt,j.prompt original_prompt,w.finished_at,
  CASE WHEN EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u JOIN hud_hosted_workforce_claims c ON c.job_id=u.job_id AND c.provider=u.provider AND c.route=u.requested_model AND c.actual_model=u.actual_model AND c.authorized_at BETWEEN 1 AND u.recorded_at

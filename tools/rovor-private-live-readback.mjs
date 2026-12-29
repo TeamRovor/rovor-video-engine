@@ -1,3 +1,4 @@
+import {renderServiceCatalog} from '../integrations/hud-cloud/project-service-catalog.mjs';
 import {buildClientMediaWorkbook,CLIENT_MEDIA_WORKBOOK_PATH,CLIENT_MEDIA_WORKBOOK_KIND} from '../integrations/hud-cloud/client-media-workbook.mjs';
 import {recoveredTemplate} from '../integrations/hud-cloud/recovered-template-recipes.mjs';
 import {failedArtifactRecipe} from '../integrations/hud-cloud/failed-artifact-recovery.mjs';
@@ -45,7 +46,7 @@ export function verifyProjectPacket(bytes,detail){
   const size=bytes.readUInt32LE(off+18),n=bytes.readUInt16LE(off+26),extra=bytes.readUInt16LE(off+28),start=off+30+n+extra;
   if(size!==bytes.readUInt32LE(off+22)||n<1||n>200||extra!==0||start+size>bytes.length)return fail();
   const name=bytes.subarray(off+30,off+30+n).toString('utf8');
-  if(!/^(?:README\.txt|MANIFEST\.json|START-HERE\.html|PROJECT-BRIEF\.txt|website\/(?:social-content|services|services-repaired)\.html|client\/(?:quote-and-asset-intake\.xlsx|media-handoff-workbook\.xlsx|delivery-and-acceptance\.md)|employee\/[a-z0-9-]{1,150}\.txt|terminal\/[a-f0-9]{32}\.zip|python\/[a-f0-9]{32}\.(?:csv|html|svg)|recovered\/[a-f0-9]{32}\.(?:csv|html)|creative\/(?:video-shot-continuity|moho-rig-handoff|blender-scene-manifest)\.csv|portfolio\/motion-edition-[a-f0-9]{32}\.html)$/.test(name)||members.has(name))return fail();
+  if(!/^(?:README\.txt|MANIFEST\.json|START-HERE\.html|PROJECT-BRIEF\.txt|website\/(?:social-content|services|services-repaired|service-catalog)\.html|client\/(?:quote-and-asset-intake\.xlsx|media-handoff-workbook\.xlsx|delivery-and-acceptance\.md)|employee\/[a-z0-9-]{1,150}\.txt|terminal\/[a-f0-9]{32}\.zip|python\/[a-f0-9]{32}\.(?:csv|html|svg)|recovered\/[a-f0-9]{32}\.(?:csv|html)|creative\/(?:video-shot-continuity|moho-rig-handoff|blender-scene-manifest)\.csv|portfolio\/motion-edition-[a-f0-9]{32}\.html)$/.test(name)||members.has(name))return fail();
   members.set(name,bytes.subarray(start,start+size));off=start+size;
  }
  if(off+4>bytes.length||bytes.readUInt32LE(off)!==0x02014b50||!members.has('README.txt')||!members.has('PROJECT-BRIEF.txt')||!members.has('MANIFEST.json'))return fail();
@@ -67,7 +68,7 @@ export function verifyProjectPacket(bytes,detail){
    if(!['csv','html','svg'].includes(entry.artifact_type)||entry.path!=='python/'+entry.task_id+'.'+entry.artifact_type||entry.job_id!=='gc-native-python-'+entry.task_id||entry.artifact_sha256!==entry.sha256||entry.hosted_receipt?.cost_usd!==0||!num(entry.hosted_receipt.tokens_input)||entry.hosted_receipt.tokens_input<1||!num(entry.hosted_receipt.tokens_output)||entry.hosted_receipt.tokens_output<1||!detail.python_files?.some(t=>t.id===entry.task_id&&t.artifact_sha256===entry.sha256&&t.bytes===entry.bytes&&t.artifact_type===entry.artifact_type))return fail();python++;
    if(entry.task_id===BUSINESS_LANDING_ID&&entry.artifact_type==='html')landingPage=true;
   }else if(entry.kind==='project_recovered_template'){
-   const recipe=recoveredTemplate(entry.task_id)||failedArtifactRecipe(entry.task_id);
+   const recipe=recoveredTemplate(entry.task_id)||failedArtifactRecipe(entry.task_id,entry.recipe_version);
    if(!recipe||entry.recipe_version!==recipe.recipe_version||entry.inference_used!==false||entry.path!=='recovered/'+entry.recovery_id+'.'+(recipe.artifact_type==='html'?'html':'csv')||entry.artifact_sha256!==entry.sha256||!b.equals(Buffer.from(recipe.text))||!detail.recovered_files?.some(t=>t.id===entry.recovery_id&&t.sha256===entry.sha256&&t.bytes===entry.bytes&&t.task_id===entry.task_id&&t.recipe_version===entry.recipe_version))return fail();recovered++;
   }else if(entry.kind==='project_creative_worksheet'){
    const spec=creativeWorksheetSpec(entry.task_id),ref=detail.creative_worksheets?.find(f=>f.id===entry.job_id&&f.sha256===entry.sha256),source=members.get('employee/'+entry.job_id+'.txt');
@@ -75,6 +76,11 @@ export function verifyProjectPacket(bytes,detail){
    if(entry.mode==='reviewed_csv'&&(!source||createHash('sha256').update(source).digest('hex')!==entry.source_sha256))return fail();
    const derived=createCreativeWorksheet(entry.task_id,source?.toString('utf8'),entry.mode==='reviewed_csv');
    if(!derived||derived.mode!==entry.mode||!b.equals(Buffer.from(derived.content)))return fail();creativeWorksheets++;
+  }else if(entry.kind==='reviewed_service_catalog'){
+   const c=detail.service_catalog,refs=entry.sources;
+   if(!c||entry.path!=='website/service-catalog.html'||entry.rendering!=='verified_service_catalog_v1'||entry.source_count!==4||c.source_count!==4||c.sha256!==entry.sha256||c.bytes!==entry.bytes||c.revision!==detail.project.revision||!Array.isArray(refs)||refs.length!==4||JSON.stringify(refs)!==JSON.stringify(c.source_refs))return fail();
+   const sources=refs.map(r=>{const e=manifest.entries.find(x=>x.sha256===r.sha256&&['project_python_artifact','project_recovered_template'].includes(x.kind));return e&&{key:r.key,sha256:r.sha256,html:members.get(e.path)?.toString('utf8')};});
+   if(sources.some(s=>!s)||!b.equals(Buffer.from(renderServiceCatalog(sources)||'')))return fail();
   }else if(entry.kind==='project_motion_portfolio'){
    const m=detail.motion_portfolio;
    if(!m||entry.edition_id!==m.id||entry.path!=='portfolio/'+m.id+'.html'||entry.artifact_sha256!==entry.sha256||entry.sha256!==m.sha256||entry.bytes!==m.bytes||entry.copy_sha256!==m.copy_sha256||entry.review_sha256!==m.review_sha256||JSON.stringify(entry.source_refs)!==JSON.stringify(m.source_refs)||entry.inference_used!==false||m.inference_used!==false)return fail();motionPortfolios++;

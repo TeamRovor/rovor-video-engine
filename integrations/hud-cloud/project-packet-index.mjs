@@ -1,6 +1,6 @@
 // A private offline table of contents. Only actual packaged members are links.
 // Titles are data, never markup or executable code. No network or scripts.
-const safePath=/^(?:PROJECT-BRIEF\.txt|website\/(?:social-content|services|services-repaired)\.html|client\/(?:quote-and-asset-intake\.xlsx|media-handoff-workbook\.xlsx|delivery-and-acceptance\.md)|employee\/[a-z0-9-]{1,150}\.txt|terminal\/[a-f0-9]{32}\.zip|python\/[a-f0-9]{32}\.(?:csv|html|svg)|recovered\/[a-f0-9]{32}\.(?:csv|html)|portfolio\/motion-edition-[a-f0-9]{32}\.html|creative\/(?:video-shot-continuity|moho-rig-handoff|blender-scene-manifest)\.csv|documents\/[a-f0-9-]{36}\.(?:txt|md|json))$/;
+const safePath=/^(?:PROJECT-BRIEF\.txt|website\/(?:social-content|services|services-repaired|service-catalog)\.html|client\/(?:quote-and-asset-intake\.xlsx|media-handoff-workbook\.xlsx|delivery-and-acceptance\.md)|employee\/[a-z0-9-]{1,150}\.txt|terminal\/[a-f0-9]{32}\.zip|python\/[a-f0-9]{32}\.(?:csv|html|svg)|recovered\/[a-f0-9]{32}\.(?:csv|html)|portfolio\/motion-edition-[a-f0-9]{32}\.html|creative\/(?:video-shot-continuity|moho-rig-handoff|blender-scene-manifest)\.csv|documents\/[a-f0-9-]{36}\.(?:txt|md|json))$/;
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const label=(value,fallback)=>typeof value==='string'&&value.trim()&&!/[\x00-\x1f\x7f]/.test(value)?value.trim().replace(/^Walter: Source follow-through ·\s*/,'').replace(/^Correct\s+/,'').split(' (')[0].slice(0,120):fallback;
 const groups=[
@@ -16,6 +16,7 @@ function card(e){
   case 'verified_client_media_workbook':return ['client','Client media handoff workbook','Excel · five verified working sheets'];
   case 'derived_client_handoff':return ['client','Delivery & acceptance checklist','Editable working copy'];
   case 'rendered_employee_website':return ['web',p.endsWith('social-content.html')?'Social & content service page':p.endsWith('services-repaired.html')?'Website service page · latest draft':'Website service page','Editable HTML · private draft'];
+  case 'reviewed_service_catalog':return ['web','ROVOR service catalog','Four independently reviewed service pages'];
   case 'project_motion_portfolio':return ['web','ROVOR motion portfolio','Offline HTML presentation'];
   case 'project_python_artifact':return [e.artifact_type==='html'?'web':'creative',label(e.title,'Editable '+String(e.artifact_type).toUpperCase()+' file'),String(e.artifact_type).toUpperCase()+' · saved working file'];
   case 'project_creative_worksheet':return ['creative',label(e.title,'Editable creative worksheet'),e.mode==='reviewed_csv'?'CSV · reviewed by Walter':'CSV · validated blank template'];

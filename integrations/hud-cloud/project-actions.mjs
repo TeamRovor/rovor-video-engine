@@ -1,3 +1,4 @@
+import {serviceCatalogReference} from './project-service-catalog.mjs';
 import {CREATIVE_PROJECT as creative,creativeProjectEvidence} from './creative-project-evidence.mjs';
 import {clientMediaHandoffEvidence} from './client-media-handoff-evidence.mjs';
 import {businessCapabilityEvidence} from './business-capability-evidence.mjs';
@@ -12,6 +13,7 @@ const delivery='gc-biz-client-operations-delivery-v1';
 const specs=[
  [site,'services','Prepare the private service page','Jane','website-preview',null,'Exact authorized copy renders as safe HTML and matches the editable ZIP.'],
  [site,'copy-review','Check service claims before owner review','Walter','website-quality','services','A different provider accepts the exact draft with a verified free receipt.'],
+ [site,'service-catalog','Assemble the reviewed service catalog','Walter','verified-service-catalog',null,'All four exact independent service review receipts produce one editable commercial presentation.'],
  [site,'business-toolchain','Core employee toolchain','Walter','capability-evidence',null,'Exact completed terminal build, verified public reference and independently accepted editable project file. No private app access implied.'],
  [client,'quote','Prepare the quote and asset intake workbook','Gus','client-intake',null,'Intact editable workbook tied to exact authorized intake; rejected instructions stay withheld.'],
  [client,'handoff','Prepare delivery and sign-off files','Jane','client-delivery','quote','Verified delivery milestone, signed source receipt and matching editable file.'],
@@ -58,23 +60,25 @@ async function evaluate(db,p,now,validateClient){
  const job=id=>results.find(r=>r.id===id);
  const wait=outcome('blocked',web?'Finish the editable service page first.':'Verify the quote workbook first.');
  if(web){
+  const catalog=await serviceCatalogReference(db,site,p.revision,now);
+  const catalogResult=catalog?{...outcome('verified','Open the combined four-service catalog.',catalog.sha256),preview:catalog.href}:outcome('blocked','Await the four independently accepted service pages.');
   const capability=await businessCapabilityEvidence(db,p,now).catch(()=>outcome('blocked','Retry saved toolchain evidence checks on the next wake.'));
   const ref=await projectWebsitePreviewReference(db,site,now);
   if(!ref){
    const source=job(b)||job(a);
-   if(!source&&p.revision<2)return [outcome('blocked','Finish the service offer and its independent checks first.'),wait,capability];
-   return [pending(source),wait,capability];
+   if(!source&&p.revision<2)return [outcome('blocked','Finish the service offer and its independent checks first.'),wait,catalogResult,capability];
+   return [pending(source),wait,catalogResult,capability];
   }
   const packet=await inspectProjectPacket(db,site,p.revision,now);
   const file=packet.entries?.find(e=>e.kind==='rendered_employee_website'&&e.job_id===ref.job_id&&e.output_sha256===ref.sha256);
-  if(!file)return [outcome('blocked','Check service page inclusion and packet size.'),wait,capability];
+  if(!file)return [outcome('blocked','Check service page inclusion and packet size.'),wait,catalogResult,capability];
   const checked=await websiteQualityReference(db,ref,now),review=checked?.independent_review;
   const result=!review&&job(ref.job_id)?.human_review==='passed'
    ?outcome('blocked','Owner review already recorded. Verify independent evidence separately.')
    :review?.verified&&review.verdict==='walter_accepted'
    ?outcome('verified','Walter independently checked the private service copy. Publication remains separate.',ref.sha256)
    :review?.state==='needs_review'?outcome('blocked','Resolve the independent review or verify its receipt.'):pending(review);
-  return [{...outcome('verified','Open the editable service page.',file.sha256),preview:ref.href},result,capability];
+  return [{...outcome('verified','Open the editable service page.',file.sha256),preview:ref.href},result,catalogResult,capability];
  }
  const media=await clientMediaHandoffEvidence(db,p,now).catch(()=>outcome('blocked','Retry media handoff file verification on the next wake.'));
  if(p.revision<2)return [pending(job(a)),wait,media];
