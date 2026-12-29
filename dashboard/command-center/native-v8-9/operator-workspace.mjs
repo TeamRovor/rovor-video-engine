@@ -2668,9 +2668,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   if(id==='projects'){renderEngineering();void loadProjects();}
   if(id==='creative'){
    mediaTools.load();conceptStack=[null];void loadConcepts();
-   // A visible Creative Studio can warm the existing private proof refresher
-   // before the user's first image request. This is the existing read-only
-   // presence hint, not a generation or a provider permission change.
+   // Visible Creative Studio may warm read-only proof, never generate or change permission.
    if(!doc.hidden&&doc.hasFocus?.()!==false&&typeof requestChatRoutes==='function'){
     const warm=new AbortController(),timer=win.setTimeout(()=>warm.abort(),8000);
     void Promise.resolve().then(()=>current==='creative'&&!doc.hidden?requestChatRoutes(warm.signal):null).catch(()=>{}).finally(()=>win.clearTimeout(timer));
@@ -2775,9 +2773,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  }
  updateLedger(null);renderRuntime(null);updateTimeline(null);renderEngineering();updateUsage(null);
  navigate(workspaceViewFromHash(win.location.hash),null,false);
- // Browser history returns to the previous section without rebuilding the
- // private app, reloading a draft, or submitting anything. A modal remains
- // active if the browser changes history while an edit/decision is underway.
+ // Browser history preserves drafts and active modals; never submits work.
  const followWorkspaceLocation=()=>{
   const id=workspaceViewFromHash(win.location.hash);if(id===current)return;
   if(root.querySelector('dialog[open]')||doc.querySelector('#screen:not([hidden])')){setWorkspaceLocation(current,true);return;}
