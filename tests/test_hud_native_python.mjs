@@ -1091,6 +1091,12 @@ test('verified Cloudflare route can complete a static source companion without g
  assert.equal((await finishNativePython(s.env,{job_id:exec.job_id,lease_token:exec.lease_token,result:{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,job_id:exec.job_id,code_sha256:exec.code_sha256,artifact_type:'html',state:'complete',bytes:b.length,sha256:H(b),content_b64:b.toString('base64')}},NOW+6)).status,200);
  const saved=await readNativePython(s.env,q.body.task_id,NOW+7);assert.equal(saved.body.provider,'cloudflare-ai');assert.equal(saved.body.state,'complete');assert.equal(saved.body.cost_usd,0);
  assert.equal((await nativePythonFile(s.env.DB,q.body.task_id,H(b))).headers.get('X-ROVOR-Artifact-SHA256'),H(b));
+ const linked=await projectPythonFiles(s.env.DB,PROJECT),packet=await projectDeliveryPacket(s.env.DB,PROJECT,1,NOW+7,false,true);
+ assert.equal(packet.status,200);const zip=Buffer.from(await packet.arrayBuffer());
+ assert.equal(verifyProjectPacket(zip,{project:{id:PROJECT,revision:1},assignments:[],python_files:linked}).python_files,1);
+ assert(zip.includes(b),'exact saved Cloudflare static document is included');
+ s.db.prepare('UPDATE hud_hosted_workforce_usage SET request_id=? WHERE job_id=?').run('forged-request',q.body.job_id);
+ const rejected=await projectDeliveryPacket(s.env.DB,PROJECT,1,NOW+8,false,true);assert.equal(rejected.status,409);assert.equal(rejected.body.error,'project_packet_python_digest_mismatch');
 });
 
 for(const outcome of ['accepted','rejected_correction','accepted_correction','failed_sandbox_correction','recoverable_sandbox_correction'])test('an active collateral goal discovers a distinct new visual after '+outcome,async()=>{

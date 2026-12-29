@@ -1,7 +1,7 @@
 import {CREATIVE_PROJECT as creative,creativeProjectEvidence} from './creative-project-evidence.mjs';
 import {WEBSITE_PREVIEW_PROJECT as site, WEBSITE_PREVIEW_JOB as original,
  WEBSITE_PREVIEW_REPAIR_JOB as repair, projectWebsitePreviewReference} from './project-website-preview.mjs';
-import {CLIENT_QUOTE_PROJECT as client, CLIENT_QUOTE_JOB as intake} from './client-quote-workbook.mjs';
+import {CLIENT_QUOTE_PROJECT as client, CLIENT_QUOTE_JOB as intake,CLIENT_QUOTE_PATH,clientQuoteTemplateReference} from './client-quote-workbook.mjs';
 import {websiteQualityReference} from './website-copy-quality.mjs';
 import {inspectProjectPacket} from './project-delivery-packet.mjs';
 
@@ -9,7 +9,7 @@ const delivery='gc-biz-client-operations-delivery-v1';
 const specs=[
  [site,'services','Prepare the private service page','Jane','website-preview',null,'Exact authorized copy renders as safe HTML and matches the editable ZIP.'],
  [site,'copy-review','Check service claims before owner review','Walter','website-quality','services','A different provider accepts the exact draft with a verified free receipt.'],
- [client,'quote','Prepare the quote and asset intake workbook','Gus','client-intake',null,'Verified intake milestone and an intact editable workbook in the packet.'],
+ [client,'quote','Prepare the quote and asset intake workbook','Gus','client-intake',null,'Intact editable workbook tied to exact authorized intake; rejected instructions stay withheld.'],
  [client,'handoff','Prepare delivery and sign-off files','Jane','client-delivery','quote','Verified delivery milestone, signed source receipt and matching editable file.'],
  [creative,'creative-templates','Creative planning files','Walter','creative-file-verification',null,'Exact current private scope, decision, revision, campaign and status page files.'],
  [creative,'creative-animation','Animation handoff','Walter','creative-file-verification',null,'Exact registration, round-trip, compositing and motion artifacts.'],
@@ -73,8 +73,12 @@ async function evaluate(db,p,now,validateClient){
  if(p.revision<2)return [pending(job(a)),wait];
  const packet=await inspectProjectPacket(db,client,p.revision,now);
  const workbook=packet.entries?.find(e=>e.kind==='derived_client_quote_workbook'&&e.job_id===a&&e.output_sha256===job(a)?.output_sha256);
- if(!workbook||!await validateClient(db,0,workbook.output_sha256,now))return [outcome('blocked','Restore the verified intake and workbook link.'),wait];
- const first=outcome('verified','Open the intake workbook.',workbook.sha256);
+ const blank=packet.entries?.find(e=>e.kind==='blank_client_quote_template'&&e.path===CLIENT_QUOTE_PATH);
+ const template=blank?await clientQuoteTemplateReference(db,client,p.revision):null;
+ const first=workbook&&await validateClient(db,0,workbook.output_sha256,now)?outcome('verified','Open the intake workbook.',workbook.sha256)
+  :blank&&template?.sha256===blank.sha256?outcome('verified','Open the blank quote and asset workbook. No client quote or approval is recorded.',blank.sha256)
+  :null;
+ if(!first)return [outcome('blocked','Restore the verified intake and workbook link.'),wait];
  if(p.revision<3)return [first,pending(job(b))];
  const file=packet.entries?.find(e=>e.kind==='derived_client_handoff'&&e.job_id===b&&e.output_sha256===p.artifact_sha256&&p.artifact_id===b);
  return [first,file&&await validateClient(db,1,file.output_sha256,now)

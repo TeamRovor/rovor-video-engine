@@ -4,7 +4,7 @@ import {recoveredTemplateFile,projectRecoveredTemplates} from './recovered-templ
 import {projectMotionEdition,motionEditionFile} from './project-portfolio-preview.mjs';
 import {CLIENT_QUOTE_PROJECT,CLIENT_QUOTE_JOB,CLIENT_QUOTE_PATH,CLIENT_QUOTE_SHA256,CLIENT_QUOTE_BYTES,clientQuoteWorkbookBytes,clientQuoteTemplateReference} from './client-quote-workbook.mjs';
 import {projectWebsitePreview,WEBSITE_PREVIEW_JOB,WEBSITE_PREVIEW_REPAIR_JOB,parseWebsiteCopy,renderWebsitePreview,SOCIAL_CONTENT_COPY_JOB} from './project-website-preview.mjs';
-import {PYTHON_IMAGE,parseNativePythonReceipt,repairRejectedArtifactSource,nativeCorrectionLabel} from './native-python-tools.mjs';
+import {PYTHON_IMAGE,parseNativePythonReceipt,repairRejectedArtifactSource,nativeCorrectionLabel,nativePythonReceiptRouteAllowed} from './native-python-tools.mjs';
 // Private owner download from one current transactional D1 snapshot. This is
 // an offline working packet, not client publication/acceptance. No writes,
 // inference, remote fetches, knowledge/prompt copying or arbitrary paths.
@@ -128,8 +128,9 @@ const terminalQuery=(db,id)=>db.prepare(`SELECT t.id,t.operation,a.sha256,a.byte
  OR EXISTS(SELECT 1 FROM hud_project_terminal_links_v4 l WHERE l.project_id=? AND l.task_id=t.id AND l.sha256=a.sha256))
  AND t.operation IN ('website_starter_kit','brand_asset_kit','brand_motion_clip','brand_raster_kit','blender_studio_scene')
  ORDER BY a.saved_at DESC,t.id LIMIT 9`).bind(id,ROVOR,id,id);
-const pythonQuery=(db,id)=>db.prepare(`SELECT n.id,n.job_id,n.employee,n.artifact_type,j.state job_state,j.error_code,j.output,j.output_sha256,j.finished_at job_finished_at,
- a.state,a.bytes,a.corrected,a.prior_code_sha256,a.code_sha256,a.artifact_sha256,a.content_b64,a.image,a.finished_at,u.provider,u.requested_model,u.actual_model,u.tokens_input,u.tokens_output,u.cost_usd,u.recorded_at
+const pythonQuery=(db,id)=>db.prepare(`SELECT n.id,n.job_id,n.employee,n.artifact_type,j.state job_state,j.error_code,j.prompt,j.output,j.output_sha256,j.finished_at job_finished_at,
+ a.state,a.bytes,a.corrected,a.prior_code_sha256,a.code_sha256,a.artifact_sha256,a.content_b64,a.image,a.finished_at,u.provider,u.requested_model,u.actual_model,u.tokens_input,u.tokens_output,u.cost_usd,u.recorded_at,u.request_id,
+ CASE WHEN EXISTS(SELECT 1 FROM hud_hosted_workforce_claims c WHERE c.job_id=j.id AND c.route=u.requested_model AND c.provider=u.provider AND c.actual_model=u.actual_model AND c.authorized_at BETWEEN 1 AND u.recorded_at) THEN 1 ELSE 0 END source_authorized
  FROM hud_native_python_requests n JOIN hud_project_assignment_links l ON l.job_id=n.job_id AND l.project_id=?
  JOIN hud_cloud_workforce_jobs j ON j.id=n.job_id LEFT JOIN hud_native_python_effective_attempts a ON a.id=n.id
  LEFT JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.actual_model=j.actual_model
@@ -186,12 +187,6 @@ async function buildPacket(db,projectId,revision,now,includeOwnerDocuments,inspe
    }
    if(r.internal_revision_needed===1){
     omit('employee',r.id,'internal_revision_needed');
-    // The fixed blank workbook is independently validated, not extracted from
-    // rejected prose and not a corrected or approved client quote.
-    if(projectId===CLIENT_QUOTE_PROJECT&&r.id===CLIENT_QUOTE_JOB&&r.source_authorized===1&&await clientQuoteTemplateReference(db,projectId,revision)){
-     const workbook=clientQuoteWorkbookBytes();
-     if(!await add(CLIENT_QUOTE_PATH,workbook,{kind:'blank_client_quote_template',authorized_job_id:r.id,rendering:'blank_quote_workbook_v1'}))omit('client_workbook',r.id,'packet_byte_limit');
-    }
     continue;
    }
    if(typeof r.output!=='string'||!r.output.trim()||r.output.length>30000)return ret(409,'project_packet_output_unavailable');
@@ -235,6 +230,12 @@ async function buildPacket(db,projectId,revision,now,includeOwnerDocuments,inspe
       omit('website',r.id,'packet_byte_limit');
     }else omit('website',r.id,'website_copy_schema_invalid');
    }
+  }
+  // The separately verified blank template survives archived/rejected intake
+  // prose, but never explicit human rejection or loss of its exact receipt.
+  if(projectId===CLIENT_QUOTE_PROJECT&&!files.some(([name])=>name===CLIENT_QUOTE_PATH)&&await clientQuoteTemplateReference(db,projectId,revision)){
+   const workbook=clientQuoteWorkbookBytes();
+   if(!await add(CLIENT_QUOTE_PATH,workbook,{kind:'blank_client_quote_template',authorized_job_id:CLIENT_QUOTE_JOB,rendering:'blank_quote_workbook_v1'}))omit('client_workbook',CLIENT_QUOTE_JOB,'packet_byte_limit');
   }
   for(const r of docs){
    if(!UUID.test(r.id||'')||!HASH.test(r.sha256||'')||!NAME.test(r.name||''))return ret(409,'project_packet_document_invalid');
@@ -280,10 +281,10 @@ async function buildPacket(db,projectId,revision,now,includeOwnerDocuments,inspe
    if(r.state!=='complete'){omit('python',r.id,'sandbox_artifact_unavailable');continue;}
    const call=parseNativePythonReceipt(r.output,r.artifact_type),code=call&&(r.corrected===1?repairRejectedArtifactSource(call.arguments.code,r.artifact_type):call.arguments.code),b=decode(r.content_b64,r.bytes,22000);
    if(!call||!code||r.corrected===1&&await digest(enc.encode(call.arguments.code))!==r.prior_code_sha256||!b||r.job_state!=='needs_review'||r.error_code!=='native_tool_call_recorded'||r.image!==PYTHON_IMAGE||!positive(r.finished_at)||r.finished_at>now||
-    r.provider!=='groq'||r.requested_model!=='groq/openai/gpt-oss-20b'||r.actual_model!=='openai/gpt-oss-20b'||r.cost_usd!==0||!positive(r.tokens_input)||!positive(r.tokens_output)||r.recorded_at!==r.job_finished_at||
+    !r.request_id||r.source_authorized!==1||!nativePythonReceiptRouteAllowed(r.prompt,call,r.provider,r.requested_model,r.actual_model,r.request_id)||r.cost_usd!==0||!positive(r.tokens_input)||!positive(r.tokens_output)||r.recorded_at!==r.job_finished_at||
     !HASH.test(r.output_sha256||'')||await digest(enc.encode(r.output))!==r.output_sha256||await digest(enc.encode(code))!==r.code_sha256||await digest(b)!==r.artifact_sha256)return ret(409,'project_packet_python_digest_mismatch');
    if(!await add('python/'+r.id+'.'+r.artifact_type,b,{kind:'project_python_artifact',task_id:r.id,job_id:r.job_id,artifact_type:r.artifact_type,
-     artifact_sha256:r.artifact_sha256,code_sha256:r.code_sha256,...(r.corrected===1?{original_code_sha256:r.prior_code_sha256,correction:nativeCorrectionLabel(r.artifact_type)}:{}),tool_call_sha256:r.output_sha256,
+     artifact_sha256:r.artifact_sha256,code_sha256:r.code_sha256,...(r.corrected===1?{original_code_sha256:r.prior_code_sha256,correction:nativeCorrectionLabel(r.artifact_type,call.arguments.code)}:{}),tool_call_sha256:r.output_sha256,
      hosted_receipt:{provider:r.provider,model:r.actual_model,tokens_input:r.tokens_input,tokens_output:r.tokens_output,cost_usd:0,finished_at:r.job_finished_at}}))
     omit('python',r.id,'packet_byte_limit');
   }
