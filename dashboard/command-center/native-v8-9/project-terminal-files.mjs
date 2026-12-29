@@ -72,7 +72,7 @@ export function mountProjectTerminalFiles({doc,make,linked,icon}){
   card.append(make(doc,'small','',label));
   if(verified&&typeof r.reason==='string'&&r.reason.length>0&&r.reason.length<=800){const detail=make(doc,'details','rw-project-original');detail.append(make(doc,'summary','','Internal review details'),make(doc,'small','',r.reason));card.append(detail);}
  }
- function load(rows,website,python,social,checks,revision,portfolio,recovered,motionEdition,businessDocs,quote,creativeWorksheets){
+ function load(rows,website,python,social,checks,revision,portfolio,recovered,motionEdition,businessDocs,quote,creativeWorksheets,mediaWorkbook){
   list.replaceChildren();media.replaceChildren();progress.replaceChildren();toolsList.replaceChildren();box.hidden=true;media.hidden=mediaTitle.hidden=progress.hidden=progressTitle.hidden=studioJump.hidden=progressJump.hidden=true;
   const states={ready:'Ready',queued:'Queued',executing:'Running',blocked:'Needs internal work',verified:'Verified',waiting_for_review:'Private draft ready'};
   if(Array.isArray(checks)&&checks.length<=4&&Number.isSafeInteger(revision))for(const c of checks){
@@ -85,6 +85,9 @@ export function mountProjectTerminalFiles({doc,make,linked,icon}){
    cardHeader(card,'check',c.objective,verified&&!digest?'Still being verified':states[c.state]);
    card.append(make(doc,'span','',verified&&!digest?'Internal verification is pending.':c.next_action));
    progress.append(card);progress.hidden=progressTitle.hidden=progressJump.hidden=false;box.hidden=false;
+  }
+  if(mediaWorkbook?.kind==='verified_client_media_workbook'&&mediaWorkbook.project_id==='1cefd927-4346-4b7e-8fe0-0c84b77a51a1'&&mediaWorkbook.revision===revision&&mediaWorkbook.source_count===5&&Number.isSafeInteger(mediaWorkbook.bytes)&&mediaWorkbook.bytes>0&&mediaWorkbook.bytes<=250000&&/^[a-f0-9]{64}$/.test(mediaWorkbook.sha256||'')&&mediaWorkbook.href==='/api/hud/projects/client-media-workbook?id='+mediaWorkbook.project_id+'&revision='+revision+'&sha256='+mediaWorkbook.sha256){
+   const card=make(doc,'div','rw-list-item'),download=linked(doc,'Download editable workbook',mediaWorkbook.href,'rw-button');download.download='';download.rel='noreferrer';cardHeader(card,'doc','Client media handoff workbook','Excel · 5 verified working sheets');card.append(download);list.append(card);box.hidden=false;
   }
   if(quote?.kind==='blank_client_quote_template'&&quote.project_id==='1cefd927-4346-4b7e-8fe0-0c84b77a51a1'&&quote.revision===revision&&quote.bytes===7550&&quote.sha256==='aa3f1b38b0a535d5733f9730f68cf131bb839b0e26c27ff2dbb059f021cefa46'&&quote.href==='/api/hud/projects/client-quote-template?id='+quote.project_id+'&revision='+revision){
    const card=make(doc,'div','rw-list-item'),download=linked(doc,'Download editable workbook',quote.href,'rw-button');download.download='';download.rel='noreferrer';cardHeader(card,'doc','Quote and asset intake workbook','Blank working template · ready to edit');card.append(download);list.append(card);box.hidden=false;

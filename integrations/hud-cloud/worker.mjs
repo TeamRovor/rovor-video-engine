@@ -1,3 +1,4 @@
+import {clientMediaWorkbookFile} from './client-media-workbook.mjs';
 import {VISION_BODY_MAX} from './hosted-chat-vision.mjs';
 import {EMPLOYEE_GATEWAY,employeeGateway} from './employee-portal-gateway.mjs';
 import {readProjectModelMemory,changeProjectModelMemory} from './project-model-memory.mjs';
@@ -1969,6 +1970,12 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
       const match=/^\/api\/hud\/projects\/creative-worksheet\/(gc-objective-[a-f0-9]{40})\/([a-f0-9]{64})$/.exec(url.pathname);
       if(!match)return response(400,{error:'invalid_project_template_reference'});
       return await creativeWorksheetFile(env.DB,match[1],match[2],now)||response(409,{error:'project_template_not_verified'});
+    }
+    if(url.pathname==='/api/hud/projects/client-media-workbook'){
+      if(request.method!=='GET'||url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev')return response(405,{error:'native_project_template_only'});
+      const p=url.searchParams,id=p.get('id'),revision=p.get('revision'),sha=p.get('sha256');
+      if([...p.keys()].length!==3||id!==CLIENT_QUOTE_PROJECT||!/^\d{1,5}$/.test(revision||'')||!/^[a-f0-9]{64}$/.test(sha||''))return response(400,{error:'invalid_project_template_reference'});
+      return await clientMediaWorkbookFile(env.DB,id,Number(revision),sha,now)||response(409,{error:'project_template_not_verified'});
     }
     if(url.pathname==='/api/hud/projects/client-quote-template'){
       if(request.method!=='GET'||url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev')return response(405,{error:'native_project_template_only'});

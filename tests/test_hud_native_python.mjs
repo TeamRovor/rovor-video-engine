@@ -1670,9 +1670,30 @@ test('client handoff checkpoint verifies two exact source files and independent 
  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_walter_continuations').get().n,2);
 
 
+ const {clientMediaWorkbook,clientMediaWorkbookFile,buildClientMediaWorkbook}=await import('../integrations/hud-cloud/client-media-workbook.mjs');
+ const compiled=await clientMediaWorkbook(s.env.DB,client,3,lastAt+14);assert(compiled);
+ assert.equal(compiled.ref.source_count,5);assert.equal(compiled.ref.sha256,H(compiled.bytes));assert.equal(compiled.ref.bytes,compiled.bytes.length);
+ const exactWorkbook=await clientMediaWorkbookFile(s.env.DB,client,3,compiled.ref.sha256,lastAt+14);assert(exactWorkbook instanceof Response);assert.equal(exactWorkbook.headers.get('Content-Disposition'),'attachment; filename="ROVOR-client-media-handoff.xlsx"');assert.deepEqual(Buffer.from(await exactWorkbook.arrayBuffer()),Buffer.from(compiled.bytes));
+ assert.equal(await clientMediaWorkbookFile(s.env.DB,client,3,'f'.repeat(64),lastAt+14),null);
+ const origin='https://rovor-hud-telemetry.rovordigital.workers.dev',env={...s.env,HUD_READER_TOKEN:'r'.repeat(48),HUD_WRITER_TOKEN:'w'.repeat(48)},headers={Cookie:'rovor_hud_reader='+'r'.repeat(48)};
+ assert.equal((await handle(new Request(origin+compiled.ref.href),env,lastAt+14)).status,401);
+ const served=await handle(new Request(origin+compiled.ref.href,{headers}),env,lastAt+14);assert.equal(served.status,200);assert.equal(served.headers.get('X-ROVOR-Artifact-SHA256'),compiled.ref.sha256);assert.deepEqual(Buffer.from(await served.arrayBuffer()),Buffer.from(compiled.bytes));
+ assert.equal((await handle(new Request(origin+compiled.ref.href+'&extra=1',{headers}),env,lastAt+14)).status,400);
+ assert.equal((await handle(new Request(origin+compiled.ref.href.replace(compiled.ref.sha256,'f'.repeat(64)),{headers}),env,lastAt+14)).status,409);
+
+ const detail=(await readProjects(s.env.DB,new URLSearchParams({id:client}),lastAt+14)).body;assert.deepEqual(detail.media_workbook,compiled.ref);
+ const delivery=await projectDeliveryPacket(s.env.DB,client,3,lastAt+14,false);assert.equal(delivery.status,200);
+ const verifiedWorkbook=verifyProjectPacket(Buffer.from(await delivery.arrayBuffer()),detail);assert.equal(verifiedWorkbook.client_media_workbook_verified,true);
+ // Explicit text cells never interpret a supplied formula or wrong worksheet.
+ const fixtureInputs=[{key:'manifest',text:recoveredTemplate(manifest).text},{key:'qc',text:recoveredTemplate(qc).text},{key:'crosswalk',text:crossText},{key:'change',text:changeControl},{key:'rights',text:rights}];
+ assert.deepEqual(Buffer.from(buildClientMediaWorkbook(fixtureInputs)),Buffer.from(compiled.bytes));
+ assert.equal(buildClientMediaWorkbook(fixtureInputs.map(x=>x.key==='rights'?{...x,text:x.text.replace('Verify the footage','=HYPERLINK("external","fake")')}:x)),null);
+ assert.equal(buildClientMediaWorkbook(fixtureInputs.slice(0,4)),null);
+
  // Source bytes no longer match the immutable receipt: never claim readiness.
  s.db.prepare("UPDATE hud_native_python_attempts SET content_b64='dGFtcGVyZWQ=' WHERE id=?").run(first.id);
  assert.equal((await clientMediaHandoffEvidence(s.env.DB,p,lastAt+16)).state,'blocked');
+ assert.equal(await clientMediaWorkbook(s.env.DB,client,3,lastAt+16),null);
  await reconcileProjectActions(s.env.DB,lastAt+17,async()=>false);
  assert.equal((await readProjects(s.env.DB,new URLSearchParams(),lastAt+17)).body.client_progress,undefined);
 });
