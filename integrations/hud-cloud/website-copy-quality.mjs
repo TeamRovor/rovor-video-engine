@@ -92,7 +92,7 @@ export async function websiteQualityReference(db,ref,now=Date.now()){
  JOIN hud_hosted_workforce_usage pu ON pu.job_id=p.id AND pu.output_sha256=p.output_sha256 AND pu.actual_model=p.actual_model AND pu.recorded_at=p.finished_at AND pu.cost_usd=0 AND pu.tokens_input>0 AND pu.tokens_output>0
  LEFT JOIN hud_hosted_workforce_usage u ON u.job_id=w.id AND u.output_sha256=w.output_sha256 AND u.actual_model=w.actual_model AND u.recorded_at=w.finished_at AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0 AND u.provider<>pu.provider AND length(u.request_id)>0
  AND EXISTS(SELECT 1 FROM hud_hosted_workforce_claims c WHERE c.job_id=w.id AND c.provider=u.provider AND c.route=u.requested_model AND c.actual_model=u.actual_model AND c.authorized_at BETWEEN 1 AND u.recorded_at)
- WHERE w.id=? AND p.id=? AND p.output_sha256=? AND w.employee='Walter' AND w.kind='checklist' AND p.employee='Jane' AND p.state='needs_review' AND p.human_review<>'failed'`).bind(id,ref.job_id,ref.sha256).first();
+ WHERE w.id=? AND p.id=? AND p.output_sha256=? AND w.employee='Walter' AND w.kind='checklist' AND w.human_review<>'failed' AND p.employee='Jane' AND p.state='needs_review' AND p.human_review<>'failed'`).bind(id,ref.job_id,ref.sha256).first();
  if(!row||!['queued','running','uncertain','failed','needs_review'].includes(row.state))return ref;
  const review={state:row.state,verified:false,verdict:null};
  if(row.state==='needs_review'&&['walter_accepted','walter_escalated'].includes(row.error_code)&&row.error_code===walterVerdict(row.output)&&
