@@ -1217,13 +1217,15 @@ async function dispatchHostedDecision(env,action,session,now,fetcher=fetch){
   const r=await requestBusinessWork(env,{confirm:'continue_public_business_work_v1'},now),d=r.body;
   if(r.status!==200)return failure(d?.error);
   const prefix=action.kind==='ask_walter'?(Array.isArray(d.stage_errors)&&d.stage_errors.includes('supervisor_review_unconfirmed')?'Walter’s review queue could not be confirmed. ':'Walter checked the current projects, reviews and work opportunities. '):'';
-  const q=d.queued_project_jobs,active=d.in_flight_project_jobs;
+  const q=d.work_counts?.queued??d.queued_project_jobs,executing=d.work_counts?.executing,uncertain=d.work_counts?.uncertain,active=d.in_flight_project_jobs;
+  if(Number.isSafeInteger(executing)&&executing>0)return {text:prefix+'Existing authorized work is underway. '+executing+' running.',state:'active'};
   if(d.state==='queued'||Number.isSafeInteger(q)&&q>0)return {text:prefix+(d.state==='queued'?'The next authorized assignment was queued. ':'An authorized assignment is already queued. ')+(Number.isSafeInteger(q)&&q>0?q+' queued.':''),state:'queued'};
-  if(d.state==='already_working'||Number.isSafeInteger(active)&&active>0)return {text:prefix+'Existing authorized work is already underway. '+(Number.isSafeInteger(active)&&active>0?active+' running or unconfirmed.':''),state:'active'};
+  if(executing===0&&q===0&&Number.isSafeInteger(uncertain)&&uncertain>0)return {text:prefix+'An earlier assignment is being reconciled. No current execution is confirmed.',state:'waiting'};
+  if(d.state==='already_working'||Number.isSafeInteger(active)&&active>0)return {text:prefix+'Existing authorized work is awaiting or undergoing execution. '+(Number.isSafeInteger(active)&&active>0?active+' running or unconfirmed.':''),state:'active'};
   const t=d.throughput;
   if(t&&t.provider_limited!==true&&t.background_attempts>=t.background_limit&&Number.isSafeInteger(t.background_slot)&&t.background_slot>now)
    return {text:prefix+'The current autonomous work allowance is full. The next eligible slot is '+new Date(t.background_slot).toISOString().slice(11,16)+' UTC; no additional assignment was started.',state:'waiting',next_at:t.background_slot};
-  return {text:prefix+(d.state==='partial'?'Could not confirm the next assignment.':d.state==='waiting_capacity'?'Waiting for the next authorized execution slot.':d.objective_replenishment_state==='already_attempted'?'The existing backlog is exhausted; no new assignment is confirmed.':'No new assignment is confirmed yet.'),state:'waiting'};
+  return {text:prefix+(d.state==='partial'?'Could not confirm the next assignment.':d.state==='waiting_capacity'?'Waiting for the next authorized execution slot.':d.native_discovery_state==='github_read_unavailable'?'New repository work could not be verified just now. Walter will retry automatically.':d.native_discovery_state==='no_new_evidence_backed_work'?'No fresh verified work opportunity was found in the latest scan. Walter will check again automatically.':d.objective_replenishment_state==='already_attempted'?'No new verified assignment is confirmed yet. Walter continues checking active goals and new opportunities.':'No new assignment is confirmed yet.'),state:'waiting'};
  }
  let r;
  if(action.kind==='assign_task'){
