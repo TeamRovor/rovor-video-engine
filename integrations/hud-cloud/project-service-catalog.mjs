@@ -1,3 +1,4 @@
+import {serviceHtmlQualityRule} from './supervisor-quality.mjs';
 // Derived commercial deliverable: the four independently accepted service
 // pages are assembled, not regenerated. Read-only over the existing files;
 // no new queue, persistent state, publication, provider call or user data.
@@ -44,7 +45,7 @@ async function nativeSource(db,project,revision,task,now){
  let brief;try{brief=JSON.parse(row.prompt).brief;}catch{return null;}
  const spec=serviceCoverageLabels.find(s=>'service-coverage-'+s.key+'-v1'===task);if(!spec||publicServiceLabel(brief)!==spec.label)return null;
  const file=await nativePythonFile(db,row.id,row.sha256,true,now);if(!file)return null;
- const html=await file.text();return await digest(html)===row.sha256?{key:spec.key,sha256:row.sha256,html}:null;
+ const html=await file.text();return await digest(html)===row.sha256&&!serviceHtmlQualityRule(task,brief,html)?{key:spec.key,sha256:row.sha256,html}:null;
 }
 export async function serviceCatalog(db,project,revision,now=Date.now()){
  if(project!==SERVICE_CATALOG_PROJECT||!Number.isSafeInteger(revision)||revision<1||!Number.isSafeInteger(now)||now<=0)return null;

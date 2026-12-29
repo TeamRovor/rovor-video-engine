@@ -5,7 +5,7 @@ import {nativePythonPrompt,parseNativePythonPrompt,pythonBrief,activeNativeReque
 import {nativePythonFile,readNativePython} from './native-python.mjs';
 import {walterVerdict,walterReviewFormat,walterReviewReason} from './walter-review-format.mjs';
 import {publicBusinessReviewParent,publicBusinessReviewProjects,PUBLIC_INTAKE_JOB,PUBLIC_INTAKE_PROJECT,PUBLIC_INTAKE_CORRECTION,PUBLIC_INTAKE_CORRECTION_TASK,INTAKE_CORRECTION_PREFIX,parseIntakeCorrectionPrompt,intakeCorrectionParentSql,supervisorAdmissionSql,supervisorReviewProofSql,supervisorCorrectionJobSql,supervisorQualityFindingSql,supervisorRequiresCorrectionSql,NATIVE_REVIEW_ARTIFACT_BYTES,NATIVE_REVIEW_PROMPT_BYTES,PUBLIC_OBJECTIVE_REVIEW_ARTIFACT_BYTES,PUBLIC_OBJECTIVE_REVIEW_PROMPT_BYTES,WALTER_REVIEW_PREFIX} from './supervisor-policy.mjs';
-import {supervisorQualityRule,clientHtmlQualityRule,supervisorQualityReason,SUPERVISOR_QUALITY_REASONS} from './supervisor-quality.mjs';
+import {supervisorQualityRule,clientHtmlQualityRule,serviceHtmlQualityRule,supervisorQualityReason,SUPERVISOR_QUALITY_REASONS} from './supervisor-quality.mjs';
 import {isWalterContinuation,continuationRepairBrief} from './walter-continuation.mjs';
 import {projectCapacityLinksSql} from './project-link-capacity.mjs';
 const DAY=86400000,MAX=HOSTED_BACKGROUND_DAILY,HASH=/^[a-f0-9]{64}$/;
@@ -116,11 +116,24 @@ async function checkReviewedTemplates(env,now){
  WHERE ((n.artifact_type='csv' AND (COALESCE(original.task_id,p.task_id) IN ('rovor-video-asset-manifest-20261228','rovor-video-export-qc-20261228','rovor-composite-roundtrip-20261228','${CROSSWALK_TASK}') OR COALESCE(original.task_id,p.task_id) LIKE 'walter-continuation-%')) OR (n.artifact_type='html' AND sr.project_id='a8c81b20-2dd6-4cf6-a839-881339d22901' AND COALESCE(original.task_id,p.task_id) LIKE 'walter-continuation-%'))
  AND ${supervisorReviewProofSql('sr')} AND NOT ${supervisorQualityFindingSql('sr')}
  ORDER BY sr.queued_at DESC LIMIT 10`).all();
+ // Check all four exact current public services even when other newer
+ // review receipts occupy the ordinary template page. Never reclassify a
+ // private or unrelated customer page. The original review stays immutable.
+ const services=(await db.prepare(`SELECT sr.reviewer_id,sr.artifact_sha256,p.id,p.task_id,p.output,p.output_sha256,n.id AS native_id,p.task_id AS canonical_task,p.prompt AS canonical_prompt,n.artifact_type
+ FROM hud_supervisor_reviews sr JOIN hud_cloud_workforce_jobs p ON p.id=sr.parent_job_id
+ JOIN hud_cloud_workforce_jobs w ON w.id=sr.reviewer_id AND w.error_code='walter_accepted'
+ JOIN hud_native_python_requests n ON n.job_id=p.id AND n.project_id=sr.project_id AND n.project_revision=sr.project_revision AND n.series_approved_at=sr.series_approved_at AND n.artifact_type='html'
+ JOIN hud_project_objective_assignments a ON a.job_id=p.id AND a.task_id=p.task_id AND a.project_id=n.project_id AND a.project_revision=n.project_revision AND a.series_approved_at=n.series_approved_at
+ JOIN hud_project_revisions pr ON pr.id=a.project_id AND pr.revision=a.project_revision AND pr.stage='active'
+ JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at=a.series_approved_at
+ WHERE p.task_id IN ('service-coverage-branding-v1','service-coverage-advertising-v1','service-coverage-experience-v1','service-coverage-renovation-v1') AND p.human_review='not_recorded'
+ AND pr.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=pr.id) AND z.expires_at>? AND ${supervisorReviewProofSql('sr')} AND NOT ${supervisorQualityFindingSql('sr')}
+ ORDER BY sr.queued_at,sr.reviewer_id LIMIT 4`).bind(now).all()).results||[];
  let unconfirmed=false;
- for(const row of results||[]){
+ for(const row of [...(results||[]),...services]){
   let data;
   try{data=await parentContent(env,row,now);}catch{unconfirmed=true;continue;}
-  const rule=row.artifact_type==='html'?clientHtmlQualityRule(row.canonical_task,parseNativePythonPrompt(row.canonical_prompt)?.brief,data):supervisorQualityRule(row.canonical_task,data,parseNativePythonPrompt(row.canonical_prompt)?.brief);
+  const rule=row.artifact_type==='html'?(serviceHtmlQualityRule(row.canonical_task,parseNativePythonPrompt(row.canonical_prompt)?.brief,data)||clientHtmlQualityRule(row.canonical_task,parseNativePythonPrompt(row.canonical_prompt)?.brief,data)):supervisorQualityRule(row.canonical_task,data,parseNativePythonPrompt(row.canonical_prompt)?.brief);
   if(rule)await db.prepare(`INSERT OR IGNORE INTO hud_supervisor_quality_findings(reviewer_id,artifact_sha256,rule,observed_at)
    SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM hud_supervisor_reviews sr WHERE sr.reviewer_id=? AND sr.artifact_sha256=? AND ${supervisorReviewProofSql('sr')})`)
   .bind(row.reviewer_id,row.artifact_sha256,rule,now,row.reviewer_id,row.artifact_sha256).run();
@@ -138,6 +151,7 @@ async function queueCorrection(env,series,now){
   WHERE sr.series_approved_at=? AND sr.artifact_sha256 IS NOT NULL AND ${supervisorRequiresCorrectionSql('sr','w')} AND pr.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=pr.id)
   AND ${supervisorReviewProofSql('sr')}
   AND NOT EXISTS(SELECT 1 FROM hud_supervisor_corrections sc WHERE sc.reviewer_id=sr.reviewer_id OR sc.job_id=sr.parent_job_id)
+  AND NOT (w.error_code='walter_accepted' AND q.rule='template_structure' AND p.task_id IN ('service-coverage-branding-v1','service-coverage-advertising-v1','service-coverage-experience-v1','service-coverage-renovation-v1'))
   AND ${activeNativeRequestsSql(now)}<511
   AND (${projectCapacityLinksSql.replace('l.project_id=?','l.project_id=sr.project_id')})<11
   ORDER BY sr.queued_at,sr.reviewer_id LIMIT ${REVIEW_PAGE} OFFSET ?`).bind(series.approved_at,offset).all();

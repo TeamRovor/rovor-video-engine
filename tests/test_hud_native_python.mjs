@@ -2153,3 +2153,38 @@ test('all four accepted service files automatically become one verified editable
  s.db.prepare("UPDATE hud_cloud_workforce_jobs SET human_review='failed',reviewed_at=? WHERE id LIKE 'wr-service-recovery-%' AND task_id=(SELECT id FROM hud_project_failed_artifact_recoveries WHERE task_id='service-coverage-experience-v1')").run(at+2);
  assert.equal(await serviceCatalog(s.env.DB,PROJECT,1,at+3),null,'withdrawn source approval invalidates old catalog reference');
 });
+
+test('Walter catches an accepted model page with unapproved commercial commitments and independently reviews its safe replacement',async()=>{
+ const {serviceHtmlQualityRule}=await import('../integrations/hud-cloud/supervisor-quality.mjs');
+ const {maintainFailedArtifactRecovery,projectFailedArtifactRecoveries}=await import('../integrations/hud-cloud/failed-artifact-recovery.mjs');
+ const {servicePageRecoveryRecipe,SERVICE_RECOVERY_VERSION}=await import('../integrations/hud-cloud/service-page-recovery.mjs');
+ const s=await coverageFixture(),token='a'.repeat(64),qa={provider:'cloudflare-ai',actual_model:'@cf/zai-org/glm-4.7-flash',route:'cloudflare-ai/@cf/zai-org/glm-4.7-flash',connection_id:'terms-qa'};
+ s.db.prepare('UPDATE hud_hosted_chat_presence SET models=?').run(JSON.stringify([route.route,qa.route]));
+ assert.equal((await maintainObjectiveWork(s.env,NOW,24,s.send)).queued,true);
+ const parent=s.db.prepare('SELECT * FROM hud_cloud_workforce_jobs').get(),n=s.db.prepare('SELECT * FROM hud_native_python_requests').get();
+ const recipe=servicePageRecoveryRecipe(parent.task_id,SERVICE_RECOVERY_VERSION),brief=parseNativePythonPrompt(parent.prompt).brief;
+ assert.equal(serviceHtmlQualityRule(parent.task_id,brief,recipe.text),null);
+ const html=recipe.text.replace('Agree the final file formats, brand guidance, revision checkpoints and acceptance criteria before delivery.','All assets are provided in editable formats (AI, PSD, SVG, PDF). We include two rounds of revisions.');
+ assert.equal(serviceHtmlQualityRule(parent.task_id,brief,html),'template_structure');
+ assert.equal(serviceHtmlQualityRule(parent.task_id,brief,html.replace('All assets are provided in editable formats (AI, PSD, SVG, PDF). We include two rounds of revisions.','Agree on final formats and the number of revision rounds.')),null);
+ await actualModelReceipt(s,{job_id:parent.id},'print('+JSON.stringify(html)+', end="")','html',NOW+1000);
+ const nativeJob=(await claimNativePython(s.env,{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE},NOW+1005)).body.job;assert.equal(nativeJob.job_id,n.id);
+ const bytes=Buffer.from(html);
+ assert.equal((await finishNativePython(s.env,{job_id:nativeJob.job_id,lease_token:nativeJob.lease_token,result:{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,job_id:nativeJob.job_id,code_sha256:nativeJob.code_sha256,artifact_type:'html',state:'complete',bytes:bytes.length,sha256:H(bytes),content_b64:bytes.toString('base64')}},NOW+1006)).status,200);
+ assert.equal((await maintainSupervisorReviews(s.env,NOW+1010)).state,'walter_review_queued');
+ const review=s.db.prepare('SELECT reviewer_id FROM hud_supervisor_reviews WHERE parent_job_id=?').get(parent.id).reviewer_id;
+ const accept=async(id,at,request_id)=>{s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='running',started_at=? WHERE id=?").run(at+1,id);s.db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(id,H(token),at+90000,qa.route,qa.provider,qa.actual_model,qa.connection_id,at+2);assert.equal((await finishHosted(s.env,{job_id:id,lease_token:token,state:'complete',output:'ACCEPT\nSpecific service stages and clear project expectations.',provider:qa.provider,actual_model:qa.actual_model,requested_model:qa.route,tokens_input:150,tokens_output:18,cost_usd:0,request_id},at+3)).status,200);};
+ await accept(review,NOW+1011,'initial-incorrect-accept');
+ const later=NOW+100000;s.db.prepare('UPDATE hud_hosted_worker_contact SET observed_at=?').run(later);s.db.prepare('UPDATE hud_hosted_chat_presence SET updated_at=?').run(later);s.db.prepare('UPDATE hud_native_python_contact SET observed_at=?').run(later);
+ await maintainSupervisorReviews(s.env,later);
+ const finding=s.db.prepare('SELECT * FROM hud_supervisor_quality_findings WHERE reviewer_id=?').get(review);assert.equal(finding.rule,'template_structure');assert.equal(finding.artifact_sha256,H(bytes));
+ assert.equal(s.db.prepare('SELECT error_code FROM hud_cloud_workforce_jobs WHERE id=?').get(review).error_code,'walter_accepted','do not rewrite original reviewer decision');
+ assert.equal(s.db.prepare('SELECT count(*) n FROM hud_supervisor_corrections').get().n,0,'use existing safe recipe, not another producer inference');
+ assert.equal((await projectPythonFiles(s.env.DB,PROJECT)).length,0,'unapproved commercial terms withheld from ready files');
+ assert.equal((await maintainFailedArtifactRecovery(s.env,later+1,s.send)).saved,true);
+ let recovered=await projectFailedArtifactRecoveries(s.env.DB,PROJECT);assert.equal(recovered.length,1);assert.match(recovered[0].title,/review pending/);
+ assert.equal((await maintainSupervisorReviews(s.env,later+2)).state,'walter_review_queued');
+ const w=s.db.prepare("SELECT id FROM hud_cloud_workforce_jobs WHERE id LIKE 'wr-service-recovery-%'").get().id;await accept(w,later+3,'recovered-terms-accept');
+ recovered=await projectFailedArtifactRecoveries(s.env.DB,PROJECT);assert.equal(recovered[0].independent_review.verdict,'walter_accepted');assert.equal(recovered[0].sha256,H(recipe.text));
+ assert.equal(s.db.prepare('SELECT count(*) n FROM hud_hosted_workforce_usage').get().n,3,'producer and original review preserved; only new review consumes free inference');
+});
