@@ -857,6 +857,25 @@ test('objective selection fails closed for stale, unapproved, occupied, unsafe a
  const r={tasks:{[p.id]:{lane:'sales',requires:['local-exec'],objective:'win-qualified-clients'}}};assert.equal((await objectiveCandidates(f.tasks,r,objectiveCommit,NOW-1000,NOW)).length,0);
  await control(f.DB,false,null,NOW);assert.equal((await maintainObjectiveWork(f.env,NOW,24,f.send)).state,'stopped');assert.equal(f.reads(),0);
 });
+test('attempted leading objectives never hide a later valid approved task',async()=>{
+ const f=objectiveFixture(),d=f.sqlite;
+ f.tasks.tasks=Array.from({length:32},(_,i)=>({...f.packet,id:'fresh-public-delivery-'+String(i).padStart(2,'0'),priority:i+1,cloud_inference:{...f.packet.cloud_inference,prompt:'Produce distinct approved public item '+(i+1)+'.'}}));
+ f.routing.tasks=Object.fromEntries(f.tasks.tasks.map(t=>[t.id,{lane:'sales',requires:[],objective:'win-qualified-clients'}]));
+ // The earlier invalid dependency must not consume a candidate slot.
+ f.tasks.tasks[3].depends_on=['unavailable-task'];
+ const candidates=await objectiveCandidates(f.tasks,f.routing,objectiveCommit,NOW-1000,NOW);
+ assert.equal(candidates.length,31);
+ assert.equal(candidates.at(-1).job.task_id,'fresh-public-delivery-31');
+ for(const c of candidates.slice(0,-1)){
+  const j=c.job;
+  d.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,finished_at,state,error_code) VALUES(?,?,?,?,?,?,?,?,?,?,'failed','invalid_receipt')").run(j.id,j.task_id,j.employee,j.kind,j.title,j.prompt,j.source_commit,c.revision,NOW-100,NOW-50);
+ }
+ assert.deepEqual(await maintainObjectiveWork(f.env,NOW,24,f.send),{state:'objective_queued',queued:true});
+ const newJob=d.prepare("SELECT task_id FROM hud_cloud_workforce_jobs WHERE state='queued'").get();
+ assert.equal(newJob.task_id,'fresh-public-delivery-31');
+ assert.equal(d.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE state='failed'").get().n,30);
+ assert.equal(d.prepare("SELECT COUNT(*) n FROM hud_project_objective_assignments").get().n,1);
+});
 test('objective never spends the owner reserve or replays a cancelled revision',async()=>{
  const f=objectiveFixture();
  for(let i=0;i<24;i++)f.sqlite.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state) VALUES(?,?, 'Hank','plan','past','past',?,'v2',?,?,?,'failed')").run('gc-past-'+i,'past-'+i,'a'.repeat(40),NOW-100,NOW-90,NOW-80);
