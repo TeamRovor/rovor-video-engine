@@ -1,3 +1,5 @@
+import {recoveryReviewId,recoveryReviewPrompt} from './recovered-service-review-policy.mjs';
+import {walterVerdict,walterReviewFormat,walterReviewReason} from './walter-review-format.mjs';
 import {maintainServicePageRecovery,servicePageRecoveryRecipe} from './service-page-recovery.mjs';
 import {visualRecoveryRecipe,maintainVisualStudyRecovery} from './visual-study-recovery.mjs';
 import {CREATIVE_DELIVERY_HTML} from './creative-delivery-template.mjs';
@@ -286,7 +288,31 @@ export async function failedArtifactRecoveryFile(db,id,sha,preview=false){
  if(!recipe||preview&&recipe.artifact_type!=='html'||row.artifact_type!==recipe.artifact_type||row.content!==recipe.text||row.title!==recipe.title||enc.encode(row.content).length!==row.bytes||await hash(row.content)!==sha)return null;
  return new Response(row.content,{headers:{'Content-Type':'text/'+recipe.artifact_type+'; charset=utf-8','Content-Disposition':(preview?'inline':'attachment')+'; filename="'+artifactDownloadName(recipe.title,recipe.artifact_type)+'"','X-ROVOR-Artifact-SHA256':sha,'Cache-Control':'private, no-store','Vary':'Authorization, Cookie','X-Content-Type-Options':'nosniff','Content-Security-Policy':preview?"default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'; sandbox":"default-src 'none'; sandbox",...(preview?{'X-Frame-Options':'DENY','Cross-Origin-Opener-Policy':'same-origin'}:{}),'Cross-Origin-Resource-Policy':'same-origin','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex, nofollow, noarchive'}});
 }
+// Recovered page review belongs to the exact recovered bytes, not to
+// either rejected producer receipt. Owner approval remains separate.
+async function recoveredServiceReview(db,r,recipe){
+ if(!servicePageRecoveryRecipe(r.task_id,r.recipe_version))return null;
+ const row=await db.prepare(`SELECT w.state,w.error_code,w.output,w.output_sha256,w.prompt,j.prompt original_prompt,w.finished_at,
+ CASE WHEN EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u JOIN hud_hosted_workforce_claims c ON c.job_id=u.job_id AND c.provider=u.provider AND c.route=u.requested_model AND c.actual_model=u.actual_model AND c.authorized_at BETWEEN 1 AND u.recorded_at
+ WHERE u.job_id=w.id AND u.output_sha256=w.output_sha256 AND u.actual_model=w.actual_model AND u.recorded_at=w.finished_at AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0) THEN 1 ELSE 0 END proof
+ FROM hud_project_failed_artifact_recoveries f JOIN hud_cloud_workforce_jobs j ON j.id=f.failed_job_id
+ JOIN hud_cloud_workforce_jobs w ON w.id=? AND w.task_id=f.id AND w.revision=f.sha256 AND w.employee='Walter' AND w.kind='checklist' AND w.human_review<>'failed'
+ WHERE f.id=? AND f.sha256=? AND f.task_id=? AND f.recipe_version=?`).bind(recoveryReviewId(r.id),r.id,r.sha256,r.task_id,r.recipe_version).first();
+ if(!row)return null;
+ let objective;try{objective=JSON.parse(row.original_prompt).brief;}catch{return null;}
+ if(row.prompt!==recoveryReviewPrompt(objective,r.sha256,recipe.text)||await hash(recipe.text)!==r.sha256)return null;
+ const out={state:row.state,verified:false,verdict:null};
+ if(row.state==='needs_review'&&row.proof===1&&SHA.test(row.output_sha256||'')&&typeof row.output==='string'&&row.output.length<=1200&&await hash(row.output)===row.output_sha256&&walterVerdict(row.output)===row.error_code&&['walter_accepted','walter_escalated'].includes(row.error_code)&&['exact_accept','accept_normalizable','explicit_escalation'].includes(walterReviewFormat(row.output))){
+  out.verified=true;out.verdict=row.error_code;
+  const reason=walterReviewReason(row.output);if(typeof reason==='string'&&reason.length<=240&&!/[\x00-\x1f\x7f]/.test(reason))out.reason=reason;
+ }
+ return out;
+}
 export async function projectFailedArtifactRecoveries(db,project){
  const rows=(await db.prepare('SELECT id,title,sha256,bytes,saved_at,task_id,recipe_version,artifact_type FROM hud_project_failed_artifact_recoveries WHERE project_id=? ORDER BY saved_at DESC,id DESC LIMIT 8').bind(project).all()).results||[];
- return rows.filter(r=>{const recipe=failedArtifactRecipe(r.task_id,r.recipe_version);return recipe&&r.artifact_type===recipe.artifact_type&&ID.test(r.id||'')&&SHA.test(r.sha256||'')&&Number.isSafeInteger(r.bytes)&&r.bytes>0&&r.bytes<=22000&&r.title===recipe.title;}).map(({artifact_type,...r})=>({...r,...(artifact_type==='html'?{artifact_type}:{}),href:'/api/hud/tools/recovered-file/'+r.id+'/'+r.sha256}));
+ return Promise.all(rows.filter(r=>{const recipe=failedArtifactRecipe(r.task_id,r.recipe_version);return recipe&&r.artifact_type===recipe.artifact_type&&ID.test(r.id||'')&&SHA.test(r.sha256||'')&&Number.isSafeInteger(r.bytes)&&r.bytes>0&&r.bytes<=22000&&r.title===recipe.title;}).map(async({artifact_type,...r})=>{
+  const review=await recoveredServiceReview(db,r,failedArtifactRecipe(r.task_id,r.recipe_version)).catch(()=>null);
+  const title=review?.verified&&review.verdict==='walter_accepted'?r.title.replace(' · review pending',''):r.title;
+  return {...r,title,...(review?{independent_review:review}:{}),...(artifact_type==='html'?{artifact_type}:{}),href:'/api/hud/tools/recovered-file/'+r.id+'/'+r.sha256};
+ }));
 }

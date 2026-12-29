@@ -1,3 +1,4 @@
+import {recoveredServiceReviewJobSql} from './recovered-service-review-policy.mjs';
 import {PUBLIC_INTAKE_CORRECTION,supervisorAdmissionSql,supervisorDispatchSql,supervisorIndependentSql,supervisorReviewJobSql,supervisorCorrectionJobSql,supervisorManagedSql,supervisorDecisionSql} from './supervisor-policy.mjs';
 import {ROVOR_EMPLOYEE_ROLES} from './model-operating-profile.mjs';
 import {supervisorStatus} from './supervisor.mjs';
@@ -889,7 +890,7 @@ export async function selectPreflightJob(db,plan,now,checkFreshness,daily=MAX_DA
  const requiresNative="(j.id LIKE 'gc-native-python-%' OR j.id LIKE 'gc-native-terminal-%' OR j.id LIKE 'gc-native-src-%' OR j.id='gc-agent-code-tool-v1' OR (j.id LIKE 'gc-patch-src-%' AND instr(j.prompt,'\"native_tool_call\":')>0))";
  const baseQuery=`SELECT j.id,j.task_id FROM hud_cloud_workforce_jobs j
     WHERE j.state='queued'
-    ${routeJSON===null?"AND j.id NOT LIKE 'gc-objective-%' AND NOT "+supervisorReviewJobSql('j.id')+" AND NOT "+supervisorCorrectionJobSql('j.id'):''}
+    ${routeJSON===null?"AND j.id NOT LIKE 'gc-objective-%' AND NOT "+supervisorReviewJobSql('j.id')+" AND NOT "+supervisorCorrectionJobSql('j.id')+" AND NOT "+recoveredServiceReviewJobSql('j.id'):''}
     ${nativeToolWorker&&routeJSON!==null?'':`AND NOT ${requiresNative}`}
     ${nativeDirectWorker&&routeJSON!==null?'':`AND NOT ${requiresDirect}`}
     ${nativeTerminalWorker&&routeJSON!==null?'':"AND j.id NOT LIKE 'gc-native-terminal-%'"}

@@ -1,3 +1,4 @@
+import {recoveredServiceReviewJobSql,recoveryReviewPromptAllowed,recoveryReviewScopeSql} from './recovered-service-review-policy.mjs';
 import {walterReviewFormat,walterReviewReason} from './walter-review-format.mjs';
 // Walter's private business review is not human approval or publication.
 // These gates bind the exact delegated review and any single native correction.
@@ -40,6 +41,7 @@ export function parseIntakeCorrectionPrompt(prompt){
 }
 export function workforcePromptAllowed(job){
  if(!job||typeof job.prompt!=='string'||!job.prompt.trim())return false;
+ if(typeof job.id==='string'&&job.id.startsWith('wr-service-recovery-'))return recoveryReviewPromptAllowed(job);
  if(job.id===PUBLIC_INTAKE_CORRECTION)return job.employee==='Gus'&&!!parseIntakeCorrectionPrompt(job.prompt);
  if(job.prompt.length<=4000)return true;
  const native=/^wr-gc-native-python-[a-f0-9]{32}$/.test(job.id||''),publicObjective=/^wr-gc-objective-[a-f0-9]{40}$/.test(job.id||'')||businessReviewIds.includes(job.id);
@@ -96,13 +98,13 @@ const correctionAdmissionSql=(id,now)=>`((NOT ${supervisorCorrectionJobSql(id)} 
  AND sr.project_id=sc.project_id AND sr.project_revision=sc.project_revision AND sr.series_approved_at=sc.series_approved_at AND ${parentScope('sr',now)} AND ${supervisorReviewProofSql('sr')}
  AND (sc.job_id<>'${PUBLIC_INTAKE_CORRECTION}' OR ${intakeCorrectionBindingSql('sc','sr','w',now)})))`;
 export const supervisorAdmissionSql=(id,now)=>`((NOT ${supervisorReviewJobSql(id)} AND NOT ${businessReviewSql(id)} OR EXISTS(SELECT 1 FROM hud_supervisor_reviews review_scope WHERE review_scope.reviewer_id=${id} AND ${parentScope('review_scope',now)} AND (NOT ${businessReviewSql(id)} OR ${businessReviewScopeSql('review_scope')}) AND (review_scope.parent_job_id<>'${PUBLIC_INTAKE_CORRECTION}' OR ${correctionAdmissionSql('review_scope.parent_job_id',now)})))
- AND ${correctionAdmissionSql(id,now)})`;
+ AND ${correctionAdmissionSql(id,now)} AND ${recoveryReviewScopeSql(id,now)})`;
 // Native jobs create artifacts; a supervisor decision must never enter the execution lane.
-export const nativeSupervisorAdmissionSql=(id,now)=>`(NOT ${supervisorReviewJobSql(id)} AND ${correctionAdmissionSql(id,now)})`;
+export const nativeSupervisorAdmissionSql=(id,now)=>`(NOT ${supervisorReviewJobSql(id)} AND NOT ${recoveredServiceReviewJobSql(id)} AND ${correctionAdmissionSql(id,now)})`;
 export const supervisorIndependentSql=(id,provider)=>`(NOT ${supervisorReviewJobSql(id)} OR EXISTS(SELECT 1 FROM hud_supervisor_reviews sr WHERE sr.reviewer_id=${id} AND sr.parent_provider<>${provider}))`;
 export const supervisorDecisionSql=id=>`(SELECT CASE WHEN ${supervisorReviewProofSql('sr')} THEN CASE WHEN ${supervisorQualityFindingSql('sr')} THEN 'quality_gate_rejected' ELSE (SELECT error_code FROM hud_cloud_workforce_jobs WHERE id=sr.reviewer_id) END ELSE 'walter_pending' END FROM hud_supervisor_reviews sr WHERE sr.parent_job_id=${id})`;
 // New explicit owner tasks go first; review and correction remain durable.
-export const supervisorDispatchSql=(id,now)=>`((NOT ${supervisorReviewJobSql(id)} AND NOT ${supervisorCorrectionJobSql(id)}) OR (
+export const supervisorDispatchSql=(id,now)=>`((NOT ${supervisorReviewJobSql(id)} AND NOT ${supervisorCorrectionJobSql(id)} AND NOT ${recoveredServiceReviewJobSql(id)}) OR (
  NOT EXISTS(SELECT 1 FROM hud_pending_typed_work a WHERE a.state='waiting' AND a.expires_at>${liveAt(now)})
  AND NOT EXISTS(SELECT 1 FROM hud_direct_source_requests a WHERE a.state='waiting' AND a.expires_at>${liveAt(now)})
  AND NOT EXISTS(SELECT 1 FROM hud_native_python_requests n JOIN hud_cloud_workforce_jobs j ON j.id=n.job_id AND j.state='queued'
