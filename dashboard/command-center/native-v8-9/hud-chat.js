@@ -105,7 +105,7 @@
       const a=result.action_receipt,r=a?.result;
       if(!a||a.source_sha256!==hash||!hostedJobId(a.job_id)||!['continue_work','ask_walter','read_workforce','assign_task','repair_hud'].includes(a.kind)||
          !['complete','failed','uncertain'].includes(a.state)||typeof r?.text!=='string'||!r.text.trim()||r.text.length>600)throw Error('invalid_receipt');
-      workspaceAction={kind:a.kind,state:a.state,text:r.text,...(typeof r.job_id==='string'&&/^gc-[a-z0-9-]{1,146}$/i.test(r.job_id)?{job_id:r.job_id}:{}),...(Number.isSafeInteger(r.next_at)&&r.next_at>0?{next_at:r.next_at}:{})};
+      workspaceAction={kind:a.kind,state:a.state,text:r.text,...(typeof r.job_id==='string'&&/^gc-[a-z0-9-]{1,146}$/i.test(r.job_id)?{job_id:r.job_id}:{}),...(/^[a-f0-9]{64}$/.test(r.request_id||'')?{request_id:r.request_id}:{}),...(Number.isSafeInteger(r.next_at)&&r.next_at>0?{next_at:r.next_at}:{})};
     }
     return {provider:result.provider,actual_model:result.actual_model,tokens_input:result.tokens_input,tokens_output:result.tokens_output,cost_usd:0,...(timing?{timing}:{}),...(vision?{vision_receipt:vision}:{}),...(workspaceAction?{workspace_action:workspaceAction}:{})};
   }
@@ -267,15 +267,13 @@
     }
     if(sourceFollowup(q)&&previous){
       const prior=naturalSourceIntent(previous);if(prior?.[0]==='work-source')return ['work-source','Send',prior[2]];
-      // A prior question can identify a concrete change without authorizing it.
-      // Only a subsequent explicit "do it" authorizes that same user-written action.
+      // Follow-up authorization must be explicit and exact.
       const proposed=String(previous).trim().replace(/^\s*how (?:can|could|do|would|should) (?:i|we|you)\s+/i,'').replace(/[?]$/,'');
       if(proposed!==String(previous).trim()&&/^(?:hide|move|reorder|rearrange|resize|collapse|expand|fix|edit|change|update|improve|simplify|remove|add|adjust|make|implement)\b/i.test(proposed)){
         const decision=naturalSourceIntent(proposed);if(decision)return decision;
       }
     }
-    // Keep a concrete HUD subject in the same conversation on a follow-up,
-    // without feeding unrelated model replies or private receipts into tools.
+    // Preserve the user's exact HUD objective.
     if(sourceRevisionFollowup(q)&&previous&&naturalSourceIntent(previous)?.[0]==='work-source'){
       const combined=previous.trim()+'\nFollow-up: '+q;
       if(new TextEncoder().encode(combined).length<=500)return ['work-source','Send',combined];
@@ -330,7 +328,7 @@
     const entry=specific?[...history].reverse().find(m=>m?.role==='assistant'&&(/^[a-f0-9]{64}$/.test(m.source_request||'')||batch(m))):latest;
     return batch(entry)?entry.source_requests:/^[a-f0-9]{64}$/.test(entry?.source_request||'')?entry.source_request:null;
   }
-  // Follow-up reads only the exact prior assignment.
+  // Read only the prior assignment.
   function typedStatusIntent(text,history){
     if(!/^(?:did you (?:finish|complete)(?: (?:it|that|the (?:task|assignment)))?|(?:is|was) (?:it|that|the (?:task|assignment)) (?:done|finished|complete|ready)|(?:how(?:'s| is) (?:it|that|the (?:task|assignment)) going)|(?:show(?: me)?|open|read|give me) (?:it|(?:the|that) (?:result|deliverable|output|assignment))|what(?:'s| is) (?:the|its) (?:status|result))(?: yet| now)?[.!?]?$/i.test(String(text||'').trim()))return null;
     const last=history.at(-1);
@@ -1507,7 +1505,7 @@
       if(reviewHost&&meta?.outcome==='failed'&&text==='No confirmed model reply: invalid_receipt')text='I couldn’t verify that response. No answer was accepted.';
       const brief=meta?.outcome==='local_read'&&typeof meta.local_brief==='string'&&meta.local_brief.trim()&&meta.local_brief!==text?meta.local_brief:null;
       const inner=el('div',{className:'rvc-message-body'});if(cls==='rvc-user'&&meta?.image_attached===true)n.append(el('small',{className:'ask-evidence',textContent:'Image attached'}));
-      const ownerView=meta?.role==='assistant'&&meta.outcome==='local_read'&&meta.local_kind==='overview'&&!/^(?:Reading the private workspace\.|Earlier saved reading \(not a new check\):)/.test(text||'')?[]:null;
+      const ownerView=meta?.role==='assistant'&&meta.outcome==='local_read'&&(meta.local_kind==='overview'||['files','website-preview'].includes(meta.local_kind)&&meta.local_links?.length&&(brief||!text.includes('Verified original')))&&!/^(?:Reading the private workspace\.|Earlier saved reading \(not a new check\):)/.test(text||'')?[]:null;
       const idx=history.indexOf(meta),prior=(idx>=0?history.slice(0,idx):history).findLast(m=>m.role==='user')?.content;
       if(!ownerView){const reply=meta?.local_kind==='business-autonomy'&&brief?brief.split('\n')[0]:brief||text;
         if(reviewHost&&cls==='rvc-bot'&&!meta?.local_kind)renderOwnerText(inner,reply,technicalRequest(prior));else renderText(inner,reply);}n.append(inner);
@@ -1538,7 +1536,7 @@
           else if(link?.label==='Projects'&&link.href==='/#workspace=projects')openLink(link,'Open projects',false);
           else if(link?.label==='Web Studio'&&link.href==='/#workspace=website')openLink(link,'Open Web Studio',false);
         }
-        if(ownerView)void import('/ask-context.mjs').then(m=>m.mountOwnerStatusCards(inner,brief||text,meta.local_unavailable,ownerView)).catch(()=>{inner.textContent='Open Files for saved work.'});
+        if(ownerView)void import('/ask-context.mjs').then(m=>m.mountOwnerStatusCards(inner,brief||text,meta.local_unavailable,ownerView,meta.local_kind)).catch(()=>{inner.textContent='Preview unavailable.'});
         if(meta.local_kind==='worksheet')void import('/chat-autonomy.mjs').then(m=>m.mountWorksheet(n,meta.worksheet)).catch(()=>n.append(' File tools unavailable. Reopen this chat when connected.'));
         if(meta.local_kind==='projects'&&meta.project_packet)void import('/chat-autonomy.mjs').then(m=>m.zipButton(n,el,meta.project_packet)).catch(()=>{});
         if(meta.local_kind==='terminal'&&terminalTaskId(meta.terminal_task)&&(meta.terminal_pending===true||meta.terminal_unconfirmed===true)){
@@ -1607,7 +1605,7 @@
         if(reviewHost&&meta.outcome==='complete'&&verified){
           const detail=el('details',{className:'rvc-receipt-details'});
           detail.append(el('summary',{textContent:verified.workspace_action&&verified.workspace_action.state!=='complete'?'Workspace action not completed · $0':verified.workspace_action?'Verified workspace decision · $0':'Verified reply · $0'}),receipt);n.append(detail);
-          if(verified.workspace_action?.job_id)void import('/chat-private-read-tools.mjs').then(m=>m.mountHostedActionReceipt(n,verified.workspace_action,el,()=>panel.dataset.open==='true'&&!document.hidden)).catch(()=>{});
+          if(verified.workspace_action?.job_id||verified.workspace_action?.request_id)void import('/chat-private-read-tools.mjs').then(m=>m.mountHostedActionReceipt(n,verified.workspace_action,el,()=>panel.dataset.open==='true'&&!document.hidden)).catch(()=>{});
         }else if(reviewHost){const d=el('details',{});d.append(el('summary',{textContent:'Details'}),receipt);n.append(d);}else n.append(receipt);
         if(reviewHost&&meta.platform==='omniroute'&&meta.outcome==='pending'&&hostedJobId(meta.receipt)&&exactRoute(meta.model)){
           const recover=el('button',{className:'rvc-copy rvc-recover',type:'button',textContent:'Check response'});
