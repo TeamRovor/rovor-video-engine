@@ -25,7 +25,7 @@ import {listArtifacts} from './artifact-library.mjs';
 import {recoveredTemplateFile} from './recovered-templates.mjs';
 import {failedArtifactRecoveryFile} from './failed-artifact-recovery.mjs';
 import {artifactDocx} from './artifact-docx.mjs';
-import {reviewedBusinessDocument} from './supervisor.mjs';
+import {reviewedBusinessDocument,maintainSupervisorReviews} from './supervisor.mjs';
 import {ownerDocumentIndex,saveOwnerDocument,removeOwnerDocument,ownerDocumentFile,readProjectDocuments,changeProjectDocument} from './owner-documents.mjs';
 import {recordHostedRuntime} from './hosted-runtime-evidence.mjs';
 import {usageScreen,hostedUsageSnapshot,requestCounts,scheduledHostedUsage,launch as launchConsole,channel as consoleChannel,authenticateConsoleWorker} from './omniroute-access.mjs';
@@ -1246,6 +1246,27 @@ async function dispatchHostedDecision(env,action,session,now,fetcher=fetch){
 // callback owns this wake. Duplicate/failed callbacks never reach this helper.
 // Cron remains the recovery fallback. Every lane retains its atomic STOP, series,
 // free-route, project and existing-job admission predicates.
+// A native artifact may finish after the previous independent-provider
+// catalogue proof has aged out. The next authenticated catalogue publication
+// can wake Walter's existing review queue immediately, rather than waiting
+// for the next five-minute cron. No model call or new authority here.
+export function wakeNativeSupervisorReview(env,now,defer){
+ if(typeof defer!=='function')return;
+ const started=Date.now();
+ try{defer((async()=>{
+  const at=now+Math.max(0,Date.now()-started);
+  const candidate=await env.DB.prepare(`SELECT 1 pending FROM hud_native_python_requests n
+   JOIN hud_native_python_effective_attempts x ON x.id=n.id AND x.state='complete'
+   JOIN hud_cloud_workforce_jobs j ON j.id=n.job_id AND j.state='needs_review' AND j.human_review='not_recorded'
+   JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0
+   WHERE NOT EXISTS(SELECT 1 FROM hud_supervisor_reviews sr WHERE sr.parent_job_id=j.id)
+   AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs busy WHERE busy.state IN ('queued','running','uncertain'))
+   AND EXISTS(SELECT 1 FROM hud_hosted_chat_presence p,json_each(CASE WHEN json_valid(p.models) THEN p.models ELSE '[]' END) m
+    WHERE p.id=1 AND p.updated_at BETWEEN ? AND ? AND instr(m.value,'/')>1 AND substr(m.value,1,instr(m.value,'/')-1)<>u.provider)
+   LIMIT 1`).bind(at-45000,at+5000).first();
+  if(candidate)await maintainSupervisorReviews(env,at);
+ })().catch(()=>console.warn('native_supervisor_catalog_wake_unconfirmed')));}catch{}
+}
 function continueBusinessAfterReceipt(env,defer){
  if(typeof defer!=='function')return;
  try{defer((async()=>{
@@ -1341,6 +1362,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
         const result=op==='chat-bridge'?await publishHostedChat(env.DB,routes,now):
           op==='chat-claim'?await withHostedPublicBusinessReference(env,request,await claimHostedChat(env.DB,routes,now)):
           op==='chat-authorize'?await authorizeHostedChat(env.DB,body,routes,now):await finishHostedChat(env.DB,body,now);
+        if(op==='chat-bridge'&&result.status===200&&result.body?.accepted===true&&result.body.count>0)wakeNativeSupervisorReview(env,now,defer);
         if(op==='chat-result'&&result.body?.action_pending===true){
          const run=maintainHostedActions(env.DB,now,(action,session,at)=>dispatchHostedDecision(env,action,session,at,fetcher),body.job_id).catch(()=>{console.warn('hosted_action_execution_unconfirmed');});
          if(typeof defer==='function')defer(run);else await run;
