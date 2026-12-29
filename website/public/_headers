@@ -1,11 +1,11 @@
 /employees/*
-  Content-Security-Policy: default-src 'none'; img-src 'self'; manifest-src 'self'; style-src 'unsafe-inline'; script-src 'sha256-Jt3FfOYRiIFP1+7e5K4wjfrv/XD40cv9GntSuxwBwTQ='; frame-src https://employees.rovordigital.com; frame-ancestors 'none'; base-uri 'none'; form-action 'none'
+  Content-Security-Policy: default-src 'none'; img-src 'self'; manifest-src 'self'; style-src 'unsafe-inline'; script-src 'sha256-N5hUxZuIKjdy4ayBstZBsi60i6KiykPvtZpiGr/iq6Q='; frame-src https://employees.rovordigital.com; frame-ancestors 'none'; base-uri 'none'; form-action 'none'
   Cache-Control: no-store
   Referrer-Policy: no-referrer
   X-Content-Type-Options: nosniff
   X-Robots-Tag: noindex, nofollow
 /employees
-  Content-Security-Policy: default-src 'none'; img-src 'self'; manifest-src 'self'; style-src 'unsafe-inline'; script-src 'sha256-Jt3FfOYRiIFP1+7e5K4wjfrv/XD40cv9GntSuxwBwTQ='; frame-src https://employees.rovordigital.com; frame-ancestors 'none'; base-uri 'none'; form-action 'none'
+  Content-Security-Policy: default-src 'none'; img-src 'self'; manifest-src 'self'; style-src 'unsafe-inline'; script-src 'sha256-N5hUxZuIKjdy4ayBstZBsi60i6KiykPvtZpiGr/iq6Q='; frame-src https://employees.rovordigital.com; frame-ancestors 'none'; base-uri 'none'; form-action 'none'
   Cache-Control: no-store
   Referrer-Policy: no-referrer
   X-Content-Type-Options: nosniff
