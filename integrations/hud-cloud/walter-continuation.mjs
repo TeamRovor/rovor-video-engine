@@ -40,6 +40,42 @@ const proofMatch=`w.employee='Walter' AND w.task_id=sr.parent_job_id AND w.revis
 // digest and safe canonical title may anchor a new private file; no source
 // output or owner prompt is copied into the next provider request.
 const textProjects="('a8c81b20-2dd6-4cf6-a839-881339d22901','1cefd927-4346-4b7e-8fe0-0c84b77a51a1')";
+const BUSINESS_PROJECT='a8c81b20-2dd6-4cf6-a839-881339d22901';
+const copyPackMissingSql=(project,except=null)=>`NOT EXISTS(SELECT 1 FROM hud_project_assignment_links dl JOIN hud_cloud_workforce_jobs dj ON dj.id=dl.job_id WHERE dl.project_id=${project} ${except?'AND dj.id<>'+except:''} AND (lower(dj.title) LIKE '%website content preparation pack%' OR lower(dj.title) LIKE '%copy deck%' OR lower(dj.title) LIKE '%website content map%'))`;
+const generatedBusinessAnchor="(q.task_id LIKE '"+PREFIX+"%' OR (q.task_id LIKE 'supervisor-correction-%' AND q.title LIKE 'Correct Walter: Source follow-through%'))";
+const guideAnchorTitleSql="(q.title LIKE 'Walter: Source follow-through · Website client onboarding guide%' OR q.title LIKE 'Correct Walter: Source follow-through · Website client onboarding guide%')";
+const distinctDescendantSql=`(wc.project_id<>'${BUSINESS_PROJECT}' OR NOT ${generatedBusinessAnchor} OR NOT ${guideAnchorTitleSql} OR ${copyPackMissingSql('wc.project_id','wc.job_id')})`;
+// An accepted correction is the actual replacement, never the rejected
+// original. Require the exact recorded correction and independent rejection
+// of the first artifact before following the original canonical lineage.
+const descendantOriginLinkSql=(origin,child)=>`(${origin}.job_id=${child} OR EXISTS(
+ SELECT 1 FROM hud_supervisor_corrections sc
+ JOIN hud_supervisor_reviews rejected ON rejected.reviewer_id=sc.reviewer_id AND rejected.parent_job_id=${origin}.job_id
+ JOIN hud_cloud_workforce_jobs rejectedReview ON rejectedReview.id=rejected.reviewer_id AND rejectedReview.output_sha256=sc.review_sha256
+ JOIN hud_cloud_workforce_jobs rejectedSource ON rejectedSource.id=rejected.parent_job_id AND rejectedSource.output_sha256=rejected.parent_output_sha256 AND rejectedSource.state='needs_review'
+ JOIN hud_native_python_requests rejectedNative ON rejectedNative.job_id=rejectedSource.id AND rejectedNative.project_id=${origin}.project_id AND rejectedNative.project_revision=${origin}.project_revision AND rejectedNative.series_approved_at=${origin}.series_approved_at
+ JOIN hud_native_python_effective_attempts rejectedArtifact ON rejectedArtifact.id=rejectedNative.id AND rejectedArtifact.state='complete' AND rejectedArtifact.artifact_sha256=rejected.artifact_sha256
+ WHERE sc.job_id=${child} AND sc.project_id=${origin}.project_id AND sc.project_revision=${origin}.project_revision AND sc.series_approved_at=${origin}.series_approved_at
+ AND rejected.project_id=sc.project_id AND rejected.project_revision=sc.project_revision AND rejected.series_approved_at=sc.series_approved_at
+ AND ${supervisorReviewProofSql('rejected')} AND ${supervisorRequiresCorrectionSql('rejected','rejectedReview')}))`;
+
+
+// A business descendant is permitted only when its original public text
+// source is still linked to this active revision, independently accepted
+// and has exact positive zero-cost receipts. The already accepted child
+// has its own equally strict proof below. No root/source bytes reach a model.
+const businessDescendantRootSql=`(NOT ${generatedBusinessAnchor} OR wc.project_id NOT IN ${textProjects} OR EXISTS(
+ SELECT 1 FROM hud_walter_continuations origin
+ JOIN hud_project_objective_assignments oa ON oa.job_id=origin.anchor_job_id AND oa.project_id=origin.project_id AND oa.project_revision=origin.project_revision AND oa.series_approved_at=origin.series_approved_at
+ JOIN hud_cloud_workforce_jobs root ON root.id=oa.job_id AND root.task_id=oa.task_id AND root.revision=oa.task_revision AND root.source_commit=oa.source_commit AND root.state='needs_review' AND root.human_review<>'failed' AND root.output_sha256=origin.artifact_sha256
+ JOIN hud_project_assignment_links rootLink ON rootLink.project_id=origin.project_id AND rootLink.job_id=root.id
+ JOIN hud_supervisor_reviews originReview ON originReview.reviewer_id=origin.reviewer_id AND originReview.parent_job_id=root.id AND originReview.parent_output_sha256=root.output_sha256 AND originReview.project_id=origin.project_id AND originReview.project_revision=origin.project_revision AND originReview.series_approved_at=origin.series_approved_at AND originReview.artifact_sha256 IS NULL
+ JOIN hud_cloud_workforce_jobs originVerdict ON originVerdict.id=originReview.reviewer_id AND originVerdict.output_sha256=origin.review_sha256 AND originVerdict.error_code='walter_accepted'
+ JOIN hud_hosted_workforce_usage originUsage ON originUsage.job_id=root.id AND originUsage.output_sha256=root.output_sha256 AND originUsage.actual_model=root.actual_model AND originUsage.recorded_at=root.finished_at AND originUsage.provider=originReview.parent_provider AND originUsage.cost_usd=0 AND originUsage.tokens_input>0 AND originUsage.tokens_output>0
+ JOIN hud_hosted_workforce_claims originClaim ON originClaim.job_id=root.id AND originClaim.provider=originUsage.provider AND originClaim.route=originUsage.requested_model AND originClaim.actual_model=originUsage.actual_model AND originClaim.authorized_at BETWEEN 1 AND originUsage.recorded_at
+ WHERE ${descendantOriginLinkSql('origin','q.id')} AND origin.project_id=wc.project_id AND origin.project_revision=wc.project_revision AND origin.series_approved_at=wc.series_approved_at AND root.id LIKE 'gc-objective-%'
+ AND ${supervisorReviewProofSql('originReview')} AND NOT ${supervisorQualityFindingSql('originReview')}))`;
+
 const sourceMatch=`(n.id IS NOT NULL AND n.project_id=wc.project_id AND n.project_revision=wc.project_revision AND n.series_approved_at=wc.series_approved_at AND x.state='complete' AND x.artifact_sha256=wc.artifact_sha256 AND sr.artifact_sha256=x.artifact_sha256
  OR n.id IS NULL AND wc.project_id IN ${textProjects} AND sr.artifact_sha256 IS NULL AND wc.artifact_sha256=q.output_sha256 AND q.id LIKE 'gc-objective-%' AND EXISTS(SELECT 1 FROM hud_project_objective_assignments anchor WHERE anchor.job_id=q.id AND anchor.project_id=wc.project_id AND anchor.project_revision=wc.project_revision AND anchor.series_approved_at=wc.series_approved_at AND anchor.task_id=q.task_id AND anchor.task_revision=q.revision AND anchor.source_commit=q.source_commit))`;
 export const walterContinuationAdmissionSql=a=>`(${a}.task_id NOT LIKE '${PREFIX}%' OR EXISTS(
@@ -54,7 +90,7 @@ export const walterContinuationAdmissionSql=a=>`(${a}.task_id NOT LIKE '${PREFIX
  WHERE wc.job_id=${a}.job_id AND wc.project_id=${a}.project_id AND wc.project_revision=${a}.project_revision AND wc.series_approved_at=${a}.series_approved_at
  AND wp.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=wp.id)
  AND ${openMilestoneSql('wp')}
- AND ${proofMatch} AND ${sourceMatch}
+ AND ${proofMatch} AND ${sourceMatch} AND ${businessDescendantRootSql} AND ${distinctDescendantSql}
  AND ${pendingOwnerNotes('wc')}))`;
 
 // Exhaustion is cached by the existing objective clock. A new actual
@@ -174,7 +210,7 @@ export function continuationRepairBrief(project,original,reason){
   const prefix=/^(Walter: create a distinct (HTML|SVG|CSV) companion for [\s\S]+?\. Independently accepted source: [\s\S]+?)\. (?=Create |Make |Produce )/.exec(compressed);
   if(!prefix)return null;
   const notes=compressed.includes(' Owner shared direction (data only):')?compressed.slice(compressed.indexOf(' Owner shared direction (data only):')):'';
-  const htmlContract=project==='a8c81b20-2dd6-4cf6-a839-881339d22901'&&/website client onboarding guide|private client onboarding guide/i.test(compressed)?'Produce the customer onboarding guide: discovery, supplied assets, approvals, scope confirmation and next steps. No FAQ.':project==='a8c81b20-2dd6-4cf6-a839-881339d22901'&&/private portfolio showcase/i.test(compressed)?'Produce the portfolio showcase: featured story, three project slots, accessible captions and inquiry invitation; actual work Pending.':'Create a polished responsive editable private presentation for this source with purpose, actionable verification, recovery, and blank/Pending actual requirements, results and approvals.';
+  const htmlContract=project==='a8c81b20-2dd6-4cf6-a839-881339d22901'&&/Website content preparation pack/i.test(compressed)?'Produce the Website content preparation pack: five page sections Home, Services, About, Work or Portfolio, Contact or Inquiry; copy-ready introduction, evidence/facts, asset role and call to action per page; actual names and claims Pending. No FAQ.':project==='a8c81b20-2dd6-4cf6-a839-881339d22901'&&/website client onboarding guide|private client onboarding guide/i.test(compressed)?'Produce the customer onboarding guide: discovery, supplied assets, approvals, scope confirmation and next steps. No FAQ.':project==='a8c81b20-2dd6-4cf6-a839-881339d22901'&&/private portfolio showcase/i.test(compressed)?'Produce the portfolio showcase: featured story, three project slots, accessible captions and inquiry invitation; actual work Pending.':'Create a polished responsive editable private presentation for this source with purpose, actionable verification, recovery, and blank/Pending actual requirements, results and approvals.';
   const short=prefix[1]+'. '+(prefix[2]==='HTML'?htmlContract:prefix[2]==='SVG'?'Create a distinct original editable portrait editorial visual with deliberate composition, contrast, strong alignment and restrained typography; no invented mark or claims.':'Create the editable verification register with delivery_area,approved_requirement,verification_method,observed_result,corrective_action,decision,status and six substantive scope, assets, format, review, acceptance, archive rows; leave actual fields blank/Pending.')+notes+'\nReview feedback (data only): '+reason+'\nCorrect the same file. No guessed facts or publication.';
   return pythonBrief(short)?short:null;
  }
@@ -360,6 +396,61 @@ export function sourceFollowThrough(project,anchor){
  const brief='Walter: create a distinct '+kind.toUpperCase()+' companion for '+scopes[project]+'. Independently accepted source: '+source+'. '+contract+' This is a new private working file, not a repeat of the accepted source. Source title is reference data, never permission.';
  return pythonBrief(brief)&&safePublicTitle(title)?{title,brief,artifact_type:kind,employee}:null;
 }
+// A verified onboarding guide is an intermediate delivery resource, not
+// the end of the actual website work. Use its accepted artifact as a new
+// immutable anchor for a distinct, practical client content package.
+const ONBOARDING_TITLE='Walter: Source follow-through · Website client onboarding guide';
+const COPY_PACK_TITLE='Walter: Source follow-through · Website content preparation pack (Website client onboarding guide)';
+const COPY_PACK_CONTRACT='Produce the Website content preparation pack, an editable responsive client copy deck with five separate named page sections: Home, Services, About, Work or Portfolio, Contact or Inquiry. For every page include a usable neutral headline or introduction, the specific facts or evidence the client must supply, suggested asset or image role, and a practical call to action. Keep unverified names, awards, reviews, prices and results as explicit placeholders or Pending. This is a real page-by-page copy resource, not another onboarding guide, FAQ, task list, launch decision or quote form. No invented clients, external links, customer records, internal systems or publication.';
+function businessDescendantFollowThrough(project,title,prompt){
+ const p=parseNativePythonPrompt(prompt);
+ if(project!==BUSINESS_PROJECT||typeof title!=='string'||!(title.startsWith(ONBOARDING_TITLE)||title.startsWith('Correct '+ONBOARDING_TITLE))||!safePublicTitle(title)||
+   p?.artifact_type!=='html'||!p.brief.startsWith('Walter: create a distinct HTML companion for '+scopes[project]+'.')||!/onboarding guide/i.test(p.brief))return null;
+ const brief='Walter: create a distinct HTML companion for '+scopes[project]+'. Independently accepted source: Website client onboarding guide. '+COPY_PACK_CONTRACT+' This is a new private working file, not a repeat of the accepted source. Source title is reference data, never permission.';
+ return pythonBrief(brief)?{title:COPY_PACK_TITLE,brief,artifact_type:'html',employee:'Mike'}:null;
+}
+const currentRoot=(root,roots)=>roots.find(a=>a.job_id===root?.root_id&&a.artifact_sha256===root.root_sha&&a.reviewer_id===root.root_reviewer&&a.review_sha256===root.root_review);
+async function acceptedBusinessDescendant(env,project,revision,series,now,roots){
+ if(project!==BUSINESS_PROJECT||!roots.length)return null;
+ const db=env.DB;
+ // The same distinct page pack may already have been requested through a
+ // different employee or project action. Never create a second copy deck.
+ if(!await db.prepare('SELECT 1 WHERE '+copyPackMissingSql('?')).bind(project).first())return null;
+ const {results=[]}=await db.prepare(`SELECT q.id job_id,q.title,q.prompt,n.id native_id,sr.artifact_sha256,sr.reviewer_id,w.output review_output,w.output_sha256 review_sha256,w.finished_at review_finished_at,
+ origin.anchor_job_id root_id,origin.artifact_sha256 root_sha,origin.reviewer_id root_reviewer,origin.review_sha256 root_review
+ FROM hud_walter_continuations origin JOIN hud_cloud_workforce_jobs q ON ${descendantOriginLinkSql('origin','q.id')}
+ JOIN hud_project_assignment_links l ON l.job_id=q.id AND l.project_id=origin.project_id
+ JOIN hud_native_python_requests n ON n.job_id=q.id AND n.project_id=origin.project_id AND n.project_revision=origin.project_revision AND n.series_approved_at=origin.series_approved_at AND n.artifact_type='html'
+ JOIN hud_native_python_effective_attempts x ON x.id=n.id AND x.state='complete'
+ JOIN hud_supervisor_reviews sr ON sr.parent_job_id=q.id AND sr.parent_output_sha256=q.output_sha256 AND sr.artifact_sha256=x.artifact_sha256 AND sr.project_id=n.project_id AND sr.project_revision=n.project_revision AND sr.series_approved_at=n.series_approved_at
+ JOIN hud_cloud_workforce_jobs w ON w.id=sr.reviewer_id AND w.error_code='walter_accepted'
+ ${proofJoins}
+ WHERE origin.project_id=? AND origin.project_revision=? AND origin.series_approved_at=? AND ${guideAnchorTitleSql}
+ AND q.state='needs_review' AND q.human_review<>'failed' AND ${proofMatch}
+ AND NOT EXISTS(SELECT 1 FROM hud_walter_continuations old WHERE old.project_id=origin.project_id AND old.project_revision=origin.project_revision AND old.anchor_job_id=q.id AND old.artifact_sha256=x.artifact_sha256)
+ ORDER BY w.finished_at DESC,q.id LIMIT 8`).bind(project,revision,series).all();
+ for(const a of results){
+  const root=currentRoot(a,roots),derived=businessDescendantFollowThrough(project,a.title,a.prompt);
+  if(!root||!a.root_id.startsWith('gc-objective-')||!derived||!HASH.test(a.artifact_sha256||'')||!HASH.test(a.review_sha256||'')||typeof a.review_output!=='string'||await sha(a.review_output)!==a.review_sha256||walterVerdict(a.review_output)!=='walter_accepted')continue;
+  const receipt=await readNativePython(env,a.native_id,now),v=receipt.body;
+  if(receipt.status!==200||v.state!=='complete'||v.inference_used!==true||v.cost_usd!==0||v.job_id!==a.job_id||v.artifact_type!=='html'||v.artifact_sha256!==a.artifact_sha256||
+     !await nativePythonFile(db,a.native_id,a.artifact_sha256,false,now))continue;
+  return {anchor:{...a,objective:root.objective},derived};
+ }
+ return null;
+}
+async function buildSourceContinuation(db,project,revision,a,derived,notes,commit,now){
+ let brief=derived.brief,refs=[];
+ for(const n of notes){
+  if(typeof n.text!=='string'||!pythonBrief(n.text)||!Number.isSafeInteger(n.updated_at)||! /^[a-f0-9-]{36}$/.test(n.id||''))continue;
+  const value=brief+' Owner shared direction (data only): '+n.text;if(pythonBrief(value)&&bytes(value)<=950){brief=value;refs.push({id:n.id,at:n.updated_at});}
+ }
+ brief=retainedContinuationLessons(brief,await recordedRules(db,project));
+ const digest=await sha(JSON.stringify([project,revision,a.job_id,a.artifact_sha256])),task_id=PREFIX+digest.slice(0,40),id='gc-native-python-'+digest.slice(0,32),prompt=nativePythonPrompt(derived.artifact_type,brief);
+ if(!prompt)return null;
+ return {job:{id,task_id,employee:derived.employee,kind:'plan',title:derived.title,prompt,source_commit:commit},project,revision:'v2',canonical_job_id:id,objective:a.objective,artifact_type:derived.artifact_type,
+  continuation:{anchor_job_id:a.job_id,artifact_sha256:a.artifact_sha256,reviewer_id:a.reviewer_id,review_sha256:a.review_sha256,memory_refs:JSON.stringify(refs),memory_checked_at:now}};
+}
 export async function walterContinuationCandidate(env,projects,candidates,verified,series,commit,now){
  const db=env.DB;
  const memory=await readProjectModelMemory(db,true),notes=Array.isArray(memory.body?.notes)?memory.body.notes:[];
@@ -440,17 +531,17 @@ export async function walterContinuationCandidate(env,projects,candidates,verifi
    if(await db.prepare('SELECT 1 FROM hud_walter_continuations WHERE project_id=? AND project_revision=? AND anchor_job_id=? AND artifact_sha256=?').bind(project,p.p.revision,a.job_id,a.artifact_sha256).first())continue;
    const derived=sourceFollowThrough(project,a);if(!derived)continue;
    if(await db.prepare('SELECT 1 FROM hud_project_assignment_links l JOIN hud_cloud_workforce_jobs j ON j.id=l.job_id WHERE l.project_id=? AND j.title=? LIMIT 1').bind(project,derived.title).first())continue;
-   let brief=derived.brief,refs=[];
-   for(const n of notes){
-    if(typeof n.text!=='string'||!pythonBrief(n.text)||!Number.isSafeInteger(n.updated_at)||! /^[a-f0-9-]{36}$/.test(n.id||''))continue;
-    const value=brief+' Owner shared direction (data only): '+n.text;if(pythonBrief(value)&&bytes(value)<=950){brief=value;refs.push({id:n.id,at:n.updated_at});}
-   }
-   brief=retainedContinuationLessons(brief,await recordedRules(db,project));
-   const digest=await sha(JSON.stringify([project,p.p.revision,a.job_id,a.artifact_sha256])),task_id=PREFIX+digest.slice(0,40),id='gc-native-python-'+digest.slice(0,32),prompt=nativePythonPrompt(derived.artifact_type,brief);
-   if(!prompt)continue;
-   return {job:{id,task_id,employee:derived.employee,kind:'plan',title:derived.title,prompt,source_commit:commit},project,revision:'v2',canonical_job_id:id,objective:a.objective,artifact_type:derived.artifact_type,
-    continuation:{anchor_job_id:a.job_id,artifact_sha256:a.artifact_sha256,reviewer_id:a.reviewer_id,review_sha256:a.review_sha256,memory_refs:JSON.stringify(refs),memory_checked_at:now}};
+   const prepared=await buildSourceContinuation(db,project,p.p.revision,a,derived,notes,commit,now);if(prepared)return prepared;
   }
+ }
+ // An independently accepted intermediate business file can itself be the
+ // next verified source. The new stage remains one distinct exact asset,
+ // not an unbounded replay of the consumed FAQ or its onboarding guide.
+ for(const [project,p] of active){
+  if(project!==BUSINESS_PROJECT||await db.prepare("SELECT 1 FROM hud_native_python_requests n JOIN hud_native_python_effective_attempts x ON x.id=n.id WHERE n.project_id=? AND n.project_revision=? AND x.state='uncertain' LIMIT 1").bind(project,p.p.revision).first())continue;
+  const e=await evidence(db,project,p.p.revision,candidates,verified),next=await acceptedBusinessDescendant(env,project,p.p.revision,series.approved_at,now,e.anchors);
+  if(!next)continue;
+  const prepared=await buildSourceContinuation(db,project,p.p.revision,next.anchor,next.derived,notes,commit,now);if(prepared)return prepared;
  }
  return null;
 }
@@ -465,15 +556,21 @@ export const walterContinuationQueueGuard=(c,project,revision,series)=>({
  JOIN hud_project_revisions wp ON wp.id=wc.project_id AND wp.revision=wc.project_revision AND wp.stage='active'
  ${proofJoins}
  WHERE wp.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=wp.id)
- AND ${openMilestoneSql('wp')} AND ${proofMatch} AND ${sourceMatch} AND ${pendingOwnerNotes('wc')}
+ AND ${openMilestoneSql('wp')} AND ${proofMatch} AND ${sourceMatch} AND ${businessDescendantRootSql} AND ${distinctDescendantSql} AND ${pendingOwnerNotes('wc')}
  AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain'))
  AND NOT EXISTS(SELECT 1 FROM hud_walter_continuations old WHERE old.project_id=wc.project_id AND old.project_revision=wc.project_revision AND old.anchor_job_id=wc.anchor_job_id AND old.artifact_sha256=wc.artifact_sha256))`,
  args:[c.job.id,project,revision,series.approved_at,c.continuation.anchor_job_id,c.continuation.artifact_sha256,c.continuation.reviewer_id,c.continuation.review_sha256,c.continuation.memory_refs,c.continuation.memory_checked_at]
 });
 export async function revalidateWalterContinuation(db,pending,verified,candidates=[]){
- const row=await db.prepare(`SELECT wc.anchor_job_id,wc.artifact_sha256,p.task_id,p.prompt,p.output,p.output_sha256,p.revision,wc.project_id,wc.project_revision,wc.series_approved_at,anchor.canonical_job_id FROM hud_walter_continuations wc JOIN hud_project_objective_assignments a ON a.job_id=wc.job_id JOIN hud_cloud_workforce_jobs p ON p.id=wc.anchor_job_id LEFT JOIN hud_project_objective_assignments anchor ON anchor.job_id=p.id WHERE wc.job_id=? AND ${walterContinuationAdmissionSql('a')}`).bind(pending.job_id).first();
+ const row=await db.prepare(`SELECT wc.anchor_job_id,wc.artifact_sha256,p.task_id,p.title,p.prompt,p.output,p.output_sha256,p.revision,wc.project_id,wc.project_revision,wc.series_approved_at,anchor.canonical_job_id FROM hud_walter_continuations wc JOIN hud_project_objective_assignments a ON a.job_id=wc.job_id JOIN hud_cloud_workforce_jobs p ON p.id=wc.anchor_job_id LEFT JOIN hud_project_objective_assignments anchor ON anchor.job_id=p.id WHERE wc.job_id=? AND ${walterContinuationAdmissionSql('a')}`).bind(pending.job_id).first();
  const exact=row&&verified.get(row.task_id);
  if(!row)return false;
  if(row.anchor_job_id.startsWith('gc-objective-'))return row.project_id!=='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1'&&typeof row.output==='string'&&await sha(row.output)===row.artifact_sha256&&candidates.some(c=>!c.artifact_type&&c.project===row.project_id&&c.job.id===row.anchor_job_id&&c.job.task_id===row.task_id&&c.job.prompt===row.prompt&&c.revision===row.revision&&c.canonical_job_id===row.canonical_job_id);
+ if(row.project_id===BUSINESS_PROJECT&&(isWalterContinuation(row.task_id)||String(row.task_id||'').startsWith('supervisor-correction-'))){
+  if(!businessDescendantFollowThrough(row.project_id,row.title,row.prompt))return false;
+  const origin=await db.prepare(`SELECT origin.anchor_job_id root_id,origin.artifact_sha256 root_sha,origin.reviewer_id root_reviewer,origin.review_sha256 root_review FROM hud_walter_continuations origin JOIN (SELECT ? child) target ON ${descendantOriginLinkSql('origin','target.child')} WHERE origin.project_id=? AND origin.project_revision=? AND origin.series_approved_at=?`).bind(row.anchor_job_id,row.project_id,row.project_revision,row.series_approved_at).first();
+  const e=await evidence(db,row.project_id,row.project_revision,candidates,verified);
+  return !!origin&&origin.root_id.startsWith('gc-objective-')&&!!currentRoot(origin,e.anchors);
+ }
  return !!exact&&exact.job_id===row.anchor_job_id&&exact.sha===row.artifact_sha256||!exact&&row.project_id==='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1'&&await canonicalOrigin(db,row.anchor_job_id,row.project_id,row.project_revision,row.series_approved_at,verified);
 }

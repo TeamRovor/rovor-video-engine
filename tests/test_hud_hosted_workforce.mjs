@@ -1710,8 +1710,100 @@ test('Walter uses independently accepted public canonical copy for a distinct bu
  assert.equal((await finishObjective(f.env,{job_id:r2.id,lease_token:r2.lease_token,state:'complete',provider:rule2.provider,requested_model:rule2.route,actual_model:rule2.actual_model,tokens_input:15,tokens_output:8,cost_usd:0,request_id:'guide-review',output:'ACCEPT\nUseful public guide.'},at+17)).body.accepted,true);
  assert.equal((await maintainSupervisorReviews(f.env,at+18)).state,'correction_queued');
  assert.equal(d.prepare('SELECT rule FROM hud_supervisor_quality_findings WHERE reviewer_id=? AND artifact_sha256=?').get(r2.id,digest).rule,'template_structure');
- const correction=d.prepare('SELECT j.prompt FROM hud_supervisor_corrections c JOIN hud_cloud_workforce_jobs j ON j.id=c.job_id WHERE c.reviewer_id=?').get(r2.id);
+ const correction=d.prepare('SELECT j.id,j.prompt FROM hud_supervisor_corrections c JOIN hud_cloud_workforce_jobs j ON j.id=c.job_id WHERE c.reviewer_id=?').get(r2.id);
  assert.match(parseNativePythonPrompt(correction.prompt).brief,/Remove internal infrastructure/);
+ // The original was accepted by the model but rejected by deterministic
+ // content quality. Only the independently accepted replacement may seed
+ // the next distinct asset. Reproduce this exact production lineage.
+ const fixed=(await claimObjective(f.env,{proofs:[proof(rule,at+20)],native_tool_contract:'rovor.native_tool_call.v1',native_python_contract:NATIVE_PYTHON_FORMAT,native_python_image:PYTHON_IMAGE},at+20)).body.job;assert.equal(fixed.id,correction.id);
+ assert.equal((await authorizeObjective(f.env,{job_id:fixed.id,lease_token:fixed.lease_token,proof:proof(rule,at+20)},at+21)).body.authorized,true);
+ const fixedReceipt=completionReceipt({model:rule.actual_model,usage:{prompt_tokens:7,completion_tokens:10},choices:[{finish_reason:'stop',message:{role:'assistant',content:good}}]},new Headers({'X-OmniRoute-Provider':rule.provider,'X-OmniRoute-Model':rule.actual_model,'X-OmniRoute-Tokens-In':'7','X-OmniRoute-Tokens-Out':'10','X-OmniRoute-Response-Cost':'0.0000000000','X-OmniRoute-Cache':'MISS','X-OmniRoute-Request-Id':'corrected-guide-copy'}),rule,{kind:'native_python_text',artifact_type:'html'});
+ assert.equal(fixedReceipt.state,'complete');assert.equal((await finishObjective(f.env,{job_id:fixed.id,lease_token:fixed.lease_token,...fixedReceipt},at+22)).body.accepted,true);
+ const fixedRun=(await claimNativePython(f.env,{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE},at+23)).body.job;assert(fixedRun);
+ const fixedBytes=Buffer.from(good),fixedDigest=createHash('sha256').update(fixedBytes).digest('hex');
+ assert.equal((await finishNativePython(f.env,{job_id:fixedRun.job_id,lease_token:fixedRun.lease_token,result:{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,job_id:fixedRun.job_id,code_sha256:fixedRun.code_sha256,artifact_type:'html',state:'complete',bytes:fixedBytes.length,sha256:fixedDigest,content_b64:fixedBytes.toString('base64')}},at+24)).status,200);
+ assert.equal((await maintainSupervisorReviews(f.env,at+25)).state,'walter_review_queued');
+ const r3=(await claimObjective(f.env,{proofs:[proof(rule2,at+26)]},at+26)).body.job;assert.equal(r3.id,'wr-'+fixed.id);
+ assert.equal((await authorizeObjective(f.env,{job_id:r3.id,lease_token:r3.lease_token,proof:proof(rule2,at+26)},at+27)).body.authorized,true);
+ assert.equal((await finishObjective(f.env,{job_id:r3.id,lease_token:r3.lease_token,state:'complete',provider:rule2.provider,requested_model:rule2.route,actual_model:rule2.actual_model,tokens_input:15,tokens_output:8,cost_usd:0,request_id:'corrected-guide-review',output:'ACCEPT\nClear customer onboarding resource.'},at+28)).body.accepted,true);
+ assert.equal((await maintainObjectiveWork(f.env,at+29,24,f.send)).state,'objective_queued');
+ const follow=d.prepare('SELECT wc.*,j.title,j.prompt FROM hud_walter_continuations wc JOIN hud_cloud_workforce_jobs j ON j.id=wc.job_id WHERE wc.anchor_job_id=?').get(fixed.id);
+ assert(follow);assert.equal(follow.artifact_sha256,fixedDigest);assert.equal(follow.reviewer_id,r3.id);assert.match(follow.title,/Website content preparation pack/);
+ assert(!d.prepare('SELECT 1 FROM hud_walter_continuations WHERE anchor_job_id=?').get(native.id),'deterministically rejected original never anchors next work');
+ assert(!follow.prompt.includes(good));assert(!follow.prompt.includes(output));
+ const descendantGate=()=>d.prepare('SELECT 1 ok FROM hud_project_objective_assignments a WHERE job_id=? AND '+walterContinuationAdmissionSql('a')).get(follow.job_id);
+ assert(descendantGate());assert.equal(await revalidateWalterContinuation(f.DB,{job_id:follow.job_id},new Map(),candidates),true);assert.equal(await revalidateWalterContinuation(f.DB,{job_id:follow.job_id},new Map(),[]),false);
+ const oldReview=d.prepare('SELECT review_sha256 FROM hud_supervisor_corrections WHERE job_id=?').get(fixed.id).review_sha256;
+ d.prepare('UPDATE hud_supervisor_corrections SET review_sha256=? WHERE job_id=?').run('c'.repeat(64),fixed.id);assert.equal(descendantGate(),undefined,'tampered corrective lineage blocks descendant');
+ d.prepare('UPDATE hud_supervisor_corrections SET review_sha256=? WHERE job_id=?').run(oldReview,fixed.id);assert(descendantGate());
+
+});
+
+test('accepted public onboarding guide autonomously unlocks a distinct website copy pack with exact lineage',async()=>{
+ const {maintainSupervisorReviews}=await import('../integrations/hud-cloud/supervisor.mjs');
+ const {parseNativePythonPrompt,NATIVE_PYTHON_FORMAT,PYTHON_SANDBOX_FORMAT,PYTHON_IMAGE}=await import('../integrations/hud-cloud/native-python-tools.mjs');
+ const {claimNativePython,finishNativePython}=await import('../integrations/hud-cloud/native-python.mjs');
+ const {walterContinuationAdmissionSql,revalidateWalterContinuation}=await import('../integrations/hud-cloud/walter-continuation.mjs');
+ const {clientHtmlQualityRule}=await import('../integrations/hud-cloud/supervisor-quality.mjs');
+ const H=s=>createHash('sha256').update(s).digest('hex'),f=objectiveFixture(),d=f.sqlite;
+ const prepare=f.DB.prepare.bind(f.DB);f.DB.prepare=sql=>Object.assign(prepare(sql),{read:/^\s*SELECT\b/i.test(sql)||/^\s*WITH\b/i.test(sql)&&!(/\b(?:UPDATE|INSERT INTO|DELETE FROM)\s+hud_/i.test(sql))});
+ f.DB.batch=async stmts=>{d.exec('BEGIN');try{const out=[];for(const stmt of stmts)out.push(await(stmt.read?stmt.all():stmt.run()));d.exec('COMMIT');return out;}catch(e){d.exec('ROLLBACK');throw e;}};
+ f.packet.title='Write copy-ready website-service FAQ';
+ d.prepare('UPDATE hud_project_revisions SET milestones=? WHERE id=?').run(JSON.stringify([{title:'PRIVATE unfinished milestone',done:false}]),objectiveProject);
+ d.prepare('INSERT INTO hud_native_python_contact VALUES(1,?)').run(NOW);
+ d.prepare('INSERT INTO hud_hosted_chat_presence VALUES(1,0,?,?)').run(NOW,JSON.stringify([rule.route,rule2.route]));
+ assert.equal((await maintainObjectiveWork(f.env,NOW,24,f.send)).state,'objective_queued');
+ const root=d.prepare('SELECT id,created_at FROM hud_cloud_workforce_jobs WHERE task_id=?').get(f.packet.id),at=Math.max(NOW+100,root.created_at+5);
+ async function textWork(route,t,output,request){
+  const job=(await claimObjective(f.env,{proofs:[proof(route,t)]},t)).body.job;assert(job);
+  assert.equal((await authorizeObjective(f.env,{job_id:job.id,lease_token:job.lease_token,proof:proof(route,t)},t+1)).body.authorized,true);
+  assert.equal((await finishObjective(f.env,{job_id:job.id,lease_token:job.lease_token,state:'complete',provider:route.provider,requested_model:route.route,actual_model:route.actual_model,tokens_input:15,tokens_output:11,cost_usd:0,request_id:request,output},t+2)).body.accepted,true);
+  return job;
+ }
+ const faq='Exact original public FAQ copy, intentionally not forwarded.';
+ assert.equal((await textWork(rule,at,faq,'copy-root')).id,root.id);
+ assert.equal((await maintainSupervisorReviews(f.env,at+3)).state,'walter_review_queued');
+ assert.equal((await textWork(rule2,at+4,'ACCEPT\nUseful public FAQ.','copy-root-qa')).id,'wr-'+root.id);
+ assert.equal((await maintainObjectiveWork(f.env,at+7,24,f.send)).state,'objective_queued');
+ const guide=d.prepare('SELECT wc.*,j.title,j.prompt FROM hud_walter_continuations wc JOIN hud_cloud_workforce_jobs j ON j.id=wc.job_id').get();
+ assert.equal(guide.anchor_job_id,root.id);assert.match(guide.title,/Website client onboarding guide/);
+ const native=(await claimObjective(f.env,{proofs:[proof(rule,at+9)],native_tool_contract:'rovor.native_tool_call.v1',native_python_contract:NATIVE_PYTHON_FORMAT,native_python_image:PYTHON_IMAGE},at+9)).body.job;assert.equal(native.id,guide.job_id);
+ assert.equal((await authorizeObjective(f.env,{job_id:native.id,lease_token:native.lease_token,proof:proof(rule,at+9)},at+10)).body.authorized,true);
+ const guideHtml='<html><head><title>Client discovery</title></head><body><h1>Prepare for a website project</h1><p>Bring your objectives, approved brand assets, intended services and the details of your website. Verify the scope and confirm the right contact before proceeding.</p></body></html>';
+ const headers=new Headers({'X-OmniRoute-Provider':rule.provider,'X-OmniRoute-Model':rule.actual_model,'X-OmniRoute-Tokens-In':'7','X-OmniRoute-Tokens-Out':'10','X-OmniRoute-Response-Cost':'0.0000000000','X-OmniRoute-Cache':'MISS','X-OmniRoute-Request-Id':'copy-guide'});
+ const receipt=completionReceipt({model:rule.actual_model,usage:{prompt_tokens:7,completion_tokens:10},choices:[{finish_reason:'stop',message:{role:'assistant',content:guideHtml}}]},headers,rule,{kind:'native_python_text',artifact_type:'html'});
+ assert.equal(receipt.state,'complete');
+ assert.equal((await finishObjective(f.env,{job_id:native.id,lease_token:native.lease_token,...receipt},at+11)).body.accepted,true);
+ const run=(await claimNativePython(f.env,{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE},at+12)).body.job;assert(run);
+ const bytes=Buffer.from(guideHtml),digest=H(bytes);
+ assert.equal((await finishNativePython(f.env,{job_id:run.job_id,lease_token:run.lease_token,result:{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,job_id:run.job_id,code_sha256:run.code_sha256,artifact_type:'html',state:'complete',bytes:bytes.length,sha256:digest,content_b64:bytes.toString('base64')}},at+13)).status,200);
+ assert.equal((await maintainSupervisorReviews(f.env,at+14)).state,'walter_review_queued');
+ assert.equal((await textWork(rule2,at+15,'ACCEPT\nUseful client discovery guide.','copy-guide-qa')).id,'wr-'+guide.job_id);
+ const result=await maintainObjectiveWork(f.env,at+18,24,f.send);assert.deepEqual(result,{state:'objective_queued',queued:true});
+ const next=d.prepare('SELECT wc.*,j.title,j.prompt,j.task_id FROM hud_walter_continuations wc JOIN hud_cloud_workforce_jobs j ON j.id=wc.job_id WHERE wc.anchor_job_id=?').get(guide.job_id);
+ assert(next);assert.equal(next.artifact_sha256,digest);assert.equal(next.reviewer_id,'wr-'+guide.job_id);
+ assert.match(next.title,/Website content preparation pack/);const brief=parseNativePythonPrompt(next.prompt).brief;
+ assert.match(brief,/Home, Services, About, Work or Portfolio, Contact or Inquiry/);
+ assert(!brief.includes(faq));assert(!brief.includes(guideHtml));assert(!brief.includes('PRIVATE unfinished'));
+ assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_walter_continuations').get().n,2);
+ const gate=()=>d.prepare('SELECT 1 ok FROM hud_project_objective_assignments a WHERE job_id=? AND '+walterContinuationAdmissionSql('a')).get(next.job_id);
+ assert(gate());const candidates=await objectiveCandidates(f.tasks,f.routing,objectiveCommit,NOW-1000,at+19);
+ assert.equal(await revalidateWalterContinuation(f.DB,{job_id:next.job_id},new Map(),candidates),true);
+ assert.equal(await revalidateWalterContinuation(f.DB,{job_id:next.job_id},new Map(),[]),false,'revoked original canonical source blocks the descendant');
+ d.prepare("UPDATE hud_cloud_workforce_jobs SET human_review='failed',reviewed_at=? WHERE id=?").run(at+19,root.id);assert.equal(gate(),undefined,'original source rejection blocks the descendant even after queueing');
+ d.prepare("UPDATE hud_cloud_workforce_jobs SET human_review='not_recorded',reviewed_at=NULL WHERE id=?").run(root.id);assert(gate());
+ d.prepare("UPDATE hud_hosted_workforce_usage SET output_sha256=? WHERE job_id=?").run('f'.repeat(64),root.id);assert.equal(gate(),undefined,'original receipt must remain exact');
+ d.prepare("UPDATE hud_hosted_workforce_usage SET output_sha256=? WHERE job_id=?").run(H(faq),root.id);assert(gate());
+ assert.equal(clientHtmlQualityRule(next.task_id,brief,guideHtml),'template_structure','repeating the guide is not a copy deck');
+ const deck='<html><head><title>Website content preparation pack</title></head><body><h1>Copy pack</h1>'+['Home','Services','About','Work or Portfolio','Contact or Inquiry'].map(page=>'<section><h2>'+page+'</h2><p>Introduce [Business] and describe the specific value to customers. Supply evidence and approved image or asset roles for this page. Use a clear call to action based on the confirmed service or contact purpose.</p></section>').join('')+'</body></html>';
+ assert.equal(clientHtmlQualityRule(next.task_id,brief,deck),null);
+ const {supervisorQualityReason}=await import('../integrations/hud-cloud/supervisor-quality.mjs');
+ const {continuationRepairBrief}=await import('../integrations/hud-cloud/walter-continuation.mjs');
+ const reason=supervisorQualityReason('template_structure',next.task_id,'html',brief);assert.match(reason,/five-page copy deck/);
+ const corrected=continuationRepairBrief(objectiveProject,brief,reason);assert(corrected);assert.match(corrected,/Website content preparation pack/);assert.match(corrected,/five-page copy deck/);
+ assert.equal((await maintainObjectiveWork(f.env,at+20,24,f.send)).state,'queue_busy');
+ assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_walter_continuations').get().n,2);
+ await control(f.DB,false,null,at+21);assert.equal((await maintainObjectiveWork(f.env,at+22,24,f.send)).state,'stopped');
 });
 
 test('Walter fits a long business guide correction without dropping shared direction',async()=>{
