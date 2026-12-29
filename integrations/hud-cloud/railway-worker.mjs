@@ -818,6 +818,14 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
     const receipt=config.bazaar&&!r.headers.has('x-bl-free-fallback')?await bazaarReceiptEvidence({key:config.bazaar.key,receiptId,input:answer.tokens_input,output:answer.tokens_output,startedAt:requestStarted,send,clock,lookupMs:bazaarReceiptBudget(timeout,performance.now()-monotonicStarted),diagnostic:reason=>{rejection=reason;}}):null;
     if(!receipt){
      log({event:'receipt_contract_rejected',provider:BAZAAR_PROVIDER,reason:rejection});
+     // An exact receipt returned an unexpected upstream identity, paid-fallback
+     // signal, or non-zero/unconfirmed cost. This is not a quota limit: cool
+     // off only this connection before another separately authorized request.
+     if(['bazaar_generation_provider_mismatch','bazaar_generation_model_mismatch','bazaar_generation_cost_unconfirmed','bazaar_paid_fallback_header_present'].includes(rejection)){
+      const until=clock()+30*60000;
+      for(const [id,c] of routes)if(c.connection_id===route.connection_id){cooldown.set(id,until);routes.delete(id);}
+      log({event:'provider_receipt_cooldown',provider:BAZAAR_PROVIDER,reason:'exact_receipt_safety_rejection'});
+     }
      return failure('invalid_receipt');
     }
     answer.bazaar_receipt=receipt;
