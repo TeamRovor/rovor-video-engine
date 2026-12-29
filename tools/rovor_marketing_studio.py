@@ -110,25 +110,30 @@ def main():
  p.add_argument("--brief",type=Path,default=ROOT/"rovor-marketing-brief.json")
  p.add_argument("--output",type=Path)
  p.add_argument("--motion",action="store_true")
+ p.add_argument("--editable-only",action="store_true")
  p.add_argument("--audio-seed",type=int,default=42)
+ p.add_argument("--audio-style",choices=["studio","ambient","cinematic","upbeat"],default="studio")
  p.add_argument("--doctor",action="store_true")
  args=p.parse_args()
  if args.doctor:
   print(json.dumps(doctor(),indent=2));return
  if args.output is None:raise SystemExit("Provide a fresh --output directory")
- required=["inkscape"]+(["ffmpeg","ffprobe"] if args.motion else [])
+ if args.editable_only and args.motion:raise SystemExit("Motion requires the full renderer")
+ required=([] if args.editable_only else ["inkscape"])+(["ffmpeg","ffprobe"] if args.motion else [])
  if any(not shutil.which(c) for c in required):raise SystemExit("Required creative tool missing: "+", ".join(c for c in required if not shutil.which(c)))
  b=load_brief(args.brief);out=args.output.resolve()
  if out.exists() and any(out.iterdir()):raise SystemExit("Refusing to overwrite a nonempty campaign directory")
  out.mkdir(parents=True,exist_ok=True)
  for fmt,size in FORMATS.items():
+  if args.editable_only:
+   (out/f"ROVOR-{fmt}.svg").write_text(svg_for(b,fmt));continue
   target=out/f"ROVOR-{fmt}.png";export_svg(svg_for(b,fmt),target)
   if png_size(target)!=size:raise ValueError("incorrect "+fmt+" export dimensions")
  (out/"campaign-copy.txt").write_text(b["campaign"]+"\n\nCaption\n"+b["caption"]+"\n\nAlt text\n"+b["post_alt"]+"\n\nCTA\n"+b["cta"]+" — "+b["url"]+"\n")
  media=None
  if args.motion:
   # This script is a fixed local recipe, not instructions from the brief.
-  subprocess.run([sys.executable,str(ROOT/"rovor_marketing_audio.py"),"--output",str(out),"--seed",str(args.audio_seed)],check=True)
+  subprocess.run([sys.executable,str(ROOT/"rovor_marketing_audio.py"),"--output",str(out),"--seed",str(args.audio_seed),"--style",args.audio_style],check=True)
   audio=out/"ROVOR-Original-Backdrop.wav"
   subprocess.run(["ffmpeg","-v","error","-i",str(audio),"-c:a","libmp3lame","-b:a","192k",str(out/"ROVOR-Original-Backdrop.mp3")],check=True)
   with tempfile.TemporaryDirectory(prefix="rovor-frames-",dir=out) as temp:
@@ -144,8 +149,8 @@ def main():
   if len(tracks)!=2:raise ValueError("unexpected media streams")
   video=next(t for t in tracks if t["codec_type"]=="video");audio_track=next(t for t in tracks if t["codec_type"]=="audio")
   if not (video["codec_name"]=="h264" and (video["width"],video["height"])==FORMATS["story"] and video["r_frame_rate"]=="24/1" and int(video["nb_frames"])==96 and abs(float(video["duration"])-4)<.04 and audio_track["codec_name"]=="aac" and audio_track["channels"]==2):raise ValueError("media receipt mismatch")
-  media={"width":1080,"height":1920,"frames":96,"fps":24,"duration_ms":4000,"audio":"original_synthesized_stereo","format":"h264+aac"}
- manifest={"campaign":b["campaign"],"mark_sha256":MARK_SHA,"inference_used":False,"publication":False,"source":"original vector geometry and authentic ROVOR mark; optional original oscillator/noise audio","formats":FORMATS,"motion":media,"files":[{"filename":f.name,"bytes":f.stat().st_size,"sha256":sha(f)} for f in sorted(out.iterdir()) if f.is_file() and f.name!="manifest.json"]}
+  media={"width":1080,"height":1920,"frames":96,"fps":24,"duration_ms":4000,"audio":"original_synthesized_stereo","audio_style":args.audio_style,"audio_seed":args.audio_seed,"format":"h264+aac"}
+ manifest={"campaign":b["campaign"],"mark_sha256":MARK_SHA,"inference_used":False,"publication":False,"source":"original vector geometry and authentic ROVOR mark; optional original oscillator/noise audio","formats":FORMATS,"motion":media,"editable_only":args.editable_only,"files":[{"filename":f.name,"bytes":f.stat().st_size,"sha256":sha(f)} for f in sorted(out.iterdir()) if f.is_file() and f.name!="manifest.json"]}
  (out/"manifest.json").write_text(json.dumps(manifest,indent=2)+"\n")
  print(json.dumps({"state":"complete","output":str(out),"files":len(manifest["files"]),"motion":media,"inference_used":False,"publication":False}))
 if __name__=="__main__":main()

@@ -1,5 +1,5 @@
 """Actual editable vector exports and fail-closed brief/output handling."""
-import hashlib,json,os,runpy,shutil,struct,subprocess,sys,tempfile,unittest
+import hashlib,importlib.util,json,os,runpy,shutil,struct,subprocess,sys,tempfile,unittest,wave
 from xml.etree import ElementTree as ET
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
@@ -25,6 +25,30 @@ class MarketingStudio(unittest.TestCase):
   self.assertEqual(ET.fromstring(src).attrib["viewBox"],"0 0 1080 1920")
   self.assertIn("Make your",src);self.assertIn('viewBox="0 0 837 601"',src)
   self.assertNotIn("<script",src.lower())
+ def test_dependency_free_lite_sources_and_audio(self):
+  with tempfile.TemporaryDirectory() as tmp:
+   out=Path(tmp)/"vectors"
+   r=subprocess.run([sys.executable,str(SCRIPT),"--brief",str(BRIEF),"--output",str(out),"--editable-only"],capture_output=True,text=True)
+   self.assertEqual(r.returncode,0,r.stderr)
+   self.assertTrue((out/"ROVOR-story.svg").is_file());self.assertFalse((out/"ROVOR-story.png").exists())
+   self.assertTrue(json.loads((out/"manifest.json").read_text())["editable_only"])
+   audio=Path(tmp)/"audio"
+   r=subprocess.run([sys.executable,str(ROOT/"tools"/"rovor_audio_lite.py"),"--output",str(audio),"--style","ambient","--seconds","3","--seed","7"],capture_output=True,text=True)
+   self.assertEqual(r.returncode,0,r.stderr)
+   m=json.loads((audio/"audio-lite-manifest.json").read_text());self.assertFalse(m["imported_recordings"]);self.assertFalse(m["inference_used"])
+   with wave.open(str(audio/"ROVOR-Original-Backdrop.wav")) as w:self.assertEqual(w.getnframes(),132300);self.assertEqual(w.getnchannels(),2)
+   for f in m["files"]:self.assertEqual(hashlib.sha256((audio/f["filename"]).read_bytes()).hexdigest(),f["sha256"])
+ @unittest.skipUnless(importlib.util.find_spec("numpy") and importlib.util.find_spec("scipy"),"Audio synthesis dependencies not installed")
+ def test_original_audio_styles_and_effects(self):
+  with tempfile.TemporaryDirectory() as tmp:
+   out=Path(tmp)/"audio"
+   r=subprocess.run([sys.executable,str(ROOT/"tools"/"rovor_marketing_audio.py"),"--output",str(out),"--style","ambient","--seconds","3","--seed","61"],capture_output=True,text=True)
+   self.assertEqual(r.returncode,0,r.stderr)
+   m=json.loads((out/"audio-manifest.json").read_text());self.assertFalse(m["imported_recordings"]);self.assertFalse(m["inference_used"])
+   self.assertEqual(m["style"],"ambient");self.assertEqual(m["seed"],61)
+   with wave.open(str(out/"ROVOR-Original-Backdrop.wav")) as w:self.assertEqual(w.getnframes(),144000);self.assertEqual(w.getnchannels(),2)
+   for k in ("whoosh","sparkle","impact","click","rise"):self.assertTrue((out/("ROVOR-SFX-"+k+".wav")).is_file())
+   for f in m["files"]:self.assertEqual(hashlib.sha256((out/f["name"]).read_bytes()).hexdigest(),f["sha256"])
  @unittest.skipUnless(shutil.which("inkscape"),"Inkscape required for actual exports")
  def test_real_formats_manifest_and_fail_closed(self):
   with tempfile.TemporaryDirectory() as tmp:
