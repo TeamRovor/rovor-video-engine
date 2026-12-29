@@ -1350,6 +1350,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    if(noteId){const note=notes.find(n=>n.id===noteId);if(note){editKnowledge(note);knowledgeBox.scrollIntoView({block:'start'});}
     else{projectReferenceDetails.open=true;knowledgeNotice.textContent='This note is no longer in the current project.';knowledgeBox.scrollIntoView({block:'start'});}}
    else if(!force){projectEditorTitle.setAttribute('tabindex','-1');projectEditorTitle.focus({preventScroll:true});}
+   return true;
   }catch{if(projectRead===ctl&&!destroyed){projectStatus.textContent='Project unavailable. Try opening it again.';reportBox.hidden=!projectCurrent?.revision;if(projectCurrent?.revision)void loadReportLinks();}}
   finally{win.clearTimeout(timer);if(projectRead===ctl){projectRead=null;projectEdit.inert=false;projectEdit.removeAttribute('aria-busy');}}
  }
@@ -1384,7 +1385,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    const r=await saveProject({...data,request_id:projectRequest.id},ctl.signal);
    if(r?.source!=='private_d1_project_library'||!projectDetails(r.project)||r.project.id!==data.id||r.project.revision!==data.base_revision+1||JSON.stringify(r.project.milestones)!==JSON.stringify(data.milestones))throw Error('save_unconfirmed');
    const rows=projectAssignments(r.assignments,now()),notes=projectKnowledge(r.knowledge,now());if(!rows||!notes)throw Error('save_unconfirmed');
-   if(!destroyed){renderProject(r.project,[{revision:r.project.revision,stage:r.project.stage,updated_at:r.project.updated_at},...projectHistoryRows.filter(x=>x.revision<r.project.revision)].slice(0,12),rows,notes);await showProject(r.project.id,true);if(!destroyed&&projectCurrent?.id===r.project.id){projectPlanDetails.open=true;projectNotice.textContent='Saved revision '+r.project.revision+'. No job dispatched.';}void loadProjects();}
+   if(!destroyed){const reopened=await showProject(r.project.id,true);if(!destroyed){if(!reopened)renderProject(r.project,[{revision:r.project.revision,stage:r.project.stage,updated_at:r.project.updated_at},...projectHistoryRows.filter(x=>x.revision<r.project.revision)].slice(0,12),rows,notes);if(projectCurrent?.id===r.project.id){projectPlanDetails.open=true;projectNotice.textContent='Saved revision '+r.project.revision+'. No job dispatched.';}void loadProjects();}}
   }catch(err){if(!destroyed)projectNotice.textContent=err?.message==='browser_access_required'?'Use your existing HUD access key to save this project.':err?.message==='project_revision_conflict'?'Another session changed this project. Your edits are still here. Copy them before discarding and reopening.':err?.message==='artifact_unverified'?'The linked deliverable could not be verified. Choose another or unlink it.':'Save not confirmed. Retry the same edit or reopen the project.';}
   finally{win.clearTimeout(timer);projectBusy=false;for(const [x,disabled] of controls)x.disabled=disabled;projectStage.disabled=projectCurrent?.revision===0;milestoneAdd.disabled=milestonesList.children.length>=8;}
  });
