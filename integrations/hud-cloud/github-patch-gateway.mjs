@@ -1,3 +1,4 @@
+import {projectCapacityLinksSql} from './project-link-capacity.mjs';
 import {WEBSITE_ROOT_PATH,websiteRepairTarget,websiteTargetById,websiteSourceExcerpt,safeWebsiteSourceChange,verifyWebsiteRootDelta} from './website-source-tools.mjs';
 import {REPO_WORKTREE_FORMAT,parseMultiPatch,verifyMultiScopes,worktreeExpected,sameWorktreeReceipt} from './repo-worktree.mjs';
 import {nativeDirectInitialPrompt,parseNativeDirectInitial,parseNativeDirectReceipt} from './native-direct-source.mjs';
@@ -1158,8 +1159,8 @@ export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch,{c
   if(!await gate(db))return result(409,{error:'workforce_stopped'});
   if(project){
    const saved=await db.prepare('SELECT revision,stage FROM hud_project_revisions WHERE id=? ORDER BY revision DESC LIMIT 1').bind(project.id).first();
-   const count=await db.prepare('SELECT COUNT(*) n FROM hud_project_assignment_links WHERE project_id=?').bind(project.id).first();
-   if(!saved||saved.revision!==project.revision||saved.stage==='closed'||count?.n>=12)
+   const count=await db.prepare('SELECT ('+projectCapacityLinksSql+') AS n').bind(project.id).first();
+   if(!saved||saved.revision!==project.revision||saved.stage==='closed'||!Number.isSafeInteger(count?.n)||count.n>=12)
     return result(409,{error:'project_revision_closed_or_link_capacity'});
   }
   const nativeSnapshot=nativeDirectStage?await readSourceSnapshot(env,now,send):null;
@@ -1229,7 +1230,7 @@ export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch,{c
      AND source_commit=? AND approved_at=? AND expires_at=? AND expires_at>?))
     AND (? IS NULL OR (EXISTS(SELECT 1 FROM hud_project_revisions WHERE id=? AND revision=? AND stage<>'closed'
       AND revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=?))
-      AND (SELECT COUNT(*) FROM hud_project_assignment_links WHERE project_id=?)<12
+      AND (${projectCapacityLinksSql})<12
       AND NOT EXISTS(SELECT 1 FROM hud_project_assignment_links WHERE project_id=? AND job_id=?)))
     AND (? IS NULL OR NOT EXISTS(SELECT 1 FROM hud_github_patch_chat_edits WHERE request_sha256=?))
     AND (? IS NULL OR EXISTS(SELECT 1 FROM hud_direct_source_requests WHERE id=? AND (state='waiting' OR (state='queued' AND job_id=?)) AND expires_at>? AND (SELECT COUNT(*) FROM hud_direct_source_attempt_outcomes WHERE request_id=?)=?))

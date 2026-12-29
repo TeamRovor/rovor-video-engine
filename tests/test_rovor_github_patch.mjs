@@ -190,13 +190,24 @@ test('project-scoped owner approval atomically queues and links only the public 
  for(let i=0;i<12;i++)s.sqlite.prepare('INSERT INTO hud_project_assignment_links VALUES(?,?,?)').run(id,'gc-fixture-'+i,NOW);
  assert.equal((await queueGithubPatchTask(s.env,good,NOW+3,send)).status,409);assert.equal(count(),0);
  s.sqlite.prepare('DELETE FROM hud_project_assignment_links WHERE project_id=?').run(id);
+ // Keep every definitive historical no-output failure while allowing fresh
+ // owner-scoped work; unresolved records still consume actual slots.
+ for(let i=0;i<13;i++){
+  const old='gc-historical-'+i;
+  s.sqlite.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,error_code) VALUES(?,?,'Mike','code_review','Old scoped task','Public task',?,'v2',?,'failed','invalid_receipt')").run(old,old,base,NOW-1000);
+  s.sqlite.prepare('INSERT INTO hud_project_assignment_links VALUES(?,?,?)').run(id,old,NOW-1000);
+ }
+ let filled=false;
+ const racingCapacity=async(url,opts)=>{if(!filled){filled=true;for(let i=0;i<12;i++)s.sqlite.prepare('INSERT INTO hud_project_assignment_links VALUES(?,?,?)').run(id,'gc-unresolved-'+i,NOW);}return send(url,opts);};
+ assert.equal((await queueGithubPatchTask(s.env,good,NOW+3,racingCapacity)).status,409);assert.equal(count(),0);
+ s.sqlite.prepare("DELETE FROM hud_project_assignment_links WHERE project_id=? AND job_id LIKE 'gc-unresolved-%'").run(id);
  const queued=await queueGithubPatchTask(s.env,good,NOW+3,send);assert.equal(queued.status,202);
  assert.deepEqual(queued.body.project_link,{id,revision:2});assert.equal(queued.body.provider_called,false);
  const job=s.sqlite.prepare('SELECT prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(queued.body.job_id);
  assert(job.prompt.includes('Improve mobile contrast'));for(const value of [id,plan.title,plan.objective,plan.next_action])assert(!job.prompt.includes(value));
  const read=await readProjects(s.env.DB,new URLSearchParams({id}),NOW+3);assert.equal(read.body.assignments[0].id,queued.body.job_id);assert.equal(read.body.assignments[0].state,'queued');
  assert.equal((await queueGithubPatchTask(s.env,good,NOW+3,send)).status,409);assert.equal(count(),1);
- assert.equal(s.sqlite.prepare('SELECT COUNT(*) n FROM hud_project_assignment_links').get().n,1);
+ assert.equal(s.sqlite.prepare('SELECT COUNT(*) n FROM hud_project_assignment_links').get().n,14);
 });
 
 test('source scope cannot expand and STOP cancels queued source inference',async()=>{
