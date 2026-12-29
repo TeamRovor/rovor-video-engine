@@ -18,3 +18,10 @@ test('existing application handles real workforce status locally; direct employe
  const denied=await runtime.fetchEmployee(new Request(employee+'/api/hud/workforce/hosted/policy',{method:'POST',headers:{Origin:employee,Authorization:'Bearer writer-'+fixture},body:'{}'}));assert.equal(denied.status,403);
  const internal=await runtime.fetchInternal(new Request(canonical+p,{headers:{Authorization:'Bearer '+fixture}}));assert.equal(internal.status,200,await internal.clone().text());
 });
+
+test('only the authoritative runtime grants the large packet capability, not request metadata',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'hud-packet-runtime-')),file=join(dir,'hud.sqlite');const setup=openHudDatabase(file,{initialize:true});setup.exec(schema);setup.close();
+ const runtime=createVpsHudRuntime({application:{fetch:(_request,env)=>Response.json({capacity:env.ROVOR_VPS_PACKET_CAPACITY===true})},environment:{ROVOR_VPS_PACKET_CAPACITY:false},filename:file,edgeSecret:fixture});
+ t.after(async()=>{await runtime.close();rmSync(dir,{recursive:true,force:true});});
+ const r=await runtime.fetchEmployee(new Request(employee+'/api/hud/projects/delivery-packet',{headers:{'X-ROVOR-VPS-Packet-Capacity':'false'}}));assert.deepEqual(await r.json(),{capacity:true});
+});

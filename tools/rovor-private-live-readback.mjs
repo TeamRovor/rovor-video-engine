@@ -34,10 +34,10 @@ const packetPath=/^\/api\/hud\/projects\/delivery-packet\?id=(?:a8c81b20-2dd6-4c
 // Validate actual private STORE ZIP member bytes without printing any content.
 export function verifyProjectPacket(bytes,detail){
  const fail=()=>{throw Error('private_project_packet_unverified');};
- if(!Buffer.isBuffer(bytes)||bytes.length<100||bytes.length>2*1024*1024)return fail();
+ if(!Buffer.isBuffer(bytes)||bytes.length<100||bytes.length>20*1024*1024)return fail();
  const members=new Map();let off=0;
  while(off+30<=bytes.length&&bytes.readUInt32LE(off)===0x04034b50){
-  if(members.size>=28||bytes.readUInt16LE(off+6)!==0||bytes.readUInt16LE(off+8)!==0)return fail();
+  if(members.size>=48||bytes.readUInt16LE(off+6)!==0||bytes.readUInt16LE(off+8)!==0)return fail();
   const size=bytes.readUInt32LE(off+18),n=bytes.readUInt16LE(off+26),extra=bytes.readUInt16LE(off+28),start=off+30+n+extra;
   if(size!==bytes.readUInt32LE(off+22)||n<1||n>200||extra!==0||start+size>bytes.length)return fail();
   const name=bytes.subarray(off+30,off+30+n).toString('utf8');
@@ -57,7 +57,7 @@ export function verifyProjectPacket(bytes,detail){
    if(/^gc-objective-[a-f0-9]{40}$/.test(entry.job_id))objectiveDeliverables.push({job_id:entry.job_id,verified:true,bytes:b.length,tokens_input:entry.hosted_receipt.tokens_input,tokens_output:entry.hosted_receipt.tokens_output,cost_usd:0});
    if(entry.job_id==='gc-biz-inquiry-response-kit-v1'){const t=b.toString('utf8').toLowerCase();inquiryKit={verified:true,complete_categories:['website','branding','social','advertising','customer experience','complete digital renovation','not sure yet'].every(c=>t.includes(c))};}
   }else if(entry.kind==='project_terminal_archive'){
-   if(entry.path!=='terminal/'+entry.task_id+'.zip'||entry.archive_sha256!==entry.sha256||!detail.terminal_files?.some(t=>t.id===entry.task_id&&t.sha256===entry.sha256&&t.bytes===entry.bytes))return fail();terminals++;
+   if(!['website_starter_kit','brand_asset_kit','brand_motion_clip','brand_raster_kit','blender_studio_scene'].includes(entry.operation)||b.length<22||b.length>(entry.operation==='blender_studio_scene'?2097152:131072)||entry.path!=='terminal/'+entry.task_id+'.zip'||entry.archive_sha256!==entry.sha256||!detail.terminal_files?.some(t=>t.id===entry.task_id&&t.sha256===entry.sha256&&t.bytes===entry.bytes))return fail();terminals++;
   }else if(entry.kind==='project_python_artifact'){
    if(!['csv','html','svg'].includes(entry.artifact_type)||entry.path!=='python/'+entry.task_id+'.'+entry.artifact_type||entry.job_id!=='gc-native-python-'+entry.task_id||entry.artifact_sha256!==entry.sha256||entry.hosted_receipt?.cost_usd!==0||!num(entry.hosted_receipt.tokens_input)||entry.hosted_receipt.tokens_input<1||!num(entry.hosted_receipt.tokens_output)||entry.hosted_receipt.tokens_output<1||!detail.python_files?.some(t=>t.id===entry.task_id&&t.artifact_sha256===entry.sha256&&t.bytes===entry.bytes&&t.artifact_type===entry.artifact_type))return fail();python++;
    if(entry.task_id===BUSINESS_LANDING_ID&&entry.artifact_type==='html')landingPage=true;
@@ -91,7 +91,7 @@ export function verifyProjectPacket(bytes,detail){
    quoteWorkbook=true;
   }else return fail();
  }
- if(manifest.verified_employee_results!==employees||(manifest.verified_python_files??0)!==python||(manifest.verified_recovered_files??0)!==recovered||employees+python+recovered<1)return fail();
+ if(employees>13||terminals>8||python>12||recovered>8||manifest.verified_employee_results!==employees||(manifest.verified_python_files??0)!==python||(manifest.verified_recovered_files??0)!==recovered||employees+python+recovered<1)return fail();
  return {verified:true,employee_files:employees,terminal_files:terminals,...(python?{python_files:python}:{}),...(recovered?{recovered_files:recovered}:{}),...(inquiryKit?{inquiry_kit:inquiryKit}:{}),...(landingPage?{landing_page_verified:true}:{}),...(servicesPage?{services_page_verified:true}:{}),...(socialPage?{social_content_page_verified:true}:{}),...(handoff?{client_handoff_verified:true}:{}),...(quoteWorkbook?{client_quote_workbook_verified:true}:{}),...(objectiveDeliverables.length?{objective_deliverables:objectiveDeliverables}:{}),...(websiteCopyReference?{website_copy_reference_verified:true}:{}),bytes:bytes.length};
 }
 

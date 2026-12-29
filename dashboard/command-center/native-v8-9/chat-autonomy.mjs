@@ -86,6 +86,7 @@ export async function runAutonomyCommand(text,fetcher=fetch){
 
 // Private exports reuse the authenticated project packet builder. Never cache bytes
 // in a conversation or silently substitute a newer file for an earlier receipt.
+const MAX_PROJECT_PACKET=20*1024*1024;
 const packetIDs={website:'a8c81b20-2dd6-4cf6-a839-881339d22901',client:'1cefd927-4346-4b7e-8fe0-0c84b77a51a1'};
 export async function prepareProjectZip(kind,previous=null,fetcher=fetch){
  if(!Object.hasOwn(packetIDs,kind))throw Error('unknown_project');
@@ -95,11 +96,17 @@ export async function prepareProjectZip(kind,previous=null,fetcher=fetch){
  const data=await detail.json(),revision=data?.project?.revision;
  if(data?.source!=='private_d1_project_library'||data.project?.id!==id||!Number.isSafeInteger(revision)||revision<1||revision>10000)throw Error('project_unverified');
  if(previous&&previous.revision!==revision)throw Error('packet_changed');
- const file=await fetcher('/api/hud/projects/delivery-packet?id='+id+'&revision='+revision,opts);
+ const file=await fetcher('/api/hud/projects/delivery-packet?id='+id+'&revision='+revision,{...opts,signal:AbortSignal.timeout(60000)});
  if(file.status===409)throw Error('packet_conflict');
  if(!file.ok||file.headers.get('Content-Type')!=='application/zip')throw Error('packet_unavailable');
- const bytes=new Uint8Array(await file.arrayBuffer());
- if(bytes.length<22||bytes.length>2097152||bytes[0]!==80||bytes[1]!==75||bytes[2]!==3||bytes[3]!==4)throw Error('packet_invalid');
+ const declared=file.headers.get('Content-Length');
+ if(declared!==null&&(!/^\d+$/.test(declared)||+declared<22||+declared>MAX_PROJECT_PACKET))throw Error('packet_invalid');
+ const chunks=[],reader=file.body?.getReader();let length=0;
+ if(!reader)throw Error('packet_invalid');
+ try{for(;;){const next=await reader.read();if(next.done)break;length+=next.value.byteLength;if(length>MAX_PROJECT_PACKET)throw Error('packet_invalid');chunks.push(next.value);}}
+ finally{await reader.cancel().catch(()=>{});}
+ const bytes=new Uint8Array(length);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}
+ if(declared!==null&&+declared!==length||bytes.length<22||bytes.length>MAX_PROJECT_PACKET||bytes[0]!==80||bytes[1]!==75||bytes[2]!==3||bytes[3]!==4)throw Error('packet_invalid');
  const sha=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),n=>n.toString(16).padStart(2,'0')).join('');
  if(sha!==file.headers.get('X-ROVOR-Packet-SHA256'))throw Error('digest_mismatch');
  if(previous&&previous.sha!==sha)throw Error('packet_changed');

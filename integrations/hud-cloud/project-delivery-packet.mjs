@@ -65,7 +65,11 @@ Publication, spending and additional work require separate authorization.
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[0-9a-f]{12}$/;
 const ID=/^[a-z0-9][a-z0-9-]{0,149}$/,TID=/^[a-f0-9]{32}$/,HASH=/^[a-f0-9]{64}$/,COMMIT=/^[a-f0-9]{40}$/;
 const ROVOR='a8c81b20-2dd6-4cf6-a839-881339d22901';
-const LIMIT=2*1024*1024,MAX_JOB=120000,MAX_DOC=16384,MAX_TERMINAL=131072;
+// The legacy Worker keeps its original 2 MiB budget. The authoritative VPS
+// can package eight exact 2 MiB creative archives plus bounded other files.
+export const VPS_PROJECT_PACKET_LIMIT=20*1024*1024;
+const LEGACY_LIMIT=2*1024*1024,MAX_JOB=120000,MAX_DOC=16384,MAX_TERMINAL=131072;
+let buildingVpsPacket=false;
 const NAME=/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,79}\.(?:txt|md|json)$/i;
 const enc=new TextEncoder(),positive=n=>Number.isSafeInteger(n)&&n>0;
 const digest=async b=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',b)),x=>x.toString(16).padStart(2,'0')).join('');
@@ -73,7 +77,7 @@ const ret=(status,error)=>({status,body:{error}});
 const clean=(s,max,min=1)=>typeof s==='string'&&s.length>=min&&s.length<=max&&!/[\x00-\x08\x0b-\x1f\x7f]/.test(s);
 function decode(raw,bytes,max){
  if(typeof raw!=='string'||!positive(bytes)||bytes>max||raw.length!==Math.ceil(bytes/3)*4||!/^[A-Za-z0-9+/]+={0,2}$/.test(raw))return null;
- try{const s=atob(raw);if(s.length!==bytes||btoa(s)!==raw)return null;return Uint8Array.from(s,c=>c.charCodeAt(0));}catch{return null;}
+ try{const s=atob(raw);if(s.length!==bytes||btoa(s)!==raw)return null;const out=new Uint8Array(bytes);for(let i=0;i<bytes;i++)out[i]=s.charCodeAt(i);return out;}catch{return null;}
 }
 const crcTable=Uint32Array.from({length:256},(_,i)=>{let c=i;for(let b=0;b<8;b++)c=c&1?(0xedb88320^(c>>>1)):c>>>1;return c>>>0;});
 const crc32=b=>{let c=0xffffffff;for(const n of b)c=crcTable[(c^n)&255]^(c>>>8);return (c^0xffffffff)>>>0;};
@@ -140,11 +144,18 @@ function brief(p){
   '\n\nMILESTONES\n'+(m.map(x=>'- ['+(x.done?'x':' ')+'] '+x.title+(x.due_date?' (due '+x.due_date+')':'')).join('\n')||'None recorded')+
   '\n\nThis is the exact current owner-entered plan, not a client agreement or acceptance receipt.\n');
 }
-export const projectDeliveryPacket=(db,id,revision,now=Date.now(),owner=false)=>buildPacket(db,id,revision,now,owner,false);
-// Exercise the same byte limit, archive builder and source checks as a private download.
-// Background work never includes owner documents or returns file contents.
-export const inspectProjectPacket=(db,id,revision,now)=>buildPacket(db,id,revision,now,false,true);
-async function buildPacket(db,projectId,revision,now,includeOwnerDocuments,inspect){
+export async function projectDeliveryPacket(db,id,revision,now=Date.now(),owner=false,vpsCapacity=false){
+ // The server sets this boolean capability, never a query, cookie or client header.
+ if(vpsCapacity!==true)return buildPacket(db,id,revision,now,owner,false,LEGACY_LIMIT);
+ if(buildingVpsPacket)return ret(429,'project_packet_busy');
+ buildingVpsPacket=true;
+ try{return await buildPacket(db,id,revision,now,owner,false,VPS_PROJECT_PACKET_LIMIT);}
+ finally{buildingVpsPacket=false;}
+}
+// Background inspection remains bounded by the original compatibility budget;
+// never includes linked owner documents or returns file contents.
+export const inspectProjectPacket=(db,id,revision,now)=>buildPacket(db,id,revision,now,false,true,LEGACY_LIMIT);
+async function buildPacket(db,projectId,revision,now,includeOwnerDocuments,inspect,limit){
  if(!UUID.test(projectId||'')||!positive(revision)||revision>10000||!positive(now))return ret(400,'invalid_project_packet_reference');
  try{
   const [p,j,t,py,...owner]=await db.batch([projectQuery(db,projectId),jobsQuery(db,projectId,revision),terminalQuery(db,projectId),pythonQuery(db,projectId),...(includeOwnerDocuments===true?[docsQuery(db,projectId),docLinkCount(db,projectId)]:[])]);
@@ -156,7 +167,7 @@ async function buildPacket(db,projectId,revision,now,includeOwnerDocuments,inspe
    !Array.isArray(terminals)||terminals.length>9||!Array.isArray(python)||python.length>12||!Number.isSafeInteger(missing)||missing<0)return ret(409,'project_packet_evidence_invalid');
   const files=[],entries=[],omitted=[];let total=0;
   const add=async(path,b,receipt)=>{
-   if(total+b.length>LIMIT-65536)return false;
+   if(total+b.length>limit-65536)return false;
    total+=b.length;files.push([path,b]);entries.push({path,bytes:b.length,sha256:await digest(b),...receipt});return true;
   };
   const omit=(kind,id,reason)=>omitted.push({kind,id,reason});
@@ -258,10 +269,10 @@ async function buildPacket(db,projectId,revision,now,includeOwnerDocuments,inspe
    project_updated_at:project.updated_at,private:true,entries,omitted,owner_document_access:includeOwnerDocuments===true,unavailable_document_links:missing,
    additional_terminal_archives_not_included:terminals.length>8,verified_employee_results:entries.filter(e=>e.kind==='verified_employee_result').length,verified_python_files:entries.filter(e=>e.kind==='project_python_artifact').length,verified_recovered_files:entries.filter(e=>e.kind==='project_recovered_template').length},null,2)+'\n');
   files.unshift(['README.txt',readme],['MANIFEST.json',manifest]);
-  const bytes=zip(files);if(bytes.length>LIMIT)return ret(409,'project_packet_byte_limit');
+  const bytes=zip(files);if(bytes.length>limit)return ret(409,'project_packet_byte_limit');
   if(inspect)return {sha256:await digest(bytes),entries:entries.map(({kind,path,job_id,output_sha256,sha256})=>({kind,path,job_id,output_sha256,sha256}))};
   return new Response(bytes,{headers:{'Content-Type':'application/zip','Content-Disposition':'attachment; filename="rovor-project-'+projectId+'-r'+revision+'.zip"',
-   'X-ROVOR-Packet-SHA256':await digest(bytes),'Cache-Control':'private, no-store','Vary':'Authorization, Cookie','X-Content-Type-Options':'nosniff',
+   'Content-Length':String(bytes.length),'X-ROVOR-Packet-SHA256':await digest(bytes),'Cache-Control':'private, no-store','Vary':'Authorization, Cookie','X-Content-Type-Options':'nosniff',
    'Content-Security-Policy':"default-src 'none'; sandbox",'Cross-Origin-Resource-Policy':'same-origin','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer',
    'X-Robots-Tag':'noindex, nofollow, noarchive'}});
  }catch{return ret(503,'private_project_packet_unavailable');}

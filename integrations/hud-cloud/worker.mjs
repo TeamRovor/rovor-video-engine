@@ -1935,7 +1935,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
       // Linked owner-only documents are included only with an already valid
       // owner browser session; no second sign-in is required for the packet.
       const includeOwnerDocuments=await chatBrowser(request,env)&&await ownerSession(request,env,now);
-      const result=await projectDeliveryPacket(env.DB,id,Number(revision),now,includeOwnerDocuments);
+      const result=await projectDeliveryPacket(env.DB,id,Number(revision),now,includeOwnerDocuments,env.ROVOR_VPS_PACKET_CAPACITY===true);
       return result instanceof Response?result:response(result.status,result.body);
     }
     if(url.pathname==='/api/hud/projects/handoff'){
