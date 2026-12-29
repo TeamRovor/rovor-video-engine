@@ -1,6 +1,6 @@
 /** The authenticated home has one host and no legacy dashboard fallback. */
 import {mountOperatorWorkspace,SOURCE_REVIEW_FILES,artifactPage} from './operator-workspace.mjs';
-import {mountMotionGallery,bindChatMotionLinks} from './project-terminal-files.mjs';
+import {mountMotionGallery,bindChatMotionLinks,mountOwnerReadyShelf} from './project-terminal-files.mjs';
 import {installChatViewport} from './chat-viewport.mjs';
 import {createChatDraftStore} from './chat-draft-store.mjs';
 import {groundedIntent,naturalUsageRefresh} from './chat-read-intents.mjs';
@@ -272,11 +272,10 @@ function organizeWorkspace(host){
  function sections(view,groups,label,initial=0){
   if(!view||groups.some(([,items])=>items.some(x=>!x)))return;
   const bar=document.createElement('div');bar.className='desk-switch';bar.setAttribute('role','group');bar.setAttribute('aria-label',label);
+  const allItems=[...new Set(groups.flatMap(([,items])=>items))];
   const select=index=>{
-   groups.forEach(([,items],i)=>{
-    for(const item of items)item.classList.toggle('desk-away',i!==index);
-    bar.children[i].setAttribute('aria-pressed',String(i===index));
-   });
+   for(const item of allItems)item.classList.toggle('desk-away',!groups[index]?.[1].includes(item));
+   groups.forEach(([,items],i)=>bar.children[i].setAttribute('aria-pressed',String(i===index)));
    groups[index]?.[2]?.();
   };
   groups.forEach(([name],i)=>{
@@ -324,10 +323,11 @@ function organizeWorkspace(host){
    return artifactPage(data,query,Date.now(),'ready');
   }});
   files.prepend(gallery.root);
-  const choose=sections(files,[['Videos',[gallery.root],()=>void gallery.refresh()],['Results',[outputs]],['Reports',[reports]],['Notes',[notes]],['Storage',[storage]]],'Files sections',1);
+  const displayGallery=compact=>{gallery.root.classList.toggle('rv-library-compact',compact);if(!files.hidden)void gallery.refresh()};
+  const choose=sections(files,[['Library',[gallery.root,outputs],()=>displayGallery(true)],['Videos',[gallery.root],()=>displayGallery(false)],['Reports',[reports]],['Notes',[notes]],['Storage',[storage]]],'Files sections',0);
   if(choose){
    const projectsButton=root.querySelector('[data-nav="files"]');
-   const watch=()=>{projectsButton?.click();choose(0);files.querySelector('.desk-switch')?.scrollIntoView({block:'nearest'})};
+   const watch=()=>{projectsButton?.click();choose(1);files.querySelector('.desk-switch')?.scrollIntoView({block:'nearest'})};
    const quick=[...home.querySelectorAll('.rw-quick')].find(b=>b.querySelector('strong')?.textContent==='Files');
    if(quick){
     quick.querySelector('strong').textContent='Videos';quick.querySelector('small').textContent='Watch finished studio work';
@@ -337,7 +337,6 @@ function organizeWorkspace(host){
    if(creative){
     const action=document.createElement('button');action.type='button';action.className='rw-button rw-primary';action.textContent='Watch saved videos';action.onclick=watch;creative.prepend(action);
    }
-   const feature=document.createElement('button');feature.type='button';feature.className='rw-button';feature.textContent='Watch saved videos';feature.onclick=()=>choose(0);outputs.insertBefore(feature,outputs.querySelector('.rw-file-filter'));
    const list=outputs.querySelector('.rw-file-list');
    if(list){
     const more=document.createElement('button');more.type='button';more.className='rw-button desk-more';list.after(more);
@@ -357,8 +356,29 @@ function organizeWorkspace(host){
    const archive=[...notes.querySelectorAll('button')].find(b=>b.textContent==='Show only saved chats');
    if(archive)new MutationObserver(()=>{if(!files.hidden&&archive.textContent==='Show all private documents')choose(3)}).observe(archive,{childList:true});
    root.addEventListener('click',e=>{if(e.target.closest('button')?.textContent==='Open saved website reports')choose(2)});
-   new MutationObserver(()=>{if(files.hidden)choose(1);else if(draft?.open&&draft.querySelector('input')?.value)choose(3)}).observe(files,{attributes:true,attributeFilter:['hidden']});
+   new MutationObserver(()=>{if(files.hidden)choose(0);else if(draft?.open&&draft.querySelector('input')?.value)choose(3);else void gallery.refresh()}).observe(files,{attributes:true,attributeFilter:['hidden']});
   }
+ }
+ // Home is a launchpad, not a diagnostic report. Show actual completed files
+ // before the existing workforce controls and optional tools.
+ const command=home.querySelector('.rw-command'),attention=home.querySelector('.rw-attention'),readout=home.querySelector('.rw-readout'),extra=home.querySelector('.rw-secondary-apps details');
+ if(command&&attention&&readout&&extra){
+  const shortcuts=command.querySelector('.rw-actions'),optional=document.createElement('div');optional.className='rh-secondary-actions';
+  for(const button of [...shortcuts.querySelectorAll('.rw-quick')]){
+   const label=button.querySelector('strong')?.textContent;
+   if(!['Projects','Videos','View results'].includes(label))optional.append(button);
+  }
+  extra.querySelector('summary').after(optional);
+  const openFiles=()=>root.querySelector('[data-nav="files"]')?.click();
+  const shelf=mountOwnerReadyShelf(document,{openFiles,load:async signal=>artifactPage(await read('/api/hud/workforce/artifacts?view=ready',signal),'',Date.now(),'ready')});
+  attention.before(shelf.root);
+  const status=document.createElement('details'),summary=document.createElement('summary'),metrics=document.createElement('div');
+  status.className='rh-system-details';summary.textContent='System details';metrics.className='rh-system-metrics';metrics.append(...readout.children);
+  status.append(summary,metrics);readout.append(status);
+  root.classList.add('rh-owner-home');
+  const refreshShelf=()=>{if(!home.hidden&&!document.hidden)void shelf.refresh()};
+  new MutationObserver(refreshShelf).observe(home,{attributes:true,attributeFilter:['hidden']});
+  document.addEventListener('visibilitychange',refreshShelf);refreshShelf();
  }
  for(const [id,names] of [['projects',['Library','Mission','Source','Assign','Queue']]]){
   const view=root.querySelector('[data-view-section="'+id+'"]');
