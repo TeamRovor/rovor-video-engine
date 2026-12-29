@@ -1147,3 +1147,25 @@ for(const outcome of ['accepted','rejected_correction'])test('an active collater
  s.db.prepare('UPDATE hud_project_revisions SET milestones=? WHERE id=?').run(JSON.stringify([{title:'Commercial and delivery collateral independently verified',done:true}]),p);
  assert.equal(await s.env.DB.prepare('SELECT 1 ok WHERE '+objectiveAdmissionSql("'"+second.job_id+"'",nextAt+1,HEAD)).first(),null);
 });
+
+test('exact static SVG gradient styles and uppercase presentation recover without another inference',async()=>{
+ const s=fixture(),cf={provider:'cloudflare-ai',route:'cloudflare-ai/@cf/zai-org/glm-4.7-flash',actual_model:'@cf/zai-org/glm-4.7-flash',connection_id:'cf'};
+ const q=await queueNativePython(s.env,{...body,artifact_type:'svg',brief:'Walter: create a distinct SVG companion for Creative Production. Original editorial artwork.'},NOW);assert.equal(q.status,202);
+ const markup='<svg xmlns="http://www.w3.org/2000/svg" width="120" height="150" viewBox="0 0 120 150"><defs><linearGradient id="light"><stop offset="0" style="stop-color:#acb9c9;stop-opacity:0.8"/><stop offset="1" stop-color="#192c40"/></linearGradient></defs><rect width="120" height="150" fill="url(#light)"/><text x="8" y="130" letter-spacing="2" style="text-transform:uppercase">Studio study</text></svg>';
+ const h=new Headers(hdr);h.set('X-OmniRoute-Provider','cf');h.set('X-OmniRoute-Model',cf.actual_model);
+ const doc={model:cf.actual_model,usage:{prompt_tokens:7,completion_tokens:10},choices:[{finish_reason:'stop',message:{role:'assistant',content:markup}}]};
+ const receipt=completionReceipt(doc,h,cf,{kind:'native_python_text',artifact_type:'svg'});assert.equal(receipt.state,'complete');
+ const token='c'.repeat(64);s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='running',started_at=? WHERE id=?").run(NOW+1,q.body.job_id);
+ s.db.prepare("INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)").run(q.body.job_id,H(token),NOW+90000,cf.route,cf.provider,cf.actual_model,cf.connection_id,NOW+2);
+ assert.equal((await finishHosted(s.env,{job_id:q.body.job_id,lease_token:token,...receipt},NOW+3)).status,200);
+ const req={format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE},first=(await claimNativePython(s.env,req,NOW+5)).body.job;assert(first);
+ const rejected={format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,job_id:first.job_id,code_sha256:first.code_sha256,artifact_type:'svg',state:'failed',error:'sandbox_artifact_invalid'};
+ assert.equal((await finishNativePython(s.env,{job_id:first.job_id,lease_token:first.lease_token,result:rejected},NOW+6)).status,200);
+ s.db.prepare('INSERT INTO hud_native_python_correction_contact VALUES(1,?)').run(NOW+7);
+ const corrected=(await claimNativePython(s.env,{...req,correction:'csv_stdlib_v1'},NOW+7)).body.job;assert(corrected);assert.notEqual(corrected.job_id,first.job_id);
+ const output=spawnSync('python3',['-B','-c',corrected.code],{encoding:'utf8'});assert.equal(output.status,0);assert.match(output.stdout,/stop-color="#acb9c9" stop-opacity="0.8"/);assert.match(output.stdout,/letter-spacing="2">STUDIO STUDY/);assert(!output.stdout.includes('style='));
+ const validator=spawnSync('python3',['-B','-c','import importlib.util,sys; s=importlib.util.spec_from_file_location("runner","integrations/hud-cloud/vps-sandbox/runner.py"); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); assert m.output_valid(sys.stdin.buffer.read(),"svg")'],{input:output.stdout,encoding:'utf8'});assert.equal(validator.status,0,validator.stderr);
+ const b=Buffer.from(output.stdout);assert.equal((await finishNativePython(s.env,{job_id:corrected.job_id,lease_token:corrected.lease_token,result:{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,job_id:corrected.job_id,code_sha256:corrected.code_sha256,artifact_type:'svg',state:'complete',bytes:b.length,sha256:H(b),content_b64:b.toString('base64')}},NOW+8)).status,200);
+ const saved=await readNativePython(s.env,q.body.task_id,NOW+9);assert.equal(saved.body.state,'complete');assert.equal(saved.body.correction,'svg_static_presentation_v1');assert.equal(saved.body.provider,'cloudflare-ai');assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage').get().n,1);assert.equal((await claimNativePython(s.env,{...req,correction:'csv_stdlib_v1'},NOW+10)).body.job,null);
+ for(const bad of [markup.replace('stop-color:#acb9c9','stop-color:url(https://example.invalid)'),markup.replace('text-transform:uppercase','text-transform:capitalize'),markup.replace('Studio study','S&amp;S'),markup.replace('stop-opacity:0.8','stop-opacity:1.5')])assert.equal(repairRejectedArtifactSource('print('+JSON.stringify(bad)+', end="")','svg'),null);
+});
