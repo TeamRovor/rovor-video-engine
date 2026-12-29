@@ -1693,6 +1693,17 @@
       "requires": [],
       "objective": "develop-content-engine",
       "project": "creative_delivery"
+    },
+    "rovor-client-media-handoff-crosswalk-20261229": {
+      "lane": "delivery",
+      "requires": [],
+      "objective": "deliver-promised-work",
+      "project": "client_delivery",
+      "artifact_type": "csv",
+      "artifact_dependencies": [
+        "rovor-video-asset-manifest-20261228",
+        "rovor-video-export-qc-20261228"
+      ]
     }
   }
 }

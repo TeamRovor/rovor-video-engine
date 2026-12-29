@@ -1442,3 +1442,33 @@ for(const [taskId,reviewed] of [['rovor-creative-video-shot-list-20261228',true]
  assert.deepEqual(await projectCreativeWorksheets(s.env.DB,project,1,at+11),[]);
  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage').get().n,before);
 });
+
+test('actual client handoff crosswalk requires both exact public-source recovered file dependencies',async()=>{
+ const id='rovor-client-media-handoff-crosswalk-20261229',a='rovor-video-asset-manifest-20261228',b='rovor-video-export-qc-20261228';
+ const source=JSON.parse(readFileSync(new URL('../coordination/tasks.json',import.meta.url),'utf8'));
+ const routes=JSON.parse(readFileSync(new URL('../coordination/work-routing.json',import.meta.url),'utf8'));
+ const packet=source.tasks.find(t=>t.id===id),project='1cefd927-4346-4b7e-8fe0-0c84b77a51a1',now=Date.parse(packet.updated_at)+1000;
+ const tasks={tasks:source.tasks.filter(t=>[id,a,b].includes(t.id))},routing={tasks:Object.fromEntries([id,a,b].map(t=>[t,routes.tasks[t]]))};
+ const evidence=(n)=>({job_id:'gc-native-python-'+n.repeat(32),id:n.repeat(32),sha:n.repeat(64),project,kind:'recovered'});
+ const find=async proof=>(await objectiveCandidates(tasks,routing,HEAD,now-10000,now,proof)).find(x=>x.job.task_id===id);
+ assert.equal(await find(new Map([[a,evidence('a')]])),undefined);
+ assert.equal(await find(new Map([[a,evidence('a')],[b,{...evidence('b'),project:PROJECT}]])),undefined);
+ const ready=await find(new Map([[a,evidence('a')],[b,evidence('b')]]));assert(ready);
+ assert.equal(ready.project,project);assert.equal(ready.job.employee,'Gus');assert.equal(ready.artifact_type,'csv');
+ assert.deepEqual(ready.dependencies.map(d=>[d.task_id,d.kind,d.sha]),[[a,'recovered','a'.repeat(64)],[b,'recovered','b'.repeat(64)]]);
+ assert(!ready.job.prompt.includes('a'.repeat(64))&&!ready.job.prompt.includes('b'.repeat(64)),'private receipt content is not sent to the model');
+ assert.equal(prepareNativePythonRequest(ready.job,route).mode.kind,'native_python_text','bounded verified CSV source transport');
+ const safeRows=[
+  ['Source footage','Original footage','Check full playback and rights against approved brief','Source archive'],
+  ['Audio','Source voice or sound','Check clarity and rights against approved brief','Audio sources'],
+  ['Brand artwork','Approved visual assets','Check approved brand artwork and rights','Brand sources'],
+  ['Caption file','Caption text','Check spelling and synchronization against approved brief','Text track'],
+  ['Master video export','Completed master','Check agreed format and full playback','Master delivery'],
+  ['Social cut','Approved variation','Check approved variant and captions','Social delivery']
+ ];
+ const header='asset_role,required_input,verification_check,delivery_role,received_file,version,observed_result,evidence,status\r\n';
+ const csv=header+safeRows.map(r=>r.join(',')+',,,,,Pending\r\n').join('');
+ assert.equal(supervisorQualityRule(id,csv),null);
+ for(const bad of [csv.replace('Check full playback and rights','Looks good'),csv.replace(',,,,,Pending','actual.mp4,,,,Pending'),csv.replace(',,,,,Pending',',,,,verified,Pending'),csv.replace('Social cut','Audio'),csv.replace('Social delivery','Master delivery'),csv.replace('Check agreed format and full playback','Check 60 fps format and full playback'),csv.replace('received_file','filename'),header+safeRows.slice(0,5).map(r=>r.join(',')+',,,,,Pending\r\n').join('')])
+  assert.equal(supervisorQualityRule(id,bad),'template_structure');
+});

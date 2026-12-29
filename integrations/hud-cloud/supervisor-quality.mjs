@@ -1,6 +1,6 @@
 // Deterministic checks for authorized reusable creative-production files.
 // No guessing about live customer assets or project specifications.
-const MANIFEST='rovor-video-asset-manifest-20261228',QC='rovor-video-export-qc-20261228',ROUNDTRIP='rovor-composite-roundtrip-20261228';
+const MANIFEST='rovor-video-asset-manifest-20261228',QC='rovor-video-export-qc-20261228',ROUNDTRIP='rovor-composite-roundtrip-20261228',CROSSWALK='rovor-client-media-handoff-crosswalk-20261229';
 const pending=s=>/^(?:\s*|pending|unknown|not yet (?:confirmed|assigned|verified)|tbd|to be (?:confirmed|assigned|verified))$/i.test(s.trim());
 export const SUPERVISOR_QUALITY_REASONS=Object.freeze({
  manifest_unverified_fields:'Leave all unverified rights statuses, filenames, formats, specifications, versions and delivery locations blank or Pending; use clearly labeled reusable role rows, not fictional asset facts.',
@@ -68,6 +68,7 @@ export function clientHtmlQualityRule(taskId,brief,artifact){
 export function supervisorQualityReason(rule,taskId,artifactType,brief=null){
  if(rule==='template_structure'&&artifactType==='html'&&typeof brief==='string'&&/Website content preparation pack/i.test(brief))return 'Produce a real five-page copy deck: Home, Services, About, Work or Portfolio, Contact or Inquiry. Give each page copy, specific facts/evidence needed, asset role and call to action. Unknown facts stay Pending. Remove internal details and do not repeat the onboarding guide.';
  if(rule==='template_structure'&&artifactType==='html')return CLIENT_HTML_REASON;
+ if(rule==='template_structure'&&taskId===CROSSWALK)return 'Use six exact asset roles and nine requested columns; each role needs its own input, required check and delivery role. Leave received file, version, observed result and evidence empty and status Pending.';
  if(rule==='template_structure'&&taskId===ROUNDTRIP)return 'For both Blender and Moho, compare source and exported chart first; each concentric ring must share a common center, have matching horizontal and vertical diameters within that ring, and retain its own source diameter. Different rings must not have equal radii. Keep observed, result and evidence blank.';
  return SUPERVISOR_QUALITY_REASONS[rule];
 }
@@ -86,12 +87,38 @@ function roundtripQuality(header,rows){
  }
  return null;
 }
+// The crosswalk connects independently validated manifest and export QC
+// prerequisites to the actual client handoff gap. It records no private
+// asset observations or approvals before the owner supplies real files.
+function mediaHandoffCrosswalkQuality(header,rows){
+ const required='asset_role,required_input,verification_check,delivery_role,received_file,version,observed_result,evidence,status'.split(',');
+ if(header.join(',')!==required.join(',')||rows.length!==6||rows.some(r=>r.length!==required.length))return 'template_structure';
+ const rights=/rights|permission|licen[cs]e|clearance/i,play=/play|watch|view/i;
+ const checks=new Map([
+ ['source footage',[play,rights]],
+ ['audio',[/clarity|intelligib|audib|listen/i,rights]],
+ ['brand artwork',[/approved|agreed/i,/brand|artwork|logo/i,rights]],
+ ['caption file',[/spell|accuracy|accurate/i,/sync|timing|align/i]],
+ ['master video export',[/format|specification|codec/i,play]],
+ ['social cut',[/approved|agreed/i,/variant|platform|channel|version/i,/caption|subtitle/i]]
+ ]);
+ const roles=new Set(),delivery=new Set();
+ const fixed=/\b\d{1,4}\s*[x×:]\s*\d{1,4}\b|\b\d+(?:\.\d+)?\s*(?:fps|db|ms|hz|kbps|mbps)\b|\b[a-z0-9_-]+\.(?:mp4|mov|wav|png|srt|vtt)\b|https?:\/\//i;
+ for(const row of rows){
+  const [role,input,check,roleOut,...rest]=row.map(v=>v.trim()),key=role.toLowerCase(),patterns=checks.get(key);
+  if(!patterns||roles.has(key)||delivery.has(roleOut.toLowerCase())||[input,check,roleOut].some(v=>v.length<4||pending(v)||fixed.test(v))||patterns.some(x=>!x.test(check))||
+   rest.slice(0,4).some(v=>v!=='')||rest[4].toLowerCase()!=='pending')return 'template_structure';
+  roles.add(key);delivery.add(roleOut.toLowerCase());
+ }
+ return null;
+}
 export function supervisorQualityRule(taskId,artifact){
  const continuation=/^walter-continuation-[a-f0-9]{40}$/.test(taskId);
- if((!continuation&&![MANIFEST,QC,ROUNDTRIP].includes(taskId))||typeof artifact!=='string')return null;
+ if((!continuation&&![MANIFEST,QC,ROUNDTRIP,CROSSWALK].includes(taskId))||typeof artifact!=='string')return null;
  const rows=csv(artifact);if(!rows||rows.length<2)return 'template_structure';
  const header=rows.shift().map(column);
  if(taskId===ROUNDTRIP)return roundtripQuality(header,rows);
+ if(taskId===CROSSWALK)return mediaHandoffCrosswalkQuality(header,rows);
  if(continuation){
   // A task/status summary is not a usable operational worksheet. The
   // program must produce actual process-specific entries, not old titles.
