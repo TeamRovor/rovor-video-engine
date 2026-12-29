@@ -47,6 +47,7 @@ canonicalJob.packet_sha256=hash(JSON.stringify([canonicalJob.job_id,canonicalJob
 let canonicalReads=0;const canonicalQueues=[];
 async function main(){
  const {QUOTE_FEEDBACK_HTML}=await import('../integrations/hud-cloud/quote-feedback-template.mjs');
+ const {STUDIO_SERVICE_PAGE_HTML}=await import('../integrations/hud-cloud/studio-service-page-recovery.mjs');
  const {renderProjectPacketIndex}=await import('../integrations/hud-cloud/project-packet-index.mjs');
  const privateIndex=renderProjectPacketIndex([
   {kind:'owner_project_brief',path:'PROJECT-BRIEF.txt'},
@@ -61,6 +62,7 @@ async function main(){
   if(route==='/quote-demo'||route==='/quote-sandbox'){
    res.writeHead(200,{'Content-Type':'text/html','Cache-Control':'no-store',...(route==='/quote-sandbox'?{'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'; sandbox"}:{})});return res.end(QUOTE_FEEDBACK_HTML);
   }
+  if(route==='/studio-recovery'){res.writeHead(200,{'Content-Type':'text/html','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'; sandbox"});return res.end(STUDIO_SERVICE_PAGE_HTML);}
   if(route==='/project-index'){res.writeHead(200,{'Content-Type':'text/html','Cache-Control':'no-store'});return res.end(privateIndex);}
   if(route==='/workforce-review.html'){res.writeHead(200,{'Content-Type':'text/html','Cache-Control':'no-store'});return res.end(html);}
   if(route==='/workforce-review.js'){res.writeHead(200,{'Content-Type':'text/javascript','Cache-Control':'no-store'});return res.end(js);}
@@ -338,6 +340,17 @@ async function main(){
   assert(view.text.includes('Quote & asset intake workbook'));assert(view.text.includes('Website onboarding guide'));assert(view.text.includes('Video delivery worksheet'));assert(!view.text.includes('gc-test-draft'));assert(!view.text.includes('Internal draft notes'));
   assert(await evaluate('document.querySelector("summary").click();return document.querySelector("details").open&&document.body.innerText.includes("Internal draft notes")'));
  }
+ // The real private studio fallback is a fully composed, inert page, not
+ // a model or owner approval. Test at the existing protected browser gate.
+ for(const [width,height,name] of [[320,740,'small phone'],[390,844,'phone'],[1440,900,'desktop']]){
+  await cmd('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:width<500});
+  await cmd('Page.navigate',{url:origin+'/studio-recovery'});
+  await waitFor(()=>evaluate('return location.pathname==="/studio-recovery" && document.title==="ROVOR Digital | Original Studio"'),'studio recovery loaded');
+  const v=await evaluate('return {overflow:document.documentElement.scrollWidth>innerWidth+1,title:document.querySelector("h1").innerText,sections:document.querySelectorAll("section").length,visuals:[...document.querySelectorAll("[role=img]")].map(x=>({label:x.getAttribute("aria-label"),height:x.getBoundingClientRect().height})),unsafe:document.querySelectorAll("script,form,a,iframe,img,object,embed").length,resources:performance.getEntriesByType("resource").length,text:document.body.innerText}');
+  assert(!v.overflow,name+' studio page overflow');assert.equal(v.title,'Make the idea tangible.');assert.equal(v.sections,5);assert.equal(v.visuals.length,3);assert(v.visuals.every(x=>x.label&&x.height>=180));assert.equal(v.unsafe,0);assert.equal(v.resources,0);
+  for(const text of ['Product visualization','Video creative','3D presentation','Warm limestone','Petrol editorial tunnel','Compositing handoff','What to bring','independent review pending'])assert(v.text.toLowerCase().includes(text.toLowerCase()),name+' '+text);
+ }
+ console.log('PASS private studio recovery at small phone, phone and desktop widths; complete concept page, no external resources or claims of approval.');
  console.log('PASS private offline project index: responsive grouped files and collapsed internal drafts.');
  console.log('PASS decision-first review on iPhone, iPad portrait/landscape and desktop; defer, resume, mutually exclusive confirmation, hash rejection, PASS/FAIL readback, explicit unknown closure, history, no auto-mutation.');
 }
