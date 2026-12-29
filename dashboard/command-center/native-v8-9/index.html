@@ -2371,6 +2371,27 @@ html.private-workspace,html.private-workspace body{background:#040c18!important}
  & form textarea {font-size:16px!important;line-height:1.4;background:transparent!important}
  & form button {min-width:44px;min-height:44px}
 }
+/* Native conversation feedback */
+#rovor-workspace-host .rw.rd-desktop #rvc.rw-chat-focused{
+ & .rvc-bot>button.rvc-copy:is([aria-label="Copy this model response"],.rvc-save-text){
+ background:none!important;color:#b1c7df!important;border:0!important;box-shadow:none!important;
+ padding:0 9px!important;margin:2px 3px 0 0;min-height:44px;gap:7px;font:500 13px system-ui;border-radius:12px!important;
+ &:before{content:"";width:15px;height:15px;box-sizing:border-box;border:1.5px solid;border-radius:4px}
+ &[aria-label]:before{width:12px;height:13px;box-shadow:-3px -3px #101923,-4px -4px currentColor}
+ &.rvc-save-text:before{clip-path:polygon(0 0,42% 0,55% 18%,100% 18%,100% 100%,0 100%);background:currentColor;border:0;height:13px;border-radius:2px}
+ &:is(:hover,:focus-visible){color:white!important;background:#92cbff1a!important}
+ }
+ & .rvc-main footer form[data-waiting=true]{
+ border-color:#86c8ff88!important;
+ background-image:linear-gradient(105deg,transparent 30%,#79caff20,transparent 70%)!important;background-size:250% 100%!important;
+ &[data-response-phase=queued]{border-color:#eac68199!important}
+ &[data-response-phase=running]{border-color:#6fe4c199!important}
+ }
+}
+@media(prefers-reduced-motion:no-preference){
+ #rovor-workspace-host .rw[data-quiet=false] #rvc form[data-waiting=true]{animation:rovorWait 2.5s ease-in-out infinite}
+ @keyframes rovorWait{from{background-position:100% 0}to{background-position:0 0}}
+}
 </style></head>
 <body>
 <div id="workspace-start" role="status"><span class="launch-name">ROVOR DIGITAL</span><span class="launch-wait">Opening workspace…</span><a hidden id="workspace-reload" href="">Reload workspace</a></div>
