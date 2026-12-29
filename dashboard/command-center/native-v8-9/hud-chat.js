@@ -1506,6 +1506,25 @@
       if(e.shiftKey&&document.activeElement===controls[0]){e.preventDefault();controls.at(-1).focus();}
       else if(!e.shiftKey&&document.activeElement===controls.at(-1)){e.preventDefault();controls[0].focus();}
     });
+    // Owner-facing status is a compact workspace view, not a raw ledger.
+    function ownerStatusView(host,reading,unavailable){
+      const icons={file:'M6 3h8l4 4v14H6zM14 3v5h4M9 13h6M9 16h6',work:'M4 7h16v13H4zM8 7V4h8v3M9 13l2 2 4-4',folder:'M3 7h7l2 3h9v10H3z',network:'M12 2v5m0 10v5M2 12h5m10 0h5M5 5l3 3m8 8 3 3M19 5l-3 3m-8 8-3 3',play:'M5 3h14v18H5zM10 9l5 3-5 3z',arrow:'M9 6l6 6-6 6'};
+      const icon=kind=>{const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');const p=document.createElementNS(svg.namespaceURI,'path');p.setAttribute('d',icons[kind]||icons.file);svg.append(p);return svg};
+      const safe=(s,fallback)=>{s=String(s||'').trim();return s&&s.length<=120&&!/[{}<>\[\]]|[a-f0-9]{16,}|(?:run|job)[_-]?\d{5,}|\b(?:SELECT|INSERT|function)\s|\d{3,}[,;:]\s*\d{3,}/i.test(s)?s:fallback};
+      const box=el('section',{className:'rvc-owner-overview'}),head=el('h3',{textContent:'Workspace update'}),actions=el('div',{className:'rvc-overview-actions'}),rows=el('div',{className:'rvc-overview-status'});actions.hidden=true;box.append(head,actions,rows);host.append(box);
+      const row=(kind,label,value)=>{const r=el('div',{className:'rvc-overview-row'}),symbol=el('span',{className:'rvc-overview-icon'}),copy=el('span',{className:'rvc-overview-copy'});symbol.append(icon(kind));copy.append(el('strong',{textContent:label}),el('small',{textContent:value}));r.append(symbol,copy);rows.append(r)};
+      const raw=String(reading||'');
+      const stopped=/STOP is active|Workforce dispatch is stopped/i.test(raw),unknown=/Worker contact is unverified|workforce reading.*(?:unavailable|not verify)/i.test(raw),idle=/No employee assignment is running or queued|No (?:employee )?assignments? (?:are |is )?(?:running|active)\b/i.test(raw),waiting=/No employee assignment is running\. \d+ waiting|\b\d+ waiting for pickup/i.test(raw),active=/\b[1-9]\d* assignments? (?:is|are) running or awaiting confirmation|\b[1-9]\d* running or uncertain/i.test(raw);
+      if(stopped)row('work','Workforce','Paused · STOP is active');else if(unknown||unavailable)row('work','Workforce','Current status not confirmed');else if(waiting)row('work','Workforce','Waiting for pickup');else if(idle)row('work','Workforce','Idle · no assignments running');else if(active)row('work','Workforce','Work in flight · some outcomes may be pending');
+      const focus=/(?:^|\n)(?:High priority|Open project) · ([^\n·]+)(?: ·|$)/.exec(raw);if(focus)row('folder','Priority project',safe(focus[1],'Open Projects'));
+      const providers=/(?:^|\n)(\d+) providers? available for chat(?:; (\d+) additional for employee work)?/i.exec(raw);row('network','AI connections',providers?(+providers[1]>0?(+providers[2]>0?'Chat and workforce available':'Chat available'):+providers[2]>0?'Workforce available':'No chat route confirmed'):'See AI network for current routes');
+      if(!rows.childElementCount)row('work','Workforce','See Workforce for current activity');
+      return {append(link,label,blank){
+        const url=link.href,play=/^Play\b/i.test(label),nav=url.startsWith('/#workspace='),kind=play?'play':nav?'folder':'file',clean=safe(label,nav?'Open workspace':'Open saved deliverable');
+        const a=el('a',{className:'rvc-copy rvc-overview-action',href:url,...(blank?{target:'_blank',rel:'noopener noreferrer'}:{})});a.dataset.icon=kind;
+        const symbol=el('span',{className:'rvc-overview-icon'});symbol.append(icon(kind));a.append(symbol,el('span',{className:'rvc-overview-action-label',textContent:clean}),icon('arrow'));actions.hidden=false;actions.append(a);
+      }};
+    }
     let messageNodes=new WeakMap();
     const add=(cls,text,meta=null,target=log)=>{
       if(cls!=='rvc-user')text=ownerReplyText(text);
@@ -1513,14 +1532,16 @@
       if(meta&&typeof meta==='object')messageNodes.set(meta,n);
       if(reviewHost&&meta?.outcome==='failed'&&text==='No confirmed model reply: invalid_receipt')text='I couldn’t verify that response. No answer was accepted.';
       const brief=meta?.outcome==='local_read'&&typeof meta.local_brief==='string'&&meta.local_brief.trim()&&meta.local_brief!==text?meta.local_brief:null;
-      const inner=el('div',{className:'rvc-message-body'});if(cls==='rvc-user'&&meta?.image_attached===true)n.append(el('small',{className:'ask-evidence',textContent:'Image attached'}));renderText(inner,meta?.local_kind==='business-autonomy'&&brief?brief.split('\n')[0]:brief||text);n.append(inner);
-      if(brief&&meta.local_kind!=='business-autonomy'){const detail=el('details',{className:'rvc-private-reading'}),body=el('div',{className:'rvc-message-body'});renderText(body,text);detail.append(el('summary',{textContent:'Details'}),body);n.append(detail);}
+      const inner=el('div',{className:'rvc-message-body'});if(cls==='rvc-user'&&meta?.image_attached===true)n.append(el('small',{className:'ask-evidence',textContent:'Image attached'}));
+      const ownerView=meta?.role==='assistant'&&meta.outcome==='local_read'&&meta.local_kind==='overview'&&!/^Earlier saved reading \(not a new check\):/.test(text||'')?ownerStatusView(inner,brief||text,meta.local_unavailable):null;
+      if(!ownerView)renderText(inner,meta?.local_kind==='business-autonomy'&&brief?brief.split('\n')[0]:brief||text);n.append(inner);
+      if(!ownerView&&brief&&meta.local_kind!=='business-autonomy'){const detail=el('details',{className:'rvc-private-reading'}),body=el('div',{className:'rvc-message-body'});renderText(body,text);detail.append(el('summary',{textContent:'Details'}),body);n.append(detail);}
       if(meta?.role==='assistant'&&meta.outcome==='local_read'&&meta.local_kind!=='business-autonomy'){
         n.classList.add('rvc-work-message');
         if(meta.phase)window.ROVOR_OPERATOR_WORKSPACE?.showStep?.(n,meta.phase,meta.terminal_artifact_type);
         if(meta.local_kind==='model-choice')n.classList.add('rvc-model-choice');
         n.append(el('div',{className:'rvc-receipt',hidden:true,textContent:meta.local_kind==='layout'?'DISPLAY PREFERENCE · THIS DEVICE':meta.local_kind==='model-choice'?'LOCAL MODEL CHOICE · NO INFERENCE':meta.local_unavailable?'PRIVATE HUD READ · NOT VERIFIED':'PRIVATE HUD READ · NO MODEL CALL'}));
-        const openLink=({href,label},textContent=label,blank=true)=>n.append(el('a',{className:'rvc-copy',href,textContent,...(blank?{target:'_blank',rel:'noopener noreferrer'}:{})}));
+        const openLink=({href,label},textContent=label,blank=true)=>ownerView?ownerView.append({href,label},textContent,blank):n.append(el('a',{className:'rvc-copy',href,textContent,...(blank?{target:'_blank',rel:'noopener noreferrer'}:{})}));
         for(const link of Array.isArray(meta.local_links)?meta.local_links.slice(0,meta.local_kind==='source-status'?6:meta.local_kind==='files'?10:5):[]){
           if(typeof link?.label==='string'&&/^\/api\/hud\/workforce\/artifact\/[a-z0-9][a-z0-9-]{0,149}\/[a-f0-9]{64}$/.test(link.href||''))openLink(link,'Open '+link.label,false);
           else if(link?.label==='Open assignment'&&/^\/workforce-review\.html#job-gc-(?:patch-src|native-src)-[a-f0-9]{40}$/.test(link.href||''))openLink({href:'/#workspace=work',label:'Open workforce'},'Open workforce',false);
@@ -1532,11 +1553,12 @@
           }else if(meta.local_kind==='artwork'&&link?.label==='Creative Studio'&&link.href==='/#workspace=creative')openLink(link,'Open Creative Studio',false);
           else if(link?.label==='Provider usage and limits'&&link.href==='/usage?view=cloud')openLink(link,'Open provider usage and limits',false);
           else if(link?.label==='Open website preview'&&/^\/api\/hud\/projects\/website-preview\/a8c81b20-2dd6-4cf6-a839-881339d22901\/gc-biz-client-website-copy-(?:v1|schema-v1)\/[a-f0-9]{64}$/.test(link.href||''))openLink(link);
-          else if(meta.local_kind==='files'&&typeof link?.label==='string'&&/^\/api\/hud\/tools\/terminal-(?:preview|package)\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(link.href||''))openLink(link);
-          else if(meta.local_kind==='files'&&typeof link?.label==='string'&&/^\/api\/hud\/projects\/website-preview\/a8c81b20-2dd6-4cf6-a839-881339d22901\/(?:gc-objective-2e6f5d222b6f0a7eb91a7dbb5f8b2a96d81c54d9|motion-edition-[a-f0-9]{32})\/[a-f0-9]{64}(?:\?download=1)?$/.test(link.href||''))openLink(link);
-          else if(['terminal','files'].includes(meta.local_kind)&&link?.label==='Open private preview'&&/^\/api\/hud\/tools\/python-preview\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(link.href||''))openLink(link);
-          else if(['terminal','files'].includes(meta.local_kind)&&typeof link?.label==='string'&&/^\/api\/hud\/tools\/(?:python|recovered)-file\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(link.href||''))openLink(link,meta.local_kind==='files'?'Download '+link.label:link.label,true);
+          else if(['files','overview'].includes(meta.local_kind)&&typeof link?.label==='string'&&/^\/api\/hud\/tools\/terminal-(?:preview|package)\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(link.href||''))openLink(link);
+          else if(['files','overview'].includes(meta.local_kind)&&typeof link?.label==='string'&&/^\/api\/hud\/projects\/website-preview\/a8c81b20-2dd6-4cf6-a839-881339d22901\/(?:gc-objective-2e6f5d222b6f0a7eb91a7dbb5f8b2a96d81c54d9|motion-edition-[a-f0-9]{32})\/[a-f0-9]{64}(?:\?download=1)?$/.test(link.href||''))openLink(link);
+          else if(['terminal','files','overview'].includes(meta.local_kind)&&link?.label==='Open private preview'&&/^\/api\/hud\/tools\/python-preview\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(link.href||''))openLink(link);
+          else if(['terminal','files','overview'].includes(meta.local_kind)&&typeof link?.label==='string'&&/^\/api\/hud\/tools\/(?:python|recovered)-file\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(link.href||''))openLink(link,meta.local_kind==='files'?'Download '+link.label:link.label,true);
            else if(meta.local_kind==='terminal'&&/^(?:Open terminal run|Download deliverable|Original receipt ZIP|Open preview)$/.test(link?.label||'')&&/^(?:https:\/\/github\.com\/TeamRovor\/rovor-video-engine\/actions\/runs\/[1-9][0-9]*(?:\/artifacts\/[1-9][0-9]*)?|\/api\/hud\/tools\/terminal-(?:file|preview|package)\/[a-f0-9]{32}\/[a-f0-9]{64})$/.test(link.href||''))openLink(link);
+          else if(link?.label==='Files'&&link.href==='/#workspace=files')openLink(link,'Open Files',false);
           else if(link?.label==='Projects'&&link.href==='/#workspace=projects')openLink(link,'Open projects',false);
           else if(link?.label==='Web Studio'&&link.href==='/#workspace=website')openLink(link,'Open Web Studio',false);
         }
