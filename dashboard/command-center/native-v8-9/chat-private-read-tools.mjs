@@ -640,7 +640,8 @@ function addWrittenResult(container,r,result,render,jobLink){
  body.className='rvc-message-body';body.style.whiteSpace='pre-wrap';body.style.overflowWrap='anywhere';
  body.textContent='Preparing the saved result…';
  const make=(tag,props={})=>Object.assign(doc.createElement(tag),props);
- void import('/ask-context.mjs').then(m=>m.renderOwnerReply(body,result.text,render||((node,text)=>{node.textContent=text;}),make)).catch(()=>{body.textContent='The exact saved result is available to download.';});
+ const display=/^\s*</.test(result.text)?result.text:result.text.replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi,'').trim();
+ void import('/ask-context.mjs').then(m=>m.renderOwnerReply(body,display,render||((node,text)=>{node.textContent=text;}),make)).catch(()=>{body.textContent='The exact saved result is available to download.';});
  for(const b of [copy,download]){b.className='rvc-copy';b.type='button';b.style.minHeight='44px';}
  copy.textContent='Copy text';
  copy.onclick=async()=>{try{await navigator.clipboard.writeText(result.text);copy.textContent='Copied';}catch{copy.textContent='Copy unavailable';}};
@@ -654,6 +655,7 @@ function addWrittenResult(container,r,result,render,jobLink){
  summary.textContent='Result details';summary.style.cssText='cursor:pointer;min-height:44px;line-height:44px';
  details.style.cssText='overflow-wrap:anywhere;color:#adc1d6;font:400 13px/1.55 system-ui';
  details.append(summary,jobLink,doc.createElement('br'),'Saved result verified · $0. Internal review may still be pending.');
+ if(display!==result.text){const original=doc.createElement('p');original.textContent=result.text;details.append(original);}
  body.style.marginBlock='14px';
  actions.style.cssText='display:flex;gap:8px;flex-wrap:wrap;align-items:center';
  for(const b of [download,copy])b.style.cssText='min-height:44px;padding:0 16px;margin:0;font:550 14px system-ui;border-radius:14px;border:1px solid #b9dcff26';
@@ -670,7 +672,7 @@ function addWrittenResult(container,r,result,render,jobLink){
 
 export function watchTypedWorkReceipt(id,container,statusLine,isVisible,fetcher=fetch,render=null){
  if(!/^[a-f0-9]{64}$/.test(id||''))return;
- let jobLink;
+ let jobLink,assignmentDetails;
  followWork(container,statusLine,isVisible,async show=>{
   const r=await readReceipt(fetcher,'/api/hud/chat/work-request/'+id);
   if(!container.isConnected)return true;
@@ -684,6 +686,7 @@ export function watchTypedWorkReceipt(id,container,statusLine,isVisible,fetcher=
   if(!jobLink){
    jobLink=container.ownerDocument.createElement('a');jobLink.className='rvc-copy';jobLink.textContent='View assignment';
    jobLink.href='/#workspace=work';jobLink.dataset.jobId=r.job_id;
+   assignmentDetails=container.ownerDocument.createElement('details');const summary=container.ownerDocument.createElement('summary');summary.textContent='Assignment details';assignmentDetails.append(summary,jobLink);container.append(assignmentDetails);
   }
   if(r.job_state!=='needs_review')return ['succeeded','failed'].includes(r.job_state);
   const result=await verifiedTypedWorkResult(r,id);
@@ -696,12 +699,12 @@ export function watchTypedWorkReceipt(id,container,statusLine,isVisible,fetcher=
   if(r.employee==='Mike'&&/(?:^|\n)\s*(?:diff --git |@@ |```(?:js|javascript|ts|typescript|python|css|html|json|bash|sh|sql|diff)\b)/i.test(result.text)){
    show('review','Technical proposal saved. No live change confirmed.');return true;
   }
-  show(result.human_review==='passed'?'ready':'review',r.employee+(result.human_review==='passed'?' · text passed review':' · draft ready for review'));
+  show(result.human_review==='passed'?'ready':'review',r.employee+(result.human_review==='passed'?' · verified written result passed review':' · verified written result ready for review'));
   // Retain the original acknowledgement in history, but don't display a
   // stale queued notice above an already verified result.
   const previous=statusLine.previousElementSibling;
   if(previous?.classList.contains('rvc-message-body'))previous.hidden=true;
-  addWrittenResult(container,r,result,render,jobLink);return true;
+  addWrittenResult(container,r,result,render,jobLink);assignmentDetails?.remove();return true;
  });
 }
 
