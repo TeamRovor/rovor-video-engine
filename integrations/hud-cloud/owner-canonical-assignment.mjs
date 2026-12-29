@@ -44,12 +44,16 @@ export function projectAssignmentReadiness(s,now){
    ![a?.pending_reviews,a?.pending_review_limit,a?.rolling_day_attempts,a?.rolling_day_limit].every(x=>Number.isSafeInteger(x)&&x>=0))
   return denied('unavailable');
  if(!r.queue_clear)return denied('queue_busy');
- if(!r.review_slot_available||a.pending_reviews>=a.pending_review_limit)return denied('review_limit');
+ // The live hosted ledger already moved to provider-governed work. Its
+ // historical review target is not an execution cap; honor the actual
+ // readiness flag, and retain the legacy limit on every other transport.
+ const providerGoverned=s.execution_transport==='hosted_omniroute'&&a.provider_limited===true&&s.standing_plan.provider_limited===true;
+ if(!r.review_slot_available||!providerGoverned&&a.pending_reviews>=a.pending_review_limit)return denied('review_limit');
  if(!r.attempt_slot_available||a.rolling_day_attempts>=a.rolling_day_limit){
   const at=a.earliest_rolling_slot_at;
   return denied('attempt_limit',Number.isSafeInteger(at)&&at>now?at:null);
  }
- const capacity=Math.max(0,Math.min(3,a.pending_review_limit-a.pending_reviews,a.rolling_day_limit-a.rolling_day_attempts));
+ const capacity=Math.max(0,Math.min(3,providerGoverned?3:a.pending_review_limit-a.pending_reviews,a.rolling_day_limit-a.rolling_day_attempts));
  return capacity>0?{capacity,blocker:null,retry_at:null}:denied('unavailable');
 }
 async function assignmentReadiness(env,now){
