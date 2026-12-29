@@ -1352,3 +1352,42 @@ test('model cannot turn an explicitly requested real file into a prose assignmen
  assert.deepEqual(originalArtifactDecision(JSON.stringify({messages:[{role:'user',content:'Create an editable CSV with person@example.com'}]})),{native_file_blocked:true});
  assert.equal(originalArtifactDecision(JSON.stringify({messages:[{role:'user',content:'Explain how to create an editable CSV'}]})),null);
 });
+
+test('owner overview prefers useful deliverables and never labels a file with CSV headers or workflow IDs',async()=>{
+ const {groundedWork,groundedFiles,ownerFacingTitle}=await import('../dashboard/command-center/native-v8-9/chat-private-read-tools.mjs');
+ const raw='handoff_step,source_requirement,validation_method,recovery_action,observed_result,status,verified_by transparent frames,';
+ const job={employee:'Gale',state:'needs_review',created_at:NOW-10000,started_at:NOW-9000,finished_at:NOW-8000,human_review:'passed',output_sha256:'a'.repeat(64)};
+ const recorded={...job,id:'gc-worksheet',title:raw};
+ const internal={...job,id:'gc-discovery',employee:'Mike',human_review:'not_recorded',title:'Investigate verified GitHub discovery run-52421073818',created_at:NOW-1000,finished_at:NOW-100};
+ const data={source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,enabled:true,admission:{source:'read_only_private_D1',observed_at:NOW,queued_jobs:0,running_or_uncertain:0,pending_reviews:1,rolling_day_attempts:1,rolling_day_limit:24},hosted_presence:{source:'authenticated_private_hosted_policy',contact_fresh:true,last_contact_at:NOW-1000},items:[internal,recorded]};
+ const overview=groundedWork(data,{kind:'overview'},NOW,true);
+ assert.match(overview.brief,/Saved handoff worksheet/);
+ assert.doesNotMatch(overview.brief,/52421073818|handoff_step|source_requirement/);
+ assert.match(overview.text,/52421073818|handoff_step/); // evidence retained
+ assert.equal(overview.reference.job.id,recorded.id);
+ assert.deepEqual(overview.links,[{label:'Saved handoff worksheet',href:'/api/hud/workforce/artifact/gc-worksheet/'+'a'.repeat(64)}]);
+ const files=await groundedFiles({source:'private_d1_artifact_index',observed_at:NOW,items:[recorded]}, {},NOW);
+ assert.match(files.text,/Saved handoff worksheet/);assert.doesNotMatch(files.text,/handoff_step/);
+ assert.equal(files.links[0].href,overview.links[0].href);assert.equal(files.reference.items[0].id,recorded.id);
+ assert.equal(ownerFacingTitle('Original product animation'),'Original product animation');
+ assert.equal(ownerFacingTitle('12.12345, -95.12345'),'Saved deliverable');
+ assert.equal(ownerFacingTitle('{"artifact_id":"test"}'),'Saved deliverable');
+});
+
+test('mobile welcome starts at the visible top rather than following the bottom when the keyboard opens',async()=>{
+ const {installChatViewport}=await import('../dashboard/command-center/native-v8-9/chat-viewport.mjs');
+ const field=Object.assign(new EventTarget(),{value:'',clientWidth:320,scrollHeight:44,style:{setProperty(){},removeProperty(){}}});
+ const log=Object.assign(new EventTarget(),{scrollHeight:650,clientHeight:400,scrollTop:250,querySelector:()=>({})});
+ const root={dataset:{rwView:'ai'},style:{setProperty(){},removeProperty(){}}};
+ const panel=Object.assign(new EventTarget(),{dataset:{workspace:'true',open:'true'},querySelector:q=>q==='form textarea'?field:q==='#rvc-log'?log:{}});
+ const doc=Object.assign(new EventTarget(),{activeElement:null,documentElement:{classList:{add(){},remove(){}}}});
+ let frame;
+ const win=Object.assign(new EventTarget(),{innerHeight:844,innerWidth:390,visualViewport:Object.assign(new EventTarget(),{height:844,offsetTop:0,scale:1}),matchMedia:()=>({matches:true}),requestAnimationFrame:cb=>{frame=cb;return 1},cancelAnimationFrame(){},MutationObserver:class{observe(){}disconnect(){}}});win.parent=win;
+ const host={ownerDocument:doc,querySelector:()=>root};
+ const cleanup=installChatViewport(host,panel,win);
+ frame();assert.equal(log.scrollTop,0);
+ doc.activeElement=field;log.scrollTop=250;win.visualViewport.height=405;
+ field.dispatchEvent(new Event('focus'));frame();
+ assert.equal(root.dataset.chatKeyboard,'true');assert.equal(log.scrollTop,0);
+ cleanup();
+});
