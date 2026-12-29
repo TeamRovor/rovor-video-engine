@@ -384,20 +384,20 @@ export async function groundedFiles(data,intent={},now=Date.now(),fetcher=fetch,
  const terminal=f=>['blender_archive','terminal_archive'].includes(f.artifact_type)&&/^[a-f0-9]{32}$/.test(f.id)&&Number.isSafeInteger(f.bytes)&&f.bytes>=22&&f.bytes<=(f.artifact_type==='blender_archive'?2097152:131072);
  const portfolio=f=>f.artifact_type===undefined&&f.id==='gc-objective-2e6f5d222b6f0a7eb91a7dbb5f8b2a96d81c54d9'&&f.portfolio_preview==='/api/hud/projects/website-preview/a8c81b20-2dd6-4cf6-a839-881339d22901/'+f.id+'/'+f.output_sha256;
  if(rows.some(f=>f.artifact_type!==undefined&&!pythonFile(f)&&!terminal(f)||f.portfolio_preview!==undefined&&!portfolio(f)))throw Error('files_snapshot_invalid');
- const shown=rows.slice(0,5),links=shown.flatMap(f=>{
+ const shown=rows.slice(0,5),reference={kind:'files',observed_at:data.observed_at,focused:intent.preview===true?0:null,items:shown.map(f=>({id:f.id,sha256:f.output_sha256,title:fileText(f.title)}))},links=shown.flatMap(f=>{
   if(terminal(f)){const path=f.id+'/'+f.output_sha256;return [{label:fileText(f.title)+' · Download',href:'/api/hud/tools/terminal-package/'+path},{label:'Open creative preview',href:'/api/hud/tools/terminal-preview/'+path}];}
   if(portfolio(f))return [{label:fileText(f.title)+' · Download',href:f.portfolio_preview+'?download=1'},{label:'Open private portfolio',href:f.portfolio_preview}];
   const href=pythonFile(f)?'/api/hud/tools/python-file/'+f.id.slice(17)+'/'+f.output_sha256:'/api/hud/workforce/artifact/'+f.id+'/'+f.output_sha256;
   return [{label:fileText(f.title),href},...(pythonFile(f)&&f.artifact_type==='html'?[{label:'Open private preview',href:href.replace('/python-file/','/python-preview/')}]:[])];
  });
- const lines=[intent.query?'Saved deliverables matching “'+fileText(intent.query,80)+'”:':employee?'Latest saved deliverables from '+employee+':':'Latest saved workforce deliverables:'];
+ const lines=[intent.exactFile?'Here is the original saved deliverable:':intent.query?'Saved deliverables matching “'+fileText(intent.query,80)+'”:':employee?'Latest saved deliverables from '+employee+':':'Latest saved workforce deliverables:'];
  for(const f of shown)lines.push('• '+fileText(f.title)+' — '+fileText(f.employee)+(terminal(f)?(f.artifact_type==='blender_archive'?' · verified creative archive':' · verified project archive'):portfolio(f)?' · private portfolio preview':pythonFile(f)?' · verified editable file':['passed','failed','not_recorded'].includes(f.human_review)?' · '+({passed:'accepted result',failed:'not accepted',not_recorded:'saved result'})[f.human_review]:'')+'.');
  if(data.next)lines.push('More records are available in Files.');
  if(intent.preview===true){
   const first=shown[0];
   // Binary archives and composed HTML have a dedicated authenticated preview.
   // Never decode a ZIP as text or substitute the portfolio source copy.
-  if(terminal(first)||portfolio(first)){lines.push('Open the private preview or download the original using the links below.');return {text:lines.join('\n'),links};}
+  if(terminal(first)||portfolio(first)){lines.push('Open the private preview or download the original using the links below.');return {text:lines.join('\n'),links,reference};}
   try{
    if(!Number.isSafeInteger(first.bytes)||first.bytes<1||first.bytes>120000||!crypt?.subtle)throw Error('artifact_preview_unavailable');
    const r=await fetcher(links[0].href,{method:'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
@@ -414,7 +414,7 @@ export async function groundedFiles(data,intent={},now=Date.now(),fetcher=fetch,
     const report=prepareHandoff(original,first.employee==='Jesse'?'moho':'blender');
     lines.unshift(report.summary,...report.issues.slice(0,4));
     if(report.csv)lines.splice(1,0,'Open a project and choose Animation handoffs to download the checked copy.');
-    if(intent.handoff)return {text:lines.join('\n'),brief:lines.slice(0,1+Number(!!report.csv)+Math.min(report.issues.length,4)).join('\n'),links,handoff:report};
+    if(intent.handoff)return {text:lines.join('\n'),brief:lines.slice(0,1+Number(!!report.csv)+Math.min(report.issues.length,4)).join('\n'),links,handoff:report,reference};
    }
    if(pythonFile(first)&&first.artifact_type==='html'&&intent.full!==true)lines.push('Verified original — '+fileText(first.title)+'. Open the private preview to see the page; download the editable source if needed.');
    else lines.push((complete?'Verified original — ':'Verified original excerpt — ')+fileText(first.title)+':\n'+excerpt+(excerpt.length<original.length?'\n[Preview ends; open the original for the full deliverable.]':''));
@@ -422,9 +422,26 @@ export async function groundedFiles(data,intent={},now=Date.now(),fetcher=fetch,
   lines.push('The saved file preview could not be independently verified. No output text was guessed or rerun.');}
  }
  lines.push('Read from the private file index at '+new Date(data.observed_at).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})+'.');
- return {text:lines.join('\n'),links};
+ return {text:lines.join('\n'),links,reference};
 }
 
+// Re-read exactly the item shown earlier in this conversation, not a new
+// "latest" file and not a model request. Digest drift/rejection fails closed.
+export async function readReferencedFile(value,get,now,fetcher=fetch){
+ const ref=value?.reference,index=value?.index;
+ const unavailable=(text)=>({text,links:[],unavailable:true});
+ if(ref?.kind!=='files'||!groundedTime(ref.observed_at,now)||!Array.isArray(ref.items)||ref.items.length<1||ref.items.length>5||new Set(ref.items.map(x=>x?.id)).size!==ref.items.length||ref.items.some(x=>!fileId.test(x?.id||'')||!artHash.test(x.sha256||'')||!fileText(x.title)))return unavailable('I could not verify the earlier file list. Please ask for your saved files again.');
+ if(index===null)return {text:'Which of the saved files did you mean?\n'+ref.items.map((x,i)=>(i+1)+'. '+fileText(x.title)).join('\n'),reference:ref,links:[]};
+ if(!Number.isSafeInteger(index)||index<0||index>=ref.items.length)return {text:'That list had '+ref.items.length+' saved files. Choose a number from 1 to '+ref.items.length+'.',reference:ref,links:[]};
+ const exact=ref.items[index],query=exact.id.slice(0,80);
+ try{
+  const data=await get('/api/hud/workforce/artifacts?q='+encodeURIComponent(query));
+  if(data?.source!=='private_d1_artifact_index'||data.query!==query||!groundedRecent(data.observed_at,now,300000)||!Array.isArray(data.items)||data.items.length>24)throw Error('file_reference_unavailable');
+  const matches=data.items.filter(x=>x?.id===exact.id&&x.output_sha256===exact.sha256&&x.human_review!=='failed'&&!ownerTechnicalRecord(x));
+  if(matches.length!==1)throw Error('file_reference_changed');
+  return await groundedFiles({...data,items:matches,next:null},{exactFile:true,preview:true},now,fetcher);
+ }catch{return unavailable('I could not confirm that exact original in the current private Files index. I won’t substitute a different file or generate it again.');}
+}
 
 // The private typed-task inbox can outlive browser presence. Observe its
 // receipt using only same-origin GETs and link the actual canonical job.
@@ -633,7 +650,7 @@ export async function readGroundedWorkspace(intent,fetcher=fetch,now=null,provid
           // Validate against completion time, not the earlier request start.
           return groundedCapacity(u,d,intent,suppliedNow??Date.now(),undefined,a);
         }
-        if(kind==='files'){const path='/api/hud/workforce/artifacts'+(intent.employee||intent.query?'?q='+encodeURIComponent(intent.employee||intent.query):''),data=await get(path);return await groundedFiles(data,intent,now,fetcher);}
+        if(kind==='files'){if(intent.file_reference)return await readReferencedFile(intent.file_reference,get,suppliedNow??Date.now(),fetcher);const path='/api/hud/workforce/artifacts'+(intent.employee||intent.query?'?q='+encodeURIComponent(intent.employee||intent.query):''),data=await get(path);return await groundedFiles(data,intent,now,fetcher);}
         if(kind==='github'){const data=await get('/api/hud/workforce/repo-catchup');return groundedGithub(data,now);}
         if(kind==='artwork'){const data=await get('/api/hud/tools/artwork');return groundedArtwork(data,intent,suppliedNow??Date.now());}
       }catch{}

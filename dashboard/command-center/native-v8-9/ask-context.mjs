@@ -61,7 +61,18 @@ export function referentialFollowup(value){
  return /^(?:when (?:was|did|is) (?:this|that|it|the (?:latest|last) (?:recorded )?(?:assignment|result|reading))(?:\s+(?:happen|recorded|completed|finished|started))?|how long ago (?:was|did) (?:this|that|it)(?: happen)?|(?:at )?what (?:date|time) (?:was|did) (?:this|that|it)(?: happen)?|what (?:does|did) (?:this|that|it|(?:you mean by )?(?:the )?latest recorded) (?:mean|refer to)|what (?:is|was) (?:this|that|it) (?:about|referring to)|(?:clarify|explain)(?:\s+(?:what (?:this|that|it) (?:refers to|means)|what you meant|this|that|it|the (?:previous|last) (?:answer|reading)))?|what do you mean|which (?:assignment|employee|result|reading) (?:was|is) (?:this|that|it))(?:[.!?]+\s*(?:can|could|would) you (?:please )?clarify what (?:this|that|it) refers to)?[.!?\s]*$/i.test(q);
 }
 export function privateFollowupIntent(value,history){
- if(!Array.isArray(history)||!referentialFollowup(value))return null;
+ if(!Array.isArray(history))return null;
+ const last=history.at(-1),ref=last?.local_kind==='files'&&last.outcome==='local_read'?last.local_reference:null;
+ if(ref?.kind==='files'&&Array.isArray(ref.items)&&ref.items.length>=1&&ref.items.length<=5){
+  const q=String(value||'').trim().replace(/^(?:please\s+|(?:can|could|would) you\s+(?:please\s+)?)/i,'').replace(/[.!?]+$/,'').trim();
+  const m=/^(?:(?:open|show(?: me)?|read|download|retrieve|give me|preview)\s+)?(?:the )?(first|second|third|fourth|fifth|last|latest|[1-5])(?:\s+(?:one|file|result|deliverable|archive))?$/i.exec(q);
+  const pronoun=/^(?:open|show(?: me)?|read|download|retrieve|give me|preview)\s+(?:it|(?:this|that|the) (?:one|file|result|deliverable|archive))$/i.test(q);
+  if(m||pronoun){
+   const word=m?.[1]?.toLowerCase(),index=m?(word==='last'?ref.items.length-1:word==='latest'?0:/^[1-5]$/.test(word)?Number(word)-1:['first','second','third','fourth','fifth'].indexOf(word)):ref.focused===0||ref.items.length===1?0:null;
+   return ['grounded-read','Read workspace',{kind:'files',file_reference:{reference:ref,index},preview:true}];
+  }
+ }
+ if(!referentialFollowup(value))return null;
  const privateReply=m=>m?.role==='assistant'&&['local_read','work_notice','work_queued'].includes(m.outcome);
  let index=history.length-1,prior=history[index];
  // Recover the exact local answer through a small run of failed clarifying
