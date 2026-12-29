@@ -3,11 +3,16 @@
 import {createEdgeVerifier} from './edge-envelope.mjs';
 import {openHudDatabase} from './sqlite-d1.mjs';
 import {EMPLOYEE_GATEWAY} from '../employee-portal-gateway.mjs';
+import {githubAppConfigured} from '../github-app.mjs';
 const canonical='https://rovor-hud-telemetry.rovordigital.workers.dev';
 const employee='https://employees.rovordigital.com';
 export function createVpsHudRuntime({application,environment,filename,edgeSecret,clock=Date.now}){
  if(typeof application?.fetch!=='function')throw Error('hud_application_missing');
- const verify=createEdgeVerifier(edgeSecret,{clock}),DB=openHudDatabase(filename),env={...environment,DB,ROVOR_VPS_PACKET_CAPACITY:true};
+ // The authoritative VPS migration retained the approved GitHub App but
+ // omitted its former Worker discovery flag. Restore read-only discovery on
+ // this single scheduler if configuration is present; explicit false wins.
+ const discovery=environment?.ROVOR_NATIVE_DISCOVERY_ENABLED===undefined&&githubAppConfigured(environment)?{ROVOR_NATIVE_DISCOVERY_ENABLED:'true'}:{};
+ const verify=createEdgeVerifier(edgeSecret,{clock}),DB=openHudDatabase(filename),env={...environment,...discovery,DB,ROVOR_VPS_PACKET_CAPACITY:true};
  let closed=false;const pending=new Set();
  async function dispatch(original){
   if(closed)return new Response('Unavailable',{status:503});

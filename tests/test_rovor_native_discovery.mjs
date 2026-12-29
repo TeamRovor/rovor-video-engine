@@ -234,3 +234,15 @@ test('idle replenishment cannot jump ahead of a saved explicit request',async()=
  sqlite.exec("UPDATE hud_pending_typed_work SET state='expired'");
  assert.equal((await nativeDiscoveryTick(env,NOW+3,upstream(calls))).state,'hosted_assignment_queued');
 });
+
+test('hosted discovery continues after six already attempted drafts on the same UTC day',async()=>{
+ const {env,sqlite}=setup();arm(sqlite);enableHostedIdle(sqlite);
+ const insert=sqlite.prepare("INSERT INTO hud_auto_discovery_inbox(id,discovery_key,day_id,created_at,content,priority,state) VALUES(?,?,?,?,?,?,'pending_review')");
+ for(let i=1;i<=6;i++){
+  const key='issue-'+i;insert.run(crypto.randomUUID(),key,Math.floor(NOW/86400000),NOW-1000,'Prior verified discovery',50);
+  sqlite.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review) VALUES(?,?,'Mike','code_review','Previous investigation','Already attempted',?,'v2',?,'failed','not_recorded')").run('prior-'+i,'cloud-discovery-'+key,'a'.repeat(40),NOW-1000);
+ }
+ const result=await nativeDiscoveryTick(env,NOW,upstream([]));assert.equal(result.state,'owner_review_draft_queued');assert.equal(result.assignment_queued,true);
+ assert.equal(sqlite.prepare('SELECT count(*) n FROM hud_auto_discovery_inbox').get().n,7);
+ assert.equal(sqlite.prepare("SELECT task_id FROM hud_cloud_workforce_jobs WHERE state='queued'").get().task_id,'cloud-discovery-run-123456');
+});

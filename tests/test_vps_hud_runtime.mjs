@@ -25,3 +25,13 @@ test('only the authoritative runtime grants the large packet capability, not req
  t.after(async()=>{await runtime.close();rmSync(dir,{recursive:true,force:true});});
  const r=await runtime.fetchEmployee(new Request(employee+'/api/hud/projects/delivery-packet',{headers:{'X-ROVOR-VPS-Packet-Capacity':'false'}}));assert.deepEqual(await r.json(),{capacity:true});
 });
+
+test('authoritative VPS restores its existing configured read-only discovery, explicit false remains off',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'hud-discovery-runtime-')),file=join(dir,'hud.sqlite');const setup=openHudDatabase(file,{initialize:true});setup.exec(schema);setup.close();
+ const configured={ROVOR_GITHUB_APP_ID:'123',ROVOR_GITHUB_INSTALLATION_ID:'456',ROVOR_GITHUB_APP_PRIVATE_KEY:'-----BEGIN PRIVATE KEY-----\n'+'A'.repeat(600)+'\n-----END PRIVATE KEY-----'};
+ for(const [environment,want] of [[configured,'true'],[{...configured,ROVOR_NATIVE_DISCOVERY_ENABLED:'false'},'false'],[{},'absent']]){
+  const runtime=createVpsHudRuntime({application:{fetch:(_request,env)=>Response.json({enabled:env.ROVOR_NATIVE_DISCOVERY_ENABLED??'absent'})},environment,filename:file,edgeSecret:fixture});
+  assert.equal((await(await runtime.fetchEmployee(new Request(employee+'/api/hud/workforce/native-discovery'))).json()).enabled,want);await runtime.close();
+ }
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+});
