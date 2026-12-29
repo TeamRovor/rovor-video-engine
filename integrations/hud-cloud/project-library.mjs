@@ -136,7 +136,10 @@ export async function readProjects(db,params,now=Date.now(),includeAgenda=false)
  const {results}=await db.prepare(`SELECT r.id,r.revision,r.title,r.priority,r.stage,r.updated_at,r.milestones
    FROM hud_project_revisions r JOIN (SELECT id,MAX(revision) revision FROM hud_project_revisions GROUP BY id) h
    ON r.id=h.id AND r.revision=h.revision ORDER BY r.updated_at DESC,r.id DESC LIMIT ${LIMIT}`).all();
- return ret(200,{source,observed_at:now,items:results.map(summary),capacity:LIMIT,...(results.some(r=>r.id==='a8c81b20-2dd6-4cf6-a839-881339d22901')?{business_quality:await businessQualityStatus(db)}:{}),...(includeAgenda?{deadline_agenda:deadlineAgenda(results)}:{})});
+ const creative=results.find(r=>r.id==='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1');
+ const progress=creative?await readProjectActions(db,creative.id,creative.revision).catch(()=>[]):[];
+ const creative_progress=creative&&Array.isArray(progress)&&progress.length===3&&progress.every(x=>['creative-templates','creative-animation','creative-commercial'].includes(x.action)&&Number.isSafeInteger(x.checked_at)&&x.checked_at>0&&x.checked_at<=now&&now-x.checked_at<=900000)?{project_id:creative.id,revision:creative.revision,actions:progress.map(x=>({action:x.action,state:x.state}))}:null;
+ return ret(200,{source,observed_at:now,items:results.map(summary),capacity:LIMIT,...(creative_progress?{creative_progress}:{}),...(results.some(r=>r.id==='a8c81b20-2dd6-4cf6-a839-881339d22901')?{business_quality:await businessQualityStatus(db)}:{}),...(includeAgenda?{deadline_agenda:deadlineAgenda(results)}:{})});
 }
 // Historical plans require the existing signed-in browser on the native route. No historical file,
  // knowledge, assignment or report contents/links are returned or restored.

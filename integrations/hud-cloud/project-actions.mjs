@@ -1,3 +1,4 @@
+import {CREATIVE_PROJECT as creative,creativeProjectEvidence} from './creative-project-evidence.mjs';
 import {WEBSITE_PREVIEW_PROJECT as site, WEBSITE_PREVIEW_JOB as original,
  WEBSITE_PREVIEW_REPAIR_JOB as repair, projectWebsitePreviewReference} from './project-website-preview.mjs';
 import {CLIENT_QUOTE_PROJECT as client, CLIENT_QUOTE_JOB as intake} from './client-quote-workbook.mjs';
@@ -9,7 +10,10 @@ const specs=[
  [site,'services','Prepare the private service page','Jane','website-preview',null,'Exact authorized copy renders as safe HTML and matches the editable ZIP.'],
  [site,'copy-review','Check service claims before owner review','Walter','website-quality','services','A different provider accepts the exact draft with a verified free receipt.'],
  [client,'quote','Prepare the quote and asset intake workbook','Gus','client-intake',null,'Verified intake milestone and an intact editable workbook in the packet.'],
- [client,'handoff','Prepare delivery and sign-off files','Jane','client-delivery','quote','Verified delivery milestone, signed source receipt and matching editable file.']
+ [client,'handoff','Prepare delivery and sign-off files','Jane','client-delivery','quote','Verified delivery milestone, signed source receipt and matching editable file.'],
+ [creative,'creative-templates','Creative planning files','Walter','creative-file-verification',null,'Exact current private scope, decision, revision, campaign and status page files.'],
+ [creative,'creative-animation','Animation handoff','Walter','creative-file-verification',null,'Exact registration, round-trip, compositing and motion artifacts.'],
+ [creative,'creative-commercial','Delivery readiness','Walter','creative-file-verification','creative-templates','Exact commercial acceptance checklist independently verified; no client approval implied.']
 ];
 // A projection of existing project work. No owner prompt or model output becomes a command.
 // Each resource has a single bounded lease for read-only artifact checks. Inference
@@ -27,7 +31,7 @@ const guard=`EXISTS(SELECT 1 FROM hud_cloud_workforce_control c JOIN hud_cloud_w
  AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id))`;
 
 export async function readProjectActions(db,id,revision){
- if(![site,client].includes(id))return [];
+ if(![site,client,creative].includes(id))return [];
  const rows=await db.prepare(`SELECT action,objective,employee,tool,dependency,acceptance,state,next_action,artifact_sha256,checked_at
  FROM hud_project_actions WHERE project_id=? AND revision=? ORDER BY dependency IS NOT NULL,action`).bind(id,revision).all();
  return rows.results;
@@ -42,6 +46,7 @@ function pending(job){
  return outcome('blocked','Check the saved file, project link and free receipt before advancing.');
 }
 async function evaluate(db,p,now,validateClient){
+ if(p.id===creative)return creativeProjectEvidence(db,p,now);
  const web=p.id===site;
  const [a,b]=web?[original,repair]:[intake,delivery];
  const {results}=await db.prepare('SELECT id,state,human_review,output_sha256 FROM hud_cloud_workforce_jobs WHERE id IN (?,?)').bind(a,b).all();
@@ -83,7 +88,7 @@ export async function reconcileProjectActions(db,now,validateClient){
  if(!series)return [];
  await db.prepare(schema).run();
  const actions=[];
- for(const id of [site,client]){
+ for(const id of [site,client,creative]){
   const p=await db.prepare('SELECT id,revision,stage,artifact_id,artifact_sha256 FROM hud_project_revisions WHERE id=? ORDER BY revision DESC LIMIT 1').bind(id).first();
   if(p?.stage!=='active')continue;
   const spec=specs.filter(row=>row[0]===id),token=crypto.randomUUID(),args=[series.approved_at,now,now,id,p.revision];

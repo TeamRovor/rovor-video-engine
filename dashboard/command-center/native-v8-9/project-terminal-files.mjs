@@ -1,21 +1,29 @@
 // Existing project library, not a second storage system. Only exact saved
 // archive paths from the authenticated project response are rendered.
 const names={website_starter_kit:'Website starter kit',brand_asset_kit:'ROVOR brand kit',brand_motion_clip:'Silent logo animation',brand_raster_kit:'Transparent logo PNG and app icon kit',blender_studio_scene:'Editable Blender studio scene and preview'};
-export function mountProjectTerminalFiles({doc,make,linked}){
+export function mountProjectTerminalFiles({doc,make,linked,icon}){
  const box=make(doc,'section','rw-panel');box.hidden=true;
- const title=make(doc,'h3','','Generated project files'),list=make(doc,'div','rw-list');
- box.append(title,list);
+ const title=make(doc,'h3','','Saved project files'),list=make(doc,'div','rw-list'),media=make(doc,'div','rw-list rw-project-group'),progress=make(doc,'div','rw-list rw-project-group'),toolsList=make(doc,'div','rw-list');
+ const mediaTitle=make(doc,'h3','rw-project-group-title','Studio media and source files'),progressTitle=make(doc,'h3','rw-project-group-title','Verified project progress');
+ box.append(title,list,mediaTitle,media,progressTitle,progress,toolsList);
+ const symbols={doc:'M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6',page:'M3 5h18v14H3zM3 9h18M7 13h5m-5 3h8',motion:'M5 3h14v18H5zM10 9l5 3-5 3z',asset:'M12 3l8 5v8l-8 5-8-5V8zM12 12l8-4M12 12L4 8m8 4v9',check:'M4 7h16v13H4zM8 7V4h8v3M9 13l2 2 4-4'};
+ function cardHeader(card,kind,label,caption){
+  const row=make(doc,'div','rw-project-file-head'),mark=make(doc,'span','rw-file-icon'),copy=make(doc,'span','rw-file-name');
+  mark.setAttribute('aria-hidden','true');if(typeof icon==='function')mark.append(icon(doc,symbols[kind]||symbols.doc));else mark.textContent=kind==='motion'?'▶':'▤';
+  copy.append(make(doc,'strong','',label),make(doc,'small','',caption));row.append(mark,copy);card.append(row);
+ }
+
  function appendReview(card,ref){
   const r=ref.independent_review;
   if(!r)return;
   const verified=r.verified===true&&r.state==='needs_review'&&['walter_accepted','walter_escalated'].includes(r.verdict)&&typeof r.provider==='string'&&Number.isSafeInteger(r.tokens_input)&&r.tokens_input>0&&Number.isSafeInteger(r.tokens_output)&&r.tokens_output>0;
   const label=verified?(r.verdict==='walter_accepted'?'Independent copy review: accepted (not publication approval)':'Independent copy review: needs further review'):r.state==='queued'||r.state==='running'?'Independent copy review in progress':'Independent copy review not verified';
   card.append(make(doc,'small','',label));
-  if(verified&&typeof r.reason==='string'&&r.reason.length>0&&r.reason.length<=800)card.append(make(doc,'small','',r.reason));
+  // The exact review record stays with Walter; routine feedback is not owner-facing.
  }
  function load(rows,website,python,social,checks,revision,portfolio,recovered,motionEdition){
-  list.replaceChildren();box.hidden=true;
-  const states={ready:'Ready',queued:'Queued',executing:'Running',blocked:'Blocked',verified:'File verified',waiting_for_review:'Awaiting owner review'};
+  list.replaceChildren();media.replaceChildren();progress.replaceChildren();toolsList.replaceChildren();box.hidden=true;media.hidden=mediaTitle.hidden=progress.hidden=progressTitle.hidden=true;
+  const states={ready:'Ready',queued:'Queued',executing:'Running',blocked:'Needs internal work',verified:'Verified',waiting_for_review:'Private draft ready'};
   if(Array.isArray(checks)&&checks.length<=4&&Number.isSafeInteger(revision))for(const c of checks){
    if(!c||!Object.hasOwn(states,c.state)||!Number.isSafeInteger(c.checked_at)||c.checked_at<1||
       ![c.objective,c.employee,c.next_action].every(s=>typeof s==='string'&&s.length>0&&s.length<=180))continue;
@@ -23,40 +31,35 @@ export function mountProjectTerminalFiles({doc,make,linked}){
    const verified=['verified','waiting_for_review'].includes(c.state);
    const card=make(doc,'div','rw-list-item');
    card.style.minWidth='0';card.style.overflowWrap='anywhere';
-   card.append(make(doc,'strong','',c.objective),make(doc,'small','',c.employee+' · '+(verified&&!digest?'Receipt unavailable':states[c.state])),
-    make(doc,'span','',verified&&!digest?'Reopen the project to check again.':c.next_action),
-    make(doc,'small','','Revision '+revision+' · Checked '+new Date(c.checked_at).toLocaleString()));
-   if(verified&&digest){
-    const receipt=make(doc,'details','');
-    receipt.append(make(doc,'summary','','File SHA-256'),make(doc,'code','',c.artifact_sha256));card.append(receipt);
-   }
-   list.append(card);box.hidden=false;
+   cardHeader(card,'check',c.objective,verified&&!digest?'Still being verified':states[c.state]);
+   card.append(make(doc,'span','',verified&&!digest?'Internal verification is pending.':c.next_action));
+   progress.append(card);progress.hidden=progressTitle.hidden=false;box.hidden=false;
   }
   if(website&&['gc-biz-client-website-copy-v1','gc-biz-client-website-copy-schema-v1'].includes(website.job_id)&&/^[a-f0-9]{64}$/.test(website.sha256||'')&&website.href==='/api/hud/projects/website-preview/a8c81b20-2dd6-4cf6-a839-881339d22901/'+website.job_id+'/'+website.sha256){
-   const card=make(doc,'div','rw-list-item'),link=linked(doc,'Open website preview',website.href,'rw-button');link.target='_blank';link.rel='noopener noreferrer';card.append(make(doc,'strong','','Employee-built ROVOR website draft'),make(doc,'small','','Private preview from the verified employee result'));appendReview(card,website);card.append(link);list.append(card);box.hidden=false;
+   const card=make(doc,'div','rw-list-item'),link=linked(doc,'Open website preview',website.href,'rw-button');link.target='_blank';link.rel='noopener noreferrer';cardHeader(card,'page','ROVOR website draft','Private preview');appendReview(card,website);card.append(link);list.append(card);box.hidden=false;
   }
   if(social&&social.job_id==='gc-biz-social-content-copy-v1'&&/^[a-f0-9]{64}$/.test(social.sha256||'')&&social.href==='/api/hud/projects/website-preview/a8c81b20-2dd6-4cf6-a839-881339d22901/'+social.job_id+'/'+social.sha256){
    const card=make(doc,'div','rw-list-item'),actions=make(doc,'div','rw-actions'),preview=linked(doc,'Open service page',social.href,'rw-button'),download=linked(doc,'Download editable HTML',social.href,'rw-button');
    preview.target='_blank';preview.rel='noopener noreferrer';download.rel='noreferrer';download.download='rovor-social-content.html';
-   actions.append(preview,download);card.append(make(doc,'strong','','Social & content service page'),make(doc,'small','','Private HTML · verified employee copy'));appendReview(card,social);card.append(actions);list.append(card);box.hidden=false;
+   actions.append(preview,download);cardHeader(card,'page','Social & content service page','Private editable page');appendReview(card,social);card.append(actions);list.append(card);box.hidden=false;
   }
   if(/^motion-edition-[a-f0-9]{32}$/.test(motionEdition?.id||'')&&/^[a-f0-9]{64}$/.test(motionEdition.sha256||'')&&motionEdition.href==='/api/hud/projects/website-preview/a8c81b20-2dd6-4cf6-a839-881339d22901/'+motionEdition.id+'/'+motionEdition.sha256&&Number.isSafeInteger(motionEdition.bytes)&&motionEdition.bytes>=1000&&motionEdition.bytes<=6291456){
    const card=make(doc,'div','rw-list-item'),actions=make(doc,'div','rw-actions'),preview=linked(doc,'Open playable portfolio',motionEdition.href,'rw-button'),download=linked(doc,'Download offline HTML',motionEdition.href+'?download=1','rw-button');
    preview.target='_blank';preview.rel='noopener noreferrer';download.rel='noreferrer';download.download='rovor-studio-motion-portfolio.html';
-   card.append(make(doc,'strong','','ROVOR motion portfolio · original studio edition'),make(doc,'small','','Verified private presentation · four stills and playable product motion'),actions);actions.append(preview,download);list.append(card);box.hidden=false;
+   cardHeader(card,'motion','ROVOR motion portfolio · original studio edition','Private presentation');card.append(actions);actions.append(preview,download);list.append(card);box.hidden=false;
   }
   if(portfolio?.job_id==='gc-objective-2e6f5d222b6f0a7eb91a7dbb5f8b2a96d81c54d9'&&/^[a-f0-9]{64}$/.test(portfolio.sha256||'')&&portfolio.href==='/api/hud/projects/website-preview/a8c81b20-2dd6-4cf6-a839-881339d22901/'+portfolio.job_id+'/'+portfolio.sha256){
    const card=make(doc,'div','rw-list-item'),actions=make(doc,'div','rw-actions'),preview=linked(doc,'Open portfolio preview',portfolio.href,'rw-button'),download=linked(doc,'Download editable HTML',portfolio.href+'?download=1','rw-button');
    preview.target='_blank';preview.rel='noopener noreferrer';download.rel='noreferrer';download.download='rovor-original-studio-portfolio.html';
-   actions.append(preview,download);card.append(make(doc,'strong','','Original studio portfolio'),make(doc,'small','','Private concept preview · verified copy and actual original renders'),actions);list.append(card);box.hidden=false;
+   actions.append(preview,download);cardHeader(card,'page','Original studio portfolio','Private studio preview');card.append(actions);list.append(card);box.hidden=false;
   }
   if(Array.isArray(recovered)&&recovered.length<=8)for(const r of recovered){
    if(!r||!/^[a-f0-9]{32}$/.test(r.id||'')||!/^[a-f0-9]{64}$/.test(r.sha256||'')||r.href!=='/api/hud/tools/recovered-file/'+r.id+'/'+r.sha256||!Number.isSafeInteger(r.bytes)||r.bytes<1||r.bytes>22000||typeof r.title!=='string'||!r.title.trim()||r.title.length>180||r.artifact_type!==undefined&&r.artifact_type!=='html')continue;
-   const html=r.artifact_type==='html',card=make(doc,'div','rw-list-item'),link=linked(doc,html?'Download editable page':'Download worksheet',r.href,'rw-button');link.download='';link.rel='noreferrer';card.append(make(doc,'strong','',r.title),make(doc,'small','',html?'Private editable preview':'Ready to edit'));if(html){const preview=linked(doc,'Open private preview',r.href.replace('/recovered-file/','/recovered-preview/'),'rw-button');preview.target='_blank';preview.rel='noopener noreferrer';card.append(preview);}card.append(link);list.append(card);box.hidden=false;
+   const html=r.artifact_type==='html',card=make(doc,'div','rw-list-item'),link=linked(doc,html?'Download editable page':'Download worksheet',r.href,'rw-button');link.download='';link.rel='noreferrer';cardHeader(card,html?'page':'doc',r.title,html?'Private editable preview':'Ready to edit');if(html){const preview=linked(doc,'Open private preview',r.href.replace('/recovered-file/','/recovered-preview/'),'rw-button');preview.target='_blank';preview.rel='noopener noreferrer';card.append(preview);}card.append(link);list.append(card);box.hidden=false;
   }
   if(Array.isArray(python)&&python.length<=12)for(const r of python){
    if(!r||!['csv','html','svg'].includes(r.artifact_type)||!/^[a-f0-9]{32}$/.test(r.id||'')||!/^[a-f0-9]{64}$/.test(r.artifact_sha256||'')||r.href!=='/api/hud/tools/python-file/'+r.id+'/'+r.artifact_sha256||!Number.isSafeInteger(r.bytes)||r.bytes<1||r.bytes>22000)continue;
-   const card=make(doc,'div','rw-list-item'),link=linked(doc,'Download editable '+r.artifact_type.toUpperCase(),r.href,'rw-button');link.download='';link.rel='noreferrer';card.append(make(doc,'strong','',typeof r.title==='string'&&r.title.trim()&&r.title.length<=180?r.title:r.artifact_type==='html'?'Private HTML draft':'Editable '+r.artifact_type.toUpperCase()+' file'),make(doc,'small','',r.bytes.toLocaleString()+' B · verified private file'));
+   const card=make(doc,'div','rw-list-item'),link=linked(doc,'Download editable '+r.artifact_type.toUpperCase(),r.href,'rw-button');link.download='';link.rel='noreferrer';cardHeader(card,r.artifact_type==='html'?'page':r.artifact_type==='svg'?'asset':'doc',typeof r.title==='string'&&r.title.trim()&&r.title.length<=180?r.title:r.artifact_type==='html'?'Private page draft':'Editable '+r.artifact_type.toUpperCase()+' file','Ready to edit');
    if(r.artifact_type==='html'){const preview=linked(doc,'Open private preview',r.href.replace('/python-file/','/python-preview/'),'rw-button');preview.target='_blank';preview.rel='noopener noreferrer';card.append(preview);}
    card.append(link);list.append(card);box.hidden=false;
   }
@@ -120,7 +123,7 @@ export function mountProjectTerminalFiles({doc,make,linked}){
     }
     tools.append(actions,notice);
    });
-   list.append(tools);box.hidden=false;
+   toolsList.append(tools);box.hidden=false;
   }
   if(!Array.isArray(rows)||rows.length>8)return;
   for(const r of rows){
@@ -130,7 +133,11 @@ export function mountProjectTerminalFiles({doc,make,linked}){
    const card=make(doc,'div','rw-list-item'),actions=make(doc,'div','rw-actions');
    const preview=linked(doc,'Open preview',r.preview,'rw-button'),download=linked(doc,'Download files (ZIP)',r.href.replace('/terminal-file/','/terminal-package/'),'rw-button'),receipt=linked(doc,'Original receipt ZIP',r.href,'rw-button');
    preview.target='_blank';preview.rel='noopener noreferrer';download.rel=receipt.rel='noreferrer';download.download=receipt.download='';
-   bindMotionPreview(preview,r.profile==='product_motion'?'Original Blender product motion clip':r.operation==='brand_motion_clip'?'ROVOR brand motion clip':null);actions.append(preview,download,receipt);card.append(make(doc,'strong','',(r.operation==='blender_studio_scene'&&({product_pedestal:'Editable Blender product pedestal',editorial_tunnel:'Editable Blender editorial tunnel',product_composite_handoff:'Blender-to-2D compositing handoff',product_motion:'Original Blender product motion clip'})[r.profile])||names[r.operation]),make(doc,'small','',Math.ceil(r.bytes/1024)+' KB · private verified archive'),actions);list.append(card);box.hidden=false;
+   const motion=r.profile==='product_motion'||r.operation==='brand_motion_clip';bindMotionPreview(preview,r.profile==='product_motion'?'Original Blender product motion clip':r.operation==='brand_motion_clip'?'ROVOR brand motion clip':null);
+   actions.append(preview,download);
+   const archive=make(doc,'details','rw-project-original');archive.append(make(doc,'summary','','Original source archive'),receipt);receipt.textContent='Download original archive';
+   cardHeader(card,motion?'motion':'asset',(r.operation==='blender_studio_scene'&&({product_pedestal:'Editable Blender product pedestal',editorial_tunnel:'Editable Blender editorial tunnel',product_composite_handoff:'Blender-to-2D compositing handoff',product_motion:'Original Blender product motion clip'})[r.profile])||names[r.operation],motion?'Ready to play':'Editable source and preview');
+   card.append(actions,archive);media.append(card);media.hidden=mediaTitle.hidden=false;box.hidden=false;
   }
  }
  return {box,load,clear:()=>load([])};

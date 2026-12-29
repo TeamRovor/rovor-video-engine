@@ -295,6 +295,8 @@ export function projectIndex(data,now=Date.now()){
  if(data?.source!=='private_d1_project_library'||!observedTime(data.observed_at,now)||data.capacity!==100||
  !Array.isArray(data.items)||data.items.length>100||data.items.some(x=>!projectSummary(x)||Object.keys(x).sort().join(',')!=='id,milestones_done,milestones_total,priority,revision,stage,title,updated_at'||x.updated_at>data.observed_at)||
  new Set(data.items.map(x=>x.id)).size!==data.items.length)return null;
+ const progress=data.creative_progress,keys=['creative-templates','creative-animation','creative-commercial'];
+ if(progress!==undefined&&(!progress||progress.project_id!=='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1'||!data.items.some(x=>x.id===progress.project_id&&x.revision===progress.revision)||!Array.isArray(progress.actions)||progress.actions.length!==3||progress.actions.some(x=>!x||!keys.includes(x.action)||!['ready','queued','executing','blocked','verified','waiting_for_review'].includes(x.state))||new Set(progress.actions.map(x=>x.action)).size!==3))return {...data,creative_progress:undefined};
  return data;
 }
 function projectDetails(p){
@@ -1297,7 +1299,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const projectDiscard=button(doc,'Discard unsaved edits',()=>{if(projectBusy||knowledgeBusy)return;if(knowledgeDirty){knowledgeNotice.textContent='Save or discard the note before reopening the project.';return;}if(projectCurrent?.revision)void showProject(projectCurrent.id,true);else{projectDirty=false;projectEdit.hidden=true;projectCurrent=null;}});
  const editorActions=make(doc,'div','rw-actions');editorActions.append(projectSave,projectDiscard);
  projectForm.append(projectFields,milestonesBox,make(doc,'h3','','Linked deliverable'),artifactLabel,projectArtifact,editorActions,projectNotice,projectHistory);
- const terminalFiles=mountProjectTerminalFiles({doc,make,linked});
+ const terminalFiles=mountProjectTerminalFiles({doc,make,linked,icon});
  projectOverviewActions.append(packetDownload);
  const docLinks=mountProjectDocumentLinks({doc,win,make,button,linked,readOwnerDocuments,canWrite:()=>!projectDirty&&!projectBusy&&!assignmentBusy&&!knowledgeDirty&&!knowledgeBusy&&!reportBusy});
  const fillPlan=p=>{projectTitle.value=p.title;projectObjective.value=p.objective;projectNext.value=p.next_action;projectStage.value=p.stage;projectPriority.value=p.priority;milestones.load(p.milestones);};
@@ -1360,10 +1362,13 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   try{
    const d=projectIndex(await readProjects(new URLSearchParams(),ctl.signal),now());
    if(projectListController!==ctl||destroyed)return;if(!d)throw Error('invalid list');
-   agenda.load(d);projectStatus.textContent=d.items.length+' saved projects · '+d.capacity+' project limit';
+   agenda.load(d);projectStatus.textContent=d.items.length?'Your saved projects':'No projects saved';
    projectRows.replaceChildren(...(d.items.length?d.items.map(p=>{
     const b=button(doc,'',()=>void showProject(p.id),'rw-project-row');b.dataset.projectId=p.id;
-    const name=make(doc,'span','rw-project-name');name.append(make(doc,'strong','',p.title),make(doc,'small','',PROJECT_PRIORITIES[p.priority]+' priority · '+(p.milestones_total?p.milestones_done+'/'+p.milestones_total+' milestones · ':'')+time(p.updated_at)));
+    const name=make(doc,'span','rw-project-name'),progress=d.creative_progress?.project_id===p.id?d.creative_progress.actions:null;
+    const ready=progress?.filter(x=>x.state==='verified').map(x=>({'creative-templates':'Planning files ready','creative-animation':'Animation handoff ready','creative-commercial':'Delivery checks complete'})[x.action])||[];
+    const state=ready.length?ready.join(' · '):p.milestones_total&&p.milestones_done===p.milestones_total?'Plan complete':p.milestones_done?'Milestones underway':'Work planned';
+    name.append(make(doc,'strong','',p.title),make(doc,'small','',PROJECT_PRIORITIES[p.priority]+' priority · '+state));
     b.append(name,make(doc,'span','rw-project-stage',PROJECT_STAGES[p.stage]),make(doc,'span','rw-project-chevron','›'));return b;
    }):[make(doc,'p','rw-muted','No projects yet. Create one to begin.')]));
   }catch{if(projectListController===ctl&&!destroyed){projectStatus.textContent='Private project library unavailable.';projectRows.replaceChildren();}}

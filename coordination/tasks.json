@@ -8963,7 +8963,7 @@
       "id": "rovor-owner-deliverable-first-answer-20261228",
       "title": "Make everyday Ask ROVOR status responses deliverable-first and plain-language",
       "priority": 1,
-      "status": "active",
+      "status": "done",
       "owner": "Amar / ChatGPT owner answer 20261228",
       "branch": "fix/owner-deliverable-first-answer-20261228",
       "scopes": [
@@ -8971,11 +8971,19 @@
         "tests/test_hud_chat_mobile.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2026-12-29T02:44:17.219Z",
-      "next_update": "After deterministic owner-question tests and protected release.",
-      "next_action": "For a normal overview prioritize exact saved result, then simple workload and priority project, keep technical provider/ledger information in Details; preserve exact references, actual file links, stale/unknown and STOP safeguards.",
+      "updated_at": "2026-12-29T04:05:25.383Z",
+      "next_update": "Protected production release and signed-in desktop readback verified; physical iPhone feedback pending.",
+      "next_action": "Preserve the exact ready-file-first overview and icon cards; continue owner feedback-driven improvements without exposing technical records.",
       "acceptance": "What do we got? leads with the exact useful saved result only if verified, distinguishes reviewed from awaiting review, no raw run/schema IDs or provider-count dump in the brief; explicit provider/workforce questions and full details remain intact; no inference or mutation.",
-      "evidence": []
+      "evidence": [
+        {
+          "commit": "fe7beb5bb727a500c2e9c102955a84164df171c8",
+          "platform": "GitHub Actions / production VPS / signed-in desktop Chromium",
+          "check": "Integrated #1121 in #1124 with exact ready-file-first links, graphical status, STOP and file-reference follow-up",
+          "result": "Six exact PR workflows and protected main VPS release succeeded; actual owner-domain overview showed the newly saved delivery page and exact private preview and download actions. No inference. Physical iPhone was not independently tested.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1124"
+        }
+      ]
     }
   ]
 }
