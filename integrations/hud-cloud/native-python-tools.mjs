@@ -293,8 +293,12 @@ function repairSvgLocalClasses(code){
 function repairStaticSvgPresentation(code){
  const m=/^print\(([\s\S]+), end=""\)$/.exec(code);if(!m)return null;
  let svg;try{svg=JSON.parse(m[1]);}catch{return null;}
- if(typeof svg!=='string'||code!=='print('+JSON.stringify(svg)+', end="")'||! /^\s*(?:<\?xml[^<>]*\?>\s*)?<svg(?:\s[^<>]*)?>[\s\S]*<\/svg>\s*$/i.test(svg)||/<!--|<!DOCTYPE|<!ENTITY|<\?xml-stylesheet/i.test(svg))return null;
+ if(typeof svg!=='string'||code!=='print('+JSON.stringify(svg)+', end="")'||! /^\s*(?:<\?xml[^<>]*\?>\s*)?<svg(?:\s[^<>]*)?>[\s\S]*<\/svg>\s*$/i.test(svg)||/<!DOCTYPE|<!ENTITY|<\?xml-stylesheet/i.test(svg))return null;
  let changed=false,bad=false;
+ // Omit only short inert authoring comments; they do not render. Never
+ // accept nested markup, entity definitions or a malformed comment.
+ svg=svg.replace(/<!--([\s\S]*?)-->/g,(whole,comment)=>{if(!/^[\x20-\x7e\t\r\n]{0,200}$/.test(comment)||/--|[<>]/.test(comment)){bad=true;return whole;}changed=true;return '';});
+ if(bad||/<!--|-->/.test(svg))return null;
  const styleAttr=/\sstyle=(["'])([^"']*)\1/g;
  svg=svg.replace(/<stop\b([^<>]*)>/g,(whole,tail)=>{
   const styles=[...tail.matchAll(styleAttr)];if(!styles.length)return whole;if(styles.length!==1){bad=true;return whole;}
