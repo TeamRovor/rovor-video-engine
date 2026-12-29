@@ -93,19 +93,20 @@ test('Walter does not exhaust project capacity on definitively failed supervisor
  const f=fixture(),d=f.sqlite,count=()=>Object.values(d.prepare(projectCapacityLinksSql).get(project))[0],initial=count();
  const put=d.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,error_code) VALUES(?,?,'Saul','plan','past','past',?,'v2',?,?,?,?,?)");
  for(let i=0;i<15;i++){
-  const id='gc-correction-fixture-'+i,reason=['invalid_receipt','chat_upstream_failed','chat_rate_limited'][i%3];
+  const id='gc-correction-fixture-'+i,reason=['invalid_receipt','chat_upstream_failed'][i%2];
   put.run(id,'correction-fixture-'+i,'a'.repeat(40),now-3000,now-2000,now-1000,'failed',reason);
   d.prepare('INSERT INTO hud_project_assignment_links VALUES(?,?,?)').run(project,id,now-3000);
  }
  assert.equal(count(),initial,'settled noncanonical failures never consume live slots');
  const add=(id,state,reason)=>{put.run(id,id,'a'.repeat(40),now-3000,now-2000,now-1000,state,reason);d.prepare('INSERT INTO hud_project_assignment_links VALUES(?,?,?)').run(project,id,now-3000);};
  add('gc-unknown-fixture','failed','unclassified_failure');
+ add('gc-rate-limited-fixture','failed','chat_rate_limited');
  add('gc-uncertain-fixture','uncertain','sandbox_attempt_unconfirmed');
  add('gc-receipted-fixture','failed','invalid_receipt');
  d.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,0)').run('gc-receipted-fixture','e'.repeat(64),'groq','groq/free-model','free-model',20,45,now-1000,'receipt-fixture');
- assert.equal(count(),initial+3,'uncertain, unclassified or receipted failed work stays reserved');
+ assert.equal(count(),initial+4,'retryable, uncertain, unclassified or receipted failed work stays reserved');
  const archived=d.prepare('SELECT COUNT(*) n FROM hud_project_assignment_links l WHERE l.project_id=? AND '+archivedObjectiveLinkSql('l')).get(project).n;
- assert(archived>=15);assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_project_assignment_links').get().n,22,'retain every historical project link');
+ assert(archived>=15);assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_project_assignment_links').get().n,23,'retain every historical project link');
  const packet=await projectDeliveryPacket(f.db,project,1,now,true);assert.equal(packet.status,200);
  assert.deepEqual(members(Buffer.from(await packet.arrayBuffer())).get('employee/gc-delivery.txt'),output);
 });
