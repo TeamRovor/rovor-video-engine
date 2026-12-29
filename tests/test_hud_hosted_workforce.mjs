@@ -1283,6 +1283,8 @@ for(const correctionOutcome of ['review_rejected','upstream_failed'])test('Walte
   assert.equal((await finishNativePython(f.env,{job_id:run.job_id,lease_token:run.lease_token,result:{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,job_id:run.job_id,code_sha256:run.code_sha256,artifact_type:'csv',state:'complete',bytes:artifact.length,sha256:H(artifact),content_b64:artifact.toString('base64')}},base+4)).body.accepted,true);
  };
  await finishArtifact(source,NOW,'canonical-source');
+ const display=(await objectiveWorkStatus(f.DB,NOW+4)).last_assignment;
+ assert.equal(display.display_employee,'Gus');assert.equal(display.display_title,packet.title);assert.equal(display.artifact_verified,true);assert.equal(display.artifact_sha256,H(file));
  // Completion alone does not authorize new work. An actual different-provider
  // Walter acceptance must bind the source artifact, not an owner review flag.
  assert.equal((await maintainObjectiveWork(f.env,NOW+5,24,send)).state,'already_attempted');

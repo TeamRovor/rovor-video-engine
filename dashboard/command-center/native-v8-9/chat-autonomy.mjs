@@ -100,15 +100,18 @@ function liveWorkTitle(value){
 function autonomyArtifact(data,now){
  const record=data.objective_replenishment?.last_assignment||data.admission?.objective_replenishment?.last_assignment;
  const id=/^gc-native-python-([a-f0-9]{32})$/.exec(record?.job_id||'');
- if(!id||record.state!=='needs_review'||record.positive_zero_cost_receipt!==true||!Number.isSafeInteger(record.queued_at)||record.queued_at<now-1800000||record.queued_at>now+5000)return null;
+ if(!id||record.state!=='needs_review'||record.positive_zero_cost_receipt!==true||!Number.isSafeInteger(record.queued_at)||record.queued_at<now-86400000||record.queued_at>now+5000)return null;
  const row=data.items.find(x=>x?.id===record.job_id&&teamNames.has(x.employee));
- if(!row)return null;
- const title=row.employee+' · '+liveWorkTitle(row.title);
+ // Accepted files can sort behind fifty unresolved assignments. The exact
+ // objective projection carries its own trusted display label independently.
+ const employee=row?.employee??record.display_employee,name=row?.title??record.display_title;
+ if(!teamNames.has(employee)||typeof name!=='string')return null;
+ const title=employee+' · '+liveWorkTitle(name);
  if(record.artifact_state==='complete'&&record.artifact_verified===true&&['csv','html','svg'].includes(record.artifact_type)&&/^[a-f0-9]{64}$/.test(record.artifact_sha256||'')&&Number.isSafeInteger(record.artifact_bytes)&&record.artifact_bytes>0&&record.artifact_bytes<=22000){
   const path=id[1]+'/'+record.artifact_sha256;
   return {state:'complete',key:path,title,links:[{label:'Download '+title,href:'/api/hud/tools/python-file/'+path},...(record.artifact_type==='html'?[{label:'Open private preview',href:'/api/hud/tools/python-preview/'+path}]:[])]};
  }
- return ['submitted','running','failed','uncertain','unknown'].includes(record.artifact_state)?{state:record.artifact_state,title}:null;
+ return record.queued_at>=now-1800000&&['submitted','running','failed','uncertain','unknown'].includes(record.artifact_state)?{state:record.artifact_state,title}:null;
 }
 export function liveAutonomyReading(data,now=Date.now()){
  const a=data?.admission,h=data?.hosted_presence,recent=(v,age=90000)=>Number.isSafeInteger(v)&&v>0&&v>=now-age&&v<=now+5000;
