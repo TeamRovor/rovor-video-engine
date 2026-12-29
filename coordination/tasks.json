@@ -8796,7 +8796,7 @@
       "id": "ask-direct-delivery-20261229",
       "title": "Open exact saved results and playable video follow-ups from chat",
       "priority": 1,
-      "status": "active",
+      "status": "done",
       "owner": "Amar / Codex direct delivery",
       "branch": "fix/ask-direct-delivery-1229",
       "scopes": [
@@ -8806,10 +8806,19 @@
         "tests/test_ask_direct_delivery.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2026-12-29T02:35:53.808Z",
-      "next_update": "After direct delivery regression checks",
-      "next_action": "Verify precise file and video selection and mobile playback.",
-      "acceptance": "Exact verified file links, no substituted video, no inference for saved-work requests, mobile browser check."
+      "updated_at": "2026-12-29T02:42:00Z",
+      "next_update": "On protected deployment readback",
+      "next_action": "Dot: verify latest protected release on employees.rovordigital.com, then check ready results, open the second one and live playback in signed-in iPhone Safari. Streaming and worker-side completeness remain separate.",
+      "acceptance": "Exact verified file links, no substituted video, no inference for saved-work requests, mobile browser check.",
+      "evidence": [
+        {
+          "commit": "d72310a070c8c125c1295aa64be11ba4347fd0e3",
+          "platform": "Linux, Node 24 and Chromium 131",
+          "check": "node --test tests/test_{ask_direct_delivery,hud_chat_mobile}.mjs and phone fixture 390x844 / 844x390",
+          "result": "115 passed. Exact video selection, safe CSV bytes, stable refresh focus, player layout and dismissal. Private fixtures only, live playback not proven.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1120"
+        }
+      ]
     },
     {
       "id": "rovor-original-studio-portfolio-copy-20261228",
@@ -8896,6 +8905,24 @@
           "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1114"
         }
       ]
+    },
+    {
+      "id": "rovor-owner-focus-home-chat-20261228",
+      "title": "Remove duplicated owner-facing chat panels and establish a focused Home hierarchy",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / ChatGPT owner focus 20261228",
+      "branch": "fix/owner-focus-home-chat-20261228",
+      "scopes": [
+        "dashboard/command-center/native-v8-9/index.html",
+        "dashboard/command-center/tests/native-v8-9.test.cjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-29T02:35:52.645Z",
+      "next_update": "After focused mobile/desktop visual-layout checks and protected release.",
+      "next_action": "Replace repeated home tile styles with primary and secondary action hierarchy, keep STOP and current metrics, remove duplicated saved-work/history lists from the empty chat landing (available from Files and conversation history), retain one keyboard-safe scroll surface.",
+      "acceptance": "At 320/390/desktop an idle chat has a focused greeting, action palette and composer without duplicated file/history strips; true source controls and disclosures still work; Home keeps clear launch, Videos, results, projects and STOP; native HTML under 450 KB; protect live release.",
+      "evidence": []
     }
   ]
 }
