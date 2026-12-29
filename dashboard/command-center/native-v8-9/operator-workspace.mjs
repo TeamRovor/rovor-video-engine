@@ -594,7 +594,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  command.querySelector('h2').textContent='Shortcuts';
  commandActions.prepend(quickItems[4][0],quickItems[5][0],quickItems[2][0]);
  command.append(commandActions);
- const attention=group(doc,'WORKFORCE / NEXT ACTION','Checking workforce');attention.classList.add('rw-attention');
+ const attention=group(doc,'WORKFORCE','Checking workforce');attention.classList.add('rw-attention');
  const overviewTitle=attention.querySelector('h2'),overviewDetail=make(doc,'p','rw-muted'),overviewLedger=make(doc,'div','rw-ledger');
  const overviewReview=followInWorkspace(linked(doc,'Open workforce →','/#workspace=work','rw-button rw-primary'),followPriority);
  const globe=make(doc,'div','rw-orbit');globe.setAttribute('aria-hidden','true');globe.append(make(doc,'div','rw-earth'));attention.append(globe);
@@ -607,7 +607,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const homeControls=addWorkforceControls();homeControls.classList.add('rw-home-controls');homeControls.setAttribute('role','group');homeControls.setAttribute('aria-label','Workforce controls');overview.append(homeControls,command,attention);
  const readout=make(doc,'section','rw-readout');readout.setAttribute('aria-label','At a glance');
  const readContact=metric(doc,'Cloud worker'),readAI=metric(doc,'Selectable models'),readSuccess=metric(doc,'Hosted employee outputs');
- const readContactSub=make(doc,'small','rw-readout-note','Awaiting private contact'),readAISub=make(doc,'small','rw-readout-note','Only measured allowances'),readSuccessSub=make(doc,'small','rw-readout-note','Waiting for workforce ledger');
+ const readContactSub=make(doc,'small','rw-readout-note','Checking…'),readAISub=make(doc,'small','rw-readout-note','Checking…'),readSuccessSub=make(doc,'small','rw-readout-note','Checking…');
  readContact.root.append(readContactSub);readAI.root.append(readAISub);readSuccess.root.append(readSuccessSub);
  let homeRouteLastDemandAt=null;
  const homeModels=mountHomeRouteReadiness({doc,win,now,active:()=>!destroyed&&current==='overview',ledger:()=>latestLedger,
@@ -1496,10 +1496,8 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  taskCard.append(advancedSource);
  work.append(workCard,autonomousWork);
  const activity=views.get('activity'),activityCard=group(doc,'SOURCE EVIDENCE','Engineering activity','View the existing GitHub-backed revision history and task updates.');
- const recent=group(doc,'ACTIVITY','Latest workforce activity'),recentRows=make(doc,'div','rw-job-list');
+ const recent=group(doc,'UPDATES','Latest workforce activity'),recentRows=make(doc,'div','rw-job-list');
  const recentMeta=make(doc,'p','rw-source');recent.append(recentMeta,recentRows,button(doc,'See all workforce activity',()=>navigate('activity')));
- const homeFiles=make(doc,'div','ask-home-files');homeFiles.setAttribute('aria-label','Open saved work');
- command.after(homeFiles);
  recent.classList.add('rd-recent');
  overview.append(recent);
  overview.append(accessRow);
@@ -1762,7 +1760,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   if(focusedId){const candidate=[...target.children].find(n=>n.dataset.jobId===focusedId);candidate?.focus({preventScroll:true});}
  }
  function updateTimeline(model=lastTimeline){
-  lastTimeline=model;if(model)lastVerifiedTimeline=model;if(current==='overview')paintInbox(homeFiles);if(current==='ai'){paintInbox();return;}
+  lastTimeline=model;if(model)lastVerifiedTimeline=model;if(current==='ai'){paintInbox();return;}
   const outputs=(model||lastVerifiedTimeline)?.hostedOutputs;
   readSuccess.value.textContent=showCount(outputs?.count??null);
   readSuccessSub.textContent=outputs?(model?'':'Last verified '+time(lastVerifiedTimeline.observedAt)+' · ')+outputs.applied+' applied on main · latest '+outputs.visibleJobs+' jobs':'Workforce evidence unavailable';
@@ -1770,11 +1768,11 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   counters[2].value.textContent=showCount(outputs?.count??null);
   if(sup&&!filter.dataset.supervisorReady){filter.dataset.supervisorReady='1';filter.value='summary';}
   const selected=filter.value;
-  recentMeta.textContent=model?'Latest ledger snapshot · '+time(model.observedAt):'Private workforce activity unavailable';
+  recentMeta.textContent=model?'Updated '+time(model.observedAt):'Activity unavailable';
   jobMeta.textContent=sup?'Walter: '+sup.accepted+' accepted · '+sup.reviewing+' reviewing · '+sup.needs_revision+' need correction · '+sup.unconfirmed+' unconfirmed.':model?'Showing the latest '+rows.length+' recorded jobs · '+time(model.observedAt):'Private workforce activity unavailable';
   inboxBoundary.hidden=true;
   const empty=model?'No recorded jobs in this snapshot.':'No verified job activity available.';
-  paintJobList(recentRows,rows.slice(0,3),empty);
+  paintJobList(recentRows,rows.filter(r=>!r.ownerTechnical&&(/^(Queued|In progress)$/.test(r.label)||r.saved&&/^(Walter accepted|Walter reviewed|Accepted result)$/.test(r.label))).slice(0,3).map(r=>({...r,usage:null})),model?'No new updates.':empty);
   paintJobList(jobRows,selected==='summary'?(sup?rows.filter(r=>r.supervised||['active','review','problem'].includes(r.category)).slice(0,5):rows):selected==='all'?rows:rows.filter(r=>r.category===selected),model&&selected!=='all'?'No jobs match this filter.':empty);
   const employees=[...new Set([...workforceRoles.map(r=>r.name),...rows.map(r=>r.employee)])];
   const currentEmployee=employeeSelect.value;
@@ -1790,8 +1788,8 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
 
  activity.append(jobFeed);
  const system=views.get('system'),systemCard=group(doc,'INFRASTRUCTURE','Private cloud controls','Your HUD sign-in controls ordinary work. Gateway credentials stay separately protected.');
- const ownerApps=group(doc,'MORE TOOLS','Explore the workspace');ownerApps.classList.add('rw-secondary-apps');
- const appList=make(doc,'div','rw-app-grid');ownerApps.append(appList,button(doc,'Manage integrations & resources',()=>navigate('system')));overview.append(ownerApps);
+ const ownerApps=group(doc,'','Explore the workspace');ownerApps.classList.add('rw-secondary-apps');
+ const appList=make(doc,'div','rw-app-grid'),more=make(doc,'details','rd-evidence');more.append(make(doc,'summary','','More tools'),appList,button(doc,'Manage integrations & resources',()=>navigate('system')));ownerApps.append(more);overview.append(ownerApps);
  const management=group(doc,'MANAGEMENT','Business integrations','Unavailable integrations are listed here with their specific missing proof. No setup or permission changes occur from browsing.');
  const mgmtList=make(doc,'div','rw-app-grid');management.append(mgmtList);
  const developer=group(doc,'DEVELOPER','System resources','Technical quality review and corrections are performed by the workforce, not the owner.');
@@ -2658,14 +2656,13 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    let mounted=false;try{mounted=mountChat?.(aiMount,preferredRoute,preparePrivateTextFromChat,stageSavedIdea)===true;}catch{}
    aiFallback.hidden=mounted;if(mounted)focusMountedChat();
   }
-  if(id==='overview'){paintInbox(homeFiles);homeModels.paint();void homeModels.refresh();}
+  if(id==='overview'){homeModels.paint();void homeModels.refresh();}
   if(id==='network'){paintAdmission(admissionView);void loadLiveRoutes();void loadAdmission();void loadDirectAllowance();void refresh();}
   if(id==='website'){void loadWebsite();void loadDiscovery();void websiteLink.load();}
   if(id==='projects'){renderEngineering();void loadProjects();}
   if(id==='creative'){
    mediaTools.load();conceptStack=[null];void loadConcepts();
-   // Visible Creative Studio may warm read-only proof, never generate or change permission.
-   if(!doc.hidden&&doc.hasFocus?.()!==false&&typeof requestChatRoutes==='function'){
+     if(!doc.hidden&&doc.hasFocus?.()!==false&&typeof requestChatRoutes==='function'){
     const warm=new AbortController(),timer=win.setTimeout(()=>warm.abort(),8000);
     void Promise.resolve().then(()=>current==='creative'&&!doc.hidden?requestChatRoutes(warm.signal):null).catch(()=>{}).finally(()=>win.clearTimeout(timer));
    }
