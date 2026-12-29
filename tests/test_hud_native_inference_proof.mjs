@@ -273,3 +273,19 @@ test('footer evidence permits only exact scoped public CSS and fixed Walter diag
  assert.equal(reviewFormat('ACCEPT\nESCALATE due to unsafe change.'),'accept_format_invalid');
  assert.equal(reviewFormat('other private content'),'noncanonical');
 });
+
+test('protected saved file verifier checks the exact playable portfolio HTML and anonymous denial',async()=>{
+ const id='motion-edition-'+'a'.repeat(32),output='<html><body>'+('original fixture '.repeat(100))+'</body></html>',bytes=new TextEncoder().encode(output);
+ const sha=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
+ const path='/api/hud/projects/website-preview/a8c81b20-2dd6-4cf6-a839-881339d22901/'+id+'/'+sha;
+ const reply=({exposed=false,tamper=false}={})=>verifyWorkforce({now,token,verifyArtifact:true,send:async(url,init)=>{
+  const file=url.endsWith(path+'?download=1'),index=url.endsWith('/artifacts');
+  if(!init.headers.Authorization||init.method==='POST')return new Response(file&&exposed?output:null,{status:file&&exposed?200:401});
+  if(index)return Response.json({source:'private_d1_artifact_index',observed_at:now,query:'',next:null,items:[{id,title:'ROVOR motion portfolio · original studio edition',employee:'ROVOR Studio',artifact_type:'portfolio_html',portfolio_preview:path,finished_at:now-1,human_review:'not_recorded',output_sha256:sha,bytes:bytes.length}]});
+  if(file)return new Response(tamper?output+'bad':output,{headers:{'Content-Type':'text/html; charset=utf-8','Content-Disposition':'attachment; filename="rovor-studio-motion-portfolio.html"','X-ROVOR-Artifact-SHA256':sha,'Cache-Control':'private, no-store'}});
+  return Response.json(base);
+ }});
+ assert.equal((await reply()).private_saved_artifact_verified,true);
+ await assert.rejects(()=>reply({exposed:true}),/anonymous_artifact_exposed/);
+ await assert.rejects(()=>reply({tamper:true}),/saved_artifact_readback_digest_mismatch/);
+});

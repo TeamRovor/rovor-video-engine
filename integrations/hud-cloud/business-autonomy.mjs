@@ -3,6 +3,7 @@ import {prioritizeActions,reconcileProjectActions} from './project-actions.mjs';
 import {maintainObjectiveWork,objectiveTeamPlan} from './objective-work.mjs';
 import {maintainSupervisorReviews} from './supervisor.mjs';
 import {maintainRecoveredTemplates} from './recovered-templates.mjs';
+import {maintainMotionPortfolioEdition} from './project-portfolio-preview.mjs';
 import {profileSql} from './blender-profiles.mjs';
 import {advanceWebsiteQuality,websiteQualityReviewIdsSql} from './website-copy-quality.mjs';
 // Broad normal-key "keep working" advances real private projects. Independent
@@ -34,10 +35,11 @@ export async function maintainBusinessLanes(env,now=Date.now(),clock=null){
   ['project_actions',()=>reconcileProjectActions(db,typeof clock==='function'?Math.max(now,clock()):now,validateClientFile)],
   ['supervisor_review',()=>maintainSupervisorReviews(env,typeof clock==='function'?Math.max(now,clock()):now)],
   ['template_recovery',()=>maintainRecoveredTemplates(env,typeof clock==='function'?Math.max(now,clock()):now)],
+  ['motion_portfolio',()=>maintainMotionPortfolioEdition(env,typeof clock==='function'?Math.max(now,clock()):now)],
   ['objective_replenishment',()=>maintainObjectiveWork(env,typeof clock==='function'?Math.max(now,clock()):now,HOSTED_BACKGROUND_DAILY,fetch,clock)]
  ];
  const ordered=await prioritizeActions(db,stages).catch(()=>stages);
- for(const [stage,execute] of ordered){try{results[stage]=await execute();if(stage==='client_operations'&&CLIENT_OPERATIONS_ERRORS.includes(results[stage]?.stage_error)){errors.push(results[stage].stage_error);console.warn('business_lane_unconfirmed:'+results[stage].stage_error);}}catch{errors.push(stage+'_unconfirmed');console.warn('business_lane_unconfirmed:'+stage);}}
+ for(const [stage,execute] of ordered){try{results[stage]=await execute();if(stage==='motion_portfolio'&&results[stage]?.state==='unconfirmed')errors.push('motion_portfolio_unconfirmed');if(stage==='client_operations'&&CLIENT_OPERATIONS_ERRORS.includes(results[stage]?.stage_error)){errors.push(results[stage].stage_error);console.warn('business_lane_unconfirmed:'+results[stage].stage_error);}}catch{errors.push(stage+'_unconfirmed');console.warn('business_lane_unconfirmed:'+stage);}}
  return {results,errors};
 }
 // Report real locally tracked terminal work separately from model employees.

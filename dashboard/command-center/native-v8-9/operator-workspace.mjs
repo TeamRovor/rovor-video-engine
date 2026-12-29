@@ -108,9 +108,7 @@ const activityId=/^[a-z0-9][a-z0-9-]{0,149}$/;
 const activityHash=/^[a-f0-9]{64}$/;
 const observedTime=(v,now)=>Number.isSafeInteger(v)&&v>0&&v<=now+5000;
 const activityStates=new Set(['queued','running','uncertain','failed','needs_review']);
-// Exact source proposals, model tool calls and supervisor review records are
-// engineering evidence, not owner-facing content. Do not erase them: their
-// authenticated developer desk remains accessible from System.
+// Keep technical and supervisor evidence out of owner Files, without erasing it.
 export function ownerTechnicalRecord(r){
  return !!r&&(/^(?:wr-|gc-(?:patch-src-|native-src-|native-terminal-|agent-code-tool(?:-|$)|rec-))/.test(r.id||'')||
   r.kind==='code_review'||r.kind==='patch'||r.error_code==='native_tool_call_recorded'||r.toolStage===true);
@@ -198,8 +196,7 @@ export function workforceTimeline(doc,now=Date.now()){
  return {supervisor,observedAt:doc.admission.observed_at,hostedOutputs:{count:hostedCount,applied:hostedApplied,visibleJobs:rows.length},rows:rows.sort((a,b)=>b.at-a.at||a.id.localeCompare(b.id))};
 }
 
-// Validate only the dedicated authenticated artifact index. File paths are
-// derived from exact immutable references, never arbitrary response URLs.
+// Validate authenticated index and exact immutable file paths.
 export function artifactPage(data,query,now=Date.now(),view=null){
  if(data?.source!=='private_d1_artifact_index'||data.query!==query||view!==null&&data.view!==view||!observedTime(data.observed_at,now)||
    now-data.observed_at>120000||!Array.isArray(data.items)||data.items.length>24)return null;
@@ -207,26 +204,25 @@ export function artifactPage(data,query,now=Date.now(),view=null){
  for(const x of data.items){
   if(!x||typeof x.id!=='string'||!activityId.test(x.id)||seen.has(x.id)||typeof x.output_sha256!=='string'||!activityHash.test(x.output_sha256)||
     typeof x.title!=='string'||!x.title.trim()||x.title.length>180||typeof x.employee!=='string'||!x.employee.trim()||x.employee.length>50||
-    !observedTime(x.finished_at,now)||x.finished_at>data.observed_at||!numeric(x.bytes)||x.bytes<1||x.bytes>(x.artifact_type==='blender_archive'?2097152:x.artifact_type==='terminal_archive'?131072:120000)||
+    !observedTime(x.finished_at,now)||x.finished_at>data.observed_at||!numeric(x.bytes)||x.bytes<1||x.bytes>(x.artifact_type==='blender_archive'?2097152:x.artifact_type==='terminal_archive'?131072:x.artifact_type==='portfolio_html'?6291456:120000)||
     !['not_recorded','passed','failed'].includes(x.human_review))return null;
   seen.add(x.id);
-  const terminal=['blender_archive','terminal_archive'].includes(x.artifact_type),recovered=x.artifact_type==='recovered_csv',python=x.artifact_type!==undefined&&!terminal&&!recovered;
+  const terminal=['blender_archive','terminal_archive'].includes(x.artifact_type),recovered=x.artifact_type==='recovered_csv',edition=x.artifact_type==='portfolio_html',python=x.artifact_type!==undefined&&!terminal&&!recovered&&!edition;
   const portfolio=x.portfolio_preview!==undefined;
   if(x.review_state!==undefined&&x.review_state!=='accepted'||view==='ready'&&!terminal&&!recovered&&!python&&!portfolio&&x.human_review!=='passed'&&x.review_state!=='accepted')return null;
-  if(portfolio&&(terminal||python||recovered||x.id!=='gc-objective-2e6f5d222b6f0a7eb91a7dbb5f8b2a96d81c54d9'||x.portfolio_preview!=='/api/hud/projects/website-preview/a8c81b20-2dd6-4cf6-a839-881339d22901/'+x.id+'/'+x.output_sha256))return null;
+  if(edition&&(x.bytes<1000||!portfolio)||portfolio&&(terminal||python||recovered||!(edition?/^motion-edition-[a-f0-9]{32}$/.test(x.id):x.id==='gc-objective-2e6f5d222b6f0a7eb91a7dbb5f8b2a96d81c54d9')||x.portfolio_preview!=='/api/hud/projects/website-preview/a8c81b20-2dd6-4cf6-a839-881339d22901/'+x.id+'/'+x.output_sha256))return null;
   if(terminal&&(!/^[a-f0-9]{32}$/.test(x.id)||x.bytes<22))return null;
   if(recovered&&(!/^[a-f0-9]{32}$/.test(x.id)||x.bytes>22000))return null;
   if(python&&(!['csv','html','svg'].includes(x.artifact_type)||!/^gc-native-python-[a-f0-9]{32}$/.test(x.id)||x.bytes>22000))return null;
   files.push({id:x.id,title:x.title,employee:x.employee,...(typeof x.kind==='string'?{kind:x.kind}:{}),at:x.finished_at,bytes:x.bytes,digest:x.output_sha256,
-   status:recovered?'Validated recovered CSV':portfolio?'Verified portfolio preview':terminal?(x.artifact_type==='blender_archive'?'Verified creative archive':'Verified project archive'):python?'Verified editable file':x.human_review==='passed'?'Owner accepted':x.review_state==='accepted'?'Independently reviewed':x.human_review==='failed'?'Owner rejected':'Saved draft',
-   href:recovered?'/api/hud/tools/recovered-file/'+x.id+'/'+x.output_sha256:portfolio?x.portfolio_preview+'?download=1':terminal?'/api/hud/tools/terminal-package/'+x.id+'/'+x.output_sha256:python?'/api/hud/tools/python-file/'+x.id.slice(17)+'/'+x.output_sha256:'/api/hud/workforce/artifact/'+x.id+'/'+x.output_sha256,...(portfolio?{portfolio:true,previewHref:x.portfolio_preview}:terminal?{terminal:true,previewHref:'/api/hud/tools/terminal-preview/'+x.id+'/'+x.output_sha256}:python?{python:true,...(x.artifact_type==='html'?{previewHref:'/api/hud/tools/python-preview/'+x.id.slice(17)+'/'+x.output_sha256}:{})}:{})});
+   status:recovered?'Validated recovered CSV':portfolio?(edition?'Verified motion portfolio':'Verified portfolio preview'):terminal?(x.artifact_type==='blender_archive'?'Verified creative archive':'Verified project archive'):python?'Verified editable file':x.human_review==='passed'?'Owner accepted':x.review_state==='accepted'?'Independently reviewed':x.human_review==='failed'?'Owner rejected':'Saved draft',
+   href:recovered?'/api/hud/tools/recovered-file/'+x.id+'/'+x.output_sha256:portfolio?x.portfolio_preview+'?download=1':terminal?'/api/hud/tools/terminal-package/'+x.id+'/'+x.output_sha256:python?'/api/hud/tools/python-file/'+x.id.slice(17)+'/'+x.output_sha256:'/api/hud/workforce/artifact/'+x.id+'/'+x.output_sha256,...(portfolio?{portfolio:true,edition,previewHref:x.portfolio_preview}:terminal?{terminal:true,previewHref:'/api/hud/tools/terminal-preview/'+x.id+'/'+x.output_sha256}:python?{python:true,...(x.artifact_type==='html'?{previewHref:'/api/hud/tools/python-preview/'+x.id.slice(17)+'/'+x.output_sha256}:{})}:{})});
  }
  const last=files.at(-1),next=data.next;
  if(next!==null&&(!last||files.length!==24||next?.before_at!==last.at||next?.before_id!==last.id))return null;
  return {observedAt:data.observed_at,files,next};
 }
-// Defined role roster, from the existing reviewed ghost-role-bootstrap and
-// native supervisor profile. Roles are not separate live-process claims.
+// Existing role roster; roles are not separate live-process claims.
 export const workforceRoles=Object.freeze([
  ['Walter','Supervisor'],['Mike','Systems engineering'],['Jane','Video editing'],
  ['Jesse','Moho 2D'],['Gale','Blender 3D'],['Gus','Business operations'],
@@ -891,7 +887,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    if(current==='network'&&routeView?.state==='selectable'&&!doc.hidden&&!destroyed)scheduleVisibleRouteRefresh(Math.min(30000,Math.max(1000,45001-(now()-routeView.observedAt))));
   }}
  }
- // Primary action first; measured usage and the full saved catalog follow.
+
  network.insertBefore(connectionHub,allowancePanel);
  const modes=make(doc,'div','rw-atlas-modes');modes.setAttribute('role','group');modes.setAttribute('aria-label','Provider view');
  const modeMap=button(doc,'Network',()=>setMode('map'),'rw-mode'),modeList=button(doc,'List',()=>setMode('list'),'rw-mode');
@@ -914,7 +910,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   else aiPromptNotice.textContent='';
  }
 
- // Reparent the chat controls and restore on unmount.
+
 
 
  let aiFocusCleanup=null;
@@ -1347,7 +1343,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    if(projectRead!==ctl||destroyed)return;
    if(d?.source!=='private_d1_project_library'||!projectDetails(d.project)||d.project.id!==id||!Array.isArray(d.history)||d.history.length>12||d.history.some(x=>!Number.isSafeInteger(x.revision)||!Object.hasOwn(PROJECT_STAGES,x.stage)||!Number.isSafeInteger(x.updated_at)))throw Error('invalid project');
    const rows=projectAssignments(d.assignments,now()),notes=projectKnowledge(d.knowledge,now());if(!rows||!notes)throw Error('invalid project context');
-   renderProject(d.project,d.history,rows,notes);terminalFiles.load(d.terminal_files,d.website_preview,d.python_files,d.social_content_preview,d.actions,d.project.revision,d.portfolio_preview,d.recovered_files);projectStatus.textContent='Project loaded from private cloud.';
+   renderProject(d.project,d.history,rows,notes);terminalFiles.load(d.terminal_files,d.website_preview,d.python_files,d.social_content_preview,d.actions,d.project.revision,d.portfolio_preview,d.recovered_files,d.motion_portfolio);projectStatus.textContent='Project loaded from private cloud.';
    if(noteId){const note=notes.find(n=>n.id===noteId);if(note){editKnowledge(note);knowledgeBox.scrollIntoView({block:'start'});}
     else{projectReferenceDetails.open=true;knowledgeNotice.textContent='This note is no longer in the current project.';knowledgeBox.scrollIntoView({block:'start'});}}
    else if(!force){projectEditorTitle.setAttribute('tabindex','-1');projectEditorTitle.focus({preventScroll:true});}
@@ -1706,7 +1702,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    const fileIcon=make(doc,'span','rw-file-icon');fileIcon.append(icon(doc,'M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6'));
    const name=make(doc,'div','rw-file-name');name.append(make(doc,'strong','',f.title),make(doc,'small','',f.employee+' · '+f.status+' · '+time(f.at)+' · '+f.bytes.toLocaleString()+' B'));
    const actions=make(doc,'div','rw-file-actions'),open=f.previewHref?linked(doc,'Preview',f.previewHref,'rw-button'):button(doc,'Preview',()=>void openPreview(f,open)),download=linked(doc,'Download',f.href,'rw-button rw-primary');
-   open.dataset.fileAction='preview';if(f.previewHref){open.target='_blank';open.rel='noopener noreferrer';}else open.disabled=typeof readArtifact!=='function';download.dataset.fileAction='download';download.download=f.portfolio?'rovor-original-studio-portfolio.html':'';actions.append(open,download);row.append(fileIcon,name,actions);return row;
+   open.dataset.fileAction='preview';if(f.previewHref){open.target='_blank';open.rel='noopener noreferrer';}else open.disabled=typeof readArtifact!=='function';download.dataset.fileAction='download';download.download=f.edition?'rovor-studio-motion-portfolio.html':f.portfolio?'rovor-original-studio-portfolio.html':'';actions.append(open,download);row.append(fileIcon,name,actions);return row;
   });
   fileRows.replaceChildren(...(entries.length?entries:[make(doc,'p','rw-muted',loading?'Loading files…':model?(fileSearch.value.trim()?'No matching deliverables.':fileView==='ready'?'No ready files yet. All saved work includes drafts.':'No saved outputs on this page.'):'File index unavailable. Use Refresh to try again.')]));
  }

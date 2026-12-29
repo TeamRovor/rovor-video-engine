@@ -13,7 +13,7 @@ export function mountProjectTerminalFiles({doc,make,linked}){
   card.append(make(doc,'small','',label));
   if(verified&&typeof r.reason==='string'&&r.reason.length>0&&r.reason.length<=800)card.append(make(doc,'small','',r.reason));
  }
- function load(rows,website,python,social,checks,revision,portfolio,recovered){
+ function load(rows,website,python,social,checks,revision,portfolio,recovered,motionEdition){
   list.replaceChildren();box.hidden=true;
   const states={ready:'Ready',queued:'Queued',executing:'Running',blocked:'Blocked',verified:'File verified',waiting_for_review:'Awaiting owner review'};
   if(Array.isArray(checks)&&checks.length<=4&&Number.isSafeInteger(revision))for(const c of checks){
@@ -39,6 +39,11 @@ export function mountProjectTerminalFiles({doc,make,linked}){
    const card=make(doc,'div','rw-list-item'),actions=make(doc,'div','rw-actions'),preview=linked(doc,'Open service page',social.href,'rw-button'),download=linked(doc,'Download editable HTML',social.href,'rw-button');
    preview.target='_blank';preview.rel='noopener noreferrer';download.rel='noreferrer';download.download='rovor-social-content.html';
    actions.append(preview,download);card.append(make(doc,'strong','','Social & content service page'),make(doc,'small','','Private HTML · verified employee copy'));appendReview(card,social);card.append(actions);list.append(card);box.hidden=false;
+  }
+  if(/^motion-edition-[a-f0-9]{32}$/.test(motionEdition?.id||'')&&/^[a-f0-9]{64}$/.test(motionEdition.sha256||'')&&motionEdition.href==='/api/hud/projects/website-preview/a8c81b20-2dd6-4cf6-a839-881339d22901/'+motionEdition.id+'/'+motionEdition.sha256&&Number.isSafeInteger(motionEdition.bytes)&&motionEdition.bytes>=1000&&motionEdition.bytes<=6291456){
+   const card=make(doc,'div','rw-list-item'),actions=make(doc,'div','rw-actions'),preview=linked(doc,'Open playable portfolio',motionEdition.href,'rw-button'),download=linked(doc,'Download offline HTML',motionEdition.href+'?download=1','rw-button');
+   preview.target='_blank';preview.rel='noopener noreferrer';download.rel='noreferrer';download.download='rovor-studio-motion-portfolio.html';
+   card.append(make(doc,'strong','','ROVOR motion portfolio · original studio edition'),make(doc,'small','','Verified private presentation · four stills and playable product motion'),actions);actions.append(preview,download);list.append(card);box.hidden=false;
   }
   if(portfolio?.job_id==='gc-objective-2e6f5d222b6f0a7eb91a7dbb5f8b2a96d81c54d9'&&/^[a-f0-9]{64}$/.test(portfolio.sha256||'')&&portfolio.href==='/api/hud/projects/website-preview/a8c81b20-2dd6-4cf6-a839-881339d22901/'+portfolio.job_id+'/'+portfolio.sha256){
    const card=make(doc,'div','rw-list-item'),actions=make(doc,'div','rw-actions'),preview=linked(doc,'Open portfolio preview',portfolio.href,'rw-button'),download=linked(doc,'Download editable HTML',portfolio.href+'?download=1','rw-button');

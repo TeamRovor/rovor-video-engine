@@ -300,18 +300,18 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArt
   if(selected){
    const python=projection.files[0].python===true;
    const recovered=selected.artifact_type==='recovered_csv',archive=['terminal_archive','blender_archive'].includes(selected.artifact_type);
-   const portfolio=Boolean(selected.portfolio_preview);
+   const edition=selected.artifact_type==='portfolio_html',portfolio=Boolean(selected.portfolio_preview)&&!edition;
    const resource=archive?'/api/hud/tools/terminal-file/'+selected.id+'/'+selected.output_sha256:portfolio?'/api/hud/workforce/artifact/'+selected.id+'/'+selected.output_sha256:projection.files[0].href;
-   const expectedType=archive?'application/zip':recovered?'text/csv':python?{csv:'text/csv',html:'text/html',svg:'image/svg+xml'}[selected.artifact_type]:'text/plain';
-   const expectedFilename=selected.artifact_type==='blender_archive'?'rovor-blender_studio_scene.zip':recovered?'rovor-recovered-'+selected.id.slice(0,8)+'.csv':python?'rovor-python-'+selected.id.slice(17,25)+'.'+selected.artifact_type:'rovor-'+selected.id+'.txt';
-   const bound=selected.artifact_type==='blender_archive'?2097152:archive?131072:recovered?22000:120000;
+   const expectedType=archive?'application/zip':recovered?'text/csv':edition?'text/html':python?{csv:'text/csv',html:'text/html',svg:'image/svg+xml'}[selected.artifact_type]:'text/plain';
+   const expectedFilename=edition?'rovor-studio-motion-portfolio.html':selected.artifact_type==='blender_archive'?'rovor-blender_studio_scene.zip':recovered?'rovor-recovered-'+selected.id.slice(0,8)+'.csv':python?'rovor-python-'+selected.id.slice(17,25)+'.'+selected.artifact_type:'rovor-'+selected.id+'.txt';
+   const bound=edition?6291456:selected.artifact_type==='blender_archive'?2097152:archive?131072:recovered?22000:120000;
    const anonymous=await request(resource,false);if(anonymous.status!==401)throw Error('anonymous_artifact_exposed');
    await anonymous.body?.cancel().catch(()=>{});
    const file=await request(resource,true);
    const filename=file.headers.get('Content-Disposition')||'';
    const validFilename=selected.artifact_type==='terminal_archive'?/^attachment; filename="rovor-(website_starter_kit|brand_asset_kit|brand_motion_clip|brand_raster_kit)\.zip"$/.test(filename):filename==='attachment; filename="'+expectedFilename+'"';
    const validType=archive?file.headers.get('Content-Type')===expectedType:file.headers.get('Content-Type')?.startsWith(expectedType+';');
-   if(file.status!==200||file.headers.get(python||archive||recovered?'X-ROVOR-Artifact-SHA256':'X-ROVOR-Output-SHA256')!==selected.output_sha256||
+   if(file.status!==200||file.headers.get(python||archive||recovered||edition?'X-ROVOR-Artifact-SHA256':'X-ROVOR-Output-SHA256')!==selected.output_sha256||
       !validType||!validFilename||
       !/no-store/.test(file.headers.get('Cache-Control')||''))throw Error('saved_artifact_readback_invalid');
    const chunks=[],reader=file.body?.getReader();let len=0;

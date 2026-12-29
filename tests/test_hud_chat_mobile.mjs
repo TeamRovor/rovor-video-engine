@@ -1620,3 +1620,14 @@ test('ordinary owner chat describes real terminal motion and never calls it a ru
  const queued=await run({running:0,queued:1,uncertain:0,current:null},'queued');assert.match(queued.ownerText,/queued.*No render is confirmed running/);
  const unknown=await run({running:0,queued:0,uncertain:1,current:null},'waiting');assert.match(unknown.ownerText,/needs confirmation.*No render is confirmed running/);
 });
+
+test('playable motion portfolio is a distinct immutable file with exact private preview and download links',async()=>{
+ const now=Date.now(),id='motion-edition-'+'a'.repeat(32),sha='b'.repeat(64),url='/api/hud/projects/website-preview/a8c81b20-2dd6-4cf6-a839-881339d22901/'+id+'/'+sha;
+ assert.deepEqual(groundedIntent('Find my motion portfolio'),{kind:'files',query:'motion portfolio',preview:true});
+ const item={id,title:'ROVOR motion portfolio · original studio edition',employee:'ROVOR Studio',artifact_type:'portfolio_html',bytes:1300000,finished_at:now-1,output_sha256:sha,human_review:'not_recorded',portfolio_preview:url};
+ const data={source:'private_d1_artifact_index',view:'ready',query:'motion portfolio',observed_at:now,next:null,items:[item]};
+ const {artifactPage}=await import('../dashboard/command-center/native-v8-9/operator-workspace.mjs');const file=artifactPage(data,'motion portfolio',now,'ready').files[0];assert.equal(file.edition,true);assert.equal(file.href,url+'?download=1');assert.equal(file.previewHref,url);
+ const result=await privateReadTools.groundedFiles(data,{query:'motion portfolio',preview:true},now,()=>{throw Error('no binary text fetch');});assert.match(result.text,/verified playable portfolio/);assert.deepEqual(result.links.map(x=>x.href),[url+'?download=1',url]);
+ const changed={...data,items:[{...item,portfolio_preview:'https://example.com'}]};assert.equal(artifactPage(changed,'motion portfolio',now,'ready'),null);await assert.rejects(()=>privateReadTools.groundedFiles(changed,{query:'motion portfolio'},now),/files_snapshot_invalid/);
+ assert.equal(artifactPage({...data,items:[{...item,bytes:6291457}]},'motion portfolio',now,'ready'),null);
+});
