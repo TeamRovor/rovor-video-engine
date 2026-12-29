@@ -799,6 +799,9 @@ test('definitive HTML inert-edit-control failure gets exactly one deterministic 
  const literal=x=>"print('''"+x+"''')";
  assert.equal(repairRejectedArtifactSource(literal(readOnly),'html'),literal(readOnlyFixed));
  for(const unsafe of [readOnly.replace('type="button"','type="submit"'),readOnly.replace('placeholder="Project type"','placeholder="Project type" name="secret"'),readOnly.replace('</textarea>','Sensitive text</textarea>'),readOnly.replace('type="button"','type="button" onclick="alert(1)"')])assert.equal(repairRejectedArtifactSource(literal(unsafe),'html'),null);
+ const media='<html><head><style>main{max-width:700px}@media (max-width:600px){main{padding:12px}p{font-size:14px}}</style></head><body><main>Page</main></body></html>';
+ assert.equal(repairRejectedArtifactSource(literal(media),'html'),literal(media.replace('@media (max-width:600px){main{padding:12px}p{font-size:14px}}','')));
+ assert.equal(repairRejectedArtifactSource(literal(media.replace('@media (max-width:600px)','@supports (display:grid)')),'html'),null);
  const q=await queueNativePython(s.env,{...body,artifact_type:'html',brief:'Create a private public-safe website FAQ HTML.'},NOW);assert.equal(q.status,202);
  const originalReceipt=await actualModelReceipt(s,q.body,bad,'html');
  const req={format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE},first=(await claimNativePython(s.env,req,NOW+5)).body.job;assert(first);
