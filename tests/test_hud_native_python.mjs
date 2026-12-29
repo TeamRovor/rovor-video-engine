@@ -787,6 +787,10 @@ test('definitive HTML inert-edit-control failure gets exactly one deterministic 
  assert.equal(repairRejectedArtifactSource(bad,'html'),good);
  for(const other of [good," "+bad,bad.replace('<h1>','<script>'),bad.replace('class="cta"','onclick="x"'),bad.replace('</a>','</p>'),bad+"\\"])assert.equal(repairRejectedArtifactSource(other,'html'),null);
  assert.equal(repairRejectedArtifactSource(bad,'svg'),null);
+ const escaped='print("""'+html.replaceAll('"','\\"')+'""")',unescaped='print("""'+clean+'""")';
+ assert.equal(repairRejectedArtifactSource(escaped,'html'),unescaped);
+ assert.equal(repairRejectedArtifactSource(escaped.replace('FAQ','\\nFAQ'),'html'),null);
+ assert.equal(repairRejectedArtifactSource(escaped.replace('FAQ','\\\\FAQ'),'html'),null);
  const q=await queueNativePython(s.env,{...body,artifact_type:'html',brief:'Create a private public-safe website FAQ HTML.'},NOW);assert.equal(q.status,202);
  const originalReceipt=await actualModelReceipt(s,q.body,bad,'html');
  const req={format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE},first=(await claimNativePython(s.env,req,NOW+5)).body.job;assert(first);
