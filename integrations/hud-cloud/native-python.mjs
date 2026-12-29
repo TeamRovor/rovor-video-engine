@@ -31,7 +31,7 @@ async function validCall(r){
  return call;
 }
 async function correctionFor(r,call){
- if(!r||!call||r.corrected!==0||r.attempt_state!=='failed'||!(r.artifact_type==='csv'&&r.attempt_error==='sandbox_source_rejected'||r.artifact_type==='svg'&&r.attempt_error==='sandbox_artifact_invalid')||await hash(call.arguments.code)!==r.code_sha256)return null;
+ if(!r||!call||r.corrected!==0||r.attempt_state!=='failed'||!(r.artifact_type==='csv'&&r.attempt_error==='sandbox_source_rejected'||['svg','html'].includes(r.artifact_type)&&r.attempt_error==='sandbox_artifact_invalid')||await hash(call.arguments.code)!==r.code_sha256)return null;
  return repairRejectedArtifactSource(call.arguments.code,r.artifact_type);
 }
 async function receipt(r,now){
@@ -124,7 +124,7 @@ export async function queueBusinessLandingDraft(env,now=Date.now()){
  const r=await enqueueNativePython(env,{artifact_type:'html',employee:'Mike',brief:BUSINESS_PAGE_BRIEF,confirm:'public_safe_python_v1',project:{id:BUSINESS_LANDING_PROJECT,revision:prior.revision}},now,{approvedAt:prior.approved_at,sourceCommit:prior.source_commit,priorSha:prior.output_sha256});
  return r.status===202;
 }
-const candidateWhere=now=>` WHERE (a.id IS NULL OR a.corrected=0 AND a.state='failed' AND (n.artifact_type='csv' AND a.error_code='sandbox_source_rejected' OR n.artifact_type='svg' AND a.error_code='sandbox_artifact_invalid')) AND g.enabled=1 AND z.active=1 AND n.series_approved_at=z.approved_at AND n.expires_at>? AND z.expires_at>? AND j.state='needs_review' AND j.error_code='native_tool_call_recorded' AND ${objectiveScope} AND ${nativeSupervisorAdmissionSql('n.job_id',now)} AND (n.id<>'${BUSINESS_LANDING_ID}' OR EXISTS(SELECT 1 FROM hud_project_revisions p WHERE p.id=n.project_id AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id) AND p.stage<>'closed'))`;
+const candidateWhere=now=>` WHERE (a.id IS NULL OR a.corrected=0 AND a.state='failed' AND (n.artifact_type='csv' AND a.error_code='sandbox_source_rejected' OR n.artifact_type IN ('svg','html') AND a.error_code='sandbox_artifact_invalid')) AND g.enabled=1 AND z.active=1 AND n.series_approved_at=z.approved_at AND n.expires_at>? AND z.expires_at>? AND j.state='needs_review' AND j.error_code='native_tool_call_recorded' AND ${objectiveScope} AND ${nativeSupervisorAdmissionSql('n.job_id',now)} AND (n.id<>'${BUSINESS_LANDING_ID}' OR EXISTS(SELECT 1 FROM hud_project_revisions p WHERE p.id=n.project_id AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id) AND p.stage<>'closed'))`;
 async function nextCandidate(db,now,allowRepair=false){
  const {results}=await db.prepare(query+candidateWhere(now)+(allowRepair?"":" AND a.id IS NULL")+" AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('running','uncertain')) AND NOT EXISTS(SELECT 1 FROM hud_native_python_effective_attempts WHERE state='running') ORDER BY n.created_at LIMIT 48").bind(now,now).all();
  for(const r of results||[]){const call=await validCall(r);if(!call||!live(r,now))continue;
