@@ -9127,10 +9127,22 @@
         "tests/test_hud_hosted_chat.mjs"
       ],
       "depends_on": [],
-      "next_action": "Eliminate redundant readiness STOP read and idle-demand second read with guarded atomic SQL; test STOP and fresh/stale demand.",
+      "next_action": "Review PR #1161 and existing required checks; merge/deploy only through authorized production workflow; verify authenticated live chat latency/readiness afterward.",
       "acceptance": "Readiness and demand require fewer sequential D1 operations, preserve STOP and exact route admission, and pass focused hosted chat checks.",
-      "updated_at": "2026-12-29T08:37:09.354Z",
-      "next_update": "After targeted local SQL and hosted relay regression check and PR publication."
+      "updated_at": "2026-12-29T08:41:42.129Z",
+      "next_update": "PR #1161 checks and protected readback; no claim of production improvement yet.",
+      "links": [
+        "https://github.com/TeamRovor/rovor-video-engine/pull/1161"
+      ],
+      "evidence": [
+        {
+          "commit": "a9b511067bbfcb82e7af7869b5f3fb925d24fa87",
+          "platform": "Linux / Node v24.24.0 + SQLite",
+          "check": "node --check integrations/hud-cloud/hosted-chat-relay.mjs; node --test tests/test_hud_hosted_chat.mjs; focused 2-case comparison against original",
+          "result": "56/56 full hosted-chat tests passed; both focused tests failed original (2 vs 1 idle, 3 vs 2 readiness) and passed patched. Production latency/deployment unverified.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1161"
+        }
+      ]
     }
   ]
 }
