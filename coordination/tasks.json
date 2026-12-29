@@ -9301,7 +9301,7 @@
       "priority": 1,
       "status": "active",
       "owner": "Amar / ChatGPT Walter execution 20261229",
-      "updated_at": "2026-12-29T19:12:00Z",
+      "updated_at": "2026-12-29T19:15:47.755Z",
       "next_update": "2026-12-29T19:45:00Z",
       "branch": "codex/walter-settled-gap-wake",
       "scopes": [
@@ -9309,8 +9309,17 @@
         "tests/test_walter_replenishment_wake.mjs"
       ],
       "depends_on": [],
-      "next_action": "Repair the exhaustion-cache invalidation predicate only; PR #1164 covers a separate queue-guard line. Verify that a settled rejected gap or definitive correction failure triggers reconsideration without replay or a new scheduler.",
-      "acceptance": "Exact source regression demonstrates ACCEPT, ESCALATE, new deterministic quality finding and definitive linked correction failure wake objective discovery while unrelated failures and ongoing uncertain work do not; existing standing approval, deduplication, STOP and zero-cost proof gates unchanged."
+      "next_action": "PR #1213 (https://github.com/TeamRovor/rovor-video-engine/pull/1213), exact head dddf6fc5a330f2a687c3777cfbb3f8b41beb9720. Source and regression tests pushed; Linux Node v24.24.0 node --check and four exact-schema SQLite regressions PASS, paired queue/routing validation PASS. Authenticated production 2026-12-29 showed six selectable free routes, fresh VPS, zero queued/running, 12 pending reviews and already_attempted. Hosted checks pending; verify CI, then existing protected release and readback if authorized. Never count a wake event as a new assignment or replay the failed correction.",
+      "acceptance": "Exact source regression demonstrates ACCEPT, ESCALATE, new deterministic quality finding and definitive linked correction failure wake objective discovery while unrelated failures and ongoing uncertain work do not; existing standing approval, deduplication, STOP and zero-cost proof gates unchanged.",
+      "evidence": [
+        {
+          "commit": "dddf6fc5a330f2a687c3777cfbb3f8b41beb9720",
+          "platform": "Linux Node v24.24.0",
+          "check": "node --check and node --test tests/test_walter_replenishment_wake.mjs",
+          "result": "PASS (4 focused tests; hosted CI and deployment pending)",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1213"
+        }
+      ]
     },
     {
       "id": "walter-review-feedback-normalization-20261229",
