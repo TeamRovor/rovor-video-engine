@@ -8768,6 +8768,24 @@
       }
     },
     {
+      "id": "ask-mobile-continuity-20261229",
+      "title": "Avoid layout churn and protect independent drafts across tabs",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / Codex Ask continuity",
+      "branch": "fix/mobile-draft-continuity-1229",
+      "scopes": [
+        "dashboard/command-center/native-v8-9/chat-viewport.mjs",
+        "dashboard/command-center/native-v8-9/chat-draft-store.mjs",
+        "tests/test_chat_continuity.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-29T02:43:18.817Z",
+      "next_update": "After browser and mobile tests",
+      "next_action": "Verify long composer growth and stale tab saves.",
+      "acceptance": "No repeated height resets at cap, preserve other tab changes and sensitive draft exclusions."
+    },
+    {
       "id": "rovor-composite-roundtrip-20261228",
       "title": "Prepare the registration chart round-trip inspection sheet",
       "priority": 1,
