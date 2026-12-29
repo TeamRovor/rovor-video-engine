@@ -372,6 +372,7 @@ const ownerVisualText=(s,limit=160)=>{
  return v&&!/[{}<>]|[a-f0-9]{24,}|(?:run|job)[_-]?\d{5,}|\b(?:SELECT|INSERT|function)\s|\d{3,}[,;:]\s*\d{3,}/i.test(v)?v.slice(0,limit):'';
 };
 const labelHuman=s=>ownerVisualText(s,56).replace(/_/g,' ').replace(/^./,x=>x.toUpperCase());
+const previewLine=(v,n)=>{const full=ownerVisualText(v,2000);return full.length>n?full.slice(0,n-1).trimEnd()+'…':full;};
 export function parseInlineCsv(raw){
  if(typeof raw!=='string'||raw.length>22000)return null;
  const rows=[];let row=[],cell='',quote=false;
@@ -407,12 +408,12 @@ function previewStyle(document){
  #rvc .rvc-inline-top strong{font-size:15px;letter-spacing:.02em}
  #rvc .rvc-inline-top small{display:block;color:#9bb5c9;font:12px/1.4 system-ui}
  #rvc .rvc-inline-lead{margin:0;color:#d8e7f3;font:15px/1.55 system-ui}
- #rvc .rvc-inline-status{display:grid;gap:7px;padding:11px;border-radius:17px;background:#14212e;border:1px solid #b8dcfa20}
- #rvc .rvc-inline-status .rvc-overview-row{padding:6px 8px;display:flex;gap:10px;align-items:center;min-width:0}
+ #rvc .rvc-inline-status{display:grid;gap:4px;padding:8px;border-radius:17px;background:#14212e;border:1px solid #b8dcfa20}
+ #rvc .rvc-inline-status .rvc-overview-row{padding:5px 6px;display:flex;gap:10px;align-items:center;min-width:0}
  #rvc .rvc-inline-status .rvc-overview-copy{display:grid;min-width:0;gap:2px}
  #rvc .rvc-inline-status strong{font-size:12px;color:#bcd0e2}#rvc .rvc-inline-status small{font-size:14px;color:#f1f6fc;overflow-wrap:anywhere}
  #rvc .rvc-inline-files{display:grid;gap:10px;min-width:0}
- #rvc .rvc-inline-card{min-width:0;display:grid;gap:12px;padding:14px;border:1px solid #98d6f43b;border-radius:18px;background:linear-gradient(145deg,#182c40,#101b28);box-shadow:0 8px 26px #0003}
+ #rvc .rvc-inline-card{min-width:0;display:grid;gap:10px;padding:12px;border:1px solid #98d6f43b;border-radius:18px;background:linear-gradient(145deg,#182c40,#101b28);box-shadow:0 8px 26px #0003}
  #rvc .rvc-inline-card-head{display:flex;align-items:center;gap:11px}
  #rvc .rvc-inline-card-head>div{min-width:0;display:grid;gap:3px}
  #rvc .rvc-inline-card-head strong{font:650 15px/1.35 system-ui;overflow-wrap:anywhere}
@@ -427,7 +428,7 @@ function previewStyle(document){
  #rvc .rvc-inline-page-tile{padding:8px;color:#17344c;background:white;border:1px solid #c8d9e3;border-radius:9px;min-width:0}
  #rvc .rvc-inline-media{padding:0;background:#091019;overflow:hidden}
  #rvc .rvc-inline-media :is(img,video){display:block;width:100%;max-height:300px;object-fit:contain}
- #rvc .rvc-inline-table{border-collapse:collapse;width:100%;table-layout:fixed;font:11px/1.45 system-ui}
+ #rvc .rvc-inline-checklist{display:grid;gap:1px;margin:7px 0 0;padding:0;list-style:none} #rvc .rvc-inline-checklist li{display:grid;gap:3px;padding:7px 0;border-top:1px solid #c8d8e1} #rvc .rvc-inline-checklist strong{font-size:12px;margin:0} #rvc .rvc-inline-checklist p{font-size:12px;margin:0} #rvc .rvc-inline-checkpoints{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px} #rvc .rvc-inline-checkpoint{display:grid;gap:4px;min-width:0;padding:8px;border-radius:12px;border:1px solid #a8cce133;background:#152333} #rvc .rvc-inline-checkpoint[data-state=ready]{border-color:#75c7ad55;background:#14312f} #rvc .rvc-inline-checkpoint[data-state=attention]{border-color:#edb87155} #rvc .rvc-inline-checkpoint strong{font-size:12px;overflow-wrap:anywhere} #rvc .rvc-inline-checkpoint small{font-size:11px;color:#b1c9dc} #rvc .rvc-inline-checkpoint svg{width:19px;height:19px;stroke:currentColor;fill:none} #rvc .rvc-inline-checkpoint[data-state=ready] svg{color:#8be0c1} #rvc .rvc-inline-checkpoint[data-state=attention] svg{color:#edbd89} #rvc .rvc-inline-table{border-collapse:collapse;width:100%;table-layout:fixed;font:11px/1.45 system-ui}
  #rvc .rvc-inline-table th,#rvc .rvc-inline-table td{padding:5px;overflow-wrap:anywhere;text-align:left;border:1px solid #c9dce7;vertical-align:top}
  #rvc .rvc-inline-table th{background:#d4e8f2;color:#173448}
  #rvc .rvc-inline-actions{display:flex;align-items:center;flex-wrap:wrap;gap:7px}
@@ -435,7 +436,7 @@ function previewStyle(document){
  #rvc .rvc-inline-actions a[data-secondary=true]{background:#162938;border-color:#a4cde326;color:#d0e4f3}
  #rvc .rvc-inline-actions .rvc-overview-icon{width:22px;height:22px;background:transparent}
  #rvc .rvc-inline-actions .rvc-overview-icon svg{width:17px;height:17px}
- @media(max-width:520px){#rvc .rvc-inline-card{padding:11px;gap:10px}#rvc .rvc-inline-preview{padding:9px}#rvc .rvc-inline-page-grid{grid-template-columns:minmax(0,1fr)}}
+ @media(min-width:900px){#rvc .rvc-inline-status{grid-template-columns:repeat(3,minmax(0,1fr));gap:4px} #rvc .rvc-inline-status .rvc-overview-row{display:grid;align-content:start;gap:7px} #rvc .rvc-inline-status .rvc-overview-row .rvc-overview-icon{width:28px;height:28px} #rvc .rvc-inline-status small{font-size:12px}} @media(max-width:520px){#rvc .rvc-inline-card{padding:11px;gap:10px}#rvc .rvc-inline-preview{padding:9px}#rvc .rvc-inline-page-grid{grid-template-columns:minmax(0,1fr)}}
  `;document.head.append(style);
 }
 export async function renderInlineFilePreview(host,href,reference,fetcher=fetch){
@@ -467,8 +468,14 @@ export async function renderInlineFilePreview(host,href,reference,fetcher=fetch)
    return true;
   }
   if(/^text\/csv/i.test(type)){
-   const rows=parseInlineCsv(raw);if(!rows)return false;const table=el('table',{className:'rvc-inline-table'}),width=Math.min(rows[0].length,4);
-   for(let i=0;i<Math.min(rows.length,4);i++){const tr=el('tr');for(const cell of rows[i].slice(0,width)){const v=i===0?labelHuman(cell):ownerVisualText(cell,55);tr.append(el(i?'td':'th',{textContent:v||'—'}));}table.append(tr);}
+   const rows=parseInlineCsv(raw);if(!rows)return false;
+   const keys=rows[0].map(x=>x.trim().toLowerCase().replace(/\s+/g,'_')),typeCol=keys.indexOf('deliverable_type'),checkCol=keys.indexOf('check');
+   if(typeCol>=0&&checkCol>=0&&typeCol!==checkCol){
+    const list=el('ul',{className:'rvc-inline-checklist'});for(const row of rows.slice(1,4)){const title=previewLine(row[typeCol],60),check=previewLine(row[checkCol],130);if(!title||!check)continue;const li=el('li');li.append(el('strong',{textContent:title}),el('p',{textContent:check}));list.append(li);}
+    if(list.children.length){host.replaceChildren(el('small',{textContent:'Acceptance checklist · sample of saved checks'}),list);return true;}
+   }
+   const table=el('table',{className:'rvc-inline-table'}),width=Math.min(rows[0].length,4);
+   for(let i=0;i<Math.min(rows.length,4);i++){const tr=el('tr');for(const cell of rows[i].slice(0,width)){const v=i===0?labelHuman(cell):previewLine(cell,70);tr.append(el(i?'td':'th',{textContent:v||'—'}));}table.append(tr);}
    host.replaceChildren(el('small',{textContent:'Read-only worksheet preview · sample of saved rows'}),table);return true;
   }
   let fence=false;const lines=[];for(const line of raw.split(/\r?\n/)){if(/^\s*\x60\x60\x60/.test(line)){fence=!fence;continue;}if(fence)continue;const clean=ownerVisualText(line.replace(/^\s*(?:#{1,6}|[-*])\s+/,'').replace(/\*\*([^*]+)\*\*/g,'$1'),150);if(clean)lines.push(clean);if(lines.length>=4)break;}
@@ -478,7 +485,11 @@ export async function renderInlineFilePreview(host,href,reference,fetcher=fetch)
 }
 export function mountOwnerStatusCards(host,reading,unavailable,links,mode='overview'){
  const doc=host.ownerDocument,el=(tag,attrs={})=>Object.assign(doc.createElement(tag),attrs);previewStyle(doc);
- const icons={file:'M6 3h8l4 4v14H6zM14 3v5h4M9 13h6M9 16h6',work:'M4 7h16v13H4zM8 7V4h8v3M9 13l2 2 4-4',folder:'M3 7h7l2 3h9v10H3z',network:'M12 2v5m0 10v5M2 12h5m10 0h5M5 5l3 3m8 8 3 3M19 5l-3 3m-8 8-3 3',play:'M5 3h14v18H5zM10 9l5 3-5 3z',download:'M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4',check:'M4 12l5 5L20 6'};
+ const log=host.closest('#rvc-log'),message=host.closest('.rvc-msg'),following=!!(log&&message===log.lastElementChild&&log.scrollHeight-log.scrollTop-log.clientHeight<=96);
+ let scrollApplied=null;
+ const reveal=()=>{if(!following)return;doc.defaultView?.requestAnimationFrame(()=>{if(!message.isConnected||message!==log.lastElementChild||scrollApplied!==null&&Math.abs(log.scrollTop-scrollApplied)>28)return;const top=log.scrollTop+message.getBoundingClientRect().top-log.getBoundingClientRect().top-10;log.scrollTop=message.getBoundingClientRect().height>log.clientHeight-24?Math.max(0,top):log.scrollHeight;scrollApplied=log.scrollTop;});};
+
+ const icons={file:'M6 3h8l4 4v14H6zM14 3v5h4M9 13h6M9 16h6',work:'M4 7h16v13H4zM8 7V4h8v3M9 13l2 2 4-4',folder:'M3 7h7l2 3h9v10H3z',network:'M12 2v5m0 10v5M2 12h5m10 0h5M5 5l3 3m8 8 3 3M19 5l-3 3m-8 8-3 3',play:'M5 3h14v18H5zM10 9l5 3-5 3z',download:'M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4',check:'M4 12l5 5L20 6',attention:'M12 4v12m0 3v1',clock:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18m0 4v5l3 2'};
  const icon=kind=>{const svg=doc.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');const p=doc.createElementNS(svg.namespaceURI,'path');p.setAttribute('d',icons[kind]||icons.file);svg.append(p);return svg};
  const mark=(kind)=>{const x=el('span',{className:'rvc-overview-icon'});x.append(icon(kind));return x};
  const box=el('section',{className:'rvc-owner-overview rvc-owner-inline'}),top=el('div',{className:'rvc-inline-top'}),logo=el('span',{className:'rw-mark'}),identity=el('div');logo.setAttribute('aria-hidden','true');identity.append(el('strong',{textContent:'ROVOR'}),el('small',{textContent:mode==='overview'?'Workspace update · verified records':'Saved work · private'}));top.append(logo,identity);box.append(top);
@@ -493,9 +504,13 @@ export function mountOwnerStatusCards(host,reading,unavailable,links,mode='overv
   row('work','Workforce',stopped?'Paused · STOP is active':unknown||unavailable?'Current status not confirmed':waiting?'Waiting for pickup':idle?'Idle · no assignments running':active?'Work in flight · outcome may be pending':'Current assignment status not confirmed');
   const focus=/(?:^|\n)(?:High priority|Open project) · ([^\n·]+)(?: ·|$)/.exec(raw)||/(?:^|\n)(?:Priority project|Project): ([^\n]+?)(?: — \d+ of \d+ milestones complete)?\.(?:\n|$)/.exec(raw);
   if(focus)row('folder','Priority project',ownerVisualText(focus[1],110)||'Project available');
+  const checkpointLine=/^Project checkpoints: (Planning files — (?:ready|needs internal work|in progress|waiting|being checked)); (Animation handoff — (?:ready|needs internal work|in progress|waiting|being checked)); (Delivery checklist — (?:ready|needs internal work|in progress|waiting|being checked))\.$/m.exec(raw);
+  const checkpoints=checkpointLine?el('div',{className:'rvc-inline-checkpoints'}):null;
+  if(checkpoints){for(const entry of checkpointLine.slice(1)){const [title,state]=entry.split(' — '),kind=state==='ready'?'ready':state==='needs internal work'?'attention':'waiting',chip=el('div',{className:'rvc-inline-checkpoint'});chip.dataset.state=kind;chip.append(icon(kind==='ready'?'check':kind==='attention'?'attention':'clock'),el('strong',{textContent:title}),el('small',{textContent:state==='ready'?'Ready':state==='needs internal work'?'Needs internal work':state==='in progress'?'In progress':state==='being checked'?'Being checked':'Waiting'}));checkpoints.append(chip);}}
+
   const providers=/(?:^|\n)(\d+) providers? available for chat(?:; (\d+) additional for employee work)?/i.exec(raw);
   row('network','AI connections',providers?(+providers[1]>0?(+providers[2]>0?'Chat and workforce available':'Chat available'):+providers[2]>0?'Workforce available':'No chat route confirmed'):'Availability not confirmed');
-  box.append(rows);
+  box.append(rows);if(checkpoints)box.append(checkpoints);
  }else if(!groups.size){box.append(el('p',{className:'rvc-inline-lead',textContent:ownerVisualText(raw,200)||'No verified saved file was returned.'}));}
  const action=(href,label,kind,secondary=false)=>{
   const elA=el('a',{className:'rvc-copy rvc-overview-action',href});elA.dataset.icon=kind;if(secondary)elA.dataset.secondary='true';elA.append(mark(kind),el('span',{textContent:label}));return elA;
@@ -513,7 +528,7 @@ export function mountOwnerStatusCards(host,reading,unavailable,links,mode='overv
    }else{const img=el('img',{alt:title,src:preview.href,loading:'lazy'});img.onerror=()=>{image.hidden=true;};image.append(img);}
   }else{
    image.append(el('small',{textContent:'Loading verified file preview…'}));
-   void renderInlineFilePreview(image,uri,r).then(ok=>{if(!ok&&image.isConnected)image.replaceChildren(el('small',{textContent:'The saved file is available; an inline preview could not be confirmed.'}));});
+   void renderInlineFilePreview(image,uri,r).then(ok=>{if(!ok&&image.isConnected)image.replaceChildren(el('small',{textContent:'The saved file is available; an inline preview could not be confirmed.'}));reveal();});
   }
   const dl=inlineReference(primary.href)?.operation!=='preview';
   if(dl){const a=action(primary.href,mode==='overview'?'Download file':ownerVisualText(primary.label,100)||'Download file','download');a.download='';actions.append(a);}
@@ -523,7 +538,7 @@ export function mountOwnerStatusCards(host,reading,unavailable,links,mode='overv
  }
  if(groups.size){box.append(files);}
  else if(mode==='overview'&&nav.length){const wrap=el('div',{className:'rvc-inline-actions'});const l=nav.find(x=>x.href==='/#workspace=files')||nav[0];wrap.append(action(l.href,'Browse saved work','folder',true));box.append(wrap);}
- host.append(box);
+ host.append(box);reveal();
 }
 // Static local visual reply presentation. No scripts, external references or storage writes.
   const svgElements=new Set('svg g path circle ellipse rect line polyline polygon text tspan title desc'.split(' '));

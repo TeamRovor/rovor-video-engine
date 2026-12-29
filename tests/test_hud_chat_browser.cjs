@@ -25,6 +25,7 @@ const artIndexId='11111111-1111-4111-8111-111111111111';
 let conceptEnabled=false,conceptSubmits=0;const manualConceptPending=new Map();
 let hostedFileDecisionFixture=false;
 let inlineOverviewFixture=false;
+const inlineChecklistId='d'.repeat(32),inlineChecklist='check_id,deliverable_type,check,expected_from_approved_brief\nQC-01,Video,Play the complete export and confirm audio clarity,\nQC-02,Animation,Inspect motion and timing,\nQC-03,Website,Check every visible link,\n',inlineChecklistSha=createHash('sha256').update(inlineChecklist).digest('hex');
 const inlinePageId='c'.repeat(32),inlinePage='<html><head><title>Creative delivery status</title></head><body><main><h1>Creative delivery status</h1><p>Actual saved project fields.</p><section><h2>Project scope</h2><div contenteditable="true" aria-label="Approved scope">Pending</div></section><section><h2>Next milestones</h2><div contenteditable="true" aria-label="Next milestone">Pending</div></section></main></body></html>',inlinePageSha=createHash('sha256').update(inlinePage).digest('hex');
 let draftRejectSeen=false,pythonDirectCalls=0,pythonDirectBody=null,pythonDirectReady=false,pythonDirectReads=0;
  let routeCatalogStale=false,privateReadFailure=false,usageRefreshes=0,usageRefreshAt=0,providerPauseAt=null,providerPauseWrites=0,ownerSessionValid=true,ownerSessionDelay=0,ownerSessionReads=0,workforceStatusReads=0,runtimeRss=41943040,hostedUsageReads=0,usageRemaining=16;
@@ -282,6 +283,7 @@ async function main(){
     }
     if(route==='/api/hud/projects'){
       const q=new URL(req.url,'http://127.0.0.1').searchParams,id=q.get('id'),source='private_d1_project_library';
+      if(inlineOverviewFixture==='checklist'&&req.method==='GET'&&!id){const project=fixtureProjects.get('7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1')[0];return respond(res,{source,observed_at:Date.now(),capacity:100,items:[project],creative_progress:{project_id:project.id,revision:project.revision,actions:[{action:'creative-templates',state:'verified'},{action:'creative-animation',state:'verified'},{action:'creative-commercial',state:'blocked'}]}});}
       if(req.method==='POST'){
         let raw='';for await(const part of req)raw+=part.toString();const b=JSON.parse(raw),prev=fixtureProjects.get(b.id)||[];
         if(b.base_revision!==prev.length)return respond(res,{error:'project_revision_conflict'},409);
@@ -297,6 +299,7 @@ async function main(){
     if(route==='/api/hud/workforce/artifacts'){
       const params=new URL(req.url,'http://127.0.0.1').searchParams,q=(params.get('q')||'').trim(),cursor=params.get('before_id'),view=params.get('view');
       if(q==='motion clip'&&view==='ready')return respond(res,{source:'private_d1_artifact_index',observed_at:Date.now(),query:q,view,items:[{id:'a'.repeat(32),title:'Original Blender product motion clip',employee:'Creative Studio',human_review:'not_recorded',finished_at:fileStamp,output_sha256:'b'.repeat(64),bytes:85000,artifact_type:'blender_archive'}],next:null});
+      if(inlineOverviewFixture==='checklist'&&view==='ready'&&!q)return respond(res,{source:'private_d1_artifact_index',observed_at:Date.now(),query:q,view,items:[{id:inlineChecklistId,title:'Creative delivery acceptance checklist',employee:'Creative Studio',human_review:'not_recorded',finished_at:Date.now()-500,output_sha256:inlineChecklistSha,bytes:Buffer.byteLength(inlineChecklist),artifact_type:'recovered_csv'}],next:null});
       if(inlineOverviewFixture&&view==='ready'&&!q)return respond(res,{source:'private_d1_artifact_index',observed_at:Date.now(),query:q,view,items:[{id:inlinePageId,title:'Creative delivery status page',employee:'Creative Studio',human_review:'not_recorded',finished_at:Date.now()-500,output_sha256:inlinePageSha,bytes:Buffer.byteLength(inlinePage),artifact_type:'recovered_html'}],next:null});
       const all=[{id:'gc-timeline-draft',title:'Review a scoped change',employee:'Mike',human_review:'not_recorded',finished_at:fileStamp,output_sha256:fileDigest,bytes:Buffer.byteLength(fixtureFile)},
        ...Array.from({length:24},(_,i)=>({id:'gc-older-'+String(i).padStart(2,'0'),title:'Older project '+i,employee:'Gale',human_review:'passed',finished_at:fileStamp-(i+1)*1000,output_sha256:fileDigest,bytes:Buffer.byteLength(fixtureFile)}))]
@@ -305,6 +308,7 @@ async function main(){
       return respond(res,{source:'private_d1_artifact_index',observed_at:Date.now(),query:q,...(view?{view}:{}),items,next:start+24<all.length?{before_at:last.finished_at,before_id:last.id}:null});
     }
     if(route==='/api/hud/tools/terminal-preview/'+'a'.repeat(32)+'/'+'b'.repeat(64)&&new URL(req.url,'http://127.0.0.1').searchParams.get('poster')==='1'){res.writeHead(200,{'Content-Type':'image/jpeg'});return res.end(fixtureJpeg);}
+    if(route==='/api/hud/tools/recovered-file/'+inlineChecklistId+'/'+inlineChecklistSha){res.writeHead(200,{'Content-Type':'text/csv; charset=utf-8','X-ROVOR-Artifact-SHA256':inlineChecklistSha});return res.end(inlineChecklist);}
     if(route==='/api/hud/tools/recovered-preview/'+inlinePageId+'/'+inlinePageSha){res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','X-ROVOR-Artifact-SHA256':inlinePageSha});return res.end(inlinePage);}
     if(route==='/api/hud/workforce/artifact/gc-timeline-draft/'+fileDigest){res.writeHead(200,{'Content-Type':'text/plain; charset=utf-8','X-ROVOR-Output-SHA256':fileDigest});return res.end(fixtureFile);}
     if(route==='/api/hud/owner/canonical-assignments'){
@@ -2408,6 +2412,10 @@ async function main(){
   await memoryCommand('What do we got');
   await waitFor(()=>evaluate('const n=[...document.querySelectorAll("#rvc-log .rvc-bot")].at(-1),p=n?.querySelector(".rvc-inline-preview");return p?.textContent.includes("Project scope")&&p.textContent.includes("Approved scope: Pending")&&n.querySelector(".rvc-inline-card")&&![...n.querySelectorAll("a")].some(a=>a.textContent==="Open projects"||a.textContent==="Open Files")'),'real saved page content is shown inside conversation without forced navigation');
   assert.equal(submits,beforeInlineStatus,'inline project status never consumes AI inference');
+  inlineOverviewFixture='checklist';await waitFor(()=>evaluate('return !document.querySelector("#rvc form button[type=submit]").disabled'),'checklist composer ready');
+  await memoryCommand('What do we got');
+  await waitFor(()=>evaluate('const n=[...document.querySelectorAll("#rvc-log .rvc-bot")].at(-1),p=n?.querySelector(".rvc-inline-checklist"),c=n?.querySelectorAll(".rvc-inline-checkpoint");return p?.textContent.includes("Play the complete export and confirm audio clarity")&&!p.textContent.includes("QC-01")&&c?.length===3&&n.querySelectorAll(".rvc-inline-checkpoint[data-state=ready]").length===2&&n.querySelector(".rvc-inline-checkpoint[data-state=attention]").textContent.includes("Delivery checklist")'),'verified project checkpoints and actual checklist are human-readable inside chat');
+  assert.equal(submits,beforeInlineStatus,'visual project checkpoints and saved checklist do not consume inference');
   console.log('PASS Ask ROVOR responsive Chromium: iPhone, iPad portrait/landscape, Mac/Windows desktop.');
   console.log('PASS model discovery, nine historical provider slots, keyboard-safe font sizing, receipts and history.');
   console.log('All model responses were mocked; real iOS Safari and private Mac inference remain unverified.');
