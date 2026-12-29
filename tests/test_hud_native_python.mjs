@@ -1684,6 +1684,11 @@ test('client handoff checkpoint verifies two exact source files and independent 
  const detail=(await readProjects(s.env.DB,new URLSearchParams({id:client}),lastAt+14)).body;assert.deepEqual(detail.media_workbook,compiled.ref);
  const delivery=await projectDeliveryPacket(s.env.DB,client,3,lastAt+14,false);assert.equal(delivery.status,200);
  const verifiedWorkbook=verifyProjectPacket(Buffer.from(await delivery.arrayBuffer()),detail);assert.equal(verifiedWorkbook.client_media_workbook_verified,true);
+ const {readWorkerContinuity}=await import('../integrations/hud-cloud/hosted-runtime-evidence.mjs');
+ s.db.prepare('INSERT OR IGNORE INTO hud_hosted_worker_heartbeat_minutes(minute,observed_at) VALUES(?,?)').run(Math.floor(NOW/60000),NOW);
+ const live=(await readWorkerContinuity(s.env.DB,lastAt+14)).body;
+ assert.equal(live.free_receipts,8);assert.equal(live.independent_approvals,3);assert.equal(live.last_free_receipt_at,lastAt+13);assert.equal(live.last_independent_approval_at,lastAt+13);
+
  // Explicit text cells never interpret a supplied formula or wrong worksheet.
  const fixtureInputs=[{key:'manifest',text:recoveredTemplate(manifest).text},{key:'qc',text:recoveredTemplate(qc).text},{key:'crosswalk',text:crossText},{key:'change',text:changeControl},{key:'rights',text:rights}];
  assert.deepEqual(Buffer.from(buildClientMediaWorkbook(fixtureInputs)),Buffer.from(compiled.bytes));

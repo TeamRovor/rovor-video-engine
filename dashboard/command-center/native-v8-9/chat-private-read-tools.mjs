@@ -767,9 +767,14 @@ export async function readGroundedWorkspace(intent,fetcher=fetch,now=null,provid
           const duration=ms=>ms<3600000?Math.floor(ms/60000)+' min':(Math.floor(ms/3600000))+' hr '+Math.floor(ms%3600000/60000)+' min';
           const opening=d.enabled?(d.worker_online?'Walter’s cloud worker is responding.':'The worker’s latest contact is stale.'):'The workforce is paused.';
           const proof=d.verified_24h_contact?'The past 24 hours have continuous cloud-contact and scheduler evidence.':'The 24-hour continuity check is not yet fully verified ('+duration(d.tracked_ms)+' tracked).';
-          const gap=Math.max(d.largest_worker_gap_ms,d.largest_scheduler_gap_ms)>600000?' Largest observed gap: '+duration(Math.max(d.largest_worker_gap_ms,d.largest_scheduler_gap_ms))+'.':'';
-          const work=d.independent_approvals?'Walter recorded '+d.independent_approvals+' independent approval'+(d.independent_approvals===1?'':'s')+'.':'No independently approved work is recorded in this observation window yet.';
-          const state=d.running?d.running+' assignment'+(d.running===1?' is':'s are')+' running.':d.queued?d.queued+' assignment'+(d.queued===1?' is':'s are')+' queued.':'No assignment is confirmed running.';
+          const gap=(d.largest_worker_gap_ms>180000?' Worker contact gap: '+duration(d.largest_worker_gap_ms)+'.':'')+(d.largest_scheduler_gap_ms>600000?' Scheduler gap: '+duration(d.largest_scheduler_gap_ms)+'.':'');
+          const timeValid=value=>Number.isSafeInteger(value)&&value>0&&value<=d.observed_at&&d.observed_at-value<=d.tracked_ms;
+          const recency=value=>d.observed_at-value<60000?'less than a minute ago':duration(d.observed_at-value)+' ago';
+          const lastApproval=timeValid(d.last_independent_approval_at)?' Most recent independent approval: '+recency(d.last_independent_approval_at)+'.':'';
+          const lastReceipt=timeValid(d.last_free_receipt_at)?' Most recent free model result: '+recency(d.last_free_receipt_at)+'.':'';
+
+          const work=d.independent_approvals?'Walter recorded '+d.independent_approvals+' independent approval'+(d.independent_approvals===1?'':'s')+'.'+lastApproval:'No independently approved work is recorded in this observation window yet.'+lastReceipt;
+          const state=d.running?d.running+' assignment'+(d.running===1?' is':'s are')+' running.':d.queued?d.queued+' assignment'+(d.queued===1?' is':'s are')+' queued.':d.uncertain?'An earlier assignment is still being reconciled; no new result is confirmed.':'No assignment is confirmed running.';
           return {text:[opening,proof+gap,work,state,'The Mac is not required. Contact alone does not prove productive work.'].join(' ')};
         }
         if(kind==='workforce'||kind==='projects'){

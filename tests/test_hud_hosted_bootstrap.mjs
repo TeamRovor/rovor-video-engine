@@ -634,7 +634,7 @@ test('Walter continuity reports observed coverage, real gaps, and no fabricated 
  const tick=f.sqlite.prepare("INSERT INTO hud_cloud_workforce_native_ticks(id,scheduled_at,started_at,finished_at,result_state,http_status,dispatch_reported,inference_completed) VALUES(?,?,?,?,'hosted_worker_managed',200,0,0)");
  for(let at=NOW;at<=end;at+=300000)tick.run('tick-'+at,at,at,at);
  const full=(await readWorkerContinuity(f.DB,end)).body;
- assert.equal(full.verified_24h_contact,true);assert.equal(full.observed_minutes,1441);assert.equal(full.independent_approvals,0);assert.equal(full.free_receipts,0);
+ assert.equal(full.verified_24h_contact,true);assert.equal(full.observed_minutes,1441);assert.equal(full.independent_approvals,0);assert.equal(full.free_receipts,0);assert.equal(full.last_free_receipt_at,null);assert.equal(full.last_independent_approval_at,null);
  f.sqlite.prepare('DELETE FROM hud_hosted_worker_heartbeat_minutes WHERE observed_at BETWEEN ? AND ?').run(NOW+600000,NOW+960000);
  const gap=(await readWorkerContinuity(f.DB,end)).body;assert.equal(gap.verified_24h_contact,false);assert(gap.largest_worker_gap_ms>180000);
 });

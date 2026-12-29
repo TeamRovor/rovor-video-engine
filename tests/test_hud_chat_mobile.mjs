@@ -1804,5 +1804,12 @@ test('asking Walter about 24-hour continuity reads actual private evidence, neve
  const now=Date.now(),calls=[],fixture={source:'private_worker_continuity',observed_at:now,tracked_ms:180000,observed_minutes:4,worker_online:true,largest_worker_gap_ms:60000,scheduler_checks:1,largest_scheduler_gap_ms:180000,verified_24h_contact:false,free_receipts:0,independent_approvals:0,independent_revisions:0,enabled:true,queued:0,running:0,uncertain:0,mac_required:false};
  const read=await privateReadTools.readGroundedWorkspace({kind:'continuity'},async path=>{calls.push(path);return Response.json(fixture)},now);
  assert.deepEqual(calls,['/api/hud/workforce/continuity']);assert.match(read.text,/not yet fully verified/);assert.match(read.text,/No independently approved work/);assert.match(read.text,/Mac is not required/);
+ const recent=await privateReadTools.readGroundedWorkspace({kind:'continuity'},async()=>Response.json({...fixture,independent_approvals:1,last_independent_approval_at:now-120000,free_receipts:2,last_free_receipt_at:now-120000}),now);
+ assert.match(recent.text,/Most recent independent approval: 2 min ago/);
+ const unreviewed=await privateReadTools.readGroundedWorkspace({kind:'continuity'},async()=>Response.json({...fixture,free_receipts:1,last_free_receipt_at:now-60000,uncertain:1}),now);
+ assert.match(unreviewed.text,/Most recent free model result: 1 min ago/);assert.match(unreviewed.text,/earlier assignment is still being reconciled/);
+ const invented=await privateReadTools.readGroundedWorkspace({kind:'continuity'},async()=>Response.json({...fixture,independent_approvals:1,last_independent_approval_at:now+1000}),now);
+ assert.doesNotMatch(invented.text,/Most recent independent approval/);
+ const gap=await privateReadTools.readGroundedWorkspace({kind:'continuity'},async()=>Response.json({...fixture,tracked_ms:600000,largest_worker_gap_ms:240000,largest_scheduler_gap_ms:300000}),now);assert.match(gap.text,/Worker contact gap: 4 min/);assert.doesNotMatch(gap.text,/Scheduler gap/);
  const unavailable=await privateReadTools.readGroundedWorkspace({kind:'continuity'},async()=>Response.json({...fixture,source:'fake'}),now);assert.equal(unavailable.unavailable,true);
 });
