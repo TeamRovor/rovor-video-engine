@@ -237,8 +237,31 @@ async function resolvedGap(env,wc,project,revision,series,now){
 // A verified failed correction closes only this gap's automatic retry,
 // never the objective or proof. It is not an accepted anchor. A different
 // canonical accepted source may authorize an independent missing handoff.
+// A definitively failed, already authorized correction is also exhausted.
+// Never replay it or treat it as evidence. An unused independent accepted
+// canonical source may authorize a different missing gap instead.
+async function failedCorrectionGap(db,wc,project,revision,series){
+ const r=await db.prepare(
+  "SELECT j.title,j.prompt,w.output review_output,w.output_sha256 review_sha,w.error_code verdict "+
+  "FROM hud_cloud_workforce_jobs j JOIN hud_supervisor_reviews sr ON sr.parent_job_id=j.id AND sr.parent_output_sha256=j.output_sha256 "+
+  "JOIN hud_cloud_workforce_jobs w ON w.id=sr.reviewer_id "+
+  "JOIN hud_supervisor_corrections sc ON sc.reviewer_id=sr.reviewer_id AND sc.review_sha256=w.output_sha256 "+
+  "JOIN hud_cloud_workforce_jobs cj ON cj.id=sc.job_id "+
+  "WHERE j.id=? AND sr.project_id=? AND sr.project_revision=? AND sr.series_approved_at=? "+
+  "AND sc.project_id=sr.project_id AND sc.project_revision=sr.project_revision AND sc.series_approved_at=sr.series_approved_at "+
+  "AND "+supervisorReviewProofSql('sr')+" AND "+supervisorRequiresCorrectionSql('sr','w')+" "+
+  "AND cj.state='failed' AND cj.error_code='chat_upstream_failed' AND cj.output IS NULL AND cj.output_sha256 IS NULL AND cj.human_review='not_recorded' "+
+  "AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u WHERE u.job_id=cj.id) "+
+  "AND NOT EXISTS(SELECT 1 FROM hud_native_python_requests n JOIN hud_native_python_effective_attempts x ON x.id=n.id WHERE n.job_id=cj.id) "+
+  "AND NOT EXISTS(SELECT 1 FROM hud_supervisor_reviews newer WHERE newer.parent_job_id=cj.id)"
+ ).bind(wc.job_id,project,revision,series).first();
+ if(!r||!HASH.test(r.review_sha||'')||typeof r.review_output!=='string'||await sha(r.review_output)!==r.review_sha||walterVerdict(r.review_output)!==r.verdict)return null;
+ const brief=parseNativePythonPrompt(r.prompt)?.brief;
+ return creativeGaps.find(x=>r.title==='Walter: '+x.title||typeof brief==='string'&&brief.includes('Build the '+x.title+'.'))?.title||null;
+}
 async function exhaustedRejectedGap(env,wc,project,revision,series,now){
  const db=env.DB;
+ const failed=await failedCorrectionGap(db,wc,project,revision,series);if(failed)return failed;
  const r=await db.prepare(`SELECT j.title,j.prompt,w.output review_output,w.output_sha256 review_sha,w.error_code verdict,
   cw.output correction_review_output,cw.output_sha256 correction_review_sha,cw.error_code correction_verdict,
   n.id native_id,cj.id correction_job_id,x.artifact_sha256

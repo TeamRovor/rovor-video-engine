@@ -1716,7 +1716,16 @@ test('autonomy live status never claims unconfirmed work and shows the real queu
  const id='a'.repeat(32),sha='b'.repeat(64),job_id='gc-native-python-'+id;
  const complete={...data,items:[{id:job_id,employee:'Saul',title:'Create actual editable original social study',state:'needs_review'}],objective_replenishment:{last_assignment:{job_id,state:'needs_review',queued_at:now-2000,positive_zero_cost_receipt:true,artifact_state:'complete',artifact_verified:true,artifact_type:'svg',artifact_sha256:sha,artifact_bytes:872}}};
  const file=liveAutonomyReading(complete,now);assert.equal(file.state,'complete');assert.match(file.detail,/Saul · original social study/);assert.equal(file.result.links[0].href,'/api/hud/tools/python-file/'+id+'/'+sha);
+ const truncated={...complete,items:[],objective_replenishment:{last_assignment:{...complete.objective_replenishment.last_assignment,display_employee:'Saul',display_title:'Create actual editable original social study'}}};assert.equal(liveAutonomyReading(truncated,now).result.links[0].href,file.result.links[0].href);
+ const old={...truncated,objective_replenishment:{last_assignment:{...truncated.objective_replenishment.last_assignment,queued_at:now-7200000}}};assert.equal(liveAutonomyReading(old,now).state,'complete');
  const failed={...complete,objective_replenishment:{last_assignment:{...complete.objective_replenishment.last_assignment,artifact_state:'failed',artifact_verified:false}}};assert.equal(liveAutonomyReading(failed,now).state,'attention');assert.equal(liveAutonomyReading(failed,now).result,undefined);
  const invalid={...complete,objective_replenishment:{last_assignment:{...complete.objective_replenishment.last_assignment,artifact_sha256:'not-verified'}}};assert.equal(liveAutonomyReading(invalid,now).result,undefined);
  assert.equal(liveAutonomyReading({...data,admission:{...data.admission,observed_at:now-90001}},now),null);
+});
+
+test('verified saved SVG preview omits only well-formed XML comments without changing downloaded source',async()=>{
+ const {stripSavedSvgComments}=await import('../dashboard/command-center/native-v8-9/ask-context.mjs');
+ const xml='<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"><!-- original editorial study --><rect width="10" height="10"/></svg>';
+ assert.equal(stripSavedSvgComments(xml),xml.replace('<!-- original editorial study -->',''));
+ for(const unsafe of ['<!DOCTYPE svg>','<!--invalid--comment-->','<!--open'])assert.equal(stripSavedSvgComments(unsafe),unsafe);
 });

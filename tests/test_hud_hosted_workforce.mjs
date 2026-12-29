@@ -1251,7 +1251,7 @@ test('only a newly accepted exact business receipt wakes existing scheduler, nev
  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage WHERE job_id=?').get(id).n,1);
 });
 
-test('Walter discovers exactly one real native continuation from accepted canonical artifact, then never repeats the same evidence',async()=>{
+for(const correctionOutcome of ['review_rejected','upstream_failed'])test('Walter discovers independent native continuation without repeating evidence: '+correctionOutcome,async()=>{
  const {NATIVE_PYTHON_FORMAT,PYTHON_SANDBOX_FORMAT,PYTHON_IMAGE}=await import('../integrations/hud-cloud/native-python-tools.mjs');
  const {claimNativePython,finishNativePython,readNativePython}=await import('../integrations/hud-cloud/native-python.mjs');
  const {maintainSupervisorReviews}=await import('../integrations/hud-cloud/supervisor.mjs');
@@ -1283,6 +1283,8 @@ test('Walter discovers exactly one real native continuation from accepted canoni
   assert.equal((await finishNativePython(f.env,{job_id:run.job_id,lease_token:run.lease_token,result:{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,job_id:run.job_id,code_sha256:run.code_sha256,artifact_type:'csv',state:'complete',bytes:artifact.length,sha256:H(artifact),content_b64:artifact.toString('base64')}},base+4)).body.accepted,true);
  };
  await finishArtifact(source,NOW,'canonical-source');
+ const display=(await objectiveWorkStatus(f.DB,NOW+4)).last_assignment;
+ assert.equal(display.display_employee,'Gus');assert.equal(display.display_title,packet.title);assert.equal(display.artifact_verified,true);assert.equal(display.artifact_sha256,H(file));
  // Completion alone does not authorize new work. An actual different-provider
  // Walter acceptance must bind the source artifact, not an owner review flag.
  assert.equal((await maintainObjectiveWork(f.env,NOW+5,24,send)).state,'already_attempted');
@@ -1366,8 +1368,16 @@ test('Walter discovers exactly one real native continuation from accepted canoni
  const rightsReview=await reviewAgainst(rightsJob,NOW+39,'ESCALATE\nMissing the rights evidence register.','rights-rejection');
  assert.equal((await maintainSupervisorReviews(f.env,NOW+43)).state,'correction_queued');
  const rightsCorrection=d.prepare('SELECT j.* FROM hud_supervisor_corrections c JOIN hud_cloud_workforce_jobs j ON j.id=c.job_id WHERE c.reviewer_id=?').get(rightsReview);
- await finishArtifact(rightsCorrection,NOW+44,'rights-correction',file);
- await reviewAgainst(rightsCorrection,NOW+49,'ESCALATE\nRights evidence still incomplete.','rights-rejected-correction');
+ if(correctionOutcome==='review_rejected'){
+  await finishArtifact(rightsCorrection,NOW+44,'rights-correction',file);
+  await reviewAgainst(rightsCorrection,NOW+49,'ESCALATE\nRights evidence still incomplete.','rights-rejected-correction');
+ }else{
+  const lease=(await claimObjective(f.env,{proofs:[proof(rule,NOW+44)],native_tool_contract:'rovor.native_tool_call.v1',native_python_contract:NATIVE_PYTHON_FORMAT,native_python_image:PYTHON_IMAGE},NOW+44)).body.job;assert.equal(lease?.id,rightsCorrection.id);
+  assert.equal((await authorizeObjective(f.env,{job_id:lease.id,lease_token:lease.lease_token,proof:proof(rule,NOW+44)},NOW+45)).body.authorized,true);
+  const failed=await finishObjective(f.env,{job_id:lease.id,lease_token:lease.lease_token,state:'failed',error:'chat_upstream_failed'},NOW+46);assert.equal(failed.body.accepted,true);
+  assert.equal(d.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(rightsCorrection.id).state,'failed');
+  assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage WHERE job_id=?').get(rightsCorrection.id).n,0);
+ }
  // Earlier owner-requested interchange work failed definitively and has a
  // generic native title. It must not be repeated or leak the brief.
  const {nativePythonPrompt}=await import('../integrations/hud-cloud/native-python-tools.mjs');
@@ -1388,7 +1398,7 @@ test('Walter discovers exactly one real native continuation from accepted canoni
  assert(resumedGap);assert.equal(resumedGap.artifact_sha256,H(file));assert.match(resumedGap.prompt,/Moho and Blender connection readiness checklist/);
  assert.doesNotMatch(resumedGap.prompt,/Build the Asset provenance|Build the Moho and Blender interchange/);
  assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_walter_continuations').get().n,3);
- assert.equal(d.prepare('SELECT error_code FROM hud_cloud_workforce_jobs WHERE id=?').get('wr-'+rightsCorrection.id).error_code,'walter_escalated');
+ if(correctionOutcome==='review_rejected')assert.equal(d.prepare('SELECT error_code FROM hud_cloud_workforce_jobs WHERE id=?').get('wr-'+rightsCorrection.id).error_code,'walter_escalated');else assert.equal(d.prepare('SELECT error_code FROM hud_cloud_workforce_jobs WHERE id=?').get(rightsCorrection.id).error_code,'chat_upstream_failed');
  await control(f.DB,false,null,NOW+64);
  assert.equal((await maintainObjectiveWork(f.env,NOW+65,24,send)).state,'stopped');
  assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_walter_continuations').get().n,3);

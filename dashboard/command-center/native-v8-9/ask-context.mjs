@@ -445,6 +445,7 @@ function previewStyle(document){
  @media(min-width:900px){#rvc .rvc-inline-status{grid-template-columns:repeat(3,minmax(0,1fr));gap:4px} #rvc .rvc-inline-status .rvc-overview-row{display:grid;align-content:start;gap:7px} #rvc .rvc-inline-status .rvc-overview-row .rvc-overview-icon{width:28px;height:28px} #rvc .rvc-inline-status small{font-size:12px}} @media(max-width:520px){#rvc .rvc-inline-card{padding:11px;gap:10px}#rvc .rvc-inline-preview{padding:9px}#rvc .rvc-inline-page-grid{grid-template-columns:minmax(0,1fr)}}
  `;document.head.append(style);
 }
+export const stripSavedSvgComments=raw=>typeof raw==='string'?raw.replace(/<!--(?:[^-]|-(?!-))*-->/g,''):raw;
 export async function renderInlineFilePreview(host,href,reference,fetcher=fetch){
  const doc=host.ownerDocument,el=(tag,props={})=>Object.assign(doc.createElement(tag),props);
  const ordinary=inlineReference(href);
@@ -463,7 +464,8 @@ export async function renderInlineFilePreview(host,href,reference,fetcher=fetch)
   const raw=new TextDecoder('utf-8',{fatal:true}).decode(bytes);
   if(!host.isConnected)return false;
   if(/^image\/svg\+xml/i.test(type)){
-   const safe=safeVisualSource(raw);if(!safe)return false;
+   // Strip comments only from verified saved SVG previews.
+   const safe=safeVisualSource(stripSavedSvgComments(raw));if(!safe)return false;
    host.classList.add('rvc-inline-media');host.replaceChildren(el('img',{alt:'Actual saved visual',src:'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(safe)}));return true;
   }
   if(/^text\/html/i.test(type)){

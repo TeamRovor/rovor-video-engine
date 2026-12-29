@@ -271,7 +271,7 @@ export async function maintainObjectiveWork(env,now=Date.now(),backgroundLimit=H
 
 export async function objectiveWorkStatus(db,now=Date.now()){
  const clock=await db.prepare('SELECT observed_at,result_state FROM hud_project_objective_clock WHERE id=1').first();
- const row=await db.prepare(`SELECT a.job_id,a.objective,a.task_id,a.task_revision,a.queued_at,j.state,j.human_review,
+ const row=await db.prepare(`SELECT a.job_id,a.objective,a.task_id,a.task_revision,a.queued_at,j.state,j.human_review,j.employee,j.title,
   CASE WHEN j.state='needs_review' AND j.human_review<>'failed' AND length(j.output_sha256)=64 AND EXISTS(
    SELECT 1 FROM hud_hosted_workforce_usage u JOIN hud_hosted_workforce_claims c ON c.job_id=u.job_id
    WHERE u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.actual_model=j.actual_model
@@ -281,6 +281,7 @@ export async function objectiveWorkStatus(db,now=Date.now()){
  JOIN hud_project_assignment_links l ON l.job_id=a.job_id AND l.project_id=a.project_id ORDER BY a.queued_at DESC LIMIT 1`).first();
  const native=row&&/^gc-native-python-[a-f0-9]{32}$/.test(row.job_id);
  const valid=row&&GOALS.has(row.objective)&&(/^gc-objective-[a-f0-9]{40}$/.test(row.job_id)||native)&&/^[a-z0-9][a-z0-9-]{0,149}$/.test(row.task_id)&&REV.test(row.task_revision)&&safeTime(row.queued_at)&&['queued','running','uncertain','failed','needs_review'].includes(row.state)&&['not_recorded','passed','failed'].includes(row.human_review);
+ const display=valid&&native&&ARTIFACT_EMPLOYEES.has(row.employee)&&typeof row.title==='string'&&row.title.trim()===row.title&&row.title.length>2&&row.title.length<=180&&!secret.test(row.title)&&!/[{}<>\x00-\x1f\x7f]|[a-f0-9]{24,}|\b(?:password|credential|api key|private key|secret)\b/i.test(row.title)?{display_employee:row.employee,display_title:row.title}:{};
  let artifact=null;
  if(valid&&native){
   const id=row.job_id.slice('gc-native-python-'.length);
@@ -293,7 +294,7 @@ export async function objectiveWorkStatus(db,now=Date.now()){
   }catch{}
   artifact??={artifact_state:'unknown',artifact_verified:false};
  }
- return {last_check:clock&&safeTime(clock.observed_at)&&STATES.has(clock.result_state)?clock:null,last_assignment:valid?{job_id:row.job_id,objective:row.objective,task_id:row.task_id,task_revision:row.task_revision,queued_at:row.queued_at,state:row.state,human_review:row.human_review,positive_zero_cost_receipt:row.positive===1,...(artifact||{})}:null};
+ return {last_check:clock&&safeTime(clock.observed_at)&&STATES.has(clock.result_state)?clock:null,last_assignment:valid?{job_id:row.job_id,objective:row.objective,task_id:row.task_id,task_revision:row.task_revision,queued_at:row.queued_at,state:row.state,human_review:row.human_review,positive_zero_cost_receipt:row.positive===1,...display,...(artifact||{})}:null};
 }
 
 // On an explicit owner request, read the current reviewed task feed and
