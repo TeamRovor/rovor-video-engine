@@ -83,7 +83,7 @@ async function checkReviewedTemplates(env,now){
  AND ${supervisorReviewProofSql('sr')} AND NOT ${supervisorQualityFindingSql('sr')}
  ORDER BY sr.queued_at DESC LIMIT 10`).all();
  for(const row of results||[]){
-  const data=await parentContent(env,row,now),rule=row.artifact_type==='html'?clientHtmlQualityRule(row.canonical_task,parseNativePythonPrompt(row.canonical_prompt)?.brief,data):supervisorQualityRule(row.canonical_task,data);
+  const data=await parentContent(env,row,now),rule=row.artifact_type==='html'?clientHtmlQualityRule(row.canonical_task,parseNativePythonPrompt(row.canonical_prompt)?.brief,data):supervisorQualityRule(row.canonical_task,data,parseNativePythonPrompt(row.canonical_prompt)?.brief);
   if(rule)await db.prepare(`INSERT OR IGNORE INTO hud_supervisor_quality_findings(reviewer_id,artifact_sha256,rule,observed_at)
    SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM hud_supervisor_reviews sr WHERE sr.reviewer_id=? AND sr.artifact_sha256=? AND ${supervisorReviewProofSql('sr')})`)
   .bind(row.reviewer_id,row.artifact_sha256,rule,now,row.reviewer_id,row.artifact_sha256).run();

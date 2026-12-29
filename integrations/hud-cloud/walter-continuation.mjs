@@ -41,6 +41,8 @@ const proofMatch=`w.employee='Walter' AND w.task_id=sr.parent_job_id AND w.revis
 // output or owner prompt is copied into the next provider request.
 const textProjects="('a8c81b20-2dd6-4cf6-a839-881339d22901','1cefd927-4346-4b7e-8fe0-0c84b77a51a1')";
 const BUSINESS_PROJECT='a8c81b20-2dd6-4cf6-a839-881339d22901';
+const CLIENT_PROJECT='1cefd927-4346-4b7e-8fe0-0c84b77a51a1',CREATIVE_PROJECT='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1';
+const namedGapChain=project=>project===CREATIVE_PROJECT||project===CLIENT_PROJECT;
 const copyPackMissingSql=(project,except=null)=>`NOT EXISTS(SELECT 1 FROM hud_project_assignment_links dl JOIN hud_cloud_workforce_jobs dj ON dj.id=dl.job_id WHERE dl.project_id=${project} ${except?'AND dj.id<>'+except:''} AND (lower(dj.title) LIKE '%website content preparation pack%' OR lower(dj.title) LIKE '%copy deck%' OR lower(dj.title) LIKE '%website content map%'))`;
 const generatedBusinessAnchor="(q.task_id LIKE '"+PREFIX+"%' OR (q.task_id LIKE 'supervisor-correction-%' AND q.title LIKE 'Correct Walter: Source follow-through%'))";
 const guideAnchorTitleSql="(q.title LIKE 'Walter: Source follow-through · Website client onboarding guide%' OR q.title LIKE 'Correct Walter: Source follow-through · Website client onboarding guide%')";
@@ -64,16 +66,24 @@ const descendantOriginLinkSql=(origin,child)=>`(${origin}.job_id=${child} OR EXI
 // source is still linked to this active revision, independently accepted
 // and has exact positive zero-cost receipts. The already accepted child
 // has its own equally strict proof below. No root/source bytes reach a model.
-const businessDescendantRootSql=`(NOT ${generatedBusinessAnchor} OR wc.project_id NOT IN ${textProjects} OR EXISTS(
+// The client chain is only the independently accepted named change-control
+// register (or its accepted correction), with a still-valid canonical native
+// root. Source-follow-through text chains retain their existing proof.
+const clientNamedAnchor=`(wc.project_id='${CLIENT_PROJECT}' AND q.title IN ('Walter: Client change-control register','Correct Walter: Client change-control register') AND (q.task_id LIKE '${PREFIX}%' OR q.task_id LIKE 'supervisor-correction-%'))`;
+const businessDescendantRootSql=`(NOT ((${generatedBusinessAnchor} AND wc.project_id IN ${textProjects}) OR ${clientNamedAnchor}) OR EXISTS(
  SELECT 1 FROM hud_walter_continuations origin
  JOIN hud_project_objective_assignments oa ON oa.job_id=origin.anchor_job_id AND oa.project_id=origin.project_id AND oa.project_revision=origin.project_revision AND oa.series_approved_at=origin.series_approved_at
- JOIN hud_cloud_workforce_jobs root ON root.id=oa.job_id AND root.task_id=oa.task_id AND root.revision=oa.task_revision AND root.source_commit=oa.source_commit AND root.state='needs_review' AND root.human_review<>'failed' AND root.output_sha256=origin.artifact_sha256
+ JOIN hud_cloud_workforce_jobs root ON root.id=oa.job_id AND root.task_id=oa.task_id AND root.revision=oa.task_revision AND root.source_commit=oa.source_commit AND root.state='needs_review' AND root.human_review<>'failed'
  JOIN hud_project_assignment_links rootLink ON rootLink.project_id=origin.project_id AND rootLink.job_id=root.id
- JOIN hud_supervisor_reviews originReview ON originReview.reviewer_id=origin.reviewer_id AND originReview.parent_job_id=root.id AND originReview.parent_output_sha256=root.output_sha256 AND originReview.project_id=origin.project_id AND originReview.project_revision=origin.project_revision AND originReview.series_approved_at=origin.series_approved_at AND originReview.artifact_sha256 IS NULL
+ LEFT JOIN hud_native_python_requests rn ON rn.job_id=root.id AND rn.project_id=origin.project_id AND rn.project_revision=origin.project_revision AND rn.series_approved_at=origin.series_approved_at AND rn.artifact_type='csv'
+ LEFT JOIN hud_native_python_effective_attempts rx ON rx.id=rn.id AND rx.state='complete' AND rx.artifact_sha256=origin.artifact_sha256
+ JOIN hud_supervisor_reviews originReview ON originReview.reviewer_id=origin.reviewer_id AND originReview.parent_job_id=root.id AND originReview.parent_output_sha256=root.output_sha256 AND originReview.project_id=origin.project_id AND originReview.project_revision=origin.project_revision AND originReview.series_approved_at=origin.series_approved_at
  JOIN hud_cloud_workforce_jobs originVerdict ON originVerdict.id=originReview.reviewer_id AND originVerdict.output_sha256=origin.review_sha256 AND originVerdict.error_code='walter_accepted'
  JOIN hud_hosted_workforce_usage originUsage ON originUsage.job_id=root.id AND originUsage.output_sha256=root.output_sha256 AND originUsage.actual_model=root.actual_model AND originUsage.recorded_at=root.finished_at AND originUsage.provider=originReview.parent_provider AND originUsage.cost_usd=0 AND originUsage.tokens_input>0 AND originUsage.tokens_output>0
  JOIN hud_hosted_workforce_claims originClaim ON originClaim.job_id=root.id AND originClaim.provider=originUsage.provider AND originClaim.route=originUsage.requested_model AND originClaim.actual_model=originUsage.actual_model AND originClaim.authorized_at BETWEEN 1 AND originUsage.recorded_at
- WHERE ${descendantOriginLinkSql('origin','q.id')} AND origin.project_id=wc.project_id AND origin.project_revision=wc.project_revision AND origin.series_approved_at=wc.series_approved_at AND root.id LIKE 'gc-objective-%'
+ WHERE ${descendantOriginLinkSql('origin','q.id')} AND origin.project_id=wc.project_id AND origin.project_revision=wc.project_revision AND origin.series_approved_at=wc.series_approved_at
+ AND ((${clientNamedAnchor} AND root.id LIKE 'gc-native-python-%' AND root.task_id NOT LIKE '${PREFIX}%' AND rx.id IS NOT NULL AND originReview.artifact_sha256=rx.artifact_sha256)
+ OR (NOT ${clientNamedAnchor} AND root.id LIKE 'gc-objective-%' AND root.output_sha256=origin.artifact_sha256 AND originReview.artifact_sha256 IS NULL))
  AND ${supervisorReviewProofSql('originReview')} AND NOT ${supervisorQualityFindingSql('originReview')}))`;
 
 const sourceMatch=`(n.id IS NOT NULL AND n.project_id=wc.project_id AND n.project_revision=wc.project_revision AND n.series_approved_at=wc.series_approved_at AND x.state='complete' AND x.artifact_sha256=wc.artifact_sha256 AND sr.artifact_sha256=x.artifact_sha256
@@ -296,7 +306,7 @@ async function acceptedGap(env,job,project,revision,series,now){
  const csv=await file.text();if(supervisorQualityRule('walter-continuation-'+'0'.repeat(40),csv))return null;
  const header=csv.split(/\r?\n/,1)[0].split(',').map(x=>x.trim().replace(/^"([^"]*)"$/,'$1'));
  const topic=verifiedHandoffTopic(header);
- if(!topic||!creativeGaps.some(g=>g.title===topic))return null;
+ if(!topic||!projectGaps(project).some(g=>g.title===topic))return null;
  return {...r,topic};
 }
 async function resolvedGap(env,wc,project,revision,series,now){
@@ -333,7 +343,7 @@ async function failedCorrectionGap(db,wc,project,revision,series){
  ).bind(wc.job_id,project,revision,series).first();
  if(!r||!HASH.test(r.review_sha||'')||typeof r.review_output!=='string'||await sha(r.review_output)!==r.review_sha||walterVerdict(r.review_output)!==r.verdict)return null;
  const brief=parseNativePythonPrompt(r.prompt)?.brief;
- return creativeGaps.find(x=>r.title==='Walter: '+x.title||typeof brief==='string'&&brief.includes('Build the '+x.title+'.'))?.title||null;
+ return projectGaps(project).find(x=>r.title==='Walter: '+x.title||typeof brief==='string'&&brief.includes('Build the '+x.title+'.'))?.title||null;
 }
 async function exhaustedRejectedGap(env,wc,project,revision,series,now){
  const db=env.DB;
@@ -363,7 +373,7 @@ async function exhaustedRejectedGap(env,wc,project,revision,series,now){
  if(receipt.status!==200||v.state!=='complete'||v.inference_used!==true||v.cost_usd!==0||v.job_id!==r.correction_job_id||v.artifact_sha256!==r.artifact_sha256)return null;
  const file=await nativePythonFile(db,r.native_id,r.artifact_sha256,false,now);if(!file)return null;
  const brief=parseNativePythonPrompt(r.prompt)?.brief;
- const gap=creativeGaps.find(x=>r.title==='Walter: '+x.title||typeof brief==='string'&&brief.includes('Build the '+x.title+'.'));
+ const gap=projectGaps(project).find(x=>r.title==='Walter: '+x.title||typeof brief==='string'&&brief.includes('Build the '+x.title+'.'));
  return gap?.title||null;
 }
 
@@ -473,17 +483,16 @@ export async function walterContinuationCandidate(env,projects,candidates,verifi
  for(const [project,p] of active){
   if(await db.prepare(`SELECT 1 FROM hud_native_python_requests n JOIN hud_native_python_effective_attempts x ON x.id=n.id WHERE n.project_id=? AND n.project_revision=? AND x.state='uncertain' LIMIT 1`).bind(project,p.p.revision).first())continue;
   const e=await evidence(db,project,p.p.revision,candidates,verified),nativeAnchors=e.anchors.filter(a=>!a.job_id.startsWith('gc-objective-'));let a=nativeAnchors[0];if(!a)continue;
-  // For creative production only, an independently accepted, exact named
-  // handoff (including its accepted correction) can anchor the next distinct
-  // known gap. Other scopes retain one continuation per canonical source.
-  const creative=project==='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1';
+  // Independently accepted creative and client named handoffs can anchor a
+  // distinct next gap; no generic source repeat or invented customer data.
+  const chained=namedGapChain(project);
   const consumed=await db.prepare('SELECT 1 FROM hud_walter_continuations WHERE project_id=? AND project_revision=? AND anchor_job_id=? AND artifact_sha256=?').bind(project,p.p.revision,a.job_id,a.artifact_sha256).first();
-  if(consumed&&!creative){
+  if(consumed&&!chained){
    a=null;for(const alternate of nativeAnchors)if(!await db.prepare('SELECT 1 FROM hud_walter_continuations WHERE project_id=? AND project_revision=? AND anchor_job_id=? AND artifact_sha256=?').bind(project,p.p.revision,alternate.job_id,alternate.artifact_sha256).first()){a=alternate;break;}
    if(!a)continue;
   }
   let resolvedTitles=[];
-  if(creative){
+  if(chained){
    const {results}=await db.prepare("SELECT wc.job_id FROM hud_walter_continuations wc JOIN hud_cloud_workforce_jobs j ON j.id=wc.job_id WHERE wc.project_id=? AND wc.project_revision=? AND wc.series_approved_at=? AND j.title NOT LIKE 'Walter: Source follow-through%' ORDER BY wc.queued_at DESC LIMIT 12").bind(project,p.p.revision,series.approved_at).all();
    const resolved=[],rejected=[];
    for(const wc of results||[]){
@@ -511,7 +520,7 @@ export async function walterContinuationCandidate(env,projects,candidates,verifi
   }
   // Display actual existing file labels, not private data. A continuation
   // title identifies its source and prevents repeating the same delivery.
-  const previous=creative?[]:(await db.prepare(`SELECT j.title,n.id AS native_id,sr.artifact_sha256,CASE WHEN sr.reviewer_id IS NOT NULL AND w.error_code='walter_accepted' AND ${supervisorReviewProofSql('sr')} AND NOT ${supervisorQualityFindingSql('sr')} THEN 1 ELSE 0 END accepted FROM hud_walter_continuations wc JOIN hud_cloud_workforce_jobs j ON j.id=wc.job_id JOIN hud_native_python_requests n ON n.job_id=j.id LEFT JOIN hud_supervisor_reviews sr ON sr.parent_job_id=j.id LEFT JOIN hud_cloud_workforce_jobs w ON w.id=sr.reviewer_id WHERE wc.project_id=? AND wc.project_revision=? ORDER BY wc.queued_at DESC LIMIT 12`).bind(project,p.p.revision).all()).results||[];
+  const previous=chained?[]:(await db.prepare(`SELECT j.title,n.id AS native_id,sr.artifact_sha256,CASE WHEN sr.reviewer_id IS NOT NULL AND w.error_code='walter_accepted' AND ${supervisorReviewProofSql('sr')} AND NOT ${supervisorQualityFindingSql('sr')} THEN 1 ELSE 0 END accepted FROM hud_walter_continuations wc JOIN hud_cloud_workforce_jobs j ON j.id=wc.job_id JOIN hud_native_python_requests n ON n.job_id=j.id LEFT JOIN hud_supervisor_reviews sr ON sr.parent_job_id=j.id LEFT JOIN hud_cloud_workforce_jobs w ON w.id=sr.reviewer_id WHERE wc.project_id=? AND wc.project_revision=? ORDER BY wc.queued_at DESC LIMIT 12`).bind(project,p.p.revision).all()).results||[];
   if(previous.some(r=>r.accepted!==1))continue;
   const previousTitles=[...resolvedTitles];
   let priorMetadataValid=true;
@@ -586,5 +595,5 @@ export async function revalidateWalterContinuation(db,pending,verified,candidate
   const e=await evidence(db,row.project_id,row.project_revision,candidates,verified);
   return !!origin&&origin.root_id.startsWith('gc-objective-')&&!!currentRoot(origin,e.anchors);
  }
- return !!exact&&exact.job_id===row.anchor_job_id&&exact.sha===row.artifact_sha256||!exact&&row.project_id==='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1'&&await canonicalOrigin(db,row.anchor_job_id,row.project_id,row.project_revision,row.series_approved_at,verified);
+ return !!exact&&exact.job_id===row.anchor_job_id&&exact.sha===row.artifact_sha256||!exact&&namedGapChain(row.project_id)&&await canonicalOrigin(db,row.anchor_job_id,row.project_id,row.project_revision,row.series_approved_at,verified);
 }

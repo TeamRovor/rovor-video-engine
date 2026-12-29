@@ -22,6 +22,11 @@ function csv(text){
 // Match the authorized worksheet by its entire schema, including reordered
 // columns. Only a fixed label ever leaves this classifier, never a cell.
 const handoffs=[
+ {title:'Client change-control register',exact:true,columns:'change_request,requested_by,scope_impact,schedule_impact,cost_impact,decision,status,approved_by',
+  labels:['request logged','scope checked','schedule checked','estimate checked','decision recorded','handoff updated'],
+  pending:['requested_by','scope_impact','schedule_impact','cost_impact','decision','status','approved_by']},
+ {title:'Client asset release evidence register',exact:true,columns:'asset_role,source_reference,rights_evidence,approved_usage,restriction,check_action,status',
+  labels:['footage','image','logo','font','audio','illustration'],pending:['source_reference','rights_evidence','approved_usage','restriction','status'],action:'check_action'},
  {title:'Media relink and version integrity register',
   columns:'check_item,expected_reference,actual_reference,verification_method,status,corrective_action,verified_by',
   pending:['actual_reference','status','verified_by'],action:'verification_method'},
@@ -35,7 +40,7 @@ const handoffs=[
 ];
 const column=x=>x.trim().toLowerCase().replace(/[ -]+/g,'_');
 function handoffSchema(header){
- return handoffs.find(h=>h.columns.split(',').every(k=>header.includes(k)));
+ return handoffs.find(h=>h.exact?header.join(',')===h.columns:h.columns.split(',').every(k=>header.includes(k)));
 }
 export function verifiedHandoffTopic(header){
  return handoffSchema(header.map(column))?.title||null;
@@ -112,7 +117,7 @@ function mediaHandoffCrosswalkQuality(header,rows){
  }
  return null;
 }
-export function supervisorQualityRule(taskId,artifact){
+export function supervisorQualityRule(taskId,artifact,brief=null){
  const continuation=/^walter-continuation-[a-f0-9]{40}$/.test(taskId);
  if((!continuation&&![MANIFEST,QC,ROUNDTRIP,CROSSWALK].includes(taskId))||typeof artifact!=='string')return null;
  const rows=csv(artifact);if(!rows||rows.length<2)return 'template_structure';
@@ -120,19 +125,23 @@ export function supervisorQualityRule(taskId,artifact){
  if(taskId===ROUNDTRIP)return roundtripQuality(header,rows);
  if(taskId===CROSSWALK)return mediaHandoffCrosswalkQuality(header,rows);
  if(continuation){
+  const expected=typeof brief==='string'&&brief.startsWith('Walter: make one distinct missing operational CSV for ROVOR client delivery, onboarding and reliable delivery handoff.')?handoffs.find(h=>h.exact&&brief.includes('Build the '+h.title+'.')):null;
+  if(expected&&header.join(',')!==expected.columns)return 'template_structure';
   // A task/status summary is not a usable operational worksheet. The
   // program must produce actual process-specific entries, not old titles.
   if(header.some(k=>!k)||new Set(header).size!==header.length)return 'template_structure';
   const schema=handoffSchema(header);
   if(schema){
    const key=header.indexOf(schema.columns.split(',')[0]),action=header.indexOf(schema.action);
+   if(schema.labels&&(rows.length!==schema.labels.length||rows.some(r=>r.length!==header.length)||!schema.labels.every(k=>rows.filter(r=>r[key]?.trim().toLowerCase()===k).length===1)))return 'template_structure';
    const keys=new Set();
    for(const row of rows){
     const name=row[key]?.trim().toLowerCase();
-    if(!name||keys.has(name)||!row[action]||pending(row[action])||
+    if(!name||keys.has(name)||(schema.action&&(!row[action]||pending(row[action])))||
       schema.pending.some(field=>!pending(row[header.indexOf(field)]||'')))return 'template_structure';
     keys.add(name);
    }
+   if(schema.title==='Client asset release evidence register'&&(new Set(rows.map(r=>r[action].trim().toLowerCase())).size!==rows.length||rows.some(r=>r[action].trim().length<12||!/licen[cs]e|rights|permission|release|authoriz|usage|ownership|owner|terms|consent|source/i.test(r[action]))))return 'template_structure';
    if(schema.checks&&schema.checks.some(pattern=>![...keys].some(name=>pattern.test(name))))return 'template_structure';
    if(schema.title==='Moho and Blender connection readiness checklist'){
     const at=k=>header.indexOf(k),val=(r,k)=>(r[at(k)]||'').trim();

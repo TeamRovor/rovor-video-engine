@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
-import {nativePythonPrompt,nativePythonReceipt,nativePythonReceiptProblem,nativePythonTextReceiptProblem,NATIVE_PYTHON_FORMAT,PYTHON_IMAGE,PYTHON_SANDBOX_FORMAT,prepareNativePythonRequest,repairRejectedCsvSource,repairRejectedArtifactSource,BUSINESS_LANDING_ID,BUSINESS_LANDING_JOB} from '../integrations/hud-cloud/native-python-tools.mjs';
+import {nativePythonPrompt,parseNativePythonPrompt,nativePythonReceipt,nativePythonReceiptProblem,nativePythonTextReceiptProblem,NATIVE_PYTHON_FORMAT,PYTHON_IMAGE,PYTHON_SANDBOX_FORMAT,prepareNativePythonRequest,repairRejectedCsvSource,repairRejectedArtifactSource,BUSINESS_LANDING_ID,BUSINESS_LANDING_JOB} from '../integrations/hud-cloud/native-python-tools.mjs';
 import {queueNativePython,claimNativePython,finishNativePython,pythonDemand,readNativePython,nativePythonFile,projectPythonFiles,queueBusinessLandingDraft} from '../integrations/hud-cloud/native-python.mjs';
 import {finishHosted} from '../integrations/hud-cloud/hosted-workforce.mjs';
 import {selectPreflightJob,hostedPriorityJob} from '../integrations/hud-cloud/approved-workforce.mjs';
@@ -1559,7 +1559,7 @@ test('client handoff checkpoint verifies two exact source files and independent 
  const {recoveredTemplate}=await import('../integrations/hud-cloud/recovered-template-recipes.mjs');
  const s=artifactObjectiveFixture(),manifest='rovor-video-asset-manifest-20261228',qc='rovor-video-export-qc-20261228',cross='rovor-client-media-handoff-crosswalk-20261229',p={id:client,revision:3,stage:'active'};
  s.db.prepare("UPDATE hud_project_revisions SET stage='closed' WHERE id=?").run(PROJECT);
- s.db.prepare("INSERT INTO hud_project_revisions(id,revision,request_id,title,objective,next_action,priority,stage,milestones,updated_at) VALUES(?,3,?,'Client Delivery Operations','Public-safe handoff','','high','active','[]',?)").run(client,client,NOW);
+ s.db.prepare("INSERT INTO hud_project_revisions(id,revision,request_id,title,objective,next_action,priority,stage,milestones,updated_at) VALUES(?,3,?,'Client Delivery Operations','Public-safe handoff','','high','active',?,?)").run(client,client,JSON.stringify([{title:'Complete private media handoff',done:false}]),NOW);
  const reviewer={provider:'gemini',actual_model:'gemini-3.5-flash-lite',route:'gemini/gemini-3.5-flash-lite',connection_id:'gemini-test'};
  s.db.prepare('UPDATE hud_hosted_chat_presence SET models=?').run(JSON.stringify([route.route,reviewer.route]));
  const original=JSON.parse(readFileSync(new URL('../coordination/tasks.json',import.meta.url),'utf8')).tasks;
@@ -1606,9 +1606,72 @@ test('client handoff checkpoint verifies two exact source files and independent 
  assert.equal(list.client_progress.media_handoff_verified,true);
  const index=projectIndex(list,at+15);assert.match(projectListLabel(index,index.items.find(x=>x.id===client)),/Media handoff files verified/);
  assert.match(groundedProjects(list,at+15,true).ownerFocus,/Actual client media and approvals remain unverified/);
+
+ // The accepted crosswalk is the sole usable canonical source. Walter may
+ // spend it once for change-control, then use the independently accepted
+ // named descendant for the distinct rights evidence gap.
+ assert.equal((await maintainObjectiveWork(s.env,at+20,24,s.send)).state,'objective_queued');
+ const firstGap=s.db.prepare('SELECT c.*,j.title,j.prompt FROM hud_walter_continuations c JOIN hud_cloud_workforce_jobs j ON j.id=c.job_id').get();
+ assert.equal(firstGap.anchor_job_id,parent);assert.equal(firstGap.title,'Walter: Client change-control register');
+ const firstId=s.db.prepare('SELECT id FROM hud_native_python_requests WHERE job_id=?').get(firstGap.job_id).id;
+ const changeControl='change_request,requested_by,scope_impact,schedule_impact,cost_impact,decision,status,approved_by\r\n'+['request logged','scope checked','schedule checked','estimate checked','decision recorded','handoff updated'].map(x=>x+',,,,,,,\r\n').join('');
+ const firstTask=s.db.prepare('SELECT task_id FROM hud_cloud_workforce_jobs WHERE id=?').get(firstGap.job_id).task_id;
+ assert.equal(supervisorQualityRule(firstTask,changeControl,parseNativePythonPrompt(firstGap.prompt).brief),null);
+ assert.equal(supervisorQualityRule(firstTask,changeControl.replace('scope checked','another stage'),parseNativePythonPrompt(firstGap.prompt).brief),'template_structure');
+ assert.equal(supervisorQualityRule(firstTask,changeControl.replace('requested_by','wrong_column'),parseNativePythonPrompt(firstGap.prompt).brief),'template_structure');
+ const modelToken='a'.repeat(64),gAt=at+21;
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='running',started_at=? WHERE id=?").run(gAt+1,firstGap.job_id);
+ s.db.prepare("INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)").run(firstGap.job_id,H(modelToken),gAt+90000,route.route,route.provider,route.actual_model,route.connection_id,gAt+2);
+ const modelHeaders=new Headers(hdr);modelHeaders.set('X-OmniRoute-Request-Id','media-change-control-descendant');
+ const modelReceipt=completionReceipt(native(),modelHeaders,route,{kind:'native_python',artifact_type:'csv'});
+ assert.equal((await finishHosted(s.env,{job_id:firstGap.job_id,lease_token:modelToken,...modelReceipt},gAt+3)).status,200);
+ const gapLease=(await claimNativePython(s.env,{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE},gAt+6)).body.job;assert(gapLease);
+ const gapBytes=Buffer.from(changeControl);
+ assert.equal((await finishNativePython(s.env,{job_id:gapLease.job_id,lease_token:gapLease.lease_token,result:{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,job_id:gapLease.job_id,code_sha256:gapLease.code_sha256,artifact_type:'csv',state:'complete',bytes:gapBytes.length,sha256:H(gapBytes),content_b64:gapBytes.toString('base64')}},gAt+7)).status,200);
+ assert.equal((await maintainObjectiveWork(s.env,gAt+8,24,s.send)).state,'already_attempted','unreviewed descendant cannot anchor new work');
+ assert.equal((await maintainSupervisorReviews(s.env,gAt+10)).state,'walter_review_queued');
+ const secondReviewer=s.db.prepare('SELECT reviewer_id FROM hud_supervisor_reviews WHERE parent_job_id=?').get(firstGap.job_id).reviewer_id;
+ const reviewToken='c'.repeat(64);
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='running',started_at=? WHERE id=?").run(gAt+11,secondReviewer);
+ s.db.prepare("INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)").run(secondReviewer,H(reviewToken),gAt+90000,reviewer.route,reviewer.provider,reviewer.actual_model,reviewer.connection_id,gAt+12);
+ assert.equal((await finishHosted(s.env,{job_id:secondReviewer,lease_token:reviewToken,state:'complete',output:'ACCEPT\nAll six change-control steps preserve unknown values.',provider:reviewer.provider,actual_model:reviewer.actual_model,requested_model:reviewer.route,tokens_input:20,tokens_output:10,cost_usd:0,request_id:'client-change-control-review-fixture'},gAt+13)).status,200);
+ assert.equal((await maintainObjectiveWork(s.env,gAt+14,24,s.send)).state,'objective_queued');
+ const secondGap=s.db.prepare('SELECT c.*,j.title,j.prompt FROM hud_walter_continuations c JOIN hud_cloud_workforce_jobs j ON j.id=c.job_id WHERE c.job_id<>?').get(firstGap.job_id);
+ assert.equal(secondGap.anchor_job_id,firstGap.job_id);assert.equal(secondGap.artifact_sha256,H(changeControl));assert.equal(secondGap.title,'Walter: Client asset release evidence register');
+ const {revalidateWalterContinuation}=await import('../integrations/hud-cloud/walter-continuation.mjs');
+ const roots=new Map([[cross,{job_id:parent,project:client,sha:H(crossText)}]]);
+ assert.equal(await revalidateWalterContinuation(s.env.DB,{job_id:secondGap.job_id},roots),true);
+ assert.equal(await revalidateWalterContinuation(s.env.DB,{job_id:secondGap.job_id},new Map()),false,'revoked canonical source cannot authorize descendant');
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET human_review='failed',reviewed_at=? WHERE id=?").run(gAt+15,parent);
+ assert.equal(await revalidateWalterContinuation(s.env.DB,{job_id:secondGap.job_id},roots),false,'root receipt admission must also fail if source rejected');
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET human_review='not_recorded',reviewed_at=NULL WHERE id=?").run(parent);
+
+ assert.equal((await maintainObjectiveWork(s.env,gAt+15,24,s.send)).state,'queue_busy');assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_walter_continuations').get().n,2);
+ const rights='asset_role,source_reference,rights_evidence,approved_usage,restriction,check_action,status\r\n'+['footage','image','logo','font','audio','illustration'].map(role=>role+',,,,,'+'Verify the '+role+' rights or source license,\r\n').join('');
+ const secondTask=s.db.prepare('SELECT task_id FROM hud_cloud_workforce_jobs WHERE id=?').get(secondGap.job_id).task_id;
+ assert.equal(supervisorQualityRule(secondTask,rights,parseNativePythonPrompt(secondGap.prompt).brief),null);
+ assert.equal(supervisorQualityRule(secondTask,rights.replace('footage,,,,,','footage,claimed-owner,,,,'),parseNativePythonPrompt(secondGap.prompt).brief),'template_structure');
+ const lastAt=gAt+20,lastModelToken='d'.repeat(64);
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='running',started_at=? WHERE id=?").run(lastAt+1,secondGap.job_id);
+ s.db.prepare("INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)").run(secondGap.job_id,H(lastModelToken),lastAt+90000,route.route,route.provider,route.actual_model,route.connection_id,lastAt+2);
+ const lastHeaders=new Headers(hdr);lastHeaders.set('X-OmniRoute-Request-Id','media-rights-descendant');
+ assert.equal((await finishHosted(s.env,{job_id:secondGap.job_id,lease_token:lastModelToken,...completionReceipt(native(),lastHeaders,route,{kind:'native_python',artifact_type:'csv'})},lastAt+3)).status,200);
+ const lastLease=(await claimNativePython(s.env,{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE},lastAt+6)).body.job;assert(lastLease);
+ const rightsBytes=Buffer.from(rights);
+ assert.equal((await finishNativePython(s.env,{job_id:lastLease.job_id,lease_token:lastLease.lease_token,result:{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,job_id:lastLease.job_id,code_sha256:lastLease.code_sha256,artifact_type:'csv',state:'complete',bytes:rightsBytes.length,sha256:H(rightsBytes),content_b64:rightsBytes.toString('base64')}},lastAt+7)).status,200);
+ assert.equal((await maintainSupervisorReviews(s.env,lastAt+10)).state,'walter_review_queued');
+ const lastReviewer=s.db.prepare('SELECT reviewer_id FROM hud_supervisor_reviews WHERE parent_job_id=?').get(secondGap.job_id).reviewer_id;
+ const lastReviewToken='e'.repeat(64);
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='running',started_at=? WHERE id=?").run(lastAt+11,lastReviewer);
+ s.db.prepare("INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)").run(lastReviewer,H(lastReviewToken),lastAt+90000,reviewer.route,reviewer.provider,reviewer.actual_model,reviewer.connection_id,lastAt+12);
+ assert.equal((await finishHosted(s.env,{job_id:lastReviewer,lease_token:lastReviewToken,state:'complete',output:'ACCEPT\nEach role has a rights check and blank actual evidence.',provider:reviewer.provider,actual_model:reviewer.actual_model,requested_model:reviewer.route,tokens_input:20,tokens_output:10,cost_usd:0,request_id:'client-rights-review-fixture'},lastAt+13)).status,200);
+ assert.equal((await maintainObjectiveWork(s.env,lastAt+14,24,s.send)).state,'already_attempted','no fabricated third gap or duplicate of consumed source');
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_walter_continuations').get().n,2);
+
+
  // Source bytes no longer match the immutable receipt: never claim readiness.
  s.db.prepare("UPDATE hud_native_python_attempts SET content_b64='dGFtcGVyZWQ=' WHERE id=?").run(first.id);
- assert.equal((await clientMediaHandoffEvidence(s.env.DB,p,at+16)).state,'blocked');
- await reconcileProjectActions(s.env.DB,at+17,async()=>false);
- assert.equal((await readProjects(s.env.DB,new URLSearchParams(),at+17)).body.client_progress,undefined);
+ assert.equal((await clientMediaHandoffEvidence(s.env.DB,p,lastAt+16)).state,'blocked');
+ await reconcileProjectActions(s.env.DB,lastAt+17,async()=>false);
+ assert.equal((await readProjects(s.env.DB,new URLSearchParams(),lastAt+17)).body.client_progress,undefined);
 });
