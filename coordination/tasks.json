@@ -9059,25 +9059,6 @@
         "kind": "plan",
         "prompt": "Create an actual original 4:5 editorial social artwork study for ROVOR's visual production portfolio in editable SVG. Compose a distinctly original asymmetric sculptural design using layered ivory paper planes, deep petrol shadow, controlled warm metallic accents, bold editorial negative space and clear hierarchy. This is a visual concept only, not a copied advertisement. Use simple truthful text such as ORIGINAL STUDIO STUDY, with a dedicated reserved space for the real logo rather than drawing or substituting any logo. It must look intentionally composed and premium, not generic logo wallpaper. Make a complete safe standalone SVG with a viewBox, basic vector shapes, restrained text and no scripts, foreignObject, external links, embedded images, animation, third-party logos or client claims. Output the actual SVG artifact, not raw code in a separate explanation."
       }
-    },
-    {
-      "id": "chat-context-overflow-dec29",
-      "title": "Bound oversized assistant context",
-      "priority": 1,
-      "status": "active",
-      "owner": "Codex / Amar chat continuity",
-      "branch": "fix/preserve-chat-context-dec29",
-      "scopes": [
-        "subsystem:packHostedConversation",
-        "tests/test_hud_context_overflow.mjs"
-      ],
-      "depends_on": [],
-      "next_action": "Verify overlong reply and UTF-8 budget",
-      "acceptance": "Preserve exact new prompt and recent history without exceeding byte cap",
-      "links": [],
-      "updated_at": "2026-12-29T07:32:22.025Z",
-      "next_update": "After regression suite",
-      "blocker": ""
     }
   ]
 }
