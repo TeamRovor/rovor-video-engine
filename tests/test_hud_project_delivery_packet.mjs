@@ -228,7 +228,27 @@ test('blank Excel quote and intake workbook is included only with exact authoriz
  assert.equal(safeManifest.entries.find(e=>e.path===CLIENT_QUOTE_PATH).kind,'blank_client_quote_template');
  assert.equal(verifyProjectPacket(rejected,{...detail,quote:ref}).client_quote_template_only,true);
  assert.throws(()=>verifyProjectPacket(rejected,detail),/private_project_packet_unverified/);
+ // Once the current project points to a later delivery, the archived intake
+ // never appears in the employee rows. Its independently safe workbook still does.
+ f.sqlite.prepare('UPDATE hud_project_revisions SET artifact_id=NULL,artifact_sha256=NULL WHERE id=? AND revision=3').run(CLIENT_QUOTE_PROJECT);
+ const mature=members(await read()),matureManifest=JSON.parse(mature.get('MANIFEST.json'));
+ assert(!mature.has('employee/'+id+'.txt'));assert.deepEqual(mature.get(CLIENT_QUOTE_PATH),workbook);
+ assert.equal(matureManifest.entries.find(e=>e.path===CLIENT_QUOTE_PATH).kind,'blank_client_quote_template');
+ // Walter verifies the usable blank file, never the rejected intake prose.
+ f.sqlite.prepare('UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1').run();
+ f.sqlite.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(commit,now-4000,now+10000);
+ const actionDb={prepare(sql){const stmt=f.sqlite.prepare(sql);let args=[];const x={read:/^\s*(?:SELECT|WITH)\b/i.test(sql),bind(...a){args=a;return x;},async first(){return stmt.get(...args)??null;},async all(){return {results:stmt.all(...args)};},async run(){return {meta:{changes:Number(stmt.run(...args).changes)}};}};return x;},
+  async batch(stmts){f.sqlite.exec('BEGIN');try{const rows=[];for(const st of stmts)rows.push(await (st.read?st.all():st.run()));f.sqlite.exec('COMMIT');return rows;}catch(e){f.sqlite.exec('ROLLBACK');throw e;}}};
+ const {reconcileProjectActions,readProjectActions}=await import('../integrations/hud-cloud/project-actions.mjs');
+ await reconcileProjectActions(actionDb,now,async()=>false);
+ let actions=await readProjectActions(actionDb,CLIENT_QUOTE_PROJECT,3),quote=actions.find(x=>x.action==='quote');
+ assert.equal(quote.state,'verified');assert.equal(quote.artifact_sha256,CLIENT_QUOTE_SHA256);
+ assert.match(quote.next_action,/No client quote or approval is recorded/);
+ assert.equal(actions.find(x=>x.action==='handoff').state,'blocked','no fabricated handoff proof');
  f.sqlite.prepare("UPDATE hud_cloud_workforce_jobs SET human_review='failed',reviewed_at=? WHERE id=?").run(now,id);
+ await reconcileProjectActions(actionDb,now+1,async()=>false);
+ actions=await readProjectActions(actionDb,CLIENT_QUOTE_PROJECT,3);
+ assert.equal(actions.find(x=>x.action==='quote').state,'blocked','explicit rejection removes the workbook proof');
  assert(!members(await read()).has(CLIENT_QUOTE_PATH),'rejected source does not expose new workbook');
  assert.equal(await clientQuoteTemplateFile(f.db,CLIENT_QUOTE_PROJECT,3),null,'explicit human rejection withholds the template');
 });
