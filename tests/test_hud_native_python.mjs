@@ -1121,37 +1121,42 @@ for(const outcome of ['accepted','rejected_correction','accepted_correction'])te
  };
  assert.equal((await maintainObjectiveWork(s.env,NOW,24,s.send)).queued,true);
  const root=s.db.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE task_id=?').get(s.packet.id);
- await complete(root,NOW+1,route,visual('#192c40'));
- assert.equal((await maintainObjectiveWork(s.env,NOW+6,24,s.send)).state,'already_attempted','no unreviewed source can discover a visual study');
- await accept(root,NOW+7,cf);
- assert.equal((await maintainObjectiveWork(s.env,NOW+11,24,s.send)).queued,true);
- const consumed=s.db.prepare('SELECT j.id FROM hud_walter_continuations w JOIN hud_cloud_workforce_jobs j ON j.id=w.job_id WHERE w.anchor_job_id=?').get(root.id);assert(consumed);
- s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed',error_code='stopped_before_claim',finished_at=? WHERE id=?").run(NOW+12,consumed.id);
- assert.equal((await maintainObjectiveWork(s.env,NOW+13,24,s.send)).queued,true);
+ const rootAt=Math.max(NOW+1,root.created_at+1);
+ await complete(root,rootAt,route,visual('#192c40'));
+ assert.equal((await maintainObjectiveWork(s.env,rootAt+5,24,s.send)).state,'already_attempted','no unreviewed source can discover a visual study');
+ await accept(root,rootAt+6,cf);
+ assert.equal((await maintainObjectiveWork(s.env,rootAt+10,24,s.send)).queued,true);
+ const consumed=s.db.prepare('SELECT j.id,j.created_at FROM hud_walter_continuations w JOIN hud_cloud_workforce_jobs j ON j.id=w.job_id WHERE w.anchor_job_id=?').get(root.id);assert(consumed);
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed',error_code='stopped_before_claim',finished_at=? WHERE id=?").run(consumed.created_at+1,consumed.id);
+ assert.equal((await maintainObjectiveWork(s.env,consumed.created_at+2,24,s.send)).queued,true);
  const a=s.db.prepare('SELECT v.*,j.title,j.prompt FROM hud_project_visual_studies v JOIN hud_cloud_workforce_jobs j ON j.id=v.job_id').get();assert(a);assert.equal(a.source_job_id,root.id);assert.match(a.title,/Original editorial artwork/);assert.doesNotMatch(a.prompt,/Private project goal|Private next action/);
- assert.equal((await s.env.DB.prepare('SELECT 1 ok WHERE '+objectiveAdmissionSql("'"+a.job_id+"'",NOW+14,HEAD)).first()).ok,1);
- const selected=await selectPreflightJob(s.env.DB,{active:0},NOW+14,()=>true,24,[cf],48,true,true,true,true,HEAD);assert.equal(selected.next.id,a.job_id);
+ assert.equal((await s.env.DB.prepare('SELECT 1 ok WHERE '+objectiveAdmissionSql("'"+a.job_id+"'",a.queued_at+1,HEAD)).first()).ok,1);
+ const selected=await selectPreflightJob(s.env.DB,{active:0},a.queued_at+1,()=>true,24,[cf],48,true,true,true,true,HEAD);assert.equal(selected.next.id,a.job_id);
  const study=s.db.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE id=?').get(a.job_id);
- await complete(study,NOW+15,cf,visual('#d6b89c'));
- let nextSource=study,nextAt=NOW+25;
+ // Actual admission timestamps include elapsed validation work. Use the
+ // recorded queue instant as the fixture's clock rather than assuming it
+ // always takes under two milliseconds on a shared CI runner.
+ const studyAt=Math.max(NOW+15,a.queued_at+1);
+ await complete(study,studyAt,cf,visual('#d6b89c'));
+ let nextSource=study,nextAt=studyAt+10;
  if(outcome!=='accepted'){
   const detailed='The composition needs a clear focal hierarchy and deliberate alignment. Remove the extra editorial caption and guessed brand mark; retain the explicitly requested palette and dominant shape. Use the specified canvas format and negative space, crisp edges and layered depth, and make the main silhouette clearly distinct from the earlier visual. Keep every requested element legible.';
   assert(detailed.length>350&&detailed.length<=500);
-  await accept(study,NOW+21,route,'ESCALATE\n'+detailed);
-  assert.equal((await objectiveWorkStatus(s.env.DB,NOW+24)).last_assignment.artifact_review_state,'changes_requested');
-  assert.equal((await maintainSupervisorReviews(s.env,NOW+25)).state,'correction_queued');
+  await accept(study,studyAt+6,route,'ESCALATE\n'+detailed);
+  assert.equal((await objectiveWorkStatus(s.env.DB,studyAt+9)).last_assignment.artifact_review_state,'changes_requested');
+  assert.equal((await maintainSupervisorReviews(s.env,studyAt+10)).state,'correction_queued');
   const corrected=s.db.prepare('SELECT j.* FROM hud_supervisor_corrections c JOIN hud_cloud_workforce_jobs j ON j.id=c.job_id JOIN hud_supervisor_reviews r ON r.reviewer_id=c.reviewer_id WHERE r.parent_job_id=?').get(study.id);assert(corrected);
   const repairBrief=JSON.parse(corrected.prompt).brief;
   assert(repairBrief.includes(detailed),'retain the entire verified review, not a truncated reason');
   assert(repairBrief.includes(JSON.parse(study.prompt).brief.split('Compose ')[1].split(' Use generous')[0]),'retain exact original composition, palette and canvas format');
   assert(!repairBrief.includes('not a retry or copy'),'remove contradictory first-pass boilerplate only');
-  await complete(corrected,NOW+26,cf,visual('#495d72'));
-  assert.equal((await objectiveWorkStatus(s.env.DB,NOW+31)).last_assignment.artifact_review_state,'pending');
-  await accept(corrected,NOW+32,route,outcome==='accepted_correction'?'ACCEPT\nThe corrected editorial visual is coherent and meets the original brief.':'ESCALATE\nThe visual is technically complete but needs a distinct editorial direction.');
-  const projected=(await objectiveWorkStatus(s.env.DB,NOW+35)).last_assignment;assert.equal(projected.artifact_review_state,outcome==='accepted_correction'?'accepted':'changes_requested');
+  await complete(corrected,studyAt+11,cf,visual('#495d72'));
+  assert.equal((await objectiveWorkStatus(s.env.DB,studyAt+16)).last_assignment.artifact_review_state,'pending');
+  await accept(corrected,studyAt+17,route,outcome==='accepted_correction'?'ACCEPT\nThe corrected editorial visual is coherent and meets the original brief.':'ESCALATE\nThe visual is technically complete but needs a distinct editorial direction.');
+  const projected=(await objectiveWorkStatus(s.env.DB,studyAt+20)).last_assignment;assert.equal(projected.artifact_review_state,outcome==='accepted_correction'?'accepted':'changes_requested');
   if(outcome==='accepted_correction'){assert.equal(projected.artifact_delivery_job_id,corrected.id);assert.equal(projected.artifact_sha256,H(visual('#495d72')));}else assert.equal(projected.artifact_delivery_job_id,undefined);
-  nextSource=corrected;nextAt=NOW+36;
- }else {await accept(study,NOW+21,route);assert.equal((await objectiveWorkStatus(s.env.DB,NOW+24)).last_assignment.artifact_review_state,'accepted');}
+  nextSource=corrected;nextAt=studyAt+21;
+ }else {await accept(study,studyAt+6,route);assert.equal((await objectiveWorkStatus(s.env.DB,studyAt+9)).last_assignment.artifact_review_state,'accepted');}
  assert.equal((await maintainObjectiveWork(s.env,nextAt,24,s.send)).queued,true);
  const second=s.db.prepare('SELECT * FROM hud_project_visual_studies WHERE source_job_id=?').get(nextSource.id);assert(second);assert.notEqual(second.design_key,a.design_key);assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_project_visual_studies').get().n,2);
  const duplicate=creativeStudyDesign(H('another'),new Set([a.design_key,second.design_key]));assert(duplicate);assert.notEqual(duplicate.key,a.design_key);

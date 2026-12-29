@@ -2276,26 +2276,27 @@ async function main(){
   assert.equal(pythonDirectCalls,2);assert.equal(submits,projectModelBefore);
 
 
-  // A full conversation history must never evict a draft-only thread or a
-  // completed/pending transcript. Returning to the same device restores the
-  // explicitly selected thread instead of silently showing the newest one.
+  // Saved conversations and drafts can grow beyond the old fixed count.
+  // New/archived/public-source threads must preserve all previous history.
   const beforeCapacity=submits;
   await cmd('Page.navigate',{url:origin+'/home-layout'});
   await waitFor(()=>evaluate('return document.readyState==="complete"'),'isolated storage fixture');
-  const seeded=await evaluate(`const rows=Array.from({length:16},(_,i)=>({id:crypto.randomUUID(),title:'Saved chat '+i,source:'omniroute',model:null,history:i===15?[]:i===3?Array.from({length:45},(_,n)=>({role:n%2?'assistant':'user',content:'Saved conversation 3 turn '+n})):[{role:'user',content:'Saved conversation '+i}]}));
+  const seeded=await evaluate(`const rows=Array.from({length:40},(_,i)=>({id:crypto.randomUUID(),title:'Saved chat '+i,source:'omniroute',model:null,history:i===39?[]:i===3?Array.from({length:45},(_,n)=>({role:n%2?'assistant':'user',content:'Saved conversation 3 turn '+n})):[{role:'user',content:'Saved conversation '+i}]}));
     localStorage.setItem('rovor_chat_sessions_v2',JSON.stringify(rows));
     localStorage.setItem('rovor_chat_sessions_v2_active',rows[3].id);
-    localStorage.setItem('rovor_chat_unsent_drafts_v1',JSON.stringify([[rows[15].id,'Unsent draft in last conversation']]));
+    localStorage.setItem('rovor_chat_unsent_drafts_v1',JSON.stringify([[rows[39].id,'Unsent draft in last conversation']]));
     return rows.map(s=>s.id)`);
   await cmd('Page.navigate',{url:origin+'/?workspaceFixture=1#workspace=ai'});
   await waitFor(()=>evaluate('return document.querySelector("#rvc-log")?.textContent.includes("Saved conversation 3")'),'reload restores previously selected conversation');
   await evaluate('document.querySelector("#rvc .rvc-new").click();return true');
-  assert(await evaluate('return document.querySelector("#rvc .rvc-state").textContent.includes("16 conversations saved")'));
-  assert.deepEqual(await evaluate('return JSON.parse(localStorage.getItem("rovor_chat_sessions_v2")).map(s=>s.id)'),seeded);
-  assert.equal(await evaluate('return JSON.parse(localStorage.getItem("rovor_chat_sessions_v2"))[3].history.length'),45,'opening another chat must not truncate its older messages');
-  assert.equal(await evaluate('return window.ROVOR_HUD_CHAT.restoreConversation(JSON.stringify({source:"rovor_private_conversation_v1",title:"Saved archive",messages:[{role:"user",content:"Archive text"}]}))'),false);
-  assert.equal(await evaluate('return window.ROVOR_HUD_CHAT.stagePublicContext("A public source","website")'),false);
+  const afterNew=await evaluate('return JSON.parse(localStorage.getItem("rovor_chat_sessions_v2")).map(s=>s.id)');
+  assert.equal(afterNew.length,41);assert.deepEqual(afterNew.slice(1),seeded);
+  assert.equal(await evaluate('return JSON.parse(localStorage.getItem("rovor_chat_sessions_v2")).find(s=>s.title==="Saved chat 3").history.length'),45,'opening another chat must not truncate older messages');
+  assert.equal(await evaluate('return window.ROVOR_HUD_CHAT.restoreConversation(JSON.stringify({source:"rovor_private_conversation_v1",title:"Saved archive",messages:[{role:"user",content:"Archive text"}]}))'),true);
+  assert.equal(await evaluate('return window.ROVOR_HUD_CHAT.stagePublicContext("A public source","website")'),true);
   const reading=await evaluate(`
+    const find=title=>[...document.querySelectorAll('.rvc-sessions button')].find(b=>b.textContent===title);
+    find('Saved chat 3').click();
     const log=document.querySelector('#rvc-log'),search=document.querySelector('.rvc-sidebar input[type=search]');
     log.scrollTop=90;
     const before=log.scrollTop;
@@ -2304,15 +2305,15 @@ async function main(){
     if(matches.length!==1||matches[0].textContent!=='Saved chat 12')return false;
     matches[0].click();
     if(search.value||!log.textContent.includes('Saved conversation 12'))return false;
-    document.querySelectorAll('.rvc-sessions button')[3].click();
+    find('Saved chat 3').click();
     return before>0&&Math.abs(log.scrollTop-before)<2;
   `);
   assert(reading,'search saved messages locally and return to the prior reading position');
-  await evaluate('document.querySelectorAll("#rvc .rvc-sessions button")[15].click();return true');
+  await evaluate('Array.from(document.querySelectorAll("#rvc .rvc-sessions button")).find(b=>b.textContent==="Saved chat 39").click();return true');
   assert.equal(await evaluate('return document.querySelector("#rvc textarea").value'),'Unsent draft in last conversation');
   await evaluate('const box=document.querySelector("#rvc textarea");box.value="";box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc .rvc-new").click();return true');
   const afterCapacity=await evaluate('return JSON.parse(localStorage.getItem("rovor_chat_sessions_v2")).map(s=>s.id)');
-  assert.equal(afterCapacity.length,16);assert.deepEqual(afterCapacity.slice(1),seeded.slice(0,15));
+  assert.equal(afterCapacity.length,44);assert.deepEqual(afterCapacity.slice(4),seeded);
   assert.equal(submits,beforeCapacity,'opening and restoring saved chats never submits inference');
   // A definitive pre-intake refusal must give the full prompt back to its
   // composer, not auto-submit. Retrying explicitly must not duplicate the

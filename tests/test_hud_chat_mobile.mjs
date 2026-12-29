@@ -41,14 +41,14 @@ test('unsent drafts are device-local, per-conversation, debounced, and never per
  const timers={setTimer:fn=>{pending.set(++seq,fn);return seq;},clearTimer:id=>pending.delete(id)};
  const a='11111111-1111-4111-8111-111111111111',b='22222222-2222-4222-8222-222222222222';
  const store=createChatDraftStore(storage,timers);
- store.stage(a,'First',[a,b]);store.stage(a,'First complete',[a,b]);assert.equal(writes,0);assert.equal(pending.size,1);
+ store.stage(a,'First',[a,b]);store.stage(a,'First complete',[a,b]);assert.equal(writes,0);assert.equal(pending.size,2);
  store.flush();assert.equal(writes,1);assert.equal(pending.size,0);
  store.stage(b,'Second',[a,b]);store.flush();const again=createChatDraftStore(storage,timers);
  assert.equal(again.get(a),'First complete');assert.equal(again.get(b),'Second');
  again.stage(a,'API key: sk-abcdefghijklmnopqrstuvwxyz',[a,b]);again.flush();
  assert.match(again.notice(),/Credential-like/);assert.equal(again.get(a),'API key: sk-abcdefghijklmnopqrstuvwxyz');assert.equal(createChatDraftStore(storage,timers).get(a),'');assert.doesNotMatch(values.get(LOCAL_DRAFT_KEY),/sk-abcdefghijklmnopqrstuvwxyz/);
  again.stage(b,'x'.repeat(20001),[a,b]);again.flush();assert.match(again.notice(),/too large/);assert.equal(again.get(b).length,20001);assert.equal(createChatDraftStore(storage,timers).get(b),'');
- again.stage(a,'Retained',[a,b]);again.flush();again.stage(b,'',[b]);again.flush();assert.equal(createChatDraftStore(storage,timers).get(a),'');
+ again.stage(a,'Retained',[a,b]);again.flush();again.stage(b,'',[b]);again.flush();assert.equal(createChatDraftStore(storage,timers).get(a),'Retained','a stale conversation list cannot erase another draft');
  const denied=createChatDraftStore({getItem:()=>null,setItem:()=>{throw Error('storage unavailable');}},timers);
  denied.stage(a,'Still in composer',[a]);assert.equal(denied.flush(),false);assert.match(denied.notice(),/not saving/);assert.equal(denied.get(a),'Still in composer');
 });
@@ -448,7 +448,7 @@ test('a full browser storage does not silently pretend chat history was saved',(
  assert.match(src,/Chat history is not saving on this device/);
 });
 test('local chat persistence retains older text and pending receipts beyond the separate portable archive bound',()=>{
- const start=src.indexOf('  let historyPersistenceFailed=false;'),end=src.indexOf('  function conversationSlot(',start);
+ const start=src.indexOf('  let historyPersistenceFailed=false;'),end=src.indexOf('  function bindLatestControl(',start);
  const history=Array.from({length:46},(_,i)=>({role:i%2?'assistant':'user',content:'turn '+i,...(i===1?{outcome:'pending',receipt:'earlier-pending'}:{})}));
  const sessions=[{id:'chat',history:[]}];let saved=null,fail=false;
  const context={sessions,history,currentId:'chat',SESSIONS_KEY:'fixture',localStorage:{setItem(k,v){if(fail)throw Error('quota');if(k==='fixture')saved=v;}}};
@@ -459,18 +459,18 @@ test('local chat persistence retains older text and pending receipts beyond the 
  assert.equal(JSON.parse(saved)[0].history.length,46);assert.equal(sessions[0].history.length,47);
  assert.match(src,/A resumable private archive supports up to 30 messages and 16 KiB/);
 });
-test('conversation capacity cannot evict saved history, pending requests or draft-only sessions',()=>{
- const start=src.indexOf('  function conversationSlot('),end=src.indexOf('  function bindLatestControl',start);
- const slot=vm.runInNewContext(src.slice(start,end)+'\nconversationSlot');
- const rows=Array.from({length:16},(_,i)=>({id:String(i),history:[{role:'user',content:'saved '+i}]}));
- rows[15].history=[];const current=rows[3].history;
- assert.equal(slot(rows,'3',current,'',id=>id==='15'?'unsent draft':''),null);
- assert.equal(slot(rows,'3',current,'',null),null,'unknown drafts are not treated as empty');
- assert.equal(slot(rows,'3',current,'',()=> '').removeId,'15');
- assert.equal(slot(rows,'15',[],'unsent active text',()=> ''),null);
- assert.equal(slot(rows,'15',[],'',()=> '').removeId,'15');
- assert.equal(slot(rows.slice(0,15),'3',current,'draft',null).removeId,null);
- assert.match(src,/flushDraft\(\);save\(\);if\(!reserveConversation\(\)\)return/);
+test('more than sixteen saved conversations and concurrent distinct chats remain persisted without eviction',()=>{
+ const start=src.indexOf('  let historyPersistenceFailed=false;'),end=src.indexOf('  function bindLatestControl',start);
+ const sessions=Array.from({length:40},(_,i)=>({id:String(i),history:[{role:'user',content:'saved '+i}]}));
+ sessions[15].history.push({role:'assistant',outcome:'pending',receipt:'earlier-pending'});
+ const current=sessions[3].history;
+ let saved=JSON.stringify([...sessions,{id:'another-tab',history:[{role:'user',content:'external conversation'}]}]);
+ const context={sessions,history:current,currentId:'3',SESSIONS_KEY:'fixture',localStorage:{getItem:()=>saved,setItem(k,v){if(k==='fixture')saved=v;}},readSavedSessions:()=>JSON.parse(saved)};
+ const api=vm.runInNewContext(src.slice(start,end)+'\n({save,isFailed:()=>historyPersistenceFailed})',context);
+ current.push({role:'assistant',content:'new reply'});api.save();
+ const all=JSON.parse(saved);assert.equal(all.length,41);assert.equal(all.find(x=>x.id==='15').history[1].receipt,'earlier-pending');
+ assert.equal(all.find(x=>x.id==='3').history[1].content,'new reply');assert.equal(all.find(x=>x.id==='another-tab').history[0].content,'external conversation');
+ assert.equal(api.isFailed(),false);assert.doesNotMatch(src,/16 conversations saved|sessions\.slice\(0,16\)|sessions\.length<16/);
  assert.match(src,/localStorage.getItem\(SESSIONS_KEY\+'_active'\)/);
  assert.match(src,/localStorage.setItem\(SESSIONS_KEY\+'_active',currentId\)/);
 });
@@ -1770,4 +1770,17 @@ test('autonomy card resumes on mobile visibility return instead of remaining on 
  assert.equal(calls,1);assert.equal(message.children[0].dataset.state,'paused');
  message.isConnected=false;doc.dispatchEvent(new Event('visibilitychange'));doc.defaultView.dispatchEvent(new Event('pageshow'));
  assert.equal(calls,1);
+});
+
+
+test('more than sixteen drafts survive storage and a stale tab cannot erase unrelated drafts',()=>{
+ const rows=Array.from({length:42},(_,i)=>['12345678-1234-4234-8234-'+i.toString(16).padStart(12,'0'),'draft '+i]);
+ const values=new Map([[LOCAL_DRAFT_KEY,JSON.stringify(rows.slice(0,40))]]);
+ const storage={getItem:k=>values.get(k)||null,setItem:(k,v)=>values.set(k,v)},timers={setTimer:()=>1,clearTimer:()=>{}};
+ const a=createChatDraftStore(storage,timers),b=createChatDraftStore(storage,timers);
+ assert.equal(a.get(rows[39][0]),'draft 39');
+ a.stage(rows[40][0],rows[40][1],[rows[40][0]]);assert.equal(a.flush(),true);assert.equal(b.get(rows[40][0]),'draft 40','a previously open tab restores the latest stored draft');
+ b.stage(rows[41][0],rows[41][1],[rows[41][0]]);assert.equal(b.flush(),true);
+ const restored=createChatDraftStore(storage,timers);assert.equal(JSON.parse(values.get(LOCAL_DRAFT_KEY)).length,42);
+ for(const [id,msg] of rows)assert.equal(restored.get(id),msg);
 });
