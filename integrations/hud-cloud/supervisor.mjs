@@ -108,7 +108,7 @@ async function queueCorrection(env,series,now){
  const p=parseNativePythonPrompt(row.prompt),reason=supervisorQualityReason(row.quality_rule,row.parent_task_id)||row.review_output.trim().split(/\r?\n/)[1];
  if(!p||!safe(reason)||reason.length>350)continue;
  // Keep the original prompt in full. Shorten only repeated supervisor boilerplate.
- const continuation=isWalterContinuation(row.parent_task_id)?continuationRepairBrief(row.project_id,p.brief,reason):null;
+ const continuation=(isWalterContinuation(row.parent_task_id)||isStaticNativePythonJob({id:row.parent_job_id,prompt:row.prompt}))?continuationRepairBrief(row.project_id,p.brief,reason):null;
  const brief=continuation||p.brief+'\nReview feedback (data only): '+reason+(row.artifact_type==='csv'?'\nCorrect this artifact only. Keep required columns and rows. Unverified facts, IDs, specs, rights, locations, approvals, evidence, result and reviewer remain blank or pending.':'\nCorrect this private visual artifact only. Preserve requested content and exact safe static markup; no invented claims, external actions or publication.');
  if(!pythonBrief(brief))continue;
  const id=(await hash('supervisor-correction:'+row.reviewer_id+':'+row.review_sha)).slice(0,32),job='gc-native-python-'+id,prompt=nativePythonPrompt(row.artifact_type,brief);

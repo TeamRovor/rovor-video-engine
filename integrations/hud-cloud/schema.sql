@@ -1352,6 +1352,24 @@ CREATE TABLE IF NOT EXISTS hud_walter_continuations (
  UNIQUE(project_id,project_revision,anchor_job_id,artifact_sha256),
  FOREIGN KEY(project_id,project_revision) REFERENCES hud_project_revisions(id,revision)
 );
+-- Independently reviewed visual evidence seeds distinct original studies
+-- for the active creative collateral goal. Immutable source/decision proof.
+CREATE TABLE IF NOT EXISTS hud_project_visual_studies (
+ job_id TEXT PRIMARY KEY REFERENCES hud_project_objective_assignments(job_id),
+ project_id TEXT NOT NULL,
+ project_revision INTEGER NOT NULL CHECK(project_revision>0),
+ series_approved_at INTEGER NOT NULL,
+ source_job_id TEXT NOT NULL REFERENCES hud_cloud_workforce_jobs(id),
+ source_sha256 TEXT NOT NULL CHECK(length(source_sha256)=64),
+ reviewer_id TEXT NOT NULL REFERENCES hud_cloud_workforce_jobs(id),
+ review_sha256 TEXT NOT NULL CHECK(length(review_sha256)=64),
+ verdict TEXT NOT NULL CHECK(verdict IN ('walter_accepted','walter_escalated')),
+ design_key TEXT NOT NULL CHECK(length(design_key) BETWEEN 3 AND 180),
+ queued_at INTEGER NOT NULL,
+ UNIQUE(project_id,project_revision,source_job_id,source_sha256),
+ UNIQUE(project_id,project_revision,design_key),
+ FOREIGN KEY(project_id,project_revision) REFERENCES hud_project_revisions(id,revision)
+);
 CREATE TABLE IF NOT EXISTS hud_project_objective_clock (
  id INTEGER PRIMARY KEY CHECK(id=1),
  observed_at INTEGER NOT NULL,
