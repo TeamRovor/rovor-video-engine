@@ -1039,3 +1039,29 @@ test('recover original literal SVG with local presentation classes without new i
  const validator=spawnSync('python3',['-B','-c','import importlib.util,sys; s=importlib.util.spec_from_file_location("runner","integrations/hud-cloud/vps-sandbox/runner.py"); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); assert m.output_valid(sys.stdin.buffer.read(),"svg")'],{input:result.stdout,encoding:'utf8'});assert.equal(validator.status,0,validator.stderr);
  for(const invalid of [source.replace('#16334d','url(https://example.invalid)'),source.replace('class="bg"','class="unknown"'),source.replace('class="bg"','class="bg" fill="#fff"'),source.replace('font-weight:bold','font-weight:var(--x)'),source+'\nprint("other")'])assert.equal(repairRejectedArtifactSource(invalid,'svg'),null);
 });
+
+test('settled native request history cannot exhaust admission of an actual new owner file or background objective',async()=>{
+ for(const background of [false,true]){
+  const s=artifactObjectiveFixture(),create=s.db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,finished_at,state,human_review) VALUES(?,?,'Mike','plan','Settled work','Earlier public-safe request',?,'v2',?,?,'failed','not_recorded')"),add=s.db.prepare("INSERT INTO hud_native_python_requests(id,job_id,artifact_type,employee,created_at,series_approved_at,expires_at) VALUES(?,?,'csv','Mike',?,?,?)");
+  for(let i=0;i<513;i++){const id=(i+1).toString(16).padStart(32,'0'),j='gc-native-python-'+id;create.run(j,j,HEAD,NOW-86400000*2,NOW-86400000);add.run(id,j,NOW-86400000*2,NOW-86400000*3,NOW-86400000);}
+  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_native_python_requests').get().n,513);
+  if(background)assert.equal((await maintainObjectiveWork(s.env,NOW,24,s.send)).queued,true);
+  else assert.equal((await queueNativePython(s.env,{...body,brief:'Create a new actual editable public project inventory.'},NOW)).status,202);
+  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_native_python_requests').get().n,514,'history stays intact');
+ }
+});
+test('an expired new-work window preserves verified active canonical evidence without replaying its original task',async()=>{
+ const s=artifactObjectiveFixture();
+ assert.equal((await maintainObjectiveWork(s.env,NOW,24,s.send)).queued,true);
+ const n=s.db.prepare('SELECT * FROM hud_native_python_requests').get();
+ await actualModelReceipt(s,{job_id:n.job_id,task_id:n.id});
+ const x=(await claimNativePython(s.env,{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE},NOW+6)).body.job;
+ await finishNativePython(s.env,{job_id:x.job_id,lease_token:x.lease_token,result:{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,job_id:x.job_id,code_sha256:x.code_sha256,artifact_type:'csv',state:'complete',bytes:files.length,sha256:H(files),content_b64:files.toString('base64')}},NOW+7);
+ const proof=new Map([[s.packet.id,{job_id:n.job_id,id:n.id,sha:H(files),project:PROJECT,kind:'native'}]]);
+ s.packet.updated_at=new Date(NOW-8*86400000).toISOString();
+ assert.equal((await objectiveCandidates(s.tasks,s.routing,HEAD,NOW-1000,NOW)).length,0);
+ const candidates=await objectiveCandidates(s.tasks,s.routing,HEAD,NOW-1000,NOW,proof);assert.equal(candidates.length,1);assert.equal(candidates[0].anchor_only,true);assert.equal(candidates[0].job.id,n.job_id);
+ assert.equal((await maintainObjectiveWork(s.env,NOW+20,24,s.send)).state,'already_attempted');
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,1);
+ s.packet.cloud_inference.approved_for_cloud=false;assert.equal((await objectiveCandidates(s.tasks,s.routing,HEAD,NOW-1000,NOW,proof)).length,0);
+});
