@@ -1186,7 +1186,7 @@ async function aggregateHostedStatus(env,now){
        rolling_attempts:a.rolling_day_attempts,provider_limited:a.provider_limited===true,rolling_limit:a.provider_limited===true?null:a.rolling_day_limit,background_attempts:a.background_attempts,background_limit:a.provider_limited===true?null:a.background_attempt_limit,
        fresh_unattempted_discoveries:a.fresh_unattempted_discoveries,
        objective_replenishment:o?{last_check:o.last_check?{observed_at:o.last_check.observed_at,result_state:o.last_check.result_state}:null,
-        last_assignment:o.last_assignment?{job_id:o.last_assignment.job_id,task_id:o.last_assignment.task_id,queued_at:o.last_assignment.queued_at,state:o.last_assignment.state,positive_zero_cost_receipt:o.last_assignment.positive_zero_cost_receipt}:null}:null};
+        last_assignment:o.last_assignment?{job_id:o.last_assignment.job_id,task_id:o.last_assignment.task_id,queued_at:o.last_assignment.queued_at,state:o.last_assignment.state,positive_zero_cost_receipt:o.last_assignment.positive_zero_cost_receipt,...(o.last_assignment.recovery?.verified===true?{recovered_file_verified:true,recovered_file_saved_at:o.last_assignment.recovery.saved_at}:{})}:null,...(o.latest_recovery?.recovery?.verified===true?{latest_recovery:{verified:true,saved_at:o.latest_recovery.recovery.saved_at}}:{})}:null};
      }
     }catch{} // Independent provider status remains available on a queue read failure.
     return {status:result.status,body:{...result.body,workforce,chat_action_health:await hostedActionHealth(env.DB,now)}};

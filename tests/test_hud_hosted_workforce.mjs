@@ -1772,6 +1772,11 @@ test('Walter uses independently accepted public canonical copy for a distinct bu
  const rows=await projectFailedArtifactRecoveries(f.DB,objectiveProject);assert.equal(rows.length,1);assert.equal(rows[0].title,'Website content preparation pack');
  const response=await failedArtifactRecoveryFile(f.DB,rows[0].id,rows[0].sha256,true);assert.equal(response.status,200);
  const pack=await response.text();assert.equal(createHash('sha256').update(pack).digest('hex'),rows[0].sha256);
+ const recoveryStatus=await objectiveWorkStatus(f.DB,expired+6),latest=recoveryStatus.last_assignment;
+ assert.equal(latest.job_id,broken.id);assert.equal(latest.state,'failed');assert.equal(latest.positive_zero_cost_receipt,false);
+ assert.deepEqual(latest.recovery,{verified:true,inference_used:false,id:rows[0].id,title:rows[0].title,artifact_type:'html',sha256:rows[0].sha256,bytes:rows[0].bytes,saved_at:rows[0].saved_at});
+ assert.deepEqual(recoveryStatus.latest_recovery,{job_id:latest.job_id,state:'failed',recovery:latest.recovery});
+ assert.equal((await objectiveWorkStatus(f.DB,expired+86500000)).last_assignment.recovery,undefined,'old recovery does not masquerade as current work');
  for(const title of ['Home','Services','About','Work / Portfolio','Contact / Inquiry'])assert.match(pack,new RegExp('<h2>[^<]*'+title+'</h2>'));
  assert.equal((pack.match(/Facts and evidence/g)||[]).length,5);assert.equal((pack.match(/Asset role/g)||[]).length,5);assert.equal((pack.match(/Call to action/g)||[]).length,5);
  assert.equal(clientHtmlQualityRule(d.prepare('SELECT task_id FROM hud_cloud_workforce_jobs WHERE id=?').get(follow.job_id).task_id,parseNativePythonPrompt(follow.prompt).brief,pack),null);

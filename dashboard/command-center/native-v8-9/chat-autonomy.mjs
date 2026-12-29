@@ -130,8 +130,24 @@ function liveWorkTitle(value){
  const t=String(value||'').trim().replace(/^(?:Create|Build|Prepare|Draft|Write|Produce|Make|Generate|Design) (?:a |an |the )?(?:actual |reusable |editable )*/i,'');
  return t&&!/\b(?:password|api key|credential|secret|source commit|run id)\b|[{}<>]|[a-f0-9]{24,}/i.test(t)?t.slice(0,120):'Project assignment';
 }
+function recoveredAutonomyArtifact(record,now){
+ // A separately verified deterministic recovery is a saved file, even
+ // when the original employee model response failed. Do not relabel the
+ // original attempt as accepted, and never display source IDs as copy.
+ const recovered=record?.recovery;
+ if(recovered&&['failed','needs_review'].includes(record.state)&&recovered.verified===true&&recovered.inference_used===false&&
+  /^(?:gc-objective-[a-f0-9]{40}|gc-native-python-[a-f0-9]{32})$/.test(record.job_id||'')&&
+  /^[a-f0-9]{32}$/.test(recovered.id||'')&&/^[a-f0-9]{64}$/.test(recovered.sha256||'')&&['html','csv'].includes(recovered.artifact_type)&&
+  typeof recovered.title==='string'&&recovered.title.length>=3&&recovered.title.length<=180&&liveWorkTitle(recovered.title)!=='Project assignment'&&
+  Number.isSafeInteger(recovered.bytes)&&recovered.bytes>0&&recovered.bytes<=22000&&Number.isSafeInteger(recovered.saved_at)&&recovered.saved_at>=now-86400000&&recovered.saved_at<=now+5000){
+  const path=recovered.id+'/'+recovered.sha256,title=liveWorkTitle(recovered.title);
+  return {state:'complete',recovered:true,key:path,title,links:[{label:'Download '+title,href:'/api/hud/tools/recovered-file/'+path,compactAction:true},...(recovered.artifact_type==='html'?[{label:'Open private preview',href:'/api/hud/tools/recovered-preview/'+path}]:[])]};
+ }
+ return null;
+}
 function autonomyArtifact(data,now){
  const record=data.objective_replenishment?.last_assignment||data.admission?.objective_replenishment?.last_assignment;
+ const recovery=recoveredAutonomyArtifact(record,now);if(recovery)return recovery;
  const id=/^gc-native-python-([a-f0-9]{32})$/.exec(record?.job_id||'');
  if(!id||record.state!=='needs_review'||record.positive_zero_cost_receipt!==true||!Number.isSafeInteger(record.queued_at)||record.queued_at<now-86400000||record.queued_at>now+5000)return null;
  const row=data.items.find(x=>x?.id===record.job_id&&teamNames.has(x.employee));
@@ -155,17 +171,19 @@ export function liveAutonomyReading(data,now=Date.now()){
   ![a.queued_jobs,a.running_or_uncertain].every(x=>Number.isSafeInteger(x)&&x>=0&&x<=100)||!Array.isArray(data.items))return null;
  if(!data.enabled)return {state:'paused',title:'Workforce paused',detail:'STOP is active.'};
  if(h?.source!=='authenticated_private_hosted_policy'||h.contact_fresh!==true||!recent(h.last_contact_at,120000))return {state:'attention',title:'Connection not confirmed',detail:'No live assignment status can be verified.'};
- const result=autonomyArtifact(data,now),saved=result?.state==='complete'?{result}:{};
+ const result=autonomyArtifact(data,now),previous=recoveredAutonomyArtifact(data.objective_replenishment?.latest_recovery||a.objective_replenishment?.latest_recovery,now);
+ const saved=result?.state==='complete'?{result}:previous?{result:previous}:{};
  const own=data.items.filter(x=>x&&teamNames.has(x.employee)&&['queued','running','uncertain'].includes(x.state));
  const running=own.find(x=>x.state==='running'),queued=own.find(x=>x.state==='queued');
  if(running&&a.running_or_uncertain>0)return {state:'running',title:'Working now',detail:running.employee+' · '+liveWorkTitle(running.title),...saved};
- if(a.running_or_uncertain>0)return {state:'attention',title:'Work awaiting confirmation',detail:'Walter is reconciling the actual result.'};
+ if(a.running_or_uncertain>0)return {state:'attention',title:'Work awaiting confirmation',detail:'Walter is reconciling the actual result.',...saved};
  if(a.queued_jobs>0)return {state:'queued',title:'Ready for pickup',detail:queued?queued.employee+' · '+liveWorkTitle(queued.title):'An authorized assignment is saved.',...saved};
- if(result?.state==='complete')return {state:'complete',title:'Latest file ready',detail:result.title+' · No other assignment confirmed running.',result};
- if(result?.state==='changes_requested')return {state:'attention',title:'Walter is handling revisions',detail:result.title+' · Not approved for delivery yet.'};
- if(result?.state==='review_pending')return {state:'review',title:'Awaiting quality review',detail:result.title+' · File created; independent approval is still pending.'};
- if(result?.state==='submitted'||result?.state==='running')return {state:'running',title:'Finishing the file',detail:result.title+' · Waiting for the verified file.'};
- if(result?.state==='failed'||result?.state==='uncertain')return {state:'attention',title:'Internal correction needed',detail:result.title+' · No verified file yet.'};
+ if(result?.state==='complete')return {state:'complete',title:result.recovered?'Recovered file ready':'Latest file ready',detail:result.title+(result.recovered?' · Saved without another model request. No assignment is running.':' · No other assignment confirmed running.'),result};
+ if(result?.state==='changes_requested')return {state:'attention',title:'Walter is handling revisions',detail:result.title+' · Not approved for delivery yet.',...saved};
+ if(result?.state==='review_pending')return {state:'review',title:'Awaiting quality review',detail:result.title+' · File created; independent approval is still pending.',...saved};
+ if(result?.state==='submitted'||result?.state==='running')return {state:'running',title:'Finishing the file',detail:result.title+' · Waiting for the verified file.',...saved};
+ if(result?.state==='failed'||result?.state==='uncertain')return {state:'attention',title:'Internal correction needed',detail:result.title+' · No verified file yet.',...saved};
+ if(previous)return {state:'complete',title:'Recovered file ready',detail:previous.title+' · Saved without another model request. No assignment is running.',result:previous};
  const check=data.objective_replenishment?.last_check||a.objective_replenishment?.last_check;
  return {state:'idle',title:'No assignment running',detail:recent(check?.observed_at,180000)&&['already_attempted','no_fresh_approved_objective'].includes(check.result_state)?'No new approved assignment is ready. Walter is responsible for finding the next useful objective.':'The worker is connected. A new assignment has not yet been confirmed.'};
 }
