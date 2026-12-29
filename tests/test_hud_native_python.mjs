@@ -1513,3 +1513,38 @@ test('canonical crosswalk missing evidence cell recovers one exact original tool
  const linked=await projectPythonFiles(s.env.DB,PROJECT),packet=await projectDeliveryPacket(s.env.DB,PROJECT,1,NOW+12,false);assert.equal(packet.status,200);
  const verified=verifyProjectPacket(Buffer.from(await packet.arrayBuffer()),{project:{id:PROJECT,revision:1},assignments:[],python_files:linked});assert.equal(verified.python_files,1);
 });
+
+test('Walter independent ACCEPT cannot bypass the canonical media crosswalk quality gate',async()=>{
+ const s=artifactObjectiveFixture(),id='rovor-client-media-handoff-crosswalk-20261229';
+ s.routing.tasks[id]={...s.routing.tasks[s.packet.id]};delete s.routing.tasks[s.packet.id];s.packet.id=id;
+ const actualTask=JSON.parse(readFileSync(new URL('../coordination/tasks.json',import.meta.url),'utf8')).tasks.find(t=>t.id===id);
+ assert(actualTask);s.packet.cloud_inference.prompt=actualTask.cloud_inference.prompt;
+ const reviewer={provider:'gemini',actual_model:'gemini-3.5-flash-lite',route:'gemini/gemini-3.5-flash-lite',connection_id:'gemini-test'};
+ s.db.prepare('UPDATE hud_hosted_chat_presence SET models=?').run(JSON.stringify([route.route,reviewer.route]));
+ assert.equal((await maintainObjectiveWork(s.env,NOW,24,s.send)).queued,true);
+ const n=s.db.prepare('SELECT * FROM hud_native_python_requests').get(),parent=n.job_id;
+ await actualModelReceipt(s,{job_id:parent,task_id:n.id});
+ const lease=(await claimNativePython(s.env,{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE},NOW+6)).body.job;assert(lease);
+ // Well-formed CSV but invented fixed 60 fps, duplicate role and evidence: a
+ // real model's approval must never override the canonical semantic rule.
+ const header='asset_role,required_input,verification_check,delivery_role,received_file,version,observed_result,evidence,status\r\n';
+ const actual=Buffer.from(header+'Source footage,Original footage,Check 60 fps and playback,Source archive,,,,verified,Pending\r\n');
+ assert.equal(supervisorQualityRule(id,actual.toString()),'template_structure');
+ assert.equal((await finishNativePython(s.env,{job_id:lease.job_id,lease_token:lease.lease_token,result:{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,job_id:lease.job_id,code_sha256:lease.code_sha256,artifact_type:'csv',state:'complete',bytes:actual.length,sha256:H(actual),content_b64:actual.toString('base64')}},NOW+7)).status,200);
+ assert.equal((await maintainSupervisorReviews(s.env,NOW+10)).state,'walter_review_queued');
+ const w=s.db.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE id=?').get('wr-'+parent),token='b'.repeat(64);
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='running',started_at=? WHERE id=?").run(NOW+11,w.id);
+ s.db.prepare("INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)").run(w.id,H(token),NOW+90000,reviewer.route,reviewer.provider,reviewer.actual_model,reviewer.connection_id,NOW+12);
+ const decision='ACCEPT\nThe file is structured and reusable.';
+ assert.equal((await finishHosted(s.env,{job_id:w.id,lease_token:token,state:'complete',output:decision,provider:reviewer.provider,actual_model:reviewer.actual_model,requested_model:reviewer.route,tokens_input:20,tokens_output:10,cost_usd:0,request_id:'supervisor-crosswalk-quality-fixture'},NOW+13)).status,200);
+ assert.equal((await maintainSupervisorReviews(s.env,NOW+14)).state,'correction_queued');
+ const f=s.db.prepare('SELECT * FROM hud_supervisor_quality_findings').get();
+ assert.equal(f.rule,'template_structure');assert.equal(f.artifact_sha256,H(actual));
+ assert.equal((await supervisorStatus(s.env.DB)).accepted,0);
+ const owner=await listArtifacts(s.env.DB,new URLSearchParams(),NOW+15);assert(!owner.body.items.some(x=>x.id===parent));
+ assert(!(await projectPythonFiles(s.env.DB,PROJECT)).some(x=>x.id===n.id));
+ assert.equal(s.db.prepare("SELECT output FROM hud_cloud_workforce_jobs WHERE id=?").get(w.id).output,decision);
+ assert.equal(s.db.prepare('SELECT count(*) n FROM hud_hosted_workforce_usage').get().n,2);
+ const sc=s.db.prepare('SELECT * FROM hud_supervisor_corrections').get();
+ assert(sc);assert.equal((await maintainSupervisorReviews(s.env,NOW+16)).state,'queue_busy');
+});

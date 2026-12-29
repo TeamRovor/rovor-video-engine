@@ -1,5 +1,5 @@
 import {attemptCount,HOSTED_BACKGROUND_DAILY} from './attempt-budget.mjs';
-import {nativePythonPrompt,parseNativePythonPrompt,pythonBrief,activeNativeRequestsSql,isStaticNativePythonJob,nativeStaticAlternativeRouteSql} from './native-python-tools.mjs';
+import {nativePythonPrompt,parseNativePythonPrompt,pythonBrief,activeNativeRequestsSql,isStaticNativePythonJob,nativeStaticAlternativeRouteSql,CROSSWALK_TASK} from './native-python-tools.mjs';
 import {nativePythonFile,readNativePython} from './native-python.mjs';
 import {walterVerdict,walterReviewFormat} from './walter-review-format.mjs';
 import {publicBusinessReviewParent,publicBusinessReviewProjects,PUBLIC_INTAKE_JOB,PUBLIC_INTAKE_PROJECT,PUBLIC_INTAKE_CORRECTION,PUBLIC_INTAKE_CORRECTION_TASK,INTAKE_CORRECTION_PREFIX,parseIntakeCorrectionPrompt,intakeCorrectionParentSql,supervisorAdmissionSql,supervisorReviewProofSql,supervisorCorrectionJobSql,supervisorQualityFindingSql,supervisorRequiresCorrectionSql,NATIVE_REVIEW_ARTIFACT_BYTES,NATIVE_REVIEW_PROMPT_BYTES,PUBLIC_OBJECTIVE_REVIEW_ARTIFACT_BYTES,PUBLIC_OBJECTIVE_REVIEW_PROMPT_BYTES,WALTER_REVIEW_PREFIX} from './supervisor-policy.mjs';
@@ -79,7 +79,7 @@ async function checkReviewedTemplates(env,now){
  LEFT JOIN hud_supervisor_corrections sc ON sc.job_id=p.id
  LEFT JOIN hud_supervisor_reviews old ON old.reviewer_id=sc.reviewer_id
  LEFT JOIN hud_cloud_workforce_jobs original ON original.id=old.parent_job_id
- WHERE ((n.artifact_type='csv' AND (COALESCE(original.task_id,p.task_id) IN ('rovor-video-asset-manifest-20261228','rovor-video-export-qc-20261228','rovor-composite-roundtrip-20261228') OR COALESCE(original.task_id,p.task_id) LIKE 'walter-continuation-%')) OR (n.artifact_type='html' AND sr.project_id='a8c81b20-2dd6-4cf6-a839-881339d22901' AND COALESCE(original.task_id,p.task_id) LIKE 'walter-continuation-%'))
+ WHERE ((n.artifact_type='csv' AND (COALESCE(original.task_id,p.task_id) IN ('rovor-video-asset-manifest-20261228','rovor-video-export-qc-20261228','rovor-composite-roundtrip-20261228','${CROSSWALK_TASK}') OR COALESCE(original.task_id,p.task_id) LIKE 'walter-continuation-%')) OR (n.artifact_type='html' AND sr.project_id='a8c81b20-2dd6-4cf6-a839-881339d22901' AND COALESCE(original.task_id,p.task_id) LIKE 'walter-continuation-%'))
  AND ${supervisorReviewProofSql('sr')} AND NOT ${supervisorQualityFindingSql('sr')}
  ORDER BY sr.queued_at DESC LIMIT 10`).all();
  for(const row of results||[]){
