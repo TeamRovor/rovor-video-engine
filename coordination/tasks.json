@@ -9059,6 +9059,24 @@
         "kind": "plan",
         "prompt": "Create an actual original 4:5 editorial social artwork study for ROVOR's visual production portfolio in editable SVG. Compose a distinctly original asymmetric sculptural design using layered ivory paper planes, deep petrol shadow, controlled warm metallic accents, bold editorial negative space and clear hierarchy. This is a visual concept only, not a copied advertisement. Use simple truthful text such as ORIGINAL STUDIO STUDY, with a dedicated reserved space for the real logo rather than drawing or substituting any logo. It must look intentionally composed and premium, not generic logo wallpaper. Make a complete safe standalone SVG with a viewBox, basic vector shapes, restrained text and no scripts, foreignObject, external links, embedded images, animation, third-party logos or client claims. Output the actual SVG artifact, not raw code in a separate explanation."
       }
+    },
+    {
+      "id": "chat-status-design-dec29",
+      "title": "Chat pending state and reply controls",
+      "priority": 1,
+      "status": "active",
+      "owner": "Codex / Amar redesign follow-up",
+      "branch": "design/hud-chat-feedback-dec29",
+      "scopes": [
+        "dashboard/command-center/native-v8-9/index.html"
+      ],
+      "depends_on": [],
+      "next_action": "Check mobile reply controls and pending status",
+      "acceptance": "Pending indicator clears when idle, compact accessible reply actions",
+      "links": [],
+      "updated_at": "2026-12-29T07:12:08.126Z",
+      "next_update": "After browser checks",
+      "blocker": ""
     }
   ]
 }
