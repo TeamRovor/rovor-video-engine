@@ -52,6 +52,13 @@ const MAX_OUTPUT=12000;
 const DAY=86400000;
 const SERIES_DAYS=7;
 const MAX_PENDING_REVIEWS=3;
+// An explicit canonical owner packet is still queued atomically. Match the
+// actual hosted bootstrap predicate inside that write, not a browser hint.
+// Legacy direct mode retains its historical review bound; provider-governed
+// hosted mode must not strand fresh work behind archived review records.
+const providerGovernedOwnerReviewSql=HOSTED_PROVIDER_LIMITED?`(EXISTS(SELECT 1 FROM hud_hosted_bootstrap_route WHERE id=1 AND typeof(activated_at)='integer' AND activated_at BETWEEN 1 AND 9007199254740991)
+ OR EXISTS(SELECT 1 FROM hud_hosted_cf_bootstrap_route WHERE id=1 AND typeof(activated_at)='integer' AND activated_at BETWEEN 1 AND 9007199254740991))`:'0';
+
 const MAX_DISCOVERY_PREFLIGHTS_PER_TICK=3;
 const DISCOVERY_KEY=/^(run|issue|pr)-[1-9][0-9]{0,11}$/;
 const DISCOVERY_MAX_AGE=36*3600000;
@@ -192,8 +199,8 @@ export async function intake(db,body,now=Date.now(),ownerPacketDigest=null,proje
        AND revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=?))
        AND (${projectCapacityLinksSql})<12
        AND NOT EXISTS(SELECT 1 FROM hud_project_assignment_links WHERE project_id=? AND job_id=?)))
-     AND (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='needs_review' AND human_review='not_recorded'
-      AND id NOT LIKE 'wr-%' AND NOT ${patchResolvedSql} AND NOT ${businessResolvedSql} AND NOT ((id='gc-agent-code-tool-v1' OR id LIKE 'gc-native-src-%' OR id LIKE 'gc-native-terminal-%' OR id LIKE 'gc-native-python-%') AND error_code='native_tool_call_recorded'))<?
+     AND (${providerGovernedOwnerReviewSql} OR (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='needs_review' AND human_review='not_recorded'
+      AND id NOT LIKE 'wr-%' AND NOT ${patchResolvedSql} AND NOT ${businessResolvedSql} AND NOT ((id='gc-agent-code-tool-v1' OR id LIKE 'gc-native-src-%' OR id LIKE 'gc-native-terminal-%' OR id LIKE 'gc-native-python-%') AND error_code='native_tool_call_recorded'))<?)
      AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+
        (SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1
           UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<?`)
@@ -434,8 +441,8 @@ export async function intakeOwnerBatch(db,packets,now=Date.now(),project=null){
        AND revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=?))
        AND (${projectCapacityLinksSql})+?<=12
        AND NOT EXISTS(SELECT 1 FROM hud_project_assignment_links l JOIN packets p ON l.job_id=p.id WHERE l.project_id=?)))
-     AND (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='needs_review' AND human_review='not_recorded'
-      AND id NOT LIKE 'wr-%' AND NOT ${patchResolvedSql} AND NOT ${businessResolvedSql} AND NOT ((id='gc-agent-code-tool-v1' OR id LIKE 'gc-native-src-%' OR id LIKE 'gc-native-terminal-%' OR id LIKE 'gc-native-python-%') AND error_code='native_tool_call_recorded'))+?<=?
+     AND (${providerGovernedOwnerReviewSql} OR (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='needs_review' AND human_review='not_recorded'
+      AND id NOT LIKE 'wr-%' AND NOT ${patchResolvedSql} AND NOT ${businessResolvedSql} AND NOT ((id='gc-agent-code-tool-v1' OR id LIKE 'gc-native-src-%' OR id LIKE 'gc-native-terminal-%' OR id LIKE 'gc-native-python-%') AND error_code='native_tool_call_recorded'))+?<=?)
      AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+
        (SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1
           UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))+?<=?`)

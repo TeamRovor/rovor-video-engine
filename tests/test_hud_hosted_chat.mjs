@@ -1420,3 +1420,52 @@ test('mobile welcome starts at the visible top rather than following the bottom 
  assert.equal(root.dataset.chatKeyboard,'true');assert.equal(log.scrollTop,0);
  cleanup();
 });
+
+test('provider-governed exact canonical owner work is not blocked by twelve historical reviews',async()=>{
+ const {projectAssignmentReadiness}=await import('../integrations/hud-cloud/owner-canonical-assignment.mjs');
+ const status={enabled:true,recurring_execution_authorized:true,execution_transport:'hosted_omniroute',standing_plan:{active:true,provider_limited:true},hosted_presence:{contact_fresh:true},start_readiness:{queue_clear:true,attempt_slot_available:true,review_slot_available:true},admission:{provider_limited:true,pending_reviews:12,pending_review_limit:3,rolling_day_attempts:96,rolling_day_limit:2147483647}};
+ assert.deepEqual(projectAssignmentReadiness(status,NOW),{capacity:3,blocker:null,retry_at:null});
+ assert.equal(projectAssignmentReadiness({...status,execution_transport:'direct_gemini'},NOW).blocker,'review_limit');
+ assert.equal(projectAssignmentReadiness({...status,standing_plan:{active:true,provider_limited:false}},NOW).blocker,'review_limit');
+ assert.equal(projectAssignmentReadiness({...status,start_readiness:{...status.start_readiness,review_slot_available:false}},NOW).blocker,'review_limit');
+ assert.equal(projectAssignmentReadiness({...status,start_readiness:{...status.start_readiness,queue_clear:false}},NOW).blocker,'queue_busy');
+ assert.equal(projectAssignmentReadiness({...status,enabled:false},NOW).blocker,'stopped');
+ for(const batch of [false,true]){
+  const f=await enrolled(),cookie=await loginCookie(f,reader),commit='b'.repeat(40),path='/api/hud/owner/canonical-assignments';
+  f.sqlite.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(commit,NOW-1000,NOW+86400000);
+  f.sqlite.prepare('INSERT INTO hud_hosted_worker_contact(id,observed_at) VALUES(1,?)').run(NOW);
+  const old=f.sqlite.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review) VALUES(?,?,'Hank','plan','Historical public task','Public fixture',?,'v2',?,'needs_review','not_recorded')");
+  for(let i=0;i<12;i++)old.run('gc-historical-'+i,'historical-'+i,commit,NOW-500);
+  const packet=id=>({id,title:'Review real public source '+id,status:'active',owner:'owner',scopes:['public-source'],depends_on:[],cloud_inference:{revision:'v2',approved_for_cloud:false,data_class:'public_repository',employee:'Hank',kind:'plan',prompt:'Review public source and propose a useful next action.'}});
+  const tasks={tasks:[packet('one-fresh'),packet('two-fresh'),packet('three-fresh')]},routing={version:1,tasks:Object.fromEntries(tasks.tasks.map(t=>[t.id,{lane:'integration',requires:['github-read']}]))};
+  f.env.ASSETS={fetch:async()=>Response.json({source:'reviewed_github_checkout',commit,mac_required:false,files:{'coordination/TASK-INTAKE.md':{text:'Public source',truncated:false}}})};
+  const send=async(url,opts)=>{assert.equal(opts.method,'GET');return Response.json(url.endsWith('/tasks.json')?tasks:routing);};
+  const req=(method='GET',body={})=>handle(new Request(origin+path,{method,headers:{Cookie:cookie,Origin:origin},...(method==='POST'?{body:JSON.stringify(body)}:{})}),f.env,NOW,send);
+  const list=await(await req()).json();assert.equal(list.ready,true);assert.equal(list.batch_limit,3);
+  const item=list.candidates[0],body=batch?{confirm:'queue_selected_public_canonical_batch',source_commit:commit,items:list.candidates.map(({task_id,revision,packet_sha256})=>({task_id,revision,packet_sha256}))}:{confirm:'queue_one_public_canonical_assignment',source_commit:commit,task_id:item.task_id,revision:item.revision,packet_sha256:item.packet_sha256};
+  const queued=await req('POST',body);assert.equal(queued.status,201);assert.equal((await queued.json()).execution_started,false);
+  assert.equal(f.sqlite.prepare("SELECT count(*) n FROM hud_cloud_workforce_jobs WHERE state='queued'").get().n,batch?3:1);
+  assert.equal(f.sqlite.prepare("SELECT count(*) n FROM hud_cloud_workforce_jobs WHERE id LIKE 'gc-historical-%' AND state='needs_review'").get().n,12);
+  assert.equal(f.sqlite.prepare('SELECT count(*) n FROM hud_owner_canonical_assignments').get().n,batch?3:1);
+  assert.equal(f.sqlite.prepare('SELECT count(*) n FROM hud_hosted_workforce_usage').get().n,0);
+  assert.equal((await req('POST',body)).status,409,'replay or busy queue remains excluded');
+  await control(f.DB,false,null,NOW+10);
+  assert.equal(f.sqlite.prepare("SELECT count(*) n FROM hud_cloud_workforce_jobs WHERE state='queued'").get().n,0);
+  assert.equal(f.sqlite.prepare("SELECT count(*) n FROM hud_cloud_workforce_jobs WHERE id LIKE 'gc-historical-%' AND state='needs_review'").get().n,12);
+ }
+});
+
+test('unbootstrapped legacy owner intake cannot bypass the original review bound',async()=>{
+ const {intakeOwnerBatch}=await import('../integrations/hud-cloud/approved-workforce.mjs');
+ const f=setup(),commit='b'.repeat(40);
+ f.sqlite.prepare('UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1').run();
+ f.sqlite.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(commit,NOW-1000,NOW+86400000);
+ f.sqlite.prepare('INSERT INTO hud_hosted_worker_contact(id,observed_at) VALUES(1,?)').run(NOW);
+ const old=f.sqlite.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review) VALUES(?,?,'Hank','plan','Historical public task','Public fixture',?,'v2',?,'needs_review','not_recorded')");
+ for(let i=0;i<3;i++)old.run('gc-historical-'+i,'historical-'+i,commit,NOW-500);
+ const job=id=>({id:'gc-'+id,task_id:id,employee:'Hank',kind:'plan',title:'Public example',prompt:'Review the example.',source_commit:commit,data_class:'public_repository'});
+ assert.equal((await intake(f.DB,{approval:'trusted_canonical_owner_approval_v1',revision:'v2',job:job('legacy-one')},NOW,'a'.repeat(64))).status,409);
+ assert.equal((await intakeOwnerBatch(f.DB,[{job:job('legacy-two'),revision:'v2',packet_sha256:'b'.repeat(64)},{job:job('legacy-three'),revision:'v2',packet_sha256:'c'.repeat(64)}],NOW)).status,409);
+ assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE state='queued'").get().n,0);
+ assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_owner_canonical_assignments').get().n,0);
+});
