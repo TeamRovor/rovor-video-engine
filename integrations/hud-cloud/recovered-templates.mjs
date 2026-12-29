@@ -1,3 +1,4 @@
+import {artifactDownloadName} from './native-python-tools.mjs';
 import {maintainFailedArtifactRecovery,failedArtifactRecoveryFile,projectFailedArtifactRecoveries} from './failed-artifact-recovery.mjs';
 import {bootstrapMode} from './hosted-bootstrap.mjs';
 import {nativePythonPrompt,PYTHON_IMAGE} from './native-python-tools.mjs';
@@ -71,7 +72,7 @@ export async function recoveredTemplateFile(db,id,sha){
  if(!row)return failedArtifactRecoveryFile(db,id,sha);
  const recipe=row&&row.recipe_version===RECOVERY_RECIPE_VERSION&&recoveredTemplate(row.task_id);
  if(!recipe||row.content!==recipe.text||row.title!==recipe.title||enc.encode(row.content).length!==row.bytes||await hash(row.content)!==sha)return null;
- return new Response(row.content,{headers:{'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="rovor-recovered-'+id.slice(0,8)+'.csv"','X-ROVOR-Artifact-SHA256':sha,'Cache-Control':'private, no-store','Vary':'Authorization, Cookie','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; sandbox",'Cross-Origin-Resource-Policy':'same-origin','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex, nofollow, noarchive'}});
+ return new Response(row.content,{headers:{'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="'+artifactDownloadName(recipe.title,'csv')+'"','X-ROVOR-Artifact-SHA256':sha,'Cache-Control':'private, no-store','Vary':'Authorization, Cookie','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; sandbox",'Cross-Origin-Resource-Policy':'same-origin','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex, nofollow, noarchive'}});
 }
 export async function projectRecoveredTemplates(db,project){
  const rows=(await db.prepare('SELECT id,title,sha256,bytes,saved_at,task_id,recipe_version FROM hud_project_recovered_templates WHERE project_id=? ORDER BY saved_at DESC,id DESC LIMIT 8').bind(project).all()).results||[];

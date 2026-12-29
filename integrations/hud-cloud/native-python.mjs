@@ -1,7 +1,7 @@
 import {HOSTED_BACKGROUND_DAILY,HOSTED_PRIORITY_DAILY} from './attempt-budget.mjs';
 // Exact existing employee receipt -> one separately authorized execution
 // lease -> verified private editable bytes. Never a second model turn.
-import {PYTHON_SANDBOX_FORMAT,PYTHON_IMAGE,PYTHON_KINDS,nativePythonPrompt,parseNativePythonPrompt,parseNativePythonReceipt,pythonBrief,nativeOwnerTitle,nativeOwnerTitleSql,repairRejectedArtifactSource,nativeCorrectionLabel,CROSSWALK_TASK,BUSINESS_LANDING_ID,BUSINESS_LANDING_JOB,BUSINESS_LANDING_PROJECT,activeNativeRequestsSql,nativePythonReceiptRouteAllowed,nativePythonRouteSql} from './native-python-tools.mjs';
+import {PYTHON_SANDBOX_FORMAT,PYTHON_IMAGE,PYTHON_KINDS,nativePythonPrompt,parseNativePythonPrompt,parseNativePythonReceipt,pythonBrief,nativeOwnerTitle,nativeOwnerTitleSql,artifactDownloadName,repairRejectedArtifactSource,nativeCorrectionLabel,CROSSWALK_TASK,BUSINESS_LANDING_ID,BUSINESS_LANDING_JOB,BUSINESS_LANDING_PROJECT,activeNativeRequestsSql,nativePythonReceiptRouteAllowed,nativePythonRouteSql} from './native-python-tools.mjs';
 import {projectCapacityLinksSql} from './project-link-capacity.mjs';
 import {nativeSupervisorAdmissionSql,supervisorCorrectionJobSql,ownerArtifactRejectedSql} from './supervisor-policy.mjs';
 const ID=/^[a-f0-9]{32}$/,HASH=/^[a-f0-9]{64}$/,UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,DAY=86400000,MAX=22000,CAP=512;
@@ -12,7 +12,7 @@ const digest=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('
 const hash=async s=>digest(new TextEncoder().encode(s));
 const keys=(o,k)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).sort().join(',')===k;
 const objectiveScope=`(NOT EXISTS(SELECT 1 FROM hud_project_objective_assignments a WHERE a.job_id=n.job_id) OR EXISTS(SELECT 1 FROM hud_project_objective_assignments a JOIN hud_project_revisions op ON op.id=a.project_id AND op.revision=a.project_revision AND op.stage='active' WHERE a.job_id=n.job_id AND a.project_id=n.project_id AND a.project_revision=n.project_revision AND a.series_approved_at=n.series_approved_at AND op.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=op.id)))`;
-const query=`SELECT n.*,j.state AS job_state,j.error_code,j.task_id AS source_task_id,j.prompt,j.output,j.output_sha256,j.finished_at,j.human_review,
+const query=`SELECT n.*,j.state AS job_state,j.error_code,j.task_id AS source_task_id,${nativeOwnerTitleSql('j','n')} AS owner_title,j.prompt,j.output,j.output_sha256,j.finished_at,j.human_review,
  u.provider,u.requested_model,u.actual_model,u.tokens_input,u.tokens_output,u.cost_usd,u.recorded_at,u.request_id,c.authorized_at,
  a.state AS attempt_state,a.bytes,a.artifact_sha256,a.error_code AS attempt_error,a.expires_at AS attempt_expires_at,a.image,a.code_sha256,a.content_b64,a.corrected,a.prior_code_sha256,a.runner_id,
  d.stage AS claim_failure_stage,d.code AS claim_failure_code,d.observed_at AS claim_failure_at,
@@ -241,7 +241,7 @@ export async function nativePythonFile(db,id,sha,preview=false,now=Date.now()){
    if(!r||r.artifact_type!=='html')return null;
    const proof=await receipt(r,now);
    if(proof.state!=='complete'||proof.inference_used!==true||proof.cost_usd!==0||proof.artifact_sha256!==sha||proof.preview_url!=='/api/hud/tools/python-preview/'+id+'/'+sha)return null;
-  }else r=await db.prepare("SELECT a.bytes,a.artifact_sha256,a.content_b64,n.artifact_type FROM hud_native_python_effective_attempts a JOIN hud_native_python_requests n ON n.id=a.id WHERE a.id=? AND a.state='complete' AND a.artifact_sha256=? AND a.image=?").bind(id,sha,PYTHON_IMAGE).first();
+  }else r=await db.prepare(`SELECT a.bytes,a.artifact_sha256,a.content_b64,n.artifact_type,${nativeOwnerTitleSql('j','n')} AS owner_title FROM hud_native_python_effective_attempts a JOIN hud_native_python_requests n ON n.id=a.id JOIN hud_cloud_workforce_jobs j ON j.id=n.job_id WHERE a.id=? AND a.state='complete' AND a.artifact_sha256=? AND a.image=?`).bind(id,sha,PYTHON_IMAGE).first();
   if(!r||!PYTHON_KINDS.includes(r.artifact_type))return null;
   const data=decode(r.content_b64);if(data.length!==r.bytes||await digest(data)!==sha)return null;
   // Defense in depth: the pinned runner already validates a strict static
@@ -252,7 +252,7 @@ export async function nativePythonFile(db,id,sha,preview=false,now=Date.now()){
       /<\s*(?:script|iframe|object|embed|form|base|link|a|img|svg|math|template|audio|video|source|input|button|select|textarea)\b|<[^>]*\b(?:href|src|srcset|action|formaction|http-equiv|ping|target|on[a-z]+)\s*=|javascript:|<!ENTITY/i.test(text))return null;
   }
   const type={csv:'text/csv',html:'text/html',svg:'image/svg+xml'}[r.artifact_type];
-  return new Response(data,{headers:{'Content-Type':type+'; charset=utf-8','Content-Disposition':(preview?'inline':'attachment')+'; filename="rovor-python-'+id.slice(0,8)+'.'+r.artifact_type+'"','X-ROVOR-Artifact-SHA256':sha,'Cache-Control':'private, no-store','Vary':'Authorization, Cookie','X-Content-Type-Options':'nosniff','Content-Security-Policy':preview?"default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'; sandbox":"default-src 'none'; sandbox",...(preview?{'X-Frame-Options':'DENY','Cross-Origin-Opener-Policy':'same-origin'}:{}),'Cross-Origin-Resource-Policy':'same-origin','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex, nofollow, noarchive'}});
+  return new Response(data,{headers:{'Content-Type':type+'; charset=utf-8','Content-Disposition':(preview?'inline':'attachment')+'; filename="'+artifactDownloadName(r.owner_title,r.artifact_type)+'"','X-ROVOR-Artifact-SHA256':sha,'Cache-Control':'private, no-store','Vary':'Authorization, Cookie','X-Content-Type-Options':'nosniff','Content-Security-Policy':preview?"default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'; sandbox":"default-src 'none'; sandbox",...(preview?{'X-Frame-Options':'DENY','Cross-Origin-Opener-Policy':'same-origin'}:{}),'Cross-Origin-Resource-Policy':'same-origin','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex, nofollow, noarchive'}});
  }catch{return null;}
 }
 export async function projectPythonFiles(db,id){
