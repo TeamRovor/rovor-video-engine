@@ -1784,3 +1784,13 @@ test('more than sixteen drafts survive storage and a stale tab cannot erase unre
  const restored=createChatDraftStore(storage,timers);assert.equal(JSON.parse(values.get(LOCAL_DRAFT_KEY)).length,42);
  for(const [id,msg] of rows)assert.equal(restored.get(id),msg);
 });
+
+
+test('asking Walter about 24-hour continuity reads actual private evidence, never guesses or delegates',async()=>{
+ for(const q of ['Has Walter been running 24/7?','Walter, are you running 24/7?','Show Walter uptime','How long has the workforce been running?'])assert.equal(groundedIntent(q)?.kind,'continuity',q);
+ assert.notEqual(groundedIntent('Make Walter run 24/7')?.kind,'continuity');
+ const now=Date.now(),calls=[],fixture={source:'private_worker_continuity',observed_at:now,tracked_ms:180000,observed_minutes:4,worker_online:true,largest_worker_gap_ms:60000,scheduler_checks:1,largest_scheduler_gap_ms:180000,verified_24h_contact:false,free_receipts:0,independent_approvals:0,independent_revisions:0,enabled:true,queued:0,running:0,uncertain:0,mac_required:false};
+ const read=await privateReadTools.readGroundedWorkspace({kind:'continuity'},async path=>{calls.push(path);return Response.json(fixture)},now);
+ assert.deepEqual(calls,['/api/hud/workforce/continuity']);assert.match(read.text,/not yet fully verified/);assert.match(read.text,/No independently approved work/);assert.match(read.text,/Mac is not required/);
+ const unavailable=await privateReadTools.readGroundedWorkspace({kind:'continuity'},async()=>Response.json({...fixture,source:'fake'}),now);assert.equal(unavailable.unavailable,true);
+});
