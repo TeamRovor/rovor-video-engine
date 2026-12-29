@@ -7,7 +7,7 @@ const canonical='https://rovor-hud-telemetry.rovordigital.workers.dev';
 const employee='https://employees.rovordigital.com';
 export function createVpsHudRuntime({application,environment,filename,edgeSecret,clock=Date.now}){
  if(typeof application?.fetch!=='function')throw Error('hud_application_missing');
- const verify=createEdgeVerifier(edgeSecret,{clock}),DB=openHudDatabase(filename),env={...environment,DB};
+ const verify=createEdgeVerifier(edgeSecret,{clock}),DB=openHudDatabase(filename),env={...environment,DB,ROVOR_VPS_PACKET_CAPACITY:true};
  let closed=false;const pending=new Set();
  async function dispatch(original){
   if(closed)return new Response('Unavailable',{status:503});

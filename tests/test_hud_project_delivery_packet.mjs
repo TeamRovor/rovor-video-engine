@@ -7,6 +7,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {projectDeliveryPacket} from '../integrations/hud-cloud/project-delivery-packet.mjs';
+import {prepareProjectZip} from '../dashboard/command-center/native-v8-9/chat-autonomy.mjs';
 const project='a8c81b20-2dd6-4cf6-a839-881339d22901',other='a8c81b20-2dd6-4cf6-a839-881339d22911';
 const doc='a8c81b20-2dd6-4cf6-a839-881339d22921',otherDoc='a8c81b20-2dd6-4cf6-a839-881339d22922';
 const now=1798161000000,hash=b=>createHash('sha256').update(b).digest('hex');
@@ -205,4 +206,32 @@ test('older website preview reference can be independently verified by exact lin
  assert.equal(verifyProjectPacket(bytes,detail).website_copy_reference_verified,true);
  assert.equal(verifyProjectPacket(bytes,{...detail,website_preview:{job_id:id,sha256:'0'.repeat(64)}}).website_copy_reference_verified,undefined);
  assert.equal(verifyProjectPacket(bytes,{...detail,website_preview:{job_id:'gc-other',sha256:sha}}).website_copy_reference_verified,undefined);
+});
+
+// Valid synthetic STORE ZIP, large enough to reproduce real multi-archive omission.
+function largeArchive(payloadSize,fill){
+ const data=Buffer.alloc(payloadSize,fill),name=Buffer.from('fixture.bin');let crc=0xffffffff;
+ for(const byte of data){crc^=byte;for(let i=0;i<8;i++)crc=(crc>>>1)^((crc&1)?0xedb88320:0);}crc=(crc^0xffffffff)>>>0;
+ const l=Buffer.alloc(30),c=Buffer.alloc(46),end=Buffer.alloc(22);l.writeUInt32LE(0x04034b50);l.writeUInt16LE(20,4);l.writeUInt32LE(crc,14);l.writeUInt32LE(data.length,18);l.writeUInt32LE(data.length,22);l.writeUInt16LE(name.length,26);
+ c.writeUInt32LE(0x02014b50);c.writeUInt16LE(20,4);c.writeUInt16LE(20,6);c.writeUInt32LE(crc,16);c.writeUInt32LE(data.length,20);c.writeUInt32LE(data.length,24);c.writeUInt16LE(name.length,28);
+ end.writeUInt32LE(0x06054b50);end.writeUInt16LE(1,8);end.writeUInt16LE(1,10);end.writeUInt32LE(c.length+name.length,12);end.writeUInt32LE(l.length+name.length+data.length,16);
+ return Buffer.concat([l,name,data,c,name,end]);
+}
+test('VPS-only packet preserves every exact linked creative archive above the old limit, remains bounded and private',async()=>{
+ const f=fixture(),items=[];const ordinary={id:terminal,sha256:hash(archive),bytes:archive.length};
+ for(let i=0;i<7;i++){
+  const id=(i+1).toString(16).repeat(32),bytes=largeArchive(600000+i,i+30),sha=hash(bytes),artifact=2+i;items.push({id,sha256:sha,bytes:bytes.length,content:bytes});
+  f.sqlite.prepare("INSERT INTO hud_public_terminal_tasks_v4(id,operation,state,created_at,updated_at,artifact_id,artifact_bytes,artifact_digest) VALUES(?,'blender_studio_scene','complete',?,?,?,?,?)").run(id,now-2000,now-1000,artifact,bytes.length,'sha256:'+sha);
+  f.sqlite.prepare("INSERT INTO hud_public_terminal_archives_v4(task_id,artifact_id,sha256,bytes,attempts,next_at,state,saved_at,content_b64) VALUES(?,?,?,?,1,?,'saved',?,?)").run(id,artifact,sha,bytes.length,now-1000,now-1000,bytes.toString('base64'));
+ }
+ const small=await projectDeliveryPacket(f.db,project,1,now,false);assert.equal(small.status,200);const smallBytes=Buffer.from(await small.arrayBuffer());assert(smallBytes.length<=2*1024*1024);assert(JSON.parse(members(smallBytes).get('MANIFEST.json')).omitted.some(x=>x.kind==='terminal'&&x.reason==='packet_byte_limit'));
+ const large=await projectDeliveryPacket(f.db,project,1,now,false,true);assert.equal(large.status,200);const bytes=Buffer.from(await large.arrayBuffer());assert(bytes.length>2*1024*1024&&bytes.length<=20*1024*1024);assert.equal(large.headers.get('Content-Length'),String(bytes.length));assert.equal(large.headers.get('X-ROVOR-Packet-SHA256'),hash(bytes));
+ const m=members(bytes),manifest=JSON.parse(m.get('MANIFEST.json'));assert.equal(manifest.entries.filter(x=>x.kind==='project_terminal_archive').length,8);assert(!manifest.omitted.some(x=>x.kind==='terminal'));assert(!m.has('documents/'+doc+'.md'));
+ for(const x of items)assert.deepEqual(m.get('terminal/'+x.id+'.zip'),x.content);assert.deepEqual(m.get('terminal/'+terminal+'.zip'),archive);
+ const detail={project:{id:project,revision:1,artifact:{id:'gc-delivery',sha256:hash(output)}},assignments:[{id:'gc-delivery',output_sha256:hash(output),state:'needs_review'},{id:'gc-draft',output_sha256:hash(Buffer.from('Draft result')),state:'needs_review'}],terminal_files:[ordinary,...items]};assert.equal(verifyProjectPacket(bytes,detail).terminal_files,8);
+ const fetchVerified=async url=>url.startsWith('/api/hud/projects?')?Response.json({source:'private_d1_project_library',project:{id:project,revision:1}}):new Response(bytes,{headers:{'Content-Type':'application/zip','Content-Length':String(bytes.length),'X-ROVOR-Packet-SHA256':hash(bytes)}});
+ const prepared=await prepareProjectZip('website',null,fetchVerified);assert.equal(prepared.receipt.sha,hash(bytes));assert.deepEqual(Buffer.from(prepared.bytes),bytes);
+ await assert.rejects(()=>prepareProjectZip('website',null,async url=>url.startsWith('/api/hud/projects?')?Response.json({source:'private_d1_project_library',project:{id:project,revision:1}}):new Response(archive,{headers:{'Content-Type':'application/zip','Content-Length':String(21*1024*1024),'X-ROVOR-Packet-SHA256':hash(archive)}})),/packet_invalid/);
+ const unrelated=members(Buffer.from(await (await projectDeliveryPacket(f.db,other,1,now,false,true)).arrayBuffer()));assert(![...unrelated.keys()].some(x=>x.startsWith('terminal/')));
+ const [first,second]=await Promise.all([projectDeliveryPacket(f.db,project,1,now,false,true),projectDeliveryPacket(f.db,project,1,now,false,true)]);assert.equal(first.status,200);assert.equal(second.status,429);assert.equal((await projectDeliveryPacket(f.db,project,1,now,false,true)).status,200);
 });
