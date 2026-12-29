@@ -9,7 +9,7 @@ import {projectCapacityLinksSql} from './project-link-capacity.mjs';
 // private project prompts, replay old tasks, or create a second executor.
 import {fetchCanonicalQueue,planApprovedJobs} from '../ghost-cloud/approved-feed.mjs';
 import {bootstrapMode} from './hosted-bootstrap.mjs';
-import {nativePythonPrompt,PYTHON_KINDS,BUSINESS_LANDING_JOB} from './native-python-tools.mjs';
+import {nativePythonPrompt,PYTHON_KINDS,BUSINESS_LANDING_JOB,activeNativeRequestsSql} from './native-python-tools.mjs';
 import {readNativePython,pythonDemand} from './native-python.mjs';
 import {isWalterContinuation,openMilestoneSql,walterContinuationAdmissionSql,walterContinuationChangedSql,walterContinuationCandidate,walterContinuationQueueGuard,revalidateWalterContinuation} from './walter-continuation.mjs';
 const PROJECT='a8c81b20-2dd6-4cf6-a839-881339d22901',CLIENT_PROJECT='1cefd927-4346-4b7e-8fe0-0c84b77a51a1',CREATIVE_PROJECT='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1';
@@ -30,11 +30,15 @@ export async function objectiveCandidates(tasks,routing,commit,approvedAt,now,ve
  const eligible=tasks.tasks.filter(t=>{
   const at=Date.parse(t?.updated_at||''),p=t?.cloud_inference,r=routing.tasks[t?.id];
   return t?.status==='active'&&p?.approved_for_cloud===true&&p.data_class==='public_repository'&&REV.test(p.revision||'')&&
-   GOALS.has(r?.objective)&&Number.isSafeInteger(t.priority)&&t.priority>0&&at>=now-7*DAY&&at<=now&&
+   GOALS.has(r?.objective)&&Number.isSafeInteger(t.priority)&&t.priority>0&&Number.isFinite(at)&&at<=now&&(at>=now-7*DAY||verifiedDependencies.get(t.id)?.kind==='native')&&
    typeof p.prompt==='string'&&p.prompt.length<=4000&&!secret.test(p.prompt)&&!secret.test(t.title||'');
  }).sort((a,b)=>a.priority-b.priority||Date.parse(a.updated_at)-Date.parse(b.updated_at)||a.id.localeCompare(b.id));
  const out=[];
- for(const t of eligible.slice(0,30)){
+ const fresh=eligible.filter(t=>Date.parse(t.updated_at)>=now-7*DAY).slice(0,30);
+ // An exact completed still-approved canonical source retains its evidence
+ // even after the seven-day new-work promotion window. It is never requeued.
+ const anchorOnly=eligible.filter(t=>!fresh.includes(t)&&verifiedDependencies.get(t.id)?.kind==='native');
+ for(const t of [...fresh,...anchorOnly]){
   try{
    const route=routing.tasks[t.id],artifact=route.artifact_type,project=projectOf(route),ids=route.artifact_dependencies;
    if(!project)continue;
@@ -52,7 +56,7 @@ export async function objectiveCandidates(tasks,routing,commit,approvedAt,now,ve
    if(artifact!==undefined&&(!PYTHON_KINDS.includes(artifact)||!ARTIFACT_EMPLOYEES.has(job.employee)||!nativePythonPrompt(artifact,job.prompt)))continue;
    const digest=await hash(taskIdentity(job.task_id,t.cloud_inference.revision,artifact,project,ids));
    const id=artifact?'gc-native-python-'+digest.slice(0,32):'gc-objective-'+digest.slice(0,40);
-   out.push({job:{...job,id,...(artifact?{prompt:nativePythonPrompt(artifact,job.prompt)}:{})},canonical_job_id:job.id,revision:t.cloud_inference.revision,objective:route.objective,project,...(artifact?{artifact_type:artifact}:{}),...(dependencies.length?{dependencies}:{})});
+   out.push({job:{...job,id,...(artifact?{prompt:nativePythonPrompt(artifact,job.prompt)}:{})},canonical_job_id:job.id,revision:t.cloud_inference.revision,...(anchorOnly.includes(t)?{anchor_only:true}:{}),objective:route.objective,project,...(artifact?{artifact_type:artifact}:{}),...(dependencies.length?{dependencies}:{})});
   }catch{} // An unsupported capability, missing dependency or bad packet isn't an approved runnable job.
  }
  return out;
@@ -66,9 +70,9 @@ async function verifiedNativeObjectives(env,tasks,routing,commit,now){
   JOIN hud_cloud_workforce_jobs j ON j.id=a.job_id AND j.task_id=a.task_id AND j.revision=a.task_revision AND j.source_commit=a.source_commit
   JOIN hud_project_revisions p ON p.id=a.project_id AND p.revision=a.project_revision AND p.stage='active'
   JOIN hud_native_python_effective_attempts x ON x.id=n.id AND x.state='complete'
-  WHERE p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id) AND j.state='needs_review' AND j.human_review<>'failed' AND NOT ${ownerArtifactRejectedSql('j','x.artifact_sha256')} AND n.project_id=a.project_id
+  WHERE a.task_id NOT LIKE 'walter-continuation-%' AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id) AND j.state='needs_review' AND j.human_review<>'failed' AND NOT ${ownerArtifactRejectedSql('j','x.artifact_sha256')} AND n.project_id=a.project_id
    AND n.project_revision=a.project_revision AND n.series_approved_at=a.series_approved_at
-  ORDER BY x.finished_at DESC LIMIT 30`).all();
+  ORDER BY x.finished_at DESC LIMIT 500`).all();
  for(const row of results||[]){
   const task=tasks.tasks.find(t=>t.id===row.task_id),route=routing.tasks[row.task_id];
   if(!task||task.cloud_inference?.revision!==row.task_revision||route?.artifact_type!==row.artifact_type||!PYTHON_KINDS.includes(row.artifact_type)||projectOf(route)!==row.project_id)continue;
@@ -200,12 +204,12 @@ export async function maintainObjectiveWork(env,now=Date.now(),backgroundLimit=H
  AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_rejections WHERE route='groq/openai/gpt-oss-20b' AND cooldown_until>${at})
  AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_holds WHERE route='groq/openai/gpt-oss-20b' AND cooldown_until>${at})
  AND NOT EXISTS(SELECT 1 FROM hud_native_python_requests n JOIN hud_cloud_workforce_jobs j ON j.id=n.job_id LEFT JOIN hud_native_python_effective_attempts x ON x.id=n.id WHERE n.expires_at>${at} AND (j.state IN ('queued','running','uncertain') OR j.state='needs_review' AND x.id IS NULL OR x.state='running' AND x.expires_at>${at}))
- AND (SELECT COUNT(*) FROM hud_native_python_requests)<511`;
+ AND ${activeNativeRequestsSql(at)}<511`;
  // The canonical backlog always goes first. Only genuine exhaustion can
  // invoke the one-step evidence-based Walter continuation, and a real
  // correction/review/owner assignment is never displaced.
  async function* ordered(){
-  yield* candidates;
+  yield* candidates.filter(c=>!c.anchor_only);
   if(!unavailable&&!await db.prepare("SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain') LIMIT 1").first()&&!await pythonDemand(db,at,true)){
    const c=await walterContinuationCandidate(env,projects,candidates,verified,z,commit,at);
    if(c)yield c;
