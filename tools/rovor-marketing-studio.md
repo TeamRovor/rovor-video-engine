@@ -3,6 +3,7 @@
 ## What works
 - A bounded JSON campaign brief compiles into actual 1080-square, 1080×1920 portrait and 1920×1080 landscape assets in editable SVG and rendered PNG.
 - Original motion export: a four-second full-resolution 9:16 MP4, 96 frames, H.264/AAC, with a 100% procedurally synthesized backing track and separately reusable effects. File digests and media format are validated.
+- The exact-media compositor turns a verified local MP4 into a new 1080×1920 branded advertisement, preserving the authorized source audio and saving an editable SVG frame, poster, and SHA-256 manifest.
 - The public-safe original 2D Scout scene is created with real Grease Pencil objects and independently animated controls; no external assets, paid inference, client uploads or publication.
 - Preserve the existing authentic wheeled ROVOR mark by checksum. No invented customer outcomes, automatic publication, or unrestricted model-controlled shell access.
 
@@ -13,7 +14,7 @@ Create a campaign in a fresh directory:
 
     python3 tools/rovor_marketing_studio.py --brief tools/rovor-marketing-brief.json --output /tmp/rovor-fresh-campaign --motion
 
-Static assets only: omit `--motion`. The motion path uses Inkscape, FFmpeg/ffprobe, NumPy, SciPy and Python. All outputs are offline; install any missing tools in the authorized renderer, not the tiny production VPS without checking resources. The 2D scene script runs in headless Blender and saves an editable scene; the program does not assume access to a private customer or owner's project files.
+Static assets only: omit `--motion`. To turn existing approved media into a distinct social ad, use `python3 tools/rovor_marketing_media.py --video <local-approved.mp4> --sha256 <exact-source-digest> --output <fresh-folder>`. The motion path uses Inkscape, FFmpeg/ffprobe, NumPy, SciPy and Python. All outputs are offline; install any missing tools in the authorized renderer, not the tiny production VPS without checking resources. The 2D scene script runs in headless Blender and saves an editable scene; the program does not assume access to a private customer or owner's project files.
 
 ## Tool modules and integration order
 

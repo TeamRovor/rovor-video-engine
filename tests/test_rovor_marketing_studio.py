@@ -18,6 +18,13 @@ class MarketingStudio(unittest.TestCase):
    self.assertIn("One connected",src)
    self.assertNotIn("<script",src.lower())
    self.assertIn("viewBox=\"0 0 837 601\"",src)
+ def test_media_layout_is_editable_and_local(self):
+  sys.path.insert(0,str(ROOT/"tools"))
+  module=runpy.run_path(str(ROOT/"tools"/"rovor_marketing_media.py"))
+  src=module["layout"](["Make your","ideas move."])
+  self.assertEqual(ET.fromstring(src).attrib["viewBox"],"0 0 1080 1920")
+  self.assertIn("Make your",src);self.assertIn('viewBox="0 0 837 601"',src)
+  self.assertNotIn("<script",src.lower())
  @unittest.skipUnless(shutil.which("inkscape"),"Inkscape required for actual exports")
  def test_real_formats_manifest_and_fail_closed(self):
   with tempfile.TemporaryDirectory() as tmp:
