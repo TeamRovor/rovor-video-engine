@@ -2,7 +2,7 @@ import {attemptCount,HOSTED_BACKGROUND_DAILY} from './attempt-budget.mjs';
 import {nativePythonPrompt,parseNativePythonPrompt,pythonBrief} from './native-python-tools.mjs';
 import {nativePythonFile,readNativePython} from './native-python.mjs';
 import {walterVerdict,walterReviewFormat} from './walter-review-format.mjs';
-import {supervisorAdmissionSql,supervisorReviewProofSql,supervisorCorrectionJobSql,supervisorQualityFindingSql,supervisorRequiresCorrectionSql,NATIVE_REVIEW_ARTIFACT_BYTES,NATIVE_REVIEW_PROMPT_BYTES,PUBLIC_OBJECTIVE_REVIEW_ARTIFACT_BYTES,PUBLIC_OBJECTIVE_REVIEW_PROMPT_BYTES,WALTER_REVIEW_PREFIX} from './supervisor-policy.mjs';
+import {publicBusinessReviewParent,supervisorAdmissionSql,supervisorReviewProofSql,supervisorCorrectionJobSql,supervisorQualityFindingSql,supervisorRequiresCorrectionSql,NATIVE_REVIEW_ARTIFACT_BYTES,NATIVE_REVIEW_PROMPT_BYTES,PUBLIC_OBJECTIVE_REVIEW_ARTIFACT_BYTES,PUBLIC_OBJECTIVE_REVIEW_PROMPT_BYTES,WALTER_REVIEW_PREFIX} from './supervisor-policy.mjs';
 import {supervisorQualityRule,supervisorQualityReason,SUPERVISOR_QUALITY_REASONS} from './supervisor-quality.mjs';
 import {isWalterContinuation,continuationRepairBrief} from './walter-continuation.mjs';
 import {projectCapacityLinksSql} from './project-link-capacity.mjs';
@@ -13,7 +13,7 @@ const secret=/-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:gh[pousr]_|github_pat_|AIza|
 const safe=(s,max=2800)=>typeof s==='string'&&s.trim()&&encoder.encode(s).length<=max&&!secret.test(s);
 const reviewerId=id=>'wr-'+id;
 const nowOk=n=>Number.isSafeInteger(n)&&n>0;
-const publicObjective=p=>p?.objective_id===p?.id&&/^gc-objective-[a-f0-9]{40}$/.test(p.id);
+const publicObjective=p=>p?.objective_id===p?.id&&/^gc-objective-[a-f0-9]{40}$/.test(p.id)||publicBusinessReviewParent(p);
 const parentJobs=`SELECT j.id,j.task_id,j.employee,j.title,j.kind,j.prompt,j.source_commit,j.output,j.output_sha256,u.provider,
  l.project_id,p.revision AS project_revision,a.job_id AS objective_id,n.id AS native_id,n.artifact_type,x.artifact_sha256
  FROM hud_cloud_workforce_jobs j JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.actual_model=j.actual_model AND u.recorded_at=j.finished_at AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0

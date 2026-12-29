@@ -1442,3 +1442,30 @@ test('connection-readiness review rejects guessed Moho command-line access or ex
  assert.equal(supervisorQualityRule(task,rows.replace('Determine supported render interface','Supports FBX and OBJ CLI export')), 'template_structure');
  assert.equal(supervisorQualityRule(task,rows.replace('Read installed edition vendor documentation','Execute an export now')), 'template_structure');
 });
+
+test('exact longer approved public business draft receives a complete independent review without expanding owner chat scope',async()=>{
+ const {maintainSupervisorReviews}=await import('../integrations/hud-cloud/supervisor.mjs');
+ const {workforcePromptAllowed,supervisorAdmissionSql,supervisorReviewProofSql,publicBusinessReviewParent}=await import('../integrations/hud-cloud/supervisor-policy.mjs');
+ const f=objectiveFixture(),d=f.sqlite,id='gc-biz-local-website-seo-kit-v1',reviewId='wr-'+id,at=NOW+100;
+ const prompt='Prepare a publicly reusable local website launch checklist. '+ 'Use only public service information and leave all client details blank. '.repeat(45);
+ const output='Reusable public website launch checklist. '+ 'Compare the approved public service wording to the private draft and record the actual review result before launch. '.repeat(45);
+ assert(prompt.length>2800&&prompt.length<4000&&output.length>4000&&output.length<9000);
+ d.prepare('INSERT INTO hud_hosted_chat_presence VALUES(1,0,?,?)').run(NOW,JSON.stringify([rule.route,rule2.route]));
+ d.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review) VALUES(?,?,'Gus','research','Public website launch kit',?,?,'v2',?,'queued','not_recorded')").run(id,id,prompt,objectiveCommit,NOW);
+ d.prepare('INSERT INTO hud_project_assignment_links(project_id,job_id,linked_at) VALUES(?,?,?)').run(objectiveProject,id,NOW);
+ assert(publicBusinessReviewParent({id,project_id:objectiveProject}));assert(!publicBusinessReviewParent({id,project_id:'1cefd927-4346-4b7e-8fe0-0c84b77a51a1'}));
+ assert.equal(d.prepare('SELECT '+supervisorAdmissionSql("'"+reviewId+"'",at)+' ok').get().ok,0,'a reserved review ID without its exact review record fails closed');
+ const job=(await claimObjective(f.env,{proofs:[proof(rule,at)]},at)).body.job;assert(job);assert.equal(job.id,id);
+ assert.equal((await authorizeObjective(f.env,{job_id:id,lease_token:job.lease_token,proof:proof(rule,at)},at+1)).body.authorized,true);
+ assert.equal((await finishObjective(f.env,{job_id:id,lease_token:job.lease_token,state:'complete',provider:rule.provider,requested_model:rule.route,actual_model:rule.actual_model,tokens_input:450,tokens_output:600,cost_usd:0,request_id:'public-business-draft',output},at+2)).body.accepted,true);
+ assert.equal((await maintainSupervisorReviews(f.env,at+3)).state,'walter_review_queued');
+ const review=d.prepare('SELECT id,employee,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(reviewId);
+ assert(review.prompt.length>4000);assert(workforcePromptAllowed(review));assert(!workforcePromptAllowed({...review,id:'wr-gc-chat-task-'+'a'.repeat(40)}));assert(!workforcePromptAllowed({...review,id:'wr-gc-biz-unapproved'}));assert(!workforcePromptAllowed({...review,employee:'Mike'}));
+ assert(review.prompt.includes(output),'review sees the complete saved output, never a truncated approximation');
+ assert.equal(d.prepare('SELECT '+supervisorAdmissionSql("'"+reviewId+"'",at+4)+' ok').get().ok,1);
+ const rr=(await claimObjective(f.env,{proofs:[proof(rule2,at+4)]},at+4)).body.job;assert(rr);assert.equal(rr.id,reviewId);
+ assert.equal((await authorizeObjective(f.env,{job_id:reviewId,lease_token:rr.lease_token,proof:proof(rule2,at+4)},at+5)).body.authorized,true);
+ assert.equal((await finishObjective(f.env,{job_id:reviewId,lease_token:rr.lease_token,state:'complete',provider:rule2.provider,requested_model:rule2.route,actual_model:rule2.actual_model,tokens_input:700,tokens_output:20,cost_usd:0,request_id:'public-business-review',output:'ACCEPT\nReusable public checklist with no invented approval.'},at+6)).body.accepted,true);
+ assert.equal(d.prepare('SELECT '+supervisorReviewProofSql('sr')+' ok FROM hud_supervisor_reviews sr WHERE sr.reviewer_id=?').get(reviewId).ok,1);
+ assert.equal(d.prepare('SELECT human_review FROM hud_cloud_workforce_jobs WHERE id=?').get(id).human_review,'not_recorded','internal acceptance is not client or owner approval');
+});
