@@ -567,7 +567,7 @@ async function main(){
     assert(await evaluate('return document.querySelector(".rw-readout").textContent.includes("Connected") && document.querySelector(".rw-readout").textContent.includes("Account limits verified")'));
     assert(await evaluate('const t=[...document.querySelectorAll(".rw-readout .rw-metric")].find(x=>x.textContent.includes("Selectable models"));return t?.querySelector("strong")?.textContent==="Paused"'),'home explicitly distinguishes STOP and model readiness from account limits');
     assert(await evaluate('const tile=[...document.querySelectorAll(".rw-readout .rw-metric")].find(x=>x.textContent.includes("Hosted employee outputs"));return tile?.querySelector("strong")?.textContent==="1" && tile.textContent.includes("0 applied on main")'));
-    assert(await evaluate('return [...document.querySelectorAll(".rw-job-usage")].some(x=>x.textContent.includes("groq")&&x.textContent.includes("$0"))'));
+    assert(await evaluate('return [...document.querySelectorAll(".rw-job-usage")].some(x=>x.textContent==="Verified · $0")'));
     assert.equal(await evaluate('return document.querySelector(".rw-priority-status").textContent'),"STOP active");
     assert.equal(await evaluate('return document.querySelectorAll(".rw-quick").length'),7);
     if(width===390){assert(await evaluate('const b=[...document.querySelectorAll(".rw-quick")].find(x=>x.querySelector("strong")?.textContent==="Videos");return b.getBoundingClientRect().bottom<innerHeight-65&&document.querySelector(".rw-home-controls").getBoundingClientRect().bottom<innerHeight-65'),'phone can see Videos and workforce controls before scrolling');}
@@ -1331,7 +1331,7 @@ async function main(){
       await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("activity");window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
       await waitFor(()=>evaluate('return !!document.querySelector("[data-view-section=activity] [data-job-id=gc-unknown-fixture]")'),'exact unknown job available for inspection');
       await evaluate('document.querySelector("[data-view-section=activity] [data-job-id=gc-unknown-fixture]").click();return true');
-      await waitFor(()=>evaluate('const d=document.querySelector(".rw-job-inspector");return d.open&&d.textContent.includes("Authorized route (not a confirmed response)")&&d.textContent.includes("groq/openai/gpt-oss-20b")&&d.textContent.includes("Expired")'),'unknown attempt shows requested route and expired lease without asserting inference');
+      await waitFor(()=>evaluate('const d=document.querySelector(".rw-job-inspector");return d.open&&d.textContent.includes("Authorization ended · outcome unconfirmed")&&!d.textContent.includes("groq/openai/gpt-oss-20b")'),'unknown attempt shows plain-language unconfirmed request without exposing the raw route');
       assert(await evaluate('return document.querySelector(".rw-job-inspector [data-job-inspector-result]").hidden'));
       await evaluate('[...document.querySelectorAll(".rw-job-inspector button")].find(b=>b.textContent==="Close").click();return true');
       assert.equal(controlWrites.length,beforeUnknownWrites);assert.equal(submits,0);
@@ -1343,11 +1343,11 @@ async function main(){
 
     await evaluate('const f=document.querySelector("[data-view-section=activity] .rw-job-filter");f.value="problem";f.dispatchEvent(new Event("change",{bubbles:true}));return true');
     assert.equal(await evaluate('return document.querySelectorAll("[data-view-section=activity] .rw-job-row").length'),1);
-    assert(await evaluate('return document.querySelector("[data-view-section=activity] .rw-job-list").textContent.includes("Rate limited")'));
+    assert(await evaluate('return document.querySelector("[data-view-section=activity] .rw-job-list").textContent.includes("Waiting for free capacity")'));
     if(width===390){
       await evaluate('document.querySelector("[data-view-section=activity] [data-job-id=gc-timeline-limited]").click();return true');
-      await waitFor(()=>evaluate('const d=document.querySelector(".rw-job-inspector");return d.open&&d.textContent.includes("Recorded rate-limit refusals")&&d.textContent.includes("Recorded reroutes")&&d.textContent.includes("Recorded retry not before")'),'exact failed assignment inspected natively');
-      assert(await evaluate('return document.querySelector(".rw-job-inspector").textContent.includes("3 recorded refusals")&&document.querySelector(".rw-job-inspector [data-job-inspector-result]").hidden'));
+      await waitFor(()=>evaluate('const d=document.querySelector(".rw-job-inspector");return d.open&&d.textContent.includes("Provider limit reached")&&d.textContent.includes("Another eligible free route was tried")&&d.textContent.includes("Next eligible retry")'),'exact failed assignment inspected natively');
+      assert(await evaluate('return !document.querySelector(".rw-job-inspector").textContent.includes("3 recorded refusals")&&document.querySelector(".rw-job-inspector [data-job-inspector-result]").hidden'));
       assert.equal(submits,0,'job inspection never starts inference');
       await evaluate('[...document.querySelectorAll(".rw-job-inspector button")].find(b=>b.textContent==="Close").click();return true');
     }
@@ -1452,7 +1452,9 @@ async function main(){
     assert(await evaluate('return [...document.querySelectorAll(".rw button,.rw a")].filter(b=>b.getClientRects().length).every(b=>b.getBoundingClientRect().height>=44)'),'file touch targets '+width);
     await evaluate('const b=[...document.querySelectorAll(".rw-nav-button")].find(x=>x.textContent.includes("Workforce"));b.click();return true');
     assert.equal(await evaluate('return document.querySelectorAll(".rw-role-button").length'),8);
-    assert(await evaluate('return document.querySelector("[data-employee-role=Jane] .rw-role-evidence").textContent.includes("No recent assignment recorded")'));
+    assert.equal(await evaluate('return new Set([...document.querySelectorAll(".rw-role-avatar svg path")].map(p=>p.getAttribute("d"))).size'),8);
+    assert(await evaluate('return [...document.querySelectorAll(".rw-job-usage")].every(x=>!x.textContent.includes(" in / ")&&!x.textContent.includes(" out"))'));
+    assert(await evaluate('return document.querySelector("[data-employee-role=Jane] .rw-role-evidence").textContent.includes("No recent work recorded")'));
     if(width===320){
       await evaluate('document.querySelector("[data-employee-role=Jane]").click();return true');
       assert(await evaluate('return document.querySelector("[data-view-section=work] .rw-job-list").textContent.includes("No recent assignments match this role")'));
@@ -1465,7 +1467,7 @@ async function main(){
     }
     await evaluate(`const f=document.querySelector('[aria-label="Filter by employee"]');f.value="Hank";f.dispatchEvent(new Event("change",{bubbles:true}));return true`);
     assert.equal(await evaluate('return document.querySelectorAll("[data-view-section=work] .rw-job-row").length'),1);
-    assert(await evaluate('return document.querySelector("[data-view-section=work] .rw-job-list").textContent.includes("Rate limited")'));
+    assert(await evaluate('return document.querySelector("[data-view-section=work] .rw-job-list").textContent.includes("Waiting for free capacity")'));
     await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("projects");return true');
     await waitFor(()=>evaluate('return document.querySelector("[data-view-section=projects] .rw-project-rows").textContent.includes("No projects yet")||document.querySelectorAll(".rw-project-row").length>0'),'project library loaded');
     assert(await evaluate('return !document.querySelector("[data-view-section=projects] .rw-source-review")&&!document.querySelector("[data-view-section=projects] .rw-shared-mission")'),'technical inspection is not part of owner Projects');
