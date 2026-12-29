@@ -9085,6 +9085,23 @@
           "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1158"
         }
       ]
+    },
+    {
+      "id": "ask-draft-bounded-autosave-20261229",
+      "title": "Protect long Ask ROVOR drafts during continuous mobile typing",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / ChatGPT acceleration session 20261229",
+      "branch": "fix/ask-bounded-draft-autosave-dec29",
+      "scopes": [
+        "dashboard/command-center/native-v8-9/chat-draft-store.mjs",
+        "tests/test_chat_continuity.mjs"
+      ],
+      "depends_on": [],
+      "next_action": "Bound debounced local autosave during continuous typing while preserving stale-tab merge and credential exclusions.",
+      "acceptance": "Continuous typing checkpoints unsent text within a bounded interval; normal debounce and retry behavior remain; focused continuity tests pass.",
+      "updated_at": "2026-12-29T08:36:52.962Z",
+      "next_update": "After focused Node tests and PR publication."
     }
   ]
 }
