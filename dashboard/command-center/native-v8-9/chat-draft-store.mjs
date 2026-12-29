@@ -53,5 +53,10 @@ export function createChatDraftStore(storage,{setTimer=setTimeout,clearTimer=cle
   if(changed){dirty=true;if(timer!==null)clearTimer(timer);timer=setTimer(flush,600);}
   return warning;
  }
- return {get:id=>volatile.get(id)??map.get(id)??'',stage,flush,notice:()=>warning||(failed&&hasText?'Unsent draft is not saving on this device. Copy it before leaving.':'')};
+ const get=id=>{
+  if(volatile.has(id))return volatile.get(id);
+  if(!pending.has(id))try{const saved=read();if(saved.has(id))map.set(id,saved.get(id));else map.delete(id);}catch{}
+  return map.get(id)??'';
+ };
+ return {get,stage,flush,notice:()=>warning||(failed&&hasText?'Unsent draft is not saving on this device. Copy it before leaving.':'')};
 }
