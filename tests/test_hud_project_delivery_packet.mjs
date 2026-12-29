@@ -8,6 +8,7 @@ import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {projectCapacityLinksSql,archivedObjectiveLinkSql} from '../integrations/hud-cloud/project-link-capacity.mjs';
 import {projectDeliveryPacket} from '../integrations/hud-cloud/project-delivery-packet.mjs';
+import {renderProjectPacketIndex} from '../integrations/hud-cloud/project-packet-index.mjs';
 import {prepareProjectZip} from '../dashboard/command-center/native-v8-9/chat-autonomy.mjs';
 const project='a8c81b20-2dd6-4cf6-a839-881339d22901',other='a8c81b20-2dd6-4cf6-a839-881339d22911';
 const doc='a8c81b20-2dd6-4cf6-a839-881339d22921',otherDoc='a8c81b20-2dd6-4cf6-a839-881339d22922';
@@ -63,6 +64,12 @@ test('actual current project snapshot packages exact linked files and hosted res
  assert(r instanceof Response);assert.equal(r.status,200);assert.equal(r.headers.get('Content-Type'),'application/zip');
  const b=Buffer.from(await r.arrayBuffer());assert.equal(r.headers.get('X-ROVOR-Packet-SHA256'),hash(b));
  const m=members(b),manifest=JSON.parse(m.get('MANIFEST.json').toString());
+ const index=m.get('START-HERE.html').toString();
+ assert.match(index,/Your project files/);assert.match(index,/Website starter kit/);assert.match(index,/Saved employee drafts/);
+ assert.doesNotMatch(index,/<script|https?:\/\/|SENSITIVE PROMPT|UNRELATED PRIVATE/);
+ for(const match of index.matchAll(/href="([^"]+)"/g))assert(m.has(match[1]),'offline index links only packaged files');
+ assert.equal([...index.matchAll(/href="([^"]+)"/g)].length,manifest.entries.length-1,'every packaged project member gets a human-readable link');
+ assert.equal(manifest.entries.find(e=>e.kind==='project_file_index').sha256,hash(m.get('START-HERE.html')));
  assert.deepEqual(m.get('employee/gc-delivery.txt'),output);assert.deepEqual(m.get('documents/'+doc+'.md'),document);
  assert.deepEqual(m.get('terminal/'+terminal+'.zip'),archive);
  assert(m.get('PROJECT-BRIEF.txt').toString().includes('Deliver a private website package'));
@@ -112,7 +119,7 @@ test('Walter does not exhaust project capacity on definitively failed supervisor
 });
 test('unrelated project cannot collect ROVOR outputs, archives or owner documents and stale revision is rejected',async()=>{
  const f=fixture(),r=await projectDeliveryPacket(f.db,other,1,now),m=members(Buffer.from(await r.arrayBuffer()));
- assert.deepEqual([...m.keys()],['README.txt','MANIFEST.json','PROJECT-BRIEF.txt']);
+ assert.deepEqual([...m.keys()],['START-HERE.html','README.txt','MANIFEST.json','PROJECT-BRIEF.txt']);
  assert.equal((await projectDeliveryPacket(f.db,project,2,now)).status,409);
  assert.equal((await projectDeliveryPacket(f.db,'invalid',1,now)).status,400);
 });
@@ -292,4 +299,13 @@ test('VPS-only packet preserves every exact linked creative archive above the ol
  await assert.rejects(()=>prepareProjectZip('website',null,async url=>url.startsWith('/api/hud/projects?')?Response.json({source:'private_d1_project_library',project:{id:project,revision:1}}):new Response(archive,{headers:{'Content-Type':'application/zip','Content-Length':String(21*1024*1024),'X-ROVOR-Packet-SHA256':hash(archive)}})),/packet_invalid/);
  const unrelated=members(Buffer.from(await (await projectDeliveryPacket(f.db,other,1,now,false,true)).arrayBuffer()));assert(![...unrelated.keys()].some(x=>x.startsWith('terminal/')));
  const [first,second]=await Promise.all([projectDeliveryPacket(f.db,project,1,now,false,true),projectDeliveryPacket(f.db,project,1,now,false,true)]);assert.equal(first.status,200);assert.equal(second.status,429);assert.equal((await projectDeliveryPacket(f.db,project,1,now,false,true)).status,200);
+});
+
+test('project start page shows friendly actual file labels, never treats metadata as markup or links outside the packet',()=>{
+ const valid={kind:'verified_employee_result',path:'employee/gc-fixture.txt',title:'<img src=x onerror=alert(1)> draft',review:'not_recorded'};
+ const html=renderProjectPacketIndex([valid,{...valid,path:'javascript:alert(1)',title:'Bad link'},{...valid,path:'../private.txt',title:'Traversal'}]);
+ assert.match(html,/&lt;img src=x onerror=alert\(1\)&gt; draft/);
+ assert.doesNotMatch(html,/<img|href="javascript:|href="\.\.\/|Bad link|Traversal/);
+ assert.match(html,/href="employee\/gc-fixture.txt"/);
+ assert.match(html,/<details><summary>Saved employee drafts<\/summary>/);
 });

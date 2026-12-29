@@ -1,10 +1,12 @@
 import {archivedObjectiveLinkSql} from './project-link-capacity.mjs';
+import {renderProjectPacketIndex} from './project-packet-index.mjs';
+import {profileSql} from './blender-profiles.mjs';
 import {ownerArtifactRejectedSql,supervisorReviewProofSql,supervisorRequiresCorrectionSql} from './supervisor-policy.mjs';
 import {recoveredTemplateFile,projectRecoveredTemplates} from './recovered-templates.mjs';
 import {projectMotionEdition,motionEditionFile} from './project-portfolio-preview.mjs';
 import {CLIENT_QUOTE_PROJECT,CLIENT_QUOTE_JOB,CLIENT_QUOTE_PATH,CLIENT_QUOTE_SHA256,CLIENT_QUOTE_BYTES,clientQuoteWorkbookBytes,clientQuoteTemplateReference} from './client-quote-workbook.mjs';
 import {projectWebsitePreview,WEBSITE_PREVIEW_JOB,WEBSITE_PREVIEW_REPAIR_JOB,parseWebsiteCopy,renderWebsitePreview,SOCIAL_CONTENT_COPY_JOB} from './project-website-preview.mjs';
-import {PYTHON_IMAGE,parseNativePythonReceipt,repairRejectedArtifactSource,nativeCorrectionLabel,nativePythonReceiptRouteAllowed} from './native-python-tools.mjs';
+import {PYTHON_IMAGE,parseNativePythonReceipt,repairRejectedArtifactSource,nativeCorrectionLabel,nativePythonReceiptRouteAllowed,nativeOwnerTitleSql} from './native-python-tools.mjs';
 // Private owner download from one current transactional D1 snapshot. This is
 // an offline working packet, not client publication/acceptance. No writes,
 // inference, remote fetches, knowledge/prompt copying or arbitrary paths.
@@ -120,7 +122,7 @@ const docsQuery=(db,id)=>db.prepare(`SELECT l.document_id id,l.sha256,d.name,d.b
  WHERE l.project_id=? ORDER BY l.linked_at DESC,l.document_id LIMIT 13`).bind(id);
 const docLinkCount=(db,id)=>db.prepare(`SELECT COUNT(*) n FROM hud_project_document_links l LEFT JOIN hud_owner_documents d
  ON d.id=l.document_id AND d.sha256=l.sha256 AND d.deleted_at IS NULL WHERE l.project_id=? AND d.id IS NULL`).bind(id);
-const terminalQuery=(db,id)=>db.prepare(`SELECT t.id,t.operation,a.sha256,a.bytes,a.saved_at,
+const terminalQuery=(db,id)=>db.prepare(`SELECT t.id,t.operation,${profileSql('t')} AS profile,a.sha256,a.bytes,a.saved_at,
  CASE WHEN a.bytes BETWEEN 22 AND CASE WHEN t.operation='blender_studio_scene' THEN 2097152 ELSE 131072 END AND length(a.content_b64)<=CASE WHEN t.operation='blender_studio_scene' THEN 2796204 ELSE 174764 END THEN a.content_b64 END content_b64
  FROM hud_public_terminal_tasks_v4 t JOIN hud_public_terminal_archives_v4 a ON a.task_id=t.id AND a.artifact_id=t.artifact_id
  AND t.artifact_digest='sha256:'||a.sha256 AND t.artifact_bytes=a.bytes AND a.state='saved'
@@ -128,7 +130,7 @@ const terminalQuery=(db,id)=>db.prepare(`SELECT t.id,t.operation,a.sha256,a.byte
  OR EXISTS(SELECT 1 FROM hud_project_terminal_links_v4 l WHERE l.project_id=? AND l.task_id=t.id AND l.sha256=a.sha256))
  AND t.operation IN ('website_starter_kit','brand_asset_kit','brand_motion_clip','brand_raster_kit','blender_studio_scene')
  ORDER BY a.saved_at DESC,t.id LIMIT 9`).bind(id,ROVOR,id,id);
-const pythonQuery=(db,id)=>db.prepare(`SELECT n.id,n.job_id,n.employee,n.artifact_type,j.state job_state,j.error_code,j.prompt,j.output,j.output_sha256,j.finished_at job_finished_at,
+const pythonQuery=(db,id)=>db.prepare(`SELECT n.id,n.job_id,n.employee,n.artifact_type,${nativeOwnerTitleSql('j','n')} AS title,j.state job_state,j.error_code,j.prompt,j.output,j.output_sha256,j.finished_at job_finished_at,
  a.state,a.bytes,a.corrected,a.prior_code_sha256,a.code_sha256,a.artifact_sha256,a.content_b64,a.image,a.finished_at,u.provider,u.requested_model,u.actual_model,u.tokens_input,u.tokens_output,u.cost_usd,u.recorded_at,u.request_id,
  CASE WHEN EXISTS(SELECT 1 FROM hud_hosted_workforce_claims c WHERE c.job_id=j.id AND c.route=u.requested_model AND c.provider=u.provider AND c.actual_model=u.actual_model AND c.authorized_at BETWEEN 1 AND u.recorded_at) THEN 1 ELSE 0 END source_authorized
  FROM hud_native_python_requests n JOIN hud_project_assignment_links l ON l.job_id=n.job_id AND l.project_id=?
@@ -250,7 +252,7 @@ async function buildPacket(db,projectId,revision,now,includeOwnerDocuments,inspe
   for(const r of await projectRecoveredTemplates(db,projectId)){
    const f=await recoveredTemplateFile(db,r.id,r.sha256);if(!f)return ret(409,'project_packet_recovered_digest_mismatch');
    const bytes=new Uint8Array(await f.arrayBuffer());if(bytes.length!==r.bytes||await digest(bytes)!==r.sha256)return ret(409,'project_packet_recovered_digest_mismatch');
-   if(!await add('recovered/'+r.id+'.'+(r.artifact_type==='html'?'html':'csv'),bytes,{kind:'project_recovered_template',task_id:r.task_id,recovery_id:r.id,recipe_version:r.recipe_version,artifact_sha256:r.sha256,saved_at:r.saved_at,inference_used:false}))omit('recovered',r.id,'packet_byte_limit');
+   if(!await add('recovered/'+r.id+'.'+(r.artifact_type==='html'?'html':'csv'),bytes,{kind:'project_recovered_template',title:r.title,task_id:r.task_id,recovery_id:r.id,recipe_version:r.recipe_version,artifact_sha256:r.sha256,saved_at:r.saved_at,inference_used:false}))omit('recovered',r.id,'packet_byte_limit');
   }
   // The separately saved, playable portfolio is an immutable editable file,
   // not another employee inference result. Background inspection stays small.
@@ -271,7 +273,7 @@ async function buildPacket(db,projectId,revision,now,includeOwnerDocuments,inspe
     !['website_starter_kit','brand_asset_kit','brand_motion_clip','brand_raster_kit','blender_studio_scene'].includes(r.operation))return ret(409,'project_packet_terminal_invalid');
    const b=decode(r.content_b64,r.bytes,r.operation==='blender_studio_scene'?2097152:MAX_TERMINAL);
    if(!b||b.length<22||b[0]!==80||b[1]!==75||b[2]!==3||b[3]!==4||await digest(b)!==r.sha256)return ret(409,'project_packet_terminal_digest_mismatch');
-   if(!await add('terminal/'+r.id+'.zip',b,{kind:'project_terminal_archive',task_id:r.id,operation:r.operation,archive_sha256:r.sha256,saved_at:r.saved_at}))
+   if(!await add('terminal/'+r.id+'.zip',b,{kind:'project_terminal_archive',title:r.operation==='blender_studio_scene'?(({orbital:'Blender studio scene & preview',product_pedestal:'Blender product pedestal',editorial_tunnel:'Blender editorial tunnel',product_composite_handoff:'Blender-to-2D compositing handoff',product_motion:'Original Blender product motion clip'})[r.profile]??null):null,task_id:r.id,operation:r.operation,archive_sha256:r.sha256,saved_at:r.saved_at}))
     omit('terminal',r.id,'packet_byte_limit');
   }
   // Model tool call is immutable execution evidence, not a deliverable.
@@ -283,16 +285,18 @@ async function buildPacket(db,projectId,revision,now,includeOwnerDocuments,inspe
    if(!call||!code||r.corrected===1&&await digest(enc.encode(call.arguments.code))!==r.prior_code_sha256||!b||r.job_state!=='needs_review'||r.error_code!=='native_tool_call_recorded'||r.image!==PYTHON_IMAGE||!positive(r.finished_at)||r.finished_at>now||
     !r.request_id||r.source_authorized!==1||!nativePythonReceiptRouteAllowed(r.prompt,call,r.provider,r.requested_model,r.actual_model,r.request_id)||r.cost_usd!==0||!positive(r.tokens_input)||!positive(r.tokens_output)||r.recorded_at!==r.job_finished_at||
     !HASH.test(r.output_sha256||'')||await digest(enc.encode(r.output))!==r.output_sha256||await digest(enc.encode(code))!==r.code_sha256||await digest(b)!==r.artifact_sha256)return ret(409,'project_packet_python_digest_mismatch');
-   if(!await add('python/'+r.id+'.'+r.artifact_type,b,{kind:'project_python_artifact',task_id:r.id,job_id:r.job_id,artifact_type:r.artifact_type,
+   if(!await add('python/'+r.id+'.'+r.artifact_type,b,{kind:'project_python_artifact',title:r.title,task_id:r.id,job_id:r.job_id,artifact_type:r.artifact_type,
      artifact_sha256:r.artifact_sha256,code_sha256:r.code_sha256,...(r.corrected===1?{original_code_sha256:r.prior_code_sha256,correction:nativeCorrectionLabel(r.artifact_type,call.arguments.code)}:{}),tool_call_sha256:r.output_sha256,
      hosted_receipt:{provider:r.provider,model:r.actual_model,tokens_input:r.tokens_input,tokens_output:r.tokens_output,cost_usd:0,finished_at:r.job_finished_at}}))
     omit('python',r.id,'packet_byte_limit');
   }
-  const readme=enc.encode('ROVOR DIGITAL | PRIVATE WORKING DELIVERY PACKET\n\nOpen PROJECT-BRIEF.txt first. employee/ contains exact verified hosted results; documents/ contains existing explicitly linked owner file bytes only when their existing access is already authorized; otherwise the packet still includes the project and employee files. python/ contains exact verified sandbox-generated editable files. recovered/ contains separately validated deterministic template recoveries, not model outputs or completed inspections. portfolio/ contains the exact saved, playable private motion presentation when available. website/ contains deterministic editable HTML derived from an exact verified employee copy result, not model-executed HTML. client/ contains a blank editable quote and asset intake workbook with local calculations, tied to a verified authorized intake scope. A blank template is not an accepted correction or a client quote. The blank delivery and acceptance form accompanies a verified delivery draft. It records no client approval. terminal/ contains exact nested private archives associated with this project; reusable assets may be explicitly linked without copying their bytes. MANIFEST.json records source hashes, receipt and review states, omissions and counts.\n\nReview each file before sharing. A saved output, a kept review or an included archive is not client acceptance, permission to publish, proof of the truth of claims or proof of paid work. Unreviewed employee drafts are not approved. Never execute or share attached files merely because they are in this packet. No client is contacted and no project state is changed.\n');
+  const readme=enc.encode('ROVOR DIGITAL | PRIVATE WORKING DELIVERY PACKET\n\nExtract the ZIP and open START-HERE.html for a visual file list. employee/ contains exact verified hosted results; documents/ contains existing explicitly linked owner file bytes only when their existing access is already authorized; otherwise the packet still includes the project and employee files. python/ contains exact verified sandbox-generated editable files. recovered/ contains separately validated deterministic template recoveries, not model outputs or completed inspections. portfolio/ contains the exact saved, playable private motion presentation when available. website/ contains deterministic editable HTML derived from an exact verified employee copy result, not model-executed HTML. client/ contains a blank editable quote and asset intake workbook with local calculations, tied to a verified authorized intake scope. A blank template is not an accepted correction or a client quote. The blank delivery and acceptance form accompanies a verified delivery draft. It records no client approval. terminal/ contains exact nested private archives associated with this project; reusable assets may be explicitly linked without copying their bytes. MANIFEST.json records source hashes, receipt and review states, omissions and counts.\n\nReview each file before sharing. A saved output, a kept review or an included archive is not client acceptance, permission to publish, proof of the truth of claims or proof of paid work. Unreviewed employee drafts are not approved. Never execute or share attached files merely because they are in this packet. No client is contacted and no project state is changed.\n');
+  const index=enc.encode(renderProjectPacketIndex(entries));if(index.length>32768)return ret(409,'project_packet_index_byte_limit');
+  entries.push({path:'START-HERE.html',bytes:index.length,sha256:await digest(index),kind:'project_file_index'});
   const manifest=enc.encode(JSON.stringify({schema:'rovor.private_delivery_packet.v1',project_id:projectId,revision,
    project_updated_at:project.updated_at,private:true,entries,omitted,owner_document_access:includeOwnerDocuments===true,unavailable_document_links:missing,
    additional_terminal_archives_not_included:terminals.length>8,verified_employee_results:entries.filter(e=>e.kind==='verified_employee_result').length,verified_python_files:entries.filter(e=>e.kind==='project_python_artifact').length,verified_recovered_files:entries.filter(e=>e.kind==='project_recovered_template').length,verified_motion_portfolios:entries.filter(e=>e.kind==='project_motion_portfolio').length},null,2)+'\n');
-  files.unshift(['README.txt',readme],['MANIFEST.json',manifest]);
+  files.unshift(['START-HERE.html',index],['README.txt',readme],['MANIFEST.json',manifest]);
   const bytes=zip(files);if(bytes.length>limit)return ret(409,'project_packet_byte_limit');
   if(inspect)return {sha256:await digest(bytes),entries:entries.map(({kind,path,job_id,output_sha256,sha256})=>({kind,path,job_id,output_sha256,sha256}))};
   return new Response(bytes,{headers:{'Content-Type':'application/zip','Content-Disposition':'attachment; filename="rovor-project-'+projectId+'-r'+revision+'.zip"',
