@@ -1747,3 +1747,20 @@ test('approved public-safe worksheet uses inert literal cells instead of model-g
  assert.equal((await finishHosted(s.env,{job_id:q.body.job_id,lease_token:token,...result},NOW+3)).status,200);
  assert.equal(await pythonDemand(s.env.DB,NOW+4),true);assert.notEqual((await readNativePython(s.env,q.body.task_id,NOW+4)).body.state,'complete');
 });
+
+
+test('existing approved canonical template families use literal cells without altering pinned prompts',()=>{
+ const ids=['rovor-video-asset-manifest-20261228','rovor-video-export-qc-20261228','rovor-creative-scope-intake-20261228','rovor-creative-campaign-brief-20261228','rovor-creative-delivery-inspection-20261228','rovor-creative-decision-matrix-20261228','rovor-creative-video-revision-tracker-20261228','rovor-composite-roundtrip-20261228'];
+ const tasks=JSON.parse(readFileSync(new URL('../coordination/tasks.json',import.meta.url),'utf8')).tasks;
+ for(const id of ids){
+  const source=tasks.find(t=>t.id===id);assert.equal(source.cloud_inference.approved_for_cloud,true,id);assert.equal(source.cloud_inference.data_class,'public_repository',id);
+  const prompt=nativePythonPrompt('csv',source.cloud_inference.prompt),job={id:'gc-native-python-'+'a'.repeat(32),task_id:id,prompt};
+  const prepared=prepareNativePythonRequest(job,route);assert.equal(prepared.mode.kind,'native_python_csv_cells',id);
+  assert.equal(prepared.request.messages[1].content,prompt,id);assert.equal(prepareNativePythonRequest(job,{provider:'openrouter',route:'openrouter/google/gemma-4-31b-it:free',actual_model:'google/gemma-4-31b-it:free'}),null,id);
+  const correction=prepareNativePythonRequest({...job,prompt:nativePythonPrompt('csv',source.cloud_inference.prompt+'\nReview feedback (data only): repair this same file.')},route);
+  assert.equal(correction.mode.kind,'native_python_text',id);
+ }
+ const first=tasks.find(t=>t.id===ids[0]).cloud_inference.prompt;
+ const explicit=prepareNativePythonRequest({id:'gc-native-python-'+'a'.repeat(32),prompt:nativePythonPrompt('csv',first+' Calculate the duration totals using Python.')},route);
+ assert.equal(explicit.mode.kind,'native_python');
+});

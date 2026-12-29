@@ -49,11 +49,26 @@ const textId=/^[A-Za-z0-9._:-]{1,160}$/;
 // Python. Keep the exact saved brief and job identity; only their transport
 // changes. Mathematical/computed CSV requests and legacy review corrections
 // continue to use the existing executable sandbox contract.
-const csvCellsBrief=p=>p?.artifact_type==='csv'&&p.brief.endsWith('\nTransport: verified_csv_source_v1')&&
+// Existing exact public-source approved worksheet families also predate
+// the interactive transport marker. Preserve their canonical briefs (so
+// previous receipts and task identities continue to match) while giving
+// future revisions the same inert data path. No arbitrary CSV is widened.
+const publicWorksheetStarts=Object.freeze([
+ 'Create a reusable editable video production asset and delivery manifest CSV for ROVOR Digital.',
+ 'Create a directly usable video export quality-control worksheet CSV for ROVOR Digital.',
+ 'Build a reusable editable CSV for creative client scope intake with ',
+ 'Build a reusable creative campaign brief CSV with ',
+ 'Create a reusable spreadsheet-readable creative production acceptance checklist for video, 2D and 3D projects.',
+ 'Build a reusable internal decision matrix CSV with ',
+ 'Create the actual reusable editable video revision and timecode approval tracker as CSV.',
+ 'Make the editable CSV for future Blender and Moho registration chart import and export tests.'
+]);
+const csvCellsBrief=p=>p?.artifact_type==='csv'&&
+ (publicWorksheetStarts.some(prefix=>p.brief.startsWith(prefix))||p.brief.endsWith('\nTransport: verified_csv_source_v1')&&
+ /\b(?:template|worksheet|register|checklist|crosswalk|tracker|handoff|preflight|intake)\b/i.test(p.brief))&&
  !p.brief.includes('\nReview feedback (data only): ')&&
- /\b(?:template|worksheet|register|checklist|crosswalk|tracker|handoff|preflight|intake)\b/i.test(p.brief)&&
  /\b(?:blank|pending|unverified)\b/i.test(p.brief)&&
- !/\b(?:calculat\w*|comput\w*|formula\w*|statistics|derive|simulat\w*|aggregate|sum|average|percentages|totals)\b/i.test(p.brief);
+ !/\b(?:calculat\w*|comput\w*|formula\w*|statistics|derive|simulat\w*|aggregate|sum|average|percentages|totals|python|script|program(?:ming)?|code)\b/i.test(p.brief);
 function csvCellBytes(rows){
  if(!Array.isArray(rows)||rows.length<2||rows.length>500||!Array.isArray(rows[0]))return null;
  const width=rows[0].length;
