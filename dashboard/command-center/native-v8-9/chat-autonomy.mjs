@@ -1,3 +1,35 @@
+function stageEl(doc,tag,cls,text){const e=doc.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e;}
+function stageIcon(doc,path){const svg=doc.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');svg.setAttribute('fill','none');svg.setAttribute('stroke','currentColor');svg.setAttribute('stroke-width','1.8');svg.setAttribute('stroke-linecap','round');svg.setAttribute('stroke-linejoin','round');const p=doc.createElementNS(svg.namespaceURI,'path');p.setAttribute('d',path);svg.append(p);return svg;}
+// Status stages are derived from real dispatch/execution receipts, not timers.
+export function ownerExecutionStages(phase){
+ const current={dispatching:0,submitted:1,running:2,verifying:3,complete:4}[phase];
+ if(!Number.isInteger(current))return [];
+ return ['Request','Assign','Create','Verify & deliver'].map((title,index)=>({title,state:index<current?'done':index===current?'active':'waiting'}));
+}
+export function mountExecutionStages(doc,phase){
+ const stages=ownerExecutionStages(phase);if(!stages.length)return null;
+ const grid=stageEl(doc,'ol','ask-stage-grid'),paths=['M4 4h16v12H9l-5 4z','M12 3v6m-7 4h14M5 13v6h4m10-6v6h-4M12 9v10','M4 20l4-1L21 6l-3-3L5 16z M14 7l3 3','M5 12l5 5L20 7'];
+ stages.forEach(({title,state},n)=>{const li=stageEl(doc,'li','ask-stage'),caption=stageEl(doc,'span','ask-stage-copy');li.dataset.state=state;if(state==='active')li.setAttribute('aria-current','step');caption.append(stageEl(doc,'strong','',title),stageEl(doc,'small','',state==='done'?'Complete':state==='active'?'In progress':'Waiting'));li.append(stageIcon(doc,state==='done'?'M5 12l5 5L20 7':paths[n]),caption);grid.append(li);});return grid;
+}
+export function renderOwnerExecutionStep(node,phase,kind){
+  const doc=node.ownerDocument;
+  const title={html:'Website',csv:'Spreadsheet',svg:'Artwork'}[kind]||'File';
+  const steps={
+   dispatching:['Sending request','M3 11L21 3l-7 18-3-8z M11 13L21 3'],
+   submitted:[title+' queued','M5 3h14M5 21h14M7 3v5l10 8v5M17 3v5L7 16v5'],
+   running:['Creating '+title.toLowerCase(),'M4 20l4-1L21 6l-3-3L5 16z M14 7l3 3'],
+   complete:[title+' ready','M3 12l6 6L21 6'],
+   inspected:['Website check complete','M12 2l8 3v7q0 6-8 10-8-4-8-10V5z M8 11l3 3 5-5'],
+   uncertain:['Awaiting confirmation','M3 5v6h6 M3 11a9 9 0 1 1 2 7'],
+   failed:['Could not finish','M12 4v10 M12 18v2'],
+   expired:['Download expired','M12 4v10 M12 18v2']
+  };
+  if(!Object.hasOwn(steps,phase))return;
+  const [label,path]=steps[phase],step=stageEl(doc,'div','ask-step'),head=stageEl(doc,'div','ask-step-head'),copy=stageEl(doc,'div','ask-step-copy');
+  step.dataset.phase=phase;step.setAttribute('role','status');
+  copy.append(stageEl(doc,'small','','ROVOR EXECUTION'),stageEl(doc,'strong','',label));head.append(stageIcon(doc,path),copy);step.append(head);
+  const grid=kind&&mountExecutionStages(doc,phase);if(grid)step.append(grid);node.prepend(step);
+ }
 // A broad command is real project work, not a cosmetic HUD-only scan.
 // Explicit engineering repair prompts retain the existing source workflow.
 const SOURCE=/\b(?:hud|github|repository|source code|interface)\b/i;
@@ -148,7 +180,7 @@ export function mountAutonomyProgress(message,fetcher=fetch){
    if(!v)throw Error('workforce_read_unconfirmed');if(!visible())return;
    card.dataset.state=v.state;title.textContent=v.title;detail.textContent=v.detail;mark.textContent=v.state==='running'?'▶':v.state==='queued'?'◷':v.state==='paused'?'■':v.state==='attention'?'!':v.state==='complete'?'✓':'◉';mark.style.color=v.state==='running'||v.state==='complete'?'#82e3c5':v.state==='attention'?'#ffd095':'#a6dbff';
    const phase=v.state==='complete'?'complete':v.state==='queued'?'submitted':v.state==='running'?(v.title==='Finishing the file'?'verifying':'running'):'';
-   if(phase!==lastPhase){lastPhase=phase;stagesHost.replaceChildren();stagesHost.hidden=true;if(phase)void import('/operator-workspace.mjs').then(m=>{if(!visible()||lastPhase!==phase)return;const grid=m.mountExecutionStages(doc,phase);if(grid){stagesHost.append(grid);stagesHost.hidden=false;}}).catch(()=>{});}
+   if(phase!==lastPhase){lastPhase=phase;stagesHost.replaceChildren();stagesHost.hidden=true;if(phase){const grid=mountExecutionStages(doc,phase);if(grid){stagesHost.append(grid);stagesHost.hidden=false;}}}
    if(v.result&&lastSaved!==v.result.key){lastSaved=v.result.key;resultHost.hidden=false;resultHost.replaceChildren();const saved=v.result;void import('/ask-context.mjs').then(m=>{if(visible()&&lastSaved===saved.key)m.mountOwnerStatusCards(resultHost,'Latest private deliverable',false,saved.links,'files');}).catch(()=>{if(visible()&&lastSaved===saved.key){const link=make('a','Download verified file');link.href=saved.links[0].href;link.download='';resultHost.replaceChildren(link);}});}
    if(v.state==='paused'){check.hidden=false;return;}
   }catch{if(visible()){title.textContent='Live status unconfirmed';detail.textContent='The original request is preserved.';}}

@@ -1731,7 +1731,7 @@ test('verified saved SVG preview omits only well-formed XML comments without cha
 });
 
 test('execution stages advance only on confirmed workflow phases',async()=>{
- const {ownerExecutionStages}=await import('../dashboard/command-center/native-v8-9/operator-workspace.mjs');
+ const {ownerExecutionStages}=await import('../dashboard/command-center/native-v8-9/chat-autonomy.mjs');
  const states=x=>ownerExecutionStages(x).map(s=>s.state);
  assert.deepEqual(states('dispatching'),['active','waiting','waiting','waiting']);
  assert.deepEqual(states('submitted'),['done','active','waiting','waiting']);
