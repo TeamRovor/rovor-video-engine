@@ -28,6 +28,17 @@ jobs:
           REQUEST_ID: ${{ inputs.request_id }}
         run: |
           jq -e --arg id "$REQUEST_ID" '.action == "rovor-public-terminal-v1" and (.client_payload | type=="object" and (keys|sort)==["operation","profile","request_id"] and .operation=="blender_studio_scene" and .profile=="product_motion" and .request_id==$id and (.request_id|test("^[a-f0-9]{32}$")))' "$GITHUB_EVENT_PATH" >/dev/null
+      - name: Verify or install distribution video encoder before rendering
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install --yes --no-install-recommends ffmpeg
+          fi
+          command -v ffmpeg
+          command -v ffprobe
+          ffmpeg -hide_banner -encoders 2>/dev/null | grep 'libx264' >/dev/null
       - name: Obtain exact Blender 4.5 LTS executable
         shell: bash
         run: |
@@ -45,7 +56,7 @@ jobs:
           sudo unshare --net --setuid="$(id -u)" --setgid="$(id -g)" -- env -i HOME="$RUNNER_TEMP/rovor-blender-home" PATH=/usr/bin:/bin TMPDIR="$RUNNER_TEMP" LANG=C.UTF-8 timeout 600 "$RUNNER_TEMP/blender/blender" --background --factory-startup --disable-autoexec --threads 4 --python-exit-code 1 --python tools/build_rovor_product_motion.py -- "$RUNNER_TEMP/rovor-product-motion-result"
           test "$(find "$RUNNER_TEMP/rovor-product-motion-frames" -maxdepth 1 -type f -name 'product_*.png' | wc -l)" -eq 60
           cp "$RUNNER_TEMP/rovor-product-motion-frames/product_0030.png" "$RUNNER_TEMP/rovor-product-motion-result/rovor-product-motion-preview.png"
-          sudo unshare --net --setuid="$(id -u)" --setgid="$(id -g)" -- env -i HOME="$RUNNER_TEMP/rovor-blender-home" PATH=/usr/bin:/bin TMPDIR="$RUNNER_TEMP" LANG=C.UTF-8 timeout 90 ffmpeg -hide_banner -loglevel error -framerate 24 -i "$RUNNER_TEMP/rovor-product-motion-frames/product_%04d.png" -frames:v 60 -an -c:v libx264 -crf 20 -pix_fmt yuv420p -movflags +faststart -threads 2 "$RUNNER_TEMP/rovor-product-motion-result/rovor-product-motion-silent.mp4"
+          sudo unshare --net --setuid="$(id -u)" --setgid="$(id -g)" -- env -i HOME="$RUNNER_TEMP/rovor-blender-home" PATH=/usr/bin:/bin TMPDIR="$RUNNER_TEMP" LANG=C.UTF-8 timeout 90 "$(command -v ffmpeg)" -hide_banner -loglevel error -framerate 24 -i "$RUNNER_TEMP/rovor-product-motion-frames/product_%04d.png" -frames:v 60 -an -c:v libx264 -crf 20 -pix_fmt yuv420p -movflags +faststart -threads 2 "$RUNNER_TEMP/rovor-product-motion-result/rovor-product-motion-silent.mp4"
       - name: Verify editable scene, actual silent video and fixed build receipt
         shell: bash
         env:
