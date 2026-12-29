@@ -781,6 +781,33 @@ test('definitive SVG XML-leading-newline failure gets exactly one deterministic 
  assert.equal((await claimNativePython(s.env,repairReq,NOW+13)).body.job,null);
 });
 
+test('definitive HTML inert-edit-control failure gets exactly one deterministic correction without inference',async()=>{
+ const s=fixture(),html='<html lang="en"><head><title>FAQ</title></head><body><main contenteditable="true"><h1>FAQ</h1><a href="/contact" class="cta">Discuss your project</a></main></body></html>';
+ const bad="print('''"+html+"''')",clean=html.replace(' contenteditable="true"','').replace('<a href="/contact" class="cta">','<span class="cta">').replace('</a>','</span>'),good="print('''"+clean+"''')",bytes=Buffer.from(clean+'\n');
+ assert.equal(repairRejectedArtifactSource(bad,'html'),good);
+ for(const other of [good," "+bad,bad.replace('<h1>','<script>'),bad.replace('class="cta"','onclick="x"'),bad.replace('</a>','</p>'),bad+"\\"])assert.equal(repairRejectedArtifactSource(other,'html'),null);
+ assert.equal(repairRejectedArtifactSource(bad,'svg'),null);
+ const q=await queueNativePython(s.env,{...body,artifact_type:'html',brief:'Create a private public-safe website FAQ HTML.'},NOW);assert.equal(q.status,202);
+ const originalReceipt=await actualModelReceipt(s,q.body,bad,'html');
+ const req={format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE},first=(await claimNativePython(s.env,req,NOW+5)).body.job;assert(first);
+ const result={format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,job_id:first.job_id,code_sha256:first.code_sha256,artifact_type:'html',state:'failed',error:'sandbox_artifact_invalid'};
+ assert.equal((await finishNativePython(s.env,{job_id:first.job_id,lease_token:first.lease_token,result},NOW+6)).status,200);
+ const original=s.db.prepare('SELECT * FROM hud_native_python_attempts WHERE id=?').get(q.body.task_id);
+ const repairReq={...req,correction:'csv_stdlib_v1'};
+ assert.equal((await claimNativePython(s.env,repairReq,NOW+7)).body.job,null);
+ s.db.prepare('INSERT INTO hud_native_python_correction_contact VALUES(1,?)').run(NOW+8);
+ const repair=(await claimNativePython(s.env,repairReq,NOW+8)).body.job;assert(repair);assert.notEqual(repair.job_id,first.job_id);assert.equal(repair.code,good);
+ assert.equal((await claimNativePython(s.env,repairReq,NOW+9)).body.job,null);
+ const correctedResult={format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,job_id:repair.job_id,code_sha256:repair.code_sha256,artifact_type:'html',state:'complete',bytes:bytes.length,sha256:H(bytes),content_b64:bytes.toString('base64')};
+ assert.equal((await finishNativePython(s.env,{job_id:repair.job_id,lease_token:repair.lease_token,result:correctedResult},NOW+10)).status,200);
+ const saved=await readNativePython(s.env,q.body.task_id,NOW+11);assert.equal(saved.body.state,'complete');assert.equal(saved.body.correction,'html_inert_markup_v1');assert.equal(saved.body.original_code_sha256,H(bad));assert.equal(saved.body.code_sha256,H(good));
+ assert.deepEqual(s.db.prepare('SELECT * FROM hud_native_python_attempts WHERE id=?').get(q.body.task_id),original);
+ assert.equal(s.db.prepare('SELECT output FROM hud_cloud_workforce_jobs WHERE id=?').get(q.body.job_id).output,originalReceipt);
+ assert.equal(s.db.prepare('SELECT count(*) n FROM hud_hosted_workforce_usage').get().n,1);
+ const f=await nativePythonFile(s.env.DB,q.body.task_id,H(bytes),false,NOW+12);assert.deepEqual(Buffer.from(await f.arrayBuffer()),bytes);
+ assert.equal((await claimNativePython(s.env,repairReq,NOW+13)).body.job,null);
+});
+
 test('model-selected editable file action queues genuine sandbox bytes rather than a written task',async()=>{
  const {hostedArtifactFormat,queueHostedArtifactDecision}=await import('../integrations/hud-cloud/hosted-artifact-decision.mjs');
  const s=fixture(),creative='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1';
