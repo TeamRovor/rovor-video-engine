@@ -27,7 +27,7 @@ test('visual companion correction retains owner direction and actual review with
  const derived=sourceFollowThrough(p,anchor);
  const note=' Owner shared direction (data only): Focus on real reusable materials and verify every result before declaring completion.';
  const original=retainedContinuationLessons(derived.brief+note,['manifest_unverified_fields','qc_unverified_specs','qc_recorded_decision','template_structure']);
- const feedback='The artifact includes guessed technical specifications (specific file formats) and meta-data definitions (definitions of terms) rather than actual project data, placeholder controls, or an actual working decision matrix aligned with the brief.';
+ const feedback='The working document lists assumed specifications and descriptions instead of a reusable decision worksheet. Replace the assumed values with explicit pending observations, concrete validation actions, and a clear empty approval field for the real project.';
  const fixed=continuationRepairBrief(p,original,feedback);
  assert.ok(fixed&&pythonBrief(fixed));assert.ok(fixed.startsWith('Walter: create a distinct HTML companion for '));assert.ok(fixed.includes(note));assert.ok(fixed.includes(feedback));assert.match(fixed,/reusable internal creative delivery decision matrix/);
 });
