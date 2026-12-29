@@ -125,7 +125,7 @@ export function mountProjectTerminalFiles({doc,make,linked}){
    const card=make(doc,'div','rw-list-item'),actions=make(doc,'div','rw-actions');
    const preview=linked(doc,'Open preview',r.preview,'rw-button'),download=linked(doc,'Download files (ZIP)',r.href.replace('/terminal-file/','/terminal-package/'),'rw-button'),receipt=linked(doc,'Original receipt ZIP',r.href,'rw-button');
    preview.target='_blank';preview.rel='noopener noreferrer';download.rel=receipt.rel='noreferrer';download.download=receipt.download='';
-   actions.append(preview,download,receipt);card.append(make(doc,'strong','',(r.operation==='blender_studio_scene'&&({product_pedestal:'Editable Blender product pedestal',editorial_tunnel:'Editable Blender editorial tunnel',product_composite_handoff:'Blender-to-2D compositing handoff'})[r.profile])||names[r.operation]),make(doc,'small','',Math.ceil(r.bytes/1024)+' KB · private verified archive'),actions);list.append(card);box.hidden=false;
+   actions.append(preview,download,receipt);card.append(make(doc,'strong','',(r.operation==='blender_studio_scene'&&({product_pedestal:'Editable Blender product pedestal',editorial_tunnel:'Editable Blender editorial tunnel',product_composite_handoff:'Blender-to-2D compositing handoff',product_motion:'Original Blender product motion clip'})[r.profile])||names[r.operation]),make(doc,'small','',Math.ceil(r.bytes/1024)+' KB · private verified archive'),actions);list.append(card);box.hidden=false;
   }
  }
  return {box,load,clear:()=>load([])};

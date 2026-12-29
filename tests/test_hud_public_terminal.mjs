@@ -42,7 +42,7 @@ function github(s,options={}){
   if(url.endsWith('/repos/'+repo))return Response.json({full_name:repo,private:options.privateRepo??false,default_branch:'main',disabled:false,archived:false});
   if(url.endsWith('/dispatches')){
    const p=JSON.parse(req.body);dispatches.push(p);assert.equal(p.event_type,'rovor-public-terminal-v1');
-   assert.deepEqual(Object.keys(p.client_payload).sort(),p.client_payload.profile?['operation','profile','request_id']:['operation','request_id']);if(p.client_payload.profile)assert(['product_pedestal','editorial_tunnel','product_composite_handoff'].includes(p.client_payload.profile));assert.match(p.client_payload.request_id,/^[a-f0-9]{32}$/);
+   assert.deepEqual(Object.keys(p.client_payload).sort(),p.client_payload.profile?['operation','profile','request_id']:['operation','request_id']);if(p.client_payload.profile)assert(['product_pedestal','editorial_tunnel','product_composite_handoff','product_motion'].includes(p.client_payload.profile));assert.match(p.client_payload.request_id,/^[a-f0-9]{32}$/);
    if(options.uncertain)throw Error('lost network response');
    return new Response(null,{status:204});
   }
@@ -485,7 +485,7 @@ with zipfile.ZipFile(p/"fixture.zip","w",zipfile.ZIP_DEFLATED) as z:
 });
 
 test('creative project automatically fills one distinct scene gap from two exact linked archives without inference or replay',async()=>{
- const setup=(withEditorial=false)=>{
+ const setup=(withEditorial=false,withComposite=false)=>{
   const s=fixture(),gh=github(s);enableNative(s);s.db.prepare('UPDATE hud_cloud_workforce_series SET expires_at=? WHERE id=1').run(time+3*86400000);
   const project='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1',old='a'.repeat(32),product='b'.repeat(32),sha='9'.repeat(64);
   s.db.prepare(`INSERT INTO hud_project_revisions(id,revision,request_id,title,objective,next_action,priority,stage,milestones,updated_at)
@@ -505,6 +505,13 @@ test('creative project automatically fills one distinct scene gap from two exact
    s.db.prepare("UPDATE hud_public_terminal_tasks_v4 SET state='complete' WHERE id=?").run(third);
    s.db.prepare("INSERT INTO hud_public_terminal_archives_v4 VALUES(?,?,?,?,1,?,'saved',?,'fixture')").run(third,434,sha,20000,time-200,time-200);
    s.db.prepare("INSERT INTO hud_project_terminal_links_v4 VALUES(?,?,?,1,?)").run(project,third,sha,time-200);
+  }
+  if(withComposite){
+   const fourth='d'.repeat(32);insert.run(fourth,'dispatching',time-400,time-350,head,435,'sha256:'+sha,time+86400000);
+   s.db.prepare('INSERT INTO hud_blender_composite_profiles VALUES(?)').run(fourth);
+   s.db.prepare("UPDATE hud_public_terminal_tasks_v4 SET state='complete' WHERE id=?").run(fourth);
+   s.db.prepare("INSERT INTO hud_public_terminal_archives_v4 VALUES(?,?,?,?,1,?,'saved',?,'fixture')").run(fourth,435,sha,20000,time-100,time-100);
+   s.db.prepare("INSERT INTO hud_project_terminal_links_v4 VALUES(?,?,?,1,?)").run(project,fourth,sha,time-100);
   }
   return {s,gh,product};
  };
@@ -538,4 +545,16 @@ test('creative project automatically fills one distinct scene gap from two exact
  assert.equal(q.s.db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage').get().n,0);
  q.s.db.prepare("UPDATE hud_public_terminal_tasks_v4 SET state='failed' WHERE id=?").run(savedId);
  await maintainPublicTerminalTasks(q.s.env,time+86400000+1,q.gh.send);assert.equal(q.gh.dispatches.length,1);
+ for(const sql of ["UPDATE hud_cloud_workforce_control SET enabled=0","DELETE FROM hud_project_terminal_links_v4 WHERE task_id='"+'d'.repeat(32)+"'"]){
+  const q=setup(true,true);q.s.db.exec(sql);await maintainPublicTerminalTasks(q.s.env,time,q.gh.send);assert.equal(q.gh.dispatches.length,0);
+ }
+ const m=setup(true,true);
+ assert.equal((await startPublicTerminalTask(m.s.env,{operation:'blender_studio_scene',profile:'product_motion'},time,m.gh.send)).status,400);
+ await maintainPublicTerminalTasks(m.s.env,time,m.gh.send);
+ assert.equal(m.gh.dispatches.length,1);assert.equal(m.gh.dispatches[0].client_payload.profile,'product_motion');
+ const motionId=m.gh.dispatches[0].client_payload.request_id;
+ assert.equal(m.s.db.prepare('SELECT id FROM hud_blender_motion_profiles').get().id,motionId);
+ assert.equal(m.s.db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage').get().n,0);
+ m.s.db.prepare("UPDATE hud_public_terminal_tasks_v4 SET state='failed' WHERE id=?").run(motionId);
+ await maintainPublicTerminalTasks(m.s.env,time+86400000+1,m.gh.send);assert.equal(m.gh.dispatches.length,1);
 });

@@ -1559,3 +1559,16 @@ CREATE TABLE IF NOT EXISTS hud_project_recovered_templates (
  saved_at INTEGER NOT NULL, UNIQUE(task_id,task_revision,project_id,project_revision),
  FOREIGN KEY(project_id,project_revision) REFERENCES hud_project_revisions(id,revision)
 );
+
+-- One distinct silent product-motion package after the actual compositing handoff.
+CREATE TABLE IF NOT EXISTS hud_blender_motion_profiles (
+ id TEXT PRIMARY KEY REFERENCES hud_public_terminal_tasks_v4(id) CHECK(length(id)=32 AND id NOT GLOB '*[^a-f0-9]*')
+);
+CREATE TRIGGER IF NOT EXISTS hud_blender_motion_profile_scope BEFORE INSERT ON hud_blender_motion_profiles
+ WHEN EXISTS(SELECT 1 FROM hud_blender_motion_profiles) OR EXISTS(SELECT 1 FROM hud_blender_scene_profiles WHERE id=NEW.id) OR EXISTS(SELECT 1 FROM hud_blender_composite_profiles WHERE id=NEW.id)
+ OR NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v4 WHERE id=NEW.id AND operation='blender_studio_scene' AND state='dispatching')
+ BEGIN SELECT RAISE(ABORT,'blender_motion_profile_scope'); END;
+CREATE TRIGGER IF NOT EXISTS hud_blender_motion_profile_immutable BEFORE UPDATE ON hud_blender_motion_profiles BEGIN SELECT RAISE(ABORT,'blender_motion_profile_immutable'); END;
+CREATE TRIGGER IF NOT EXISTS hud_blender_motion_profile_retain BEFORE DELETE ON hud_blender_motion_profiles BEGIN SELECT RAISE(ABORT,'blender_motion_profile_immutable'); END;
+CREATE TRIGGER IF NOT EXISTS hud_blender_scene_motion_exclusive BEFORE INSERT ON hud_blender_scene_profiles WHEN EXISTS(SELECT 1 FROM hud_blender_motion_profiles WHERE id=NEW.id) BEGIN SELECT RAISE(ABORT,'blender_motion_profile_scope'); END;
+CREATE TRIGGER IF NOT EXISTS hud_blender_composite_motion_exclusive BEFORE INSERT ON hud_blender_composite_profiles WHEN EXISTS(SELECT 1 FROM hud_blender_motion_profiles WHERE id=NEW.id) BEGIN SELECT RAISE(ABORT,'blender_motion_profile_scope'); END;

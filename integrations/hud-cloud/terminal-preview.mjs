@@ -5,13 +5,13 @@
 import {terminalArchiveFile} from './terminal-archive.mjs';
 const ID=/^[a-f0-9]{32}$/,HASH=/^[a-f0-9]{64}$/,COMMIT=/^[a-f0-9]{40}$/;
 const MAX_ARCHIVE=131072,MAX_EXPANDED=196608,MANIFEST='manifest.json';
-import {validBlenderProfile,profileSql,publicProfile,COMPOSITE_PROFILE} from './blender-profiles.mjs';
+import {validBlenderProfile,profileSql,publicProfile,COMPOSITE_PROFILE,MOTION_PROFILE} from './blender-profiles.mjs';
 const BLENDER='blender_studio_scene',BLENDER_ARCHIVE=2097152,BLENDER_EXPANDED=3145728;
 const LOGO_PATH='dashboard/command-center/rovor-mark.svg';
 const LOGO_SHA='b216cfcf97912ee299b0a034e5411085ceffc42038f36da46de76d117f4851ce';
 const SITE_HASH='1c88fd4f9a9d78c35287b1b2051ad85edacd57b8fa1baf1e4ecf73a8503c2ce5';
 const CSS_HASH='650869e7378ebb31ece8e92426fe8f168169459c22883cbe38c54e4b2e579ce2';
-const MOTION='rovor-brand-motion-silent.mp4';
+const MOTION='rovor-brand-motion-silent.mp4',PRODUCT_MOTION='rovor-product-motion-silent.mp4';
 const rasterProfile=Object.freeze([
  {name:'apple-touch-icon.png',width:180,height:180,transparent:false},
  {name:'favicon-32.png',width:32,height:32,transparent:false},
@@ -98,11 +98,11 @@ export async function readTerminalZip(bytes,limits,blender=false){
 const json=bytes=>JSON.parse(fatal.decode(bytes));
 const profile={audio_streams:0,codec:'h264',duration_seconds:4,fps:60,frames:240,height:1080,pixel_format:'yuv420p',video_streams:1,width:1080};
 const equalProfile=p=>keys(p,Object.keys(profile))&&Object.entries(profile).every(([k,v])=>p[k]===v);
-function mp4Silent(bytes){
+function mp4Silent(bytes,width=1080,height=1080,max=MAX_ARCHIVE,frames=null,fps=null){
  // Ensure the measured media receipt is also consistent with a real local
  // MP4 container: exactly one video track, no audio/other tracks or box
  // lengths outside the byte array. Browser receives only these exact bytes.
- if(bytes.length<1024||bytes.length>MAX_ARCHIVE)return false;
+ if(bytes.length<1024||bytes.length>max)return false;
  const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
  const boxes=(start,end)=>{const rows=[];for(let p=start;p<end;){if(p+8>end||rows.length>100)invalid();
    const n=view.getUint32(p),type=String.fromCharCode(...bytes.subarray(p+4,p+8));
@@ -112,11 +112,23 @@ function mp4Silent(bytes){
  try{const root=boxes(0,bytes.length);if(root[0]?.type!=='ftyp')return false;
   one(root,'mdat');const moov=one(root,'moov'),track=one(nested(moov),'trak'),media=one(nested(track),'mdia'),handler=one(nested(media),'hdlr');
   if(handler.start+12>handler.end||String.fromCharCode(...bytes.subarray(handler.start+8,handler.start+12))!=='vide')return false;
-  const stsd=one(nested(one(nested(one(nested(media),'minf')),'stbl')),'stsd');
+  const stbl=nested(one(nested(one(nested(media),'minf')),'stbl')),stsd=one(stbl,'stsd');
+  if(frames!==null){
+   const mdhd=one(nested(media),'mdhd'),version=view.getUint8(mdhd.start);
+   if(![0,1].includes(version)||mdhd.start+(version===0?20:32)>mdhd.end)return false;
+   const scale=view.getUint32(mdhd.start+(version===0?12:20));
+   const duration=version===0?view.getUint32(mdhd.start+16):Number(view.getBigUint64(mdhd.start+24));
+   if(!Number.isSafeInteger(duration)||scale<1||scale>1e9||duration*fps!==scale*frames)return false;
+   const stts=one(stbl,'stts'),stsz=one(stbl,'stsz');
+   if(stts.start+8>stts.end||stsz.start+12>stsz.end||view.getUint32(stsz.start+8)!==frames)return false;
+   const count=view.getUint32(stts.start+4);if(count<1||count>frames||stts.start+8+count*8!==stts.end)return false;
+   let samples=0;for(let i=0;i<count;i++){const at=stts.start+8+i*8,n=view.getUint32(at),ticks=view.getUint32(at+4);if(n<1||ticks*fps!==scale)return false;samples+=n;}
+   if(samples!==frames)return false;
+  }
   if(stsd.start+16>stsd.end||view.getUint32(stsd.start+4)!==1)return false;
   const sample=boxes(stsd.start+8,stsd.end);
   return sample.length===1&&sample[0].type==='avc1'&&sample[0].start+28<=sample[0].end&&
-   view.getUint16(sample[0].start+24)===1080&&view.getUint16(sample[0].start+26)===1080;
+   view.getUint16(sample[0].start+24)===width&&view.getUint16(sample[0].start+26)===height;
  }catch{return false;}
 }
 
@@ -211,7 +223,28 @@ async function verifyCompositePreview(outer,{id,commit,sha}){
  if(!(counts[0]<counts[1]&&counts[1]<counts[2]))invalid();
  return {operation:BLENDER,profile:COMPOSITE_PROFILE,inner,archive:outer,archive_sha256:sha,pngName:'pedestal_contact_sheet.png'};
 }
+const motionLimits={'rovor-product-motion.blend':2097152,'rovor-product-motion-preview.png':1048576,[PRODUCT_MOTION]:1048576};
+async function verifyProductMotion(outer,{id,commit,sha}){
+ const inner=await readTerminalZip(outer,{...motionLimits,[MANIFEST]:8192},true),m=json(inner.get(MANIFEST));
+ if(!keys(m,['format','blender','source_commit','profile','request_id','inference_used','website_publication','public_repo_build','media','first_frame_sha256','last_frame_sha256','files'])||
+  m.format!=='rovor-blender-product-motion-v1'||m.blender!=='4.5.14'||m.source_commit!==commit||m.profile!==MOTION_PROFILE||m.request_id!==id||
+  m.inference_used!==false||m.website_publication!==false||m.public_repo_build!==true||
+  !keys(m.media,['width','height','fps','frames','duration_ms','codec','audio'])||m.media.width!==480||m.media.height!==480||m.media.fps!==24||m.media.frames!==60||m.media.duration_ms!==2500||m.media.codec!=='h264'||m.media.audio!==false||
+  !HASH.test(m.first_frame_sha256||'')||!HASH.test(m.last_frame_sha256||'')||m.first_frame_sha256===m.last_frame_sha256||!Array.isArray(m.files)||m.files.length!==3)invalid();
+ const seen=new Set();
+ for(const f of m.files){
+  if(!keys(f,['name','bytes','sha256'])||!Object.hasOwn(motionLimits,f.name)||seen.has(f.name)||!Number.isSafeInteger(f.bytes)||f.bytes!==inner.get(f.name)?.length||!HASH.test(f.sha256||'')||await hash(inner.get(f.name))!==f.sha256)invalid();
+  seen.add(f.name);
+ }
+ const blend=inner.get('rovor-product-motion.blend'),png=inner.get('rovor-product-motion-preview.png'),video=inner.get(PRODUCT_MOTION);
+ if(blend.length<10000||fatal.decode(blend.subarray(0,7))!=='BLENDER'||png.length<4096||!mp4Silent(video,480,480,1048576,60,24))invalid();
+ const v=new DataView(png.buffer,png.byteOffset,png.byteLength);
+ if(v.getUint32(0)!==0x89504e47||v.getUint32(4)!==0x0d0a1a0a||v.getUint32(8)!==13||v.getUint32(12)!==0x49484452||v.getUint32(16)!==480||v.getUint32(20)!==480||
+  png[24]!==8||![2,6].includes(png[25])||v.getUint32(png.length-12)!==0||v.getUint32(png.length-8)!==0x49454e44)invalid();
+ return {operation:BLENDER,profile:MOTION_PROFILE,inner,archive:outer,archive_sha256:sha,pngName:'rovor-product-motion-preview.png'};
+}
 async function verifyBlenderPreview(outer,{id,commit,sha,profile=null}){
+ if(profile===MOTION_PROFILE)return verifyProductMotion(outer,{id,commit,sha});
  if(profile===COMPOSITE_PROFILE)return verifyCompositePreview(outer,{id,commit,sha});
  if(profile!==null&&!validBlenderProfile(profile))invalid();
  const prefix=profile?'rovor-'+profile.replaceAll('_','-'):'rovor-orbital';
@@ -296,8 +329,8 @@ export function rasterPreviewResponse(inner,sha){
  h.set('Content-Security-Policy',"default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; img-src data:; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; sandbox allow-downloads");
  return new Response('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ROVOR raster assets</title><style>body{margin:0;background:#0b1320;color:#fff;font:16px/1.5 system-ui,sans-serif}main{max-width:800px;width:calc(100% - 32px);margin:32px auto}section{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:12px}article{background:#17283d;border:1px solid #354c63;border-radius:14px;padding:14px;text-align:center}figure{margin:0;height:128px;display:grid;place-items:center;background:#0b1320;border-radius:10px}img{max-width:100%;max-height:110px;object-fit:contain}h2{font-size:16px;margin:10px 0 4px}p{color:#b9cad9}a{display:block;background:#245470;color:#fff;border-radius:8px;padding:11px;text-decoration:none;font-weight:700}</style><main><p>PRIVATE ROVOR BRAND DELIVERY</p><h1>Five verified PNG assets</h1><p>Exact original logo, transparent exports and ready-to-use dark-background icons. No website was deployed.</p><section>'+cards+'</section><p>Download the complete ZIP for the original SVG, README and verified manifest.</p></main></html>',{headers:h});
 }
-function videoResponse(bytes,range,h){
- const n=bytes.length;h.set('Accept-Ranges','bytes');h.set('Content-Disposition','inline; filename="rovor-brand-motion-silent.mp4"');
+function videoResponse(bytes,range,h,name=MOTION){
+ const n=bytes.length;h.set('Accept-Ranges','bytes');h.set('Content-Disposition','inline; filename="'+name+'"');
  if(range===null||range===undefined){h.set('Content-Length',String(n));return new Response(bytes,{headers:h});}
  const match=/^bytes=(\d{0,9})-(\d{0,9})$/.exec(range);let a,b;
  if(match&&match[1]){a=Number(match[1]);b=match[2]?Math.min(Number(match[2]),n-1):n-1;}
@@ -324,7 +357,7 @@ export async function terminalPackageFile(db,id,sha){
   const verified=await verifiedSavedTerminal(db,id,sha);if(!verified)return null;
   const h=headers('application/zip',verified.archive_sha256);
   h.set('X-ROVOR-Outer-Artifact-SHA256',sha);
-  h.set('Content-Disposition','attachment; filename="rovor-'+(verified.profile===COMPOSITE_PROFILE?'product-compositing-handoff':verified.operation)+'.zip"');
+  h.set('Content-Disposition','attachment; filename="rovor-'+(verified.profile===MOTION_PROFILE?'product-motion':verified.profile===COMPOSITE_PROFILE?'product-compositing-handoff':verified.operation)+'.zip"');
   return new Response(verified.archive,{headers:h});
  }catch{return null;}
 }
@@ -332,12 +365,13 @@ export async function terminalPreviewFile(db,id,sha,range=null){
  try{
   const verified=await verifiedSavedTerminal(db,id,sha);if(!verified)return null;
   const {operation,inner}=verified;
-  if(operation==='brand_motion_clip'){
+  if(operation==='brand_motion_clip'||verified.profile===MOTION_PROFILE){
    // A direct binary media document needs its own same-origin byte range
    // playback; no HTML, inline script or sandbox-opaque media origin.
    const h=headers('video/mp4',sha);
    h.set('Content-Security-Policy',"default-src 'none'; media-src 'self'; script-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'");
-   return videoResponse(inner.get(MOTION),range,h);
+   const name=verified.profile===MOTION_PROFILE?PRODUCT_MOTION:MOTION;
+   return videoResponse(inner.get(name),range,h,name);
   }
   if(range!==null)return null;
   if(operation==='brand_raster_kit')return rasterPreviewResponse(inner,sha);
