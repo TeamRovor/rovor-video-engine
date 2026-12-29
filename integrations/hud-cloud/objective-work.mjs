@@ -1,3 +1,4 @@
+import {isServiceCatalogFollowthrough,serviceCatalogFollowthroughAdmissionSql,serviceCatalogFollowthroughChangedSql,serviceCatalogFollowthroughCandidate,serviceCatalogFollowthroughQueueGuard,revalidateServiceCatalogFollowthrough} from './service-catalog-followthrough.mjs';
 import {recoveredServiceReview} from './failed-artifact-recovery.mjs';
 import {servicePageRecoveryRecipe} from './service-page-recovery.mjs';
 import {isServiceCoverage,serviceCoverageAdmissionSql,serviceCoverageChangedSql,serviceCoverageCandidate,serviceCoverageQueueGuard,revalidateServiceCoverage} from './service-coverage-opportunities.mjs';
@@ -135,6 +136,7 @@ export const objectiveAdmissionSql=(id,now,release=null)=>`(NOT ${objectiveJobSq
  AND ${walterContinuationAdmissionSql('a')}
  AND ${visualStudyAdmissionSql('a')}
  AND ${serviceCoverageAdmissionSql('a',Number.isSafeInteger(now)?now:0)}
+ AND ${serviceCatalogFollowthroughAdmissionSql('a')}
  AND ${objectiveDependencyAdmissionSql('a')}
  AND (j.id NOT LIKE 'gc-native-python-%' OR EXISTS(SELECT 1 FROM hud_native_python_requests n
  WHERE n.job_id=j.id AND n.project_id=a.project_id AND n.project_revision=a.project_revision
@@ -174,7 +176,7 @@ export async function maintainObjectiveWork(env,now=Date.now(),backgroundLimit=H
   if(!SHA.test(commit||''))return done('source_unavailable');
   let current,verified;
   try{const {tasks,routing}=await fetchCanonicalQueue(commit,send);verified=await verifiedNativeObjectives(env,tasks,routing,commit,now);current=await objectiveCandidates(tasks,routing,commit,z.approved_at,now,verified);}catch{return done('source_unavailable');}
-  const same=isServiceCoverage(pending.task_id)?await revalidateServiceCoverage(db,pending,now):isVisualStudy(pending.task_id)?await revalidateVisualStudy(env,pending,now):isWalterContinuation(pending.task_id)?await revalidateWalterContinuation(db,pending,verified,current):current.some(c=>c.job.id===pending.job_id&&c.canonical_job_id===pending.canonical_job_id&&c.job.task_id===pending.task_id&&c.revision===pending.task_revision);
+  const same=isServiceCatalogFollowthrough(pending.task_id)?await revalidateServiceCatalogFollowthrough(db,pending,now):isServiceCoverage(pending.task_id)?await revalidateServiceCoverage(db,pending,now):isVisualStudy(pending.task_id)?await revalidateVisualStudy(env,pending,now):isWalterContinuation(pending.task_id)?await revalidateWalterContinuation(db,pending,verified,current):current.some(c=>c.job.id===pending.job_id&&c.canonical_job_id===pending.canonical_job_id&&c.job.task_id===pending.task_id&&c.revision===pending.task_revision);
   if(same){
    await db.prepare(`UPDATE hud_project_objective_assignments SET validated_release_sha=? WHERE job_id=? AND validated_release_sha=?
     AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j WHERE j.id=hud_project_objective_assignments.job_id AND j.state='queued' AND j.started_at IS NULL)`).bind(commit,pending.job_id,pending.validated_release_sha).run();
@@ -201,7 +203,7 @@ export async function maintainObjectiveWork(env,now=Date.now(),backgroundLimit=H
  if([...projects.values()].every(x=>x.links.n>=12))return done('project_link_capacity');
  if(!SHA.test(commit||''))return done('source_unavailable');
  const last=await db.prepare('SELECT result_state,observed_at FROM hud_project_objective_clock WHERE id=1 AND source_commit=? AND series_approved_at=?').bind(commit,z.approved_at).first();
- if(['no_fresh_approved_objective','already_attempted'].includes(last?.result_state)&&!await db.prepare(`SELECT 1 WHERE EXISTS(SELECT 1 FROM hud_native_python_effective_attempts x JOIN hud_native_python_requests n ON n.id=x.id JOIN hud_project_objective_assignments a ON a.job_id=n.job_id WHERE x.state='complete' AND x.finished_at>=?) OR EXISTS(SELECT 1 FROM hud_project_recovered_templates r WHERE r.saved_at>=?) OR ${walterContinuationChangedSql} OR ${visualStudyChangedSql} OR ${serviceCoverageChangedSql}`).bind(last.observed_at,last.observed_at,last.observed_at,last.observed_at,last.observed_at,last.observed_at,last.observed_at).first())return record(db,now,last.result_state,false,commit,z.approved_at);
+ if(['no_fresh_approved_objective','already_attempted'].includes(last?.result_state)&&!await db.prepare(`SELECT 1 WHERE EXISTS(SELECT 1 FROM hud_native_python_effective_attempts x JOIN hud_native_python_requests n ON n.id=x.id JOIN hud_project_objective_assignments a ON a.job_id=n.job_id WHERE x.state='complete' AND x.finished_at>=?) OR EXISTS(SELECT 1 FROM hud_project_recovered_templates r WHERE r.saved_at>=?) OR ${walterContinuationChangedSql} OR ${visualStudyChangedSql} OR ${serviceCoverageChangedSql} OR ${serviceCatalogFollowthroughChangedSql}`).bind(last.observed_at,last.observed_at,last.observed_at,last.observed_at,last.observed_at,last.observed_at,last.observed_at,last.observed_at).first())return record(db,now,last.result_state,false,commit,z.approved_at);
  let candidates,verified;
  const started=Date.now();
  try{const {tasks,routing}=await fetchCanonicalQueue(commit,send);verified=await verifiedNativeObjectives(env,tasks,routing,commit,now);candidates=await objectiveCandidates(tasks,routing,commit,z.approved_at,now,verified);}catch{return done('source_unavailable');}
@@ -226,6 +228,7 @@ export async function maintainObjectiveWork(env,now=Date.now(),backgroundLimit=H
    if(c)yield c;
    const study=await visualStudyCandidate(env,projects,z,commit,at);if(study)yield study;
    const service=await serviceCoverageCandidate(env,projects,z,commit,at);if(service)yield service;
+   const next=await serviceCatalogFollowthroughCandidate(env,projects,z,commit,at);if(next)yield next;
   }
  }
  for await(const c of ordered()){
@@ -252,7 +255,7 @@ export async function maintainObjectiveWork(env,now=Date.now(),backgroundLimit=H
   // Leave the final project file slot for a direct owner request. Other
   // valid objectives may still run, but do not consume a reserved file slot.
   if(c.artifact_type&&(links.n>=11||!await db.prepare('SELECT 1 WHERE '+artifactReady(at,isStaticNativePythonJob(j))).first())){unavailable=true;continue;}
-  const continuationGuard=c.continuation?walterContinuationQueueGuard(c,project,p.revision,z):c.visualStudy?visualStudyQueueGuard(c,project,p.revision,z):c.serviceCoverage?serviceCoverageQueueGuard(c,project,at):null;
+  const continuationGuard=c.continuation?walterContinuationQueueGuard(c,project,p.revision,z):c.visualStudy?visualStudyQueueGuard(c,project,p.revision,z):c.serviceCoverage?serviceCoverageQueueGuard(c,project,at):c.serviceCatalogFollowthrough?serviceCatalogFollowthroughQueueGuard(c,project,p.revision,z):null;
   const put=db.prepare(`INSERT OR IGNORE INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review)
    SELECT ?,?,?,?,?,?,?,?,?,'queued','not_recorded'
    WHERE EXISTS(SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1)
