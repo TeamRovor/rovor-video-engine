@@ -124,9 +124,9 @@ export function bundleSitesWorker(core, adapter, html, quotaJS = '') {
   const terminalUnavailable='const startPublicTerminalTask=__cloudflareOnlyWorkforce,readPublicTerminalTask=__cloudflareOnlyWorkforce,listPublicTerminalTasks=__cloudflareOnlyWorkforce,maintainPublicTerminalTasks=__cloudflareOnlyWorkforce;\n';
   const docxImport="import {artifactDocx} from './artifact-docx.mjs';";
   if(core.split(docxImport).length!==2)throw Error('Unexpected DOCX export import');
-  const reviewedBusinessImport="import {reviewedBusinessDocument} from './supervisor.mjs';";
+  const reviewedBusinessImport="import {reviewedBusinessDocument,maintainSupervisorReviews} from './supervisor.mjs';";
   if(core.split(reviewedBusinessImport).length!==2)throw Error('Unexpected reviewed business document import');
-  const docxUnavailable='const artifactDocx=__cloudflareOnlyWorkforce,reviewedBusinessDocument=async()=>null;\n';
+  const docxUnavailable='const artifactDocx=__cloudflareOnlyWorkforce,reviewedBusinessDocument=async()=>null,maintainSupervisorReviews=__cloudflareOnlyWorkforce;\n';
   const runtimeImport="import {recordHostedRuntime} from './hosted-runtime-evidence.mjs';";
   if(core.split(runtimeImport).length!==2)throw Error('Unexpected hosted runtime import');
   const runtimeUnavailable='const recordHostedRuntime=()=>false;\n';
