@@ -451,7 +451,8 @@ export const walterContinuationQueueGuard=(c,project,revision,series)=>({
  ${proofJoins}
  WHERE wp.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=wp.id)
  AND ${openMilestoneSql('wp')} AND ${proofMatch} AND ${pendingOwnerNotes('wc')}
- AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain'))
+ AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running'))
+ AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs uj JOIN hud_project_assignment_links ul ON ul.job_id=uj.id WHERE uj.state='uncertain' AND ul.project_id=wc.project_id)
  AND NOT EXISTS(SELECT 1 FROM hud_walter_continuations old WHERE old.project_id=wc.project_id AND old.project_revision=wc.project_revision AND old.anchor_job_id=wc.anchor_job_id AND old.artifact_sha256=wc.artifact_sha256))`,
  args:[c.job.id,project,revision,series.approved_at,c.continuation.anchor_job_id,c.continuation.artifact_sha256,c.continuation.reviewer_id,c.continuation.review_sha256,c.continuation.memory_refs,c.continuation.memory_checked_at]
 });
