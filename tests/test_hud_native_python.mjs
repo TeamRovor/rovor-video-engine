@@ -1149,7 +1149,7 @@ test('verified exact OpenRouter bootstrap route can complete a static source com
  const rejected=await projectDeliveryPacket(s.env.DB,PROJECT,1,NOW+8,false,true);assert.equal(rejected.status,409);assert.equal(rejected.body.error,'project_packet_python_digest_mismatch');
 });
 
-for(const outcome of ['accepted','rejected_correction','accepted_correction','failed_sandbox_correction','recoverable_sandbox_correction'])test('an active collateral goal discovers a distinct new visual after '+outcome,async()=>{
+for(const outcome of ['accepted','rejected_correction','accepted_correction','failed_sandbox_correction','recoverable_sandbox_correction','offline_visual_recovery'])test('an active collateral goal discovers a distinct new visual after '+outcome,async()=>{
  const {visualStudyCandidate,creativeStudyDesign}=await import('../integrations/hud-cloud/creative-study-opportunities.mjs');
  const s=artifactObjectiveFixture(),p='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1',milestones=JSON.stringify([{title:'Commercial and delivery collateral independently verified',done:false}]),cf={provider:'cloudflare-ai',route:'cloudflare-ai/@cf/zai-org/glm-4.7-flash',actual_model:'@cf/zai-org/glm-4.7-flash',connection_id:'cf-fixture'};
  s.db.prepare("INSERT INTO hud_project_revisions(id,revision,request_id,title,objective,next_action,priority,stage,milestones,updated_at) VALUES(?,1,?,'Creative Production Operations','Private project goal','Private next action','high','active',?,?)").run(p,p,milestones,NOW);
@@ -1190,6 +1190,37 @@ for(const outcome of ['accepted','rejected_correction','accepted_correction','fa
  await complete(root,rootAt,route,visual('#192c40'));
  assert.equal((await maintainObjectiveWork(s.env,rootAt+5,24,s.send)).state,'already_attempted','no unreviewed source can discover a visual study');
  await accept(root,rootAt+6,cf);
+ if(outcome==='offline_visual_recovery'){
+  const {exactTerracePrompt,maintainVisualStudyRecovery,TERRACE_VERSION,TERRACE_SVG}=await import('../integrations/hud-cloud/visual-study-recovery.mjs');
+  const {failedArtifactRecoveryFile,failedArtifactRecipe,maintainFailedArtifactRecovery}=await import('../integrations/hud-cloud/failed-artifact-recovery.mjs');
+  const key='terraced-volume/ink-copper/landscape',src=s.db.prepare('SELECT sr.*,w.output_sha256 review_sha,w.error_code verdict FROM hud_supervisor_reviews sr JOIN hud_cloud_workforce_jobs w ON w.id=sr.reviewer_id WHERE sr.parent_job_id=?').get(root.id);
+  const digest=H(JSON.stringify([p,1,root.id,src.artifact_sha256,key])),task='visual-study-'+digest.slice(0,40),id='gc-native-python-'+digest.slice(0,32),at=rootAt+10,now=at+90001;
+  const prompt=exactTerracePrompt(src.verdict),title='Original editorial artwork · Terraced volume · Ink and copper · Landscape';
+  s.db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,error_code,human_review) VALUES(?,?,'Saul','plan',?, ?,?,'v2',?,?,?,'failed','invalid_receipt','not_recorded')").run(id,task,title,prompt,HEAD,at,at+1,at+3);
+  s.db.prepare("INSERT INTO hud_project_objective_assignments(job_id,project_id,project_revision,series_approved_at,objective,task_id,task_revision,source_commit,canonical_job_id,validated_release_sha,queued_at) VALUES(?,?,1,?,'develop-content-engine',?,'v2',?,?,?,?)").run(id,p,src.series_approved_at,task,HEAD,id,HEAD,at);
+  s.db.prepare('INSERT INTO hud_project_assignment_links VALUES(?,?,?)').run(p,id,at);
+  s.db.prepare("INSERT INTO hud_native_python_requests(id,job_id,artifact_type,employee,created_at,series_approved_at,expires_at,project_id,project_revision) VALUES(?,?,'svg','Saul',?,?,?,?,1)").run(digest.slice(0,32),id,at,src.series_approved_at,NOW+86400000,p);
+  s.db.prepare('INSERT INTO hud_project_visual_studies(job_id,project_id,project_revision,series_approved_at,source_job_id,source_sha256,reviewer_id,review_sha256,verdict,design_key,queued_at) VALUES(?,?,1,?,?,?,?,?,?,?,?)').run(id,p,src.series_approved_at,root.id,src.artifact_sha256,src.reviewer_id,src.review_sha,src.verdict,key,at);
+  s.db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(id,H('d'.repeat(64)),at+90000,cf.route,cf.provider,cf.actual_model,cf.connection_id,at+2);
+  s.db.prepare('UPDATE hud_hosted_worker_contact SET observed_at=?').run(now);
+  assert.equal((await maintainVisualStudyRecovery(s.env,at+4)).saved,false,'never recover while original lease is open');
+  s.db.prepare('UPDATE hud_cloud_workforce_control SET enabled=0').run();
+  assert.equal((await maintainVisualStudyRecovery(s.env,now)).saved,false,'STOP preserved');
+  s.db.prepare('UPDATE hud_cloud_workforce_control SET enabled=1').run();
+  s.db.prepare('UPDATE hud_cloud_workforce_jobs SET prompt=? WHERE id=?').run(prompt+' changed',id);
+  assert.equal((await maintainVisualStudyRecovery(s.env,now)).saved,false,'never substitute for a changed brief');
+  s.db.prepare('UPDATE hud_cloud_workforce_jobs SET prompt=? WHERE id=?').run(prompt,id);
+  const recovered=await maintainFailedArtifactRecovery(s.env,now,s.send);assert.equal(recovered.saved,true);
+  assert.equal((await maintainVisualStudyRecovery(s.env,now+1)).saved,false,'duplicate recovery excluded');
+  const saved=s.db.prepare('SELECT * FROM hud_project_failed_artifact_recoveries WHERE failed_job_id=?').get(id);
+  assert.equal(saved.recipe_version,TERRACE_VERSION);assert.equal(saved.artifact_type,'html');assert(saved.content.includes(TERRACE_SVG));assert.equal(H(saved.content),saved.sha256);
+  assert.equal((await failedArtifactRecoveryFile(s.env.DB,saved.id,saved.sha256,true)).status,200);
+  assert.equal(failedArtifactRecipe(task,TERRACE_VERSION).text,saved.content);
+  assert.equal(s.db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(id).state,'failed');
+  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage WHERE job_id=?').get(id).n,0);
+  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_supervisor_reviews WHERE parent_job_id=?').get(id).n,0);
+  return;
+ }
  assert.equal((await maintainObjectiveWork(s.env,rootAt+10,24,s.send)).queued,true);
  const consumed=s.db.prepare('SELECT j.id,j.created_at FROM hud_walter_continuations w JOIN hud_cloud_workforce_jobs j ON j.id=w.job_id WHERE w.anchor_job_id=?').get(root.id);assert(consumed);
  s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed',error_code='stopped_before_claim',finished_at=? WHERE id=?").run(consumed.created_at+1,consumed.id);
