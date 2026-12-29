@@ -1222,3 +1222,27 @@ test('exact static SVG duplicate numeric font-size recovers losslessly',()=>{
  for(const bad of [original.replace('fill="#fff" font-size="24"','fill="#fff" font-size="25"'),original.replace('fill="#fff" font-size="24"','fill="#fff" fill="#fff"'),original.replaceAll('font-size="24"','font-size="var(--x)"')])assert.equal(repairRejectedArtifactSource(literal(bad),'svg'),null);
  assert.equal(repairRejectedArtifactSource(literal(fixed),'svg'),null);
 });
+
+test('terminally failed approved client scope worksheet automatically becomes a safe deterministic private working file',async()=>{
+ const s=artifactObjectiveFixture(),taskId='rovor-client-project-scope-agreement-20261229',project='1cefd927-4346-4b7e-8fe0-0c84b77a51a1';
+ const task=JSON.parse(readFileSync(new URL('../coordination/tasks.json',import.meta.url),'utf8')).tasks.find(t=>t.id===taskId),routing=JSON.parse(readFileSync(new URL('../coordination/work-routing.json',import.meta.url),'utf8')).tasks[taskId];
+ s.tasks.tasks.splice(0,1,{...task,updated_at:new Date(NOW-10).toISOString()});s.routing.tasks[taskId]=routing;
+ s.db.prepare("INSERT INTO hud_project_revisions(id,revision,request_id,title,objective,next_action,priority,stage,milestones,updated_at) VALUES(?,1,?,'Client Delivery','Deliver scope worksheet','','high','active','[]',?)").run(project,project,NOW);
+ assert.equal((await maintainObjectiveWork(s.env,NOW,24,s.send)).queued,true);
+ const job=s.db.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE task_id=?').get(taskId),n=s.db.prepare('SELECT id FROM hud_native_python_requests WHERE job_id=?').get(job.id);assert(job&&n);
+ await actualModelReceipt(s,{job_id:job.id},'print("<html><head><title>Invalid</title></head><body><script>bad</script></body></html>")','html');
+ const claim=s.db.prepare('SELECT expires_at FROM hud_hosted_workforce_claims WHERE job_id=?').get(job.id),at=claim.expires_at+1;
+ s.db.prepare('UPDATE hud_hosted_worker_contact SET observed_at=? WHERE id=1').run(at);
+ const {maintainFailedArtifactRecovery,failedArtifactRecipe,failedArtifactRecoveryFile,projectFailedArtifactRecoveries}=await import('../integrations/hud-cloud/failed-artifact-recovery.mjs');
+ assert.equal((await maintainFailedArtifactRecovery(s.env,at)).saved,false,'model receipt alone is not terminal failure');
+ s.db.prepare("INSERT INTO hud_native_python_attempts(id,code_sha256,lease_sha256,image,state,authorized_at,expires_at,finished_at,error_code) VALUES(?,?,?,?,'failed',?,?,?,'sandbox_artifact_invalid')").run(n.id,H('original'),H('lease1'),PYTHON_IMAGE,NOW+5,NOW+10000,NOW+10);
+ assert.equal((await maintainFailedArtifactRecovery(s.env,at)).saved,false,'first attempt remains recoverable');
+ s.db.prepare("INSERT INTO hud_native_python_corrections(id,runner_id,prior_code_sha256,code_sha256,lease_sha256,image,state,authorized_at,expires_at,finished_at,error_code) VALUES(?,?,?,?,?,?,'failed',?,?,?,'sandbox_artifact_invalid')").run(n.id,'e'.repeat(32),H('original'),H('corrected'),H('lease2'),PYTHON_IMAGE,NOW+11,NOW+10000,NOW+15);
+ s.db.prepare('UPDATE hud_cloud_workforce_control SET enabled=0 WHERE id=1').run();assert.equal((await maintainFailedArtifactRecovery(s.env,at)).saved,false);
+ s.db.prepare('UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1').run();assert.equal((await maintainFailedArtifactRecovery(s.env,at)).saved,true);
+ assert.equal((await maintainFailedArtifactRecovery(s.env,at+1)).saved,false,'immutable source cannot repeat');
+ const rows=await projectFailedArtifactRecoveries(s.env.DB,project);assert.equal(rows.length,1);assert.equal(rows[0].title,'Project scope and delivery worksheet');
+ const response=await failedArtifactRecoveryFile(s.env.DB,rows[0].id,rows[0].sha256,true);assert.equal(response.status,200);const html=await response.text();assert.equal(html,failedArtifactRecipe(taskId).text);assert.equal(H(html),rows[0].sha256);assert.match(html,/Pending — no approval recorded/);assert.match(html,/In scope/);assert.match(html,/Out of scope/);assert(!/<script|<form|https?:/i.test(html));
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage').get().n,1,'preserve actual failed generation receipt, add no fake model usage');assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_supervisor_reviews').get().n,0);
+ assert.equal((await listArtifacts(s.env.DB,new URLSearchParams({q:'Project scope and delivery worksheet',view:'ready'}),at+2)).body.items.length,1);
+});
