@@ -9,7 +9,7 @@ import {projectCapacityLinksSql} from './project-link-capacity.mjs';
 // private project prompts, replay old tasks, or create a second executor.
 import {fetchCanonicalQueue,planApprovedJobs} from '../ghost-cloud/approved-feed.mjs';
 import {bootstrapMode} from './hosted-bootstrap.mjs';
-import {nativePythonPrompt,PYTHON_KINDS,BUSINESS_LANDING_JOB,activeNativeRequestsSql} from './native-python-tools.mjs';
+import {nativePythonPrompt,PYTHON_KINDS,BUSINESS_LANDING_JOB,activeNativeRequestsSql,isStaticNativePythonJob} from './native-python-tools.mjs';
 import {readNativePython,pythonDemand} from './native-python.mjs';
 import {isWalterContinuation,openMilestoneSql,walterContinuationAdmissionSql,walterContinuationChangedSql,walterContinuationCandidate,walterContinuationQueueGuard,revalidateWalterContinuation} from './walter-continuation.mjs';
 const PROJECT='a8c81b20-2dd6-4cf6-a839-881339d22901',CLIENT_PROJECT='1cefd927-4346-4b7e-8fe0-0c84b77a51a1',CREATIVE_PROJECT='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1';
@@ -198,11 +198,11 @@ export async function maintainObjectiveWork(env,now=Date.now(),backgroundLimit=H
  // that inserts the existing job, project link and authorization receipt.
  const at=Math.max(now+Math.max(0,Date.now()-started),typeof clock==='function'?clock():now);
  let unavailable=false,capacity=false;
- const artifactReady=at=>`EXISTS(SELECT 1 FROM hud_native_python_contact WHERE id=1 AND observed_at BETWEEN ${at-120000} AND ${at})
- AND EXISTS(SELECT 1 FROM hud_hosted_chat_presence p,json_each(CASE WHEN json_valid(p.models) THEN p.models ELSE '[]' END) model WHERE p.id=1 AND p.updated_at BETWEEN ${at-45000} AND ${at+5000} AND model.value='groq/openai/gpt-oss-20b')
- AND NOT EXISTS(SELECT 1 FROM hud_hosted_provider_pause_state WHERE provider='groq')
- AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_rejections WHERE route='groq/openai/gpt-oss-20b' AND cooldown_until>${at})
- AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_holds WHERE route='groq/openai/gpt-oss-20b' AND cooldown_until>${at})
+ const artifactReady=(at,staticEligible=false)=>`EXISTS(SELECT 1 FROM hud_native_python_contact WHERE id=1 AND observed_at BETWEEN ${at-120000} AND ${at})
+ AND EXISTS(SELECT 1 FROM hud_hosted_chat_presence p,json_each(CASE WHEN json_valid(p.models) THEN p.models ELSE '[]' END) model WHERE p.id=1 AND p.updated_at BETWEEN ${at-45000} AND ${at+5000} AND (model.value='groq/openai/gpt-oss-20b' ${staticEligible?"OR model.value='cloudflare-ai/@cf/zai-org/glm-4.7-flash'":""})
+ AND NOT EXISTS(SELECT 1 FROM hud_hosted_provider_pause_state WHERE provider=CASE WHEN model.value='groq/openai/gpt-oss-20b' THEN 'groq' ELSE 'cloudflare-ai' END)
+ AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_rejections WHERE route=model.value AND cooldown_until>${at})
+ AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_holds WHERE route=model.value AND cooldown_until>${at}))
  AND NOT EXISTS(SELECT 1 FROM hud_native_python_requests n JOIN hud_cloud_workforce_jobs j ON j.id=n.job_id LEFT JOIN hud_native_python_effective_attempts x ON x.id=n.id WHERE n.expires_at>${at} AND (j.state IN ('queued','running','uncertain') OR j.state='needs_review' AND x.id IS NULL OR x.state='running' AND x.expires_at>${at}))
  AND ${activeNativeRequestsSql(at)}<511`;
  // The canonical backlog always goes first. Only genuine exhaustion can
@@ -238,7 +238,7 @@ export async function maintainObjectiveWork(env,now=Date.now(),backgroundLimit=H
   }
   // Leave the final project file slot for a direct owner request. Other
   // valid objectives may still run, but do not consume a reserved file slot.
-  if(c.artifact_type&&(links.n>=11||!await db.prepare('SELECT 1 WHERE '+artifactReady(at)).first())){unavailable=true;continue;}
+  if(c.artifact_type&&(links.n>=11||!await db.prepare('SELECT 1 WHERE '+artifactReady(at,isStaticNativePythonJob(j))).first())){unavailable=true;continue;}
   const continuationGuard=c.continuation?walterContinuationQueueGuard(c,project,p.revision,z):null;
   const put=db.prepare(`INSERT OR IGNORE INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review)
    SELECT ?,?,?,?,?,?,?,?,?,'queued','not_recorded'
@@ -250,7 +250,7 @@ export async function maintainObjectiveWork(env,now=Date.now(),backgroundLimit=H
     AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j WHERE state IN ('running','uncertain') OR (state='queued' AND NOT ${supervisorReviewJobSql('j.id')} AND NOT ${supervisorCorrectionJobSql('j.id')}))
     AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE id IN (?,?) OR (task_id=? AND revision=?))
     AND NOT ${ownerWaiting(at)}
-    ${c.artifact_type?'AND '+artifactReady(at):''}
+    ${c.artifact_type?'AND '+artifactReady(at,isStaticNativePythonJob(j)):''}
     ${continuationGuard?'AND '+continuationGuard.sql:''}
     ${c.dependencies?.length?`AND NOT EXISTS(SELECT 1 FROM json_each(?) dep WHERE NOT ${objectiveDependencyProofSql('dep',"'"+project+"'",p.revision,z.approved_at)})`:''}
     AND ${attemptsSql}<?`)

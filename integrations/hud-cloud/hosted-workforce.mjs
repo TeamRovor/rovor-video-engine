@@ -2,7 +2,7 @@ import {supervisorAdmissionSql,supervisorDispatchSql,supervisorIndependentSql,su
 import {attemptCount} from './attempt-budget.mjs';
 import {objectiveAdmissionSql,objectiveDispatchSql} from './objective-work.mjs';
 import {WEBSITE_QUALITY_REVIEW_IDS,websiteQualityReviewIdsSql,websiteQualityIndependentSql} from './website-copy-quality.mjs';
-import {NATIVE_PYTHON_JOB,NATIVE_PYTHON_FORMAT,PYTHON_IMAGE,parseNativePythonPrompt,parseNativePythonReceipt,nativePythonAdmissionSql,pythonExecutionIdleSql} from './native-python-tools.mjs';
+import {NATIVE_PYTHON_JOB,NATIVE_PYTHON_FORMAT,PYTHON_IMAGE,parseNativePythonPrompt,parseNativePythonReceipt,nativePythonAdmissionSql,pythonExecutionIdleSql,isStaticNativePythonJob,nativePythonRouteAllowed,nativePythonReceiptRouteAllowed} from './native-python-tools.mjs';
 import {NATIVE_TERMINAL_JOB,NATIVE_TERMINAL_FORMAT,parseNativeTerminalPrompt,parseNativeTerminalReceipt,nativeTerminalAdmissionSql} from './native-terminal-tools.mjs';
 import {DIRECT_NATIVE_JOB,parseNativeDirectInitial,parseNativeDirectReceipt} from './native-direct-source.mjs';
 import {NATIVE_TOOL_JOB_ID,parseNativeToolCall} from './native-code-tools.mjs';
@@ -328,6 +328,7 @@ export async function recentInvalidTextReceiptRoutes(db,now){
 }
 async function chooseVerifiedJobRoute(db,id,routes,now){
  const job=await db.prepare('SELECT id,employee,kind,task_id,prompt FROM hud_cloud_workforce_jobs WHERE id=?').bind(id).first();
+ if(isStaticNativePythonJob(job))return routes.filter(r=>nativePythonRouteAllowed(job,r)).sort((a,b)=>Number(b.route===CF_ROUTE)-Number(a.route===CF_ROUTE))[0]??null;
  if(NATIVE_PYTHON_JOB.test(job?.id||'')||NATIVE_TERMINAL_JOB.test(job?.id||'')||DIRECT_NATIVE_JOB.test(job?.id||'')||job?.id===NATIVE_TOOL_JOB_ID||job?.id?.startsWith('gc-patch-src-')&&job.prompt.includes('\"native_tool_call\":'))return routes.find(r=>r.route==='groq/openai/gpt-oss-20b')??null;
  if(job?.employee==='Mike'&&id.startsWith('gc-patch-src-'))routes=await preferPatchRoute(db,routes,now);
  let priorProvider=null;
@@ -797,7 +798,7 @@ export async function finishHosted(env,body,now=Date.now()){
   if(c.job_id===NATIVE_TOOL_JOB_ID&&(c.route!=='groq/openai/gpt-oss-20b'||!parseNativeToolCall(body.output)))return value(400,{error:'invalid_exact_receipt'});
   if(DIRECT_NATIVE_JOB.test(c.job_id)){const stage=await db.prepare('SELECT j.prompt FROM hud_cloud_workforce_jobs j JOIN hud_native_direct_source_stages n ON n.stage_job_id=j.id WHERE j.id=?').bind(c.job_id).first();const pin=parseNativeDirectInitial(stage?.prompt);if(c.route!=='groq/openai/gpt-oss-20b'||!pin||!parseNativeDirectReceipt(body.output,pin.path))return value(400,{error:'invalid_exact_receipt'});}
   if(NATIVE_TERMINAL_JOB.test(c.job_id)){const stage=await db.prepare('SELECT j.prompt,n.operation FROM hud_cloud_workforce_jobs j JOIN hud_native_terminal_requests_v2 n ON n.job_id=j.id WHERE j.id=?').bind(c.job_id).first();if(c.route!=='groq/openai/gpt-oss-20b'||parseNativeTerminalPrompt(stage?.prompt)!==stage?.operation||!parseNativeTerminalReceipt(body.output,stage?.operation))return value(400,{error:'invalid_exact_receipt'});}
-  if(NATIVE_PYTHON_JOB.test(c.job_id)){const n=await db.prepare('SELECT j.prompt,n.artifact_type FROM hud_cloud_workforce_jobs j JOIN hud_native_python_requests n ON n.job_id=j.id WHERE j.id=?').bind(c.job_id).first();if(c.route!=='groq/openai/gpt-oss-20b'||parseNativePythonPrompt(n?.prompt)?.artifact_type!==n?.artifact_type||!parseNativePythonReceipt(body.output,n?.artifact_type))return value(400,{error:'invalid_exact_receipt'});}
+  if(NATIVE_PYTHON_JOB.test(c.job_id)){const n=await db.prepare('SELECT j.prompt,n.artifact_type FROM hud_cloud_workforce_jobs j JOIN hud_native_python_requests n ON n.job_id=j.id WHERE j.id=?').bind(c.job_id).first();const call=parseNativePythonReceipt(body.output,n?.artifact_type);if(parseNativePythonPrompt(n?.prompt)?.artifact_type!==n?.artifact_type||!call||!nativePythonReceiptRouteAllowed(n?.prompt,call,c.provider,c.route,c.actual_model,body.request_id))return value(400,{error:'invalid_exact_receipt'});}
   const error=(NATIVE_PYTHON_JOB.test(c.job_id)||NATIVE_TERMINAL_JOB.test(c.job_id)||DIRECT_NATIVE_JOB.test(c.job_id)||c.job_id===NATIVE_TOOL_JOB_ID)?'native_tool_call_recorded':c.job_id.startsWith('wr-')?walterVerdict(body.output):null;
   // The lease may rotate while the output is being hashed or reviewed.
   // Tie the actual state change and receipt to the exact authorized attempt,
@@ -906,7 +907,7 @@ export async function retryScopedRejection(db,now,approvedAt,eligible,release=nu
   UNION ALL SELECT '' AS job_id,route,provider,connection_id FROM hud_hosted_chat_holds WHERE cooldown_until>?`)
   .bind(now,id,id,prior.route,now,now).all()).results||[];
  const nativeDirect=NATIVE_PYTHON_JOB.test(id)||NATIVE_TERMINAL_JOB.test(id)||DIRECT_NATIVE_JOB.test(id)||id.startsWith('gc-patch-src-')&&prior.prompt.includes('\"native_direct_source_v2\":true');
- const ready=eligible.find(p=>(p.provider!==KILO_PROVIDER||kiloPublicJob(id))&&(p.provider!==REQUESTY_PROVIDER||requestyPublicJob(id))&&(!nativeDirect||p.route==='groq/openai/gpt-oss-20b')&&!rows.some(r=>r.connection_id===p.connection_id||r.route===p.route||(r.job_id===id&&r.provider===p.provider)));
+ const ready=eligible.find(p=>(p.provider!==KILO_PROVIDER||kiloPublicJob(id))&&(p.provider!==REQUESTY_PROVIDER||requestyPublicJob(id))&&(!nativeDirect||p.route==='groq/openai/gpt-oss-20b'||isStaticNativePythonJob({id,prompt:prior.prompt})&&nativePythonRouteAllowed({id,prompt:prior.prompt},p))&&!rows.some(r=>r.connection_id===p.connection_id||r.route===p.route||(r.job_id===id&&r.provider===p.provider)));
  if(!ready)return;
  const batchId=token(),predicates=scopedRetryPredicates(now,release);
  const gates=predicates.map((condition,index)=>db.prepare(`INSERT INTO hud_hosted_workforce_batch_checks(batch_id,gate_no)

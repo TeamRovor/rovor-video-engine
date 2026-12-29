@@ -1065,3 +1065,30 @@ test('an expired new-work window preserves verified active canonical evidence wi
  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,1);
  s.packet.cloud_inference.approved_for_cloud=false;assert.equal((await objectiveCandidates(s.tasks,s.routing,HEAD,NOW-1000,NOW,proof)).length,0);
 });
+
+test('verified Cloudflare route can complete a static source companion without granting arbitrary native code',async()=>{
+ const s=fixture(),cf={provider:'cloudflare-ai',route:'cloudflare-ai/@cf/zai-org/glm-4.7-flash',actual_model:'@cf/zai-org/glm-4.7-flash',connection_id:'cf-test'};
+ const brief='Walter: create a distinct HTML companion for Creative Production. Create a complete private static handoff.';
+ const q=await queueNativePython(s.env,{...body,artifact_type:'html',brief},NOW);assert.equal(q.status,202);
+ const job={id:q.body.job_id,prompt:nativePythonPrompt('html',brief)},prepared=prepareNativePythonRequest(job,cf);
+ assert.deepEqual(prepared.mode,{kind:'native_python_text',artifact_type:'html'});assert.equal(prepared.request.tools,undefined);
+ assert.equal(prepareNativePythonRequest({...job,prompt:nativePythonPrompt('html','Create a public editable HTML file.')},cf),null);
+ assert.equal(prepareNativePythonRequest({...job,prompt:nativePythonPrompt('csv',body.brief)},cf),null);
+ const preflight=await selectPreflightJob(s.env.DB,{active:0},NOW+1,()=>true,24,[cf],48,true,true,true,true);
+ assert.equal(preflight.next.id,q.body.job_id);
+ const token='c'.repeat(64);
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='running',started_at=? WHERE id=?").run(NOW+1,q.body.job_id);
+ s.db.prepare("INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)").run(q.body.job_id,H(token),NOW+90000,cf.route,cf.provider,cf.actual_model,cf.connection_id,NOW+2);
+ const markup='<!doctype html><html><head><title>Delivery</title></head><body><h1>Handoff</h1><p>Check the supplied assets before starting.</p></body></html>';
+ const h=new Headers(hdr);h.set('X-OmniRoute-Provider','cf');h.set('X-OmniRoute-Model',cf.actual_model);
+ const doc={model:cf.actual_model,usage:{prompt_tokens:7,completion_tokens:10},choices:[{finish_reason:'stop',message:{role:'assistant',content:markup}}]};
+ const result=completionReceipt(doc,h,cf,prepared.mode);assert.equal(result.state,'complete');
+ const forged=JSON.parse(result.output);forged.arguments.code='print("unrelated source")';
+ assert.equal((await finishHosted(s.env,{job_id:q.body.job_id,lease_token:token,...result,output:JSON.stringify(forged)},NOW+3)).status,400);
+ assert.equal((await finishHosted(s.env,{job_id:q.body.job_id,lease_token:token,...result},NOW+3)).status,200);
+ const claim=await claimNativePython(s.env,{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE},NOW+5);assert(claim.body.job);assert.equal(claim.body.job.code,'print('+JSON.stringify(markup)+', end="")');
+ const b=Buffer.from(markup),exec=claim.body.job;
+ assert.equal((await finishNativePython(s.env,{job_id:exec.job_id,lease_token:exec.lease_token,result:{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,job_id:exec.job_id,code_sha256:exec.code_sha256,artifact_type:'html',state:'complete',bytes:b.length,sha256:H(b),content_b64:b.toString('base64')}},NOW+6)).status,200);
+ const saved=await readNativePython(s.env,q.body.task_id,NOW+7);assert.equal(saved.body.provider,'cloudflare-ai');assert.equal(saved.body.state,'complete');assert.equal(saved.body.cost_usd,0);
+ assert.equal((await nativePythonFile(s.env.DB,q.body.task_id,H(b))).headers.get('X-ROVOR-Artifact-SHA256'),H(b));
+});

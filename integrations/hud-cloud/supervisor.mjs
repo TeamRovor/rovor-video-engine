@@ -1,5 +1,5 @@
 import {attemptCount,HOSTED_BACKGROUND_DAILY} from './attempt-budget.mjs';
-import {nativePythonPrompt,parseNativePythonPrompt,pythonBrief,activeNativeRequestsSql} from './native-python-tools.mjs';
+import {nativePythonPrompt,parseNativePythonPrompt,pythonBrief,activeNativeRequestsSql,isStaticNativePythonJob} from './native-python-tools.mjs';
 import {nativePythonFile,readNativePython} from './native-python.mjs';
 import {walterVerdict,walterReviewFormat} from './walter-review-format.mjs';
 import {publicBusinessReviewParent,publicBusinessReviewProjects,PUBLIC_INTAKE_JOB,PUBLIC_INTAKE_PROJECT,PUBLIC_INTAKE_CORRECTION,PUBLIC_INTAKE_CORRECTION_TASK,INTAKE_CORRECTION_PREFIX,parseIntakeCorrectionPrompt,intakeCorrectionParentSql,supervisorAdmissionSql,supervisorReviewProofSql,supervisorCorrectionJobSql,supervisorQualityFindingSql,supervisorRequiresCorrectionSql,NATIVE_REVIEW_ARTIFACT_BYTES,NATIVE_REVIEW_PROMPT_BYTES,PUBLIC_OBJECTIVE_REVIEW_ARTIFACT_BYTES,PUBLIC_OBJECTIVE_REVIEW_PROMPT_BYTES,WALTER_REVIEW_PREFIX} from './supervisor-policy.mjs';
@@ -115,10 +115,10 @@ async function queueCorrection(env,series,now){
  const put=db.prepare(`INSERT OR IGNORE INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review)
   SELECT ?,?,?,'plan',?,?,?,'v2',?,'queued','not_recorded' WHERE ${guard(now)}
   AND EXISTS(SELECT 1 FROM hud_native_python_contact WHERE id=1 AND observed_at BETWEEN ? AND ?)
-  AND EXISTS(SELECT 1 FROM hud_hosted_chat_presence cp,json_each(CASE WHEN json_valid(cp.models) THEN cp.models ELSE '[]' END) model WHERE cp.id=1 AND cp.updated_at BETWEEN ? AND ? AND model.value='groq/openai/gpt-oss-20b')
-  AND NOT EXISTS(SELECT 1 FROM hud_hosted_provider_pause_state WHERE provider='groq')
-  AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_rejections WHERE route='groq/openai/gpt-oss-20b' AND cooldown_until>?)
-  AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_holds WHERE route='groq/openai/gpt-oss-20b' AND cooldown_until>?)
+  AND EXISTS(SELECT 1 FROM hud_hosted_chat_presence cp,json_each(CASE WHEN json_valid(cp.models) THEN cp.models ELSE '[]' END) model WHERE cp.id=1 AND cp.updated_at BETWEEN ? AND ? AND (model.value='groq/openai/gpt-oss-20b' ${isStaticNativePythonJob({id:job,prompt})?"OR model.value='cloudflare-ai/@cf/zai-org/glm-4.7-flash'":""})
+  AND NOT EXISTS(SELECT 1 FROM hud_hosted_provider_pause_state WHERE provider=CASE WHEN model.value='groq/openai/gpt-oss-20b' THEN 'groq' ELSE 'cloudflare-ai' END)
+  AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_rejections WHERE route=model.value AND cooldown_until>?)
+  AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_holds WHERE route=model.value AND cooldown_until>?))
   AND EXISTS(SELECT 1 FROM hud_project_revisions pr WHERE pr.id=? AND pr.revision=? AND pr.stage='active' AND pr.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=pr.id))
   AND (${projectCapacityLinksSql})<11
   AND NOT EXISTS(SELECT 1 FROM hud_supervisor_corrections WHERE reviewer_id=?)

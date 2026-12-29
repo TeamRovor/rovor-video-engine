@@ -1,7 +1,7 @@
 import {HOSTED_BACKGROUND_DAILY,HOSTED_PRIORITY_DAILY} from './attempt-budget.mjs';
 // Exact existing employee receipt -> one separately authorized execution
 // lease -> verified private editable bytes. Never a second model turn.
-import {PYTHON_SANDBOX_FORMAT,PYTHON_IMAGE,PYTHON_KINDS,nativePythonPrompt,parseNativePythonPrompt,parseNativePythonReceipt,pythonBrief,nativeOwnerTitle,nativeOwnerTitleSql,repairRejectedArtifactSource,nativeCorrectionLabel,BUSINESS_LANDING_ID,BUSINESS_LANDING_JOB,BUSINESS_LANDING_PROJECT,activeNativeRequestsSql} from './native-python-tools.mjs';
+import {PYTHON_SANDBOX_FORMAT,PYTHON_IMAGE,PYTHON_KINDS,nativePythonPrompt,parseNativePythonPrompt,parseNativePythonReceipt,pythonBrief,nativeOwnerTitle,nativeOwnerTitleSql,repairRejectedArtifactSource,nativeCorrectionLabel,BUSINESS_LANDING_ID,BUSINESS_LANDING_JOB,BUSINESS_LANDING_PROJECT,activeNativeRequestsSql,nativePythonReceiptRouteAllowed,nativePythonRouteSql} from './native-python-tools.mjs';
 import {projectCapacityLinksSql} from './project-link-capacity.mjs';
 import {nativeSupervisorAdmissionSql,supervisorCorrectionJobSql,ownerArtifactRejectedSql} from './supervisor-policy.mjs';
 const ID=/^[a-f0-9]{32}$/,HASH=/^[a-f0-9]{64}$/,UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,DAY=86400000,MAX=22000,CAP=512;
@@ -27,7 +27,7 @@ const query=`SELECT n.*,j.state AS job_state,j.error_code,j.prompt,j.output,j.ou
 const live=(r,now)=>r.project_open===1&&r.enabled===1&&r.active===1&&r.series_approved_at===r.approved_at&&r.series_expires_at>now&&r.expires_at>now;
 async function validCall(r){
  const prompt=parseNativePythonPrompt(r?.prompt),call=parseNativePythonReceipt(r?.output,r?.artifact_type);
- if(!prompt||prompt.artifact_type!==r.artifact_type||!call||r.job_state!=='needs_review'||r.error_code!=='native_tool_call_recorded'||r.human_review!=='not_recorded'||r.provider!=='groq'||r.requested_model!=='groq/openai/gpt-oss-20b'||r.actual_model!=='openai/gpt-oss-20b'||r.cost_usd!==0||!(r.tokens_input>0)||!(r.tokens_output>0)||r.recorded_at!==r.finished_at||!r.request_id||!(r.authorized_at>0&&r.authorized_at<=r.finished_at)||!HASH.test(r.output_sha256||'')||await hash(r.output)!==r.output_sha256)return null;
+ if(!prompt||prompt.artifact_type!==r.artifact_type||!call||r.job_state!=='needs_review'||r.error_code!=='native_tool_call_recorded'||r.human_review!=='not_recorded'||!nativePythonReceiptRouteAllowed(r.prompt,call,r.provider,r.requested_model,r.actual_model,r.request_id)||r.cost_usd!==0||!(r.tokens_input>0)||!(r.tokens_output>0)||r.recorded_at!==r.finished_at||!r.request_id||!(r.authorized_at>0&&r.authorized_at<=r.finished_at)||!HASH.test(r.output_sha256||'')||await hash(r.output)!==r.output_sha256)return null;
  return call;
 }
 async function correctionFor(r,call){
@@ -35,7 +35,7 @@ async function correctionFor(r,call){
  return repairRejectedArtifactSource(call.arguments.code,r.artifact_type);
 }
 async function receipt(r,now){
- const call=await validCall(r),base={source:'private_python_artifact',task_id:r.id,job_id:r.job_id,employee:r.employee,artifact_type:r.artifact_type,inference_used:!!call,external_publication:false,...(call?{provider:'groq',tokens_input:r.tokens_input,tokens_output:r.tokens_output,cost_usd:0,tool_call_sha256:r.output_sha256}:{})};
+ const call=await validCall(r),base={source:'private_python_artifact',task_id:r.id,job_id:r.job_id,employee:r.employee,artifact_type:r.artifact_type,inference_used:!!call,external_publication:false,...(call?{provider:r.provider,tokens_input:r.tokens_input,tokens_output:r.tokens_output,cost_usd:0,tool_call_sha256:r.output_sha256}:{})};
  let state=r.attempt_state||(r.job_state==='failed'||!live(r,now)?'failed':r.job_state==='uncertain'||r.job_state==='needs_review'&&!call?'uncertain':r.job_state==='running'||call?'running':'submitted');
  if(state==='failed'&&live(r,now)&&await correctionFor(r,call))state='submitted';
  if(state==='running'&&r.attempt_expires_at!==null&&r.attempt_expires_at<=now)state='uncertain';
@@ -185,7 +185,7 @@ export async function claimNativePython(env,b,now=Date.now()){
     JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at=n.series_approved_at
     WHERE n.id=? AND n.expires_at>? AND z.expires_at>? AND j.state='needs_review' AND j.error_code='native_tool_call_recorded' AND j.output_sha256=? AND j.human_review='not_recorded'
     AND ${objectiveScope} AND ${nativeSupervisorAdmissionSql('n.job_id',now)} AND (n.id<>'${BUSINESS_LANDING_ID}' OR EXISTS(SELECT 1 FROM hud_project_revisions p WHERE p.id=n.project_id AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id) AND p.stage<>'closed'))
-    AND u.provider='groq' AND u.requested_model='groq/openai/gpt-oss-20b' AND u.actual_model='openai/gpt-oss-20b' AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0 AND u.recorded_at=j.finished_at AND c.authorized_at>0 AND c.authorized_at<=j.finished_at
+    AND ${nativePythonRouteSql('j','u')} AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0 AND u.recorded_at=j.finished_at AND c.authorized_at>0 AND c.authorized_at<=j.finished_at
     AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
     AND EXISTS(SELECT 1 FROM hud_native_python_contact WHERE id=1 AND observed_at BETWEEN ? AND ?)
     AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('running','uncertain'))
