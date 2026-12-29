@@ -1400,6 +1400,27 @@ test('explicit natural public-safe task is durably linked to its exact private p
  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_project_assignment_links WHERE project_id=?').get(id).n,1);
  assert.equal((await typedWorkRequestStatus(s.env,result.body.request_id,'c'.repeat(64))).status,404);
 });
+test('typed project admission preserves history without a lifetime twelve-link ceiling',async()=>{
+ const {saveProject}=await import('../integrations/hud-cloud/project-library.mjs');
+ const s=setup(),session='b'.repeat(64),id='11111111-1111-4111-8111-111111111111';
+ const plan={id,request_id:'22222222-2222-4222-8222-222222222222',base_revision:0,title:'Private ROVOR project',objective:'private workspace goal',next_action:'',priority:'normal',stage:'draft',milestones:[],artifact:null};
+ assert.equal((await saveProject(s.DB,plan,now)).status,201);
+ s.db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','d'.repeat(64),now,now,'fixture-key');
+ s.db.prepare('INSERT INTO hud_hosted_worker_contact VALUES(1,?)').run(now);
+ s.db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=?').run('a'.repeat(40),now-1000,now+3600000);
+ s.db.exec('UPDATE hud_cloud_workforce_control SET enabled=1');
+ const job=s.db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review,error_code) VALUES(?,?, 'Gus','plan','Historical draft','Public text',?,'v2',?,'failed','not_recorded','chat_upstream_failed')");
+ const link=s.db.prepare('INSERT INTO hud_project_assignment_links(project_id,job_id,linked_at) VALUES(?,?,?)');
+ for(let i=0;i<13;i++){const key='gc-past-'+i;job.run(key,key,'a'.repeat(40),now-1000);link.run(id,key,now-900);}
+ const task={confirm:'assign_public_typed_work_v1',text:'Have Gus draft a public website intake checklist.',project:{id,revision:1}};
+ const accepted=await queueNaturalWork(s.env,task,session,now);assert.equal(accepted.status,201,JSON.stringify(accepted.body));
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_project_assignment_links WHERE project_id=?').get(id).n,14);
+ // Unresolved historical jobs are still capacity reservations, not deleted.
+ for(let i=0;i<11;i++){const key='gc-past-'+i;s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='uncertain',error_code=NULL WHERE id=?").run(key);}
+ const blocked=await queueNaturalWork(s.env,{...task,text:'Have Gus draft a different public checklist.'},session,now+1);
+ assert.equal(blocked.status,409);assert.equal(blocked.body.error,'project_revision_closed_or_link_capacity');
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_project_assignment_links WHERE project_id=?').get(id).n,14);
+});
 test('project revision changed while typed assignment waits blocks the original task rather than attaching it to a different plan',async()=>{
  const {saveProject}=await import('../integrations/hud-cloud/project-library.mjs');const s=setup(),session='b'.repeat(64),id='11111111-1111-4111-8111-111111111111';
  const plan={id,request_id:'22222222-2222-4222-8222-222222222222',base_revision:0,title:'ROVOR website',objective:'private project plan',next_action:'',priority:'normal',stage:'draft',milestones:[],artifact:null};

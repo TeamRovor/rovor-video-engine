@@ -20,6 +20,7 @@ import {verifyDiscoveryJobFreshness} from './discovery-preflight.mjs';
 import {businessTemplateContext} from './business-template-context.mjs';
 import {selectPublicResearchTopic,collectPublicResearch,publicResearchPrompt} from './public-research.mjs';
 import {hostedPresence,bootstrapMode} from './hosted-bootstrap.mjs';
+import {projectCapacityLinksSql} from './project-link-capacity.mjs';
 
 const MODEL='gemini-3.5-flash-lite';
 const MAX_DAILY=3;
@@ -189,7 +190,7 @@ export async function intake(db,body,now=Date.now(),ownerPacketDigest=null,proje
      AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN('queued','running','uncertain'))
      AND (? IS NULL OR (EXISTS(SELECT 1 FROM hud_project_revisions WHERE id=? AND revision=? AND stage<>'closed'
        AND revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=?))
-       AND (SELECT COUNT(*) FROM hud_project_assignment_links WHERE project_id=?)<12
+       AND (${projectCapacityLinksSql})<12
        AND NOT EXISTS(SELECT 1 FROM hud_project_assignment_links WHERE project_id=? AND job_id=?)))
      AND (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='needs_review' AND human_review='not_recorded'
       AND id NOT LIKE 'wr-%' AND NOT ${patchResolvedSql} AND NOT ${businessResolvedSql} AND NOT ((id='gc-agent-code-tool-v1' OR id LIKE 'gc-native-src-%' OR id LIKE 'gc-native-terminal-%' OR id LIKE 'gc-native-python-%') AND error_code='native_tool_call_recorded'))<?
@@ -247,7 +248,7 @@ export async function typedWorkRequestId(session,approvedAt,text,project=null){
 async function typedProjectAvailable(db,p){
  if(p===null)return true;
  const row=await db.prepare('SELECT revision,stage FROM hud_project_revisions WHERE id=? ORDER BY revision DESC LIMIT 1').bind(p.id).first();
- const links=await db.prepare('SELECT COUNT(*) n FROM hud_project_assignment_links WHERE project_id=?').bind(p.id).first();
+ const links=await db.prepare('SELECT ('+projectCapacityLinksSql+') AS n').bind(p.id).first();
  return row?.revision===p.revision&&row.stage!=='closed'&&Number.isSafeInteger(links?.n)&&links.n<12;
 }
 export async function queueNaturalWork(env,body,session,now=Date.now()){
@@ -282,7 +283,7 @@ export async function queueNaturalWork(env,body,session,now=Date.now()){
    AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND approved_at=? AND source_commit=? AND expires_at=? AND expires_at>?)
    AND (SELECT COUNT(*) FROM hud_pending_typed_work WHERE state='waiting')<20
    AND (? IS NULL OR (EXISTS(SELECT 1 FROM hud_project_revisions WHERE id=? AND revision=? AND stage<>'closed' AND revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=?))
-      AND (SELECT COUNT(*) FROM hud_project_assignment_links WHERE project_id=?)<12))`)
+      AND (${projectCapacityLinksSql})<12))`)
    .bind(request,id,session,text,employee,kind,plan.approved_at,plan.source_commit,now,plan.expires_at,plan.approved_at,plan.source_commit,plan.expires_at,now,project?.id??null,project?.id??null,project?.revision??null,project?.id??null,project?.id??null);
   let saved;
   if(project){
@@ -385,7 +386,7 @@ export async function maintainPendingTypedWork(env,now=Date.now(),send=fetch){
     AND EXISTS(SELECT 1 FROM hud_hosted_worker_contact WHERE id=1 AND observed_at BETWEEN ? AND ?)
     AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state='uncertain')
     AND (? IS NULL OR (EXISTS(SELECT 1 FROM hud_pending_typed_work_projects x JOIN hud_project_revisions p ON p.id=x.project_id AND p.revision=x.project_revision WHERE x.request_id=? AND p.id=? AND p.revision=? AND p.stage<>'closed' AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id))
-      AND (SELECT COUNT(*) FROM hud_project_assignment_links WHERE project_id=?)<12))
+      AND (${projectCapacityLinksSql})<12))
     AND (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='queued' AND id LIKE 'gc-chat-task-%')<4
     AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?)+(SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='queued' AND id NOT IN ${clientOperationsIdsSql}))<?`)
    .bind(job.id,job.task_id,job.employee,job.kind,job.title,job.prompt,job.source_commit,'v2',admitAt,row.id,row.job_id,plan.approved_at,admitAt,plan.approved_at,plan.source_commit,admitAt,admitAt-120000,admitAt,project?.id??null,row.id,project?.id??null,project?.revision??null,project?.id??null,admitAt-DAY,admitAt-DAY,MAX_HOSTED_DAILY);
@@ -431,7 +432,7 @@ export async function intakeOwnerBatch(db,packets,now=Date.now(),project=null){
      AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j JOIN packets p ON j.id=p.id)
      AND (? IS NULL OR (EXISTS(SELECT 1 FROM hud_project_revisions WHERE id=? AND revision=? AND stage<>'closed'
        AND revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=?))
-       AND (SELECT COUNT(*) FROM hud_project_assignment_links WHERE project_id=?)+?<=12
+       AND (${projectCapacityLinksSql})+?<=12
        AND NOT EXISTS(SELECT 1 FROM hud_project_assignment_links l JOIN packets p ON l.job_id=p.id WHERE l.project_id=?)))
      AND (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='needs_review' AND human_review='not_recorded'
       AND id NOT LIKE 'wr-%' AND NOT ${patchResolvedSql} AND NOT ${businessResolvedSql} AND NOT ((id='gc-agent-code-tool-v1' OR id LIKE 'gc-native-src-%' OR id LIKE 'gc-native-terminal-%' OR id LIKE 'gc-native-python-%') AND error_code='native_tool_call_recorded'))+?<=?
@@ -624,7 +625,7 @@ export async function queueInitialBusinessProject(db,now=Date.now()){
   AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND source_commit=? AND approved_at=? AND expires_at>?)
   AND EXISTS(SELECT 1 FROM hud_hosted_worker_contact WHERE id=1 AND observed_at BETWEEN ? AND ?)
   AND EXISTS(SELECT 1 FROM hud_project_revisions p WHERE p.id=? AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id) AND p.stage<>'closed')
-  AND (SELECT COUNT(*) FROM hud_project_assignment_links WHERE project_id=?)<12
+  AND (${projectCapacityLinksSql})<12
   AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain'))
   AND NOT EXISTS(SELECT 1 FROM hud_pending_typed_work WHERE state='waiting')
   AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<?`)
