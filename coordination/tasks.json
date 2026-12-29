@@ -9349,6 +9349,24 @@
           "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1214"
         }
       ]
+    },
+    {
+      "id": "walter-review-dispatch-priority-20261229",
+      "title": "Prevent autonomous producers from starving Walter's completion and correction review lane",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / ChatGPT Walter execution 20261229",
+      "updated_at": "2026-12-29T19:19:00Z",
+      "next_update": "2026-12-29T19:50:00Z",
+      "branch": "codex/walter-review-dispatch-priority",
+      "scopes": [
+        "integrations/hud-cloud/business-autonomy.mjs",
+        "integrations/hud-cloud/project-actions.mjs",
+        "tests/test_project_actions.mjs"
+      ],
+      "depends_on": [],
+      "next_action": "Keep project setup and explicitly prioritized ready project actions first, then Walter reviews/corrections before unprioritized autonomous producers. Fallback ordering likewise keeps reviews early. Preserve existing atomic admission, explicit owner request, STOP, free-only and completion proof gates.",
+      "acceptance": "Using existing project-actions tests, verify ready project action preference is preserved, supervisor work precedes ordinary producer lanes, and empty action backlog still gives the supervisor first opportunity."
     }
   ]
 }
