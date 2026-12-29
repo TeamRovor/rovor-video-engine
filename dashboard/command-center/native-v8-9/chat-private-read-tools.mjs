@@ -44,13 +44,18 @@ const defaultProviderNames=quotaAtlas.PROVIDERS.map(p=>[p.id==='cloudflare'?'clo
     const rows=valid?data.providers.filter(p=>p&&groundedText(p.provider)&&(p.selectable_routes===null||groundedCount(p.selectable_routes)!==null)):PROVIDERS.map(([provider])=>({provider,selectable_routes:null}));
     if(valid&&(rows.length!==data.providers.length||new Set(rows.map(p=>p.provider)).size!==rows.length))throw Error('provider_snapshot_invalid');
     if(rows.some(p=>['owner_paused','cooldown','stopped'].includes(p.state)&&(live&&!live.stopped?live.counts.has(p.provider):!live&&p.selectable_routes>0)))throw Error('provider_snapshots_conflict');
-    const selected=rows.filter(p=>p.selectable_routes>0),unknown=rows.filter(p=>p.selectable_routes===null).length;
+    const selected=rows.filter(p=>!p.workforce_only&&p.selectable_routes>0),unknown=rows.filter(p=>!p.workforce_only&&p.selectable_routes===null).length;
+    const chatRows=rows.filter(p=>!p.workforce_only);
+    const workforceOnly=valid?rows.filter(p=>p.workforce_only===true&&p.selectable_routes>0&&!['owner_paused','cooldown','stopped'].includes(p.state)).length:0;
+    if(live&&!live.stopped&&rows.some(p=>p.workforce_only===true&&live.counts.has(p.provider)))throw Error('provider_snapshots_conflict');
     const lines=live?.stopped?['STOP is active. No model submission is currently allowed.']:
       live? [live.counts.size+' providers have '+live.models+' selectable free model'+(live.models===1?'':'s')+' in Ask ROVOR’s current catalog.',
         'Confirmed selectable models: '+live.models+'.']:
-      selected.length?[unknown?selected.length+' providers have confirmed selectable free routes; '+unknown+' provider readings are not yet verified.':selected.length+' of '+rows.length+' reported providers currently have selectable free routes.',
+      selected.length?[unknown?selected.length+' providers have confirmed selectable free routes; '+unknown+' provider readings are not yet verified.':selected.length+' of '+chatRows.length+' reported chat providers currently have selectable free routes.',
         'Confirmed selectable models: '+selected.reduce((n,p)=>n+p.selectable_routes,0)+'.']:
       ['No current selectable route is confirmed by this reading. That is not a count of saved OmniRoute connections.'];
+    if(!live?.stopped&&workforceOnly)lines.push(workforceOnly+' additional provider'+(workforceOnly===1?' is':'s are')+' selectable for employee work only, not Ask ROVOR chat.');
+    if(!live)lines.push('Live chat catalog unavailable; chat-capable route admission is not live chat availability.');
     let inventoryBrief=null;const states=[];
     if(usage?.source==='hosted_omniroute_saved_usage'&&groundedTime(usage.observed_at,now)&&Array.isArray(usage.connection_inventory)){
       const known=usage.connection_inventory.filter(p=>groundedCount(p.connection_count)!==null&&groundedCount(p.enabled_count)!==null);
@@ -78,9 +83,12 @@ const defaultProviderNames=quotaAtlas.PROVIDERS.map(p=>[p.id==='cloudflare'?'clo
     const focus=states.find(p=>p.provider===view.provider),available=states.filter(p=>p.selectable).map(p=>p.name);
     const count=live&&!live.stopped?live.counts.size:selected.length,models=live&&!live.stopped?live.models:selected.reduce((n,p)=>n+p.selectable_routes,0);
     const first=live?.stopped?'STOP active. No model submissions.':focus?focus.name+': '+focus.state+'.':view.provider?'Current selectability for '+(quotaAtlas.providerLabels[view.provider]||PROVIDERS.find(x=>x[0]===view.provider)?.[1]||'that provider')+' is unverified.':count?count+' provider'+(count===1?'':'s')+' selectable ('+models+' free route'+(models===1?'':'s')+').'+(!live&&unknown?' '+unknown+' unverified.':''):'No current selectable route confirmed. Saved connections are separate.';
-    const workforceOnly=valid?rows.filter(p=>p.workforce_only===true&&p.selectable_routes>0&&!['owner_paused','cooldown','stopped'].includes(p.state)).length:0;
     const overviewAvailability=view.overview&&live&&!live.stopped&&!view.provider?count+' provider'+(count===1?'':'s')+' available for chat'+(workforceOnly?'; '+workforceOnly+' additional for employee work':'')+'.':first;
-    const brief=[overviewAvailability,!view.provider&&!view.overview&&!live?.stopped&&available.length?'Available: '+available.join(', ')+'.':null].filter(Boolean);
+    const brief=[overviewAvailability,!view.provider&&!view.overview&&!live?.stopped&&available.length?(live?'Available: ':'Admitted chat routes: ')+available.join(', ')+'.':null].filter(Boolean);
+    if(!live?.stopped&&!view.provider){
+      if(workforceOnly&&!(view.overview&&live))brief.push(workforceOnly+' additional provider'+(workforceOnly===1?'':'s')+' for employee work only.');
+      if(!live)brief.push('Live chat availability is unverified.');
+    }
     if(!live?.stopped&&!view.overview)brief[0]+=' Remaining quota is not verified.';
     return {text,brief:brief.join('\n')};
   }
