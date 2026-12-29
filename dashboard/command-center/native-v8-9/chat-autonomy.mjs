@@ -141,7 +141,10 @@ function autonomyArtifact(data,now){
  if(!teamNames.has(employee)||typeof name!=='string')return null;
  const title=employee+' · '+liveWorkTitle(name);
  if(record.artifact_state==='complete'&&record.artifact_verified===true&&['csv','html','svg'].includes(record.artifact_type)&&/^[a-f0-9]{64}$/.test(record.artifact_sha256||'')&&Number.isSafeInteger(record.artifact_bytes)&&record.artifact_bytes>0&&record.artifact_bytes<=22000){
-  const path=id[1]+'/'+record.artifact_sha256;
+  if(record.artifact_review_state!=='accepted')return {state:record.artifact_review_state==='changes_requested'?'changes_requested':'review_pending',title};
+  const deliveryId=record.artifact_delivery_job_id===undefined?id:/^gc-native-python-([a-f0-9]{32})$/.exec(record.artifact_delivery_job_id||'');
+  if(!deliveryId)return null;
+  const path=deliveryId[1]+'/'+record.artifact_sha256;
   return {state:'complete',key:path,title,links:[{label:'Download '+title,href:'/api/hud/tools/python-file/'+path,compactAction:true},...(record.artifact_type==='html'?[{label:'Open private preview',href:'/api/hud/tools/python-preview/'+path}]:[])]};
  }
  return record.queued_at>=now-1800000&&['submitted','running','failed','uncertain','unknown'].includes(record.artifact_state)?{state:record.artifact_state,title}:null;
@@ -159,10 +162,12 @@ export function liveAutonomyReading(data,now=Date.now()){
  if(a.running_or_uncertain>0)return {state:'attention',title:'Work awaiting confirmation',detail:'Walter is reconciling the actual result.'};
  if(a.queued_jobs>0)return {state:'queued',title:'Ready for pickup',detail:queued?queued.employee+' · '+liveWorkTitle(queued.title):'An authorized assignment is saved.',...saved};
  if(result?.state==='complete')return {state:'complete',title:'Latest file ready',detail:result.title+' · No other assignment confirmed running.',result};
+ if(result?.state==='changes_requested')return {state:'attention',title:'Walter is handling revisions',detail:result.title+' · Not approved for delivery yet.'};
+ if(result?.state==='review_pending')return {state:'review',title:'Awaiting quality review',detail:result.title+' · File created; independent approval is still pending.'};
  if(result?.state==='submitted'||result?.state==='running')return {state:'running',title:'Finishing the file',detail:result.title+' · Waiting for the verified file.'};
  if(result?.state==='failed'||result?.state==='uncertain')return {state:'attention',title:'Internal correction needed',detail:result.title+' · No verified file yet.'};
  const check=data.objective_replenishment?.last_check||a.objective_replenishment?.last_check;
- return {state:'idle',title:'No assignment running',detail:recent(check?.observed_at,180000)&&['already_attempted','no_fresh_approved_objective'].includes(check.result_state)?'The existing backlog is exhausted. Walter must discover the next useful objective.':'The worker is connected. A new assignment has not yet been confirmed.'};
+ return {state:'idle',title:'No assignment running',detail:recent(check?.observed_at,180000)&&['already_attempted','no_fresh_approved_objective'].includes(check.result_state)?'No new approved assignment is ready. Walter is responsible for finding the next useful objective.':'The worker is connected. A new assignment has not yet been confirmed.'};
 }
 // A low-cost read-only companion to the existing scheduler. Old answers remain
 // saved as originally received; this card labels its current live read.
@@ -180,11 +185,12 @@ export function mountAutonomyProgress(message,fetcher=fetch){
   try{const r=await fetcher('/api/hud/workforce/status',{method:'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(6000)}),v=r.ok?liveAutonomyReading(await r.json()):null;
    if(!v)throw Error('workforce_read_unconfirmed');if(!visible())return;
    card.dataset.state=v.state;title.textContent=v.title;detail.textContent=v.detail;mark.textContent=v.state==='running'?'▶':v.state==='queued'?'◷':v.state==='paused'?'■':v.state==='attention'?'!':v.state==='complete'?'✓':'◉';mark.style.color=v.state==='running'||v.state==='complete'?'#82e3c5':v.state==='attention'?'#ffd095':'#a6dbff';
-   const phase=v.state==='complete'?'complete':v.state==='queued'?'submitted':v.state==='running'?(v.title==='Finishing the file'?'verifying':'running'):'';
+   const phase=v.state==='complete'?'complete':v.state==='queued'?'submitted':v.state==='review'?'verifying':v.state==='running'?(v.title==='Finishing the file'?'verifying':'running'):'';
    if(phase!==lastPhase){lastPhase=phase;stagesHost.replaceChildren();stagesHost.hidden=true;if(phase){const grid=mountExecutionStages(doc,phase);if(grid){stagesHost.append(grid);stagesHost.hidden=false;}}}
+   if(!v.result&&lastSaved){lastSaved='';resultHost.hidden=true;resultHost.replaceChildren();}
    if(v.result&&lastSaved!==v.result.key){lastSaved=v.result.key;resultHost.hidden=false;resultHost.replaceChildren();const saved=v.result;void import('/ask-context.mjs').then(m=>{if(visible()&&lastSaved===saved.key)m.mountOwnerStatusCards(resultHost,'Latest private deliverable',false,saved.links,'files');}).catch(()=>{if(visible()&&lastSaved===saved.key){const link=make('a','Download verified file');link.href=saved.links[0].href;link.download='';resultHost.replaceChildren(link);}});}
    if(v.state==='paused'){check.hidden=false;return;}
-  }catch{if(visible()){title.textContent='Live status unconfirmed';detail.textContent='The original request is preserved.';}}
+  }catch{if(visible()){title.textContent='Live status unconfirmed';detail.textContent='The original request is preserved.';lastSaved='';resultHost.hidden=true;resultHost.replaceChildren();lastPhase='';stagesHost.hidden=true;stagesHost.replaceChildren();}}
   finally{busy=false;}
   attempts++;if(visible()&&attempts<15)timer=setTimeout(read,4000);else if(message.isConnected)check.hidden=false;
  }
