@@ -33,6 +33,35 @@ async function connectBrowser(f,readerCookie,now=NOW){
  assert.match(issued[0],/^__Host-rovor_chat=v1\.[0-9]{13}\.[a-f0-9-]{36}\.[a-f0-9]{64}; Path=\/; Max-Age=604800; Secure; HttpOnly; SameSite=Strict$/);
  return readerCookie+'; '+issued[0].split(';')[0];
 }
+test('hosted chat idle demand is a single read and respects exact heartbeat/queue boundaries',async()=>{
+ const f=setup();let calls=0;const db={prepare(q){calls++;return f.DB.prepare(q);}};
+ const check=async(expected,now=NOW)=>{calls=0;assert.equal(await hostedChatDemand(db,now),expected);assert.equal(calls,1);};
+ await check(false);
+ f.sqlite.prepare("INSERT INTO hud_hosted_chat_presence(id,demand_until,models) VALUES(1,?,'[]')").run(NOW);
+ await check(true);await check(false,NOW+1);
+ f.sqlite.prepare('UPDATE hud_hosted_chat_presence SET demand_until=?').run(9007199254740992);
+ await check(false);
+ const insert=f.sqlite.prepare("INSERT INTO hud_hosted_chat_jobs(id,state,model,created_at) VALUES(?,?,?,?)");
+ insert.run('fresh','queued',BOOTSTRAP_ROUTE,NOW-90000);await check(true);
+ await check(false,NOW+1);
+ insert.run('running','running',BOOTSTRAP_ROUTE,NOW);await check(false,NOW+1);
+});
+test('hosted chat readiness atomically gates heartbeat on STOP without an extra read',async()=>{
+ const f=setup();let calls=0;const db={prepare(q){calls++;return f.DB.prepare(q);}};
+ const ready=async(now=NOW)=>{calls=0;const r=await readyHostedChat(db,now);assert.equal(calls,2);return r.body;};
+ assert.equal((await ready()).stopped,true);
+ assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_chat_presence').get().n,0);
+ await control(f.DB,true,null,NOW);
+ assert.equal((await ready()).online,false);
+ const heartbeat=()=>f.sqlite.prepare('SELECT demand_until FROM hud_hosted_chat_presence').get()?.demand_until;
+ assert.equal(heartbeat(),NOW+100000);
+ await ready(NOW+19999);assert.equal(heartbeat(),NOW+100000);
+ await ready(NOW+20001);assert.equal(heartbeat(),NOW+120001);
+ await control(f.DB,false,null,NOW+50000);
+ const stoppedHeartbeat=heartbeat();
+ assert.equal((await ready(NOW+50001)).stopped,true);
+ assert.equal(heartbeat(),stoppedHeartbeat);
+});
 test('workspace-only session renewal is signed-browser-only and never wakes model readiness',async()=>{
  const f=await enrolled(),login=await loginCookie(f),body={workspace_action:true};
  assert.equal((await browserReq(f,'ready','POST',{Origin:origin},body)).status,401);

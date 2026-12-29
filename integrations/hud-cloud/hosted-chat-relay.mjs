@@ -103,8 +103,14 @@ export async function expireHostedChat(db,now){
 
 }
 export async function hostedChatDemand(db,now){
- const d=await sql(db,'SELECT demand_until FROM hud_hosted_chat_presence WHERE id=1').first();
- return (Number.isSafeInteger(d?.demand_until)&&d.demand_until>=now)||!!await sql(db,"SELECT id FROM hud_hosted_chat_jobs WHERE state='queued' AND created_at>=? LIMIT 1",now-TTL).first();
+ // One indexed D1 read, including when the HUD is closed. CASE avoids even
+ // the queue lookup while a valid browser demand heartbeat is present.
+ const d=await sql(db,`SELECT CASE
+  WHEN EXISTS(SELECT 1 FROM hud_hosted_chat_presence WHERE id=1 AND typeof(demand_until)='integer'
+   AND demand_until BETWEEN ? AND 9007199254740991) THEN 1
+  WHEN EXISTS(SELECT 1 FROM hud_hosted_chat_jobs WHERE state='queued' AND created_at>=?) THEN 1
+  ELSE 0 END AS demanded`,now,now-TTL).first();
+ return d?.demanded===1;
 }
 export async function hostedChatCatalog(db,now,{ownerHint=false}={}){
  const base={transport:'hosted_omniroute',mac_required:false,source:'registered_private_railway_chat',online:false,models:[],last_seen_at:null};
@@ -137,9 +143,11 @@ export async function hostedChatCatalog(db,now,{ownerHint=false}={}){
  }catch{return base;}
 }
 export async function readyHostedChat(db,now){
- if(!await gate(db))return ret(200,await hostedChatCatalog(db,now,{ownerHint:true}));
- // Throttle owner view heartbeats. This is not an inference or authorization.
- await sql(db,`INSERT INTO hud_hosted_chat_presence(id,demand_until,updated_at,models) VALUES(1,?,NULL,'[]')
+ // Gate the heartbeat in the same SQL statement: no separate STOP read,
+ // and a concurrent STOP cannot slip between a read and the heartbeat write.
+ // This is not an inference or authorization.
+ await sql(db,`INSERT INTO hud_hosted_chat_presence(id,demand_until,updated_at,models)
+  SELECT 1,?,NULL,'[]' WHERE EXISTS(SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1)
   ON CONFLICT(id) DO UPDATE SET demand_until=excluded.demand_until
   WHERE demand_until<excluded.demand_until-20000`,now+DEMAND).run();
  return ret(200,await hostedChatCatalog(db,now,{ownerHint:true}));
