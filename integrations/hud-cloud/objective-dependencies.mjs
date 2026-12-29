@@ -1,3 +1,4 @@
+import {reviewedServiceDependencyProofSql} from './service-catalog-followthrough.mjs';
 // Immutable typed dependency receipts bound to exact current project scope.
 // Never promote a rejected native output or treat a deterministic recovery as inference.
 import {ownerArtifactRejectedSql} from './supervisor-policy.mjs';
@@ -24,7 +25,7 @@ export function objectiveDependencyProofSql(alias,project,revision,series){
     AND r.recipe_version='${RECOVERY_RECIPE_VERSION}' AND r.project_id=${project} AND r.project_revision=${revision} AND r.series_approved_at=${series}
     AND q.task_id=r.task_id AND q.revision=r.task_revision AND q.state='needs_review' AND q.human_review<>'failed'
     AND sc.project_id=r.project_id AND sc.project_revision=r.project_revision AND sc.series_approved_at=r.series_approved_at
-    AND ${ownerArtifactRejectedSql('q','r.rejected_sha256')})))),0)`;
+    AND ${ownerArtifactRejectedSql('q','r.rejected_sha256')})) OR ${reviewedServiceDependencyProofSql(alias,project,revision,series)})),0)`;
 }
 export const objectiveDependencyAdmissionSql=a=>`NOT EXISTS(
  SELECT 1 FROM hud_project_objective_dependency_receipts r,json_each(r.evidence) dep WHERE r.job_id=${a}.job_id AND NOT ${objectiveDependencyProofSql('dep',a+'.project_id',a+'.project_revision',a+'.series_approved_at')})`;

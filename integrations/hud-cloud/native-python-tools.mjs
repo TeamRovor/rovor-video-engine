@@ -1,4 +1,4 @@
-import {publicServiceLabel,renderPublicServiceContent,reflowPublicServiceHtml} from './service-page-renderer.mjs';
+import {publicServiceLabel,renderPublicServiceContent,reflowPublicServiceHtml,SERVICE_FIT_LABEL} from './service-page-renderer.mjs';
 import {CF_ROUTE,CF_MODEL} from './hosted-cloudflare-proof.mjs';
 // This module is identical in the VPS worker and private Cloudflare controller.
 // The only model-selected executable content is bounded Python for a fixed
@@ -213,6 +213,9 @@ export function prepareNativePythonRequest(job,route){
  const p=parseNativePythonPrompt(job.prompt);if(!p)return null;
  if(staticCompanion(p)){
   const serviceLabel=publicServiceLabel(p.brief);
+  if(p.artifact_type==='html'&&serviceLabel===SERVICE_FIT_LABEL)return {mode:{kind:'native_python_text',artifact_type:'html',service_content:serviceLabel},request:{model:route.route,stream:false,max_tokens:1800,messages:[
+   {role:'system',content:'Create a practical client-facing decision guide strictly from the four public service scopes. Return only a JSON array [headline (8–100 chars), introduction (40–350), exactly four [heading, paragraph (45–450)] pairs in this exact order and spelling: Branding; Advertising & local presence; Customer experience; Complete digital renovation; closing inquiry (20–220)]. The introduction must tell readers how to select a primary need. Each paragraph must name a specific signal or problem, when this service is appropriate, and when to combine with another service. Closing covers what information to bring to discovery. No HTML, links, invented customers, commitments, rates, fixed revision counts, formats, cadence or deadlines. No generic repeated service descriptions.'},
+   {role:'user',content:p.brief+' Return the four-entry JSON array only.'}]}};
   if(p.artifact_type==='html'&&serviceLabel)return {mode:{kind:'native_python_text',artifact_type:'html',service_content:serviceLabel},request:{model:route.route,stream:false,max_tokens:1800,messages:[
    {role:'system',content:'Write substantial original client-facing copy for the exact approved public service. Return only a JSON array with four entries: headline (8–100 characters), introduction (40–350), an array of exactly four distinct [section headline (4–65), useful paragraph (45–450)] pairs, and a closing inquiry invitation (20–220). Use practical specific service content and a clear progression from discovery to deliverables and acceptance. Do not emit HTML, CSS, code, links, prices, invented customers, results, deadlines, credentials or false approvals. The existing trusted renderer makes the private editable page from the exact copy.'},
    {role:'user',content:'Service: '+serviceLabel+'. '+p.brief.split(' Deliver a complete premium responsive editable static page,')[0].replace(/^Walter: create a distinct HTML companion for ROVOR business operations\. The current public ROVOR inquiry menu includes [^.]+\. /,'').replace(/^Create a polished client-facing [^:]+: /,'Cover: ')+'. Return the four-entry JSON array only.'}]}};

@@ -126,9 +126,9 @@ async function checkReviewedTemplates(env,now){
  JOIN hud_project_objective_assignments a ON a.job_id=p.id AND a.task_id=p.task_id AND a.project_id=n.project_id AND a.project_revision=n.project_revision AND a.series_approved_at=n.series_approved_at
  JOIN hud_project_revisions pr ON pr.id=a.project_id AND pr.revision=a.project_revision AND pr.stage='active'
  JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at=a.series_approved_at
- WHERE p.task_id IN ('service-coverage-branding-v1','service-coverage-advertising-v1','service-coverage-experience-v1','service-coverage-renovation-v1') AND p.human_review='not_recorded'
+ WHERE p.task_id IN ('service-coverage-branding-v1','service-coverage-advertising-v1','service-coverage-experience-v1','service-coverage-renovation-v1','service-catalog-fit-guide-v1') AND p.human_review='not_recorded'
  AND pr.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=pr.id) AND z.expires_at>? AND ${supervisorReviewProofSql('sr')} AND NOT ${supervisorQualityFindingSql('sr')}
- ORDER BY sr.queued_at,sr.reviewer_id LIMIT 4`).bind(now).all()).results||[];
+ ORDER BY sr.queued_at,sr.reviewer_id LIMIT 5`).bind(now).all()).results||[];
  let unconfirmed=false;
  for(const row of [...(results||[]),...services]){
   let data;

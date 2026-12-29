@@ -2148,10 +2148,28 @@ test('all four accepted service files automatically become one verified editable
  const file=await serviceCatalogFile(s.env.DB,PROJECT,ref.id,ref.sha256,at,true);assert.equal(file.status,200);assert.match(file.headers.get('Content-Disposition'),/^attachment/);assert.equal(H(Buffer.from(await file.arrayBuffer())),ref.sha256);
  assert.equal(await serviceCatalogFile(s.env.DB,PROJECT,ref.id,'a'.repeat(64),at),null);
  const pack=await projectDeliveryPacket(s.env.DB,PROJECT,1,at,false);assert.equal(pack.status,200);const bytes=Buffer.from(await pack.arrayBuffer());assert.ok(bytes.includes(Buffer.from('website/service-catalog.html')));assert.ok(verifyProjectPacket(bytes,detail));
+ // The actually verified combined catalog becomes the source for one new,
+ // distinct useful employee artifact without manually adding a GitHub task.
+ s.db.prepare('UPDATE hud_hosted_worker_contact SET observed_at=?').run(at);
+ s.db.prepare('UPDATE hud_hosted_chat_presence SET updated_at=?').run(at);
+ s.db.prepare('UPDATE hud_native_python_contact SET observed_at=?').run(at);
+ const nextWork=await maintainObjectiveWork(s.env,at,24,s.send);assert.equal(nextWork.queued,true,JSON.stringify(nextWork));
+ const nextJob=s.db.prepare("SELECT id,task_id,employee,prompt FROM hud_cloud_workforce_jobs WHERE state='queued'").get();assert.equal(nextJob.task_id,'service-catalog-fit-guide-v1');assert.equal(nextJob.employee,'Saul');assert.match(nextJob.prompt,/practical client-facing service fit guide/);
+ const deps=JSON.parse(s.db.prepare('SELECT evidence FROM hud_project_objective_dependency_receipts WHERE job_id=?').get(nextJob.id).evidence);assert.equal(deps.length,4);assert(deps.every(x=>x.kind==='reviewed_service'&&x.catalog_sha===ref.sha256));
+ assert.ok(await s.env.DB.prepare('SELECT 1 WHERE '+objectiveAdmissionSql("'"+nextJob.id+"'",at,HEAD)).first());
+ const guideInput=prepareNativePythonRequest(nextJob,route);assert.equal(guideInput.mode.service_content,'Service fit and project discovery');
+ const guideCopy=JSON.stringify(['Choose the right starting point','Select the primary problem your business needs to address before deciding on additional services. Combine related work when the same customer journey needs attention.',[['Branding','Choose branding when your identity feels inconsistent or customers cannot recognize your business. Combine it with renovation when the website needs a coherent new identity.'],['Advertising & local presence','Choose local presence when relevant customers struggle to discover your services. Combine it with customer experience when inquiries are confusing or difficult.'],['Customer experience','Choose customer experience when customers hesitate between inquiry and delivery. Combine it with branding when every touchpoint communicates a different identity.'],['Complete digital renovation','Choose renovation when multiple digital touchpoints need to be connected and prioritized. Combine the relevant services through an agreed phased project.']],'Bring your current materials, main business problem and audience goals to the discovery conversation.']);
+ const guideDoc={model:route.actual_model,usage:{prompt_tokens:7,completion_tokens:10},choices:[{finish_reason:'stop',message:{role:'assistant',content:guideCopy}}]};const guideReceipt=completionReceipt(guideDoc,hdr,route,guideInput.mode);assert.equal(guideReceipt.state,'complete');
+ const guideHtml=JSON.parse(JSON.parse(guideReceipt.output).arguments.code.slice(6,-9));assert.match(guideHtml,/Choose the right starting point/);assert.match(guideHtml,/Choose local presence/);
+ const validator=spawnSync('python3',['-B','-c','import importlib.util,sys; s=importlib.util.spec_from_file_location("runner","integrations/hud-cloud/vps-sandbox/runner.py"); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); assert m.output_valid(sys.stdin.buffer.read(),"html")'],{input:guideHtml,encoding:'utf8'});assert.equal(validator.status,0,validator.stderr);
+ const {serviceHtmlQualityRule}=await import('../integrations/hud-cloud/supervisor-quality.mjs');assert.equal(serviceHtmlQualityRule(nextJob.task_id,parseNativePythonPrompt(nextJob.prompt).brief,guideHtml),null);
+ assert.equal(completionReceipt({...guideDoc,choices:[{finish_reason:'stop',message:{role:'assistant',content:guideCopy.replace('Advertising & local presence','Something else')}}]},hdr,route,guideInput.mode).state,'failed');
+
  const sources=['branding','advertising','experience','renovation'].map(key=>{const html=servicePageRecoveryRecipe('service-coverage-'+key+'-v1',SERVICE_RECOVERY_VERSION).text;return {key,sha256:H(html),html};});
  assert.equal(renderServiceCatalog(sources),html);const unsafe=sources.map(e=>({...e}));unsafe[0].html=unsafe[0].html.replace('</body>','<script>bad()</script></body>');assert.equal(renderServiceCatalog(unsafe),null);
  s.db.prepare("UPDATE hud_cloud_workforce_jobs SET human_review='failed',reviewed_at=? WHERE id LIKE 'wr-service-recovery-%' AND task_id=(SELECT id FROM hud_project_failed_artifact_recoveries WHERE task_id='service-coverage-experience-v1')").run(at+2);
  assert.equal(await serviceCatalog(s.env.DB,PROJECT,1,at+3),null,'withdrawn source approval invalidates old catalog reference');
+ assert.equal(await s.env.DB.prepare('SELECT 1 WHERE '+objectiveAdmissionSql("'"+nextJob.id+"'",at+3,HEAD)).first(),null,'revoked review prevents dispatch of new task');
 });
 
 test('Walter catches an accepted model page with unapproved commercial commitments and independently reviews its safe replacement',async()=>{
