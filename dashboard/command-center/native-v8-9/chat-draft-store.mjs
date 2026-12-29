@@ -1,11 +1,11 @@
 // Unsent text is device-local, not part of a model context or cloud archive.
 // Keep one small per-conversation map; do not serialize chat history on input.
 export const LOCAL_DRAFT_KEY='rovor_chat_unsent_drafts_v1';
-const ID=/^[a-f0-9-]{36}$/i,MAX=20000;
+const ID=/^[a-f0-9-]{36}$/i,MAX=20000,DEBOUNCE_MS=600,CHECKPOINT_MS=2000;
 const sensitive=s=>/\b(?:sk-[A-Za-z0-9_-]{20,}|AIza[A-Za-z0-9_-]{30,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|bearer\s+[A-Za-z0-9._-]{12,}|(?:api.?key|password|bearer|secret|private key)\s*[:=]\s*\S{8,})/i.test(s);
 const valid=(id,text)=>typeof id==='string'&&ID.test(id)&&typeof text==='string'&&text.length<=MAX&&!sensitive(text);
 export function createChatDraftStore(storage,{setTimer=setTimeout,clearTimer=clearTimeout}={}){
- let map=new Map(),volatile=new Map(),timer=null,dirty=false,failed=!storage,warning='',hasText=false;
+ let map=new Map(),volatile=new Map(),timer=null,checkpoint=null,dirty=false,failed=!storage,warning='',hasText=false;
  // Track only edits made by this tab. A delayed flush must not replace
  // unrelated drafts or resurrect text cleared by a different window.
  const pending=new Set();
@@ -19,6 +19,7 @@ export function createChatDraftStore(storage,{setTimer=setTimeout,clearTimer=cle
  try{map=read();}catch{failed=true;}
  const flush=()=>{
   if(timer!==null){clearTimer(timer);timer=null;}
+  if(checkpoint!==null){clearTimer(checkpoint);checkpoint=null;}
   if(!dirty)return !failed;
   try{
    const saved=read();
@@ -50,7 +51,14 @@ export function createChatDraftStore(storage,{setTimer=setTimeout,clearTimer=cle
    if(text){if(map.get(id)!==text){map.set(id,text);pending.add(id);changed=true;}}
    else if(map.delete(id)){pending.add(id);changed=true;}
   }
-  if(changed){dirty=true;if(timer!==null)clearTimer(timer);timer=setTimer(flush,600);}
+  if(changed){
+   dirty=true;
+   if(timer!==null)clearTimer(timer);
+   timer=setTimer(flush,DEBOUNCE_MS);
+   // Mobile termination can occur without pagehide; continuous typing
+   // must not defer persistence indefinitely.
+   if(checkpoint===null)checkpoint=setTimer(flush,CHECKPOINT_MS);
+  }
   return warning;
  }
  const get=id=>{
