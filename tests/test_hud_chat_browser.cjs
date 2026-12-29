@@ -811,17 +811,14 @@ async function main(){
       // and document focus false even though the page is visibly active.
       const reconnectChecks=readinessRequests;groundedAdmissionCold=true;routeCatalogStale=true;
       await evaluate('Object.defineProperty(document,"hasFocus",{configurable:true,value:()=>false});document.dispatchEvent(new Event("visibilitychange"));return true');
-      await runAction('where we at');
-      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("Jobs:")&&document.querySelector("#rvc-log").textContent.includes("PRIVATE HUD READ")'),'grounded overview appears in conversation');
-      assert(await evaluate('return document.querySelector("#rvc-log").textContent.includes("confirmed selectable")||document.querySelector("#rvc-log").textContent.includes("Confirmed selectable")'));
-      assert(await evaluate('return document.querySelector("#rvc-log").textContent.includes("2 providers have 2 selectable free models")&&document.querySelector("#rvc-log").textContent.includes("authenticated live chat catalog")'),'normal-key chat catalog wins over the idle provider-admission snapshot');
+      await runAction('What do we got');
+      await waitFor(()=>evaluate('return !!document.querySelector("#rvc-log").lastElementChild.querySelector(".rvc-owner-overview")&&document.querySelector("#rvc-log").lastElementChild.textContent.includes("PRIVATE HUD READ")'),'grounded status appears as an owner dashboard');
+      assert(await evaluate('const m=document.querySelector("#rvc-log").lastElementChild;return m.querySelector(".rvc-owner-overview").textContent.includes("Workforce")&&m.querySelector(".rvc-owner-overview").textContent.includes("AI connections")&&m.querySelectorAll(".rvc-owner-overview svg").length>=3&&!m.querySelector(".rvc-private-reading")&&!m.textContent.includes("Attempts in the rolling day")&&!m.textContent.includes("Jobs:")'),'default overview is succinct, icon-based and has no raw ledger or hidden technical dump');
+      assert(await evaluate('const a=[...document.querySelectorAll("#rvc-log .rvc-overview-action")];return a.length>0&&a.every(n=>n.getBoundingClientRect().height>=44&&n.querySelector("svg"))'),'saved work and workspace links are easy to tap and use consistent icons');
       assert(readinessRequests>reconnectChecks,'the visible mobile session reconnects before a status reply even with focus false');
-      assert(await evaluate('const message=document.querySelector("#rvc-log").lastElementChild,d=message.querySelector(".rvc-private-reading");return !!d&&!d.open&&d.textContent.includes("Attempts in the rolling day")&&!message.querySelector(".rvc-message-body").textContent.includes("Attempts in the rolling day")&&message.querySelector(".rvc-message-body").textContent.split(String.fromCharCode(10)).length<=3'),'overview shows three concise verified facts with exact technical reading collapsed');
-      await evaluate('document.querySelector("#rvc-log").lastElementChild.querySelector(".rvc-private-reading summary").click();return true');
-      assert(await evaluate('return document.querySelector("#rvc-log").lastElementChild.querySelector(".rvc-private-reading").open'),'full reading expands in place');
       await waitFor(()=>evaluate('return !document.querySelector("#rvc textarea").disabled'),'overview composer ready');
       await runAction('Show me the full reading');
-      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("Earlier saved reading (not a new check)")&&document.querySelector("#rvc-log").lastElementChild.textContent.includes("Attempts in the rolling day")'),'plain-language follow-up reads the exact previous reading, no new model call');
+      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("Earlier saved reading (not a new check)")&&document.querySelector("#rvc-log").lastElementChild.textContent.includes("Attempts in the rolling day")&&document.querySelector("#rvc-log").lastElementChild.textContent.includes("2 providers have 2 selectable free models")'),'plain-language follow-up reads the exact previous reading, no new model call');
       assert.equal(submits,0);assert.equal(typedWorkSubmissions,0);
       await waitFor(()=>evaluate('return !document.querySelector("#rvc textarea").disabled'),'private reading composer restored');
       await runAction('When was this?');
@@ -842,7 +839,7 @@ async function main(){
 
       groundedAdmissionCold=false;
       await runAction('last report');
-      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("rolling day")'),'actual queue report appears as local conversational response');
+      await waitFor(()=>evaluate('return !!document.querySelector("#rvc-log").lastElementChild.querySelector(".rvc-owner-overview")'),'actual queue report appears as owner-facing cards');
       await runAction('Why are my workers not working?');
       await waitFor(()=>evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("Workforce dispatch is stopped")&&document.querySelector("#rvc-log").lastElementChild.textContent.includes("Internal quality checks waiting")'),'natural inactivity question reports actual STOP and review capacity rather than generating an explanation');
       assert.equal(submits,0);assert.equal(typedWorkSubmissions,0);
