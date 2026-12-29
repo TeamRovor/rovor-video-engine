@@ -393,16 +393,16 @@ const fileText=(s,max=120)=>typeof s==='string'?s.trim().replace(/[\u0000-\u001f
 const filePeople=['Walter','Mike','Jane','Jesse','Gale','Gus','Saul','Hank'];
 export async function groundedFiles(data,intent={},now=Date.now(),fetcher=fetch,crypt=globalThis.crypto){
  const employee=filePeople.includes(intent.employee)?intent.employee:null,query=employee||intent.query||null;
- if(data?.source!=='private_d1_artifact_index'||!groundedRecent(data.observed_at,now,300000)||!Array.isArray(data.items)||data.items.length>24||
+ if(data?.source!=='private_d1_artifact_index'||intent.videos&&data.view!=='ready'||!groundedRecent(data.observed_at,now,300000)||!Array.isArray(data.items)||data.items.length>24||
     (query&&(typeof query!=='string'||query.length>80||data.query!==query)))throw Error('files_snapshot_unavailable');
  const candidates=data.items.filter(f=>!employee||f?.employee===employee);
  if(candidates.some(f=>!fileId.test(f?.id||'')||!artHash.test(f.output_sha256||'')||!fileText(f.title)||!fileText(f.employee))||new Set(candidates.map(f=>f.id)).size!==candidates.length)throw Error('files_snapshot_invalid');
  const handoffs={Jesse:'Draft a reusable 2D animation rig and timing handoff',Gale:'Draft a reusable Blender scene and asset delivery manifest'};
  if(intent.handoff&&(!employee||!Object.hasOwn(handoffs,employee)))throw Error('invalid_handoff');
  const safe=candidates.filter(f=>!ownerTechnicalRecord(f)&&f.human_review!=='failed');
- const rows=intent.handoff?safe.filter(f=>f.title===handoffs[employee]):safe;
+ const rows=intent.videos?safe.filter(f=>['blender_archive','terminal_archive'].includes(f.artifact_type)&&['Original Blender product motion clip','ROVOR brand motion clip'].includes(f.title)):intent.handoff?safe.filter(f=>f.title===handoffs[employee]):safe;
  if(intent.handoff&&!rows.length)return {text:'No matching handoff from '+employee+' was found in the latest saved files. No file was validated.',links:[],unavailable:true};
- if(!rows.length)return {text:intent.query?'No saved deliverable matching “'+fileText(intent.query,80)+'” was found.':employee?'No saved deliverables for '+employee+' were returned by the private file index.':'No saved workforce deliverables were returned by the private file index.',links:[]};
+ if(!rows.length)return {text:intent.videos?'No saved videos were found.':intent.query?'No saved deliverable matching “'+fileText(intent.query,80)+'” was found.':employee?'No saved deliverables for '+employee+' were returned by the private file index.':'No saved workforce deliverables were returned by the private file index.',links:[]};
  const recovered=f=>f.artifact_type==='recovered_csv'&&/^[a-f0-9]{32}$/.test(f.id)&&Number.isSafeInteger(f.bytes)&&f.bytes>=1&&f.bytes<=22000;
  const pythonFile=f=>['csv','html','svg'].includes(f.artifact_type)&&/^gc-native-python-[a-f0-9]{32}$/.test(f.id)&&f.bytes<=22000;
  const terminal=f=>['blender_archive','terminal_archive'].includes(f.artifact_type)&&/^[a-f0-9]{32}$/.test(f.id)&&Number.isSafeInteger(f.bytes)&&f.bytes>=22&&f.bytes<=(f.artifact_type==='blender_archive'?2097152:131072);
@@ -414,6 +414,7 @@ export async function groundedFiles(data,intent={},now=Date.now(),fetcher=fetch,
   const href=recovered(f)?'/api/hud/tools/recovered-file/'+f.id+'/'+f.output_sha256:pythonFile(f)?'/api/hud/tools/python-file/'+f.id.slice(17)+'/'+f.output_sha256:'/api/hud/workforce/artifact/'+f.id+'/'+f.output_sha256;
   return [{label:ownerFileTitle(f),href},...(pythonFile(f)&&f.artifact_type==='html'?[{label:'Open private preview',href:href.replace('/python-file/','/python-preview/')}]:[])];
  });
+ if(intent.videos)return {text:shown.length===1?'Your saved video is ready to play.':'Your saved videos are ready to play.',reference,links:shown.map(f=>({label:f.title==='ROVOR brand motion clip'?'Play ROVOR logo animation':'Play product animation',href:'/api/hud/tools/terminal-preview/'+f.id+'/'+f.output_sha256}))};
  const lines=[intent.exactFile?'Here is the original saved deliverable:':intent.query?'Saved deliverables matching “'+fileText(intent.query,80)+'”:':employee?'Latest saved deliverables from '+employee+':':'Latest saved workforce deliverables:'];
  for(const f of shown)lines.push('• '+ownerFileTitle(f)+' — '+fileText(f.employee)+(terminal(f)?(f.artifact_type==='blender_archive'?' · verified creative archive':' · verified project archive'):portfolio(f)?(f.artifact_type==='portfolio_html'?' · verified playable portfolio':' · private portfolio preview'):recovered(f)?' · validated recovered CSV (no AI call)':pythonFile(f)?' · verified editable file':['passed','failed','not_recorded'].includes(f.human_review)?' · '+({passed:'accepted result',failed:'not accepted',not_recorded:'saved result'})[f.human_review]:'')+'.');
  if(data.next)lines.push('More records are available in Files.');
@@ -680,7 +681,7 @@ export async function readGroundedWorkspace(intent,fetcher=fetch,now=null,provid
           // Validate against completion time, not the earlier request start.
           return groundedCapacity(u,d,intent,suppliedNow??Date.now(),undefined,a);
         }
-        if(kind==='files'){if(intent.file_reference)return await readReferencedFile(intent.file_reference,get,suppliedNow??Date.now(),fetcher);const path='/api/hud/workforce/artifacts'+(intent.employee||intent.query?'?q='+encodeURIComponent(intent.employee||intent.query):''),data=await get(path);return await groundedFiles(data,intent,now,fetcher);}
+        if(kind==='files'){if(intent.file_reference)return await readReferencedFile(intent.file_reference,get,suppliedNow??Date.now(),fetcher);const path='/api/hud/workforce/artifacts'+(intent.employee||intent.query?'?q='+encodeURIComponent(intent.employee||intent.query)+(intent.videos?'&view=ready':''):''),data=await get(path);return await groundedFiles(data,intent,now,fetcher);}
         if(kind==='github'){const data=await get('/api/hud/workforce/repo-catchup');return groundedGithub(data,now);}
         if(kind==='artwork'){const data=await get('/api/hud/tools/artwork');return groundedArtwork(data,intent,suppliedNow??Date.now());}
       }catch{}

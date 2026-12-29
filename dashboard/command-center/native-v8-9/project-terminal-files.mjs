@@ -168,6 +168,21 @@ export function projectZipIntent(text){
   });
  }
 
+// The chat renders exact, validated private links; reuse the same native player.
+export function bindChatMotionLinks(panel){
+ const log=panel?.querySelector('#rvc-log');if(!log)return ()=>{};
+ const labels={'Play product animation':'Original Blender product motion clip','Play ROVOR logo animation':'ROVOR brand motion clip'};
+ const selector='a.rvc-copy[href^="/api/hud/tools/terminal-preview/"]';
+ const bind=link=>{
+  const label=link.textContent,href=link.getAttribute('href');if(!Object.hasOwn(labels,label)||link.dataset.motionBound||!/^\/api\/hud\/tools\/terminal-preview\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(href||''))return;
+  link.dataset.motionBound='true';bindMotionPreview(link,labels[label]);link.textContent=label;
+ };
+ const scan=node=>{if(node.nodeType!==1)return;if(node.matches(selector))bind(node);for(const link of node.querySelectorAll(selector))bind(link);};
+ scan(log);
+ const observer=new MutationObserver(records=>{for(const record of records)for(const node of record.addedNodes)scan(node);});
+ observer.observe(log,{childList:true,subtree:true});return ()=>observer.disconnect();
+}
+
 const motionViewerCSS="\n/* Native, private media viewer: one calm full-width player, no new tab. */\n.rw-motion-dialog{box-sizing:border-box;color:#ecf5fc;background:#111b28;border:1px solid #3b5369;border-radius:24px;padding:clamp(14px,3vw,24px);width:min(620px,calc(100% - 24px));max-height:calc(100dvh - 24px);overflow:auto;box-shadow:0 24px 85px #0009;font:15px/1.45 system-ui,sans-serif}\n.rw-motion-dialog::backdrop{background:#040b16d9;backdrop-filter:blur(7px)}\n.rw-motion-dialog header,.rw-motion-dialog footer{display:flex;align-items:center;justify-content:space-between;gap:12px}\n.rw-motion-dialog header{margin-bottom:16px}.rw-motion-dialog header div{min-width:0}\n.rw-motion-dialog small{display:block;color:#8bbbd1;font-size:10px;font-weight:700;letter-spacing:.16em}\n.rw-motion-dialog h2{margin:4px 0 0;font-size:clamp(17px,4vw,21px);line-height:1.25;letter-spacing:-.025em}\n.rw-motion-close{flex:none;width:44px;height:44px;border:1px solid #3b5268;background:#233347;color:#fff;border-radius:50%;font:26px/1 system-ui;cursor:pointer}\n.rw-motion-dialog video{display:block;width:100%;max-height:min(58dvh,520px);aspect-ratio:1;object-fit:contain;background:#05090f;border-radius:15px}\n.rw-motion-dialog footer{margin-top:16px;flex-wrap:wrap;color:#a4becf;font-size:12px}\n.rw-motion-save{display:inline-flex;align-items:center;min-height:44px;padding:0 15px;border:1px solid #42667d;border-radius:12px;background:#204058;color:#f5fbff;font-weight:650;font-size:14px;text-decoration:none}\n.rw-motion-save:focus-visible,.rw-motion-close:focus-visible{outline:2px solid #9de4ff;outline-offset:3px}\n@media(max-height:500px){.rw-motion-dialog{padding:12px;max-height:calc(100dvh - 16px)}.rw-motion-dialog header{margin-bottom:8px}.rw-motion-dialog footer{margin-top:8px}.rw-motion-dialog video{max-height:calc(100dvh - 152px)}}\n@media(prefers-reduced-motion:reduce){.rw-motion-dialog::backdrop{backdrop-filter:none}}\n";
 
 export function mountMotionGallery(doc,{load}){

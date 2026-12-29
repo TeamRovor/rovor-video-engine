@@ -2137,6 +2137,13 @@ async function main(){
     await evaluate('const b=document.querySelector("#rvc textarea");b.value='+JSON.stringify(text)+';b.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
     await waitFor(()=>evaluate('return !document.querySelector("#rvc textarea").disabled&&document.querySelector("#rvc textarea").value===""'),'short layout receipt');
   };
+  const beforeVideos=submits;
+  await typeLayout('Show me my saved videos');
+  await waitFor(()=>evaluate('return [...document.querySelectorAll("#rvc-log a")].some(a=>a.textContent==="Play product animation"&&a.dataset.motionBound==="true")'),'saved video request renders an in-chat native play link');
+  assert.equal(submits,beforeVideos,'saved video read never submits inference');
+  await evaluate('[...document.querySelectorAll("#rvc-log a")].find(a=>a.textContent==="Play product animation").click();return true');
+  await waitFor(()=>evaluate('return document.querySelector(".rw-motion-dialog")?.open&&document.querySelector(".rw-motion-dialog video")?.playsInline'),'Ask ROVOR opens the exact saved clip inside the HUD');
+  await evaluate('document.querySelector(".rw-motion-close").click();return true');
   await typeLayout('Hide the activity panel on my HUD');
   assert(await evaluate('return [...document.querySelectorAll("[data-view-section=overview] h2")].find(x=>x.textContent==="Latest workforce activity").closest(".rw-card").hidden&&JSON.parse(localStorage.getItem("rovor.hud.layout.v1")).recent===true'));
   assert(await evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("Hid recent activity. Saved on this device.")'));

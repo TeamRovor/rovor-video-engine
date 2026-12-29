@@ -1636,3 +1636,17 @@ test('playable motion portfolio is a distinct immutable file with exact private 
  const changed={...data,items:[{...item,portfolio_preview:'https://example.com'}]};assert.equal(artifactPage(changed,'motion portfolio',now,'ready'),null);await assert.rejects(()=>privateReadTools.groundedFiles(changed,{query:'motion portfolio'},now),/files_snapshot_invalid/);
  assert.equal(artifactPage({...data,items:[{...item,bytes:6291457}]},'motion portfolio',now,'ready'),null);
 });
+
+
+test('saved video requests use the ready index and exact native playback links without inference',async()=>{
+ const intent=groundedIntent('Show me my saved videos');
+ assert.deepEqual(intent,{kind:'files',query:'motion clip',videos:true});
+ assert.deepEqual(groundedIntent('Play the ROVOR logo animation'),{kind:'files',query:'brand motion clip',videos:true});
+ assert.equal(groundedIntent('Create a new video'),null);
+ const f=(title,id,artifact_type)=>({title,id:id.repeat(32),output_sha256:'a'.repeat(64),artifact_type,bytes:10000,employee:'Gale',human_review:'not_recorded'});
+ const now=Date.now(),rows=[f('Original Blender product motion clip','1','blender_archive'),f('ROVOR brand motion clip','2','terminal_archive'),f('Video motion clip handling worksheet','3','csv')];
+ const r=await privateReadTools.groundedFiles({source:'private_d1_artifact_index',query:'motion clip',view:'ready',observed_at:now,items:rows},intent,now,()=>{throw Error('unexpected fetch')});
+ assert.deepEqual(r.links.map(x=>x.label),['Play product animation','Play ROVOR logo animation']);
+ assert.ok(r.links.every(x=>x.href.startsWith('/api/hud/tools/terminal-preview/')));
+ await assert.rejects(()=>privateReadTools.groundedFiles({source:'private_d1_artifact_index',query:'motion clip',view:'all',observed_at:now,items:rows},intent,now),/files_snapshot_unavailable/);
+});
