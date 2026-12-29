@@ -84,7 +84,8 @@ export async function artifactDocx(row,id,expected,presentation=null){
  const document=xmlHeader+'<w:document xmlns:w="'+w+'"><w:body>'+body+
   '<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1100" w:right="1100" w:bottom="1100" w:left="1100" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>';
  const bytes=zip([['[Content_Types].xml',ct],['_rels/.rels',rel],['word/document.xml',document],['word/styles.xml',styles],['word/_rels/document.xml.rels',stylesRel]]);
- return new Response(bytes,{headers:{'Content-Type':type,'Content-Disposition':'attachment; filename="rovor-'+id+'.docx"',
+ const filename=reviewed?'ROVOR-'+title.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')+'.docx':'rovor-'+id+'.docx';
+ return new Response(bytes,{headers:{'Content-Type':type,'Content-Disposition':'attachment; filename="'+filename+'"',
   'X-ROVOR-Output-SHA256':actual,'Cache-Control':'private, no-store','Vary':'Authorization, Cookie',
   'X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; sandbox",
   'Cross-Origin-Resource-Policy':'same-origin','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer',

@@ -1526,7 +1526,7 @@ test('Walter corrects the exact escalated public client intake once, then obtain
  const doc=await artifactDocx(row,correction,refs[0].sha256,refs[0]);assert(doc instanceof Response);
  const zip=Buffer.from(await doc.arrayBuffer()).toString('utf8');assert.match(zip,/Client intake and quote instructions/);assert.match(zip,/Independently reviewed by Walter/);assert.match(zip,/Change request/);assert(!zip.includes(refs[0].sha256));assert(!zip.includes(correction));assert.equal(doc.headers.get('X-ROVOR-Output-SHA256'),refs[0].sha256);
  const get=path=>handle(new Request(HUD+path,{headers:{Authorization:'Bearer '+reader}}),f.env,at+16);
- const actualFile=await get(refs[0].href);assert.equal(actualFile.status,200);assert.equal(actualFile.headers.get('X-ROVOR-Output-SHA256'),refs[0].sha256);
+ const actualFile=await get(refs[0].href);assert.equal(actualFile.status,200);assert.equal(actualFile.headers.get('X-ROVOR-Output-SHA256'),refs[0].sha256);assert.equal(actualFile.headers.get('Content-Disposition'),'attachment; filename="ROVOR-client-intake-and-quote-instructions.docx"');
  assert.equal((await get('/api/hud/workforce/artifact/'+id+'/'+d.prepare('SELECT output_sha256 FROM hud_cloud_workforce_jobs WHERE id=?').get(id).output_sha256+'/reviewed-docx')).status,409);
  assert.equal((await get('/api/hud/workforce/artifact/'+correction+'/'+'a'.repeat(64)+'/reviewed-docx')).status,409);
 
