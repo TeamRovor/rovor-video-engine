@@ -1,7 +1,7 @@
 (()=>{
 const frame=document.querySelector('iframe'),root=document.documentElement,vv=window.visualViewport;
 const employee='https://employees.rovordigital.com',type='rovor:employee-viewport:v1';
-const mobile=matchMedia('(max-width:880px)');
+const mobile=matchMedia('(max-width:880px), (min-width:881px) and (max-width:1024px) and (max-height:500px)');
 let raf=null,closed=0,width=0,keyboard=false;
 function sync(){
  raf=null;
@@ -25,6 +25,10 @@ function sync(){
 }
 const schedule=()=>{if(raf===null)raf=requestAnimationFrame(sync);};
 addEventListener('resize',schedule);addEventListener('focus',schedule);
+addEventListener('pageshow',()=>{
+ if(raf!==null){cancelAnimationFrame(raf);raf=null;}
+ schedule();
+});
 addEventListener('orientationchange',()=>{width=0;closed=0;keyboard=false;schedule();});
 vv?.addEventListener('resize',schedule);vv?.addEventListener('scroll',schedule);
 frame.addEventListener('load',schedule);

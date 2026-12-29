@@ -30,7 +30,10 @@ test('standalone app is scoped to employees, using existing brand icons and exac
  assert.match(html,/sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-popups allow-popups-to-escape-sandbox"/);
  assert.match(html,/header\{display:var\(--employee-header-display,flex\)/);
  assert.match(html,/@media\s*\(display-mode:standalone\)\{body>header\{display:none\}\}/);
- assert.match(html,/@media\(max-width:880px\)\{body>header\{display:none\}/);
+ const query='(max-width:880px), (min-width:881px) and (max-width:1024px) and (max-height:500px)';
+ assert.ok(html.includes('@media'+query+'{body>header{display:none}'));
+ assert.ok(script.includes("matchMedia('"+query+"')"));
+ assert.ok(read('dashboard/command-center/native-v8-9/chat-viewport.mjs').includes(query));
  assert.match(html,/<a href="\/">Customer site<\/a>/);
 });
 test('viewport bridge reports keyboard state without changing authentication or frame permissions',()=>{
@@ -58,6 +61,12 @@ test('viewport bridge reports keyboard state without changing authentication or 
  viewport.scale=1;viewport.height=844;viewport.offsetTop=0;vvEvents.resize();flush();
  assert.equal(props.get('--employee-header-display'),'flex');
  assert.equal(messages.at(-1).body.keyboard,false);
+ ctx.innerWidth=932;ctx.innerHeight=430;viewport.height=430;
+ events.orientationchange();flush();
+ assert.equal(props.get('--employee-height'),'430px');
+ viewport.height=202;events.pageshow();flush();
+ assert.equal(props.get('--employee-height'),'202px');
+ assert.equal(messages.at(-1).body.keyboard,true);
  mobile=false;events.resize();flush();
  assert(!props.has('--employee-header-display'));assert(!props.has('--employee-keyboard-inset'));
 });
