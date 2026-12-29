@@ -584,6 +584,8 @@ async function main(){
         alongside:priority.left>=stage.right&&priority.left>=actions.right&&priority.top<stage.bottom&&priority.right<=innerWidth};`);
     assert(placement.launch&&placement.ordered,'chat, STOP and shortcuts are separate usable surfaces');
     assert(mobile?placement.stacked:placement.alongside,'work panel stacks on phones and occupies its own column on desktop');
+    assert(await evaluate('return !document.querySelector(".ask-home-files")&&!document.querySelector(".rd-recent .rw-job-usage")&&!document.querySelector(".rw-secondary-apps details").open'),'home hides duplicated draft strip, raw model usage and optional tools');
+    assert(await evaluate('const d=document.querySelector(".rw-secondary-apps details");d.open=true;const visible=d.querySelector(".rw-app-grid").getClientRects().length>0;d.open=false;return visible;'),'additional tools remain reachable through a disclosure');
     assert.equal(await evaluate('return document.querySelectorAll(".rd-pulse button").length'),3);
     assert(await evaluate('const stage=document.querySelector(".rd-stage").getBoundingClientRect();return [...document.querySelectorAll(".rd-pulse button")].every(b=>{const r=b.getBoundingClientRect();return r.width>=64&&r.height>=44&&r.left>=stage.left-1&&r.right<=stage.right+1&&r.bottom<=stage.bottom+1})'),'all three live workload counters are visible within the dashboard');
     assert.equal(await evaluate('return document.querySelector(".rd-counter:last-child strong").textContent'),'1');
