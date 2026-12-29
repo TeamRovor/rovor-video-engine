@@ -1906,7 +1906,7 @@
     };
 
     // Recheck immediately when the owner returns to the open workspace.
-    const resumeVisibleChat=()=>{if(document.hidden){flushDraft();return;}if(reviewHost&&panel.dataset.open==='true'&&!busy){receiptPass=0;load({background:true});void refreshReviewShortcut();resumePendingReplies();}};
+    const resumeVisibleChat=()=>{if(document.hidden){flushDraft();return;}if(reviewHost&&panel.dataset.open==='true'&&!busy){log.querySelector('.rvc-continuity-live')?.dispatchEvent(new Event('rovor-continuity-open'));receiptPass=0;load({background:true});void refreshReviewShortcut();resumePendingReplies();}};
     window.addEventListener('focus',resumeVisibleChat);
     window.addEventListener('pageshow',resumeVisibleChat);
     document.addEventListener('visibilitychange',resumeVisibleChat);

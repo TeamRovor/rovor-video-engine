@@ -772,10 +772,10 @@ export function mountContinuityStatus(message,stored,visible=()=>true,fetcher=fe
  header.style.cssText='font-size:15px;letter-spacing:normal';line.style.cssText='margin:0;white-space:normal;overflow-wrap:anywhere;color:inherit';line.setAttribute('role','status');
  checked.style.cssText='color:#b8ccde;font-size:12px';check.type='button';check.className='rvc-copy';check.style.minHeight='44px';
  card.append(header,line,checked,check);message.insertBefore(card,stored);stored.open=false;
- let busy=false,lastRead=0;
+ let busy=false,lastAttempt=0;
  const active=()=>message.isConnected&&!doc.hidden&&visible();
  const read=async()=>{
-  if(busy||!active())return;busy=true;check.disabled=true;
+  if(busy||!active())return;busy=true;lastAttempt=clock();check.disabled=true;
   line.textContent='Checking current cloud evidence…';checked.textContent='';
   try{
    const response=await fetcher('/api/hud/workforce/continuity',{method:'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
@@ -790,13 +790,12 @@ export function mountContinuityStatus(message,stored,visible=()=>true,fetcher=fe
    }
    const note=make('small',result.note);note.style.cssText='display:block;margin-top:5px;color:#b8ccde';line.append(note);
    checked.textContent='Checked '+new Date(result.observedAt).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})+' · no model call';
-   lastRead=clock();
   }catch{if(active()){line.textContent='Current status could not be verified. The earlier reading is preserved below.';checked.textContent='';}}
   finally{busy=false;check.disabled=false;}
  };
- const resume=()=>{if(!message.isConnected){doc.removeEventListener('visibilitychange',resume);doc.defaultView?.removeEventListener('pageshow',resume);return;}if(active()&&(!lastRead||clock()-lastRead>=60000))void read();};
- doc.addEventListener('visibilitychange',resume);doc.defaultView?.addEventListener('pageshow',resume);
- card.addEventListener('rovor-continuity-open',resume);
+ // The existing chat-level open/focus handlers dispatch this only to the
+ // current card. Avoid accumulating document listeners on restored threads.
+ card.addEventListener('rovor-continuity-open',()=>{if(active()&&(!lastAttempt||clock()-lastAttempt>=60000))void read();});
  check.onclick=()=>void read();
  void read();return {refresh:read,card};
 }

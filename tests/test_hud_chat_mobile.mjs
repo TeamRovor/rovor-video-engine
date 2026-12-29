@@ -1844,11 +1844,11 @@ test('a restored Walter reading keeps the original and refreshes exactly one aut
  pending(Response.json(fixture));await new Promise(resolve=>setImmediate(resolve));
  assert.match(mounted.card.textContent,/6 hr 0 min/);assert.match(mounted.card.textContent,/6 independent approvals/);assert.match(mounted.card.textContent,/No assignment is confirmed running/);assert.match(mounted.card.textContent,/Contact alone does not prove productive work/);
  assert.match(mounted.card.textContent,/Checked .*no model call/);assert.doesNotMatch(mounted.card.textContent,/15 minutes/);assert.match(stored.textContent,/15 minutes/);
- handlers.get('visibilitychange')();assert.equal(calls.length,1,'recent evidence is not reread on immediate visibility changes');
+ mounted.card['rovor-continuity-open']();assert.equal(calls.length,1,'recent evidence is not reread on immediate visibility changes');
  const second=mounted.refresh();assert.equal(calls.length,2);pending(Response.json({...fixture,source:'untrusted'}));await second;
  assert.match(mounted.card.textContent,/Current status could not be verified/);assert.doesNotMatch(mounted.card.textContent,/6 independent approvals/);assert.match(stored.textContent,/15 minutes/);
  visible=false;await mounted.refresh();assert.equal(calls.length,2,'hidden chat makes no request');
- message.isConnected=false;handlers.get('visibilitychange')();assert.equal(handlers.has('visibilitychange'),false);
+ message.isConnected=false;mounted.card['rovor-continuity-open']();assert.equal(calls.length,2);assert.equal(handlers.size,0,'no document listeners accumulate across restored threads');
  assert.match(src,/latestContinuity=reviewHost\?history\.findLast/);
  assert.match(src,/stored\.append\(el\('summary',\{textContent:'Earlier status reading'\}\),inner\)/);
 });
