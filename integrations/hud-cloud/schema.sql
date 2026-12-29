@@ -1597,3 +1597,19 @@ CREATE TABLE IF NOT EXISTS hud_project_motion_portfolio_editions (
 );
 CREATE TRIGGER IF NOT EXISTS hud_motion_edition_immutable BEFORE UPDATE ON hud_project_motion_portfolio_editions BEGIN SELECT RAISE(ABORT,'motion_edition_immutable'); END;
 CREATE TRIGGER IF NOT EXISTS hud_motion_edition_retain BEFORE DELETE ON hud_project_motion_portfolio_editions BEGIN SELECT RAISE(ABORT,'motion_edition_immutable'); END;
+
+
+-- Deterministic replacement of a definitively failed approved artifact job.
+-- No rejected artifact, reviewer, or positive model receipt is invented.
+CREATE TABLE IF NOT EXISTS hud_project_failed_artifact_recoveries (
+ id TEXT PRIMARY KEY CHECK(length(id)=32 AND id NOT GLOB '*[^a-f0-9]*'),
+ task_id TEXT NOT NULL, task_revision TEXT NOT NULL, project_id TEXT NOT NULL, project_revision INTEGER NOT NULL,
+ series_approved_at INTEGER NOT NULL, failed_job_id TEXT NOT NULL REFERENCES hud_cloud_workforce_jobs(id),
+ recipe_version TEXT NOT NULL, source_commit TEXT NOT NULL CHECK(length(source_commit)=40),
+ artifact_type TEXT NOT NULL CHECK(artifact_type IN ('csv','html')),
+ title TEXT NOT NULL CHECK(length(title) BETWEEN 1 AND 180), content TEXT NOT NULL,
+ sha256 TEXT NOT NULL CHECK(length(sha256)=64), bytes INTEGER NOT NULL CHECK(bytes BETWEEN 1 AND 22000), saved_at INTEGER NOT NULL,
+ UNIQUE(task_id,task_revision,project_id,project_revision), FOREIGN KEY(project_id,project_revision) REFERENCES hud_project_revisions(id,revision)
+);
+CREATE TRIGGER IF NOT EXISTS hud_failed_artifact_recovery_immutable BEFORE UPDATE ON hud_project_failed_artifact_recoveries BEGIN SELECT RAISE(ABORT,'failed_artifact_recovery_immutable'); END;
+CREATE TRIGGER IF NOT EXISTS hud_failed_artifact_recovery_retain BEFORE DELETE ON hud_project_failed_artifact_recoveries BEGIN SELECT RAISE(ABORT,'failed_artifact_recovery_immutable'); END;

@@ -74,13 +74,17 @@ export async function listArtifacts(db,params,now=Date.now()){
    FROM hud_project_recovered_templates r WHERE r.saved_at>0 AND r.saved_at<=? AND r.bytes BETWEEN 1 AND 22000
     AND length(r.sha256)=64 AND r.sha256 NOT GLOB '*[^a-f0-9]*'
    UNION ALL
+   SELECT r.id,r.title,'ROVOR Recovery',r.saved_at,r.sha256,'not_recorded',r.bytes,'recovered_csv',NULL
+   FROM hud_project_failed_artifact_recoveries r WHERE r.artifact_type='csv' AND r.saved_at>0 AND r.saved_at<=? AND r.bytes BETWEEN 1 AND 22000
+    AND length(r.sha256)=64 AND r.sha256 NOT GLOB '*[^a-f0-9]*'
+   UNION ALL
    SELECT m.id,m.title,'ROVOR Studio',m.saved_at,m.sha256,'not_recorded',m.bytes,'portfolio_html',NULL
    FROM hud_project_motion_portfolio_editions m WHERE m.saved_at>0 AND m.saved_at<=? AND m.bytes BETWEEN 1000 AND ${MOTION_EDITION_LIMIT}
     AND length(m.sha256)=64 AND m.sha256 NOT GLOB '*[^0-9a-f]*')
    SELECT * FROM originals WHERE (?='' OR instr(lower(title),lower(?))>0 OR instr(lower(employee),lower(?))>0 OR instr(id,lower(?))>0)
    AND (? IS NULL OR ?='all' OR artifact_type IS NOT NULL OR human_review='passed' OR review_state='accepted' OR id||':'||output_sha256=?)
    AND (? IS NULL OR finished_at<? OR (finished_at=? AND id<?))
-   ORDER BY finished_at DESC,id DESC LIMIT ?`).bind(JSON.stringify(legacyAccepted),now,now,now,now,now,now,q,q,q,q,view,view,readyPortfolio?.job_id+':'+readyPortfolio?.sha256,at===null?null:+at,+at,+at,id,ARTIFACT_PAGE_SIZE+1).all()).results;
+   ORDER BY finished_at DESC,id DESC LIMIT ?`).bind(JSON.stringify(legacyAccepted),now,now,now,now,now,now,now,q,q,q,q,view,view,readyPortfolio?.job_id+':'+readyPortfolio?.sha256,at===null?null:+at,+at,+at,id,ARTIFACT_PAGE_SIZE+1).all()).results;
   if(!Array.isArray(rows)||rows.length>ARTIFACT_PAGE_SIZE+1||rows.some(r=>typeof r.id!=='string'||!ID.test(r.id)||typeof r.output_sha256!=='string'||!HASH.test(r.output_sha256)||
    typeof r.title!=='string'||!r.title.trim()||r.title.length>180||typeof r.employee!=='string'||!r.employee.trim()||r.employee.length>50||
    !Number.isSafeInteger(r.finished_at)||r.finished_at<=0||r.finished_at>now||!Number.isSafeInteger(r.bytes)||r.bytes<1||r.bytes>(r.artifact_type==='blender_archive'?2097152:r.artifact_type==='terminal_archive'?131072:r.artifact_type==='portfolio_html'?MOTION_EDITION_LIMIT:120000)||

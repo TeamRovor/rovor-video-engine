@@ -847,3 +847,41 @@ test('ready file filter uses only exact positive independent review and owner ac
  const r=await listArtifacts(s.env.DB,new URLSearchParams({view:'ready'}),NOW),names=r.body.items.map(x=>x.id).sort();assert.equal(r.status,200);assert.deepEqual(names,['gc-accepted','gc-owner-accepted']);const page=artifactPage(r.body,'',NOW,'ready');assert.equal(page.files.find(x=>x.id==='gc-accepted').status,'Independently reviewed');assert.equal(page.files.find(x=>x.id==='gc-owner-accepted').status,'Owner accepted');
  const all=await listArtifacts(s.env.DB,new URLSearchParams({view:'all'}),NOW);assert(all.body.items.some(x=>x.id==='gc-draft'));assert(all.body.items.some(x=>x.id==='gc-unproven'));assert(all.body.items.some(x=>x.id==='gc-stale-review'));assert(!all.body.items.some(x=>x.id==='gc-rejected-by-review'));assert.equal(d.prepare("SELECT count(*) n FROM hud_cloud_workforce_jobs WHERE id='gc-rejected-by-review'").get().n,1);
 });
+
+test('definitively failed approved campaign brief is recovered once as an actual private editable file, not a fabricated model or review receipt',async()=>{
+ const s=artifactObjectiveFixture(),taskId='rovor-creative-campaign-brief-20261228',project='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1';
+ const task=JSON.parse(readFileSync(new URL('../coordination/tasks.json',import.meta.url),'utf8')).tasks.find(t=>t.id===taskId);
+ const routing=JSON.parse(readFileSync(new URL('../coordination/work-routing.json',import.meta.url),'utf8')).tasks[taskId];
+ s.tasks.tasks.splice(0,1,{...task,updated_at:new Date(NOW-10).toISOString()});s.routing.tasks[taskId]=routing;
+ s.db.prepare("INSERT INTO hud_project_revisions(id,revision,request_id,title,objective,next_action,priority,stage,milestones,updated_at) VALUES(?,1,?,'Creative Production','Develop content','','high','active','[]',?)").run(project,project,NOW);
+ assert.equal((await maintainObjectiveWork(s.env,NOW,24,s.send)).queued,true);
+ const job=s.db.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE task_id=?').get(taskId);assert(job);const at=job.created_at+100;
+ const {maintainFailedArtifactRecovery,failedArtifactRecipe}=await import('../integrations/hud-cloud/failed-artifact-recovery.mjs');
+ const {maintainRecoveredTemplates,recoveredTemplateFile,projectRecoveredTemplates}=await import('../integrations/hud-cloud/recovered-templates.mjs');
+ assert.equal((await maintainFailedArtifactRecovery(s.env,at+1)).saved,false,'queued work is not recovery evidence');
+ // This is an offline fixture of a final invalid-receipt failure, not a positive model receipt.
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed',error_code='invalid_receipt',finished_at=? WHERE id=?").run(at+2,job.id);
+ s.db.prepare('UPDATE hud_cloud_workforce_control SET enabled=0 WHERE id=1').run();
+ assert.equal((await maintainRecoveredTemplates(s.env,at+3)).saved,false,'STOP blocks recovery');
+ s.db.prepare('UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1').run();
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET error_code='chat_upstream_failed' WHERE id=?").run(job.id);
+ assert.equal((await maintainFailedArtifactRecovery(s.env,at+4)).saved,false,'only definitive approved failure is admitted');
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET error_code='invalid_receipt' WHERE id=?").run(job.id);
+ assert.equal((await maintainRecoveredTemplates(s.env,at+5)).saved,true);
+ assert.equal((await maintainRecoveredTemplates(s.env,at+6)).saved,false);
+ const rows=await projectRecoveredTemplates(s.env.DB,project);assert.equal(rows.length,1);assert.equal(rows[0].title,'Creative campaign brief');
+ const response=await recoveredTemplateFile(s.env.DB,rows[0].id,rows[0].sha256);assert.equal(response.status,200);const content=await response.text();
+ assert.equal(content,failedArtifactRecipe(taskId).text);assert.equal(H(content),rows[0].sha256);assert.match(content,/category,decision_prompt,proposed_content,evidence,status/);
+ assert.equal(content.split('\r\n').filter(Boolean).length,11);assert.equal(content.split('\r\n').filter(l=>l.endsWith(',,,Pending')).length,10);
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage').get().n,0);
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_supervisor_reviews').get().n,0);
+ assert.equal(s.db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(job.id).state,'failed');
+ assert.throws(()=>s.db.prepare("UPDATE hud_project_failed_artifact_recoveries SET content='altered' WHERE id=?").run(rows[0].id),/failed_artifact_recovery_immutable/);
+ const indexed=await listArtifacts(s.env.DB,new URLSearchParams({q:'Creative campaign brief',view:'ready'}),at+7);assert.equal(indexed.status,200);assert.equal(indexed.body.items.length,1);assert.equal(indexed.body.items[0].artifact_type,'recovered_csv');
+ assert.equal(artifactPage(indexed.body,'Creative campaign brief',at+7,'ready').files[0].href,rows[0].href);
+ const packet=await projectDeliveryPacket(s.env.DB,project,1,at+7,false);assert.equal(packet.status,200);
+ const verified=verifyProjectPacket(Buffer.from(await packet.arrayBuffer()),{project:{id:project,revision:1},assignments:[],python_files:[],recovered_files:rows});assert.equal(verified.recovered_files,1);
+ const env={...s.env,HUD_READER_TOKEN:'r'.repeat(48),HUD_WRITER_TOKEN:'w'.repeat(48)},origin='https://rovor-hud-telemetry.rovordigital.workers.dev';
+ assert.equal((await handle(new Request(origin+rows[0].href),env,at+7)).status,401);
+ assert.equal(await (await handle(new Request(origin+rows[0].href,{headers:{Cookie:'rovor_hud_reader='+'r'.repeat(48)}}),env,at+7)).text(),content);
+});
