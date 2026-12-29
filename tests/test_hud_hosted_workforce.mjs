@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import {createHash} from 'node:crypto';
 import {handle} from '../integrations/hud-cloud/worker.mjs';
 import {intake,control,tick} from '../integrations/hud-cloud/approved-workforce.mjs';
-import {createWorker,readConfig,completionReceipt,completionReceiptProblem,providerRequest,employeeInferenceBudget} from '../integrations/hud-cloud/railway-worker.mjs';
+import {createWorker,readConfig,completionReceipt,completionReceiptProblem,providerRequest,employeeInferenceBudget,workerMainStalled,WORKER_STALL_MS} from '../integrations/hud-cloud/railway-worker.mjs';
 import {readHostedRateLimit,normalizeHostedRateLimit} from '../integrations/hud-cloud/hosted-rate-limit.mjs';
 const HUD='https://rovor-hud-telemetry.rovordigital.workers.dev',OMNI='http://omniroute.railway.internal:20128';
 const NOW=Date.parse('2026-12-22T07:55:00Z');
@@ -1615,4 +1615,15 @@ test('Walter continues Client Delivery from verified unused native evidence with
  assert.equal(row.anchor_job_id,source.id);assert.equal(j.employee,'Walter');assert.match(j.prompt,/Client change-control register/);assert.match(j.prompt,/change_request/);assert(!j.prompt.includes('PRIVATE CUSTOMER'));assert(!j.prompt.includes('PRIVATE LONG PROMPT'));assert(j.prompt.length<1200);
  assert.equal((await maintainObjectiveWork(f.env,NOW+11,24,send)).state,'queue_busy');
  assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_walter_continuations').get().n,1,'next work remains durable and cannot duplicate');
+});
+
+
+test('worker watchdog distinguishes a genuinely hung turn from normal idle, shutdown or bounded inference',()=>{
+ assert.equal(WORKER_STALL_MS,8*60000);
+ assert.equal(workerMainStalled(null,WORKER_STALL_MS+1),false,'a sleeping/idle loop is not stalled');
+ assert.equal(workerMainStalled(20,20+95000),false,'do not interrupt a bounded authorized inference');
+ assert.equal(workerMainStalled(20,20+WORKER_STALL_MS-1),false);
+ assert.equal(workerMainStalled(20,20+WORKER_STALL_MS),true);
+ assert.equal(workerMainStalled(20,20+WORKER_STALL_MS,true),false,'explicit shutdown must not trigger restart');
+ assert.equal(workerMainStalled(100,50),false,'invalid clock order');
 });
