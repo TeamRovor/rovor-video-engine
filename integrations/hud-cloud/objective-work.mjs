@@ -11,6 +11,7 @@ import {fetchCanonicalQueue,planApprovedJobs} from '../ghost-cloud/approved-feed
 import {bootstrapMode} from './hosted-bootstrap.mjs';
 import {nativePythonPrompt,PYTHON_KINDS,BUSINESS_LANDING_JOB,activeNativeRequestsSql,isStaticNativePythonJob} from './native-python-tools.mjs';
 import {readNativePython,pythonDemand} from './native-python.mjs';
+import {isVisualStudy,visualStudyAdmissionSql,visualStudyChangedSql,visualStudyCandidate,visualStudyQueueGuard,revalidateVisualStudy} from './creative-study-opportunities.mjs';
 import {isWalterContinuation,openMilestoneSql,walterContinuationAdmissionSql,walterContinuationChangedSql,walterContinuationCandidate,walterContinuationQueueGuard,revalidateWalterContinuation} from './walter-continuation.mjs';
 const PROJECT='a8c81b20-2dd6-4cf6-a839-881339d22901',CLIENT_PROJECT='1cefd927-4346-4b7e-8fe0-0c84b77a51a1',CREATIVE_PROJECT='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1';
 const projectOf=route=>route.project===undefined||route.project==='business'?PROJECT:route.project==='client_delivery'?CLIENT_PROJECT:route.project==='creative_delivery'?CREATIVE_PROJECT:null;
@@ -124,6 +125,7 @@ export const objectiveAdmissionSql=(id,now,release=null)=>`(NOT ${objectiveJobSq
  JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at=a.series_approved_at AND z.approved_at<=${Number.isSafeInteger(now)?now:0} AND z.expires_at>${Number.isSafeInteger(now)?now:0}
  WHERE a.job_id=${id} AND (${release===null?'1':SHA.test(release||'')?"a.validated_release_sha='"+release+"'":'0'}) AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id)
  AND ${walterContinuationAdmissionSql('a')}
+ AND ${visualStudyAdmissionSql('a')}
  AND ${objectiveDependencyAdmissionSql('a')}
  AND (j.id NOT LIKE 'gc-native-python-%' OR EXISTS(SELECT 1 FROM hud_native_python_requests n
  WHERE n.job_id=j.id AND n.project_id=a.project_id AND n.project_revision=a.project_revision
@@ -163,7 +165,7 @@ export async function maintainObjectiveWork(env,now=Date.now(),backgroundLimit=H
   if(!SHA.test(commit||''))return done('source_unavailable');
   let current,verified;
   try{const {tasks,routing}=await fetchCanonicalQueue(commit,send);verified=await verifiedNativeObjectives(env,tasks,routing,commit,now);current=await objectiveCandidates(tasks,routing,commit,z.approved_at,now,verified);}catch{return done('source_unavailable');}
-  const same=isWalterContinuation(pending.task_id)?await revalidateWalterContinuation(db,pending,verified):current.some(c=>c.job.id===pending.job_id&&c.canonical_job_id===pending.canonical_job_id&&c.job.task_id===pending.task_id&&c.revision===pending.task_revision);
+  const same=isVisualStudy(pending.task_id)?await revalidateVisualStudy(env,pending,now):isWalterContinuation(pending.task_id)?await revalidateWalterContinuation(db,pending,verified):current.some(c=>c.job.id===pending.job_id&&c.canonical_job_id===pending.canonical_job_id&&c.job.task_id===pending.task_id&&c.revision===pending.task_revision);
   if(same){
    await db.prepare(`UPDATE hud_project_objective_assignments SET validated_release_sha=? WHERE job_id=? AND validated_release_sha=?
     AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j WHERE j.id=hud_project_objective_assignments.job_id AND j.state='queued' AND j.started_at IS NULL)`).bind(commit,pending.job_id,pending.validated_release_sha).run();
@@ -190,7 +192,7 @@ export async function maintainObjectiveWork(env,now=Date.now(),backgroundLimit=H
  if([...projects.values()].every(x=>x.links.n>=12))return done('project_link_capacity');
  if(!SHA.test(commit||''))return done('source_unavailable');
  const last=await db.prepare('SELECT result_state,observed_at FROM hud_project_objective_clock WHERE id=1 AND source_commit=? AND series_approved_at=?').bind(commit,z.approved_at).first();
- if(['no_fresh_approved_objective','already_attempted'].includes(last?.result_state)&&!await db.prepare(`SELECT 1 WHERE EXISTS(SELECT 1 FROM hud_native_python_effective_attempts x JOIN hud_native_python_requests n ON n.id=x.id JOIN hud_project_objective_assignments a ON a.job_id=n.job_id WHERE x.state='complete' AND x.finished_at>=?) OR EXISTS(SELECT 1 FROM hud_project_recovered_templates r WHERE r.saved_at>=?) OR ${walterContinuationChangedSql}`).bind(last.observed_at,last.observed_at,last.observed_at,last.observed_at,last.observed_at).first())return record(db,now,last.result_state,false,commit,z.approved_at);
+ if(['no_fresh_approved_objective','already_attempted'].includes(last?.result_state)&&!await db.prepare(`SELECT 1 WHERE EXISTS(SELECT 1 FROM hud_native_python_effective_attempts x JOIN hud_native_python_requests n ON n.id=x.id JOIN hud_project_objective_assignments a ON a.job_id=n.job_id WHERE x.state='complete' AND x.finished_at>=?) OR EXISTS(SELECT 1 FROM hud_project_recovered_templates r WHERE r.saved_at>=?) OR ${walterContinuationChangedSql} OR ${visualStudyChangedSql}`).bind(last.observed_at,last.observed_at,last.observed_at,last.observed_at,last.observed_at,last.observed_at).first())return record(db,now,last.result_state,false,commit,z.approved_at);
  let candidates,verified;
  const started=Date.now();
  try{const {tasks,routing}=await fetchCanonicalQueue(commit,send);verified=await verifiedNativeObjectives(env,tasks,routing,commit,now);candidates=await objectiveCandidates(tasks,routing,commit,z.approved_at,now,verified);}catch{return done('source_unavailable');}
@@ -213,6 +215,7 @@ export async function maintainObjectiveWork(env,now=Date.now(),backgroundLimit=H
   if(!unavailable&&!await db.prepare("SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain') LIMIT 1").first()&&!await pythonDemand(db,at,true)){
    const c=await walterContinuationCandidate(env,projects,candidates,verified,z,commit,at);
    if(c)yield c;
+   else {const study=await visualStudyCandidate(env,projects,z,commit,at);if(study)yield study;}
   }
  }
  for await(const c of ordered()){
@@ -239,7 +242,7 @@ export async function maintainObjectiveWork(env,now=Date.now(),backgroundLimit=H
   // Leave the final project file slot for a direct owner request. Other
   // valid objectives may still run, but do not consume a reserved file slot.
   if(c.artifact_type&&(links.n>=11||!await db.prepare('SELECT 1 WHERE '+artifactReady(at,isStaticNativePythonJob(j))).first())){unavailable=true;continue;}
-  const continuationGuard=c.continuation?walterContinuationQueueGuard(c,project,p.revision,z):null;
+  const continuationGuard=c.continuation?walterContinuationQueueGuard(c,project,p.revision,z):c.visualStudy?visualStudyQueueGuard(c,project,p.revision,z):null;
   const put=db.prepare(`INSERT OR IGNORE INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review)
    SELECT ?,?,?,?,?,?,?,?,?,'queued','not_recorded'
    WHERE EXISTS(SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1)
@@ -265,6 +268,7 @@ export async function maintainObjectiveWork(env,now=Date.now(),backgroundLimit=H
   if(c.dependencies?.length)writes.push(db.prepare(`INSERT INTO hud_project_objective_dependency_receipts(job_id,evidence) SELECT ?,? WHERE changes()=1`).bind(j.id,JSON.stringify(c.dependencies)));
   if(c.continuation)writes.push(db.prepare(`INSERT INTO hud_walter_continuations(job_id,project_id,project_revision,series_approved_at,anchor_job_id,artifact_sha256,reviewer_id,review_sha256,memory_refs,memory_checked_at,queued_at) SELECT ?,?,?,?,?,?,?,?,?,?,? WHERE changes()=1`)
    .bind(j.id,project,p.revision,z.approved_at,c.continuation.anchor_job_id,c.continuation.artifact_sha256,c.continuation.reviewer_id,c.continuation.review_sha256,c.continuation.memory_refs,c.continuation.memory_checked_at,at));
+  if(c.visualStudy){const v=c.visualStudy;writes.push(db.prepare(`INSERT INTO hud_project_visual_studies(job_id,project_id,project_revision,series_approved_at,source_job_id,source_sha256,reviewer_id,review_sha256,verdict,design_key,queued_at) SELECT ?,?,?,?,?,?,?,?,?,?,? WHERE changes()=1`).bind(j.id,project,p.revision,z.approved_at,v.source_job_id,v.source_sha256,v.reviewer_id,v.review_sha256,v.verdict,v.design_key,at));}
   const rows=await db.batch(writes);
   if(rows[0]?.meta?.changes!==1)return done('admission_changed');
   if(rows.slice(1).some(r=>r?.meta?.changes!==1))throw Error('objective_receipt_unconfirmed');
