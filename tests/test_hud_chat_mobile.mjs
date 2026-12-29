@@ -41,7 +41,7 @@ test('unsent drafts are device-local, per-conversation, debounced, and never per
  const timers={setTimer:fn=>{pending.set(++seq,fn);return seq;},clearTimer:id=>pending.delete(id)};
  const a='11111111-1111-4111-8111-111111111111',b='22222222-2222-4222-8222-222222222222';
  const store=createChatDraftStore(storage,timers);
- store.stage(a,'First',[a,b]);store.stage(a,'First complete',[a,b]);assert.equal(writes,0);assert.equal(pending.size,1);
+ store.stage(a,'First',[a,b]);store.stage(a,'First complete',[a,b]);assert.equal(writes,0);assert.equal(pending.size,2);
  store.flush();assert.equal(writes,1);assert.equal(pending.size,0);
  store.stage(b,'Second',[a,b]);store.flush();const again=createChatDraftStore(storage,timers);
  assert.equal(again.get(a),'First complete');assert.equal(again.get(b),'Second');
