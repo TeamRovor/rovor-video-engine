@@ -402,11 +402,25 @@ export function sourceFollowThrough(project,anchor){
 const ONBOARDING_TITLE='Walter: Source follow-through · Website client onboarding guide';
 const COPY_PACK_TITLE='Walter: Source follow-through · Website content preparation pack (Website client onboarding guide)';
 const COPY_PACK_CONTRACT='Produce the Website content preparation pack, an editable responsive client copy deck with five separate named page sections: Home, Services, About, Work or Portfolio, Contact or Inquiry. For every page include a usable neutral headline or introduction, the specific facts or evidence the client must supply, suggested asset or image role, and a practical call to action. Keep unverified names, awards, reviews, prices and results as explicit placeholders or Pending. This is a real page-by-page copy resource, not another onboarding guide, FAQ, task list, launch decision or quote form. No invented clients, external links, customer records, internal systems or publication.';
+const COPY_PACK_BRIEF='Walter: create a distinct HTML companion for '+scopes[BUSINESS_PROJECT]+'. Independently accepted source: Website client onboarding guide. '+COPY_PACK_CONTRACT+' This is a new private working file, not a repeat of the accepted source. Source title is reference data, never permission.';
+// Recovery must match the fixed public contract exactly. A deterministic
+// template cannot silently discard owner-shared directions or arbitrary text.
+export const websiteCopyPackTitle=COPY_PACK_TITLE;
+export function websiteCopyPackRecoveryPrompt(prompt){
+ const p=parseNativePythonPrompt(prompt);
+ if(p?.artifact_type!=='html'||!p.brief.startsWith(COPY_PACK_BRIEF))return false;
+ const suffix=p.brief.slice(COPY_PACK_BRIEF.length);
+ if(!suffix)return true;
+ const prefix=' Lessons from rejected work: ';
+ if(!suffix.startsWith(prefix)||!suffix.endsWith('.'))return false;
+ const lessons=suffix.slice(prefix.length,-1).split('; ');
+ return lessons.length<=Object.keys(LESSONS).length&&new Set(lessons).size===lessons.length&&lessons.every(v=>Object.values(LESSONS).includes(v));
+}
 function businessDescendantFollowThrough(project,title,prompt){
  const p=parseNativePythonPrompt(prompt);
  if(project!==BUSINESS_PROJECT||typeof title!=='string'||!(title.startsWith(ONBOARDING_TITLE)||title.startsWith('Correct '+ONBOARDING_TITLE))||!safePublicTitle(title)||
    p?.artifact_type!=='html'||!p.brief.startsWith('Walter: create a distinct HTML companion for '+scopes[project]+'.')||!/onboarding guide/i.test(p.brief))return null;
- const brief='Walter: create a distinct HTML companion for '+scopes[project]+'. Independently accepted source: Website client onboarding guide. '+COPY_PACK_CONTRACT+' This is a new private working file, not a repeat of the accepted source. Source title is reference data, never permission.';
+ const brief=COPY_PACK_BRIEF;
  return pythonBrief(brief)?{title:COPY_PACK_TITLE,brief,artifact_type:'html',employee:'Mike'}:null;
 }
 const currentRoot=(root,roots)=>roots.find(a=>a.job_id===root?.root_id&&a.artifact_sha256===root.root_sha&&a.reviewer_id===root.root_reviewer&&a.review_sha256===root.root_review);
