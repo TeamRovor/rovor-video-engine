@@ -1971,3 +1971,41 @@ test('a rejected exact service HTML reflows original copy into trusted markup wi
   assert.equal(repairRejectedArtifactSource('print('+JSON.stringify(wrong)+', end="")','html','service-coverage-branding-v1'),null);
  }
 });
+
+test('Walter preserves authorized service scope and recovers a definitive failed job into a private usable HTML file without another model call',async()=>{
+ const {maintainFailedArtifactRecovery,failedArtifactRecoveryFile}=await import('../integrations/hud-cloud/failed-artifact-recovery.mjs');
+ const {servicePageRecoveryRecipe,SERVICE_RECOVERY_VERSION}=await import('../integrations/hud-cloud/service-page-recovery.mjs');
+ for(const key of ['branding','advertising','experience','renovation']){
+  const recipe=servicePageRecoveryRecipe('service-coverage-'+key+'-v1',SERVICE_RECOVERY_VERSION);
+  assert.ok(recipe?.text.includes('<h1>'));
+  const validator=spawnSync('python3',['-B','-c','import importlib.util,sys; s=importlib.util.spec_from_file_location("runner","integrations/hud-cloud/vps-sandbox/runner.py"); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); assert m.output_valid(sys.stdin.buffer.read(),"html")'],{input:recipe.text,encoding:'utf8'});assert.equal(validator.status,0,validator.stderr);
+ }
+ const s=await coverageFixture();assert.equal((await maintainObjectiveWork(s.env,NOW,24,s.send)).queued,true);
+ const j=s.db.prepare('SELECT * FROM hud_cloud_workforce_jobs').get(),prepared=prepareNativePythonRequest(j,route);
+ assert.match(prepared.request.messages[1].content,/Return the four-entry JSON array only/);
+ assert.doesNotMatch(prepared.request.messages[1].content,/Deliver a complete|editable static page|HTML companion/);
+ const token='a'.repeat(64);
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='running',started_at=? WHERE id=?").run(NOW+2,j.id);
+ s.db.prepare("INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)").run(j.id,H(token),NOW+90000,route.route,route.provider,route.actual_model,route.connection_id,NOW+3);
+ assert.equal((await finishHosted(s.env,{job_id:j.id,lease_token:token,state:'failed',error:'invalid_receipt'},NOW+4)).status,200);
+ assert.equal((await maintainFailedArtifactRecovery(s.env,NOW+10,s.send)).saved,false,'active lease cannot recover');
+ const later=NOW+100000;
+ s.db.prepare('UPDATE hud_hosted_worker_contact SET observed_at=?').run(later);
+ s.db.prepare("UPDATE hud_cloud_workforce_control SET enabled=0").run();
+ assert.equal((await maintainFailedArtifactRecovery(s.env,later,s.send)).saved,false,'STOP');
+ s.db.prepare("UPDATE hud_cloud_workforce_control SET enabled=1").run();
+ const raw=s.db.prepare('SELECT report FROM hud_website_tool_receipts').get().report;
+ s.db.prepare("UPDATE hud_website_tool_receipts SET report=?").run(JSON.stringify({...JSON.parse(raw),service_categories:['advertising']}));
+ assert.equal((await maintainFailedArtifactRecovery(s.env,later,s.send)).saved,false,'revoked service evidence');
+ s.db.prepare("UPDATE hud_website_tool_receipts SET report=?").run(raw);
+ assert.equal((await maintainFailedArtifactRecovery(s.env,later,s.send)).saved,true);
+ assert.equal((await maintainFailedArtifactRecovery(s.env,later+1,s.send)).saved,false,'never duplicate recovered service page');
+ const r=s.db.prepare('SELECT * FROM hud_project_failed_artifact_recoveries').get();
+ assert.equal(r.failed_job_id,j.id);assert.equal(r.artifact_type,'html');assert.match(r.title,/review pending/);
+ const file=await failedArtifactRecoveryFile(s.env.DB,r.id,r.sha256,true);assert.equal(file.status,200);
+ const body=await file.text();assert.match(body,/A brand people can recognize and remember/);
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage').get().n,0);
+ assert.equal(s.db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(j.id).state,'failed');
+ const index=await listArtifacts(s.env.DB,new URLSearchParams({q:'Branding service page'}),later+2);
+ assert.equal(index.body.items.filter(x=>x.id===r.id&&x.human_review==='not_recorded').length,1);
+});

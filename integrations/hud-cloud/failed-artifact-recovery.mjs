@@ -1,3 +1,4 @@
+import {maintainServicePageRecovery,servicePageRecoveryRecipe} from './service-page-recovery.mjs';
 import {visualRecoveryRecipe,maintainVisualStudyRecovery} from './visual-study-recovery.mjs';
 import {CREATIVE_DELIVERY_HTML} from './creative-delivery-template.mjs';
 import {CLIENT_SCOPE_HTML} from './client-scope-template.mjs';
@@ -94,6 +95,7 @@ const acceptanceChecks=[
  ]
 ];
 export function failedArtifactRecipe(taskId,version=VERSION){
+ const service=servicePageRecoveryRecipe(taskId,version);if(service)return service;
  const visual=visualRecoveryRecipe(taskId,version);if(visual)return visual;
  if(version===STUDIO_VERSION&&taskId===STUDIO_TASK)return {title:'Original studio service page · review pending',artifact_type:'html',text:STUDIO_SERVICE_PAGE_HTML,recipe_version:STUDIO_VERSION};
  if(version===COPY_PACK_VERSION&&isWalterContinuation(taskId))return {title:'Website content preparation pack',artifact_type:'html',text:WEBSITE_CONTENT_PACK_HTML,recipe_version:COPY_PACK_VERSION};
@@ -273,6 +275,8 @@ export async function maintainFailedArtifactRecovery(env,now=Date.now(),send=fet
  if(studio.state!=='no_recovery_due')return studio;
  const copy=await maintainCopyPackRecovery(env,now,send);
  if(copy.state!=='no_recovery_due')return copy;
+ const service=await maintainServicePageRecovery(env,now);
+ if(service.state!=='no_recovery_due')return service;
  return maintainVisualStudyRecovery(env,now);
 }
 export async function failedArtifactRecoveryFile(db,id,sha,preview=false){
