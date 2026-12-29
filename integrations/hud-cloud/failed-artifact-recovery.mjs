@@ -1,8 +1,10 @@
+import {CREATIVE_DELIVERY_HTML} from './creative-delivery-template.mjs';
 import {bootstrapMode} from './hosted-bootstrap.mjs';
 import {nativePythonPrompt} from './native-python-tools.mjs';
 // Fixed, public, already-approved creative objective. This does not retry
 // inference or turn a failed model receipt into a successful model receipt.
 const TASK='rovor-creative-campaign-brief-20261228',PROJECT='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1',VERSION='v1';
+const PAGE_TASK='rovor-creative-delivery-interface-20261228',PAGE_PROMPT="Create a standalone responsive HTML preview for communicating creative project delivery status. Include neutral editable sections for scope, assigned next milestones, deliverable files, feedback, and delivery readiness; use blank or Pending placeholders and restrained accessible layout. No fake customer, progress, links, forms, scripts, external resources, publication or actual source deployment. Produce actual HTML file, not code explanation.";
 const PROMPT="Build a reusable creative campaign brief CSV with category, decision_prompt, proposed_content, evidence, status. Include audience, objective, video concept, 2D animation use, 3D visualization use, message, call to action, channels, creative assets, and measurement. Prompts must be useful; leave customer data, claims, decisions and approved budgets blank. No outreach, publication or external links.";
 const ID=/^[a-f0-9]{32}$/,SHA=/^[a-f0-9]{64}$/,COMMIT=/^[a-f0-9]{40}$/;
 const enc=new TextEncoder(),hash=async text=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(text))),b=>b.toString(16).padStart(2,'0')).join('');
@@ -20,6 +22,7 @@ const decisions=[
  ['Measurement','Which metrics, baseline, measurement window and source will establish the campaign outcome?']
 ];
 export function failedArtifactRecipe(taskId){
+ if(taskId===PAGE_TASK)return {title:'Creative delivery status page',artifact_type:'html',text:CREATIVE_DELIVERY_HTML,recipe_version:VERSION};
  if(taskId!==TASK)return null;
  return {title:'Creative campaign brief',artifact_type:'csv',text:csv([['category','decision_prompt','proposed_content','evidence','status'],...decisions.map(([category,question])=>[category,question,'','','Pending'])]),recipe_version:VERSION};
 }
@@ -29,9 +32,9 @@ const candidate=`SELECT oa.task_id,oa.task_revision,oa.project_id,oa.project_rev
  JOIN hud_project_assignment_links l ON l.project_id=oa.project_id AND l.job_id=j.id
  JOIN hud_project_revisions p ON p.id=oa.project_id AND p.revision=oa.project_revision AND p.stage='active'
  JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at=oa.series_approved_at
- JOIN hud_native_python_requests n ON n.job_id=j.id AND n.project_id=oa.project_id AND n.project_revision=oa.project_revision AND n.series_approved_at=oa.series_approved_at AND n.artifact_type='csv' AND n.employee='Saul'
+ JOIN hud_native_python_requests n ON n.job_id=j.id AND n.project_id=oa.project_id AND n.project_revision=oa.project_revision AND n.series_approved_at=oa.series_approved_at AND n.artifact_type=? AND n.employee=?
  WHERE oa.task_id=? AND oa.task_revision='v2' AND oa.project_id=? AND oa.objective='develop-content-engine'
- AND j.id=? AND j.employee='Saul' AND j.kind='plan' AND j.prompt=? AND j.state='failed' AND j.error_code='invalid_receipt'
+ AND j.id=? AND j.employee=? AND j.kind='plan' AND j.prompt=? AND j.state='failed' AND j.error_code='invalid_receipt'
  AND j.output IS NULL AND j.output_sha256 IS NULL AND j.human_review='not_recorded' AND j.finished_at BETWEEN n.created_at AND ?
  AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id)
  AND z.approved_at<=? AND z.expires_at>?
@@ -50,25 +53,28 @@ const candidate=`SELECT oa.task_id,oa.task_revision,oa.project_id,oa.project_rev
 export async function maintainFailedArtifactRecovery(env,now=Date.now()){
  const db=env.DB,commit=env.ROVOR_HUD_RELEASE_SHA;
  if(!Number.isSafeInteger(now)||now<=0||!COMMIT.test(commit||'')||!await bootstrapMode(db))return {state:'unavailable',saved:false};
- if(await db.prepare('SELECT 1 FROM hud_project_failed_artifact_recoveries WHERE task_id=? AND task_revision=\'v2\' AND project_id=?').bind(TASK,PROJECT).first())return {state:'no_recovery_due',saved:false};
- const jobId='gc-native-python-'+(await hash(JSON.stringify([TASK,'v2','csv',PROJECT]))).slice(0,32);
- const params=[TASK,PROJECT,jobId,nativePythonPrompt('csv',PROMPT),now,now,now,now-120000,now,now];
- const row=await db.prepare(candidate).bind(...params).first();if(!row)return {state:'no_recovery_due',saved:false};
- const recipe=failedArtifactRecipe(TASK),sha=await hash(recipe.text),bytes=enc.encode(recipe.text).length;
- const id=(await hash(JSON.stringify([TASK,row.task_revision,PROJECT,row.project_revision,row.failed_job_id,VERSION]))).slice(0,32);
- const result=await db.prepare(`INSERT OR IGNORE INTO hud_project_failed_artifact_recoveries(id,task_id,task_revision,project_id,project_revision,series_approved_at,failed_job_id,recipe_version,source_commit,artifact_type,title,content,sha256,bytes,saved_at)
- SELECT ?,g.task_id,g.task_revision,g.project_id,g.project_revision,g.series_approved_at,g.failed_job_id,?,?,?,?,?,?,?,? FROM (${candidate}) g WHERE g.failed_job_id=? AND g.project_revision=? AND g.series_approved_at=?`)
- .bind(id,VERSION,commit,recipe.artifact_type,recipe.title,recipe.text,sha,bytes,now,...params,row.failed_job_id,row.project_revision,row.series_approved_at).run();
- return {state:result.meta?.changes===1?'recovered':'unchanged',saved:result.meta?.changes===1};
+ for(const [task,artifactType,employee,prompt] of [[PAGE_TASK,'html','Mike',PAGE_PROMPT],[TASK,'csv','Saul',PROMPT]]){
+  if(await db.prepare('SELECT 1 FROM hud_project_failed_artifact_recoveries WHERE task_id=? AND task_revision=\'v2\' AND project_id=?').bind(task,PROJECT).first())continue;
+  const jobId='gc-native-python-'+(await hash(JSON.stringify([task,'v2',artifactType,PROJECT]))).slice(0,32);
+  const params=[artifactType,employee,task,PROJECT,jobId,employee,nativePythonPrompt(artifactType,prompt),now,now,now,now-120000,now,now];
+  const row=await db.prepare(candidate).bind(...params).first();if(!row)continue;
+  const recipe=failedArtifactRecipe(task),sha=await hash(recipe.text),bytes=enc.encode(recipe.text).length;
+  const id=(await hash(JSON.stringify([task,row.task_revision,PROJECT,row.project_revision,row.failed_job_id,VERSION]))).slice(0,32);
+  const result=await db.prepare(`INSERT OR IGNORE INTO hud_project_failed_artifact_recoveries(id,task_id,task_revision,project_id,project_revision,series_approved_at,failed_job_id,recipe_version,source_commit,artifact_type,title,content,sha256,bytes,saved_at)
+   SELECT ?,g.task_id,g.task_revision,g.project_id,g.project_revision,g.series_approved_at,g.failed_job_id,?,?,?,?,?,?,?,? FROM (${candidate}) g WHERE g.failed_job_id=? AND g.project_revision=? AND g.series_approved_at=?`)
+   .bind(id,VERSION,commit,recipe.artifact_type,recipe.title,recipe.text,sha,bytes,now,...params,row.failed_job_id,row.project_revision,row.series_approved_at).run();
+  return {state:result.meta?.changes===1?'recovered':'unchanged',saved:result.meta?.changes===1};
+ }
+ return {state:'no_recovery_due',saved:false};
 }
-export async function failedArtifactRecoveryFile(db,id,sha){
+export async function failedArtifactRecoveryFile(db,id,sha,preview=false){
  if(!ID.test(id||'')||!SHA.test(sha||''))return null;
  const row=await db.prepare('SELECT task_id,recipe_version,artifact_type,title,content,bytes,sha256 FROM hud_project_failed_artifact_recoveries WHERE id=? AND sha256=?').bind(id,sha).first();
  const recipe=row&&row.recipe_version===VERSION&&failedArtifactRecipe(row.task_id);
- if(!recipe||row.artifact_type!==recipe.artifact_type||row.content!==recipe.text||row.title!==recipe.title||enc.encode(row.content).length!==row.bytes||await hash(row.content)!==sha)return null;
- return new Response(row.content,{headers:{'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="rovor-recovered-'+id.slice(0,8)+'.csv"','X-ROVOR-Artifact-SHA256':sha,'Cache-Control':'private, no-store','Vary':'Authorization, Cookie','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; sandbox",'Cross-Origin-Resource-Policy':'same-origin','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex, nofollow, noarchive'}});
+ if(!recipe||preview&&recipe.artifact_type!=='html'||row.artifact_type!==recipe.artifact_type||row.content!==recipe.text||row.title!==recipe.title||enc.encode(row.content).length!==row.bytes||await hash(row.content)!==sha)return null;
+ return new Response(row.content,{headers:{'Content-Type':'text/'+recipe.artifact_type+'; charset=utf-8','Content-Disposition':(preview?'inline':'attachment')+'; filename="rovor-recovered-'+id.slice(0,8)+'.'+recipe.artifact_type+'"','X-ROVOR-Artifact-SHA256':sha,'Cache-Control':'private, no-store','Vary':'Authorization, Cookie','X-Content-Type-Options':'nosniff','Content-Security-Policy':preview?"default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'; sandbox":"default-src 'none'; sandbox",...(preview?{'X-Frame-Options':'DENY','Cross-Origin-Opener-Policy':'same-origin'}:{}),'Cross-Origin-Resource-Policy':'same-origin','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex, nofollow, noarchive'}});
 }
 export async function projectFailedArtifactRecoveries(db,project){
- const rows=(await db.prepare('SELECT id,title,sha256,bytes,saved_at,task_id,recipe_version FROM hud_project_failed_artifact_recoveries WHERE project_id=? AND artifact_type=\'csv\' ORDER BY saved_at DESC,id DESC LIMIT 8').bind(project).all()).results||[];
- return rows.filter(r=>r.task_id===TASK&&r.recipe_version===VERSION&&ID.test(r.id||'')&&SHA.test(r.sha256||'')&&Number.isSafeInteger(r.bytes)&&r.bytes>0&&r.bytes<=22000&&r.title===failedArtifactRecipe(r.task_id).title).map(r=>({...r,href:'/api/hud/tools/recovered-file/'+r.id+'/'+r.sha256}));
+ const rows=(await db.prepare('SELECT id,title,sha256,bytes,saved_at,task_id,recipe_version,artifact_type FROM hud_project_failed_artifact_recoveries WHERE project_id=? ORDER BY saved_at DESC,id DESC LIMIT 8').bind(project).all()).results||[];
+ return rows.filter(r=>[TASK,PAGE_TASK].includes(r.task_id)&&r.recipe_version===VERSION&&r.artifact_type===failedArtifactRecipe(r.task_id).artifact_type&&ID.test(r.id||'')&&SHA.test(r.sha256||'')&&Number.isSafeInteger(r.bytes)&&r.bytes>0&&r.bytes<=22000&&r.title===failedArtifactRecipe(r.task_id).title).map(({artifact_type,...r})=>({...r,...(artifact_type==='html'?{artifact_type}:{}),href:'/api/hud/tools/recovered-file/'+r.id+'/'+r.sha256}));
 }

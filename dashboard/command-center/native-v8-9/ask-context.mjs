@@ -62,7 +62,7 @@ export function referentialFollowup(value){
 }
 export function privateFollowupIntent(value,history){
  if(!Array.isArray(history))return null;
- const last=history.at(-1),ref=last?.local_kind==='files'&&last.outcome==='local_read'?last.local_reference:null;
+ const last=history.at(-1),ref=['files','overview'].includes(last?.local_kind)&&last.outcome==='local_read'&&last.local_reference?.kind==='files'?last.local_reference:null;
  if(ref?.kind==='files'&&Array.isArray(ref.items)&&ref.items.length>=1&&ref.items.length<=5){
   const q=String(value||'').trim().replace(/^(?:please\s+|(?:can|could|would) you\s+(?:please\s+)?)/i,'').replace(/[.!?]+$/,'').trim();
   const m=/^(?:(?:open|show(?: me)?|read|download|retrieve|give me|preview)\s+)?(?:the )?(first|second|third|fourth|fifth|last|latest|[1-5])(?:\s+(?:one|file|result|deliverable|archive))?$/i.exec(q);
@@ -366,7 +366,7 @@ export function mountOwnerStatusCards(host,reading,unavailable,links){
       const raw=String(reading||'');
       const stopped=/STOP is active|Workforce dispatch is stopped/i.test(raw),unknown=/Worker contact is unverified|workforce reading.*(?:unavailable|not verify)/i.test(raw),idle=/No employee assignment is running or queued|No (?:employee )?assignments? (?:are |is )?(?:running|active)\b/i.test(raw),waiting=/No employee assignment is running\. \d+ waiting|\b\d+ waiting for pickup/i.test(raw),active=/\b[1-9]\d* assignments? (?:is|are) running or awaiting confirmation|\b[1-9]\d* running or uncertain/i.test(raw);
       if(stopped)row('work','Workforce','Paused · STOP is active');else if(unknown||unavailable)row('work','Workforce','Current status not confirmed');else if(waiting)row('work','Workforce','Waiting for pickup');else if(idle)row('work','Workforce','Idle · no assignments running');else if(active)row('work','Workforce','Work in flight · some outcomes may be pending');else row('work','Workforce','Current assignment status not confirmed');
-      const focus=/(?:^|\n)(?:High priority|Open project) · ([^\n·]+)(?: ·|$)/.exec(raw);if(focus)row('folder','Priority project',safe(focus[1],'Open Projects'));
+      const focus=/(?:^|\n)(?:High priority|Open project) · ([^\n·]+)(?: ·|$)/.exec(raw)||/(?:^|\n)(?:Priority project|Project): ([^\n]+?)(?: — \d+ of \d+ milestones complete)?\.(?:\n|$)/.exec(raw);if(focus)row('folder','Priority project',safe(focus[1],'Open Projects'));
       const providers=/(?:^|\n)(\d+) providers? available for chat(?:; (\d+) additional for employee work)?/i.exec(raw);row('network','AI connections',providers?(+providers[1]>0?(+providers[2]>0?'Chat and workforce available':'Chat available'):+providers[2]>0?'Workforce available':'No chat route confirmed'):'See AI network for current routes');
       for(const {href: url,label,blank} of links){
         const play=/^Play\b/i.test(label),nav=url.startsWith('/#workspace='),kind=play?'play':nav?'folder':'file',clean=safe(label,nav?'Open workspace':'Open saved deliverable');

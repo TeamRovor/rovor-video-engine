@@ -860,7 +860,11 @@ test('private workspace reads use only existing same-origin read routes, truthfu
  assert.equal(mike.links[0].href,'/api/hud/workforce/artifact/gc-test/'+'a'.repeat(64));
 
  assert.match(result.text,/2 queued, 1 running or uncertain\./);
- assert.match(result.brief,/1 assignment is running or awaiting confirmation; 2 waiting\./);assert.equal(result.brief.split('\n').length,3);assert(result.brief.length<result.text.length/2);assert.doesNotMatch(result.brief,/configured|enabled providers|ROVOR Workspace|Attempts in the rolling day/);
+ assert.match(result.brief,/1 assignment is running or awaiting confirmation; 2 waiting\./);
+ assert(result.brief.split('\n').length>=3&&result.brief.split('\n').length<=4);
+ assert.match(result.brief,/^Recorded work: Improve HUD source — Mike\. No verified file link/);
+ assert.match(result.brief,/Project: ROVOR Workspace — 2 of 5 milestones complete/);
+ assert(result.brief.length<result.text.length/2);assert.doesNotMatch(result.brief,/configured|enabled providers|selectable routes|Attempts in the rolling day/);
  assert.match(jane.brief,/No recent recorded assignment for Jane/);assert.doesNotMatch(jane.brief,/Mike|7 \/ 24/);
  const focused=await api.readGroundedWorkspace(groundedIntent('Is Groq available?'),fetcher,now,async()=>privateReadTools);
  assert.match(focused.brief,/Groq: 2 selectable routes/);assert.doesNotMatch(focused.brief,/Gemini|configured providers/);
@@ -873,6 +877,31 @@ test('private workspace reads use only existing same-origin read routes, truthfu
  const savedRow=fixtures['/api/hud/workforce/status'].items[0];savedRow.output_sha256='a'.repeat(64);savedRow.finished_at=now-1000;
  const linked=await api.readGroundedWorkspace({kind:'overview'},fetcher,now,async()=>privateReadTools);
  assert.equal(linked.links[0].href,'/api/hud/workforce/artifact/gc-test/'+'a'.repeat(64));
+ assert.match(linked.brief,/^Saved work still being checked: Improve HUD source — Mike\./);
+ assert.equal(linked.reference.job.id,'gc-test');
+ savedRow.human_review='passed';
+ const reviewed=await api.readGroundedWorkspace({kind:'overview'},fetcher,now,async()=>privateReadTools);
+ assert.match(reviewed.brief,/^Reviewed work you can open: Improve HUD source — Mike\./);
+ assert.equal(reviewed.reference.job.id,'gc-test');
+ assert.equal(reviewed.links[0].href,linked.links[0].href);
+ fixtures['/api/hud/workforce/status'].items.unshift({id:'gc-internal',employee:'Hank',title:'Investigate verified GitHub discovery run-52421073818',state:'needs_review',human_review:'not_recorded',output_sha256:'b'.repeat(64),finished_at:now});
+ const owner=await api.readGroundedWorkspace({kind:'overview'},fetcher,now,async()=>privateReadTools);
+ assert.match(owner.brief,/^Reviewed work you can open: Improve HUD source — Mike\./);
+ assert.doesNotMatch(owner.brief,/run-52421073818|selectable routes|internal checks/);
+ assert.equal(owner.reference.job.id,'gc-test');
+ assert.match(owner.text,/run-52421073818/);
+ const readyId='1'.repeat(32),readySha='2'.repeat(64);
+ fixtures['/api/hud/workforce/artifacts?view=ready']={source:'private_d1_artifact_index',query:'',view:'ready',observed_at:now,next:null,items:[{id:readyId,title:'Creative delivery status page',employee:'ROVOR Recovery',artifact_type:'recovered_html',bytes:6251,human_review:'not_recorded',finished_at:now-1,output_sha256:readySha}]};
+ const newest=await api.readGroundedWorkspace({kind:'overview'},fetcher,now,async()=>privateReadTools);
+ assert.match(newest.brief,/^Ready to open: Creative delivery status page/);
+ assert.equal(newest.reference.items[0].id,readyId);
+ assert(newest.links.some(l=>l.href==='/api/hud/tools/recovered-preview/'+readyId+'/'+readySha));
+ assert(!newest.links.some(l=>l.href.includes('/gc-test/')));
+ assert.match(newest.brief,/assignment is running or awaiting confirmation/);
+ const exactSaved=await api.readGroundedWorkspace({kind:'previous-reply',previous:{reference:newest.reference}},fetcher,now,async()=>privateReadTools);
+ assert.match(exactSaved.text,/Creative delivery status page.*Saved:.*Index checked:/);
+ delete fixtures['/api/hud/workforce/artifacts?view=ready'];
+ fixtures['/api/hud/workforce/status'].items.shift();savedRow.human_review='not_recorded';
  savedRow.error_code='native_tool_call_recorded';assert.equal((await api.readGroundedWorkspace({kind:'overview'},fetcher,now,async()=>privateReadTools)).links.length,0);delete savedRow.error_code;delete savedRow.output_sha256;
  Object.assign(fixtures['/api/hud/workforce/status'].admission,{rolling_day_attempts:29,rolling_day_limit:48,background_attempt_limit:24,priority_reserve_active:true,priority_queued_jobs:0,earliest_background_slot_at:now+60000});
  const reserve=await api.readGroundedWorkspace({kind:'workforce'},fetcher,now,async()=>privateReadTools);
@@ -1649,4 +1678,14 @@ test('saved video requests use the ready index and exact native playback links w
  assert.deepEqual(r.links.map(x=>x.label),['Play product animation','Play ROVOR logo animation']);
  assert.ok(r.links.every(x=>x.href.startsWith('/api/hud/tools/terminal-preview/')));
  await assert.rejects(()=>privateReadTools.groundedFiles({source:'private_d1_artifact_index',query:'motion clip',view:'all',observed_at:now,items:rows},intent,now),/files_snapshot_unavailable/);
+});
+
+test('recovered delivery page opens the exact private preview rather than leaking its markup into ordinary Ask responses',async()=>{
+ const now=Date.now(),id='1'.repeat(32),sha='a'.repeat(64),href='/api/hud/tools/recovered-file/'+id+'/'+sha,preview=href.replace('/recovered-file/','/recovered-preview/');
+ const item={id,title:'Creative delivery status page',employee:'ROVOR Recovery',artifact_type:'recovered_html',bytes:6251,human_review:'not_recorded',finished_at:now-1,output_sha256:sha};
+ const data={source:'private_d1_artifact_index',query:'Creative delivery status page',observed_at:now,next:null,items:[item]};
+ const result=await privateReadTools.groundedFiles(data,{query:data.query,preview:true},now,()=>{throw Error('an HTML page should not be read into chat');});
+ assert.deepEqual(result.links.map(x=>x.href),[href,preview]);assert.match(result.text,/editable delivery page/);assert.doesNotMatch(result.text,/<html|<style|<!doctype/i);
+ const {artifactPage}=await import('../dashboard/command-center/native-v8-9/operator-workspace.mjs');assert.equal(artifactPage(data,data.query,now).files[0].previewHref,preview);
+ await assert.rejects(()=>privateReadTools.groundedFiles({...data,items:[{...item,bytes:22001}]},{query:data.query},now),/files_snapshot_invalid/);
 });

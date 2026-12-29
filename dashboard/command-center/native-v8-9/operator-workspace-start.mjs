@@ -132,7 +132,7 @@ function start(){
     return readExactText(path,digest,signal,16384);
    },
    readArtifact:(path,digest,signal)=>{
-    if(/^\/api\/hud\/tools\/recovered-file\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(path)&&path.endsWith('/'+digest))return readExactText(path,digest,signal,22000,['text/csv'],'X-ROVOR-Artifact-SHA256');
+    if(/^\/api\/hud\/tools\/recovered-file\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(path)&&path.endsWith('/'+digest))return readExactText(path,digest,signal,22000,['text/csv','text/html'],'X-ROVOR-Artifact-SHA256');
     if(/^\/api\/hud\/tools\/python-file\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(path)&&path.endsWith('/'+digest))return readExactText(path,digest,signal,22000,['text/csv','text/html','image/svg+xml'],'X-ROVOR-Artifact-SHA256');
     if(!/^\/api\/hud\/workforce\/artifact\/[a-z0-9][a-z0-9-]{0,149}\/[a-f0-9]{64}$/.test(path)||!path.endsWith('/'+digest))throw Error('invalid file reference');
     return readExactText(path,digest,signal,120000);

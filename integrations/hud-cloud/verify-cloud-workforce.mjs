@@ -299,11 +299,11 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArt
   const selected=index.items[0];searchKnownId=index.items.find(x=>x.id.startsWith('gc-')&&x.id.length<=80&&!x.id.startsWith('gc-native-python-'))?.id??null;
   if(selected){
    const python=projection.files[0].python===true;
-   const recovered=selected.artifact_type==='recovered_csv',archive=['terminal_archive','blender_archive'].includes(selected.artifact_type);
+   const recovered=['recovered_csv','recovered_html'].includes(selected.artifact_type),archive=['terminal_archive','blender_archive'].includes(selected.artifact_type);
    const edition=selected.artifact_type==='portfolio_html',portfolio=Boolean(selected.portfolio_preview)&&!edition;
    const resource=archive?'/api/hud/tools/terminal-file/'+selected.id+'/'+selected.output_sha256:portfolio?'/api/hud/workforce/artifact/'+selected.id+'/'+selected.output_sha256:projection.files[0].href;
-   const expectedType=archive?'application/zip':recovered?'text/csv':edition?'text/html':python?{csv:'text/csv',html:'text/html',svg:'image/svg+xml'}[selected.artifact_type]:'text/plain';
-   const expectedFilename=edition?'rovor-studio-motion-portfolio.html':selected.artifact_type==='blender_archive'?'rovor-blender_studio_scene.zip':recovered?'rovor-recovered-'+selected.id.slice(0,8)+'.csv':python?'rovor-python-'+selected.id.slice(17,25)+'.'+selected.artifact_type:'rovor-'+selected.id+'.txt';
+   const expectedType=archive?'application/zip':recovered?'text/'+selected.artifact_type.slice(10):edition?'text/html':python?{csv:'text/csv',html:'text/html',svg:'image/svg+xml'}[selected.artifact_type]:'text/plain';
+   const expectedFilename=edition?'rovor-studio-motion-portfolio.html':selected.artifact_type==='blender_archive'?'rovor-blender_studio_scene.zip':recovered?'rovor-recovered-'+selected.id.slice(0,8)+'.'+selected.artifact_type.slice(10):python?'rovor-python-'+selected.id.slice(17,25)+'.'+selected.artifact_type:'rovor-'+selected.id+'.txt';
    const bound=edition?6291456:selected.artifact_type==='blender_archive'?2097152:archive?131072:recovered?22000:120000;
    const anonymous=await request(resource,false);if(anonymous.status!==401)throw Error('anonymous_artifact_exposed');
    await anonymous.body?.cancel().catch(()=>{});

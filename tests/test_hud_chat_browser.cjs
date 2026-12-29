@@ -823,10 +823,10 @@ async function main(){
       assert.equal(submits,0);assert.equal(typedWorkSubmissions,0);
       await waitFor(()=>evaluate('return !document.querySelector("#rvc textarea").disabled'),'private reading composer restored');
       await runAction('When was this?');
-      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("Review a scoped change")&&document.querySelector("#rvc-log").lastElementChild.textContent.includes("Finished:")'),'follow-up uses the exact previous assignment and real event date');
+      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("Older project 0")&&document.querySelector("#rvc-log").lastElementChild.textContent.includes("Saved:")'),'follow-up uses the exact previous assignment and real event date');
       await waitFor(()=>evaluate('return !document.querySelector("#rvc textarea").disabled'),'prior-reply composer restored');
       await runAction('Could you please clarify what this refers to?');
-      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("Review a scoped change")&&document.querySelector("#rvc-log").lastElementChild.textContent.includes("Ledger checked:")'),'second referential question preserves the same saved reference');
+      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("Older project 0")&&document.querySelector("#rvc-log").lastElementChild.textContent.includes("Index checked:")'),'second referential question preserves the same saved reference');
       assert.equal(submits,0);assert.equal(typedWorkSubmissions,0);
 
       await waitFor(()=>evaluate('return !!document.querySelector("#rvc-model").value&&Array.from(document.querySelectorAll("#rvc-model option")).some(o=>o.value==="openrouter/example:free")'),'actual selectable model restored without blocking private status reply');
@@ -2346,6 +2346,19 @@ async function main(){
   await waitFor(()=>submits===beforeNativeDecision+1&&evaluate('return [...document.querySelectorAll("#rvc-log .rvc-bot:last-child a")].some(a=>a.textContent==="Download editable CSV"&&a.getAttribute("href")==="/api/hud/tools/python-file/"+"f".repeat(32)+"/"+"b".repeat(64))'),'model-selected file action exposes exact verified download in its originating response',200);
   assert.equal(pythonDirectCalls,beforeNativeIntake,'no duplicate native intake or additional inference when displaying action output');
   hostedFileDecisionFixture=false;
+
+
+  // The real deterministic delivery page is a responsive, editable document,
+  // not a text report. Render its exact saved source in the same Chromium gate.
+  const {CREATIVE_DELIVERY_HTML}=await import('../integrations/hud-cloud/creative-delivery-template.mjs');
+  for(const width of [390,1180]){
+    await cmd('Emulation.setDeviceMetricsOverride',{width,height:844,deviceScaleFactor:1,mobile:width===390});
+    await cmd('Page.navigate',{url:'data:text/html;charset=utf-8,'+encodeURIComponent(CREATIVE_DELIVERY_HTML)});
+    await waitFor(()=>evaluate('return document.title.includes("Creative delivery status")&&document.querySelectorAll("section").length===5'),'actual delivery page ready at '+width);
+    const layout=await evaluate('return {width:innerWidth,scroll:document.documentElement.scrollWidth,fields:document.querySelectorAll("[contenteditable=true]").length,resources:performance.getEntriesByType("resource").length}');
+    assert.equal(layout.width,width);assert(layout.scroll<=width,'no horizontal overflow in actual delivery page');assert(layout.fields>=12,'actual editable project fields');assert.equal(layout.resources,0,'no external resources');
+    assert(await evaluate('const x=document.querySelector("[contenteditable=true]");x.focus();return x===document.activeElement&&x.textContent==="Pending"'));
+  }
 
   console.log('PASS Ask ROVOR responsive Chromium: iPhone, iPad portrait/landscape, Mac/Windows desktop.');
   console.log('PASS model discovery, nine historical provider slots, keyboard-safe font sizing, receipts and history.');

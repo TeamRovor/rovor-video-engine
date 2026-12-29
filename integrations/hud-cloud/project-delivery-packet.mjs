@@ -238,7 +238,7 @@ async function buildPacket(db,projectId,revision,now,includeOwnerDocuments,inspe
   for(const r of await projectRecoveredTemplates(db,projectId)){
    const f=await recoveredTemplateFile(db,r.id,r.sha256);if(!f)return ret(409,'project_packet_recovered_digest_mismatch');
    const bytes=new Uint8Array(await f.arrayBuffer());if(bytes.length!==r.bytes||await digest(bytes)!==r.sha256)return ret(409,'project_packet_recovered_digest_mismatch');
-   if(!await add('recovered/'+r.id+'.csv',bytes,{kind:'project_recovered_template',task_id:r.task_id,recovery_id:r.id,recipe_version:r.recipe_version,artifact_sha256:r.sha256,saved_at:r.saved_at,inference_used:false}))omit('recovered',r.id,'packet_byte_limit');
+   if(!await add('recovered/'+r.id+'.'+(r.artifact_type==='html'?'html':'csv'),bytes,{kind:'project_recovered_template',task_id:r.task_id,recovery_id:r.id,recipe_version:r.recipe_version,artifact_sha256:r.sha256,saved_at:r.saved_at,inference_used:false}))omit('recovered',r.id,'packet_byte_limit');
   }
   // The separately saved, playable portfolio is an immutable editable file,
   // not another employee inference result. Background inspection stays small.
