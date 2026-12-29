@@ -1,5 +1,6 @@
 import {archivedObjectiveLinkSql} from './project-link-capacity.mjs';
 import {renderProjectPacketIndex} from './project-packet-index.mjs';
+import {creativeWorksheetRecords} from './creative-worksheets.mjs';
 import {profileSql} from './blender-profiles.mjs';
 import {ownerArtifactRejectedSql,supervisorReviewProofSql,supervisorRequiresCorrectionSql} from './supervisor-policy.mjs';
 import {recoveredTemplateFile,projectRecoveredTemplates} from './recovered-templates.mjs';
@@ -254,6 +255,10 @@ async function buildPacket(db,projectId,revision,now,includeOwnerDocuments,inspe
    const bytes=new Uint8Array(await f.arrayBuffer());if(bytes.length!==r.bytes||await digest(bytes)!==r.sha256)return ret(409,'project_packet_recovered_digest_mismatch');
    if(!await add('recovered/'+r.id+'.'+(r.artifact_type==='html'?'html':'csv'),bytes,{kind:'project_recovered_template',title:r.title,task_id:r.task_id,recovery_id:r.id,recipe_version:r.recipe_version,artifact_sha256:r.sha256,saved_at:r.saved_at,inference_used:false}))omit('recovered',r.id,'packet_byte_limit');
   }
+  for(const r of await creativeWorksheetRecords(db,projectId,revision,now)){
+   const b=enc.encode(r.content);if(b.length!==r.bytes||await digest(b)!==r.sha256)return ret(409,'project_packet_creative_worksheet_digest_mismatch');
+   if(!await add('creative/'+r.filename,b,{kind:'project_creative_worksheet',title:r.title,task_id:r.task_id,job_id:r.id,source_sha256:r.source_sha256,mode:r.mode,project_revision:r.project_revision,inference_used:false}))omit('creative_worksheet',r.id,'packet_byte_limit');
+  }
   // The separately saved, playable portfolio is an immutable editable file,
   // not another employee inference result. Background inspection stays small.
   if(!inspect){
@@ -295,7 +300,7 @@ async function buildPacket(db,projectId,revision,now,includeOwnerDocuments,inspe
   entries.push({path:'START-HERE.html',bytes:index.length,sha256:await digest(index),kind:'project_file_index'});
   const manifest=enc.encode(JSON.stringify({schema:'rovor.private_delivery_packet.v1',project_id:projectId,revision,
    project_updated_at:project.updated_at,private:true,entries,omitted,owner_document_access:includeOwnerDocuments===true,unavailable_document_links:missing,
-   additional_terminal_archives_not_included:terminals.length>8,verified_employee_results:entries.filter(e=>e.kind==='verified_employee_result').length,verified_python_files:entries.filter(e=>e.kind==='project_python_artifact').length,verified_recovered_files:entries.filter(e=>e.kind==='project_recovered_template').length,verified_motion_portfolios:entries.filter(e=>e.kind==='project_motion_portfolio').length},null,2)+'\n');
+   additional_terminal_archives_not_included:terminals.length>8,verified_employee_results:entries.filter(e=>e.kind==='verified_employee_result').length,verified_python_files:entries.filter(e=>e.kind==='project_python_artifact').length,verified_recovered_files:entries.filter(e=>e.kind==='project_recovered_template').length,verified_creative_worksheets:entries.filter(e=>e.kind==='project_creative_worksheet').length,verified_motion_portfolios:entries.filter(e=>e.kind==='project_motion_portfolio').length},null,2)+'\n');
   files.unshift(['START-HERE.html',index],['README.txt',readme],['MANIFEST.json',manifest]);
   const bytes=zip(files);if(bytes.length>limit)return ret(409,'project_packet_byte_limit');
   if(inspect)return {sha256:await digest(bytes),entries:entries.map(({kind,path,job_id,output_sha256,sha256})=>({kind,path,job_id,output_sha256,sha256}))};

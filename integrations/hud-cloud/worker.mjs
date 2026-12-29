@@ -18,7 +18,7 @@ import {queueBusinessResearchNext} from './business-research-next.mjs';
 import {findWorkspace} from './workspace-search.mjs';
 import {conceptIndex,generateConcept,conceptFile} from './concept-image.mjs';
 import {observeArtworkTick,artworkIndex,queueManualArtwork,manualArtworkStatus} from './artwork-lane.mjs';
-import {readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,projectHandoff,projectReportQuery,readProjectRevision,ensureRovorProjectFromVerifiedWork,ensureClientOperationsFromVerifiedWork} from './project-library.mjs';
+import {readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,projectHandoff,projectReportQuery,readProjectRevision,ensureRovorProjectFromVerifiedWork,ensureClientOperationsFromVerifiedWork,creativeWorksheetFile} from './project-library.mjs';
 import {projectDeliveryPacket} from './project-delivery-packet.mjs';
 import {clientQuoteTemplateFile,CLIENT_QUOTE_PROJECT} from './client-quote-workbook.mjs';
 import {listArtifacts} from './artifact-library.mjs';
@@ -1963,6 +1963,12 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
       if(request.headers.get('Origin')!==url.origin)return response(403,{error:'browser_access_required'});
       let body;try{body=await boundedJSON(request);}catch{return response(400,{error:'invalid_project_knowledge'});}
       const result=['remember_memory','forget_memory'].includes(body?.action)?await changeProjectModelMemory(env.DB,body,now):await changeProjectKnowledge(env.DB,body,now);return response(result.status,result.body);
+    }
+    if(url.pathname.startsWith('/api/hud/projects/creative-worksheet/')){
+      if(request.method!=='GET'||url.search||url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev')return response(405,{error:'native_project_template_only'});
+      const match=/^\/api\/hud\/projects\/creative-worksheet\/(gc-objective-[a-f0-9]{40})\/([a-f0-9]{64})$/.exec(url.pathname);
+      if(!match)return response(400,{error:'invalid_project_template_reference'});
+      return await creativeWorksheetFile(env.DB,match[1],match[2],now)||response(409,{error:'project_template_not_verified'});
     }
     if(url.pathname==='/api/hud/projects/client-quote-template'){
       if(request.method!=='GET'||url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev')return response(405,{error:'native_project_template_only'});

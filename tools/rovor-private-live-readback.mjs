@@ -2,6 +2,7 @@ import {recoveredTemplate} from '../integrations/hud-cloud/recovered-template-re
 import {failedArtifactRecipe} from '../integrations/hud-cloud/failed-artifact-recovery.mjs';
 import {HANDOFF_JOB,HANDOFF_PATH,handoffForm} from '../integrations/hud-cloud/project-delivery-packet.mjs';
 import {renderProjectPacketIndex} from '../integrations/hud-cloud/project-packet-index.mjs';
+import {creativeWorksheetSpec,createCreativeWorksheet,CREATIVE_WORKSHEET_PROJECT} from '../integrations/hud-cloud/creative-worksheets.mjs';
 import {CLIENT_QUOTE_PROJECT,CLIENT_QUOTE_JOB,CLIENT_QUOTE_PATH,CLIENT_QUOTE_SHA256,CLIENT_QUOTE_BYTES,clientQuoteWorkbookBytes} from '../integrations/hud-cloud/client-quote-workbook.mjs';
 import {WEBSITE_PREVIEW_JOB,WEBSITE_PREVIEW_REPAIR_JOB,parseWebsiteCopy,renderWebsitePreview,SOCIAL_CONTENT_COPY_JOB} from '../integrations/hud-cloud/project-website-preview.mjs';
 import {BUSINESS_LANDING_ID,BUSINESS_LANDING_JOB} from '../integrations/hud-cloud/native-python-tools.mjs';
@@ -43,13 +44,13 @@ export function verifyProjectPacket(bytes,detail){
   const size=bytes.readUInt32LE(off+18),n=bytes.readUInt16LE(off+26),extra=bytes.readUInt16LE(off+28),start=off+30+n+extra;
   if(size!==bytes.readUInt32LE(off+22)||n<1||n>200||extra!==0||start+size>bytes.length)return fail();
   const name=bytes.subarray(off+30,off+30+n).toString('utf8');
-  if(!/^(?:README\.txt|MANIFEST\.json|START-HERE\.html|PROJECT-BRIEF\.txt|website\/(?:social-content|services|services-repaired)\.html|client\/(?:quote-and-asset-intake\.xlsx|delivery-and-acceptance\.md)|employee\/[a-z0-9-]{1,150}\.txt|terminal\/[a-f0-9]{32}\.zip|python\/[a-f0-9]{32}\.(?:csv|html|svg)|recovered\/[a-f0-9]{32}\.(?:csv|html)|portfolio\/motion-edition-[a-f0-9]{32}\.html)$/.test(name)||members.has(name))return fail();
+  if(!/^(?:README\.txt|MANIFEST\.json|START-HERE\.html|PROJECT-BRIEF\.txt|website\/(?:social-content|services|services-repaired)\.html|client\/(?:quote-and-asset-intake\.xlsx|delivery-and-acceptance\.md)|employee\/[a-z0-9-]{1,150}\.txt|terminal\/[a-f0-9]{32}\.zip|python\/[a-f0-9]{32}\.(?:csv|html|svg)|recovered\/[a-f0-9]{32}\.(?:csv|html)|creative\/(?:video-shot-continuity|moho-rig-handoff|blender-scene-manifest)\.csv|portfolio\/motion-edition-[a-f0-9]{32}\.html)$/.test(name)||members.has(name))return fail();
   members.set(name,bytes.subarray(start,start+size));off=start+size;
  }
  if(off+4>bytes.length||bytes.readUInt32LE(off)!==0x02014b50||!members.has('README.txt')||!members.has('PROJECT-BRIEF.txt')||!members.has('MANIFEST.json'))return fail();
  let manifest;try{manifest=JSON.parse(members.get('MANIFEST.json').toString('utf8'));}catch{return fail();}
  if(manifest?.schema!=='rovor.private_delivery_packet.v1'||manifest.private!==true||manifest.owner_document_access!==false||manifest.project_id!==detail.project.id||manifest.revision!==detail.project.revision||!Array.isArray(manifest.entries)||manifest.entries.length!==members.size-2)return fail();
- const seen=new Set();let employees=0,terminals=0,python=0,recovered=0,motionPortfolios=0,inquiryKit=null,landingPage=false,servicesPage=false,socialPage=false,handoff=false,quoteWorkbook=false,blankQuote=false,websiteCopyReference=false;const objectiveDeliverables=[];
+ const seen=new Set();let employees=0,terminals=0,python=0,recovered=0,creativeWorksheets=0,motionPortfolios=0,inquiryKit=null,landingPage=false,servicesPage=false,socialPage=false,handoff=false,quoteWorkbook=false,blankQuote=false,websiteCopyReference=false;const objectiveDeliverables=[];
  for(const entry of manifest.entries){
   const b=members.get(entry.path);if(!b||seen.has(entry.path)||entry.bytes!==b.length||createHash('sha256').update(b).digest('hex')!==entry.sha256)return fail();seen.add(entry.path);
   if(entry.kind==='project_file_index'){if(entry.path!=='START-HERE.html'||!b.equals(Buffer.from(renderProjectPacketIndex(manifest.entries.filter(e=>e.kind!=='project_file_index')))))return fail();}
@@ -67,6 +68,12 @@ export function verifyProjectPacket(bytes,detail){
   }else if(entry.kind==='project_recovered_template'){
    const recipe=recoveredTemplate(entry.task_id)||failedArtifactRecipe(entry.task_id);
    if(!recipe||entry.recipe_version!==recipe.recipe_version||entry.inference_used!==false||entry.path!=='recovered/'+entry.recovery_id+'.'+(recipe.artifact_type==='html'?'html':'csv')||entry.artifact_sha256!==entry.sha256||!b.equals(Buffer.from(recipe.text))||!detail.recovered_files?.some(t=>t.id===entry.recovery_id&&t.sha256===entry.sha256&&t.bytes===entry.bytes&&t.task_id===entry.task_id&&t.recipe_version===entry.recipe_version))return fail();recovered++;
+  }else if(entry.kind==='project_creative_worksheet'){
+   const spec=creativeWorksheetSpec(entry.task_id),ref=detail.creative_worksheets?.find(f=>f.id===entry.job_id&&f.sha256===entry.sha256),source=members.get('employee/'+entry.job_id+'.txt');
+   if(!spec||detail.project.id!==CREATIVE_WORKSHEET_PROJECT||entry.path!=='creative/'+spec.filename||entry.inference_used!==false||!ref||ref.task_id!==entry.task_id||ref.mode!==entry.mode||ref.source_sha256!==entry.source_sha256||ref.bytes!==entry.bytes||entry.project_revision!==detail.project.revision||ref.project_revision!==entry.project_revision)return fail();
+   if(entry.mode==='reviewed_csv'&&(!source||createHash('sha256').update(source).digest('hex')!==entry.source_sha256))return fail();
+   const derived=createCreativeWorksheet(entry.task_id,source?.toString('utf8'),entry.mode==='reviewed_csv');
+   if(!derived||derived.mode!==entry.mode||!b.equals(Buffer.from(derived.content)))return fail();creativeWorksheets++;
   }else if(entry.kind==='project_motion_portfolio'){
    const m=detail.motion_portfolio;
    if(!m||entry.edition_id!==m.id||entry.path!=='portfolio/'+m.id+'.html'||entry.artifact_sha256!==entry.sha256||entry.sha256!==m.sha256||entry.bytes!==m.bytes||entry.copy_sha256!==m.copy_sha256||entry.review_sha256!==m.review_sha256||JSON.stringify(entry.source_refs)!==JSON.stringify(m.source_refs)||entry.inference_used!==false||m.inference_used!==false)return fail();motionPortfolios++;
@@ -104,8 +111,8 @@ export function verifyProjectPacket(bytes,detail){
    quoteWorkbook=true;
   }else return fail();
  }
- if(employees>13||terminals>8||python>12||recovered>8||motionPortfolios>1||(manifest.verified_motion_portfolios??0)!==motionPortfolios||manifest.verified_employee_results!==employees||(manifest.verified_python_files??0)!==python||(manifest.verified_recovered_files??0)!==recovered||employees+python+recovered+Number(blankQuote)<1)return fail();
- return {verified:true,employee_files:employees,terminal_files:terminals,...(python?{python_files:python}:{}),...(recovered?{recovered_files:recovered}:{}),...(motionPortfolios?{motion_portfolio_verified:true}:{}),...(inquiryKit?{inquiry_kit:inquiryKit}:{}),...(landingPage?{landing_page_verified:true}:{}),...(servicesPage?{services_page_verified:true}:{}),...(socialPage?{social_content_page_verified:true}:{}),...(handoff?{client_handoff_verified:true}:{}),...(quoteWorkbook||blankQuote?{client_quote_workbook_verified:true,...(blankQuote?{client_quote_template_only:true}:{})}:{}),...(objectiveDeliverables.length?{objective_deliverables:objectiveDeliverables}:{}),...(websiteCopyReference?{website_copy_reference_verified:true}:{}),bytes:bytes.length};
+ if(employees>13||terminals>8||python>12||recovered>8||creativeWorksheets>3||(manifest.verified_creative_worksheets??0)!==creativeWorksheets||motionPortfolios>1||(manifest.verified_motion_portfolios??0)!==motionPortfolios||manifest.verified_employee_results!==employees||(manifest.verified_python_files??0)!==python||(manifest.verified_recovered_files??0)!==recovered||employees+python+recovered+Number(blankQuote)<1)return fail();
+ return {verified:true,employee_files:employees,terminal_files:terminals,...(python?{python_files:python}:{}),...(recovered?{recovered_files:recovered}:{}),...(creativeWorksheets?{creative_worksheets:creativeWorksheets}:{}),...(motionPortfolios?{motion_portfolio_verified:true}:{}),...(inquiryKit?{inquiry_kit:inquiryKit}:{}),...(landingPage?{landing_page_verified:true}:{}),...(servicesPage?{services_page_verified:true}:{}),...(socialPage?{social_content_page_verified:true}:{}),...(handoff?{client_handoff_verified:true}:{}),...(quoteWorkbook||blankQuote?{client_quote_workbook_verified:true,...(blankQuote?{client_quote_template_only:true}:{})}:{}),...(objectiveDeliverables.length?{objective_deliverables:objectiveDeliverables}:{}),...(websiteCopyReference?{website_copy_reference_verified:true}:{}),bytes:bytes.length};
 }
 
 class PrivateReadFailure extends Error {

@@ -1282,3 +1282,51 @@ test('Walter recovers exact failed quote feedback assignment as a working local 
  const packet=await projectDeliveryPacket(s.env.DB,PROJECT,1,at+6,false,true);assert.equal(packet.status,200);
  assert.equal(verifyProjectPacket(Buffer.from(await packet.arrayBuffer()),{project:{id:PROJECT,revision:1},assignments:[],python_files:[],recovered_files:rows}).recovered_files,1);
 });
+
+test('creative worksheet conversion rejects malformed or unsafe CSV and uses a factual blank template',async()=>{
+ const {normalizeCreativeWorksheet,blankCreativeWorksheet,createCreativeWorksheet}=await import('../integrations/hud-cloud/creative-worksheets.mjs');
+ const id='rovor-creative-video-shot-list-20261228',blank=blankCreativeWorksheet(id);
+ assert.equal(normalizeCreativeWorksheet(id,blank),blank);
+ assert.equal(normalizeCreativeWorksheet(id,'```csv\n'+blank+'```'),blank);
+ const safe=blank.replace('SHOT-01,Introduction,,,','SHOT-01,Introduction,Establish the message,,');
+ assert.equal(normalizeCreativeWorksheet(id,safe),safe);assert.equal(createCreativeWorksheet(id,safe,true).mode,'reviewed_csv');
+ for(const bad of [blank.replace('Introduction','=HYPERLINK("https://example.invalid")'),blank.replace('SHOT-01,Introduction,,,','SHOT-01,Introduction,,footage.mp4,'),blank.replace('B-roll','Introduction'),blank+'broken\n',blank.replace('SHOT-01','+1+1')]){
+  assert.equal(normalizeCreativeWorksheet(id,bad),null);
+  assert.deepEqual(createCreativeWorksheet(id,bad,true),{content:blank,mode:'validated_blank_template'});
+ }
+ assert.deepEqual(createCreativeWorksheet(id,safe,false),{content:blank,mode:'validated_blank_template'});
+});
+
+for(const [taskId,reviewed] of [['rovor-creative-video-shot-list-20261228',true],['rovor-creative-moho-rig-handoff-20261228',true],['rovor-creative-blender-scene-manifest-20261228',false]])test('exact creative worksheet private download and ZIP: '+taskId,async()=>{
+ const s=artifactObjectiveFixture(),project='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1';
+ const task=JSON.parse(readFileSync(new URL('../coordination/tasks.json',import.meta.url),'utf8')).tasks.find(t=>t.id===taskId);
+ const routing=JSON.parse(readFileSync(new URL('../coordination/work-routing.json',import.meta.url),'utf8')).tasks[taskId];
+ s.tasks.tasks.splice(0,1,{...task,updated_at:new Date(NOW-10).toISOString()});s.routing.tasks[taskId]=routing;
+ s.db.prepare("INSERT INTO hud_project_revisions(id,revision,request_id,title,objective,next_action,priority,stage,milestones,updated_at) VALUES(?,1,?,'Creative Production','Develop creative assets','','high','active','[]',?)").run(project,project,NOW);
+ assert.equal((await maintainObjectiveWork(s.env,NOW,24,s.send)).queued,true);
+ const job=s.db.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE task_id=?').get(taskId);assert(job.id.startsWith('gc-objective-'));
+ const at=job.created_at+100,output=(await import('../integrations/hud-cloud/creative-worksheets.mjs')).blankCreativeWorksheet(taskId),sha=H(output);
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',started_at=?,finished_at=?,actual_model=?,output=?,output_sha256=? WHERE id=?").run(at,at+1,route.actual_model,output,sha,job.id);
+ s.db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(job.id,H('original-token'),at+100000,route.route,route.provider,route.actual_model,'fixture',at);
+ s.db.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,0)').run(job.id,sha,route.provider,route.route,route.actual_model,20,30,at+1,'original-csv');
+ const reviewer='wr-'+job.id,review='ACCEPT\nUseful blank template.',reviewSha=H(review),cf='cloudflare-ai/free-fixture',model='free-fixture';
+ s.db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,actual_model,output,output_sha256,human_review,error_code) VALUES(?,?,'Walter','plan','Review worksheet','Public review',?,?,?, ?,?,?,?,?,?,'not_recorded',?)").run(reviewer,job.id,HEAD,sha,at+2,at+2,at+3,reviewed?'needs_review':'failed',reviewed?model:null,reviewed?review:null,reviewed?reviewSha:null,reviewed?'walter_accepted':'invalid_receipt');
+ if(reviewed){s.db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(reviewer,H('review-token'),at+100000,cf,'cloudflare-ai',model,'fixture',at+2);s.db.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,0)').run(reviewer,reviewSha,'cloudflare-ai',cf,model,12,7,at+3,'review-csv');}
+ s.db.prepare('INSERT INTO hud_supervisor_reviews(reviewer_id,parent_job_id,parent_output_sha256,artifact_sha256,parent_provider,project_id,project_revision,series_approved_at,queued_at) VALUES(?,?,?,NULL,?,?,?,?,?)').run(reviewer,job.id,sha,route.provider,project,1,NOW-1000,at+2);
+ const {projectCreativeWorksheets,creativeWorksheetFile}=await import('../integrations/hud-cloud/creative-worksheets.mjs');
+ const files=await projectCreativeWorksheets(s.env.DB,project,1,at+10);assert.equal(files.length,1,JSON.stringify(files));
+ const [file]=files;assert.equal(file.mode,reviewed?'reviewed_csv':'validated_blank_template');assert.equal(file.sha256,H(output));assert.equal(file.source_sha256,sha);assert(!Object.hasOwn(file,'content'));
+ const response=await creativeWorksheetFile(s.env.DB,file.id,file.sha256,at+10);assert.equal(response.status,200);assert.match(response.headers.get('Content-Type'),/text\/csv/);assert.equal(await response.text(),output);
+ const env={...s.env,HUD_READER_TOKEN:'r'.repeat(48),HUD_WRITER_TOKEN:'w'.repeat(48)},origin='https://rovor-hud-telemetry.rovordigital.workers.dev';
+ assert.equal((await handle(new Request(origin+file.href),env,at+10)).status,401);
+ const download=await handle(new Request(origin+file.href,{headers:{Cookie:'rovor_hud_reader='+'r'.repeat(48)}}),env,at+10);assert.equal(download.status,200);assert.equal(await download.text(),output);
+ const detail=await handle(new Request(origin+'/api/hud/projects?id='+project,{headers:{Cookie:'rovor_hud_reader='+'r'.repeat(48)}}),env,at+10);assert.equal(detail.status,200);assert.deepEqual((await detail.json()).creative_worksheets,files);
+ const pack=await projectDeliveryPacket(s.env.DB,project,1,at+10,false,true);assert.equal(pack.status,200);
+ const verified=verifyProjectPacket(Buffer.from(await pack.arrayBuffer()),{project:{id:project,revision:1},assignments:[{id:job.id,output_sha256:sha,state:'needs_review'}],creative_worksheets:files});
+ assert.equal(verified.creative_worksheets,1);
+ const before=s.db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage').get().n;assert.equal(before,reviewed?2:1);
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET output=output||'tampered' WHERE id=?").run(job.id);
+ assert.equal(await creativeWorksheetFile(s.env.DB,file.id,file.sha256,at+11),null,'original digest cannot change');
+ assert.deepEqual(await projectCreativeWorksheets(s.env.DB,project,1,at+11),[]);
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage').get().n,before);
+});

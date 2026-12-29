@@ -72,7 +72,7 @@ export function mountProjectTerminalFiles({doc,make,linked,icon}){
   card.append(make(doc,'small','',label));
   if(verified&&typeof r.reason==='string'&&r.reason.length>0&&r.reason.length<=800){const detail=make(doc,'details','rw-project-original');detail.append(make(doc,'summary','','Internal review details'),make(doc,'small','',r.reason));card.append(detail);}
  }
- function load(rows,website,python,social,checks,revision,portfolio,recovered,motionEdition,businessDocs,quote){
+ function load(rows,website,python,social,checks,revision,portfolio,recovered,motionEdition,businessDocs,quote,creativeWorksheets){
   list.replaceChildren();media.replaceChildren();progress.replaceChildren();toolsList.replaceChildren();box.hidden=true;media.hidden=mediaTitle.hidden=progress.hidden=progressTitle.hidden=studioJump.hidden=progressJump.hidden=true;
   const states={ready:'Ready',queued:'Queued',executing:'Running',blocked:'Needs internal work',verified:'Verified',waiting_for_review:'Private draft ready'};
   if(Array.isArray(checks)&&checks.length<=4&&Number.isSafeInteger(revision))for(const c of checks){
@@ -93,6 +93,11 @@ export function mountProjectTerminalFiles({doc,make,linked,icon}){
   if(Array.isArray(businessDocs)&&businessDocs.length<=5)for(const file of businessDocs){
    if(!file||file.verified!==true||!approvedBusinessIds.includes(file.id)||!/^[a-f0-9]{64}$/.test(file.sha256||'')||file.href!=='/api/hud/workforce/artifact/'+file.id+'/'+file.sha256+'/reviewed-docx'||typeof file.title!=='string'||!file.title.trim()||file.title.length>180)continue;
    const card=make(doc,'div','rw-list-item'),download=linked(doc,'Download editable document',file.href,'rw-button');download.download='';download.rel='noreferrer';cardHeader(card,'doc',file.title,'Reviewed by Walter · Private working copy');card.append(download);list.append(card);box.hidden=false;
+  }
+  const worksheetNames={'rovor-creative-video-shot-list-20261228':'Video shot & edit continuity sheet','rovor-creative-moho-rig-handoff-20261228':'Moho rig & timing handoff','rovor-creative-blender-scene-manifest-20261228':'Blender scene & asset manifest'};
+  if(Array.isArray(creativeWorksheets)&&creativeWorksheets.length<=3)for(const f of creativeWorksheets){
+   if(!f||!Object.hasOwn(worksheetNames,f.task_id)||f.title!==worksheetNames[f.task_id]||f.project_revision!==revision||!/^gc-objective-[a-f0-9]{40}$/.test(f.id||'')||!/^[a-f0-9]{64}$/.test(f.sha256||'')||!['reviewed_csv','validated_blank_template'].includes(f.mode)||!Number.isSafeInteger(f.bytes)||f.bytes<1||f.bytes>22000||f.href!=='/api/hud/projects/creative-worksheet/'+f.id+'/'+f.sha256)continue;
+   const card=make(doc,'div','rw-list-item'),download=linked(doc,'Download editable CSV',f.href,'rw-button');download.download='';download.rel='noreferrer';cardHeader(card,'doc',f.title,f.mode==='reviewed_csv'?'Reviewed by Walter · Editable CSV':'Validated blank worksheet · Ready to edit');card.append(download);list.append(card);box.hidden=false;
   }
   if(website&&['gc-biz-client-website-copy-v1','gc-biz-client-website-copy-schema-v1'].includes(website.job_id)&&/^[a-f0-9]{64}$/.test(website.sha256||'')&&website.href==='/api/hud/projects/website-preview/a8c81b20-2dd6-4cf6-a839-881339d22901/'+website.job_id+'/'+website.sha256){
    const card=make(doc,'div','rw-list-item'),link=linked(doc,'Open website preview',website.href,'rw-button');link.target='_blank';link.rel='noopener noreferrer';cardHeader(card,'page','ROVOR website draft','Private preview');appendReview(card,website);card.append(link);list.append(card);box.hidden=false;

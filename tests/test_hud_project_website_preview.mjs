@@ -244,3 +244,15 @@ test('reviewed business document card offers actual editable file and denies mis
  view.load([],null,[],null,[],1,null,[],null,[file]);const card=view.box.children[1].children[0];
  assert.equal(card.children[0].children[1].children[0].text,file.title);assert.match(card.children[0].children[1].children[1].text,/Reviewed by Walter/);assert.equal(card.children[1].href,href);assert.equal(card.children[1].download,'');
 });
+
+test('creative worksheet cards link exact spreadsheet files and distinguish reviewed output from validated templates',()=>{
+ const make=(_doc,tag,css,text='')=>({tag,css,text,children:[],append(...x){this.children.push(...x)},replaceChildren(...x){this.children=x},addEventListener(){}});
+ const linked=(_doc,text,href,css)=>({...make(null,'a',css,text),href});
+ const view=mountProjectTerminalFiles({doc:{},make,linked}),id='gc-objective-'+'b'.repeat(40),sha256='a'.repeat(64),href='/api/hud/projects/creative-worksheet/'+id+'/'+sha256;
+ const file={id,task_id:'rovor-creative-moho-rig-handoff-20261228',title:'Moho rig & timing handoff',sha256,href,bytes:250,project_revision:2,mode:'reviewed_csv'};
+ const load=files=>view.load([],null,[],null,[],2,null,[],null,[],null,files);
+ for(const bad of [{...file,href:'https://foreign.example'},{...file,project_revision:1},{...file,title:'Untrusted title'}]){load([bad]);assert.equal(view.box.children[1].children.length,0);}
+ load([file]);let card=view.box.children[1].children[0];
+ assert.equal(card.children[0].children[1].children[0].text,file.title);assert.match(card.children[0].children[1].children[1].text,/Reviewed by Walter/);assert.equal(card.children[1].href,href);
+ load([{...file,mode:'validated_blank_template'}]);card=view.box.children[1].children[0];assert.match(card.children[0].children[1].children[1].text,/Validated blank worksheet/);assert.doesNotMatch(card.children[0].children[1].children[1].text,/Reviewed by Walter/);
+});
