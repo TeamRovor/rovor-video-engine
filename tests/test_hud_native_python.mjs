@@ -1135,9 +1135,15 @@ for(const outcome of ['accepted','rejected_correction'])test('an active collater
  await complete(study,NOW+15,cf,visual('#d6b89c'));
  let nextSource=study,nextAt=NOW+25;
  if(outcome==='rejected_correction'){
-  await accept(study,NOW+21,route,'ESCALATE\nThe composition needs a clear focal hierarchy and deliberate alignment.');
+  const detailed='The composition needs a clear focal hierarchy and deliberate alignment. Remove the extra editorial caption and guessed brand mark; retain the explicitly requested palette and dominant shape. Use the specified canvas format and negative space, crisp edges and layered depth, and make the main silhouette clearly distinct from the earlier visual. Keep every requested element legible.';
+  assert(detailed.length>350&&detailed.length<=500);
+  await accept(study,NOW+21,route,'ESCALATE\n'+detailed);
   assert.equal((await maintainSupervisorReviews(s.env,NOW+25)).state,'correction_queued');
   const corrected=s.db.prepare('SELECT j.* FROM hud_supervisor_corrections c JOIN hud_cloud_workforce_jobs j ON j.id=c.job_id JOIN hud_supervisor_reviews r ON r.reviewer_id=c.reviewer_id WHERE r.parent_job_id=?').get(study.id);assert(corrected);
+  const repairBrief=JSON.parse(corrected.prompt).brief;
+  assert(repairBrief.includes(detailed),'retain the entire verified review, not a truncated reason');
+  assert(repairBrief.includes(JSON.parse(study.prompt).brief.split('Compose ')[1].split(' Use generous')[0]),'retain exact original composition, palette and canvas format');
+  assert(!repairBrief.includes('not a retry or copy'),'remove contradictory first-pass boilerplate only');
   await complete(corrected,NOW+26,cf,visual('#495d72'));
   await accept(corrected,NOW+32,route,'ESCALATE\nThe visual is technically complete but needs a distinct editorial direction.');nextSource=corrected;nextAt=NOW+36;
  }else await accept(study,NOW+21,route);
