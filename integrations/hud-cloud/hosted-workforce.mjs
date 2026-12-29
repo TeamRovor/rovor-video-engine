@@ -1,4 +1,4 @@
-import {supervisorAdmissionSql,supervisorDispatchSql,supervisorIndependentSql,supervisorReviewJobSql} from './supervisor-policy.mjs';
+import {supervisorAdmissionSql,supervisorDispatchSql,supervisorIndependentSql,supervisorReviewJobSql,supervisorReviewProofSql,supervisorRequiresCorrectionSql} from './supervisor-policy.mjs';
 import {attemptCount} from './attempt-budget.mjs';
 import {objectiveAdmissionSql,objectiveDispatchSql} from './objective-work.mjs';
 import {WEBSITE_QUALITY_REVIEW_IDS,websiteQualityReviewIdsSql,websiteQualityIndependentSql} from './website-copy-quality.mjs';
@@ -329,7 +329,9 @@ export async function recentInvalidTextReceiptRoutes(db,now){
 // A static HTML/SVG route should earn its preference from actual file
 // outcomes, not merely an enabled catalog. Keep the existing Cloudflare
 // default, but choose the other independently admitted exact route when the
-// default's latest comparable receipt or final sandbox correction failed.
+// default's latest comparable receipt, final sandbox correction, or exact
+// independently reviewed deliverable failed. A valid file can still need
+// revision; a verified Walter decision is evidence, not an extra model call.
 // Keep the last comparable outcome for one rolling day; a newer exact
 // file restores preference, and the last eligible route is never excluded.
 // No replay, cooldown, hard ban, provider activation or inference here.
@@ -339,7 +341,12 @@ export async function preferStaticNativePythonRoute(db,job,routes,now){
  const kind=parseNativePythonPrompt(job.prompt)?.artifact_type;if(!['html','svg'].includes(kind))return eligible[0];
  try{
   const {results=[]}=await db.prepare(`SELECT c.route,c.provider,c.actual_model,c.connection_id,COALESCE(x.finished_at,j.finished_at) at,
-   CASE WHEN j.state='failed' OR x.state='failed' THEN 1 ELSE 0 END failed
+   CASE WHEN j.state='failed' OR x.state='failed' OR (x.state='complete' AND EXISTS(
+    SELECT 1 FROM hud_supervisor_reviews sr JOIN hud_cloud_workforce_jobs qa ON qa.id=sr.reviewer_id
+    WHERE sr.parent_job_id=j.id AND sr.parent_output_sha256=j.output_sha256 AND sr.artifact_sha256=x.artifact_sha256
+    AND sr.parent_provider=c.provider AND sr.project_id=n.project_id AND sr.project_revision=n.project_revision
+    AND sr.series_approved_at=n.series_approved_at AND sr.queued_at>=x.finished_at AND qa.finished_at BETWEEN sr.queued_at AND ?
+    AND ${supervisorReviewProofSql('sr')} AND ${supervisorRequiresCorrectionSql('sr','qa')})) THEN 1 ELSE 0 END failed
    FROM hud_native_python_requests n JOIN hud_cloud_workforce_jobs j ON j.id=n.job_id AND ${nativeStaticJobSql('j')}
    JOIN hud_hosted_workforce_claims c ON c.job_id=j.id AND c.authorized_at>0 AND c.authorized_at<=j.finished_at
    LEFT JOIN hud_native_python_effective_attempts x ON x.id=n.id
@@ -347,7 +354,7 @@ export async function preferStaticNativePythonRoute(db,job,routes,now){
    WHERE n.artifact_type=? AND COALESCE(x.finished_at,j.finished_at) BETWEEN ? AND ?
    AND ((j.state='failed' AND j.error_code='invalid_receipt' AND j.output IS NULL AND j.output_sha256 IS NULL AND x.id IS NULL AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage existing WHERE existing.job_id=j.id))
     OR (j.state='needs_review' AND u.job_id IS NOT NULL AND (x.state='complete' OR x.state='failed' AND x.corrected=1 AND x.error_code IN ('sandbox_artifact_invalid','sandbox_source_rejected','sandbox_process_failed','sandbox_output_cap'))))
-   ORDER BY at DESC,failed DESC LIMIT 96`).bind(kind,now-DAY,now).all();
+   ORDER BY at DESC,failed DESC LIMIT 96`).bind(now,kind,now-DAY,now).all();
   const recent=r=>results.find(x=>x.route===r.route&&x.provider===r.provider&&x.actual_model===r.actual_model&&x.connection_id===r.connection_id);
   const healthy=eligible.find(r=>recent(r)?.failed!==1);
   if(healthy)return healthy;

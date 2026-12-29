@@ -1932,4 +1932,31 @@ test('static artifact routing learns from exact comparable failure and recovery 
  assert.equal((await pick([groq,cf],NOW+86400001)).route,cf.route,'old failure is not a permanent ban');
  assert.equal((await pick([groq,cf,{...or,route:'openrouter/unapproved:free',actual_model:'unapproved:free'}])).route,cf.route,'unapproved free-tagged model cannot be selected');
  add(6,'html',cf,'failed',NOW-5);assert.equal((await pick([groq,cf])).route,groq.route,'if every eligible route failed, select the least recently failed route for distinct work, not the default');
+ const project='a1234567-b123-4123-8123-123456789abc',later=NOW+1000;
+ d.prepare(`INSERT INTO hud_project_revisions(id,revision,request_id,title,objective,next_action,priority,stage,milestones,updated_at) VALUES(?,1,?,'Public static project','Supply useful creative work','','high','active','[]',?)`).run(project,project,NOW);
+ function review(id,verdict,artifact=H('x')){
+  const parent='gc-native-python-'+id,j=d.prepare('SELECT output_sha256,finished_at FROM hud_cloud_workforce_jobs WHERE id=?').get(parent),reviewer='wr-'+parent;
+  const at=j.finished_at+3,output=verdict==='walter_escalated'?'ESCALATE\nNeeds substantive revision.':'ACCEPT\nUseful private working file.',sha=H(output);
+  d.prepare('UPDATE hud_native_python_requests SET project_id=?,project_revision=1 WHERE id=?').run(project,id);
+  const series=d.prepare('SELECT series_approved_at FROM hud_native_python_requests WHERE id=?').get(id).series_approved_at;
+  d.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,error_code,actual_model,output,output_sha256,human_review) VALUES(?,?, 'Walter','checklist','Review exact file','Public review',?,?,?,?,?,'needs_review',?,?,?,?,'not_recorded')`).run(reviewer,parent,'a'.repeat(40),j.output_sha256,at,at,at+2,verdict,groq.actual_model,output,sha);
+  d.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(reviewer,H(reviewer),at+10000,groq.route,groq.provider,groq.actual_model,groq.connection_id,at+1);
+  d.prepare('INSERT INTO hud_hosted_workforce_usage(job_id,output_sha256,provider,requested_model,actual_model,tokens_input,tokens_output,recorded_at,request_id,cost_usd) VALUES(?,?,?,?,?,?,?,?,?,0)').run(reviewer,sha,groq.provider,groq.route,groq.actual_model,11,5,at+2,'review-'+id);
+  d.prepare('INSERT INTO hud_supervisor_reviews VALUES(?,?,?,?,?,?,1,?,?)').run(reviewer,parent,j.output_sha256,artifact,cf.provider,project,series,at);
+  return reviewer;
+ }
+ add(7,'html',groq,'needs_review',NOW+100);
+ const cfFile=add(8,'html',cf,'needs_review',NOW+200);
+ assert.equal((await pick([groq,cf],later)).route,cf.route);
+ const reviewer=review(cfFile,'walter_escalated',H('wrong artifact'));
+ assert.equal((await pick([groq,cf],later)).route,cf.route,'an unrelated artifact review is not comparable evidence');
+ d.prepare('UPDATE hud_supervisor_reviews SET artifact_sha256=? WHERE reviewer_id=?').run(H('x'),reviewer);
+ assert.equal((await pick([groq,cf],later)).route,groq.route,'exact independent escalation makes a syntactically complete file a failed outcome');
+ assert.equal((await pick([cf],later)).route,cf.route,'quality failure does not disable the last eligible route');
+ const gateFile=add(9,'html',cf,'needs_review',NOW+300),gateReviewer=review(gateFile,'walter_accepted');
+ assert.equal((await pick([groq,cf],later)).route,cf.route,'a subsequent exact independent acceptance restores preference');
+ d.prepare("INSERT INTO hud_supervisor_quality_findings VALUES(?,?,'template_structure',?)").run(gateReviewer,H('x'),NOW+310);
+ assert.equal((await pick([groq,cf],later)).route,groq.route,'an exact deterministic quality finding beats a standalone model accept');
+ const recovered=add(10,'html',cf,'needs_review',NOW+400);review(recovered,'walter_accepted');
+ assert.equal((await pick([groq,cf],later)).route,cf.route,'later accepted artifact restores the route, without activating a new provider');
 });
