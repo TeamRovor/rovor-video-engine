@@ -245,7 +245,7 @@ export function completionReceiptProblem(doc,headers,route,mode=null){
  }
  if(mode?.kind==='native_python')return nativePythonReceipt(doc,mode.artifact_type)?null:'native_tool_call_invalid';
  if(mode?.kind==='native_python_csv_cells')return nativePythonCsvCellsReceipt(doc,requestId)?null:'native_tool_call_invalid';
- if(mode?.kind==='native_python_text')return nativePythonTextReceipt(doc,mode.artifact_type,requestId)?null:'native_tool_call_invalid';
+ if(mode?.kind==='native_python_text')return nativePythonTextReceipt(doc,mode.artifact_type,requestId,mode.service_content)?null:'native_tool_call_invalid';
  if(mode?.kind==='native_terminal')return nativeTerminalReceipt(doc,mode.operation)?null:'native_tool_call_invalid';
  if(mode==='native_read')return nativeCodeReceiptEnvelope(doc)?null:'native_tool_call_invalid';
  if(mode?.kind==='native_direct_read')return nativeDirectReceiptEnvelope(doc,mode.path)?null:'native_tool_call_invalid';
@@ -257,7 +257,7 @@ export function completionReceiptProblem(doc,headers,route,mode=null){
 export function completionReceipt(doc,headers,route,mode=null){
  if(completionReceiptProblem(doc,headers,route,mode))return failure('invalid_receipt');
  const input=numericHeader(headers,'X-OmniRoute-Tokens-In'),output=numericHeader(headers,'X-OmniRoute-Tokens-Out');
- const text=mode?.kind==='native_workspace_action'&&doc.choices[0].finish_reason==='tool_calls'?nativeWorkspaceActionReceipt(doc,mode.ticket):mode?.kind==='native_python_csv_cells'?JSON.stringify(nativePythonCsvCellsReceipt(doc,headers.get('X-OmniRoute-Request-Id'))):mode?.kind==='native_python_text'?JSON.stringify(nativePythonTextReceipt(doc,mode.artifact_type,headers.get('X-OmniRoute-Request-Id'))):mode?.kind==='native_python'?JSON.stringify(nativePythonReceipt(doc,mode.artifact_type)):mode?.kind==='native_terminal'?JSON.stringify(nativeTerminalReceipt(doc,mode.operation)):mode==='native_read'?JSON.stringify(nativeCodeReceiptEnvelope(doc)):mode?.kind==='native_direct_read'?JSON.stringify(nativeDirectReceiptEnvelope(doc,mode.path)):doc.choices[0].message.content,requestId=headers.get('X-OmniRoute-Request-Id');
+ const text=mode?.kind==='native_workspace_action'&&doc.choices[0].finish_reason==='tool_calls'?nativeWorkspaceActionReceipt(doc,mode.ticket):mode?.kind==='native_python_csv_cells'?JSON.stringify(nativePythonCsvCellsReceipt(doc,headers.get('X-OmniRoute-Request-Id'))):mode?.kind==='native_python_text'?JSON.stringify(nativePythonTextReceipt(doc,mode.artifact_type,headers.get('X-OmniRoute-Request-Id'),mode.service_content)):mode?.kind==='native_python'?JSON.stringify(nativePythonReceipt(doc,mode.artifact_type)):mode?.kind==='native_terminal'?JSON.stringify(nativeTerminalReceipt(doc,mode.operation)):mode==='native_read'?JSON.stringify(nativeCodeReceiptEnvelope(doc)):mode?.kind==='native_direct_read'?JSON.stringify(nativeDirectReceiptEnvelope(doc,mode.path)):doc.choices[0].message.content,requestId=headers.get('X-OmniRoute-Request-Id');
  if(text.length>12000)return failure('response_too_large');
  return {state:'complete',output:text,provider:route.provider,requested_model:route.route,actual_model:route.actual_model,tokens_input:input,tokens_output:output,cost_usd:0,request_id:requestId,...(mode?.kind==='vision'?{vision_sha256:mode.sha256}:{})};
 }
@@ -856,7 +856,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
       ...(reason==='native_tool_call_invalid'&&mode?.kind==='native_python'?{finish_reason:finish,native_python_problem:nativePythonReceiptProblem(doc,mode.artifact_type)}:{}),
       ...(reason==='native_tool_call_invalid'&&mode?.kind==='native_python_csv_cells'?{finish_reason:finish,native_python_problem:nativePythonCsvCellsValidation(doc,r.headers.get('X-OmniRoute-Request-Id')).problem}:{}),
       ...(reason==='native_tool_call_invalid'&&mode?.kind==='native_python_text'?{finish_reason:finish,
-       native_python_problem:nativePythonTextReceiptProblem(doc,mode.artifact_type,r.headers.get('X-OmniRoute-Request-Id')),
+       native_python_problem:nativePythonTextReceiptProblem(doc,mode.artifact_type,r.headers.get('X-OmniRoute-Request-Id'),mode.service_content),
        content_chars:typeof choice?.message?.content==='string'?choice.message.content.length:0,
        reasoning_reported:typeof choice?.message?.reasoning_content==='string'&&!!choice.message.reasoning_content.trim(),
        ...(count(reasoning)?{reasoning_tokens:reasoning}:{})}:{}),
