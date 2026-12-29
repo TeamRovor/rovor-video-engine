@@ -2,6 +2,8 @@ import {supervisorReviewProofSql,supervisorRequiresCorrectionSql,supervisorQuali
 // Count active/unresolved work, not a lifetime number of deliverables. Older
 // successful and rejected decisions and their exact links remain immutable.
 // The existing Files index keeps accepted artifacts discoverable.
+// Settled no-output failures from any linked lane, including supervisor corrections,
+// must not reserve a live project slot forever. Preserve unknown/uncertain or receipted work.
 const unusableLinkSql=(l='l')=>`(EXISTS(
  SELECT 1 FROM hud_project_objective_assignments a
  JOIN hud_cloud_workforce_jobs failed ON failed.id=a.job_id
@@ -9,6 +11,13 @@ const unusableLinkSql=(l='l')=>`(EXISTS(
  AND failed.state='failed' AND COALESCE(failed.error_code,'')<>'chat_rate_limited'
  AND failed.output IS NULL AND failed.output_sha256 IS NULL
  AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u WHERE u.job_id=failed.id))
+ OR EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs failed
+ WHERE failed.id=${l}.job_id AND failed.state='failed'
+ AND failed.error_code IN ('chat_upstream_failed','invalid_receipt','chat_rate_limited')
+ AND failed.output IS NULL AND failed.output_sha256 IS NULL
+ AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u WHERE u.job_id=failed.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_usage u WHERE u.job_id=failed.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_native_python_requests n JOIN hud_native_python_effective_attempts x ON x.id=n.id WHERE n.job_id=failed.id AND x.state IN ('running','uncertain','complete')))
  OR EXISTS(SELECT 1 FROM hud_native_python_requests n
  JOIN hud_native_python_effective_attempts x ON x.id=n.id AND x.state='failed' AND x.error_code='sandbox_artifact_invalid'
  JOIN hud_cloud_workforce_jobs j ON j.id=n.job_id AND j.state='needs_review' AND j.error_code='native_tool_call_recorded'
