@@ -1729,3 +1729,14 @@ test('verified saved SVG preview omits only well-formed XML comments without cha
  assert.equal(stripSavedSvgComments(xml),xml.replace('<!-- original editorial study -->',''));
  for(const unsafe of ['<!DOCTYPE svg>','<!--invalid--comment-->','<!--open'])assert.equal(stripSavedSvgComments(unsafe),unsafe);
 });
+
+test('execution stages advance only on confirmed workflow phases',async()=>{
+ const {ownerExecutionStages}=await import('../dashboard/command-center/native-v8-9/operator-workspace.mjs');
+ const states=x=>ownerExecutionStages(x).map(s=>s.state);
+ assert.deepEqual(states('dispatching'),['active','waiting','waiting','waiting']);
+ assert.deepEqual(states('submitted'),['done','active','waiting','waiting']);
+ assert.deepEqual(states('running'),['done','done','active','waiting']);
+ assert.deepEqual(states('verifying'),['done','done','done','active']);
+ assert.deepEqual(states('complete'),['done','done','done','done']);
+ for(const phase of ['idle','failed','uncertain','expired'])assert.deepEqual(states(phase),[]);
+});

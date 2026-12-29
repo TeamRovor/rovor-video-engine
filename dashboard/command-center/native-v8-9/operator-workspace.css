@@ -950,3 +950,21 @@ body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] #rvc-log .rvc-bot .
 
 /* STOP is distinct from ordinary workspace actions. */
 .rw .rw-workforce-action-row .rw-stop-workforce:not(:disabled){background:#47242f;border-color:#d16a78;color:#ffdce0}
+
+/* Ask ROVOR: unified glass chat, real execution stages, no decorative telemetry. */
+body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] #rvc-log{background:radial-gradient(ellipse at 48% 0,#1b33452c,transparent 62%),#090e17!important}
+body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] header{background:linear-gradient(110deg,#162432,#101925)!important;border-bottom:1px solid #a5d8fa25!important}
+body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] form{background:linear-gradient(130deg,#1b2a3b,#111d2b)!important;border:1px solid #afd8fc38!important;box-shadow:0 5px 26px #0005,inset 0 1px #fff0ff0c!important}
+body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] .rvc-user .rvc-message-body{background:linear-gradient(145deg,#29445d,#1b3045)!important}
+@media(min-width:881px){body.rw-active .rw[data-rw-view=ai] #rvc.rw-chat-focused[data-workspace=true]{border:1px solid #93c5ed25!important;border-radius:22px!important;overflow:hidden;box-shadow:0 22px 60px #0004!important}}
+#rvc .ask-step{display:grid;gap:12px;padding:15px;margin:6px 0 12px;border:1px solid #a5d8fa32;border-radius:18px;background:linear-gradient(135deg,#182d40,#101b2a);color:#eff7ff}
+#rvc .ask-step-head{display:flex;align-items:center;gap:12px}
+#rvc .ask-step-head>svg{width:34px;height:34px;flex:none;padding:7px;border:1px solid #9cd8ff48;border-radius:11px;background:#a4d7ff12;color:#b3dfff}
+#rvc .ask-step-copy,#rvc .ask-stage-copy{display:grid;gap:3px;min-width:0}
+#rvc .ask-step-copy small{font-size:10px;letter-spacing:.12em;color:#a8c4d8}
+#rvc .ask-stage-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;list-style:none;padding:0;margin:0}
+#rvc .ask-stage{display:flex;align-items:center;gap:6px;padding:8px;border-radius:11px;background:#ffffff08;color:#c1cdd8;min-width:0}
+#rvc .ask-stage>svg{width:19px;height:19px;flex:none}
+#rvc .ask-stage strong{font-size:12px;overflow-wrap:anywhere}#rvc .ask-stage small{font-size:10px;color:#b6c8d8}
+#rvc .ask-stage[data-state=done]{color:#9ae6cc}#rvc .ask-stage[data-state=active]{background:#70b9ee24;color:#d6efff;outline:1px solid #a5d8fa44}
+@media(max-width:560px){#rvc .ask-stage-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}

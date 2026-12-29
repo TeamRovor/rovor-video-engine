@@ -262,6 +262,17 @@ export function workspaceViewFromHash(hash){
 function make(doc,tag,cls='',text=''){
  const e=doc.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e;
 }
+// Status stages are derived from real dispatch/execution receipts, not timers.
+export function ownerExecutionStages(phase){
+ const current={dispatching:0,submitted:1,running:2,verifying:3,complete:4}[phase];
+ if(!Number.isInteger(current))return [];
+ return ['Request','Assign','Create','Verify & deliver'].map((title,index)=>({title,state:index<current?'done':index===current?'active':'waiting'}));
+}
+export function mountExecutionStages(doc,phase){
+ const stages=ownerExecutionStages(phase);if(!stages.length)return null;
+ const grid=make(doc,'ol','ask-stage-grid'),paths=['M4 4h16v12H9l-5 4z','M12 3v6m-7 4h14M5 13v6h4m10-6v6h-4M12 9v10','M4 20l4-1L21 6l-3-3L5 16z M14 7l3 3','M5 12l5 5L20 7'];
+ stages.forEach(({title,state},n)=>{const li=make(doc,'li','ask-stage'),caption=make(doc,'span','ask-stage-copy');li.dataset.state=state;if(state==='active')li.setAttribute('aria-current','step');caption.append(make(doc,'strong','',title),make(doc,'small','',state==='done'?'Complete':state==='active'?'In progress':'Waiting'));li.append(icon(doc,state==='done'?'M5 12l5 5L20 7':paths[n]),caption);grid.append(li);});return grid;
+}
 function icon(doc,path){
  const svg=doc.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');
  const p=doc.createElementNS(svg.namespaceURI,'path');p.setAttribute('d',path);svg.append(p);return svg;
@@ -2861,8 +2872,10 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    expired:['Download expired','M12 4v10 M12 18v2']
   };
   if(!Object.hasOwn(steps,phase))return;
-  const [label,path]=steps[phase],step=make(doc,'div','ask-step',label);
-  step.dataset.phase=phase;step.setAttribute('role','status');step.prepend(icon(doc,path));node.prepend(step);
+  const [label,path]=steps[phase],step=make(doc,'div','ask-step'),head=make(doc,'div','ask-step-head'),copy=make(doc,'div','ask-step-copy');
+  step.dataset.phase=phase;step.setAttribute('role','status');
+  copy.append(make(doc,'small','','ROVOR EXECUTION'),make(doc,'strong','',label));head.append(icon(doc,path),copy);step.append(head);
+  const grid=kind&&mountExecutionStages(doc,phase);if(grid)step.append(grid);node.prepend(step);
  }
  return {navigate,chatAction,showStep,conversationStart,projectZipIntent,setAppearance,readAppearance,runPublicWebsiteTool,refresh,updateUsage,getView:()=>current,canReloadForUpdate:()=>current==='files'&&!projectDirty&&!ownerMutation&&!pendingOwnerFile&&!ownerTitle.value&&!ownerText.value&&!ownerPreviewId&&preview.hidden,destroy(){
    destroyed=true;homeModels.clear();closeActions();revisions.clear();docLinks.clear();jobInspector.clear();resultCtrl?.abort();controlCtl?.abort();assignCtrl?.abort();assignCtrl=null;clearLiveRoutes();clearAdmission();clearDirectAllowance();providerPauseCtl?.abort();usageRefreshCtl?.abort();ownerCtl?.abort();ownerMutation?.abort();closeOwnerPreview();pendingOwnerFile=null;pendingOwnerText=null;reportCtl?.abort();toolFiles.clear();discoveryCtl?.abort();sourceCtl?.abort();leaveFocusedChat();pending?.abort();websiteController?.abort();websiteLink.clear();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);win.clearTimeout(conceptRequestTimer);clearConceptPreview();mediaTools.clear();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);win.removeEventListener('focus',visible);win.removeEventListener('popstate',followWorkspaceLocation);win.removeEventListener('hashchange',followWorkspaceLocation);win.removeEventListener('rovor:open-model-directory',openModelDirectory);root.remove();

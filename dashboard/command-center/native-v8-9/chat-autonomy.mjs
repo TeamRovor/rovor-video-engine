@@ -136,17 +136,19 @@ export function liveAutonomyReading(data,now=Date.now()){
 export function mountAutonomyProgress(message,fetcher=fetch){
  const doc=message?.ownerDocument,log=message?.closest('#rvc-log');if(!doc||!log||log.lastElementChild!==message||message.querySelector('.rvc-autonomy-live'))return;
  const make=(tag,text='')=>{const x=doc.createElement(tag);x.textContent=text;return x};
- const card=make('section'),head=make('div'),mark=make('span','◉'),copy=make('div'),title=make('strong','Checking real work'),detail=make('small','Reading the current VPS workforce.'),check=make('button','Refresh status'),resultHost=make('div');
- card.className='rvc-autonomy-live';card.setAttribute('role','status');card.style.cssText='margin:10px 0 2px;display:grid;gap:8px;padding:13px;border-radius:15px;background:#142434;border:1px solid #a7d8ff35;color:#e5f3ff;max-width:100%;font:14px/1.45 system-ui';
- head.style.cssText='display:flex;align-items:center;gap:10px;min-width:0';mark.style.cssText='font-size:22px;color:#a6dbff';copy.style.cssText='display:grid;gap:3px;min-width:0';detail.style.cssText='color:#bdd2e4;overflow-wrap:anywhere';
- check.type='button';check.className='rvc-copy';check.hidden=true;check.style.minHeight='44px';copy.append(title,detail);head.append(mark,copy);resultHost.hidden=true;card.append(head,resultHost,check);message.append(card);
- let timer,attempts=0,busy=false,lastSaved='';
+ const card=make('section'),head=make('div'),mark=make('span','◉'),copy=make('div'),title=make('strong','Checking real work'),detail=make('small','Reading the current VPS workforce.'),check=make('button','Refresh status'),resultHost=make('div'),stagesHost=make('div');
+ card.className='rvc-autonomy-live ask-step';card.setAttribute('role','status');card.style.cssText='max-width:100%;font:14px/1.45 system-ui';
+ head.className='ask-step-head';copy.className='ask-step-copy';head.style.cssText='display:flex;align-items:center;gap:10px;min-width:0';mark.style.cssText='font-size:22px;color:#a6dbff;display:grid;place-items:center;width:38px;height:38px;flex:none;border-radius:12px;background:#a4d7ff12;border:1px solid #9cd8ff48';copy.style.cssText='display:grid;gap:3px;min-width:0';detail.style.cssText='color:#bdd2e4;overflow-wrap:anywhere';
+ check.type='button';check.className='rvc-copy';check.hidden=true;check.style.minHeight='44px';copy.append(make('small','ROVOR · LIVE WORK'),title,detail);head.append(mark,copy);resultHost.hidden=true;stagesHost.hidden=true;card.append(head,stagesHost,resultHost,check);message.append(card);
+ let timer,attempts=0,busy=false,lastSaved='',lastPhase='';
  const visible=()=>message.isConnected&&log.lastElementChild===message&&!doc.hidden;
  async function read(){
   if(busy||!visible())return;busy=true;check.hidden=true;
   try{const r=await fetcher('/api/hud/workforce/status',{method:'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(6000)}),v=r.ok?liveAutonomyReading(await r.json()):null;
    if(!v)throw Error('workforce_read_unconfirmed');if(!visible())return;
    card.dataset.state=v.state;title.textContent=v.title;detail.textContent=v.detail;mark.textContent=v.state==='running'?'▶':v.state==='queued'?'◷':v.state==='paused'?'■':v.state==='attention'?'!':v.state==='complete'?'✓':'◉';mark.style.color=v.state==='running'||v.state==='complete'?'#82e3c5':v.state==='attention'?'#ffd095':'#a6dbff';
+   const phase=v.state==='complete'?'complete':v.state==='queued'?'submitted':v.state==='running'?(v.title==='Finishing the file'?'verifying':'running'):'';
+   if(phase!==lastPhase){lastPhase=phase;stagesHost.replaceChildren();stagesHost.hidden=true;if(phase)void import('/operator-workspace.mjs').then(m=>{if(!visible()||lastPhase!==phase)return;const grid=m.mountExecutionStages(doc,phase);if(grid){stagesHost.append(grid);stagesHost.hidden=false;}}).catch(()=>{});}
    if(v.result&&lastSaved!==v.result.key){lastSaved=v.result.key;resultHost.hidden=false;resultHost.replaceChildren();const saved=v.result;void import('/ask-context.mjs').then(m=>{if(visible()&&lastSaved===saved.key)m.mountOwnerStatusCards(resultHost,'Latest private deliverable',false,saved.links,'files');}).catch(()=>{if(visible()&&lastSaved===saved.key){const link=make('a','Download verified file');link.href=saved.links[0].href;link.download='';resultHost.replaceChildren(link);}});}
    if(v.state==='paused'){check.hidden=false;return;}
   }catch{if(visible()){title.textContent='Live status unconfirmed';detail.textContent='The original request is preserved.';}}
