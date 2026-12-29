@@ -26,6 +26,8 @@ export async function maintainBusinessLanes(env,now=Date.now(),clock=null){
  const stages=[
   ['system_project',()=>ensureRovorProjectFromVerifiedWork(db,now)],
   ['client_operations',()=>ensureClientOperationsFromVerifiedWork(db,now)],
+  // If priority lookup fails, completed work still gets reviewed before new ordinary work.
+  ['supervisor_review',()=>maintainSupervisorReviews(env,typeof clock==='function'?Math.max(now,clock()):now)],
   ['client_operations_next',()=>advanceClientOperations(env,now)],
   ['initial_business',()=>queueInitialBusinessProject(db,now)],
   ['quality_review',()=>advanceBusinessQuality(db,now)],
@@ -34,7 +36,6 @@ export async function maintainBusinessLanes(env,now=Date.now(),clock=null){
   ['research_next',()=>queueBusinessResearchNext(env,now)],
   ['website_quality',()=>advanceWebsiteQuality(db,now)],
   ['project_actions',()=>reconcileProjectActions(db,typeof clock==='function'?Math.max(now,clock()):now,validateClientFile)],
-  ['supervisor_review',()=>maintainSupervisorReviews(env,typeof clock==='function'?Math.max(now,clock()):now)],
   ['template_recovery',()=>maintainRecoveredTemplates(env,typeof clock==='function'?Math.max(now,clock()):now)],
   ['motion_portfolio',()=>maintainMotionPortfolioEdition(env,typeof clock==='function'?Math.max(now,clock()):now)],
   ['objective_replenishment',()=>maintainObjectiveWork(env,typeof clock==='function'?Math.max(now,clock()):now,HOSTED_BACKGROUND_DAILY,fetch,clock)]

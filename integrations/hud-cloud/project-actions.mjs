@@ -147,6 +147,10 @@ export async function prioritizeActions(db,stages){
   if(action==='copy-review')selected.add('website_quality');
   if(action==='quote'||action==='handoff')selected.add('client_operations_next');
  }
+ // Explicit ready project actions retain precedence; otherwise clear review and
+ // correction dependencies before another background producer occupies the queue.
+ // The supervisor itself still defers to explicit waiting owner requests.
+ selected.add('supervisor_review');
  const order=[...selected];
  const rank=([key])=>selected.has(key)?order.indexOf(key):order.length;
  return [...stages].sort((a,b)=>rank(a)-rank(b));
