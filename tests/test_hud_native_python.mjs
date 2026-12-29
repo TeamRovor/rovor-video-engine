@@ -2206,3 +2206,19 @@ test('Walter catches an accepted model page with unapproved commercial commitmen
  recovered=await projectFailedArtifactRecoveries(s.env.DB,PROJECT);assert.equal(recovered[0].independent_review.verdict,'walter_accepted');assert.equal(recovered[0].sha256,H(recipe.text));
  assert.equal(s.db.prepare('SELECT count(*) n FROM hud_hosted_workforce_usage').get().n,3,'producer and original review preserved; only new review consumes free inference');
 });
+
+test('rejected static dashed rounded frame becomes the same inert vector geometry in one correction',()=>{
+ const literal=svg=>'print('+JSON.stringify(svg)+', end="")';
+ const frame='<rect x="850" y="80" width="120" height="120" rx="4" fill="none" stroke="#FDF6E3" stroke-opacity="0.5" stroke-dasharray="8,8"/>';
+ const svg='<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1250"><!-- inert note -->'+frame+'</svg>';
+ const corrected=repairRejectedArtifactSource(literal(svg),'svg');assert(corrected);
+ const fixed=JSON.parse(/^print\(([\s\S]+), end=""\)$/.exec(corrected)[1]);
+ assert.match(fixed,/<path d="M854 80 L862 80/);assert.match(fixed,/A4 4 0 0 1 /);
+ assert.match(fixed,/fill="none" stroke="#FDF6E3" stroke-opacity="0.5"\/>/);
+ assert(!fixed.includes('stroke-dasharray'));assert.equal(repairRejectedArtifactSource(corrected,'svg'),null);
+ const validate=markup=>spawnSync('python3',['-c','import sys,importlib.util; s=importlib.util.spec_from_file_location("runner","integrations/hud-cloud/vps-sandbox/runner.py"); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); assert m.output_valid(sys.stdin.buffer.read(),"svg")'],{input:markup,encoding:'utf8'}).status;
+ assert.notEqual(validate(svg),0);assert.equal(validate(fixed),0);
+ for(const bad of [frame.replace('8,8','url(https://example.invalid)'),frame.replace('fill="none"','fill="#fff"'),frame.replace('rx="4"','rx="400"'),frame.replace('stroke="#FDF6E3"','stroke="url(#x)"'),frame.replace('rx="4"','rx="4" rx="4"'),frame.replace('width="120"','width="4000"'),frame.replace('/>',' onclick="alert(1)"/>')]){
+  assert.equal(repairRejectedArtifactSource(literal(svg.replace(frame,bad)),'svg'),null);
+ }
+});

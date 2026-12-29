@@ -394,6 +394,42 @@ function repairSvgLocalClasses(code){
 // CSS presentation on gradient stops or uppercase transforms on plain text.
 // The isolated broker still validates the exact transformed SVG. Never
 // execute or normalize arbitrary model source or general CSS.
+// Preserve an inert dashed rounded frame using ordinary path subsegments.
+// Only an explicit unfilled, local solid-color rectangle is supported; no
+// CSS, inherited dash semantics, external paint or arbitrary markup is added.
+function dashedFramePath(tail){
+ const attrs=[...tail.matchAll(/\s+([A-Za-z][\w-]*)\s*=\s*(["'])([^<>]*?)\2/g)];
+ if(attrs.map(a=>a[0]).join('')!==tail.trimEnd())return null;
+ const a=new Map(attrs.map(m=>[m[1],m[3]]));
+ if(a.size!==attrs.length||[...a.keys()].some(k=>!['x','y','width','height','rx','fill','stroke','stroke-opacity','stroke-width','stroke-dasharray'].includes(k)))return null;
+ const num=k=>/^\d{1,4}(?:\.\d{1,4})?$/.test(a.get(k)||'')?Number(a.get(k)):NaN;
+ const [x,y,w,h,r]=['x','y','width','height','rx'].map(num);
+ if(![x,y,w,h,r].every(Number.isFinite)||w<=0||h<=0||r<=0||r>Math.min(w,h)/2||a.get('fill')!=='none'||!/^#[0-9a-f]{3}(?:[0-9a-f]{3})?$/i.test(a.get('stroke')||'')||a.get('stroke-dasharray')!=='8,8')return null;
+ if(a.has('stroke-opacity')&&(!/^(?:0(?:\.\d+)?|1(?:\.0+)?|\.\d+)$/.test(a.get('stroke-opacity'))||Number(a.get('stroke-opacity'))>1))return null;
+ if(a.has('stroke-width')&&!(num('stroke-width')>0))return null;
+ const seg=[];
+ const line=(x1,y1,x2,y2)=>{const len=Math.hypot(x2-x1,y2-y1);if(len>0)seg.push({len,at:t=>[x1+(x2-x1)*t,y1+(y2-y1)*t],arc:false});};
+ const arc=(cx,cy,angle)=>seg.push({len:r*Math.PI/2,at:t=>[cx+r*Math.cos(angle+t*Math.PI/2),cy+r*Math.sin(angle+t*Math.PI/2)],arc:true});
+ line(x+r,y,x+w-r,y);arc(x+w-r,y+r,-Math.PI/2);
+ line(x+w,y+r,x+w,y+h-r);arc(x+w-r,y+h-r,0);
+ line(x+w-r,y+h,x+r,y+h);arc(x+r,y+h-r,Math.PI/2);
+ line(x,y+h-r,x,y+r);arc(x+r,y+r,Math.PI);
+ let length=0;for(const v of seg){v.start=length;length+=v.len;}
+ if(length>2048)return null;
+ const fmt=n=>String(Number(n.toFixed(4))),point=(v,t)=>v.at(t).slice(0,2).map(fmt).join(' ');
+ const path=[];
+ for(let start=0;start<length;start+=16){
+  const end=Math.min(length,start+8);let first=true;
+  for(const v of seg){
+   const lo=Math.max(start,v.start),hi=Math.min(end,v.start+v.len);
+   if(hi-lo<1e-7)continue;
+   if(first){path.push('M'+point(v,(lo-v.start)/v.len));first=false;}
+   path.push((v.arc?'A'+fmt(r)+' '+fmt(r)+' 0 0 1 ':'L')+point(v,(hi-v.start)/v.len));
+  }
+ }
+ return '<path d="'+path.join(' ')+'" fill="none"'+attrs.filter(m=>['stroke','stroke-opacity','stroke-width'].includes(m[1])).map(m=>' '+m[1]+'="'+m[3]+'"').join('')+'/>';
+}
+
 function repairStaticSvgPresentation(code){
  const m=/^print\(([\s\S]+), end=""\)$/.exec(code);if(!m)return null;
  let svg;try{svg=JSON.parse(m[1]);}catch{return null;}
@@ -436,6 +472,14 @@ function repairStaticSvgPresentation(code){
   if(styles.length!==1||! /^\s*text-transform\s*:\s*uppercase\s*;?\s*$/.test(styles[0][2])||!/^[\x20-\x7e]*$/.test(content)||content.includes('&')){bad=true;return whole;}
   changed=true;return '<text'+tail.replace(styles[0][0],'')+'>'+content.toUpperCase()+'</text>';
  });
+ // The sandbox deliberately rejects stroke-dasharray. Keep the intended
+ // frame rather than dropping it or weakening the runner's pinned policy.
+ svg=svg.replace(/<rect\b([^<>]*?)\s*\/>/g,(whole,tail)=>{
+  if(!/\sstroke-dasharray\s*=/.test(tail))return whole;
+  const frame=dashedFramePath(tail);if(!frame){bad=true;return whole;}
+  changed=true;return frame;
+ });
+ if(/\sstroke-dasharray\s*=/.test(svg))return null;
  if(bad||!changed||/<style\b|\sstyle\s*=/.test(svg))return null;
  const corrected='print('+JSON.stringify(svg)+', end="")';
  return codeValid(corrected)&&corrected!==code?corrected:null;
