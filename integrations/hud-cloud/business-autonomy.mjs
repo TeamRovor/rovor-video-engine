@@ -2,6 +2,7 @@ import {events,backgroundEvents,HOSTED_PROVIDER_LIMITED} from './attempt-budget.
 import {prioritizeActions,reconcileProjectActions} from './project-actions.mjs';
 import {maintainObjectiveWork,objectiveTeamPlan} from './objective-work.mjs';
 import {maintainSupervisorReviews} from './supervisor.mjs';
+import {nativeDiscoveryTick} from './native-github-discovery.mjs';
 import {maintainRecoveredTemplates} from './recovered-templates.mjs';
 import {maintainMotionPortfolioEdition} from './project-portfolio-preview.mjs';
 import {profileSql} from './blender-profiles.mjs';
@@ -61,6 +62,13 @@ async function terminalWorkSnapshot(db){
  }
  return {...c,current};
 }
+// An explicit owner request must use the same real native discovery lane
+// as the VPS scheduler when all project lanes leave the queue empty. The
+// existing idle clock, freshness, STOP and source-evidence gates still apply.
+async function nativeAfterProjects(env,now){
+ if(await env.DB.prepare("SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain') LIMIT 1").first())return {state:'queue_busy'};
+ return nativeDiscoveryTick(env,now);
+}
 export async function requestBusinessWork(env,body,now=Date.now(),defer=null){
  if(!body||Object.keys(body).join(',')!=='confirm'||body.confirm!=='continue_public_business_work_v1'||!Number.isSafeInteger(now)||now<=0)
   return ret(400,{error:'explicit_autonomy_request_required'});
@@ -89,12 +97,14 @@ export async function requestBusinessWork(env,body,now=Date.now(),defer=null){
    if(requested)defer((async()=>{
     if(!await bootstrapMode(db)||(await db.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first())?.enabled!==1)return;
     await maintainBusinessLanes(env,clock(),clock);
+    await nativeAfterProjects(env,clock());
    })().catch(()=>console.warn('interactive_business_continuation_unconfirmed')));
    return ret(200,{source:'authorized_business_autonomy',state:stats.executing||terminalWork?.running?'already_working':stats.queued||terminalWork?.queued?'queued':'waiting',project_present:null,active_jobs:active<=100?active:null,active_terminal:terminals,saved_project_results:null,work_counts:stats,terminal_work:terminalWork,background_requested:requested,inference_started:false,mac_required:false,stage_errors:terminalWork?[]:['terminal_status_unconfirmed']});
   }catch{/* Keep the existing synchronous action if the fast snapshot cannot be confirmed. */}
  }
  const {results,errors}=await maintainBusinessLanes(env,now);
- let project=null,operations=null,counts=null,reviews=null,terminals=null;
+ let discovery=null;try{discovery=await nativeAfterProjects(env,now);}catch{errors.push('native_discovery_unconfirmed');}
+ let project=null,operations=null,counts=null,reviews=null,terminals=null,global=null;
  const integer=n=>Number.isSafeInteger(n)&&n>=0;
  try{const rows=await db.prepare(`SELECT id FROM hud_project_revisions p WHERE id IN (?,?) AND stage<>'closed' AND revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id)`).bind(P,CLIENT_OPERATIONS_PROJECT).all();
   if(!Array.isArray(rows.results))throw Error();project=rows.results.length>0;operations=rows.results.some(r=>r.id===CLIENT_OPERATIONS_PROJECT);
@@ -108,11 +118,12 @@ export async function requestBusinessWork(env,body,now=Date.now(),defer=null){
  }catch{errors.push('project_results_unconfirmed');}
  try{const v=await db.prepare(`SELECT COUNT(*) AS n FROM hud_cloud_workforce_jobs WHERE (id GLOB 'wr-gc-biz-client-website-package-v1-part-0[1-4]' OR id IN ${websiteQualityReviewIdsSql}) AND state IN ('queued','running','uncertain')`).first();if(!integer(v?.n))throw Error();reviews=v.n;}catch{errors.push('review_status_unconfirmed');}
  try{const v=await db.prepare("SELECT COUNT(*) AS n FROM hud_public_terminal_tasks_v4 WHERE state IN ('dispatching','submitted','running','uncertain')").first();if(!integer(v?.n))throw Error();terminals=v.n;}catch{errors.push('terminal_status_unconfirmed');}
- const active=counts&&reviews!==null?counts.active+reviews:null;
- const queued=results.client_operations_next?.queued||results.initial_business||results.quality_review?.queued||results.next_business||results.website_repair||results.research_next||results.website_quality?.queued||results.supervisor_review?.queued||results.objective_replenishment?.queued;
+ try{const v=await db.prepare(`SELECT COALESCE(SUM(state='queued'),0) queued,COALESCE(SUM(state='running'),0) executing,COALESCE(SUM(state='uncertain'),0) uncertain FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain')`).first();if(![v?.queued,v?.executing,v?.uncertain].every(integer))throw Error();global=v;}catch{errors.push('global_work_status_unconfirmed');}
+ const active=global?global.queued+global.executing+global.uncertain:counts&&reviews!==null?counts.active+reviews:null;
+ const queued=discovery?.assignment_queued===true||results.client_operations_next?.queued||results.initial_business||results.quality_review?.queued||results.next_business||results.website_repair||results.research_next||results.website_quality?.queued||results.supervisor_review?.queued||results.objective_replenishment?.queued;
  const created=results.system_project?.state==='created'||results.client_operations?.state==='created';
- return ret(200,{source:'authorized_business_autonomy',state:results.client_operations_next?.state==='waiting_capacity'?'waiting_capacity':queued?'queued':active>0||terminals>0?'already_working':created?'project_created':errors.length?'partial':project?'waiting':'no_current_project',project_present:project,operations_project_present:operations,
-  team_plan:await objectiveTeamPlan(env,Date.now()).catch(()=>null),throughput:await businessThroughput(db,now).catch(()=>null),project_actions:results.project_actions??[],objective_replenishment_state:results.objective_replenishment?.state??null,client_operations_state:results.client_operations_next?.state??null,client_operations_adoption:results.client_operations?.state??null,active_jobs:active,queued_project_jobs:counts?.queued??null,in_flight_project_jobs:counts?.in_flight??null,active_terminal:terminals,saved_project_results:counts?.saved??null,inference_started:false,mac_required:false,stage_errors:errors});
+ return ret(200,{source:'authorized_business_autonomy',state:queued?'queued':active>0||terminals>0?'already_working':results.client_operations_next?.state==='waiting_capacity'?'waiting_capacity':created?'project_created':errors.length?'partial':project?'waiting':'no_current_project',project_present:project,operations_project_present:operations,
+  team_plan:await objectiveTeamPlan(env,Date.now()).catch(()=>null),throughput:await businessThroughput(db,now).catch(()=>null),project_actions:results.project_actions??[],objective_replenishment_state:results.objective_replenishment?.state??null,native_discovery_state:discovery?.state??null,work_counts:global,client_operations_state:results.client_operations_next?.state??null,client_operations_adoption:results.client_operations?.state??null,active_jobs:active,queued_project_jobs:counts?.queued??null,in_flight_project_jobs:counts?.in_flight??null,active_terminal:terminals,saved_project_results:counts?.saved??null,inference_started:false,mac_required:false,stage_errors:errors});
 }
 
 // Report application pressure independently of provider balances. The event
