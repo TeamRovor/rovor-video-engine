@@ -1868,3 +1868,90 @@ test('Walter corrects the exact original studio service page when verbose boiler
  assert.equal(index.body.items.filter(x=>x.id===recovered.id&&x.artifact_type==='recovered_html'&&x.human_review==='not_recorded').length,1);
  assert.equal(index.body.items.some(x=>x.id===parent),false,'rejected original must stay suppressed');
 });
+
+import {staticServiceCategories,inspectPublicWebsite,scheduledWebsiteInspection} from '../integrations/hud-cloud/worker.mjs';
+const serviceMenu='<html lang="en"><head><title>ROVOR</title></head><body><select id="interest" name="interest"><option>Website</option><option value="Branding">Branding</option><option>Social &amp; content</option><option>Advertising &amp; local presence</option><option>Customer experience</option><option>Complete digital renovation</option></select></body></html>';
+test('service discovery is grounded only in complete public inquiry options',async()=>{
+ assert.deepEqual(staticServiceCategories(serviceMenu,true),['advertising','branding','experience','renovation']);
+ assert.deepEqual(staticServiceCategories(serviceMenu,false),[]);
+ assert.deepEqual(staticServiceCategories('<template>'+serviceMenu+'</template>',true),[]);
+ assert.deepEqual(staticServiceCategories(serviceMenu+serviceMenu,true),[]);
+ assert.deepEqual(staticServiceCategories(serviceMenu.replace('value="Branding"','value="private instructions"'),true),['advertising','experience','renovation']);
+ const result=await inspectPublicWebsite(async()=>new Response(serviceMenu,{headers:{'content-type':'text/html'}}),NOW);
+ assert.equal(result.state,'inspected');assert.equal(result.service_inventory_version,1);assert.equal(result.service_categories.length,4);
+});
+async function coverageFixture(){
+ const s=artifactObjectiveFixture();s.tasks.tasks.length=0;s.routing.tasks={};
+ s.db.prepare('UPDATE hud_project_revisions SET milestones=? WHERE id=?').run(JSON.stringify([{title:'Commercial assets verified',done:false}]),PROJECT);
+ const report=await inspectPublicWebsite(async()=>new Response(serviceMenu,{headers:{'content-type':'text/html'}}),NOW);
+ s.db.prepare('INSERT INTO hud_website_tool_receipts VALUES(?,?,?,?,?)').run('public-service-proof',NOW-5,NOW,'worker',JSON.stringify(report));
+ return s;
+}
+test('idle Walter autonomously selects one distinct actual service page and validates at claim',async()=>{
+ const s=await coverageFixture();
+ assert.equal((await maintainObjectiveWork(s.env,NOW,24,s.send)).state,'objective_queued');
+ const j=s.db.prepare('SELECT * FROM hud_cloud_workforce_jobs').get();
+ assert.equal(j.task_id,'service-coverage-branding-v1');assert.match(j.title,/Branding/);
+ const n=s.db.prepare('SELECT * FROM hud_native_python_requests').get();
+ assert.equal(n.artifact_type,'html');assert.equal(await hostedPriorityJob(s.env.DB,j.id),false);
+ assert.equal(prepareNativePythonRequest(j,route).mode.kind,'native_python_text');
+ assert.ok(await s.env.DB.prepare('SELECT 1 WHERE '+objectiveAdmissionSql('?',NOW,HEAD)).bind(j.id,j.id,j.id).first());
+ // Existing independently authorized queue proof cannot be reused once the source changes.
+ const raw=s.db.prepare('SELECT report FROM hud_website_tool_receipts').get().report,updated=JSON.parse(raw);
+ updated.service_categories=['advertising'];s.db.prepare('UPDATE hud_website_tool_receipts SET report=?').run(JSON.stringify(updated));
+ assert.equal((await maintainObjectiveWork(s.env,NOW+1,24,s.send)).state,'objective_queued');
+ const rows=s.db.prepare('SELECT task_id,state FROM hud_cloud_workforce_jobs ORDER BY task_id').all();
+ assert.deepEqual(rows.map(x=>[x.task_id,x.state]),[['service-coverage-advertising-v1','queued'],['service-coverage-branding-v1','failed']]);
+});
+test('service discovery skips missing or stale evidence, STOP, closed project, and consumed work',async()=>{
+ for(const type of ['missing','stale','stop','closed','no-open-milestone']){
+  const s=await coverageFixture();
+  if(type==='missing')s.db.prepare('DELETE FROM hud_website_tool_receipts').run();
+  if(type==='stale')s.db.prepare('UPDATE hud_website_tool_receipts SET started_at=?,finished_at=?').run(NOW-90000000,NOW-89999999);
+  if(type==='stop')s.db.prepare('UPDATE hud_cloud_workforce_control SET enabled=0').run();
+  if(type==='closed')s.db.prepare("UPDATE hud_project_revisions SET stage='closed'").run();
+  if(type==='no-open-milestone')s.db.prepare("UPDATE hud_project_revisions SET milestones='[]'").run();
+  assert.equal((await maintainObjectiveWork(s.env,NOW,24,s.send)).queued,false,type);
+  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,0,type);
+ }
+ const s=await coverageFixture();assert.equal((await maintainObjectiveWork(s.env,NOW,24,s.send)).queued,true);
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed',finished_at=?,error_code='invalid_receipt'").run(NOW+1);
+ assert.equal((await maintainObjectiveWork(s.env,NOW+2,24,s.send)).queued,true);
+ assert.deepEqual(s.db.prepare('SELECT task_id FROM hud_cloud_workforce_jobs ORDER BY task_id').all().map(x=>x.task_id),['service-coverage-advertising-v1','service-coverage-branding-v1']);
+});
+test('legacy verified website inspection automatically refreshes once for real service inventory',async()=>{
+ const s=fixture();const previous={source:'rovor_public_website_tool',tool:'website.inspect_home',state:'inspected',observed_at:NOW-1000000};
+ s.db.prepare('INSERT INTO hud_website_tool_receipts VALUES(?,?,?,?,?)').run('old-home',NOW-1000000,NOW-999999,'worker',JSON.stringify(previous));
+ let reads=0;const send=async()=>{reads++;return new Response(serviceMenu,{headers:{'content-type':'text/html'}});};
+ assert.equal((await scheduledWebsiteInspection(s.env,NOW,send)).state,'recorded');assert.equal(reads,1);
+ assert.equal((await scheduledWebsiteInspection(s.env,NOW+2000,send)).state,'not_due');assert.equal(reads,1);
+});
+test('service opportunity uses existing free native executor and independent Walter review',async()=>{
+ const s=await coverageFixture();assert.equal((await maintainObjectiveWork(s.env,NOW,24,s.send)).queued,true);
+ const job=s.db.prepare('SELECT * FROM hud_cloud_workforce_jobs').get(),nativeJob=s.db.prepare('SELECT * FROM hud_native_python_requests').get();
+ const selection=await selectPreflightJob(s.env.DB,{active:0},NOW+1,()=>true,24,[route],48,true,true,true,true,HEAD);
+ assert.equal(selection.next.id,job.id);
+ const source='<html><head><title>Branding</title></head><body><h1>Define your identity</h1><p>Discovery, direction, and editable brand assets.</p></body></html>';
+ const prepared=prepareNativePythonRequest(job,route),doc={model:route.actual_model,usage:{prompt_tokens:7,completion_tokens:10},choices:[{finish_reason:'stop',message:{role:'assistant',content:source}}]};
+ const result=completionReceipt(doc,hdr,route,prepared.mode);assert.equal(result.state,'complete');
+ const token='a'.repeat(64);
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='running',started_at=? WHERE id=?").run(NOW+2,job.id);
+ s.db.prepare("INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)").run(job.id,H(token),NOW+90000,route.route,route.provider,route.actual_model,route.connection_id,NOW+3);
+ assert.equal((await finishHosted(s.env,{job_id:job.id,lease_token:token,...result},NOW+4)).status,200);
+ const claim=await claimNativePython(s.env,{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE},NOW+5);assert.ok(claim.body.job);
+ const exec=claim.body.job,data=Buffer.from(source);
+ assert.equal((await finishNativePython(s.env,{job_id:exec.job_id,lease_token:exec.lease_token,result:{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,job_id:exec.job_id,code_sha256:exec.code_sha256,artifact_type:'html',state:'complete',bytes:data.length,sha256:H(data),content_b64:data.toString('base64')}},NOW+6)).status,200);
+ assert.equal((await readNativePython(s.env,nativeJob.id,NOW+7)).body.state,'complete');
+ s.db.prepare('UPDATE hud_hosted_chat_presence SET updated_at=?,models=? WHERE id=1').run(NOW+7,JSON.stringify([route.route,'openrouter/google/gemma-4-31b-it:free']));
+ assert.equal((await maintainSupervisorReviews(s.env,NOW+8)).state,'walter_review_queued');
+ assert.equal(s.db.prepare('SELECT parent_job_id FROM hud_supervisor_reviews').get().parent_job_id,job.id);
+});
+
+test('Walter skips an equivalent existing service page instead of regenerating it',async()=>{
+ const s=await coverageFixture();
+ s.db.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review)
+ VALUES('existing-brand','existing-brand','Mike','plan','Create a brand identity service landing page','public',?,'v2',?,'needs_review','not_recorded')`).run(HEAD,NOW-1);
+ s.db.prepare('INSERT INTO hud_project_assignment_links(project_id,job_id,linked_at) VALUES(?,?,?)').run(PROJECT,'existing-brand',NOW-1);
+ assert.equal((await maintainObjectiveWork(s.env,NOW,24,s.send)).queued,true);
+ assert.equal(s.db.prepare("SELECT task_id FROM hud_cloud_workforce_jobs WHERE id<>'existing-brand'").get().task_id,'service-coverage-advertising-v1');
+});
