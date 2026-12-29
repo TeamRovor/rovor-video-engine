@@ -1307,7 +1307,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  projectForm.addEventListener('input',()=>{projectDirty=true;});
  function renderProject(p,history=[],assignments=null,notes=[]){
   terminalFiles.clear();projectCurrent=structuredClone(p);projectHistoryRows=history;projectDirty=false;projectRequest=null;artifactDisplay=null;projectEdit.hidden=false;projectEdit.inert=false;projectEdit.removeAttribute('aria-busy');
-  projectEditorTitle.textContent=p.revision?p.title:'Create project';markProjectSelection(projectRows,p.id);
+  projectEditorTitle.textContent=p.revision?p.title:'Create project';projectEditorTitle.dataset.rev=p.revision;markProjectSelection(projectRows,p.id);
   projectOverview.hidden=!p.revision;projectOverviewText.textContent=p.revision?p.objective:'';projectPlanDetails.open=!p.revision;projectAssignmentsDetails.open=false;projectReferenceDetails.open=false;projectAssignmentsDetails.hidden=projectReferenceDetails.hidden=!p.revision;
   fillPlan(p);projectStage.disabled=p.revision===0;revisions.load(p,history);
   projectArtifactRead?.abort();artifactPicker.hidden=true;artifactSearch.hidden=true;artifactSearch.value='';paintProjectArtifact();
