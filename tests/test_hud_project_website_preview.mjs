@@ -231,3 +231,16 @@ test('private project media uses a lazy local thumbnail only for exact verified 
  assert.equal(img.src,preview);assert.equal(img.loading,'lazy');assert.equal(img.alt,'');assert.equal(img.decoding,'async');
  img.onerror();assert.equal(img.hidden,true);assert.equal(card.children.find(x=>x.css==='rw-actions').children[0].href,preview);
 });
+
+test('reviewed business document card offers actual editable file and denies mismatched references',()=>{
+ const make=(_doc,tag,css,text='')=>({tag,css,text,children:[],append(...x){this.children.push(...x)},replaceChildren(...x){this.children=x},addEventListener(){}});
+ const linked=(_doc,text,href,css)=>({...make(null,'a',css,text),href});
+ const view=mountProjectTerminalFiles({doc:{},make,linked});
+ const id='gc-biz-client-operations-intake-correction-v1',sha256='a'.repeat(64),href='/api/hud/workforce/artifact/'+id+'/'+sha256+'/reviewed-docx';
+ const file={id,sha256,href,title:'Client intake and quote instructions',verified:true};
+ view.load([],null,[],null,[],1,null,[],null,[{...file,href:'https://foreign.example'}]);
+ assert.equal(view.box.children[1].children.length,0);
+ view.load([],null,[],null,[],1,null,[],null,[{...file,verified:false}]);assert.equal(view.box.children[1].children.length,0);
+ view.load([],null,[],null,[],1,null,[],null,[file]);const card=view.box.children[1].children[0];
+ assert.equal(card.children[0].children[1].children[0].text,file.title);assert.match(card.children[0].children[1].children[1].text,/Reviewed by Walter/);assert.equal(card.children[1].href,href);assert.equal(card.children[1].download,'');
+});

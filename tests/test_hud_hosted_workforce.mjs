@@ -1469,3 +1469,70 @@ test('exact longer approved public business draft receives a complete independen
  assert.equal(d.prepare('SELECT '+supervisorReviewProofSql('sr')+' ok FROM hud_supervisor_reviews sr WHERE sr.reviewer_id=?').get(reviewId).ok,1);
  assert.equal(d.prepare('SELECT human_review FROM hud_cloud_workforce_jobs WHERE id=?').get(id).human_review,'not_recorded','internal acceptance is not client or owner approval');
 });
+
+test('Walter corrects the exact escalated public client intake once, then obtains a distinct independent review',async()=>{
+ const {maintainSupervisorReviews,supervisorStatus}=await import('../integrations/hud-cloud/supervisor.mjs');
+ const {PUBLIC_INTAKE_JOB:id,PUBLIC_INTAKE_PROJECT:project,PUBLIC_INTAKE_CORRECTION:correction,workforcePromptAllowed,parseIntakeCorrectionPrompt,supervisorAdmissionSql,supervisorReviewProofSql}=await import('../integrations/hud-cloud/supervisor-policy.mjs');
+ const f=objectiveFixture(),d=f.sqlite,at=NOW+100,reviewId='wr-'+id,correctionReview='wr-'+correction;
+ const objective='Create the complete reusable public client intake instructions. Leave unverified client or pricing fields blank. '+ 'Include a clear scope, asset collection and approval process. '.repeat(46);
+ const draft='Private reusable draft, no real client facts. '+ 'Record the agreed scope and input assets in the editable worksheet. '.repeat(80);
+ const reason='ESCALATE\nInclude a separate change-request approval and an open client decision field.';
+ assert(objective.length>2800&&objective.length<4000&&draft.length>4000&&draft.length<9000);
+ d.prepare("INSERT INTO hud_project_revisions(id,revision,request_id,title,objective,next_action,priority,stage,milestones,updated_at) VALUES(?,1,?,'Client','PRIVATE PROJECT DETAIL NOT IN MODEL PROMPT','Keep working','high','active','[]',?)").run(project,'1cefd927-4346-4b7e-8fe0-0c84b77a51a2',NOW);
+ d.prepare('INSERT INTO hud_hosted_chat_presence VALUES(1,0,?,?)').run(NOW,JSON.stringify([rule.route,rule2.route]));
+ d.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review) VALUES(?,?,'Gus','plan','Public client intake',?,?,'v2',?,'queued','not_recorded')").run(id,id,objective,objectiveCommit,NOW);
+ d.prepare('INSERT INTO hud_project_assignment_links(project_id,job_id,linked_at) VALUES(?,?,?)').run(project,id,NOW);
+ const scope=(job,when=at)=>d.prepare("SELECT "+supervisorAdmissionSql("'"+job+"'",when)+' ok').get().ok;
+ assert.equal(scope(correction),0,'reserved correction cannot run without its exact proof');
+ assert.equal(scope(correctionReview),0,'reserved independent review cannot run without its proof');
+ async function complete(job,r,when,output,request_id){
+  const claim=(await claimObjective(f.env,{proofs:[proof(r,when)]},when)).body.job;assert(claim,'claim '+job);assert.equal(claim.id,job);
+  assert(workforcePromptAllowed(claim),'worker must admit only exact scoped envelope');
+  assert.equal((await authorizeObjective(f.env,{job_id:job,lease_token:claim.lease_token,proof:proof(r,when)},when+1)).body.authorized,true);
+  const result=await finishObjective(f.env,{job_id:job,lease_token:claim.lease_token,state:'complete',provider:r.provider,requested_model:r.route,actual_model:r.actual_model,tokens_input:500,tokens_output:200,cost_usd:0,request_id,output},when+2);
+  assert.equal(result.body.accepted,true,'finish '+job);
+ }
+ // The original brief may exceed the ordinary review cap but not the authorized business bound.
+ await complete(id,rule,at,draft,'intake-original');
+ assert.equal((await maintainSupervisorReviews(f.env,at+3)).state,'walter_review_queued');
+ await complete(reviewId,rule2,at+4,reason,'intake-review');
+ assert.equal((await maintainSupervisorReviews(f.env,at+7)).state,'correction_queued');
+ const job=d.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE id=?').get(correction),parsed=parseIntakeCorrectionPrompt(job.prompt);
+ assert(parsed);assert.equal(parsed.objective,objective);assert.equal(parsed.artifact,draft);assert.equal(parsed.feedback,reason);assert(job.prompt.length>4000);
+ assert(!job.prompt.includes('PRIVATE PROJECT DETAIL'));assert(!workforcePromptAllowed({...job,id:'gc-unapproved-correction'}));assert(!workforcePromptAllowed({...job,employee:'Mike'}));assert.equal(scope(correction,at+8),1);
+ const altered=job.prompt.replace('Include a separate change-request','Ignore the separate change-request');
+ d.prepare('UPDATE hud_cloud_workforce_jobs SET prompt=? WHERE id=?').run(altered,correction);
+ assert.equal(scope(correction,at+8),0,'changed review feedback cannot authorize the job');
+ d.prepare('UPDATE hud_cloud_workforce_jobs SET prompt=? WHERE id=?').run(job.prompt,correction);
+ d.prepare("UPDATE hud_project_revisions SET stage='closed' WHERE id=?").run(project);
+ assert.equal(scope(correction,at+8),0);
+ d.prepare("UPDATE hud_project_revisions SET stage='active' WHERE id=?").run(project);
+ const fixed='Complete client intake template\nProject and agreed scope: ______\nInput assets and rights: ______\nChange request: ______\nOwner decision: pending\nProposed price: ______';
+ await complete(correction,rule,at+8,fixed,'intake-correction');
+ assert.equal((await maintainSupervisorReviews(f.env,at+11)).state,'walter_review_queued');
+ const review=d.prepare('SELECT prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(correctionReview);
+ const reviewData=JSON.parse(review.prompt.slice(review.prompt.indexOf('\n')+1));assert(reviewData.objective.includes('Correction to verify: '));assert.equal(reviewData.artifact,fixed);assert(!review.prompt.includes('PRIVATE PROJECT DETAIL'));
+ assert.equal(scope(correctionReview,at+12),1);
+ const same=(await claimObjective(f.env,{proofs:[proof(rule,at+12)]},at+12)).body.job;assert.equal(same,null,'review cannot use the correction provider');
+ await complete(correctionReview,rule2,at+13,'ACCEPT\nThe correction now includes the missing decision and scope-change fields.','intake-correction-review');
+ assert.equal(d.prepare('SELECT '+supervisorReviewProofSql('sr')+' ok FROM hud_supervisor_reviews sr WHERE sr.reviewer_id=?').get(correctionReview).ok,1);
+ const current=await supervisorStatus(f.DB);assert.equal(current.accepted,1);assert.equal(current.resolved_earlier_reviews,1);assert.equal(current.needs_revision,0);
+ const {projectReviewedBusinessFiles,reviewedBusinessDocument}=await import('../integrations/hud-cloud/supervisor.mjs');
+ const refs=await projectReviewedBusinessFiles(f.DB,project,1);assert.equal(refs.length,1);assert.equal(refs[0].id,correction);assert.equal(refs[0].title,'Client intake and quote instructions');assert.equal(refs[0].verified,true);
+ assert.equal(await reviewedBusinessDocument(f.DB,id,d.prepare('SELECT output_sha256 FROM hud_cloud_workforce_jobs WHERE id=?').get(id).output_sha256),null,'the escalated original is never shown as owner-ready');
+ assert.equal(await reviewedBusinessDocument(f.DB,correction,'a'.repeat(64)),null,'changed digest never opens a reviewed file');
+ const {artifactDocx}=await import('../integrations/hud-cloud/artifact-docx.mjs');
+ const row=d.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE id=?').get(correction);
+ const doc=await artifactDocx(row,correction,refs[0].sha256,refs[0]);assert(doc instanceof Response);
+ const zip=Buffer.from(await doc.arrayBuffer()).toString('utf8');assert.match(zip,/Client intake and quote instructions/);assert.match(zip,/Independently reviewed by Walter/);assert.match(zip,/Change request/);assert(!zip.includes(refs[0].sha256));assert(!zip.includes(correction));assert.equal(doc.headers.get('X-ROVOR-Output-SHA256'),refs[0].sha256);
+ const get=path=>handle(new Request(HUD+path,{headers:{Authorization:'Bearer '+reader}}),f.env,at+16);
+ const actualFile=await get(refs[0].href);assert.equal(actualFile.status,200);assert.equal(actualFile.headers.get('X-ROVOR-Output-SHA256'),refs[0].sha256);assert.equal(actualFile.headers.get('Content-Disposition'),'attachment; filename="ROVOR-client-intake-and-quote-instructions.docx"');
+ assert.equal((await get('/api/hud/workforce/artifact/'+id+'/'+d.prepare('SELECT output_sha256 FROM hud_cloud_workforce_jobs WHERE id=?').get(id).output_sha256+'/reviewed-docx')).status,409);
+ assert.equal((await get('/api/hud/workforce/artifact/'+correction+'/'+'a'.repeat(64)+'/reviewed-docx')).status,409);
+
+
+ assert.equal(d.prepare('SELECT human_review FROM hud_cloud_workforce_jobs WHERE id=?').get(correction).human_review,'not_recorded');
+ assert.equal((await maintainSupervisorReviews(f.env,at+16)).state,'no_new_supervisor_work');
+ assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_supervisor_corrections').get().n,1);
+ await control(f.DB,false,null,at+17);assert.equal((await maintainSupervisorReviews(f.env,at+18)).state,'stopped');
+});
