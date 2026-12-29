@@ -115,6 +115,13 @@ export const nativePythonAdmissionSql=(job,now)=>`(${job} NOT LIKE 'gc-native-py
   AND EXISTS(SELECT 1 FROM hud_project_assignment_links l WHERE l.project_id=n.project_id AND l.job_id=n.job_id)
   AND NOT EXISTS(SELECT 1 FROM hud_pending_typed_work a WHERE a.state='waiting' AND a.expires_at>${now})
   AND NOT EXISTS(SELECT 1 FROM hud_direct_source_requests a WHERE a.state='waiting' AND a.expires_at>${now})))))`;
+// Count only genuinely in-flight requests, not every immutable historical
+// receipt. A completed or expired file must never exhaust future capacity.
+export const activeNativeRequestsSql=now=>`(SELECT COUNT(*) FROM hud_native_python_requests nn
+ JOIN hud_cloud_workforce_jobs nj ON nj.id=nn.job_id
+ LEFT JOIN hud_native_python_effective_attempts nx ON nx.id=nn.id
+ WHERE nn.expires_at>${Number.isSafeInteger(now)?now:0} AND
+ (nj.state IN ('queued','running','uncertain') OR nj.state='needs_review' AND nx.id IS NULL OR nx.state='running' AND nx.expires_at>${Number.isSafeInteger(now)?now:0}))`;
 export const pythonExecutionIdleSql=now=>`NOT EXISTS(SELECT 1 FROM hud_native_python_effective_attempts WHERE state='running' AND expires_at>${now})`;
 
 // Narrow deterministic normalization of only the common exact CSV stdlib
