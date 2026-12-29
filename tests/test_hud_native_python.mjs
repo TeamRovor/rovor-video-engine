@@ -394,7 +394,7 @@ test('actual verified website copy receives a bounded independent review through
  assert.equal(s.db.prepare('SELECT human_review FROM hud_cloud_workforce_jobs WHERE id=?').get(id).human_review,'not_recorded');
 });
 
-import {maintainObjectiveWork,objectiveCandidates,objectiveWorkStatus} from '../integrations/hud-cloud/objective-work.mjs';
+import {maintainObjectiveWork,objectiveCandidates,objectiveWorkStatus,objectiveAdmissionSql} from '../integrations/hud-cloud/objective-work.mjs';
 function artifactObjectiveFixture(){
  const s=fixture();
  s.db.prepare("INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)").run('test','b'.repeat(64),NOW,NOW,'key-id');
@@ -474,7 +474,13 @@ for(const tamper of [false,true])test('scheduler '+(tamper?'does not advance on 
  if(tamper)s.db.prepare("UPDATE hud_native_python_attempts SET content_b64='dGFtcGVyZWQ=' WHERE id=?").run(n.id);
  assert.equal((await maintainObjectiveWork(s.env,NOW+8,24,s.send)).state,tamper?'already_attempted':'objective_queued');
  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,tamper?1:2);
- if(!tamper)assert.equal(s.db.prepare('SELECT task_id FROM hud_cloud_workforce_jobs WHERE id<>?').get(n.job_id).task_id,second.id);
+ if(!tamper){
+  const dependent=s.db.prepare('SELECT id,task_id FROM hud_cloud_workforce_jobs WHERE id<>?').get(n.job_id);assert.equal(dependent.task_id,second.id);
+  const proof=JSON.parse(s.db.prepare('SELECT evidence FROM hud_project_objective_dependency_receipts WHERE job_id=?').get(dependent.id).evidence);assert.deepEqual(proof.map(x=>[x.kind,x.id,x.sha,x.task_id]),[['native',n.id,H(files),p.id]]);
+  assert(await s.env.DB.prepare('SELECT 1 ok WHERE '+objectiveAdmissionSql("'"+dependent.id+"'",NOW+9,HEAD)).first());
+  s.db.prepare("UPDATE hud_cloud_workforce_jobs SET human_review='failed',reviewed_at=? WHERE id=?").run(NOW+10,n.job_id);
+  assert.equal(await s.env.DB.prepare('SELECT 1 ok WHERE '+objectiveAdmissionSql("'"+dependent.id+"'",NOW+10,HEAD)).first(),null,'rejected prerequisite cannot admit a dependent job');
+ }
  assert.equal(s.packet.status,'active','no fake canonical completion or owner approval');
 });
 
@@ -646,6 +652,17 @@ test('actual template quality gate rejects false model acceptance and queues bou
  const packet=await projectDeliveryPacket(s.env.DB,PROJECT,1,NOW+22,false);assert.equal(packet.status,200);
  const verified=verifyProjectPacket(Buffer.from(await packet.arrayBuffer()),{project:{id:PROJECT,revision:1},assignments:[],python_files:[],recovered_files:resultFiles});assert.equal(verified.recovered_files,1);assert.equal(verified.employee_files,0);
  const {RECOVERABLE_TASKS,recoveredTemplate}=await import('../integrations/hud-cloud/recovered-template-recipes.mjs');for(const task of RECOVERABLE_TASKS){const recipe=recoveredTemplate(task);assert(recipe&&supervisorQualityRule(task,recipe.text)===null);}
+ // The rejected original must not unlock a task. The independently
+ // validated deterministic replacement can unlock the exact approved dependency.
+ const nextTask={...s.packet,id:'next-after-validated-recovery',priority:2,title:'Create a distinct public delivery worksheet',cloud_inference:{...s.packet.cloud_inference,prompt:'Create a distinct public delivery worksheet with blank evidence.'}};
+ s.tasks.tasks.push(nextTask);s.routing.tasks[nextTask.id]={...s.routing.tasks[id],artifact_dependencies:[id]};
+ assert.equal((await maintainObjectiveWork(s.env,NOW+23,24,s.send)).state,'objective_queued');
+ const dependent=s.db.prepare('SELECT id FROM hud_cloud_workforce_jobs WHERE task_id=?').get(nextTask.id),dep=JSON.parse(s.db.prepare('SELECT evidence FROM hud_project_objective_dependency_receipts WHERE job_id=?').get(dependent.id).evidence);
+ assert.deepEqual(dep.map(x=>[x.kind,x.id,x.sha,x.task_id]),[['recovered',resultFiles[0].id,resultFiles[0].sha256,id]]);
+ assert(await s.env.DB.prepare('SELECT 1 ok WHERE '+objectiveAdmissionSql("'"+dependent.id+"'",NOW+24,HEAD)).first());
+ assert.throws(()=>s.db.prepare("UPDATE hud_project_recovered_templates SET content='altered' WHERE id=?").run(resultFiles[0].id),/recovered_template_immutable/);
+ assert.throws(()=>s.db.prepare("UPDATE hud_project_objective_dependency_receipts SET evidence='[]' WHERE job_id=?").run(dependent.id),/objective_dependency_immutable/);
+ assert.equal(s.db.prepare('SELECT count(*) n FROM hud_hosted_workforce_usage').get().n,2,'dependency queue alone does not run inference');
 
 });
 

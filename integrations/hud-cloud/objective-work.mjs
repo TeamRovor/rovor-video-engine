@@ -1,4 +1,7 @@
-import {supervisorCorrectionJobSql,supervisorReviewJobSql} from './supervisor-policy.mjs';
+import {supervisorCorrectionJobSql,supervisorReviewJobSql,ownerArtifactRejectedSql} from './supervisor-policy.mjs';
+import {recoveredTemplateFile} from './recovered-templates.mjs';
+import {RECOVERY_RECIPE_VERSION} from './recovered-template-recipes.mjs';
+import {objectiveDependencyAdmissionSql,objectiveDependencyProofSql} from './objective-dependencies.mjs';
 import {attemptCount,HOSTED_BACKGROUND_DAILY} from './attempt-budget.mjs';
 import {projectCapacityLinksSql} from './project-link-capacity.mjs';
 // The canonical GitHub queue already owns work. Promote a newly approved,
@@ -40,7 +43,7 @@ export async function objectiveCandidates(tasks,routing,commit,approvedAt,now,ve
    // autonomous continuation without falsely marking a GitHub task or owner review done.
    if(ids!==undefined&&(!artifact||!Array.isArray(ids)||!ids.length||ids.length>8||new Set(ids).size!==ids.length||
      ids.some(id=>typeof id!=='string'||id===t.id||!tasks.tasks.some(row=>row.id===id))))continue;
-   const dependencies=(ids||[]).map(id=>verifiedDependencies.get(id));
+   const dependencies=(ids||[]).map(id=>{const e=verifiedDependencies.get(id);return e?{...e,task_id:id}:null;});
    if(dependencies.some(e=>!e||e.project!==project))continue;
    const [job]=await planApprovedJobs(tasks,routing,commit,[{task_id:t.id,revision:t.cloud_inference.revision}]);
    if(!job)continue;
@@ -63,7 +66,7 @@ async function verifiedNativeObjectives(env,tasks,routing,commit,now){
   JOIN hud_cloud_workforce_jobs j ON j.id=a.job_id AND j.task_id=a.task_id AND j.revision=a.task_revision AND j.source_commit=a.source_commit
   JOIN hud_project_revisions p ON p.id=a.project_id AND p.revision=a.project_revision AND p.stage='active'
   JOIN hud_native_python_effective_attempts x ON x.id=n.id AND x.state='complete'
-  WHERE p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id) AND n.project_id=a.project_id
+  WHERE p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id) AND j.state='needs_review' AND j.human_review<>'failed' AND NOT ${ownerArtifactRejectedSql('j','x.artifact_sha256')} AND n.project_id=a.project_id
    AND n.project_revision=a.project_revision AND n.series_approved_at=a.series_approved_at
   ORDER BY x.finished_at DESC LIMIT 30`).all();
  for(const row of results||[]){
@@ -76,7 +79,31 @@ async function verifiedNativeObjectives(env,tasks,routing,commit,now){
    if(canonical?.id!==row.canonical_job_id||id!==row.job_id||row.id!==id.slice('gc-native-python-'.length)||row.prompt!==nativePythonPrompt(row.artifact_type,canonical.prompt))continue;
    const receipt=await readNativePython(env,row.id,now),r=receipt.body;
    if(receipt.status===200&&r.state==='complete'&&r.inference_used===true&&r.cost_usd===0&&r.job_id===id&&/^[a-f0-9]{64}$/.test(r.artifact_sha256||''))
-    verified.set(row.task_id,{job_id:id,id:row.id,sha:r.artifact_sha256,project:row.project_id});
+    verified.set(row.task_id,{job_id:id,id:row.id,sha:r.artifact_sha256,project:row.project_id,kind:'native'});
+  }catch{}
+ }
+ // A deterministic recovery is a distinct validated file, never a native
+ // inference receipt or an independent model acceptance. Only the original
+ // current approved packet and exact immutable replacement can unlock a
+ // dependent approved task. Walter's native-review anchors remain distinct.
+ const recovered=(await db.prepare(`SELECT r.id,r.task_id,r.task_revision,r.project_id,r.parent_job_id,r.sha256,r.recipe_version,
+  a.canonical_job_id,j.prompt FROM hud_project_recovered_templates r
+  JOIN hud_project_objective_assignments a ON a.job_id=r.parent_job_id AND a.task_id=r.task_id AND a.task_revision=r.task_revision
+   AND a.project_id=r.project_id AND a.project_revision=r.project_revision AND a.series_approved_at=r.series_approved_at
+  JOIN hud_cloud_workforce_jobs j ON j.id=a.job_id AND j.source_commit=a.source_commit AND j.task_id=a.task_id AND j.revision=a.task_revision
+  JOIN hud_project_revisions p ON p.id=r.project_id AND p.revision=r.project_revision AND p.stage='active'
+  WHERE p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id) AND r.recipe_version=? AND r.saved_at<=?
+  ORDER BY r.saved_at DESC LIMIT 8`).bind(RECOVERY_RECIPE_VERSION,now).all()).results||[];
+ for(const row of recovered){
+  if(verified.has(row.task_id))continue;
+  const task=tasks.tasks.find(t=>t.id===row.task_id),route=routing.tasks[row.task_id];
+  if(!task||task.cloud_inference?.revision!==row.task_revision||route?.artifact_type!=='csv'||projectOf(route)!==row.project_id)continue;
+  try{
+   const [canonical]=await planApprovedJobs(tasks,routing,commit,[{task_id:row.task_id,revision:row.task_revision}]);
+   const id='gc-native-python-'+(await hash(taskIdentity(row.task_id,row.task_revision,'csv',row.project_id,route.artifact_dependencies))).slice(0,32);
+   if(canonical?.id!==row.canonical_job_id||id!==row.parent_job_id||row.prompt!==nativePythonPrompt('csv',canonical.prompt))continue;
+   const file=await recoveredTemplateFile(db,row.id,row.sha256);
+   if(file?.headers.get('X-ROVOR-Artifact-SHA256')===row.sha256)verified.set(row.task_id,{job_id:id,id:row.id,sha:row.sha256,project:row.project_id,kind:'recovered'});
   }catch{}
  }
  return verified;
@@ -93,6 +120,7 @@ export const objectiveAdmissionSql=(id,now,release=null)=>`(NOT ${objectiveJobSq
  JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at=a.series_approved_at AND z.approved_at<=${Number.isSafeInteger(now)?now:0} AND z.expires_at>${Number.isSafeInteger(now)?now:0}
  WHERE a.job_id=${id} AND (${release===null?'1':SHA.test(release||'')?"a.validated_release_sha='"+release+"'":'0'}) AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id)
  AND ${walterContinuationAdmissionSql('a')}
+ AND ${objectiveDependencyAdmissionSql('a')}
  AND (j.id NOT LIKE 'gc-native-python-%' OR EXISTS(SELECT 1 FROM hud_native_python_requests n
  WHERE n.job_id=j.id AND n.project_id=a.project_id AND n.project_revision=a.project_revision
  AND n.series_approved_at=a.series_approved_at AND n.expires_at>${Number.isSafeInteger(now)?now:0}))))`;
@@ -158,7 +186,7 @@ export async function maintainObjectiveWork(env,now=Date.now(),backgroundLimit=H
  if([...projects.values()].every(x=>x.links.n>=12))return done('project_link_capacity');
  if(!SHA.test(commit||''))return done('source_unavailable');
  const last=await db.prepare('SELECT result_state,observed_at FROM hud_project_objective_clock WHERE id=1 AND source_commit=? AND series_approved_at=?').bind(commit,z.approved_at).first();
- if(['no_fresh_approved_objective','already_attempted'].includes(last?.result_state)&&!await db.prepare(`SELECT 1 WHERE EXISTS(SELECT 1 FROM hud_native_python_effective_attempts x JOIN hud_native_python_requests n ON n.id=x.id JOIN hud_project_objective_assignments a ON a.job_id=n.job_id WHERE x.state='complete' AND x.finished_at>=?) OR ${walterContinuationChangedSql}`).bind(last.observed_at,last.observed_at,last.observed_at,last.observed_at).first())return record(db,now,last.result_state,false,commit,z.approved_at);
+ if(['no_fresh_approved_objective','already_attempted'].includes(last?.result_state)&&!await db.prepare(`SELECT 1 WHERE EXISTS(SELECT 1 FROM hud_native_python_effective_attempts x JOIN hud_native_python_requests n ON n.id=x.id JOIN hud_project_objective_assignments a ON a.job_id=n.job_id WHERE x.state='complete' AND x.finished_at>=?) OR EXISTS(SELECT 1 FROM hud_project_recovered_templates r WHERE r.saved_at>=?) OR ${walterContinuationChangedSql}`).bind(last.observed_at,last.observed_at,last.observed_at,last.observed_at,last.observed_at).first())return record(db,now,last.result_state,false,commit,z.approved_at);
  let candidates,verified;
  const started=Date.now();
  try{const {tasks,routing}=await fetchCanonicalQueue(commit,send);verified=await verifiedNativeObjectives(env,tasks,routing,commit,now);candidates=await objectiveCandidates(tasks,routing,commit,z.approved_at,now,verified);}catch{return done('source_unavailable');}
@@ -220,15 +248,17 @@ export async function maintainObjectiveWork(env,now=Date.now(),backgroundLimit=H
     AND NOT ${ownerWaiting(at)}
     ${c.artifact_type?'AND '+artifactReady(at):''}
     ${continuationGuard?'AND '+continuationGuard.sql:''}
-    ${(c.dependencies||[]).map(()=>`AND EXISTS(SELECT 1 FROM hud_native_python_effective_attempts x JOIN hud_native_python_requests n ON n.id=x.id WHERE n.job_id=? AND x.id=? AND x.artifact_sha256=? AND x.state='complete')`).join(' ')}
+    ${c.dependencies?.length?`AND NOT EXISTS(SELECT 1 FROM json_each(?) dep WHERE NOT ${objectiveDependencyProofSql('dep',"'"+project+"'",p.revision,z.approved_at)})`:''}
     AND ${attemptsSql}<?`)
-   .bind(j.id,j.task_id,j.employee,j.kind,j.title,j.prompt,j.source_commit,c.revision,at,z.source_commit,z.approved_at,z.expires_at,at,at-120000,at,project,p.revision,project,project,j.id,c.canonical_job_id,j.task_id,c.revision,...(continuationGuard?.args||[]),...(c.dependencies||[]).flatMap(e=>[e.job_id,e.id,e.sha]),at-DAY,at-DAY,backgroundLimit);
+   .bind(j.id,j.task_id,j.employee,j.kind,j.title,j.prompt,j.source_commit,c.revision,at,z.source_commit,z.approved_at,z.expires_at,at,at-120000,at,project,p.revision,project,project,j.id,c.canonical_job_id,j.task_id,c.revision,...(continuationGuard?.args||[]),...(c.dependencies?.length?[JSON.stringify(c.dependencies)]:[]),at-DAY,at-DAY,backgroundLimit);
   const receipt=db.prepare(`INSERT INTO hud_project_objective_assignments(job_id,project_id,project_revision,series_approved_at,objective,task_id,task_revision,source_commit,canonical_job_id,validated_release_sha,queued_at)
     SELECT ?,?,?,?,?,?,?,?,?,?,? WHERE changes()=1`).bind(j.id,project,p.revision,z.approved_at,c.objective,j.task_id,c.revision,j.source_commit,c.canonical_job_id,commit,at);
   const link=db.prepare('INSERT INTO hud_project_assignment_links(project_id,job_id,linked_at) SELECT ?,?,? WHERE changes()=1').bind(project,j.id,at);
   const writes=[put,receipt,link];
   if(c.artifact_type)writes.push(db.prepare(`INSERT INTO hud_native_python_requests(id,job_id,artifact_type,employee,created_at,series_approved_at,expires_at,project_id,project_revision)
    SELECT ?,?,?,?,?,?,?,?,? WHERE changes()=1`).bind(j.id.slice('gc-native-python-'.length),j.id,c.artifact_type,j.employee,at,z.approved_at,Math.min(z.expires_at,at+DAY),project,p.revision));
+  // Store exact dependency identities in the same transaction as the job and link.
+  if(c.dependencies?.length)writes.push(db.prepare(`INSERT INTO hud_project_objective_dependency_receipts(job_id,evidence) SELECT ?,? WHERE changes()=1`).bind(j.id,JSON.stringify(c.dependencies)));
   if(c.continuation)writes.push(db.prepare(`INSERT INTO hud_walter_continuations(job_id,project_id,project_revision,series_approved_at,anchor_job_id,artifact_sha256,reviewer_id,review_sha256,memory_refs,memory_checked_at,queued_at) SELECT ?,?,?,?,?,?,?,?,?,?,? WHERE changes()=1`)
    .bind(j.id,project,p.revision,z.approved_at,c.continuation.anchor_job_id,c.continuation.artifact_sha256,c.continuation.reviewer_id,c.continuation.review_sha256,c.continuation.memory_refs,c.continuation.memory_checked_at,at));
   const rows=await db.batch(writes);

@@ -1572,3 +1572,13 @@ CREATE TRIGGER IF NOT EXISTS hud_blender_motion_profile_immutable BEFORE UPDATE 
 CREATE TRIGGER IF NOT EXISTS hud_blender_motion_profile_retain BEFORE DELETE ON hud_blender_motion_profiles BEGIN SELECT RAISE(ABORT,'blender_motion_profile_immutable'); END;
 CREATE TRIGGER IF NOT EXISTS hud_blender_scene_motion_exclusive BEFORE INSERT ON hud_blender_scene_profiles WHEN EXISTS(SELECT 1 FROM hud_blender_motion_profiles WHERE id=NEW.id) BEGIN SELECT RAISE(ABORT,'blender_motion_profile_scope'); END;
 CREATE TRIGGER IF NOT EXISTS hud_blender_composite_motion_exclusive BEFORE INSERT ON hud_blender_composite_profiles WHEN EXISTS(SELECT 1 FROM hud_blender_motion_profiles WHERE id=NEW.id) BEGIN SELECT RAISE(ABORT,'blender_motion_profile_scope'); END;
+
+-- Exact prerequisite files persist with newly queued dependent objectives.
+CREATE TABLE IF NOT EXISTS hud_project_objective_dependency_receipts (
+ job_id TEXT PRIMARY KEY REFERENCES hud_project_objective_assignments(job_id),
+ evidence TEXT NOT NULL CHECK(json_valid(evidence) AND json_type(evidence)='array' AND json_array_length(evidence) BETWEEN 1 AND 8 AND length(evidence)<=5000)
+);
+CREATE TRIGGER IF NOT EXISTS hud_objective_dependency_immutable BEFORE UPDATE ON hud_project_objective_dependency_receipts BEGIN SELECT RAISE(ABORT,'objective_dependency_immutable'); END;
+CREATE TRIGGER IF NOT EXISTS hud_objective_dependency_retain BEFORE DELETE ON hud_project_objective_dependency_receipts BEGIN SELECT RAISE(ABORT,'objective_dependency_immutable'); END;
+CREATE TRIGGER IF NOT EXISTS hud_recovered_template_immutable BEFORE UPDATE ON hud_project_recovered_templates BEGIN SELECT RAISE(ABORT,'recovered_template_immutable'); END;
+CREATE TRIGGER IF NOT EXISTS hud_recovered_template_retain BEFORE DELETE ON hud_project_recovered_templates BEGIN SELECT RAISE(ABORT,'recovered_template_immutable'); END;
