@@ -103,10 +103,36 @@ export const walterContinuationAdmissionSql=a=>`(${a}.task_id NOT LIKE '${PREFIX
  AND ${proofMatch} AND ${sourceMatch} AND ${businessDescendantRootSql} AND ${distinctDescendantSql}
  AND ${pendingOwnerNotes('wc')}))`;
 
-// Exhaustion is cached by the existing objective clock. A new actual
-// independent decision or changed active project/memory is a reason to
-// reconsider; ordinary polling is not another decision or inference.
-export const walterContinuationChangedSql=`EXISTS(SELECT 1 FROM hud_supervisor_reviews sr JOIN hud_cloud_workforce_jobs w ON w.id=sr.reviewer_id WHERE w.error_code='walter_accepted' AND w.finished_at>=? AND (EXISTS(SELECT 1 FROM hud_native_python_requests n WHERE n.job_id=sr.parent_job_id) OR sr.project_id IN ${textProjects} AND EXISTS(SELECT 1 FROM hud_project_objective_assignments a WHERE a.job_id=sr.parent_job_id AND a.project_id=sr.project_id AND a.project_revision=sr.project_revision AND a.series_approved_at=sr.series_approved_at AND a.job_id LIKE 'gc-objective-%')))
+// Exhaustion is cached by the existing objective clock. Reconsider when a
+// relevant workstream changes, including a terminal rejection or failed
+// correction that releases a dependent gap. These are wake signals only:
+// candidate selection still rechecks independent review, exact artifacts,
+// project scope and authorization before inserting any new assignment.
+export const walterContinuationChangedSql=`EXISTS(
+ SELECT 1 FROM (
+  SELECT w.finished_at AS changed_at FROM hud_supervisor_reviews sr
+   JOIN hud_cloud_workforce_jobs w ON w.id=sr.reviewer_id
+   WHERE w.error_code IN ('walter_accepted','walter_escalated')
+   AND (EXISTS(SELECT 1 FROM hud_native_python_requests n WHERE n.job_id=sr.parent_job_id)
+    OR sr.project_id IN ${textProjects} AND EXISTS(SELECT 1 FROM hud_project_objective_assignments a WHERE a.job_id=sr.parent_job_id AND a.project_id=sr.project_id AND a.project_revision=sr.project_revision AND a.series_approved_at=sr.series_approved_at AND a.job_id LIKE 'gc-objective-%'))
+  UNION ALL
+  SELECT f.observed_at FROM hud_supervisor_quality_findings f
+   JOIN hud_supervisor_reviews sr ON sr.reviewer_id=f.reviewer_id AND sr.artifact_sha256=f.artifact_sha256
+   WHERE sr.project_id IN (${Object.keys(scopes).map(id=>"'"+id+"'").join(',')})
+   AND f.rule IN ('manifest_unverified_fields','qc_unverified_specs','qc_recorded_decision','template_structure')
+  UNION ALL
+  SELECT correction.finished_at FROM hud_supervisor_corrections sc
+   JOIN hud_supervisor_reviews sr ON sr.reviewer_id=sc.reviewer_id
+   JOIN hud_walter_continuations wc ON wc.job_id=sr.parent_job_id AND wc.project_id=sc.project_id
+    AND wc.project_revision=sc.project_revision AND wc.series_approved_at=sc.series_approved_at
+   JOIN hud_cloud_workforce_jobs correction ON correction.id=sc.job_id
+   WHERE sr.project_id=sc.project_id AND sr.project_revision=sc.project_revision AND sr.series_approved_at=sc.series_approved_at
+    AND correction.state='failed' AND correction.error_code='chat_upstream_failed'
+    AND correction.output IS NULL AND correction.output_sha256 IS NULL AND correction.human_review='not_recorded'
+    AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u WHERE u.job_id=correction.id)
+    AND NOT EXISTS(SELECT 1 FROM hud_native_python_requests n JOIN hud_native_python_effective_attempts x ON x.id=n.id WHERE n.job_id=correction.id)
+    AND NOT EXISTS(SELECT 1 FROM hud_supervisor_reviews newer WHERE newer.parent_job_id=correction.id)
+ ) wake WHERE wake.changed_at>=?)
  OR EXISTS(SELECT 1 FROM hud_project_revisions p WHERE p.stage='active' AND p.id IN (${Object.keys(scopes).map(id=>"'"+id+"'").join(',')}) AND p.updated_at>=?)
  OR EXISTS(SELECT 1 FROM hud_project_model_memory WHERE project_id='${MODEL_MEMORY_PROJECT}' AND model_allowed=1 AND updated_at>=?)`;
 
