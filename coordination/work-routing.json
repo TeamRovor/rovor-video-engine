@@ -1660,6 +1660,20 @@
         "github-read",
         "github-write"
       ]
+    },
+    "ask-draft-bounded-autosave-20261229": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write"
+      ]
+    },
+    "ask-rovor-relay-db-roundtrips-20261229": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write"
+      ]
     }
   }
 }

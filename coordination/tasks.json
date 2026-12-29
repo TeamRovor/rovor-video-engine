@@ -9114,6 +9114,23 @@
           "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1160"
         }
       ]
+    },
+    {
+      "id": "ask-rovor-relay-db-roundtrips-20261229",
+      "title": "Reduce Ask ROVOR hosted relay database round trips",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / ChatGPT relay acceleration 20261229",
+      "branch": "fix/ask-relay-roundtrips-dec29",
+      "scopes": [
+        "integrations/hud-cloud/hosted-chat-relay.mjs",
+        "tests/test_hud_hosted_chat.mjs"
+      ],
+      "depends_on": [],
+      "next_action": "Eliminate redundant readiness STOP read and idle-demand second read with guarded atomic SQL; test STOP and fresh/stale demand.",
+      "acceptance": "Readiness and demand require fewer sequential D1 operations, preserve STOP and exact route admission, and pass focused hosted chat checks.",
+      "updated_at": "2026-12-29T08:37:09.354Z",
+      "next_update": "After targeted local SQL and hosted relay regression check and PR publication."
     }
   ]
 }
