@@ -192,12 +192,12 @@ export function mountMotionGallery(doc,{load}){
  const retry=el('button','rw-button','Refresh videos');retry.type='button';retry.hidden=true;retry.onclick=()=>void refresh(true);
  const style=el('style');style.textContent=`
   .rv-result-older{display:none!important}.rv-gallery{min-width:0}.rv-gallery h2{font-size:clamp(22px,6vw,30px);letter-spacing:-.04em}.rv-gallery-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:16px;margin:16px 0}
+ @media(prefers-reduced-motion:no-preference){.rv-caption .rw-button:active{transform:scale(.98)}.rv-caption .rw-button{transition:transform .1s ease}.rw-motion-dialog[open]{animation:rv-reveal .16s ease-out}@keyframes rv-reveal{from{opacity:0;transform:translateY(6px)}}}
  .rv-card{min-width:0;overflow:hidden;border:1px solid #b1d9fe28;border-radius:20px;background:#101d2d;box-shadow:0 9px 26px #0002}
  .rv-visual{display:block;position:relative;aspect-ratio:1.4;background:#0a111c;overflow:hidden;color:white;text-decoration:none}
  .rv-visual img{width:100%;height:100%;object-fit:cover;display:block}
  .rv-play-symbol{display:grid;place-items:center;position:absolute;inset:50% auto auto 50%;transform:translate(-50%,-50%);width:58px;height:58px;border-radius:50%;background:#0f1e30cc;border:1px solid #ffffff75;color:#fff;font:21px system-ui;backdrop-filter:blur(8px)}
  .rv-caption{padding:15px;display:flex;flex-direction:column;gap:10px}.rv-caption strong{font-size:17px;letter-spacing:-.02em}.rv-caption small{color:#b4cbdc;font-size:13px}
- @media(prefers-reduced-motion:no-preference){.rv-caption .rw-button:active{transform:scale(.98)}.rv-caption .rw-button{transition:transform .1s ease}.rw-motion-dialog[open]{animation:rv-reveal .16s ease-out}@keyframes rv-reveal{from{opacity:0;transform:translateY(6px)}}}
  .rv-caption .rw-button{min-height:44px;justify-content:center;text-align:center}.rv-visual:focus-visible{outline:3px solid #b6ebff;outline-offset:-3px}
  @media(max-width:500px){.rv-gallery-grid{grid-template-columns:1fr;gap:12px}.rv-card{border-radius:17px}.rv-visual{aspect-ratio:1.6}.rv-caption{padding:12px}}`;
  root.append(style,heading,text,cards,status,retry);
