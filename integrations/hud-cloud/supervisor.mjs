@@ -1,3 +1,5 @@
+import {recoveredServiceSourceSql,recoveryReviewId,recoveryReviewPrompt,recoveryReviewPromptAllowed,recoveredServiceReviewJobSql} from './recovered-service-review-policy.mjs';
+import {servicePageRecoveryRecipe} from './service-page-recovery.mjs';
 import {attemptCount,HOSTED_BACKGROUND_DAILY} from './attempt-budget.mjs';
 import {nativePythonPrompt,parseNativePythonPrompt,pythonBrief,activeNativeRequestsSql,isStaticNativePythonJob,nativeStaticAlternativeRouteSql,CROSSWALK_TASK} from './native-python-tools.mjs';
 import {nativePythonFile,readNativePython} from './native-python.mjs';
@@ -82,6 +84,25 @@ async function queueReview(env,p,series,now,content){
  if(rows[0]?.meta?.changes!==1)return false;
  if(rows[1]?.meta?.changes!==1)throw Error('supervisor_receipt_unconfirmed');
  return true;
+}
+// No new model producer or duplicate scheduler: the same Walter lane
+// reviews a real deterministic page only after checking its exact file hash.
+async function queueRecoveredServiceReview(env,series,now){
+ const db=env.DB,source=recoveredServiceSourceSql(now);
+ const chosen=await db.prepare(`SELECT r.id,r.task_id,r.recipe_version,r.sha256,r.bytes,r.content,json_extract(source_job.prompt,'$.brief') AS objective ${source}
+ AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs w WHERE w.id='wr-service-recovery-'||r.id)
+ ORDER BY r.saved_at,r.id LIMIT 1`).first();
+ if(!chosen)return false;
+ const recipe=servicePageRecoveryRecipe(chosen.task_id,chosen.recipe_version);
+ if(!recipe||recipe.text!==chosen.content||encoder.encode(chosen.content).length!==chosen.bytes||await hash(chosen.content)!==chosen.sha256)return false;
+ const id=recoveryReviewId(chosen.id),prompt=recoveryReviewPrompt(chosen.objective,chosen.sha256,chosen.content);
+ if(!recoveryReviewPromptAllowed({id,employee:'Walter',prompt}))return false;
+ const result=await db.prepare(`INSERT OR IGNORE INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review)
+ SELECT ?,?,'Walter','checklist',?,?,?,?,?,'queued','not_recorded' WHERE ${guard(now)}
+ AND ${independentRoute("''",now)}
+ AND EXISTS(SELECT 1 ${source} AND r.id=? AND r.sha256=? AND r.bytes=? AND r.content=? AND json_extract(source_job.prompt,'$.brief')=?)`)
+ .bind(id,chosen.id,'Walter: review recovered '+recipe.title.replace(' · review pending',''),prompt,series.source_commit,chosen.sha256,now,series.approved_at,series.source_commit,now,now-120000,now,now-DAY,now-DAY,chosen.id,chosen.sha256,chosen.bytes,chosen.content,chosen.objective).run();
+ return result.meta?.changes===1;
 }
 async function checkReviewedTemplates(env,now){
  const db=env.DB;
@@ -193,13 +214,14 @@ export async function maintainSupervisorReviews(env,now=Date.now()){
  const db=env.DB;
  // No revived, ambiguous, or authorized call may be discarded or repeated.
  await db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='failed',finished_at=?,error_code='supervisor_scope_changed' WHERE state='queued' AND started_at IS NULL
- AND (EXISTS(SELECT 1 FROM hud_supervisor_reviews r WHERE r.reviewer_id=hud_cloud_workforce_jobs.id) OR ${supervisorCorrectionJobSql('hud_cloud_workforce_jobs.id')} OR id='${PUBLIC_INTAKE_CORRECTION}')
+ AND (EXISTS(SELECT 1 FROM hud_supervisor_reviews r WHERE r.reviewer_id=hud_cloud_workforce_jobs.id) OR ${supervisorCorrectionJobSql('hud_cloud_workforce_jobs.id')} OR id='${PUBLIC_INTAKE_CORRECTION}' OR ${recoveredServiceReviewJobSql('hud_cloud_workforce_jobs.id')})
  AND NOT ${supervisorAdmissionSql('hud_cloud_workforce_jobs.id',now)}`).bind(now).run();
  const series=await db.prepare('SELECT source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND approved_at<=? AND expires_at>?').bind(now,now).first();
  if(!series||!await db.prepare('SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1').first())return {state:'stopped'};
  if(await db.prepare("SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain') LIMIT 1").first())return {state:'queue_busy'};
  const qualityUnconfirmed=await checkReviewedTemplates(env,now);
  if(await queueCorrection(env,series,now)||await queueIntakeCorrection(env,series,now))return {state:'correction_queued',queued:true};
+ if(await queueRecoveredServiceReview(env,series,now))return {state:'walter_review_queued',queued:true};
  // A single unreadable source or a whole page of out-of-policy artifacts
  // must not keep other eligible files from getting an independent decision.
  // Page size bounds each read, not the lifetime number of useful reviews.
