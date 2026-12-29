@@ -1,5 +1,5 @@
 import {VISION_ROUTE,parseVisionAttachment,visionPart} from './hosted-chat-vision.mjs';
-import {NATIVE_PYTHON_FORMAT,NATIVE_PYTHON_JOB,PYTHON_SANDBOX_FORMAT,PYTHON_IMAGE,PYTHON_KINDS,prepareNativePythonRequest,nativePythonReceipt,nativePythonReceiptProblem,nativePythonTextReceipt} from './native-python-tools.mjs';
+import {NATIVE_PYTHON_FORMAT,NATIVE_PYTHON_JOB,PYTHON_SANDBOX_FORMAT,PYTHON_IMAGE,PYTHON_KINDS,prepareNativePythonRequest,nativePythonReceipt,nativePythonReceiptProblem,nativePythonTextReceipt,nativePythonTextReceiptProblem} from './native-python-tools.mjs';
 import {sandboxRPC,sandboxCapabilities} from './python-sandbox-client.mjs';
 import {NATIVE_TERMINAL_FORMAT,NATIVE_TERMINAL_JOB,prepareNativeTerminalRequest,nativeTerminalReceipt} from './native-terminal-tools.mjs';
 import {DIRECT_NATIVE_FORMAT,DIRECT_NATIVE_JOB,prepareNativeDirectRequest,nativeDirectReceiptEnvelope} from './native-direct-source.mjs';
@@ -198,6 +198,11 @@ export function providerRequest(route,request,interactive=false,mode=undefined){
  if(interactive===false&&mode===null&&route?.provider==='groq'&&route.route==='groq/openai/gpt-oss-20b'&&route.actual_model==='openai/gpt-oss-20b'&&request.max_tokens===2048&&!request.tools&&
   !String(request.messages?.at(-1)?.content||'').startsWith('You are Walter, ROVOR internal supervisor.'))
   return {...request,reasoning_effort:'low',max_tokens:4096};
+ // A static companion on the existing exact public OpenRouter route
+ // must remain pinned to its verified zero-price upstream even when the
+ // worker is not in bootstrap mode. No arbitrary model or native tools.
+ if(interactive===false&&route?.provider==='openrouter'&&route.route===BOOTSTRAP_ROUTE&&route.actual_model===BOOTSTRAP_MODEL&&mode?.kind==='native_python_text'&&['html','svg'].includes(mode.artifact_type)&&!request.tools)
+  return {...request,provider:{only:['google-ai-studio'],allow_fallbacks:false,max_price:{prompt:0,completion:0}}};
  if(route?.provider==='cloudflare-ai'&&route.route===CF_ROUTE&&route.actual_model===CF_MODEL){
   // A real corrected SVG was cut off even at low reasoning. Reserve more
   // completion room only for the exact static file contract; its literal
@@ -848,6 +853,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
     const reasoning=doc?.usage?.completion_tokens_details?.reasoning_tokens;
     log({event:'receipt_contract_rejected',provider:route.provider,reason,
       ...(reason==='native_tool_call_invalid'&&mode?.kind==='native_python'?{finish_reason:finish,native_python_problem:nativePythonReceiptProblem(doc,mode.artifact_type)}:{}),
+      ...(reason==='native_tool_call_invalid'&&mode?.kind==='native_python_text'?{finish_reason:finish,native_python_problem:nativePythonTextReceiptProblem(doc,mode.artifact_type,r.headers.get('X-OmniRoute-Request-Id'))}:{}),
       ...(reason==='response_text_missing'?{finish_reason:finish,reasoning_reported:typeof choice?.message?.reasoning_content==='string'&&!!choice.message.reasoning_content.trim(),...(count(reasoning)?{reasoning_tokens:reasoning}:{})}:{})});
    }
    return answer;
