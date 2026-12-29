@@ -8816,6 +8816,25 @@
         "kind": "research",
         "prompt": "Write finished website portfolio copy for an original ROVOR Digital studio-study collection, using only the public repository recipe facts below. These are original unbranded concepts/studies, not paid client projects or endorsements. Orbital studio: midnight circular plinth, brushed titanium and cyan orbital rings around a faceted porcelain sphere. Product pedestal: warm limestone, ivory and champagne-metal stage, unbranded graphite cylindrical product proxy and two architectural slabs. Editorial tunnel: deep petrol repeating open frames, amber practical edges and clear center stage. Compositing handoff: fixed product-stage camera, static backdrop and three consecutively numbered transparent foreground poses, with the proxy rising past the pedestal occlusion; Blender rendering verified, Moho import not verified. Write distinctive, composed customer-facing copy, restrained rather than generic hype. Return ONLY a valid JSON object of this exact shape: {\"headline\":\"6–10 words\",\"intro\":\"one concise 20–35 word paragraph describing the original concept collection\",\"entries\":[{\"id\":\"orbital\",\"title\":\"2–5 words\",\"caption\":\"18–34 words\",\"alt\":\"literal descriptive alt text 10–24 words\"},{\"id\":\"product_pedestal\",\"title\":\"...\",\"caption\":\"...\",\"alt\":\"...\"},{\"id\":\"editorial_tunnel\",\"title\":\"...\",\"caption\":\"...\",\"alt\":\"...\"},{\"id\":\"product_composite_handoff\",\"title\":\"...\",\"caption\":\"...\",\"alt\":\"...\"}],\"closing\":\"one concise inquiry call to action\"}. Write real complete copy, not a strategy or task list. No invented prices, client names, testimonials, awards, real-customer claims, publication, guaranteed results, unsupported capabilities or personal contact details. Do not claim Moho execution or a completed video. Do not contact users or publish anything."
       }
+    },
+    {
+      "id": "ask-owner-readable-status-20261228",
+      "title": "Stop leaking technical titles into owner chat and keep mobile welcome fully visible",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / ChatGPT owner readability 20261228",
+      "branch": "fix/ask-owner-readable-status-20261228",
+      "scopes": [
+        "dashboard/command-center/native-v8-9/chat-private-read-tools.mjs",
+        "dashboard/command-center/native-v8-9/chat-viewport.mjs",
+        "tests/test_hud_hosted_chat.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-29T01:39:24.680Z",
+      "next_update": "After focused regression and PR handoff.",
+      "next_action": "Repair the deterministic overview presentation and exact-file action labels; preserve raw evidence and identity; fix welcome scroll anchoring without changing Dot-owned CSS or composer shell.",
+      "acceptance": "No workflow IDs or CSV headers in default status replies or links; exact file references retained; compact mobile chat begins at visible top when composing; no model call or policy change.",
+      "evidence": []
     }
   ]
 }
