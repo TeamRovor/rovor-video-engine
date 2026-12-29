@@ -1828,3 +1828,27 @@ test('Ask ROVOR retrieves the actual consolidated client workbook without model 
   const denied=await privateReadTools.readGroundedWorkspace({kind:'files',mediaWorkbook:true},async()=>Response.json(bad),now);assert.equal(denied.unavailable,true);assert.deepEqual(denied.links,[]);
  }
 });
+
+test('a restored Walter reading keeps the original and refreshes exactly one authenticated observation',async()=>{
+ const now=Date.now(),calls=[],handlers=new Map();let pending=null,visible=true,stamp=now;
+ const fixture={source:'private_worker_continuity',observed_at:now,tracked_ms:6*3600000,observed_minutes:355,worker_online:true,largest_worker_gap_ms:92000,scheduler_checks:95,largest_scheduler_gap_ms:304000,verified_24h_contact:false,free_receipts:20,independent_approvals:6,independent_revisions:4,last_independent_approval_at:now-2400000,last_free_receipt_at:now-2400000,enabled:true,queued:0,running:0,uncertain:0,mac_required:false};
+ const doc={hidden:false,addEventListener:(key,fn)=>handlers.set(key,fn),removeEventListener:key=>handlers.delete(key),defaultView:{addEventListener(){},removeEventListener(){}},createElement:tag=>node(tag)};
+ function node(tag){return {tag,ownerDocument:doc,isConnected:true,style:{},children:[],attributes:{},_text:'',set textContent(v){this._text=String(v);this.children=[];},get textContent(){return this._text+this.children.map(n=>n.textContent).join(' ')},setAttribute(k,v){this.attributes[k]=v},append(...nodes){this.children.push(...nodes)},replaceChildren(...nodes){this._text='';this.children=nodes},insertBefore(n,old){this.children.splice(this.children.indexOf(old),0,n)},querySelector(sel){return this.children.find(n=>'.'+String(n.className).split(' ')[0]===sel)||null},addEventListener(k,fn){this[k]=fn}}}
+ const message=node('div'),stored=node('details');stored.textContent='The earlier answer said 15 minutes tracked.';stored.open=true;message.append(stored);
+ const fetcher=(path,opts)=>{calls.push([path,opts.method,opts.credentials,opts.cache]);return new Promise(resolve=>{pending=resolve;})};
+ const mounted=privateReadTools.mountContinuityStatus(message,stored,()=>visible,fetcher,()=>stamp);
+ assert.equal(calls.length,1);assert.deepEqual(calls[0],['/api/hud/workforce/continuity','GET','same-origin','no-store']);
+ assert.equal(message.children[1],stored);assert.equal(stored.open,false);assert.match(stored.textContent,/15 minutes/);
+ assert.equal(privateReadTools.mountContinuityStatus(message,stored,()=>visible,fetcher,()=>stamp),undefined);
+ await mounted.refresh();assert.equal(calls.length,1,'an outstanding request is never duplicated');
+ pending(Response.json(fixture));await new Promise(resolve=>setImmediate(resolve));
+ assert.match(mounted.card.textContent,/6 hr 0 min/);assert.match(mounted.card.textContent,/6 independent approvals/);assert.match(mounted.card.textContent,/No assignment is confirmed running/);assert.match(mounted.card.textContent,/Contact alone does not prove productive work/);
+ assert.match(mounted.card.textContent,/Checked .*no model call/);assert.doesNotMatch(mounted.card.textContent,/15 minutes/);assert.match(stored.textContent,/15 minutes/);
+ handlers.get('visibilitychange')();assert.equal(calls.length,1,'recent evidence is not reread on immediate visibility changes');
+ const second=mounted.refresh();assert.equal(calls.length,2);pending(Response.json({...fixture,source:'untrusted'}));await second;
+ assert.match(mounted.card.textContent,/Current status could not be verified/);assert.doesNotMatch(mounted.card.textContent,/6 independent approvals/);assert.match(stored.textContent,/15 minutes/);
+ visible=false;await mounted.refresh();assert.equal(calls.length,2,'hidden chat makes no request');
+ message.isConnected=false;handlers.get('visibilitychange')();assert.equal(handlers.has('visibilitychange'),false);
+ assert.match(src,/latestContinuity=reviewHost\?history\.findLast/);
+ assert.match(src,/stored\.append\(el\('summary',\{textContent:'Earlier status reading'\}\),inner\)/);
+});

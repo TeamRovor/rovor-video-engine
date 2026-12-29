@@ -1499,7 +1499,7 @@
       else if(!e.shiftKey&&document.activeElement===controls.at(-1)){e.preventDefault();controls[0].focus();}
     });
     let messageNodes=new WeakMap();
-    const add=(cls,text,meta=null,target=log)=>{
+    const add=(cls,text,meta=null,target=log,restoredContinuity=false)=>{
       if(cls!=='rvc-user')text=ownerReplyText(text);
       const n=el('div',{className:'rvc-msg '+cls});n.setAttribute('role','group');n.setAttribute('aria-label',cls==='rvc-user'?'Your message':cls==='rvc-err'?'Request not confirmed':'ROVOR response');
       if(meta&&typeof meta==='object')messageNodes.set(meta,n);
@@ -1509,7 +1509,12 @@
       const ownerView=meta?.role==='assistant'&&meta.outcome==='local_read'&&(meta.local_kind==='overview'||['files','website-preview','terminal'].includes(meta.local_kind)&&meta.local_links?.length&&(meta.local_kind!=='terminal'||meta.phase==='complete')&&(brief||!text.includes('Verified original')))&&!/^(?:Reading the private workspace\.|Earlier saved reading \(not a new check\):)/.test(text||'')?[]:null;
       const idx=history.indexOf(meta),prior=(idx>=0?history.slice(0,idx):history).findLast(m=>m.role==='user')?.content;
       if(!ownerView){const reply=meta?.local_kind==='business-autonomy'&&brief?brief.split('\n')[0]:brief||text;
-        if(reviewHost&&cls==='rvc-bot'&&!meta?.local_kind)renderOwnerText(inner,reply,technicalRequest(prior));else renderText(inner,reply);}n.append(inner);
+        if(reviewHost&&cls==='rvc-bot'&&!meta?.local_kind)renderOwnerText(inner,reply,technicalRequest(prior));else renderText(inner,reply);}
+      if(reviewHost&&restoredContinuity&&meta?.role==='assistant'&&meta.outcome==='local_read'&&meta.local_kind==='continuity'){
+        const stored=el('details',{className:'rvc-private-reading',open:true});
+        stored.append(el('summary',{textContent:'Earlier status reading'}),inner);n.append(stored);
+        if(restoredContinuity==='current')void import('/chat-private-read-tools.mjs').then(m=>m.mountContinuityStatus(n,stored,()=>panel.dataset.open==='true'&&!document.hidden&&history.includes(meta))).catch(()=>{});
+      }else n.append(inner);
       if(meta?.local_kind==='business-autonomy')void import('/chat-autonomy.mjs').then(m=>m.mountAutonomyProgress(n)).catch(()=>{});
       if(!ownerView&&brief&&meta.local_kind!=='business-autonomy'){const detail=el('details',{className:'rvc-private-reading'}),body=el('div',{className:'rvc-message-body'});renderText(body,text);detail.append(el('summary',{textContent:'Details'}),body);n.append(detail);}
       if(meta?.role==='assistant'&&meta.outcome==='local_read'&&meta.local_kind!=='business-autonomy'){
@@ -1742,7 +1747,9 @@
         el('p',{},reviewHost?'Ask anything. Smart chooses an available model for the task; you can change it whenever you want.':'Choose a model and receive a real answer. Chat alone does not start employee jobs.'),chips);log.append(n);
     };
     const redraw=(preserveScroll=false)=>{
-      const paint=()=>{messageNodes=new WeakMap();log.textContent='';if(!history.length)welcome();const batch=document.createDocumentFragment();history.forEach(m=>add(m.role==='user'?'rvc-user':m.outcome==='failed'?'rvc-err':'rvc-bot',m.content,m,batch));log.append(batch);};
+      const paint=()=>{messageNodes=new WeakMap();log.textContent='';if(!history.length)welcome();const batch=document.createDocumentFragment();
+        const latestContinuity=reviewHost?history.findLast(m=>m.role==='assistant'&&m.outcome==='local_read'&&m.local_kind==='continuity'):null;
+        history.forEach(m=>add(m.role==='user'?'rvc-user':m.outcome==='failed'?'rvc-err':'rvc-bot',m.content,m,batch,m.local_kind==='continuity'?(m===latestContinuity?'current':'historical'):false));log.append(batch);};
       if(preserveScroll)paintChatLog(log,paint);else{paint();log.scrollTop=log.scrollHeight;}
     };
     // Preserve existing message nodes and their receipt watchers.
@@ -1874,6 +1881,7 @@
       if(!open){warmSend=null;loadEpoch++;panel.dataset.sideOpen='false';closeModelSheet();}
       fab.setAttribute('aria-expanded',String(open));
       if(open){
+        if(!workspaceHost)log.querySelector('.rvc-continuity-live')?.dispatchEvent(new Event('rovor-continuity-open'));
         if(!workspaceHost){priorOverflow=document.body.style.overflow;document.body.style.overflow='hidden';}
         // Keep readiness current without blocking typing.
         clearInterval(autoRefresh);

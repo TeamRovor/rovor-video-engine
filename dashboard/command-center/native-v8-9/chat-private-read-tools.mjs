@@ -741,6 +741,66 @@ export async function acknowledgePrivateReply(item,hash,fetcher=fetch){
  try{await fetcher('/api/hud/chat/ack/'+encodeURIComponent(item.receipt),{method:'POST',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000),headers:{'Content-Type':'application/json'},body:JSON.stringify({output_sha256:hash})});}catch{}
 }
 
+// The historical chat answer is immutable; the current card gets a separate
+// verified read of the same authorized private endpoint, never a model call.
+export function continuityReading(d,at){
+  const numeric=['observed_minutes','tracked_ms','largest_worker_gap_ms','scheduler_checks','largest_scheduler_gap_ms','free_receipts','independent_approvals','independent_revisions','running','queued','uncertain'];
+  if(d?.source!=='private_worker_continuity'||d.mac_required!==false||!groundedRecent(d.observed_at,at)||!numeric.every(k=>Number.isSafeInteger(d[k])&&d[k]>=0)||typeof d.worker_online!=='boolean'||typeof d.verified_24h_contact!=='boolean'||typeof d.enabled!=='boolean')
+    throw Error('continuity_unverified');
+  const duration=ms=>ms<3600000?Math.floor(ms/60000)+' min':(Math.floor(ms/3600000))+' hr '+Math.floor(ms%3600000/60000)+' min';
+  const opening=d.enabled?(d.worker_online?'Walter’s cloud worker is responding.':'The worker’s latest contact is stale.'):'The workforce is paused.';
+  const proof=d.verified_24h_contact?'The past 24 hours have continuous cloud-contact and scheduler evidence.':'The 24-hour continuity check is not yet fully verified ('+duration(d.tracked_ms)+' tracked).';
+  const gap=(d.largest_worker_gap_ms>180000?' Worker contact gap: '+duration(d.largest_worker_gap_ms)+'.':'')+(d.largest_scheduler_gap_ms>600000?' Scheduler gap: '+duration(d.largest_scheduler_gap_ms)+'.':'');
+  const timeValid=value=>Number.isSafeInteger(value)&&value>0&&value<=d.observed_at&&d.observed_at-value<=d.tracked_ms;
+  const recency=value=>d.observed_at-value<60000?'less than a minute ago':duration(d.observed_at-value)+' ago';
+  const lastApproval=timeValid(d.last_independent_approval_at)?' Most recent independent approval: '+recency(d.last_independent_approval_at)+'.':'';
+  const lastReceipt=timeValid(d.last_free_receipt_at)?' Most recent free model result: '+recency(d.last_free_receipt_at)+'.':'';
+
+  const work=d.independent_approvals?'Walter recorded '+d.independent_approvals+' independent approval'+(d.independent_approvals===1?'':'s')+'.'+lastApproval:'No independently approved work is recorded in this observation window yet.'+lastReceipt;
+  const state=d.running?d.running+' assignment'+(d.running===1?' is':'s are')+' running.':d.queued?d.queued+' assignment'+(d.queued===1?' is':'s are')+' queued.':d.uncertain?'An earlier assignment is still being reconciled; no new result is confirmed.':'No assignment is confirmed running.';
+  const note='The Mac is not required. Contact alone does not prove productive work.';
+  return {observedAt:d.observed_at,opening,proof:proof+gap,work,state,note,
+    text:[opening,proof+gap,work,state,note].join(' ')};
+}
+export function mountContinuityStatus(message,stored,visible=()=>true,fetcher=fetch,clock=()=>Date.now()){
+ const doc=message?.ownerDocument;
+ if(!doc||!message.isConnected||!stored?.isConnected||message.querySelector('.rvc-continuity-live'))return;
+ const make=(tag,text='')=>{const n=doc.createElement(tag);n.textContent=text;return n;};
+ const card=make('section'),header=make('strong','Current Walter status'),line=make('div','Checking current cloud evidence…'),checked=make('small'),check=make('button','Refresh status');
+ card.className='rvc-continuity-live ask-step';card.setAttribute('role','group');card.setAttribute('aria-label','Current Walter status');
+ card.style.cssText='display:grid!important;grid-template-columns:minmax(0,1fr);gap:8px;align-items:stretch;width:100%;box-sizing:border-box;min-width:0;font:14px/1.5 system-ui';
+ header.style.cssText='font-size:15px;letter-spacing:normal';line.style.cssText='margin:0;white-space:normal;overflow-wrap:anywhere;color:inherit';line.setAttribute('role','status');
+ checked.style.cssText='color:#b8ccde;font-size:12px';check.type='button';check.className='rvc-copy';check.style.minHeight='44px';
+ card.append(header,line,checked,check);message.insertBefore(card,stored);stored.open=false;
+ let busy=false,lastRead=0;
+ const active=()=>message.isConnected&&!doc.hidden&&visible();
+ const read=async()=>{
+  if(busy||!active())return;busy=true;check.disabled=true;
+  line.textContent='Checking current cloud evidence…';checked.textContent='';
+  try{
+   const response=await fetcher('/api/hud/workforce/continuity',{method:'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
+   if(!response.ok)throw Error('continuity_unverified');
+   const result=continuityReading(await response.json(),clock());
+   if(!active())return;
+   // It remains a timestamped observation, rather than live-animation claims.
+   line.replaceChildren();
+   for(const [label,detail] of [['Cloud worker',result.opening],['24-hour verification',result.proof],['Confirmed work',result.work],['Assignments',result.state]]){
+    const row=make('div');row.style.cssText='display:grid;gap:2px;padding:5px 0';
+    const name=make('strong',label),text=make('span',detail);name.style.cssText='font-size:12px;color:#a4bfd7';text.style.cssText='font-size:14px';row.append(name,text);line.append(row);
+   }
+   const note=make('small',result.note);note.style.cssText='display:block;margin-top:5px;color:#b8ccde';line.append(note);
+   checked.textContent='Checked '+new Date(result.observedAt).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})+' · no model call';
+   lastRead=clock();
+  }catch{if(active()){line.textContent='Current status could not be verified. The earlier reading is preserved below.';checked.textContent='';}}
+  finally{busy=false;check.disabled=false;}
+ };
+ const resume=()=>{if(!message.isConnected){doc.removeEventListener('visibilitychange',resume);doc.defaultView?.removeEventListener('pageshow',resume);return;}if(active()&&(!lastRead||clock()-lastRead>=60000))void read();};
+ doc.addEventListener('visibilitychange',resume);doc.defaultView?.addEventListener('pageshow',resume);
+ card.addEventListener('rovor-continuity-open',resume);
+ check.onclick=()=>void read();
+ void read();return {refresh:read,card};
+}
+
 export async function readGroundedWorkspace(intent,fetcher=fetch,now=null,providers=defaultProviderNames,recoverCatalog=null){
     const suppliedNow=now;now=now??Date.now();
     const get=async path=>{
@@ -767,21 +827,7 @@ export async function readGroundedWorkspace(intent,fetcher=fetch,now=null,provid
         }
         if(kind==='continuity'){
           const d=await get('/api/hud/workforce/continuity'),at=suppliedNow??Date.now();
-          const numeric=['observed_minutes','tracked_ms','largest_worker_gap_ms','scheduler_checks','largest_scheduler_gap_ms','free_receipts','independent_approvals','independent_revisions','running','queued','uncertain'];
-          if(d?.source!=='private_worker_continuity'||d.mac_required!==false||!groundedRecent(d.observed_at,at)||!numeric.every(k=>Number.isSafeInteger(d[k])&&d[k]>=0)||typeof d.worker_online!=='boolean'||typeof d.verified_24h_contact!=='boolean'||typeof d.enabled!=='boolean')
-            throw Error('continuity_unverified');
-          const duration=ms=>ms<3600000?Math.floor(ms/60000)+' min':(Math.floor(ms/3600000))+' hr '+Math.floor(ms%3600000/60000)+' min';
-          const opening=d.enabled?(d.worker_online?'Walter’s cloud worker is responding.':'The worker’s latest contact is stale.'):'The workforce is paused.';
-          const proof=d.verified_24h_contact?'The past 24 hours have continuous cloud-contact and scheduler evidence.':'The 24-hour continuity check is not yet fully verified ('+duration(d.tracked_ms)+' tracked).';
-          const gap=(d.largest_worker_gap_ms>180000?' Worker contact gap: '+duration(d.largest_worker_gap_ms)+'.':'')+(d.largest_scheduler_gap_ms>600000?' Scheduler gap: '+duration(d.largest_scheduler_gap_ms)+'.':'');
-          const timeValid=value=>Number.isSafeInteger(value)&&value>0&&value<=d.observed_at&&d.observed_at-value<=d.tracked_ms;
-          const recency=value=>d.observed_at-value<60000?'less than a minute ago':duration(d.observed_at-value)+' ago';
-          const lastApproval=timeValid(d.last_independent_approval_at)?' Most recent independent approval: '+recency(d.last_independent_approval_at)+'.':'';
-          const lastReceipt=timeValid(d.last_free_receipt_at)?' Most recent free model result: '+recency(d.last_free_receipt_at)+'.':'';
-
-          const work=d.independent_approvals?'Walter recorded '+d.independent_approvals+' independent approval'+(d.independent_approvals===1?'':'s')+'.'+lastApproval:'No independently approved work is recorded in this observation window yet.'+lastReceipt;
-          const state=d.running?d.running+' assignment'+(d.running===1?' is':'s are')+' running.':d.queued?d.queued+' assignment'+(d.queued===1?' is':'s are')+' queued.':d.uncertain?'An earlier assignment is still being reconciled; no new result is confirmed.':'No assignment is confirmed running.';
-          return {text:[opening,proof+gap,work,state,'The Mac is not required. Contact alone does not prove productive work.'].join(' ')};
+          return {text:continuityReading(d,at).text};
         }
         if(kind==='workforce'||kind==='projects'){
           const data=await get(kind==='workforce'?'/api/hud/workforce/status':'/api/hud/projects');
