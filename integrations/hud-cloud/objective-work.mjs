@@ -10,7 +10,7 @@ import {projectCapacityLinksSql} from './project-link-capacity.mjs';
 // private project prompts, replay old tasks, or create a second executor.
 import {fetchCanonicalQueue,planApprovedJobs} from '../ghost-cloud/approved-feed.mjs';
 import {bootstrapMode} from './hosted-bootstrap.mjs';
-import {nativePythonPrompt,PYTHON_KINDS,BUSINESS_LANDING_JOB,activeNativeRequestsSql,isStaticNativePythonJob} from './native-python-tools.mjs';
+import {nativePythonPrompt,PYTHON_KINDS,BUSINESS_LANDING_JOB,activeNativeRequestsSql,isStaticNativePythonJob,nativeStaticAlternativeRouteSql} from './native-python-tools.mjs';
 import {readNativePython,pythonDemand} from './native-python.mjs';
 import {isVisualStudy,visualStudyAdmissionSql,visualStudyChangedSql,visualStudyCandidate,visualStudyQueueGuard,revalidateVisualStudy} from './creative-study-opportunities.mjs';
 import {isWalterContinuation,openMilestoneSql,walterContinuationAdmissionSql,walterContinuationChangedSql,walterContinuationCandidate,walterContinuationQueueGuard,revalidateWalterContinuation} from './walter-continuation.mjs';
@@ -206,8 +206,8 @@ export async function maintainObjectiveWork(env,now=Date.now(),backgroundLimit=H
  const at=Math.max(now+Math.max(0,Date.now()-started),typeof clock==='function'?clock():now);
  let unavailable=false,capacity=false;
  const artifactReady=(at,staticEligible=false)=>`EXISTS(SELECT 1 FROM hud_native_python_contact WHERE id=1 AND observed_at BETWEEN ${at-120000} AND ${at})
- AND EXISTS(SELECT 1 FROM hud_hosted_chat_presence p,json_each(CASE WHEN json_valid(p.models) THEN p.models ELSE '[]' END) model WHERE p.id=1 AND p.updated_at BETWEEN ${at-45000} AND ${at+5000} AND (model.value='groq/openai/gpt-oss-20b' ${staticEligible?"OR model.value='cloudflare-ai/@cf/zai-org/glm-4.7-flash'":""})
- AND NOT EXISTS(SELECT 1 FROM hud_hosted_provider_pause_state WHERE provider=CASE WHEN model.value='groq/openai/gpt-oss-20b' THEN 'groq' ELSE 'cloudflare-ai' END)
+ AND EXISTS(SELECT 1 FROM hud_hosted_chat_presence p,json_each(CASE WHEN json_valid(p.models) THEN p.models ELSE '[]' END) model WHERE p.id=1 AND p.updated_at BETWEEN ${at-45000} AND ${at+5000} AND (model.value='groq/openai/gpt-oss-20b' ${staticEligible?"OR "+nativeStaticAlternativeRouteSql("model.value"):""})
+ AND NOT EXISTS(SELECT 1 FROM hud_hosted_provider_pause_state WHERE provider=substr(model.value,1,instr(model.value,'/')-1))
  AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_rejections WHERE route=model.value AND cooldown_until>${at})
  AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_holds WHERE route=model.value AND cooldown_until>${at}))
  AND NOT EXISTS(SELECT 1 FROM hud_native_python_requests n JOIN hud_cloud_workforce_jobs j ON j.id=n.job_id LEFT JOIN hud_native_python_effective_attempts x ON x.id=n.id WHERE n.expires_at>${at} AND (j.state IN ('queued','running','uncertain') OR j.state='needs_review' AND x.id IS NULL OR x.state='running' AND x.expires_at>${at}))

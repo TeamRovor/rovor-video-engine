@@ -486,6 +486,12 @@ test('only the exact admitted Cloudflare GLM route receives bounded low reasonin
  assert.deepEqual(providerRequest(route,staticRequest,false,{kind:'native_python_text',artifact_type:'svg'}),{...staticRequest,reasoning_effort:'low',max_tokens:8192});
  assert.equal(providerRequest(route,staticRequest,false,{kind:'native_python_text',artifact_type:'csv'}).max_tokens,4096);
  assert.equal(providerRequest(route,staticRequest,true,{kind:'native_python_text',artifact_type:'svg'}).max_tokens,4096);
+ const or={provider:'openrouter',route:'openrouter/google/gemma-4-31b-it:free',actual_model:'google/gemma-4-31b-it:free'};
+ const request={...staticRequest,model:or.route,provider:{allow_fallbacks:true,max_price:{prompt:1,completion:1}}};
+ assert.deepEqual(providerRequest(or,request,false,{kind:'native_python_text',artifact_type:'html'}).provider,{only:['google-ai-studio'],allow_fallbacks:false,max_price:{prompt:0,completion:0}});
+ assert.equal(providerRequest({...or,actual_model:'other'},request,false,{kind:'native_python_text',artifact_type:'html'}),request);
+ assert.equal(providerRequest(or,request,false,{kind:'native_python_text',artifact_type:'csv'}),request);
+
  assert.equal(providerRequest({...route,actual_model:'@cf/other'},staticRequest,false,{kind:'native_python_text',artifact_type:'svg'}),staticRequest);
  assert.equal(providerRequest({...rule,actual_model:'other'},groqInput,true),groqInput);
  assert.equal(providerRequest({...route,actual_model:'@cf/other'},input),input);
@@ -1668,6 +1674,7 @@ test('Walter uses independently accepted public canonical copy for a distinct bu
  const review=(await claimObjective(f.env,{proofs:[proof(rule2,at+4)]},at+4)).body.job;assert.equal(review.id,'wr-'+parent.id);
  assert.equal((await authorizeObjective(f.env,{job_id:review.id,lease_token:review.lease_token,proof:proof(rule2,at+4)},at+5)).body.authorized,true);
  assert.equal((await finishObjective(f.env,{job_id:review.id,lease_token:review.lease_token,state:'complete',provider:rule2.provider,requested_model:rule2.route,actual_model:rule2.actual_model,tokens_input:15,tokens_output:8,cost_usd:0,request_id:'independent-public-copy-anchor',output:'ACCEPT\nUseful public FAQ.'},at+6)).body.accepted,true);
+ d.prepare('UPDATE hud_hosted_chat_presence SET models=?,updated_at=? WHERE id=1').run(JSON.stringify(['openrouter/google/gemma-4-31b-it:free']),at+6);
  assert.equal((await maintainObjectiveWork(f.env,at+7,24,f.send)).state,'objective_queued');
  const next=d.prepare('SELECT wc.*,j.title,j.prompt FROM hud_walter_continuations wc JOIN hud_cloud_workforce_jobs j ON j.id=wc.job_id').get();
  assert.equal(next.anchor_job_id,parent.id);assert.equal(next.artifact_sha256,createHash('sha256').update(output).digest('hex'));
@@ -1724,6 +1731,7 @@ test('static artifact routing learns from exact comparable failure and recovery 
  const {nativePythonPrompt}=await import('../integrations/hud-cloud/native-python-tools.mjs');
  const {CF_ROUTE,CF_MODEL}=await import('../integrations/hud-cloud/hosted-cloudflare-proof.mjs');
  const f=setup(),d=f.sqlite,groq=rule,cf={...rule2,route:CF_ROUTE,actual_model:CF_MODEL,connection_id:'exact-cf'};
+ const or={...rule2,provider:'openrouter',route:'openrouter/google/gemma-4-31b-it:free',actual_model:'google/gemma-4-31b-it:free',connection_id:'exact-or'};
  const mkPrompt=kind=>nativePythonPrompt(kind,'Walter: create a distinct '+kind.toUpperCase()+' companion for ROVOR business operations. Save a useful file.');
  const job={id:'gc-native-python-'+'f'.repeat(32),prompt:mkPrompt('html')};
  const pick=(routes=[groq,cf],now=NOW)=>preferStaticNativePythonRoute(f.DB,job,routes,now);
@@ -1746,5 +1754,9 @@ test('static artifact routing learns from exact comparable failure and recovery 
  assert.equal((await pick()).route,cf.route,'first sandbox failure may still recover');
  d.prepare(`INSERT INTO hud_native_python_corrections(id,runner_id,prior_code_sha256,code_sha256,lease_sha256,image,state,authorized_at,expires_at,finished_at,error_code) SELECT id,?,code_sha256,?,?,image,'failed',?,?,?,'sandbox_artifact_invalid' FROM hud_native_python_attempts WHERE id=?`).run('e'.repeat(32),H('corrected'),H('repair-lease'),NOW-30,NOW+100,NOW-20,rejected);
  assert.equal((await pick()).route,groq.route,'final failed local correction selects alternative for distinct next work');
- assert.equal((await pick([groq,cf],NOW+3600001)).route,cf.route,'old failure is not a permanent ban');
+ add(5,'html',groq,'failed',NOW-10);
+ assert.equal((await pick([groq,cf,or])).route,or.route,'both comparable prior failures favor the existing exact third route');
+ assert.equal((await pick([groq,cf,or],NOW+3600001)).route,or.route,'use evidence beyond a short one-hour pause');
+ assert.equal((await pick([groq,cf],NOW+86400001)).route,cf.route,'old failure is not a permanent ban');
+ assert.equal((await pick([groq,cf,{...or,route:'openrouter/unapproved:free',actual_model:'unapproved:free'}])).route,cf.route,'unapproved free-tagged model cannot be selected');
 });

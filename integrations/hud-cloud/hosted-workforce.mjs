@@ -330,6 +330,8 @@ export async function recentInvalidTextReceiptRoutes(db,now){
 // outcomes, not merely an enabled catalog. Keep the existing Cloudflare
 // default, but choose the other independently admitted exact route when the
 // default's latest comparable receipt or final sandbox correction failed.
+// Keep the last comparable outcome for one rolling day; a newer exact
+// file restores preference, and the last eligible route is never excluded.
 // No replay, cooldown, hard ban, provider activation or inference here.
 export async function preferStaticNativePythonRoute(db,job,routes,now){
  const eligible=routes.filter(r=>nativePythonRouteAllowed(job,r)).sort((a,b)=>Number(b.route===CF_ROUTE)-Number(a.route===CF_ROUTE));
@@ -345,7 +347,7 @@ export async function preferStaticNativePythonRoute(db,job,routes,now){
    WHERE n.artifact_type=? AND COALESCE(x.finished_at,j.finished_at) BETWEEN ? AND ?
    AND ((j.state='failed' AND j.error_code='invalid_receipt' AND j.output IS NULL AND j.output_sha256 IS NULL AND x.id IS NULL AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage existing WHERE existing.job_id=j.id))
     OR (j.state='needs_review' AND u.job_id IS NOT NULL AND (x.state='complete' OR x.state='failed' AND x.corrected=1 AND x.error_code IN ('sandbox_artifact_invalid','sandbox_source_rejected','sandbox_process_failed','sandbox_output_cap'))))
-   ORDER BY at DESC,failed DESC LIMIT 32`).bind(kind,now-3600000,now).all();
+   ORDER BY at DESC,failed DESC LIMIT 96`).bind(kind,now-DAY,now).all();
   const recent=r=>results.find(x=>x.route===r.route&&x.provider===r.provider&&x.actual_model===r.actual_model&&x.connection_id===r.connection_id);
   return eligible.find(r=>recent(r)?.failed!==1)??eligible[0];
  }catch{return eligible[0];}

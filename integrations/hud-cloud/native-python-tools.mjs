@@ -69,11 +69,14 @@ export const nativePythonReceiptProblem=(doc,kind)=>nativePythonValidation(doc,k
 // forced tool arguments were not valid JSON. A bounded text-code decision
 // avoids that provider parser while using the identical isolated broker,
 // strict output validator, zero-cost receipt, and independent review.
-export function nativePythonTextReceipt(doc,kind,requestId){
- if(!PYTHON_KINDS.includes(kind)||!textId.test(requestId||'')||!Array.isArray(doc?.choices)||doc.choices.length!==1)return null;
+function nativePythonTextValidation(doc,kind,requestId){
+ const reject=problem=>({receipt:null,problem});
+ if(!PYTHON_KINDS.includes(kind)||!textId.test(requestId||''))return reject('text_receipt_identity');
+ if(!Array.isArray(doc?.choices)||doc.choices.length!==1)return reject('text_choice_shape');
  const c=doc.choices[0],m=c?.message;
- if(c.finish_reason!=='stop'||!m||m.role!==undefined&&m.role!=='assistant'||m.function_call!=null||m.tool_calls?.length||
-   typeof m.content!=='string'||m.content.length>10500)return null;
+ if(c?.finish_reason!=='stop')return reject('text_finish_not_stop');
+ if(!m||m.role!==undefined&&m.role!=='assistant'||m.function_call!=null||m.tool_calls?.length)return reject('text_message_shape');
+ if(typeof m.content!=='string'||!m.content.trim()||m.content.length>10500)return reject('text_content_bounds');
  const raw=m.content.trim();
  // Static companions need no model-selected executable source. Accept one
  // complete document and encode it as a single inert print literal; the
@@ -81,34 +84,44 @@ export function nativePythonTextReceipt(doc,kind,requestId){
  if(kind==='html'||kind==='svg'){
   const fence=/^\x60\x60\x60(?:html|svg|xml)?\s*\n([\s\S]+?)\n\x60\x60\x60$/i.exec(raw);
   const markup=fence?fence[1]:raw;
-  if(!clean(markup,6000)||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(markup)||markup.includes('\x60\x60\x60'))return null;
+  if(!clean(markup,6000)||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(markup)||markup.includes('\x60\x60\x60'))return reject('static_markup_bounds');
   const complete=kind==='html'?/^\s*(?:<!doctype html>\s*)?<html(?:\s[^<>]*)?>[\s\S]+<\/html>\s*$/i:/^\s*(?:<\?xml[^<>]*\?>\s*)?<svg(?:\s[^<>]*)?>[\s\S]+<\/svg>\s*$/i;
-  if(!complete.test(markup))return null;
+  if(!complete.test(markup))return reject('static_document_incomplete');
   const code='print('+JSON.stringify(markup.trim())+', end="")';
-  if(!codeValid(code))return null;
-  const e=envelope(requestId,kind,code,NATIVE_PYTHON_TEXT_FORMAT);return JSON.stringify(e).length<=11500?e:null;
+  if(!codeValid(code))return reject('text_literal_bounds');
+  const e=envelope(requestId,kind,code,NATIVE_PYTHON_TEXT_FORMAT);return JSON.stringify(e).length<=11500?{receipt:e,problem:null}:reject('text_receipt_bounds');
  }
  const fence=/^\x60\x60\x60(?:python|py)\s*\n([\s\S]+?)\n\x60\x60\x60$/i.exec(raw);
  const code=fence?fence[1]:/^(?:#[^\n]*\n)*\s*(?:import\s|from\s|[A-Za-z_][A-Za-z0-9_]*\s*=|print\(|def\s)/.test(raw)&&!raw.includes('\x60\x60\x60')?raw:null;
- if(!codeValid(code))return null;
- const e=envelope(requestId,kind,code,NATIVE_PYTHON_TEXT_FORMAT);return JSON.stringify(e).length<=11500?e:null;
+ if(!codeValid(code))return reject('text_python_bounds');
+ const e=envelope(requestId,kind,code,NATIVE_PYTHON_TEXT_FORMAT);return JSON.stringify(e).length<=11500?{receipt:e,problem:null}:reject('text_receipt_bounds');
 }
+export const nativePythonTextReceipt=(doc,kind,requestId)=>nativePythonTextValidation(doc,kind,requestId).receipt;
+export const nativePythonTextReceiptProblem=(doc,kind,requestId)=>nativePythonTextValidation(doc,kind,requestId).problem;
 // Static source-derived files need only a verified text response, not native
-// model code tools. The one additional route already uses its independently
-// verified Workers Free account policy; this does not admit a new provider.
+// model code tools. The additional routes use their existing account-bound
+// free policies; this does not activate or admit a new provider.
 const staticCompanion=p=>p&&['html','svg'].includes(p.artifact_type)&&p.brief.startsWith('Walter: create a distinct '+p.artifact_type.toUpperCase()+' companion for ');
 export const isStaticNativePythonJob=job=>NATIVE_PYTHON_JOB.test(job?.id||'')&&!!staticCompanion(parseNativePythonPrompt(job.prompt));
 const exactGroq=(provider,route,model)=>provider==='groq'&&route==='groq/openai/gpt-oss-20b'&&model==='openai/gpt-oss-20b';
 const exactCloudflare=(provider,route,model)=>provider==='cloudflare-ai'&&route===CF_ROUTE&&model===CF_MODEL;
+// This existing OpenRouter route is the exact Google AI Studio free-only
+// bootstrap identity, not arbitrary :free catalog entries. It receives
+// only public-safe static markup, never native tool calls or Python source.
+export const STATIC_OPENROUTER_ROUTE='openrouter/google/gemma-4-31b-it:free';
+const STATIC_OPENROUTER_MODEL='google/gemma-4-31b-it:free';
+const exactOpenRouter=(provider,route,model)=>provider==='openrouter'&&route===STATIC_OPENROUTER_ROUTE&&model===STATIC_OPENROUTER_MODEL;
+const exactStaticAlternative=(provider,route,model)=>exactCloudflare(provider,route,model)||exactOpenRouter(provider,route,model);
+export const nativeStaticAlternativeRouteSql=route=>`${route} IN ('${CF_ROUTE}','${STATIC_OPENROUTER_ROUTE}')`;
 export const nativeStaticJobSql=j=>`(${j}.id LIKE 'gc-native-python-%' AND json_extract(CASE WHEN json_valid(${j}.prompt) THEN ${j}.prompt ELSE '{}' END,'$.format')='${NATIVE_PYTHON_FORMAT}'
  AND ((json_extract(CASE WHEN json_valid(${j}.prompt) THEN ${j}.prompt ELSE '{}' END,'$.artifact_type')='html' AND json_extract(CASE WHEN json_valid(${j}.prompt) THEN ${j}.prompt ELSE '{}' END,'$.brief') LIKE 'Walter: create a distinct HTML companion for %')
  OR (json_extract(CASE WHEN json_valid(${j}.prompt) THEN ${j}.prompt ELSE '{}' END,'$.artifact_type')='svg' AND json_extract(CASE WHEN json_valid(${j}.prompt) THEN ${j}.prompt ELSE '{}' END,'$.brief') LIKE 'Walter: create a distinct SVG companion for %')))`;
-export const nativePythonRouteAllowed=(job,route)=>exactGroq(route?.provider,route?.route,route?.actual_model)||isStaticNativePythonJob(job)&&exactCloudflare(route?.provider,route?.route,route?.actual_model);
-export const nativePythonRouteSql=(j,u)=>`((${u}.provider='groq' AND ${u}.requested_model='groq/openai/gpt-oss-20b' AND ${u}.actual_model='openai/gpt-oss-20b') OR (${nativeStaticJobSql(j)} AND ${u}.provider='cloudflare-ai' AND ${u}.requested_model='${CF_ROUTE}' AND ${u}.actual_model='${CF_MODEL}'))`;
+export const nativePythonRouteAllowed=(job,route)=>exactGroq(route?.provider,route?.route,route?.actual_model)||isStaticNativePythonJob(job)&&exactStaticAlternative(route?.provider,route?.route,route?.actual_model);
+export const nativePythonRouteSql=(j,u)=>`((${u}.provider='groq' AND ${u}.requested_model='groq/openai/gpt-oss-20b' AND ${u}.actual_model='openai/gpt-oss-20b') OR (${nativeStaticJobSql(j)} AND ((${u}.provider='cloudflare-ai' AND ${u}.requested_model='${CF_ROUTE}' AND ${u}.actual_model='${CF_MODEL}') OR (${u}.provider='openrouter' AND ${u}.requested_model='${STATIC_OPENROUTER_ROUTE}' AND ${u}.actual_model='${STATIC_OPENROUTER_MODEL}'))))`;
 export function nativePythonReceiptRouteAllowed(prompt,call,provider,route,model,requestId){
  if(exactGroq(provider,route,model))return true; // existing immutable native receipts
  const p=parseNativePythonPrompt(prompt);
- if(!staticCompanion(p)||!exactCloudflare(provider,route,model)||call?.format!==NATIVE_PYTHON_TEXT_FORMAT||call.id!==requestId||call.arguments?.artifact_type!==p.artifact_type)return false;
+ if(!staticCompanion(p)||!exactStaticAlternative(provider,route,model)||call?.format!==NATIVE_PYTHON_TEXT_FORMAT||call.id!==requestId||call.arguments?.artifact_type!==p.artifact_type)return false;
  const m=/^print\(([\s\S]+), end=""\)$/.exec(call.arguments.code||'');if(!m)return false;
  try{const content=JSON.parse(m[1]);if(typeof content!=='string')return false;
   return JSON.stringify(nativePythonTextReceipt({choices:[{finish_reason:'stop',message:{role:'assistant',content}}]},p.artifact_type,requestId))===JSON.stringify(call);
