@@ -1503,7 +1503,7 @@ async function main(){
     await evaluate('[...document.querySelectorAll("[data-view-section=projects] button")].find(x=>x.textContent==="Find deliverable").click();return true');
     await waitFor(()=>evaluate('return !document.querySelector("[aria-label=\'Choose saved deliverable\']").hidden && document.querySelector("[aria-label=\'Choose saved deliverable\']").options.length>1'),'project artifact selector');
     await evaluate('const a=document.querySelector("[aria-label=\'Choose saved deliverable\']");a.selectedIndex=1;a.dispatchEvent(new Event("change",{bubbles:true}));const stage=document.querySelector("[aria-label=Stage]");stage.value="review";document.querySelector("[aria-label=\'Milestone done\']").checked=true;document.querySelector(".rw-project-form").requestSubmit();return true');
-    await waitFor(()=>evaluate('return document.querySelector(".rw-project-editor h3").textContent.includes("revision 2")'),'second revision');
+    await waitFor(()=>evaluate('return document.querySelector(".rw-project-editor h3").textContent.includes("revision 2")&&!document.querySelector(".rw-project-editor").inert&&document.querySelector(".rw-project-editor").textContent.includes("Saved revision 2.")'),'second revision');
     await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("ai");window.ROVOR_OPERATOR_WORKSPACE.navigate("projects");return true');
     await waitFor(()=>evaluate('return [...document.querySelectorAll(".rw-project-row")].some(x=>x.textContent.includes('+JSON.stringify(fixtureTitle)+')&&x.textContent.includes("1/1 milestones"))'),'project revision readback');
     assert(await evaluate('return ![...document.querySelectorAll(".rw-project-agenda-row")].some(x=>x.textContent.includes('+JSON.stringify(fixtureTitle)+'))'),'completed milestone leaves agenda');
@@ -1539,13 +1539,13 @@ async function main(){
       assert.equal(nativeReviewWrites,0,'project inspection must not approve results');
       await evaluate('[...document.querySelectorAll(".rw-result-dialog button")].find(x=>x.textContent==="Close").click();return true');
       await evaluate('[...document.querySelectorAll(".rw-project-form button")].find(x=>x.textContent==="Unlink").click();document.querySelector(".rw-project-form").requestSubmit();return true');
-      await waitFor(()=>evaluate('return document.querySelector(".rw-project-editor h3").textContent.includes("revision 3")'),'saved project without primary file');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-project-editor h3").textContent.includes("revision 3")&&!document.querySelector(".rw-project-editor").inert&&document.querySelector(".rw-project-editor").textContent.includes("Saved revision 3.")'),'saved project without primary file');
       const p=[...fixtureProjects.values()].find(rows=>rows[0].title===fixtureTitle);assert.equal(p[0].artifact,null);
       await evaluate('[...document.querySelectorAll(".rw-project-assignments button")].find(x=>x.textContent==="Use as project file").click();return true');
       assert.equal(p[0].artifact,null,'staging a saved file does not write project');
       assert(await evaluate('return document.querySelector(".rw-project-form").textContent.includes("Linked saved output: Review a scoped change")'));
       await evaluate('document.querySelector(".rw-project-form").requestSubmit();return true');
-      await waitFor(()=>evaluate('return document.querySelector(".rw-project-editor h3").textContent.includes("revision 4")'),'saved exact selected project file');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-project-editor h3").textContent.includes("revision 4")&&!document.querySelector(".rw-project-editor").inert&&document.querySelector(".rw-project-editor").textContent.includes("Saved revision 4.")'),'saved exact selected project file');
       const updated=[...fixtureProjects.values()].find(rows=>rows[0].title===fixtureTitle);assert.deepEqual(updated[0].artifact,{id:'gc-timeline-draft',sha256:fileDigest});assert.equal(nativeReviewWrites,0);
     }
     await evaluate('[...document.querySelectorAll(".rw-project-assignments button")].find(x=>x.textContent==="Unlink").click();return true');
