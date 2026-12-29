@@ -1,4 +1,4 @@
-import {mountProjectTerminalFiles,projectZipIntent,bindMotionPreview,projectProgress,projectListLabel} from './project-terminal-files.mjs';
+import {mountProjectTerminalFiles,projectZipIntent,bindMotionPreview,projectProgress,projectListLabel,mountProjectLayout,focusProjectHeading,markProjectSelection} from './project-terminal-files.mjs';
 /** Native private operator workspace. No secondary scheduler, inference trigger,
  *  credentials, arbitrary destinations, or simulated status. Existing private
  *  actions and validated authenticated readbacks are injected by the host. */
@@ -1307,7 +1307,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  projectForm.addEventListener('input',()=>{projectDirty=true;});
  function renderProject(p,history=[],assignments=null,notes=[]){
   terminalFiles.clear();projectCurrent=structuredClone(p);projectHistoryRows=history;projectDirty=false;projectRequest=null;artifactDisplay=null;projectEdit.hidden=false;projectEdit.inert=false;projectEdit.removeAttribute('aria-busy');
-  projectEditorTitle.textContent=p.revision?p.title+' · revision '+p.revision:'Create project';
+  projectEditorTitle.textContent=p.revision?p.title:'Create project';projectEditorTitle.dataset.rev=p.revision;markProjectSelection(projectRows,p.id);
   projectOverview.hidden=!p.revision;projectOverviewText.textContent=p.revision?p.objective:'';projectPlanDetails.open=!p.revision;projectAssignmentsDetails.open=false;projectReferenceDetails.open=false;projectAssignmentsDetails.hidden=projectReferenceDetails.hidden=!p.revision;
   fillPlan(p);projectStage.disabled=p.revision===0;revisions.load(p,history);
   projectArtifactRead?.abort();artifactPicker.hidden=true;artifactSearch.hidden=true;artifactSearch.value='';paintProjectArtifact();
@@ -1346,7 +1346,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    renderProject(d.project,d.history,rows,notes);terminalFiles.load(d.terminal_files,d.website_preview,d.python_files,d.social_content_preview,d.actions,d.project.revision,d.portfolio_preview,d.recovered_files,d.motion_portfolio);projectStatus.textContent='Project loaded from private cloud.';
    if(noteId){const note=notes.find(n=>n.id===noteId);if(note){editKnowledge(note);knowledgeBox.scrollIntoView({block:'start'});}
     else{projectReferenceDetails.open=true;knowledgeNotice.textContent='This note is no longer in the current project.';knowledgeBox.scrollIntoView({block:'start'});}}
-   else if(!force){projectEditorTitle.setAttribute('tabindex','-1');projectEditorTitle.focus({preventScroll:true});}
+   else if(!force)focusProjectHeading(projectEditorTitle,win);
    return true;
   }catch{if(projectRead===ctl&&!destroyed){projectStatus.textContent='Project unavailable. Try opening it again.';reportBox.hidden=!projectCurrent?.revision;if(projectCurrent?.revision)void loadReportLinks();}}
   finally{win.clearTimeout(timer);if(projectRead===ctl){projectRead=null;projectEdit.inert=false;projectEdit.removeAttribute('aria-busy');}}
@@ -1365,7 +1365,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
     const b=button(doc,'',()=>void showProject(p.id),'rw-project-row');b.dataset.projectId=p.id;
     const name=make(doc,'span','rw-project-name');name.append(make(doc,'strong','',p.title),make(doc,'small','',projectListLabel(d,p)));
     b.append(name,make(doc,'span','rw-project-stage',PROJECT_STAGES[p.stage]),make(doc,'span','rw-project-chevron','›'));return b;
-   }):[make(doc,'p','rw-muted','No projects yet. Create one to begin.')]));
+   }):[make(doc,'p','rw-muted','No projects yet. Create one to begin.')]));markProjectSelection(projectRows,projectCurrent?.id);
   }catch{if(projectListController===ctl&&!destroyed){projectStatus.textContent='Private project library unavailable.';projectRows.replaceChildren();}}
   finally{win.clearTimeout(timer);}
  }
@@ -1388,7 +1388,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  });
  const newProjectButton=button(doc,'New project',newProject,'rw-button rw-primary');newProjectButton.disabled=typeof saveProject!=='function';
  projectActions.append(newProjectButton,button(doc,'Refresh',()=>void loadProjects()));
- projectLibrary.append(projectActions,projectStatus,agenda.box,projectRows,projectEdit);
+ projectLibrary.append(projectActions,projectStatus,agenda.box,mountProjectLayout(doc,make,projectRows,projectEdit));
  const sharedMission=group(doc,'SHARED ROVOR PLAN','Current engineering mission','The same repository task used by engineering agents. The recorded roadmap is not proof of workforce execution.');
  sharedMission.classList.add('rw-shared-mission');
  const missionStatus=make(doc,'p','rw-source','Loading the pinned repository plan…');missionStatus.setAttribute('role','status');
