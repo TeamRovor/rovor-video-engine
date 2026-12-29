@@ -1,5 +1,6 @@
 """Actual editable vector exports and fail-closed brief/output handling."""
-import hashlib,json,os,shutil,struct,subprocess,sys,tempfile,unittest
+import hashlib,json,os,runpy,shutil,struct,subprocess,sys,tempfile,unittest
+from xml.etree import ElementTree as ET
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 SCRIPT=ROOT/"tools"/"rovor_marketing_studio.py"
@@ -8,6 +9,15 @@ class MarketingStudio(unittest.TestCase):
  def test_doctor_is_local_and_non_publishing(self):
   r=subprocess.check_output([sys.executable,str(SCRIPT),"--doctor"],text=True)
   d=json.loads(r);self.assertFalse(d["inference_used"]);self.assertFalse(d["publication"]);self.assertIn("inkscape",d["available"])
+ def test_editable_source_always_validates_without_renderer(self):
+  tool=runpy.run_path(str(SCRIPT));brief=tool["load_brief"](BRIEF)
+  for fmt,size in tool["FORMATS"].items():
+   src=tool["svg_for"](brief,fmt)
+   xml=ET.fromstring(src)
+   self.assertEqual(xml.attrib["viewBox"],f"0 0 {size[0]} {size[1]}")
+   self.assertIn("One connected",src)
+   self.assertNotIn("<script",src.lower())
+   self.assertIn("viewBox=\"0 0 837 601\"",src)
  @unittest.skipUnless(shutil.which("inkscape"),"Inkscape required for actual exports")
  def test_real_formats_manifest_and_fail_closed(self):
   with tempfile.TemporaryDirectory() as tmp:
