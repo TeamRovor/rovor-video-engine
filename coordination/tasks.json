@@ -9156,10 +9156,70 @@
         "tests/test_visual_study_source_selection.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2026-12-29T08:44:09.771Z",
-      "next_update": "After focused source-selection regression and PR publication.",
-      "next_action": "Exclude previously consumed review sources before ordering, examine bounded remaining candidates, verify exact artifacts before admission.",
-      "acceptance": "A newer exhausted or unreadable reviewed source cannot hide a valid older unconsumed source; exact free receipts, correction checks, source deduplication and STOP remain intact."
+      "updated_at": "2026-12-29T08:48:31.492Z",
+      "next_update": "PR #1162 CI, protected release, then a new exact production assignment receipt.",
+      "next_action": "Review and deploy through the existing protected workflow, then verify a genuine newly admitted source; live execution unverified.",
+      "acceptance": "A newer exhausted or unreadable reviewed source cannot hide a valid older unconsumed source; exact free receipts, correction checks, source deduplication and STOP remain intact.",
+      "links": [
+        "https://github.com/TeamRovor/rovor-video-engine/pull/1162"
+      ],
+      "evidence": [
+        {
+          "commit": "09d4a3b87b96e05fed5fee8de3085e463d683611",
+          "platform": "Linux / Node v24.24.0",
+          "check": "node --test tests/test_visual_study_source_selection.mjs; node --check integrations/hud-cloud/creative-study-opportunities.mjs",
+          "result": "2/2 focused tests passed, syntax check passed; live dispatch unverified.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1162"
+        }
+      ]
+    },
+    {
+      "id": "rovor-gale-portable-texture-bundle-preflight-20261229",
+      "title": "Create the offline texture-bundle validator for future Blender jobs",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Gale",
+      "branch": "fix/rovor-visual-source-starvation-dec29",
+      "scopes": [
+        "subsystem:creative-blender-texture-package-validator"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-29T08:48:31.492Z",
+      "next_update": "After exact zero-cost saved output and code review.",
+      "next_action": "Produce the complete proposed offline source for independent review; no execution or publishing.",
+      "acceptance": "Exact complete proposed Python source and self-test cases saved for independent review; no native or host execution claimed.",
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Gale",
+        "kind": "code_review",
+        "prompt": "Produce the actual complete reusable Python 3 standard-library source for an offline texture-bundle preflight command, without importing or operating Blender. The input is a user-selected directory and JSON manifest with a files list containing relative path, byte size and SHA-256, plus an optional required flag. Validate a bounded manifest, reject absolute paths, traversal and symlinks, verify file sizes and SHA-256 by streaming, and report missing optional vs missing required files, mismatches and a clear JSON verdict/exit code. Read only; no extraction, copying, network, subprocess, editing or installation. Include reproducible temporary-directory self-test cases for valid, missing, mismatched and traversal input; do not claim tests were run. Keep the complete code under 100 lines and return source, not a plan. This is a portable input-quality gate, not a claim that Blender is connected. No private project data."
+      }
+    },
+    {
+      "id": "rovor-jesse-frame-marker-converter-20261229",
+      "title": "Create the portable frame marker converter for Moho handoffs",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Jesse",
+      "branch": "fix/rovor-visual-source-starvation-dec29",
+      "scopes": [
+        "subsystem:creative-moho-frame-marker-converter"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-29T08:48:31.492Z",
+      "next_update": "After exact zero-cost saved output and code review.",
+      "next_action": "Produce the complete proposed offline source for independent review; no execution or publishing.",
+      "acceptance": "Exact complete proposed Python source and self-test cases saved for independent review; no Moho connection, speech alignment, or host execution claimed.",
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Jesse",
+        "kind": "code_review",
+        "prompt": "Produce actual complete reusable Python 3 standard-library source for a read-only timing preflight that converts an explicitly supplied CSV with marker_name,start_ms,end_ms into a new CSV written to stdout, using 60 fps as default and an explicit fps command option. Validate headers, safe numeric nonnegative integer milliseconds, positive durations, sorted boundaries, safe label lengths, bounded input size; flag accidental overlap or intervals lost to frame quantization. Clearly define half-open frame intervals using integer arithmetic, no floating-point drift, preserve original milliseconds and identify problems instead of fabricating timings. Include reproducible self-test cases for exact boundary, subframe duration, malformed rows and overlap; do not claim tests ran. Output complete source under 100 lines, not planning prose. Do not operate Moho, edit rigs, invent phoneme positions, open assets, install software or touch network. This is generic marker exchange preparation, not a replacement for ROVOR's established phoneme engine."
+      }
     }
   ]
 }

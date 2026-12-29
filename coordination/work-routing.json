@@ -1681,6 +1681,18 @@
         "github-read",
         "github-write"
       ]
+    },
+    "rovor-gale-portable-texture-bundle-preflight-20261229": {
+      "lane": "delivery",
+      "requires": [],
+      "objective": "develop-content-engine",
+      "project": "creative_delivery"
+    },
+    "rovor-jesse-frame-marker-converter-20261229": {
+      "lane": "delivery",
+      "requires": [],
+      "objective": "develop-content-engine",
+      "project": "creative_delivery"
     }
   }
 }
