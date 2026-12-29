@@ -9098,10 +9098,22 @@
         "tests/test_chat_continuity.mjs"
       ],
       "depends_on": [],
-      "next_action": "Bound debounced local autosave during continuous typing while preserving stale-tab merge and credential exclusions.",
+      "next_action": "Review PR #1160, merge through existing checks if authorized, then verify mobile Safari lifecycle; do not claim production deployment yet.",
       "acceptance": "Continuous typing checkpoints unsent text within a bounded interval; normal debounce and retry behavior remain; focused continuity tests pass.",
-      "updated_at": "2026-12-29T08:36:52.962Z",
-      "next_update": "After focused Node tests and PR publication."
+      "updated_at": "2026-12-29T08:38:14.703Z",
+      "next_update": "PR #1160 CI and existing protected deployment readback.",
+      "links": [
+        "https://github.com/TeamRovor/rovor-video-engine/pull/1160"
+      ],
+      "evidence": [
+        {
+          "commit": "b5e7d97fcb36b57cab86f9692902454ada3d47db",
+          "platform": "Linux / Node v24.24.0",
+          "check": "node --test tests/test_chat_continuity.mjs; node --check dashboard/command-center/native-v8-9/chat-draft-store.mjs",
+          "result": "4/4 focused tests passed; both new cases failed on the original implementation. Syntax passed. Not production verified.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1160"
+        }
+      ]
     }
   ]
 }
