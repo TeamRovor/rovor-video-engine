@@ -8009,18 +8009,26 @@
       "id": "rovor-launch-handoff-20261227",
       "title": "Write the client email pair for a website launch decision",
       "priority": 1,
-      "status": "active",
+      "status": "done",
       "owner": "ROVOR / Codex business delivery 20261227",
       "branch": "feat/rovor-delivery-copy-20261227",
       "scopes": [
         "subsystem:rovor-launch-handoff-copy"
       ],
       "depends_on": [],
-      "updated_at": "2026-12-27T01:30:08Z",
-      "next_update": "On verified hosted receipt or definitive refusal",
-      "next_action": "Save private copy for review under the existing standing authorization.",
+      "updated_at": "2026-12-29T13:23:22.233Z",
+      "next_update": "Reopen only for new independently verified evidence or a distinct authorized scope; do not replay this fulfilled objective.",
+      "next_action": "Use the two private ready-to-edit launch decision messages; review actual preview details before sending. No emails were sent. The original failed workforce attempt remains immutable.",
       "acceptance": "Complete editable copy grounded in the approved website offer. No sending, publishing or invented commitments.",
-      "evidence": [],
+      "evidence": [
+        {
+          "commit": "00a25ddadbd62dea99c31de430286844620ac261",
+          "platform": "Protected VPS release; authenticated private project preview and direct download",
+          "check": "Deterministic fulfillment of the exact approved launch-review and hold-response copy task",
+          "result": "Two usable editable messages rendered in the actual HUD and downloaded with matching digest; no model output, owner approval, outreach, or website launch is implied.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52527493707"
+        }
+      ],
       "cloud_inference": {
         "revision": "v2",
         "approved_for_cloud": true,
@@ -8034,18 +8042,26 @@
       "id": "rovor-quote-confirmation-20261227",
       "title": "Write the quote request success and recovery messages for service businesses",
       "priority": 1,
-      "status": "active",
+      "status": "done",
       "owner": "ROVOR / Codex business delivery 20261227",
       "branch": "feat/rovor-delivery-copy-20261227",
       "scopes": [
         "subsystem:rovor-quote-confirmation-copy"
       ],
       "depends_on": [],
-      "updated_at": "2026-12-27T01:30:08Z",
-      "next_update": "On verified hosted receipt or definitive refusal",
-      "next_action": "Save private copy for review under the existing standing authorization.",
+      "updated_at": "2026-12-29T13:23:22.233Z",
+      "next_update": "Reopen only for new independently verified evidence or a distinct authorized scope; do not replay this fulfilled objective.",
+      "next_action": "Use the private quote request message kit for the six verified delivery/validation states and separate acknowledgement. Nothing was transmitted; the original upstream failure remains immutable.",
       "acceptance": "Complete editable copy grounded in the approved website offer. No sending, publishing or invented commitments.",
-      "evidence": [],
+      "evidence": [
+        {
+          "commit": "e03e16b7e83aa897c3efa5ef3e2076ff02929e2b",
+          "platform": "Protected VPS release; authenticated private project preview and direct download",
+          "check": "Deterministic fulfillment of six customer-message states and acknowledgement",
+          "result": "All six state labels and acknowledgement rendered in the actual HUD, direct download matched digest; no inference, customer contact, submission, or actual delivery is claimed.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52528808725"
+        }
+      ],
       "cloud_inference": {
         "revision": "v2",
         "approved_for_cloud": true,
@@ -8075,18 +8091,26 @@
       "id": "rovor-quote-feedback-component-20261227",
       "title": "Build a reusable responsive quote-request feedback component",
       "priority": 1,
-      "status": "active",
+      "status": "done",
       "owner": "ROVOR / Dot hosted worker integration 20261222",
       "branch": "feat/rovor-quote-feedback-component-20261227",
       "scopes": [
         "subsystem:rovor-quote-feedback-component"
       ],
       "depends_on": [],
-      "updated_at": "2026-12-27T04:00:41.624Z",
-      "next_update": "On independently verified hosted result or definitive refusal",
-      "next_action": "Save actual standalone editable component privately for owner review; do not publish.",
+      "updated_at": "2026-12-29T13:23:22.233Z",
+      "next_update": "Reopen only for new independently verified evidence or a distinct authorized scope; do not replay this fulfilled objective.",
+      "next_action": "Use the private quote feedback component demo to preview validation, confirmed delivery/failure and unknown-delivery behavior. The original failed employee attempt remains immutable.",
       "acceptance": "Complete standalone responsive accessible HTML/CSS/JS with locally demonstrated validation error, confirmed delivery, confirmed failure, and unknown delivery states; no network, real submission, storage or private data.",
-      "evidence": [],
+      "evidence": [
+        {
+          "commit": "e15b969a9f34d8d3bc56a267107c19a2263d7f50",
+          "platform": "Protected VPS release; authenticated private interactive preview",
+          "check": "Deterministic recovery of the actual responsive local demonstration",
+          "result": "Actual private component rendered and its four local outcomes were exercised; no real submission, customer data, inference, or deployment to a customer website.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52517065923"
+        }
+      ],
       "cloud_inference": {
         "revision": "v2",
         "approved_for_cloud": true,
@@ -8235,16 +8259,16 @@
       "id": "rovor-netlify-release-bundle-check-20261227",
       "title": "Build a release gate for the actual ROVOR Netlify deployment ZIP",
       "priority": 1,
-      "status": "active",
+      "status": "done",
       "owner": "ROVOR / Dot hosted workforce integration 20261227",
       "branch": "main",
       "scopes": [
         "subsystem:rovor-netlify-release-bundle-check"
       ],
       "depends_on": [],
-      "updated_at": "2026-12-27T20:08:21.114Z",
-      "next_update": "After exact protected CI and owner review of immutable employee draft.",
-      "next_action": "Hank produced actual Python draft at 20:06 UTC via Gemini 3.5 Flash Lite, 362 input / 1879 output, $0; original output 11603f961f9520c5b34c29af4859dd5d507f0dcc6ab74cffba767cc68cbc33ff saved immutable. Independent run found header indentation parser strips whitespace before recognizing fields, causing false failure on actual known-good backup. Dot corrected it and added strict form/iframe/redirect/header/CSP/ZIP checks; valid production ZIP passed and nine deliberately broken copies rejected. Corrected version is a separate source deliverable, employee output still needs owner review; no replay, no customer site deployment or form receipt claim.",
+      "updated_at": "2026-12-29T13:23:22.233Z",
+      "next_update": "Reopen only for new independently verified evidence or a distinct authorized scope; do not replay this fulfilled objective.",
+      "next_action": "Use tools/netlify_release_gate.py (legacy CLI delegates to the same checker) for all future website ZIPs. The approved direct VPS employee hostname supersedes the retired proxy requirement. Preserve Hank’s original receipt and unaccepted draft; deterministic corrected source is separate.",
       "acceptance": "Read-only executable Python CLI verifies ZIP integrity and essential site files, customer project-inquiry form declaration and hidden name, exact employee-only proxy mapping, embedded employee iframe and both private route header blocks. Fails closed with actionable messages; no network, extraction, live registration claim or publication.",
       "evidence": [
         {
@@ -8253,6 +8277,13 @@
           "check": "Exact saved employee output SHA-256; original test failed; corrected script actual production ZIP and nine altered fixtures, four unit tests",
           "result": "Hank $0 positive receipt (362/1879); original draft failed valid archive due to indentation; independent corrected implementation passed all local checks, no publication or owner approval",
           "reference": "https://rovor-hud-telemetry.rovordigital.workers.dev/workforce-review.html#job-gc-objective-940b6aa75b9eee56b6b58035cd397e9dc2c2d368"
+        },
+        {
+          "commit": "d54a358103f0e83b9aa17886926f063ae693c51f",
+          "platform": "Protected GitHub Actions Linux and Windows; actual Netlify production release",
+          "check": "One authoritative static ZIP gate and removal of the retired employee proxy rule",
+          "result": "Actual repository release contract and 16 integrity/security fixtures pass. Exact Netlify release published without obsolete redirects; signed-in employee entrance loaded and inquiry form remains registered. No actual form submission, employee approval, or DNS/access change is implied.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52527985222"
         }
       ],
       "cloud_inference": {
