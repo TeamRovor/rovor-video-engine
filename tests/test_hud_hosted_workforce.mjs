@@ -1784,6 +1784,39 @@ test('Walter uses independently accepted public canonical copy for a distinct bu
  assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage').get().n,usageBefore);
  assert.equal(d.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(broken.id).state,'failed');
  assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_native_python_effective_attempts x JOIN hud_native_python_requests n ON n.id=x.id WHERE n.job_id=?').get(broken.id).n,0);
+ // Existing genuine file + independent reviewer proves the current project
+ // document lane; the toolchain checkpoint still requires real terminal and
+ // public research evidence, not a configured connection or a raw plan flag.
+ const {businessCapabilityEvidence}=await import('../integrations/hud-cloud/business-capability-evidence.mjs');
+ const {collectPublicResearch}=await import('../integrations/hud-cloud/public-research.mjs');
+ const {reconcileProjectActions,readProjectActions}=await import('../integrations/hud-cloud/project-actions.mjs');
+ const {readProjects}=await import('../integrations/hud-cloud/project-library.mjs');
+ const {projectIndex}=await import('../dashboard/command-center/native-v8-9/operator-workspace.mjs');
+ const {projectListLabel}=await import('../dashboard/command-center/native-v8-9/project-terminal-files.mjs');
+ const {groundedProjects}=await import('../dashboard/command-center/native-v8-9/chat-private-read-tools.mjs');
+ const asOf=expired+8,p={id:objectiveProject,revision:2,stage:'active'};
+ assert.equal((await businessCapabilityEvidence(f.DB,p,asOf)).state,'blocked');
+ const archive=Buffer.from('UEsDBBQAAAAAAHhEnV3NJd/kJQAAACUAAAAKAAAAaW5kZXguaHRtbDwhZG9jdHlwZSBodG1sPjx0aXRsZT5GaXh0dXJlPC90aXRsZT5QSwECFAMUAAAAAAB4RJ1dzSXf5CUAAAAlAAAACgAAAAAAAAAAAAAAgAEAAAAAaW5kZXguaHRtbFBLBQYAAAAAAQABADgAAABNAAAAAAA=','base64');
+ const term='b'.repeat(32),termSha=createHash('sha256').update(archive).digest('hex');
+ d.prepare("INSERT INTO hud_public_terminal_tasks_v4(id,operation,state,created_at,updated_at,run_id,commit_sha,artifact_id,artifact_bytes,artifact_digest,artifact_expires_at) VALUES(?,'website_starter_kit','complete',?,?,1,?,2,?,?,?)").run(term,asOf-1000,asOf-500,objectiveCommit,archive.length,'sha256:'+termSha,asOf+10000);
+ d.prepare("INSERT INTO hud_public_terminal_archives_v4(task_id,artifact_id,sha256,bytes,attempts,next_at,state,saved_at,content_b64) VALUES(?,2,?,?,1,0,'saved',?,?)").run(term,termSha,archive.length,asOf-400,archive.toString('base64'));
+ assert.equal((await businessCapabilityEvidence(f.DB,p,asOf)).state,'blocked','completed terminal artifact is not research proof');
+ const fixtureHtml='<main><p>With Local Business structured data, you can tell Google about business hours, different departments within a business, reviews</p><p>Validate your code using the Rich Results Test and fix any critical errors</p><p>Search results may display a prominent Google knowledge panel with details about a business that matched the query</p></main>';
+ const research=await collectPublicResearch(f.DB,'local-seo',{now:asOf,clock:()=>asOf,allowed:async()=>true,send:async()=>new Response(fixtureHtml,{headers:{'Content-Type':'text/html'}})});
+ assert.equal(research.state,'verified');
+ const siteReceipt={source:'rovor_public_website_tool',tool:'website.inspect_home',state:'inspected',http_status:200,head_complete:true,final_url:'https://www.rovordigital.com/',observed_at:asOf,bytes:1234,sha256:'d'.repeat(64)};
+ d.prepare("INSERT INTO hud_website_tool_receipts(id,started_at,finished_at,actor,report) VALUES(?,?,?,'worker',?)").run('a'.repeat(32),asOf,asOf,JSON.stringify(siteReceipt));
+ const capability=await businessCapabilityEvidence(f.DB,p,asOf);assert.equal(capability.state,'verified');assert.equal(capability.sha,fixedDigest);assert.match(capability.next,/Latest public site check passed/);assert.match(capability.next,/Private app access is separate/);
+ await reconcileProjectActions(f.DB,asOf,async()=>false);
+ const actions=await readProjectActions(f.DB,objectiveProject,2);assert.equal(actions.find(x=>x.action==='business-toolchain').state,'verified');
+ const listed=(await readProjects(f.DB,new URLSearchParams(),asOf)).body;assert.equal(listed.business_progress.toolchain_verified,true);
+ const index=projectIndex(listed,asOf);assert.match(projectListLabel(index,index.items.find(x=>x.id===objectiveProject)),/Core employee tools verified/);
+ const chat=groundedProjects(listed,asOf,true);assert.match(chat.ownerFocus,/Core employee tools verified/);
+ assert.equal(projectIndex({...listed,business_progress:{...listed.business_progress,revision:3}},asOf).business_progress,undefined);
+ // Changing the proof makes the checkpoint pending; no cached claim or
+ // synthetic approval is allowed to conceal a corrupted file.
+ d.prepare("UPDATE hud_public_research_receipts SET report=? WHERE id=?").run(JSON.stringify({...research,facts:[]}),research.id);
+ assert.equal((await businessCapabilityEvidence(f.DB,p,asOf)).state,'blocked');
 });
 
 test('accepted public onboarding guide autonomously unlocks a distinct website copy pack with exact lineage',async()=>{
