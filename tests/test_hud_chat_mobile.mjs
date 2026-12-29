@@ -1612,3 +1612,11 @@ test('recovered project CSV is named truthfully, verified by digest, and retriev
  assert.equal(artifactPage({...data,items:[{...data.items[0],bytes:22001}]},'Video export',now),null);
  await assert.rejects(()=>privateReadTools.groundedFiles({...data,items:[{...data.items[0],id:'not-the-reference'}]},{query:'Video export'},now),/files_snapshot_invalid/);
 });
+
+test('ordinary owner chat describes real terminal motion and never calls it a running model assignment',async()=>{
+ const {runAutonomyCommand}=await import('../dashboard/command-center/native-v8-9/chat-autonomy.mjs');
+ const run=(terminal,state)=>runAutonomyCommand('Keep working',async()=>Response.json({source:'authorized_business_autonomy',state,project_present:null,active_jobs:0,active_terminal:terminal.running+terminal.queued+terminal.uncertain,saved_project_results:null,inference_started:false,mac_required:false,work_counts:{executing:0,queued:0,uncertain:0},terminal_work:terminal,background_requested:false}));
+ const active=await run({running:1,queued:0,uncertain:0,current:'product_motion'},'already_working');assert.match(active.ownerText,/rendering an original product animation in the cloud/);assert.doesNotMatch(active.ownerText,/Nothing.*running/);assert.equal(active.links[0].href,'/#workspace=projects');
+ const queued=await run({running:0,queued:1,uncertain:0,current:null},'queued');assert.match(queued.ownerText,/queued.*No render is confirmed running/);
+ const unknown=await run({running:0,queued:0,uncertain:1,current:null},'waiting');assert.match(unknown.ownerText,/needs confirmation.*No render is confirmed running/);
+});

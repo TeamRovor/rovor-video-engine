@@ -3,6 +3,7 @@ import {prioritizeActions,reconcileProjectActions} from './project-actions.mjs';
 import {maintainObjectiveWork,objectiveTeamPlan} from './objective-work.mjs';
 import {maintainSupervisorReviews} from './supervisor.mjs';
 import {maintainRecoveredTemplates} from './recovered-templates.mjs';
+import {profileSql} from './blender-profiles.mjs';
 import {advanceWebsiteQuality,websiteQualityReviewIdsSql} from './website-copy-quality.mjs';
 // Broad normal-key "keep working" advances real private projects. Independent
 // bounded lanes share the same existing queue, standing scope, STOP and budget.
@@ -39,6 +40,25 @@ export async function maintainBusinessLanes(env,now=Date.now(),clock=null){
  for(const [stage,execute] of ordered){try{results[stage]=await execute();if(stage==='client_operations'&&CLIENT_OPERATIONS_ERRORS.includes(results[stage]?.stage_error)){errors.push(results[stage].stage_error);console.warn('business_lane_unconfirmed:'+results[stage].stage_error);}}catch{errors.push(stage+'_unconfirmed');console.warn('business_lane_unconfirmed:'+stage);}}
  return {results,errors};
 }
+// Report real locally tracked terminal work separately from model employees.
+// Only a running task with an actual workflow run ID means confirmed work.
+async function terminalWorkSnapshot(db){
+ const c=await db.prepare(`SELECT
+   COALESCE(SUM(CASE WHEN state='running' AND run_id>0 THEN 1 ELSE 0 END),0) running,
+   COALESCE(SUM(CASE WHEN state IN ('dispatching','submitted') THEN 1 ELSE 0 END),0) queued,
+   COALESCE(SUM(CASE WHEN state='uncertain' OR state='running' AND COALESCE(run_id,0)<=0 THEN 1 ELSE 0 END),0) uncertain
+   FROM hud_public_terminal_tasks_v4 WHERE state IN ('dispatching','submitted','running','uncertain')`).first();
+ if(!c||![c.running,c.queued,c.uncertain].every(n=>Number.isSafeInteger(n)&&n>=0)||c.running+c.queued+c.uncertain>100)throw Error('terminal_counts_unconfirmed');
+ let current=null;
+ if(c.running){
+  const r=await db.prepare(`SELECT operation,${profileSql('t')} AS profile FROM hud_public_terminal_tasks_v4 t WHERE state='running' AND run_id>0 ORDER BY updated_at DESC,id LIMIT 1`).first();
+  if(r&&['website_starter_kit','brand_asset_kit','brand_motion_clip','brand_raster_kit','blender_studio_scene'].includes(r.operation)){
+   const kind=r.operation==='blender_studio_scene'?r.profile:r.operation;
+   if(['website_starter_kit','brand_asset_kit','brand_motion_clip','brand_raster_kit','orbital','product_pedestal','editorial_tunnel','product_composite_handoff','product_motion'].includes(kind))current=kind;
+  }
+ }
+ return {...c,current};
+}
 export async function requestBusinessWork(env,body,now=Date.now(),defer=null){
  if(!body||Object.keys(body).join(',')!=='confirm'||body.confirm!=='continue_public_business_work_v1'||!Number.isSafeInteger(now)||now<=0)
   return ret(400,{error:'explicit_autonomy_request_required'});
@@ -59,6 +79,8 @@ export async function requestBusinessWork(env,body,now=Date.now(),defer=null){
     (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='uncertain') uncertain`).first();
    if(!stats||![stats.executing,stats.queued,stats.uncertain].every(n=>Number.isSafeInteger(n)&&n>=0))throw Error('work_counts_unconfirmed');
    const active=stats.executing+stats.queued+stats.uncertain;
+   let terminalWork=null;try{terminalWork=await terminalWorkSnapshot(db);}catch{}
+   const terminals=terminalWork?terminalWork.running+terminalWork.queued+terminalWork.uncertain:null;
    const recent=await db.prepare('SELECT observed_at FROM hud_project_objective_clock WHERE id=1').first();
    const requested=!Number.isSafeInteger(recent?.observed_at)||recent.observed_at<now-30000||recent.observed_at>now;
    const started=Date.now(),clock=()=>now+Math.max(0,Date.now()-started);
@@ -66,7 +88,7 @@ export async function requestBusinessWork(env,body,now=Date.now(),defer=null){
     if(!await bootstrapMode(db)||(await db.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first())?.enabled!==1)return;
     await maintainBusinessLanes(env,clock(),clock);
    })().catch(()=>console.warn('interactive_business_continuation_unconfirmed')));
-   return ret(200,{source:'authorized_business_autonomy',state:stats.executing?'already_working':stats.queued?'queued':'waiting',project_present:null,active_jobs:active<=100?active:null,active_terminal:null,saved_project_results:null,work_counts:stats,background_requested:requested,inference_started:false,mac_required:false,stage_errors:[]});
+   return ret(200,{source:'authorized_business_autonomy',state:stats.executing||terminalWork?.running?'already_working':stats.queued||terminalWork?.queued?'queued':'waiting',project_present:null,active_jobs:active<=100?active:null,active_terminal:terminals,saved_project_results:null,work_counts:stats,terminal_work:terminalWork,background_requested:requested,inference_started:false,mac_required:false,stage_errors:terminalWork?[]:['terminal_status_unconfirmed']});
   }catch{/* Keep the existing synchronous action if the fast snapshot cannot be confirmed. */}
  }
  const {results,errors}=await maintainBusinessLanes(env,now);

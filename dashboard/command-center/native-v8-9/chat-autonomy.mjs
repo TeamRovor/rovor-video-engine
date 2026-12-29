@@ -70,18 +70,25 @@ export async function runAutonomyCommand(text,fetcher=fetch){
  if(d.client_operations_adoption==='not_created')details.push('The client project admission did not produce a saved record.');
  if(d.client_operations_state==='result_needs_completion')details.push('The client file failed verification. Internal correction is needed before delivery.');
  if(errors.length)details.push('Could not verify '+errors.map(e=>diagnosticNames[e]).join(', ')+'.');
+ const tw=d.terminal_work,terminal=tw&&[tw.running,tw.queued,tw.uncertain].every(n=>Number.isSafeInteger(n)&&n>=0)&&tw.running+tw.queued+tw.uncertain===d.active_terminal?tw:null;
+ const terminalNames={website_starter_kit:'building a reusable website package',brand_asset_kit:'building a brand asset kit',brand_motion_clip:'rendering a brand motion clip',brand_raster_kit:'building a raster brand kit',orbital:'rendering an original Blender scene',product_pedestal:'rendering an original product scene',editorial_tunnel:'rendering an original editorial scene',product_composite_handoff:'building the Blender-to-2D compositing handoff',product_motion:'rendering an original product animation'};
+ const terminalActivity=terminal?.running>0?(Object.hasOwn(terminalNames,terminal.current)?'ROVOR is '+terminalNames[terminal.current]+' in the cloud. It will appear in Files after verification.':'ROVOR has '+amount(terminal.running,'confirmed creative or technical job','confirmed creative or technical jobs')+' running in the cloud.'):null;
+ if(terminalActivity&&!links.some(x=>x.href==='/#workspace=projects'))links.push({label:'Projects',href:'/#workspace=projects'});
  const wc=d.work_counts,actual=wc&&[wc.executing,wc.queued,wc.uncertain].every(n=>Number.isSafeInteger(n)&&n>=0)?wc:activity?stats:null;
  const ownerText=actual&&actual.executing>0
-  ?'The workforce has '+amount(actual.executing,'assignment','assignments')+' in progress. Walter will choose the next useful work.'
+  ?'The workforce has '+amount(actual.executing,'assignment','assignments')+' in progress.'+(terminalActivity?' '+terminalActivity:' Walter will choose the next useful work.')
+  :terminalActivity?terminalActivity
   :actual&&actual.queued>0?'Walter has '+amount(actual.queued,'assignment','assignments')+' queued. Nothing is running yet; the workforce must resolve that without another instruction.'
+  :terminal?.queued>0?'ROVOR has '+amount(terminal.queued,'creative or technical job','creative or technical jobs')+' queued in the cloud. No render is confirmed running yet.'
   :actual&&actual.uncertain>0?'No assignment is confirmed running. Walter is responsible for recovery.'
+  :terminal?.uncertain>0?'A creative or technical job needs confirmation. No render is confirmed running.'
   :d.state==='already_working'?'The workforce has active work. Walter will choose the next assignment.'
   :d.state==='queued'||d.state==='waiting_capacity'?'The next assignment is queued. Walter is responsible for getting it started.'
   :d.state==='project_created'?'A project was saved. Walter is responsible for selecting its next task.'
   :d.state==='partial'?'I could not verify every step. Walter is responsible for recovery.'
   :d.background_requested===true?'Walter is checking existing projects for the next useful assignment. Nothing is running yet.'
   :'Nothing new is running yet. Walter is responsible for finding the next useful assignment.';
- return {source:false,ownerText,brief:lead+progress+milestone,text:details.join('\n'),links,queued:d.state==='queued'||d.state==='waiting_capacity'};
+ return {source:false,ownerText,brief:terminalActivity??lead+progress+milestone,text:details.join('\n'),links,queued:d.state==='queued'||d.state==='waiting_capacity'};
 }
 
 // Private exports reuse the authenticated project packet builder. Never cache bytes

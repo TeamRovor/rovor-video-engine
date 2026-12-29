@@ -1758,3 +1758,14 @@ test('aggregate latest verified workspace action has only fixed metadata and bou
  let health=await hostedActionHealth(s.DB,now);assert.equal(health.last_complete_at,now-90);assert.deepEqual(health.latest_verified_action,{kind:'ask_walter',result_state:'queued',completed_at:now-90});assert(!JSON.stringify(health).includes('PRIVATE_SENTINEL'));assert(!JSON.stringify(health).includes(id));
  s.db.prepare('UPDATE hud_hosted_chat_jobs SET cost_usd=1 WHERE id=?').run(id);health=await hostedActionHealth(s.DB,now);assert.equal(health.latest_verified_action,null);
 });
+
+test('interactive work truthfully reports an independently running terminal animation without a model job',async()=>{
+ const {requestBusinessWork}=await import('../integrations/hud-cloud/business-autonomy.mjs');const s=setup(),req={confirm:'continue_public_business_work_v1'},id='a'.repeat(32),tasks=[];
+ s.db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','d'.repeat(64),now,now,'fixture-key');s.db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=?').run('a'.repeat(40),now-1000,now+3600000);s.db.exec('UPDATE hud_cloud_workforce_control SET enabled=1');
+ s.db.prepare("INSERT INTO hud_project_objective_clock(id,observed_at,result_state) VALUES(1,?,'already_attempted')").run(now);
+ s.db.prepare("INSERT INTO hud_public_terminal_tasks_v4(id,operation,state,created_at,updated_at) VALUES(?,'blender_studio_scene','dispatching',?,?)").run(id,now-10,now-10);s.db.prepare('INSERT INTO hud_blender_motion_profiles VALUES(?)').run(id);
+ const request=()=>requestBusinessWork(s.env,req,now,p=>tasks.push(p));
+ const queued=await request();assert.equal(queued.body.state,'queued');assert.deepEqual(queued.body.terminal_work,{running:0,queued:1,uncertain:0,current:null});
+ s.db.prepare("UPDATE hud_public_terminal_tasks_v4 SET state='running',run_id=42 WHERE id=?").run(id);const running=await request();assert.equal(running.body.state,'already_working');assert.equal(running.body.active_jobs,0);assert.equal(running.body.active_terminal,1);assert.deepEqual(running.body.terminal_work,{running:1,queued:0,uncertain:0,current:'product_motion'});assert.equal(running.body.inference_started,false);
+ s.db.prepare("UPDATE hud_public_terminal_tasks_v4 SET state='uncertain' WHERE id=?").run(id);const unknown=await request();assert.equal(unknown.body.state,'waiting');assert.deepEqual(unknown.body.terminal_work,{running:0,queued:0,uncertain:1,current:null});assert.equal(tasks.length,0);
+});
