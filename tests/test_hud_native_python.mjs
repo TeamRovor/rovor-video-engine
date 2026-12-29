@@ -1211,3 +1211,14 @@ test('exact static SVG gradient styles and uppercase presentation recover withou
  const saved=await readNativePython(s.env,q.body.task_id,NOW+9);assert.equal(saved.body.state,'complete');assert.equal(saved.body.correction,'svg_static_presentation_v1');assert.equal(saved.body.provider,'cloudflare-ai');assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage').get().n,1);assert.equal((await claimNativePython(s.env,{...req,correction:'csv_stdlib_v1'},NOW+10)).body.job,null);
  for(const bad of [markup.replace('stop-color:#acb9c9','stop-color:url(https://example.invalid)'),markup.replace('text-transform:uppercase','text-transform:capitalize'),markup.replace('Studio study','S&amp;S'),markup.replace('stop-opacity:0.8','stop-opacity:1.5'),markup.replace('gradient background','<script>bad</script>')])assert.equal(repairRejectedArtifactSource('print('+JSON.stringify(bad)+', end="")','svg'),null);
 });
+
+test('exact static SVG duplicate numeric font-size recovers losslessly',()=>{
+ const original='<svg xmlns="http://www.w3.org/2000/svg" width="120" height="150" viewBox="0 0 120 150"><text x="8" y="130" font-size="24" fill="#fff" font-size="24">ROVOR DIGITAL</text></svg>';
+ const literal=svg=>'print('+JSON.stringify(svg)+', end="")';
+ const fixed=original.replace(' fill="#fff" font-size="24"',' fill="#fff"');
+ const validate=svg=>spawnSync('python3',['-B','-c','import importlib.util,sys; s=importlib.util.spec_from_file_location("runner","integrations/hud-cloud/vps-sandbox/runner.py"); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); assert m.output_valid(sys.stdin.buffer.read(),"svg")'],{input:svg,encoding:'utf8'}).status;
+ assert.notEqual(validate(original),0);assert.equal(validate(fixed),0);
+ assert.equal(repairRejectedArtifactSource(literal(original),'svg'),literal(fixed));
+ for(const bad of [original.replace('fill="#fff" font-size="24"','fill="#fff" font-size="25"'),original.replace('fill="#fff" font-size="24"','fill="#fff" fill="#fff"'),original.replaceAll('font-size="24"','font-size="var(--x)"')])assert.equal(repairRejectedArtifactSource(literal(bad),'svg'),null);
+ assert.equal(repairRejectedArtifactSource(literal(fixed),'svg'),null);
+});
