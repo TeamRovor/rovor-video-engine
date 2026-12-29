@@ -28,6 +28,14 @@ class SandboxTests(unittest.TestCase):
         self.assertFalse(runner.output_valid(b"<html><head><style>body{background:url(https://example.invalid)}</style></head></html>","html"))
         self.assertTrue(runner.output_valid(b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><rect width="20" height="20" fill="red"/></svg>',"svg"))
         self.assertFalse(runner.output_valid(b'<svg xmlns="http://www.w3.org/2000/svg"><image href="https://example.invalid"/></svg>',"svg"))
+    def test_inert_svg_letter_spacing_requires_a_bounded_numeric_value(self):
+        def svg(value):
+            return ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><text letter-spacing="'+value+'">STUDIO</text></svg>').encode()
+        for value in ("2","1.5","-0.2px","normal","0"):
+            self.assertTrue(runner.output_valid(svg(value),"svg"))
+        for value in ("url(#x)","calc(1px)","1000000","NaN","javascript:evil"):
+            self.assertFalse(runner.output_valid(svg(value),"svg"))
+        self.assertFalse(runner.output_valid(b'<svg xmlns="http://www.w3.org/2000/svg"><text style="text-transform:uppercase">a</text></svg>',"svg"))
     def test_exact_docker_contract_and_durable_no_replay(self):
         with tempfile.TemporaryDirectory() as d:
             path=pathlib.Path(d)/"source.py"

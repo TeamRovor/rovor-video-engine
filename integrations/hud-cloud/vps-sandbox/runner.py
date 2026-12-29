@@ -65,7 +65,7 @@ SAFE_HTML = set("html head meta title body main section article header footer di
 VOID = {"meta", "br", "hr"}
 HTML_ATTRS = {"class", "id", "lang", "dir", "aria-label", "role", "colspan", "rowspan", "scope"}
 SVG_TAGS = set("svg g rect circle path line polyline polygon text tspan ellipse title desc defs linearGradient radialGradient stop".split())
-SVG_ATTRS = set("viewBox width height x y x1 x2 y1 y2 cx cy r rx ry d points transform fill stroke stroke-width stroke-linecap stroke-linejoin opacity fill-opacity stroke-opacity font-family font-size font-weight text-anchor dominant-baseline offset stop-color stop-opacity gradientUnits gradientTransform id class".split())
+SVG_ATTRS = set("viewBox width height x y x1 x2 y1 y2 cx cy r rx ry d points transform fill stroke stroke-width stroke-linecap stroke-linejoin opacity fill-opacity stroke-opacity font-family font-size font-weight letter-spacing text-anchor dominant-baseline offset stop-color stop-opacity gradientUnits gradientTransform id class".split())
 CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 DOCKER = "/usr/bin/docker"
 
@@ -188,6 +188,7 @@ def output_valid(data, kind):
                 if not isinstance(e.tag, str) or not e.tag.startswith(namespace) or e.tag.removeprefix(namespace) not in SVG_TAGS: return False
                 for k, v in e.attrib.items():
                     if k not in SVG_ATTRS or len(v) > 8192 or CONTROL.search(v): return False
+                    if k == 'letter-spacing' and not re.fullmatch(r'(?:normal|-?\d{1,3}(?:\.\d{1,4})?(?:px|em|%)?)',v): return False
                     if re.search(r"(?i)javascript|https?:|data:|\\|<|>", v): return False
                     if "url(" in v.lower() and not re.fullmatch(r"url\(#[a-zA-Z0-9_-]+\)", v): return False
             return True
