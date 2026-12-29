@@ -1699,3 +1699,33 @@ test('Walter fits a long business guide correction without dropping shared direc
  const corrected=continuationRepairBrief(objectiveProject,prior,reason);
  assert(corrected);assert(pythonBrief(corrected));assert(corrected.includes(note));assert(corrected.includes(reason));assert.match(corrected,/Produce the customer onboarding guide/);assert.match(corrected,/No FAQ/);
 });
+
+test('static artifact routing learns from exact comparable failure and recovery without banning a free provider',async()=>{
+ const {preferStaticNativePythonRoute}=await import('../integrations/hud-cloud/hosted-workforce.mjs');
+ const {nativePythonPrompt}=await import('../integrations/hud-cloud/native-python-tools.mjs');
+ const {CF_ROUTE,CF_MODEL}=await import('../integrations/hud-cloud/hosted-cloudflare-proof.mjs');
+ const f=setup(),d=f.sqlite,groq=rule,cf={...rule2,route:CF_ROUTE,actual_model:CF_MODEL,connection_id:'exact-cf'};
+ const mkPrompt=kind=>nativePythonPrompt(kind,'Walter: create a distinct '+kind.toUpperCase()+' companion for ROVOR business operations. Save a useful file.');
+ const job={id:'gc-native-python-'+'f'.repeat(32),prompt:mkPrompt('html')};
+ const pick=(routes=[groq,cf],now=NOW)=>preferStaticNativePythonRoute(f.DB,job,routes,now);
+ const H=s=>createHash('sha256').update(s).digest('hex');
+ function add(i,kind,route,state,at){
+  const id=String(i).padStart(32,'0'),j='gc-native-python-'+id,out=state==='failed'?null:'exact saved receipt '+i,sha=out?H(out):null;
+  d.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,error_code,actual_model,output,output_sha256,human_review) VALUES(?,?, 'Mike','plan','Static test',? ,?,'v2',?,?,?, ?,?,?,?,?, 'not_recorded')`).run(j,j,mkPrompt(kind),'a'.repeat(40),at-100,at-90,at,state,state==='failed'?'invalid_receipt':'native_tool_call_recorded',route.actual_model,out,sha);
+  d.prepare(`INSERT INTO hud_native_python_requests(id,job_id,artifact_type,employee,created_at,series_approved_at,expires_at) VALUES(?,?,?,'Mike',?,?,?)`).run(id,j,kind,at-100,at-1000,at+10000);
+  d.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(j,H('lease'+i),at+1000,route.route,route.provider,route.actual_model,route.connection_id,at-80);
+  if(out){d.prepare('INSERT INTO hud_hosted_workforce_usage(job_id,output_sha256,provider,requested_model,actual_model,tokens_input,tokens_output,recorded_at,request_id,cost_usd) VALUES(?,?,?,?,?,?,?,?,?,0)').run(j,sha,route.provider,route.route,route.actual_model,7,8,at,'receipt-'+i);d.prepare(`INSERT INTO hud_native_python_attempts(id,code_sha256,lease_sha256,image,state,authorized_at,expires_at,finished_at,bytes,artifact_sha256,content_b64) VALUES(?,?,?,'fixture','complete',?,?,?,?,?,?)`).run(id,H('code'+i),H('sandbox'+i),at,at+1000,at+1,1,H('x'),'eA==');}
+  return id;
+ }
+ assert.equal((await pick()).route,cf.route);
+ add(1,'svg',cf,'failed',NOW-100);assert.equal((await pick()).route,cf.route,'SVG failure cannot penalize HTML');
+ add(2,'html',cf,'failed',NOW-80);assert.equal((await pick()).route,groq.route);assert.equal((await pick([cf])).route,cf.route,'never ban last eligible');
+ assert.equal((await pick([groq,{...cf,connection_id:'new-cf'}])).route,cf.route,'different connection is not tainted');
+ add(3,'html',cf,'needs_review',NOW-60);assert.equal((await pick()).route,cf.route,'later exact saved file restores preference');
+ const rejected=add(4,'html',cf,'needs_review',NOW-40);
+ d.prepare(`UPDATE hud_native_python_attempts SET state='failed',bytes=NULL,artifact_sha256=NULL,content_b64=NULL,error_code='sandbox_artifact_invalid' WHERE id=?`).run(rejected);
+ assert.equal((await pick()).route,cf.route,'first sandbox failure may still recover');
+ d.prepare(`INSERT INTO hud_native_python_corrections(id,runner_id,prior_code_sha256,code_sha256,lease_sha256,image,state,authorized_at,expires_at,finished_at,error_code) SELECT id,?,code_sha256,?,?,image,'failed',?,?,?,'sandbox_artifact_invalid' FROM hud_native_python_attempts WHERE id=?`).run('e'.repeat(32),H('corrected'),H('repair-lease'),NOW-30,NOW+100,NOW-20,rejected);
+ assert.equal((await pick()).route,groq.route,'final failed local correction selects alternative for distinct next work');
+ assert.equal((await pick([groq,cf],NOW+3600001)).route,cf.route,'old failure is not a permanent ban');
+});
