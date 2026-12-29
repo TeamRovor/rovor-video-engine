@@ -47,11 +47,21 @@ canonicalJob.packet_sha256=hash(JSON.stringify([canonicalJob.job_id,canonicalJob
 let canonicalReads=0;const canonicalQueues=[];
 async function main(){
  const {QUOTE_FEEDBACK_HTML}=await import('../integrations/hud-cloud/quote-feedback-template.mjs');
+ const {renderProjectPacketIndex}=await import('../integrations/hud-cloud/project-packet-index.mjs');
+ const privateIndex=renderProjectPacketIndex([
+  {kind:'owner_project_brief',path:'PROJECT-BRIEF.txt'},
+  {kind:'blank_client_quote_template',path:'client/quote-and-asset-intake.xlsx'},
+  {kind:'project_python_artifact',path:'python/'+'a'.repeat(32)+'.html',artifact_type:'html',title:'Website onboarding guide'},
+  {kind:'project_recovered_template',path:'recovered/'+'b'.repeat(32)+'.csv',title:'Video delivery worksheet'},
+  {kind:'verified_employee_result',path:'employee/gc-test-draft.txt',title:'Internal draft notes'}
+ ]);
+
  server=http.createServer(async(req,res)=>{
   const route=new URL(req.url,'http://127.0.0.1').pathname;
   if(route==='/quote-demo'||route==='/quote-sandbox'){
    res.writeHead(200,{'Content-Type':'text/html','Cache-Control':'no-store',...(route==='/quote-sandbox'?{'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'; sandbox"}:{})});return res.end(QUOTE_FEEDBACK_HTML);
   }
+  if(route==='/project-index'){res.writeHead(200,{'Content-Type':'text/html','Cache-Control':'no-store'});return res.end(privateIndex);}
   if(route==='/workforce-review.html'){res.writeHead(200,{'Content-Type':'text/html','Cache-Control':'no-store'});return res.end(html);}
   if(route==='/workforce-review.js'){res.writeHead(200,{'Content-Type':'text/javascript','Cache-Control':'no-store'});return res.end(js);}
   if(route==='/api/hud/workforce/status')return respond(res,{source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,enabled:projectMode||!ownerMode,recurring_execution_authorized:!ownerMode,site_review_ledger_synced:false,items:records,
@@ -319,6 +329,16 @@ async function main(){
   }
  }
  console.log('PASS recovered quote feedback: all four outcomes at phone and desktop widths, with and without preview scripts.');
+ for(const [width,height,name] of [[390,844,'phone'],[1440,900,'desktop']]){
+  await cmd('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:name==='phone'});
+  await cmd('Page.navigate',{url:origin+'/project-index'});
+  await waitFor(()=>evaluate('return location.pathname==="/project-index" && document.title==="ROVOR · Start here"'),'offline project index');
+  const view=await evaluate('return {overflow:document.documentElement.scrollWidth>innerWidth+3,visible:[...document.querySelectorAll("a.file")].filter(e=>e.getBoundingClientRect().height>0).map(e=>e.innerText),drafts:document.querySelector("details").open,text:document.body.innerText}');
+  assert(!view.overflow,name+' index overflow');assert.equal(view.visible.length,4);assert(!view.drafts);
+  assert(view.text.includes('Quote & asset intake workbook'));assert(view.text.includes('Website onboarding guide'));assert(view.text.includes('Video delivery worksheet'));assert(!view.text.includes('gc-test-draft'));assert(!view.text.includes('Internal draft notes'));
+  assert(await evaluate('document.querySelector("summary").click();return document.querySelector("details").open&&document.body.innerText.includes("Internal draft notes")'));
+ }
+ console.log('PASS private offline project index: responsive grouped files and collapsed internal drafts.');
  console.log('PASS decision-first review on iPhone, iPad portrait/landscape and desktop; defer, resume, mutually exclusive confirmation, hash rejection, PASS/FAIL readback, explicit unknown closure, history, no auto-mutation.');
 }
 main().catch(e=>{console.error(e.stack||e);process.exitCode=1;}).finally(()=>{

@@ -1,6 +1,7 @@
 import {recoveredTemplate} from '../integrations/hud-cloud/recovered-template-recipes.mjs';
 import {failedArtifactRecipe} from '../integrations/hud-cloud/failed-artifact-recovery.mjs';
 import {HANDOFF_JOB,HANDOFF_PATH,handoffForm} from '../integrations/hud-cloud/project-delivery-packet.mjs';
+import {renderProjectPacketIndex} from '../integrations/hud-cloud/project-packet-index.mjs';
 import {CLIENT_QUOTE_PROJECT,CLIENT_QUOTE_JOB,CLIENT_QUOTE_PATH,CLIENT_QUOTE_SHA256,CLIENT_QUOTE_BYTES,clientQuoteWorkbookBytes} from '../integrations/hud-cloud/client-quote-workbook.mjs';
 import {WEBSITE_PREVIEW_JOB,WEBSITE_PREVIEW_REPAIR_JOB,parseWebsiteCopy,renderWebsitePreview,SOCIAL_CONTENT_COPY_JOB} from '../integrations/hud-cloud/project-website-preview.mjs';
 import {BUSINESS_LANDING_ID,BUSINESS_LANDING_JOB} from '../integrations/hud-cloud/native-python-tools.mjs';
@@ -38,11 +39,11 @@ export function verifyProjectPacket(bytes,detail){
  if(!Buffer.isBuffer(bytes)||bytes.length<100||bytes.length>20*1024*1024)return fail();
  const members=new Map();let off=0;
  while(off+30<=bytes.length&&bytes.readUInt32LE(off)===0x04034b50){
-  if(members.size>=48||bytes.readUInt16LE(off+6)!==0||bytes.readUInt16LE(off+8)!==0)return fail();
+  if(members.size>=52||bytes.readUInt16LE(off+6)!==0||bytes.readUInt16LE(off+8)!==0)return fail();
   const size=bytes.readUInt32LE(off+18),n=bytes.readUInt16LE(off+26),extra=bytes.readUInt16LE(off+28),start=off+30+n+extra;
   if(size!==bytes.readUInt32LE(off+22)||n<1||n>200||extra!==0||start+size>bytes.length)return fail();
   const name=bytes.subarray(off+30,off+30+n).toString('utf8');
-  if(!/^(?:README\.txt|MANIFEST\.json|PROJECT-BRIEF\.txt|website\/(?:social-content|services|services-repaired)\.html|client\/(?:quote-and-asset-intake\.xlsx|delivery-and-acceptance\.md)|employee\/[a-z0-9-]{1,150}\.txt|terminal\/[a-f0-9]{32}\.zip|python\/[a-f0-9]{32}\.(?:csv|html|svg)|recovered\/[a-f0-9]{32}\.(?:csv|html)|portfolio\/motion-edition-[a-f0-9]{32}\.html)$/.test(name)||members.has(name))return fail();
+  if(!/^(?:README\.txt|MANIFEST\.json|START-HERE\.html|PROJECT-BRIEF\.txt|website\/(?:social-content|services|services-repaired)\.html|client\/(?:quote-and-asset-intake\.xlsx|delivery-and-acceptance\.md)|employee\/[a-z0-9-]{1,150}\.txt|terminal\/[a-f0-9]{32}\.zip|python\/[a-f0-9]{32}\.(?:csv|html|svg)|recovered\/[a-f0-9]{32}\.(?:csv|html)|portfolio\/motion-edition-[a-f0-9]{32}\.html)$/.test(name)||members.has(name))return fail();
   members.set(name,bytes.subarray(start,start+size));off=start+size;
  }
  if(off+4>bytes.length||bytes.readUInt32LE(off)!==0x02014b50||!members.has('README.txt')||!members.has('PROJECT-BRIEF.txt')||!members.has('MANIFEST.json'))return fail();
@@ -51,7 +52,8 @@ export function verifyProjectPacket(bytes,detail){
  const seen=new Set();let employees=0,terminals=0,python=0,recovered=0,motionPortfolios=0,inquiryKit=null,landingPage=false,servicesPage=false,socialPage=false,handoff=false,quoteWorkbook=false,blankQuote=false,websiteCopyReference=false;const objectiveDeliverables=[];
  for(const entry of manifest.entries){
   const b=members.get(entry.path);if(!b||seen.has(entry.path)||entry.bytes!==b.length||createHash('sha256').update(b).digest('hex')!==entry.sha256)return fail();seen.add(entry.path);
-  if(entry.kind==='owner_project_brief'){if(entry.path!=='PROJECT-BRIEF.txt'||entry.revision!==detail.project.revision)return fail();}
+  if(entry.kind==='project_file_index'){if(entry.path!=='START-HERE.html'||!b.equals(Buffer.from(renderProjectPacketIndex(manifest.entries.filter(e=>e.kind!=='project_file_index')))))return fail();}
+  else if(entry.kind==='owner_project_brief'){if(entry.path!=='PROJECT-BRIEF.txt'||entry.revision!==detail.project.revision)return fail();}
   else if(entry.kind==='verified_employee_result'){
    if(entry.path!=='employee/'+entry.job_id+'.txt'||entry.output_sha256!==entry.sha256||entry.hosted_receipt?.cost_usd!==0||!num(entry.hosted_receipt.tokens_input)||entry.hosted_receipt.tokens_input<1||!num(entry.hosted_receipt.tokens_output)||entry.hosted_receipt.tokens_output<1||(!detail.assignments.some(j=>j.id===entry.job_id&&j.output_sha256===entry.sha256&&j.state==='needs_review')&&!(detail.project.artifact?.id===entry.job_id&&detail.project.artifact?.sha256===entry.sha256)))return fail();employees++;
    if(['gc-biz-client-website-copy-v1','gc-biz-client-website-copy-schema-v1'].includes(entry.job_id)&&detail.website_preview?.job_id===entry.job_id&&detail.website_preview?.sha256===entry.sha256)websiteCopyReference=true;
