@@ -760,6 +760,10 @@ test('definitive SVG XML-leading-newline failure gets exactly one deterministic 
  assert.equal(repairRejectedArtifactSource(bad,'svg'),good);
  for(const other of [good," "+bad,bad.replace("<?xml","<!--not XML"),bad+"\\"])assert.equal(repairRejectedArtifactSource(other,'svg'),null);
  assert.equal(repairRejectedArtifactSource(bad,'html'),null);
+ const explicitDefault=good.replace('viewBox="0 0 10 10"','viewBox="0 0 10 10" preserveAspectRatio="xMidYMid meet"');
+ assert.equal(repairRejectedArtifactSource(explicitDefault,'svg'),good);
+ assert.equal(repairRejectedArtifactSource(explicitDefault.replace('xMidYMid meet','none'),'svg'),null);
+ assert.equal(repairRejectedArtifactSource(explicitDefault.replace('<rect width','<rect preserveAspectRatio="xMidYMid meet" width'),'svg'),null);
  const q=await queueNativePython(s.env,{...body,artifact_type:'svg',brief:'Create a private public-safe registration chart SVG.'},NOW);assert.equal(q.status,202);
  const originalReceipt=await actualModelReceipt(s,q.body,bad,'svg');
  const req={format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE},first=(await claimNativePython(s.env,req,NOW+5)).body.job;assert(first);
