@@ -1,3 +1,5 @@
+import {publicServiceLabel} from './service-page-renderer.mjs';
+import {isServiceCoverage,serviceCoverageLabels} from './service-coverage-opportunities.mjs';
 // Deterministic checks for authorized reusable creative-production files.
 // No guessing about live customer assets or project specifications.
 const MANIFEST='rovor-video-asset-manifest-20261228',QC='rovor-video-export-qc-20261228',ROUNDTRIP='rovor-composite-roundtrip-20261228',CROSSWALK='rovor-client-media-handoff-crosswalk-20261229';
@@ -70,7 +72,24 @@ export function clientHtmlQualityRule(taskId,brief,artifact){
 
  return null;
 }
+// The actual private public-service brief leaves commercial terms unspecified.
+// An independent model ACCEPT is not permission to invent commitments. Flag
+// only clear fixed promises, not conditional examples or agreed scope options.
+export function serviceHtmlQualityRule(taskId,brief,artifact){
+ const service=serviceCoverageLabels.find(({key})=>taskId==='service-coverage-'+key+'-v1');
+ if(!service||publicServiceLabel(brief)!==service.label||typeof artifact!=='string')return null;
+ const visible=artifact.replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi,' ').replace(/<\/(?:p|li|section|article|h[1-6])\s*>/gi,'. ').replace(/<[^>]+>/g,' ').replace(/&(?:nbsp|#160);/gi,' ').replace(/&(?:mdash|ndash);/gi,' ').replace(/\s+/g,' ');
+ const number='(?:[0-9]+|one|two|three|four|five|six|seven|eight|nine|ten|unlimited)';
+ const fixed=new RegExp('\\b'+number+'\\s+(?:included |free |complimentary )?(?:rounds? (?:of )?(?:changes|revisions?|feedback)|revisions?)(?:\\b|$)','i');
+ const conditional=/\b(?:if agreed|as agreed|subject to|if requested|where appropriate|depending on|for example|may include|can include|could include|agree (?:on|the|whether|which)|confirm (?:the|which|whether)|to be agreed)\b/i;
+ const provided=/\b(?:all|each|every|final)\s+(?:assets?|deliverables?|files?)\b[^.!?]{0,100}\b(?:provided|delivered|include|supplied)\b[^.!?]{0,100}\b(?:AI|PSD|EPS|SVG|PDF|INDD|FIG|Figma)\b/i;
+ const recurring=/\b(?:monthly|weekly|daily|quarterly)\s+(?:performance |progress |analytics )?(?:dashboards?|reports?|updates?|monitoring)\b/i;
+ const deadline=new RegExp('\\b(?:within|in)\\s+'+number+'\\s+(?:business |calendar )?(?:days?|weeks?|hours?)\\b','i');
+ const guarantee=/\b(?:guaranteed (?:results?|rankings?|sales?|leads?|delivery|turnaround)|guarantee (?:results?|rankings?|sales?|leads?)|unlimited revisions?|free revisions?)\b/i;
+ return visible.split(/[.!?]+\s*/).some(sentence=>!conditional.test(sentence)&&(fixed.test(sentence)||provided.test(sentence)||recurring.test(sentence)||deadline.test(sentence)||guarantee.test(sentence)))?'template_structure':null;
+}
 export function supervisorQualityReason(rule,taskId,artifactType,brief=null){
+ if(rule==='template_structure'&&artifactType==='html'&&isServiceCoverage(taskId))return 'Remove unapproved revision counts, specified delivery formats, fixed reporting cadence, guaranteed results and fixed timelines. Explain how those terms will be agreed in the project scope. Preserve the exact service, practical stages and invitation; no publication or client commitments.';
  if(rule==='template_structure'&&artifactType==='html'&&typeof brief==='string'&&/Website content preparation pack/i.test(brief))return 'Produce a real five-page copy deck: Home, Services, About, Work or Portfolio, Contact or Inquiry. Give each page copy, specific facts/evidence needed, asset role and call to action. Unknown facts stay Pending. Remove internal details and do not repeat the onboarding guide.';
  if(rule==='template_structure'&&artifactType==='html')return CLIENT_HTML_REASON;
  if(rule==='template_structure'&&taskId===CROSSWALK)return 'Use six exact asset roles and nine requested columns; each role needs its own input, required check and delivery role. Leave received file, version, observed result and evidence empty and status Pending.';
