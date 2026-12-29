@@ -19,7 +19,18 @@ export const unconsumedVisualStudySourceSql=(n='n',j='j',x='x')=>`NOT EXISTS(
  AND old.project_revision=${n}.project_revision AND old.source_job_id=${j}.id
  AND old.source_sha256=${x}.artifact_sha256)`;
 const visualTitle=j=>`(lower(${j}.title) LIKE '%artwork%' OR lower(${j}.title) LIKE '%editorial poster%')`;
-const resolved=(j,w,sr)=>`(${w}.error_code='walter_accepted' OR ${j}.task_id LIKE 'supervisor-correction-%' OR EXISTS(SELECT 1 FROM hud_supervisor_corrections sc JOIN hud_cloud_workforce_jobs cj ON cj.id=sc.job_id WHERE sc.reviewer_id=${sr}.reviewer_id AND sc.review_sha256=${w}.output_sha256 AND sc.project_id=${sr}.project_id AND sc.project_revision=${sr}.project_revision AND sc.series_approved_at=${sr}.series_approved_at AND cj.state='failed' AND cj.error_code IN ('chat_upstream_failed','invalid_receipt','chat_rate_limited')))`;
+// A known final local validation failure is not proof of quality. It can
+// close that one correction's automatic attempt only; a distinct new study
+// may use the independently rejected original as evidence of an open goal.
+const settledLocalError=x=>`${x}.error_code IN ('sandbox_artifact_invalid','sandbox_source_rejected','sandbox_process_failed','sandbox_output_cap')`;
+const correctionBinding=(sc,sr,w)=>`${sc}.reviewer_id=${sr}.reviewer_id AND ${sc}.review_sha256=${w}.output_sha256 AND ${sc}.project_id=${sr}.project_id AND ${sc}.project_revision=${sr}.project_revision AND ${sc}.series_approved_at=${sr}.series_approved_at`;
+const settledCorrectionSql=(sr,w)=>`EXISTS(SELECT 1 FROM hud_supervisor_corrections sc JOIN hud_cloud_workforce_jobs cj ON cj.id=sc.job_id
+ LEFT JOIN hud_native_python_requests cn ON cn.job_id=cj.id AND cn.project_id=sc.project_id AND cn.project_revision=sc.project_revision AND cn.series_approved_at=sc.series_approved_at
+ LEFT JOIN hud_native_python_effective_attempts ca ON ca.id=cn.id
+ WHERE ${correctionBinding('sc',sr,w)} AND
+ ((cj.state='failed' AND cj.error_code IN ('chat_upstream_failed','invalid_receipt','chat_rate_limited') AND ca.id IS NULL)
+ OR (cj.state='needs_review' AND cj.error_code='native_tool_call_recorded' AND cj.human_review<>'failed' AND ca.state='failed' AND ${settledLocalError('ca')})))`;
+const resolved=(j,w,sr)=>`(${w}.error_code='walter_accepted' OR ${j}.task_id LIKE 'supervisor-correction-%' OR ${settledCorrectionSql(sr,w)})`;
 const proof=v=>`EXISTS(SELECT 1 FROM hud_native_python_requests n
  JOIN hud_cloud_workforce_jobs j ON j.id=n.job_id AND j.state='needs_review' AND j.human_review<>'failed'
  JOIN hud_native_python_effective_attempts x ON x.id=n.id AND x.state='complete' AND x.artifact_sha256=${v}.source_sha256
@@ -85,12 +96,29 @@ export async function pickVerifiedVisualStudySource(rows,verify){
  }
  return null;
 }
+// The SQL guard alone cannot distinguish a repairable literal from a
+// terminally rejected one. The existing exact receipt function returns
+// submitted while a deterministic sandbox-only correction is still possible.
+async function settledVisualSource(env,source,now){
+ if(source.verdict==='walter_accepted'||String(source.parent_task_id||'').startsWith('supervisor-correction-'))return true;
+ const r=await env.DB.prepare(`SELECT cj.id job_id,cj.state job_state,cj.error_code,cn.id native_id,ca.state attempt_state,
+  CASE WHEN ${settledLocalError('ca')} THEN 1 ELSE 0 END AS terminal_local
+  FROM hud_supervisor_corrections sc JOIN hud_cloud_workforce_jobs cj ON cj.id=sc.job_id
+  LEFT JOIN hud_native_python_requests cn ON cn.job_id=cj.id AND cn.project_id=sc.project_id AND cn.project_revision=sc.project_revision AND cn.series_approved_at=sc.series_approved_at
+  LEFT JOIN hud_native_python_effective_attempts ca ON ca.id=cn.id
+  WHERE sc.reviewer_id=? AND sc.review_sha256=? AND sc.project_id=? AND sc.project_revision=? AND sc.series_approved_at=?`).bind(source.reviewer_id,source.review_sha256,source.project_id,source.project_revision,source.series_approved_at).first();
+ if(!r)return false;
+ if(r.job_state==='failed'&&['chat_upstream_failed','invalid_receipt','chat_rate_limited'].includes(r.error_code)&&!r.attempt_state)return true;
+ if(r.job_state!=='needs_review'||r.attempt_state!=='failed'||r.terminal_local!==1||!r.native_id)return false;
+ const checked=await readNativePython(env,r.native_id,now),v=checked.body;
+ return checked.status===200&&v.job_id===r.job_id&&v.state==='failed'&&v.execution_state==='failed'&&v.inference_used===true&&v.cost_usd===0;
+}
 export async function visualStudyCandidate(env,projects,series,commit,now){
  const p=projects.get(PROJECT);if(!p||p.links.n>=11||p.p.stage!=='active'||!COMMIT.test(commit||''))return null;
  const db=env.DB,revision=p.p.revision;
  if(!await db.prepare(`SELECT 1 FROM hud_project_revisions p WHERE p.id=? AND p.revision=? AND ${open('p')}`).bind(PROJECT,revision).first())return null;
  if(await db.prepare("SELECT 1 FROM hud_native_python_requests n JOIN hud_native_python_effective_attempts x ON x.id=n.id WHERE n.project_id=? AND n.project_revision=? AND x.state='uncertain' LIMIT 1").bind(PROJECT,revision).first())return null;
- const {results=[]}=await db.prepare(`SELECT n.id native_id,n.project_id,n.project_revision,n.series_approved_at,j.id source_job_id,x.artifact_sha256 source_sha256,sr.reviewer_id,w.output review_output,w.output_sha256 review_sha256,w.error_code verdict
+ const {results=[]}=await db.prepare(`SELECT n.id native_id,n.project_id,n.project_revision,n.series_approved_at,j.id source_job_id,j.task_id parent_task_id,x.artifact_sha256 source_sha256,sr.reviewer_id,w.output review_output,w.output_sha256 review_sha256,w.error_code verdict
  FROM hud_native_python_requests n JOIN hud_cloud_workforce_jobs j ON j.id=n.job_id AND j.state='needs_review' AND j.human_review<>'failed'
  JOIN hud_native_python_effective_attempts x ON x.id=n.id AND x.state='complete'
  JOIN hud_supervisor_reviews sr ON sr.parent_job_id=j.id AND sr.parent_output_sha256=j.output_sha256 AND sr.artifact_sha256=x.artifact_sha256
@@ -104,7 +132,7 @@ export async function visualStudyCandidate(env,projects,series,commit,now){
  // visualStudyQueueGuard checks both the immutable proof and uniqueness again.
  const source=await pickVerifiedVisualStudySource(results,async candidate=>
   !await db.prepare('SELECT 1 FROM hud_project_visual_studies WHERE project_id=? AND project_revision=? AND source_job_id=? AND source_sha256=?').bind(PROJECT,revision,candidate.source_job_id,candidate.source_sha256).first()
-  &&await actualSource(env,candidate.native_id,candidate.source_sha256,now));
+  &&await actualSource(env,candidate.native_id,candidate.source_sha256,now)&&await settledVisualSource(env,candidate,now));
  if(!source)return null;
  const prior=await db.prepare('SELECT design_key FROM hud_project_visual_studies WHERE project_id=? AND project_revision=?').bind(PROJECT,revision).all();
  const design=creativeStudyDesign(await sha(source.source_sha256+source.review_sha256),new Set((prior.results||[]).map(r=>r.design_key)));if(!design)return null;
@@ -122,6 +150,6 @@ export function visualStudyQueueGuard(c,project,revision,series){
  args:[project,revision,series.approved_at,v.source_job_id,v.source_sha256,v.reviewer_id,v.review_sha256,v.verdict,v.design_key]};
 }
 export async function revalidateVisualStudy(env,pending,now){
- const row=await env.DB.prepare(`SELECT n.id native_id,v.source_sha256 FROM hud_project_objective_assignments a JOIN hud_project_visual_studies v ON v.job_id=a.job_id JOIN hud_native_python_requests n ON n.job_id=v.source_job_id WHERE a.job_id=? AND ${visualStudyAdmissionSql('a')}`).bind(pending.job_id).first();
- return !!row&&await actualSource(env,row.native_id,row.source_sha256,now);
+ const row=await env.DB.prepare(`SELECT n.id native_id,v.source_sha256,v.verdict,v.reviewer_id,v.review_sha256,v.project_id,v.project_revision,v.series_approved_at,j.task_id parent_task_id FROM hud_project_objective_assignments a JOIN hud_project_visual_studies v ON v.job_id=a.job_id JOIN hud_native_python_requests n ON n.job_id=v.source_job_id JOIN hud_cloud_workforce_jobs j ON j.id=v.source_job_id WHERE a.job_id=? AND ${visualStudyAdmissionSql('a')}`).bind(pending.job_id).first();
+ return !!row&&await actualSource(env,row.native_id,row.source_sha256,now)&&await settledVisualSource(env,row,now);
 }

@@ -1093,14 +1093,14 @@ test('verified Cloudflare route can complete a static source companion without g
  assert.equal((await nativePythonFile(s.env.DB,q.body.task_id,H(b))).headers.get('X-ROVOR-Artifact-SHA256'),H(b));
 });
 
-for(const outcome of ['accepted','rejected_correction','accepted_correction'])test('an active collateral goal discovers a distinct new visual after '+outcome,async()=>{
+for(const outcome of ['accepted','rejected_correction','accepted_correction','failed_sandbox_correction','recoverable_sandbox_correction'])test('an active collateral goal discovers a distinct new visual after '+outcome,async()=>{
  const {visualStudyCandidate,creativeStudyDesign}=await import('../integrations/hud-cloud/creative-study-opportunities.mjs');
  const s=artifactObjectiveFixture(),p='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1',milestones=JSON.stringify([{title:'Commercial and delivery collateral independently verified',done:false}]),cf={provider:'cloudflare-ai',route:'cloudflare-ai/@cf/zai-org/glm-4.7-flash',actual_model:'@cf/zai-org/glm-4.7-flash',connection_id:'cf-fixture'};
  s.db.prepare("INSERT INTO hud_project_revisions(id,revision,request_id,title,objective,next_action,priority,stage,milestones,updated_at) VALUES(?,1,?,'Creative Production Operations','Private project goal','Private next action','high','active',?,?)").run(p,p,milestones,NOW);
  s.packet.cloud_inference.employee='Saul';s.packet.cloud_inference.prompt='Create an editable original studio visual.';s.packet.title='Original editorial artwork fixture';s.routing.tasks[s.packet.id]={...s.routing.tasks[s.packet.id],artifact_type:'svg',project:'creative_delivery',objective:'develop-content-engine'};
  s.db.prepare('UPDATE hud_hosted_chat_presence SET models=?').run(JSON.stringify([route.route,cf.route]));
  const visual=(color)=>'<svg xmlns="http://www.w3.org/2000/svg" width="120" height="150" viewBox="0 0 120 150"><rect width="120" height="150" fill="'+color+'"/></svg>';
- const complete=async(job,at,model,markup)=>{
+ const complete=async(job,at,model,markup,sandboxError=null)=>{
   const n=s.db.prepare('SELECT * FROM hud_native_python_requests WHERE job_id=?').get(job.id),token='a'.repeat(64);
   s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='running',started_at=? WHERE id=?").run(at,job.id);
   s.db.prepare("INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)").run(job.id,H(token),at+90000,model.route,model.provider,model.actual_model,model.connection_id,at+1);
@@ -1109,6 +1109,10 @@ for(const outcome of ['accepted','rejected_correction','accepted_correction'])te
   const result=completionReceipt(doc,h,model,{kind:model.provider==='groq'?'native_python':'native_python_text',artifact_type:'svg'});assert.equal(result.state,'complete');
   assert.equal((await finishHosted(s.env,{job_id:job.id,lease_token:token,...result},at+2)).status,200);
   const c=(await claimNativePython(s.env,{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE},at+3)).body.job;assert(c);
+  if(sandboxError){
+   assert.equal((await finishNativePython(s.env,{job_id:c.job_id,lease_token:c.lease_token,result:{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,job_id:c.job_id,code_sha256:c.code_sha256,artifact_type:'svg',state:'failed',error:sandboxError}},at+4)).status,200);
+   return n;
+  }
   const b=Buffer.from(markup);assert.equal((await finishNativePython(s.env,{job_id:c.job_id,lease_token:c.lease_token,result:{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,job_id:c.job_id,code_sha256:c.code_sha256,artifact_type:'svg',state:'complete',bytes:b.length,sha256:H(b),content_b64:b.toString('base64')}},at+4)).status,200);
   assert.equal((await readNativePython(s.env,n.id,at+5)).body.artifact_sha256,H(b));return n;
  };
@@ -1150,12 +1154,29 @@ for(const outcome of ['accepted','rejected_correction','accepted_correction'])te
   assert(repairBrief.includes(detailed),'retain the entire verified review, not a truncated reason');
   assert(repairBrief.includes(JSON.parse(study.prompt).brief.split('Compose ')[1].split(' Use generous')[0]),'retain exact original composition, palette and canvas format');
   assert(!repairBrief.includes('not a retry or copy'),'remove contradictory first-pass boilerplate only');
+  if(outcome==='failed_sandbox_correction'||outcome==='recoverable_sandbox_correction'){
+   const invalid=outcome==='failed_sandbox_correction'?'<svg xmlns="http://www.w3.org/2000/svg" width="120" height="150" viewBox="0 0 120 150"><defs><filter id="f"><feGaussianBlur stdDeviation="2"/></filter></defs><rect width="120" height="150" filter="url(#f)" fill="#495d72"/></svg>':'<svg xmlns="http://www.w3.org/2000/svg" width="120" height="150" viewBox="0 0 120 150"><defs><linearGradient id="g"><stop offset="0" style="stop-color:#495d72;stop-opacity:0.8"/><stop offset="1" stop-color="#d6b89c"/></linearGradient></defs><rect width="120" height="150" fill="url(#g)"/></svg>';
+   const failed=await complete(corrected,studyAt+11,cf,invalid,'sandbox_artifact_invalid');
+   const receipt=(await readNativePython(s.env,failed.id,studyAt+16)).body;
+   assert.equal(receipt.inference_used,true);assert.equal(receipt.cost_usd,0);
+   if(outcome==='recoverable_sandbox_correction'){
+    assert.equal(receipt.state,'submitted');
+    assert.notEqual((await maintainObjectiveWork(s.env,studyAt+17,24,s.send)).queued,true,'recovery still pending must not open a new study');
+    assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_project_visual_studies').get().n,1);
+    return;
+   }
+   assert.equal(receipt.state,'failed');assert.equal(receipt.execution_state,'failed');
+   // The genuine original rejected artifact remains the source of a new
+   // distinct study; neither the failed correction nor its bytes are approved.
+   nextSource=study;nextAt=studyAt+17;
+  }else{
   await complete(corrected,studyAt+11,cf,visual('#495d72'));
   assert.equal((await objectiveWorkStatus(s.env.DB,studyAt+16)).last_assignment.artifact_review_state,'pending');
   await accept(corrected,studyAt+17,route,outcome==='accepted_correction'?'ACCEPT\nThe corrected editorial visual is coherent and meets the original brief.':'ESCALATE\nThe visual is technically complete but needs a distinct editorial direction.');
   const projected=(await objectiveWorkStatus(s.env.DB,studyAt+20)).last_assignment;assert.equal(projected.artifact_review_state,outcome==='accepted_correction'?'accepted':'changes_requested');
   if(outcome==='accepted_correction'){assert.equal(projected.artifact_delivery_job_id,corrected.id);assert.equal(projected.artifact_sha256,H(visual('#495d72')));}else assert.equal(projected.artifact_delivery_job_id,undefined);
   nextSource=corrected;nextAt=studyAt+21;
+  }
  }else {await accept(study,studyAt+6,route);assert.equal((await objectiveWorkStatus(s.env.DB,studyAt+9)).last_assignment.artifact_review_state,'accepted');}
  assert.equal((await maintainObjectiveWork(s.env,nextAt,24,s.send)).queued,true);
  const second=s.db.prepare('SELECT * FROM hud_project_visual_studies WHERE source_job_id=?').get(nextSource.id);assert(second);assert.notEqual(second.design_key,a.design_key);assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_project_visual_studies').get().n,2);
