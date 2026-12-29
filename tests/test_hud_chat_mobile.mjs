@@ -1584,3 +1584,20 @@ test('natural named artifact lookup uses existing private search and gives actua
  const {artifactPage}=await import('../dashboard/command-center/native-v8-9/operator-workspace.mjs');assert.equal(artifactPage(data,'brand motion clip',now).files[0].previewHref,result.links[1].href);
  assert.equal(artifactPage({...data,items:[{...data.items[0],bytes:131073}]},'brand motion clip',now),null);
 });
+
+
+test('file followups retrieve the exact earlier saved artifact, never a new latest result or model',async()=>{
+ const {privateFollowupIntent}=await import('../dashboard/command-center/native-v8-9/ask-context.mjs');
+ const now=Date.now(),sha='a'.repeat(64),a='1'.repeat(32),b='2'.repeat(32),files=[{id:a,title:'Original first file',employee:'Gale',artifact_type:'blender_archive',bytes:500,output_sha256:sha},{id:b,title:'Original second file',employee:'Gale',artifact_type:'blender_archive',bytes:600,output_sha256:sha}];
+ const data={source:'private_d1_artifact_index',query:'',observed_at:now,next:null,items:files};
+ const original=await privateReadTools.groundedFiles(data,{},now),history=[{role:'assistant',outcome:'local_read',local_kind:'files',local_reference:original.reference,content:original.text}];
+ const ambiguous=privateFollowupIntent('Open it',history);assert.equal(ambiguous[2].file_reference.index,null);
+ const asked=await privateReadTools.readReferencedFile(ambiguous[2].file_reference,()=>{throw Error('no lookup on ambiguity');},now);assert.match(asked.text,/2. Original second file/);
+ const next=privateFollowupIntent('Download the second one',history);assert.equal(next[2].file_reference.index,1);
+ const calls=[],fetcher=async(path,o)=>{calls.push([path,o.method]);return Response.json({...data,query:b,items:[files[1],{...files[0],id:'3'.repeat(32)}]});};
+ const retrieved=await privateReadTools.readGroundedWorkspace(next[2],fetcher,now);assert.deepEqual(calls,[['/api/hud/workforce/artifacts?q='+b,'GET']]);
+ assert.equal(retrieved.links[0].href,'/api/hud/tools/terminal-package/'+b+'/'+sha);assert.doesNotMatch(retrieved.text,/Original first file/);assert(!retrieved.text.includes(b));
+ const changed=await privateReadTools.readReferencedFile(next[2].file_reference,async()=>({...data,query:b,items:[{...files[1],output_sha256:'b'.repeat(64)}]}),now);assert.equal(changed.unavailable,true);assert.equal(changed.links.length,0);
+ const h=[{...history[0],local_reference:retrieved.reference}],again=privateFollowupIntent('Open it',h);assert.equal(again[2].file_reference.index,0);assert.equal(again[2].file_reference.reference.items[0].id,b);
+ assert.equal(privateFollowupIntent('Create another Blender scene',history),null);
+});
