@@ -105,7 +105,7 @@ async function queueCorrection(env,series,now){
  // A single unusable older review must not starve the other exact candidates.
  for(const row of results||[]){
  if(!HASH.test(row.review_sha||'')||await hash(row.review_output)!==row.review_sha||(!row.quality_rule&&walterReviewFormat(row.review_output)!=='explicit_escalation'))continue;
- const p=parseNativePythonPrompt(row.prompt),reason=supervisorQualityReason(row.quality_rule,row.parent_task_id,row.artifact_type)||row.review_output.trim().split(/\r?\n/)[1];
+ const p=parseNativePythonPrompt(row.prompt),reason=supervisorQualityReason(row.quality_rule,row.parent_task_id,row.artifact_type,p?.brief)||row.review_output.trim().split(/\r?\n/)[1];
  const visualStudy=row.artifact_type==='svg'&&/^visual-study-[a-f0-9]{40}$/.test(row.parent_task_id||'')&&p?.brief.startsWith('Walter: create a distinct SVG companion for ROVOR Creative Production.');
  // Keep full verified editorial feedback. This narrow study format has its
  // own redundant first-pass instruction; remove that only for a correction.
