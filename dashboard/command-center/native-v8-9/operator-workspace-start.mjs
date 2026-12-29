@@ -1,6 +1,6 @@
 /** The authenticated home has one host and no legacy dashboard fallback. */
 import {mountOperatorWorkspace,SOURCE_REVIEW_FILES,artifactPage} from './operator-workspace.mjs';
-import {mountMotionGallery} from './project-terminal-files.mjs';
+import {mountMotionGallery,bindChatMotionLinks} from './project-terminal-files.mjs';
 import {installChatViewport} from './chat-viewport.mjs';
 import {createChatDraftStore} from './chat-draft-store.mjs';
 import {groundedIntent,naturalUsageRefresh} from './chat-read-intents.mjs';
@@ -65,7 +65,7 @@ function start(){
  window.ROVOR_HUD_CHAT?.attachReadIntents?.(groundedIntent,naturalUsageRefresh);
  let draftStorage=null;try{draftStorage=window.localStorage;}catch{}
  window.ROVOR_HUD_CHAT?.attachDraftStore?.(createChatDraftStore(draftStorage));
- let lastAsk=null,controller,disposeViewport;
+ let lastAsk=null,controller,disposeViewport,disposeMotionLinks;
  const panel=document.getElementById('rvc');
  const restoreFocus=panel?new MutationObserver(()=>{
   if(panel.dataset.open==='false'&&lastAsk?.isConnected){lastAsk.focus({preventScroll:true});lastAsk=null;}
@@ -242,7 +242,7 @@ function start(){
    if(!location.hash)try{history.replaceState(history.state,'',location.pathname+location.search+'#workspace=ai');}catch{}
    controller.navigate('ai');
   }
-  disposeViewport=installChatViewport(host,panel);
+  disposeViewport=installChatViewport(host,panel);disposeMotionLinks=bindChatMotionLinks(panel);
   const release=document.querySelector('script[src="/operator-workspace-start.mjs"]')?.dataset.rovorRelease;
   watchHudRelease(document,window,release,controller);
   if(controller.getView()==='ai')winLatest();
@@ -250,7 +250,7 @@ function start(){
     .catch(() => console.warn('Launch sheet unavailable'));
   function winLatest(){requestAnimationFrame(()=>{const log=panel?.querySelector('#rvc-log');if(log)log.scrollTop=log.scrollHeight;});}
  }catch{
-  restoreFocus?.disconnect();disposeViewport?.();controller?.destroy();
+  restoreFocus?.disconnect();disposeViewport?.();disposeMotionLinks?.();controller?.destroy();
   // Do not silently expose the obsolete dashboard's empty/legacy counters
   // when the authenticated native workspace fails to mount on a restored tab.
   const recovery=document.createElement('section');recovery.className='rw-card';recovery.setAttribute('role','alert');
