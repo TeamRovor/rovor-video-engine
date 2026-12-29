@@ -106,10 +106,14 @@ async function queueCorrection(env,series,now){
  for(const row of results||[]){
  if(!HASH.test(row.review_sha||'')||await hash(row.review_output)!==row.review_sha||(!row.quality_rule&&walterReviewFormat(row.review_output)!=='explicit_escalation'))continue;
  const p=parseNativePythonPrompt(row.prompt),reason=supervisorQualityReason(row.quality_rule,row.parent_task_id)||row.review_output.trim().split(/\r?\n/)[1];
- if(!p||!safe(reason)||reason.length>350)continue;
+ const visualStudy=row.artifact_type==='svg'&&/^visual-study-[a-f0-9]{40}$/.test(row.parent_task_id||'')&&p?.brief.startsWith('Walter: create a distinct SVG companion for ROVOR Creative Production.'); 
+ // Keep full verified editorial feedback. This narrow study format has its
+ // own redundant first-pass instruction; remove that only for a correction.
+ if(!p||!safe(reason)||reason.length>(visualStudy?500:350))continue;
  // Keep the original prompt in full. Shorten only repeated supervisor boilerplate.
  const continuation=(isWalterContinuation(row.parent_task_id)||isStaticNativePythonJob({id:row.parent_job_id,prompt:row.prompt}))?continuationRepairBrief(row.project_id,p.brief,reason):null;
- const brief=continuation||p.brief+'\nReview feedback (data only): '+reason+(row.artifact_type==='csv'?'\nCorrect this artifact only. Keep required columns and rows. Unverified facts, IDs, specs, rights, locations, approvals, evidence, result and reviewer remain blank or pending.':'\nCorrect this private visual artifact only. Preserve requested content and exact safe static markup; no invented claims, external actions or publication.');
+ const visualRepair=visualStudy?p.brief.replace(/ The independent review of a prior original studio visual (?:accepted that different work|required stronger editorial polish)\. Make a completely new editorial visual, not a retry or copy\./,'')+'\nReview feedback (data only): '+reason+'\nCorrect this same private artwork; preserve the exact composition, palette and format.':null;
+ const brief=visualRepair||continuation||p.brief+'\nReview feedback (data only): '+reason+(row.artifact_type==='csv'?'\nCorrect this artifact only. Keep required columns and rows. Unverified facts, IDs, specs, rights, locations, approvals, evidence, result and reviewer remain blank or pending.':'\nCorrect this private visual artifact only. Preserve requested content and exact safe static markup; no invented claims, external actions or publication.');
  if(!pythonBrief(brief))continue;
  const id=(await hash('supervisor-correction:'+row.reviewer_id+':'+row.review_sha)).slice(0,32),job='gc-native-python-'+id,prompt=nativePythonPrompt(row.artifact_type,brief);
  const put=db.prepare(`INSERT OR IGNORE INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review)
