@@ -1472,3 +1472,44 @@ test('actual client handoff crosswalk requires both exact public-source recovere
  for(const bad of [csv.replace('Check full playback and rights','Looks good'),csv.replace(',,,,,Pending','actual.mp4,,,,Pending'),csv.replace(',,,,,Pending',',,,,verified,Pending'),csv.replace('Social cut','Audio'),csv.replace('Social delivery','Master delivery'),csv.replace('Check agreed format and full playback','Check 60 fps format and full playback'),csv.replace('received_file','filename'),header+safeRows.slice(0,5).map(r=>r.join(',')+',,,,,Pending\r\n').join('')])
   assert.equal(supervisorQualityRule(id,bad),'template_structure');
 });
+
+test('canonical crosswalk missing evidence cell recovers one exact original tool receipt only',async()=>{
+ const task='rovor-client-media-handoff-crosswalk-20261229',header='asset_role,required_input,verification_check,delivery_role,received_file,version,observed_result,evidence,status'.split(',');
+ const rows=[
+  ['Source footage','Original footage','Check full playback and rights against approved brief','Source archive'],
+  ['Audio','Source voice or sound','Check clarity and rights against approved brief','Audio sources'],
+  ['Brand artwork','Approved visual assets','Check approved brand artwork and rights','Brand sources'],
+  ['Caption file','Caption text','Check spelling and synchronization against approved brief','Text track'],
+  ['Master video export','Completed master','Check agreed format and full playback','Master delivery'],
+  ['Social cut','Approved variation','Check approved variant and captions','Social delivery']
+ ];
+ const source=blank=>['import csv, io','b = io.StringIO()','w = csv.writer(b)',
+   'w.writerow('+JSON.stringify(header)+')',...rows.map(r=>'w.writerow('+JSON.stringify([...r,...Array(blank).fill(''),'Pending'])+')'),'print(b.getvalue(), end="")'].join('\n');
+ const bad=source(3),fixed=repairRejectedArtifactSource(bad,'csv',task);
+ assert(fixed);assert.equal(fixed.replaceAll(' "",','"",'),source(4));
+ assert.equal(repairRejectedArtifactSource(bad,'csv','other-task'),null);
+ for(const invalid of [source(4),bad.replace('Social cut','Audio'),bad.replace('Pending','Approved'),bad.replace('w.writerow','b.writerow'),bad.replace('Original footage','+formula'),bad+'\nprint("extra")',bad.replace('asset_role','asset')])
+  assert.equal(repairRejectedArtifactSource(invalid,'csv',task),null);
+ const s=fixture(),q=await queueNativePython(s.env,body,NOW);assert.equal(q.status,202);
+ s.db.prepare('UPDATE hud_cloud_workforce_jobs SET task_id=? WHERE id=?').run(task,q.body.job_id);
+ await actualModelReceipt(s,q.body,bad);
+ const req={format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE},first=(await claimNativePython(s.env,req,NOW+5)).body.job;assert(first);
+ const reject={format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,job_id:first.job_id,code_sha256:first.code_sha256,artifact_type:'csv',state:'failed',error:'sandbox_artifact_invalid'};
+ assert.equal((await finishNativePython(s.env,{job_id:first.job_id,lease_token:first.lease_token,result:reject},NOW+6)).status,200);
+ const original=s.db.prepare('SELECT * FROM hud_native_python_attempts WHERE id=?').get(q.body.task_id);
+ assert.equal((await claimNativePython(s.env,req,NOW+7)).body.job,null);
+ s.db.prepare('INSERT INTO hud_native_python_correction_contact VALUES(1,?)').run(NOW+8);
+ const repairReq={...req,correction:'csv_stdlib_v1'},repair=(await claimNativePython(s.env,repairReq,NOW+8)).body.job;
+ assert(repair);assert.notEqual(repair.job_id,first.job_id);assert.equal(repair.code,fixed);
+ const expected=Buffer.from(header.join(',')+'\r\n'+rows.map(r=>r.join(',')+',,,,,Pending\r\n').join(''));
+ assert.equal(supervisorQualityRule(task,expected.toString()),null);
+ const result={format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,job_id:repair.job_id,code_sha256:repair.code_sha256,artifact_type:'csv',state:'complete',bytes:expected.length,sha256:H(expected),content_b64:expected.toString('base64')};
+ assert.equal((await finishNativePython(s.env,{job_id:repair.job_id,lease_token:repair.lease_token,result},NOW+10)).status,200);
+ assert.deepEqual(s.db.prepare('SELECT * FROM hud_native_python_attempts WHERE id=?').get(q.body.task_id),original);
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage WHERE job_id=?').get(q.body.job_id).n,1);
+ const saved=await readNativePython(s.env,q.body.task_id,NOW+11);assert.equal(saved.body.state,'complete');assert.equal(saved.body.original_code_sha256,H(bad));assert.equal(saved.body.correction,'csv_crosswalk_blank_cell_v1');
+ assert.equal((await claimNativePython(s.env,repairReq,NOW+12)).body.job,null);
+ const file=await nativePythonFile(s.env.DB,q.body.task_id,H(expected),false,NOW+12);assert(file instanceof Response);assert.deepEqual(Buffer.from(await file.arrayBuffer()),expected);
+ const linked=await projectPythonFiles(s.env.DB,PROJECT),packet=await projectDeliveryPacket(s.env.DB,PROJECT,1,NOW+12,false);assert.equal(packet.status,200);
+ const verified=verifyProjectPacket(Buffer.from(await packet.arrayBuffer()),{project:{id:PROJECT,revision:1},assignments:[],python_files:linked});assert.equal(verified.python_files,1);
+});
