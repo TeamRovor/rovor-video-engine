@@ -1779,7 +1779,7 @@ test('more than sixteen drafts survive storage and a stale tab cannot erase unre
  const storage={getItem:k=>values.get(k)||null,setItem:(k,v)=>values.set(k,v)},timers={setTimer:()=>1,clearTimer:()=>{}};
  const a=createChatDraftStore(storage,timers),b=createChatDraftStore(storage,timers);
  assert.equal(a.get(rows[39][0]),'draft 39');
- a.stage(rows[40][0],rows[40][1],[rows[40][0]]);assert.equal(a.flush(),true);
+ a.stage(rows[40][0],rows[40][1],[rows[40][0]]);assert.equal(a.flush(),true);assert.equal(b.get(rows[40][0]),'draft 40','a previously open tab restores the latest stored draft');
  b.stage(rows[41][0],rows[41][1],[rows[41][0]]);assert.equal(b.flush(),true);
  const restored=createChatDraftStore(storage,timers);assert.equal(JSON.parse(values.get(LOCAL_DRAFT_KEY)).length,42);
  for(const [id,msg] of rows)assert.equal(restored.get(id),msg);
