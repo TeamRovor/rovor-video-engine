@@ -197,26 +197,34 @@ export function mountMotionGallery(doc,{load}){
  .rv-visual img{width:100%;height:100%;object-fit:cover;display:block}
  .rv-play-symbol{display:grid;place-items:center;position:absolute;inset:50% auto auto 50%;transform:translate(-50%,-50%);width:58px;height:58px;border-radius:50%;background:#0f1e30cc;border:1px solid #ffffff75;color:#fff;font:21px system-ui;backdrop-filter:blur(8px)}
  .rv-caption{padding:15px;display:flex;flex-direction:column;gap:10px}.rv-caption strong{font-size:17px;letter-spacing:-.02em}.rv-caption small{color:#b4cbdc;font-size:13px}
+ @media(prefers-reduced-motion:no-preference){.rv-caption .rw-button:active{transform:scale(.98)}.rv-caption .rw-button{transition:transform .1s ease}.rw-motion-dialog[open]{animation:rv-reveal .16s ease-out}@keyframes rv-reveal{from{opacity:0;transform:translateY(6px)}}}
  .rv-caption .rw-button{min-height:44px;justify-content:center;text-align:center}.rv-visual:focus-visible{outline:3px solid #b6ebff;outline-offset:-3px}
  @media(max-width:500px){.rv-gallery-grid{grid-template-columns:1fr;gap:12px}.rv-card{border-radius:17px}.rv-visual{aspect-ratio:1.6}.rv-caption{padding:12px}}`;
  root.append(style,heading,text,cards,status,retry);
- let lastLoadedAt=0,ctl=null;
+ let lastLoadedAt=0,ctl=null,signature=null;
+ const date=new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'});
  async function refresh(force=false){
   if(ctl||(!force&&lastLoadedAt&&Date.now()-lastLoadedAt<30000))return;ctl=new AbortController();const controller=ctl;
   const timer=doc.defaultView.setTimeout(()=>controller.abort(),10000);status.textContent='Loading videos…';retry.hidden=true;
   try{
    const model=await load(controller.signal);if(!model)throw Error('Video library unavailable');
    const files=model.files.filter(f=>f.terminal&&motionTitles.has(f.title)&&/^\/api\/hud\/tools\/terminal-preview\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(f.previewHref));
+   files.sort((a,b)=>b.at-a.at);
+   // Preserve the focused control and loaded posters on unchanged reads.
+   const key=JSON.stringify(files.map(f=>[f.previewHref,f.title,f.at]));
+   if(key===signature&&files.length){status.textContent='';lastLoadedAt=Date.now();return;}
    const rows=[];
    for(const f of files){
     const card=el('article','rv-card'),cover=el('a','rv-visual');cover.href=f.previewHref;
     bindMotionPreview(cover,f.title);cover.setAttribute('aria-label','Play '+f.title);
-    const img=el('img');img.src=f.previewHref+'?poster=1';img.alt='';img.loading='lazy';img.addEventListener('error',()=>{img.hidden=true});
+    const img=el('img');img.src=f.previewHref+'?poster=1';img.alt='';img.loading=rows.length?'lazy':'eager';img.decoding='async';img.addEventListener('error',()=>{img.hidden=true});
     cover.replaceChildren(img,el('span','rv-play-symbol','▶'));
     const details=el('div','rv-caption'),name=el('strong','',f.title==='ROVOR brand motion clip'?'ROVOR logo animation':'Product animation'),meta=el('small','','Saved video · MP4'),play=el('a','rw-button rw-primary');play.href=f.previewHref;bindMotionPreview(play,f.title);
+    if(Number.isSafeInteger(f.at)&&f.at>0&&f.at<=8640000000000000)meta.textContent=date.format(f.at)+' · MP4';
+    play.setAttribute('aria-label','Play '+name.textContent+' · '+meta.textContent);
     details.append(name,meta,play);card.append(cover,details);rows.push(card);
    }
-   cards.replaceChildren(...rows);status.textContent=rows.length?'':'No saved videos yet.';lastLoadedAt=rows.length?Date.now():0;retry.hidden=rows.length>0;
+   cards.replaceChildren(...rows);signature=key;status.textContent=rows.length?'':'No saved videos yet.';lastLoadedAt=rows.length?Date.now():0;retry.hidden=rows.length>0;
   }catch{lastLoadedAt=0;status.textContent=cards.childElementCount?'Could not refresh videos. Your previously loaded clips are still available.':'Videos could not load. Refresh to try again.';retry.hidden=false;}
   finally{doc.defaultView.clearTimeout(timer);if(ctl===controller)ctl=null;}
  }
