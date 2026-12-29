@@ -426,7 +426,7 @@ function previewStyle(document){
  #rvc .rvc-inline-preview p,#rvc .rvc-inline-preview small{font:12px/1.5 system-ui;color:#315266;overflow-wrap:anywhere;margin:3px 0}
  #rvc .rvc-inline-page-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:7px;margin-top:10px}
  #rvc .rvc-inline-page-tile{padding:8px;color:#17344c;background:white;border:1px solid #c8d9e3;border-radius:9px;min-width:0}
- #rvc .rvc-inline-media{padding:0;background:#091019;overflow:hidden}
+ #rvc .rvc-inline-package{display:grid;gap:4px;justify-items:start;background:#172a3d;color:#cce5f9;border-color:#7099b144} #rvc .rvc-inline-package strong,#rvc .rvc-inline-package small{color:#cce0ef} #rvc .rvc-inline-extras{min-width:0;font:12px/1.4 system-ui;color:#adc5d9} #rvc .rvc-inline-extras summary{min-height:40px;display:list-item;line-height:40px;cursor:pointer} #rvc .rvc-inline-extras a{margin:5px 0;display:flex!important;justify-content:flex-start;align-items:center;gap:8px} #rvc .rvc-inline-media{padding:0;background:#091019;overflow:hidden}
  #rvc .rvc-inline-media :is(img,video){display:block;width:100%;max-height:300px;object-fit:contain}
  #rvc .rvc-inline-checklist{display:grid;gap:1px;margin:7px 0 0;padding:0;list-style:none} #rvc .rvc-inline-checklist li{display:grid;gap:3px;padding:7px 0;border-top:1px solid #c8d8e1} #rvc .rvc-inline-checklist strong{font-size:12px;margin:0} #rvc .rvc-inline-checklist p{font-size:12px;margin:0} #rvc .rvc-inline-checkpoints{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px} #rvc .rvc-inline-checkpoint{display:grid;gap:4px;min-width:0;padding:8px;border-radius:12px;border:1px solid #a8cce133;background:#152333} #rvc .rvc-inline-checkpoint[data-state=ready]{border-color:#75c7ad55;background:#14312f} #rvc .rvc-inline-checkpoint[data-state=attention]{border-color:#edb87155} #rvc .rvc-inline-checkpoint strong{font-size:12px;overflow-wrap:anywhere} #rvc .rvc-inline-checkpoint small{font-size:11px;color:#b1c9dc} #rvc .rvc-inline-checkpoint svg{width:19px;height:19px;stroke:currentColor;fill:none} #rvc .rvc-inline-checkpoint[data-state=ready] svg{color:#8be0c1} #rvc .rvc-inline-checkpoint[data-state=attention] svg{color:#edbd89} #rvc .rvc-inline-table{border-collapse:collapse;width:100%;table-layout:fixed;font:11px/1.45 system-ui}
  #rvc .rvc-inline-table th,#rvc .rvc-inline-table td{padding:5px;overflow-wrap:anywhere;text-align:left;border:1px solid #c9dce7;vertical-align:top}
@@ -493,9 +493,9 @@ export function mountOwnerStatusCards(host,reading,unavailable,links,mode='overv
  const icon=kind=>{const svg=doc.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');const p=doc.createElementNS(svg.namespaceURI,'path');p.setAttribute('d',icons[kind]||icons.file);svg.append(p);return svg};
  const mark=(kind)=>{const x=el('span',{className:'rvc-overview-icon'});x.append(icon(kind));return x};
  const box=el('section',{className:'rvc-owner-overview rvc-owner-inline'}),top=el('div',{className:'rvc-inline-top'}),logo=el('span',{className:'rw-mark'}),identity=el('div');logo.setAttribute('aria-hidden','true');identity.append(el('strong',{textContent:'ROVOR'}),el('small',{textContent:mode==='overview'?'Workspace update · verified records':'Saved work · private'}));top.append(logo,identity);box.append(top);
- const raw=String(reading||''),rows=el('div',{className:'rvc-inline-status'}),files=el('div',{className:'rvc-inline-files'}),groups=new Map(),nav=[];
+ const raw=String(reading||''),rows=el('div',{className:'rvc-inline-status'}),files=el('div',{className:'rvc-inline-files'}),groups=new Map(),nav=[],remote=[];
  for(const l of Array.isArray(links)?links:[]){
-  const r=inlineReference(l.href);if(!r){if(/^\/#workspace=(?:files|projects|work)$/.test(l.href||''))nav.push(l);continue;}
+  const r=inlineReference(l.href);if(!r){if(/^\/#workspace=(?:files|projects|work)$/.test(l.href||''))nav.push(l);else if(mode==='terminal'&&/^https:\/\/github\.com\/TeamRovor\/rovor-video-engine\/actions\/runs\/[1-9][0-9]*(?:\/artifacts\/[1-9][0-9]*)?$/.test(l.href||''))remote.push(l);continue;}
   if(!groups.has(r.key))groups.set(r.key,{r,items:[]});groups.get(r.key).items.push(l);
  }
  if(mode==='overview'){
@@ -511,21 +511,26 @@ export function mountOwnerStatusCards(host,reading,unavailable,links,mode='overv
   const providers=/(?:^|\n)(\d+) providers? available for chat(?:; (\d+) additional for employee work)?/i.exec(raw);
   row('network','AI connections',providers?(+providers[1]>0?(+providers[2]>0?'Chat and workforce available':'Chat available'):+providers[2]>0?'Workforce available':'No chat route confirmed'):'Availability not confirmed');
   box.append(rows);if(checkpoints)box.append(checkpoints);
+ }else if(mode==='terminal'){
+  const lead=raw.replace('Open the preview or download the editable file. ','').replace('Download it or open Files. ','').replace('The actual Python sandbox created a verified editable file.','Your verified editable file is ready.');
+  box.append(el('p',{className:'rvc-inline-lead',textContent:ownerVisualText(lead,260)||'The saved result is ready.'}));
  }else if(!groups.size){box.append(el('p',{className:'rvc-inline-lead',textContent:ownerVisualText(raw,200)||'No verified saved file was returned.'}));}
  const action=(href,label,kind,secondary=false)=>{
   const elA=el('a',{className:'rvc-copy rvc-overview-action',href});elA.dataset.icon=kind;if(secondary)elA.dataset.secondary='true';elA.append(mark(kind),el('span',{textContent:label}));return elA;
  };
  for(const {r,items} of [...groups.values()].slice(0,mode==='overview'?1:4)){
   const primary=items.find(l=>inlineReference(l.href)?.operation==='file'||inlineReference(l.href)?.operation==='package')||items[0],preview=items.find(l=>inlineReference(l.href)?.operation==='preview'),name=ownerVisualText(primary.label.replace(/^(?:Open|Download|Play)\s+/i,''),110);
-  const title=name&&!/^(?:private preview|editable page|files|deliverable|preview|video)$/i.test(name)?name:r.kind==='website'?'Website preview':'Saved deliverable';
+  const title=mode==='terminal'&&ownerVisualText(raw.split(':')[0],100)|| (name&&!/^(?:private preview|editable page|files|deliverable|preview|video)$/i.test(name)?name:r.kind==='website'?'Website preview':'Saved deliverable');
   const card=el('article',{className:'rvc-inline-card'}),head=el('div',{className:'rvc-inline-card-head'}),copy=el('div'),image=el('div',{className:'rvc-inline-preview'}),actions=el('div',{className:'rvc-inline-actions'});
   copy.append(el('strong',{textContent:title}),el('small',{textContent:'Saved work · actual file'}));head.append(mark(r.kind==='terminal'?'play':'file'),copy);card.append(head,image,actions);
   const uri=preview?.href||primary.href;
   if(r.kind==='terminal'&&preview){
    image.classList.add('rvc-inline-media');
-   if(items.some(l=>/^play\b/i.test(l.label))){
+   if(items.some(l=>/^play\b/i.test(l.label))||mode==='terminal'&&/^(?:Gale · )?(?:ROVOR silent logo animation|Original Blender product motion clip)$/.test(raw.split(':')[0])){
     const video=el('video',{src:preview.href,poster:preview.href+'?poster=1',controls:true,playsInline:true,preload:'metadata'});image.append(video);
    }else{const img=el('img',{alt:title,src:preview.href,loading:'lazy'});img.onerror=()=>{image.hidden=true;};image.append(img);}
+  }else if(r.kind==='terminal'){
+   image.classList.add('rvc-inline-package');image.append(mark('folder'),el('strong',{textContent:'Editable files saved'}),el('small',{textContent:'Download the actual project package. A media preview was not provided for this file.'}));
   }else{
    image.append(el('small',{textContent:'Loading verified file preview…'}));
    void renderInlineFilePreview(image,uri,r).then(ok=>{if(!ok&&image.isConnected)image.replaceChildren(el('small',{textContent:'The saved file is available; an inline preview could not be confirmed.'}));reveal();});
@@ -534,10 +539,19 @@ export function mountOwnerStatusCards(host,reading,unavailable,links,mode='overv
   if(dl){const a=action(primary.href,mode==='overview'?'Download file':ownerVisualText(primary.label,100)||'Download file','download');a.download='';actions.append(a);}
   if(preview){const a=action(preview.href,ownerVisualText(preview.label,70)||'Open full preview','file',true);a.target='_blank';a.rel='noopener noreferrer';actions.append(a);}
   if(!dl&&!preview){const a=action(primary.href,'Open full preview','file',true);a.target='_blank';a.rel='noopener noreferrer';actions.append(a);}
+  const extras=items.filter(l=>l!==primary&&l!==preview);
+  if(extras.length){const details=el('details',{className:'rvc-inline-extras'});details.append(el('summary',{textContent:'Additional file formats'}));for(const l of extras){const a=action(l.href,ownerVisualText(l.label,90)||'Download original','download',true);a.download='';details.append(a);}card.append(details);}
   files.append(card);
  }
- if(groups.size){box.append(files);}
- else if(mode==='overview'&&nav.length){const wrap=el('div',{className:'rvc-inline-actions'});const l=nav.find(x=>x.href==='/#workspace=files')||nav[0];wrap.append(action(l.href,'Browse saved work','folder',true));box.append(wrap);}
+ if(groups.size){box.append(files);
+  if(mode!=='overview'&&groups.size>4){const more=el('details',{className:'rvc-inline-extras'});more.append(el('summary',{textContent:'More saved files'}));for(const {items} of [...groups.values()].slice(4)){const l=items.find(x=>inlineReference(x.href)?.operation==='file'||inlineReference(x.href)?.operation==='package')||items[0],a=action(l.href,ownerVisualText(l.label,100)||'Open saved work','file',true);a.target='_blank';a.rel='noopener noreferrer';more.append(a);}box.append(more);}
+ }
+ if(remote.length){
+  const evidence=el('details',{className:'rvc-inline-extras'});evidence.append(el('summary',{textContent:'Execution details'}));
+  for(const l of remote){const a=action(l.href,ownerVisualText(l.label,80)||'Open original','file',true);a.target='_blank';a.rel='noopener noreferrer';if(!groups.size&&/artifacts\/[1-9][0-9]*$/.test(l.href))box.append(a);else evidence.append(a);}
+  if(evidence.children.length>1)box.append(evidence);
+ }
+ if(!groups.size&&mode==='overview'&&nav.length){const wrap=el('div',{className:'rvc-inline-actions'});const l=nav.find(x=>x.href==='/#workspace=files')||nav[0];wrap.append(action(l.href,'Browse saved work','folder',true));box.append(wrap);}
  host.append(box);reveal();
 }
 // Static local visual reply presentation. No scripts, external references or storage writes.
