@@ -1358,9 +1358,10 @@ CREATE TABLE IF NOT EXISTS hud_project_objective_assignments (
  UNIQUE(task_id,task_revision),
  FOREIGN KEY(project_id,project_revision) REFERENCES hud_project_revisions(id,revision)
 );
--- One real continuation per independently accepted canonical artifact and
--- current project revision. Never use another generated continuation as
--- the evidence anchor. The existing objective job owns execution.
+-- One real continuation per independently accepted exact artifact and
+-- current project revision. An accepted descendant may seed a distinct
+-- successor only with verified canonical lineage. The objective job owns
+-- execution; the anchor reservation remains immutable.
 CREATE TABLE IF NOT EXISTS hud_walter_continuations (
  job_id TEXT PRIMARY KEY REFERENCES hud_project_objective_assignments(job_id),
  project_id TEXT NOT NULL,

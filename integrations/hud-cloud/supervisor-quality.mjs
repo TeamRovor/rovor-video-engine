@@ -53,9 +53,20 @@ export function clientHtmlQualityRule(taskId,brief,artifact){
  const visible=artifact.replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi,' ').replace(/<[^>]+>/g,' ').replace(/&(?:nbsp|#160);/gi,' ').replace(/\s+/g,' ');
  if(/\b(?:VPS|OmniRoute|Mac dependencies|zero[- ]cost (?:routing|effectiveness)|private dossier|active safeguards|provider routing|AI credits|centralized ticketing log)\b/i.test(visible))return 'template_structure';
  if(/not another FAQ/i.test(brief)&&/<h[1-6]\b[^>]*>[^<]*\bFAQ\b/i.test(artifact))return 'template_structure';
+ // The verified onboarding guide can now seed a genuinely different copy
+ // deck. A second guide or generic task list is not that deliverable.
+ if(/Website content preparation pack/i.test(brief)){
+  const headings=[...artifact.matchAll(/<h[2-4]\b[^>]*>([\s\S]*?)<\/h[2-4]\s*>/gi)].map(m=>m[1].replace(/<[^>]+>/g,' ').trim());
+  const pages=[/\bhome(?:page)?\b/i,/\bservices?\b/i,/\babout\b/i,/\b(?:work|portfolio)\b/i,/\b(?:contact|inquiry)\b/i];
+  if(pages.some(pattern=>!headings.some(h=>pattern.test(h)))||visible.trim().length<600||
+     !/\b(?:evidence|facts|proof|reference)\b/i.test(visible)||!/\b(?:asset|image|photo|visual)\b/i.test(visible)||
+     !/\b(?:call to action|CTA|next step|contact)\b/i.test(visible)||!/(?:\bPending\b|\[[^\]]{3,80}\])/i.test(visible))return 'template_structure';
+ }
+
  return null;
 }
-export function supervisorQualityReason(rule,taskId,artifactType){
+export function supervisorQualityReason(rule,taskId,artifactType,brief=null){
+ if(rule==='template_structure'&&artifactType==='html'&&typeof brief==='string'&&/Website content preparation pack/i.test(brief))return 'Produce a real five-page copy deck: Home, Services, About, Work or Portfolio, Contact or Inquiry. Give each page copy, specific facts/evidence needed, asset role and call to action. Unknown facts stay Pending. Remove internal details and do not repeat the onboarding guide.';
  if(rule==='template_structure'&&artifactType==='html')return CLIENT_HTML_REASON;
  if(rule==='template_structure'&&taskId===ROUNDTRIP)return 'For both Blender and Moho, compare source and exported chart first; each concentric ring must share a common center, have matching horizontal and vertical diameters within that ring, and retain its own source diameter. Different rings must not have equal radii. Keep observed, result and evidence blank.';
  return SUPERVISOR_QUALITY_REASONS[rule];
