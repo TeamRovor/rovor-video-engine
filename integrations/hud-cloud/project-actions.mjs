@@ -1,4 +1,5 @@
 import {CREATIVE_PROJECT as creative,creativeProjectEvidence} from './creative-project-evidence.mjs';
+import {clientMediaHandoffEvidence} from './client-media-handoff-evidence.mjs';
 import {businessCapabilityEvidence} from './business-capability-evidence.mjs';
 import {WEBSITE_PREVIEW_PROJECT as site, WEBSITE_PREVIEW_JOB as original,
  WEBSITE_PREVIEW_REPAIR_JOB as repair, projectWebsitePreviewReference} from './project-website-preview.mjs';
@@ -13,6 +14,7 @@ const specs=[
  [site,'business-toolchain','Core employee toolchain','Walter','capability-evidence',null,'Exact completed terminal build, verified public reference and independently accepted editable project file. No private app access implied.'],
  [client,'quote','Prepare the quote and asset intake workbook','Gus','client-intake',null,'Intact editable workbook tied to exact authorized intake; rejected instructions stay withheld.'],
  [client,'handoff','Prepare delivery and sign-off files','Jane','client-delivery','quote','Verified delivery milestone, signed source receipt and matching editable file.'],
+ [client,'media-handoff','Media handoff files','Walter','media-handoff-evidence',null,'Exact manifest, export checklist and independently reviewed crosswalk. Actual private media access remains separate.'],
  [creative,'creative-templates','Creative planning files','Walter','creative-file-verification',null,'Exact current private scope, decision, revision, campaign and status page files.'],
  [creative,'creative-animation','Animation handoff','Walter','creative-file-verification',null,'Exact registration, round-trip, compositing and motion artifacts.'],
  [creative,'creative-commercial','Delivery acceptance checklist','Walter','creative-file-verification','creative-templates','Exact commercial acceptance checklist independently verified; no client approval implied.']
@@ -73,7 +75,8 @@ async function evaluate(db,p,now,validateClient){
    :review?.state==='needs_review'?outcome('blocked','Resolve the independent review or verify its receipt.'):pending(review);
   return [{...outcome('verified','Open the editable service page.',file.sha256),preview:ref.href},result,capability];
  }
- if(p.revision<2)return [pending(job(a)),wait];
+ const media=await clientMediaHandoffEvidence(db,p,now).catch(()=>outcome('blocked','Retry media handoff file verification on the next wake.'));
+ if(p.revision<2)return [pending(job(a)),wait,media];
  const packet=await inspectProjectPacket(db,client,p.revision,now);
  const workbook=packet.entries?.find(e=>e.kind==='derived_client_quote_workbook'&&e.job_id===a&&e.output_sha256===job(a)?.output_sha256);
  const blank=packet.entries?.find(e=>e.kind==='blank_client_quote_template'&&e.path===CLIENT_QUOTE_PATH);
@@ -81,12 +84,12 @@ async function evaluate(db,p,now,validateClient){
  const first=workbook&&await validateClient(db,0,workbook.output_sha256,now)?outcome('verified','Open the intake workbook.',workbook.sha256)
   :blank&&template?.sha256===blank.sha256?outcome('verified','Open the blank quote and asset workbook. No client quote or approval is recorded.',blank.sha256)
   :null;
- if(!first)return [outcome('blocked','Restore the verified intake and workbook link.'),wait];
- if(p.revision<3)return [first,pending(job(b))];
+ if(!first)return [outcome('blocked','Restore the verified intake and workbook link.'),wait,media];
+ if(p.revision<3)return [first,pending(job(b)),media];
  const file=packet.entries?.find(e=>e.kind==='derived_client_handoff'&&e.job_id===b&&e.output_sha256===p.artifact_sha256&&p.artifact_id===b);
  return [first,file&&await validateClient(db,1,file.output_sha256,now)
   ?outcome('waiting_for_review','Review client/delivery-and-acceptance.md in the project ZIP before sharing.',file.sha256)
-  :outcome('blocked','Verify delivery fields and the authorized file digest.')];
+  :outcome('blocked','Verify delivery fields and the authorized file digest.'),media];
 }
 
 export async function reconcileProjectActions(db,now,validateClient){

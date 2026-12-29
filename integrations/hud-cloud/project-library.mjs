@@ -147,7 +147,11 @@ export async function readProjects(db,params,now=Date.now(),includeAgenda=false)
  const businessActions=business?await readProjectActions(db,business.id,business.revision).catch(()=>[]):[];
  const toolchain=businessActions.find(a=>a.action==='business-toolchain'&&a.state==='verified'&&HASH.test(a.artifact_sha256||'')&&Number.isSafeInteger(a.checked_at)&&a.checked_at>0&&a.checked_at<=now&&now-a.checked_at<=900000);
  const business_progress=business&&toolchain?{project_id:business.id,revision:business.revision,toolchain_verified:true,checked_at:toolchain.checked_at}:null;
- return ret(200,{source,observed_at:now,items:results.map(summary),capacity:LIMIT,...(creative_progress?{creative_progress}:{}),...(business_progress?{business_progress}:{}),...(results.some(r=>r.id==='a8c81b20-2dd6-4cf6-a839-881339d22901')?{business_quality:await businessQualityStatus(db)}:{}),...(includeAgenda?{deadline_agenda:deadlineAgenda(results)}:{})});
+ const client=results.find(r=>r.id==='1cefd927-4346-4b7e-8fe0-0c84b77a51a1'&&r.stage==='active');
+ const clientActions=client?await readProjectActions(db,client.id,client.revision).catch(()=>[]):[];
+ const handoff=clientActions.find(a=>a.action==='media-handoff'&&a.state==='verified'&&HASH.test(a.artifact_sha256||'')&&Number.isSafeInteger(a.checked_at)&&a.checked_at>0&&a.checked_at<=now&&now-a.checked_at<=900000);
+ const client_progress=client&&handoff?{project_id:client.id,revision:client.revision,media_handoff_verified:true,checked_at:handoff.checked_at}:null;
+ return ret(200,{source,observed_at:now,items:results.map(summary),capacity:LIMIT,...(client_progress?{client_progress}:{}),...(creative_progress?{creative_progress}:{}),...(business_progress?{business_progress}:{}),...(results.some(r=>r.id==='a8c81b20-2dd6-4cf6-a839-881339d22901')?{business_quality:await businessQualityStatus(db)}:{}),...(includeAgenda?{deadline_agenda:deadlineAgenda(results)}:{})});
 }
 // Historical plans require the existing signed-in browser on the native route. No historical file,
  // knowledge, assignment or report contents/links are returned or restored.
