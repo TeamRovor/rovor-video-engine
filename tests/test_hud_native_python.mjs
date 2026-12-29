@@ -1106,7 +1106,9 @@ test('static text failure categories expose no source text and never accept an i
  assert.equal(nativePythonTextReceiptProblem(at('length','<html><body>Incomplete'),'html','req'),'text_finish_not_stop');
  assert.equal(nativePythonTextReceiptProblem(at('stop','<html><body>Incomplete'),'html','req'),'static_document_incomplete');
  assert.equal(nativePythonTextReceiptProblem(at('stop','x'.repeat(10001)),'html','req'),'static_markup_bounds');
- assert.equal(nativePythonTextReceiptProblem(at('stop',null),'html','req'),'text_content_bounds');
+ assert.equal(nativePythonTextReceiptProblem(at('stop',null),'html','req'),'text_content_missing');
+ assert.equal(nativePythonTextReceiptProblem(at('stop','  '),'html','req'),'text_content_missing');
+ assert.equal(nativePythonTextReceiptProblem(at('stop','x'.repeat(10501)),'html','req'),'text_content_oversized');
  assert.equal(nativePythonTextReceiptProblem(complete,'html','bad request'),'text_receipt_identity');
  assert.equal(nativePythonTextReceiptProblem({choices:[{finish_reason:'stop',message:{role:'assistant',content:'bad',tool_calls:[{}]}}]},'html','req'),'text_message_shape');
 });

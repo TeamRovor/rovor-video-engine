@@ -349,7 +349,12 @@ export async function preferStaticNativePythonRoute(db,job,routes,now){
     OR (j.state='needs_review' AND u.job_id IS NOT NULL AND (x.state='complete' OR x.state='failed' AND x.corrected=1 AND x.error_code IN ('sandbox_artifact_invalid','sandbox_source_rejected','sandbox_process_failed','sandbox_output_cap'))))
    ORDER BY at DESC,failed DESC LIMIT 96`).bind(kind,now-DAY,now).all();
   const recent=r=>results.find(x=>x.route===r.route&&x.provider===r.provider&&x.actual_model===r.actual_model&&x.connection_id===r.connection_id);
-  return eligible.find(r=>recent(r)?.failed!==1)??eligible[0];
+  const healthy=eligible.find(r=>recent(r)?.failed!==1);
+  if(healthy)return healthy;
+  // Every admitted route has a comparable recent failure. Prefer the least
+  // recently failed one for NEW work rather than repeatedly selecting the
+  // same default. An unknown or newer successful exact route wins above.
+  return eligible.reduce((older,r)=>recent(r).at<recent(older).at?r:older);
  }catch{return eligible[0];}
 }
 async function chooseVerifiedJobRoute(db,id,routes,now){

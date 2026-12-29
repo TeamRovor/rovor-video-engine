@@ -853,7 +853,11 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
     const reasoning=doc?.usage?.completion_tokens_details?.reasoning_tokens;
     log({event:'receipt_contract_rejected',provider:route.provider,reason,
       ...(reason==='native_tool_call_invalid'&&mode?.kind==='native_python'?{finish_reason:finish,native_python_problem:nativePythonReceiptProblem(doc,mode.artifact_type)}:{}),
-      ...(reason==='native_tool_call_invalid'&&mode?.kind==='native_python_text'?{finish_reason:finish,native_python_problem:nativePythonTextReceiptProblem(doc,mode.artifact_type,r.headers.get('X-OmniRoute-Request-Id'))}:{}),
+      ...(reason==='native_tool_call_invalid'&&mode?.kind==='native_python_text'?{finish_reason:finish,
+       native_python_problem:nativePythonTextReceiptProblem(doc,mode.artifact_type,r.headers.get('X-OmniRoute-Request-Id')),
+       content_chars:typeof choice?.message?.content==='string'?choice.message.content.length:0,
+       reasoning_reported:typeof choice?.message?.reasoning_content==='string'&&!!choice.message.reasoning_content.trim(),
+       ...(count(reasoning)?{reasoning_tokens:reasoning}:{})}:{}),
       ...(reason==='response_text_missing'?{finish_reason:finish,reasoning_reported:typeof choice?.message?.reasoning_content==='string'&&!!choice.message.reasoning_content.trim(),...(count(reasoning)?{reasoning_tokens:reasoning}:{})}:{})});
    }
    return answer;

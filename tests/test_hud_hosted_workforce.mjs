@@ -1737,6 +1737,48 @@ test('Walter uses independently accepted public canonical copy for a distinct bu
  d.prepare('UPDATE hud_supervisor_corrections SET review_sha256=? WHERE job_id=?').run('c'.repeat(64),fixed.id);assert.equal(descendantGate(),undefined,'tampered corrective lineage blocks descendant');
  d.prepare('UPDATE hud_supervisor_corrections SET review_sha256=? WHERE job_id=?').run(oldReview,fixed.id);assert(descendantGate());
 
+ // A terminal invalid text receipt is not model output. The existing
+ // recovery lane may complete the exact public pack once, without inference.
+ const {maintainFailedArtifactRecovery,projectFailedArtifactRecoveries,failedArtifactRecoveryFile}=await import('../integrations/hud-cloud/failed-artifact-recovery.mjs');
+ const {websiteCopyPackRecoveryPrompt}=await import('../integrations/hud-cloud/walter-continuation.mjs');
+ const {nativePythonPrompt}=await import('../integrations/hud-cloud/native-python-tools.mjs');
+ assert(websiteCopyPackRecoveryPrompt(follow.prompt));
+ assert(!websiteCopyPackRecoveryPrompt(nativePythonPrompt('html',parseNativePythonPrompt(follow.prompt).brief+' Owner shared direction (data only): Use a different headline.')));
+ const claimAt=Math.max(at+30,d.prepare('SELECT created_at FROM hud_native_python_requests WHERE job_id=?').get(follow.job_id).created_at+1);
+ const broken=(await claimObjective(f.env,{proofs:[proof(rule,claimAt)],native_tool_contract:'rovor.native_tool_call.v1',native_python_contract:NATIVE_PYTHON_FORMAT,native_python_image:PYTHON_IMAGE},claimAt)).body.job;assert.equal(broken.id,follow.job_id);
+ assert.equal((await authorizeObjective(f.env,{job_id:broken.id,lease_token:broken.lease_token,proof:proof(rule,claimAt)},claimAt+1)).body.authorized,true);
+ assert.equal((await finishObjective(f.env,{job_id:broken.id,lease_token:broken.lease_token,state:'failed',error:'invalid_receipt'},claimAt+2)).body.accepted,true);
+ const usageBefore=d.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage').get().n;
+ assert.equal((await maintainFailedArtifactRecovery(f.env,claimAt+3,f.send)).saved,false,'live lease blocks deterministic replacement');
+ const expired=d.prepare('SELECT expires_at FROM hud_hosted_workforce_claims WHERE job_id=?').get(broken.id).expires_at+1;
+ d.prepare('UPDATE hud_hosted_worker_contact SET observed_at=? WHERE id=1').run(expired);
+ d.prepare("UPDATE hud_cloud_workforce_jobs SET state='uncertain' WHERE id=?").run(broken.id);
+ assert.equal((await maintainFailedArtifactRecovery(f.env,expired,f.send)).saved,false,'unknown outcome cannot be recovered');
+ d.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed' WHERE id=?").run(broken.id);
+ d.prepare('UPDATE hud_cloud_workforce_control SET enabled=0 WHERE id=1').run();
+ assert.equal((await maintainFailedArtifactRecovery(f.env,expired+1,f.send)).saved,false,'STOP blocks recovery');
+ d.prepare('UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1').run();
+ d.prepare('UPDATE hud_cloud_workforce_series SET active=0 WHERE id=1').run();
+ assert.equal((await maintainFailedArtifactRecovery(f.env,expired+2,f.send)).saved,false,'expired or revoked standing authorization blocks recovery');
+ d.prepare('UPDATE hud_cloud_workforce_series SET active=1 WHERE id=1').run();
+ f.packet.cloud_inference.approved_for_cloud=false;
+ assert.equal((await maintainFailedArtifactRecovery(f.env,expired+3,f.send)).saved,false,'revoked canonical source blocks recovery');
+ f.packet.cloud_inference.approved_for_cloud=true;
+ d.prepare('UPDATE hud_supervisor_corrections SET review_sha256=? WHERE job_id=?').run('c'.repeat(64),fixed.id);
+ assert.equal((await maintainFailedArtifactRecovery(f.env,expired+4,f.send)).saved,false,'tampered source lineage blocks recovery');
+ d.prepare('UPDATE hud_supervisor_corrections SET review_sha256=? WHERE job_id=?').run(oldReview,fixed.id);
+ assert.equal((await maintainFailedArtifactRecovery(f.env,expired+5,f.send)).saved,true);
+ assert.equal((await maintainFailedArtifactRecovery(f.env,expired+6,f.send)).saved,false,'immutable recovery does not repeat');
+ const rows=await projectFailedArtifactRecoveries(f.DB,objectiveProject);assert.equal(rows.length,1);assert.equal(rows[0].title,'Website content preparation pack');
+ const response=await failedArtifactRecoveryFile(f.DB,rows[0].id,rows[0].sha256,true);assert.equal(response.status,200);
+ const pack=await response.text();assert.equal(createHash('sha256').update(pack).digest('hex'),rows[0].sha256);
+ for(const title of ['Home','Services','About','Work / Portfolio','Contact / Inquiry'])assert.match(pack,new RegExp('<h2>[^<]*'+title+'</h2>'));
+ assert.equal((pack.match(/Facts and evidence/g)||[]).length,5);assert.equal((pack.match(/Asset role/g)||[]).length,5);assert.equal((pack.match(/Call to action/g)||[]).length,5);
+ assert.equal(clientHtmlQualityRule(d.prepare('SELECT task_id FROM hud_cloud_workforce_jobs WHERE id=?').get(follow.job_id).task_id,parseNativePythonPrompt(follow.prompt).brief,pack),null);
+ assert.doesNotMatch(pack,/<script|<form|<iframe|(?:https?:|mailto:)/i);
+ assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage').get().n,usageBefore);
+ assert.equal(d.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(broken.id).state,'failed');
+ assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_native_python_effective_attempts x JOIN hud_native_python_requests n ON n.id=x.id WHERE n.job_id=?').get(broken.id).n,0);
 });
 
 test('accepted public onboarding guide autonomously unlocks a distinct website copy pack with exact lineage',async()=>{
@@ -1851,4 +1893,5 @@ test('static artifact routing learns from exact comparable failure and recovery 
  assert.equal((await pick([groq,cf,or],NOW+3600001)).route,or.route,'use evidence beyond a short one-hour pause');
  assert.equal((await pick([groq,cf],NOW+86400001)).route,cf.route,'old failure is not a permanent ban');
  assert.equal((await pick([groq,cf,{...or,route:'openrouter/unapproved:free',actual_model:'unapproved:free'}])).route,cf.route,'unapproved free-tagged model cannot be selected');
+ add(6,'html',cf,'failed',NOW-5);assert.equal((await pick([groq,cf])).route,groq.route,'if every eligible route failed, select the least recently failed route for distinct work, not the default');
 });
