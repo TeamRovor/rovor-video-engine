@@ -1,3 +1,4 @@
+import {maintainFailedArtifactRecovery,failedArtifactRecoveryFile,projectFailedArtifactRecoveries} from './failed-artifact-recovery.mjs';
 import {bootstrapMode} from './hosted-bootstrap.mjs';
 import {nativePythonPrompt,PYTHON_IMAGE} from './native-python-tools.mjs';
 import {ownerArtifactRejectedSql} from './supervisor-policy.mjs';
@@ -49,7 +50,7 @@ export async function maintainRecoveredTemplates(env,now=Date.now()){
  const db=env.DB,commit=env.ROVOR_HUD_RELEASE_SHA;
  if(!Number.isSafeInteger(now)||now<=0||!COMMIT.test(commit||'')||!await bootstrapMode(db))return {state:'unavailable',saved:false};
  const done=await db.prepare(`SELECT COUNT(DISTINCT task_id) n FROM hud_project_recovered_templates WHERE task_id IN (${RECOVERABLE_TASKS.map(()=>'?').join(',')}) AND task_revision='v2' AND recipe_version=?`).bind(...RECOVERABLE_TASKS,RECOVERY_RECIPE_VERSION).first();
- if(done?.n===RECOVERABLE_TASKS.length)return {state:'no_recovery_due',saved:false};
+ if(done?.n===RECOVERABLE_TASKS.length)return maintainFailedArtifactRecovery(env,now);
  for(const taskId of RECOVERABLE_TASKS){
   const prompt=nativePythonPrompt('csv',PROMPTS[taskId]),params=[taskId,prompt,now,now,now-120000,now];
   const row=await db.prepare(candidate).bind(...params).first();if(!row)continue;
@@ -62,16 +63,18 @@ export async function maintainRecoveredTemplates(env,now=Date.now()){
   WHERE g.parent_job_id=? AND g.rejected_sha256=? AND g.correction_job_id=? AND g.project_id=? AND g.project_revision=?`).bind(id,RECOVERY_RECIPE_VERSION,commit,recipe.title,recipe.text,sha,bytes,now,...params,row.parent_job_id,row.rejected_sha256,row.correction_job_id,row.project_id,row.project_revision).run();
   return {state:result.meta?.changes===1?'recovered':'unchanged',saved:result.meta?.changes===1};
  }
- return {state:'no_recovery_due',saved:false};
+ return maintainFailedArtifactRecovery(env,now);
 }
 export async function recoveredTemplateFile(db,id,sha){
  if(!ID.test(id||'')||!SHA.test(sha||''))return null;
  const row=await db.prepare('SELECT task_id,recipe_version,title,content,bytes,sha256 FROM hud_project_recovered_templates WHERE id=? AND sha256=?').bind(id,sha).first();
+ if(!row)return failedArtifactRecoveryFile(db,id,sha);
  const recipe=row&&row.recipe_version===RECOVERY_RECIPE_VERSION&&recoveredTemplate(row.task_id);
  if(!recipe||row.content!==recipe.text||row.title!==recipe.title||enc.encode(row.content).length!==row.bytes||await hash(row.content)!==sha)return null;
  return new Response(row.content,{headers:{'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="rovor-recovered-'+id.slice(0,8)+'.csv"','X-ROVOR-Artifact-SHA256':sha,'Cache-Control':'private, no-store','Vary':'Authorization, Cookie','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; sandbox",'Cross-Origin-Resource-Policy':'same-origin','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex, nofollow, noarchive'}});
 }
 export async function projectRecoveredTemplates(db,project){
  const rows=(await db.prepare('SELECT id,title,sha256,bytes,saved_at,task_id,recipe_version FROM hud_project_recovered_templates WHERE project_id=? ORDER BY saved_at DESC,id DESC LIMIT 8').bind(project).all()).results||[];
- return rows.filter(r=>RECOVERABLE_TASKS.includes(r.task_id)&&r.recipe_version===RECOVERY_RECIPE_VERSION&&ID.test(r.id||'')&&SHA.test(r.sha256||'')&&Number.isSafeInteger(r.bytes)&&r.bytes>0&&r.bytes<=22000&&typeof r.title==='string'&&r.title.trim()&&r.title.length<=180).map(r=>({...r,href:'/api/hud/tools/recovered-file/'+r.id+'/'+r.sha256}));
+ const prior=rows.filter(r=>RECOVERABLE_TASKS.includes(r.task_id)&&r.recipe_version===RECOVERY_RECIPE_VERSION&&ID.test(r.id||'')&&SHA.test(r.sha256||'')&&Number.isSafeInteger(r.bytes)&&r.bytes>0&&r.bytes<=22000&&typeof r.title==='string'&&r.title.trim()&&r.title.length<=180).map(r=>({...r,href:'/api/hud/tools/recovered-file/'+r.id+'/'+r.sha256}));
+ return [...prior,...await projectFailedArtifactRecoveries(db,project)].sort((a,b)=>b.saved_at-a.saved_at||b.id.localeCompare(a.id)).slice(0,8);
 }

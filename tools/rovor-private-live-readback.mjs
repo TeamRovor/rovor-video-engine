@@ -1,4 +1,5 @@
 import {recoveredTemplate} from '../integrations/hud-cloud/recovered-template-recipes.mjs';
+import {failedArtifactRecipe} from '../integrations/hud-cloud/failed-artifact-recovery.mjs';
 import {HANDOFF_JOB,HANDOFF_PATH,handoffForm} from '../integrations/hud-cloud/project-delivery-packet.mjs';
 import {CLIENT_QUOTE_PROJECT,CLIENT_QUOTE_JOB,CLIENT_QUOTE_PATH,CLIENT_QUOTE_SHA256,CLIENT_QUOTE_BYTES,clientQuoteWorkbookBytes} from '../integrations/hud-cloud/client-quote-workbook.mjs';
 import {WEBSITE_PREVIEW_JOB,WEBSITE_PREVIEW_REPAIR_JOB,parseWebsiteCopy,renderWebsitePreview,SOCIAL_CONTENT_COPY_JOB} from '../integrations/hud-cloud/project-website-preview.mjs';
@@ -62,7 +63,7 @@ export function verifyProjectPacket(bytes,detail){
    if(!['csv','html','svg'].includes(entry.artifact_type)||entry.path!=='python/'+entry.task_id+'.'+entry.artifact_type||entry.job_id!=='gc-native-python-'+entry.task_id||entry.artifact_sha256!==entry.sha256||entry.hosted_receipt?.cost_usd!==0||!num(entry.hosted_receipt.tokens_input)||entry.hosted_receipt.tokens_input<1||!num(entry.hosted_receipt.tokens_output)||entry.hosted_receipt.tokens_output<1||!detail.python_files?.some(t=>t.id===entry.task_id&&t.artifact_sha256===entry.sha256&&t.bytes===entry.bytes&&t.artifact_type===entry.artifact_type))return fail();python++;
    if(entry.task_id===BUSINESS_LANDING_ID&&entry.artifact_type==='html')landingPage=true;
   }else if(entry.kind==='project_recovered_template'){
-   const recipe=recoveredTemplate(entry.task_id);
+   const recipe=recoveredTemplate(entry.task_id)||failedArtifactRecipe(entry.task_id);
    if(!recipe||entry.recipe_version!==recipe.recipe_version||entry.inference_used!==false||entry.path!=='recovered/'+entry.recovery_id+'.csv'||entry.artifact_sha256!==entry.sha256||!b.equals(Buffer.from(recipe.text))||!detail.recovered_files?.some(t=>t.id===entry.recovery_id&&t.sha256===entry.sha256&&t.bytes===entry.bytes&&t.task_id===entry.task_id&&t.recipe_version===entry.recipe_version))return fail();recovered++;
   }else if(entry.kind==='project_motion_portfolio'){
    const m=detail.motion_portfolio;
