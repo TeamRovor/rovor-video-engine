@@ -600,3 +600,20 @@ test('same VPS bootstrap admits keyless Kilo through exact native model and excl
  assert.deepEqual(new Set(await worker.listEligible()),new Set([BOOTSTRAP_ROUTE,KILO_ROUTE]));assert.equal(posts,0);
  assert(patched);assert.equal((await hostedChatCatalog(f.DB,NOW)).models.includes(KILO_ROUTE),false);
 });
+
+
+test('Walter cloud liveness stores real minute contacts, not fabricated history or model activity',async()=>{
+ const f=setup(),rows=()=>f.sqlite.prepare('SELECT minute,observed_at FROM hud_hosted_worker_heartbeat_minutes ORDER BY minute').all();
+ assert.deepEqual(rows(),[]);
+ assert.equal(await recordHostedContact(f.DB,NOW),true);
+ await recordHostedContact(f.DB,NOW+10000);
+ await recordHostedContact(f.DB,NOW+59000);
+ assert.deepEqual(rows().map(r=>r.observed_at),[NOW]);
+ await recordHostedContact(f.DB,NOW+61000);
+ await recordHostedContact(f.DB,NOW+180000);
+ assert.deepEqual(rows().map(r=>r.observed_at),[NOW,NOW+61000,NOW+180000],'missing minute stays missing');
+ await recordHostedContact(f.DB,NOW+8*86400000);
+ assert.deepEqual(rows().map(r=>r.observed_at),[NOW+8*86400000],'retention removes old telemetry only');
+ assert.equal((await hostedPresence(f.DB,NOW+8*86400000)).contact_fresh,true);
+ assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage').get().n,0,'heartbeat is not work or inference');
+});
