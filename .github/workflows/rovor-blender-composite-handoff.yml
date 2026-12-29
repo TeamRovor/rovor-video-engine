@@ -1,0 +1,75 @@
+name: ROVOR Blender compositing handoff
+on:
+  pull_request:
+    paths:
+      - 'tools/build_rovor_composite_handoff.py'
+      - '.github/workflows/rovor-blender-composite-handoff.yml'
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      request_id:
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  render:
+    if: github.repository == 'TeamRovor/rovor-video-engine' && (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository || github.event_name == 'repository_dispatch' && github.ref == 'refs/heads/main' && github.event.repository.private == false && github.actor == 'rovor-cloud-workforce[bot]' && github.event.client_payload.operation == 'blender_studio_scene' && github.event.client_payload.profile == 'product_composite_handoff')
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate exact fixed public request
+        if: github.event_name == 'repository_dispatch'
+        shell: bash
+        env:
+          REQUEST_ID: ${{ inputs.request_id }}
+        run: |
+          jq -e --arg id "$REQUEST_ID" '.action == "rovor-public-terminal-v1" and (.client_payload | type=="object" and (keys|sort)==["operation","profile","request_id"] and .operation=="blender_studio_scene" and .profile=="product_composite_handoff" and .request_id==$id and (.request_id|test("^[a-f0-9]{32}$")))' "$GITHUB_EVENT_PATH" >/dev/null
+      - name: Obtain exact Blender 4.5 LTS executable
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/blender-4.5.14-linux-x64.tar.xz"
+          curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location --retry 2 --max-time 180 -o "$archive" https://download.blender.org/release/Blender4.5/blender-4.5.14-linux-x64.tar.xz
+          printf '%s  %s\n' 9ba871ff2ecd36526b77432745980b7e6664ecd0c7ca11c48849073dcfe06da3 "$archive" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/blender"
+          tar -xJf "$archive" -C "$RUNNER_TEMP/blender" --strip-components 1
+      - name: Build a static plate and original transparent three-frame foreground offline
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/rovor-composite-result" "$RUNNER_TEMP/rovor-blender-home"
+          sudo unshare --net --setuid="$(id -u)" --setgid="$(id -g)" -- env -i HOME="$RUNNER_TEMP/rovor-blender-home" PATH=/usr/bin:/bin TMPDIR="$RUNNER_TEMP" LANG=C.UTF-8 timeout 480 "$RUNNER_TEMP/blender/blender" --background --factory-startup --disable-autoexec --threads 2 --python-exit-code 1 --python tools/build_rovor_composite_handoff.py -- "$RUNNER_TEMP/rovor-composite-result"
+      - name: Verify fixed deliverable files and immutable build receipt
+        shell: bash
+        env:
+          ROVOR_COMPOSITE_REQUEST_ID: ${{ inputs.request_id }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, struct
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])/"rovor-composite-result"
+          images={"pedestal_backdrop.png":(640,640),"pedestal_contact_sheet.png":(960,640),"pedestal_composite_preview.png":(640,640),**{f"pedestal_fg_{i:04d}.png":(640,640) for i in range(1,4)}}
+          names=sorted([*images,"README.txt","verification.json"])
+          assert sorted(p.name for p in root.iterdir())==names
+          for name,size in images.items():
+              data=(root/name).read_bytes()
+              assert data[:8]==b"\x89PNG\r\n\x1a\n" and (4096<len(data)<=1_048_576)
+              assert struct.unpack(">II",data[16:24])==size
+              if name.startswith("pedestal_fg_"): assert data[24:26]==b"\x08\x06"
+          v=json.loads((root/"verification.json").read_text())
+          assert v["frame_count"]==3 and v["blender_render_verified"] is True and v["moho_import_verified"] is False
+          assert v["opaque_foreground_pixels"][0]<v["opaque_foreground_pixels"][1]<v["opaque_foreground_pixels"][2]
+          manifest={"format":"rovor-blender-composite-build-v1","blender":"4.5.14","source_commit":os.environ["GITHUB_SHA"],"profile":"product_composite_handoff","request_id":os.environ.get("ROVOR_COMPOSITE_REQUEST_ID") or None,"inference_used":False,"website_publication":False,"public_repo_build":True,"moho_import_verified":False,"files":[{"name":name,"bytes":(root/name).stat().st_size,"sha256":hashlib.sha256((root/name).read_bytes()).hexdigest()} for name in names]}
+          (root/"manifest.json").write_text(json.dumps(manifest,indent=2)+"\n")
+          print(json.dumps(manifest))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ github.event_name == 'repository_dispatch' && format('rovor-terminal-blender_studio_scene-{0}', inputs.request_id) || 'rovor-product-compositing-handoff' }}
+          path: ${{ runner.temp }}/rovor-composite-result/
+          if-no-files-found: error
+          retention-days: 3

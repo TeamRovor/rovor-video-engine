@@ -1,3 +1,5 @@
+import {HOSTED_BACKGROUND_DAILY} from './attempt-budget.mjs';
+import {stagingAvailable} from './business-quality.mjs';
 import {walterVerdict,walterReviewFormat} from './walter-review-format.mjs';
 // Independent quality check of actual, already verified public-safe website
 // drafts. No owner/customer data, new project, auto-acceptance, or publication.
@@ -35,10 +37,10 @@ export async function advanceWebsiteQuality(db,now=Date.now()){
  if(!series||!await db.prepare('SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1').first())return {queued:false};
  // Check idle/background capacity before loading any private result.
  const eligible=await db.prepare(`SELECT 1 WHERE EXISTS(SELECT 1 FROM hud_hosted_worker_contact WHERE id=1 AND observed_at BETWEEN ? AND ?)
- AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain'))
+ AND ${stagingAvailable('site')}
  AND NOT EXISTS(SELECT 1 FROM hud_pending_typed_work WHERE state='waiting')
  AND NOT EXISTS(SELECT 1 FROM hud_direct_source_requests WHERE state='waiting')
- AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<24`).bind(now-120000,now,now-DAY,now-DAY).first();
+ AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<${HOSTED_BACKGROUND_DAILY}`).bind(now-120000,now,now-DAY,now-DAY).first();
  if(!eligible)return {queued:false};
  // New service page first; original general website preview only if it is
  // the actually renderable version (never both original and correction).
@@ -62,7 +64,7 @@ export async function advanceWebsiteQuality(db,now=Date.now()){
    WHERE EXISTS(SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1)
    AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND approved_at=? AND source_commit=? AND expires_at>?)
    AND EXISTS(SELECT 1 FROM hud_hosted_worker_contact WHERE id=1 AND observed_at BETWEEN ? AND ?)
-   AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain'))
+   AND ${stagingAvailable('site')}
    AND NOT EXISTS(SELECT 1 FROM hud_pending_typed_work WHERE state='waiting')
    AND NOT EXISTS(SELECT 1 FROM hud_direct_source_requests WHERE state='waiting')
    AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs p JOIN hud_project_assignment_links l ON l.job_id=p.id AND l.project_id=?
@@ -70,7 +72,7 @@ export async function advanceWebsiteQuality(db,now=Date.now()){
      JOIN hud_hosted_workforce_usage u ON u.job_id=p.id AND u.output_sha256=p.output_sha256 AND u.actual_model=p.actual_model AND u.recorded_at=p.finished_at AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0
      JOIN hud_hosted_workforce_claims c ON c.job_id=p.id AND c.provider=u.provider AND c.route=u.requested_model AND c.actual_model=u.actual_model AND c.authorized_at>0 AND c.authorized_at<=u.recorded_at
      WHERE p.id=? AND p.output_sha256=? AND p.employee='Jane' AND p.state='needs_review' AND p.human_review='not_recorded')
-   AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<24`)
+   AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<${HOSTED_BACKGROUND_DAILY}`)
    .bind(id,ref.job_id,prompt,series.source_commit,ref.sha256,now,series.approved_at,series.source_commit,now,now-120000,now,PROJECT,ref.job_id,ref.sha256,now-DAY,now-DAY).run();
   if(result.meta?.changes===1)return {queued:true};
  }
@@ -90,7 +92,7 @@ export async function websiteQualityReference(db,ref,now=Date.now()){
  JOIN hud_hosted_workforce_usage pu ON pu.job_id=p.id AND pu.output_sha256=p.output_sha256 AND pu.actual_model=p.actual_model AND pu.recorded_at=p.finished_at AND pu.cost_usd=0 AND pu.tokens_input>0 AND pu.tokens_output>0
  LEFT JOIN hud_hosted_workforce_usage u ON u.job_id=w.id AND u.output_sha256=w.output_sha256 AND u.actual_model=w.actual_model AND u.recorded_at=w.finished_at AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0 AND u.provider<>pu.provider AND length(u.request_id)>0
  AND EXISTS(SELECT 1 FROM hud_hosted_workforce_claims c WHERE c.job_id=w.id AND c.provider=u.provider AND c.route=u.requested_model AND c.actual_model=u.actual_model AND c.authorized_at BETWEEN 1 AND u.recorded_at)
- WHERE w.id=? AND p.id=? AND p.output_sha256=? AND w.employee='Walter' AND w.kind='checklist' AND p.employee='Jane' AND p.state='needs_review' AND p.human_review<>'failed'`).bind(id,ref.job_id,ref.sha256).first();
+ WHERE w.id=? AND p.id=? AND p.output_sha256=? AND w.employee='Walter' AND w.kind='checklist' AND w.human_review<>'failed' AND p.employee='Jane' AND p.state='needs_review' AND p.human_review<>'failed'`).bind(id,ref.job_id,ref.sha256).first();
  if(!row||!['queued','running','uncertain','failed','needs_review'].includes(row.state))return ref;
  const review={state:row.state,verified:false,verdict:null};
  if(row.state==='needs_review'&&['walter_accepted','walter_escalated'].includes(row.error_code)&&row.error_code===walterVerdict(row.output)&&

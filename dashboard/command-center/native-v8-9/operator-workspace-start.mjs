@@ -1,5 +1,7 @@
 /** The authenticated home has one host and no legacy dashboard fallback. */
-import {mountOperatorWorkspace,SOURCE_REVIEW_FILES} from './operator-workspace.mjs';
+import {mountOperatorWorkspace,SOURCE_REVIEW_FILES,artifactPage} from './operator-workspace.mjs';
+import {mountMotionGallery,bindChatMotionLinks,mountOwnerReadyShelf} from './project-terminal-files.mjs';
+import {installChatViewport} from './chat-viewport.mjs';
 import {createChatDraftStore} from './chat-draft-store.mjs';
 import {groundedIntent,naturalUsageRefresh} from './chat-read-intents.mjs';
 const PRIVATE=new Set(['rovor-hud-telemetry.rovordigital.workers.dev','employees.rovordigital.com']);
@@ -22,11 +24,11 @@ async function readExactText(path,digest,signal,maxBytes,mime='text/plain',heade
 }
 // Installed release changes should not leave an old client running forever
 // on iOS's restored tab. Check the exact protected marker quietly; reload
-// only ordinary chat/overview when safe, never while a draft/request is active.
+// ordinary chat, overview or explicitly idle Files when safe; never while a draft/request is active.
 export function watchHudRelease(doc,win,baseline,workspace,{readRelease=signal=>read('/api/hud/release',signal),chat=()=>win.ROVOR_HUD_CHAT,clock=Date.now}={}){
  if(!/^[a-f0-9]{40}$/.test(baseline||'')||!workspace)return ()=>{};
  let stopped=false,checking=false,last=0,pending=null,controller=null;
- const safe=()=>!doc.hidden&&['overview','ai'].includes(workspace.getView())&&!doc.querySelector('dialog[open]')&&
+ const safe=()=>!doc.hidden&&(['overview','ai'].includes(workspace.getView())||workspace.canReloadForUpdate?.()===true)&&!doc.querySelector('dialog[open]')&&
   !doc.querySelector('#screen:not([hidden])')&&
   !['INPUT','TEXTAREA','SELECT'].includes(doc.activeElement?.tagName)&&
   chat()?.canReloadForUpdate?.()===true;
@@ -63,7 +65,7 @@ function start(){
  window.ROVOR_HUD_CHAT?.attachReadIntents?.(groundedIntent,naturalUsageRefresh);
  let draftStorage=null;try{draftStorage=window.localStorage;}catch{}
  window.ROVOR_HUD_CHAT?.attachDraftStore?.(createChatDraftStore(draftStorage));
- let lastAsk=null,controller;
+ let lastAsk=null,controller,disposeViewport,disposeMotionLinks;
  const panel=document.getElementById('rvc');
  const restoreFocus=panel?new MutationObserver(()=>{
   if(panel.dataset.open==='false'&&lastAsk?.isConnected){lastAsk.focus({preventScroll:true});lastAsk=null;}
@@ -130,6 +132,7 @@ function start(){
     return readExactText(path,digest,signal,16384);
    },
    readArtifact:(path,digest,signal)=>{
+    if(/^\/api\/hud\/tools\/recovered-file\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(path)&&path.endsWith('/'+digest))return readExactText(path,digest,signal,22000,['text/csv','text/html'],'X-ROVOR-Artifact-SHA256');
     if(/^\/api\/hud\/tools\/python-file\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(path)&&path.endsWith('/'+digest))return readExactText(path,digest,signal,22000,['text/csv','text/html','image/svg+xml'],'X-ROVOR-Artifact-SHA256');
     if(!/^\/api\/hud\/workforce\/artifact\/[a-z0-9][a-z0-9-]{0,149}\/[a-f0-9]{64}$/.test(path)||!path.endsWith('/'+digest))throw Error('invalid file reference');
     return readExactText(path,digest,signal,120000);
@@ -233,6 +236,13 @@ function start(){
   if(panel)restoreFocus?.observe(panel,{attributes:true,attributeFilter:['data-open']});
   host.hidden=false;document.body.classList.add('rw-active','motion-off');
   window.ROVOR_OPERATOR_WORKSPACE=controller;
+  try{organizeWorkspace(host)}catch{console.warn('Workspace sections unavailable')}
+  // The controller must exist before the first welcome is drawn.
+  if(!location.hash||location.hash==='#workspace=ai'){
+   if(!location.hash)try{history.replaceState(history.state,'',location.pathname+location.search+'#workspace=ai');}catch{}
+   controller.navigate('ai');
+  }
+  disposeViewport=installChatViewport(host,panel);disposeMotionLinks=bindChatMotionLinks(panel);
   const release=document.querySelector('script[src="/operator-workspace-start.mjs"]')?.dataset.rovorRelease;
   watchHudRelease(document,window,release,controller);
   if(controller.getView()==='ai')winLatest();
@@ -240,7 +250,7 @@ function start(){
     .catch(() => console.warn('Launch sheet unavailable'));
   function winLatest(){requestAnimationFrame(()=>{const log=panel?.querySelector('#rvc-log');if(log)log.scrollTop=log.scrollHeight;});}
  }catch{
-  restoreFocus?.disconnect();controller?.destroy();
+  restoreFocus?.disconnect();disposeViewport?.();disposeMotionLinks?.();controller?.destroy();
   // Do not silently expose the obsolete dashboard's empty/legacy counters
   // when the authenticated native workspace fails to mount on a restored tab.
   const recovery=document.createElement('section');recovery.className='rw-card';recovery.setAttribute('role','alert');
@@ -253,3 +263,188 @@ function start(){
 // Module scripts execute at interactive before DOMContentLoaded. The existing
 // classic chat creates its FAB on DOMContentLoaded, so initialize afterward.
 if(document.readyState!=='complete')document.addEventListener('DOMContentLoaded',start,{once:true});else start();
+
+function organizeWorkspace(host){
+ const root=host.querySelector('.rw'),home=root?.querySelector('[data-view-section="overview"]');
+ if(!home)return;
+ mountOrbit(root,home);
+ const work=root.querySelector('[data-view-section="work"]'),network=root.querySelector('[data-view-section="network"]');
+ function sections(view,groups,label,initial=0){
+  if(!view||groups.some(([,items])=>items.some(x=>!x)))return;
+  const bar=document.createElement('div');bar.className='desk-switch';bar.setAttribute('role','group');bar.setAttribute('aria-label',label);
+  const allItems=[...new Set(groups.flatMap(([,items])=>items))];
+  const select=index=>{
+   for(const item of allItems)item.classList.toggle('desk-away',!groups[index]?.[1].includes(item));
+   groups.forEach(([,items],i)=>bar.children[i].setAttribute('aria-pressed',String(i===index)));
+   groups[index]?.[2]?.();
+  };
+  groups.forEach(([name],i)=>{
+   const b=document.createElement('button');b.type='button';b.textContent=name;
+   b.onclick=()=>{select(i);bar.scrollIntoView({block:'nearest'})};bar.append(b);
+  });
+  view.prepend(bar);select(initial);view.classList.add('desk-sections');
+  return select;
+ }
+ if(work){
+  const [status,brief,queue,team,history]=work.children;
+  const choose=sections(work,[['Status',[status]],['Team',[team,history]],['Tasks',[brief,queue]]],'Workforce views');
+  if(choose){
+   new MutationObserver(()=>{
+    if(!work.hidden)choose(history.querySelector('select')?.value?1:0);
+   }).observe(work,{attributes:true,attributeFilter:['hidden']});
+   const controls=status.querySelector('.rw-workforce-controls');
+   if(controls)work.insertBefore(controls,status);
+   work.addEventListener('click',e=>{if(e.target.closest('.rw-role-button'))history.scrollIntoView({block:'start'})});
+  }
+ }
+ if(network){
+  const [providers,usage,catalog]=network.children;
+  const choose=sections(network,[['Providers',[providers]],['Usage',[usage]],['Catalog',[catalog]]],'Network views');
+  if(choose){
+   network.addEventListener('click',e=>{if(e.target.closest('.rw-inspect')?.textContent==='View models')choose(2)},true);
+   new MutationObserver(()=>{
+    if(network.hidden)choose(0);
+   }).observe(network,{attributes:true,attributeFilter:['hidden']});
+   root.addEventListener('click',e=>{
+    if(!network.hidden&&!e.target.closest('[data-view-section="network"],[data-nav],.rw-quick')&&catalog.querySelector('.ma-model-details[open]'))choose(2);
+   });
+  }
+ }
+ root.classList.add('desk-live');
+ // Keep all editors mounted so deep links and pending drafts survive section changes.
+ const projects=root.querySelector('[data-view-section="projects"]');
+ const mission=projects?.querySelector('.rw-shared-mission');
+ if(mission?.nextElementSibling)projects.prepend(mission.nextElementSibling);
+ const files=root.querySelector('[data-view-section="files"]'),creative=root.querySelector('[data-view-section="creative"]');
+ if(files?.children.length===4){
+  const [outputs,reports,notes,storage]=files.children;
+  const query='motion clip',gallery=mountMotionGallery(document,{load:async signal=>{
+   const data=await read('/api/hud/workforce/artifacts?'+new URLSearchParams({view:'ready',q:query}),signal);
+   return artifactPage(data,query,Date.now(),'ready');
+  }});
+  files.prepend(gallery.root);
+  const displayGallery=compact=>{gallery.root.classList.toggle('rv-library-compact',compact);if(!files.hidden)void gallery.refresh()};
+  const choose=sections(files,[['Library',[gallery.root,outputs],()=>displayGallery(true)],['Videos',[gallery.root],()=>displayGallery(false)],['Reports',[reports]],['Notes',[notes]],['Storage',[storage]]],'Files sections',0);
+  if(choose){
+   const projectsButton=root.querySelector('[data-nav="files"]');
+   const watch=()=>{projectsButton?.click();choose(1);files.querySelector('.desk-switch')?.scrollIntoView({block:'nearest'})};
+   const quick=[...home.querySelectorAll('.rw-quick')].find(b=>b.querySelector('strong')?.textContent==='Files');
+   if(quick){
+    quick.querySelector('strong').textContent='Videos';quick.querySelector('small').textContent='Watch finished studio work';
+    quick.setAttribute('aria-label','Videos');const svg=quick.querySelector('svg path');if(svg)svg.setAttribute('d','M3 5h18v14H3zM10 9l5 3-5 3z');
+    quick.addEventListener('click',e=>{e.preventDefault();e.stopImmediatePropagation();watch()},true);
+   }
+   if(creative){
+    const action=document.createElement('button');action.type='button';action.className='rw-button rw-primary';action.textContent='Watch saved videos';action.onclick=watch;creative.prepend(action);
+   }
+   const list=outputs.querySelector('.rw-file-list');
+   if(list){
+    const more=document.createElement('button');more.type='button';more.className='rw-button desk-more';list.after(more);
+    let limit=6;
+    const render=()=>{
+     const rows=[...list.querySelectorAll(':scope > .rw-file-row')];
+     rows.forEach((row,i)=>row.classList.toggle('rv-result-older',i>=limit&&!row.contains(document.activeElement)));
+     more.hidden=rows.length<=6;more.textContent=limit>=rows.length?'Show latest six':'Show '+Math.min(6,rows.length-limit)+' more';
+    };
+    more.onclick=()=>{limit=limit>=list.querySelectorAll(':scope > .rw-file-row').length?6:limit+6;render()};
+    new MutationObserver(()=>{limit=6;render()}).observe(list,{childList:true});render();
+   }
+   const draft=notes.querySelector('.rw-owner-create');
+   if(draft)new MutationObserver(()=>{if(!files.hidden&&draft.open)choose(3)}).observe(draft,{attributes:true,attributeFilter:['open']});
+   const ownerPreview=[...notes.children].find(e=>e.querySelector(':scope > h2')?.textContent==='Document preview');
+   if(ownerPreview)new MutationObserver(()=>{if(!files.hidden&&!ownerPreview.hidden)choose(3)}).observe(ownerPreview,{attributes:true,attributeFilter:['hidden']});
+   const archive=[...notes.querySelectorAll('button')].find(b=>b.textContent==='Show only saved chats');
+   if(archive)new MutationObserver(()=>{if(!files.hidden&&archive.textContent==='Show all private documents')choose(3)}).observe(archive,{childList:true});
+   root.addEventListener('click',e=>{if(e.target.closest('button')?.textContent==='Open saved website reports')choose(2)});
+   new MutationObserver(()=>{if(files.hidden)choose(0);else if(draft?.open&&draft.querySelector('input')?.value)choose(3);else void gallery.refresh()}).observe(files,{attributes:true,attributeFilter:['hidden']});
+  }
+ }
+ // Home is a launchpad, not a diagnostic report. Show actual completed files
+ // before the existing workforce controls and optional tools.
+ const command=home.querySelector('.rw-command'),attention=home.querySelector('.rw-attention'),readout=home.querySelector('.rw-readout'),extra=home.querySelector('.rw-secondary-apps details');
+ if(command&&attention&&readout&&extra){
+  const shortcuts=command.querySelector('.rw-actions'),optional=document.createElement('div');optional.className='rh-secondary-actions';
+  for(const button of [...shortcuts.querySelectorAll('.rw-quick')]){
+   const label=button.querySelector('strong')?.textContent;
+   if(!['Projects','Videos','View results'].includes(label))optional.append(button);
+  }
+  extra.querySelector('summary').after(optional);
+  const openFiles=()=>root.querySelector('[data-nav="files"]')?.click();
+  const shelf=mountOwnerReadyShelf(document,{openFiles,load:async signal=>artifactPage(await read('/api/hud/workforce/artifacts?view=ready',signal),'',Date.now(),'ready')});
+  attention.before(shelf.root);
+  const status=document.createElement('details'),summary=document.createElement('summary'),metrics=document.createElement('div');
+  status.className='rh-system-details';summary.textContent='System details';metrics.className='rh-system-metrics';metrics.append(...readout.children);
+  status.append(summary,metrics);readout.append(status);
+  root.classList.add('rh-owner-home');
+  const refreshShelf=()=>{if(!home.hidden&&!document.hidden)void shelf.refresh()};
+  new MutationObserver(refreshShelf).observe(home,{attributes:true,attributeFilter:['hidden']});
+  document.addEventListener('visibilitychange',refreshShelf);refreshShelf();
+ }
+ for(const [id,names] of [['projects',['Library','Mission','Source','Assign','Queue']]]){
+  const view=root.querySelector('[data-view-section="'+id+'"]');
+  if(!view||view.children.length!==names.length)continue;
+  const nav=document.createElement('nav');nav.className='desk-index';nav.setAttribute('aria-label',id+' sections');
+  [...view.children].forEach((item,i)=>{
+   const button=document.createElement('button');button.type='button';button.textContent=names[i];
+   button.onclick=()=>{
+    if(item.tagName==='DETAILS')item.open=true;
+    const heading=item.querySelector('h2,summary')||item;
+    heading.tabIndex=-1;heading.focus({preventScroll:true});item.scrollIntoView({block:'start'});
+   };
+   nav.append(button);
+  });
+  view.prepend(nav);
+ }
+ const jobs=work?.querySelector('.rw-job-list');
+ if(jobs){
+  const next=document.createElement('button');next.type='button';next.className='rw-button desk-more';jobs.after(next);
+  let limit=6;
+  const render=()=>{
+   const rows=[...jobs.children].filter(row=>row.classList.contains('rw-job-row'));
+   rows.forEach((row,i)=>row.classList.toggle('desk-older',i>=limit&&!row.contains(document.activeElement)));
+   next.hidden=rows.length<=6;
+   next.textContent=limit>=rows.length?'Show latest six':'Show '+Math.min(6,rows.length-limit)+' older · '+Math.min(rows.length,limit)+' of '+rows.length;
+  };
+  next.onclick=()=>{
+   const reset=limit>=jobs.querySelectorAll('.rw-job-row').length;
+   limit=reset?6:limit+6;render();
+   if(reset)jobs.scrollIntoView({block:'start'});
+  };
+  work.querySelector('.rw-job-filter')?.addEventListener('change',()=>{limit=6;render()});
+  new MutationObserver(render).observe(jobs,{childList:true});render();
+ }
+
+}
+
+function mountOrbit(root,home){
+ const stage=home.querySelector('.rd-stage'),launch=home.querySelector('.rd-launch'),counts=home.querySelector('.rd-pulse'),ask=home.querySelector('.rd-ask');
+ if(!stage||!launch||!counts||!ask)return;
+ const make=(tag,name,text)=>{const el=document.createElement(tag);el.className=name;if(text)el.textContent=text;return el};
+ const visual=make('div','orbit-visual');visual.setAttribute('aria-hidden','true');
+ const globe=make('div','orbit-earth'),surface=make('div','orbit-map');
+ globe.append(surface);
+ visual.append(globe,make('i','orbit-band'),make('i','orbit-band orbit-second'));
+ const clock=make('time','orbit-time'),date=make('div','orbit-date'),period=make('span','orbit-meridian');
+ const hours=make('span','orbit-hours');clock.append(hours,period);
+ const calendar=new Intl.DateTimeFormat('en-US',{weekday:'long',month:'short',day:'numeric'});
+ let timer;
+ function tick(){
+  clearTimeout(timer);if(document.hidden||!stage.isConnected)return;
+  const now=new Date();
+  greeting.textContent='Workspace';
+  hours.textContent=(now.getHours()%12||12)+':'+String(now.getMinutes()).padStart(2,'0');
+  period.textContent=now.getHours()<12?'AM':'PM';date.textContent=calendar.format(now);clock.dateTime=now.toISOString();
+  timer=setTimeout(tick,60010-now.getSeconds()*1000-now.getMilliseconds());
+ }
+ const greeting=make('div','studio-greeting');
+ const stamp=make('div','studio-stamp');stamp.append(date,clock);
+ launch.replaceChildren(stamp,greeting,ask);stage.replaceChildren(visual,launch,counts);
+ const title=home.querySelector('.rw-command h2');if(title)title.textContent='Shortcuts';
+ const nav=root.querySelector('.rw-nav');
+ const compact=make('button','orbit-collapse','‹');compact.type='button';
+ function resizeRail(value){root.classList.toggle('orbit-mini',value);compact.textContent=value?'›':'‹';compact.setAttribute('aria-expanded',String(!value));compact.setAttribute('aria-label',value?'Expand sidebar':'Collapse sidebar')}
+ try{resizeRail(localStorage.getItem('rovor.rail.compact')==='yes')}catch{resizeRail(false)}
+ compact.onclick=()=>{resizeRail(!root.classList.contains('orbit-mini'));try{localStorage.setItem('rovor.rail.compact',root.classList.contains('orbit-mini')?'yes':'no')}catch{}};
+ if(nav)nav.before(compact);
+ root.classList.add('orbit-ui');document.addEventListener('visibilitychange',tick);tick();
+}

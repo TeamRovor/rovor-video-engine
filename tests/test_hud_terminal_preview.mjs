@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
-import {createHash} from 'node:crypto';
-import {deflateRawSync} from 'node:zlib';
+import {createHash,randomBytes} from 'node:crypto';
+import {deflateRawSync,deflateSync} from 'node:zlib';
 import {mkdtempSync,readFileSync,rmSync,mkdirSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,dirname} from 'node:path';
@@ -43,12 +43,18 @@ function recipe(operation){
 function wrap(operation,kit,descriptor=true){
  return zip([[operation+'.zip',kit.inner],['receipt.json',kit.receipt]],{descriptor});
 }
-function fixture(operation,outer,{id=ID,commit=REV,sha=hash(outer)}={}){
+function fixture(operation,outer,{id=ID,commit=REV,sha=hash(outer),profile=null}={}){
  const sqlite=new DatabaseSync(':memory:');
- sqlite.exec(`CREATE TABLE hud_public_terminal_tasks_v3(id TEXT,operation TEXT,commit_sha TEXT,state TEXT,artifact_id INTEGER,artifact_digest TEXT);
- CREATE TABLE hud_public_terminal_archives_v3(task_id TEXT,artifact_id INTEGER,sha256 TEXT,bytes INTEGER,state TEXT,content_b64 TEXT);`);
- sqlite.prepare("INSERT INTO hud_public_terminal_tasks_v3 VALUES(?,?,?,'complete',123,?)").run(id,operation,commit,'sha256:'+sha);
- sqlite.prepare("INSERT INTO hud_public_terminal_archives_v3 VALUES(?,123,?,?,'saved',?)").run(id,sha,outer.length,outer.toString('base64'));
+ sqlite.exec(`CREATE TABLE hud_public_terminal_tasks_v4(id TEXT,operation TEXT,commit_sha TEXT,state TEXT,artifact_id INTEGER,artifact_digest TEXT);
+ CREATE TABLE hud_blender_scene_profiles(id TEXT,profile TEXT);
+ CREATE TABLE hud_blender_composite_profiles(id TEXT);
+ CREATE TABLE hud_blender_motion_profiles(id TEXT);
+ CREATE TABLE hud_public_terminal_archives_v4(task_id TEXT,artifact_id INTEGER,sha256 TEXT,bytes INTEGER,state TEXT,content_b64 TEXT);`);
+ sqlite.prepare("INSERT INTO hud_public_terminal_tasks_v4 VALUES(?,?,?,'complete',123,?)").run(id,operation,commit,'sha256:'+sha);
+ sqlite.prepare("INSERT INTO hud_public_terminal_archives_v4 VALUES(?,123,?,?,'saved',?)").run(id,sha,outer.length,outer.toString('base64'));
+ if(profile==='product_composite_handoff')sqlite.prepare('INSERT INTO hud_blender_composite_profiles VALUES(?)').run(id);
+ else if(profile==='product_motion')sqlite.prepare('INSERT INTO hud_blender_motion_profiles VALUES(?)').run(id);
+ else if(profile)sqlite.prepare('INSERT INTO hud_blender_scene_profiles VALUES(?,?)').run(id,profile);
  const db={prepare(sql){const stmt=sqlite.prepare(sql);return{bind(...args){return{async first(){return stmt.get(...args)||null;}};}};}};
  return {db,sha,sqlite,id};
 }
@@ -96,7 +102,7 @@ test('one-tap package delivers the byte-exact inner kit with original wrapper di
   assert.equal(authorized.status,200);assert.deepEqual(Buffer.from(await authorized.arrayBuffer()),kit.inner);
   assert.equal((await handle(new Request(path+'?extra=1',{headers:{Authorization:'Bearer '+token}}),{DB:s.db,HUD_READER_TOKEN:token})).status,405);
   assert.equal(await terminalPackageFile(s.db,s.id,'e'.repeat(64)),null);
-  s.sqlite.prepare("UPDATE hud_public_terminal_tasks_v3 SET commit_sha=?").run('e'.repeat(40));
+  s.sqlite.prepare("UPDATE hud_public_terminal_tasks_v4 SET commit_sha=?").run('e'.repeat(40));
   assert.equal(await terminalPackageFile(s.db,s.id,s.sha),null);
  }finally{s.sqlite.close();}
 });
@@ -108,6 +114,7 @@ test('actual rendered silent logo MP4 is returned byte-exact, including Safari s
   const bytes=verified.inner.get('rovor-brand-motion-silent.mp4');
   const full=await terminalPreviewFile(s.db,s.id,s.sha);assert(full);assert.equal(full.headers.get('Content-Type'),'video/mp4');assert.equal(full.headers.get('Accept-Ranges'),'bytes');
   assert.deepEqual(Buffer.from(await full.arrayBuffer()),Buffer.from(bytes));
+  const poster=await terminalPreviewFile(s.db,s.id,s.sha,null,true);assert.equal(poster.headers.get('Content-Type'),'image/jpeg');assert.deepEqual(Buffer.from(await poster.arrayBuffer()),Buffer.from(verified.inner.get('preview.jpg')));assert.equal(await terminalPreviewFile(s.db,s.id,s.sha,'bytes=0-1',true),null);
   const range=await terminalPreviewFile(s.db,s.id,s.sha,'bytes=0-1');assert.equal(range.status,206);assert.equal(range.headers.get('Content-Range'),'bytes 0-1/'+bytes.length);assert.deepEqual(Buffer.from(await range.arrayBuffer()),Buffer.from(bytes.subarray(0,2)));
   const suffix=await terminalPreviewFile(s.db,s.id,s.sha,'bytes=-15');assert.equal(suffix.status,206);assert.deepEqual(Buffer.from(await suffix.arrayBuffer()),Buffer.from(bytes.subarray(-15)));
   assert.equal((await terminalPreviewFile(s.db,s.id,s.sha,'bytes=0-1,4-5')).status,416);
@@ -144,6 +151,8 @@ test('native preview endpoint denies anonymous reads and returns actual verified
   assert.equal((await handle(new Request(path),{DB:s.db,HUD_READER_TOKEN:token})).status,401);
   const response=await handle(new Request(path,{headers:{Authorization:'Bearer '+token}}),{DB:s.db,HUD_READER_TOKEN:token});
   assert.equal(response.status,200);assert.match(await response.text(),/PRIVATE PREVIEW/);
+  assert.equal((await handle(new Request(path+'?poster=1'),{DB:s.db,HUD_READER_TOKEN:token})).status,401);
+  assert.equal((await handle(new Request(path+'?poster=1',{headers:{Authorization:'Bearer '+token}}),{DB:s.db,HUD_READER_TOKEN:token})).status,404);
   assert.equal((await handle(new Request(path+'?unexpected=1',{headers:{Authorization:'Bearer '+token}}),{DB:s.db,HUD_READER_TOKEN:token})).status,405);
  }finally{s.sqlite.close();}
 });
@@ -163,4 +172,157 @@ test('real raster kit fits private archive and previews only verified PNG data w
  }
  const altered=new Map(verified.inner);altered.get('favicon-32.png')[25]=6;
  assert.throws(()=>rasterPreviewResponse(altered,sha));
+});
+
+test('Blender flat archive requires exact dispatch identity and file digests and serves a private PNG',async()=>{
+ // A generated PNG and a header fixture exercise the verifier; the real
+ // repo Blender workflow separately builds and measures the actual scene.
+ const chunk=(kind,b)=>{const h=Buffer.alloc(8);h.writeUInt32BE(b.length);h.write(kind,4);const end=Buffer.alloc(4);end.writeUInt32BE(crc32(Buffer.concat([h.subarray(4),b])));return Buffer.concat([h,b,end]);};
+ const hdr=Buffer.alloc(13);hdr.writeUInt32BE(640,0);hdr.writeUInt32BE(640,4);hdr[8]=8;hdr[9]=2;
+ const raw=Buffer.alloc(640*(1+640*3));for(let y=0;y<320;y++)randomBytes(640*3).copy(raw,y*(1+640*3)+1);
+ const png=Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',hdr),chunk('IDAT',deflateSync(raw)),chunk('IEND',Buffer.alloc(0))]);
+ const blend=Buffer.concat([Buffer.from('BLENDER'),randomBytes(180000)]);
+ const files=[['rovor-orbital-studio.blend',blend],['rovor-orbital-preview.png',png]];
+ const manifest={format:'rovor-blender-build-v1',blender:'4.5.14',source_commit:REV,request_id:ID,inference_used:false,website_publication:false,public_repo_build:true,width:640,height:640,files:files.map(([name,b])=>({name,bytes:b.length,sha256:hash(b)}))};
+ const outer=zip([...files,['manifest.json',JSON.stringify(manifest)]],{descriptor:true});
+ assert(outer.length>131072&&outer.length<2097152);
+ const s=fixture('blender_studio_scene',outer);
+ try{
+  const result=await terminalPreviewFile(s.db,ID,s.sha);assert(result);assert.equal(result.headers.get('Content-Type'),'image/png');assert.deepEqual(Buffer.from(await result.arrayBuffer()),png);
+  const archive=await terminalPackageFile(s.db,ID,s.sha);assert(archive);assert.deepEqual(Buffer.from(await archive.arrayBuffer()),outer);
+  await assert.rejects(verifyTerminalPreview(outer,{id:'b'.repeat(32),operation:'blender_studio_scene',commit:REV,sha:s.sha}));
+  const preset='product_pedestal',files2=[['rovor-product-pedestal.blend',blend],['rovor-product-pedestal-preview.png',png]];
+  const manifest2={...manifest,format:'rovor-blender-build-v2',profile:preset,files:files2.map(([name,b])=>({name,bytes:b.length,sha256:hash(b)}))};
+  const outer2=zip([...files2,['manifest.json',JSON.stringify(manifest2)]],{descriptor:true});
+  const testPreset=fixture('blender_studio_scene',outer2,{profile:preset});
+  try{
+   const pp=await terminalPreviewFile(testPreset.db,ID,testPreset.sha);assert(pp);assert.deepEqual(Buffer.from(await pp.arrayBuffer()),png);
+   await assert.rejects(verifyTerminalPreview(outer2,{id:ID,operation:'blender_studio_scene',commit:REV,sha:testPreset.sha}));
+   await assert.rejects(verifyTerminalPreview(outer2,{id:ID,operation:'blender_studio_scene',commit:REV,sha:testPreset.sha,profile:'editorial_tunnel'}));
+   await assert.rejects(verifyTerminalPreview(outer,{id:ID,operation:'blender_studio_scene',commit:REV,sha:s.sha,profile:preset}));
+  }finally{testPreset.sqlite.close();}
+  await assert.rejects(readTerminalZip(outer,{'manifest.json':8192,'rovor-orbital-preview.png':2097152,'rovor-orbital-studio.blend':2097152}));
+  const bad=zip([...files,['manifest.json',JSON.stringify({...manifest,files:[{...manifest.files[0],sha256:'0'.repeat(64)},manifest.files[1]]})]]);
+  await assert.rejects(verifyTerminalPreview(bad,{id:ID,operation:'blender_studio_scene',commit:REV,sha:hash(bad)}));
+ }finally{s.sqlite.close();}
+});
+
+test('compositing handoff verifies exact separate PNG sequence, including real alpha and receipt identity',async()=>{
+ const chunk=(kind,b)=>{const h=Buffer.alloc(8);h.writeUInt32BE(b.length);h.write(kind,4);const end=Buffer.alloc(4);end.writeUInt32BE(crc32(Buffer.concat([h.subarray(4),b])));return Buffer.concat([h,b,end]);};
+ const png=(w,h,height=null)=>{
+  const hdr=Buffer.alloc(13);hdr.writeUInt32BE(w);hdr.writeUInt32BE(h,4);hdr[8]=8;hdr[9]=6;
+  const raw=Buffer.alloc(h*(1+w*4));
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){const p=y*(1+w*4)+1+x*4;raw[p]=96;raw[p+1]=80;raw[p+2]=64;
+   raw[p+3]=height===null?255:x>150&&x<300&&y>150&&y<150+height?255:x===150&&y>150&&y<150+height?128:0;}
+  return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',hdr),chunk('IDAT',deflateSync(raw)),chunk('IEND',Buffer.alloc(0))]);
+ };
+ const plate=png(640,640),sheet=png(960,640),files=[['pedestal_backdrop.png',plate],['pedestal_contact_sheet.png',sheet],['pedestal_composite_preview.png',plate],
+  ...[30,60,90].map((n,i)=>['pedestal_fg_000'+(i+1)+'.png',png(640,640,n)]),['README.txt',Buffer.from('Moho import unverified')],
+  ['verification.json',Buffer.from(JSON.stringify({format:'rovor-product-composite-handoff-v1',frame_count:3,width:640,height:640,opaque_foreground_pixels:[4300,8800,13200],foreground_centroids:[[200,170],[210,190],[220,220]],source_recipe_sha256:'b'.repeat(64),blender_render_verified:true,moho_import_verified:false}))]];
+ const pack=(rows,request_id=ID)=>zip([...rows,['manifest.json',JSON.stringify({format:'rovor-blender-composite-build-v1',blender:'4.5.14',source_commit:REV,profile:'product_composite_handoff',request_id,inference_used:false,website_publication:false,public_repo_build:true,moho_import_verified:false,files:rows.map(([name,b])=>({name,bytes:b.length,sha256:hash(b)}))})]],{descriptor:true});
+ const outer=pack(files),f=fixture('blender_studio_scene',outer,{profile:'product_composite_handoff'});
+ try{
+  const preview=await terminalPreviewFile(f.db,ID,f.sha);assert(preview);assert.deepEqual(Buffer.from(await preview.arrayBuffer()),sheet);
+  const download=await terminalPackageFile(f.db,ID,f.sha);assert(download);assert.deepEqual(Buffer.from(await download.arrayBuffer()),outer);
+  assert.match(download.headers.get('Content-Disposition'),/product-compositing-handoff/);
+  for(const bad of [pack(files,'c'.repeat(32)),pack(files.map(([n,b])=>[n,n==='pedestal_fg_0001.png'?plate:b])),pack(files.map(([n,b])=>[n,n==='pedestal_fg_0002.png'?files[3][1]:b]))])
+   await assert.rejects(verifyTerminalPreview(bad,{id:ID,operation:'blender_studio_scene',commit:REV,sha:hash(bad),profile:'product_composite_handoff'}));
+ }finally{f.sqlite.close();}
+});
+
+test('product motion validates exact original editable scene, real silent MP4, and byte-range playback',{skip:!ffmpeg},async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'rovor-motion-fixture-'));
+ try{
+  const target=join(dir,'clip.mp4'),r=spawnSync('ffmpeg',['-v','error','-y','-f','lavfi','-i','testsrc2=size=480x480:rate=24','-frames:v','60','-an','-c:v','libx264','-crf','25','-pix_fmt','yuv420p','-movflags','+faststart','-threads','2',target],{encoding:'utf8',timeout:30000});assert.equal(r.status,0,r.stderr);
+  const video=readFileSync(target),chunk=(kind,b)=>{const h=Buffer.alloc(8);h.writeUInt32BE(b.length);h.write(kind,4);const end=Buffer.alloc(4);end.writeUInt32BE(crc32(Buffer.concat([h.subarray(4),b])));return Buffer.concat([h,b,end]);};
+  const hdr=Buffer.alloc(13);hdr.writeUInt32BE(480,0);hdr.writeUInt32BE(480,4);hdr[8]=8;hdr[9]=2;
+  const raw=Buffer.alloc(480*(1+480*3));for(let y=0;y<120;y++)randomBytes(480*3).copy(raw,y*(1+480*3)+1);
+  const png=Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',hdr),chunk('IDAT',deflateSync(raw)),chunk('IEND',Buffer.alloc(0))]);
+  const blend=Buffer.concat([Buffer.from('BLENDER'),randomBytes(15000)]),files=[['rovor-product-motion.blend',blend],['rovor-product-motion-preview.png',png],['rovor-product-motion-silent.mp4',video]];
+  const manifest={format:'rovor-blender-product-motion-v1',blender:'4.5.14',source_commit:REV,profile:'product_motion',request_id:ID,inference_used:false,website_publication:false,public_repo_build:true,media:{width:480,height:480,fps:24,frames:60,duration_ms:2500,codec:'h264',audio:false},first_frame_sha256:'a'.repeat(64),last_frame_sha256:'b'.repeat(64),files:files.map(([name,b])=>({name,bytes:b.length,sha256:hash(b)}))};
+  const outer=zip([...files,['manifest.json',JSON.stringify(manifest)]]),f=fixture('blender_studio_scene',outer,{profile:'product_motion'});
+  try{
+   const preview=await terminalPreviewFile(f.db,ID,f.sha,'bytes=0-127');assert.equal(preview.status,206);assert.equal(preview.headers.get('Content-Type'),'video/mp4');assert.deepEqual(Buffer.from(await preview.arrayBuffer()),video.subarray(0,128));
+   const poster=await terminalPreviewFile(f.db,ID,f.sha,null,true);assert.equal(poster.headers.get('Content-Type'),'image/png');assert.deepEqual(Buffer.from(await poster.arrayBuffer()),png);
+   const {handle}=await import('../integrations/hud-cloud/worker.mjs'),token='r'.repeat(40),path='https://rovor-hud-telemetry.rovordigital.workers.dev/api/hud/tools/terminal-preview/'+ID+'/'+f.sha+'?poster=1';
+   assert.equal((await handle(new Request(path),{DB:f.db,HUD_READER_TOKEN:token})).status,401);const authorized=await handle(new Request(path,{headers:{Authorization:'Bearer '+token}}),{DB:f.db,HUD_READER_TOKEN:token});assert.equal(authorized.status,200);assert.deepEqual(Buffer.from(await authorized.arrayBuffer()),png);
+   const packageFile=await terminalPackageFile(f.db,ID,f.sha);assert.match(packageFile.headers.get('Content-Disposition'),/product-motion/);assert.deepEqual(Buffer.from(await packageFile.arrayBuffer()),outer);
+   const bad=zip([...files,['manifest.json',JSON.stringify({...manifest,media:{...manifest.media,audio:true}})]]);await assert.rejects(verifyTerminalPreview(bad,{id:ID,operation:'blender_studio_scene',commit:REV,sha:hash(bad),profile:'product_motion'}));
+   await assert.rejects(verifyTerminalPreview(outer,{id:ID,operation:'blender_studio_scene',commit:REV,sha:f.sha,profile:'product_pedestal'}));
+  }finally{f.sqlite.close();}
+ }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test('idle cloud saves one distinct playable private portfolio from five exact linked renders and independently accepted copy',{skip:!ffmpeg},async()=>{
+ const {maintainMotionPortfolioEdition,projectMotionEdition,motionEditionFile,projectPortfolioPreview,PORTFOLIO_PROJECT,PORTFOLIO_JOB,PORTFOLIO_TASK}=await import('../integrations/hud-cloud/project-portfolio-preview.mjs');
+ const {listArtifacts}=await import('../integrations/hud-cloud/artifact-library.mjs');const {artifactPage}=await import('../dashboard/command-center/native-v8-9/operator-workspace.mjs');
+ const {projectDeliveryPacket}=await import('../integrations/hud-cloud/project-delivery-packet.mjs');const {verifyProjectPacket}=await import('../tools/rovor-private-live-readback.mjs');const {handle}=await import('../integrations/hud-cloud/worker.mjs');
+ const creative='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1',now=Date.now(),approved=now-10000,sqlite=new DatabaseSync(':memory:');
+ sqlite.exec(readFileSync(join(ROOT,'integrations/hud-cloud/schema.sql'),'utf8'));
+ const db={prepare(sql){const stmt=sqlite.prepare(sql);return{bind(...args){return{async first(){return stmt.get(...args)||null;},async all(){return {results:stmt.all(...args)};},async run(){return {meta:{changes:Number(stmt.run(...args).changes)}};}};}};},async batch(q){sqlite.exec('BEGIN');try{const v=await Promise.all(q.map(x=>x.all()));sqlite.exec('COMMIT');return v;}catch(err){sqlite.exec('ROLLBACK');throw err;}}};
+ const env={DB:db,ROVOR_HUD_RELEASE_SHA:REV,HUD_READER_TOKEN:'r'.repeat(48)};
+ const dir=mkdtempSync(join(tmpdir(),'rovor-edition-test-'));
+ try{
+  sqlite.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(REV,approved,now+3600000);
+  const project=sqlite.prepare("INSERT INTO hud_project_revisions(id,revision,request_id,title,objective,next_action,priority,stage,milestones,updated_at) VALUES(?,1,?,'Private studio project','Create reusable original work','','high','active','[]',?)");
+  project.run(PORTFOLIO_PROJECT,'portfolio-fixture',now-9000);project.run(creative,'creative-fixture',now-9000);
+  const profiles=['orbital','product_pedestal','editorial_tunnel','product_composite_handoff','product_motion'];
+  const copy={headline:'A collection of original studio studies',intro:'These original public-safe concepts explore three-dimensional forms, product presentation and editorial imagery.',closing:'Explore these original concept studies.',entries:profiles.slice(0,4).map((id,i)=>({id,title:'Original concept '+(i+1),caption:'An original designed study exploring material, lighting and spatial composition.',alt:'An original studio composition with abstract geometric forms'}))};
+  const output=JSON.stringify(copy),copySha=hash(output),review='ACCEPT\nExact public-safe copy is useful.',reviewSha=hash(review),reviewer='wr-'+PORTFOLIO_JOB;
+  const job=sqlite.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,actual_model,output,output_sha256,error_code,human_review) VALUES(?,?,?,?,?,'Public fixture',?,?,?,?,?,'needs_review',?,?,?,?,'not_recorded')");
+  job.run(PORTFOLIO_JOB,PORTFOLIO_TASK,'Saul','research','Studio portfolio copy',REV,'v2',now-8000,now-7900,now-7800,'fixture-copy',output,copySha,null);
+  job.run(reviewer,PORTFOLIO_JOB,'Walter','checklist','Independent copy review',REV,copySha,now-7700,now-7600,now-7500,'fixture-review',review,reviewSha,'walter_accepted');
+  sqlite.prepare("INSERT INTO hud_project_objective_assignments(job_id,project_id,project_revision,series_approved_at,objective,task_id,task_revision,source_commit,canonical_job_id,validated_release_sha,queued_at) VALUES(?,?,1,?,'win-qualified-clients',?,'v2',?,?,?,?)").run(PORTFOLIO_JOB,PORTFOLIO_PROJECT,approved,PORTFOLIO_TASK,REV,'gc-fixture-canonical',REV,now-8000);
+  sqlite.prepare('INSERT INTO hud_project_assignment_links VALUES(?,?,?)').run(PORTFOLIO_PROJECT,PORTFOLIO_JOB,now-8000);
+  for(const [id,provider,model,sha,at] of [[PORTFOLIO_JOB,'groq','fixture-copy',copySha,now-7800],[reviewer,'cloudflare-ai','fixture-review',reviewSha,now-7500]]){
+   sqlite.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(id,hash(id),now+1000,provider+'/'+model,provider,model,'fixture',at-30);
+   sqlite.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,?)').run(id,sha,provider,provider+'/'+model,model,10,10,at,'receipt-'+id,0);
+  }
+  sqlite.prepare('INSERT INTO hud_supervisor_reviews VALUES(?,?,?,?,?,?,?,?,?)').run(reviewer,PORTFOLIO_JOB,copySha,null,'groq',PORTFOLIO_PROJECT,1,approved,now-7700);
+  const chunk=(kind,b)=>{const h=Buffer.alloc(8);h.writeUInt32BE(b.length);h.write(kind,4);const end=Buffer.alloc(4);end.writeUInt32BE(crc32(Buffer.concat([h.subarray(4),b])));return Buffer.concat([h,b,end]);};
+  function png(w,h,alphaHeight=null,noise=false){
+   const hdr=Buffer.alloc(13);hdr.writeUInt32BE(w);hdr.writeUInt32BE(h,4);hdr[8]=8;hdr[9]=6;
+   const raw=Buffer.alloc(h*(1+w*4));for(let y=0;y<h;y++)for(let x=0;x<w;x++){const p=y*(1+w*4)+1+x*4;raw[p]=96;raw[p+1]=80;raw[p+2]=64;raw[p+3]=alphaHeight===null?255:x>150&&x<300&&y>150&&y<150+alphaHeight?255:x===150&&y>150&&y<150+alphaHeight?128:0;}
+   if(noise){for(let y=0;y<20;y++)randomBytes(w*4).copy(raw,y*(1+w*4)+1);}
+   return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',hdr),chunk('IDAT',deflateSync(raw)),chunk('IEND',Buffer.alloc(0))]);
+  }
+  const still=png(640,640,null,true),plate=png(640,640),sheet=png(960,640),blend=Buffer.concat([Buffer.from('BLENDER'),randomBytes(15000)]);
+  const target=join(dir,'clip.mp4'),rr=spawnSync('ffmpeg',['-v','error','-y','-f','lavfi','-i','testsrc2=size=480x480:rate=24','-frames:v','60','-an','-c:v','libx264','-crf','25','-pix_fmt','yuv420p','-movflags','+faststart','-threads','2',target],{encoding:'utf8',timeout:30000});assert.equal(rr.status,0,rr.stderr);const video=readFileSync(target),poster=png(480,480,null,true);
+  const refs=[];
+  for(let i=0;i<profiles.length;i++){
+   const profile=profiles[i],id=(i+1).toString(16).repeat(32);let rows,manifest={blender:'4.5.14',source_commit:REV,request_id:id,inference_used:false,website_publication:false,public_repo_build:true};
+   if(i<3){
+    const prefix=['rovor-orbital','rovor-product-pedestal','rovor-editorial-tunnel'][i];rows=[[prefix+(i===0?'-studio':'')+'.blend',blend],[prefix+'-preview.png',still]];manifest={...manifest,format:i===0?'rovor-blender-build-v1':'rovor-blender-build-v2',...(i?{profile}:{}),width:640,height:640};
+   }else if(i===3){
+    rows=[['pedestal_backdrop.png',plate],['pedestal_contact_sheet.png',sheet],['pedestal_composite_preview.png',plate],...[30,60,90].map((v,j)=>['pedestal_fg_000'+(j+1)+'.png',png(640,640,v)]),['README.txt',Buffer.from('Moho import unverified')],['verification.json',Buffer.from(JSON.stringify({format:'rovor-product-composite-handoff-v1',frame_count:3,width:640,height:640,opaque_foreground_pixels:[4300,8800,13200],foreground_centroids:[[200,170],[210,190],[220,220]],source_recipe_sha256:'b'.repeat(64),blender_render_verified:true,moho_import_verified:false}))]];manifest={...manifest,format:'rovor-blender-composite-build-v1',profile,moho_import_verified:false};
+   }else{
+    rows=[['rovor-product-motion.blend',blend],['rovor-product-motion-preview.png',poster],['rovor-product-motion-silent.mp4',video]];
+    manifest={...manifest,format:'rovor-blender-product-motion-v1',profile,media:{width:480,height:480,fps:24,frames:60,duration_ms:2500,codec:'h264',audio:false},first_frame_sha256:'a'.repeat(64),last_frame_sha256:'b'.repeat(64)};
+   }
+   manifest.files=rows.map(([name,b])=>({name,bytes:b.length,sha256:hash(b)}));const outer=zip([...rows,['manifest.json',JSON.stringify(manifest)]]),sha=hash(outer);
+   sqlite.prepare("INSERT INTO hud_public_terminal_tasks_v4(id,operation,state,created_at,updated_at,run_id,commit_sha,artifact_id,artifact_bytes,artifact_digest,artifact_expires_at) VALUES(?,'blender_studio_scene','dispatching',?,?,?,?,?,?,?,?)").run(id,now-1000,now-500,100+i,REV,200+i,outer.length,'sha256:'+sha,now+1000000);
+   if(i===1||i===2)sqlite.prepare('INSERT INTO hud_blender_scene_profiles VALUES(?,?)').run(id,profile);
+   if(i===3)sqlite.prepare('INSERT INTO hud_blender_composite_profiles VALUES(?)').run(id);if(i===4)sqlite.prepare('INSERT INTO hud_blender_motion_profiles VALUES(?)').run(id);
+   sqlite.prepare("UPDATE hud_public_terminal_tasks_v4 SET state='complete' WHERE id=?").run(id);
+   sqlite.prepare("INSERT INTO hud_public_terminal_archives_v4(task_id,artifact_id,sha256,bytes,attempts,next_at,state,saved_at,content_b64) VALUES(?,?,?,?,1,?,'saved',?,?)").run(id,200+i,sha,outer.length,now-500,now-400,outer.toString('base64'));
+   sqlite.prepare('INSERT INTO hud_project_terminal_links_v4 VALUES(?,?,?,?,?)').run(creative,id,sha,1,now-300);refs.push({id,sha256:sha,bytes:outer.length});
+  }
+  // STOP blocks creation. Even with exact sources, only already-approved
+  // business scope may assemble the private file.
+  sqlite.prepare('UPDATE hud_cloud_workforce_control SET enabled=0 WHERE id=1').run();assert.equal((await maintainMotionPortfolioEdition(env,now)).saved,false);
+  sqlite.prepare('UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1').run();
+  const old=await projectPortfolioPreview(db,PORTFOLIO_PROJECT,copySha,now),stillHTML=await old.text();assert(!stillHTML.includes('data:video/mp4'));
+  const result=await maintainMotionPortfolioEdition(env,now);assert.deepEqual(result,{state:'saved',saved:true});
+  const meta=await projectMotionEdition(db,PORTFOLIO_PROJECT);assert(meta&&meta.inference_used===false);assert.equal(meta.source_refs.length,5);assert.equal(meta.copy_sha256,copySha);assert.equal(meta.review_sha256,reviewSha);
+  assert.equal((await maintainMotionPortfolioEdition(env,now+1000)).state,'already_saved');assert.equal(sqlite.prepare('SELECT count(*) n FROM hud_hosted_workforce_usage').get().n,2);
+  const page=await motionEditionFile(db,PORTFOLIO_PROJECT,meta.id,meta.sha256),html=await page.text();assert.equal(hash(html),meta.sha256);assert.match(page.headers.get('Content-Security-Policy'),/media-src data:/);assert.equal(Buffer.from(html.match(/data:video\/mp4;base64,([A-Za-z0-9+/]+=*)/)[1],'base64').compare(video),0);assert(!/<script|<form|https?:\/\//i.test(html));
+  assert.equal(await (await projectPortfolioPreview(db,PORTFOLIO_PROJECT,copySha,now+1000)).text(),stillHTML,'old exact preview unchanged');
+  const uri='https://rovor-hud-telemetry.rovordigital.workers.dev'+meta.href+'?download=1';assert.equal((await handle(new Request(uri),env,now+1000)).status,401);
+  const downloaded=await handle(new Request(uri,{headers:{Cookie:'rovor_hud_reader='+'r'.repeat(48)}}),env,now+1000);assert.equal(downloaded.status,200);assert.equal(downloaded.headers.get('X-ROVOR-Artifact-SHA256'),meta.sha256);assert.match(downloaded.headers.get('Content-Disposition'),/motion-portfolio\.html/);assert.equal(await downloaded.text(),html);
+  assert.equal((await motionEditionFile(db,creative,meta.id,meta.sha256)).status,400);
+  const indexed=await listArtifacts(db,new URLSearchParams({q:'motion portfolio',view:'ready'}),now+1000);assert.equal(indexed.status,200);assert.equal(indexed.body.items.length,1);const projected=artifactPage(indexed.body,'motion portfolio',now+1000,'ready').files[0];assert.equal(projected.href,meta.href+'?download=1');
+  const packet=await projectDeliveryPacket(db,PORTFOLIO_PROJECT,1,now+1000,false,true);assert.equal(packet.status,200);const packetBytes=Buffer.from(await packet.arrayBuffer());const detail={project:{id:PORTFOLIO_PROJECT,revision:1},assignments:[{id:PORTFOLIO_JOB,output_sha256:copySha,state:'needs_review'}],terminal_files:refs,motion_portfolio:meta};
+  assert.equal(verifyProjectPacket(packetBytes,detail).motion_portfolio_verified,true);
+  assert.throws(()=>sqlite.prepare("UPDATE hud_project_motion_portfolio_editions SET html='' WHERE id=?").run(meta.id),/motion_edition_immutable/);
+ }finally{sqlite.close();rmSync(dir,{recursive:true,force:true});}
 });

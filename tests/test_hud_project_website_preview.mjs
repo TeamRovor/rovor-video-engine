@@ -1,4 +1,4 @@
-import {mountProjectTerminalFiles} from '../dashboard/command-center/native-v8-9/project-terminal-files.mjs';
+import {mountProjectTerminalFiles,mountProjectLayout,markProjectSelection,focusProjectHeading,projectFileTitle} from '../dashboard/command-center/native-v8-9/project-terminal-files.mjs';
 import {SOCIAL_CONTENT_COPY_JOB,SOCIAL_CONTENT_COPY_TASK,projectSocialContentPreviewReference} from '../integrations/hud-cloud/project-website-preview.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -142,7 +142,7 @@ test('direct generated project file card opens verified Social & content HTML an
  view.load([],null,[],{job_id:id,sha256:digest,href});
  assert.equal(view.box.hidden,false);
  const card=view.box.children[1].children[0],actions=card.children.at(-1).children;
- assert.equal(card.children[0].text,'Social & content service page');assert.equal(actions[0].href,href);
+ assert.equal(card.children[0].children[1].children[0].text,'Social & content service page');assert.equal(actions[0].href,href);
  assert.equal(actions[0].target,'_blank');assert.equal(actions[1].href,href);assert.equal(actions[1].download,'rovor-social-content.html');
 });
 
@@ -175,8 +175,84 @@ test('project card shows an actual review reason without treating it as publicat
  view.load([],null,[],ref);
  let card=view.box.children[1].children[0];
  assert(card.children.some(x=>x.text==='Independent copy review: accepted (not publication approval)'));
- assert(card.children.some(x=>x.text==='The offer is clear.'));
+ assert(!card.children.some(x=>x.text==='The offer is clear.'));const review=card.children.find(x=>x.tag==='details');assert.equal(review.children[0].text,'Internal review details');assert.equal(review.children[1].text,'The offer is clear.');
  ref.independent_review.verified=false;view.load([],null,[],ref);card=view.box.children[1].children[0];
  assert(card.children.some(x=>x.text==='Independent copy review not verified'));
- assert(!card.children.some(x=>x.text==='The offer is clear.'));
+ assert(!card.children.some(x=>x.text==='The offer is clear.'));assert(!card.children.some(x=>x.tag==='details'));
+});
+
+test('original portfolio accepts just the fixed four studies and renders inert image-only editable HTML',async()=>{
+ const {parsePortfolioCopy,renderPortfolio,PORTFOLIO_JOB}=await import('../integrations/hud-cloud/project-portfolio-preview.mjs');
+ const p={headline:'Original studio studies for creative production',intro:'Explore an original collection of product design, visual environments and layered compositing studies developed as internal creative production experiments, not client work.',closing:'Discuss a creative project',entries:[
+  {id:'orbital',title:'Orbital forms',caption:'Brushed titanium and ice cyan shapes frame a porcelain core against a dark studio base.',alt:'Metal rings and a porcelain sphere above a dark circular stage.'},
+  {id:'product_pedestal',title:'Warm product study',caption:'A limestone and ivory stage supports an unbranded product proxy with champagne metal accents.',alt:'Graphite cylinder on a warm architectural product pedestal.'},
+  {id:'editorial_tunnel',title:'Editorial tunnel',caption:'Petrol architectural frames and subtle amber edges establish a quiet central product stage.',alt:'Repeated deep blue green frames with narrow warm lights.'},
+  {id:'product_composite_handoff',title:'Compositing study',caption:'Three numbered transparent foreground poses demonstrate product motion against a fixed original stage; Moho import is not verified.',alt:'Three product positions shown on light and dark backgrounds.'}
+ ]};
+ assert.deepEqual(parsePortfolioCopy(JSON.stringify(p)),p);
+ for(const bad of [{...p,headline:'<script>alert(1)</script>'},{...p,entries:p.entries.slice(0,3)},{...p,entries:p.entries.map((x,i)=>i===3?{...x,caption:'Moho rendering was successfully executed for client delivery.'}:x)},{...p,closing:'https://example.com'}])assert.equal(parsePortfolioCopy(JSON.stringify(bad)),null);
+ const imgs=Array(4).fill('data:image/png;base64,iVBORw0KGgo=');
+ const html=renderPortfolio(p,imgs);
+ assert.equal((html.match(/<img /g)||[]).length,4);assert(html.includes('Original studio studies, not client work'));assert(html.includes('Moho import unverified'));
+ assert(!/<script|<form|https?:\/\//i.test(html));assert.throws(()=>renderPortfolio(p,['https://example.com',...imgs.slice(1)]));
+ const {artifactPage}=await import('../dashboard/command-center/native-v8-9/operator-workspace.mjs');
+ const digest='a'.repeat(64),href='/api/hud/projects/website-preview/'+project+'/'+PORTFOLIO_JOB+'/'+digest;
+ const data={source:'private_d1_artifact_index',query:'',observed_at:now,items:[{id:PORTFOLIO_JOB,title:'Portfolio copy',employee:'Saul',finished_at:now-1,bytes:1000,output_sha256:digest,human_review:'not_recorded',portfolio_preview:href}],next:null};
+ const item=artifactPage(data,'',now)?.files[0];assert(item?.portfolio);assert.equal(item.previewHref,href);assert.equal(item.href,href+'?download=1');
+ assert.equal(artifactPage({...data,items:[{...data.items[0],portfolio_preview:'https://example.com'}]},'',now),null);
+});
+
+test('project navigation preserves the real project editor and puts selected details into view on phones',()=>{
+ const make=(_doc,tag,css,text='')=>({tag,css,text,children:[],append(...x){this.children.push(...x)},prepend(...x){this.children.unshift(...x)}});
+ const projectA={dataset:{projectId:'a'},setAttribute(name,value){this[name]=value}},projectB={dataset:{projectId:'b'},setAttribute(name,value){this[name]=value}};
+ const rows=make(null,'div','rows'),editor=make(null,'section','editor');
+ rows.querySelectorAll=()=>[projectA,projectB];
+ const original=make(null,'h3','','Creative Production');editor.append(original);
+ const view=mountProjectLayout({},make,rows,editor);
+ assert.equal(view.children[0],rows);assert.equal(view.children[1],editor);
+ assert.equal(editor.children[0].text,'‹ All projects');assert.equal(editor.children[1],original);
+ markProjectSelection(rows,'b');assert.equal(projectA['aria-current'],'false');assert.equal(projectB['aria-current'],'true');
+ let scrolls=0,focuses=0;const heading={setAttribute(name,value){this[name]=value},focus(){focuses++},scrollIntoView(){scrolls++}};
+ focusProjectHeading(heading,{innerWidth:390});assert.equal(scrolls,1);assert.equal(focuses,1);
+ focusProjectHeading(heading,{innerWidth:1440});assert.equal(scrolls,1);assert.equal(focuses,2);
+ assert.equal(projectFileTitle('Create the editable video revision tracker'),'Video revision tracker');
+ assert.equal(projectFileTitle('Walter: next operational file after Create the tracker'),'Saved operational worksheet');
+});
+test('private project media uses a lazy local thumbnail only for exact verified source links',()=>{
+ const make=(_doc,tag,css,text='')=>({tag,css,text,children:[],append(...x){this.children.push(...x)},replaceChildren(...x){this.children=x}});
+ const linked=(_doc,text,href,css)=>({...make(null,'a',css,text),href});
+ const view=mountProjectTerminalFiles({doc:{},make,linked});
+ const id='f'.repeat(32),sha='e'.repeat(64),href='/api/hud/tools/terminal-file/'+id+'/'+sha,preview='/api/hud/tools/terminal-preview/'+id+'/'+sha;
+ view.load([{id,sha256:sha,href,preview:'https://foreign.example',operation:'blender_studio_scene',profile:'product_pedestal',bytes:100}]);
+ assert.equal(view.box.hidden,true);
+ view.load([{id,sha256:sha,href,preview,operation:'blender_studio_scene',profile:'product_pedestal',bytes:100}]);
+ assert.equal(view.box.hidden,false);
+ const media=view.box.children[3],card=media.children[0],img=card.children.find(x=>x.tag==='img');
+ assert.equal(img.src,preview);assert.equal(img.loading,'lazy');assert.equal(img.alt,'');assert.equal(img.decoding,'async');
+ img.onerror();assert.equal(img.hidden,true);assert.equal(card.children.find(x=>x.css==='rw-actions').children[0].href,preview);
+});
+
+test('reviewed business document card offers actual editable file and denies mismatched references',()=>{
+ const make=(_doc,tag,css,text='')=>({tag,css,text,children:[],append(...x){this.children.push(...x)},replaceChildren(...x){this.children=x},addEventListener(){}});
+ const linked=(_doc,text,href,css)=>({...make(null,'a',css,text),href});
+ const view=mountProjectTerminalFiles({doc:{},make,linked});
+ const id='gc-biz-client-operations-intake-correction-v1',sha256='a'.repeat(64),href='/api/hud/workforce/artifact/'+id+'/'+sha256+'/reviewed-docx';
+ const file={id,sha256,href,title:'Client intake and quote instructions',verified:true};
+ view.load([],null,[],null,[],1,null,[],null,[{...file,href:'https://foreign.example'}]);
+ assert.equal(view.box.children[1].children.length,0);
+ view.load([],null,[],null,[],1,null,[],null,[{...file,verified:false}]);assert.equal(view.box.children[1].children.length,0);
+ view.load([],null,[],null,[],1,null,[],null,[file]);const card=view.box.children[1].children[0];
+ assert.equal(card.children[0].children[1].children[0].text,file.title);assert.match(card.children[0].children[1].children[1].text,/Reviewed by Walter/);assert.equal(card.children[1].href,href);assert.equal(card.children[1].download,'');
+});
+
+test('creative worksheet cards link exact spreadsheet files and distinguish reviewed output from validated templates',()=>{
+ const make=(_doc,tag,css,text='')=>({tag,css,text,children:[],append(...x){this.children.push(...x)},replaceChildren(...x){this.children=x},addEventListener(){}});
+ const linked=(_doc,text,href,css)=>({...make(null,'a',css,text),href});
+ const view=mountProjectTerminalFiles({doc:{},make,linked}),id='gc-objective-'+'b'.repeat(40),sha256='a'.repeat(64),href='/api/hud/projects/creative-worksheet/'+id+'/'+sha256;
+ const file={id,task_id:'rovor-creative-moho-rig-handoff-20261228',title:'Moho rig & timing handoff',sha256,href,bytes:250,project_revision:2,mode:'reviewed_csv'};
+ const load=files=>view.load([],null,[],null,[],2,null,[],null,[],null,files);
+ for(const bad of [{...file,href:'https://foreign.example'},{...file,project_revision:1},{...file,title:'Untrusted title'}]){load([bad]);assert.equal(view.box.children[1].children.length,0);}
+ load([file]);let card=view.box.children[1].children[0];
+ assert.equal(card.children[0].children[1].children[0].text,file.title);assert.match(card.children[0].children[1].children[1].text,/Reviewed by Walter/);assert.equal(card.children[1].href,href);
+ load([{...file,mode:'validated_blank_template'}]);card=view.box.children[1].children[0];assert.match(card.children[0].children[1].children[1].text,/Validated blank worksheet/);assert.doesNotMatch(card.children[0].children[1].children[1].text,/Reviewed by Walter/);
 });

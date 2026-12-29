@@ -1,0 +1,38 @@
+name: ROVOR public website edit
+on:
+  pull_request:
+    paths:
+      - website/public/index.html
+      - integrations/hud-cloud/website-source-tools.mjs
+      - tests/test_rovor_website_source.mjs
+      - .github/workflows/rovor-public-website-source.yml
+permissions:
+  contents: read
+jobs:
+  website-source:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify existing public site scope
+        run: node --test tests/test_rovor_website_source.mjs
+      - name: Verify employee root edit against immutable base
+        if: startsWith(github.head_ref, 'rovor/patch-')
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -eu
+          test "$(git diff --name-only "$BASE" "$HEAD")" = website/public/index.html
+          git show "$BASE:website/public/index.html" > "$RUNNER_TEMP/rovor-root-before.html"
+          git show "$HEAD:website/public/index.html" > "$RUNNER_TEMP/rovor-root-after.html"
+          node --input-type=module - "$RUNNER_TEMP/rovor-root-before.html" "$RUNNER_TEMP/rovor-root-after.html" <<'JS'
+          import {readFileSync} from 'node:fs';
+          import {verifyWebsiteRootDelta} from './integrations/hud-cloud/website-source-tools.mjs';
+          if(!verifyWebsiteRootDelta(readFileSync(process.argv[2],'utf8'),readFileSync(process.argv[3],'utf8')))process.exit(1);
+          JS

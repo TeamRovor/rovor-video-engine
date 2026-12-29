@@ -62,7 +62,7 @@ function paragraphs(text){
  }).join('');
 }
 const err=(status,error)=>({status,body:{error}});
-export async function artifactDocx(row,id,expected){
+export async function artifactDocx(row,id,expected,presentation=null){
  if(!ID.test(id)||!SHA.test(expected))return err(400,'invalid_artifact_reference');
  if(row?.id!==id||row.state!=='needs_review'||row.output_sha256!==expected||
   typeof row.output!=='string'||!row.output.trim()||row.output.length>30000)return err(409,'saved_artifact_unavailable_or_changed');
@@ -70,20 +70,22 @@ export async function artifactDocx(row,id,expected){
  if(raw.byteLength>120000)return err(409,'saved_artifact_too_large');
  const actual=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',raw)),b=>b.toString(16).padStart(2,'0')).join('');
  if(actual!==expected)return err(409,'saved_artifact_digest_mismatch');
- const title=typeof row.title==='string'&&row.title.trim()?row.title.slice(0,180):'Employee deliverable';
+ const reviewed=presentation?.id===id&&presentation?.sha256===actual&&presentation?.verified===true&&typeof presentation.title==='string'&&presentation.title.length<=180;
+ const title=reviewed?presentation.title:typeof row.title==='string'&&row.title.trim()?row.title.slice(0,180):'Employee deliverable';
  const employee=typeof row.employee==='string'?row.employee.slice(0,50):'Not recorded';
  const finished=Number.isSafeInteger(row.finished_at)&&row.finished_at>0&&row.finished_at<=8640000000000000?new Date(row.finished_at).toISOString():'Not recorded';
  const verdict=({passed:'Kept',failed:'Rejected',not_recorded:'Not reviewed'})[row.human_review]||'Not recorded';
  const body=para('ROVOR DIGITAL  /  PRIVATE WORK PRODUCT','Brand')+para(title,'Title')+
   para('Prepared by: '+employee+'  |  Saved: '+finished,'Meta')+
-  para('Job receipt: '+id+'  |  Review: '+verdict,'Meta')+
+  (reviewed?para('Independently reviewed by Walter · Private working copy','Meta')+para('Use this editable document after confirming the project-specific details. This is an internal review, not client approval or publication authorization.','Note'):para('Job receipt: '+id+'  |  Review: '+verdict,'Meta')+
   para('Source output SHA-256: '+actual,'Meta')+
-  para('Presentation copy of the saved AI-generated result. The source digest verifies the saved text, not the truth of its claims. The exact text remains available separately.','Note')+
+  para('Presentation copy of the saved AI-generated result. The source digest verifies the saved text, not the truth of its claims. The exact text remains available separately.','Note'))+
   paragraphs(row.output);
  const document=xmlHeader+'<w:document xmlns:w="'+w+'"><w:body>'+body+
   '<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1100" w:right="1100" w:bottom="1100" w:left="1100" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>';
  const bytes=zip([['[Content_Types].xml',ct],['_rels/.rels',rel],['word/document.xml',document],['word/styles.xml',styles],['word/_rels/document.xml.rels',stylesRel]]);
- return new Response(bytes,{headers:{'Content-Type':type,'Content-Disposition':'attachment; filename="rovor-'+id+'.docx"',
+ const filename=reviewed?'ROVOR-'+title.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')+'.docx':'rovor-'+id+'.docx';
+ return new Response(bytes,{headers:{'Content-Type':type,'Content-Disposition':'attachment; filename="'+filename+'"',
   'X-ROVOR-Output-SHA256':actual,'Cache-Control':'private, no-store','Vary':'Authorization, Cookie',
   'X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; sandbox",
   'Cross-Origin-Resource-Policy':'same-origin','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer',

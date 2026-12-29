@@ -1,11 +1,50 @@
+export function mountPremiumChatStyle(doc){if(!doc?.head||doc.getElementById('rovor-premium-execution-style'))return;const style=doc.createElement('style');style.id='rovor-premium-execution-style';style.textContent="\n/* Ask ROVOR: unified glass chat, real execution stages, no decorative telemetry. */\nbody.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] #rvc-log{background:radial-gradient(ellipse at 48% 0,#1b33452c,transparent 62%),#090e17!important}\nbody.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] header{background:linear-gradient(110deg,#162432,#101925)!important;border-bottom:1px solid #a5d8fa25!important}\nbody.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] form{background:linear-gradient(130deg,#1b2a3b,#111d2b)!important;border:1px solid #afd8fc38!important;box-shadow:0 5px 26px #0005,inset 0 1px #fff0ff0c!important}\nbody.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] .rvc-user .rvc-message-body{background:linear-gradient(145deg,#29445d,#1b3045)!important}\n@media(min-width:881px){body.rw-active .rw[data-rw-view=ai] #rvc.rw-chat-focused[data-workspace=true]{border:1px solid #93c5ed25!important;border-radius:22px!important;overflow:hidden;box-shadow:0 22px 60px #0004!important}}\n#rvc .ask-step{display:grid;gap:12px;padding:15px;margin:6px 0 12px;border:1px solid #a5d8fa32;border-radius:18px;background:linear-gradient(135deg,#182d40,#101b2a);color:#eff7ff}\n#rvc .ask-step-head{display:flex;align-items:center;gap:12px}\n#rvc .ask-step-head>svg{width:34px;height:34px;flex:none;padding:7px;border:1px solid #9cd8ff48;border-radius:11px;background:#a4d7ff12;color:#b3dfff}\n#rvc .ask-step-copy,#rvc .ask-stage-copy{display:grid;gap:3px;min-width:0}\n#rvc .ask-step-copy small{font-size:10px;letter-spacing:.12em;color:#a8c4d8}\n#rvc .ask-stage-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;list-style:none;padding:0;margin:0}\n#rvc .ask-stage{display:flex;align-items:center;gap:6px;padding:8px;border-radius:11px;background:#ffffff08;color:#c1cdd8;min-width:0}\n#rvc .ask-stage>svg{width:19px;height:19px;flex:none}\n#rvc .ask-stage strong{font-size:12px;overflow-wrap:anywhere}#rvc .ask-stage small{font-size:10px;color:#b6c8d8}\n#rvc .ask-stage[data-state=done]{color:#9ae6cc}#rvc .ask-stage[data-state=active]{background:#70b9ee24;color:#d6efff;outline:1px solid #a5d8fa44}\n@media(max-width:560px){#rvc .ask-stage-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}\n";doc.head.append(style);}
+function stageEl(doc,tag,cls,text){const e=doc.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e;}
+function stageIcon(doc,path){const svg=doc.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');svg.setAttribute('fill','none');svg.setAttribute('stroke','currentColor');svg.setAttribute('stroke-width','1.8');svg.setAttribute('stroke-linecap','round');svg.setAttribute('stroke-linejoin','round');const p=doc.createElementNS(svg.namespaceURI,'path');p.setAttribute('d',path);svg.append(p);return svg;}
+// Status stages are derived from real dispatch/execution receipts, not timers.
+export function ownerExecutionStages(phase){
+ const current={dispatching:0,submitted:1,running:2,verifying:3,complete:4}[phase];
+ if(!Number.isInteger(current))return [];
+ return ['Request','Assign','Create','Verify & deliver'].map((title,index)=>({title,state:index<current?'done':index===current?'active':'waiting'}));
+}
+export function mountExecutionStages(doc,phase){
+ const stages=ownerExecutionStages(phase);if(!stages.length)return null;
+ const grid=stageEl(doc,'ol','ask-stage-grid');grid.style.cssText='display:grid!important;grid-template-columns:repeat(auto-fit,minmax(min(100%,126px),1fr));min-width:0;width:100%;max-width:100%;align-items:stretch';const paths=['M4 4h16v12H9l-5 4z','M12 3v6m-7 4h14M5 13v6h4m10-6v6h-4M12 9v10','M4 20l4-1L21 6l-3-3L5 16z M14 7l3 3','M5 12l5 5L20 7'];
+ stages.forEach(({title,state},n)=>{const li=stageEl(doc,'li','ask-stage'),caption=stageEl(doc,'span','ask-stage-copy');li.dataset.state=state;if(state==='active')li.setAttribute('aria-current','step');caption.append(stageEl(doc,'strong','',title),stageEl(doc,'small','',state==='done'?'Complete':state==='active'?'In progress':'Waiting'));li.append(stageIcon(doc,state==='done'?'M5 12l5 5L20 7':paths[n]),caption);grid.append(li);});return grid;
+}
+export function renderOwnerExecutionStep(node,phase,kind){
+  const doc=node.ownerDocument;
+  const title={html:'Website',csv:'Spreadsheet',svg:'Artwork'}[kind]||'File';
+  const steps={
+   dispatching:['Sending request','M3 11L21 3l-7 18-3-8z M11 13L21 3'],
+   submitted:[title+' queued','M5 3h14M5 21h14M7 3v5l10 8v5M17 3v5L7 16v5'],
+   running:['Creating '+title.toLowerCase(),'M4 20l4-1L21 6l-3-3L5 16z M14 7l3 3'],
+   complete:[title+' ready','M3 12l6 6L21 6'],
+   inspected:['Website check complete','M12 2l8 3v7q0 6-8 10-8-4-8-10V5z M8 11l3 3 5-5'],
+   uncertain:['Awaiting confirmation','M3 5v6h6 M3 11a9 9 0 1 1 2 7'],
+   failed:['Could not finish','M12 4v10 M12 18v2'],
+   expired:['Download expired','M12 4v10 M12 18v2']
+  };
+  if(!Object.hasOwn(steps,phase))return;
+  const [label,path]=steps[phase],step=stageEl(doc,'div','ask-step'),head=stageEl(doc,'div','ask-step-head'),copy=stageEl(doc,'div','ask-step-copy');step.style.cssText='display:grid!important;grid-template-columns:minmax(0,1fr);align-items:stretch;width:100%;box-sizing:border-box';
+  step.dataset.phase=phase;step.setAttribute('role','status');
+  copy.append(stageEl(doc,'small','','ROVOR EXECUTION'),stageEl(doc,'strong','',label));head.append(stageIcon(doc,path),copy);step.append(head);
+  const grid=kind&&mountExecutionStages(doc,phase);if(grid)step.append(grid);node.prepend(step);
+ }
 // A broad command is real project work, not a cosmetic HUD-only scan.
 // Explicit engineering repair prompts retain the existing source workflow.
 const SOURCE=/\b(?:hud|github|repository|source code|interface)\b/i;
 export async function runAutonomyCommand(text,fetcher=fetch){
  const source=SOURCE.test(text),options={method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'}};
- const ready=await fetcher('/api/hud/chat/ready',{...options,body:'{}',signal:AbortSignal.timeout(8000)});
- if(!ready.ok)return {error:'Use your existing signed-in HUD access.'};
- const r=await fetcher('/api/hud/chat/evolve',{...options,cache:'no-store',body:JSON.stringify({confirm:source?'continue_public_hud_improvements_v1':'continue_public_business_work_v1'}),signal:AbortSignal.timeout(30000)}),d=await r.json();
+ const submit=()=>fetcher('/api/hud/chat/evolve',{...options,cache:'no-store',body:JSON.stringify({confirm:source?'continue_public_hud_improvements_v1':'continue_public_business_work_v1'}),signal:AbortSignal.timeout(30000)});
+ let r=await submit(),d=await r.json();
+ // Existing signed-in chat sessions need one request. Only a definitive
+ // missing-session rejection occurs before execution and permits renewal.
+ if(r.status===403&&d.error==='chat_session_required'){
+  const ready=await fetcher('/api/hud/chat/ready',{...options,body:'{"workspace_action":true}',signal:AbortSignal.timeout(8000)});
+  if(!ready.ok||(await ready.json()).workspace_ready!==true)return {error:'I couldn’t verify your workspace session.'};
+  r=await submit();d=await r.json();
+ }
  if(!r.ok)return {error:d.error==='workforce_stopped'?'STOP is active. Type Start workforce to resume authorized work.':d.error==='standing_authorization_inactive'?'The recurring work window is inactive.':'Autonomous work was not confirmed. Your instruction is preserved.'};
  if(d.inference_started!==false||d.mac_required!==false)throw Error('autonomy_unconfirmed');
  if(source){
@@ -14,11 +53,300 @@ export async function runAutonomyCommand(text,fetcher=fetch){
   return {source:true,text:messages[d.state],job:d.job_id,queued:d.state==='queued'};
  }
  const known=n=>n===null||Number.isSafeInteger(n)&&n>=0&&n<=100;
- const diagnosticNames={system_project_unconfirmed:'system project',client_operations_unconfirmed:'client delivery project',client_operations_authorization_unconfirmed:'client project authorization',client_operations_lookup_unconfirmed:'client project lookup',client_operations_candidate_unconfirmed:'client result selection',client_operations_artifact_read_unconfirmed:'client result read',client_operations_artifact_digest_unconfirmed:'client result verification',client_operations_prepare_unconfirmed:'client project preparation',client_operations_batch_unconfirmed:'client project write',client_operations_readback_unconfirmed:'client project readback',client_operations_link_unconfirmed:'client result linkage',client_operations_next_unconfirmed:'client delivery assignment',initial_business_unconfirmed:'initial business assignment',quality_review_unconfirmed:'quality review',next_business_unconfirmed:'next project assignment',website_repair_unconfirmed:'website repair',research_next_unconfirmed:'research',project_status_unconfirmed:'project status',project_results_unconfirmed:'project results',review_status_unconfirmed:'review status',terminal_status_unconfirmed:'terminal status'};
+ const diagnosticNames={supervisor_review_unconfirmed:'internal supervisor review',template_recovery_unconfirmed:'recovered file validation',motion_portfolio_unconfirmed:'motion portfolio assembly',project_actions_unconfirmed:'private file checks',objective_replenishment_unconfirmed:'project queue',website_quality_unconfirmed:'website review',system_project_unconfirmed:'system project',client_operations_unconfirmed:'client delivery project',client_operations_authorization_unconfirmed:'client project authorization',client_operations_lookup_unconfirmed:'client project lookup',client_operations_candidate_unconfirmed:'client result selection',client_operations_artifact_read_unconfirmed:'client result read',client_operations_artifact_digest_unconfirmed:'client result verification',client_operations_prepare_unconfirmed:'client project preparation',client_operations_batch_unconfirmed:'client project write',client_operations_readback_unconfirmed:'client project readback',client_operations_link_unconfirmed:'client result linkage',client_operations_next_unconfirmed:'client delivery assignment',initial_business_unconfirmed:'initial business assignment',quality_review_unconfirmed:'quality review',next_business_unconfirmed:'next project assignment',website_repair_unconfirmed:'website repair',research_next_unconfirmed:'research',project_status_unconfirmed:'project status',project_results_unconfirmed:'project results',review_status_unconfirmed:'review status',terminal_status_unconfirmed:'terminal status'};
  const errors=d.stage_errors??[];
- if(d.source!=='authorized_business_autonomy'||typeof d.project_present!=='boolean'&&d.project_present!==null||!['queued','already_working','project_created','waiting','no_current_project','partial','waiting_capacity'].includes(d.state)||![d.active_jobs,d.active_terminal,d.saved_project_results].every(known)||!Array.isArray(errors)||errors.length>12||errors.some(e=>!Object.hasOwn(diagnosticNames,e)))throw Error('business_autonomy_unconfirmed');
+ if(d.source!=='authorized_business_autonomy'||typeof d.project_present!=='boolean'&&d.project_present!==null||!['queued','already_working','project_created','waiting','no_current_project','partial','waiting_capacity'].includes(d.state)||![d.active_jobs,d.active_terminal,d.saved_project_results].every(known)||!Array.isArray(errors)||errors.length>16||errors.some(e=>!Object.hasOwn(diagnosticNames,e)))throw Error('business_autonomy_unconfirmed');
  const labels={queued:'A real project assignment or independent review is queued. The VPS will execute it without another instruction.',already_working:'The workforce is already doing real project or terminal work. No duplicate assignment was created.',project_created:'The actual private project has been created from verified work.',waiting:'The current project has no additional ready task at this moment; the existing authorized workforce continues.',no_current_project:'No current verified business project is available yet; no placeholder task was fabricated.',partial:'Some business steps could not be confirmed; other authorized steps continued.',waiting_capacity:'The next client delivery assignment is saved in the queue. The existing rolling inference allowance is full; no inference has started. The VPS will dispatch it when capacity and a verified free route are available.'};
  const amount=(n,singular,plural)=>n===null?plural+' unknown':n+' '+(n===1?singular:plural);
- const brief=d.state==='already_working'?'The workforce is already working.':d.state==='waiting_capacity'?'The next assignment is queued. It will start when the free inference allowance resets.':d.state==='queued'?'The next assignment is queued for the workforce.':d.state==='project_created'?'The project is saved.':d.state==='waiting'?'No additional assignment is ready yet.':d.state==='partial'?'Some work went ahead, but a few steps could not be verified.':'No verified business project is ready yet.';
- return {source:false,brief:brief+(d.client_operations_state==='complete'?' The client intake and delivery packet are saved.':d.client_operations_state==='milestone_completed'?' A project milestone was saved.':''),text:labels[d.state]+' '+amount(d.saved_project_results,'verified project result saved','verified project results saved')+'; '+(d.state==='waiting_capacity'&&known(d.queued_project_jobs)&&known(d.in_flight_project_jobs)?amount(d.queued_project_jobs,'queued project job','queued project jobs')+' and '+amount(d.in_flight_project_jobs,'running or uncertain project job','running or uncertain project jobs'):amount(d.active_jobs,'active job','active jobs'))+', '+amount(d.active_terminal,'active terminal task','active terminal tasks')+'.'+(d.operations_project_present===true?' Client Delivery Operations is available in Projects.':'')+(d.client_operations_adoption==='artifact_unverified'?' The saved client result could not be verified against its digest.':'')+(d.client_operations_adoption==='not_created'?' The client project admission did not produce a saved record.':'')+(d.client_operations_state==='milestone_completed'?' A verified client delivery milestone was saved.':d.client_operations_state==='complete'?' The intake and delivery packet are saved.':d.client_operations_state==='result_needs_completion'?' A client delivery draft needs completeness work before the next step.':'')+(errors.length?' Unconfirmed: '+errors.map(e=>diagnosticNames[e]).join(', ')+'.':''),links:d.project_present?[{label:'Projects',href:'/#workspace=projects'}]:[],queued:d.state==='queued'||d.state==='waiting_capacity'};
+ const providerLimited=d.throughput?.provider_limited===true;
+ const brief=d.state==='already_working'?'The workforce is already working.':d.state==='waiting_capacity'?(providerLimited?'The next assignment is queued. It will start when a verified free provider is available.':'The next assignment is queued. It will start when the free inference allowance resets.'):d.state==='queued'?'The next assignment is queued for the workforce.':d.state==='project_created'?'The project is saved.':d.state==='waiting'?'No additional assignment is ready yet.':d.state==='partial'?'Some work went ahead, but a few steps could not be verified.':'No verified business project is ready yet.';
+ const links=d.project_present?[{label:'Projects',href:'/#workspace=projects'}]:[];
+ const actions=Array.isArray(d.project_actions)?d.project_actions.slice(0,4):[];
+ const page=actions.find(a=>a?.action==='services'&&a.state==='verified');
+ if(/^\/api\/hud\/projects\/website-preview\/a8c81b20-2dd6-4cf6-a839-881339d22901\/gc-biz-client-website-copy-(?:v1|schema-v1)\/[a-f0-9]{64}$/.test(page?.preview||'')){
+  links.unshift({label:'Open website preview',href:page.preview});
+ }
+ const names={services:'Services page','copy-review':'Independent copy review',quote:'Quote workbook',handoff:'Delivery packet'};
+ const knownStates=['ready','queued','executing','verified','waiting_for_review','blocked'];
+ const summary=actions.filter(a=>a&&Object.hasOwn(names,a.action)&&knownStates.includes(a.state)&&typeof a.next_action==='string'&&a.next_action.length<=140)
+  .map(a=>names[a.action]+' is '+a.state.replaceAll('_',' ')+'. '+a.next_action).join('\n');
+ const stats=d.throughput;
+ let pressure='',activity='';
+ if(stats&&[stats.attempts,stats.background_attempts,stats.saved_outputs,stats.executing,stats.queued,stats.uncertain].every(n=>Number.isSafeInteger(n)&&n>=0)&&(stats.provider_limited===true||stats.overall_limit===48&&stats.background_limit===24)&&stats.background_attempts<=stats.attempts){
+  activity='Workforce • '+stats.executing+' running, '+stats.queued+' queued, '+stats.uncertain+' unresolved.';
+  pressure='Last 24 hours • '+stats.saved_outputs+' saved free outputs. '+(providerLimited?stats.attempts+' total workforce attempts, '+stats.background_attempts+' background; governed by verified free provider availability.':'Application attempts '+stats.attempts+'/48 overall, '+stats.background_attempts+'/24 background.');
+  const at=stats.overall_slot||stats.background_slot;
+  if(!providerLimited&&Number.isSafeInteger(at)&&at>stats.observed_at&&at<=stats.observed_at+86400001&&at<8640000000000000)
+   pressure+=' Next '+(stats.overall_slot?'overall':'background')+' slot at '+new Date(at).toISOString().slice(0,19).replace('T',' ')+' UTC if no further attempts are made.';
+ }
+ const team=d.team_plan?.source==='reviewed_canonical_team_plan'&&Array.isArray(d.team_plan.assignments)?d.team_plan.assignments.filter(x=>x&&typeof x.employee==='string'&&typeof x.title==='string'&&x.title.length<=180&&['ready','queued','running','uncertain','needs_review','failed'].includes(x.state)).slice(0,8):[];
+ const teamLines=team.map(x=>x.employee+' — '+x.title+' ('+(x.state==='ready'?'ready for a free worker slot':x.state==='needs_review'?'saved, verification pending':x.state)+').');
+ const progress=team.length?'\n'+teamLines.slice(0,3).join('\n')+(team.length>3?'\n'+(team.length-3)+' more planned assignments in the full reading.':''):summary?'\n'+summary:'';
+
+ const lead=activity&&['already_working','waiting_capacity','waiting','queued'].includes(d.state)
+  ?activity+(d.state==='waiting_capacity'?(providerLimited?' Waiting for verified free provider availability.':' The application attempt limit is full.'):''):brief;
+ const milestone=d.client_operations_state==='complete'&&!actions.length?' The client intake and delivery packet are saved.'
+  :d.client_operations_state==='milestone_completed'?' A project milestone was saved.':'';
+ const details=[activity?lead+'\n'+pressure:(d.state==='waiting_capacity'&&providerLimited?'The next client delivery assignment is saved in the queue. No model call has started; the VPS will dispatch when a verified free provider is available.':labels[d.state])];
+ if(team.length)details.push('Verified canonical team assignments:',...teamLines);
+ else if(summary)details.push(summary);
+ const counts=[amount(d.saved_project_results,'project result with a saved receipt','project results with saved receipts')];
+ if(!activity){
+  counts.push(d.state==='waiting_capacity'&&known(d.queued_project_jobs)&&known(d.in_flight_project_jobs)
+   ?amount(d.queued_project_jobs,'queued project job','queued project jobs')+' and '+amount(d.in_flight_project_jobs,'running or uncertain project job','running or uncertain project jobs')
+   :amount(d.active_jobs,'active job','active jobs'));
+ }
+ counts.push(amount(d.active_terminal,'active terminal task','active terminal tasks'));
+ details.push(counts.join(', ')+'.'+milestone);
+ if(d.operations_project_present===true)details.push('Client Delivery Operations is available in Projects.');
+ if(d.client_operations_adoption==='artifact_unverified')details.push('The saved client result could not be verified against its digest.');
+ if(d.client_operations_adoption==='not_created')details.push('The client project admission did not produce a saved record.');
+ if(d.client_operations_state==='result_needs_completion')details.push('The client file failed verification. Internal correction is needed before delivery.');
+ if(errors.length)details.push('Could not verify '+errors.map(e=>diagnosticNames[e]).join(', ')+'.');
+ const tw=d.terminal_work,terminal=tw&&[tw.running,tw.queued,tw.uncertain].every(n=>Number.isSafeInteger(n)&&n>=0)&&tw.running+tw.queued+tw.uncertain===d.active_terminal?tw:null;
+ const terminalNames={website_starter_kit:'building a reusable website package',brand_asset_kit:'building a brand asset kit',brand_motion_clip:'rendering a brand motion clip',brand_raster_kit:'building a raster brand kit',orbital:'rendering an original Blender scene',product_pedestal:'rendering an original product scene',editorial_tunnel:'rendering an original editorial scene',product_composite_handoff:'building the Blender-to-2D compositing handoff',product_motion:'rendering an original product animation'};
+ const terminalActivity=terminal?.running>0?(Object.hasOwn(terminalNames,terminal.current)?'ROVOR is '+terminalNames[terminal.current]+' in the cloud. It will appear in Files after verification.':'ROVOR has '+amount(terminal.running,'confirmed creative or technical job','confirmed creative or technical jobs')+' running in the cloud.'):null;
+ if(terminalActivity&&!links.some(x=>x.href==='/#workspace=projects'))links.push({label:'Projects',href:'/#workspace=projects'});
+ const wc=d.work_counts,actual=wc&&[wc.executing,wc.queued,wc.uncertain].every(n=>Number.isSafeInteger(n)&&n>=0)?wc:activity?stats:null;
+ const ownerText=actual&&actual.executing>0
+  ?'When you asked: '+amount(actual.executing,'assignment','assignments')+' in progress.'+(terminalActivity?' '+terminalActivity:' Current status is below.')
+  :terminalActivity?terminalActivity
+  :actual&&actual.queued>0?'When you asked: '+amount(actual.queued,'assignment','assignments')+' queued. Nothing is running yet. Current status is below.'
+  :terminal?.queued>0?'ROVOR has '+amount(terminal.queued,'creative or technical job','creative or technical jobs')+' queued in the cloud. No render is confirmed running yet.'
+  :actual&&actual.uncertain>0?'No assignment is confirmed running. Walter is responsible for recovery.'
+  :terminal?.uncertain>0?'A creative or technical job needs confirmation. No render is confirmed running.'
+  :d.state==='already_working'?'The workforce has active work. Walter will choose the next assignment.'
+  :d.state==='queued'||d.state==='waiting_capacity'?'The next assignment is queued. Walter is responsible for getting it started.'
+  :d.state==='project_created'?'A project was saved. Walter is responsible for selecting its next task.'
+  :d.state==='partial'?'I could not verify every step. Walter is responsible for recovery.'
+  :d.background_requested===true?'Walter is checking existing projects for the next useful assignment. Current status is below.'
+  :'Nothing new is running yet. Walter is responsible for finding the next useful assignment.';
+ return {source:false,ownerText,brief:terminalActivity??lead+progress+milestone,text:details.join('\n'),links,queued:d.state==='queued'||d.state==='waiting_capacity'};
+}
+
+
+const teamNames=new Set(['Walter','Mike','Jane','Jesse','Gale','Gus','Saul','Hank']);
+function liveWorkTitle(value){
+ const t=String(value||'').trim().replace(/^(?:Correct )?(?:Walter|Mike|Jane|Jesse|Gale|Gus|Saul|Hank):\s*/i,'').replace(/^(?:Create|Build|Prepare|Draft|Write|Produce|Make|Generate|Design) (?:a |an |the )?(?:actual |reusable |editable )*/i,'');
+ return t&&!/\b(?:password|api key|credential|secret|source commit|run id)\b|[{}<>]|[a-f0-9]{24,}/i.test(t)?t.slice(0,120):'Project assignment';
+}
+function recoveredAutonomyArtifact(record,now){
+ // A separately verified deterministic recovery is a saved file, even
+ // when the original employee model response failed. Do not relabel the
+ // original attempt as accepted, and never display source IDs as copy.
+ const recovered=record?.recovery;
+ if(recovered&&['failed','needs_review'].includes(record.state)&&recovered.verified===true&&recovered.inference_used===false&&
+  /^(?:gc-objective-[a-f0-9]{40}|gc-native-python-[a-f0-9]{32})$/.test(record.job_id||'')&&
+  /^[a-f0-9]{32}$/.test(recovered.id||'')&&/^[a-f0-9]{64}$/.test(recovered.sha256||'')&&['html','csv'].includes(recovered.artifact_type)&&
+  typeof recovered.title==='string'&&recovered.title.length>=3&&recovered.title.length<=180&&liveWorkTitle(recovered.title)!=='Project assignment'&&
+  Number.isSafeInteger(recovered.bytes)&&recovered.bytes>0&&recovered.bytes<=22000&&Number.isSafeInteger(recovered.saved_at)&&recovered.saved_at>=now-86400000&&recovered.saved_at<=now+5000){
+  const path=recovered.id+'/'+recovered.sha256,title=liveWorkTitle(recovered.title);
+  return {state:'complete',recovered:true,key:path,title,links:[{label:'Download '+title,href:'/api/hud/tools/recovered-file/'+path,compactAction:true},...(recovered.artifact_type==='html'?[{label:'Open private preview',href:'/api/hud/tools/recovered-preview/'+path}]:[])]};
+ }
+ return null;
+}
+const mediaProjectId='1cefd927-4346-4b7e-8fe0-0c84b77a51a1';
+export function clientMediaWorkbookLink(data,now=Date.now()){
+ const p=data?.project,w=data?.media_workbook;
+ if(data?.source!=='private_d1_project_library'||!Number.isSafeInteger(data.observed_at)||data.observed_at<=0||data.observed_at>now+60000||now-data.observed_at>300000||p?.id!==mediaProjectId||p.stage!=='active'||!Number.isSafeInteger(p.revision)||p.revision<1||
+  w?.kind!=='verified_client_media_workbook'||w.project_id!==p.id||w.revision!==p.revision||w.source_count!==5||!Number.isSafeInteger(w.bytes)||w.bytes<1||w.bytes>250000||! /^[a-f0-9]{64}$/.test(w.sha256||'')||w.href!=='/api/hud/projects/client-media-workbook?id='+p.id+'&revision='+p.revision+'&sha256='+w.sha256)return null;
+ return {label:'Download client media handoff workbook',href:w.href};
+}
+function autonomyArtifact(data,now){
+ const record=data.objective_replenishment?.last_assignment||data.admission?.objective_replenishment?.last_assignment;
+ const recovery=recoveredAutonomyArtifact(record,now);if(recovery)return recovery;
+ const id=/^gc-native-python-([a-f0-9]{32})$/.exec(record?.job_id||'');
+ if(!id||record.state!=='needs_review'||record.positive_zero_cost_receipt!==true||!Number.isSafeInteger(record.queued_at)||record.queued_at<now-86400000||record.queued_at>now+5000)return null;
+ const row=data.items.find(x=>x?.id===record.job_id&&teamNames.has(x.employee));
+ // Accepted files can sort behind fifty unresolved assignments. The exact
+ // objective projection carries its own trusted display label independently.
+ const employee=row?.employee??record.display_employee,name=row?.title??record.display_title;
+ if(!teamNames.has(employee)||typeof name!=='string')return null;
+ const title=employee+' · '+liveWorkTitle(name);
+ if(record.artifact_state==='complete'&&record.artifact_verified===true&&['csv','html','svg'].includes(record.artifact_type)&&/^[a-f0-9]{64}$/.test(record.artifact_sha256||'')&&Number.isSafeInteger(record.artifact_bytes)&&record.artifact_bytes>0&&record.artifact_bytes<=22000){
+  if(record.artifact_review_state!=='accepted')return {state:record.artifact_review_state==='changes_requested'?'changes_requested':'review_pending',title};
+  const deliveryId=record.artifact_delivery_job_id===undefined?id:/^gc-native-python-([a-f0-9]{32})$/.exec(record.artifact_delivery_job_id||'');
+  if(!deliveryId)return null;
+  const path=deliveryId[1]+'/'+record.artifact_sha256;
+  return {state:'complete',key:path,title,...(employee==='Walter'&&liveWorkTitle(name)==='Client asset release evidence register'?{offerMediaWorkbook:true}:{}),links:[{label:'Download '+title,href:'/api/hud/tools/python-file/'+path,compactAction:true},...(record.artifact_type==='html'?[{label:'Open private preview',href:'/api/hud/tools/python-preview/'+path}]:[])]};
+ }
+ return record.queued_at>=now-1800000&&['submitted','running','failed','uncertain','unknown'].includes(record.artifact_state)?{state:record.artifact_state,title}:null;
+}
+export function liveAutonomyReading(data,now=Date.now()){
+ const a=data?.admission,h=data?.hosted_presence,recent=(v,age=90000)=>Number.isSafeInteger(v)&&v>0&&v>=now-age&&v<=now+5000;
+ if(data?.source!=='existing_cloudflare_hud_gemini_workforce'||data.mac_required!==false||typeof data.enabled!=='boolean'||a?.source!=='read_only_private_D1'||!recent(a.observed_at)||
+  ![a.queued_jobs,a.running_or_uncertain].every(x=>Number.isSafeInteger(x)&&x>=0&&x<=100)||!Array.isArray(data.items))return null;
+ if(!data.enabled)return {state:'paused',title:'Workforce paused',detail:'STOP is active.'};
+ if(h?.source!=='authenticated_private_hosted_policy'||h.contact_fresh!==true||!recent(h.last_contact_at,120000))return {state:'attention',title:'Connection not confirmed',detail:'No live assignment status can be verified.'};
+ const result=autonomyArtifact(data,now),previous=recoveredAutonomyArtifact(data.objective_replenishment?.latest_recovery||a.objective_replenishment?.latest_recovery,now);
+ const saved=result?.state==='complete'?{result}:previous?{result:previous}:{};
+ const own=data.items.filter(x=>x&&teamNames.has(x.employee)&&['queued','running','uncertain'].includes(x.state));
+ const running=own.find(x=>x.state==='running'),queued=own.find(x=>x.state==='queued');
+ if(running&&a.running_or_uncertain>0)return {state:'running',title:'Working now',detail:running.employee+' · '+liveWorkTitle(running.title),...saved};
+ if(a.running_or_uncertain>0)return {state:'attention',title:'Work awaiting confirmation',detail:'Walter is reconciling the actual result.',...saved};
+ if(a.queued_jobs>0)return {state:'queued',title:'Ready for pickup',detail:queued?queued.employee+' · '+liveWorkTitle(queued.title):'An authorized assignment is saved.',...saved};
+ if(result?.state==='complete')return {state:'complete',title:result.recovered?'Recovered file ready':'Latest file ready',detail:result.title+(result.recovered?' · Saved without another model request. No assignment is running.':' · No other assignment confirmed running.'),result};
+ if(result?.state==='changes_requested')return {state:'attention',title:'Walter is handling revisions',detail:result.title+' · Not approved for delivery yet.',...saved};
+ if(result?.state==='review_pending')return {state:'review',title:'Awaiting quality review',detail:result.title+' · File created; independent approval is still pending.',...saved};
+ if(result?.state==='submitted'||result?.state==='running')return {state:'running',title:'Finishing the file',detail:result.title+' · Waiting for the verified file.',...saved};
+ if(result?.state==='failed'||result?.state==='uncertain')return {state:'attention',title:'Internal correction needed',detail:result.title+' · No verified file yet.',...saved};
+ if(previous)return {state:'complete',title:'Recovered file ready',detail:previous.title+' · Saved without another model request. No assignment is running.',result:previous};
+ const check=data.objective_replenishment?.last_check||a.objective_replenishment?.last_check;
+ return {state:'idle',title:'No assignment running',detail:recent(check?.observed_at,180000)&&['already_attempted','no_fresh_approved_objective'].includes(check.result_state)?'No new approved assignment is ready. Walter is responsible for finding the next useful objective.':'The worker is connected. A new assignment has not yet been confirmed.'};
+}
+// A low-cost read-only companion to the existing scheduler. Old answers remain
+// saved as originally received; this card labels its current live read.
+export function mountAutonomyProgress(message,fetcher=fetch){
+ const doc=message?.ownerDocument,log=message?.closest('#rvc-log');if(!doc||!log||log.lastElementChild!==message||message.querySelector('.rvc-autonomy-live'))return;
+ const make=(tag,text='')=>{const x=doc.createElement(tag);x.textContent=text;return x};
+ const card=make('section'),head=make('div'),mark=make('span','◉'),copy=make('div'),title=make('strong','Checking work'),detail=make('small','Refreshing current assignments.'),check=make('button','Refresh status'),resultHost=make('div'),stagesHost=make('div');
+ card.className='rvc-autonomy-live ask-step';card.setAttribute('role','status');card.style.cssText='display:grid!important;grid-template-columns:minmax(0,1fr);align-items:stretch;width:100%;max-width:100%;min-width:0;box-sizing:border-box;font:14px/1.45 system-ui';
+ head.className='ask-step-head';copy.className='ask-step-copy';head.style.cssText='display:flex;align-items:center;gap:10px;min-width:0';mark.style.cssText='font-size:22px;color:#a6dbff;display:grid;place-items:center;width:38px;height:38px;flex:none;border-radius:12px;background:#a4d7ff12;border:1px solid #9cd8ff48';copy.style.cssText='display:grid;gap:3px;min-width:0';detail.style.cssText='color:#bdd2e4;overflow-wrap:anywhere;font-size:13px;letter-spacing:normal;text-transform:none';
+ check.type='button';check.className='rvc-copy';check.hidden=true;check.style.minHeight='44px';copy.append(make('small','ROVOR · LIVE WORK'),title,detail);head.append(mark,copy);resultHost.hidden=true;stagesHost.hidden=true;card.append(head,stagesHost,resultHost,check);message.append(card);
+ let timer,attempts=0,busy=false,lastSaved='',lastPhase='';
+ const visible=()=>message.isConnected&&log.lastElementChild===message&&!doc.hidden;
+ async function read(){
+  if(busy||!visible())return;busy=true;check.hidden=true;
+  try{const r=await fetcher('/api/hud/workforce/status',{method:'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(6000)}),v=r.ok?liveAutonomyReading(await r.json()):null;
+   if(!v)throw Error('workforce_read_unconfirmed');if(!visible())return;
+   card.dataset.state=v.state;title.textContent=v.title;detail.textContent=v.detail;mark.textContent=v.state==='running'?'▶':v.state==='queued'?'◷':v.state==='paused'?'■':v.state==='attention'?'!':v.state==='complete'?'✓':'◉';mark.style.color=v.state==='running'||v.state==='complete'?'#82e3c5':v.state==='attention'?'#ffd095':'#a6dbff';
+   const phase=v.state==='complete'?'complete':v.state==='queued'?'submitted':v.state==='review'?'verifying':v.state==='running'?(v.title==='Finishing the file'?'verifying':'running'):'';
+   if(phase!==lastPhase){lastPhase=phase;stagesHost.replaceChildren();stagesHost.hidden=true;if(phase){const grid=mountExecutionStages(doc,phase);if(grid){stagesHost.append(grid);stagesHost.hidden=false;}}}
+   if(!v.result&&lastSaved){lastSaved='';resultHost.hidden=true;resultHost.replaceChildren();}
+   if(v.result&&lastSaved!==v.result.key){lastSaved=v.result.key;resultHost.hidden=false;resultHost.replaceChildren();const saved=v.result;void import('/ask-context.mjs').then(m=>{if(visible()&&lastSaved===saved.key){m.mountOwnerStatusCards(resultHost,'Latest private deliverable',false,saved.links,'files');
+     // The actual rights register is ready before the larger compiled
+     // workbook check. Fetch the verified project pointer once, not on polls.
+     if(saved.offerMediaWorkbook)void fetcher('/api/hud/projects?id='+mediaProjectId,{method:'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(6000)}).then(r=>r.ok?r.json():null).then(data=>{
+      const link=clientMediaWorkbookLink(data);if(!link||!visible()||lastSaved!==saved.key)return;
+      const a=make('a','Download combined Excel workbook');a.className='rvc-copy rvc-overview-action';a.href=link.href;a.download='';a.rel='noreferrer';resultHost.append(a);
+     }).catch(()=>{});
+    }}).catch(()=>{if(visible()&&lastSaved===saved.key){const link=make('a','Download verified file');link.href=saved.links[0].href;link.download='';resultHost.replaceChildren(link);}});}
+   if(v.state==='paused'){check.hidden=false;return;}
+  }catch{if(visible()){title.textContent='Live status unconfirmed';detail.textContent='The original request is preserved.';lastSaved='';resultHost.hidden=true;resultHost.replaceChildren();lastPhase='';stagesHost.hidden=true;stagesHost.replaceChildren();}}
+  finally{busy=false;}
+  attempts++;if(visible()&&attempts<15)timer=setTimeout(read,4000);else if(message.isConnected)check.hidden=false;
+ }
+  const resume=()=>{if(!message.isConnected||log.lastElementChild!==message){doc.removeEventListener('visibilitychange',resume);doc.defaultView?.removeEventListener('pageshow',resume);clearTimeout(timer);return;}if(!doc.hidden){clearTimeout(timer);attempts=0;void read();}};
+ doc.addEventListener('visibilitychange',resume);doc.defaultView?.addEventListener('pageshow',resume);
+ check.onclick=()=>{clearTimeout(timer);attempts=0;void read();};void read();
+}
+// Private exports reuse the authenticated project packet builder. Never cache bytes
+// in a conversation or silently substitute a newer file for an earlier receipt.
+const MAX_PROJECT_PACKET=20*1024*1024;
+const packetIDs={website:'a8c81b20-2dd6-4cf6-a839-881339d22901',client:'1cefd927-4346-4b7e-8fe0-0c84b77a51a1'};
+export async function prepareProjectZip(kind,previous=null,fetcher=fetch){
+ if(!Object.hasOwn(packetIDs,kind))throw Error('unknown_project');
+ const id=packetIDs[kind],opts={credentials:'same-origin',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(20000)};
+ const detail=await fetcher('/api/hud/projects?id='+id,opts);
+ if(!detail.ok)throw Error('project_unavailable');
+ const data=await detail.json(),revision=data?.project?.revision;
+ if(data?.source!=='private_d1_project_library'||data.project?.id!==id||!Number.isSafeInteger(revision)||revision<1||revision>10000)throw Error('project_unverified');
+ if(previous&&previous.revision!==revision)throw Error('packet_changed');
+ const file=await fetcher('/api/hud/projects/delivery-packet?id='+id+'&revision='+revision,{...opts,signal:AbortSignal.timeout(60000)});
+ if(file.status===409)throw Error('packet_conflict');
+ if(!file.ok||file.headers.get('Content-Type')!=='application/zip')throw Error('packet_unavailable');
+ const declared=file.headers.get('Content-Length');
+ if(declared!==null&&(!/^\d+$/.test(declared)||+declared<22||+declared>MAX_PROJECT_PACKET))throw Error('packet_invalid');
+ const chunks=[],reader=file.body?.getReader();let length=0;
+ if(!reader)throw Error('packet_invalid');
+ try{for(;;){const next=await reader.read();if(next.done)break;length+=next.value.byteLength;if(length>MAX_PROJECT_PACKET)throw Error('packet_invalid');chunks.push(next.value);}}
+ finally{await reader.cancel().catch(()=>{});}
+ const bytes=new Uint8Array(length);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}
+ if(declared!==null&&+declared!==length||bytes.length<22||bytes.length>MAX_PROJECT_PACKET||bytes[0]!==80||bytes[1]!==75||bytes[2]!==3||bytes[3]!==4)throw Error('packet_invalid');
+ const sha=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),n=>n.toString(16).padStart(2,'0')).join('');
+ if(sha!==file.headers.get('X-ROVOR-Packet-SHA256'))throw Error('digest_mismatch');
+ if(previous&&previous.sha!==sha)throw Error('packet_changed');
+ return {bytes,receipt:{kind,revision,sha},filename:'rovor-'+kind+'-r'+revision+'.zip'};
+}
+
+export function zipButton(n,el,ref){
+          const button=el('button',{type:'button',className:'rvc-copy',textContent:'Download verified ZIP'});
+          button.style.cssText='min-height:44px;max-width:100%;white-space:normal';
+          button.onclick=async()=>{
+            button.disabled=true;button.textContent='Checking ZIP…';
+            try{
+              const file=await prepareProjectZip(ref.kind,ref);
+              if(!button.isConnected)return;
+              const url=URL.createObjectURL(new Blob([file.bytes],{type:'application/zip'}));
+              const a=el('a',{href:url,download:file.filename});button.after(a);a.click();a.remove();
+              setTimeout(()=>URL.revokeObjectURL(url),60000);button.textContent='Download verified ZIP';
+            }catch(e){button.textContent=e.message==='packet_changed'?'Project changed. Request a fresh ZIP.':'Check ZIP again';}
+            finally{button.disabled=false;}
+          };n.append(button);
+        }
+
+export async function exportPacket(kind){
+ const links=[{label:'Projects',href:'/#workspace=projects'}];
+ try{
+  const {receipt,bytes,filename}=await prepareProjectZip(kind);
+  return {receipt,links,brief:filename+' is ready to download.',
+   text:'Your verified project ZIP is ready to download. It includes the saved private working files. Nothing was sent or published.'};
+ }catch{return {text:'Could not verify the current ZIP. Check the project and retry the export.',unavailable:true,links};}
+}
+
+// Keep local templates versioned with the application. Only literal cells are
+// exported. A chat transcript can select a key but cannot supply cell data.
+const studioSheets=new Map([
+ ['client intake',[
+  ['Section','Question','Client response','Follow-up owner'],
+  ...[
+   ['Contact','Who owns final approval and how can we reach them?'],
+   ['Business','What do you sell and where do you serve customers?'],
+   ['Audience','Who is your highest priority customer?'],
+   ['Goal','What should a visitor do next?'],
+   ['Measurement','What is the current conversion rate and the target?'],
+   ['Scope','Which pages and languages are required for launch?'],
+   ['Scope','Which forms, booking systems or integrations are essential?'],
+   ['Content','Who supplies approved copy, photos and usage rights?'],
+   ['Brand','Where are your approved logo, fonts and brand guidelines?'],
+   ['Access','Who manages the domain and hosting? Invite collaborators separately.'],
+   ['Delivery','What is the launch date and what depends on it?'],
+   ['Budget','What spending range has been approved?'],
+   ['Review','Who reviews the preview and by what date?'],
+   ['Support','Who will own content updates after launch?']
+  ].map(row=>[...row,'',''])
+ ]],
+ ['website launch',[
+  ['Phase','Check','Pass criterion','Status','Owner','Evidence URL','Date'],
+  ...[
+   ['Prepare','Rollback','Backup restored successfully in staging'],
+   ['Prepare','Content approval','Owner approved the final copy and licensed media'],
+   ['Review','Mobile navigation','Menu and primary action work in portrait and landscape'],
+   ['Review','Keyboard','Every control can be reached and has visible focus'],
+   ['Review','Accessibility','Images have appropriate alt text and fields have labels'],
+   ['Review','Forms','Test inquiry reaches intended inbox and errors are recoverable'],
+   ['Review','Performance','Mobile load and layout stability meet the agreed budget'],
+   ['Review','Links','All internal links resolve and missing pages return 404'],
+   ['Review','Privacy','Consent controls match enabled analytics and approved policy'],
+   ['Release','Domain','HTTPS works and alternate host redirects to canonical URL'],
+   ['Release','Discovery','Public pages are indexable and sitemap resolves'],
+   ['Release','Conversion','Production inquiry verified end to end'],
+   ['Handoff','Ownership','Support contact, monitoring and rollback owner confirmed']
+  ].map(row=>[...row,'Unchecked','','',''])
+ ]],
+ ['lead tracker',[
+  ['Company','Contact','Email','Source','Service','Estimated value','Currency','Stage','Owner','Last contact','Next action','Follow-up date','Notes'],
+  ...Array.from({length:25},()=>Array(13).fill(''))
+ ]]
+]);
+export function mountWorksheet(node,key){
+ const rows=studioSheets.get(key);
+ if(!rows||rows.some(r=>r.length!==rows[0].length))throw Error('Unknown worksheet');
+ const csv=rows.map(r=>r.map(cell=>'"'+cell.replaceAll('"','""')+'"').join(',')).join('\r\n')+'\r\n';
+ const make=tag=>node.ownerDocument.createElement(tag);
+ const preview=make('details'),summary=make('summary'),list=make('ol'),download=make('button');
+ preview.className='studio-preview';
+ summary.textContent='Preview · '+(rows.length-1)+' rows';
+ for(const line of key==='lead tracker'?rows[0]:rows.slice(1).map(row=>row.filter(Boolean).slice(0,3).join(' · '))){
+  const item=make('li');item.textContent=line;list.append(item);
+ }
+ preview.append(summary,list);
+ download.type='button';download.className='studio-download';download.textContent='Download CSV';
+ download.onclick=()=>{
+  const link=make('a');
+  link.download='ROVOR-'+key.replaceAll(' ','-')+'.csv';
+  link.href=URL.createObjectURL(new Blob(['\ufeff',csv],{type:'text/csv;charset=utf-8'}));
+  node.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(link.href),60000);
+ };
+ node.append(preview,download);
 }

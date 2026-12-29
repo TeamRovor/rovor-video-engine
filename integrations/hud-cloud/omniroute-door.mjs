@@ -178,11 +178,12 @@ export function consoleServer(env,send=fetch,clock=Date.now){
  const domain=env.ROVOR_CONSOLE_DOMAIN??env.RAILWAY_PUBLIC_DOMAIN;
  const portable=env.ROVOR_CONSOLE_DOMAIN!==undefined;
  const origin='https://'+domain;
+ const hudTransport=portable&&domain==='omni.rovordigital.com'&&env.ROVOR_VPS_HUD_LOCAL==='1'?'http://rovor-hud-runtime:18332':hud;
  const sessions=new Map();
  const configured=/^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev$/.test(hud)&&
   (portable?domain==='omni.rovordigital.com'&&!env.RAILWAY_PUBLIC_DOMAIN:validDomain.test(domain))&&token.test(env.CONSOLE_SERVICE_SECRET);
  async function contact(body){
-  const r=await send(hud+'/api/hud/omniroute/console-channel',{method:'POST',redirect:'error',
+  const r=await send(hudTransport+'/api/hud/omniroute/console-channel',{method:'POST',redirect:'error',
    headers:{'Content-Type':'application/json',Authorization:'Bearer '+env.CONSOLE_SERVICE_SECRET},
    body:JSON.stringify({...body,origin}),signal:AbortSignal.timeout(12000)});
   return r.status;

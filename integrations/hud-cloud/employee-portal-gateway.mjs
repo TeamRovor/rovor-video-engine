@@ -15,9 +15,12 @@ export async function employeeGateway(request,dispatch){
  const target=new URL(HUD);target.pathname='/'+path;target.search=url.search;
  if(!['GET','HEAD','POST'].includes(request.method)||/^\/(?:mcp(?:\/|$)|api\/hud\/(?:hosted-worker(?:\/|$)|ingest(?:\/|$)|omniroute\/console-channel(?:\/|$)|chat\/(?:bridge|claim|result)(?:\/|$)|workforce\/(?:hosted|tick|intake)(?:\/|$)))/.test(target.pathname))return deny();
  const origin=request.headers.get('Origin'),site=request.headers.get('Sec-Fetch-Site');
- // The browser's employee origin must be exact for every mutation. Do not
- // translate a customer-site/cross-site Origin or an absent write Origin.
- if(origin&&origin!==EMPLOYEE||request.method==='POST'&&(origin!==EMPLOYEE||site&&site!=='same-origin'))return deny();
+ // The exact browser Origin is the CSRF boundary for every mutation.
+ // Some embedded browsers report same-site (the parent and employee
+ // subdomain share a site) even when the request Origin is the employee
+ // origin. Accept that metadata only with the same exact trusted Origin.
+ // A parent-site, cross-site, null or absent write Origin remains denied.
+ if(origin&&origin!==EMPLOYEE||request.method==='POST'&&(origin!==EMPLOYEE||site&&!['same-origin','same-site'].includes(site)))return deny();
  const headers=new Headers();
  for(const name of ['Accept','Content-Type','Range','If-None-Match','If-Modified-Since'])if(request.headers.has(name))headers.set(name,request.headers.get(name));
  const cookies=(request.headers.get('Cookie')||'').split(';').map(s=>s.trim()).filter(s=>cookieNames.has(s.split('=',1)[0])&&s.includes('='));

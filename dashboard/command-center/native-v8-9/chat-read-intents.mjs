@@ -1,6 +1,6 @@
 // Pure classification of private same-origin read intents. No fetch, inference, or authority.
 function capacityProviderIds(q){
-  const named=[['gemini',/\bgemini\b/],['groq',/\bgroq\b/],['openrouter',/\bopen ?router\b/],['cloudflare',/\bcloudflare\b/],['mistral',/\bmistral\b/],['nvidia',/\bnvidia\b/],['cohere',/\bcohere\b/],['sambanova',/\bsamba ?nova\b/],['huggingface',/\bhugging ?face\b/],['bazaarlink',/\bbazaar ?link\b/]].filter(([,pattern])=>pattern.test(q)).map(([id])=>id);
+  const named=[['gemini',/\bgemini\b/],['groq',/\bgroq\b/],['openrouter',/\bopen ?router\b/],['cloudflare',/\bcloudflare\b/],['mistral',/\bmistral\b/],['nvidia',/\bnvidia\b/],['cohere',/\bcohere\b/],['sambanova',/\bsamba ?nova\b/],['huggingface',/\bhugging ?face\b/],['bazaarlink',/\bbazaar ?link\b/],['kilo',/\bkilo(?: gateway)?\b/],['requesty',/\brequesty\b/]].filter(([,pattern])=>pattern.test(q)).map(([id])=>id);
   return named.length?named:null;
 }
 export function naturalUsageRefresh(text){
@@ -19,9 +19,22 @@ export function groundedIntent(text,previous=null){
   const q=String(text||'').trim().toLowerCase().replace(/[.!?]+$/,'').replace(/\s+/g,' ')
     .replace(/^(?:please\s+|(?:can|could|would) you\s+|i (?:need|want) (?:you to\s+)?)+/,'');
   if(!q||/^(?:do not|don't|never)\b/.test(q))return null;
+  if(/^(?:walter[:,]? )?(?:show(?: me)?|open|download|get|give me|view|find) (?:the |my |our )?(?:verified |combined )?(?:client )?media (?:handoff )?(?:workbook|excel(?: workbook)?)(?: file)?$/.test(q))return {kind:'files',mediaWorkbook:true};
+  if(/\b(?:walter|rovor|hud|workforce|cloud worker)\b/.test(q)&&(/\b(?:uptime|continuity|around the clock|24\s*[\/ -]?\s*7|all day and night)\b/.test(q)||/\bhow long\b.*\b(?:running|online|working)\b/.test(q))&&/^(?:(?:walter[:,]? )?(?:is|are|has|have|how|what|show|check|tell|verify)\b)/.test(q))return {kind:'continuity'};
+  if(/^(?:who (?:are|is) (?:your|our|the|my) (?:employees|workers|team)|(?:list|show|name|tell me)(?: me)? (?:all |every )?(?:your |our |the |my )?(?:employees|workers|team(?: members)?|employee roster)|(?:what|which) (?:jobs|tasks) (?:are|do|should) (?:your|our|the|my) (?:employees|workers) (?:doing|have|do|work on|assigned))$/.test(q))return {kind:'workforce',roster:true};
+
   // Talking to an employee by name uses their actual private records for
   // status/results, instead of asking a model to impersonate their work.
   // Keep unrelated questions and instructions in the normal chat/action path.
+  const handoff=/^(?:check|validate|inspect|review|show(?: me)?) (?:the |our |my )?(?:latest |saved )?(?:(jesse|gale)['’]s )?(moho|blender)?\s*(?:rig |scene |asset )?(?:handoff|manifest)(?: file| csv)?$/.exec(q);
+  if(handoff&&(handoff[1]||handoff[2])){
+    const employee=handoff[1]|| (handoff[2]==='moho'?'jesse':'gale');
+    if(handoff[2]&&((employee==='jesse')!==(handoff[2]==='moho')))return null;
+    return {kind:'files',employee:employee==='jesse'?'Jesse':'Gale',handoff:true,preview:true};
+  }
+  // A decision brief needs only the ledger and project index. Leave commands
+  // and hypothetical questions to the existing action and conversation paths.
+  if(/^(?:what(?:['’]s| is) (?:next(?: for (?:us|rovor))?|blocking (?:us|the team|the workforce))|what (?:needs|requires) (?:my|our) (?:attention|review|approval)|(?:show(?: me)?|give me) (?:the |my |our |a |an )?(?:daily |executive |morning )?brief(?:ing)?|what should (?:i|we) (?:review|prioritize|focus on))(?: today| now| right now| first)?$/.test(q))return {kind:'overview',decisions:true};
   const addressed=/^(?:(?:hey|hi|hello)\s+)?(walter|mike|jane|jesse|gale|gus|saul|hank)(?:\s*[:,]\s*|\s+)(.+)$/.exec(q);
   if(addressed){
     const employee=addressed[1][0].toUpperCase()+addressed[1].slice(1);
@@ -38,6 +51,24 @@ export function groundedIntent(text,previous=null){
       return {kind:'workforce',employee,diagnose:true};
   }
   if(/^(?:show|open|view) (?:the |my |our )?(?:rovor )?(?:project )?website (?:preview|draft)$/.test(q))return {kind:'website-preview'};
+  // Explicit retrieval only. Use the same ready view as Files.
+  if(/^(?:(?:show(?: me)?|list|open|find|give me) (?:my |our |the |all )?(?:latest )?(?:finished|ready|completed) (?:work|files|results|deliverables)|what(?:'s| is) ready(?: to (?:open|download|review))?|what (?:can i|can we) download)$/.test(q))
+    return {kind:'files',ready:true};
+  if(/^(?:show(?: me)?|open|watch|play|view|find) (?:my |our |the )?(?:latest|last|newest|most recent) (?:saved |finished )?(?:video|animation|clip|motion clip)$/.test(q))
+    return {kind:'files',query:'motion clip',videos:true,latest:true};
+  if(/^(?:(?:show(?: me)?|list|open|watch|play|view|find) (?:my |our |the |all )?(?:saved |finished |completed )?(?:videos|video clips|animations)|(?:what|which) (?:saved )?videos (?:have we made|have you made|do we have))$/.test(q))
+    return {kind:'files',query:'motion clip',videos:true};
+  const video=/^(?:show(?: me)?|open|play|watch|view|find) (?:my |our |the )?(?:saved |original )?(product|(?:rovor )?(?:logo|brand)) (?:animation|video|motion clip)$/.exec(q);
+  if(video)return {kind:'files',query:video[1]==='product'?'product motion clip':'brand motion clip',videos:true};
+  // Retrieve an existing named artifact instead of asking the model to
+  // recreate it. Only explicit read/open/download phrasing; edits and general
+  // questions continue through normal intent routing.
+  const lookup=/^(?:show(?: me)?|find|open|download|retrieve) (?:my |our |the )?(?:latest |saved |original )?(?:(?:file|deliverable|artifact|archive) (?:named|called|for|about) (.+)|(.+?) (?:file|deliverable|artifact|archive)|((?:[a-z0-9 -]+ )?(?:portfolio|motion clip|vector kit|raster kit|website starter kit|compositing handoff|blender scene)))$/.exec(q);
+  if(lookup){
+    const query=(lookup[1]||lookup[2]||lookup[3]).trim();
+    if(query.length>=3&&query.length<=80&&!/^(?:a|an|new|latest|last|saved|original|my|our|the|your|all|every|recent|private|public|source|current|full|entire)$/.test(query)&&!/[^\x20-\x7e]/.test(query))
+      return {kind:'files',query,preview:true};
+  }
   // A narrow refresh-timing question is an authenticated GET, never a refresh command.
   if(/^(?:when (?:was|were|did|will|is|are) (?:my |our |the )?(?:(?:hosted|provider|omniroute|vps) )?(?:usage|allowances?|quotas?)(?: (?:last|next))? (?:refresh(?:ed)?|update(?:d)?|read)(?: again)?|when (?:is|was) (?:the )?(?:last|next) (?:(?:hosted|provider|omniroute|vps) )?(?:usage|allowance|quota) refresh)$/.test(q))return {kind:'capacity',refreshStatus:true};
   const idle=q.match(/^why (is|are|has|have|isn['’]t|aren['’]t|hasn['’]t|haven['’]t) (?:my |our |the )?(workforce|workers|employees|walter|mike|jane|jesse|gale|gus|saul|hank|nobody|they) (idle|stopped(?: working)?|not working|not running|not doing (?:anything|work)|not assigning (?:itself )?(?:tasks|work)|doing nothing|working|running|doing anything|done anything)(?: (?:right )?now)?$/);
@@ -47,7 +78,7 @@ export function groundedIntent(text,previous=null){
     return {kind:'workforce',diagnose:true,employee};
   }
   const status=/^(?:where (?:are|were|we|we're) (?:we |things )?at|where we at|where are we now|how far (?:are we|along (?:are we))|what (?:have we (?:got|done|finished|accomplished)|do we (?:have|got)|we got|has been (?:done|completed)|is (?:the |our )?(?:current |latest )?(?:status|progress)|(?:are|is) (?:we|things) (?:doing|going)|(?:is|what's) (?:happening|going on))|what's (?:the |our )?(?:current |latest )?(?:status|progress)|(?:current |latest |last )?(?:status|progress|report)|how (?:are we doing|is (?:it|everything|rovor) going)|what got done)(?: (?:right )?now| today| so far| on rovor)?$/;
-  if(status.test(q)||/^(?:where are we|where do we stand|what are we working on|what's going on|what's new|what did we get done|what did we accomplish|how's (?:the )?progress|update me|give me an update)$/.test(q))return {kind:'overview'};
+  if(/^(?:what (?:do )?we got|where (?:are )?we at) rn$/.test(q)||status.test(q)||/^(?:where are we|where do we stand|what are we working on|what's going on|what's new|what did we get done|what did we accomplish|how's (?:the )?progress|update me|give me an update)$/.test(q))return {kind:'overview'};
   if(/^(?:explain|write|draft|design|implement|assign|give (?!me)|have (?!we|i)|ask|tell (?!me)|fix|edit|update|create|research|compare|open|manage|view|navigate)\b/.test(q))return null;
   if(/^(?:what (?:about|else)|and (?:the|our|my)?)\b/.test(q)||/^(?:what about|and)\s+/.test(q)){
     if(!['overview','projects','workforce','providers','files','github','capacity','artwork'].includes(previous))return null;
@@ -55,6 +86,10 @@ export function groundedIntent(text,previous=null){
   // Restrict these to questions or read/list requests about real HUD data.
   // Generic coding/educational prompts (e.g. "how do I build a queue?")
   // remain regular chat.
+  // Definitions and comparisons are ordinary conversation. An incidental
+  // noun in "What is a project brief?" must not open the private ledger.
+  if(/^(?:what(?: is|['’]s) (?:a|an) |what(?: is|['’]s) the difference between |what does (?:a|an) .+ mean$|how (?:does|do) (?:a|an) )/.test(q)&&
+    !/\b(?:my|our|your|rovor|currently|right now|in this workspace)\b/.test(q))return null;
   // Asking for wording is ordinary conversation even when the copy mentions
   // real files, employees, projects or providers. Do not substitute a private
   // status report just because those nouns occur in the example.
@@ -101,7 +136,7 @@ export function groundedIntent(text,previous=null){
     const employee=q.match(/\b(walter|mike|jane|jesse|gale|gus|saul|hank)\b/)?.[1];
     return {kind:'workforce',employee:employee?employee[0].toUpperCase()+employee.slice(1):null};
   }
-  if(/\b(?:providers?|omniroute|models?|usage|quotas?|tokens? (?:left|remaining)|requests? (?:left|remaining)|groq|gemini|openrouter|cloudflare|mistral|nvidia|huggingface|cohere|sambanova|bazaarlink)\b/.test(q)){
+  if(/\b(?:providers?|omniroute|models?|usage|quotas?|tokens? (?:left|remaining)|requests? (?:left|remaining)|groq|gemini|openrouter|cloudflare|mistral|nvidia|huggingface|cohere|sambanova|bazaarlink|kilo|requesty)\b/.test(q)){
     if(/\b(?:best|better|recommend|difference between|compare|meaning|choose|which model should)\b/.test(q))return null;
     const named=capacityProviderIds(q);
     return {kind:'providers',...(named?.length===1?{provider:named[0]==='cloudflare'?'cloudflare-ai':named[0]}:{})};

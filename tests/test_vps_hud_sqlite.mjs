@@ -1,0 +1,27 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {openHudDatabase} from '../integrations/hud-cloud/vps-runtime/sqlite-d1.mjs';
+const schema=readFileSync(new URL('../integrations/hud-cloud/schema.sql',import.meta.url),'utf8');
+function fixture(t){const dir=mkdtempSync(join(tmpdir(),'hud-authority-'));const file=join(dir,'hud.sqlite');const db=openHudDatabase(file,{initialize:true});db.exec(schema);t.after(()=>{db.close();rmSync(dir,{recursive:true,force:true});});return {db,file};}
+test('production-shaped schema starts STOP closed, with D1-compatible first/all',async t=>{
+ const {db}=fixture(t);assert.equal(await db.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first('enabled'),0);
+ assert.equal(await db.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=?').bind(8).first(),null);
+ const list=await db.prepare('SELECT enabled FROM hud_cloud_workforce_control').all();assert.equal(list.success,true);assert.equal(list.results.length,1);
+});
+test('batch preserves atomic changes() lease predicates and rolls back on failure',async t=>{
+ const {db}=fixture(t);db.exec('CREATE TABLE lease (id INTEGER PRIMARY KEY, state TEXT); INSERT INTO lease VALUES (1,\'queued\'); CREATE TABLE receipt (id INTEGER PRIMARY KEY REFERENCES lease(id));');
+ const writes=()=>[db.prepare("UPDATE lease SET state='running' WHERE id=1 AND state='queued'"),db.prepare('INSERT INTO receipt SELECT id FROM lease WHERE changes()=1 AND id=1')];
+ const first=await db.batch(writes());assert.deepEqual(first.map(x=>x.meta.changes),[1,1]);
+ const duplicate=await db.batch(writes());assert.deepEqual(duplicate.map(x=>x.meta.changes),[0,0]);
+ await assert.rejects(db.batch([db.prepare("UPDATE lease SET state='failed' WHERE id=1"),db.prepare('INSERT INTO receipt VALUES (2)')]));
+ assert.equal(await db.prepare('SELECT state FROM lease WHERE id=1').first('state'),'running');
+ assert.equal(await db.prepare('SELECT COUNT(*) AS n FROM receipt').first('n'),1);
+});
+test('missing or uninitialized database fails closed; exact bytes survive reopen',async t=>{
+ const {db,file}=fixture(t);assert.throws(()=>openHudDatabase(file+'.missing'),/hud_database_missing/);
+ db.exec('CREATE TABLE local_blobs (id INTEGER PRIMARY KEY, data BLOB)');const bytes=Uint8Array.from([0,2,255]);await db.prepare('INSERT INTO local_blobs VALUES (?,?)').bind(1,bytes).run();
+ const reopened=openHudDatabase(file);try{assert.deepEqual(await reopened.prepare('SELECT data FROM local_blobs WHERE id=1').first('data'),bytes);assert.equal(await reopened.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first('enabled'),0);}finally{reopened.close();}
+});

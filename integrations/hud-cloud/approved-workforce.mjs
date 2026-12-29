@@ -1,8 +1,11 @@
-import {attemptCount,backgroundEvents} from './attempt-budget.mjs';
+import {PUBLIC_INTAKE_CORRECTION,supervisorAdmissionSql,supervisorDispatchSql,supervisorIndependentSql,supervisorReviewJobSql,supervisorCorrectionJobSql,supervisorManagedSql,supervisorDecisionSql} from './supervisor-policy.mjs';
+import {ROVOR_EMPLOYEE_ROLES} from './model-operating-profile.mjs';
+import {supervisorStatus} from './supervisor.mjs';
+import {attemptCount,backgroundEvents,HOSTED_PROVIDER_LIMITED,HOSTED_BACKGROUND_DAILY,HOSTED_PRIORITY_DAILY} from './attempt-budget.mjs';
 import {objectiveAdmissionSql,objectiveDispatchSql,objectiveWorkStatus} from './objective-work.mjs';
 import {websiteQualityScopeSql,websiteQualityIndependentSql} from './website-copy-quality.mjs';
 import {CLIENT_OPERATIONS_JOB_IDS} from './client-operations-next.mjs';
-import {nativePythonAdmissionSql,pythonExecutionIdleSql,BUSINESS_LANDING_JOB} from './native-python-tools.mjs';
+import {nativePythonAdmissionSql,pythonExecutionIdleSql,BUSINESS_LANDING_JOB,nativeStaticJobSql,nativeStaticAlternativeRouteSql} from './native-python-tools.mjs';
 import {nativeTerminalAdmissionSql} from './native-terminal-tools.mjs';
 import {walterVerdict,walterReviewFormat} from './walter-review-format.mjs';
 import {readHostedRuntime} from './hosted-runtime-evidence.mjs';
@@ -17,13 +20,12 @@ import {verifyDiscoveryJobFreshness} from './discovery-preflight.mjs';
 import {businessTemplateContext} from './business-template-context.mjs';
 import {selectPublicResearchTopic,collectPublicResearch,publicResearchPrompt} from './public-research.mjs';
 import {hostedPresence,bootstrapMode} from './hosted-bootstrap.mjs';
+import {projectCapacityLinksSql} from './project-link-capacity.mjs';
 
 const MODEL='gemini-3.5-flash-lite';
 const MAX_DAILY=3;
-// Preserve the existing background discovery budget. An extra bounded
-// reserve is solely for actual source edits, their independent review, and
-// explicitly requested work. It never changes provider admission or billing.
-export const HOSTED_BACKGROUND_DAILY=24,HOSTED_PRIORITY_DAILY=48;
+// Hosted provider allowances, not a project-wide daily ceiling, govern work.
+export {HOSTED_BACKGROUND_DAILY,HOSTED_PRIORITY_DAILY,HOSTED_PROVIDER_LIMITED};
 const MAX_HOSTED_DAILY=HOSTED_PRIORITY_DAILY;
 const clientOperationsIdsSql="('gc-biz-client-operations-intake-v1','gc-biz-client-operations-delivery-v1')";
 const clientOperationsProjectSql=id=>`EXISTS(SELECT 1 FROM hud_project_assignment_links l JOIN hud_project_revisions p ON p.id=l.project_id WHERE l.job_id=${id} AND l.project_id='1cefd927-4346-4b7e-8fe0-0c84b77a51a1' AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id) AND p.stage='active' AND p.request_id=CASE WHEN ${id}='gc-biz-client-operations-intake-v1' THEN '1cefd927-4346-4b7e-8fe0-0c84b77a51a2' ELSE '1cefd927-4346-4b7e-8fe0-0c84b77a51a3' END)`;
@@ -33,8 +35,8 @@ export const clientOperationsDispatchSql=(id,now)=>`(${id} NOT IN ${clientOperat
 export const hostedPriorityJobSql=id=>`(EXISTS(SELECT 1 FROM hud_github_patch_task_sources p WHERE p.job_id=${id} OR (${id} LIKE 'wr-gc-patch-src-%' AND p.job_id=substr(${id},4)))
  OR EXISTS(SELECT 1 FROM hud_chat_work_assignments a WHERE a.job_id=${id})
  OR EXISTS(SELECT 1 FROM hud_owner_canonical_assignments a WHERE a.job_id=${id})
- OR EXISTS(SELECT 1 FROM hud_native_terminal_requests t WHERE t.job_id=${id})
- OR EXISTS(SELECT 1 FROM hud_native_python_requests t WHERE t.job_id=${id} AND t.job_id<>'${BUSINESS_LANDING_JOB}')
+ OR EXISTS(SELECT 1 FROM hud_native_terminal_requests_v2 t WHERE t.job_id=${id})
+ OR EXISTS(SELECT 1 FROM hud_native_python_requests t WHERE t.job_id=${id} AND t.job_id<>'${BUSINESS_LANDING_JOB}' AND NOT EXISTS(SELECT 1 FROM hud_project_objective_assignments oa WHERE oa.job_id=t.job_id) AND NOT ${supervisorCorrectionJobSql('t.job_id')})
  OR (${id} IN ${clientOperationsIdsSql} AND ${clientOperationsProjectSql(id)})
  OR ${id}='gc-agent-code-tool-v1' OR (${id} LIKE 'gc-native-src-%' AND EXISTS(SELECT 1 FROM hud_native_direct_source_stages n WHERE n.stage_job_id=${id}))
  OR ((${id}='gc-biz-client-website-package-v1' OR ${id}='gc-biz-client-website-copy-v1' OR ${id}='gc-biz-client-website-copy-schema-v1' OR ${id}='gc-biz-local-website-seo-kit-v1' OR ${id} GLOB 'wr-gc-biz-client-website-package-v1-part-0[1-4]') AND EXISTS(SELECT 1 FROM hud_project_assignment_links l WHERE l.job_id=CASE WHEN ${id} IN ('gc-biz-client-website-copy-v1','gc-biz-client-website-copy-schema-v1','gc-biz-local-website-seo-kit-v1') THEN ${id} ELSE 'gc-biz-client-website-package-v1' END AND l.project_id='a8c81b20-2dd6-4cf6-a839-881339d22901')))`;
@@ -50,6 +52,13 @@ const MAX_OUTPUT=12000;
 const DAY=86400000;
 const SERIES_DAYS=7;
 const MAX_PENDING_REVIEWS=3;
+// An explicit canonical owner packet is still queued atomically. Match the
+// actual hosted bootstrap predicate inside that write, not a browser hint.
+// Legacy direct mode retains its historical review bound; provider-governed
+// hosted mode must not strand fresh work behind archived review records.
+const providerGovernedOwnerReviewSql=HOSTED_PROVIDER_LIMITED?`(EXISTS(SELECT 1 FROM hud_hosted_bootstrap_route WHERE id=1 AND typeof(activated_at)='integer' AND activated_at BETWEEN 1 AND 9007199254740991)
+ OR EXISTS(SELECT 1 FROM hud_hosted_cf_bootstrap_route WHERE id=1 AND typeof(activated_at)='integer' AND activated_at BETWEEN 1 AND 9007199254740991))`:'0';
+
 const MAX_DISCOVERY_PREFLIGHTS_PER_TICK=3;
 const DISCOVERY_KEY=/^(run|issue|pr)-[1-9][0-9]{0,11}$/;
 const DISCOVERY_MAX_AGE=36*3600000;
@@ -188,10 +197,10 @@ export async function intake(db,body,now=Date.now(),ownerPacketDigest=null,proje
      AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN('queued','running','uncertain'))
      AND (? IS NULL OR (EXISTS(SELECT 1 FROM hud_project_revisions WHERE id=? AND revision=? AND stage<>'closed'
        AND revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=?))
-       AND (SELECT COUNT(*) FROM hud_project_assignment_links WHERE project_id=?)<12
+       AND (${projectCapacityLinksSql})<12
        AND NOT EXISTS(SELECT 1 FROM hud_project_assignment_links WHERE project_id=? AND job_id=?)))
-     AND (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='needs_review' AND human_review='not_recorded'
-      AND id NOT LIKE 'wr-%' AND NOT ${patchResolvedSql} AND NOT ${businessResolvedSql} AND NOT ((id='gc-agent-code-tool-v1' OR id LIKE 'gc-native-src-%' OR id LIKE 'gc-native-terminal-%' OR id LIKE 'gc-native-python-%') AND error_code='native_tool_call_recorded'))<?
+     AND (${providerGovernedOwnerReviewSql} OR (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='needs_review' AND human_review='not_recorded'
+      AND id NOT LIKE 'wr-%' AND NOT ${patchResolvedSql} AND NOT ${businessResolvedSql} AND NOT ((id='gc-agent-code-tool-v1' OR id LIKE 'gc-native-src-%' OR id LIKE 'gc-native-terminal-%' OR id LIKE 'gc-native-python-%') AND error_code='native_tool_call_recorded'))<?)
      AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+
        (SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1
           UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<?`)
@@ -246,7 +255,7 @@ export async function typedWorkRequestId(session,approvedAt,text,project=null){
 async function typedProjectAvailable(db,p){
  if(p===null)return true;
  const row=await db.prepare('SELECT revision,stage FROM hud_project_revisions WHERE id=? ORDER BY revision DESC LIMIT 1').bind(p.id).first();
- const links=await db.prepare('SELECT COUNT(*) n FROM hud_project_assignment_links WHERE project_id=?').bind(p.id).first();
+ const links=await db.prepare('SELECT ('+projectCapacityLinksSql+') AS n').bind(p.id).first();
  return row?.revision===p.revision&&row.stage!=='closed'&&Number.isSafeInteger(links?.n)&&links.n<12;
 }
 export async function queueNaturalWork(env,body,session,now=Date.now()){
@@ -281,7 +290,7 @@ export async function queueNaturalWork(env,body,session,now=Date.now()){
    AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND approved_at=? AND source_commit=? AND expires_at=? AND expires_at>?)
    AND (SELECT COUNT(*) FROM hud_pending_typed_work WHERE state='waiting')<20
    AND (? IS NULL OR (EXISTS(SELECT 1 FROM hud_project_revisions WHERE id=? AND revision=? AND stage<>'closed' AND revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=?))
-      AND (SELECT COUNT(*) FROM hud_project_assignment_links WHERE project_id=?)<12))`)
+      AND (${projectCapacityLinksSql})<12))`)
    .bind(request,id,session,text,employee,kind,plan.approved_at,plan.source_commit,now,plan.expires_at,plan.approved_at,plan.source_commit,plan.expires_at,now,project?.id??null,project?.id??null,project?.revision??null,project?.id??null,project?.id??null);
   let saved;
   if(project){
@@ -384,7 +393,7 @@ export async function maintainPendingTypedWork(env,now=Date.now(),send=fetch){
     AND EXISTS(SELECT 1 FROM hud_hosted_worker_contact WHERE id=1 AND observed_at BETWEEN ? AND ?)
     AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state='uncertain')
     AND (? IS NULL OR (EXISTS(SELECT 1 FROM hud_pending_typed_work_projects x JOIN hud_project_revisions p ON p.id=x.project_id AND p.revision=x.project_revision WHERE x.request_id=? AND p.id=? AND p.revision=? AND p.stage<>'closed' AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id))
-      AND (SELECT COUNT(*) FROM hud_project_assignment_links WHERE project_id=?)<12))
+      AND (${projectCapacityLinksSql})<12))
     AND (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='queued' AND id LIKE 'gc-chat-task-%')<4
     AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?)+(SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='queued' AND id NOT IN ${clientOperationsIdsSql}))<?`)
    .bind(job.id,job.task_id,job.employee,job.kind,job.title,job.prompt,job.source_commit,'v2',admitAt,row.id,row.job_id,plan.approved_at,admitAt,plan.approved_at,plan.source_commit,admitAt,admitAt-120000,admitAt,project?.id??null,row.id,project?.id??null,project?.revision??null,project?.id??null,admitAt-DAY,admitAt-DAY,MAX_HOSTED_DAILY);
@@ -430,10 +439,10 @@ export async function intakeOwnerBatch(db,packets,now=Date.now(),project=null){
      AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j JOIN packets p ON j.id=p.id)
      AND (? IS NULL OR (EXISTS(SELECT 1 FROM hud_project_revisions WHERE id=? AND revision=? AND stage<>'closed'
        AND revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=?))
-       AND (SELECT COUNT(*) FROM hud_project_assignment_links WHERE project_id=?)+?<=12
+       AND (${projectCapacityLinksSql})+?<=12
        AND NOT EXISTS(SELECT 1 FROM hud_project_assignment_links l JOIN packets p ON l.job_id=p.id WHERE l.project_id=?)))
-     AND (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='needs_review' AND human_review='not_recorded'
-      AND id NOT LIKE 'wr-%' AND NOT ${patchResolvedSql} AND NOT ${businessResolvedSql} AND NOT ((id='gc-agent-code-tool-v1' OR id LIKE 'gc-native-src-%' OR id LIKE 'gc-native-terminal-%' OR id LIKE 'gc-native-python-%') AND error_code='native_tool_call_recorded'))+?<=?
+     AND (${providerGovernedOwnerReviewSql} OR (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='needs_review' AND human_review='not_recorded'
+      AND id NOT LIKE 'wr-%' AND NOT ${patchResolvedSql} AND NOT ${businessResolvedSql} AND NOT ((id='gc-agent-code-tool-v1' OR id LIKE 'gc-native-src-%' OR id LIKE 'gc-native-terminal-%' OR id LIKE 'gc-native-python-%') AND error_code='native_tool_call_recorded'))+?<=?)
      AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+
        (SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1
           UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))+?<=?`)
@@ -467,7 +476,7 @@ export async function control(db,enabled,seriesCommit=null,now=Date.now()){
     db.prepare("UPDATE hud_artwork_manual_requests SET state='cancelled' WHERE state='waiting'").bind(),
     db.prepare("UPDATE hud_pending_typed_work SET state='blocked',request_text=NULL,error_code='workforce_stopped' WHERE state='waiting'").bind(),
     db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='failed',finished_at=?,
-     error_code='stopped_before_claim' WHERE state='queued' AND (id LIKE 'gc-rec-%' OR id LIKE 'gc-patch-src-%' OR id LIKE 'gc-native-src-%' OR id LIKE 'gc-native-terminal-%' OR id LIKE 'gc-native-python-%' OR id LIKE 'wr-%' OR id LIKE 'gc-chat-task-%' OR id LIKE 'gc-objective-%' OR id='gc-biz-client-website-package-v1' OR id='gc-biz-client-website-copy-v1' OR id='gc-biz-client-website-copy-schema-v1' OR id='gc-biz-local-website-seo-kit-v1' OR id='gc-biz-inquiry-response-kit-v1' OR id='gc-biz-social-content-copy-v1' OR id IN ${clientOperationsIdsSql} OR id='gc-agent-code-tool-v1' OR EXISTS(SELECT 1 FROM hud_owner_canonical_assignments a WHERE a.job_id=hud_cloud_workforce_jobs.id))`).bind(now),
+     error_code='stopped_before_claim' WHERE state='queued' AND (id LIKE 'gc-rec-%' OR id LIKE 'gc-patch-src-%' OR id LIKE 'gc-native-src-%' OR id LIKE 'gc-native-terminal-%' OR id LIKE 'gc-native-python-%' OR id LIKE 'wr-%' OR id LIKE 'gc-chat-task-%' OR id LIKE 'gc-objective-%' OR id='gc-biz-client-website-package-v1' OR id='gc-biz-client-website-copy-v1' OR id='gc-biz-client-website-copy-schema-v1' OR id='gc-biz-local-website-seo-kit-v1' OR id='gc-biz-inquiry-response-kit-v1' OR id='gc-biz-social-content-copy-v1' OR id IN ${clientOperationsIdsSql} OR id='${PUBLIC_INTAKE_CORRECTION}' OR id='gc-agent-code-tool-v1' OR EXISTS(SELECT 1 FROM hud_owner_canonical_assignments a WHERE a.job_id=hud_cloud_workforce_jobs.id))`).bind(now),
     // Explicit owner chats queued before STOP must not revive on a later START.
     db.prepare(`UPDATE hud_hosted_chat_jobs SET state='failed',error='workforce_stopped',request_body=NULL,finished_at=?
       WHERE state='queued' OR (state='running' AND authorized_at IS NULL)`).bind(now),
@@ -590,7 +599,7 @@ export async function refillDiscovery(db,series,now,daily=MAX_DAILY){
    AND NOT EXISTS(SELECT 1 FROM hud_direct_source_requests a JOIN hud_cloud_workforce_series z ON z.id=1 AND z.approved_at=a.series_approved_at WHERE a.state='waiting' AND a.expires_at>?)
    AND (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='needs_review'
       AND human_review='not_recorded' AND id NOT LIKE 'wr-%' AND NOT ${patchResolvedSql} AND NOT ${businessResolvedSql} AND NOT ((id='gc-agent-code-tool-v1' OR id LIKE 'gc-native-src-%' OR id LIKE 'gc-native-terminal-%' OR id LIKE 'gc-native-python-%') AND error_code='native_tool_call_recorded'))<?
-   AND ${daily===HOSTED_BACKGROUND_DAILY?attemptCount():`((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))`}<?`)
+   AND ${daily>MAX_DAILY?attemptCount():`((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))`}<?`)
   .bind(job.id,job.task_id,job.employee,job.kind,job.title,job.prompt,job.source_commit,'v2',now,
    series.approved_at,series.source_commit,now,job.task_id,now,now,daily>MAX_DAILY?2147483647:MAX_PENDING_REVIEWS,now-DAY,now-DAY,daily).run();
  return {queued:saved.meta.changes===1,reason:saved.meta.changes===1?'fresh_discovery_queued':'queue_or_review_limit'};
@@ -623,7 +632,7 @@ export async function queueInitialBusinessProject(db,now=Date.now()){
   AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND source_commit=? AND approved_at=? AND expires_at>?)
   AND EXISTS(SELECT 1 FROM hud_hosted_worker_contact WHERE id=1 AND observed_at BETWEEN ? AND ?)
   AND EXISTS(SELECT 1 FROM hud_project_revisions p WHERE p.id=? AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id) AND p.stage<>'closed')
-  AND (SELECT COUNT(*) FROM hud_project_assignment_links WHERE project_id=?)<12
+  AND (${projectCapacityLinksSql})<12
   AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain'))
   AND NOT EXISTS(SELECT 1 FROM hud_pending_typed_work WHERE state='waiting')
   AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<?`)
@@ -668,7 +677,7 @@ export async function status(db,now=Date.now(),hosted=false){
     COALESCE(SUM(CASE WHEN state='queued' THEN 1 ELSE 0 END),0) queued,
     COALESCE(SUM(CASE WHEN state='queued' AND ${hostedPriorityJobSql('hud_cloud_workforce_jobs.id')} THEN 1 ELSE 0 END),0) priority_queued,
     COALESCE(SUM(CASE WHEN state IN ('running','uncertain') THEN 1 ELSE 0 END),0) in_flight,
-    COALESCE(SUM(CASE WHEN state='needs_review' AND human_review='not_recorded' AND id NOT LIKE 'wr-%' AND NOT ${patchResolvedSql} AND NOT ${businessResolvedSql} AND NOT ((id='gc-agent-code-tool-v1' OR id LIKE 'gc-native-src-%' OR id LIKE 'gc-native-terminal-%' OR id LIKE 'gc-native-python-%') AND error_code='native_tool_call_recorded') THEN 1 ELSE 0 END),0) pending_review,
+    COALESCE(SUM(CASE WHEN state='needs_review' AND human_review='not_recorded' AND id NOT LIKE 'wr-%' ${hosted?"AND id NOT LIKE 'gc-rec-%' AND NOT "+supervisorManagedSql('hud_cloud_workforce_jobs.id'):''} AND NOT ${patchResolvedSql} AND NOT ${businessResolvedSql} AND NOT ((id='gc-agent-code-tool-v1' OR id LIKE 'gc-native-src-%' OR id LIKE 'gc-native-terminal-%' OR id LIKE 'gc-native-python-%') AND error_code='native_tool_call_recorded') THEN 1 ELSE 0 END),0) pending_review,
     COALESCE(SUM(CASE WHEN started_at>=? THEN 1 ELSE 0 END),0) rolling_attempts,
     MIN(CASE WHEN started_at>=? THEN started_at ELSE NULL END) oldest_attempt
     FROM hud_cloud_workforce_jobs`).bind(now-DAY,now-DAY).first();
@@ -731,6 +740,7 @@ export async function status(db,now=Date.now(),hosted=false){
     j.started_at,j.finished_at,j.state,j.actual_model,j.output_sha256,j.human_review,j.reviewed_at,j.error_code,
     CASE WHEN ${queuedOwnerCancellationSql} THEN 1 ELSE 0 END AS owner_queue_cancel_ready,
     w.error_code AS walter_verdict,w.state AS walter_state,w.id AS walter_id,w.output AS walter_reason,
+    CASE WHEN ${hosted?'1':'0'}=1 AND j.id LIKE 'gc-rec-%' THEN 'archived_plan' WHEN ${supervisorManagedSql('j.id')} THEN ${supervisorDecisionSql('j.id')} ELSE NULL END AS supervisor_disposition,
     wu.actual_model AS walter_model,wu.tokens_input AS walter_input,wu.tokens_output AS walter_output,
     u.provider,u.requested_model,u.tokens_input,u.tokens_output,u.transport,
     ap.commit_sha AS applied_commit,ap.observed_at AS applied_at,
@@ -779,7 +789,9 @@ export async function status(db,now=Date.now(),hosted=false){
     hosted_presence:hosted?await hostedPresence(db,now).catch(()=>null):null,
     hosted_runtime:hosted?await readHostedRuntime(db,now).catch(()=>null):null,
     native_writer_budget:hosted?await nativeWriterBudget(db,now).catch(()=>null):null,
-    objective_replenishment:hosted?await objectiveWorkStatus(db).catch(()=>null):null,
+    objective_replenishment:hosted?await objectiveWorkStatus(db,now).catch(()=>null):null,
+    supervisor:hosted?await supervisorStatus(db).catch(()=>null):null,
+    roster:Object.entries(ROVOR_EMPLOYEE_ROLES).map(([name,role])=>({name,role})),
     recurring_execution_authorized:recurring,
     start_readiness:{source:'read_only_private_D1',observed_at:now,
       prior_owner_pass:prior?.accepted===1,stopped:gate.enabled===0,standing_inactive:plan?.active!==1,
@@ -790,13 +802,13 @@ export async function status(db,now=Date.now(),hosted=false){
     admission:{source:'read_only_private_D1',observed_at:now,
       queued_jobs:counts.queued,running_or_uncertain:counts.in_flight,
       pending_reviews:counts.pending_review,rolling_day_attempts:counts.rolling_attempts,
-      rolling_day_limit:daily,...(hosted?{background_attempt_limit:HOSTED_BACKGROUND_DAILY,priority_attempt_limit:HOSTED_PRIORITY_DAILY,background_attempts:backgroundAttempts,priority_reserve_active:backgroundAttempts>=HOSTED_BACKGROUND_DAILY&&counts.rolling_attempts<HOSTED_PRIORITY_DAILY,priority_queued_jobs:counts.priority_queued,background_queued_jobs:counts.queued-counts.priority_queued,earliest_background_slot_at:backgroundSlot,source_requests_waiting:sourceWaiting.n,oldest_source_request_at:sourceWaiting.oldest,typed_requests_waiting:typedWaiting.n,oldest_typed_request_at:typedWaiting.oldest}:{}),pending_review_limit:MAX_PENDING_REVIEWS,
+      rolling_day_limit:daily,...(hosted?{provider_limited:HOSTED_PROVIDER_LIMITED,background_attempt_limit:HOSTED_BACKGROUND_DAILY,priority_attempt_limit:HOSTED_PRIORITY_DAILY,background_attempts:backgroundAttempts,priority_reserve_active:backgroundAttempts>=HOSTED_BACKGROUND_DAILY&&counts.rolling_attempts<HOSTED_PRIORITY_DAILY,priority_queued_jobs:counts.priority_queued,background_queued_jobs:counts.queued-counts.priority_queued,earliest_background_slot_at:backgroundSlot,source_requests_waiting:sourceWaiting.n,oldest_source_request_at:sourceWaiting.oldest,typed_requests_waiting:typedWaiting.n,oldest_typed_request_at:typedWaiting.oldest}:{}),pending_review_limit:MAX_PENDING_REVIEWS,
       fresh_unattempted_discoveries:fresh.n,
       earliest_rolling_slot_at:nextSlot,
       observed_constraints:observed,provider_admission_verified_by_this_read:false},
     standing_plan:{active:plan?.active===1&&plan.expires_at>now,
       expires_at:plan?.active===1?plan.expires_at:null,
-      source:'fresh_github_discovery',max_attempts_per_rolling_day:daily,
+      source:'fresh_github_discovery',...(hosted?{provider_limited:HOSTED_PROVIDER_LIMITED}:{}),max_attempts_per_rolling_day:daily,
       max_pending_reviews:MAX_PENDING_REVIEWS},items:(rows.results||[]).map(row=>projectAuthorizedAttempt(row,now)),
     native_schedule:{source:'cloudflare_scheduled_event',recent_ticks:ticks.results||[],
       last_tick:(ticks.results||[])[0]||null},
@@ -877,7 +889,7 @@ export async function selectPreflightJob(db,plan,now,checkFreshness,daily=MAX_DA
  const requiresNative="(j.id LIKE 'gc-native-python-%' OR j.id LIKE 'gc-native-terminal-%' OR j.id LIKE 'gc-native-src-%' OR j.id='gc-agent-code-tool-v1' OR (j.id LIKE 'gc-patch-src-%' AND instr(j.prompt,'\"native_tool_call\":')>0))";
  const baseQuery=`SELECT j.id,j.task_id FROM hud_cloud_workforce_jobs j
     WHERE j.state='queued'
-    ${routeJSON===null?"AND j.id NOT LIKE 'gc-objective-%'":''}
+    ${routeJSON===null?"AND j.id NOT LIKE 'gc-objective-%' AND NOT "+supervisorReviewJobSql('j.id')+" AND NOT "+supervisorCorrectionJobSql('j.id'):''}
     ${nativeToolWorker&&routeJSON!==null?'':`AND NOT ${requiresNative}`}
     ${nativeDirectWorker&&routeJSON!==null?'':`AND NOT ${requiresDirect}`}
     ${nativeTerminalWorker&&routeJSON!==null?'':"AND j.id NOT LIKE 'gc-native-terminal-%'"}
@@ -890,12 +902,15 @@ export async function selectPreflightJob(db,plan,now,checkFreshness,daily=MAX_DA
     AND ${initialBusinessProjectSql('j.id')}
     AND ${objectiveAdmissionSql('j.id',now,objectiveRelease)}
     AND ${objectiveDispatchSql('j.id',now)}
+    AND ${supervisorAdmissionSql('j.id',now)}
+    AND ${supervisorDispatchSql('j.id',now)}
     AND ${clientOperationsDispatchSql('j.id',now)}
     AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('running','uncertain'))
-    AND ${routeJSON!==null&&daily===HOSTED_BACKGROUND_DAILY&&priorityDaily===HOSTED_PRIORITY_DAILY?attemptCount(hostedPriorityJobSql('j.id')):`((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))`}<${budgetLimit}`;
+    AND ${routeJSON!==null&&priorityDaily-daily===24?attemptCount(hostedPriorityJobSql('j.id')):`((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))`}<${budgetLimit}`;
  const routeFilter=` AND EXISTS(SELECT 1 FROM json_each(?) AS candidate_route
-    WHERE (NOT ${requiresNative} OR json_extract(candidate_route.value,'$.route')='groq/openai/gpt-oss-20b')
+    WHERE (NOT ${requiresNative} OR json_extract(candidate_route.value,'$.route')='groq/openai/gpt-oss-20b' OR (${nativeStaticJobSql('j')} AND ${nativeStaticAlternativeRouteSql("json_extract(candidate_route.value,'$.route')")}))
     AND ${websiteQualityIndependentSql('j.id',"json_extract(candidate_route.value,'$.provider')")}
+    AND ${supervisorIndependentSql('j.id',"json_extract(candidate_route.value,'$.provider')")}
     AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_rejections r
       WHERE (r.cooldown_until>? OR r.job_id=j.id)
       AND (r.connection_id=json_extract(candidate_route.value,'$.connection_id')
@@ -911,15 +926,17 @@ export async function selectPreflightJob(db,plan,now,checkFreshness,daily=MAX_DA
      OR EXISTS(SELECT 1 FROM hud_chat_work_assignments a WHERE a.job_id=j.id)
      OR EXISTS(SELECT 1 FROM hud_github_patch_chat_edits a WHERE a.job_id=j.id AND a.cancelled_at IS NULL)
      OR EXISTS(SELECT 1 FROM hud_direct_source_requests a WHERE a.job_id=j.id AND a.state='queued')
-     OR EXISTS(SELECT 1 FROM hud_native_terminal_requests n WHERE n.job_id=j.id)
-     OR EXISTS(SELECT 1 FROM hud_native_python_requests n WHERE n.job_id=j.id AND n.job_id<>'${BUSINESS_LANDING_JOB}') THEN 1
+     OR EXISTS(SELECT 1 FROM hud_native_terminal_requests_v2 n WHERE n.job_id=j.id)
+     OR EXISTS(SELECT 1 FROM hud_native_python_requests n WHERE n.job_id=j.id AND n.job_id<>'${BUSINESS_LANDING_JOB}' AND NOT EXISTS(SELECT 1 FROM hud_project_objective_assignments oa WHERE oa.job_id=n.job_id) AND NOT ${supervisorCorrectionJobSql('n.job_id')}) THEN 1
    WHEN j.id IN ${clientOperationsIdsSql} THEN 2
    WHEN j.id LIKE 'gc-patch-src-%' OR j.id='gc-agent-code-tool-v1' THEN 3
    WHEN j.id LIKE 'gc-rec-%' THEN 5 ELSE 4 END,j.created_at,j.id LIMIT 1`;
  const args=[now-DAY,now-DAY,...(routeJSON===null?[daily]:[priorityDaily,daily])];
  let next=null,staleDiscarded=0,lastStaleId=null;
  for(let check=0;check<MAX_DISCOVERY_PREFLIGHTS_PER_TICK;check++){
-  if(plan?.active===1)await refillDiscovery(db,plan,now,daily);
+  // Refill would refuse an occupied queue anyway; skip the extra discovery
+  // scan before selecting an already-durable business assignment.
+  if(plan?.active===1&&!await db.prepare("SELECT id FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain') LIMIT 1").first())await refillDiscovery(db,plan,now,daily);
   const candidate=await db.prepare(baseQuery+(routeJSON===null?'':routeFilter)+ordered)
    .bind(...args,...(routeJSON===null?[]:[routeJSON,now])).first();
   if(!candidate){

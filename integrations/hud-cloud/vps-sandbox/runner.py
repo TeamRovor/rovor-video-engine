@@ -13,6 +13,7 @@ import json
 import os
 import re
 import selectors
+import shutil
 import socket
 import sqlite3
 import struct
@@ -28,9 +29,11 @@ DIGEST = re.compile(r"^[a-f0-9]{64}$")
 IMAGE = re.compile(r"^sha256:[a-f0-9]{64}$")
 MAX_SOURCE = 8192
 MAX_OUTPUT = 22000
-MAX_REQUEST = 20000
+MAX_REQUEST = 910000
+REPO_FORMAT = 'rovor.repo_worktree.v1'
+REPO_SOURCE = Path(__file__).with_name('repo-worktree.py')
 MAX_REPLY = 60000
-MAX_RECORDS = 512
+MIN_LEDGER_FREE = 128 * 1024 * 1024
 HOST_TIMEOUT = 12
 FORMATS = {"csv", "html", "svg"}
 MODULES = {"math", "statistics", "decimal", "fractions", "itertools", "functools",
@@ -62,7 +65,7 @@ SAFE_HTML = set("html head meta title body main section article header footer di
 VOID = {"meta", "br", "hr"}
 HTML_ATTRS = {"class", "id", "lang", "dir", "aria-label", "role", "colspan", "rowspan", "scope"}
 SVG_TAGS = set("svg g rect circle path line polyline polygon text tspan ellipse title desc defs linearGradient radialGradient stop".split())
-SVG_ATTRS = set("viewBox width height x y x1 x2 y1 y2 cx cy r rx ry d points transform fill stroke stroke-width stroke-linecap stroke-linejoin opacity fill-opacity stroke-opacity font-family font-size font-weight text-anchor dominant-baseline offset stop-color stop-opacity gradientUnits gradientTransform id class".split())
+SVG_ATTRS = set("viewBox width height x y x1 x2 y1 y2 cx cy r rx ry d points transform fill stroke stroke-width stroke-linecap stroke-linejoin opacity fill-opacity stroke-opacity font-family font-size font-weight letter-spacing text-anchor dominant-baseline offset stop-color stop-opacity gradientUnits gradientTransform id class".split())
 CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 DOCKER = "/usr/bin/docker"
 
@@ -185,6 +188,7 @@ def output_valid(data, kind):
                 if not isinstance(e.tag, str) or not e.tag.startswith(namespace) or e.tag.removeprefix(namespace) not in SVG_TAGS: return False
                 for k, v in e.attrib.items():
                     if k not in SVG_ATTRS or len(v) > 8192 or CONTROL.search(v): return False
+                    if k == 'letter-spacing' and not re.fullmatch(r'(?:normal|-?\d{1,3}(?:\.\d{1,4})?(?:px|em|%)?)',v): return False
                     if re.search(r"(?i)javascript|https?:|data:|\\|<|>", v): return False
                     if "url(" in v.lower() and not re.fullmatch(r"url\(#[a-zA-Z0-9_-]+\)", v): return False
             return True
@@ -263,16 +267,90 @@ def run_docker(image, job, source, runtime):
             except (OSError,subprocess.TimeoutExpired): pass
         tmp.cleanup()
 
+def run_repo_docker(image, job, request, runtime):
+    # Fixed trusted executable, model text only in one read-only JSON input.
+    if not IMAGE.fullmatch(image) or not DIGEST.fullmatch(job) or not REPO_SOURCE.is_file():
+        raise ValueError("invalid_launch")
+    with tempfile.TemporaryDirectory(prefix="repo-job-", dir=runtime) as directory:
+        input_path = Path(directory) / "request.json"
+        code_path = Path(directory) / "repo-worktree.py"
+        input_path.write_text(json.dumps(request, separators=(",", ":"), ensure_ascii=False), encoding="utf-8")
+        code_path.write_bytes(REPO_SOURCE.read_bytes())
+        input_path.chmod(0o444)
+        code_path.chmod(0o444)
+        name = "rovor-repo-" + job
+        launch = [DOCKER, "run", "--rm", "--pull=never", "--name", name,
+                  "--network=none", "--ipc=none", "--read-only", "--user=65534:65534",
+                  "--cap-drop=ALL", "--security-opt=no-new-privileges=true",
+                  "--memory=96m", "--memory-swap=96m", "--cpus=0.5", "--pids-limit=16",
+                  "--ulimit=cpu=6:6", "--ulimit=nofile=32:32", "--ulimit=core=0:0",
+                  "--ulimit=fsize=320000:320000", "--log-driver=none", "--no-healthcheck",
+                  "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=4m,mode=1777",
+                  "--mount=type=bind,source="+str(input_path)+",target=/request.json,readonly",
+                  "--mount=type=bind,source="+str(code_path)+",target=/repo-worktree.py,readonly",
+                  "--entrypoint=/usr/bin/timeout", image, "-s", "KILL", "8",
+                  "/usr/local/bin/python3", "-I", "-B", "-S", "/repo-worktree.py"]
+        try:
+            proc = subprocess.run(launch, stdin=subprocess.DEVNULL, capture_output=True,
+                                  timeout=HOST_TIMEOUT, env=docker_env(), check=False)
+            if proc.returncode or not 0 < len(proc.stdout) <= 6000 or len(proc.stderr) > 4096:
+                return None
+            return strict_json(proc.stdout)
+        finally:
+            try:
+                subprocess.run([DOCKER, "rm", "-f", name], stdin=subprocess.DEVNULL,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3,
+                               env=docker_env(), check=False)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+
 class Broker:
-    def __init__(self, ledger, image, runtime, execute=run_docker):
+    def __init__(self, ledger, image, runtime, execute=run_docker, repo_execute=run_repo_docker):
         if not IMAGE.fullmatch(image): raise ValueError("unpinned_image")
-        self.image, self.runtime, self.execute = image, runtime, execute
+        self.image, self.runtime, self.execute, self.repo_execute = image, runtime, execute, repo_execute
+        self.ledger_dir = Path(ledger).resolve().parent
         self.db = sqlite3.connect(ledger, isolation_level=None)
         self.db.execute("PRAGMA synchronous=FULL")
         self.db.execute("CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,code_sha TEXT NOT NULL,kind TEXT NOT NULL,result TEXT)")
+    def storage_available(self):
+        # Receipts stay durable across the lifetime of the workforce. Historical
+        # invocation counts are not a service limit; protect real disk space.
+        # Existing nonce lookups are served before this gate, even on low disk.
+        try:
+            usage = shutil.disk_usage(self.ledger_dir)
+            return usage.free >= max(MIN_LEDGER_FREE, usage.total // 100)
+        except OSError:
+            return False
+    def repo(self, request):
+        if not isinstance(request, dict) or set(request) != {"format", "op", "job_id", "base_commit", "files"} or not isinstance(request.get("job_id"), str) or not DIGEST.fullmatch(request["job_id"]) or request.get("format") != REPO_FORMAT or request.get("op") != "verify":
+            return {"format": REPO_FORMAT, "error": "invalid_request"}
+        payload = {k:v for k,v in request.items() if k != "op"}
+        job = payload["job_id"]
+        raw = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode()
+        if len(raw) > 900000:
+            return {"format": REPO_FORMAT, "error": "request_cap"}
+        fingerprint = digest(raw)
+        self.db.execute("CREATE TABLE IF NOT EXISTS repo_runs(id TEXT PRIMARY KEY,request_sha TEXT NOT NULL,result TEXT)")
+        existing = self.db.execute("SELECT request_sha,result FROM repo_runs WHERE id=?",(job,)).fetchone()
+        if existing:
+            if existing[0] != fingerprint: return {"format": REPO_FORMAT, "error": "nonce_conflict"}
+            return json.loads(existing[1]) if existing[1] else {"format": REPO_FORMAT, "error": "worktree_uncertain"}
+        if not self.storage_available():
+            return {"format": REPO_FORMAT, "error": "worktree_storage_cap"}
+        self.db.execute("INSERT INTO repo_runs VALUES(?,?,NULL)",(job,fingerprint))
+        try:
+            result = self.repo_execute(self.image,job,payload,self.runtime)
+        except (ValueError,OSError,subprocess.TimeoutExpired):
+            result = None
+        if not isinstance(result,dict) or result.get("format") != REPO_FORMAT or result.get("job_id") != job:
+            result = {"format":REPO_FORMAT,"error":"worktree_failed"}
+        self.db.execute("UPDATE repo_runs SET result=? WHERE id=? AND result IS NULL",(json.dumps(result,separators=(",",":")),job))
+        return result
     def handle(self, request):
+        if isinstance(request,dict) and request.get("format") == REPO_FORMAT:
+            return self.repo(request)
         if request == {"format": FORMAT, "op": "hello"}:
-            return {"format":FORMAT,"ready":True,"image":self.image,"csv_stdlib_v1":True}
+            return {"format":FORMAT,"ready":True,"image":self.image,"csv_stdlib_v1":True,**({"repo_worktree_v1":True} if REPO_SOURCE.is_file() else {})}
         if not isinstance(request,dict) or set(request)!={"format","op","job_id","code","code_sha256","artifact_type"} or request["format"]!=FORMAT or request["op"]!="execute":
             return {"format":FORMAT,"error":"invalid_request"}
         job, code, code_sha, kind = (request[k] for k in ("job_id","code","code_sha256","artifact_type"))
@@ -283,7 +361,7 @@ class Broker:
         if existing:
             if existing[:2]!=(code_sha,kind): return {"format":FORMAT,"error":"nonce_conflict"}
             return json.loads(existing[2]) if existing[2] else {**base,"state":"uncertain","error":"sandbox_attempt_unconfirmed"}
-        if self.db.execute("SELECT count(*) FROM runs").fetchone()[0]>=MAX_RECORDS:
+        if not self.storage_available():
             return {"format":FORMAT,"error":"sandbox_storage_cap"}
         self.db.execute("INSERT INTO runs(id,code_sha,kind,result) VALUES(?,?,?,NULL)",(job,code_sha,kind))
         data,error=self.execute(self.image,job,code,self.runtime)
@@ -317,7 +395,9 @@ def serve():
                     if not part: break
                     raw.extend(part)
                     if len(raw)>MAX_REQUEST: raise ValueError("request_cap")
-                result=broker.handle(strict_json(bytes(raw)))
+                request=strict_json(bytes(raw))
+                if len(raw)>20000 and (not isinstance(request,dict) or request.get('format')!=REPO_FORMAT):raise ValueError('request_cap')
+                result=broker.handle(request)
                 output=json.dumps(result,separators=(",",":")).encode()
                 if len(output)>MAX_REPLY: raise ValueError("response_cap")
                 conn.settimeout(3);conn.sendall(output)

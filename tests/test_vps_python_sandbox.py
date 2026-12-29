@@ -2,6 +2,7 @@ import importlib.util
 import pathlib
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 spec=importlib.util.spec_from_file_location("runner",ROOT/"integrations/hud-cloud/vps-sandbox/runner.py")
@@ -27,6 +28,14 @@ class SandboxTests(unittest.TestCase):
         self.assertFalse(runner.output_valid(b"<html><head><style>body{background:url(https://example.invalid)}</style></head></html>","html"))
         self.assertTrue(runner.output_valid(b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><rect width="20" height="20" fill="red"/></svg>',"svg"))
         self.assertFalse(runner.output_valid(b'<svg xmlns="http://www.w3.org/2000/svg"><image href="https://example.invalid"/></svg>',"svg"))
+    def test_inert_svg_letter_spacing_requires_a_bounded_numeric_value(self):
+        def svg(value):
+            return ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><text letter-spacing="'+value+'">STUDIO</text></svg>').encode()
+        for value in ("2","1.5","-0.2px","normal","0"):
+            self.assertTrue(runner.output_valid(svg(value),"svg"))
+        for value in ("url(#x)","calc(1px)","1000000","NaN","javascript:evil"):
+            self.assertFalse(runner.output_valid(svg(value),"svg"))
+        self.assertFalse(runner.output_valid(b'<svg xmlns="http://www.w3.org/2000/svg"><text style="text-transform:uppercase">a</text></svg>',"svg"))
     def test_exact_docker_contract_and_durable_no_replay(self):
         with tempfile.TemporaryDirectory() as d:
             path=pathlib.Path(d)/"source.py"
@@ -49,5 +58,84 @@ class SandboxTests(unittest.TestCase):
             other.db.execute("INSERT INTO runs VALUES(?,?,?,NULL)",("2"*32,sha,"csv"))
             self.assertEqual(other.handle({**body,"job_id":"2"*32})["state"],"uncertain");self.assertEqual(len(calls),1)
             other.db.close()
+
+    def test_exact_two_file_worktree_and_durable_receipt(self):
+        spec=importlib.util.spec_from_file_location("repo_worktree",ROOT/"integrations/hud-cloud/vps-sandbox/repo-worktree.py")
+        worktree=importlib.util.module_from_spec(spec);spec.loader.exec_module(worktree)
+        content="Status: pending";old=worktree.blob(content.encode())
+        files=[{"path":name,"blob_sha":old,"content":content,"before":"pending","after":"confirmed"} for name in ("business/a.md","design/b.md")]
+        payload={"format":worktree.FORMAT,"job_id":"a"*64,"base_commit":"b"*40,"files":files}
+        expected=worktree.worktree(payload)
+        self.assertEqual(len(expected["changes"]),2)
+        self.assertEqual(expected["changes"][0]["new_blob_sha"],worktree.blob(b"Status: confirmed"))
+        with self.assertRaises(ValueError):worktree.worktree({**payload,"files":[{**files[0],"path":"business/../secrets.md"},files[1]]})
+        with self.assertRaises(ValueError):worktree.worktree({**payload,"files":[{**files[0],"content":"changed"},files[1]]})
+        with tempfile.TemporaryDirectory() as d:
+            calls=[]
+            def execute(image,job,request,runtime):
+                calls.append(job);return worktree.worktree(request)
+            bot=runner.Broker(pathlib.Path(d)/"runs.db",IMAGE,d,repo_execute=execute)
+            request={**payload,"op":"verify"}
+            self.assertEqual(bot.handle(request),expected)
+            self.assertEqual(bot.handle(request),expected)
+            self.assertEqual(bot.handle({**request,"files":[{**files[0],"after":"other"},files[1]]})["error"],"nonce_conflict")
+            self.assertEqual(calls,["a"*64])
+            bot.db.close()
+
+    def test_exact_single_public_root_worktree(self):
+        spec=importlib.util.spec_from_file_location("repo_worktree",ROOT/"integrations/hud-cloud/vps-sandbox/repo-worktree.py")
+        worktree=importlib.util.module_from_spec(spec);spec.loader.exec_module(worktree)
+        root="<html><p>Old public copy</p><form></form></html>"
+        f={"path":"website/public/index.html","blob_sha":worktree.blob(root.encode()),"content":root,"before":"Old public copy","after":"New public copy"}
+        payload={"format":worktree.FORMAT,"job_id":"c"*64,"base_commit":"d"*40,"files":[f]}
+        receipt=worktree.worktree(payload)
+        self.assertEqual(len(receipt["changes"]),1)
+        self.assertEqual(receipt["changes"][0]["new_blob_sha"],worktree.blob(root.replace(f["before"],f["after"]).encode()))
+        for files in ([{**f,"path":"website/public/employees/index.html"}],[{**f,"path":"business/notes.md"}],[f,{**f,"path":"business/notes.md"}],[f,{**f,"path":"website/public/_headers"}]):
+            with self.assertRaises(ValueError):worktree.worktree({**payload,"files":files})
+
+    def test_prior_receipts_never_exhaust_future_execution_and_low_disk_denies_only_new_nonce(self):
+        with tempfile.TemporaryDirectory() as d:
+            calls=[]
+            def fake(image,job,code,runtime):
+                calls.append(job)
+                return b"day,task\n1,Plan\n",None
+            bot=runner.Broker(pathlib.Path(d)/"attempts.sqlite",IMAGE,d,fake)
+            code="print('day,task\\n1,Plan')";sha=runner.digest(code.encode())
+            for i in range(513):
+                bot.db.execute("INSERT INTO runs VALUES(?,?,?,?)",(format(i+1,"032x"),sha,"csv",'{"state":"failed"}'))
+            request={"format":runner.FORMAT,"op":"execute","job_id":"f"*32,"code":code,"code_sha256":sha,"artifact_type":"csv"}
+            with mock.patch.object(runner.shutil,"disk_usage",return_value=mock.Mock(free=2**30,total=10*2**30)):
+                first=bot.handle(request)
+                self.assertEqual(first["state"],"complete")
+            self.assertEqual(bot.db.execute("SELECT count(*) FROM runs").fetchone()[0],514)
+            with mock.patch.object(runner.shutil,"disk_usage",return_value=mock.Mock(free=10,total=10*2**30)):
+                self.assertEqual(bot.handle(request),first)
+                denial=bot.handle({**request,"job_id":"e"*32})
+                self.assertEqual(denial["error"],"sandbox_storage_cap")
+                self.assertEqual(len(calls),1)
+                self.assertEqual(bot.db.execute("SELECT count(*) FROM runs").fetchone()[0],514)
+            bot.db.close()
+
+    def test_worktree_history_does_not_exhaust_new_verification(self):
+        with tempfile.TemporaryDirectory() as d:
+            calls=[]
+            def fake(image,job,payload,runtime):
+                calls.append(job)
+                return {"format":runner.REPO_FORMAT,"job_id":job,"state":"complete"}
+            bot=runner.Broker(pathlib.Path(d)/"attempts.sqlite",IMAGE,d,repo_execute=fake)
+            bot.db.execute("CREATE TABLE repo_runs(id TEXT PRIMARY KEY,request_sha TEXT NOT NULL,result TEXT)")
+            for i in range(129):
+                bot.db.execute("INSERT INTO repo_runs VALUES(?,?,?)",(format(i+1,"064x"),"a"*64,'{"state":"failed"}'))
+            request={"format":runner.REPO_FORMAT,"op":"verify","job_id":"f"*64,"base_commit":"d"*40,"files":[]}
+            with mock.patch.object(runner.shutil,"disk_usage",return_value=mock.Mock(free=2**30,total=10*2**30)):
+                first=bot.handle(request)
+            self.assertEqual(first["state"],"complete")
+            with mock.patch.object(runner.shutil,"disk_usage",return_value=mock.Mock(free=10,total=10*2**30)):
+                self.assertEqual(bot.handle(request),first)
+                self.assertEqual(bot.handle({**request,"job_id":"e"*64})["error"],"worktree_storage_cap")
+            self.assertEqual(len(calls),1)
+            self.assertEqual(bot.db.execute("SELECT count(*) FROM repo_runs").fetchone()[0],130)
+            bot.db.close()
 
 if __name__=="__main__":unittest.main()

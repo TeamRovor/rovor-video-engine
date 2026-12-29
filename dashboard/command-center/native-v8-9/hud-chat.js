@@ -15,9 +15,7 @@
     ready:'Owner-approved cloud inference available'
   });
   const groqAdmissionLabel=data=>GROQ_ADMISSION_LABELS[data?.admission?.reason]||'Inference approval unverified';
-  // A resumable archive is an owner-chosen private text document, not an
-  // inference receipt. Only inert user/assistant text and display state cross
-  // devices; never copy job IDs, model credentials, source context or proof.
+  // Archives: inert text only, no receipts or credentials.
   const ARCHIVE_SOURCE='rovor_private_conversation_v1',ARCHIVE_MAX=16384;
   const archiveBytes=s=>new TextEncoder().encode(s).length;
   function parseConversationArchive(text){
@@ -35,34 +33,43 @@
   function serializeConversationArchive(title,history){
     if(!Array.isArray(history)||!history.length||history.length>MAX_KEPT||!history.every(m=>m&&typeof m.content==='string'&&['user','assistant'].includes(m.role)))return null;
     const messages=history.map(m=>m.role==='user'?{role:'user',content:m.content,...((m.work_request===true||m.not_sent===true)?{local_only:true}:{})}:
-      {role:m.role,content:m.content,state:m.outcome==='complete'||m.outcome==='archived'?'reply':m.outcome==='failed'?'not_completed':m.outcome==='pending'?'pending':m.outcome==='archived_status'&&['not_completed','pending','unverified'].includes(m.archive_state)?m.archive_state:'unverified'});
+      {role:m.role,content:ownerReplyText(m.content),state:m.outcome==='complete'||m.outcome==='archived'?'reply':m.outcome==='failed'?'not_completed':m.outcome==='pending'?'pending':m.outcome==='archived_status'&&['not_completed','pending','unverified'].includes(m.archive_state)?m.archive_state:'unverified'});
     const text=JSON.stringify({source:ARCHIVE_SOURCE,title,messages},null,2);
     return parseConversationArchive(text)?text:null;
   }
+  const ownerReplyText=s=>{if(typeof s!=='string')return s;const raw=s.trim().replace(/^\x60\x60\x60(?:json)?\s*\n|\n\x60\x60\x60$/gi,'');let internal=/^\{\s*"rovor_action"\s*:/i.test(raw);try{const j=JSON.parse(raw);internal ||= !!j&&Object.hasOwn(j,'rovor_action');}catch{}return internal?'I couldn’t confirm a new assignment. No additional work was started.':s;};
   const conversationContext=m=>m.role==='user'&&m.work_request!==true&&m.not_sent!==true||m.role==='assistant'&&['complete','archived'].includes(m.outcome);
-  // Native hosted requests keep complete message boundaries. The composer
-  // never cuts the current prompt or silently clips a previous message.
-  // Keep room below Cloudflare's existing 32 KiB request limit.
   const HOSTED_MESSAGE_CHARS=20000,HOSTED_BODY_TARGET=28500;
   function packHostedConversation(previous,current,model){
-    if(typeof current!=='string'||!current.trim())return {messages:[],omitted:0};
-    if(current.length>HOSTED_MESSAGE_CHARS)return {error:'Message exceeds 20,000 characters. Split it into smaller messages. Your draft is preserved. Nothing will be sent.'};
-    const latest={role:'user',content:current},messages=[latest],encoder=new TextEncoder();
-    let bytes=encoder.encode(JSON.stringify({model,context:false,messages,confirm_send:'selected_hosted_provider_v1'})).length;
-    if(bytes>HOSTED_BODY_TARGET)return {error:'Message exceeds the cloud request size. Split it into smaller messages. Your draft is preserved. Nothing will be sent.'};
-    const eligible=(Array.isArray(previous)?previous:[]).filter(m=>m&&conversationContext(m)&&typeof m.content==='string'&&m.content.trim());
-    let total=current.length;
-    for(let i=eligible.length-1;i>=0&&messages.length<29;i--){
-      const m=eligible[i],candidate={role:m.role,content:m.content};
-      if(m.content.length>HOSTED_MESSAGE_CHARS||total+m.content.length>40000)break;
-      const added=encoder.encode(JSON.stringify(candidate)).length+1;
-      if(bytes+added>HOSTED_BODY_TARGET)break;
-      messages.unshift(candidate);bytes+=added;total+=m.content.length;
+  if(typeof current!=='string'||!current.trim())return {messages:[],omitted:0};
+  if(current.length>HOSTED_MESSAGE_CHARS)return {error:'Message exceeds 20,000 characters. Split it into smaller messages. Your draft is preserved. Nothing will be sent.'};
+  const latest={role:'user',content:current},messages=[latest],enc=new TextEncoder();
+  let bytes=enc.encode(JSON.stringify({model,context:false,messages,confirm_send:'selected_hosted_provider_v1'})).length;
+  if(bytes>HOSTED_BODY_TARGET)return {error:'Message exceeds the cloud request size. Split it into smaller messages. Your draft is preserved. Nothing will be sent.'};
+  const prior=(Array.isArray(previous)?previous:[]).filter(m=>m&&conversationContext(m)&&typeof m.content==='string'&&m.content.trim());
+  let total=current.length,cuts=0;
+  for(let i=prior.length-1;i>=0&&messages.length<29;i--){
+    const m=prior[i],item={role:m.role,content:m.role==='assistant'?ownerReplyText(m.content):m.content};
+    const cost=()=>enc.encode(JSON.stringify(item)).length+1;
+    const fits=()=>item.content.length<=HOSTED_MESSAGE_CHARS&&total+item.content.length<=40000&&bytes+cost()<=HOSTED_BODY_TARGET;
+    if(!fits()){
+      if(m.role!=='assistant')break;
+      const full=item.content;
+      let size=Math.min(1200,Math.floor(full.length/3));
+      for(;size>=32;size=Math.floor(size/2)){
+        const head=full.slice(0,size).replace(/[\uD800-\uDBFF]$/,'');
+        const tail=full.slice(-size).replace(/^[\uDC00-\uDFFF]/,'');
+        item.content=head+'\n[… middle of previous reply omitted …]\n'+tail;
+        if(fits())break;
+      }
+      if(size<32)continue;
+      cuts++;
     }
-    return {messages,omitted:eligible.length-(messages.length-1)};
+    messages.unshift(item);bytes+=cost();total+=item.content.length;
   }
-  // Group only by explicit route prefixes. A :free name or configured key
-  // alone does not prove a live free entitlement or successful inference.
+  return {messages,omitted:prior.length-(messages.length-1),shortened:cuts};
+}
+  // Group only by explicit route prefixes
   function routeGroup(id){
     if(id.startsWith('rovor-'))return 'Owner-approved OmniRoute combos';
     const prefix=id.split('/')[0].toLowerCase();
@@ -72,9 +79,6 @@
     const match=provider==='bazaarlink'?['bazaarlink','BazaarLink']:PROVIDERS.find(([key])=>key===provider);
     return match?match[1]+' · Mac-advertised chat routes':'Other eligible routes (provider unverified)';
   }
-  // Retry only exact session-required or catalog-offline pre-enqueue
-  // rejection. The server gates both before writing any job. Interrupted,
-  // malformed or ambiguous acknowledgement never replays a send.
   async function submitChatIntake(payload,signal,recoverSession=null,fetcher=fetch){
     const body=JSON.stringify(payload);
     const post=async()=>{
@@ -95,7 +99,7 @@
   const AUTO_ROUTE='__rovor_smart_route__';
   const hostedJobId=id=>typeof id==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id);
   const exactRoute=id=>typeof id==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:/+@-]{0,199}$/.test(id);
-  async function verifyHostedReply(result,route){
+  async function verifyHostedReply(result,route,visionSha=null){
     if(result?.state!=='complete'||!exactRoute(route)||result.requested_model!==route||
       result.model_attribution!=='exact_hosted_receipt'||typeof result.provider!=='string'||typeof result.actual_model!=='string'||result.provider+'/'+result.actual_model!==route||
       !Number.isSafeInteger(result.tokens_input)||result.tokens_input<1||!Number.isSafeInteger(result.tokens_output)||result.tokens_output<1||
@@ -105,7 +109,16 @@
     if(hash!==result.output_sha256)throw Error('invalid_receipt');
     const t=result.timing,keys=['queue_ms','preflight_ms','response_ms'];
     const timing=t&&Object.keys(t).sort().join(',')==='preflight_ms,queue_ms,response_ms'&&keys.every(k=>Number.isSafeInteger(t[k])&&t[k]>=0)&&keys.reduce((n,k)=>n+t[k],0)<=210000?t:null;
-    return {provider:result.provider,actual_model:result.actual_model,tokens_input:result.tokens_input,tokens_output:result.tokens_output,cost_usd:0,...(timing?{timing}:{})};
+    const vision=result.vision_receipt;
+    if((visionSha||vision)&&(route!=='gemini/gemini-3.5-flash-lite'||!vision||!(/^[a-f0-9]{64}$/).test(vision.sha256||'')||visionSha&&vision.sha256!==visionSha||vision.mime_type!=='image/jpeg'||!Number.isSafeInteger(vision.bytes)||vision.bytes<1||vision.bytes>196608||![vision.width,vision.height].every(n=>Number.isSafeInteger(n)&&n>0&&n<=1280)||!Number.isSafeInteger(vision.verified_at)||vision.verified_at<=0||result.action_receipt!==undefined))throw Error('invalid_receipt');
+    let workspaceAction=null;
+    if(result.action_receipt!==undefined){
+      const a=result.action_receipt,r=a?.result;
+      if(!a||a.source_sha256!==hash||!hostedJobId(a.job_id)||!['continue_work','ask_walter','read_workforce','assign_task','repair_hud'].includes(a.kind)||
+         !['complete','failed','uncertain'].includes(a.state)||typeof r?.text!=='string'||!r.text.trim()||r.text.length>600)throw Error('invalid_receipt');
+      workspaceAction={kind:a.kind,state:a.state,text:r.text,...(typeof r.job_id==='string'&&/^gc-[a-z0-9-]{1,146}$/i.test(r.job_id)?{job_id:r.job_id}:{}),...(/^[a-f0-9]{64}$/.test(r.request_id||'')?{request_id:r.request_id}:{}),...(Number.isSafeInteger(r.next_at)&&r.next_at>0?{next_at:r.next_at}:{})};
+    }
+    return {provider:result.provider,actual_model:result.actual_model,tokens_input:result.tokens_input,tokens_output:result.tokens_output,cost_usd:0,...(timing?{timing}:{}),...(vision?{vision_receipt:vision}:{}),...(workspaceAction?{workspace_action:workspaceAction}:{})};
   }
   const hostedFailureText=error=>({
     user_cancelled:'Request cancelled before the cloud worker claimed it. No inference started.',
@@ -116,8 +129,7 @@
     response_too_large:'The hosted response exceeded the safe output limit.'
   }[error]||'The hosted request ended without a verified response.');
 
-  // A fresh alternative is offered only for the last exact terminal 429,
-  // never for an uncertain request, timeout, restored text or old thread.
+  // Alternate only the last exact terminal 429.
   function rateLimitedPrompt(history,item){
     if(!Array.isArray(history)||history.at(-1)!==item||item?.role!=='assistant'||item.platform!=='omniroute'||item.outcome!=='failed'||
        item.retryable_reason!=='chat_rate_limited'||!hostedJobId(item.receipt)||!exactRoute(item.model))return null;
@@ -125,7 +137,6 @@
     return previous?.role==='user'&&typeof previous.content==='string'&&previous.content.trim()?previous.content:null;
   }
 
-  // A returned suggestion is never a command. Offer a local review handoff
   // only for the latest verified hosted reply to a HUD-related user request.
   // Keep the exact bounded text; do not silently summarize or submit it.
   function hudResponseProposal(history,item){
@@ -139,7 +150,7 @@
     return text;
   }
 
-  // A pin is a local UI preference, never an admission grant or model fallback.
+  // A pin is a local UI preference.
   const MODEL_PINS_KEY='rovor_hud_model_pins_v1',MODEL_PIN_LIMIT=40;
   function modelPinKey(source,id){
     if(typeof source!=='string'||!(/^[a-z0-9_-]{1,40}$/i).test(source)||
@@ -170,9 +181,7 @@
     });
   }
 
-  // Task-fit preferences are intentionally not benchmark scores. The prompt
-  // and a short follow-up's prior user intent stay on-device; a classifier
-  // never makes an extra provider request just to select the actual model.
+  // Task-fit preferences are local; no extra request.
   function taskIntent(prompt, previous=''){
     const text=String(prompt||'').toLowerCase();
     const followup=text.length<=125&&/^(?:\s*)(?:yes\b|no\b|continue\b|go ahead\b|do it\b|try again\b|make (?:it|that|this)\b|what about\b|now (?:do|make|fix|change|rewrite)\b|keep going\b|more\b|shorter\b|longer\b|better\b)/.test(text);
@@ -184,22 +193,18 @@
       ['speed',/\b(?:summari[sz]e|translate|quick(?:ly)?|brief(?:ly)?|short|simple|extract|convert|format|list)\b/g]
     ];
     const scores=Object.fromEntries(rules.map(([category,re])=>[category,Math.min(4,(intent.match(re)||[]).length)]));
-    // Opening action words override incidental subject references. E.g. a
-    // caption about GitHub is writing; implementing a redesign is coding.
+    // Action verbs outrank incidental subject references.
     if(/^\s*(?:please\s+)?(?:write|rewrite|draft|brainstorm|design|redesign|create (?:a |an )?(?:caption|story|campaign|logo|layout))\b/.test(text))scores.creative+=4;
     if(/^\s*(?:please\s+)?(?:debug|implement|refactor|fix (?:the |my )?(?:code|bug|script)|write (?:a |some )?(?:code|script|function|program))\b/.test(text))scores.code+=5;
     if(/^\s*(?:please\s+)?(?:summari[sz]e|translate|extract|convert|format|list)\b/.test(text))scores.speed+=5;
     if(/^\s*(?:please\s+)?(?:analy[sz]e|compare|diagnose|audit|investigate|evaluate)\b/.test(text))scores.reason+=4;
-    // Explicitly short output is interactive even when the prompt contains
-    // a brand or mentions a creative task. Preserve genuinely technical and
-    // analytical requests instead of sending them to a fast model blindly.
+    // Short output is interactive; retain technical/analytical routing.
     if(!scores.code&&!scores.reason&&/\b(?:one|single|1)(?:[- ](?:short|brief|concise|friendly|clear|simple|professional|direct|punchy|plain|strong|polished|catchy|natural)){0,3}[- ](?:sentence|line|phrase)\b|\bin (?:one|a single) (?:sentence|line)\b|\b(?:a few words|brief reply|short answer)\b/.test(text))scores.speed+=6;
     const ranked=Object.entries(scores).sort((a,b)=>b[1]-a[1]);
     return ranked[0][1]>0?ranked[0][0]:'general';
   }
   // Exact, conversational workspace actions are executed locally, not sent to
-  // a provider. These intents only open existing tools; mutations still use
-  // their own reviewed, explicit confirmation flow.
+  // a provider; mutations use explicit confirmation.
   function workspaceIntent(text){
     const q=String(text||'').trim().toLowerCase().replace(/[.!?]+$/,'').replace(/\s+/g,' ')
       .replace(/^(?:please\s+|(?:can|could|would) you\s+|i (?:need|want) you to\s+)+/,'');
@@ -230,8 +235,7 @@
     if(nav==='workforce'||nav==='employees')return ['workforce','Open workforce'];
     return ['activity','Open activity'];
   }
-  // Exact model-family capability guidelines from the providers' current
-  // model documentation. Preferences are editorial (not measured scores).
+  // Editorial model-family preferences, not benchmark scores.
   // Live admission and exact identity always take precedence.
   const HOSTED_ROUTE_ADVICE=Object.freeze({
     'groq/openai/gpt-oss-20b':{primary:['speed','general'],secondary:['code','reason'],source:'https://console.groq.com/docs/model/openai/gpt-oss-20b'},
@@ -274,15 +278,13 @@
     }
     if(sourceFollowup(q)&&previous){
       const prior=naturalSourceIntent(previous);if(prior?.[0]==='work-source')return ['work-source','Send',prior[2]];
-      // A prior question can identify a concrete change without authorizing it.
-      // Only a subsequent explicit "do it" authorizes that same user-written action.
+      // Follow-up authorization must be explicit and exact.
       const proposed=String(previous).trim().replace(/^\s*how (?:can|could|do|would|should) (?:i|we|you)\s+/i,'').replace(/[?]$/,'');
       if(proposed!==String(previous).trim()&&/^(?:hide|move|reorder|rearrange|resize|collapse|expand|fix|edit|change|update|improve|simplify|remove|add|adjust|make|implement)\b/i.test(proposed)){
         const decision=naturalSourceIntent(proposed);if(decision)return decision;
       }
     }
-    // Keep a concrete HUD subject in the same conversation on a follow-up,
-    // without feeding unrelated model replies or private receipts into tools.
+    // Preserve the user's exact HUD objective.
     if(sourceRevisionFollowup(q)&&previous&&naturalSourceIntent(previous)?.[0]==='work-source'){
       const combined=previous.trim()+'\nFollow-up: '+q;
       if(new TextEncoder().encode(combined).length<=500)return ['work-source','Send',combined];
@@ -291,7 +293,7 @@
     const asked=q.replace(/^(?:please\s+|(?:can|could|would) you\s+|i (?:need|want) you to\s+)+/i,'').replace(/^(?:use|ask|query|run through) (?:groq|gemini|google ai|open ?router|cloudflare(?: ai)?|nvidia|mistral|cohere|samba ?nova|hugging ?face|bazaar ?link)(?:\/\S+)? to /i,'');
     if(/^(?:answer|write|draft|compose|summari[sz]e|translate|compare|recommend|brainstorm|tell me a story|imagine|pretend|roleplay|explain|describe)\b/i.test(asked)||
        /^(?:make|build|create|design|implement|add) (?:me )?(?:a|an|one) (?:new )?(?:model|provider|file|document|project|website|page|app|script|story)\b/i.test(asked)&&! /\b(?:hud|ask rovor|existing workspace|our repo|my repo)\b/i.test(asked))return null;
-    // Pasted code and general examples are ordinary chat without an exact HUD target.
+    // Pasted examples are chat unless a HUD target is exact.
     if(!/\b(?:hud|ask rovor|rovor dashboard|my (?:repo|workspace)|our (?:repo|workspace)|existing workspace|teamrovor)\b/i.test(q)&&(/\x60\x60\x60/.test(q)||/\b(?:example|hypothetical|fictional|sample|tutorial|in general|my (?:react|vue|angular|python|javascript|typescript|html|css) (?:app|project|website|code))\b/i.test(q)))return null;
     if(/\b(?:hud|ask rovor|ask ai|chat|composer|keyboard|typing)\b.{0,60}\b(?:slow|laggy|lagging|unresponsive)\b/i.test(q)||
        /\b(?:slow|laggy|lagging|unresponsive)\b.{0,60}\b(?:hud|ask rovor|ask ai|chat|composer|keyboard|typing)\b/i.test(q))return ['work-source','Send',/^Fix HUD chat responsiveness: /i.test(q)?q:'Fix HUD chat responsiveness: '+q];
@@ -337,8 +339,7 @@
     const entry=specific?[...history].reverse().find(m=>m?.role==='assistant'&&(/^[a-f0-9]{64}$/.test(m.source_request||'')||batch(m))):latest;
     return batch(entry)?entry.source_requests:/^[a-f0-9]{64}$/.test(entry?.source_request||'')?entry.source_request:null;
   }
-  // A natural follow-up in this conversation reads the exact preceding
-  // typed assignment, never starts another one or sends its receipt to AI.
+  // Read only the prior assignment.
   function typedStatusIntent(text,history){
     if(!/^(?:did you (?:finish|complete)(?: (?:it|that|the (?:task|assignment)))?|(?:is|was) (?:it|that|the (?:task|assignment)) (?:done|finished|complete|ready)|(?:how(?:'s| is) (?:it|that|the (?:task|assignment)) going)|(?:show(?: me)?|open|read|give me) (?:it|(?:the|that) (?:result|deliverable|output|assignment))|what(?:'s| is) (?:the|its) (?:status|result))(?: yet| now)?[.!?]?$/i.test(String(text||'').trim()))return null;
     const last=history.at(-1);
@@ -388,8 +389,6 @@
       !['image/png','image/jpeg'].includes(a.mime))return null;
     return {state:'saved',href:'/api/hud/tools/concept-image/'+id+'/'+x.sha256,width:x.width,height:x.height};
   }
-  // Explicit requests inspect only the existing public company homepage
-  // or its two already-approved discovery files, never arbitrary URLs.
   function naturalWebsiteToolIntent(text){
     const command=String(text||'').trim().replace(/\s+/g,' ')
       .replace(/^(?:please |(?:can|could|would) you |i (?:want|need) you to )+/i,'').replace(/(?: now| please)$/i,'');
@@ -405,12 +404,12 @@
       .replace(/^(?:please |(?:can|could|would) you |i (?:want|need) you to )+/,'')
       .replace(/(?:[.!] |, | )(?:we are|we're) (?:super |so |very )?behind$/,'').replace(/ please$/,'');
     if(!q||/\b(?:do not|don't|never|stop)\b/.test(q))return false;
+    if(/^(?:assign|give) (?:all|each|every) (?:of )?(?:the |our |my )?(?:employees?|workers?) (?:a |some )?(?:jobs?|tasks?|work)(?: now)?$|^(?:find|discover|look for|identify|pick) (?:and assign )?(?:(?:yourself|itself|themselves|the employees|each employee) )?(?:some |useful |meaningful |new )?(?:jobs?|tasks?|work)(?: to do)?$|^(?:get|put) (?:everyone|every employee|all employees|the workforce) (?:working|to work)$/.test(q))return true;
+    if(/^(?:make yourself useful|be useful|get busy|get to work|find (?:something|things) (?:useful )?to (?:do|work on)|find your own (?:jobs?|tasks?|work)|(?:choose|pick) what to work on|work autonomously)$/.test(q))return true;
     return /^(?:work|keep working|continue working|work hard|work hard and innovative|(?:work |work hard and )?make (?:useful changes|things happen|shit happen)|(?:keep )?looking for (?:things|ways) to (?:work on|improve)|keep looking for ways to (?:evolve and improve|improve and evolve) (?:this|the hud|rovor)|keep (?:improving|evolving|making useful changes)|continue (?:improving|evolving))$/.test(q)||
       /^(?:keep |continue )?(?:improve|improving|improve and evolve|improving and evolving|evolving and improving|evolve|evolving|edit|fix|repair|work on|working on|make (?:useful |active )?changes to) (?:the |my |our )?(?:hud|github|repository|rovor)(?: and (?:the )?(?:hud|github|repository|rovor))?(?: now| please| automatically| continuously)?$/.test(q)||
       /^(?:keep )?make (?:the |my |our )?(?:hud|github|repository|rovor)(?: and (?:the )?(?:hud|github|repository|rovor))? better(?: now)?$/.test(q);
   }
-  // Project commands are explicit, private workspace actions. Never infer
-  // creation or an assignment from ordinary conversation or a model reply.
   function naturalProjectAction(text){
     const raw=String(text||'').trim(),asked=/^(?:please )?(?:can|could|would) you\b/i.test(raw);
     let q=raw.replace(/^(?:please |(?:can|could|would) you |i (?:want|need) you to )+/i,'');if(asked)q=q.replace(/\?$/,'').trim();
@@ -437,9 +436,6 @@
     const q=String(text||'').trim().toLowerCase().replace(/^(?:please\s+|(?:can|could|would) you\s+|i (?:need|want) you to\s+)+/,'');
     const intent=workspaceIntent(text);
     if(/^task\s*:\s*$|^(?:have|ask|tell) (?:walter|mike|jane|jesse|gale|gus|saul|hank)\s*$/.test(q))return ['work-detail','Send'];
-    // Written answers belong in ordinary chat by default. Explicit employee
-    // instructions, assignments and requests to save a real deliverable use
-    // the workforce queue, without requiring menus or category selection.
     const named=/^(?:walter|mike|jane|jesse|gale|gus|saul|hank)[,:]?\s+(?:(?:please|can you|could you|would you)\s+)*(?:review|check|fix|research|investigate|build|create|analy[sz]e|write|draft|prepare|outline|improve|update|audit|design|plan|compare|find|produce|develop)\b/.test(q);
     const businessDeliverable=/^(?:create|write|draft|prepare|build|make|design|develop|outline|produce|compile|research|compare)\b/.test(q)&&/\b(?:save (?:it |this |that )?(?:as|to) (?:a |the |my |our )?(?:project|deliverable|private file|workforce result)|assign (?:it|this|that) to (?:an employee|the workforce)|have (?:the |my )?(?:employees|workforce) (?:do|handle|complete) (?:it|this|that))\b/.test(q)&&
       /\b(?:business plan|marketing (?:plan|campaign|strategy)|sales (?:proposal|plan|pitch|script)|client (?:proposal|brief|onboarding|intake)|service (?:proposal|brief|package)|project (?:brief|plan|proposal)|content (?:calendar|plan|strategy)|social media (?:plan|calendar|campaign)|competitor (?:research|analysis|comparison)|market research|pricing (?:plan|strategy|comparison)|seo (?:plan|audit|report)|website (?:copy|content|brief)|production (?:plan|schedule)|video (?:script|storyboard|brief)|outreach (?:draft|template|script))\b/.test(q);
@@ -455,8 +451,7 @@
     if(intent?.[0]==='edit'||intent?.[0]==='github-edit'||intent?.[0]==='work')return ['work-detail','Send'];
     return null;
   }
-  // A clearly directed, reversible hosted control is processed locally in
-  // the existing signed-in browser. A model never chooses an action/provider.
+  // A clearly directed, reversible hosted control
   function naturalLayoutIntent(text){
     const raw=String(text||'').trim().toLowerCase();
     if(raw.endsWith('?')&&!/^(?:please )?(?:can|could|would) you\b/.test(raw))return null;
@@ -553,8 +548,7 @@
       && /^(?:what|which|why|how|where|give|tell|quote|repeat|explain|summarize|according)\b/i.test(text.trim()))return null;
     return groundedParser(text,previous);
   }
-  // The normal-key chat catalog is the actual selectable-model surface.
-  // It is already filtered against STOP, owner pauses and durable 429 holds.
+  // Chat catalog accounts for STOP, owner pauses and durable 429s.
   // Do not report "zero providers" from an idle admission snapshot when the
   // signed-in browser has current exact registered routes.
   async function readGroundedWorkspace(intent,fetcher=fetch,now=null,loadTools=()=>import('/chat-private-read-tools.mjs'),recoverCatalog=null){
@@ -595,8 +589,7 @@
     if(hosted&&(/\b(?:do not|don['’]t|never)\s+(?:(?:send|share)(?:\s+(?:this|it|my prompt))?\s+(?:to|with)\s+|(?:use|ask|query)\s+)(?:any|every|all)\s+(?:model|provider)s?\b/i.test(text)||/\b(?:do not|don['’]t|never)\s+(?:send|share)(?:\s+(?:this|it|my prompt))?(?:\s+to\s+(?:any|every|all)\s+(?:model|provider)s?)?\s*[.!?]*$/i.test(text)))
       return {routes:[],reason:'No provider sharing requested',error:'Your message says not to send. Nothing was sent.'};
     if(hosted){
-      // Negative directions are a safety boundary even with a stale manual
-      // selection. Do not guess another provider for a pinned conversation.
+      // Respect negative directions and pinned routes.
       const excludedClauses=[...text.matchAll(/\b(?:avoid|exclude|without using|(?:do not|don['’]t|never)\s+(?:use|ask|query|run through|send (?:this|it|my prompt)?\s*to|share (?:this|it|my prompt)?\s*with))\s+([^;\n!?]+)/gi)]
         .map(m=>m[1].split(/\s+(?:to|for)\s+|[,;]|\.\s+/,1)[0]);
       const excluded=[...new Set([...providerPattern.filter(([,re])=>excludedClauses.some(q=>re.test(q))).map(([p])=>p),...excludedClauses.flatMap(q=>(q.match(qualified)||[]).map(providerOf))])];
@@ -633,9 +626,6 @@
       if(category==='reason')points+=(reasoning?10:0)+(/120b|70b/.test(value)?3:0)+(/gemini|nemotron/.test(value)?3:0);
       if(category==='speed')points+=(compact?8:0)+(provider==='groq'?4:0);
       if(category==='creative')points+=(language?7:0)+(/gemma|gemini|mistral/.test(value)?4:0)+(specialist?-4:0);
-      // Default conversation needs a responsive model, not cumulative
-      // reasoning+language bonuses for a slow reasoning model. Explicit
-      // complex work is still scored separately above.
       if(category==='general')points+=(reasoning||language?4:0)+(compact?2:0)+(provider==='groq'?2:0);
       const advisory=hosted&&Object.hasOwn(HOSTED_ROUTE_ADVICE,id)?HOSTED_ROUTE_ADVICE[id]:null;
       if(advisory?.primary.includes(category))points+=4;
@@ -643,15 +633,12 @@
       if(!hosted&&value.startsWith('rovor-'))points+=2;
       const evidence=localEvidence(id);
       if(evidence){
-        // Modest reliability tiebreaker only after >=3 real completion receipts.
-        // No synthetic accuracy, tokens, price or quota scores.
         points+=Math.round(3*(evidence.ok-evidence.failed)/(evidence.ok+evidence.failed));
       }
       return points;
     };
     const scores=new Map(routes.map(id=>[id,score(id)]));
     const sorted=[...routes].sort((a,b)=>scores.get(b)-scores.get(a)||a.localeCompare(b));
-    // Verified speed breaks equal-fit automatic ties; unknowns keep their slots.
     if(hosted&&!manual&&!named.length&&['speed','general'].includes(category)){
       const latency=new Map(sorted.map(id=>[id,hostedLatency(id)]));
       for(const score of new Set(scores.values())){
@@ -700,7 +687,7 @@
         :hosted?'Automatic · '+({code:'coding',reason:'reasoning & analysis',creative:'writing & design',speed:'quick task',general:'general assistance'}[category])+' · checked on Send':'Task-aware route hint · '+category+' · unbenchmarked; no quota guarantee'};
   }
   window.ROVOR_ROUTE_PLANNER={plan:planRoutes};
-  // Keep only completion/failure receipts on this device, never prompt text
+  // Keep only local receipts, not prompt text
   // or provider secrets. These observations measure chat reliability, not
   // intelligence, quality, provider quota or isolated inference latency.
   const STATS_KEY='rovor_chat_route_receipts_v1',STATS_MAX_AGE=7*86400000;
@@ -790,30 +777,30 @@
 @media (prefers-reduced-motion:no-preference){#rvc[data-open=true]{animation:rvcin .12s ease-out}@keyframes rvcin{from{opacity:0;transform:translateY(6px)}}}`;
   const el=(tag,props={},...kids)=>{const n=document.createElement(tag);Object.assign(n,props);for(const k of kids)n.append(k);return n;};
   let history=[],busy=false,controller=null,ready=false,source='gemini',currentId=null;
+  const readSavedSessions=()=>{const rows=JSON.parse(localStorage.getItem(SESSIONS_KEY)||'[]');return Array.isArray(rows)?rows.filter(s=>s&&typeof s.id==='string'&&Array.isArray(s.history)):[];};
   let sessions=[];
-  try{sessions=JSON.parse(localStorage.getItem(SESSIONS_KEY)||'[]').filter(s=>s&&typeof s.id==='string'&&Array.isArray(s.history)).slice(0,16);}catch{}
+  try{sessions=readSavedSessions();}catch{}
   if(sessions.length){let selected;try{selected=localStorage.getItem(SESSIONS_KEY+'_active');}catch{}
     const active=sessions.find(s=>s.id===selected)||sessions[0];currentId=active.id;history=active.history;}else{
     currentId=crypto.randomUUID();sessions=[{id:currentId,title:'New conversation',source:'gemini',model:null,history:[]}];
   }
-  // Prior single-chat history remains on this device but new sessions have isolated histories.
+
   let historyPersistenceFailed=false;
   const save=()=>{try{
     // The portable archive and model request remain bounded independently.
     // Do not drop older local messages or pending receipts when persisting.
     const active=sessions.find(s=>s.id===currentId);if(active)active.history=history.slice();
-    localStorage.setItem(SESSIONS_KEY,JSON.stringify(sessions.slice(0,16)));
+    // A different tab can have created or updated another conversation.
+    // Preserve its most recently persisted copy without imposing a count cap.
+    const persisted=typeof localStorage.getItem==='function'?readSavedSessions():[];
+    const byId=new Map(persisted.map(s=>[s.id,s]));
+    for(const row of sessions)if(row.id===currentId||!byId.has(row.id))byId.set(row.id,row);
+    const order=new Set([...sessions.map(s=>s.id),...persisted.map(s=>s.id)]);
+    sessions=[...order].map(id=>byId.get(id));
+    localStorage.setItem(SESSIONS_KEY,JSON.stringify(sessions));
     localStorage.setItem(SESSIONS_KEY+'_active',currentId);
     historyPersistenceFailed=false;
   }catch{historyPersistenceFailed=true;}};
-
-  // Never evict a conversation, an unsent draft, or a pending receipt to open another.
-  function conversationSlot(sessions,currentId,history,currentDraft,otherDraft){
-    if(sessions.length<16)return {removeId:null};
-    const empty=sessions.find(s=>s.id===currentId?history.length===0&&currentDraft==='':
-      Array.isArray(s.history)&&s.history.length===0&&typeof otherDraft==='function'&&otherDraft(s.id)==='');
-    return empty?{removeId:empty.id}:null;
-  }
 
   function bindLatestControl(log,button){
     const update=()=>{button.hidden=log.scrollHeight-log.clientHeight-log.scrollTop<=80;};
@@ -847,7 +834,14 @@
       cancel(){if(frame!==null)cancelAnimationFrame(frame);frame=null;pending=null;}
     };
   }
-  function renderText(node,text){
+  const technicalRequest=s=>/\b(?:show|give|send|write|provide|paste|review|explain|debug|inspect|edit)\b[^.!?\n]{0,72}\b(?:code|markup|raw (?:svg|html|json|logs)|coordinates|stack trace)\b/i.test(s||'');
+  const ownerSource=/\x60\x60\x60|<\/?(?:svg|html|path|script|div)\b|^\s*(?:<|\{\s*")/i,ownerRender=new WeakMap();
+  function renderOwnerText(node,value,technical){
+    if(technical||!ownerSource.test(value))return renderText(node,value);
+    const ticket={};ownerRender.set(node,ticket);node.textContent='Preparing visual reply…';
+    void import('/ask-context.mjs').then(m=>{if(ownerRender.get(node)===ticket)m.renderOwnerReply(node,value,renderText,el);}).catch(()=>{if(ownerRender.get(node)===ticket)node.textContent='No usable preview was confirmed.';});
+  }
+  function renderText(node,text){if(typeof ownerRender!=='undefined')ownerRender.delete(node);
     node.textContent='';
     const inline=(target,line)=>line.split(/(\*\*[^*\n]+\*\*|__[^_\n]+__|`[^`\n]+`)/g).forEach(part=>{
       if(/^\*\*[^*\n]+\*\*$|^__[^_\n]+__$/.test(part))target.append(el('strong',{textContent:part.slice(2,-2)}));
@@ -858,7 +852,7 @@
       if(part.startsWith('```')){const code=part.replace(/^```[^\n]*\n?/,'').replace(/```$/,'');node.append(el('pre',{textContent:code}));return;}
       part.split('\n').forEach((line,index,lines)=>{
         const heading=line.match(/^#{1,4}\s+(.+)$/),bullet=line.match(/^\s*[-*+]\s+(.+)$/);
-        if(heading){const strong=el('strong',{});inline(strong,heading[1]);node.append(strong);}
+        if(heading){const strong=el('strong',{className:'rvc-heading-text'});inline(strong,heading[1]);node.append(strong);}
         else if(bullet){node.append(document.createTextNode('• '));inline(node,bullet[1]);}
         else inline(node,line);
         if(index<lines.length-1)node.append(document.createTextNode('\n'));
@@ -868,8 +862,7 @@
 
   function build(){
     document.head.append(el('style',{textContent:css+"\n#rvc .rvc-mobile-menu{display:none}\n@media(max-width:760px){\n#rvc .rvc-mobile-menu{display:block;background:#10375d;color:#e3f5ff;border:1px solid #2e70a0;border-radius:8px;padding:5px 9px;flex-shrink:0}\n#rvc .rvc-sidebar{display:flex!important;position:absolute;z-index:5;left:0;top:0;bottom:0;width:min(84vw,300px);transform:translateX(-110%);transition:transform .18s ease;box-shadow:10px 0 30px #000b}\n#rvc[data-side-open=true] .rvc-sidebar{transform:translateX(0)}\n#rvc header strong{display:none}\n#rvc header .rvc-close{padding:6px 7px}\n#rvc header .rvc-source{max-width:120px}\n}\n"+"\n#rvc{inset:2.2vh 2vw!important;right:2vw!important;bottom:2.2vh!important;width:auto!important;height:auto!important;max-height:none!important;max-width:none!important;background:linear-gradient(150deg,#020817,#071a32 70%,#030c1d)!important;border:1px solid #316c9d!important;border-radius:18px!important;box-shadow:0 24px 90px #000e,0 0 50px #1b76c033!important;overflow:hidden!important;grid-template-columns:250px minmax(0,1fr)!important;padding:0!important}\n#rvc[data-open=true]{display:grid!important}\n#rvc *,#rvc *:before{box-sizing:border-box}\n#rvc .rvc-sidebar{min-width:0;background:linear-gradient(180deg,#071d36,#030c1b);padding:20px 12px;border-right:1px solid #275174;display:flex;flex-direction:column;gap:14px;overflow:hidden}\n#rvc .rvc-brand{color:#c5ecff;font-weight:800;font-size:14px;letter-spacing:.22em;padding:7px}\n#rvc .rvc-brand small{display:block;font-size:9px;font-weight:500;letter-spacing:.12em;color:#83accb;margin-top:4px}\n#rvc .rvc-sidebar .rvc-new{padding:11px;background:#103b62;border:1px solid #3877a9;color:#e3f6ff;text-align:left;border-radius:11px}\n#rvc .rvc-sidebar small{color:#7fa6c5;line-height:1.5;font-size:11px}\n#rvc .rvc-sessions{overflow:auto;flex:1;min-height:0;display:flex;flex-direction:column;gap:6px}\n#rvc .rvc-sessions button{border-radius:10px;text-align:left;padding:11px;background:transparent;color:#91b7d2;border:1px solid transparent;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n#rvc .rvc-sessions button[aria-current=true]{background:#10375c;color:#effaff;border-color:#3679ae}\n#rvc .rvc-main{display:flex;flex-direction:column;min-height:0;min-width:0}\n#rvc header{min-height:67px;background:#07192e;padding:11px 20px;gap:11px}\n#rvc header strong{font-size:13px;color:#e6f7ff;letter-spacing:.15em}\n#rvc select{padding:9px;background:#0b2947;color:#e7f6ff;border:1px solid #316c9c;border-radius:10px;font-size:12px}\n#rvc .rvc-source{max-width:160px}\n#rvc .rvc-model{max-width:370px}\n#rvc .rvc-state{padding:8px 19px;font-size:11px;color:#83add1;background:#071b30;border-bottom:1px solid #1b4467}\n#rvc #rvc-log{padding:30px max(20px,calc((100% - 750px)/2));gap:22px}\n#rvc .rvc-msg{max-width:800px;width:100%;font-size:14px;line-height:1.65;background:transparent!important;border:0!important;padding:0!important}\n#rvc .rvc-msg:before{display:block;font-size:10px;letter-spacing:.14em;font-weight:750;color:#83bdef;margin-bottom:8px}\n#rvc .rvc-user:before{content:'YOU'}\n#rvc .rvc-bot:before{content:'ROVOR · MODEL RESPONSE'}\n#rvc .rvc-user{align-self:stretch}\n#rvc .rvc-user .rvc-message-body{padding:14px 18px;background:#0d2e4d;border:1px solid #2d577a;border-radius:12px}\n#rvc .rvc-bot .rvc-message-body{padding:0 5px;color:#dfebf8}\n#rvc .rvc-err{background:transparent!important;align-self:stretch;color:#ffb8bd}\n#rvc .rvc-err:before{content:'REQUEST NOT CONFIRMED';display:block;color:#e8a6a8;font-size:10px;letter-spacing:.14em;margin-bottom:8px}\n#rvc footer{padding:12px max(16px,calc((100% - 750px)/2)) 18px;background:linear-gradient(0deg,#020b19,#07172a)}\n#rvc form{border:1px solid #3272a2;background:#09233e;border-radius:12px;padding:9px;align-items:flex-end}\n#rvc textarea{height:62px;max-height:160px;min-width:0;background:transparent;border:0;outline:none!important;color:#edf9ff}\n#rvc form button[type=submit]{background:#2581c4;border-color:#62aeec;color:white;padding:10px 16px;font-weight:700}\n#rvc .rvc-context-note{color:#85a6c1;font-size:10px;text-align:center}\n#rvc .rvc-chips button{padding:10px 13px;background:#0d2c49;border:1px solid #27557b;border-radius:11px}\n#rvc .rvc-welcome{max-width:600px;text-align:center;margin:auto}\n#rvc .rvc-welcome h2{font-size:clamp(25px,3vw,37px);font-weight:650;letter-spacing:-.045em;margin:0 0 10px;color:#effaff}\n#rvc .rvc-welcome p{color:#92b6d4}\n#rvc-fab{background:linear-gradient(135deg,#164c7a,#05172c);border-color:#6cc1fc;color:#eaf8ff;box-shadow:0 0 28px #188bd54c}\n@media(max-width:760px){#rvc{inset:0!important;width:100%!important;height:100dvh!important;border:0!important;border-radius:0!important;grid-template-columns:minmax(0,1fr)!important}#rvc .rvc-sidebar{display:none!important}#rvc header{padding:calc(env(safe-area-inset-top) + 10px) 11px 10px;gap:6px;min-height:62px}#rvc header strong{font-size:11px}#rvc select{font-size:11px;padding:6px}#rvc .rvc-source{width:100px;max-width:100px}#rvc .rvc-model{min-width:0}#rvc .rvc-state{padding:8px 12px}#rvc #rvc-log{padding:18px 14px}#rvc footer{padding:10px 12px calc(env(safe-area-inset-bottom) + 12px)}#rvc .rvc-msg{max-width:100%}}\n"}));
-    // Safari zooms the page when focusing form controls whose font-size is
-    // below 16px. Keep native pinch-zoom available; do not change viewport meta.
+    // Keep iOS focus at 16px; preserve pinch-zoom.
     const iosTypeAndKeyboardCSS = `
 #rvc select, #rvc textarea, #rvc input, #rvc .rvc-source, #rvc .rvc-model {
   font-size:16px!important;
@@ -892,8 +885,7 @@
 `;
     document.head.append(el('style',{textContent:iosTypeAndKeyboardCSS}));
 
-    // Mobile controls occupy two deliberate rows, not a cramped desktop header.
-    // All editable fields remain >=16px to prevent Safari's focus auto-zoom.
+    // Mobile controls keep two rows and 16px inputs.
     const polishedMobileCSS = `
 #rvc button,#rvc select{touch-action:manipulation}
 #rvc .rvc-side-backdrop{display:none}
@@ -1040,9 +1032,9 @@
     stateLabel.setAttribute('aria-live','polite');
     const refreshButton=el('button',{type:'button',className:'rvc-refresh',textContent:'↻ Check',title:'Refresh model availability and provider telemetry'});
     refreshButton.setAttribute('aria-label','Refresh model availability and provider status');
-    const reviewLink=el('a',{className:'rvc-review-link',href:'/workforce-review.html',
-      textContent:'WORKFORCE RESULTS',hidden:!reviewHost,
-      title:'Open private D1 review desk for completed cloud worker drafts'});
+    const reviewLink=el('a',{className:'rvc-review-link',href:'/#workspace=files',
+      textContent:'OPEN RESULTS',hidden:!reviewHost,
+      title:'Open saved deliverables; Walter handles internal quality checks'});
     const connectionBar=el('div',{className:'rvc-connection-bar'},stateLabel,reviewLink,refreshButton);
     document.head.append(el('style',{textContent:`
 #rvc .rvc-connection-bar{display:flex;align-items:center;gap:8px;background:#071b30;border-bottom:1px solid #1b4467;min-width:0}
@@ -1107,10 +1099,10 @@
     let drafts=null;
     const rememberDraft=()=>drafts?.stage(currentId,input.value,sessions.map(s=>s.id));
     const flushDraft=()=>{rememberDraft();drafts?.flush();};
-    const restoreDraft=()=>{projectContext?.clearImage();if(drafts)input.value=drafts.get(currentId);};
+    const restoreDraft=()=>{if(drafts)input.value=drafts.get(currentId);projectContext?.clearImage();};
     window.ROVOR_HUD_CHAT.attachDraftStore=s=>{drafts=s;if(!busy&&!input.value)restoreDraft();updatePlan();};
     window.addEventListener('pagehide',flushDraft);
-    const send=el('button',{type:'submit',textContent:'Send'});
+    const send=el('button',{type:'submit',textContent:'Send'});send.setAttribute('aria-label','Send');
     const queueIdea=el('button',{type:'button',className:'rvc-queue-idea',textContent:reviewHost?'Save idea':'Queue idea',title:reviewHost?'Save this idea privately. No model or GitHub job runs.':'Store this idea in the private cloud inbox for owner review. No model or GitHub job runs.'});
     queueIdea.setAttribute('aria-label',reviewHost?'Save idea without starting a model':'Queue idea for owner review without starting a model');
     const ideaFeedback=el('div',{className:'rvc-idea-feedback',textContent:'Ideas are private and need owner approval before any model or GitHub work. Do not include secrets.'});
@@ -1124,11 +1116,11 @@
     const ideaPager=el('div',{className:'rvc-idea-pager',hidden:!reviewHost},ideaNewer,ideaOlder,ideaPageStatus);
     const ideaSummary=el('summary',{textContent:reviewHost?'Saved ideas':'Cloud ideas & automatic findings · pending owner review'});
     const ideaInbox=el('details',{className:'rvc-idea-inbox'},ideaSummary,ideaToolbar,ideaList,ideaPager);
-    if(reviewHost)ideaInbox.append(el('a',{href:'/workforce-review.html#github-discovery-state',textContent:'Open automatic GitHub findings'}));
+    // Discovery stays in Developer.
     // Separate Cloudflare pilot ledger. It does not replace or sync the
     // original owner-private ChatGPT Site review queue.
     const workforceList=el('div',{className:'rvc-workforce-list'});
-    const workforceDetails=el('details',{className:'rvc-workforce-review'},
+    const workforceDetails=el('details',{className:'rvc-workforce-review',hidden:reviewHost},
       el('summary',{textContent:'CLOUD GEMINI WORKFORCE · PRIVATE DRAFT REVIEWS'}),workforceList);
     document.head.append(el('style',{textContent:`
 #rvc .rvc-workforce-review{border:1px solid #3275a3;border-radius:10px;background:#061b31;padding:8px 10px;color:#badff6}
@@ -1205,7 +1197,7 @@
 #rvc .rvc-routing-note:not([data-error=true])::before{content:'✦ ';color:#7ed2ff}
 @media(max-width:760px){#rvc .rvc-routing-note{font-size:11px;max-height:70px;overflow:auto}}
 `}));
-    const editHud=el('button',{type:'button',className:'rvc-edit-hud',textContent:'Advanced exact HUD editor',title:'Optional manual scoped source preview and edit',hidden:!reviewHost});
+    const editHud=el('button',{type:'button',className:'rvc-edit-hud',textContent:'Request a HUD change',title:'Describe your visual or functional feedback',hidden:!reviewHost});
     if(reviewHost)document.head.append(el('link',{rel:'stylesheet',href:'/ask-interactions.css'}));
     const form=el('form',{},input,reviewHost?editHud:queueIdea,send,stop);
     const promptNotice=el('small',{className:'rvc-prompt-notice',hidden:true});
@@ -1225,16 +1217,16 @@
     const advanced=el('details',{className:'rvc-workspace-options',hidden:true},el('summary',{textContent:'Advanced options & saved ideas'}));
     if(reviewHost)advanced.append(queueIdea);
     const panel=el('section',{id:'rvc'},
-      el('aside',{className:'rvc-sidebar'},el('div',{className:'rvc-brand'},'R O V O R',
+      el('aside',{className:'rvc-sidebar'},el('div',{className:'rvc-brand'},el('span',{style:'display:inline-block;width:32px;height:24px;vertical-align:middle;background:var(--rd-logo) center/contain no-repeat'}),' ROVOR',
         el('small',{},'MULTI-MODEL INTELLIGENCE')),newChat,el('div',{className:'rvc-label'},'CONVERSATIONS'),sessionsList,
         exportChat,saveConversation,savedChats,el('small',{},'History is stored on this device. Save to Files to resume on another device. Imported text is not a verified model receipt.')),
       el('div',{className:'rvc-main'},
-        el('header',{},mobileMenu,el('strong',{textContent:'ASK ROVOR'}),sourceSelect,modelSlot,quickNewChat,clear,close),
+        el('header',{},mobileMenu,el('strong',{},el('span',{style:'display:inline-block;width:24px;height:18px;vertical-align:middle;background:#bdf3ff;mask:var(--rd-logo) center/contain no-repeat;filter:drop-shadow(0 0 4px #66dfff80)'}),' ASK ROVOR'),sourceSelect,modelSlot,quickNewChat,clear,close),
         connectionBar,providerDetails,logShell,
         el('footer',{},teamRow,repoRow,routingNote,workforceDetails,ideaInbox,advanced,ideaFeedback,el('div',{className:'rvc-context-note',textContent:reviewHost?'Send shares your typed conversation with the selected model. An undelivered reply can be recovered on this browser for up to 24 hours. No files or HUD data are attached.':'Send asks a model; Save idea stores a draft for owner review only. No automatic GitHub writes or AI execution.'}),promptNotice,form)));
     let projectContext=null;
     if(reviewHost)void import('/ask-context.mjs').then(({mountContext})=>{
-      projectContext=mountContext({el,input,form,repoOptions,getHost:()=>workspaceHost,getThread:()=>currentId,limit:HOSTED_BODY_TARGET});
+      projectContext=mountContext({el,input,form,repoOptions,getHost:()=>workspaceHost,getThread:()=>currentId,limit:HOSTED_BODY_TARGET,onImageChange:()=>updatePlan()});
       if(workspaceHost)void projectContext.loadReference();
     }).catch(()=>{});
     panel.setAttribute('aria-label','ROVOR chat');
@@ -1368,8 +1360,8 @@
         }catch{state.textContent='Editing is not available for this login or the current GitHub scope.';}finally{editBusy=false;editControls();}
         if(dialog.open){void readEditHistory();const openEpoch=historyEpoch;if(editJob)await resultCheck();if(dialog.open&&historyEpoch===openEpoch)editTimer=setInterval(resultCheck,10000);}
       };
-      editHud.onclick=()=>void openEdit();
-      reviewHudResponse=proposal=>void openEdit(proposal);
+      editHud.onclick=()=>{if(!busy&&!input.disabled){if(!input.value.trim()){input.value='Edit the HUD: ';input.dispatchEvent(new Event('input',{bubbles:true}));}input.focus();}};
+      reviewHudResponse=proposal=>{if(!busy&&!input.disabled&&!input.value.trim()){input.value='Edit the HUD: '+proposal;input.dispatchEvent(new Event('input',{bubbles:true}));input.focus();}};
       preview.onclick=async()=>{if(preview.disabled)return;resetEditPreview();editBusy=true;editControls();state.textContent='Reading the current public CSS rule…';const chosen=area.value,objective=brief.value.trim();area.disabled=true;brief.disabled=true;
         try{const p=await rpc('edit-preview',{area:chosen});if(p.area!==chosen||typeof p.snippet!=='string'||!p.snippet||p.github_written!==false||p.provider_called!==false)throw Error('source_mismatch');
           displayed={...p,objective};code.textContent=p.snippet;sourceInfo.textContent='Public CSS · '+p.start_line+'–'+p.end_line+' · '+p.base_commit.slice(0,8);code.hidden=sourceInfo.hidden=consentLabel.hidden=false;consent.disabled=false;state.textContent='Review the exact source before starting the change.';
@@ -1388,8 +1380,8 @@
     document.body.append(fab,panel);
     bindLatestControl(log,jumpLatest);
 
-    // A deliberately separate route browser keeps the chat composer uncluttered.
-    // Selection is explicit and never starts inference or changes providers.
+    // Keep route directory separate from composer.
+    // Selection starts no request.
     function closeModelSheet(){
       const wasOpen=!modelSheet.hidden;
       modelSheet.hidden=true;
@@ -1404,8 +1396,7 @@
       const providerName=o=>o.parentElement?.tagName==='OPTGROUP'?o.parentElement.label:'Other models';
       const routeSuffix=reviewHost?' · Hosted chat routes':' · Mac-advertised chat routes';
       const groupNames=new Set(advertised.filter(o=>!reviewHost||o.value!==AUTO_ROUTE).map(providerName));
-      // Native selection lists only routes actually advertised by the private cloud.
-      // The separate network directory owns inactive and historical connections.
+      // List only actually advertised routes; history stays in Network.
       if(src==='omniroute'&&!reviewHost)for(const [,label] of PROVIDERS)groupNames.add(label+routeSuffix);
       const previous=modelFilter.value;modelFilter.textContent='';
       modelFilter.append(el('option',{value:'',textContent:'All providers'}));
@@ -1435,8 +1426,7 @@
         const button=el('button',{type:'button',className:'rvc-model-option',textContent:option.value===AUTO_ROUTE?'Smart · automatic by task':option.value});
         button.setAttribute('aria-current',String(isSelected));
         button.append(el('small',{textContent:isSelected?'Selected route':'Select this available route'}));
-        // The native catalog option already carries verified-reply/cooldown/usage evidence.
-        // Keep its exact label visible rather than replacing it with a guessed ranking.
+        // Preserve exact route evidence in labels.
         if(option.textContent&&option.textContent!==option.value){
           const evidence=option.textContent.startsWith(option.value+' · ')?option.textContent.slice(option.value.length+3):option.textContent;
           button.append(el('small',{className:'rvc-route-evidence',textContent:evidence}));
@@ -1463,7 +1453,7 @@
         }
         groups.get(group).append(row);
       }
-      // Keep provider families visible, never treat a missing family as callable.
+      // Missing families remain visible, not callable.
       if(src==='omniroute'&&!reviewHost&&!query&&!pinnedOnly){
         const existing=new Set(groups.keys());
         for(const [,label] of PROVIDERS){
@@ -1509,35 +1499,54 @@
       else if(!e.shiftKey&&document.activeElement===controls.at(-1)){e.preventDefault();controls[0].focus();}
     });
     let messageNodes=new WeakMap();
-    const add=(cls,text,meta=null,target=log)=>{
-      const n=el('div',{className:'rvc-msg '+cls});
+    const add=(cls,text,meta=null,target=log,restoredContinuity=false)=>{
+      if(cls!=='rvc-user')text=ownerReplyText(text);
+      const n=el('div',{className:'rvc-msg '+cls});n.setAttribute('role','group');n.setAttribute('aria-label',cls==='rvc-user'?'Your message':cls==='rvc-err'?'Request not confirmed':'ROVOR response');
       if(meta&&typeof meta==='object')messageNodes.set(meta,n);
-      // Older stored failures may contain an internal error code, not a user-facing explanation.
-      if(reviewHost&&meta?.outcome==='failed'&&text==='No confirmed model reply: invalid_receipt')text='The model returned a response that ROVOR could not verify. No answer was accepted. Use Smart or select another available model for your next message.';
+      if(reviewHost&&meta?.outcome==='failed'&&text==='No confirmed model reply: invalid_receipt')text='I couldn’t verify that response. No answer was accepted.';
       const brief=meta?.outcome==='local_read'&&typeof meta.local_brief==='string'&&meta.local_brief.trim()&&meta.local_brief!==text?meta.local_brief:null;
-      const inner=el('div',{className:'rvc-message-body'});renderText(inner,brief||text);n.append(inner);
-      if(brief){const detail=el('details',{className:'rvc-private-reading'}),body=el('div',{className:'rvc-message-body'});renderText(body,text);detail.append(el('summary',{textContent:'Full reading'}),body);n.append(detail);}
-      if(meta?.role==='assistant'&&meta.outcome==='local_read'){
+      const inner=el('div',{className:'rvc-message-body'});if(cls==='rvc-user'&&meta?.image_attached===true)n.append(el('small',{className:'ask-evidence',textContent:'Image attached'}));
+      const ownerView=meta?.role==='assistant'&&meta.outcome==='local_read'&&(meta.local_kind==='overview'||['files','website-preview','terminal'].includes(meta.local_kind)&&meta.local_links?.length&&(meta.local_kind!=='terminal'||meta.phase==='complete')&&(brief||!text.includes('Verified original')))&&!/^(?:Reading the private workspace\.|Earlier saved reading \(not a new check\):)/.test(text||'')?[]:null;
+      const idx=history.indexOf(meta),prior=(idx>=0?history.slice(0,idx):history).findLast(m=>m.role==='user')?.content;
+      if(!ownerView){const reply=meta?.local_kind==='business-autonomy'&&brief?brief.split('\n')[0]:brief||text;
+        if(reviewHost&&cls==='rvc-bot'&&!meta?.local_kind)renderOwnerText(inner,reply,technicalRequest(prior));else renderText(inner,reply);}
+      if(reviewHost&&restoredContinuity&&meta?.role==='assistant'&&meta.outcome==='local_read'&&meta.local_kind==='continuity'){
+        const stored=el('details',{className:'rvc-private-reading',open:true});
+        stored.append(el('summary',{textContent:'Earlier status reading'}),inner);n.append(stored);
+        if(restoredContinuity==='current')void import('/chat-private-read-tools.mjs').then(m=>m.mountContinuityStatus(n,stored,()=>panel.dataset.open==='true'&&!document.hidden&&history.includes(meta))).catch(()=>{});
+      }else n.append(inner);
+      if(meta?.local_kind==='business-autonomy')void import('/chat-autonomy.mjs').then(m=>m.mountAutonomyProgress(n)).catch(()=>{});
+      if(!ownerView&&brief&&meta.local_kind!=='business-autonomy'){const detail=el('details',{className:'rvc-private-reading'}),body=el('div',{className:'rvc-message-body'});renderText(body,text);detail.append(el('summary',{textContent:'Details'}),body);n.append(detail);}
+      if(meta?.role==='assistant'&&meta.outcome==='local_read'&&meta.local_kind!=='business-autonomy'){
         n.classList.add('rvc-work-message');
+        if(meta.phase)window.ROVOR_OPERATOR_WORKSPACE?.showStep?.(n,meta.phase,meta.terminal_artifact_type);
         if(meta.local_kind==='model-choice')n.classList.add('rvc-model-choice');
-        n.append(el('div',{className:'rvc-receipt',textContent:meta.local_kind==='layout'?'DISPLAY PREFERENCE · THIS DEVICE':meta.local_kind==='model-choice'?'LOCAL MODEL CHOICE · NO INFERENCE':meta.local_unavailable?'PRIVATE HUD READ · NOT VERIFIED':'PRIVATE HUD READ · NO MODEL CALL'}));
-        for(const link of Array.isArray(meta.local_links)?meta.local_links.slice(0,meta.local_kind==='source-status'?6:5):[]){
-          if(typeof link?.label==='string'&&/^\/api\/hud\/workforce\/artifact\/[a-z0-9][a-z0-9-]{0,149}\/[a-f0-9]{64}$/.test(link.href||''))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open '+link.label}));
-          else if(link?.label==='Open assignment'&&/^\/workforce-review\.html#job-gc-(?:patch-src|native-src)-[a-f0-9]{40}$/.test(link.href||''))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label}));
-          else if(/^Open GitHub change #[1-9][0-9]*$/.test(link?.label||'')&&link.href==='https://github.com/TeamRovor/rovor-video-engine/pull/'+link.label.split('#')[1])n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label,target:'_blank',rel:'noopener noreferrer'}));
-          else if(/^Open (?:main )?commit [a-f0-9]{12}$/.test(link?.label||'')&&/^https:\/\/github\.com\/TeamRovor\/rovor-video-engine\/commit\/[a-f0-9]{40}$/.test(link.href||'')&&link.href.split('/').at(-1).startsWith(link.label.split(' ').at(-1)))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label,target:'_blank',rel:'noopener noreferrer'}));
+        n.append(el('div',{className:'rvc-receipt',hidden:true,textContent:meta.local_kind==='layout'?'DISPLAY PREFERENCE · THIS DEVICE':meta.local_kind==='model-choice'?'LOCAL MODEL CHOICE · NO INFERENCE':meta.local_unavailable?'PRIVATE HUD READ · NOT VERIFIED':'PRIVATE HUD READ · NO MODEL CALL'}));
+        const openLink=({href,label},textContent=label,blank=true)=>ownerView?ownerView.push({href,label:textContent,blank}):n.append(el('a',{className:'rvc-copy',href,textContent,...(blank?{target:'_blank',rel:'noopener noreferrer'}:{})}));
+        for(const link of Array.isArray(meta.local_links)?meta.local_links.slice(0,meta.local_kind==='source-status'?6:meta.local_kind==='files'?10:5):[]){
+          if(typeof link?.label==='string'&&/^\/api\/hud\/workforce\/artifact\/[a-z0-9][a-z0-9-]{0,149}\/[a-f0-9]{64}$/.test(link.href||''))openLink(link,'Open '+link.label,false);
+          else if(link?.label==='Open assignment'&&/^\/workforce-review\.html#job-gc-(?:patch-src|native-src)-[a-f0-9]{40}$/.test(link.href||''))openLink({href:'/#workspace=work',label:'Open workforce'},'Open workforce',false);
+          else if(link?.label==='Workforce'&&link.href==='/#workspace=work')openLink(link,'Open workforce',false);
+          else if(link?.label==='Open updated HUD'&&link.href==='/#workspace=overview')openLink(link,'Open updated HUD',false);
           else if(meta.local_kind==='artwork'&&/^(?:Open latest saved artwork|Open saved artwork [2-4])$/.test(link?.label||'')&&/^\/api\/hud\/tools\/concept-image\/[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\/[a-f0-9]{64}$/.test(link.href||'')){
             if(link.label==='Open latest saved artwork'){const preview=el('img',{alt:'Most recent saved ROVOR artwork',loading:'lazy',src:link.href});preview.style.cssText='display:block;max-width:100%;max-height:320px;object-fit:contain;border-radius:12px;margin-top:8px';n.append(preview);}
-            n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label,target:'_blank',rel:'noopener noreferrer'}));
-          }else if(meta.local_kind==='artwork'&&link?.label==='Creative Studio'&&link.href==='/#workspace=creative')n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open Creative Studio'}));
-          else if(link?.label==='Provider usage and limits'&&link.href==='/usage?view=cloud')n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open provider usage and limits'}));
-          else if(link?.label==='Open website preview'&&/^\/api\/hud\/projects\/website-preview\/a8c81b20-2dd6-4cf6-a839-881339d22901\/gc-biz-client-website-copy-(?:v1|schema-v1)\/[a-f0-9]{64}$/.test(link.href||''))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label,target:'_blank',rel:'noopener noreferrer'}));
-          else if(['terminal','files'].includes(meta.local_kind)&&link?.label==='Open private preview'&&/^\/api\/hud\/tools\/python-preview\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(link.href||''))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label,target:'_blank',rel:'noopener noreferrer'}));
-          else if(['terminal','files'].includes(meta.local_kind)&&typeof link?.label==='string'&&/^\/api\/hud\/tools\/python-file\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(link.href||''))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:meta.local_kind==='files'?'Download '+link.label:link.label,target:'_blank',rel:'noopener noreferrer'}));
-           else if(meta.local_kind==='terminal'&&/^(?:Open terminal run|Download deliverable|Original receipt ZIP|Open preview)$/.test(link?.label||'')&&/^(?:https:\/\/github\.com\/TeamRovor\/rovor-video-engine\/actions\/runs\/[1-9][0-9]*(?:\/artifacts\/[1-9][0-9]*)?|\/api\/hud\/tools\/terminal-(?:file|preview|package)\/[a-f0-9]{32}\/[a-f0-9]{64})$/.test(link.href||''))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label,target:'_blank',rel:'noopener noreferrer'}));
-          else if(link?.label==='Projects'&&link.href==='/#workspace=projects')n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open projects'}));
-          else if(link?.label==='Web Studio'&&link.href==='/#workspace=website')n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open Web Studio'}));
+            openLink(link);
+          }else if(meta.local_kind==='artwork'&&link?.label==='Creative Studio'&&link.href==='/#workspace=creative')openLink(link,'Open Creative Studio',false);
+          else if(link?.label==='Provider usage and limits'&&link.href==='/usage?view=cloud')openLink(link,'Open provider usage and limits',false);
+          else if(link?.label==='Open website preview'&&/^\/api\/hud\/projects\/website-preview\/a8c81b20-2dd6-4cf6-a839-881339d22901\/gc-biz-client-website-copy-(?:v1|schema-v1)\/[a-f0-9]{64}$/.test(link.href||''))openLink(link);
+          else if(meta.local_kind==='files'&&link?.label==='Download client media handoff workbook'&&/^\/api\/hud\/projects\/client-media-workbook\?id=1cefd927-4346-4b7e-8fe0-0c84b77a51a1&revision=[1-9][0-9]{0,4}&sha256=[a-f0-9]{64}$/.test(link.href||''))openLink(link,link.label,false);
+          else if(['files','overview'].includes(meta.local_kind)&&typeof link?.label==='string'&&/^\/api\/hud\/tools\/terminal-(?:preview|package)\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(link.href||''))openLink(link);
+          else if(['files','overview'].includes(meta.local_kind)&&typeof link?.label==='string'&&/^\/api\/hud\/projects\/website-preview\/a8c81b20-2dd6-4cf6-a839-881339d22901\/(?:gc-objective-2e6f5d222b6f0a7eb91a7dbb5f8b2a96d81c54d9|motion-edition-[a-f0-9]{32})\/[a-f0-9]{64}(?:\?download=1)?$/.test(link.href||''))openLink(link);
+          else if(['terminal','files','overview'].includes(meta.local_kind)&&link?.label==='Open private preview'&&/^\/api\/hud\/tools\/(?:python|recovered)-preview\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(link.href||''))openLink(link);
+          else if(['terminal','files','overview'].includes(meta.local_kind)&&typeof link?.label==='string'&&/^\/api\/hud\/tools\/(?:python|recovered)-file\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(link.href||''))openLink(link,meta.local_kind==='files'?'Download '+link.label:link.label,true);
+           else if(meta.local_kind==='terminal'&&/^(?:Open terminal run|Download deliverable|Original receipt ZIP|Open preview)$/.test(link?.label||'')&&/^(?:https:\/\/github\.com\/TeamRovor\/rovor-video-engine\/actions\/runs\/[1-9][0-9]*(?:\/artifacts\/[1-9][0-9]*)?|\/api\/hud\/tools\/terminal-(?:file|preview|package)\/[a-f0-9]{32}\/[a-f0-9]{64})$/.test(link.href||''))openLink(link);
+          else if(link?.label==='Files'&&link.href==='/#workspace=files')openLink(link,'Open Files',false);
+          else if(link?.label==='Projects'&&link.href==='/#workspace=projects')openLink(link,'Open projects',false);
+          else if(link?.label==='Web Studio'&&link.href==='/#workspace=website')openLink(link,'Open Web Studio',false);
         }
+        if(ownerView)void import('/ask-context.mjs').then(m=>m.mountOwnerStatusCards(inner,brief||text,meta.local_unavailable,ownerView,meta.local_kind)).catch(()=>{inner.textContent='Preview unavailable.'});
+        if(meta.local_kind==='worksheet')void import('/chat-autonomy.mjs').then(m=>m.mountWorksheet(n,meta.worksheet)).catch(()=>n.append(' File tools unavailable. Reopen this chat when connected.'));
+        if(meta.local_kind==='projects'&&meta.project_packet)void import('/chat-autonomy.mjs').then(m=>m.zipButton(n,el,meta.project_packet)).catch(()=>{});
         if(meta.local_kind==='terminal'&&terminalTaskId(meta.terminal_task)&&(meta.terminal_pending===true||meta.terminal_unconfirmed===true)){
           const check=el('button',{className:'rvc-copy',type:'button',textContent:'Check existing file or run'});
           check.onclick=()=>void checkTerminalReceipt(meta,check,true);
@@ -1583,9 +1592,9 @@
             if(n.isConnected&&attempts<42)setTimeout(read,attempts<12?5000:30000);
           };void read();
         }else if(/^gc-(?:patch-src|native-src|chat-task)-[a-f0-9]{40}$/.test(meta.work_id||'')){
-          n.append(el('a',{className:'rvc-copy',href:'/workforce-review.html#job-'+meta.work_id,textContent:'Follow this assignment'}));
+          const workLink=el('a',{className:'rvc-copy',href:'/#workspace=work',textContent:'Open workforce'});workLink.dataset.jobId=meta.work_id;n.append(workLink);
         }
-      }else if(meta&&meta.role==='assistant'&&meta.outcome){
+      }else if(meta?.role==='assistant'&&meta.outcome&&meta.outcome!=='local_read'){
         const receipt=el('div',{className:'rvc-receipt'});
         const state=meta.outcome==='complete'?'REPLY RECEIVED':meta.outcome==='pending'?'REQUEST RECEIVED · RESULT NOT YET VERIFIED':meta.outcome==='failed'?'NOT COMPLETED':'UNVERIFIED';
         const provider=meta.platform==='omniroute'?'OMNIROUTE REQUEST':meta.platform==='gemini'?'GOOGLE GEMINI':meta.platform==='groq'?'GROQ':meta.platform==='cloudflare'?'CLOUDFLARE AI':'SOURCE UNVERIFIED';
@@ -1603,8 +1612,9 @@
         if(meta.receipt&&/^[a-f0-9-]{36}$/i.test(meta.receipt))receipt.title='Private job receipt '+meta.receipt+' (this is a local copy of its last known result)';
         if(reviewHost&&meta.outcome==='complete'&&verified){
           const detail=el('details',{className:'rvc-receipt-details'});
-          detail.append(el('summary',{textContent:'Verified reply · $0'}),receipt);n.append(detail);
-        }else n.append(receipt);
+          detail.append(el('summary',{textContent:verified.workspace_action&&verified.workspace_action.state!=='complete'?'Workspace action not completed · $0':verified.workspace_action?'Verified workspace decision · $0':'Verified reply · $0'}),receipt);n.append(detail);
+          if(verified.workspace_action?.job_id||verified.workspace_action?.request_id)void import('/chat-private-read-tools.mjs').then(m=>m.mountHostedActionReceipt(n,verified.workspace_action,el,()=>panel.dataset.open==='true'&&!document.hidden)).catch(()=>{});
+        }else if(reviewHost){const d=el('details',{});d.append(el('summary',{textContent:'Details'}),receipt);n.append(d);}else n.append(receipt);
         if(reviewHost&&meta.platform==='omniroute'&&meta.outcome==='pending'&&hostedJobId(meta.receipt)&&exactRoute(meta.model)){
           const recover=el('button',{className:'rvc-copy rvc-recover',type:'button',textContent:'Check response'});
           recover.setAttribute('aria-label','Check existing hosted response');
@@ -1620,13 +1630,13 @@
           const copy=el('button',{className:'rvc-copy',type:'button',textContent:'Copy response'});
           copy.setAttribute('aria-label','Copy this model response');
           copy.onclick=async()=>{
-            try{await navigator.clipboard.writeText(meta.content);copy.textContent='Copied';}
+            try{const value=ownerReplyText(meta.content);await navigator.clipboard.writeText(reviewHost&&!meta.local_kind&&!technicalRequest(prior)&&ownerSource.test(value)?'See the visual preview or finished file in this conversation.':value);copy.textContent='Copied';}
             catch{copy.textContent='Copy unavailable';}
           };
           n.append(copy);
-          if(reviewHost&&workspaceHost&&reviewHudResponse&&hudResponseProposal(history,meta)!==null){
-            const review=el('button',{className:'rvc-copy rvc-review-proposal',type:'button',textContent:'Review as HUD change'});
-            review.setAttribute('aria-label','Review this model suggestion as a HUD change');
+          if(reviewHost&&workspaceHost&&reviewHudResponse&&ownerReplyText(meta.content)===meta.content&&hudResponseProposal(history,meta)!==null){
+            const review=el('button',{className:'rvc-copy rvc-review-proposal',type:'button',textContent:'Request this HUD change'});
+            review.setAttribute('aria-label','Request this model suggestion as a HUD change');
             review.onclick=()=>{if(busy)return;const text=hudResponseProposal(history,meta);if(text!==null&&reviewHudResponse)reviewHudResponse(text);};
             n.append(review);
           }
@@ -1635,7 +1645,7 @@
             saveText.setAttribute('aria-label','Save this response as private text');
             saveText.onclick=()=>{
               if(busy||typeof workspaceDraft!=='function')return;
-              const accepted=workspaceDraft(meta.content);
+              const accepted=workspaceDraft(ownerReplyText(meta.content));
               if(!accepted){saveText.textContent='Open Files to save your pending text';saveText.title='The existing private text editor is occupied, or this response exceeds the 16 KiB document limit.';}
             };
             n.append(saveText);
@@ -1644,15 +1654,54 @@
       }
       target.append(n);if(target===log)log.scrollTop=log.scrollHeight;return inner;
     };
+    // Use the existing in-memory session list. No secondary archive, network
+    // search, or draft indexing. Keep the query out of local storage.
+    const historySearch=el('input',{type:'search',placeholder:'Search conversations',autocomplete:'off',spellcheck:false});
+    historySearch.setAttribute('aria-label','Search conversation titles and messages on this device');
+    historySearch.style.cssText='width:100%;min-width:0;flex:none;box-sizing:border-box;height:44px;border:1px solid #b2d6ff32;border-radius:14px;background:#92bdff0d;color:#eef6ff;font:400 16px system-ui;padding:0 12px';
+    const historyNotice=el('small',{hidden:true});
+    historyNotice.setAttribute('role','status');
+    sessionsList.before(historySearch,historyNotice);
+    const filterSessions=()=>{
+      const query=historySearch.value.trim().toLowerCase();
+      let hits=0;
+      sessions.forEach((s,i)=>{
+        const button=sessionsList.children[i];if(!button)return;
+        const match=!query||String(s.title||'').toLowerCase().includes(query)||
+          s.history.some(m=>typeof m?.content==='string'&&m.content.toLowerCase().includes(query));
+        button.hidden=!match;button.style.display=match?'':'none';
+        if(match)hits++;
+      });
+      historyNotice.hidden=!query;
+      historyNotice.textContent=!query?'':hits?hits+(hits===1?' conversation':' conversations'):'No matching conversations';
+    };
+    historySearch.oninput=filterSessions;
+    historySearch.onkeydown=e=>{
+      if(e.key==='Escape'&&historySearch.value){e.stopPropagation();e.preventDefault();historySearch.value='';filterSessions();}
+      if(e.key==='Enter'&&!e.isComposing){e.preventDefault();sessionsList.querySelector('button:not([hidden])')?.click();}
+    };
+    const readingPositions=new Map();
+    const rememberReading=()=>{
+      if(!log.clientHeight)return;
+      if(log.scrollHeight-log.scrollTop-log.clientHeight<=48)readingPositions.delete(currentId);
+      else readingPositions.set(currentId,log.scrollTop);
+    };
+    const restoreReading=()=>{
+      if(!readingPositions.has(currentId))return;
+      log.scrollTop=readingPositions.get(currentId);
+      log.dispatchEvent(new Event('scroll'));
+    };
     const drawSessions=()=>{
       sessionsList.textContent='';
       sessions.forEach(s=>{const b=el('button',{type:'button',textContent:s.title, title:s.title});
         b.setAttribute('aria-current',String(s.id===currentId));
-        b.onclick=()=>{if(busy)return;warmSend=null;flushDraft();save();retryDraft=null;currentId=s.id;history=s.history.slice();restoreDraft();save();panel.dataset.sideOpen='false';sourceSelect.value=reviewHost?'omniroute':['cloudflare','gemini','groq','omniroute'].includes(s.source)?s.source:'gemini';load();redraw();drawSessions();receiptPass=0;resumePendingReplies();};
+        b.onclick=()=>{if(busy)return;warmSend=null;flushDraft();save();retryDraft=null;
+          rememberReading();historySearch.value='';const next=sessions.find(row=>row.id===s.id)||s;currentId=next.id;history=next.history.slice();restoreDraft();save();panel.dataset.sideOpen='false';sourceSelect.value=reviewHost?'omniroute':['cloudflare','gemini','groq','omniroute'].includes(next.source)?next.source:'gemini';load();redraw();restoreReading();drawSessions();receiptPass=0;resumePendingReplies();};
         sessionsList.append(b);});
+      filterSessions();
     };
     const welcome=()=>{
-      if(reviewHost&&workspaceHost&&typeof window.ROVOR_OPERATOR_WORKSPACE?.chatAction==='function'){
+      if(reviewHost&&workspaceHost&&typeof window.ROVOR_OPERATOR_WORKSPACE?.conversationStart==='function'){
         const actions=el('div',{className:'rvc-quick-actions'});
         actions.setAttribute('aria-label','ROVOR workspace actions');
         for(const [key,title,detail] of [
@@ -1674,10 +1723,18 @@
           };
           actions.append(action);
         }
-        const shortcuts=el('details',{className:'rvc-welcome-shortcuts'},el('summary',{},'Optional workspace shortcuts'),actions);
-        log.append(el('div',{className:'rvc-welcome rvc-action-welcome'},
-          el('h2',{},'How can ROVOR help?'),
-          el('p',{},'Chat normally or describe what you want the team to do. ROVOR chooses the task and model.'),shortcuts));
+        const shortcuts=el('details',{className:'rvc-welcome-shortcuts'},el('summary',{},'More tools'),actions);
+        const launch=prompt=>{
+          if(busy||warmSend||choosingModel||input.disabled)return;
+          if(input.value.trim()||projectContext?.hasImage()){input.focus();return;}
+          const direct=!prompt.endsWith(' ')&&['worksheet','web-tool','grounded-read'].includes(resolvedIntent(prompt)?.[0]);
+          input.value=prompt;input.dispatchEvent(new Event('input',{bubbles:true}));
+          if(direct)form.requestSubmit();else input.focus({preventScroll:true});
+        };
+        log.append(window.ROVOR_OPERATOR_WORKSPACE.conversationStart(launch,shortcuts,
+          sessions.filter(s=>s.id!==currentId&&s.history.length).slice(0,2).map(s=>({title:s.title,open:()=>{
+            const i=sessions.findIndex(x=>x.id===s.id);if(i>=0)sessionsList.children[i]?.click();
+          }}))));
         return;
       }
       const chips=el('div',{className:'rvc-chips'});
@@ -1690,7 +1747,9 @@
         el('p',{},reviewHost?'Ask anything. Smart chooses an available model for the task; you can change it whenever you want.':'Choose a model and receive a real answer. Chat alone does not start employee jobs.'),chips);log.append(n);
     };
     const redraw=(preserveScroll=false)=>{
-      const paint=()=>{messageNodes=new WeakMap();log.textContent='';if(!history.length)welcome();const batch=document.createDocumentFragment();history.forEach(m=>add(m.role==='user'?'rvc-user':m.outcome==='failed'?'rvc-err':'rvc-bot',m.content,m,batch));log.append(batch);};
+      const paint=()=>{messageNodes=new WeakMap();log.textContent='';if(!history.length)welcome();const batch=document.createDocumentFragment();
+        const latestContinuity=reviewHost?history.findLast(m=>m.role==='assistant'&&m.outcome==='local_read'&&m.local_kind==='continuity'):null;
+        history.forEach(m=>add(m.role==='user'?'rvc-user':m.outcome==='failed'?'rvc-err':'rvc-bot',m.content,m,batch,m.local_kind==='continuity'?(m===latestContinuity?'current':'historical'):false));log.append(batch);};
       if(preserveScroll)paintChatLog(log,paint);else{paint();log.scrollTop=log.scrollHeight;}
     };
     // Preserve existing message nodes and their receipt watchers.
@@ -1731,8 +1790,7 @@
     let receiptTimer=null,receiptPass=0;
     function resumePendingReplies(){
       if(!reviewHost||busy||document.hidden||panel.dataset.open!=='true')return;
-      // The original local transcript contains only already-submitted receipt IDs.
-      // Read at most two visible pending receipts per pass; never submit again.
+      // Read two already-submitted receipts per pass; never replay.
       const pendingTerminal=[...history].reverse().find(item=>item.outcome==='local_read'&&item.local_kind==='terminal'&&item.terminal_pending===true&&terminalTaskId(item.terminal_task));
       if(pendingTerminal)void checkTerminalReceipt(pendingTerminal);
       const now=Date.now(),items=history.filter(item=>item.outcome==='pending'&&hostedJobId(item.receipt)&&
@@ -1758,17 +1816,17 @@
         if(result.requested_model!==item.model)throw Error('receipt_route_mismatch');
         if(result.state==='redirected'){const redirect=(await import('/chat-private-read-tools.mjs')).hostedSmartRedirect(item,result);if(!redirect)throw Error('invalid_receipt');updated={...item,...redirect};}
         else if(result.state==='complete'){
-          const verified=await verifyHostedReply(result,item.model);verifiedHash=result.output_sha256;
-          updated={...item,outcome:'complete',content:result.output,hosted_receipt:verified,recordedAt:Date.now()};
+          const verified=await verifyHostedReply(result,item.model,item.vision_sha256||null);verifiedHash=result.output_sha256;
+          updated={...item,outcome:'complete',content:verified.workspace_action?.text||ownerReplyText(result.output),hosted_receipt:verified,recordedAt:Date.now()};
         }else if(result.state==='failed'){
           updated={...item,outcome:'failed',content:hostedFailureText(result.error),...(result.error==='chat_rate_limited'?{retryable_reason:'chat_rate_limited'}:{}),recordedAt:Date.now()};
         }else if(result.state==='queued'||result.state==='running'){
-          updated={...item,content:result.state==='queued'?'Still queued · the cloud worker has not claimed this request.':'The cloud worker claimed this request. The original result will appear automatically.'};
+          updated={...item,content:result.action_pending===true?'Executing the authorized workspace action…':result.state==='queued'?'Still queued · the cloud worker has not claimed this request.':'The cloud worker claimed this request. The original result will appear automatically.'};
         }else throw Error('invalid_receipt');
       }catch(error){
         if(same()){
           const messages={receipt_session_unavailable:'This browser’s original private request session is unavailable. No new request was sent.',
-           receipt_unavailable:'The server has not confirmed this original receipt. No new request was sent.',
+           receipt_unavailable:'Response not confirmed. No second request was sent.',
            receipt_route_mismatch:'The receipt does not match the selected route. No response was accepted.',
            invalid_receipt:'The response could not be verified. No new request was sent.'};
           const next=messages[error.message]||'Could not check the existing receipt. No new request was sent.';if(item.content!==next){item.content=next;save();replaceRecordedMessage(item);}
@@ -1783,28 +1841,23 @@
       }
     }
     let pendingJob=null,cancelConfirmed=false,multiPending=[];
-    const setBusy=(b,draft=false)=>{if(b)loadEpoch++;busy=b;send.disabled=b||!ready;quickNewChat.disabled=b;editHud.disabled=b;stop.hidden=!b;input.disabled=b&&!draft;select.disabled=b;sourceSelect.disabled=b;modelBrowse.disabled=b;refreshButton.disabled=b;repoSelect.disabled=b||reviewHost;teamInput.disabled=b||reviewHost||sourceSelect.value!=='omniroute';
+    const setBusy=(b,draft=false)=>{if(b)loadEpoch++;busy=b;send.disabled=b||!ready;quickNewChat.disabled=b;editHud.disabled=b;stop.hidden=true;delete form.dataset.responsePhase;input.disabled=b&&!draft;select.disabled=b;sourceSelect.disabled=b;modelBrowse.disabled=b;refreshButton.disabled=b;repoSelect.disabled=b||reviewHost;teamInput.disabled=b||reviewHost||sourceSelect.value!=='omniroute';
       form.dataset.waiting=String(b);if(projectContext)projectContext.reference.disabled=b;
-      // Don't re-open the software keyboard after a delayed response on iOS.
       if(!b&&panel.dataset.open==='true'&&!window.matchMedia('(pointer:coarse)').matches)input.focus({preventScroll:true});
       if(!b&&reviewHost&&panel.dataset.open==='true'&&!document.hidden){if(!ready||!currentHostedProof(lastHostedProof))void load({background:true});resumePendingReplies();}
     };
+    const responsePhase=phase=>{form.dataset.responsePhase=phase;stop.hidden=phase!=='queued'&&phase!=='running';};
     const syncVisualViewport=()=>{
-      // On iOS the keyboard resizes the visual rather than the layout viewport.
-      // Constrain the fullscreen dialog above the keyboard without browser zoom.
+      if(panel.dataset.workspace==='true')return;
       const mobile=window.matchMedia('(max-width:880px)').matches;
       panel.dataset.composerFocused=String(mobile&&document.activeElement===input);
       if(!window.visualViewport)return;
       const vv=window.visualViewport;
-      // Native mobile workspace has its own dock and toolbar. When the
-      // software keyboard actually reduces the visual viewport, expand the
-      // composer into that available space instead of stacking reserved bars.
       panel.dataset.keyboardOpen=String(mobile&&panel.dataset.workspace==='true'&&
         document.activeElement===input&&vv.scale===1&&window.innerHeight-vv.height>80);
       if(mobile&&panel.dataset.open==='true'){
         panel.style.setProperty('--rvc-vv-top',Math.max(0,vv.offsetTop)+'px');
         panel.style.setProperty('--rvc-vv-height',Math.max(120,vv.height)+'px');
-        // Preserve the message scroll position while the keyboard animates.
       }else{
         panel.style.removeProperty('--rvc-vv-top');
         panel.style.removeProperty('--rvc-vv-height');
@@ -1817,26 +1870,9 @@
     window.addEventListener('orientationchange',syncVisualViewport);
     async function refreshReviewShortcut(){
       if(!reviewHost)return;
-      try{
-        const reply=await fetch('/api/hud/workforce/status',{
-          credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
-        if(!reply.ok)throw Error('review_status_unavailable');
-        const data=await reply.json();
-        if(data?.source!=='existing_cloudflare_hud_gemini_workforce'||
-           !Array.isArray(data.items)||data.items.length>50)throw Error('review_status_invalid');
-        // The authoritative count excludes exact applied source receipts,
-        // superseded artifacts and independently accepted worker reviews.
-        // Counting raw needs_review rows would bring completed work back.
-        const count=data.admission?.pending_reviews;
-        if(!Number.isSafeInteger(count)||count<0)throw Error('review_status_invalid');
-        reviewLink.textContent=count?'REVIEW '+count+' RESULT'+(count===1?'':'S'):'WORKFORCE RESULTS';
-        reviewLink.dataset.pending=String(count>0);
-        reviewLink.title=count?count+' saved model result(s) need your decision':
-          'Open workforce results and review history';
-      }catch{
-        reviewLink.textContent='WORKFORCE RESULTS';
-        reviewLink.dataset.pending='false';
-      }
+      reviewLink.textContent='OPEN RESULTS';
+      reviewLink.dataset.pending='false';
+      reviewLink.title='Open saved deliverables; Walter handles internal checks.';
     }
     let priorOverflow=null,autoRefresh=null,workspaceHost=null,workspaceDraft=null,workspaceIdea=null;
     const toggle=open=>{
@@ -1845,6 +1881,7 @@
       if(!open){warmSend=null;loadEpoch++;panel.dataset.sideOpen='false';closeModelSheet();}
       fab.setAttribute('aria-expanded',String(open));
       if(open){
+        if(!workspaceHost)log.querySelector('.rvc-continuity-live')?.dispatchEvent(new Event('rovor-continuity-open'));
         if(!workspaceHost){priorOverflow=document.body.style.overflow;document.body.style.overflow='hidden';}
         // Keep readiness current without blocking typing.
         clearInterval(autoRefresh);
@@ -1864,14 +1901,12 @@
         input.blur();
       }
       syncVisualViewport();
-      // Avoid opening the iOS keyboard the moment the app launches.
-      // Desktop typing remains one-step with autofocus.
       if(open){load();refreshProviderInventory();void refreshReviewShortcut();if(reviewHost)void import('/chat-private-read-tools.mjs').catch(()=>{});receiptPass=0;resumePendingReplies();
         if(!workspaceHost&&!window.matchMedia('(max-width:760px)').matches)input.focus({preventScroll:true});}
     };
 
     // Recheck immediately when the owner returns to the open workspace.
-    const resumeVisibleChat=()=>{if(document.hidden){flushDraft();return;}if(reviewHost&&panel.dataset.open==='true'&&!busy){receiptPass=0;load({background:true});void refreshReviewShortcut();resumePendingReplies();}};
+    const resumeVisibleChat=()=>{if(document.hidden){flushDraft();return;}if(reviewHost&&panel.dataset.open==='true'&&!busy){log.querySelector('.rvc-continuity-live')?.dispatchEvent(new Event('rovor-continuity-open'));receiptPass=0;load({background:true});void refreshReviewShortcut();resumePendingReplies();}};
     window.addEventListener('focus',resumeVisibleChat);
     window.addEventListener('pageshow',resumeVisibleChat);
     document.addEventListener('visibilitychange',resumeVisibleChat);
@@ -2076,7 +2111,7 @@
       try{
         const omni=requestedSource==='omniroute';
         const catalogPath=omni?'/api/hud/chat/models':requestedSource==='gemini'?'/api/hud/gemini/models':'/api/chat/models';
-        // Presence warms the existing hosted route proof without inference.
+        // Presence is not inference.
         let info=null,models=[];
         if(reviewHost&&omni){
           const connected=await fetch('/api/hud/chat/ready',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(8000)});
@@ -2185,6 +2220,14 @@
         }
         return {routes:[],error:reviewHost?'Connecting to your available free models…':'Check model availability first.'};
       }
+      if(reviewHost&&projectContext?.hasImage()){
+        const route='gemini/gemini-3.5-flash-lite';
+        if(!projectContext.imageReady())return {routes:[],error:'Preparing image.'};
+        if(!projectContext.imageConsent())return {routes:[],error:'Confirm public-safe image and prompt.'};
+        if(sourceSelect.value!=='omniroute'||!currentHostedProof(lastHostedProof,route))return {routes:[],error:'Gemini vision unavailable. No alternate receives the image.'};
+        const packed=packHostedConversation([],message,route);
+        return packed.error?{routes:[],error:packed.error,promptError:true}:{routes:[route],reason:'Gemini vision · public-safe turn',vision:true,hostedMessages:packed.messages,omittedContext:packed.omitted,smartAlternate:null};
+      }
       if(reviewHost&&!select.value)return {routes:[],error:'Choose a hosted model to start a conversation.'};
       if(sourceSelect.value!=='omniroute')return {routes:Array.from(select.options).some(o=>!o.disabled&&o.value&&o.value===select.value)?[select.value]:[],reason:sourceSelect.value==='gemini'?'Google Gemini cloud · direct model, no Mac':sourceSelect.value==='groq'?'Groq cloud · direct model, no Mac':'Cloudflare AI · hosted model'};
       const retry=reviewHost&&select.value===AUTO_ROUTE&&retryDraft?.thread===currentId&&retryDraft.prompt===message&&history.at(-1)?.receipt===retryDraft.receipt;
@@ -2200,21 +2243,18 @@
         const packed=packHostedConversation(previous,message,plan.routes[0]);
         if(packed.error)return {...plan,routes:[],error:packed.error,promptError:true};
         const alternate=!retry&&select.value===AUTO_ROUTE&&plan.reason.startsWith('Automatic ·')?plan.smartAlternate:null;
-        return {...plan,hostedMessages:packed.messages,omittedContext:packed.omitted,retryPrepared:!!retry,smartAlternate:alternate};
+        return {...plan,hostedMessages:packed.messages,shortenedContext:packed.shortened,omittedContext:packed.omitted,retryPrepared:!!retry,smartAlternate:alternate};
       }
       return plan;
     }
     function naturalTerminalIntent(text){
- const website=/^(?:please\s+|(?:can|could|would) you\s+|i (?:want|need) you to\s+)*(?:(?:ask|have)\s+(Mike|Gus|Hank|Saul|Walter)(?:\s+to)?\s+)?(?:make|create|generate|build|design|produce|draft)\s+(?:(?:me|us)\s+)?(?:an?\s+)?(?:(?:new|editable|responsive|static|private|simple)\s+){0,3}(landing page|website draft|website prototype|website mockup|website|web page|webpage|homepage)(?:\s*:\s*|\s+(?:for|about|with|showcasing)\s+)([\s\S]+)$/i.exec(text.trim());
+ const website=/^(?:please\s+|(?:can|could|would) you\s+|i (?:want|need) you to\s+)*(?:(?:ask|have)\s+(Mike|Gus|Hank|Saul|Walter)(?:\s+to)?\s+)?(?:make|create|generate|build|design|produce|draft)\s+(?:(?:me|us)\s+)?(?:an?\s+)?(?:(?:new|editable|responsive|static|private|simple)\s+){0,3}(landing page|website draft|website prototype|website mockup|website|web page|webpage|homepage)(?:\s*:\s*|\s+(?:for|about|with|showcasing)\s+)([\s\S]+)$/i.exec(text.trim().replace(/^i (?:need|want) (?:a |an )(?=(?:landing page|website draft|website prototype|website mockup) for )/i,'Build a '));
  if(website&&!/\b(?:hud|github|repo(?:sitory)?|existing (?:site|website)|live (?:site|website)|publish(?: it)?|deploy|upload|connect (?:the |my |a )?domain|replace (?:the |my |our )?(?:existing|current|live) (?:site|website))\b/i.test(website[3].replace(/\b(?:do not|don't|never)\s+(?:publish|deploy|upload)(?: it)?\b/gi,''))){
   const direction='Create a complete attractive static website draft with responsive fluid CSS, readable mobile layout, public supplied content and no invented client facts, prices or testimonials. Use only balanced basic HTML, inline styles or style tags, no @ rules, remote assets, links, forms or scripts. Private preview only. Brief: ';
   const project=/^(?:in |for )?project ([^:\n]+):\s*([\s\S]+)$/i.exec(website[3].trim());
   return ['terminal','Build',{python:'html',employee:website[1]||'Mike',brief:project?'project '+project[1]+': '+direction+project[2]:direction+website[3].trim()}];
  }
  const py=/^(?:ask (\w+) to )?(?:make|create) (?:a )?(csv|html|svg) with python:\s*(.+)$/is.exec(text);if(py)return ['terminal','Build',{python:py[2],employee:py[1]||'Mike',brief:py[3]}];
-  // An explicit request for an editable file should create a real sandbox
-  // artifact through the same existing authorized worker; no special Python
-  // invocation is needed. General advice/questions remain ordinary chat.
   const file=/^(?:please\s+|(?:can|could|would) you\s+|i (?:want|need) you to\s+)*(?:(?:ask|have)\s+(Mike|Gus|Hank|Saul|Walter)(?:\s+to)?\s+)?(?:make|create|generate|build|produce)\s+(?:me\s+)?(?:an?\s+)?(?:editable\s+)?(csv(?:\s+(?:file|spreadsheet))?|spreadsheet(?:\s+(?:as|in)\s+csv)?|html\s+file|svg\s+(?:file|graphic))(?:\s*:\s*|\s+(?:for|with|containing|of)\s+)([\s\S]+)$/i.exec(text.trim());
   if(file&&!/\b(?:xlsx|excel formulas?|pivot tables?|macros?)\b/i.test(file[3]))return ['terminal','Build',{python:/^html/i.test(file[2])?'html':/^svg/i.test(file[2])?'svg':'csv',employee:file[1]||'Mike',brief:file[3]}];
   const terminal=/^(?:please )?(?:(?:have|ask) (Gus|Mike|Walter|Saul|Hank) (?:to )?)?(?:build|create|make|package|generate|render) (?:the |a |our )?(?:ROVOR )?(website starter kit|brand (?:asset )?kit|logo animation|brand motion clip|brand raster kit|logo PNG kit|logo icon kit)[.!]?$/i.exec(text.trim());
@@ -2223,18 +2263,30 @@
   return null;
  }
     function evolutionCommand(text){
+      if(/^(?:everybody|everyone|all of them|(?:all|each|every) (?:employees?|workers?)) (?:must|should|needs? to|have to) (?:be |keep |stay )?(?:work(?:ing)?|busy)(?: now| at all times)?[.! ]*$/i.test(text.trim()))return 'work';
+      if(/^\s*(?:are you (?:still |actually |currently )?working|what are you working on|is the workforce working)[.!? ]*$/i.test(text))return 'work';
+      if(/^\s*get to it[.!]*$/i.test(text)&&naturalEvolutionIntent(previousSourceUser(history)))return 'work';
       if(!naturalEvolutionIntent(text))return null;
-      const last=history.at(-1),explicitScope=/\b(?:hud|github|repository|rovor|workforce|employees|workers)\b/i.test(text);
+      const last=history.at(-1),explicitScope=/\b(?:hud|github|repository|rovor|workforce|employees?|workers?|jobs?|tasks?|assign|find|discover|choose|pick|useful|get busy|get to work|autonomously)\b/i.test(text);
       return last?.role==='assistant'&&['complete','archived'].includes(last.outcome)&&!explicitScope?'conversation':'work';
+    }
+    function studioIntent(text){
+      const find=/^(?:search|find|show) (?:my |our )?(?:chats|conversations) (?:about|for|with|containing) (.{1,100})$/i.exec(text.trim());
+      if(find)return ['find-chat','Search',find[1]];
+      const sheet=/^(?:please |can you )?(?:make|build|create|generate|prepare) (?:me )?(?:a |an |the )?(client intake|lead tracker|website launch)(?: (?:checklist|form|sheet|spreadsheet|csv|template)){1,2}[.!?]?$/i.exec(text.trim());
+      if(!sheet&&/^(?:create|make|build) (?:me )?a lead tracker[.!]?$/i.test(text.trim()))return ['worksheet','Create','lead tracker'];
+      if(sheet)return ['worksheet','Create',sheet[1].toLowerCase()];
     }
     function localIntent(text){
       if(!reviewHost||!workspaceHost||typeof window.ROVOR_OPERATOR_WORKSPACE?.chatAction!=='function')return null;
+      const sheet=studioIntent(text);if(sheet)return sheet;
       if(/^\s*(?:fix|improve|update|edit) (?:the |my )?hud:\s*\n/i.test(text))return ['work-source','Send',text.trim()];
       const control=naturalHudControl(text,history);if(control)return ['hud-control','Send',control];
       const usage=naturalUsageRefresh(text);if(usage)return ['usage-refresh','Send',usage];
       const web=naturalWebsiteToolIntent(text);if(web)return ['web-tool','Send',web];
       const artwork=naturalArtworkIntent(text);if(artwork)return ['work-artwork','Send',artwork];
       const terminal=naturalTerminalIntent(text);if(terminal)return terminal;
+      const zip=window.ROVOR_OPERATOR_WORKSPACE.projectZipIntent?.(text);if(zip)return ['work-evolve','Build',zip];
       const project=naturalProjectAction(text);if(project)return project;
       const evolution=evolutionCommand(text);
       if(evolution)return evolution==='work'?['work-evolve','Send']:null;
@@ -2252,14 +2304,24 @@
       const local=groundedIntent(text,prior);
       return local?['grounded-read','Read workspace',local]:workspaceIntent(text);
     }
+    function resolvedIntent(text){
+      if(reviewHost&&workspaceHost){
+      if(projectContext?.delegationIntent(text,history))return ['work-evolve','Send'];
+      const memory=projectContext?.memoryIntent(text);if(memory)return ['memory','Send',memory];
+      if(!projectContext&&/^\s*(?:remember (?:this|that|for rovor)|show rovor memory|forget rovor memory)/i.test(text))return ['memory-wait','Send'];
+      }
+      const action=projectContext?.followupIntent(text,history)||localIntent(text),execution=projectContext?.executionIntent(text);
+      if(execution?.[0]==='terminal'&&execution[2]?.explicitFile)return execution;
+      return action?.[0]==='terminal'?action:execution||action;
+    }
     let planFrame=null;
     function updatePlan(){
       rememberDraft();
       if(planFrame!==null){cancelAnimationFrame(planFrame);planFrame=null;}
-      const action=localIntent(input.value),put=(node,value)=>{if(node.textContent!==value)node.textContent=value;};
+      const action=projectContext?.hasImage()?null:resolvedIntent(input.value),put=(node,value)=>{if(node.textContent!==value)node.textContent=value;};
       put(send,reviewHost?'Send':action?.[1]||'Send');
       const note=panel.querySelector('.rvc-context-note');
-      if(reviewHost&&note)put(note,action?.[0]==='hud-control'?(action[2]?.kind==='model-choice'?'Select an eligible model for this conversation. No inference.':'This instruction uses your signed-in HUD control, not a model. Current state will be independently checked.'):action?.[0]==='usage-refresh'?'Refresh the existing hosted usage reading and verify the saved result. No model call.':action?.[0]==='web-tool'?'Run the existing bounded public website check; no model call.':action?.[0]==='work-artwork'?'Generate uses the existing Cloudflare Free artwork account and approved ROVOR mark. Public-safe prompts only.':action?.[0]==='project-create'?'Save a private project directly, without inference.':action?.[0]==='work-project'?'Assign only the public-safe task text and link its result to the private project.':action?.[0]==='work-evolve'?'Continue authorized business work or explicit HUD source improvements. No duplicate assignment.':action?.[0]==='source-status'?'Read the current saved source request. No model or new work.':action?.[0]==='typed-status'?'Read the original employee assignment. No model or new work.':action?.[0]==='grounded-read'?'Read workspace uses existing private HUD records. No model or external data transfer.':action?.[0]==='work-source'?'Repair queues a reviewed change to bounded public HUD source. It does not send a regular model chat.':action?.[0]==='work-edit'?'Send saves your requested visual change in the persistent source queue. The current exact HUD rule is pinned when ready.':action?.[0]==='work-text'?'Assign sends only your public-safe task text to the free workforce. No files or private data.':'Send shares the typed conversation and enabled project context with the selected model.');
+      if(reviewHost&&note)put(note,projectContext?.hasImage()?'Free Gemini may use inputs for improvement or human review. Public-safe image and current prompt only.':action?.[0]==='worksheet'?'Create a private CSV on this device. No model call.':action?.[0]==='hud-control'?(action[2]?.kind==='model-choice'?'Select an eligible model for this conversation. No inference.':'This instruction uses your signed-in HUD control, not a model. Current state will be independently checked.'):action?.[0]==='usage-refresh'?'Refresh the existing hosted usage reading and verify the saved result. No model call.':action?.[0]==='web-tool'?'Run the existing bounded public website check; no model call.':action?.[0]==='work-artwork'?'Generate uses the existing Cloudflare Free artwork account and approved ROVOR mark. Public-safe prompts only.':action?.[0]==='memory'?'Private memory action · no model call.':action?.[0]==='project-create'?'Save a private project directly, without inference.':action?.[0]==='work-project'?'Assign only the public-safe task text and link its result to the private project.':action?.[0]==='work-evolve'?'Continue authorized business work or explicit HUD source improvements. No duplicate assignment.':action?.[0]==='source-status'?'Read the current saved source request. No model or new work.':action?.[0]==='typed-status'?'Read the original employee assignment. No model or new work.':action?.[0]==='grounded-read'?'Read workspace uses existing private HUD records. No model or external data transfer.':action?.[0]==='work-source'?'Repair queues a reviewed change to bounded public HUD source. It does not send a regular model chat.':action?.[0]==='work-edit'?'Send saves your requested visual change in the persistent source queue. The current exact HUD rule is pinned when ready.':action?.[0]==='work-text'?'Assign sends only your public-safe task text to the free workforce. No files or private data.':'Send shares the typed conversation and enabled project context with the selected model.');
       const plan=action?{routes:[]}:currentPlan();
       if(reviewHost){
         const auto=Array.from(select.options).find(o=>o.value===AUTO_ROUTE);
@@ -2271,7 +2333,7 @@
       }
       const storageNotice=historyPersistenceFailed?'Chat history is not saving on this device. Keep this chat open and export it before leaving.':drafts?.notice()||'';
       const visiblePlanError=reviewHost&&!action&&input.value.trim()&&!plan.canWarm&&plan.error;
-      const notice=visiblePlanError||storageNotice||(reviewHost&&!action&&plan.retryPrepared?'Another eligible model is selected. Press Send if you want to retry; nothing has been sent.':reviewHost&&!action&&plan.omittedContext?'Keeping the full current prompt; '+plan.omittedContext+' older message'+(plan.omittedContext===1?' stays':'s stay')+' in history.':'');
+      const notice=visiblePlanError||storageNotice||(reviewHost&&!action&&plan.retryPrepared?'Another eligible model is selected. Press Send if you want to retry; nothing has been sent.':reviewHost&&!action&&plan.shortenedContext?'Long replies shortened for this request only.':reviewHost&&!action&&plan.omittedContext?'Keeping the full current prompt; '+plan.omittedContext+' older message'+(plan.omittedContext===1?' stays':'s stay')+' in history.':'');
       promptNotice.hidden=!notice;put(promptNotice,notice);promptNotice.dataset.error=String(!!(visiblePlanError||storageNotice));
       routingNote.dataset.error=String(!action&&!!plan.error);
       put(routingNote,action?'Workspace action · works independently of chat-model readiness.':plan.error
@@ -2280,7 +2342,7 @@
           ?(reviewHost&&select.value===AUTO_ROUTE&&!input.value.trim()?'Smart · automatic model selection':(plan.routes.length===2?'Two-model review: ':'Selected route: ')+plan.routes.join(' + ')+' · '+plan.reason+(plan.smartAlternate?' · on confirmed 429, try '+plan.smartAlternate+' once':''))
           :sourceSelect.value==='gemini'?'Choose an exact Gemini model or switch to Cloudflare AI.':'No available route. Check model availability.');
       if(!busy)send.disabled=!!warmSend||!action&&!plan.canWarm&&(!ready||!!plan.error||!plan.routes.length);
-      return plan;
+      panel.dispatchEvent(new Event('rvc-composer-layout'));return plan;
     }
     input.addEventListener('input',event=>{
       if(retryDraft&&input.value!==retryDraft.prompt)retryDraft=null;
@@ -2306,8 +2368,7 @@
       updatePlan();
     };
 
-    // Two independent, explicitly submitted model requests. Each has its own
-    // private receipt; the Mac may execute them sequentially (not parallel).
+    // Independent explicit requests, separately receipted.
     // Never claim both responded unless both receipts actually completed.
     async function askBoth(text,plan){
       const routes=plan.routes.slice(0,2);
@@ -2321,7 +2382,7 @@
       multiPending=[];pendingJob=null;cancelConfirmed=false;controller=new AbortController();setBusy(true);
       const signal=controller.signal;
       const messages=history.filter(conversationContext)
-        .slice(-5).map(m=>({role:m.role,content:m.content.slice(0,5500)}));
+        .slice(-5).map(m=>({role:m.role,content:(m.role==='assistant'?ownerReplyText(m.content):m.content).slice(0,5500)}));
       const outcomes=new Map();
       const show=()=>{
         const status=routes.map(id=>id+': '+(outcomes.get(id)||'Preparing request')).join('\n');
@@ -2350,7 +2411,7 @@
           const pending={id:jobId,model,phase:'queued'};
           multiPending.push(pending);
           outcomes.set(model,firstResult?.state==='complete'?'Review queued; worker claim pending':'Queued; worker claim pending');show();
-          stop.textContent='Cancel queued requests / stop waiting';
+          responsePhase('queued');stop.textContent='Cancel queued requests';
           for(let i=0;i<105;i++){
             if(signal.aborted)throw Error('stopped_waiting');
             await new Promise(resolve=>setTimeout(resolve,1250));
@@ -2359,15 +2420,15 @@
               {credentials:'same-origin',signal,cache:'no-store'});
             if(!check.ok)throw Error('receipt_unavailable');
             const item=await check.json();
-            if(item.state==='queued'){pending.phase='queued';continue;}
+            if(item.state==='queued'){pending.phase='queued';responsePhase('queued');continue;}
             if(item.state==='running'){
-              pending.phase='running';
+              pending.phase='running';responsePhase('running');stop.textContent='Stop waiting';
               outcomes.set(model,'Worker claimed; awaiting reply');
               show();continue;
             }
             if(item.state==='complete'&&typeof item.output==='string'&&item.output.trim()){
               if(item.requested_model!==model)throw Error('receipt_route_mismatch');
-              pending.phase='complete';recordReceipt(model,'complete',Date.now()-attemptStarted);
+              pending.phase='complete';responsePhase('idle');recordReceipt(model,'complete',Date.now()-attemptStarted);
               outcomes.set(model,'Reply confirmed');show();
               return {state:'complete',model,reply:item.output,receipt:jobId};
             }
@@ -2379,7 +2440,7 @@
           }
           throw Error('no_completion_receipt');
         }catch(error){
-          const message=error.name==='AbortError'?'stopped_waiting':String(error.message||'unverified');
+          responsePhase('idle');const message=error.name==='AbortError'?'stopped_waiting':String(error.message||'unverified');
           outcomes.set(model,'Not confirmed: '+message);show();
           return {state:'failed',model,reason:message,receipt:jobId};
         }
@@ -2395,7 +2456,7 @@
           results.push(await runOne(route,results[0]||null));
         }
         const successes=results.filter(item=>item.state==='complete').length;
-        // Each model's reply remains independently attributed; no generated
+        // Preserve attribution; no generated
         // "consensus" is fabricated if only one model completed.
         for(const result of results){
           const item=result.state==='complete'
@@ -2423,26 +2484,34 @@
       }
       if(platform==='omniroute'&&plan.routes.length>1)return askBoth(text,plan);
       retryDraft=null;
-      const wasSmart=reviewHost&&select.value===AUTO_ROUTE;
+      const wasSmart=reviewHost&&select.value===AUTO_ROUTE&&!plan.vision;
       let prepareAfterFailure=false;
       let target=plan.routes[0];const attachedSource=reviewHost?'':repoSelect.value;
       let resolvedModel=target;
       const thread=sessions.find(s=>s.id===currentId);if(thread){thread.source=platform;thread.model=select.value||target;}
       if(!history.length)log.textContent='';else retireLastReplyActions();
-      const userMessage={role:'user',content:text};history.push(userMessage);add('rvc-user',text,userMessage);
+      const userMessage={role:'user',content:text,...(plan.vision?{image_attached:true}:{})};history.push(userMessage);add('rvc-user',text,userMessage);
       const active=sessions.find(s=>s.id===currentId);
       if(active?.title==='New conversation')active.title=text.replace(/\s+/g,' ').slice(0,55);
       save();drawSessions();
       const bubble=add('rvc-bot','Preparing request · no model call confirmed');
-      const painter=createStreamPainter(log,bubble,renderText);
+      const painter=createStreamPainter(log,bubble,reviewHost?(node,value)=>renderOwnerText(node,value,technicalRequest(text)):renderText);
       const singleStarted=Date.now();
+      // Private timing metrics only.
+      const measureReply=stage=>{
+        try{
+          const name='rovor.ask.'+stage;
+          performance.clearMeasures(name);
+          performance.measure(name,{start:Math.max(0,singleStarted-performance.timeOrigin),end:performance.now()});
+        }catch{}
+      };
       let reply='',sourceCommit=null,hostedReceipt=null,hostedOutputHash=null,savedPending=null,terminalReceipt=false;pendingJob=null;cancelConfirmed=false;setBusy(true,reviewHost);stop.textContent='Stop waiting';controller=new AbortController();
       const signal=controller.signal;
       try{
-        const payload={model:target,context:false,messages:reviewHost?plan.hostedMessages:history.filter(conversationContext).slice(-5).map(m=>({role:m.role,content:m.content.slice(0,5500)}))};
-        const contextSource=reviewHost&&platform==='omniroute'?await projectContext?.attachContext(payload,text):null;
+        const payload={model:target,context:false,messages:reviewHost?plan.hostedMessages:history.filter(conversationContext).slice(-5).map(m=>({role:m.role,content:(m.role==='assistant'?ownerReplyText(m.content):m.content).slice(0,5500)}))};
+        const contextSource=reviewHost&&platform==='omniroute'&&!plan.vision?await projectContext?.attachContext(payload,text):null;
         if(contextSource)sourceCommit=contextSource.commit;
-        if(reviewHost&&platform==='omniroute')projectContext?.attachImage(payload);
+        if(plan.vision&&!projectContext?.attachImage(payload))throw Error('image_vision_route_required');
         if(attachedSource && platform==='omniroute')payload.repo_file=attachedSource;
         if(attachedSource && platform!=='omniroute'){
           // Explicit opt-in: the browser alone attaches a deployment-pinned
@@ -2473,18 +2542,15 @@
           let recoverSession=null;
           if(reviewHost){
             payload.context=false;payload.confirm_send='selected_hosted_provider_v1';
-            // The guarded intake independently verifies current admission,
-            // STOP and selected route. Submit directly; only a definitive
-            // pre-enqueue rejection can reconnect the same immutable body.
-            const refreshSelectedRoute=async()=>{
+              const refreshSelectedRoute=async()=>{
               const start=await fetch('/api/hud/chat/ready',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:'{}',signal});
               if(start.status===401||start.status===403)throw Error('signed_in_browser_required');
               if(!start.ok)throw Error('omniroute_offline');
               let available=await start.json().catch(()=>({}));
-              for(let i=0;i<24&&!currentHostedProof(available,target);i++){
+              for(let i=0;i<6&&!currentHostedProof(available,target);i++){
                 if(available.stopped)throw Error('workforce_stopped');
-                renderText(bubble,'Connecting to selected hosted model. Nothing sent yet.');
-                await new Promise(done=>setTimeout(done,1500));if(signal.aborted)throw Error('stopped_waiting');
+                renderText(bubble,'Checking the available free model. Your message is safe.');
+                await new Promise(done=>setTimeout(done,1000));if(signal.aborted)throw Error('stopped_waiting');
                 const q=await fetch('/api/hud/chat/models',{credentials:'same-origin',cache:'no-store',signal});
                 if(!q.ok)throw Error('omniroute_offline');available=await q.json();
               }
@@ -2497,10 +2563,9 @@
               await refreshSelectedRoute();
             };
           }
-          // Persist the exact handle before Send; no ambiguous replay.
           if(reviewHost){
             payload.client_request_id=crypto.randomUUID();payload.resume_reply=true;if(plan.smartAlternate)payload.smart_alternate=plan.smartAlternate;receiptPass=0;
-            savedPending={role:'assistant',platform:'omniroute',model:target,receipt:payload.client_request_id,resume_reply:true,smart_alternate:plan.smartAlternate||null,outcome:'pending',
+            savedPending={role:'assistant',platform:'omniroute',model:target,receipt:payload.client_request_id,resume_reply:true,smart_alternate:plan.smartAlternate||null,...(payload.image_attachment?{vision_sha256:payload.image_attachment.sha256}:{}),outcome:'pending',
               content:'Sending request · awaiting confirmation. The original receipt will be checked automatically.',submittedAt:Date.now(),recordedAt:Date.now()};
             history.push(savedPending);save();
           }
@@ -2509,12 +2574,25 @@
             if(reviewHost&&([400,401,403,429].includes(status)||status===503&&['omniroute_offline','workforce_stopped'].includes(ack?.error)))terminalReceipt=true;
             throw Error(ack?.error||'request_not_accepted');
           }
+          measureReply('accepted');
           pendingJob={id:ack.job_id,phase:'queued'};
           if(savedPending){savedPending.content='Request accepted. The original response is recovered automatically while its private receipt is available.';save();}
-          stop.textContent='Cancel queued request';
-          renderText(bubble,'HUD received request · queued, not yet executed');
+          responsePhase('queued');stop.textContent='Cancel queued request';
+          renderText(bubble,reviewHost?'Request received · waiting for pickup':'HUD received request · queued, not yet executed');
           for(let i=0;i<(reviewHost?170:100);i++){
-            await new Promise(done=>setTimeout(done,i===0?450:i===1?850:i===2?1100:i<10?1500:1300));
+            // A foregrounded tab should reconcile its existing receipt now.
+            // Never send another prompt to recover from a suspended timer.
+            await new Promise(done=>{
+              const resume=()=>{if(!document.hidden)finish();};
+              const finish=()=>{
+                clearTimeout(timer);signal.removeEventListener('abort',finish);
+                document.removeEventListener('visibilitychange',resume);done();
+              };
+              const timer=setTimeout(finish,reviewHost&&i<6?[180,300,380,440,500,600][i]:i===0?350:i<4?550:i<10?1500:1300);
+              signal.addEventListener('abort',finish,{once:true});
+              document.addEventListener('visibilitychange',resume);
+              if(signal.aborted)finish();
+            });
             if(signal.aborted)throw Error('stopped_waiting');
             const r=await fetch('/api/hud/chat/status/'+encodeURIComponent(pendingJob.id),{credentials:'same-origin',cache:'no-store',signal});
             if(!r.ok)throw Error('receipt_unavailable');
@@ -2523,16 +2601,16 @@
             if(reviewHost&&result.state==='redirected'){
               const redirect=(await import('/chat-private-read-tools.mjs')).hostedSmartRedirect(savedPending,result);if(!redirect)throw Error('invalid_receipt');
               recordReceipt(target,'failed',Date.now()-singleStarted);Object.assign(savedPending,redirect);save();target=resolvedModel=redirect.model;pendingJob={id:redirect.receipt,phase:'queued'};
-              renderText(bubble,redirect.content);stop.textContent='Cancel queued request';continue;
+              renderText(bubble,redirect.content);responsePhase('queued');stop.textContent='Cancel queued request';continue;
             }
-            if(result.state==='queued'){pendingJob.phase='queued';stop.textContent='Cancel queued request';if(i%4===0)renderText(bubble,(reviewHost?'Queued · waiting for the cloud worker to claim':'Queued · waiting for Mac bridge to claim'));continue;}
-            if(result.state==='running'){pendingJob.phase='running';stop.textContent='Stop waiting';if(i%4===0)renderText(bubble,(reviewHost?'Claimed by the cloud worker · waiting for actual model response':'Claimed by Mac · waiting for actual model response'));continue;}
+            if(result.state==='queued'){pendingJob.phase='queued';responsePhase('queued');stop.textContent='Cancel queued request';if(i===0)renderText(bubble,(reviewHost?'Waiting for pickup…':'Queued · waiting for Mac bridge to claim'));continue;}
+            if(result.state==='running'){if(pendingJob.phase!=='running')measureReply('running-observed');pendingJob.phase='running';responsePhase('running');stop.textContent='Stop waiting';const label=result.action_pending===true?'Running workspace action…':(reviewHost?'Claimed by the cloud worker · waiting for the model…':'Claimed by Mac · waiting for actual model response');if(bubble.textContent!==label)renderText(bubble,label);continue;}
             if(result.state==='complete'&&typeof result.output==='string'){
               if(result.requested_model!==target)throw Error('receipt_route_mismatch');
-              if(reviewHost){hostedReceipt=await verifyHostedReply(result,target);hostedOutputHash=result.output_sha256;}
+              if(reviewHost){hostedReceipt=await verifyHostedReply(result,target,payload.image_attachment?.sha256);hostedOutputHash=result.output_sha256;if(plan.vision)projectContext?.clearImage(payload.image_attachment.sha256);}
               recordReceipt(target,'complete',Date.now()-singleStarted);
-              if(reviewHost)recordHostedTiming(target,hostedReceipt,pendingJob.id);
-              reply=result.output;break;
+              if(reviewHost){recordHostedTiming(target,hostedReceipt,pendingJob.id);measureReply('verified');}
+              reply=hostedReceipt?.workspace_action?.text||ownerReplyText(result.output);break;
             }
             if(result.state==='failed'){
               terminalReceipt=true;
@@ -2550,7 +2628,7 @@
             const actual=r.headers.get('X-ROVOR-Resolved-Model');
             if(actual&&/^gemini-[a-z0-9.-]{3,80}$/.test(actual))resolvedModel=actual;
           }
-          if(!r.body)throw Error('empty_stream');
+          if(!r.body)throw Error('empty_stream');responsePhase('running');
           const reader=r.body.getReader(),dec=new TextDecoder();let buf='',completed=false;
           for(;;){
             const {done,value}=await reader.read();if(done)break;
@@ -2560,14 +2638,14 @@
               if(line==='data: [DONE]'){completed=true;continue;}
               if(!line.startsWith('data:'))continue;
               try{const piece=JSON.parse(line.slice(5).trim()).choices?.[0]?.delta?.content;
-                if(typeof piece==='string'){reply+=piece;painter.queue(reply);}}
+                if(typeof piece==='string'&&piece){if(!reply)measureReply('first-delta');reply+=piece;painter.queue(reply);}}
               catch{}
             }
           }
           if(!reply)throw Error('empty_response');
           if(!completed)throw Error('incomplete_stream');
         }
-        painter.finish(reply);
+        responsePhase('idle');painter.finish(reply);
         const completed={role:'assistant',content:reply,platform,model:resolvedModel,repo_file:contextSource?.path||attachedSource||null,repo_snapshot_commit:sourceCommit,receipt:pendingJob?.id||null,...(hostedReceipt?{hosted_receipt:hostedReceipt}:{}),outcome:'complete',recordedAt:Date.now()};
         if(savedPending)Object.assign(savedPending,completed);else history.push(completed);save();
         if(savedPending&&hostedOutputHash)void acknowledgeSavedReply(savedPending,hostedOutputHash);
@@ -2589,22 +2667,20 @@
           model_not_available:'Route unavailable or not verified eligible for free use.',
           receipt_route_mismatch:'Receipt route differs from the requested route. Reply cannot be verified.',
           chat_rate_limited:'The request limit has been reached.',
-          invalid_receipt:'The model returned a response that ROVOR could not verify. No answer was accepted. Use Smart or select another available model for your next message.',
+          invalid_receipt:'I couldn’t verify that response. No answer was accepted.',
           response_too_large:'The reply exceeded the safe output limit. Ask for a shorter answer.',
           request_not_accepted:'The cloud worker did not accept this request. Check model availability before sending again.',
         };
         const unsent=reviewHost&&terminalReceipt&&!pendingJob&&!cancelConfirmed&&!signal.aborted;
-        const restored=unsent&&!input.value.trim();
-        if(unsent){userMessage.not_sent=true;if(restored){input.value=text;flushDraft();}}
-        const failureMessage=cancelConfirmed?messages.user_cancelled:(messages[e.message]|| (e.name==='AbortError'?messages.stopped_waiting:savedPending&&!terminalReceipt?'Connection interrupted. Recovering original request without resending.':('No confirmed model reply: '+(e.message||'unknown'))));
+        const restored=(unsent||plan.vision&&terminalReceipt)&&!input.value.trim();
+        if(unsent)userMessage.not_sent=true;if(restored){input.value=text;flushDraft();}
+        const failureMessage=plan.vision&&terminalReceipt?'No verified image analysis. Your image was not sent to an alternate model.':cancelConfirmed?messages.user_cancelled:(messages[e.message]|| (e.name==='AbortError'?messages.stopped_waiting:savedPending&&!terminalReceipt?'Connection interrupted. Recovering original request without resending.':('No confirmed model reply: '+(e.message||'unknown'))));
         const message=failureMessage+(restored?' Your original message is back in the composer. Edit it or press Send when ready.':unsent?' Your current unsent draft was preserved.':'');
         painter.cancel();
         paintChatLog(log,()=>renderText(bubble,message));bubble.parentElement.className='rvc-msg rvc-err';
         stateLabel.textContent='NO COMPLETION CONFIRMED · '+message;
-        // Keep failures in local conversation history, but never send their
-        // text to the next model as if it were an assistant answer.
         const failed={role:'assistant',content:message,platform,model:target,receipt:pendingJob?.id||savedPending?.receipt||null,
-          outcome:savedPending&&!terminalReceipt&&!cancelConfirmed?'pending':'failed',...(reviewHost&&terminalReceipt&&e.message==='chat_rate_limited'&&!cancelConfirmed&&hostedJobId(pendingJob?.id)?{retryable_reason:'chat_rate_limited'}:{}),recordedAt:Date.now()};
+          outcome:savedPending&&!terminalReceipt&&!cancelConfirmed?'pending':'failed',...(reviewHost&&!plan.vision&&terminalReceipt&&e.message==='chat_rate_limited'&&!cancelConfirmed&&hostedJobId(pendingJob?.id)?{retryable_reason:'chat_rate_limited'}:{}),recordedAt:Date.now()};
         if(savedPending)Object.assign(savedPending,failed);else history.push(failed);save();
         prepareAfterFailure=wasSmart&&!savedPending?.rerouted_from&&failed.retryable_reason==='chat_rate_limited';
         const finalMessage=savedPending||failed;
@@ -2615,7 +2691,7 @@
     }
 
     async function refreshCloudWorkforce(){
-      if(!workforceDetails.open)return;
+      if(reviewHost||!workforceDetails.open)return;
       workforceList.textContent='Checking the private Cloudflare workforce ledger…';
       try{
         const response=await fetch('/api/hud/workforce/status',{credentials:'same-origin',
@@ -2687,7 +2763,7 @@
           }
           workforceList.append(item);
         }
-      }catch{workforceList.textContent='Private workforce status unavailable. No online inference is implied.';}
+      }catch{workforceList.textContent='Current workforce status unconfirmed. No activity is assumed.';}
     }
     workforceDetails.addEventListener('toggle',()=>{if(workforceDetails.open)void refreshCloudWorkforce();});
 
@@ -2799,19 +2875,18 @@
       input.value='';flushDraft();save();drawSessions();appendRecordedExchange();
     }
     function recordPrivateRead(text,result,kind,extra={}){
-      appendPrivateExchange(text,{content:result.text,outcome:'local_read',local_kind:kind,local_unavailable:result.unavailable,local_links:result.links,local_brief:result.brief,...extra});
+      appendPrivateExchange(text,{content:result.text,outcome:'local_read',local_kind:kind,local_unavailable:result.unavailable,local_links:result.links,local_brief:result.brief,local_reference:result.reference,project_packet:result.receipt,...extra});
     }
     function recordWorkExchange(text,result,jobId=null,sourceRequest=null,artworkRequest=null,localKind=null,typedRequest=null,workLookup=null){
       appendPrivateExchange(text,{content:result,outcome:localKind?'local_read':jobId?'work_queued':'work_notice',...(localKind?{local_kind:localKind}:{}),...(jobId?{work_id:jobId}:{}),...(sourceRequest?{source_request:sourceRequest}:{}),...(artworkRequest?{artwork_request:artworkRequest}:{}),...(typedRequest?{typed_request:typedRequest}:{}),...(workLookup?{work_lookup:workLookup}:{})});
     }
-    // Replace only the pending private read, not the next draft.
     function beginPrivateRead(text,kind,message,extra={}){
       appendPrivateExchange(text,{content:message,outcome:'local_read',local_kind:kind,local_unavailable:true,...extra});
       return history.at(-1);
     }
     function finishPrivateRead(pending,result){
       if(!history.includes(pending))return;
-      Object.assign(pending,{content:result.text,local_unavailable:!!result.unavailable,local_links:result.links,local_brief:result.brief});
+      Object.assign(pending,{content:result.text,local_unavailable:!!result.unavailable,local_links:result.links,local_brief:result.brief,local_reference:result.reference});
       save();replaceRecordedMessage(pending);
     }
     async function submitGroundedRead(text,intent){
@@ -2879,21 +2954,24 @@
     }
     async function submitWebsiteTool(text,intent){
       setBusy(true);stop.hidden=true;stateLabel.textContent='Checking your public website…';
+      const pending=beginPrivateRead(text,'website-tool','Website check requested. No result confirmed yet.');
       let result;
       try{result=await window.ROVOR_OPERATOR_WORKSPACE.runPublicWebsiteTool(intent.kind,intent);}
       catch(e){result={text:e?.message==='browser_access_required'?'Use your existing HUD access key to run this check.':'The website check outcome could not be confirmed. Open Web Studio to read the original saved result; I did not retry.',unavailable:true};}
       try{
-        recordPrivateRead(text,{...result,links:[{href:'/#workspace=website',label:'Web Studio'}]},'website-tool');
+        pending.phase=result.unavailable?'uncertain':'inspected';finishPrivateRead(pending,{...result,links:[{href:'/#workspace=website',label:'Web Studio'}]});
         stateLabel.textContent=result.unavailable?'Website result not confirmed · no model call.':'Website receipt verified · no model call.';
       }finally{setBusy(false);updatePlan();}
     }
-    async function submitEvolution(text){
-      setBusy(true);stop.hidden=true;stateLabel.textContent='Advancing authorized business and engineering work…';
-      try{const result=await (await import('/chat-autonomy.mjs')).runAutonomyCommand(text);if(result.error){stateLabel.textContent=result.error;return;}
+    async function submitEvolution(text,kind){
+      setBusy(true);stop.hidden=true;stateLabel.textContent='Checking authorized work…';
+      try{const api=await import('/chat-autonomy.mjs');
+        if(kind)return recordPrivateRead(text,await api.exportPacket(kind),'projects');
+        const result=await api.runAutonomyCommand(text);if(result.error)return recordPrivateRead(text,{text:result.error},'business-autonomy');
         if(result.source)recordWorkExchange(text,result.text,result.job||null);
-        else recordPrivateRead(text,result,'business-autonomy');
+        else recordPrivateRead(text,{text:result.ownerText},'business-autonomy');
         if(result.queued)setTimeout(()=>{if(!busy)void window.ROVOR_OPERATOR_WORKSPACE?.refresh?.();},0);
-      }catch{stateLabel.textContent='Autonomous work was not confirmed. Your instruction is preserved.';}
+      }catch{recordPrivateRead(text,{text:'I couldn’t confirm this request. No duplicate request was sent.'},'business-autonomy');}
       finally{setBusy(false);updatePlan();}
     }
     async function submitArtwork(text,intent){
@@ -2921,6 +2999,8 @@
       terminalChecks.add(id);if(button){button.disabled=true;button.textContent='Checking…';}
       const update=value=>{
         if(!visible()||value.task_id!==id||item.terminal_artifact_type&&value.artifact_type!==item.terminal_artifact_type)return;
+        if(item.phase===value.phase&&item.content===value.text&&!value.terminal)return;
+        item.phase=value.phase;
         if(value.artifact_type)item.terminal_artifact_type=value.artifact_type;
         item.terminal_pending=!value.terminal;item.terminal_unconfirmed=!!value.unavailable;
         finishPrivateRead(item,value);
@@ -2934,11 +3014,17 @@
     }
     async function submitTerminal(text,operation){
       setBusy(true);stop.hidden=true;stateLabel.textContent='Checking the private terminal lane…';
-      try{const tools=await import('/chat-private-read-tools.mjs'),result=await tools.runPublicTerminal(operation);
-        const id=result.task_id;recordPrivateRead(text,result,'terminal',terminalTaskId(id)?{terminal_task:id,terminal_artifact_type:result.artifact_type,terminal_pending:!result.terminal,terminal_unconfirmed:!!result.unavailable}:{});
-        const pending=history.at(-1);
+      const pending=beginPrivateRead(text,'terminal','Checking the original request. No file confirmed yet.');
+      try{
+        const tools=await import('/chat-private-read-tools.mjs'),result=await tools.runPublicTerminal(operation);
+        const id=result.task_id;
+        if(terminalTaskId(id))Object.assign(pending,{phase:result.phase,terminal_task:id,terminal_artifact_type:result.artifact_type,terminal_pending:!result.terminal,terminal_unconfirmed:!!result.unavailable});
+        finishPrivateRead(pending,result);
         if(terminalTaskId(id)&&!result.terminal)void checkTerminalReceipt(pending);
-      }catch{recordPrivateRead(text,{text:'Terminal receipt unavailable. Use Show terminal tasks to recover its original result; no retry was sent.',unavailable:true},'terminal',terminalTaskId(operation?.task_id)?{terminal_task:operation.task_id,terminal_pending:true,terminal_unconfirmed:true}:{});}
+      }catch{
+        if(terminalTaskId(operation?.task_id))Object.assign(pending,{terminal_task:operation.task_id,terminal_pending:true,terminal_unconfirmed:true});
+        pending.phase='uncertain';finishPrivateRead(pending,{text:'Terminal receipt unavailable. Use Show terminal tasks to recover its original result; no retry was sent.',unavailable:true});
+      }
       finally{setBusy(false);updatePlan();}
     }
     async function submitProjectCreate(text,plan){
@@ -2991,28 +3077,32 @@
         stateLabel.textContent=pending.content;save();replaceRecordedMessage(pending);
       }finally{setBusy(false);updatePlan();}
     }
-    // First Send can wait for the existing catalog automatically. The exact
-    // unsent draft stays visible; edits or changing conversation cancel it.
-    // Only the guarded intake can create a durable request.
     async function sendWhenReady(text){
       const token={text,thread:currentId,source:sourceSelect.value};warmSend=token;updatePlan();
       stateLabel.textContent='Connecting to free models… your message will send when ready.';
       try{
         await load();
-        if(warmSend!==token||currentId!==token.thread||sourceSelect.value!==token.source||input.value!==text||localIntent(text)||busy||panel.dataset.open!=='true')return;
+        if(warmSend!==token||currentId!==token.thread||sourceSelect.value!==token.source||input.value!==text||(!projectContext?.hasImage()&&localIntent(text))||busy||panel.dataset.open!=='true')return;
         const plan=currentPlan(text);if(!ready||readySource!==token.source||plan.error||!plan.routes.length)return;
         warmSend=null;input.value='';flushDraft();void ask(text,plan);
       }finally{if(warmSend===token){warmSend=null;updatePlan();}}
     }
     form.onsubmit=e=>{e.preventDefault();const text=reviewHost?input.value:input.value.trim();if(!text.trim()||busy||choosingModel||warmSend)return;
-      const intent=localIntent(text);
+      const intent=projectContext?.hasImage()?null:resolvedIntent(text);
       if(projectContext&&!projectContext.prepareImage(intent))return;
       if(intent){
+        if(intent[0]==='find-chat'){
+          input.value='';flushDraft();updatePlan();historySearch.value=intent[2];filterSessions();
+          panel.dataset.sideOpen='true';historySearch.focus({preventScroll:true});return;
+        }
+        if(intent[0]==='worksheet'){recordPrivateRead(text,{text:'Your '+intent[2]+' template is ready to edit in Numbers, Excel or Sheets.'},'worksheet',{worksheet:intent[2]});updatePlan();return;}
+        if(intent[0]==='memory-wait'){stateLabel.textContent='Memory is connecting. Nothing sent.';return;}
+        if(intent[0]==='memory'){setBusy(true);stop.hidden=true;void projectContext.runMemory(intent[2]).then(r=>recordPrivateRead(text,r,'projects')).finally(()=>{setBusy(false);updatePlan();});return;}
         if(intent[0]==='terminal'){void submitTerminal(text,intent[2]);return;}
         if(intent[0]==='hud-control'){void submitHudControl(text,intent[2]);return;}
         if(intent[0]==='usage-refresh'){void submitUsageRefresh(text,intent[2]);return;}
         if(intent[0]==='grounded-read'){void submitGroundedRead(text,intent[2]);return;}
-        if(intent[0]==='read-details'){const saved=intent[2];recordPrivateRead(text,{text:'Earlier saved reading (not a new check):\n'+saved.content,links:saved.local_links,unavailable:saved.local_unavailable},saved.local_kind);updatePlan();return;}
+        if(intent[0]==='read-details'){const saved=intent[2];recordPrivateRead(text,{text:'Earlier saved reading (not a new check):\n'+saved.content,links:saved.local_links,unavailable:saved.local_unavailable,reference:saved.local_reference},saved.local_kind);updatePlan();return;}
         if(intent[0]==='layout-status'){
           try{recordPrivateRead(text,window.ROVOR_OPERATOR_WORKSPACE.readAppearance(intent[2]),'layout',{layout_intent:intent[2]});}
           catch{recordPrivateRead(text,{text:'I couldn’t verify that display setting.',unavailable:true},'layout');}
@@ -3026,15 +3116,14 @@
         if(intent[0]==='project-source-detail'){recordPrivateRead(text,{text:'Project-linked written tasks are available, but source edits still use the independent exact-source repair lane. No task or project information was sent to a model.',unavailable:true},'projects');updatePlan();return;}
         if(intent[0]==='project-detail'){recordPrivateRead(text,{text:'Give the project a short title and goal. Example: Create project Website launch: prepare the customer website and launch checklist.',unavailable:true},'projects');updatePlan();return;}
         if(intent[0]==='work-project'){void submitProjectWork(text,intent[2]);return;}
-        if(intent[0]==='work-evolve'){void submitEvolution(text);return;}
+        if(intent[0]==='work-evolve'){void submitEvolution(text,intent[2]);return;}
         if(['work-source','work-edit','work-text','work-detail'].includes(intent[0])){void submitNaturalWork(text,intent);return;}
         if(intent[0]==='edit'||intent[0]==='github-edit'){void submitNaturalWork(text,['work-detail','Send']);return;}
         if(window.ROVOR_OPERATOR_WORKSPACE.chatAction(intent[0],intent[2]||'')){if(!intent[2])input.value='';updatePlan();}
         return;
       }
       const plan=currentPlan(text);if(plan.canWarm){void sendWhenReady(text);return;}if(!ready||readySource!==sourceSelect.value||plan.error||!plan.routes.length)return;input.value='';flushDraft();ask(text,plan);};
-    // Touch keyboards use Return for a newline. Sending always needs an
-    // explicit tap; desktop keyboards retain Enter to send / Shift+Enter newline.
+    // Touch Return inserts newline; desktop Enter sends, Shift+Enter newline.
     const touchCompose=window.matchMedia('(pointer:coarse)').matches;
     input.placeholder=reviewHost?'Message ROVOR or describe a task…':touchCompose?'Message an available model…':'Message… Enter to send · Shift+Enter for newline';
     input.onkeydown=e=>{
@@ -3078,7 +3167,7 @@
             return;
           }
           if(r.status===409){
-            pendingJob.phase='running';
+            pendingJob.phase='running';responsePhase('idle');
             stop.textContent='Stop waiting';
             stateLabel.textContent='CANCELLATION TOO LATE · checking the actual result';
             return;
@@ -3090,11 +3179,10 @@
       }
       controller.abort(); // Already running: only stops this device waiting.
     };
-    clear.onclick=()=>{if(busy)return;history=[];save();redraw();};
+    clear.onclick=()=>{if(busy)return;readingPositions.delete(currentId);history=[];save();redraw();};
     const reserveConversation=()=>{
-      const slot=conversationSlot(sessions,currentId,history,input.value,drafts?id=>drafts.get(id):reviewHost?null:()=> '');
-      if(!slot){stateLabel.textContent='16 conversations saved. Clear an unused conversation to open another; existing chats and drafts are preserved.';return false;}
-      if(slot.removeId!==null)sessions=sessions.filter(s=>s.id!==slot.removeId);
+      rememberReading();historySearch.value='';
+      // Opening a conversation never deletes, evicts or replaces another.
       return true;
     };
     newChat.onclick=()=>{if(busy)return;warmSend=null;flushDraft();save();if(!reserveConversation())return;retryDraft=null;panel.dataset.sideOpen='false';currentId=crypto.randomUUID();history=[];input.value='';restoreDraft();
@@ -3140,8 +3228,8 @@
         void projectContext?.loadReference();
       }
       close.hidden=true;advanced.hidden=false;
-      advanced.append(editHud,teamRow,repoRow,workforceDetails,ideaInbox);
-      toggle(true);if(!busy){redraw();requestAnimationFrame(()=>{if(workspaceHost===slot)log.scrollTop=log.scrollHeight;});}return true;
+      advanced.append(editHud,teamRow,repoRow,ideaInbox);
+      toggle(true);if(!busy){redraw();requestAnimationFrame(()=>{if(workspaceHost===slot&&!busy){if(readingPositions.has(currentId))restoreReading();else log.scrollTop=log.scrollHeight;}});}return true;
     };
     // Stage public context only, without overwriting a draft or inference.
     window.ROVOR_HUD_CHAT.stagePublicContext=(text,kind='plan')=>{
@@ -3176,10 +3264,10 @@
       !panel.querySelector('dialog[open]')&&!panel.querySelector('#rvc-edit-brief')?.value?.trim();
     window.ROVOR_HUD_CHAT.unmountWorkspace=()=>{
       if(!workspaceHost)return;
-      workspaceRouteIntent=null;toggle(false);workspaceHost=null;workspaceDraft=null;workspaceIdea=null;saveConversation.hidden=savedChats.hidden=true;if(!busy)redraw(true);delete panel.dataset.workspace;close.hidden=false;
+      rememberReading();workspaceRouteIntent=null;toggle(false);workspaceHost=null;workspaceDraft=null;workspaceIdea=null;saveConversation.hidden=savedChats.hidden=true;if(!busy)redraw(true);delete panel.dataset.workspace;close.hidden=false;
       const footer=panel.querySelector('footer');
       footer.insertBefore(teamRow,routingNote);footer.insertBefore(repoRow,routingNote);
-      footer.insertBefore(workforceDetails,advanced);footer.insertBefore(ideaInbox,advanced);
+      if(!reviewHost)footer.insertBefore(workforceDetails,advanced);footer.insertBefore(ideaInbox,advanced);
       form.insertBefore(editHud,send);advanced.hidden=true;advanced.open=false;document.body.append(panel);
     };
     close.onclick=()=>{if(!workspaceHost)toggle(false);};fab.onclick=()=>{if(!workspaceHost)toggle(panel.dataset.open!=='true');};

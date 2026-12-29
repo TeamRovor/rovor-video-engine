@@ -1,3 +1,6 @@
+import {projectCapacityLinksSql} from './project-link-capacity.mjs';
+import {HOSTED_PRIORITY_DAILY} from './attempt-budget.mjs';
+import {HOSTED_BACKGROUND_DAILY} from './attempt-budget.mjs';
 // One reusable, useful local website launch asset after the actual private
 // employee website draft exists. This invokes the real existing public
 // research tool; a model is never asked to pretend it browsed.
@@ -22,8 +25,8 @@ export async function queueBusinessResearchNext(env,now=Date.now(),send=fetch){
   AND EXISTS(SELECT 1 FROM hud_hosted_worker_contact WHERE id=1 AND observed_at BETWEEN ? AND ?)
   AND NOT EXISTS(SELECT 1 FROM hud_pending_typed_work WHERE state='waiting')
   AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain'))
-  AND (SELECT COUNT(*) FROM hud_project_assignment_links WHERE project_id=?)<12
-  AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<48`)
+  AND (${projectCapacityLinksSql})<12
+  AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<${HOSTED_PRIORITY_DAILY}`)
   .bind(series.approved_at,series.source_commit,at,PROJECT,p.revision,PROJECT,at-120000,at,PROJECT,at-DAY,at-DAY).first();
  if(!await allowed(now)||!await projectWebsitePreviewReference(db,PROJECT,now))return false;
  const start=Date.now(),clock=()=>now+Math.max(0,Date.now()-start);
@@ -40,8 +43,8 @@ export async function queueBusinessResearchNext(env,now=Date.now(),send=fetch){
  AND EXISTS(SELECT 1 FROM hud_hosted_worker_contact WHERE id=1 AND observed_at BETWEEN ? AND ?)
  AND NOT EXISTS(SELECT 1 FROM hud_pending_typed_work WHERE state='waiting')
  AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain'))
- AND (SELECT COUNT(*) FROM hud_project_assignment_links WHERE project_id=?)<12
- AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<48`)
+ AND (${projectCapacityLinksSql})<12
+ AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<${HOSTED_PRIORITY_DAILY}`)
  .bind(ID,'rovor-local-website-seo-kit-v1',prompt,series.source_commit,'v2',at,series.approved_at,series.source_commit,at,PROJECT,p.revision,PROJECT,at-120000,at,PROJECT,at-DAY,at-DAY);
  const r=await db.batch([insert,db.prepare('INSERT INTO hud_project_assignment_links(project_id,job_id,linked_at) SELECT ?,?,? WHERE changes()=1').bind(PROJECT,ID,at)]);
  if(r[0]?.meta?.changes!==1)return false;if(r[1]?.meta?.changes!==1)throw Error('business_research_link_unconfirmed');return true;
@@ -77,8 +80,8 @@ export async function queueInquiryResponseKit(env,now=Date.now()){
  AND NOT EXISTS(SELECT 1 FROM hud_pending_typed_work WHERE state='waiting')
  AND NOT EXISTS(SELECT 1 FROM hud_direct_source_requests WHERE state='waiting')
  AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain'))
- AND (SELECT COUNT(*) FROM hud_project_assignment_links WHERE project_id=?)<12
- AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<24`)
+ AND (${projectCapacityLinksSql})<12
+ AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<${HOSTED_BACKGROUND_DAILY}`)
  .bind(INQUIRY_KIT_ID,'rovor-inquiry-response-kit-v1',prompt,row.source_commit,row.output_sha256,now,row.approved_at,row.source_commit,now,PROJECT,row.revision,PROJECT,ID,row.output_sha256,now-120000,now,PROJECT,now-DAY,now-DAY);
  const r=await db.batch([sql,db.prepare('INSERT INTO hud_project_assignment_links(project_id,job_id,linked_at) SELECT ?,?,? WHERE changes()=1').bind(PROJECT,INQUIRY_KIT_ID,now)]);
  if(r[0]?.meta?.changes!==1)return false;if(r[1]?.meta?.changes!==1)throw Error('inquiry_kit_link_unconfirmed');return true;
@@ -118,8 +121,8 @@ export async function queueSocialContentCopy(env,now=Date.now()){
  AND NOT EXISTS(SELECT 1 FROM hud_pending_typed_work WHERE state='waiting')
  AND NOT EXISTS(SELECT 1 FROM hud_direct_source_requests WHERE state='waiting')
  AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain'))
- AND (SELECT COUNT(*) FROM hud_project_assignment_links WHERE project_id=?)<11
- AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<24`)
+ AND (${projectCapacityLinksSql})<11
+ AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<${HOSTED_BACKGROUND_DAILY}`)
  .bind(SOCIAL_CONTENT_COPY_JOB,SOCIAL_CONTENT_COPY_TASK,prompt,prior.source_commit,'v2',now,prior.approved_at,prior.source_commit,now,PROJECT,prior.revision,PROJECT,INQUIRY_KIT_ID,prior.output_sha256,PROJECT,BUSINESS_LANDING_JOB,now-120000,now,PROJECT,now-DAY,now-DAY);
  const results=await db.batch([insert,db.prepare('INSERT INTO hud_project_assignment_links(project_id,job_id,linked_at) SELECT ?,?,? WHERE changes()=1').bind(PROJECT,SOCIAL_CONTENT_COPY_JOB,now)]);
  if(results[0]?.meta?.changes!==1)return false;if(results[1]?.meta?.changes!==1)throw Error('social_content_copy_link_unconfirmed');return true;

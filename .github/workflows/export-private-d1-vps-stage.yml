@@ -1,0 +1,98 @@
+name: Transfer private D1 snapshot to existing VPS
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  private-snapshot:
+    if: github.repository == 'TeamRovor/rovor-video-engine' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    environment: rovor-hud-production
+    concurrency:
+      group: rovor-hud-private-deployment
+      cancel-in-progress: false
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      ROVOR_HUD_D1_ID: ${{ secrets.ROVOR_HUD_D1_ID }}
+      SNAPSHOT_HOST: ${{ secrets.ROVOR_VPS_SNAPSHOT_TRANSFER_HOST }}
+      SNAPSHOT_SSH_KEY: ${{ secrets.ROVOR_VPS_SNAPSHOT_TRANSFER_SSH_KEY }}
+      SNAPSHOT_KNOWN_HOST: ${{ secrets.ROVOR_VPS_SNAPSHOT_TRANSFER_KNOWN_HOST }}
+    steps:
+      - name: Export exact database privately and transfer directly by restricted SSH
+        shell: bash
+        run: |
+          set -eu
+          umask 077
+          python3 - <<'PY'
+          import hashlib, ipaddress, json, os, re, subprocess, tempfile, time, urllib.error, urllib.request, urllib.parse
+          from pathlib import Path
+          def fail(reason):
+              raise SystemExit(reason)
+          host=os.environ.get('SNAPSHOT_HOST','')
+          account=os.environ.get('CLOUDFLARE_ACCOUNT_ID','')
+          database=os.environ.get('ROVOR_HUD_D1_ID','')
+          key=os.environ.get('SNAPSHOT_SSH_KEY','')
+          known=os.environ.get('SNAPSHOT_KNOWN_HOST','')
+          token=os.environ.get('CLOUDFLARE_API_TOKEN','')
+          try:
+              if ipaddress.ip_address(host).version != 4: fail('invalid_snapshot_destination')
+          except ValueError: fail('invalid_snapshot_destination')
+          if not (re.fullmatch(r'[a-fA-F0-9]{32}',account) and re.fullmatch(r'[a-fA-F0-9-]{36}',database) and key and known and token):
+              fail('snapshot_credentials_unavailable')
+          endpoint=f'https://api.cloudflare.com/client/v4/accounts/{account}/d1/database/{database}/export'
+          bookmark=None
+          deadline=time.monotonic()+150
+          def classify(status,doc):
+              messages=' '.join(str(e.get('message','')) for e in doc.get('errors',[]) if isinstance(e,dict)).lower()
+              if 'row read limit' in messages: return 'daily_read_limit'
+              if 'row write limit' in messages: return 'daily_write_limit'
+              if status in (401,403): return 'authorization_denied'
+              return 'export_unavailable'
+          while time.monotonic()<deadline:
+              body={'output_format':'polling','dump_options':{'compatibility':'sqlite3_cli_only'}}
+              if bookmark: body['current_bookmark']=bookmark
+              req=urllib.request.Request(endpoint,data=json.dumps(body).encode(),headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'},method='POST')
+              try:
+                  with urllib.request.urlopen(req,timeout=25) as r:
+                      doc=json.load(r)
+              except urllib.error.HTTPError as e:
+                  try: doc=json.load(e)
+                  except Exception: doc={}
+                  fail(classify(e.code,doc))
+              except Exception: fail('export_transport_unavailable')
+              result=doc.get('result') or {}
+              if doc.get('success') is not True or result.get('success') is not True: fail(classify(200,doc))
+              if result.get('status')=='complete':
+                  signed=(result.get('result') or {}).get('signed_url','')
+                  break
+              if result.get('status')!='active' or not result.get('at_bookmark'): fail('export_unconfirmed')
+              if bookmark and result['at_bookmark']!=bookmark: fail('export_bookmark_changed')
+              bookmark=result['at_bookmark']
+              time.sleep(2)
+          else: fail('export_poll_timeout')
+          u=urllib.parse.urlsplit(signed)
+          if u.scheme!='https' or not u.hostname or u.username or u.password: fail('export_download_invalid')
+          with tempfile.TemporaryDirectory(prefix='rovor-private-d1-') as tmp:
+              root=Path(tmp)
+              secret=root/'ssh_key';secret.write_text(key.rstrip()+'\n');secret.chmod(0o600)
+              hosts=root/'known_hosts';hosts.write_text(known.rstrip()+'\n');hosts.chmod(0o600)
+              dump=root/'snapshot.sql';digest=hashlib.sha256();size=0
+              try:
+                  with urllib.request.urlopen(urllib.request.Request(signed,headers={'Accept':'application/octet-stream'}),timeout=60) as response, dump.open('xb') as out:
+                      if urllib.parse.urlsplit(response.geturl()).scheme!='https': fail('export_download_invalid')
+                      while True:
+                          chunk=response.read(1024*1024)
+                          if not chunk: break
+                          size+=len(chunk)
+                          if size>1024*1024*1024: fail('export_size_limit')
+                          digest.update(chunk);out.write(chunk)
+              except SystemExit: raise
+              except Exception: fail('export_download_unavailable')
+              if size<100: fail('export_download_empty')
+              with dump.open('rb') as stream:
+                  result=subprocess.run(['ssh','-T','-o','BatchMode=yes','-o','IdentitiesOnly=yes','-o','ConnectTimeout=15','-o','StrictHostKeyChecking=yes','-o','UserKnownHostsFile='+str(hosts),'-i',str(secret),'rovor-d1-transfer@'+host],stdin=stream,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=100)
+              if result.returncode or result.stdout.decode('ascii',errors='ignore').strip()!=digest.hexdigest(): fail('private_vps_transfer_unconfirmed')
+              print('Private D1 SQL snapshot transferred directly to the existing VPS; exact digest matched. No live data changed.')
+          PY

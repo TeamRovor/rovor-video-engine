@@ -8009,18 +8009,26 @@
       "id": "rovor-launch-handoff-20261227",
       "title": "Write the client email pair for a website launch decision",
       "priority": 1,
-      "status": "active",
+      "status": "done",
       "owner": "ROVOR / Codex business delivery 20261227",
       "branch": "feat/rovor-delivery-copy-20261227",
       "scopes": [
         "subsystem:rovor-launch-handoff-copy"
       ],
       "depends_on": [],
-      "updated_at": "2026-12-27T01:30:08Z",
-      "next_update": "On verified hosted receipt or definitive refusal",
-      "next_action": "Save private copy for review under the existing standing authorization.",
+      "updated_at": "2026-12-29T13:23:22.233Z",
+      "next_update": "Reopen only for new independently verified evidence or a distinct authorized scope; do not replay this fulfilled objective.",
+      "next_action": "Use the two private ready-to-edit launch decision messages; review actual preview details before sending. No emails were sent. The original failed workforce attempt remains immutable.",
       "acceptance": "Complete editable copy grounded in the approved website offer. No sending, publishing or invented commitments.",
-      "evidence": [],
+      "evidence": [
+        {
+          "commit": "00a25ddadbd62dea99c31de430286844620ac261",
+          "platform": "Protected VPS release; authenticated private project preview and direct download",
+          "check": "Deterministic fulfillment of the exact approved launch-review and hold-response copy task",
+          "result": "Two usable editable messages rendered in the actual HUD and downloaded with matching digest; no model output, owner approval, outreach, or website launch is implied.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52527493707"
+        }
+      ],
       "cloud_inference": {
         "revision": "v2",
         "approved_for_cloud": true,
@@ -8034,18 +8042,26 @@
       "id": "rovor-quote-confirmation-20261227",
       "title": "Write the quote request success and recovery messages for service businesses",
       "priority": 1,
-      "status": "active",
+      "status": "done",
       "owner": "ROVOR / Codex business delivery 20261227",
       "branch": "feat/rovor-delivery-copy-20261227",
       "scopes": [
         "subsystem:rovor-quote-confirmation-copy"
       ],
       "depends_on": [],
-      "updated_at": "2026-12-27T01:30:08Z",
-      "next_update": "On verified hosted receipt or definitive refusal",
-      "next_action": "Save private copy for review under the existing standing authorization.",
+      "updated_at": "2026-12-29T13:23:22.233Z",
+      "next_update": "Reopen only for new independently verified evidence or a distinct authorized scope; do not replay this fulfilled objective.",
+      "next_action": "Use the private quote request message kit for the six verified delivery/validation states and separate acknowledgement. Nothing was transmitted; the original upstream failure remains immutable.",
       "acceptance": "Complete editable copy grounded in the approved website offer. No sending, publishing or invented commitments.",
-      "evidence": [],
+      "evidence": [
+        {
+          "commit": "e03e16b7e83aa897c3efa5ef3e2076ff02929e2b",
+          "platform": "Protected VPS release; authenticated private project preview and direct download",
+          "check": "Deterministic fulfillment of six customer-message states and acknowledgement",
+          "result": "All six state labels and acknowledgement rendered in the actual HUD, direct download matched digest; no inference, customer contact, submission, or actual delivery is claimed.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52528808725"
+        }
+      ],
       "cloud_inference": {
         "revision": "v2",
         "approved_for_cloud": true,
@@ -8075,18 +8091,26 @@
       "id": "rovor-quote-feedback-component-20261227",
       "title": "Build a reusable responsive quote-request feedback component",
       "priority": 1,
-      "status": "active",
+      "status": "done",
       "owner": "ROVOR / Dot hosted worker integration 20261222",
       "branch": "feat/rovor-quote-feedback-component-20261227",
       "scopes": [
         "subsystem:rovor-quote-feedback-component"
       ],
       "depends_on": [],
-      "updated_at": "2026-12-27T04:00:41.624Z",
-      "next_update": "On independently verified hosted result or definitive refusal",
-      "next_action": "Save actual standalone editable component privately for owner review; do not publish.",
+      "updated_at": "2026-12-29T13:23:22.233Z",
+      "next_update": "Reopen only for new independently verified evidence or a distinct authorized scope; do not replay this fulfilled objective.",
+      "next_action": "Use the private quote feedback component demo to preview validation, confirmed delivery/failure and unknown-delivery behavior. The original failed employee attempt remains immutable.",
       "acceptance": "Complete standalone responsive accessible HTML/CSS/JS with locally demonstrated validation error, confirmed delivery, confirmed failure, and unknown delivery states; no network, real submission, storage or private data.",
-      "evidence": [],
+      "evidence": [
+        {
+          "commit": "e15b969a9f34d8d3bc56a267107c19a2263d7f50",
+          "platform": "Protected VPS release; authenticated private interactive preview",
+          "check": "Deterministic recovery of the actual responsive local demonstration",
+          "result": "Actual private component rendered and its four local outcomes were exercised; no real submission, customer data, inference, or deployment to a customer website.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52517065923"
+        }
+      ],
       "cloud_inference": {
         "revision": "v2",
         "approved_for_cloud": true,
@@ -8163,8 +8187,8 @@
       "priority": 1,
       "status": "active",
       "owner": "Amar / ChatGPT production work 20261227-0837",
-      "updated_at": "2026-12-27T08:50:50.504Z",
-      "next_update": "After CI rerun on updated PR #978.",
+      "updated_at": "2026-12-27T09:29:58.066Z",
+      "next_update": "After independent owner-authorized release review; no deploy yet.",
       "branch": "fix/discovery-superseded-failure-20261227",
       "scopes": [
         "integrations/hud-cloud/discovery-preflight.mjs",
@@ -8172,17 +8196,1104 @@
         "tests/test_hud_discovery_inbox.mjs"
       ],
       "depends_on": [],
-      "next_action": "Hosted HUD safety workflow 52083814534 found an existing expectation of actionable for newer_check_failed without successor ID. Update that exact test to reflect the new fail-closed/superseded behavior, rerun focused tests and hosted CI.",
+      "next_action": "PR #978 exact head 6d93708e6ff3ab13131e34cb1797856cc4ca2e8f passed all three hosted checks: protected private HUD full safety suite 52084116309, workforce and STOP 52084116295, persistent telemetry 52084116312. Local 64/64 passed; initial obsolete classifier assertion was corrected. Ready for independent release review, not merged or deployed.",
       "acceptance": "The latest failed push remains actionable; a verified newer failed push makes only the old record stale; missing/invalid successor evidence is unavailable, same-run and manual dispatch evidence remains unchanged; no inference, retries or STOP changes.",
       "evidence": [
         {
           "commit": "ada34969a2dfda0a2181d67b1f16f54668bb77cd",
           "platform": "Linux / Node v24.24.0",
           "check": "node --test tests/test_hud_cloud_stale_discovery.mjs tests/test_rovor_native_discovery.mjs tests/test_rovor_auto_discovery.mjs tests/test_rovor_github_app_verification.mjs",
-          "result": "56 tests passed; superseded job not started, newest candidate remains queued",
+          "result": "56/56 passed",
           "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/978"
+        },
+        {
+          "commit": "fbfd9629222fc654fdcc01e6a55a8fc5d26b624c",
+          "platform": "Linux / Node v24.24.0",
+          "check": "node --test tests/test_hud_discovery_inbox.mjs",
+          "result": "8/8 passed; existing expectation revised to distinguish verified supersession from unknown evidence",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/978"
+        },
+        {
+          "commit": "6d93708e6ff3ab13131e34cb1797856cc4ca2e8f",
+          "platform": "GitHub Actions / protected PR safety",
+          "check": "Private HUD full safety suite, approved workforce+STOP and persistent telemetry",
+          "result": "All three completed/success; PR deploy skipped by design",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52084116309"
         }
       ]
+    },
+    {
+      "id": "rovor-client-scope-change-form-20261227",
+      "title": "Create a ready-to-use website scope change request and decision form",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Amar ChatGPT production work 20261227-0929",
+      "branch": "main",
+      "scopes": [
+        "subsystem:rovor-website-scope-change-form"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-27T09:37:18.713Z",
+      "next_update": "After owner reviews the actual saved editable draft; no automatic PASS or replay.",
+      "next_action": "Gus completed exact objective job gc-objective-c9fb6d1adc0f057348b10d9552dc7acf9cb02aa6 through the live VPS at 2026-12-27 09:36:03 UTC. Verified Groq openai/gpt-oss-20b, 268 input / 698 output tokens, $0, immutable output SHA-256 1c364a128e3e35e4bbfbc181701b0b8ca9a04024b76b400c5f09147003a02800. Actual editable scope-change form inspected, includes scope, affected pages, acceptance/retest, commercial impact not agreed, decision and next checkpoint; needs owner review, not published. Output token count exceeds requested 600; no guarantee of one rendered page. Do not replay.",
+      "acceptance": "A complete one-page blank website scope-change form with the original agreed scope/version, requested change, classification, effect on agreed acceptance checks, unresolved impact, named decision owner, approve/hold/decline and next retest/review; no fictitious client, price, date or commitments.",
+      "evidence": [
+        {
+          "commit": "824172eea58e95172cec25bb00d96b409c923c56",
+          "platform": "Canonical task routing / hosted Cloudflare and VPS production",
+          "check": "Live release 824172ee, scheduled objective replenishment, exact saved job, immutable receipt and readback",
+          "result": "Completed at 09:36:03 UTC; positive zero-cost receipt; reviewed draft shape, not human-approved; 268/698 tokens; owner review pending",
+          "reference": "https://rovor-hud-telemetry.rovordigital.workers.dev/workforce-review.html#job-gc-objective-c9fb6d1adc0f057348b10d9552dc7acf9cb02aa6"
+        }
+      ],
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Gus",
+        "kind": "plan",
+        "prompt": "Produce the actual ready-to-fill one-page Markdown website scope change request and decision form for ROVOR Digital, not a checklist or report. Based on the public website-delivery playbook: distinguish fixing a defect against agreed requirements from adding new scope; record requested change, old scope/version, affected pages/features, acceptance/retest criteria, unresolved commercial/schedule impact (not agreed), requester and authorized decision owner, approve/hold/decline and reason, exact next review checkpoint. Include editable blanks and checkboxes plus a concise note that a preview is not a publishing authorization. Keep it to one page, under 600 output tokens. Blank template only, no actual client data, invented price, dates, guarantees, credentials, links, contact, publication, external actions or source edits. Save as private editable draft for owner review."
+      }
+    },
+    {
+      "id": "rovor-netlify-release-bundle-check-20261227",
+      "title": "Build a release gate for the actual ROVOR Netlify deployment ZIP",
+      "priority": 1,
+      "status": "done",
+      "owner": "ROVOR / Dot hosted workforce integration 20261227",
+      "branch": "main",
+      "scopes": [
+        "subsystem:rovor-netlify-release-bundle-check"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-29T13:23:22.233Z",
+      "next_update": "Reopen only for new independently verified evidence or a distinct authorized scope; do not replay this fulfilled objective.",
+      "next_action": "Use tools/netlify_release_gate.py (legacy CLI delegates to the same checker) for all future website ZIPs. The approved direct VPS employee hostname supersedes the retired proxy requirement. Preserve Hank’s original receipt and unaccepted draft; deterministic corrected source is separate.",
+      "acceptance": "Read-only executable Python CLI verifies ZIP integrity and essential site files, customer project-inquiry form declaration and hidden name, exact employee-only proxy mapping, embedded employee iframe and both private route header blocks. Fails closed with actionable messages; no network, extraction, live registration claim or publication.",
+      "evidence": [
+        {
+          "commit": "d9fe6226c37879a4a718346c7c4b861411293ee0",
+          "platform": "Live VPS + protected HUD and local read-only ZIP fixture validation",
+          "check": "Exact saved employee output SHA-256; original test failed; corrected script actual production ZIP and nine altered fixtures, four unit tests",
+          "result": "Hank $0 positive receipt (362/1879); original draft failed valid archive due to indentation; independent corrected implementation passed all local checks, no publication or owner approval",
+          "reference": "https://rovor-hud-telemetry.rovordigital.workers.dev/workforce-review.html#job-gc-objective-940b6aa75b9eee56b6b58035cd397e9dc2c2d368"
+        },
+        {
+          "commit": "d54a358103f0e83b9aa17886926f063ae693c51f",
+          "platform": "Protected GitHub Actions Linux and Windows; actual Netlify production release",
+          "check": "One authoritative static ZIP gate and removal of the retired employee proxy rule",
+          "result": "Actual repository release contract and 16 integrity/security fixtures pass. Exact Netlify release published without obsolete redirects; signed-in employee entrance loaded and inquiry form remains registered. No actual form submission, employee approval, or DNS/access change is implied.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52527985222"
+        }
+      ],
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Hank",
+        "kind": "plan",
+        "prompt": "Return only complete executable Python 3 source (no Markdown fences or explanation), using argparse, zipfile, HTMLParser and stdlib. Real ROVOR Netlify drop ZIP contains index.html, employees/index.html, _headers, _redirects, robots.txt, sitemap.xml. CLI takes ZIP path; no extraction, writes, network, actual submissions or deployment. Detect duplicate entries and corrupt ZIP. Public index.html must have one form name=project-inquiry method=POST data-netlify=true with hidden input name=form-name value=project-inquiry inside it; no employee iframe on public page. Employee HTML must have iframe src=https://employees.rovordigital.com/. Exact required _redirects line: https://employees.rovordigital.com/* https://rovor-hud-telemetry.rovordigital.workers.dev/_rovor-employee-v1/:splat 200! ; both /employees and /employees/* _headers blocks must have Cache-Control: no-store, X-Robots-Tag: noindex, nofollow and CSP containing frame-src https://employees.rovordigital.com and frame-ancestors 'none'. Check text UTF-8; report actionable missing/mismatch errors, exit 1 invalid, exit 0 static checks passed (explicitly not proof Netlify Forms registration). Keep code compact, under 1100 output tokens. This is for actual current production backup and future releases, not the earlier offline client website preflight. Never claim live form processing."
+      }
+    },
+    {
+      "id": "project-business-actions-20261227",
+      "title": "Reconcile private website and delivery actions in D1",
+      "priority": 1,
+      "status": "done",
+      "owner": "Codex / Amar project actions 1227",
+      "branch": "feat/project-business-actions-1227",
+      "scopes": [
+        "integrations/hud-cloud/project-actions.mjs",
+        "integrations/hud-cloud/business-autonomy.mjs",
+        "integrations/hud-cloud/project-library.mjs",
+        "integrations/hud-cloud/client-operations-next.mjs",
+        "integrations/hud-cloud/business-next.mjs",
+        "integrations/hud-cloud/website-copy-repair.mjs",
+        "integrations/hud-cloud/business-research-next.mjs",
+        "integrations/hud-cloud/business-quality.mjs",
+        "integrations/hud-cloud/website-copy-quality.mjs",
+        "dashboard/command-center/native-v8-9/chat-autonomy.mjs",
+        "integrations/hud-cloud/project-delivery-packet.mjs",
+        "tools/rovor-private-live-readback.mjs",
+        "tests/test_project_actions.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-27T23:20:20.875257+00:00",
+      "next_update": "After review and release.",
+      "next_action": "Check private project packet and milestones after approved deployment.",
+      "acceptance": "Private artifacts verified, unrelated actions progress, STOP and owner review retained.",
+      "evidence": [
+        {
+          "commit": "8640a4dd9b486a5d2bbfbbbcce2abfc8b68cb9b7",
+          "platform": "Linux Node 24 SQLite",
+          "check": "node --test tests/test_hud_cloud_workforce.mjs tests/test_project_actions.mjs and broad Work mobile test plus test_vps_python_sandbox.py",
+          "result": "223 Node tests and targeted mobile test passed. 3 Python tests passed. No production run.",
+          "reference": "tests/test_project_actions.mjs"
+        },
+        {
+          "commit": "8974c0ef027821922f3c775f521e63f529dd88c2",
+          "platform": "Linux Node 24 SQLite",
+          "check": "node --test tests/test_hud_cloud_workforce.mjs tests/test_project_actions.mjs",
+          "result": "Passed locally including client delivery recovery and rejection tests.",
+          "reference": "tests/test_project_actions.mjs"
+        }
+      ]
+    },
+    {
+      "id": "ask-project-execution-receipts-1227",
+      "title": "Expose revision-bound action receipts in Projects and Ask",
+      "priority": 1,
+      "status": "done",
+      "owner": "ROVOR / Astra execution 1227",
+      "branch": "feat/ask-project-execution-receipts-1227",
+      "scopes": [
+        "subsystem:project-action-receipt-display",
+        "dashboard/command-center/native-v8-9/project-terminal-files.mjs",
+        "dashboard/command-center/native-v8-9/chat-autonomy.mjs",
+        "tests/test_ask_project_receipts.mjs"
+      ],
+      "depends_on": [
+        "project-business-actions-20261227"
+      ],
+      "updated_at": "2026-12-28T00:14:30.246212+00:00",
+      "next_update": "After targeted checks and protected release.",
+      "next_action": "Verify #990 in the protected release and signed-in portal. Browser fixtures are not production receipts.",
+      "acceptance": "Show current checks, exact hashes and review state separately. No new inference.",
+      "evidence": [
+        {
+          "commit": "a5ae019010471693e3a8b75234e33e1b88b4024d",
+          "platform": "Linux Node 24",
+          "check": "node --test tests/test_ask_project_receipts.mjs",
+          "result": "3 tests passed locally for intent, verified download and review state. No live model call.",
+          "reference": "tests/test_ask_project_receipts.mjs"
+        }
+      ]
+    },
+    {
+      "id": "rovor-video-asset-manifest-20261228",
+      "title": "Create an editable video project asset and delivery manifest",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / hosted client delivery",
+      "branch": "feat/objective-artifact-continuation-20261228",
+      "scopes": [
+        "subsystem:video-project-asset-manifest"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-28T01:44:02.659Z",
+      "next_update": "On verified private artifact receipt or definitive refusal.",
+      "next_action": "Create the actual editable file in Client Delivery Operations using the existing private tool. Do not publish.",
+      "acceptance": "Actual editable CSV with reusable blank template rows for source assets and video exports, saved to Client Delivery Operations. No invented client, locations, pricing or commitments.",
+      "evidence": [],
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Gus",
+        "kind": "plan",
+        "prompt": "Create a reusable editable video production asset and delivery manifest CSV for ROVOR Digital. Output useful columns for asset ID, asset role, filename, format, aspect ratio, duration, rights status, version, delivery location and notes. Include clearly labeled blank template rows for source footage, audio, brand artwork, caption file, master video export, and social cut; use Pending or empty cells for unverified fields. No actual customer data, links, commitments, prices, or publication. The result must be a usable spreadsheet-readable CSV, not a checklist of instructions or a Markdown explanation."
+      }
+    },
+    {
+      "id": "rovor-video-export-qc-20261228",
+      "title": "Create an editable video export quality-control worksheet",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / hosted client delivery",
+      "branch": "feat/objective-artifact-continuation-20261228",
+      "scopes": [
+        "subsystem:video-export-quality-control"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-28T01:44:02.659Z",
+      "next_update": "On verified private artifact receipt or definitive refusal.",
+      "next_action": "Create the actual editable file in Client Delivery Operations using the existing private tool. Do not publish.",
+      "acceptance": "Actual editable CSV with concrete checks, evidence fields and blank review decisions. Continues after exact private asset manifest verification; no invented review or acceptance.",
+      "evidence": [],
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Walter",
+        "kind": "plan",
+        "prompt": "Create a directly usable video export quality-control worksheet CSV for ROVOR Digital. Columns: check_id, asset_id, category, inspection, evidence, result, notes, reviewer. Include concise concrete checks for correct aspect ratio and frame size, frame rate, duration, master codec and version, audio peaks and intelligibility, captions spelling and sync, title-safe layout, branding consistency, source rights confirmation, final playback, and delivery filename. Leave evidence, result and reviewer blank for real inspection. Do not claim a review or customer acceptance occurred. No real client details, links, prices, or publication. Return an editable spreadsheet-readable CSV, not instructions."
+      }
+    },
+    {
+      "id": "rovor-creative-video-shot-list-20261228",
+      "title": "Draft a reusable video shot and edit continuity sheet",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Jane",
+      "branch": "fix/roster-objective-dispatch-20261228",
+      "scopes": [
+        "subsystem:creative-video-shot-list"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-28T03:06:00.000Z",
+      "next_update": "After independently verified editable artifact or definitive refusal.",
+      "next_action": "Create exact private saved CSV-formatted text; no rendering or public publication.",
+      "acceptance": "Actual reusable editable CSV-formatted text saved with exact positive-token receipt. No claimed render or file generation.",
+      "evidence": [],
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Jane",
+        "kind": "plan",
+        "prompt": "Build a reusable spreadsheet-readable CSV with shot_id, scene, purpose, footage_reference, framing, duration, audio_reference, edit_status, review_notes. Include blank or Pending template rows for introduction, b-roll, demonstration, interview, transition and closing call to action. No invented footage, location, production timing, customer, render, or external links. Return only spreadsheet-readable CSV text, no code or commentary."
+      }
+    },
+    {
+      "id": "rovor-creative-moho-rig-handoff-20261228",
+      "title": "Draft a reusable 2D animation rig and timing handoff",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Jesse",
+      "branch": "fix/roster-objective-dispatch-20261228",
+      "scopes": [
+        "subsystem:creative-moho-rig-handoff"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-28T03:06:00.000Z",
+      "next_update": "After independently verified editable artifact or definitive refusal.",
+      "next_action": "Create exact private saved CSV-formatted text; no rendering or public publication.",
+      "acceptance": "Actual reusable editable CSV-formatted text saved with exact positive-token receipt. No claimed render or file generation.",
+      "evidence": [],
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Jesse",
+        "kind": "plan",
+        "prompt": "Create a reusable Moho 2D animation asset and rig handoff CSV. Fields: asset_role, file_reference, layer_name, rig_group, bone_reference, mouth_shape, frame_range, rights_status, validation_status, notes. Include template rows for character reference, torso, head, eyes, hands, mouth shapes, audio timing and background. All actual filenames, timing, rights and outcomes blank or Pending. Do not claim Moho rendered anything. Return only spreadsheet-readable CSV text, no code or commentary."
+      }
+    },
+    {
+      "id": "rovor-creative-blender-scene-manifest-20261228",
+      "title": "Draft a reusable Blender scene and asset delivery manifest",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Gale",
+      "branch": "fix/roster-objective-dispatch-20261228",
+      "scopes": [
+        "subsystem:creative-blender-scene-manifest"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-28T03:06:00.000Z",
+      "next_update": "After independently verified editable artifact or definitive refusal.",
+      "next_action": "Create exact private saved CSV-formatted text; no rendering or public publication.",
+      "acceptance": "Actual reusable editable CSV-formatted text saved with exact positive-token receipt. No claimed render or file generation.",
+      "evidence": [],
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Gale",
+        "kind": "plan",
+        "prompt": "Create a reusable Blender 3D production handoff CSV. Fields: asset_role, object_or_collection, source_file, material_reference, texture_reference, units, camera_reference, lighting_reference, delivery_format, rights_status, inspection_notes. Include blank template rows for geometry, materials, textures, rig, camera, lighting, animation and final export. Do not invent files, units, rights, camera, or render. Return only spreadsheet-readable CSV text, no code or commentary."
+      }
+    },
+    {
+      "id": "rovor-creative-scope-intake-20261228",
+      "title": "Create a creative project scope and approval intake worksheet",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Gus",
+      "branch": "fix/roster-objective-dispatch-20261228",
+      "scopes": [
+        "subsystem:creative-scope-intake"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-28T03:06:00.000Z",
+      "next_update": "After independently verified editable artifact or definitive refusal.",
+      "next_action": "Create the actual private editable artifact; do not publish.",
+      "acceptance": "Verified editable CSV with required template fields, no fabricated facts, and exact private project receipt.",
+      "evidence": [],
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Gus",
+        "kind": "plan",
+        "prompt": "Build a reusable editable CSV for creative client scope intake with field, question, client_input, approval_status, notes. Include intake questions for deliverable scope, audience, platforms, source assets, rights, revisions, accessible captions, delivery format, deadline and approval contact. Leave all client inputs and approvals blank; do not invent prices or make commitments."
+      }
+    },
+    {
+      "id": "rovor-creative-campaign-brief-20261228",
+      "title": "Create an editable creative campaign brief for private planning",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Saul",
+      "branch": "fix/roster-objective-dispatch-20261228",
+      "scopes": [
+        "subsystem:creative-campaign-brief"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-28T03:06:00.000Z",
+      "next_update": "After independently verified editable artifact or definitive refusal.",
+      "next_action": "Create the actual private editable artifact; do not publish.",
+      "acceptance": "Verified editable CSV with required template fields, no fabricated facts, and exact private project receipt.",
+      "evidence": [],
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Saul",
+        "kind": "plan",
+        "prompt": "Build a reusable creative campaign brief CSV with category, decision_prompt, proposed_content, evidence, status. Include audience, objective, video concept, 2D animation use, 3D visualization use, message, call to action, channels, creative assets, and measurement. Prompts must be useful; leave customer data, claims, decisions and approved budgets blank. No outreach, publication or external links."
+      }
+    },
+    {
+      "id": "rovor-creative-delivery-inspection-20261228",
+      "title": "Create an editable creative delivery acceptance checklist",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Hank",
+      "branch": "fix/roster-objective-dispatch-20261228",
+      "scopes": [
+        "subsystem:creative-delivery-inspection"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-28T03:06:00.000Z",
+      "next_update": "After independently verified editable artifact or definitive refusal.",
+      "next_action": "Create the actual private editable artifact; do not publish.",
+      "acceptance": "Verified editable CSV with required template fields, no fabricated facts, and exact private project receipt.",
+      "evidence": [],
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Hank",
+        "kind": "plan",
+        "prompt": "Create a reusable spreadsheet-readable creative production acceptance checklist for video, 2D and 3D projects. Columns: check_id, deliverable_type, check, expected_from_approved_brief, evidence, outcome, reviewer. Cover playback, content accuracy, source rights, accessibility, file integrity, editable project handoff, missing assets, version and delivery. Actual expected technical specs blank pending approved brief; evidence, outcome and reviewer blank. No invented acceptance or fixed codec/resolution."
+      }
+    },
+    {
+      "id": "rovor-creative-delivery-interface-20261228",
+      "title": "Create an editable client delivery status page preview",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Mike",
+      "branch": "fix/roster-objective-dispatch-20261228",
+      "scopes": [
+        "subsystem:creative-delivery-interface"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-28T03:06:00.000Z",
+      "next_update": "After independently verified editable artifact or definitive refusal.",
+      "next_action": "Create the actual private editable artifact; do not publish.",
+      "acceptance": "Verified editable HTML with required template fields, no fabricated facts, and exact private project receipt.",
+      "evidence": [],
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Mike",
+        "kind": "plan",
+        "prompt": "Create a standalone responsive HTML preview for communicating creative project delivery status. Include neutral editable sections for scope, assigned next milestones, deliverable files, feedback, and delivery readiness; use blank or Pending placeholders and restrained accessible layout. No fake customer, progress, links, forms, scripts, external resources, publication or actual source deployment. Produce actual HTML file, not code explanation."
+      }
+    },
+    {
+      "id": "rovor-creative-decision-matrix-20261228",
+      "title": "Create a reusable internal creative delivery decision matrix",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Walter",
+      "branch": "fix/roster-objective-dispatch-20261228",
+      "scopes": [
+        "subsystem:creative-decision-matrix"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-28T03:06:00.000Z",
+      "next_update": "After independently verified editable artifact or definitive refusal.",
+      "next_action": "Create the actual private editable artifact; do not publish.",
+      "acceptance": "Verified editable CSV with required template fields, no fabricated facts, and exact private project receipt.",
+      "evidence": [],
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Walter",
+        "kind": "plan",
+        "prompt": "Build a reusable internal decision matrix CSV with checkpoint, evidence_required, pass_criteria, failure_next_action, decision, evidence_reference. Include concrete checkpoints for scope confirmation, asset rights, independent inspection, approved specifications, editable source packaging, feedback resolution, and authorization before external handoff. Leave actual decision and evidence reference blank. No invented approvals. Output real CSV."
+      }
+    },
+    {
+      "id": "rovor-operator-brief-mobile-20261228",
+      "title": "Improve Ask ROVOR decision brief, mobile typing and creative file checks",
+      "priority": 1,
+      "status": "done",
+      "owner": "Amar / Astra production completion 20261228",
+      "branch": "fix/rovor-operator-brief-mobile-20261228",
+      "scopes": [
+        "dashboard/command-center/native-v8-9/chat-read-intents.mjs",
+        "dashboard/command-center/native-v8-9/chat-private-read-tools.mjs",
+        "dashboard/command-center/native-v8-9/chat-viewport.mjs",
+        "dashboard/command-center/native-v8-9/project-terminal-files.mjs",
+        "dashboard/command-center/native-v8-9/creative-preflight.mjs",
+        "tests/test_rovor_operator_brief.mjs",
+        "tests/test_rovor_creative_preflight.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-28T05:57:21.765Z",
+      "next_update": "Release via the existing protected private HUD workflow.",
+      "next_action": "Confirm protected production release, private readback and physical iPhone keyboard behavior. Native application access and rendering are unverified.",
+      "acceptance": "Fresh verified work, project and route evidence in conversational summaries, keyboard layout and browser validation of creative handoffs without external tools or uploads. No mutations to hosted dispatch or Dot's active source files.",
+      "evidence": [
+        {
+          "commit": "8760916a3962a7ed6283e4106309abd7aa5a250f",
+          "platform": "macOS, Node 24",
+          "check": "node --test tests/test_hud_chat_mobile.mjs tests/test_rovor_operator_brief.mjs tests/test_rovor_creative_preflight.mjs",
+          "result": "110 passed. Mocked private responses: four overview reads instead of five, two for decision briefs. Verified fixture hashes, role checks, width reflow, no model calls. No physical iOS test or native application claimed.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/commit/8760916a3962a7ed6283e4106309abd7aa5a250f"
+        }
+      ]
+    },
+    {
+      "id": "rovor-customer-entry-20261228",
+      "title": "Speed up customer entry and provide direct inquiry access with accessible metadata",
+      "priority": 1,
+      "status": "done",
+      "owner": "Amar / Astra production completion 20261228",
+      "branch": "fix/rovor-customer-entry-20261228",
+      "scopes": [
+        "website/public/index.html",
+        "tests/test_rovor_customer_entry.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-28T06:05:28.889Z",
+      "next_update": "After Netlify release on the primary domain.",
+      "next_action": "Check production customer links and exact Netlify commit. No test inquiry or external message sent.",
+      "acceptance": "Verified logo metadata, no concept raster before intent, contact reachable in one action, unchanged form and employee paths.",
+      "evidence": [
+        {
+          "platform": "macOS Node 24",
+          "commit": "9464a6c8b88606a84994a94e0cb4c22f80c1754a",
+          "check": "node --test tests/test_rovor_customer_entry.mjs tests/test_rovor_website_source.mjs tests/test_employee_entrance_pwa.mjs",
+          "result": "6 passed including deep link, contact focus, employee PWA and approved edit scope. Existing 322744-byte portfolio asset deferred until intent. Netlify build marker generated locally.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/commit/9464a6c8b88606a84994a94e0cb4c22f80c1754a"
+        }
+      ]
+    },
+    {
+      "id": "rovor-creative-video-revision-tracker-20261228",
+      "title": "Create the editable video revision and timecode approval tracker",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Gus",
+      "branch": "feat/creative-video-revision-tracker-20261228",
+      "scopes": [
+        "subsystem:creative-video-revision-tracker"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-28T06:24:37.863Z",
+      "next_update": "After actual editable file is saved and Walter verifies it.",
+      "next_action": "Create the private spreadsheet-readable CSV for real client revision tracking; no preview, publication or claim of approval.",
+      "acceptance": "Actual editable CSV with exact receipt and consistent columns; all customer-specific entries blank or Pending; no sample timecodes, asset IDs, names, versions or approvals.",
+      "evidence": [],
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Gus",
+        "kind": "plan",
+        "prompt": "Create the actual reusable editable video revision and timecode approval tracker as CSV. Exact columns: timestamp, shot_or_asset_ref, requested_change, review_priority, assigned_editor, version, recheck_status, approval_reference, notes. Include six blank or Pending rows for actual feedback. Leave timestamp, asset reference, change, priority, editor, version and approval_reference blank or Pending; status Pending. Do not invent any example timecode, asset ID, editor, version, customer, approval, pricing, dates or commitments. The file bridges edit feedback to final delivery sign-off, independently of the shot list or intake form."
+      }
+    },
+    {
+      "id": "ask-mobile-continuity-20261229",
+      "title": "Avoid layout churn and protect independent drafts across tabs",
+      "priority": 1,
+      "status": "done",
+      "owner": "Amar / Codex Ask continuity",
+      "branch": "fix/mobile-draft-continuity-1229",
+      "scopes": [
+        "dashboard/command-center/native-v8-9/chat-viewport.mjs",
+        "dashboard/command-center/native-v8-9/chat-draft-store.mjs",
+        "tests/test_chat_continuity.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-29T02:45:15+00:00",
+      "next_update": "After protected release and iPhone verification",
+      "next_action": "Check restored reading position and long typing in iPhone Safari. Same-conversation edits remain last writer wins.",
+      "acceptance": "No repeated height resets at cap, preserve other tab changes and sensitive draft exclusions.",
+      "evidence": [
+        {
+          "commit": "0354bcd010b988bc1eccc318822f698c44afe433",
+          "platform": "Node 24 / Linux",
+          "check": "node --test tests/test_{ask_direct_delivery,hud_chat_mobile,chat_continuity}.mjs",
+          "result": "117 passed including 60 append events with one initial height measurement, restored reading position and stale-tab draft isolation. Pending production.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1120"
+        }
+      ]
+    },
+    {
+      "id": "ask-direct-delivery-20261229",
+      "title": "Open exact saved results and playable video follow-ups from chat",
+      "priority": 1,
+      "status": "done",
+      "owner": "Amar / Codex direct delivery",
+      "branch": "fix/ask-direct-delivery-1229",
+      "scopes": [
+        "dashboard/command-center/native-v8-9/chat-read-intents.mjs",
+        "dashboard/command-center/native-v8-9/chat-private-read-tools.mjs",
+        "dashboard/command-center/native-v8-9/project-terminal-files.mjs",
+        "tests/test_ask_direct_delivery.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-29T02:42:00Z",
+      "next_update": "On protected deployment readback",
+      "next_action": "Dot: verify latest protected release on employees.rovordigital.com, then check ready results, open the second one and live playback in signed-in iPhone Safari. Streaming and worker-side completeness remain separate.",
+      "acceptance": "Exact verified file links, no substituted video, no inference for saved-work requests, mobile browser check.",
+      "evidence": [
+        {
+          "commit": "d72310a070c8c125c1295aa64be11ba4347fd0e3",
+          "platform": "Linux, Node 24 and Chromium 131",
+          "check": "node --test tests/test_{ask_direct_delivery,hud_chat_mobile}.mjs and phone fixture 390x844 / 844x390",
+          "result": "115 passed. Exact video selection, safe CSV bytes, stable refresh focus, player layout and dismissal. Private fixtures only, live playback not proven.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1120"
+        }
+      ]
+    },
+    {
+      "id": "rovor-requesty-free-route-20261228",
+      "title": "Connect the approved Requesty free-only Google Gemma route",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / provider integration",
+      "branch": "integration/requesty-free-only-20261228",
+      "scopes": [
+        "subsystem:requesty-free-route"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-28T06:52:20.556Z",
+      "next_update": "After existing OmniRoute owner console access and exact account route binding are verified.",
+      "next_action": "Store the approved restricted single-model key directly in the existing OmniRoute provider connection, keep inference disabled until exact zero-cost proof, and preserve all existing providers.",
+      "acceptance": "Actual company account remains zero balance with no payment method, auto-topup or BYOK. Only exact pinned Google Gemma free route allowed. Existing STOP, restricted key, $0 receipt, no fallback and no paid inference safeguards remain. No secrets in repository.",
+      "evidence": []
+    },
+    {
+      "id": "ask-continuity-20261228",
+      "title": "Resume verified work in Ask ROVOR and deliver private files",
+      "priority": 1,
+      "status": "done",
+      "owner": "ROVOR / Astra product 20261228",
+      "branch": "product/ask-continuity",
+      "scopes": [
+        "dashboard/command-center/native-v8-9/chat-private-read-tools.mjs",
+        "subsystem:ask-receipt-continuity",
+        "subsystem:ask-session-navigation",
+        "dashboard/command-center/native-v8-9/chat-viewport.mjs",
+        "integrations/hud-cloud/walter-continuation.mjs",
+        "integrations/hud-cloud/supervisor-quality.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-28T10:40:48Z",
+      "next_update": "Dot protected release readback on employees.rovordigital.com",
+      "next_action": "After PR 1067 passes, verify exact main SHA and worker readiness on the VPS. Exercise a real owner conversation and background written result on iPhone. Hosted OmniRoute still returns complete receipts only. Measure rovor.ask.accepted, running-observed and verified separately before changing transport.",
+      "acceptance": "Only matched receipts unlock results. No duplicate dispatch or false deployment status.",
+      "evidence": [
+        {
+          "commit": "345a879fbc05db3a765d0eb526b4a91e50ab772f",
+          "platform": "Linux Node 24 and Chromium 131 with simulated providers",
+          "check": "node --test tests/test_hud_hosted_{workforce,chat,bootstrap}.mjs tests/test_hud_chat_mobile.mjs tests/test_ask_handoff.mjs tests/test_hud_native_python.mjs and node tests/test_ask_delivery.cjs",
+          "result": "277 passed on PR including capacity notice fix. Verified local search and reading position, shared GET, recovery, exact download and tamper rejection. Reuses worksheet schemas and rejects explicitly incomplete provider results. Production pending protected release.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1067"
+        }
+      ]
+    },
+    {
+      "id": "studio-home-1228",
+      "title": "Replace the landing and conversation surfaces and connect usable files",
+      "priority": 1,
+      "status": "done",
+      "owner": "ROVOR / Astra product",
+      "branch": "product/studio-home-1228",
+      "scopes": [
+        "subsystem:studio-home-and-delivery"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-28T17:56:26Z",
+      "next_update": "Protected release readback",
+      "next_action": "Verify exact release on employees.rovordigital.com, then confirm signed-in Safari and live web audit.",
+      "acceptance": "Visible updated workspace, downloadable usable files and no inference on deterministic commands.",
+      "evidence": [
+        {
+          "commit": "3577e5525d5b554838188d7dd3d1b0508e16d828",
+          "platform": "Chromium Linux 390x844",
+          "check": "Home, Workforce, Ask, private intake export and reload",
+          "result": "Observed redesigned screens. Parsed downloaded CSV with 14 four-column questions. Reopened download on reload. Zero model submissions. Production pending.",
+          "reference": "tests/test_hud_chat_browser.cjs"
+        }
+      ]
+    },
+    {
+      "id": "rovor-composite-registration-20261228",
+      "title": "Build a 2D and 3D registration chart for animation imports",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Mike",
+      "branch": "feat/rovor-composite-registration-20261228",
+      "scopes": [
+        "subsystem:rovor-composite-registration-20261228"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-28T17:59:52Z",
+      "next_update": "After the protected scheduler records an artifact receipt or blocker.",
+      "next_action": "Prepare the private SVG file for Jesse and Gail using the existing sandbox.",
+      "acceptance": "Produce a real single SVG registration target for future Blender and Moho compositing tests. Use xmlns http namespace for SVG, viewBox 0 0 1920 1080. Dark background, thin 120 unit grid, clear center cross at 960 540, concentric circles, visible nested 5 and 10 percent inset rectangles, four different colored geometric corner markers and a 100 unit square. Use simple SVG shapes with explicit attributes. Keep all marks within the frame. No external references, no brand, no claims of running animation software. This is a reusable calibration asset, not a report.",
+      "evidence": [],
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Mike",
+        "kind": "plan",
+        "prompt": "Produce a real single SVG registration target for future Blender and Moho compositing tests. Use xmlns http namespace for SVG, viewBox 0 0 1920 1080. Dark background, thin 120 unit grid, clear center cross at 960 540, concentric circles, visible nested 5 and 10 percent inset rectangles, four different colored geometric corner markers and a 100 unit square. Use simple SVG shapes with explicit attributes. Keep all marks within the frame. No external references, no brand, no claims of running animation software. This is a reusable calibration asset, not a report."
+      }
+    },
+    {
+      "id": "rovor-composite-roundtrip-20261228",
+      "title": "Prepare the registration chart round-trip inspection sheet",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Gus",
+      "branch": "feat/rovor-composite-roundtrip-20261228",
+      "scopes": [
+        "subsystem:rovor-composite-roundtrip-20261228"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-28T17:59:52Z",
+      "next_update": "After the protected scheduler records an artifact receipt or blocker.",
+      "next_action": "Prepare the private CSV file for Jesse and Gail using the existing sandbox.",
+      "acceptance": "Make the editable CSV for future Blender and Moho registration chart import and export tests. Columns application,check,expected_reference,measurement_method,observed,result,evidence. For each application give distinct rows for canvas aspect 1920 by 1080, center cross at 960 by 540, 100 unit square proportions, corner orientation, concentric circle distortion and 5 and 10 percent insets. Describe how to measure each at native resolution. The reference is the planned test design. Require comparing the source chart first. Leave observed, result and evidence blank. Do not assert that any application ran.",
+      "evidence": [],
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Gus",
+        "kind": "plan",
+        "prompt": "Make the editable CSV for future Blender and Moho registration chart import and export tests. Columns application,check,expected_reference,measurement_method,observed,result,evidence. For each application give distinct rows for canvas aspect 1920 by 1080, center cross at 960 by 540, 100 unit square proportions, corner orientation, concentric circle distortion and 5 and 10 percent insets. Describe how to measure each at native resolution. The reference is the planned test design. Require comparing the source chart first. Leave observed, result and evidence blank. Do not assert that any application ran."
+      }
+    },
+    {
+      "id": "rovor-original-studio-portfolio-copy-20261228",
+      "title": "Write original studio portfolio captions and alt text",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Saul",
+      "branch": "feature/original-studio-portfolio-copy-20261228",
+      "scopes": [
+        "subsystem:original-studio-portfolio-copy"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-28T23:25:10Z",
+      "next_update": "After the existing workforce returns the exact saved zero-cost copy receipt.",
+      "next_action": "Write complete private portfolio copy for the original public-source stock studies; no publication or client claims.",
+      "acceptance": "One finished JSON copy packet with exact four study IDs, concise original titles/captions/alt text, intro and inquiry CTA. Accurate concept-only labeling and no invented client or Moho claim.",
+      "evidence": [],
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Saul",
+        "kind": "research",
+        "prompt": "Write finished website portfolio copy for an original ROVOR Digital studio-study collection, using only the public repository recipe facts below. These are original unbranded concepts/studies, not paid client projects or endorsements. Orbital studio: midnight circular plinth, brushed titanium and cyan orbital rings around a faceted porcelain sphere. Product pedestal: warm limestone, ivory and champagne-metal stage, unbranded graphite cylindrical product proxy and two architectural slabs. Editorial tunnel: deep petrol repeating open frames, amber practical edges and clear center stage. Compositing handoff: fixed product-stage camera, static backdrop and three consecutively numbered transparent foreground poses, with the proxy rising past the pedestal occlusion; Blender rendering verified, Moho import not verified. Write distinctive, composed customer-facing copy, restrained rather than generic hype. Return ONLY a valid JSON object of this exact shape: {\"headline\":\"6–10 words\",\"intro\":\"one concise 20–35 word paragraph describing the original concept collection\",\"entries\":[{\"id\":\"orbital\",\"title\":\"2–5 words\",\"caption\":\"18–34 words\",\"alt\":\"literal descriptive alt text 10–24 words\"},{\"id\":\"product_pedestal\",\"title\":\"...\",\"caption\":\"...\",\"alt\":\"...\"},{\"id\":\"editorial_tunnel\",\"title\":\"...\",\"caption\":\"...\",\"alt\":\"...\"},{\"id\":\"product_composite_handoff\",\"title\":\"...\",\"caption\":\"...\",\"alt\":\"...\"}],\"closing\":\"one concise inquiry call to action\"}. Write real complete copy, not a strategy or task list. No invented prices, client names, testimonials, awards, real-customer claims, publication, guaranteed results, unsupported capabilities or personal contact details. Do not claim Moho execution or a completed video. Do not contact users or publish anything."
+      }
+    },
+    {
+      "id": "ask-owner-readable-status-20261228",
+      "title": "Stop leaking technical titles into owner chat and keep mobile welcome fully visible",
+      "priority": 1,
+      "status": "done",
+      "owner": "Amar / ChatGPT owner readability 20261228",
+      "branch": "fix/ask-owner-readable-status-20261228",
+      "scopes": [
+        "dashboard/command-center/native-v8-9/chat-private-read-tools.mjs",
+        "dashboard/command-center/native-v8-9/chat-viewport.mjs",
+        "tests/test_hud_hosted_chat.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-29T02:02:05.021Z",
+      "next_update": "Complete; signed-in Safari visual feedback remains welcome.",
+      "next_action": "Review new status conversations if owner reports remaining raw data; historic cached conversations are unchanged.",
+      "acceptance": "No workflow IDs or CSV headers in default status replies or links; exact file references retained; compact mobile chat begins at visible top when composing; no model call or policy change.",
+      "evidence": [
+        {
+          "commit": "daf133bb86b4ef2141aea5c314c80a36e1aa81d7",
+          "platform": "GitHub Actions / production VPS",
+          "check": "Owner-readable status and exact file links; mobile welcome scroll; protected production release",
+          "result": "Focused regressions and protected deploy succeeded. New replies use cleaner action titles; historical cached threads not rewritten.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52427723486"
+        }
+      ]
+    },
+    {
+      "id": "rovor-quiet-owner-shell-20261228",
+      "title": "Simplify the owner-facing HUD into a coherent mobile-first application",
+      "priority": 1,
+      "status": "done",
+      "owner": "Amar / ChatGPT premium owner shell 20261228",
+      "branch": "fix/quiet-owner-shell-20261228",
+      "scopes": [
+        "dashboard/command-center/native-v8-9/index.html",
+        "website/public/employees/index.html",
+        "tests/test_employee_entrance_pwa.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-29T02:02:05.021Z",
+      "next_update": "Complete; signed-in iPhone visual acceptance is still pending owner feedback.",
+      "next_action": "Continue owner-facing simplification based on signed-in visual feedback; preserve existing capabilities and coordinate shared UI modules.",
+      "acceptance": "One compact mobile shell with preserved STOP and access, legible conversation and files, no clipped controls or duplicate visible entrance branding; live protected release checks and user visual review.",
+      "evidence": [
+        {
+          "commit": "675f024b5f0d16b4b3e53b7abb378bfe17de9266",
+          "platform": "Chromium phone, tablet and desktop / GitHub Actions",
+          "check": "Protected HUD browser tests and initial payload budget",
+          "result": "All three PR workflows passed; private protected VPS release succeeded. The existing 450 KB initial HTML budget is retained. Signed-in iPhone visual acceptance was not independently verified.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52429324569"
+        },
+        {
+          "commit": "675f024b5f0d16b4b3e53b7abb378bfe17de9266",
+          "platform": "Netlify production / www.rovordigital.com",
+          "check": "Employee entrance mobile/standalone header and exact CSP-hashed script",
+          "result": "Published exact merge commit; both entrance tests passed. Desktop customer link remains; no authentication or iframe permission change.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1114"
+        }
+      ]
+    },
+    {
+      "id": "rovor-owner-focus-home-chat-20261228",
+      "title": "Remove duplicated owner-facing chat panels and establish a focused Home hierarchy",
+      "priority": 1,
+      "status": "done",
+      "owner": "Amar / ChatGPT owner focus 20261228",
+      "branch": "fix/owner-focus-home-chat-20261228",
+      "scopes": [
+        "dashboard/command-center/native-v8-9/index.html",
+        "dashboard/command-center/tests/native-v8-9.test.cjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-29T02:44:17.219Z",
+      "next_update": "Production release verified; signed-in iPhone visual acceptance pending.",
+      "next_action": "Continue user feedback-driven improvements; history and saved files remain accessible from dedicated surfaces.",
+      "acceptance": "At 320/390/desktop an idle chat has a focused greeting, action palette and composer without duplicated file/history strips; true source controls and disclosures still work; Home keeps clear launch, Videos, results, projects and STOP; native HTML under 450 KB; protect live release.",
+      "evidence": [
+        {
+          "commit": "af22ea0e3ce240b87d1662ed1591ea6e37e4b05a",
+          "platform": "GitHub Actions Chromium phone, tablet and desktop / protected VPS",
+          "check": "Native presentation contract and private HUD release",
+          "result": "All three PR workflows passed, exact VPS release succeeded. Empty Ask has focused landing, duplicate file and history strips removed from default presentation, Home shortcuts have primary/secondary hierarchy and STOP is preserved. Signed-in iPhone acceptance remains unverified.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52434973484"
+        }
+      ]
+    },
+    {
+      "id": "rovor-owner-deliverable-first-answer-20261228",
+      "title": "Make everyday Ask ROVOR status responses deliverable-first and plain-language",
+      "priority": 1,
+      "status": "done",
+      "owner": "Amar / ChatGPT owner answer 20261228",
+      "branch": "fix/owner-deliverable-first-answer-20261228",
+      "scopes": [
+        "dashboard/command-center/native-v8-9/chat-private-read-tools.mjs",
+        "tests/test_hud_chat_mobile.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-29T04:05:25.383Z",
+      "next_update": "Protected production release and signed-in desktop readback verified; physical iPhone feedback pending.",
+      "next_action": "Preserve the exact ready-file-first overview and icon cards; continue owner feedback-driven improvements without exposing technical records.",
+      "acceptance": "What do we got? leads with the exact useful saved result only if verified, distinguishes reviewed from awaiting review, no raw run/schema IDs or provider-count dump in the brief; explicit provider/workforce questions and full details remain intact; no inference or mutation.",
+      "evidence": [
+        {
+          "commit": "fe7beb5bb727a500c2e9c102955a84164df171c8",
+          "platform": "GitHub Actions / production VPS / signed-in desktop Chromium",
+          "check": "Integrated #1121 in #1124 with exact ready-file-first links, graphical status, STOP and file-reference follow-up",
+          "result": "Six exact PR workflows and protected main VPS release succeeded; actual owner-domain overview showed the newly saved delivery page and exact private preview and download actions. No inference. Physical iPhone was not independently tested.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1124"
+        }
+      ]
+    },
+    {
+      "id": "rovor-original-3d-creative-service-page-20261229",
+      "title": "Create the actual editable original studio service page",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Mike",
+      "branch": "fix/rovor-autonomous-work-discovery-20261229",
+      "scopes": [
+        "subsystem:original-studio-service-page"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-29T05:54:00Z",
+      "next_update": "After a verified editable file and independent review.",
+      "next_action": "Produce the actual private editable deliverable; do not publish.",
+      "acceptance": "Actual complete safe HTML file in the active project, with exact free receipt and independent quality review. No invented approvals or customer claims.",
+      "evidence": [],
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Mike",
+        "kind": "plan",
+        "prompt": "Create one complete standalone responsive HTML service page for ROVOR Digital's original studio work: concept product visualization, video creative and 3D presentation. This is a private draft, not a publication. Use truthful public portfolio concepts only: orbital plinth with cyan rings, warm limestone product pedestal, petrol editorial tunnel and 2D/3D compositing handoff. Make a premium restrained editorial layout with concise services, project fit, what clients supply, a concept-only portfolio note and clear inquiry action text, editable copy blocks, semantic responsive layout and accessible contrast. Do not use external assets, links, scripts, forms, guessed logos, prices, fake clients, endorsements or guaranteed outcomes. Do not claim Moho access or paid client work. Return a real complete HTML artifact, not a strategy or code explanation."
+      }
+    },
+    {
+      "id": "rovor-client-project-scope-agreement-20261229",
+      "title": "Create a client-ready editable project scope and delivery agreement worksheet",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Gus",
+      "branch": "fix/rovor-autonomous-work-discovery-20261229",
+      "scopes": [
+        "subsystem:client-project-scope-agreement"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-29T05:54:00Z",
+      "next_update": "After a verified editable file and independent review.",
+      "next_action": "Produce the actual private editable deliverable; do not publish.",
+      "acceptance": "Actual complete safe HTML file in the active project, with exact free receipt and independent quality review. No invented approvals or customer claims.",
+      "evidence": [],
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Gus",
+        "kind": "plan",
+        "prompt": "Build a complete editable responsive standalone HTML working template for the scope agreement and delivery commitment after the separate quote workbook. Include blank client/project identifiers, objective, in-scope and out-of-scope deliverables, dependencies, delivery milestones, agreed revision/change-control process, client-provided assets and rights, acceptance criteria, and a clearly unapproved acceptance/sign-off section. Use accessible headings, editable placeholders, print-friendly layout and no sample clients, rates, dates, signatures, terms pretending to be legal advice, forms, scripts, external resources, publication or outreach. It is a blank working copy, not a signed agreement. Deliver a real usable HTML artifact."
+      }
+    },
+    {
+      "id": "rovor-original-brand-social-vector-study-20261229",
+      "title": "Produce an original editable editorial social poster artwork",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Saul",
+      "branch": "fix/rovor-autonomous-work-discovery-20261229",
+      "scopes": [
+        "subsystem:original-editorial-social-poster"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-29T05:54:00Z",
+      "next_update": "After a verified editable file and independent review.",
+      "next_action": "Produce the actual private editable deliverable; do not publish.",
+      "acceptance": "Actual complete safe SVG file in the active project, with exact free receipt and independent quality review. No invented approvals or customer claims.",
+      "evidence": [],
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Saul",
+        "kind": "plan",
+        "prompt": "Create an actual original 4:5 editorial social artwork study for ROVOR's visual production portfolio in editable SVG. Compose a distinctly original asymmetric sculptural design using layered ivory paper planes, deep petrol shadow, controlled warm metallic accents, bold editorial negative space and clear hierarchy. This is a visual concept only, not a copied advertisement. Use simple truthful text such as ORIGINAL STUDIO STUDY, with a dedicated reserved space for the real logo rather than drawing or substituting any logo. It must look intentionally composed and premium, not generic logo wallpaper. Make a complete safe standalone SVG with a viewBox, basic vector shapes, restrained text and no scripts, foreignObject, external links, embedded images, animation, third-party logos or client claims. Output the actual SVG artifact, not raw code in a separate explanation."
+      }
+    },
+    {
+      "id": "ask-provider-audience-20261229",
+      "title": "Distinguish chat and employee-only free routes in Ask ROVOR",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / ChatGPT provider audience 20261229",
+      "branch": "fix/ask-provider-audience-dec29",
+      "scopes": [
+        "dashboard/command-center/native-v8-9/chat-private-read-tools.mjs",
+        "tests/test_chat_provider_audience.mjs"
+      ],
+      "depends_on": [],
+      "next_action": "PR #1158 proposes the audience fix and 5 focused tests. Check review/CI and merge through normal protected workflow, then confirm rendered HUD. Existing operator brief suite fails the same two tests at unchanged main; do not claim deployment.",
+      "acceptance": "Workforce-only routes never inflate Ask chat availability; STOP, unknown and existing free-route evidence remain intact; tests pass.",
+      "updated_at": "2026-12-29T08:36:05.755Z",
+      "next_update": "After PR CI and release verification.",
+      "evidence": [
+        {
+          "commit": "aebfd92aef99ac688f14eb1088d8ddc982365725",
+          "platform": "Linux Node",
+          "check": "node --test tests/test_chat_provider_audience.mjs",
+          "result": "5 passed; existing operator brief suite 2 passed/2 failed identically on base and branch",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1158"
+        }
+      ]
+    },
+    {
+      "id": "ask-draft-bounded-autosave-20261229",
+      "title": "Protect long Ask ROVOR drafts during continuous mobile typing",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / ChatGPT acceleration session 20261229",
+      "branch": "fix/ask-bounded-draft-autosave-dec29",
+      "scopes": [
+        "dashboard/command-center/native-v8-9/chat-draft-store.mjs",
+        "tests/test_chat_continuity.mjs"
+      ],
+      "depends_on": [],
+      "next_action": "Review PR #1160, merge through existing checks if authorized, then verify mobile Safari lifecycle; do not claim production deployment yet.",
+      "acceptance": "Continuous typing checkpoints unsent text within a bounded interval; normal debounce and retry behavior remain; focused continuity tests pass.",
+      "updated_at": "2026-12-29T08:38:14.703Z",
+      "next_update": "PR #1160 CI and existing protected deployment readback.",
+      "links": [
+        "https://github.com/TeamRovor/rovor-video-engine/pull/1160"
+      ],
+      "evidence": [
+        {
+          "commit": "b5e7d97fcb36b57cab86f9692902454ada3d47db",
+          "platform": "Linux / Node v24.24.0",
+          "check": "node --test tests/test_chat_continuity.mjs; node --check dashboard/command-center/native-v8-9/chat-draft-store.mjs",
+          "result": "4/4 focused tests passed; both new cases failed on the original implementation. Syntax passed. Not production verified.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1160"
+        }
+      ]
+    },
+    {
+      "id": "ask-rovor-relay-db-roundtrips-20261229",
+      "title": "Reduce Ask ROVOR hosted relay database round trips",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / ChatGPT relay acceleration 20261229",
+      "branch": "fix/ask-relay-roundtrips-dec29",
+      "scopes": [
+        "integrations/hud-cloud/hosted-chat-relay.mjs",
+        "tests/test_hud_hosted_chat.mjs"
+      ],
+      "depends_on": [],
+      "next_action": "Review PR #1161 and existing required checks; merge/deploy only through authorized production workflow; verify authenticated live chat latency/readiness afterward.",
+      "acceptance": "Readiness and demand require fewer sequential D1 operations, preserve STOP and exact route admission, and pass focused hosted chat checks.",
+      "updated_at": "2026-12-29T08:41:42.129Z",
+      "next_update": "PR #1161 checks and protected readback; no claim of production improvement yet.",
+      "links": [
+        "https://github.com/TeamRovor/rovor-video-engine/pull/1161"
+      ],
+      "evidence": [
+        {
+          "commit": "a9b511067bbfcb82e7af7869b5f3fb925d24fa87",
+          "platform": "Linux / Node v24.24.0 + SQLite",
+          "check": "node --check integrations/hud-cloud/hosted-chat-relay.mjs; node --test tests/test_hud_hosted_chat.mjs; focused 2-case comparison against original",
+          "result": "56/56 full hosted-chat tests passed; both focused tests failed original (2 vs 1 idle, 3 vs 2 readiness) and passed patched. Production latency/deployment unverified.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1161"
+        }
+      ]
+    },
+    {
+      "id": "rovor-visual-source-starvation-20261229",
+      "title": "Keep eligible creative follow-through from being starved by consumed source",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / ChatGPT workforce acceleration 20261229",
+      "branch": "fix/rovor-visual-source-starvation-dec29",
+      "scopes": [
+        "integrations/hud-cloud/creative-study-opportunities.mjs",
+        "tests/test_visual_study_source_selection.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-29T08:48:31.492Z",
+      "next_update": "PR #1162 CI, protected release, then a new exact production assignment receipt.",
+      "next_action": "Review and deploy through the existing protected workflow, then verify a genuine newly admitted source; live execution unverified.",
+      "acceptance": "A newer exhausted or unreadable reviewed source cannot hide a valid older unconsumed source; exact free receipts, correction checks, source deduplication and STOP remain intact.",
+      "links": [
+        "https://github.com/TeamRovor/rovor-video-engine/pull/1162"
+      ],
+      "evidence": [
+        {
+          "commit": "09d4a3b87b96e05fed5fee8de3085e463d683611",
+          "platform": "Linux / Node v24.24.0",
+          "check": "node --test tests/test_visual_study_source_selection.mjs; node --check integrations/hud-cloud/creative-study-opportunities.mjs",
+          "result": "2/2 focused tests passed, syntax check passed; live dispatch unverified.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1162"
+        }
+      ]
+    },
+    {
+      "id": "rovor-gale-portable-texture-bundle-preflight-20261229",
+      "title": "Create the offline texture-bundle validator for future Blender jobs",
+      "priority": 1,
+      "status": "done",
+      "owner": "ROVOR / Gale",
+      "branch": "fix/rovor-visual-source-starvation-dec29",
+      "scopes": [
+        "subsystem:creative-blender-texture-package-validator"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-29T11:36:11.688894Z",
+      "next_update": "Protected repository source and Windows/Linux fixture tests verified; actual app integration remains separate.",
+      "next_action": "Use tools/texture_bundle_preflight.py only for authorized offline handoff preparation; retain actual app connection as separate work.",
+      "acceptance": "Exact complete proposed Python source and self-test cases saved for independent review; no native or host execution claimed.",
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Gale",
+        "kind": "code_review",
+        "prompt": "Produce the actual complete reusable Python 3 standard-library source for an offline texture-bundle preflight command, without importing or operating Blender. The input is a user-selected directory and JSON manifest with a files list containing relative path, byte size and SHA-256, plus an optional required flag. Validate a bounded manifest, reject absolute paths, traversal and symlinks, verify file sizes and SHA-256 by streaming, and report missing optional vs missing required files, mismatches and a clear JSON verdict/exit code. Read only; no extraction, copying, network, subprocess, editing or installation. Include reproducible temporary-directory self-test cases for valid, missing, mismatched and traversal input; do not claim tests were run. Keep the complete code under 100 lines and return source, not a plan. This is a portable input-quality gate, not a claim that Blender is connected. No private project data."
+      },
+      "evidence": [
+        {
+          "commit": "9b11c3ab8273f964f73df7541fe36c4ab2caa685",
+          "platform": "Protected GitHub Actions Linux and Windows",
+          "check": "Deterministic engineering recovery of tools/texture_bundle_preflight.py and tests/test_creative_handoff_preflight.py",
+          "result": "Complete 99-line read-only texture validator checks bounded manifest, exact streamed SHA-256, size, required/optional files and unsafe paths. Synthetic fixtures pass; no Blender access. Original workforce inference failed without a saved source; recovered source was implemented and tested deterministically by Dot, not attributed to an AI employee receipt.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52511433642"
+        }
+      ]
+    },
+    {
+      "id": "rovor-jesse-frame-marker-converter-20261229",
+      "title": "Create the portable frame marker converter for Moho handoffs",
+      "priority": 1,
+      "status": "done",
+      "owner": "ROVOR / Jesse",
+      "branch": "fix/rovor-visual-source-starvation-dec29",
+      "scopes": [
+        "subsystem:creative-moho-frame-marker-converter"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-29T11:36:11.688894Z",
+      "next_update": "Protected repository source and Windows/Linux fixture tests verified; actual app integration remains separate.",
+      "next_action": "Use tools/frame_marker_converter.py only for authorized offline handoff preparation; retain actual app connection as separate work.",
+      "acceptance": "Exact complete proposed Python source and self-test cases saved for independent review; no Moho connection, speech alignment, or host execution claimed.",
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Jesse",
+        "kind": "code_review",
+        "prompt": "Produce actual complete reusable Python 3 standard-library source for a read-only timing preflight that converts an explicitly supplied CSV with marker_name,start_ms,end_ms into a new CSV written to stdout, using 60 fps as default and an explicit fps command option. Validate headers, safe numeric nonnegative integer milliseconds, positive durations, sorted boundaries, safe label lengths, bounded input size; flag accidental overlap or intervals lost to frame quantization. Clearly define half-open frame intervals using integer arithmetic, no floating-point drift, preserve original milliseconds and identify problems instead of fabricating timings. Include reproducible self-test cases for exact boundary, subframe duration, malformed rows and overlap; do not claim tests ran. Output complete source under 100 lines, not planning prose. Do not operate Moho, edit rigs, invent phoneme positions, open assets, install software or touch network. This is generic marker exchange preparation, not a replacement for ROVOR's established phoneme engine."
+      },
+      "evidence": [
+        {
+          "commit": "9b11c3ab8273f964f73df7541fe36c4ab2caa685",
+          "platform": "Protected GitHub Actions Linux and Windows",
+          "check": "Deterministic engineering recovery of tools/frame_marker_converter.py and tests/test_creative_handoff_preflight.py",
+          "result": "Complete 66-line rational frame-marker converter preserves original milliseconds and flags overlap/quantized-empty intervals. Synthetic fixtures pass; no Moho or speech alignment access. Original workforce inference failed without a saved source; recovered source was implemented and tested deterministically by Dot, not attributed to an AI employee receipt.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52511433642"
+        }
+      ]
+    },
+    {
+      "id": "rovor-client-media-handoff-crosswalk-20261229",
+      "title": "Create the client media asset-to-delivery reconciliation crosswalk",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / hosted client delivery",
+      "branch": "fix/walter-client-handoff-dependency-20261229",
+      "scopes": [
+        "subsystem:client-media-handoff-crosswalk"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-29T14:27:00Z",
+      "next_update": "After exact verified private artifact receipt and independent quality review.",
+      "next_action": "Use the existing verified asset manifest and video export quality-control worksheet to make a directly usable private client handoff crosswalk. No private client assets are available yet.",
+      "acceptance": "One editable CSV with six distinct source-to-delivery mappings and concrete verification checks, all actual file, version, inspection, evidence and status fields blank or Pending. Exact verified manifest and export QC predecessors in current Client Delivery Operations revision. Do not repeat either predecessor, claim actual client asset access, inspect, approve, publish or contact anyone.",
+      "evidence": [],
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Gus",
+        "kind": "plan",
+        "prompt": "Create the exact client handoff crosswalk CSV, not another manifest or QC sheet. Columns: asset_role,required_input,verification_check,delivery_role,received_file,version,observed_result,evidence,status. Exactly six roles: Source footage; Audio; Brand artwork; Caption file; Master video export; Social cut. Each needs a specific input, check against approved brief, and distinct delivery role. Check footage playback/rights; audio clarity/rights; artwork approved brand/rights; captions spelling/sync; master agreed format/full playback; social approved variant/captions. Leave received_file,version,observed_result,evidence empty; status Pending. No real client details, filenames, fixed specs, approvals or publication. Return complete usable file.\nTransport: verified_csv_source_v1"
+      }
     }
   ]
 }

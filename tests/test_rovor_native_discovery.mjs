@@ -234,3 +234,28 @@ test('idle replenishment cannot jump ahead of a saved explicit request',async()=
  sqlite.exec("UPDATE hud_pending_typed_work SET state='expired'");
  assert.equal((await nativeDiscoveryTick(env,NOW+3,upstream(calls))).state,'hosted_assignment_queued');
 });
+
+test('hosted discovery continues after six already attempted drafts on the same UTC day',async()=>{
+ const {env,sqlite}=setup();arm(sqlite);enableHostedIdle(sqlite);
+ const insert=sqlite.prepare("INSERT INTO hud_auto_discovery_inbox(id,discovery_key,day_id,created_at,content,priority,state) VALUES(?,?,?,?,?,?,'pending_review')");
+ for(let i=1;i<=6;i++){
+  const key='issue-'+i;insert.run(crypto.randomUUID(),key,Math.floor(NOW/86400000),NOW-1000,'Prior verified discovery',50);
+  sqlite.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review) VALUES(?,?,'Mike','code_review','Previous investigation','Already attempted',?,'v2',?,'failed','not_recorded')").run('prior-'+i,'cloud-discovery-'+key,'a'.repeat(40),NOW-1000);
+ }
+ const result=await nativeDiscoveryTick(env,NOW,upstream([]));assert.equal(result.state,'owner_review_draft_queued');assert.equal(result.assignment_queued,true);
+ assert.equal(sqlite.prepare('SELECT count(*) n FROM hud_auto_discovery_inbox').get().n,7);
+ assert.equal(sqlite.prepare("SELECT task_id FROM hud_cloud_workforce_jobs WHERE state='queued'").get().task_id,'cloud-discovery-run-123456');
+});
+
+test('explicit keep-working request promotes genuine repository evidence before cron and reports actual non-project queue',async()=>{
+ const {requestBusinessWork}=await import('../integrations/hud-cloud/business-autonomy.mjs');
+ const {env,sqlite}=setup();arm(sqlite);enableHostedIdle(sqlite);
+ sqlite.prepare("INSERT INTO hud_native_discovery_clock(id,started_at,finished_at,result_state) VALUES(1,?,?,'no_new_evidence_backed_work')").run(NOW,NOW);
+ sqlite.prepare("INSERT INTO hud_auto_discovery_inbox(id,discovery_key,day_id,created_at,content,priority,state) VALUES(?,?,?,?,?,?,'pending_review')").run(crypto.randomUUID(),'issue-942',Math.floor(NOW/86400000),NOW,'[ROVOR-DISCOVERY:issue-942] Real open public issue',90);
+ const body={confirm:'continue_public_business_work_v1'};
+ const first=await requestBusinessWork(env,body,NOW+1);
+ assert.equal(first.status,200,JSON.stringify(first.body));assert.equal(first.body.state,'queued');assert.equal(first.body.native_discovery_state,'hosted_assignment_queued');assert.equal(first.body.active_jobs,1);assert.equal(first.body.queued_project_jobs,0);assert.equal(first.body.work_counts.queued,1);assert.equal(first.body.inference_started,false);
+ assert.equal(sqlite.prepare("SELECT task_id FROM hud_cloud_workforce_jobs WHERE state='queued'").get().task_id,'cloud-discovery-issue-942');
+ assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_claims').get().n,0);
+ const again=await requestBusinessWork(env,body,NOW+2);assert.equal(again.body.state,'already_working');assert.equal(again.body.active_jobs,1);
+});

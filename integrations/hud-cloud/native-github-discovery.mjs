@@ -3,9 +3,9 @@
 import {githubAppConfigured,mintGithubReadToken,readGithubDiscovery,readGithubReviewEvidence} from './github-app.mjs';
 import {currentDiscoveryCandidates} from './discovery-candidates.mjs';
 import {recordRepoCatchup} from './repo-catchup.mjs';
-import {submitDiscovery,discoveryStatus,DAILY_AUTOMATED_LIMIT} from './discovery-inbox.mjs';
+import {submitDiscovery,discoveryStatus,DAILY_AUTOMATED_LIMIT,HOSTED_PENDING_DISCOVERY_LIMIT} from './discovery-inbox.mjs';
 import {bootstrapMode} from './hosted-bootstrap.mjs';
-import {freshDiscovery,refillDiscovery,HOSTED_BACKGROUND_DAILY} from './approved-workforce.mjs';
+import {freshDiscovery,refillDiscovery,HOSTED_BACKGROUND_DAILY,HOSTED_PROVIDER_LIMITED} from './approved-workforce.mjs';
 const HOUR=3600000,IDLE_SCAN=15*60000,DAY=86400000;
 // A connected, genuinely empty hosted queue should not wait an hour to find
 // a new approved task. Polling is read-only; discovery and attempt caps remain.
@@ -44,8 +44,11 @@ export async function nativeDiscoveryTick(env,now=Date.now(),send=fetch){
  if(await stopped(db,now))return {state:'stopped'};
  const record=await discoveryStatus(db,now);
  if(record.status!==200)throw Error('discovery_store_unavailable');
- // The cap restricts new drafts, not an authorized hourly read-only proof.
- const draftBudgetReached=record.body.submitted_today>=DAILY_AUTOMATED_LIMIT;
+ // Hosted provider-governed work replenishes a bounded unattempted queue
+ // instead of retiring discovery after six historical drafts that day.
+ const hostedPending=HOSTED_PROVIDER_LIMITED&&await bootstrapMode(db);
+ const draftBudgetReached=hostedPending?record.body.fresh_unattempted>=HOSTED_PENDING_DISCOVERY_LIMIT:record.body.submitted_today>=DAILY_AUTOMATED_LIMIT;
+ const full=hostedPending?'pending_draft_queue_full':'daily_draft_budget_reached';
  // The existing immutable inbox can feed the actual queue immediately, even
  // if the GitHub metadata clock is not due. This never authorizes inference.
  if(await promoteHostedDiscovery(db,now))return {state:'hosted_assignment_queued',discovery_key:null,assignment_queued:true};
@@ -68,12 +71,12 @@ export async function nativeDiscoveryTick(env,now=Date.now(),send=fetch){
     if(await stopped(db,Math.max(now,Date.now())))return null;
     return readGithubReviewEvidence(token,key,send,now);
    })).slice(0,6);
-   state=draftBudgetReached?'daily_draft_budget_reached':'no_new_evidence_backed_work';
+   state=draftBudgetReached?full:'no_new_evidence_backed_work';
    for(const pick of picks){
     if(await stopped(db,Math.max(now,Date.now()))){state='stopped';break;}
-    const result=await submitDiscovery(db,pick,now);
+    const result=await submitDiscovery(db,pick,now,undefined,hostedPending);
     if(result.status===409)continue;
-    if(result.status===429){state='daily_draft_budget_reached';break;}
+    if(result.status===429){state=full;break;}
     if(result.status!==202){state='discovery_store_unavailable';break;}
     key=pick.key;state='owner_review_draft_queued';
     // Use the same production D1 queue and existing claim gate. A fresh

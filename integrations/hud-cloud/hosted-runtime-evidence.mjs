@@ -1,3 +1,4 @@
+import {supervisorReviewProofSql,supervisorQualityFindingSql} from './supervisor-policy.mjs';
 // Accept only a numeric fixed-shape sample from the authenticated companion.
 // Store one latest row and never elevate telemetry into job/route admission.
 const keys=['version','rss_bytes','heap_used_bytes','uptime_seconds','cpu_millicores','cpu_interval_ms','cgroup_memory_bytes','cgroup_limit_bytes'];
@@ -25,4 +26,49 @@ export async function readHostedRuntime(db,now){
  if(!row||!number(row.observed_at,now,1)||now-row.observed_at>180000)return null;
  const clean=validHostedRuntime(JSON.parse(row.sample));
  return clean?{source,observed_at:row.observed_at,...clean}:null;
+}
+
+// A read-only observation of the actual hosted worker and scheduler. Missing
+// contact minutes are never synthesized; independent approvals are distinct
+// from model receipts and from final proof of uninterrupted productivity.
+export async function readWorkerContinuity(db,now=Date.now()){
+ if(!number(now,Number.MAX_SAFE_INTEGER,1))return {status:400,body:{error:'invalid_continuity_time'}};
+ try{
+  const first=await db.prepare('SELECT MIN(observed_at) AS first FROM hud_hosted_worker_heartbeat_minutes').first();
+  if(!number(first?.first,now,1))return {status:503,body:{error:'continuity_not_yet_observed'}};
+  const start=Math.max(now-86400000,first.first);
+  const [heartbeat,ticks,work,quality,control]=await Promise.all([
+   db.prepare('SELECT observed_at FROM hud_hosted_worker_heartbeat_minutes WHERE observed_at BETWEEN ? AND ? ORDER BY observed_at LIMIT 1441').bind(start,now).all(),
+   db.prepare('SELECT started_at,result_state,http_status FROM hud_cloud_workforce_native_ticks WHERE started_at BETWEEN ? AND ? ORDER BY started_at LIMIT 2000').bind(start,now).all(),
+   db.prepare(`SELECT COUNT(DISTINCT u.job_id) AS free_receipts,MAX(u.recorded_at) AS last_free_receipt_at FROM hud_hosted_workforce_usage u
+     JOIN hud_cloud_workforce_jobs j ON j.id=u.job_id AND j.output_sha256=u.output_sha256 AND j.actual_model=u.actual_model AND j.finished_at=u.recorded_at
+     JOIN hud_hosted_workforce_claims k ON k.job_id=u.job_id AND k.provider=u.provider AND k.route=u.requested_model AND k.actual_model=u.actual_model AND k.authorized_at BETWEEN 1 AND u.recorded_at
+     WHERE u.recorded_at BETWEEN ? AND ? AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0`).bind(start,now).first(),
+   db.prepare(`SELECT SUM(CASE WHEN w.error_code='walter_accepted' AND NOT ${supervisorQualityFindingSql('sr')} THEN 1 ELSE 0 END) AS accepted,
+     SUM(CASE WHEN w.error_code='walter_escalated' OR ${supervisorQualityFindingSql('sr')} THEN 1 ELSE 0 END) AS revisions,
+     MAX(CASE WHEN w.error_code='walter_accepted' AND NOT ${supervisorQualityFindingSql('sr')} THEN w.finished_at END) AS last_independent_approval_at
+     FROM hud_supervisor_reviews sr JOIN hud_cloud_workforce_jobs w ON w.id=sr.reviewer_id
+     WHERE w.finished_at BETWEEN ? AND ? AND ${supervisorReviewProofSql('sr')}`).bind(start,now).first(),
+   db.prepare(`SELECT (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1) AS enabled,
+     (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='queued') AS queued,
+     (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='running') AS running,
+     (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='uncertain') AS uncertain`).first()
+  ]);
+  const contacts=(heartbeat.results||[]).map(r=>r.observed_at),checks=(ticks.results||[]).map(r=>r.started_at);
+  if(!contacts.length||contacts.length>1441||checks.length>2000||![...contacts,...checks].every(x=>number(x,now,start)))throw Error('continuity_unverified');
+  const gap=xs=>{let prev=start,max=0;for(const x of xs){max=Math.max(max,x-prev);prev=x;}return Math.max(max,now-prev);};
+  const last=contacts.at(-1),workerGap=gap(contacts),schedulerGap=gap(checks);
+  const stopped=(ticks.results||[]).filter(r=>r.result_state==='stopped').length;
+  const unhealthy=(ticks.results||[]).filter(r=>r.http_status>=500||r.result_state==='runtime_or_store_unavailable').length;
+  const duration=now-start,enabled=control?.enabled===1;
+  if(![work?.free_receipts,quality?.accepted??0,quality?.revisions??0,control?.queued,control?.running,control?.uncertain].every(x=>number(x,Number.MAX_SAFE_INTEGER)))throw Error('continuity_unverified');
+  const lastFree=work.last_free_receipt_at??null,lastApproval=quality?.last_independent_approval_at??null;
+  if((work.free_receipts>0?!number(lastFree,now,start):lastFree!==null)||(quality?.accepted>0?!number(lastApproval,now,start):lastApproval!==null))throw Error('continuity_unverified');
+  return {status:200,body:{source:'private_worker_continuity',observed_at:now,tracking_started_at:first.first,window_started_at:start,tracked_ms:duration,
+   observed_minutes:contacts.length,last_contact_at:last,worker_online:now-last<=120000,largest_worker_gap_ms:workerGap,
+   scheduler_checks:checks.length,largest_scheduler_gap_ms:schedulerGap,stopped_checks:stopped,unhealthy_checks:unhealthy,
+   verified_24h_contact:enabled&&now-last<=120000&&duration>=86400000&&workerGap<=180000&&schedulerGap<=600000&&stopped===0&&unhealthy===0,
+   free_receipts:work.free_receipts,last_free_receipt_at:lastFree,independent_approvals:quality.accepted??0,last_independent_approval_at:lastApproval,independent_revisions:quality.revisions??0,
+   enabled,queued:control.queued,running:control.running,uncertain:control.uncertain,mac_required:false}};
+ }catch{return {status:503,body:{error:'continuity_unverified'}};}
 }

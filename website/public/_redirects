@@ -1,0 +1,2 @@
+# The employee hostname is served directly by the authorized VPS.
+# Do not restore the retired employee proxy in the public Netlify site.

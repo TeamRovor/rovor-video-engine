@@ -77,7 +77,7 @@ test('private VPS worker can prove, admit one exact candidate, then prove actual
  const f=setup();f.env.ROVOR_BAZAARLINK_KEY_MARKER_SHA256=hash;
  const cfg=readConfig({ROVOR_AUTO_BOOTSTRAP:'1',WORKER_CONSOLE_SECRET:'d'.repeat(64),WORKER_CONSOLE_ORIGIN:'https://omni.rovordigital.com',OMNIROUTE_MANAGEMENT_PASSWORD:'p'.repeat(64),ALLOWED_ROUTES:'policy',ROVOR_WORKER_INSTANCE_ID:'fixture-vps',ROVOR_BAZAARLINK_FREE_ENABLED:'1',ROVOR_BAZAARLINK_API_KEY:raw,ROVOR_BAZAARLINK_KEY_LABEL:'fixture-free',ROVOR_BAZAARLINK_CONNECTION_ID:cid,ROVOR_BAZAARLINK_KEY_MARKER_SHA256:hash});
  assert(cfg.bazaar);
- let now=NOW,funded=false,inferences=0,accountReads=0,actualReceipts=0,models=[],connections=[],logs=[];
+ let now=NOW,funded=false,unexpectedUpstream=false,inferences=0,accountReads=0,actualReceipts=0,models=[],connections=[],logs=[];
  const key='k'.repeat(48),id='fixture-restricted-key';
  const nativeConn={id:cid,provider:BAZAAR_PROVIDER,authType:'apikey',isActive:true,apiKey:nativeMask,providerSpecificData:{customHeaders:{'X-Free-Fallback':'false'}}};
  const nativeModels={models:[{id:BAZAAR_MODEL,isFree:true,isHidden:false,upstreamHeaders:{'X-Free-Fallback':'false'}}],modelCompatOverrides:[]};
@@ -88,7 +88,7 @@ test('private VPS worker can prove, admit one exact candidate, then prove actual
    assert.equal(o.headers.Authorization,'Bearer '+raw);
    if(path.endsWith('/credits')){accountReads++;return Response.json({data:{total_credits:funded?1:0,total_usage:0}});}
    if(path.endsWith('/key'))return Response.json({data:{label:'fixture-free',is_free_tier:true,is_management_key:false,is_provisioning_key:false,limit:0.01,limit_remaining:0.01,limit_reset:'monthly',usage:0,usage_daily:0,usage_weekly:0,usage_monthly:0,requests_daily:0}});
-   if(path.endsWith('/generation')){actualReceipts++;assert.equal(new URL(url).searchParams.get('id'),'fixture-generation');return Response.json({data:{id:'fixture-generation',provider:BAZAAR_PROVIDER,model:BAZAAR_MODEL,created_at:new Date(now).toISOString(),status:200,usage:{prompt_tokens:7,completion_tokens:5,cost:0},cost_breakdown:{total:0}}});}
+   if(path.endsWith('/generation')){actualReceipts++;assert.equal(new URL(url).searchParams.get('id'),'fixture-generation');return Response.json({data:{id:'fixture-generation',provider:unexpectedUpstream?'Unverified upstream':BAZAAR_PROVIDER,model:BAZAAR_MODEL,created_at:new Date(now).toISOString(),status:200,usage:{prompt_tokens:7,completion_tokens:5,cost:0},cost_breakdown:{total:0}}});}
    throw Error('unknown provider path');
   }
   if(url.includes('/api/hud/hosted-worker/')){
@@ -132,8 +132,16 @@ test('private VPS worker can prove, admit one exact candidate, then prove actual
  assert.equal(receipt.provider,BAZAAR_PROVIDER);assert.equal(receipt.cost_usd,0);assert.equal(receipt.tokens_input,7);assert.equal(receipt.tokens_output,5);
  const direct=f.sqlite.prepare('SELECT * FROM hud_hosted_bazaarlink_receipts').get();assert.equal(direct.kind,'employee');assert.equal(direct.job_id,'gc-bazaar-first');assert.equal(direct.cost_usd,0);assert.equal(direct.tokens_output,5);assert.equal(direct.receipt_sha256.length,64);assert(!JSON.stringify(direct).includes('fixture-generation'));
  assert(!JSON.stringify(logs).includes(raw));assert(!JSON.stringify(logs).includes(nativeMask));
- funded=true;insert('gc-bazaar-funding-changed');
- const outcome=await w.runOnce();assert.equal(outcome.state,'employee_not_authorized');assert.equal(inferences,1);
+ unexpectedUpstream=true;now+=1000;insert('gc-bazaar-receipt-identity-changed');
+ await w.runOnce();assert.equal(inferences,2);assert.equal(actualReceipts,2);
+ assert.equal(f.sqlite.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get('gc-bazaar-receipt-identity-changed').state,'failed');
+ assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage WHERE job_id=?').get('gc-bazaar-receipt-identity-changed').n,0);
+ assert(logs.some(x=>x.event==='provider_receipt_cooldown'&&x.provider===BAZAAR_PROVIDER));
+ insert('gc-bazaar-funding-changed');now+=60000;await w.runOnce();
+ assert.equal(inferences,2,'mismatched upstream must not burn a further request during the safety cooldown');
+ assert.equal(f.sqlite.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get('gc-bazaar-funding-changed').state,'queued');
+ unexpectedUpstream=false;funded=true;now+=30*60000;const beforeFundedRead=accountReads;
+ const outcome=await w.runOnce();assert(['idle','employee_not_authorized'].includes(outcome.state));assert.equal(inferences,2);assert(accountReads>beforeFundedRead,'account is rechecked before restoring route eligibility');
  assert.deepEqual(await bazaarPolicy(f.env,now),[]);
 });
 
