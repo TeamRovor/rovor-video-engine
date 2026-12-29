@@ -40,3 +40,42 @@ test('long typing avoids repeated height resets, still shrinks and resizes',()=>
  measured=44;input.value='';input.dispatchEvent(new Event('input'));frame();
  assert.equal(reads,3);assert.equal(log.scrollTop,80);close();
 });
+
+
+test('continuous typing checkpoints drafts without waiting for a pause',()=>{
+ let now=0,next=0,raw='[]',writes=0;
+ const timers=new Map();
+ const setTimer=(fn,delay)=>{const id=++next;timers.set(id,{fn,at:now+delay});return id;};
+ const clearTimer=id=>timers.delete(id);
+ function advance(ms){
+  const end=now+ms;
+  for(;;){
+   const entry=[...timers].sort((a,b)=>a[1].at-b[1].at)[0];
+   if(!entry||entry[1].at>end)break;
+   now=entry[1].at;timers.delete(entry[0]);entry[1].fn();
+  }
+  now=end;
+ }
+ const store=createChatDraftStore({getItem:()=>raw,setItem:(_,v)=>{raw=v;writes++;}},{setTimer,clearTimer});
+ const id='a'.repeat(36),ids=[id];
+ for(let i=1;i<=20;i++){store.stage(id,'x'.repeat(i),ids);advance(100);}
+ assert.equal(JSON.parse(raw)[0][1],'x'.repeat(20));
+ assert.equal(writes,1);
+ store.stage(id,'final',ids);advance(599);assert.equal(writes,1);
+ advance(1);assert.equal(JSON.parse(raw)[0][1],'final');assert.equal(writes,2);
+ advance(2000);assert.equal(writes,2);
+ store.stage(id,'password: abcdefghijklmnop',ids);advance(600);
+ assert.deepEqual(JSON.parse(raw),[]);assert.equal(store.get(id),'password: abcdefghijklmnop');
+ assert.equal(timers.size,0);
+});
+
+test('manual draft flush cancels both scheduled checkpoints',()=>{
+ const timers=new Map();let serial=0,writes=0,raw='[]';
+ const store=createChatDraftStore({getItem:()=>raw,setItem:(_,v)=>{raw=v;writes++;}},{
+  setTimer:fn=>{timers.set(++serial,fn);return serial;},clearTimer:id=>timers.delete(id)
+ });
+ const id='b'.repeat(36);store.stage(id,'first',[id]);assert.equal(timers.size,2);
+ assert.equal(store.flush(),true);assert.equal(timers.size,0);assert.equal(writes,1);
+ store.stage(id,'second',[id]);assert.equal(timers.size,2);
+ store.flush();assert.equal(timers.size,0);assert.equal(JSON.parse(raw)[0][1],'second');
+});
