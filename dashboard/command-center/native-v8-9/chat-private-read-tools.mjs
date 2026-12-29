@@ -2,7 +2,7 @@
 // provider credentials, new authority or arbitrary destinations. Isolated
 // from the large chat shell to keep its reviewed-source size bound intact.
 import * as quotaAtlas from './mission-atlas.mjs';
-import {validArtworkProvenance,artworkStatus,ownerTechnicalRecord} from './operator-workspace.mjs';
+import {artifactPage,validArtworkProvenance,artworkStatus,ownerTechnicalRecord} from './operator-workspace.mjs';
 import {workforceEvidence,ownerWorkforceNext} from './workforce-job-detail.mjs';
 const groundedTime=(v,now)=>Number.isSafeInteger(v)&&v>0&&v<=now+60000;
 const groundedRecent=(v,now,age=300000)=>groundedTime(v,now)&&now-v<=age;
@@ -395,12 +395,17 @@ export async function groundedFiles(data,intent={},now=Date.now(),fetcher=fetch,
  const employee=filePeople.includes(intent.employee)?intent.employee:null,query=employee||intent.query||null;
  if(data?.source!=='private_d1_artifact_index'||intent.videos&&data.view!=='ready'||!groundedRecent(data.observed_at,now,300000)||!Array.isArray(data.items)||data.items.length>24||
     (query&&(typeof query!=='string'||query.length>80||data.query!==query)))throw Error('files_snapshot_unavailable');
+ if(intent.ready&&!artifactPage(data,query||'',now,'ready'))throw Error('files_snapshot_invalid');
  const candidates=data.items.filter(f=>!employee||f?.employee===employee);
  if(candidates.some(f=>!fileId.test(f?.id||'')||!artHash.test(f.output_sha256||'')||!fileText(f.title)||!fileText(f.employee))||new Set(candidates.map(f=>f.id)).size!==candidates.length)throw Error('files_snapshot_invalid');
  const handoffs={Jesse:'Draft a reusable 2D animation rig and timing handoff',Gale:'Draft a reusable Blender scene and asset delivery manifest'};
  if(intent.handoff&&(!employee||!Object.hasOwn(handoffs,employee)))throw Error('invalid_handoff');
  const safe=candidates.filter(f=>!ownerTechnicalRecord(f)&&f.human_review!=='failed');
- const rows=intent.videos?safe.filter(f=>['blender_archive','terminal_archive'].includes(f.artifact_type)&&['Original Blender product motion clip','ROVOR brand motion clip'].includes(f.title)):intent.handoff?safe.filter(f=>f.title===handoffs[employee]):safe;
+ const motion=f=>f.artifact_type==='blender_archive'&&f.title==='Original Blender product motion clip'||
+  f.artifact_type==='terminal_archive'&&f.title==='ROVOR brand motion clip';
+ const play=f=>({label:f.title==='ROVOR brand motion clip'?'Play ROVOR logo animation':'Play product animation',href:'/api/hud/tools/terminal-preview/'+f.id+'/'+f.output_sha256});
+ const rows=intent.videos?safe.filter(f=>motion(f)&&(intent.query==='motion clip'||f.title.toLowerCase().endsWith(intent.query))):intent.handoff?safe.filter(f=>f.title===handoffs[employee]):safe;
+ if(intent.ready&&!rows.length)return {text:'No finished deliverables found. Drafts are under Files → All saved work.',links:[]};
  if(intent.handoff&&!rows.length)return {text:'No matching handoff from '+employee+' was found in the latest saved files. No file was validated.',links:[],unavailable:true};
  if(!rows.length)return {text:intent.videos?'No saved videos were found.':intent.query?'No saved deliverable matching “'+fileText(intent.query,80)+'” was found.':employee?'No saved deliverables for '+employee+' were returned by the private file index.':'No saved workforce deliverables were returned by the private file index.',links:[]};
  const recovered=f=>f.artifact_type==='recovered_csv'&&/^[a-f0-9]{32}$/.test(f.id)&&Number.isSafeInteger(f.bytes)&&f.bytes>=1&&f.bytes<=22000;
@@ -408,13 +413,18 @@ export async function groundedFiles(data,intent={},now=Date.now(),fetcher=fetch,
  const terminal=f=>['blender_archive','terminal_archive'].includes(f.artifact_type)&&/^[a-f0-9]{32}$/.test(f.id)&&Number.isSafeInteger(f.bytes)&&f.bytes>=22&&f.bytes<=(f.artifact_type==='blender_archive'?2097152:131072);
  const portfolio=f=>((f.artifact_type===undefined&&f.id==='gc-objective-2e6f5d222b6f0a7eb91a7dbb5f8b2a96d81c54d9')||(f.artifact_type==='portfolio_html'&&/^motion-edition-[a-f0-9]{32}$/.test(f.id)&&Number.isSafeInteger(f.bytes)&&f.bytes>=1000&&f.bytes<=6291456))&&f.portfolio_preview==='/api/hud/projects/website-preview/a8c81b20-2dd6-4cf6-a839-881339d22901/'+f.id+'/'+f.output_sha256;
  if(rows.some(f=>f.artifact_type!==undefined&&!pythonFile(f)&&!terminal(f)&&!recovered(f)&&!portfolio(f)||f.portfolio_preview!==undefined&&!portfolio(f)))throw Error('files_snapshot_invalid');
- const shown=rows.slice(0,5),reference={kind:'files',observed_at:data.observed_at,focused:intent.preview===true?0:null,items:shown.map(f=>({id:f.id,sha256:f.output_sha256,title:fileText(f.title)}))},links=shown.flatMap(f=>{
-  if(terminal(f)){const path=f.id+'/'+f.output_sha256;return [{label:ownerFileTitle(f)+' · Download',href:'/api/hud/tools/terminal-package/'+path},{label:'Open creative preview',href:'/api/hud/tools/terminal-preview/'+path}];}
+ if(intent.latest&&intent.videos){
+  if(rows.some(f=>!groundedTime(f.finished_at,now)||f.finished_at>data.observed_at))throw Error('files_snapshot_invalid');
+  rows.sort((a,b)=>b.finished_at-a.finished_at);
+ }
+ const shown=rows.slice(0,intent.latest?1:5),reference={kind:'files',observed_at:data.observed_at,focused:intent.preview===true?0:null,items:shown.map(f=>({id:f.id,sha256:f.output_sha256,title:fileText(f.title)}))},links=shown.flatMap(f=>{
+  if(terminal(f)){if(motion(f))return [{label:ownerFileTitle(f)+' · Download',href:'/api/hud/tools/terminal-package/'+f.id+'/'+f.output_sha256},play(f)];const path=f.id+'/'+f.output_sha256;return [{label:ownerFileTitle(f)+' · Download',href:'/api/hud/tools/terminal-package/'+path},{label:'Open creative preview',href:'/api/hud/tools/terminal-preview/'+path}];}
   if(portfolio(f))return [{label:ownerFileTitle(f)+' · Download',href:f.portfolio_preview+'?download=1'},{label:'Open private portfolio',href:f.portfolio_preview}];
   const href=recovered(f)?'/api/hud/tools/recovered-file/'+f.id+'/'+f.output_sha256:pythonFile(f)?'/api/hud/tools/python-file/'+f.id.slice(17)+'/'+f.output_sha256:'/api/hud/workforce/artifact/'+f.id+'/'+f.output_sha256;
   return [{label:ownerFileTitle(f),href},...(pythonFile(f)&&f.artifact_type==='html'?[{label:'Open private preview',href:href.replace('/python-file/','/python-preview/')}]:[])];
  });
- if(intent.videos)return {text:shown.length===1?'Your saved video is ready to play.':'Your saved videos are ready to play.',reference,links:shown.map(f=>({label:f.title==='ROVOR brand motion clip'?'Play ROVOR logo animation':'Play product animation',href:'/api/hud/tools/terminal-preview/'+f.id+'/'+f.output_sha256}))};
+ if(intent.videos)return {text:shown.length===1?'Your saved video is ready to play.':'Your saved videos are ready to play.',reference,links:shown.map(play)};
+ if(intent.ready)return {text:'Ready to open\n'+shown.map((f,i)=>(i+1)+'. '+ownerFileTitle(f)+' · '+fileText(f.employee)).join('\n')+(rows.length>shown.length||data.next?'\nSee Files → Results for more.':''),reference,links};
  const lines=[intent.exactFile?'Here is the original saved deliverable:':intent.query?'Saved deliverables matching “'+fileText(intent.query,80)+'”:':employee?'Latest saved deliverables from '+employee+':':'Latest saved workforce deliverables:'];
  for(const f of shown)lines.push('• '+ownerFileTitle(f)+' — '+fileText(f.employee)+(terminal(f)?(f.artifact_type==='blender_archive'?' · verified creative archive':' · verified project archive'):portfolio(f)?(f.artifact_type==='portfolio_html'?' · verified playable portfolio':' · private portfolio preview'):recovered(f)?' · validated recovered CSV (no AI call)':pythonFile(f)?' · verified editable file':['passed','failed','not_recorded'].includes(f.human_review)?' · '+({passed:'accepted result',failed:'not accepted',not_recorded:'saved result'})[f.human_review]:'')+'.');
  if(data.next)lines.push('More records are available in Files.');
@@ -570,6 +580,32 @@ function followWork(container,line,visible,read){
  show('inspecting','Checking saved work…');wake();
 }
 
+// Only export a whole, rectangular Markdown table. Never execute formulas,
+// guess missing cells or silently drop prose around a table.
+export function writtenExport(text){
+ const lines=text.trim().split(/\r?\n/);
+ if(lines.length<3||lines.length>500||lines.some(line=>!/^\s*\|.*\|\s*$/.test(line)||line.includes('\\|')))return null;
+ const rows=lines.map(line=>line.trim().slice(1,-1).split('|').map(cell=>cell.trim()));
+ const width=rows[0].length;
+ if(width<2||width>50||rows.some(row=>row.length!==width)||rows[0].some(cell=>!cell)||
+    rows[1].some(cell=>!/^:?-{3,}:?$/.test(cell)))return null;
+ rows.splice(1,1);
+ if(rows.some(row=>row.some(cell=>/^[=+@\-＝＋＠－]|[\x00-\x1f\u200b-\u200f\u202a-\u202e\u2060-\u206f]/u.test(cell))))return null;
+ return rows.map(row=>row.map(cell=>'"'+cell.replaceAll('"','""')+'"').join(',')).join('\r\n')+'\r\n';
+}
+
+// Structural evidence only. No claim that ordinary prose is complete.
+export function incompleteWrittenResult(text){
+ let fence=null;
+ for(const line of text.split(/\r?\n/)){
+  const match=/^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+  if(!match)continue;
+  if(!fence)fence=match[1];
+  else if(match[1][0]===fence[0]&&match[1].length>=fence.length&&!match[2].trim())fence=null;
+ }
+ return !!fence;
+}
+
 function addWrittenResult(container,r,result,render,jobLink){
  const doc=container.ownerDocument,body=doc.createElement('div'),copy=doc.createElement('button'),download=doc.createElement('button');
  body.className='rvc-message-body';body.style.whiteSpace='pre-wrap';body.style.overflowWrap='anywhere';
@@ -578,9 +614,9 @@ function addWrittenResult(container,r,result,render,jobLink){
  copy.textContent='Copy text';
  copy.onclick=async()=>{try{await navigator.clipboard.writeText(result.text);copy.textContent='Copied';}catch{copy.textContent='Copy unavailable';}};
  download.textContent='Download text';
- download.onclick=()=>{
-  const url=URL.createObjectURL(new Blob([result.text],{type:'text/plain;charset=utf-8'}));
-  const a=doc.createElement('a');a.href=url;a.download='ROVOR-'+r.employee+'-'+result.output_sha256.slice(0,10)+'.txt';
+ const save=(content,type,ext)=>{
+  const url=URL.createObjectURL(new Blob([content],{type:type+';charset=utf-8'}));
+  const a=doc.createElement('a');a.href=url;a.download='ROVOR-'+r.employee+'-'+result.output_sha256.slice(0,10)+'.'+ext;
   doc.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
  };
  const details=doc.createElement('details'),summary=doc.createElement('summary'),actions=doc.createElement('div');
@@ -591,6 +627,12 @@ function addWrittenResult(container,r,result,render,jobLink){
  actions.style.cssText='display:flex;gap:8px;flex-wrap:wrap;align-items:center';
  for(const b of [download,copy])b.style.cssText='min-height:44px;padding:0 16px;margin:0;font:550 14px system-ui;border-radius:14px;border:1px solid #b9dcff26';
  download.style.background='#a6daff';download.style.color='#082339';
+ download.onclick=()=>save(result.text,'text/plain','txt');
+ const csv=writtenExport(result.text);
+ if(csv){
+  const sheet=download.cloneNode(false);sheet.textContent='Download CSV';
+  sheet.onclick=()=>save(csv,'text/csv','csv');actions.append(sheet);
+ }
  actions.append(download,copy);
  container.append(body,actions,details);
 }
@@ -617,6 +659,9 @@ export function watchTypedWorkReceipt(id,container,statusLine,isVisible,fetcher=
   if(!container.isConnected)return true;
   if(!result){show('attention','Couldn’t verify the saved text. Download withheld.');return true;}
   if(result.human_review==='failed'){show('attention','This draft did not pass review.');return true;}
+  if(incompleteWrittenResult(result.text)){
+   show('attention','This draft has an unfinished code block. Check the assignment before using it.');return true;
+  }
   if(r.employee==='Mike'&&/(?:^|\n)\s*(?:diff --git |@@ |```(?:js|javascript|ts|typescript|python|css|html|json|bash|sh|sql|diff)\b)/i.test(result.text)){
    show('review','Technical proposal saved. No live change confirmed.');return true;
   }
@@ -681,7 +726,10 @@ export async function readGroundedWorkspace(intent,fetcher=fetch,now=null,provid
           // Validate against completion time, not the earlier request start.
           return groundedCapacity(u,d,intent,suppliedNow??Date.now(),undefined,a);
         }
-        if(kind==='files'){if(intent.file_reference)return await readReferencedFile(intent.file_reference,get,suppliedNow??Date.now(),fetcher);const path='/api/hud/workforce/artifacts'+(intent.employee||intent.query?'?q='+encodeURIComponent(intent.employee||intent.query)+(intent.videos?'&view=ready':''):''),data=await get(path);return await groundedFiles(data,intent,now,fetcher);}
+        if(kind==='files'){if(intent.file_reference)return await readReferencedFile(intent.file_reference,get,suppliedNow??Date.now(),fetcher);const query=intent.employee||intent.query;
+          const params=[query?'q='+encodeURIComponent(query):'',intent.videos||intent.ready?'view=ready':''].filter(Boolean);
+          const data=await get('/api/hud/workforce/artifacts'+(params.length?'?'+params.join('&'):''));
+          return await groundedFiles(data,intent,now,fetcher);}
         if(kind==='github'){const data=await get('/api/hud/workforce/repo-catchup');return groundedGithub(data,now);}
         if(kind==='artwork'){const data=await get('/api/hud/tools/artwork');return groundedArtwork(data,intent,suppliedNow??Date.now());}
       }catch{}
