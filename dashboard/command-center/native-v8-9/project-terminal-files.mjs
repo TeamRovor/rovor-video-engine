@@ -185,9 +185,9 @@ export function mountMotionGallery(doc,{load}){
  .rv-caption .rw-button{min-height:44px;justify-content:center;text-align:center}.rv-visual:focus-visible{outline:3px solid #b6ebff;outline-offset:-3px}
  @media(max-width:500px){.rv-gallery-grid{grid-template-columns:1fr;gap:12px}.rv-card{border-radius:17px}.rv-visual{aspect-ratio:1.6}.rv-caption{padding:12px}}`;
  root.append(style,heading,text,cards,status,retry);
- let saved=false,ctl=null;
+ let lastLoadedAt=0,ctl=null;
  async function refresh(force=false){
-  if(ctl||saved&&!force)return;ctl=new AbortController();const controller=ctl;
+  if(ctl||(!force&&lastLoadedAt&&Date.now()-lastLoadedAt<30000))return;ctl=new AbortController();const controller=ctl;
   const timer=doc.defaultView.setTimeout(()=>controller.abort(),10000);status.textContent='Loading videos…';retry.hidden=true;
   try{
    const model=await load(controller.signal);if(!model)throw Error('Video library unavailable');
@@ -201,8 +201,8 @@ export function mountMotionGallery(doc,{load}){
     const details=el('div','rv-caption'),name=el('strong','',f.title==='ROVOR brand motion clip'?'ROVOR logo animation':'Product animation'),meta=el('small','','Saved video · MP4'),play=el('a','rw-button rw-primary');play.href=f.previewHref;bindMotionPreview(play,f.title);
     details.append(name,meta,play);card.append(cover,details);rows.push(card);
    }
-   cards.replaceChildren(...rows);status.textContent=rows.length?'':'No saved videos yet.';saved=true;
-  }catch{status.textContent='Videos could not load. Refresh to try again.';retry.hidden=false;}
+   cards.replaceChildren(...rows);status.textContent=rows.length?'':'No saved videos yet.';lastLoadedAt=rows.length?Date.now():0;retry.hidden=rows.length>0;
+  }catch{lastLoadedAt=0;status.textContent=cards.childElementCount?'Could not refresh videos. Your previously loaded clips are still available.':'Videos could not load. Refresh to try again.';retry.hidden=false;}
   finally{doc.defaultView.clearTimeout(timer);if(ctl===controller)ctl=null;}
  }
  return {root,refresh};
