@@ -2,7 +2,7 @@ import {supervisorAdmissionSql,supervisorDispatchSql,supervisorIndependentSql,su
 import {attemptCount} from './attempt-budget.mjs';
 import {objectiveAdmissionSql,objectiveDispatchSql} from './objective-work.mjs';
 import {WEBSITE_QUALITY_REVIEW_IDS,websiteQualityReviewIdsSql,websiteQualityIndependentSql} from './website-copy-quality.mjs';
-import {NATIVE_PYTHON_JOB,NATIVE_PYTHON_FORMAT,PYTHON_IMAGE,parseNativePythonPrompt,parseNativePythonReceipt,nativePythonAdmissionSql,pythonExecutionIdleSql,isStaticNativePythonJob,nativePythonRouteAllowed,nativePythonReceiptRouteAllowed} from './native-python-tools.mjs';
+import {NATIVE_PYTHON_JOB,NATIVE_PYTHON_FORMAT,PYTHON_IMAGE,parseNativePythonPrompt,parseNativePythonReceipt,nativePythonAdmissionSql,pythonExecutionIdleSql,isStaticNativePythonJob,nativeStaticJobSql,nativePythonRouteAllowed,nativePythonReceiptRouteAllowed} from './native-python-tools.mjs';
 import {NATIVE_TERMINAL_JOB,NATIVE_TERMINAL_FORMAT,parseNativeTerminalPrompt,parseNativeTerminalReceipt,nativeTerminalAdmissionSql} from './native-terminal-tools.mjs';
 import {DIRECT_NATIVE_JOB,parseNativeDirectInitial,parseNativeDirectReceipt} from './native-direct-source.mjs';
 import {NATIVE_TOOL_JOB_ID,parseNativeToolCall} from './native-code-tools.mjs';
@@ -326,9 +326,33 @@ export async function recentInvalidTextReceiptRoutes(db,now){
   return invalid;
  }catch{return null;}
 }
+// A static HTML/SVG route should earn its preference from actual file
+// outcomes, not merely an enabled catalog. Keep the existing Cloudflare
+// default, but choose the other independently admitted exact route when the
+// default's latest comparable receipt or final sandbox correction failed.
+// No replay, cooldown, hard ban, provider activation or inference here.
+export async function preferStaticNativePythonRoute(db,job,routes,now){
+ const eligible=routes.filter(r=>nativePythonRouteAllowed(job,r)).sort((a,b)=>Number(b.route===CF_ROUTE)-Number(a.route===CF_ROUTE));
+ if(eligible.length<2||!Number.isSafeInteger(now))return eligible[0]??null;
+ const kind=parseNativePythonPrompt(job.prompt)?.artifact_type;if(!['html','svg'].includes(kind))return eligible[0];
+ try{
+  const {results=[]}=await db.prepare(`SELECT c.route,c.provider,c.actual_model,c.connection_id,COALESCE(x.finished_at,j.finished_at) at,
+   CASE WHEN j.state='failed' OR x.state='failed' THEN 1 ELSE 0 END failed
+   FROM hud_native_python_requests n JOIN hud_cloud_workforce_jobs j ON j.id=n.job_id AND ${nativeStaticJobSql('j')}
+   JOIN hud_hosted_workforce_claims c ON c.job_id=j.id AND c.authorized_at>0 AND c.authorized_at<=j.finished_at
+   LEFT JOIN hud_native_python_effective_attempts x ON x.id=n.id
+   LEFT JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.actual_model=j.actual_model AND u.recorded_at=j.finished_at AND u.requested_model=c.route AND u.provider=c.provider AND u.actual_model=c.actual_model AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0
+   WHERE n.artifact_type=? AND COALESCE(x.finished_at,j.finished_at) BETWEEN ? AND ?
+   AND ((j.state='failed' AND j.error_code='invalid_receipt' AND j.output IS NULL AND j.output_sha256 IS NULL AND x.id IS NULL AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage existing WHERE existing.job_id=j.id))
+    OR (j.state='needs_review' AND u.job_id IS NOT NULL AND (x.state='complete' OR x.state='failed' AND x.corrected=1 AND x.error_code IN ('sandbox_artifact_invalid','sandbox_source_rejected','sandbox_process_failed','sandbox_output_cap'))))
+   ORDER BY at DESC,failed DESC LIMIT 32`).bind(kind,now-3600000,now).all();
+  const recent=r=>results.find(x=>x.route===r.route&&x.provider===r.provider&&x.actual_model===r.actual_model&&x.connection_id===r.connection_id);
+  return eligible.find(r=>recent(r)?.failed!==1)??eligible[0];
+ }catch{return eligible[0];}
+}
 async function chooseVerifiedJobRoute(db,id,routes,now){
  const job=await db.prepare('SELECT id,employee,kind,task_id,prompt FROM hud_cloud_workforce_jobs WHERE id=?').bind(id).first();
- if(isStaticNativePythonJob(job))return routes.filter(r=>nativePythonRouteAllowed(job,r)).sort((a,b)=>Number(b.route===CF_ROUTE)-Number(a.route===CF_ROUTE))[0]??null;
+ if(isStaticNativePythonJob(job))return preferStaticNativePythonRoute(db,job,routes,now);
  if(NATIVE_PYTHON_JOB.test(job?.id||'')||NATIVE_TERMINAL_JOB.test(job?.id||'')||DIRECT_NATIVE_JOB.test(job?.id||'')||job?.id===NATIVE_TOOL_JOB_ID||job?.id?.startsWith('gc-patch-src-')&&job.prompt.includes('\"native_tool_call\":'))return routes.find(r=>r.route==='groq/openai/gpt-oss-20b')??null;
  if(job?.employee==='Mike'&&id.startsWith('gc-patch-src-'))routes=await preferPatchRoute(db,routes,now);
  let priorProvider=null;
