@@ -41,6 +41,39 @@ export function nativePythonResult(receipt,jobId){
   !/^[a-f0-9]{64}$/.test(sha||'')||receipt.artifact_url!==href||!Number.isSafeInteger(receipt.artifact_bytes)||receipt.artifact_bytes<1||receipt.artifact_bytes>22000)return {state:'uncertain'};
  return {state:'complete',href,bytes:receipt.artifact_bytes,artifactType:receipt.artifact_type};
 }
+// Presentation only: the exact title, provider, IDs and immutable receipts
+// remain in the private ledger and still gate every open/download action.
+export function ownerJobTitle(job){
+ const t=typeof job?.title==='string'?job.title:'';
+ if(/^wr-/.test(job?.id||''))return 'Internal quality review';
+ if(/^Investigate verified GitHub discovery run-\d+$/i.test(t)||['patch','code_review'].includes(job?.kind))return 'Engineering maintenance';
+ if(/^Walter: next operational file after /i.test(t))return 'Saved operational worksheet';
+ if(/^\s*[\[{<]|\b(?:sha256|traceback|stack trace)\b/i.test(t)||/\b[a-f0-9]{32,64}\b/i.test(t)||/\brun-\d{6,}\b/i.test(t))return 'Internal assignment';
+ return t||'Recorded assignment';
+}
+export function ownerJobState(label){
+ if(typeof label!=='string')return 'Status unavailable';
+ if(label.startsWith('Rate limited'))return 'Waiting for free capacity';
+ return ({'Historical plan · no decision':'Internal planning','Native tool stage · no owner decision':'File preparation recorded','Result receipt unavailable':'Result not verified','Saved result · not yet confirmed finished':'Draft saved','Skipped · outdated before inference':'No longer needed','Walter requires correction':'Needs correction','Quality check requires correction':'Needs correction','Outcome unknown':'Outcome unconfirmed'})[label]||label;
+}
+const roleSymbols={
+ Walter:'M12 3l8 4v6c0 4-4 7-8 8-4-1-8-4-8-8V7zM8 12l3 3 5-6',
+ Mike:'M4 5h16v14H4zM8 9l-3 3 3 3m8-6 3 3-3 3m-3-7-2 10',
+ Jane:'M4 5h16v14H4zM10 9l6 3-6 3zM4 8h2m-2 8h2m12-8h2m-2 8h2',
+ Jesse:'M4 19l3-6 7-7 4 4-7 7zM14 6l2-2 4 4-2 2M6 17l2 2',
+ Gale:'M12 3l8 5v8l-8 5-8-5V8zM12 12l8-4M12 12L4 8m8 4v9',
+ Gus:'M5 4h14v16H5zM8 8h8m-8 4h8m-8 4h5',
+ Saul:'M4 13l12-5v10L4 15zM16 8l4-3v16l-4-3M7 15l2 5',
+ Hank:'M5 5h14v15H5zM9 3h6v4H9zM8 13l3 3 5-6'
+};
+export function ownerRoleMark(doc,make,icon,name){
+ const mark=make(doc,'span','rw-role-avatar');mark.setAttribute('aria-hidden','true');mark.style.borderRadius='10px';
+ const glyph=icon(doc,roleSymbols[name]||'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8 12h8');glyph.style.width=glyph.style.height='19px';mark.append(glyph);return mark;
+}
+export function ownerJobOrder(a,b){
+ const rank=j=>j.category==='active'?0:!j.ownerTechnical&&j.saved?1:!j.ownerTechnical?2:3;
+ return rank(a)-rank(b)||b.at-a.at;
+}
 export function mountWorkforceJobInspector({doc,win,root,make,button,linked,readWorkforce,now,validateTimeline,isDestroyed,openResult}){
  const dialog=make(doc,'dialog','rw-job-inspector');dialog.setAttribute('aria-label','Recorded employee assignment');
  const title=make(doc,'h2','','Assignment status'),close=button(doc,'Close',()=>stop(),'rw-button'),header=make(doc,'header','rw-assign-head');header.append(title,close);
@@ -53,20 +86,16 @@ export function mountWorkforceJobInspector({doc,win,root,make,button,linked,read
  function paint(info){
   rows.replaceChildren();current=info?.job??null;result.hidden=!current||!(current.saved||current.queueCancellable);
   if(!info){state.textContent='Assignment status unconfirmed.';message.textContent='The recent record does not confirm this assignment.';return;}
-  state.textContent=info.job.employee+' · '+info.job.label;
+  state.textContent=info.job.employee+' · '+ownerJobState(info.job.label);
   const fields=Object.entries(info.times).map(([label,at])=>[label,showTime(at)]);
-  if(info.attempt){
-   fields.push(['Authorized route (not a confirmed response)',info.attempt.requested_route],
-     ['Authorized at',showTime(info.attempt.authorized_at)],['Lease', (info.attempt.lease_expired?'Expired · ':'Expires · ')+showTime(info.attempt.lease_expires_at)]);
-  }
-  if(info.rateLimited!==null&&info.rateLimited>0)fields.push(['Recorded rate-limit refusals',String(info.rateLimited)]);
-  if(info.reroutes!==null&&info.reroutes>0)fields.push(['Recorded reroutes',String(info.reroutes)]);
-  if(info.lastRefusal!==null)fields.push(['Last refusal',showTime(info.lastRefusal)]);
-  if(info.retry!==null)fields.push([info.retry>now()?'Recorded retry not before':'Recorded retry window passed',showTime(info.retry)]);
-  if(info.job.usage)fields.push(['Recorded provider',info.job.usage.provider+'/'+info.job.usage.model],['Recorded tokens',info.job.usage.input+' input / '+info.job.usage.output+' output']);
+  if(info.attempt)fields.push(['Request status',info.attempt.lease_expired?'Authorization ended · outcome unconfirmed':'Request authorized · waiting for a confirmed response']);
+  if(info.rateLimited!==null&&info.rateLimited>0)fields.push(['Free capacity','Provider limit reached']);
+  if(info.reroutes!==null&&info.reroutes>0)fields.push(['Recovery','Another eligible free route was tried']);
+  if(info.retry!==null)fields.push([info.retry>now()?'Next eligible retry':'Retry window passed',showTime(info.retry)]);
+  if(info.job.verifiedHosted)fields.push(['AI usage','Verified at $0']);
   for(const [label,value] of fields){const row=make(doc,'div','rw-tool-row');row.append(make(doc,'strong','',label),make(doc,'span','',value));rows.append(row);}
   result.textContent=info.job.queueCancellable&&!info.job.saved?'Open queue controls':'Open saved result';
-  message.textContent=info.job.label==='Outcome unknown'?'Recorded outcome is unconfirmed. The workforce handles internal recovery; no replay or result is assumed.':'Exact private ledger read '+showTime(info.observedAt)+'. No new job or inference started.';
+  message.textContent=info.job.label==='Outcome unknown'?'Recorded outcome is unconfirmed. The workforce handles internal recovery; no replay or result is assumed.':'Status verified '+showTime(info.observedAt)+'. No new work was started by this check.';
  }
  async function read(){
   if(!selected||!dialog.open||busy||typeof readWorkforce!=='function')return;
@@ -84,7 +113,7 @@ export function mountWorkforceJobInspector({doc,win,root,make,button,linked,read
     if(r.ok)proof=nativePythonResult(await r.json(),info.job.id);
    }catch{} // Keep the exact ledger visible even if its artifact read fails.
    if(!same())return;
-   const labels={submitted:'Waiting for the file tool',running:'File tool executing',failed:'File not produced',uncertain:'File outcome not confirmed',complete:'Verified editable '+(proof?.artifactType||'').toUpperCase()+' · '+(proof?.bytes||0)+' bytes'};
+   const labels={submitted:'Waiting for the file tool',running:'File tool executing',failed:'File not produced',uncertain:'File outcome not confirmed',complete:'Verified editable '+(proof?.artifactType||'').toUpperCase()+' file'};
    const row=make(doc,'div','rw-tool-row');
    row.append(make(doc,'strong','','Native file'),make(doc,'span','',labels[proof?.state]||'File receipt unavailable'));
    if(proof?.state==='complete')row.append(linked(doc,'Download verified editable file',proof.href,'rw-button rw-primary'));
@@ -100,8 +129,8 @@ export function mountWorkforceJobInspector({doc,win,root,make,button,linked,read
  }
  function open(job,from){
   if(dialog.open||!job||!ID.test(job.id||''))return false;
-  selected={id:job.id,title:job.title,employee:job.employee};trigger=from;title.textContent=job.title;
-  desk.href='/workforce-review.html#job-'+job.id;state.textContent=job.employee+' · '+job.label;rows.replaceChildren();message.textContent='Reading current assignment…';result.hidden=true;
+  selected={id:job.id,title:job.title,employee:job.employee};trigger=from;title.textContent=ownerJobTitle(job);
+  desk.href='/workforce-review.html#job-'+job.id;state.textContent=job.employee+' · '+ownerJobState(job.label);rows.replaceChildren();message.textContent='Reading current assignment…';result.hidden=true;
   dialog.showModal();void read();return true;
  }
  function openCurrent(){if(!current||!(current.saved||current.queueCancellable))return;const next=current,from=trigger;stop(false);openResult(next,from);}

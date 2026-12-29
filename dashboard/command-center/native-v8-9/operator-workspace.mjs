@@ -4,7 +4,7 @@ import {mountProjectTerminalFiles,projectZipIntent,bindMotionPreview,projectProg
  *  actions and validated authenticated readbacks are injected by the host. */
 import {providerCards,providerLabels,deriveHostedAtlas,mountAtlas,mountHomeRouteReadiness,hostedRouteEvidence,groupLiveProviderRoutes,measuredHostedLimits,directOpenRouterAllowance,boundGeminiProjectLimits,boundGeminiProjectSampleInfo,hostedRefreshSummary,showCount,hostedAdmissionEvidence,appendEmployeeUsage} from './mission-atlas.mjs';
 import {runWebsitePathTool,mountWebsiteLinkChecker,websiteMaintenanceLabel,mountToolReportLibrary,toolReportTitle,toolReportPage} from './studio-web-links.mjs';
-import {mountChatActions,mountWorkforceJobInspector,savedResultProof,sourceWriteEvidence,workforceEvidence,runtimeEvidence,workforceNext,ownerWorkforceNext,workforceAutonomyText,confirmedWorkforceControl} from './workforce-job-detail.mjs';
+import {mountChatActions,mountWorkforceJobInspector,savedResultProof,sourceWriteEvidence,workforceEvidence,runtimeEvidence,workforceNext,ownerWorkforceNext,workforceAutonomyText,confirmedWorkforceControl,ownerJobTitle,ownerJobState,ownerRoleMark,ownerJobOrder} from './workforce-job-detail.mjs';
 import {mountLazyMedia} from './studio-media-loader.mjs';
 import {drawOfficialMark,conceptExportGeometry} from './creative-brand-frame.mjs';
 import {mountProjectDocumentLinks,validOwnerDocument,conversationArchiveFilename,conversationArchiveTranscript,mountArchiveDraft} from './project-documents.mjs';
@@ -231,9 +231,9 @@ export const workforceRoles=Object.freeze([
 export function roleWorkSummary(model,name){
  if(!model)return 'Recent activity unavailable';
  const jobs=model.rows.filter(x=>x.employee===name);
- if(!jobs.length)return 'No recent assignment recorded';
+ if(!jobs.length)return 'No recent work recorded';
  const active=jobs.filter(x=>x.category==='active').length,review=jobs.filter(x=>x.category==='review').length;
- return active?active+' active or queued':review?review+' in internal checks':ownerResultLabel(jobs[0])+' · latest recorded';
+ return active?active+' active or queued':review?review+' in internal checks':ownerJobState(ownerResultLabel(jobs[0]));
 }
 const navItems=[
  ['overview','Overview','M3 10 12 3l9 7v10h-6v-6H9v6H3z','Workspace'],
@@ -1721,9 +1721,9 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   fileController?.abort();fileController=null;closePreview();fileStack=[null];paintFiles(null,true);
   win.clearTimeout(fileTimer);fileTimer=win.setTimeout(()=>void loadFiles(),250);
  });
- const roster=group(doc,'ROVOR TEAM','Your eight employee roles','Select a role to see its recent work. Ask ROVOR can assign work naturally; roles are not separate running processes.');
+ const roster=group(doc,'ROVOR TEAM','Your team','Select an employee to see their work.');
  const rosterGrid=make(doc,'div','rw-role-grid');roster.append(rosterGrid);work.append(roster);
- const workerJobs=group(doc,'ASSIGNMENTS','Employee work history','Recorded jobs only, from the latest private ledger snapshot.');
+ const workerJobs=group(doc,'ASSIGNMENTS','Work and results','Useful work first. Technical checks stay internal.');
  const employeeSelect=make(doc,'select','rw-job-filter');employeeSelect.setAttribute('aria-label','Filter by employee');
  const allEmployees=make(doc,'option','','All employees');allEmployees.value='';employeeSelect.append(allEmployees);
  const workerRows=make(doc,'div','rw-job-list'),roleAssign=button(doc,'Message selected role',()=>openTaskComposer(employeeSelect.value),'rw-button rw-primary');roleAssign.hidden=true;
@@ -1731,7 +1731,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  for(const {name,role} of workforceRoles){
   const b=button(doc,'',()=>{employeeSelect.value=employeeSelect.value===name?'':name;updateTimeline();},'rw-role-button');
   b.dataset.employeeRole=name;b.setAttribute('aria-pressed','false');
-  const label=make(doc,'div','rw-role-name'),avatar=make(doc,'span','rw-role-avatar',name[0]),copy=make(doc,'span','');
+  const label=make(doc,'div','rw-role-name'),avatar=ownerRoleMark(doc,make,icon,name),copy=make(doc,'span','');
   copy.append(make(doc,'strong','',name),make(doc,'small','',role));label.append(avatar,copy);
   const state=make(doc,'small','rw-role-evidence');b.append(label,state);rosterGrid.append(b);rosterButtons.set(name,{b,state});
  }
@@ -1751,10 +1751,10 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
     else if(j.saved&&!j.ownerTechnical&&j.category==='result'&&typeof readWorkforceDraft==='function'){event.preventDefault();void openNativeResult(j,link);}
     else if(j.category==='problem'&&typeof readWorkforce==='function'){event.preventDefault();jobInspector.open(j,link);}
    });
-   const desc=make(doc,'div','rw-job-desc'),header=make(doc,'strong','',j.title);
+   const desc=make(doc,'div','rw-job-desc'),header=make(doc,'strong','',ownerJobTitle(j));
    desc.append(header,make(doc,'small','',j.employee+' · '+time(j.at)));
-   if(j.usage)desc.append(make(doc,'small','rw-job-usage',j.usage.provider+' · '+j.usage.input+' in / '+j.usage.output+' out'+(j.verifiedHosted?' · $0':'')));
-   const state=make(doc,'span','rw-job-state',j.label);state.dataset.category=j.category;link.disabled=!j.queueCancellable&&j.category!=='problem'&&!(j.saved&&!j.ownerTechnical&&j.category==='result');link.append(desc,state);return link;
+   if(j.verifiedHosted)desc.append(make(doc,'small','rw-job-usage','Verified · $0'));
+   const state=make(doc,'span','rw-job-state',ownerJobState(j.label));state.dataset.category=j.category;link.disabled=!j.queueCancellable&&j.category!=='problem'&&!(j.saved&&!j.ownerTechnical&&j.category==='result');link.append(desc,state);return link;
   });
   target.replaceChildren(...(children.length?children:[make(doc,'p','rw-muted',empty)]));
   if(focusedId){const candidate=[...target.children].find(n=>n.dataset.jobId===focusedId);candidate?.focus({preventScroll:true});}
@@ -1782,12 +1782,12 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   }
   for(const [name,{b,state}] of rosterButtons){b.setAttribute('aria-pressed',String(employeeSelect.value===name));state.textContent=roleWorkSummary(model,name);}
   roleAssign.hidden=!workforceRoles.some(x=>x.name===employeeSelect.value);roleAssign.textContent=employeeSelect.value?'Give '+employeeSelect.value+' a task':'Message selected role';
-  paintJobList(workerRows,rows.filter(r=>!employeeSelect.value||r.employee===employeeSelect.value),employeeSelect.value&&model?'No recent assignments match this role.':empty);
+  paintJobList(workerRows,rows.filter(r=>!employeeSelect.value||r.employee===employeeSelect.value).sort(ownerJobOrder),employeeSelect.value&&model?'No recent assignments match this role.':empty);
  }
  filter.addEventListener('change',()=>updateTimeline());
 
  activity.append(jobFeed);
- const system=views.get('system'),systemCard=group(doc,'INFRASTRUCTURE','Private cloud controls','Your HUD sign-in controls ordinary work. Gateway credentials stay separately protected.');
+ const system=views.get('system'),systemCard=group(doc,'INFRASTRUCTURE','Private cloud controls','Manage private infrastructure and access.');
  const ownerApps=group(doc,'','Explore the workspace');ownerApps.classList.add('rw-secondary-apps');
  const appList=make(doc,'div','rw-app-grid'),more=make(doc,'details','rd-evidence');more.append(make(doc,'summary','','More tools'),appList,button(doc,'Manage integrations & resources',()=>navigate('system')));ownerApps.append(more);overview.append(ownerApps);
  const management=group(doc,'MANAGEMENT','Business integrations','Unavailable integrations are listed here with their specific missing proof. No setup or permission changes occur from browsing.');
@@ -2804,7 +2804,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   for(const j of rows){
    const b=button(doc,'',()=>void openNativeResult(j,b),'ask-file');
    const copy=make(doc,'span','');
-   copy.append(make(doc,'strong','',j.title),make(doc,'small','',j.employee+' · '+j.label+' · '+time(j.at)));
+   copy.append(make(doc,'strong','',ownerJobTitle(j)),make(doc,'small','',j.employee+' · '+ownerJobState(j.label)+' · '+time(j.at)));
    b.append(icon(doc,'M5 3h9l5 5v13H5z M14 3v6h5 M9 13h6 M9 17h4'),copy,icon(doc,'M10 7l5 5-5 5'));target.append(b);
   }
  }
