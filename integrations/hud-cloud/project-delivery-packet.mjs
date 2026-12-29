@@ -1,3 +1,5 @@
+import {clientMediaWorkbook,CLIENT_MEDIA_WORKBOOK_PATH,CLIENT_MEDIA_WORKBOOK_KIND} from './client-media-workbook.mjs';
+import {storedZip as zip} from './stored-zip.mjs';
 import {archivedObjectiveLinkSql} from './project-link-capacity.mjs';
 import {renderProjectPacketIndex} from './project-packet-index.mjs';
 import {creativeWorksheetRecords} from './creative-worksheets.mjs';
@@ -82,23 +84,6 @@ const clean=(s,max,min=1)=>typeof s==='string'&&s.length>=min&&s.length<=max&&!/
 function decode(raw,bytes,max){
  if(typeof raw!=='string'||!positive(bytes)||bytes>max||raw.length!==Math.ceil(bytes/3)*4||!/^[A-Za-z0-9+/]+={0,2}$/.test(raw))return null;
  try{const s=atob(raw);if(s.length!==bytes||btoa(s)!==raw)return null;const out=new Uint8Array(bytes);for(let i=0;i<bytes;i++)out[i]=s.charCodeAt(i);return out;}catch{return null;}
-}
-const crcTable=Uint32Array.from({length:256},(_,i)=>{let c=i;for(let b=0;b<8;b++)c=c&1?(0xedb88320^(c>>>1)):c>>>1;return c>>>0;});
-const crc32=b=>{let c=0xffffffff;for(const n of b)c=crcTable[(c^n)&255]^(c>>>8);return (c^0xffffffff)>>>0;};
-const header=(size,values)=>{const b=new Uint8Array(size),v=new DataView(b.buffer);for(const [o,n,bits] of values)bits===16?v.setUint16(o,n,true):v.setUint32(o,n,true);return b;};
-const join=parts=>{const out=new Uint8Array(parts.reduce((s,p)=>s+p.length,0));let off=0;for(const p of parts){out.set(p,off);off+=p.length;}return out;};
-// STORE ZIP with fixed timestamp, inert file names and no executable entries
-// other than exact nested previously verified terminal ZIPs (never unpacked).
-function zip(files){
- const local=[],central=[];let off=0;
- for(const [name,b] of files){
-  const fn=enc.encode(name),crc=crc32(b),size=b.length;
-  const l=header(30,[[0,0x04034b50],[4,20,16],[12,33,16],[14,crc],[18,size],[22,size],[26,fn.length,16]]);
-  const c=header(46,[[0,0x02014b50],[4,20,16],[6,20,16],[14,33,16],[16,crc],[20,size],[24,size],[28,fn.length,16],[42,off]]);
-  local.push(l,fn,b);central.push(c,fn);off+=l.length+fn.length+b.length;
- }
- const cd=join(central),end=header(22,[[0,0x06054b50],[8,files.length,16],[10,files.length,16],[12,cd.length],[16,off]]);
- return join([...local,cd,end]);
 }
 const projectQuery=(db,id)=>db.prepare('SELECT id,revision,title,objective,next_action,priority,stage,milestones,updated_at FROM hud_project_revisions WHERE id=? ORDER BY revision DESC LIMIT 1').bind(id);
 const jobsQuery=(db,id,revision)=>db.prepare(`SELECT * FROM (WITH candidates AS (
@@ -295,7 +280,15 @@ async function buildPacket(db,projectId,revision,now,includeOwnerDocuments,inspe
      hosted_receipt:{provider:r.provider,model:r.actual_model,tokens_input:r.tokens_input,tokens_output:r.tokens_output,cost_usd:0,finished_at:r.job_finished_at}}))
     omit('python',r.id,'packet_byte_limit');
   }
-  const readme=enc.encode('ROVOR DIGITAL | PRIVATE WORKING DELIVERY PACKET\n\nExtract the ZIP and open START-HERE.html for a visual file list. employee/ contains exact verified hosted results; documents/ contains existing explicitly linked owner file bytes only when their existing access is already authorized; otherwise the packet still includes the project and employee files. python/ contains exact verified sandbox-generated editable files. recovered/ contains separately validated deterministic template recoveries, not model outputs or completed inspections. portfolio/ contains the exact saved, playable private motion presentation when available. website/ contains deterministic editable HTML derived from an exact verified employee copy result, not model-executed HTML. client/ contains a blank editable quote and asset intake workbook with local calculations, tied to a verified authorized intake scope. A blank template is not an accepted correction or a client quote. The blank delivery and acceptance form accompanies a verified delivery draft. It records no client approval. terminal/ contains exact nested private archives associated with this project; reusable assets may be explicitly linked without copying their bytes. MANIFEST.json records source hashes, receipt and review states, omissions and counts.\n\nReview each file before sharing. A saved output, a kept review or an included archive is not client acceptance, permission to publish, proof of the truth of claims or proof of paid work. Unreviewed employee drafts are not approved. Never execute or share attached files merely because they are in this packet. No client is contacted and no project state is changed.\n');
+  // The workbook is included only when all five immutable source members
+  // are actually present in this same packet. The plain source files remain.
+  if(projectId===CLIENT_QUOTE_PROJECT){
+   const w=await clientMediaWorkbook(db,projectId,revision,now).catch(()=>null);
+   if(w&&w.ref.sources.every(s=>entries.some(e=>e.path===s.path&&e.sha256===s.sha256))){
+    if(files.length>48||!await add(CLIENT_MEDIA_WORKBOOK_PATH,w.bytes,{kind:CLIENT_MEDIA_WORKBOOK_KIND,source_count:5,sources:w.ref.sources,rendering:'verified_media_workbook_v1'}))omit('client_workbook','media-handoff','packet_byte_limit');
+   }
+  }
+  const readme=enc.encode('ROVOR DIGITAL | PRIVATE WORKING DELIVERY PACKET\n\nExtract the ZIP and open START-HERE.html for a visual file list. employee/ contains exact verified hosted results; documents/ contains existing explicitly linked owner file bytes only when their existing access is already authorized; otherwise the packet still includes the project and employee files. python/ contains exact verified sandbox-generated editable files. recovered/ contains separately validated deterministic template recoveries, not model outputs or completed inspections. portfolio/ contains the exact saved, playable private motion presentation when available. website/ contains deterministic editable HTML derived from an exact verified employee copy result, not model-executed HTML. client/ contains a blank editable quote and asset intake workbook with local calculations, tied to a verified authorized intake scope. When the five media handoff source files have been verified, the folder also contains a consolidated editable workbook compiled from those records. A blank template is not an accepted correction or a client quote. The blank delivery and acceptance form accompanies a verified delivery draft. It records no client approval. terminal/ contains exact nested private archives associated with this project; reusable assets may be explicitly linked without copying their bytes. MANIFEST.json records source hashes, receipt and review states, omissions and counts.\n\nReview each file before sharing. A saved output, a kept review or an included archive is not client acceptance, permission to publish, proof of the truth of claims or proof of paid work. Unreviewed employee drafts are not approved. Never execute or share attached files merely because they are in this packet. No client is contacted and no project state is changed.\n');
   const index=enc.encode(renderProjectPacketIndex(entries));if(index.length>32768)return ret(409,'project_packet_index_byte_limit');
   entries.push({path:'START-HERE.html',bytes:index.length,sha256:await digest(index),kind:'project_file_index'});
   const manifest=enc.encode(JSON.stringify({schema:'rovor.private_delivery_packet.v1',project_id:projectId,revision,

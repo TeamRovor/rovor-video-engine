@@ -320,6 +320,22 @@ async function resolvedGap(env,wc,project,revision,series,now){
  return corrected?acceptedGap(env,corrected.job_id,project,revision,series,now):null;
 }
 
+// Owner-only workbook compilation consumes the exact existing named gap
+// receipt, not a new job or arbitrary user-selected file. Verify the same
+// current project, series, original anchor and accepted replacement.
+export async function verifiedClientNamedGap(db,revision,series,anchor,topic,now){
+ if(!clientGaps.some(g=>g.title===topic)||!HASH.test(anchor?.sha||'')||typeof anchor.job_id!=='string')return null;
+ const wc=await db.prepare(`SELECT c.job_id FROM hud_walter_continuations c JOIN hud_cloud_workforce_jobs j ON j.id=c.job_id
+  WHERE c.project_id=? AND c.project_revision=? AND c.series_approved_at=? AND c.anchor_job_id=? AND c.artifact_sha256=? AND j.title=?`)
+ .bind(CLIENT_PROJECT,revision,series,anchor.job_id,anchor.sha,'Walter: '+topic).first();
+ if(!wc)return null;
+ const proof=await resolvedGap({DB:db},wc,CLIENT_PROJECT,revision,series,now);
+ if(proof?.topic!==topic)return null;
+ const file=await nativePythonFile(db,proof.native_id,proof.artifact_sha256,false,now);
+ if(file?.headers.get('X-ROVOR-Artifact-SHA256')!==proof.artifact_sha256)return null;
+ return {id:proof.native_id,job_id:proof.job_id,sha:proof.artifact_sha256,path:'python/'+proof.native_id+'.csv',text:await file.text()};
+}
+
 // A verified failed correction closes only this gap's automatic retry,
 // never the objective or proof. It is not an accepted anchor. A different
 // canonical accepted source may authorize an independent missing handoff.
