@@ -837,7 +837,49 @@
       cancel(){if(frame!==null)cancelAnimationFrame(frame);frame=null;pending=null;}
     };
   }
-  function renderText(node,text){
+  // Owner-facing rendering is separate from immutable model replies. Never
+  // run arbitrary returned source. A bounded static SVG can be viewed safely.
+  function explicitTechnicalRequest(s){return /\b(?:show|give|send|write|provide|paste|review|explain|debug|inspect|edit)\b[^.!?\n]{0,72}\b(?:source code|code|markup|raw (?:svg|html|json|logs)|coordinates|stack trace)\b/i.test(s||'');}
+  const svgElements=new Set('svg g path circle ellipse rect line polyline polygon text tspan title desc'.split(' '));
+  const svgAttrs=new Set('viewBox width height x y x1 y1 x2 y2 cx cy r rx ry d points fill stroke stroke-width stroke-linecap stroke-linejoin stroke-dasharray fill-opacity stroke-opacity opacity font-size font-family font-weight text-anchor dominant-baseline transform preserveAspectRatio'.split(' '));
+  function safeVisualSource(raw){
+    if(typeof raw!=='string'||raw.length>22000||/<!|<\?/i.test(raw.replace(/^\s*<\?xml[^?]*\?>\s*/,'')))return null;
+    const src=raw.trim().replace(/^<\?xml[^?]*\?>\s*/,'');
+    if(!/^<svg(?:\s|>)/i.test(src)||!/<\/svg>\s*$/i.test(src)||src.includes('&')&&!/&(?:amp|lt|gt|quot|apos);/.test(src))return null;
+    const xml=new DOMParser().parseFromString(src,'image/svg+xml'),root=xml.documentElement;
+    if(root.namespaceURI!=='http://www.w3.org/2000/svg'||root.localName!=='svg'||xml.querySelector('parsererror'))return null;
+    const nodes=[root,...root.querySelectorAll('*')];if(nodes.length>300)return null;
+    for(const n of nodes){
+      if(n.namespaceURI!==root.namespaceURI||!svgElements.has(n.localName)||n!==root&&n.localName==='svg')return null;
+      for(const k of n.attributes){
+        if(k.name==='xmlns'&&n===root&&k.value===root.namespaceURI)continue;
+        if(k.namespaceURI||!svgAttrs.has(k.name)||k.value.length>6000||/[<>\u0000-\u001f]|url\s*\(|(?:javascript|data|https?):/i.test(k.value))return null;
+        if(['width','height'].includes(k.name)&&n===root&&!/^(?:[1-9]\d{0,3}(?:\.\d+)?|100%)$/.test(k.value))return null;
+        if(k.name==='viewBox'&&!/^[-.\d ]{5,100}$/.test(k.value))return null;
+        if((k.name==='d'||k.name==='points'||k.name==='transform')&&k.value.match(/[-+]?\d+(?:\.\d+)?(?:e[-+]?\d+)?/gi)?.some(v=>!Number.isFinite(Number(v))||Math.abs(Number(v))>100000))return null;
+      }
+      for(const child of n.childNodes)if(child.nodeType!==1&&child.nodeType!==3)return null;
+    }
+    return new XMLSerializer().serializeToString(root);
+  }
+  function mountVisualReply(node,raw){
+    const safe=safeVisualSource(raw);if(!safe)return false;
+    const href='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(safe),card=el('div',{className:'rvc-visual-reply'}),preview=el('img',{src:href,alt:'Rendered visual returned by ROVOR'});
+    card.style.cssText='display:grid;gap:10px;padding:12px;margin:10px 0;border:1px solid #8fb9d04d;border-radius:14px;background:#112131';
+    preview.style.cssText='display:block;width:100%;max-height:360px;object-fit:contain;border-radius:9px;background:#f8fafc';
+    const save=el('a',{className:'rvc-copy',href,download:'rovor-visual.svg',textContent:'Download visual (SVG)'});
+    card.append(preview,el('small',{textContent:'Visual preview · not saved to Projects'}),save);node.append(card);return true;
+  }
+  function renderOwnerText(node,text,technical=false){
+    if(technical)return renderText(node,text);
+    const value=String(text||''),raw=value.trim();
+    if(/^(?:<\?xml[^?]*\?>\s*)?<svg(?:\s|>)/i.test(raw)){
+      node.textContent='';if(!mountVisualReply(node,raw))node.textContent='The model returned visual source, but it did not produce a verified usable preview.';return;
+    }
+    if(/^(?:<!doctype\s+html|<html\b|<script\b|<path\b|<div\b|<\?xml\b|\{\s*"[^"]+"\s*:)/i.test(raw)){node.textContent='The model returned technical source rather than a finished file.';return;}
+    renderText(node,value,true);
+  }
+  function renderText(node,text,owner=false){
     node.textContent='';
     const inline=(target,line)=>line.split(/(\*\*[^*\n]+\*\*|__[^_\n]+__|`[^`\n]+`)/g).forEach(part=>{
       if(/^\*\*[^*\n]+\*\*$|^__[^_\n]+__$/.test(part))target.append(el('strong',{textContent:part.slice(2,-2)}));
@@ -845,7 +887,7 @@
       else if(part)target.append(document.createTextNode(part));
     });
     String(text||'').split(/(```[\s\S]*?(?:```|$))/g).forEach(part=>{
-      if(part.startsWith('```')){const code=part.replace(/^```[^\n]*\n?/,'').replace(/```$/,'');node.append(el('pre',{textContent:code}));return;}
+      if(part.startsWith('```')){const code=part.replace(/^```[^\n]*\n?/,'').replace(/```$/,'');if(owner){if(!mountVisualReply(node,code))node.append(el('p',{className:'rvc-muted',textContent:'Technical source returned; a finished preview or file was not confirmed.'}));}else node.append(el('pre',{textContent:code}));return;}
       part.split('\n').forEach((line,index,lines)=>{
         const heading=line.match(/^#{1,4}\s+(.+)$/),bullet=line.match(/^\s*[-*+]\s+(.+)$/);
         if(heading){const strong=el('strong',{className:'rvc-heading-text'});inline(strong,heading[1]);node.append(strong);}
@@ -1508,7 +1550,9 @@
       const brief=meta?.outcome==='local_read'&&typeof meta.local_brief==='string'&&meta.local_brief.trim()&&meta.local_brief!==text?meta.local_brief:null;
       const inner=el('div',{className:'rvc-message-body'});if(cls==='rvc-user'&&meta?.image_attached===true)n.append(el('small',{className:'ask-evidence',textContent:'Image attached'}));
       const ownerView=meta?.role==='assistant'&&meta.outcome==='local_read'&&meta.local_kind==='overview'&&!/^(?:Reading the private workspace\.|Earlier saved reading \(not a new check\):)/.test(text||'')?[]:null;
-      if(!ownerView)renderText(inner,meta?.local_kind==='business-autonomy'&&brief?brief.split('\n')[0]:brief||text);n.append(inner);
+      const idx=history.indexOf(meta),prior=(idx>=0?history.slice(0,idx):history).findLast(m=>m.role==='user')?.content;
+      if(!ownerView){const reply=meta?.local_kind==='business-autonomy'&&brief?brief.split('\n')[0]:brief||text;
+        if(reviewHost&&cls==='rvc-bot'&&!meta?.local_kind)renderOwnerText(inner,reply,explicitTechnicalRequest(prior));else renderText(inner,reply);}n.append(inner);
       if(!ownerView&&brief&&meta.local_kind!=='business-autonomy'){const detail=el('details',{className:'rvc-private-reading'}),body=el('div',{className:'rvc-message-body'});renderText(body,text);detail.append(el('summary',{textContent:'Details'}),body);n.append(detail);}
       if(meta?.role==='assistant'&&meta.outcome==='local_read'&&meta.local_kind!=='business-autonomy'){
         n.classList.add('rvc-work-message');
@@ -1622,7 +1666,7 @@
           const copy=el('button',{className:'rvc-copy',type:'button',textContent:'Copy response'});
           copy.setAttribute('aria-label','Copy this model response');
           copy.onclick=async()=>{
-            try{await navigator.clipboard.writeText(ownerReplyText(meta.content));copy.textContent='Copied';}
+            try{const value=ownerReplyText(meta.content);await navigator.clipboard.writeText(reviewHost&&!meta.local_kind&&!explicitTechnicalRequest(prior)?(/^\s*(?:<|\{\s*")/.test(value)?'See the visual preview or finished file in this conversation.':value.replace(/\x60\x60\x60[\s\S]*?(?:\x60\x60\x60|$)/g,'[Technical source omitted]')):value);copy.textContent='Copied';}
             catch{copy.textContent='Copy unavailable';}
           };
           n.append(copy);
@@ -2484,7 +2528,7 @@
       if(active?.title==='New conversation')active.title=text.replace(/\s+/g,' ').slice(0,55);
       save();drawSessions();
       const bubble=add('rvc-bot','Preparing request · no model call confirmed');
-      const painter=createStreamPainter(log,bubble,renderText);
+      const painter=createStreamPainter(log,bubble,reviewHost?(node,value)=>renderOwnerText(node,value,explicitTechnicalRequest(text)):renderText);
       const singleStarted=Date.now();
       // Local, bounded User Timing measures. No text, job IDs or provider keys.
       const measureReply=stage=>{
