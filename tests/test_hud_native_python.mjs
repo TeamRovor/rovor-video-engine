@@ -1117,8 +1117,13 @@ for(const outcome of ['accepted','rejected_correction','accepted_correction','fa
   assert.equal((await readNativePython(s.env,n.id,at+5)).body.artifact_sha256,H(b));return n;
  };
  const accept=async(job,at,reviewer,decision='ACCEPT\nOriginal coherent editorial artwork.')=>{
-  assert.equal((await maintainSupervisorReviews(s.env,at)).state,'walter_review_queued');
-  const r=s.db.prepare('SELECT reviewer_id FROM hud_supervisor_reviews WHERE parent_job_id=?').get(job.id),token='b'.repeat(64);
+  // The actual current catalogue can wake a native review before cron.
+  const {wakeNativeSupervisorReview}=await import('../integrations/hud-cloud/worker.mjs');
+  const deferred=[];wakeNativeSupervisorReview(s.env,at,promise=>deferred.push(promise));
+  assert.equal(deferred.length,1);await deferred[0];
+  const r=s.db.prepare('SELECT reviewer_id FROM hud_supervisor_reviews WHERE parent_job_id=?').get(job.id),token='b'.repeat(64);assert(r,'fresh independent catalogue automatically queues the exact review');
+  const duplicate=[];wakeNativeSupervisorReview(s.env,at,promise=>duplicate.push(promise));await duplicate[0];
+  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_supervisor_reviews WHERE parent_job_id=?').get(job.id).n,1);
   s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='running',started_at=? WHERE id=?").run(at+1,r.reviewer_id);
   s.db.prepare("INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)").run(r.reviewer_id,H(token),at+90000,reviewer.route,reviewer.provider,reviewer.actual_model,reviewer.connection_id,at+2);
   assert.equal((await finishHosted(s.env,{job_id:r.reviewer_id,lease_token:token,state:'complete',output:decision,provider:reviewer.provider,requested_model:reviewer.route,actual_model:reviewer.actual_model,tokens_input:10,tokens_output:12,cost_usd:0,request_id:'visual-review-'+at},at+3)).status,200);
