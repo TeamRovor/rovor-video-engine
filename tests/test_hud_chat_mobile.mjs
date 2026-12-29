@@ -1754,3 +1754,20 @@ test('ordinary team duty instructions never need a hosted model or ask the owner
  for(const prompt of ['Everybody must be working','Everyone should stay busy','All employees need to work','All of them must be working at all times'])assert.equal(delegatedAutonomyIntent(prompt,[]),true,prompt);
  for(const prompt of ['Everybody must stop working','Should everybody be working?','Everybody must be working on a specific website instead of this'])assert.equal(delegatedAutonomyIntent(prompt,[]),false,prompt);
 });
+
+
+test('autonomy card resumes on mobile visibility return instead of remaining on Checking work',async()=>{
+ const {mountAutonomyProgress}=await import('../dashboard/command-center/native-v8-9/chat-autonomy.mjs');
+ const node=(tag)=>({tag,textContent:'',style:{},dataset:{},children:[],append(...items){this.children.push(...items)},replaceChildren(...items){this.children=items},setAttribute(){}});
+ const doc=new EventTarget();doc.hidden=true;doc.defaultView=new EventTarget();doc.createElement=node;
+ const message={...node('message'),ownerDocument:doc,isConnected:true,querySelector:()=>null};
+ const log={lastElementChild:message};message.closest=()=>log;
+ let calls=0;const status={source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,enabled:false,admission:{source:'read_only_private_D1',observed_at:Date.now(),queued_jobs:0,running_or_uncertain:0},items:[]};
+ mountAutonomyProgress(message,async()=>{calls++;return {ok:true,json:async()=>status}});
+ assert.equal(calls,0);assert.equal(message.children.length,1);
+ doc.hidden=false;doc.dispatchEvent(new Event('visibilitychange'));
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(calls,1);assert.equal(message.children[0].dataset.state,'paused');
+ message.isConnected=false;doc.dispatchEvent(new Event('visibilitychange'));doc.defaultView.dispatchEvent(new Event('pageshow'));
+ assert.equal(calls,1);
+});
