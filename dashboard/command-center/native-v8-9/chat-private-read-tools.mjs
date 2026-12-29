@@ -262,8 +262,14 @@ async function previousPrivateReply(previous,get,now){
      (focus.stage==='review'?' awaits feedback':focus.stage==='quality'?' is in quality checks':'')+
      (done!==null&&total>0&&done<=total?' · '+done+'/'+total+' milestones complete':'')+'.':null;
     const ownerProject=focus||rows[0],ownerDone=groundedCount(ownerProject.milestones_done),ownerTotal=groundedCount(ownerProject.milestones_total);
+    // Creative checkpoints are separate from manually recorded milestone flags.
+    // Bind all three observed actions to the exact current project revision.
+    const cp=data.creative_progress,creativeKeys=['creative-templates','creative-animation','creative-commercial'];
+    const creativeStates={verified:'ready',blocked:'needs internal work',executing:'in progress',queued:'waiting',ready:'waiting',waiting_for_review:'being checked'};
+    const verifiedActions=cp?.project_id==='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1'&&cp.project_id===ownerProject.id&&cp.revision===ownerProject.revision&&Array.isArray(cp.actions)&&cp.actions.length===3&&creativeKeys.every(key=>cp.actions.filter(x=>x?.action===key&&Object.hasOwn(creativeStates,x.state)).length===1);
     const ownerFocus=(focus&&focus.priority==='high'?'Priority project: ':'Project: ')+ownerFacingTitle(ownerProject.title,'Saved project')+
-      (ownerDone!==null&&ownerTotal>0&&ownerDone<=ownerTotal?' — '+ownerDone+' of '+ownerTotal+' milestones complete':'')+'.';
+      (!verifiedActions&&ownerDone!==null&&ownerTotal>0&&ownerDone<=ownerTotal?' — '+ownerDone+' of '+ownerTotal+' milestones complete':'')+'.'+
+      (verifiedActions?'\nProject checkpoints: '+creativeKeys.map((key,i)=>['Planning files','Animation handoff','Delivery checklist'][i]+' — '+creativeStates[cp.actions.find(x=>x.action===key).state]).join('; ')+'.':'');
     return {text,brief,focusLine,ownerFocus};
   }
 export function groundedGithub(data,now=Date.now()){
