@@ -9072,10 +9072,19 @@
         "tests/test_chat_provider_audience.mjs"
       ],
       "depends_on": [],
-      "next_action": "Correct authenticated read-only provider summary and regression-test separate route audiences.",
+      "next_action": "PR #1158 proposes the audience fix and 5 focused tests. Check review/CI and merge through normal protected workflow, then confirm rendered HUD. Existing operator brief suite fails the same two tests at unchanged main; do not claim deployment.",
       "acceptance": "Workforce-only routes never inflate Ask chat availability; STOP, unknown and existing free-route evidence remain intact; tests pass.",
-      "updated_at": "2026-12-29T08:33:43.837Z",
-      "next_update": "After focused provider-audience regression and PR publication."
+      "updated_at": "2026-12-29T08:36:05.755Z",
+      "next_update": "After PR CI and release verification.",
+      "evidence": [
+        {
+          "commit": "aebfd92aef99ac688f14eb1088d8ddc982365725",
+          "platform": "Linux Node",
+          "check": "node --test tests/test_chat_provider_audience.mjs",
+          "result": "5 passed; existing operator brief suite 2 passed/2 failed identically on base and branch",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1158"
+        }
+      ]
     }
   ]
 }
