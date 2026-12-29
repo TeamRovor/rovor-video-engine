@@ -543,7 +543,7 @@ export function mountOwnerStatusCards(host,reading,unavailable,links,mode='overv
    void renderInlineFilePreview(image,uri,r).then(ok=>{if(!ok&&image.isConnected)image.replaceChildren(el('small',{textContent:'The saved file is available; an inline preview could not be confirmed.'}));reveal();});
   }
   const dl=inlineReference(primary.href)?.operation!=='preview';
-  if(dl){const a=action(primary.href,mode==='overview'?'Download file':ownerVisualText(primary.label,100)||'Download file','download');a.download='';actions.append(a);}
+  if(dl){const a=action(primary.href,mode==='overview'||primary.compactAction?'Download file':ownerVisualText(primary.label,100)||'Download file','download');a.download='';actions.append(a);}
   if(playable){const a=action(preview.href,'Download video','download');a.download='';actions.append(a);}
   if(preview){const a=action(preview.href,ownerVisualText(preview.label,70)||'Open full preview','file',true);a.target='_blank';a.rel='noopener noreferrer';actions.append(a);}
   if(!dl&&!preview){const a=action(primary.href,'Open full preview','file',true);a.target='_blank';a.rel='noopener noreferrer';actions.append(a);}

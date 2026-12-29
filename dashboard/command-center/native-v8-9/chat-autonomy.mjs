@@ -9,7 +9,7 @@ export function ownerExecutionStages(phase){
 }
 export function mountExecutionStages(doc,phase){
  const stages=ownerExecutionStages(phase);if(!stages.length)return null;
- const grid=stageEl(doc,'ol','ask-stage-grid'),paths=['M4 4h16v12H9l-5 4z','M12 3v6m-7 4h14M5 13v6h4m10-6v6h-4M12 9v10','M4 20l4-1L21 6l-3-3L5 16z M14 7l3 3','M5 12l5 5L20 7'];
+ const grid=stageEl(doc,'ol','ask-stage-grid');grid.style.cssText='display:grid!important;grid-template-columns:repeat(auto-fit,minmax(min(100%,126px),1fr));min-width:0;width:100%;max-width:100%;align-items:stretch';const paths=['M4 4h16v12H9l-5 4z','M12 3v6m-7 4h14M5 13v6h4m10-6v6h-4M12 9v10','M4 20l4-1L21 6l-3-3L5 16z M14 7l3 3','M5 12l5 5L20 7'];
  stages.forEach(({title,state},n)=>{const li=stageEl(doc,'li','ask-stage'),caption=stageEl(doc,'span','ask-stage-copy');li.dataset.state=state;if(state==='active')li.setAttribute('aria-current','step');caption.append(stageEl(doc,'strong','',title),stageEl(doc,'small','',state==='done'?'Complete':state==='active'?'In progress':'Waiting'));li.append(stageIcon(doc,state==='done'?'M5 12l5 5L20 7':paths[n]),caption);grid.append(li);});return grid;
 }
 export function renderOwnerExecutionStep(node,phase,kind){
@@ -26,7 +26,7 @@ export function renderOwnerExecutionStep(node,phase,kind){
    expired:['Download expired','M12 4v10 M12 18v2']
   };
   if(!Object.hasOwn(steps,phase))return;
-  const [label,path]=steps[phase],step=stageEl(doc,'div','ask-step'),head=stageEl(doc,'div','ask-step-head'),copy=stageEl(doc,'div','ask-step-copy');
+  const [label,path]=steps[phase],step=stageEl(doc,'div','ask-step'),head=stageEl(doc,'div','ask-step-head'),copy=stageEl(doc,'div','ask-step-copy');step.style.cssText='display:grid!important;grid-template-columns:minmax(0,1fr);align-items:stretch;width:100%;box-sizing:border-box';
   step.dataset.phase=phase;step.setAttribute('role','status');
   copy.append(stageEl(doc,'small','','ROVOR EXECUTION'),stageEl(doc,'strong','',label));head.append(stageIcon(doc,path),copy);step.append(head);
   const grid=kind&&mountExecutionStages(doc,phase);if(grid)step.append(grid);node.prepend(step);
@@ -127,7 +127,7 @@ export async function runAutonomyCommand(text,fetcher=fetch){
 
 const teamNames=new Set(['Walter','Mike','Jane','Jesse','Gale','Gus','Saul','Hank']);
 function liveWorkTitle(value){
- const t=String(value||'').trim().replace(/^(?:Create|Build|Prepare|Draft|Write) (?:a |an |the )?(?:actual |reusable |editable )*/i,'');
+ const t=String(value||'').trim().replace(/^(?:Create|Build|Prepare|Draft|Write|Produce|Make|Generate|Design) (?:a |an |the )?(?:actual |reusable |editable )*/i,'');
  return t&&!/\b(?:password|api key|credential|secret|source commit|run id)\b|[{}<>]|[a-f0-9]{24,}/i.test(t)?t.slice(0,120):'Project assignment';
 }
 function autonomyArtifact(data,now){
@@ -142,7 +142,7 @@ function autonomyArtifact(data,now){
  const title=employee+' · '+liveWorkTitle(name);
  if(record.artifact_state==='complete'&&record.artifact_verified===true&&['csv','html','svg'].includes(record.artifact_type)&&/^[a-f0-9]{64}$/.test(record.artifact_sha256||'')&&Number.isSafeInteger(record.artifact_bytes)&&record.artifact_bytes>0&&record.artifact_bytes<=22000){
   const path=id[1]+'/'+record.artifact_sha256;
-  return {state:'complete',key:path,title,links:[{label:'Download '+title,href:'/api/hud/tools/python-file/'+path},...(record.artifact_type==='html'?[{label:'Open private preview',href:'/api/hud/tools/python-preview/'+path}]:[])]};
+  return {state:'complete',key:path,title,links:[{label:'Download '+title,href:'/api/hud/tools/python-file/'+path,compactAction:true},...(record.artifact_type==='html'?[{label:'Open private preview',href:'/api/hud/tools/python-preview/'+path}]:[])]};
  }
  return record.queued_at>=now-1800000&&['submitted','running','failed','uncertain','unknown'].includes(record.artifact_state)?{state:record.artifact_state,title}:null;
 }
@@ -170,8 +170,8 @@ export function mountAutonomyProgress(message,fetcher=fetch){
  const doc=message?.ownerDocument,log=message?.closest('#rvc-log');if(!doc||!log||log.lastElementChild!==message||message.querySelector('.rvc-autonomy-live'))return;
  const make=(tag,text='')=>{const x=doc.createElement(tag);x.textContent=text;return x};
  const card=make('section'),head=make('div'),mark=make('span','◉'),copy=make('div'),title=make('strong','Checking real work'),detail=make('small','Reading the current VPS workforce.'),check=make('button','Refresh status'),resultHost=make('div'),stagesHost=make('div');
- card.className='rvc-autonomy-live ask-step';card.setAttribute('role','status');card.style.cssText='max-width:100%;font:14px/1.45 system-ui';
- head.className='ask-step-head';copy.className='ask-step-copy';head.style.cssText='display:flex;align-items:center;gap:10px;min-width:0';mark.style.cssText='font-size:22px;color:#a6dbff;display:grid;place-items:center;width:38px;height:38px;flex:none;border-radius:12px;background:#a4d7ff12;border:1px solid #9cd8ff48';copy.style.cssText='display:grid;gap:3px;min-width:0';detail.style.cssText='color:#bdd2e4;overflow-wrap:anywhere';
+ card.className='rvc-autonomy-live ask-step';card.setAttribute('role','status');card.style.cssText='display:grid!important;grid-template-columns:minmax(0,1fr);align-items:stretch;width:100%;max-width:100%;min-width:0;box-sizing:border-box;font:14px/1.45 system-ui';
+ head.className='ask-step-head';copy.className='ask-step-copy';head.style.cssText='display:flex;align-items:center;gap:10px;min-width:0';mark.style.cssText='font-size:22px;color:#a6dbff;display:grid;place-items:center;width:38px;height:38px;flex:none;border-radius:12px;background:#a4d7ff12;border:1px solid #9cd8ff48';copy.style.cssText='display:grid;gap:3px;min-width:0';detail.style.cssText='color:#bdd2e4;overflow-wrap:anywhere;font-size:13px;letter-spacing:normal;text-transform:none';
  check.type='button';check.className='rvc-copy';check.hidden=true;check.style.minHeight='44px';copy.append(make('small','ROVOR · LIVE WORK'),title,detail);head.append(mark,copy);resultHost.hidden=true;stagesHost.hidden=true;card.append(head,stagesHost,resultHost,check);message.append(card);
  let timer,attempts=0,busy=false,lastSaved='',lastPhase='';
  const visible=()=>message.isConnected&&log.lastElementChild===message&&!doc.hidden;
