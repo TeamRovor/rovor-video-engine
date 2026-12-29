@@ -30,6 +30,14 @@ export function nativeOwnerTitle(kind,brief){
  const title=brief.trim().split(/[\r\n]/,1)[0].replace(/\s+/g,' ').split(/[:;]|\.(?:\s|$)/,1)[0].trim().slice(0,140).replace(/[\uD800-\uDBFF]$/,'');
  return /^(?:create|build|make|prepare|generate|design|write|draft|produce|assemble)\s+/i.test(title)&&title.length>=8&&!/[\x60{}<>]/.test(title)?title:fallback;
 }
+// Friendly download name only; original immutable file identifiers and
+// digest verification remain unchanged. Use no arbitrary header bytes.
+export function artifactDownloadName(title,kind){
+ const ext=PYTHON_KINDS.includes(kind)?kind:'file';
+ const safe=typeof title==='string'&&title.length<=180&&codeValid(title)&&!/\b(?:api key|credential|password|secret|access token)\b/i.test(title)&&!/[\x00-\x1f\x7f]/.test(title);
+ const stem=safe?title.replace(/^(?:Correct )?(?:Walter|Mike|Gus|Hank|Saul|Jane|Jesse|Gale|Gail|Dot)[:·]\s*/i,'').replace(/^Correct\s+/i,'').replace(/^ROVOR\s+/i,'').normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,95).replace(/-+$/,''):'';
+ return 'ROVOR-'+(stem||'editable-'+ext)+'.'+ext;
+}
 export const nativeOwnerTitleSql=(j='j',n='n')=>`CASE WHEN ${j}.title IN ('Generate a public-safe editable Python artifact','Correct Generate a public-safe editable Python artifact') OR length(trim(${j}.title)) NOT BETWEEN 1 AND 180
  THEN 'Editable '||upper(${n}.artifact_type)||' file' WHEN ${j}.title LIKE 'Correct %' AND length(trim(substr(${j}.title,9)))>0 THEN substr(${j}.title,9) ELSE ${j}.title END`;
 export function nativePythonPrompt(kind,brief){return PYTHON_KINDS.includes(kind)&&pythonBrief(brief)?JSON.stringify({format:NATIVE_PYTHON_FORMAT,artifact_type:kind,brief}):null;}

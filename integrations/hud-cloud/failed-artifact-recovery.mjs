@@ -8,7 +8,7 @@ import {isWalterContinuation,websiteCopyPackTitle,websiteCopyPackRecoveryPrompt,
 import {fetchCanonicalQueue} from '../ghost-cloud/approved-feed.mjs';
 import {objectiveCandidates} from './objective-work.mjs';
 import {bootstrapMode} from './hosted-bootstrap.mjs';
-import {nativePythonPrompt} from './native-python-tools.mjs';
+import {nativePythonPrompt,artifactDownloadName} from './native-python-tools.mjs';
 // Fixed, public, already-approved creative objective. This does not retry
 // inference or turn a failed model receipt into a successful model receipt.
 const TASK='rovor-creative-campaign-brief-20261228',PROJECT='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1',VERSION='v1';
@@ -206,7 +206,7 @@ export async function failedArtifactRecoveryFile(db,id,sha,preview=false){
  const row=await db.prepare('SELECT task_id,recipe_version,artifact_type,title,content,bytes,sha256 FROM hud_project_failed_artifact_recoveries WHERE id=? AND sha256=?').bind(id,sha).first();
  const recipe=row&&failedArtifactRecipe(row.task_id,row.recipe_version);
  if(!recipe||preview&&recipe.artifact_type!=='html'||row.artifact_type!==recipe.artifact_type||row.content!==recipe.text||row.title!==recipe.title||enc.encode(row.content).length!==row.bytes||await hash(row.content)!==sha)return null;
- return new Response(row.content,{headers:{'Content-Type':'text/'+recipe.artifact_type+'; charset=utf-8','Content-Disposition':(preview?'inline':'attachment')+'; filename="rovor-recovered-'+id.slice(0,8)+'.'+recipe.artifact_type+'"','X-ROVOR-Artifact-SHA256':sha,'Cache-Control':'private, no-store','Vary':'Authorization, Cookie','X-Content-Type-Options':'nosniff','Content-Security-Policy':preview?"default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'; sandbox":"default-src 'none'; sandbox",...(preview?{'X-Frame-Options':'DENY','Cross-Origin-Opener-Policy':'same-origin'}:{}),'Cross-Origin-Resource-Policy':'same-origin','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex, nofollow, noarchive'}});
+ return new Response(row.content,{headers:{'Content-Type':'text/'+recipe.artifact_type+'; charset=utf-8','Content-Disposition':(preview?'inline':'attachment')+'; filename="'+artifactDownloadName(recipe.title,recipe.artifact_type)+'"','X-ROVOR-Artifact-SHA256':sha,'Cache-Control':'private, no-store','Vary':'Authorization, Cookie','X-Content-Type-Options':'nosniff','Content-Security-Policy':preview?"default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'; sandbox":"default-src 'none'; sandbox",...(preview?{'X-Frame-Options':'DENY','Cross-Origin-Opener-Policy':'same-origin'}:{}),'Cross-Origin-Resource-Policy':'same-origin','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex, nofollow, noarchive'}});
 }
 export async function projectFailedArtifactRecoveries(db,project){
  const rows=(await db.prepare('SELECT id,title,sha256,bytes,saved_at,task_id,recipe_version,artifact_type FROM hud_project_failed_artifact_recoveries WHERE project_id=? ORDER BY saved_at DESC,id DESC LIMIT 8').bind(project).all()).results||[];

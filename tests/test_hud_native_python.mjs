@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
-import {nativePythonPrompt,parseNativePythonPrompt,nativePythonReceipt,nativePythonReceiptProblem,nativePythonTextReceiptProblem,NATIVE_PYTHON_FORMAT,PYTHON_IMAGE,PYTHON_SANDBOX_FORMAT,prepareNativePythonRequest,repairRejectedCsvSource,repairRejectedArtifactSource,BUSINESS_LANDING_ID,BUSINESS_LANDING_JOB} from '../integrations/hud-cloud/native-python-tools.mjs';
+import {nativePythonPrompt,parseNativePythonPrompt,artifactDownloadName,nativePythonReceipt,nativePythonReceiptProblem,nativePythonTextReceiptProblem,NATIVE_PYTHON_FORMAT,PYTHON_IMAGE,PYTHON_SANDBOX_FORMAT,prepareNativePythonRequest,repairRejectedCsvSource,repairRejectedArtifactSource,BUSINESS_LANDING_ID,BUSINESS_LANDING_JOB} from '../integrations/hud-cloud/native-python-tools.mjs';
 import {queueNativePython,claimNativePython,finishNativePython,pythonDemand,readNativePython,nativePythonFile,projectPythonFiles,queueBusinessLandingDraft} from '../integrations/hud-cloud/native-python.mjs';
 import {finishHosted} from '../integrations/hud-cloud/hosted-workforce.mjs';
 import {selectPreflightJob,hostedPriorityJob} from '../integrations/hud-cloud/approved-workforce.mjs';
@@ -639,7 +639,7 @@ test('actual template quality gate rejects false model acceptance and queues bou
  const recovered=await maintainRecoveredTemplates(s.env,NOW+20);assert.equal(recovered.saved,true);
  assert.equal((await maintainRecoveredTemplates(s.env,NOW+21)).saved,false,'no second recovery');
  const resultFiles=await projectRecoveredTemplates(s.env.DB,PROJECT);assert.equal(resultFiles.length,1);
- const f2=await recoveredTemplateFile(s.env.DB,resultFiles[0].id,resultFiles[0].sha256);assert.equal(f2.status,200);
+ const f2=await recoveredTemplateFile(s.env.DB,resultFiles[0].id,resultFiles[0].sha256);assert.equal(f2.status,200);assert.equal(f2.headers.get('Content-Disposition'),'attachment; filename="ROVOR-video-export-quality-control-worksheet.csv"');
  const text=await f2.text();assert.equal(supervisorQualityRule(id,text),null);assert.match(text,/check_id,asset_id,category/);
  assert.equal(s.db.prepare('SELECT count(*) n FROM hud_hosted_workforce_usage').get().n,2);
  assert.equal(s.db.prepare('SELECT output FROM hud_cloud_workforce_jobs WHERE id=?').get(w.id).output,decision);
@@ -750,7 +750,7 @@ test('exact failed Creative Production revision tracker permits one deterministi
  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage WHERE job_id=?').get(q.body.job_id).n,1);
  const saved=await readNativePython(s.env,q.body.task_id,NOW+11);
  assert.equal(saved.body.state,'complete');assert.equal(saved.body.artifact_sha256,H(expected));assert.equal(saved.body.code_sha256,H(corrected));assert.equal(saved.body.original_code_sha256,H(bad));assert.equal(saved.body.correction,'csv_stdlib_v1');
- const file=await nativePythonFile(s.env.DB,q.body.task_id,H(expected),false,NOW+12);assert(file instanceof Response);assert.deepEqual(Buffer.from(await file.arrayBuffer()),expected);
+ const file=await nativePythonFile(s.env.DB,q.body.task_id,H(expected),false,NOW+12);assert(file instanceof Response);assert.deepEqual(Buffer.from(await file.arrayBuffer()),expected);assert.match(file.headers.get('Content-Disposition'),/^attachment; filename="ROVOR-[a-z0-9-]+\.csv"$/);
  assert.equal((await claimNativePython(s.env,repairReq,NOW+13)).body.job,null);
 });
 
@@ -1641,6 +1641,7 @@ test('client handoff checkpoint verifies two exact source files and independent 
  const {revalidateWalterContinuation}=await import('../integrations/hud-cloud/walter-continuation.mjs');
  const roots=new Map([[cross,{job_id:parent,project:client,sha:H(crossText)}]]);
  assert.equal(await revalidateWalterContinuation(s.env.DB,{job_id:secondGap.job_id},roots),true);
+ const namedFile=await nativePythonFile(s.env.DB,firstId,H(changeControl),false,gAt+14);assert.equal(namedFile.headers.get('Content-Disposition'),'attachment; filename="ROVOR-client-change-control-register.csv"');assert.deepEqual(Buffer.from(await namedFile.arrayBuffer()),Buffer.from(changeControl));
  assert.equal(await revalidateWalterContinuation(s.env.DB,{job_id:secondGap.job_id},new Map()),false,'revoked canonical source cannot authorize descendant');
  s.db.prepare("UPDATE hud_cloud_workforce_jobs SET human_review='failed',reviewed_at=? WHERE id=?").run(gAt+15,parent);
  assert.equal(await revalidateWalterContinuation(s.env.DB,{job_id:secondGap.job_id},roots),false,'root receipt admission must also fail if source rejected');
@@ -1674,4 +1675,11 @@ test('client handoff checkpoint verifies two exact source files and independent 
  assert.equal((await clientMediaHandoffEvidence(s.env.DB,p,lastAt+16)).state,'blocked');
  await reconcileProjectActions(s.env.DB,lastAt+17,async()=>false);
  assert.equal((await readProjects(s.env.DB,new URLSearchParams(),lastAt+17)).body.client_progress,undefined);
+});
+
+test('employee download names are human-readable and safe, never raw IDs',()=>{
+ assert.equal(artifactDownloadName('Walter: Client change-control register','csv'),'ROVOR-client-change-control-register.csv');
+ assert.equal(artifactDownloadName('Correct Walter: Client asset release evidence register','csv'),'ROVOR-client-asset-release-evidence-register.csv');
+ assert.equal(artifactDownloadName('Video export quality-control worksheet','csv'),'ROVOR-video-export-quality-control-worksheet.csv');
+ for(const bad of ['hello\r\nX-Header: injected','Password secret','?','<script>\x00','A'.repeat(181)])assert.equal(artifactDownloadName(bad,'html'),'ROVOR-editable-html.html');
 });
