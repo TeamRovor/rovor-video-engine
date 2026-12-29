@@ -49,6 +49,10 @@ export function groundedIntent(text,previous=null){
       return {kind:'workforce',employee,diagnose:true};
   }
   if(/^(?:show|open|view) (?:the |my |our )?(?:rovor )?(?:project )?website (?:preview|draft)$/.test(q))return {kind:'website-preview'};
+  if(/^(?:(?:show(?: me)?|list|open|watch|play|view|find) (?:my |our |the |all )?(?:saved |finished |completed )?(?:videos|video clips|animations)|(?:what|which) (?:saved )?videos (?:have we made|have you made|do we have))$/.test(q))
+    return {kind:'files',query:'motion clip',videos:true};
+  const video=/^(?:show(?: me)?|open|play|watch|view|find) (?:my |our |the )?(?:saved |original )?(product|(?:rovor )?(?:logo|brand)) (?:animation|video|motion clip)$/.exec(q);
+  if(video)return {kind:'files',query:video[1]==='product'?'product motion clip':'brand motion clip',videos:true};
   // Retrieve an existing named artifact instead of asking the model to
   // recreate it. Only explicit read/open/download phrasing; edits and general
   // questions continue through normal intent routing.
