@@ -1689,3 +1689,13 @@ test('recovered delivery page opens the exact private preview rather than leakin
  const {artifactPage}=await import('../dashboard/command-center/native-v8-9/operator-workspace.mjs');assert.equal(artifactPage(data,data.query,now).files[0].previewHref,preview);
  await assert.rejects(()=>privateReadTools.groundedFiles({...data,items:[{...item,bytes:22001}]},{query:data.query},now),/files_snapshot_invalid/);
 });
+
+test('owner workforce labels hide raw CSV rows and rank verified accepted deliverables before internal history',async()=>{
+ const {ownerJobTitle,ownerJobOrder,ownerJobState}=await import('../dashboard/command-center/native-v8-9/workforce-job-detail.mjs');
+ assert.equal(ownerJobTitle({title:'field,requirement,validation,result,reviewer row value'}),'Internal document check');
+ assert.equal(ownerJobTitle({title:'Create editable intake worksheet with rows: name, scope, deadline'}),'Create editable intake worksheet');
+ assert.equal(ownerJobTitle({title:'Create an animation handoff'}),'Create an animation handoff');
+ const rows=[{category:'result',saved:true,ownerTechnical:true,label:'Internal planning',at:3},{category:'result',saved:true,ownerTechnical:false,label:'Draft saved',at:2},{category:'result',saved:true,ownerTechnical:false,label:'Walter accepted',at:1}];
+ assert.deepEqual(rows.sort(ownerJobOrder).map(x=>x.label),['Walter accepted','Draft saved','Internal planning']);
+ assert.equal(ownerJobState('Rate limited · 2 recorded refusals'),'Waiting for free capacity');
+});

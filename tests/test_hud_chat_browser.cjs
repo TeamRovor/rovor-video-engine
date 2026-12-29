@@ -431,7 +431,8 @@ async function main(){
       submittedPayload=JSON.parse(raw);
       if(submittedPayload.messages?.at(-1)?.content==='Restore this exact unsent client draft'&&!draftRejectSeen){draftRejectSeen=true;return respond(res,{error:'chat_busy'},429);}
       const id=submittedPayload.client_request_id||'051bf69b-cc2d-4453-825e-'+(0x8d10f16556b3+submits).toString(16).padStart(12,'0');
-      const output=submittedPayload.messages?.at(-1)?.content==='Recommend one small HUD improvement.'?'Increase mobile header text size to improve readability.':'Confirmed mocked backend response. '+submittedPayload.model;
+      const prompt=submittedPayload.messages?.at(-1)?.content;
+      const output=prompt==='What would a clean circular symbol look like?'?'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><circle cx="32" cy="32" r="24" fill="#245c8c"/></svg>':prompt==='What would a risky symbol look like?'?'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" onload="alert(1)"><circle cx="32" cy="32" r="24"/></svg>':prompt==='Show me the SVG source code for a circle'?'\x60\x60\x60svg\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><circle cx="32" cy="32" r="24"/></svg>\n\x60\x60\x60':prompt==='Recommend one small HUD improvement.'?'Increase mobile header text size to improve readability.':'Confirmed mocked backend response. '+submittedPayload.model;
       submittedJobs.set(id,{model:submittedPayload.model,polls:0,rateLimited:terminalRateLimit,smartAlternate:submittedPayload.smart_alternate||null,output,readyAtSubmit:readinessRequests,hostedFileDecision:hostedFileDecisionFixture});
       // Simulate an intermediary dropping the success acknowledgement after acceptance.
       if(submittedPayload.messages?.at(-1)?.content?.startsWith('Use OpenRouter to answer. Native explicit test prompt')){return respond(res,{error:'transport_unconfirmed'},502);}
@@ -2385,6 +2386,19 @@ async function main(){
   const desktopLayout=await evaluate('const r=document.querySelector(".rw-project-layout"),g=r.querySelector(".rw-project-file-grid"),rows=r.querySelector(".rw-project-rows").getBoundingClientRect(),editor=r.querySelector(".rw-project-editor").getBoundingClientRect();return {cols:getComputedStyle(g).gridTemplateColumns,rows:rows.right,editor:editor.left,back:getComputedStyle(r.querySelector(".rw-project-back")).display,overflow:editor.right>innerWidth};');
   assert(desktopLayout.rows<=desktopLayout.editor);assert.equal(desktopLayout.back,"none");assert(desktopLayout.cols.split(" ").length>=2);assert.equal(desktopLayout.overflow,false);
 
+
+  // The owner sees the actual safe local visual rather than SVG coordinates.
+  // Preserve exact reply receipts and explicit technical requests.
+  await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("ai");return true');
+  await waitFor(()=>evaluate('return !document.querySelector("#rvc form button[type=submit]").disabled'),'Ask ROVOR available for visual reply');
+  await memoryCommand('What would a clean circular symbol look like?');
+  await waitFor(()=>evaluate('const n=[...document.querySelectorAll("#rvc-log .rvc-bot")].at(-1),i=n?.querySelector(".rvc-visual-reply img");return i?.complete&&i.naturalWidth>0&&!!n.querySelector(".rvc-visual-reply a[download]")&&!n.textContent.includes("cx=")'),'safe SVG renders actual downloadable image');
+  await waitFor(()=>evaluate('return !document.querySelector("#rvc form button[type=submit]").disabled'),'visual reply settled');
+  await memoryCommand('What would a risky symbol look like?');
+  await waitFor(()=>evaluate('const n=[...document.querySelectorAll("#rvc-log .rvc-bot")].at(-1);return n?.textContent.includes("did not produce a verified usable preview")&&!n.querySelector("img")&&!n.textContent.includes("onload=")'),'unsafe SVG never renders or dumps source');
+  await waitFor(()=>evaluate('return !document.querySelector("#rvc form button[type=submit]").disabled'),'unsafe reply settled');
+  await memoryCommand('Show me the SVG source code for a circle');
+  await waitFor(()=>evaluate('const n=[...document.querySelectorAll("#rvc-log .rvc-bot")].at(-1);return n?.querySelector("pre")?.textContent.includes("<circle")'),'explicit source-code request still shows actual requested source');
   console.log('PASS Ask ROVOR responsive Chromium: iPhone, iPad portrait/landscape, Mac/Windows desktop.');
   console.log('PASS model discovery, nine historical provider slots, keyboard-safe font sizing, receipts and history.');
   console.log('All model responses were mocked; real iOS Safari and private Mac inference remain unverified.');

@@ -1480,13 +1480,13 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   missionBody.append(objective,next,acceptance,actions,handoff,register);
  }
 
- const work=views.get('work'),workCard=group(doc,'LIVE PRIVATE LEDGER','Job status'),workLedger=make(doc,'div','rw-ledger');
+ const work=views.get('work'),workCard=group(doc,'LIVE STATUS','Job status'),workLedger=make(doc,'div','rw-ledger');
  const workReview=followInWorkspace(linked(doc,'Open results →','/#workspace=files','rw-button'),followPriority);
- workCard.append(workLedger,addWorkforceControls(),button(doc,'Redirect priorities in chat',()=>openTaskComposer(),'rw-button rw-primary'),workReview);
+ const workActions=make(doc,'div','rw-actions');workActions.append(button(doc,'Redirect priorities in chat',()=>openTaskComposer(),'rw-button rw-primary'),workReview);workCard.append(workLedger,addWorkforceControls(),workActions);
  const taskCard=group(doc,'ENGINEERING','Repository task queue','Find the next verified source task without confusing claims with execution.');
  taskCard.append(button(doc,'Open task queue →',()=>openNative('tasks')),button(doc,'Search commands →',()=>openNative('command')));
  const assignmentDigest=async text=>Array.from(new Uint8Array(await win.crypto.subtle.digest('SHA-256',new TextEncoder().encode(text))),b=>b.toString(16).padStart(2,'0')).join('');
- const autonomousWork=group(doc,'AUTONOMOUS WORK','Autonomous assignments','Walter discovers, prioritizes and assigns useful work using your existing projects. No owner instructions are required to keep the queue moving.');
+ const autonomousWork=group(doc,'AUTONOMOUS WORK','Autonomous assignments','Walter prioritizes and assigns work from your projects without needing you to supply tasks.');
  const autonomousState=make(doc,'p','rw-source','Reading current workforce state…');autonomousState.setAttribute('role','status');
  autonomousWork.append(autonomousState,button(doc,'Request a result or redirect',()=>openTaskComposer(),'rw-button rw-primary'));
  // Advanced exact packet tools stay optional.
@@ -1722,7 +1722,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   win.clearTimeout(fileTimer);fileTimer=win.setTimeout(()=>void loadFiles(),250);
  });
  const roster=group(doc,'ROVOR TEAM','Your team','Select an employee to see their work.');
- const rosterGrid=make(doc,'div','rw-role-grid');roster.append(rosterGrid);work.append(roster);
+ const rosterGrid=make(doc,'div','rw-role-grid');roster.append(rosterGrid);work.insertBefore(roster,autonomousWork);
  const workerJobs=group(doc,'ASSIGNMENTS','Work and results','Useful work first. Technical checks stay internal.');
  const employeeSelect=make(doc,'select','rw-job-filter');employeeSelect.setAttribute('aria-label','Filter by employee');
  const allEmployees=make(doc,'option','','All employees');allEmployees.value='';employeeSelect.append(allEmployees);
@@ -2670,7 +2670,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   if(id==='files'){fileStack=[null];void loadFiles();void toolFiles.load();void loadOwnerFiles();}
  }
  function renderLedger(box,model,historical=false){
-  box.replaceChildren();
+  box.replaceChildren();const compact=box===workLedger;
   const live=make(doc,'p','rw-ledger-state',historical?'Last known workforce reading · '+time(model.observedAt)+' · current status unavailable':model?model.enabled?'Dispatch enabled · provider checks apply':'STOP active · no new claims':'Workforce status unavailable');
   live.dataset.state=model&&!historical?model.enabled?'enabled':'stopped':'unknown';box.append(live);
   const values=make(doc,'div','rw-metrics');
@@ -2681,15 +2681,15 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   box.append(values);
   if(model?.sourceWaiting>0)box.append(make(doc,'p','rw-source',model.sourceWaiting+' saved source requests waiting automatically.'));
   if(model?.typedWaiting>0)box.append(make(doc,'p','rw-source',model.typedWaiting+' saved written assignments waiting automatically.'));
-  if(model?.attempts){const a=model.attempts;box.append(make(doc,'p','rw-source',a.providerLimited?a.used+' workforce attempts in the last 24 hours · governed by verified free provider availability, not an application daily cap.':a.used+' / '+a.limit+' workforce attempts in the last 24 hours'+(a.nextAt!==null?' · earliest eligible '+time(a.nextAt):'')+(a.backgroundLimit?' · '+a.backgroundLimit+' background limit; additional reserve for real requested/source work':'')+' · separate from provider quota.'));}
+  if(!compact&&model?.attempts){const a=model.attempts;box.append(make(doc,'p','rw-source',a.providerLimited?a.used+' workforce attempts in the last 24 hours · governed by verified free provider availability, not an application daily cap.':a.used+' / '+a.limit+' workforce attempts in the last 24 hours'+(a.nextAt!==null?' · earliest eligible '+time(a.nextAt):'')+(a.backgroundLimit?' · '+a.backgroundLimit+' background limit; additional reserve for real requested/source work':'')+' · separate from provider quota.'));}
   if(model?.transport==='hosted_omniroute'){
    const contact=make(doc,'p','rw-contact',historical?'Last hosted worker contact · current connection unknown':model.contact==='fresh'?'Hosted worker connected':
     model.contact==='stale'?'Hosted worker contact stale':'Hosted worker contact unknown');
    contact.dataset.state=historical?'unknown':model.contact;contact.prepend(make(doc,'i','rw-dot'));box.append(contact);
-   if(model.contactAt!==null)box.append(make(doc,'p','rw-source','Private contact '+time(model.contactAt)+' · not proof of inference.'));
+   if(!compact&&model.contactAt!==null)box.append(make(doc,'p','rw-source','Private contact '+time(model.contactAt)+' · not proof of inference.'));
   }else if(model?.transport==='direct_gemini')box.append(make(doc,'p','rw-contact','Direct Cloudflare execution'));
-  if(model?.recurring!==null&&model?.recurring!==undefined)box.append(make(doc,'p','rw-source',(historical?'Last recorded: ':'')+(model.recurring?'Recurring work authorized':'Recurring work not authorized')));
-  box.append(make(doc,'p','rw-source',model?'D1 readback · '+time(model.observedAt)+(model.unknownJobs?'':' · *includes uncertain jobs.'):'No inferred job counts.'));
+  if((!compact||model?.recurring===false)&&model?.recurring!=null)box.append(make(doc,'p','rw-source',(historical?'Last recorded: ':'')+(model.recurring?'Recurring work authorized':'Recurring work not authorized')));
+  box.append(make(doc,'p','rw-source',model?'Updated '+time(model.observedAt)+(model.unknownJobs?'':' · *includes uncertain jobs.'):'No inferred job counts.'));
  }
  function updateLedger(ledger){
   if(controlConfirmed!==null&&ledger?.enabled!==controlConfirmed){controlConfirmed=null;controlNote='';}
