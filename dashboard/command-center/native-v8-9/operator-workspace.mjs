@@ -1,4 +1,4 @@
-import {mountProjectTerminalFiles,projectZipIntent,bindMotionPreview} from './project-terminal-files.mjs';
+import {mountProjectTerminalFiles,projectZipIntent,bindMotionPreview,projectProgress,projectListLabel} from './project-terminal-files.mjs';
 /** Native private operator workspace. No secondary scheduler, inference trigger,
  *  credentials, arbitrary destinations, or simulated status. Existing private
  *  actions and validated authenticated readbacks are injected by the host. */
@@ -295,9 +295,7 @@ export function projectIndex(data,now=Date.now()){
  if(data?.source!=='private_d1_project_library'||!observedTime(data.observed_at,now)||data.capacity!==100||
  !Array.isArray(data.items)||data.items.length>100||data.items.some(x=>!projectSummary(x)||Object.keys(x).sort().join(',')!=='id,milestones_done,milestones_total,priority,revision,stage,title,updated_at'||x.updated_at>data.observed_at)||
  new Set(data.items.map(x=>x.id)).size!==data.items.length)return null;
- const progress=data.creative_progress,keys=['creative-templates','creative-animation','creative-commercial'];
- if(progress!==undefined&&(!progress||progress.project_id!=='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1'||!data.items.some(x=>x.id===progress.project_id&&x.revision===progress.revision)||!Array.isArray(progress.actions)||progress.actions.length!==3||progress.actions.some(x=>!x||!keys.includes(x.action)||!['ready','queued','executing','blocked','verified','waiting_for_review'].includes(x.state))||new Set(progress.actions.map(x=>x.action)).size!==3))return {...data,creative_progress:undefined};
- return data;
+ return projectProgress(data);
 }
 function projectDetails(p){
  return projectSummary(p)&&projectText(p.objective,1200)&&p.objective.trim()&&projectText(p.next_action,400)&&
@@ -1365,10 +1363,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    agenda.load(d);projectStatus.textContent=d.items.length?'Your saved projects':'No projects saved';
    projectRows.replaceChildren(...(d.items.length?d.items.map(p=>{
     const b=button(doc,'',()=>void showProject(p.id),'rw-project-row');b.dataset.projectId=p.id;
-    const name=make(doc,'span','rw-project-name'),progress=d.creative_progress?.project_id===p.id?d.creative_progress.actions:null;
-    const ready=progress?.filter(x=>x.state==='verified').map(x=>({'creative-templates':'Planning files ready','creative-animation':'Animation handoff ready','creative-commercial':'Delivery checks complete'})[x.action])||[];
-    const state=ready.length?ready.join(' · '):p.milestones_total&&p.milestones_done===p.milestones_total?'Plan complete':p.milestones_done?'Milestones underway':'Work planned';
-    name.append(make(doc,'strong','',p.title),make(doc,'small','',PROJECT_PRIORITIES[p.priority]+' priority · '+state));
+    const name=make(doc,'span','rw-project-name');name.append(make(doc,'strong','',p.title),make(doc,'small','',projectListLabel(d,p)));
     b.append(name,make(doc,'span','rw-project-stage',PROJECT_STAGES[p.stage]),make(doc,'span','rw-project-chevron','›'));return b;
    }):[make(doc,'p','rw-muted','No projects yet. Create one to begin.')]));
   }catch{if(projectListController===ctl&&!destroyed){projectStatus.textContent='Private project library unavailable.';projectRows.replaceChildren();}}

@@ -13,7 +13,7 @@ const specs=[
  [client,'handoff','Prepare delivery and sign-off files','Jane','client-delivery','quote','Verified delivery milestone, signed source receipt and matching editable file.'],
  [creative,'creative-templates','Creative planning files','Walter','creative-file-verification',null,'Exact current private scope, decision, revision, campaign and status page files.'],
  [creative,'creative-animation','Animation handoff','Walter','creative-file-verification',null,'Exact registration, round-trip, compositing and motion artifacts.'],
- [creative,'creative-commercial','Delivery readiness','Walter','creative-file-verification','creative-templates','Exact commercial acceptance checklist independently verified; no client approval implied.']
+ [creative,'creative-commercial','Delivery acceptance checklist','Walter','creative-file-verification','creative-templates','Exact commercial acceptance checklist independently verified; no client approval implied.']
 ];
 // A projection of existing project work. No owner prompt or model output becomes a command.
 // Each resource has a single bounded lease for read-only artifact checks. Inference

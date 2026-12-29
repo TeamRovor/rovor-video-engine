@@ -18,7 +18,7 @@ const tasks=Object.freeze({
  inspection:'rovor-creative-delivery-inspection-20261228'
 });
 const nativeKinds={scope:'csv',decision:'csv',revision:'csv',chart:'svg',inspection:'csv'};
-const recoveredKinds={campaign:'csv',page:'html',roundtrip:'csv'};
+const recoveredKinds={campaign:'csv',page:'html',roundtrip:'csv',inspection:'csv'};
 const status=(state,next,sha=null)=>({state,next,sha});
 const present=x=>x&&SHA.test(x.sha||'');
 export function creativeProgressFromEvidence(proof={}){
@@ -29,7 +29,7 @@ export function creativeProgressFromEvidence(proof={}){
  return [
  templates?status('verified','Scope, campaign brief, revision tracker and delivery page are ready to edit.',proof.page.sha):status('blocked','Missing planning files remain in internal production.'),
  handoff?status('verified','Registration chart, round-trip worksheet, Blender source and motion are saved. Moho rendering is not confirmed.',proof.composite.sha):status('blocked','The remaining animation handoff assets need internal verification.'),
- independentlyAccepted?status('verified','The delivery checklist and planning materials have verified internal evidence. No client approval or publication is implied.',proof.inspection.sha):status('blocked','The delivery acceptance checklist still needs independent verification.')
+ independentlyAccepted?status('verified','The delivery checklist and planning materials have verified internal evidence. No client approval or publication is implied.',proof.inspection.sha):has('inspection')?status('waiting_for_review','Editable acceptance checklist saved. Internal commercial review remains before real delivery.',proof.inspection.sha):status('blocked','The delivery acceptance checklist still needs independent verification.')
  ];
 }
 export async function creativeProjectEvidence(db,p,now){
@@ -55,6 +55,7 @@ export async function creativeProjectEvidence(db,p,now){
   if(file?.headers.get('X-ROVOR-Artifact-SHA256')===r.artifact_sha256)proof[key]={sha:r.artifact_sha256,reviewed:r.reviewed===1};
  }
  for(const [key,artifactType] of Object.entries(recoveredKinds)){
+  if(present(proof[key]))continue;
   const rows=(await db.prepare(`SELECT id,sha256,'csv' AS artifact_type FROM hud_project_recovered_templates WHERE project_id=? AND project_revision=? AND task_id=? AND task_revision='v2'
     UNION ALL SELECT id,sha256,artifact_type FROM hud_project_failed_artifact_recoveries WHERE project_id=? AND project_revision=? AND task_id=? AND task_revision='v2' LIMIT 2`).bind(p.id,p.revision,tasks[key],p.id,p.revision,tasks[key]).all()).results||[];
   if(rows.length!==1||rows[0].artifact_type!==artifactType||!ID.test(rows[0].id||'')||!SHA.test(rows[0].sha256||''))continue;

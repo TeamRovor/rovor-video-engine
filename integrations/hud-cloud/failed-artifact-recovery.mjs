@@ -5,6 +5,7 @@ import {nativePythonPrompt} from './native-python-tools.mjs';
 // inference or turn a failed model receipt into a successful model receipt.
 const TASK='rovor-creative-campaign-brief-20261228',PROJECT='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1',VERSION='v1';
 const PAGE_TASK='rovor-creative-delivery-interface-20261228',PAGE_PROMPT="Create a standalone responsive HTML preview for communicating creative project delivery status. Include neutral editable sections for scope, assigned next milestones, deliverable files, feedback, and delivery readiness; use blank or Pending placeholders and restrained accessible layout. No fake customer, progress, links, forms, scripts, external resources, publication or actual source deployment. Produce actual HTML file, not code explanation.";
+const INSPECTION_TASK='rovor-creative-delivery-inspection-20261228',INSPECTION_PROMPT="Create a reusable spreadsheet-readable creative production acceptance checklist for video, 2D and 3D projects. Columns: check_id, deliverable_type, check, expected_from_approved_brief, evidence, outcome, reviewer. Cover playback, content accuracy, source rights, accessibility, file integrity, editable project handoff, missing assets, version and delivery. Actual expected technical specs blank pending approved brief; evidence, outcome and reviewer blank. No invented acceptance or fixed codec/resolution.";
 const PROMPT="Build a reusable creative campaign brief CSV with category, decision_prompt, proposed_content, evidence, status. Include audience, objective, video concept, 2D animation use, 3D visualization use, message, call to action, channels, creative assets, and measurement. Prompts must be useful; leave customer data, claims, decisions and approved budgets blank. No outreach, publication or external links.";
 const ID=/^[a-f0-9]{32}$/,SHA=/^[a-f0-9]{64}$/,COMMIT=/^[a-f0-9]{40}$/;
 const enc=new TextEncoder(),hash=async text=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(text))),b=>b.toString(16).padStart(2,'0')).join('');
@@ -21,7 +22,58 @@ const decisions=[
  ['Creative assets','Which brand artwork, footage, music rights, voice assets and product references must be supplied or cleared?'],
  ['Measurement','Which metrics, baseline, measurement window and source will establish the campaign outcome?']
 ];
+const acceptanceChecks=[
+ [
+  "All deliverables",
+  "Compare the work with the approved scope, intended message and supplied references."
+ ],
+ [
+  "Video",
+  "Play the complete exported video; check intelligible audio, timing, picture continuity and unexpected frames."
+ ],
+ [
+  "2D animation",
+  "Preview the intended animation sequence; check timing, alignment, visible artifacts and transparency when required."
+ ],
+ [
+  "3D production",
+  "Inspect the approved camera views and playback or renders; check materials, lighting and missing geometry against the brief."
+ ],
+ [
+  "All deliverables",
+  "Verify content accuracy against approved copy, reference material and factual claims."
+ ],
+ [
+  "All deliverables",
+  "Confirm source artwork, footage, fonts, audio and model rights from documented approvals."
+ ],
+ [
+  "All deliverables",
+  "Check applicable accessibility requirements, captions, text contrast and readable information."
+ ],
+ [
+  "All deliverables",
+  "Reopen the exact final files and verify integrity, completeness and approved naming."
+ ],
+ [
+  "2D and 3D production",
+  "Open the editable project or linked source bundle in the authorized workflow; check required dependencies."
+ ],
+ [
+  "All deliverables",
+  "Confirm all required linked files, source assets and references are present; document missing items."
+ ],
+ [
+  "All deliverables",
+  "Compare the final version and any required variations with the approved brief and revision log."
+ ],
+ [
+  "All deliverables",
+  "Confirm the agreed delivery method and required package contents before any authorized handoff."
+ ]
+];
 export function failedArtifactRecipe(taskId){
+ if(taskId===INSPECTION_TASK)return {title:'Creative delivery acceptance checklist',artifact_type:'csv',text:csv([['check_id','deliverable_type','check','expected_from_approved_brief','evidence','outcome','reviewer'],...acceptanceChecks.map(([type,check],i)=>['QC-'+String(i+1).padStart(2,'0'),type,check,'','','',''])]),recipe_version:VERSION};
  if(taskId===PAGE_TASK)return {title:'Creative delivery status page',artifact_type:'html',text:CREATIVE_DELIVERY_HTML,recipe_version:VERSION};
  if(taskId!==TASK)return null;
  return {title:'Creative campaign brief',artifact_type:'csv',text:csv([['category','decision_prompt','proposed_content','evidence','status'],...decisions.map(([category,question])=>[category,question,'','','Pending'])]),recipe_version:VERSION};
@@ -53,7 +105,7 @@ const candidate=`SELECT oa.task_id,oa.task_revision,oa.project_id,oa.project_rev
 export async function maintainFailedArtifactRecovery(env,now=Date.now()){
  const db=env.DB,commit=env.ROVOR_HUD_RELEASE_SHA;
  if(!Number.isSafeInteger(now)||now<=0||!COMMIT.test(commit||'')||!await bootstrapMode(db))return {state:'unavailable',saved:false};
- for(const [task,artifactType,employee,prompt] of [[PAGE_TASK,'html','Mike',PAGE_PROMPT],[TASK,'csv','Saul',PROMPT]]){
+ for(const [task,artifactType,employee,prompt] of [[PAGE_TASK,'html','Mike',PAGE_PROMPT],[TASK,'csv','Saul',PROMPT],[INSPECTION_TASK,'csv','Hank',INSPECTION_PROMPT]]){
   if(await db.prepare('SELECT 1 FROM hud_project_failed_artifact_recoveries WHERE task_id=? AND task_revision=\'v2\' AND project_id=?').bind(task,PROJECT).first())continue;
   const jobId='gc-native-python-'+(await hash(JSON.stringify([task,'v2',artifactType,PROJECT]))).slice(0,32);
   const params=[artifactType,employee,task,PROJECT,jobId,employee,nativePythonPrompt(artifactType,prompt),now,now,now,now-120000,now,now];
@@ -76,5 +128,5 @@ export async function failedArtifactRecoveryFile(db,id,sha,preview=false){
 }
 export async function projectFailedArtifactRecoveries(db,project){
  const rows=(await db.prepare('SELECT id,title,sha256,bytes,saved_at,task_id,recipe_version,artifact_type FROM hud_project_failed_artifact_recoveries WHERE project_id=? ORDER BY saved_at DESC,id DESC LIMIT 8').bind(project).all()).results||[];
- return rows.filter(r=>[TASK,PAGE_TASK].includes(r.task_id)&&r.recipe_version===VERSION&&r.artifact_type===failedArtifactRecipe(r.task_id).artifact_type&&ID.test(r.id||'')&&SHA.test(r.sha256||'')&&Number.isSafeInteger(r.bytes)&&r.bytes>0&&r.bytes<=22000&&r.title===failedArtifactRecipe(r.task_id).title).map(({artifact_type,...r})=>({...r,...(artifact_type==='html'?{artifact_type}:{}),href:'/api/hud/tools/recovered-file/'+r.id+'/'+r.sha256}));
+ return rows.filter(r=>[TASK,PAGE_TASK,INSPECTION_TASK].includes(r.task_id)&&r.recipe_version===VERSION&&r.artifact_type===failedArtifactRecipe(r.task_id).artifact_type&&ID.test(r.id||'')&&SHA.test(r.sha256||'')&&Number.isSafeInteger(r.bytes)&&r.bytes>0&&r.bytes<=22000&&r.title===failedArtifactRecipe(r.task_id).title).map(({artifact_type,...r})=>({...r,...(artifact_type==='html'?{artifact_type}:{}),href:'/api/hud/tools/recovered-file/'+r.id+'/'+r.sha256}));
 }

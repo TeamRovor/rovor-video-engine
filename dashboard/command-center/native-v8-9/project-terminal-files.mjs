@@ -9,7 +9,7 @@ export function mountProjectTerminalFiles({doc,make,linked,icon}){
  const symbols={doc:'M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6',page:'M3 5h18v14H3zM3 9h18M7 13h5m-5 3h8',motion:'M5 3h14v18H5zM10 9l5 3-5 3z',asset:'M12 3l8 5v8l-8 5-8-5V8zM12 12l8-4M12 12L4 8m8 4v9',check:'M4 7h16v13H4zM8 7V4h8v3M9 13l2 2 4-4'};
  function cardHeader(card,kind,label,caption){
   const row=make(doc,'div','rw-project-file-head'),mark=make(doc,'span','rw-file-icon'),copy=make(doc,'span','rw-file-name');
-  mark.setAttribute('aria-hidden','true');if(typeof icon==='function')mark.append(icon(doc,symbols[kind]||symbols.doc));else mark.textContent=kind==='motion'?'▶':'▤';
+  mark.setAttribute?.('aria-hidden','true');if(typeof icon==='function')mark.append(icon(doc,symbols[kind]||symbols.doc));else mark.textContent=kind==='motion'?'▶':'▤';
   copy.append(make(doc,'strong','',label),make(doc,'small','',caption));row.append(mark,copy);card.append(row);
  }
 
@@ -19,7 +19,7 @@ export function mountProjectTerminalFiles({doc,make,linked,icon}){
   const verified=r.verified===true&&r.state==='needs_review'&&['walter_accepted','walter_escalated'].includes(r.verdict)&&typeof r.provider==='string'&&Number.isSafeInteger(r.tokens_input)&&r.tokens_input>0&&Number.isSafeInteger(r.tokens_output)&&r.tokens_output>0;
   const label=verified?(r.verdict==='walter_accepted'?'Independent copy review: accepted (not publication approval)':'Independent copy review: needs further review'):r.state==='queued'||r.state==='running'?'Independent copy review in progress':'Independent copy review not verified';
   card.append(make(doc,'small','',label));
-  // The exact review record stays with Walter; routine feedback is not owner-facing.
+  if(verified&&typeof r.reason==='string'&&r.reason.length>0&&r.reason.length<=800){const detail=make(doc,'details','rw-project-original');detail.append(make(doc,'summary','','Internal review details'),make(doc,'small','',r.reason));card.append(detail);}
  }
  function load(rows,website,python,social,checks,revision,portfolio,recovered,motionEdition){
   list.replaceChildren();media.replaceChildren();progress.replaceChildren();toolsList.replaceChildren();box.hidden=true;media.hidden=mediaTitle.hidden=progress.hidden=progressTitle.hidden=true;
@@ -292,4 +292,17 @@ export function mountOwnerReadyShelf(doc,{load,openFiles}){
   finally{doc.defaultView.clearTimeout(timer);if(ctl===current)ctl=null;}
  }
  return {root,refresh};
+}
+
+// The strict owner index stays unchanged; optional creative action evidence is validated separately.
+export function projectProgress(data){
+ const progress=data.creative_progress,keys=['creative-templates','creative-animation','creative-commercial'];
+ if(progress!==undefined&&(!progress||progress.project_id!=='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1'||!data.items.some(x=>x.id===progress.project_id&&x.revision===progress.revision)||!Array.isArray(progress.actions)||progress.actions.length!==3||progress.actions.some(x=>!x||!keys.includes(x.action)||!['ready','queued','executing','blocked','verified','waiting_for_review'].includes(x.state))||new Set(progress.actions.map(x=>x.action)).size!==3))return {...data,creative_progress:undefined};
+ return data;
+}
+export function projectListLabel(data,p){
+ const progress=data.creative_progress?.project_id===p.id?data.creative_progress.actions:null;
+ const ready=progress?.filter(x=>x.state==='verified').map(x=>({'creative-templates':'Planning files ready','creative-animation':'Animation handoff ready','creative-commercial':'Delivery checklist verified'})[x.action])||[];
+ const state=ready.length?ready.join(' · '):p.milestones_total&&p.milestones_done===p.milestones_total?'Plan complete':p.milestones_done?'Milestones underway':'Work planned';
+ return ({high:'High',normal:'Normal',low:'Low'})[p.priority]+' priority · '+state;
 }
