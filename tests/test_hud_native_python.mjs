@@ -1092,3 +1092,58 @@ test('verified Cloudflare route can complete a static source companion without g
  const saved=await readNativePython(s.env,q.body.task_id,NOW+7);assert.equal(saved.body.provider,'cloudflare-ai');assert.equal(saved.body.state,'complete');assert.equal(saved.body.cost_usd,0);
  assert.equal((await nativePythonFile(s.env.DB,q.body.task_id,H(b))).headers.get('X-ROVOR-Artifact-SHA256'),H(b));
 });
+
+for(const outcome of ['accepted','rejected_correction'])test('an active collateral goal discovers a distinct new visual after '+outcome,async()=>{
+ const {visualStudyCandidate,creativeStudyDesign}=await import('../integrations/hud-cloud/creative-study-opportunities.mjs');
+ const s=artifactObjectiveFixture(),p='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1',milestones=JSON.stringify([{title:'Commercial and delivery collateral independently verified',done:false}]),cf={provider:'cloudflare-ai',route:'cloudflare-ai/@cf/zai-org/glm-4.7-flash',actual_model:'@cf/zai-org/glm-4.7-flash',connection_id:'cf-fixture'};
+ s.db.prepare("INSERT INTO hud_project_revisions(id,revision,request_id,title,objective,next_action,priority,stage,milestones,updated_at) VALUES(?,1,?,'Creative Production Operations','Private project goal','Private next action','high','active',?,?)").run(p,p,milestones,NOW);
+ s.packet.cloud_inference.employee='Saul';s.packet.cloud_inference.prompt='Create an editable original studio visual.';s.packet.title='Original editorial artwork fixture';s.routing.tasks[s.packet.id]={...s.routing.tasks[s.packet.id],artifact_type:'svg',project:'creative_delivery',objective:'develop-content-engine'};
+ s.db.prepare('UPDATE hud_hosted_chat_presence SET models=?').run(JSON.stringify([route.route,cf.route]));
+ const visual=(color)=>'<svg xmlns="http://www.w3.org/2000/svg" width="120" height="150" viewBox="0 0 120 150"><rect width="120" height="150" fill="'+color+'"/></svg>';
+ const complete=async(job,at,model,markup)=>{
+  const n=s.db.prepare('SELECT * FROM hud_native_python_requests WHERE job_id=?').get(job.id),token='a'.repeat(64);
+  s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='running',started_at=? WHERE id=?").run(at,job.id);
+  s.db.prepare("INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)").run(job.id,H(token),at+90000,model.route,model.provider,model.actual_model,model.connection_id,at+1);
+  const h=new Headers(hdr);h.set('X-OmniRoute-Provider',model.provider);h.set('X-OmniRoute-Model',model.actual_model);h.set('X-OmniRoute-Request-Id','visual-source-'+at);
+  const doc=model.provider==='groq'?native('print('+JSON.stringify(markup)+', end="")','svg'):{model:model.actual_model,usage:{prompt_tokens:7,completion_tokens:10},choices:[{finish_reason:'stop',message:{role:'assistant',content:markup}}]};
+  const result=completionReceipt(doc,h,model,{kind:model.provider==='groq'?'native_python':'native_python_text',artifact_type:'svg'});assert.equal(result.state,'complete');
+  assert.equal((await finishHosted(s.env,{job_id:job.id,lease_token:token,...result},at+2)).status,200);
+  const c=(await claimNativePython(s.env,{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE},at+3)).body.job;assert(c);
+  const b=Buffer.from(markup);assert.equal((await finishNativePython(s.env,{job_id:c.job_id,lease_token:c.lease_token,result:{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,job_id:c.job_id,code_sha256:c.code_sha256,artifact_type:'svg',state:'complete',bytes:b.length,sha256:H(b),content_b64:b.toString('base64')}},at+4)).status,200);
+  assert.equal((await readNativePython(s.env,n.id,at+5)).body.artifact_sha256,H(b));return n;
+ };
+ const accept=async(job,at,reviewer,decision='ACCEPT\nOriginal coherent editorial artwork.')=>{
+  assert.equal((await maintainSupervisorReviews(s.env,at)).state,'walter_review_queued');
+  const r=s.db.prepare('SELECT reviewer_id FROM hud_supervisor_reviews WHERE parent_job_id=?').get(job.id),token='b'.repeat(64);
+  s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='running',started_at=? WHERE id=?").run(at+1,r.reviewer_id);
+  s.db.prepare("INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)").run(r.reviewer_id,H(token),at+90000,reviewer.route,reviewer.provider,reviewer.actual_model,reviewer.connection_id,at+2);
+  assert.equal((await finishHosted(s.env,{job_id:r.reviewer_id,lease_token:token,state:'complete',output:decision,provider:reviewer.provider,requested_model:reviewer.route,actual_model:reviewer.actual_model,tokens_input:10,tokens_output:12,cost_usd:0,request_id:'visual-review-'+at},at+3)).status,200);
+ };
+ assert.equal((await maintainObjectiveWork(s.env,NOW,24,s.send)).queued,true);
+ const root=s.db.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE task_id=?').get(s.packet.id);
+ await complete(root,NOW+1,route,visual('#192c40'));
+ assert.equal((await maintainObjectiveWork(s.env,NOW+6,24,s.send)).state,'already_attempted','no unreviewed source can discover a visual study');
+ await accept(root,NOW+7,cf);
+ assert.equal((await maintainObjectiveWork(s.env,NOW+11,24,s.send)).queued,true);
+ const consumed=s.db.prepare('SELECT j.id FROM hud_walter_continuations w JOIN hud_cloud_workforce_jobs j ON j.id=w.job_id WHERE w.anchor_job_id=?').get(root.id);assert(consumed);
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed',error_code='stopped_before_claim',finished_at=? WHERE id=?").run(NOW+12,consumed.id);
+ assert.equal((await maintainObjectiveWork(s.env,NOW+13,24,s.send)).queued,true);
+ const a=s.db.prepare('SELECT v.*,j.title,j.prompt FROM hud_project_visual_studies v JOIN hud_cloud_workforce_jobs j ON j.id=v.job_id').get();assert(a);assert.equal(a.source_job_id,root.id);assert.match(a.title,/Original editorial artwork/);assert.doesNotMatch(a.prompt,/Private project goal|Private next action/);
+ assert.equal((await s.env.DB.prepare('SELECT 1 ok WHERE '+objectiveAdmissionSql("'"+a.job_id+"'",NOW+14,HEAD)).first()).ok,1);
+ const selected=await selectPreflightJob(s.env.DB,{active:0},NOW+14,()=>true,24,[cf],48,true,true,true,true,HEAD);assert.equal(selected.next.id,a.job_id);
+ const study=s.db.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE id=?').get(a.job_id);
+ await complete(study,NOW+15,cf,visual('#d6b89c'));
+ let nextSource=study,nextAt=NOW+25;
+ if(outcome==='rejected_correction'){
+  await accept(study,NOW+21,route,'ESCALATE\nThe composition needs a clear focal hierarchy and deliberate alignment.');
+  assert.equal((await maintainSupervisorReviews(s.env,NOW+25)).state,'correction_queued');
+  const corrected=s.db.prepare('SELECT j.* FROM hud_supervisor_corrections c JOIN hud_cloud_workforce_jobs j ON j.id=c.job_id JOIN hud_supervisor_reviews r ON r.reviewer_id=c.reviewer_id WHERE r.parent_job_id=?').get(study.id);assert(corrected);
+  await complete(corrected,NOW+26,cf,visual('#495d72'));
+  await accept(corrected,NOW+32,route,'ESCALATE\nThe visual is technically complete but needs a distinct editorial direction.');nextSource=corrected;nextAt=NOW+36;
+ }else await accept(study,NOW+21,route);
+ assert.equal((await maintainObjectiveWork(s.env,nextAt,24,s.send)).queued,true);
+ const second=s.db.prepare('SELECT * FROM hud_project_visual_studies WHERE source_job_id=?').get(nextSource.id);assert(second);assert.notEqual(second.design_key,a.design_key);assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_project_visual_studies').get().n,2);
+ const duplicate=creativeStudyDesign(H('another'),new Set([a.design_key,second.design_key]));assert(duplicate);assert.notEqual(duplicate.key,a.design_key);
+ s.db.prepare('UPDATE hud_project_revisions SET milestones=? WHERE id=?').run(JSON.stringify([{title:'Commercial and delivery collateral independently verified',done:true}]),p);
+ assert.equal(await s.env.DB.prepare('SELECT 1 ok WHERE '+objectiveAdmissionSql("'"+second.job_id+"'",nextAt+1,HEAD)).first(),null);
+});
