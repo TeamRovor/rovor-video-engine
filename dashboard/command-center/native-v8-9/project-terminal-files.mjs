@@ -13,7 +13,7 @@ export function mountProjectTerminalFiles({doc,make,linked}){
   card.append(make(doc,'small','',label));
   if(verified&&typeof r.reason==='string'&&r.reason.length>0&&r.reason.length<=800)card.append(make(doc,'small','',r.reason));
  }
- function load(rows,website,python,social,checks,revision,portfolio){
+ function load(rows,website,python,social,checks,revision,portfolio,recovered){
   list.replaceChildren();box.hidden=true;
   const states={ready:'Ready',queued:'Queued',executing:'Running',blocked:'Blocked',verified:'File verified',waiting_for_review:'Awaiting owner review'};
   if(Array.isArray(checks)&&checks.length<=4&&Number.isSafeInteger(revision))for(const c of checks){
@@ -44,6 +44,10 @@ export function mountProjectTerminalFiles({doc,make,linked}){
    const card=make(doc,'div','rw-list-item'),actions=make(doc,'div','rw-actions'),preview=linked(doc,'Open portfolio preview',portfolio.href,'rw-button'),download=linked(doc,'Download editable HTML',portfolio.href+'?download=1','rw-button');
    preview.target='_blank';preview.rel='noopener noreferrer';download.rel='noreferrer';download.download='rovor-original-studio-portfolio.html';
    actions.append(preview,download);card.append(make(doc,'strong','','Original studio portfolio'),make(doc,'small','','Private concept preview · verified copy and actual original renders'),actions);list.append(card);box.hidden=false;
+  }
+  if(Array.isArray(recovered)&&recovered.length<=8)for(const r of recovered){
+   if(!r||!/^[a-f0-9]{32}$/.test(r.id||'')||!/^[a-f0-9]{64}$/.test(r.sha256||'')||r.href!=='/api/hud/tools/recovered-file/'+r.id+'/'+r.sha256||!Number.isSafeInteger(r.bytes)||r.bytes<1||r.bytes>22000||typeof r.title!=='string'||!r.title.trim()||r.title.length>180)continue;
+   const card=make(doc,'div','rw-list-item'),link=linked(doc,'Download recovered CSV',r.href,'rw-button');link.download='';link.rel='noreferrer';card.append(make(doc,'strong','',r.title),make(doc,'small','',r.bytes.toLocaleString()+' B · validated recovery · no AI call'),link);list.append(card);box.hidden=false;
   }
   if(Array.isArray(python)&&python.length<=12)for(const r of python){
    if(!r||!['csv','html','svg'].includes(r.artifact_type)||!/^[a-f0-9]{32}$/.test(r.id||'')||!/^[a-f0-9]{64}$/.test(r.artifact_sha256||'')||r.href!=='/api/hud/tools/python-file/'+r.id+'/'+r.artifact_sha256||!Number.isSafeInteger(r.bytes)||r.bytes<1||r.bytes>22000)continue;

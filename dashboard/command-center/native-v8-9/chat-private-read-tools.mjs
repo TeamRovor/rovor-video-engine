@@ -380,18 +380,19 @@ export async function groundedFiles(data,intent={},now=Date.now(),fetcher=fetch,
  const rows=intent.handoff?safe.filter(f=>f.title===handoffs[employee]):safe;
  if(intent.handoff&&!rows.length)return {text:'No matching handoff from '+employee+' was found in the latest saved files. No file was validated.',links:[],unavailable:true};
  if(!rows.length)return {text:intent.query?'No saved deliverable matching “'+fileText(intent.query,80)+'” was found.':employee?'No saved deliverables for '+employee+' were returned by the private file index.':'No saved workforce deliverables were returned by the private file index.',links:[]};
+ const recovered=f=>f.artifact_type==='recovered_csv'&&/^[a-f0-9]{32}$/.test(f.id)&&Number.isSafeInteger(f.bytes)&&f.bytes>=1&&f.bytes<=22000;
  const pythonFile=f=>['csv','html','svg'].includes(f.artifact_type)&&/^gc-native-python-[a-f0-9]{32}$/.test(f.id)&&f.bytes<=22000;
  const terminal=f=>['blender_archive','terminal_archive'].includes(f.artifact_type)&&/^[a-f0-9]{32}$/.test(f.id)&&Number.isSafeInteger(f.bytes)&&f.bytes>=22&&f.bytes<=(f.artifact_type==='blender_archive'?2097152:131072);
  const portfolio=f=>f.artifact_type===undefined&&f.id==='gc-objective-2e6f5d222b6f0a7eb91a7dbb5f8b2a96d81c54d9'&&f.portfolio_preview==='/api/hud/projects/website-preview/a8c81b20-2dd6-4cf6-a839-881339d22901/'+f.id+'/'+f.output_sha256;
- if(rows.some(f=>f.artifact_type!==undefined&&!pythonFile(f)&&!terminal(f)||f.portfolio_preview!==undefined&&!portfolio(f)))throw Error('files_snapshot_invalid');
+ if(rows.some(f=>f.artifact_type!==undefined&&!pythonFile(f)&&!terminal(f)&&!recovered(f)||f.portfolio_preview!==undefined&&!portfolio(f)))throw Error('files_snapshot_invalid');
  const shown=rows.slice(0,5),reference={kind:'files',observed_at:data.observed_at,focused:intent.preview===true?0:null,items:shown.map(f=>({id:f.id,sha256:f.output_sha256,title:fileText(f.title)}))},links=shown.flatMap(f=>{
   if(terminal(f)){const path=f.id+'/'+f.output_sha256;return [{label:fileText(f.title)+' · Download',href:'/api/hud/tools/terminal-package/'+path},{label:'Open creative preview',href:'/api/hud/tools/terminal-preview/'+path}];}
   if(portfolio(f))return [{label:fileText(f.title)+' · Download',href:f.portfolio_preview+'?download=1'},{label:'Open private portfolio',href:f.portfolio_preview}];
-  const href=pythonFile(f)?'/api/hud/tools/python-file/'+f.id.slice(17)+'/'+f.output_sha256:'/api/hud/workforce/artifact/'+f.id+'/'+f.output_sha256;
+  const href=recovered(f)?'/api/hud/tools/recovered-file/'+f.id+'/'+f.output_sha256:pythonFile(f)?'/api/hud/tools/python-file/'+f.id.slice(17)+'/'+f.output_sha256:'/api/hud/workforce/artifact/'+f.id+'/'+f.output_sha256;
   return [{label:fileText(f.title),href},...(pythonFile(f)&&f.artifact_type==='html'?[{label:'Open private preview',href:href.replace('/python-file/','/python-preview/')}]:[])];
  });
  const lines=[intent.exactFile?'Here is the original saved deliverable:':intent.query?'Saved deliverables matching “'+fileText(intent.query,80)+'”:':employee?'Latest saved deliverables from '+employee+':':'Latest saved workforce deliverables:'];
- for(const f of shown)lines.push('• '+fileText(f.title)+' — '+fileText(f.employee)+(terminal(f)?(f.artifact_type==='blender_archive'?' · verified creative archive':' · verified project archive'):portfolio(f)?' · private portfolio preview':pythonFile(f)?' · verified editable file':['passed','failed','not_recorded'].includes(f.human_review)?' · '+({passed:'accepted result',failed:'not accepted',not_recorded:'saved result'})[f.human_review]:'')+'.');
+ for(const f of shown)lines.push('• '+fileText(f.title)+' — '+fileText(f.employee)+(terminal(f)?(f.artifact_type==='blender_archive'?' · verified creative archive':' · verified project archive'):portfolio(f)?' · private portfolio preview':recovered(f)?' · validated recovered CSV (no AI call)':pythonFile(f)?' · verified editable file':['passed','failed','not_recorded'].includes(f.human_review)?' · '+({passed:'accepted result',failed:'not accepted',not_recorded:'saved result'})[f.human_review]:'')+'.');
  if(data.next)lines.push('More records are available in Files.');
  if(intent.preview===true){
   const first=shown[0];
@@ -401,7 +402,7 @@ export async function groundedFiles(data,intent={},now=Date.now(),fetcher=fetch,
   try{
    if(!Number.isSafeInteger(first.bytes)||first.bytes<1||first.bytes>120000||!crypt?.subtle)throw Error('artifact_preview_unavailable');
    const r=await fetcher(links[0].href,{method:'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
-   if(!r.ok||(pythonFile(first)?! /^(?:text\/(?:csv|html)|image\/svg\+xml)(?:;|$)/i.test(r.headers.get('Content-Type')||''):!/^text\/plain(?:;|$)/i.test(r.headers.get('Content-Type')||''))||r.headers.get(pythonFile(first)?'X-ROVOR-Artifact-SHA256':'X-ROVOR-Output-SHA256')!==first.output_sha256)throw Error('artifact_preview_unverified');
+   if(!r.ok||((pythonFile(first)||recovered(first))?! /^(?:text\/(?:csv|html)|image\/svg\+xml)(?:;|$)/i.test(r.headers.get('Content-Type')||''):!/^text\/plain(?:;|$)/i.test(r.headers.get('Content-Type')||''))||r.headers.get((pythonFile(first)||recovered(first))?'X-ROVOR-Artifact-SHA256':'X-ROVOR-Output-SHA256')!==first.output_sha256)throw Error('artifact_preview_unverified');
    const raw=await r.arrayBuffer();
    if(raw.byteLength!==first.bytes||raw.byteLength>120000)throw Error('artifact_preview_unverified');
    const digest=Array.from(new Uint8Array(await crypt.subtle.digest('SHA-256',raw)),b=>b.toString(16).padStart(2,'0')).join('');

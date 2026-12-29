@@ -1544,3 +1544,18 @@ CREATE TRIGGER IF NOT EXISTS hud_blender_composite_profile_retain BEFORE DELETE 
 CREATE TRIGGER IF NOT EXISTS hud_blender_scene_profile_exclusive BEFORE INSERT ON hud_blender_scene_profiles
  WHEN EXISTS(SELECT 1 FROM hud_blender_composite_profiles WHERE id=NEW.id)
  BEGIN SELECT RAISE(ABORT,'blender_composite_profile_scope'); END;
+
+
+-- Deterministically repaired public templates after an exact exhausted
+-- independent review and correction. Never misrepresent a model receipt.
+CREATE TABLE IF NOT EXISTS hud_project_recovered_templates (
+ id TEXT PRIMARY KEY CHECK(length(id)=32 AND id NOT GLOB '*[^a-f0-9]*'),
+ task_id TEXT NOT NULL, task_revision TEXT NOT NULL, project_id TEXT NOT NULL, project_revision INTEGER NOT NULL,
+ series_approved_at INTEGER NOT NULL, parent_job_id TEXT NOT NULL REFERENCES hud_cloud_workforce_jobs(id),
+ rejected_sha256 TEXT NOT NULL CHECK(length(rejected_sha256)=64), reviewer_id TEXT NOT NULL REFERENCES hud_supervisor_reviews(reviewer_id),
+ correction_job_id TEXT NOT NULL REFERENCES hud_supervisor_corrections(job_id), recipe_version TEXT NOT NULL,
+ source_commit TEXT NOT NULL CHECK(length(source_commit)=40), title TEXT NOT NULL CHECK(length(title) BETWEEN 1 AND 180),
+ content TEXT NOT NULL, sha256 TEXT NOT NULL CHECK(length(sha256)=64), bytes INTEGER NOT NULL CHECK(bytes BETWEEN 1 AND 22000),
+ saved_at INTEGER NOT NULL, UNIQUE(task_id,task_revision,project_id,project_revision),
+ FOREIGN KEY(project_id,project_revision) REFERENCES hud_project_revisions(id,revision)
+);

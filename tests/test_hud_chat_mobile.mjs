@@ -1601,3 +1601,14 @@ test('file followups retrieve the exact earlier saved artifact, never a new late
  const h=[{...history[0],local_reference:retrieved.reference}],again=privateFollowupIntent('Open it',h);assert.equal(again[2].file_reference.index,0);assert.equal(again[2].file_reference.reference.items[0].id,b);
  assert.equal(privateFollowupIntent('Create another Blender scene',history),null);
 });
+
+
+test('recovered project CSV is named truthfully, verified by digest, and retrieved without inference',async()=>{
+ const now=Date.now(),id='1'.repeat(32),body='test,field\r\nexample,\r\n',sha=createHash('sha256').update(body).digest('hex'),path='/api/hud/tools/recovered-file/'+id+'/'+sha;
+ const data={source:'private_d1_artifact_index',query:'Video export',observed_at:now,next:null,items:[{id,title:'Video export quality-control worksheet',employee:'ROVOR Recovery',artifact_type:'recovered_csv',bytes:Buffer.byteLength(body),human_review:'not_recorded',finished_at:now-1,output_sha256:sha}]};
+ const {artifactPage}=await import('../dashboard/command-center/native-v8-9/operator-workspace.mjs');assert.equal(artifactPage(data,'Video export',now).files[0].href,path);
+ const calls=[],fetcher=async(p,o)=>{calls.push([p,o.method]);return new Response(body,{headers:{'Content-Type':'text/csv; charset=utf-8','X-ROVOR-Artifact-SHA256':sha}});};
+ const result=await privateReadTools.groundedFiles(data,{query:'Video export',preview:true},now,fetcher,webcrypto);assert.deepEqual(calls,[[path,'GET']]);assert.equal(result.links[0].href,path);assert.match(result.text,/validated recovered CSV \(no AI call\)/);assert.match(result.text,/test,field/);
+ assert.equal(artifactPage({...data,items:[{...data.items[0],bytes:22001}]},'Video export',now),null);
+ await assert.rejects(()=>privateReadTools.groundedFiles({...data,items:[{...data.items[0],id:'not-the-reference'}]},{query:'Video export'},now),/files_snapshot_invalid/);
+});
