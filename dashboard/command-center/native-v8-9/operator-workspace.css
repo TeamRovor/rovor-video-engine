@@ -367,7 +367,14 @@ body.rw-active #rvc[data-workspace=true].rw-chat-focused[data-side-open=true] .r
 .rw-project-stage{border:1px solid #3c6176;border-radius:20px;padding:5px 9px;white-space:nowrap}
 .rw-project-chevron{color:#a3d9f1;font-size:21px}
 .rw-project-editor{border-top:1px solid #3c5268;padding-top:20px;display:grid;gap:14px;min-width:0}
-.rw-project-editor[hidden],.rw-project-form [hidden]{display:none!important}
+.rw-project-editor[hidden],.rw-project-form [hidden],.rw-project-overview[hidden],.rw-project-disclosure[hidden]{display:none!important}
+.rw-project-overview{display:grid;gap:8px;min-width:0}
+.rw-project-overview p{margin:0;max-width:75ch}
+.rw-project-disclosure{border:1px solid var(--rw-line,#2d445c);border-radius:12px;min-width:0;padding:0 12px}
+.rw-project-disclosure>summary{display:list-item;min-height:44px;padding:12px 0;cursor:pointer;font-weight:650;overflow-wrap:anywhere}
+.rw-project-disclosure[open]>summary{margin-bottom:10px;border-bottom:1px solid var(--rw-line,#2d445c)}
+.rw-project-disclosure[open]{padding-bottom:12px}
+.rw-project-disclosure[open]>section{margin-top:12px}
 .rw-project-form,.rw-project-fields,.rw-project-milestones,.rw-project-milestone-list{display:grid;gap:13px;min-width:0}
 .rw-project-fields{grid-template-columns:repeat(2,minmax(0,1fr))}
 .rw-project-field{display:grid;gap:6px;font-size:13px;color:#c7dce8;min-width:0}

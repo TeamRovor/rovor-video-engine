@@ -1016,10 +1016,14 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  }
  const projects=views.get('projects'),projectStart=group(doc,'EXECUTION','Autonomous work','Walter finds meaningful next assignments, prioritizes them and reviews results. You can redirect priorities, but do not need to supply jobs.');
  projectStart.append(button(doc,'Redirect priorities in chat',()=>openTaskComposer(),'rw-button rw-primary'),button(doc,'View saved results',()=>navigate('files')));
- const projectLibrary=group(doc,'PRIVATE WORKSPACE','Project library','Your plans are saved in the cloud, available on the phone or desktop. Status and milestones are your own decisions.');
+ const projectLibrary=group(doc,'PRIVATE WORKSPACE','Project library','Open a project to see its saved work. Change plans or milestones only when you need to.');
  const projectStatus=make(doc,'p','rw-source','Open Projects to load saved plans.');projectStatus.setAttribute('role','status');
  const projectActions=make(doc,'div','rw-actions'),projectRows=make(doc,'div','rw-project-rows'),projectEdit=make(doc,'section','rw-project-editor');
  const projectEditorTitle=make(doc,'h3','','Project brief'),projectForm=make(doc,'form','rw-project-form');
+ const projectOverview=make(doc,'div','rw-project-overview'),projectOverviewText=make(doc,'p','rw-source'),projectOverviewActions=make(doc,'div','rw-actions');
+ projectOverview.append(projectOverviewText,projectOverviewActions);
+ const projectPlanDetails=make(doc,'details','rw-project-disclosure'),projectAssignmentsDetails=make(doc,'details','rw-project-disclosure'),projectReferenceDetails=make(doc,'details','rw-project-disclosure');
+ projectPlanDetails.append(make(doc,'summary','','Edit project plan'));projectAssignmentsDetails.append(make(doc,'summary','','Linked assignments & history'));projectReferenceDetails.append(make(doc,'summary','','Knowledge & supporting files'));
  const projectNotice=make(doc,'p','rw-source');projectNotice.setAttribute('role','status');
  const projectHistory=make(doc,'div','rw-source'),projectArtifact=make(doc,'div','rw-actions');
  const projectFields=make(doc,'div','rw-project-fields');
@@ -1059,7 +1063,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    if(projectArtifactRead!==ctl||destroyed)return;
    if(!data)throw Error('index unavailable');
    artifactPicker.replaceChildren();const blank=make(doc,'option','','Select a saved result');blank.value='';artifactPicker.append(blank);
-   for(const f of data.files.filter(x=>!x.python&&!x.terminal)){const o=make(doc,'option','',f.title+' · '+f.employee);o.value=f.id+'/'+f.digest;o.dataset.title=f.title;artifactPicker.append(o);}
+   for(const f of data.files.filter(x=>!x.python&&!x.terminal&&!x.portfolio&&x.href==='/api/hud/workforce/artifact/'+x.id+'/'+x.digest)){const o=make(doc,'option','',f.title+' · '+f.employee);o.value=f.id+'/'+f.digest;o.dataset.title=f.title;artifactPicker.append(o);}
    artifactPicker.hidden=false;projectNotice.textContent=data.files.length?(data.next?'Showing first 24 results. Narrow your search.':'Choose a saved deliverable.'):'No matching saved deliverables.';
   }catch{if(projectArtifactRead===ctl&&!destroyed)projectNotice.textContent='Saved deliverables are unavailable.';}
   finally{win.clearTimeout(timer);}
@@ -1098,7 +1102,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
      }
      // Stage the exact file reference in the owner's editable project only.
      projectCurrent.artifact={id:x.id,sha256:x.output_sha256};artifactDisplay={...projectCurrent.artifact,title:x.title};
-     projectDirty=true;paintProjectArtifact();assignmentNotice.textContent='Selected '+x.title+'. Save the project revision to keep this file reference. Its review state is unchanged.';
+     projectDirty=true;projectPlanDetails.open=true;paintProjectArtifact();assignmentNotice.textContent='Selected '+x.title+'. Save the project revision to keep this file reference. Its review state is unchanged.';
     });
     use.disabled=projectCurrent?.stage==='closed';actions.append(download,use);
    }
@@ -1250,7 +1254,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  knowledgeForm.append(knowledgeActions);
  let knowledgeCurrent=null,knowledgeDirty=false,knowledgeBusy=false,knowledgeCtl=null,knowledgeDeleteArmed=false;
  function editKnowledge(note){
-  if(knowledgeBusy||projectBusy)return;
+  if(knowledgeBusy||projectBusy)return;projectReferenceDetails.open=true;
   if(knowledgeDirty){knowledgeNotice.textContent='Save or discard the current note first.';return;}
   knowledgeCurrent=note?structuredClone(note):{id:win.crypto.randomUUID(),revision:0,kind:'decision',title:'',body:''};
   knowledgeKind.value=knowledgeCurrent.kind;knowledgeTitle.value=knowledgeCurrent.title;knowledgeBody.value=knowledgeCurrent.body;
@@ -1291,20 +1295,23 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  newKnowledge.disabled=typeof changeProjectKnowledge!=='function';
  const handoffDownload=linked(doc,'Download current private handoff','#');handoffDownload.download='';
  const packetDownload=linked(doc,'Download project files (ZIP)','#');packetDownload.download='';
- knowledgeBox.append(make(doc,'h3','','Project knowledge'),make(doc,'p','rw-source','Save up to 24 decisions, requirements, context and risks. Do not store passwords or API keys. Nothing is sent to AI. The private handoff contains the latest saved plan, notes and recorded job states.'),knowledgeRows,newKnowledge,packetDownload,handoffDownload,knowledgeForm,knowledgeNotice);
+ knowledgeBox.append(make(doc,'h3','','Project knowledge'),make(doc,'p','rw-source','Save up to 24 decisions, requirements, context and risks. Do not store passwords or API keys. Nothing is sent to AI. The private handoff contains the latest saved plan, notes and recorded job states.'),knowledgeRows,newKnowledge,handoffDownload,knowledgeForm,knowledgeNotice);
  const projectSave=make(doc,'button','rw-button rw-primary','Save project');projectSave.type='submit';
  const projectDiscard=button(doc,'Discard unsaved edits',()=>{if(projectBusy||knowledgeBusy)return;if(knowledgeDirty){knowledgeNotice.textContent='Save or discard the note before reopening the project.';return;}if(projectCurrent?.revision)void showProject(projectCurrent.id,true);else{projectDirty=false;projectEdit.hidden=true;projectCurrent=null;}});
  const editorActions=make(doc,'div','rw-actions');editorActions.append(projectSave,projectDiscard);
  projectForm.append(projectFields,milestonesBox,make(doc,'h3','','Linked deliverable'),artifactLabel,projectArtifact,editorActions,projectNotice,projectHistory);
  const terminalFiles=mountProjectTerminalFiles({doc,make,linked});
+ projectOverviewActions.append(packetDownload);
  const docLinks=mountProjectDocumentLinks({doc,win,make,button,linked,readOwnerDocuments,canWrite:()=>!projectDirty&&!projectBusy&&!assignmentBusy&&!knowledgeDirty&&!knowledgeBusy&&!reportBusy});
  const fillPlan=p=>{projectTitle.value=p.title;projectObjective.value=p.objective;projectNext.value=p.next_action;projectStage.value=p.stage;projectPriority.value=p.priority;milestones.load(p.milestones);};
- const revisions=mountProjectRevisions({doc,win,make,button,canStage:p=>projectCurrent?.id===p.id&&projectCurrent.revision===p.revision&&!projectDirty&&!projectBusy&&!knowledgeDirty&&!knowledgeBusy&&!assignmentBusy&&!reportBusy&&!docLinks.isBusy(),stagePlan:p=>{fillPlan(p);projectDirty=true;projectNotice.textContent='Earlier plan staged. Save as a new revision.';projectTitle.focus({preventScroll:true});}});
- projectEdit.append(projectEditorTitle,projectForm,revisions.box,assignmentsBox,knowledgeBox,reportBox,terminalFiles.box,docLinks.box);projectEdit.hidden=true;
+ const revisions=mountProjectRevisions({doc,win,make,button,canStage:p=>projectCurrent?.id===p.id&&projectCurrent.revision===p.revision&&!projectDirty&&!projectBusy&&!knowledgeDirty&&!knowledgeBusy&&!assignmentBusy&&!reportBusy&&!docLinks.isBusy(),stagePlan:p=>{projectPlanDetails.open=true;fillPlan(p);projectDirty=true;projectNotice.textContent='Earlier plan staged. Save as a new revision.';projectTitle.focus({preventScroll:true});}});
+ projectPlanDetails.append(projectForm,revisions.box);projectAssignmentsDetails.append(assignmentsBox);projectReferenceDetails.append(knowledgeBox,reportBox,docLinks.box);
+ projectEdit.append(projectEditorTitle,projectOverview,terminalFiles.box,projectPlanDetails,projectAssignmentsDetails,projectReferenceDetails);projectEdit.hidden=true;
  projectForm.addEventListener('input',()=>{projectDirty=true;});
  function renderProject(p,history=[],assignments=null,notes=[]){
   terminalFiles.clear();projectCurrent=structuredClone(p);projectHistoryRows=history;projectDirty=false;projectRequest=null;artifactDisplay=null;projectEdit.hidden=false;projectEdit.inert=false;projectEdit.removeAttribute('aria-busy');
-  projectEditorTitle.textContent=p.revision?'Edit project · revision '+p.revision:'Create project';
+  projectEditorTitle.textContent=p.revision?p.title+' · revision '+p.revision:'Create project';
+  projectOverview.hidden=!p.revision;projectOverviewText.textContent=p.revision?p.objective:'';projectPlanDetails.open=!p.revision;projectAssignmentsDetails.open=false;projectReferenceDetails.open=false;projectAssignmentsDetails.hidden=projectReferenceDetails.hidden=!p.revision;
   fillPlan(p);projectStage.disabled=p.revision===0;revisions.load(p,history);
   projectArtifactRead?.abort();artifactPicker.hidden=true;artifactSearch.hidden=true;artifactSearch.value='';paintProjectArtifact();
   projectHistory.textContent=history.length?'Recent saved revisions: '+history.map(x=>'#'+x.revision+' · '+PROJECT_STAGES[x.stage]+' · '+time(x.updated_at)).join('  /  '):'First save begins the version history.';
@@ -1317,7 +1324,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   reportCtl?.abort();reportCtl=null;reportRows.replaceChildren();reportLinks=[];reportCandidates=[];reportNext=null;reportOlder.hidden=true;reportPicker.hidden=true;reportNotice.textContent='';reportBox.hidden=!p.revision;if(p.revision)void loadReportLinks();
   void docLinks.load(p);projectNotice.textContent='';projectSave.disabled=typeof saveProject!=='function';
  }
- function canSwitch(){if(projectBusy||assignmentBusy||knowledgeBusy||reportBusy||docLinks.isBusy())return false;if(knowledgeDirty){knowledgeNotice.textContent='Save or discard the knowledge note before switching projects.';return false;}if(projectDirty){projectNotice.textContent='Save or discard your unsaved edits before opening another project.';return false;}return true;}
+ function canSwitch(){if(projectBusy||assignmentBusy||knowledgeBusy||reportBusy||docLinks.isBusy())return false;if(knowledgeDirty){projectReferenceDetails.open=true;knowledgeNotice.textContent='Save or discard the knowledge note before switching projects.';return false;}if(projectDirty){projectPlanDetails.open=true;projectNotice.textContent='Save or discard your unsaved edits before opening another project.';return false;}return true;}
  function newProject(){
   if(!canSwitch())return;projectRead?.abort();projectRead=null;
   renderProject({id:win.crypto.randomUUID(),revision:0,title:'',objective:'',next_action:'',stage:'draft',priority:'normal',milestones:[],artifact:null});projectDirty=true;projectTitle.focus();
@@ -1341,8 +1348,8 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    const rows=projectAssignments(d.assignments,now()),notes=projectKnowledge(d.knowledge,now());if(!rows||!notes)throw Error('invalid project context');
    renderProject(d.project,d.history,rows,notes);terminalFiles.load(d.terminal_files,d.website_preview,d.python_files,d.social_content_preview,d.actions,d.project.revision,d.portfolio_preview,d.recovered_files);projectStatus.textContent='Project loaded from private cloud.';
    if(noteId){const note=notes.find(n=>n.id===noteId);if(note){editKnowledge(note);knowledgeBox.scrollIntoView({block:'start'});}
-    else{knowledgeNotice.textContent='This note is no longer in the current project.';knowledgeBox.scrollIntoView({block:'start'});}}
-   else projectTitle.focus({preventScroll:true});
+    else{projectReferenceDetails.open=true;knowledgeNotice.textContent='This note is no longer in the current project.';knowledgeBox.scrollIntoView({block:'start'});}}
+   else if(!force){projectEditorTitle.setAttribute('tabindex','-1');projectEditorTitle.focus({preventScroll:true});}
   }catch{if(projectRead===ctl&&!destroyed){projectStatus.textContent='Project unavailable. Try opening it again.';reportBox.hidden=!projectCurrent?.revision;if(projectCurrent?.revision)void loadReportLinks();}}
   finally{win.clearTimeout(timer);if(projectRead===ctl){projectRead=null;projectEdit.inert=false;projectEdit.removeAttribute('aria-busy');}}
  }
@@ -1377,7 +1384,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    const r=await saveProject({...data,request_id:projectRequest.id},ctl.signal);
    if(r?.source!=='private_d1_project_library'||!projectDetails(r.project)||r.project.id!==data.id||r.project.revision!==data.base_revision+1||JSON.stringify(r.project.milestones)!==JSON.stringify(data.milestones))throw Error('save_unconfirmed');
    const rows=projectAssignments(r.assignments,now()),notes=projectKnowledge(r.knowledge,now());if(!rows||!notes)throw Error('save_unconfirmed');
-   if(!destroyed){renderProject(r.project,[{revision:r.project.revision,stage:r.project.stage,updated_at:r.project.updated_at},...projectHistoryRows.filter(x=>x.revision<r.project.revision)].slice(0,12),rows,notes);projectNotice.textContent='Saved revision '+r.project.revision+'. No job dispatched.';void loadProjects();}
+   if(!destroyed){renderProject(r.project,[{revision:r.project.revision,stage:r.project.stage,updated_at:r.project.updated_at},...projectHistoryRows.filter(x=>x.revision<r.project.revision)].slice(0,12),rows,notes);await showProject(r.project.id,true);if(!destroyed&&projectCurrent?.id===r.project.id){projectPlanDetails.open=true;projectNotice.textContent='Saved revision '+r.project.revision+'. No job dispatched.';}void loadProjects();}
   }catch(err){if(!destroyed)projectNotice.textContent=err?.message==='browser_access_required'?'Use your existing HUD access key to save this project.':err?.message==='project_revision_conflict'?'Another session changed this project. Your edits are still here. Copy them before discarding and reopening.':err?.message==='artifact_unverified'?'The linked deliverable could not be verified. Choose another or unlink it.':'Save not confirmed. Retry the same edit or reopen the project.';}
   finally{win.clearTimeout(timer);projectBusy=false;for(const [x,disabled] of controls)x.disabled=disabled;projectStage.disabled=projectCurrent?.revision===0;milestoneAdd.disabled=milestonesList.children.length>=8;}
  });
