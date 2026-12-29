@@ -143,7 +143,11 @@ export async function readProjects(db,params,now=Date.now(),includeAgenda=false)
  const creative=results.find(r=>r.id==='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1');
  const progress=creative?await readProjectActions(db,creative.id,creative.revision).catch(()=>[]):[];
  const creative_progress=creative&&Array.isArray(progress)&&progress.length===3&&progress.every(x=>['creative-templates','creative-animation','creative-commercial'].includes(x.action)&&Number.isSafeInteger(x.checked_at)&&x.checked_at>0&&x.checked_at<=now&&now-x.checked_at<=900000)?{project_id:creative.id,revision:creative.revision,actions:progress.map(x=>({action:x.action,state:x.state}))}:null;
- return ret(200,{source,observed_at:now,items:results.map(summary),capacity:LIMIT,...(creative_progress?{creative_progress}:{}),...(results.some(r=>r.id==='a8c81b20-2dd6-4cf6-a839-881339d22901')?{business_quality:await businessQualityStatus(db)}:{}),...(includeAgenda?{deadline_agenda:deadlineAgenda(results)}:{})});
+ const business=results.find(r=>r.id==='a8c81b20-2dd6-4cf6-a839-881339d22901'&&r.stage==='active');
+ const businessActions=business?await readProjectActions(db,business.id,business.revision).catch(()=>[]):[];
+ const toolchain=businessActions.find(a=>a.action==='business-toolchain'&&a.state==='verified'&&HASH.test(a.artifact_sha256||'')&&Number.isSafeInteger(a.checked_at)&&a.checked_at>0&&a.checked_at<=now&&now-a.checked_at<=900000);
+ const business_progress=business&&toolchain?{project_id:business.id,revision:business.revision,toolchain_verified:true,checked_at:toolchain.checked_at}:null;
+ return ret(200,{source,observed_at:now,items:results.map(summary),capacity:LIMIT,...(creative_progress?{creative_progress}:{}),...(business_progress?{business_progress}:{}),...(results.some(r=>r.id==='a8c81b20-2dd6-4cf6-a839-881339d22901')?{business_quality:await businessQualityStatus(db)}:{}),...(includeAgenda?{deadline_agenda:deadlineAgenda(results)}:{})});
 }
 // Historical plans require the existing signed-in browser on the native route. No historical file,
  // knowledge, assignment or report contents/links are returned or restored.
