@@ -1,3 +1,5 @@
+import {ownerArtifactRejectedSql} from './supervisor-policy.mjs';
+import {nativeOwnerTitleSql} from './native-python-tools.mjs';
 import {PORTFOLIO_JOB,PORTFOLIO_PROJECT,projectPortfolioPreviewReference} from './project-portfolio-preview.mjs';
 // Private read-only index of actual persisted workforce deliverables. It does
 // not grant storage credentials, acceptance, inference or download permission.
@@ -14,22 +16,22 @@ export async function listArtifacts(db,params,now=Date.now()){
   // Stable keyset pagination, including ties. Bound the response, never emit
   // output/prompt text. Search is literal metadata only, not content search.
   const q=query.trim(),rows=(await db.prepare(`WITH originals AS (
-   SELECT id,title,employee,finished_at,output_sha256,human_review,LENGTH(CAST(output AS BLOB)) AS bytes,NULL AS artifact_type
-   FROM hud_cloud_workforce_jobs WHERE state='needs_review' AND finished_at IS NOT NULL AND finished_at>0 AND finished_at<=?
+   SELECT j.id,j.title,j.employee,j.finished_at,j.output_sha256,j.human_review,LENGTH(CAST(j.output AS BLOB)) AS bytes,NULL AS artifact_type
+   FROM hud_cloud_workforce_jobs j WHERE state='needs_review' AND finished_at IS NOT NULL AND finished_at>0 AND finished_at<=?
    -- Only owner-visible results consume file pages. The original technical
    -- records and their independently saved native files remain untouched.
    AND id NOT LIKE 'wr-%' AND id NOT LIKE 'gc-patch-src-%' AND id NOT LIKE 'gc-native-src-%'
    AND id NOT LIKE 'gc-native-terminal-%' AND id NOT LIKE 'gc-native-python-%' AND id NOT LIKE 'gc-rec-%'
    AND id<>'gc-agent-code-tool' AND id NOT LIKE 'gc-agent-code-tool-%'
    AND kind NOT IN ('patch','code_review') AND COALESCE(error_code,'')<>'native_tool_call_recorded'
-   AND human_review<>'failed'
+   AND human_review<>'failed' AND NOT ${ownerArtifactRejectedSql('j','j.output_sha256')}
    AND length(output_sha256)=64 AND output_sha256 NOT GLOB '*[^0-9a-f]*'
    AND output IS NOT NULL AND length(output)>0 AND length(output)<=30000
    AND LENGTH(CAST(output AS BLOB))<=120000
    UNION ALL
-   SELECT n.job_id,'Editable Python '||upper(n.artifact_type)||' file',n.employee,a.finished_at,a.artifact_sha256,'not_recorded',a.bytes,n.artifact_type
-   FROM hud_native_python_requests n JOIN hud_native_python_effective_attempts a ON a.id=n.id
-   WHERE a.state='complete' AND a.image='sha256:8f4d8ec8d5b2dfa4e337d6d8daf296a1f71203635ba2a1986873e3f617ec8391' AND a.finished_at<=? AND a.bytes BETWEEN 1 AND 22000
+   SELECT n.job_id,${nativeOwnerTitleSql('j','n')},n.employee,a.finished_at,a.artifact_sha256,j.human_review,a.bytes,n.artifact_type
+   FROM hud_native_python_requests n JOIN hud_native_python_effective_attempts a ON a.id=n.id JOIN hud_cloud_workforce_jobs j ON j.id=n.job_id
+   WHERE a.state='complete' AND j.state='needs_review' AND j.error_code='native_tool_call_recorded' AND j.human_review<>'failed' AND NOT ${ownerArtifactRejectedSql('j','a.artifact_sha256')} AND a.image='sha256:8f4d8ec8d5b2dfa4e337d6d8daf296a1f71203635ba2a1986873e3f617ec8391' AND a.finished_at<=? AND a.bytes BETWEEN 1 AND 22000
    UNION ALL
    SELECT t.id,CASE WHEN cp.id IS NOT NULL THEN 'Blender-to-2D compositing handoff' ELSE CASE s.profile WHEN 'product_pedestal' THEN 'Editable Blender product pedestal'
      WHEN 'editorial_tunnel' THEN 'Editable Blender editorial tunnel' ELSE 'Editable Blender orbital studio' END END,
@@ -64,7 +66,7 @@ export async function listArtifacts(db,params,now=Date.now()){
    !['not_recorded','passed','failed'].includes(r.human_review)))return ret(503,{error:'artifact_index_invalid'});
   const items=rows.slice(0,ARTIFACT_PAGE_SIZE).map(r=>{if(r.artifact_type===null){const {artifact_type,...rest}=r;return rest;}return r;}),last=items.at(-1);
   const portfolio=items.find(r=>r.id===PORTFOLIO_JOB);
-  if(portfolio){const ref=await projectPortfolioPreviewReference(db,PORTFOLIO_PROJECT,now);if(ref?.sha256===portfolio.output_sha256)portfolio.portfolio_preview=ref.href;}
+  if(portfolio){const ref=await projectPortfolioPreviewReference(db,PORTFOLIO_PROJECT,now);if(ref?.sha256===portfolio.output_sha256){portfolio.portfolio_preview=ref.href;portfolio.title='Original studio portfolio';}}
   return ret(200,{source:'private_d1_artifact_index',observed_at:now,query:q,items,
    next:rows.length>ARTIFACT_PAGE_SIZE?{before_at:last.finished_at,before_id:last.id}:null});
  }catch{return ret(503,{error:'private_artifact_index_unavailable'});}

@@ -132,7 +132,7 @@ test('same singleton performs one already authorized native Python execution sta
  const packet=await projectDeliveryPacket(s.env.DB,PROJECT,1,NOW+9,false);assert.equal(packet.status,200);
  const zip=Buffer.from(await packet.arrayBuffer()),verified=verifyProjectPacket(zip,{project:{id:PROJECT,revision:1},assignments:[],python_files:project});
  assert.equal(verified.python_files,1);assert.equal(verified.employee_files,0);assert(!zip.includes(Buffer.from(code)));
- const list=await listArtifacts(s.env.DB,new URLSearchParams(),NOW+9);assert.equal(list.status,200);assert.equal(list.body.items[0].artifact_type,'csv');
+ const list=await listArtifacts(s.env.DB,new URLSearchParams(),NOW+9);assert.equal(list.status,200);assert.equal(list.body.items[0].artifact_type,'csv');assert.equal(list.body.items[0].title,'Create a public ROVOR two-day content calendar');
  assert.equal(artifactPage(list.body,'',NOW+9).files[0].href,r.body.artifact_url);
  assert.equal(s.db.prepare('SELECT output FROM hud_cloud_workforce_jobs WHERE id=?').get(q.body.job_id).output,initial);
  assert.equal(s.db.prepare('SELECT count(*) n FROM hud_hosted_workforce_usage').get().n,1);
@@ -542,6 +542,8 @@ test('Walter makes a real independent quality decision, then queues one scoped c
  const done=await finishHosted(s.env,{job_id:w.id,lease_token:token,state:'complete',output:decision,provider:gemini.provider,actual_model:gemini.actual_model,requested_model:gemini.route,tokens_input:10,tokens_output:12,cost_usd:0,request_id:'supervisor-fixture'},NOW+13);
  assert.equal(done.status,200);
  assert.equal((await supervisorStatus(s.env.DB)).needs_revision,1);
+ const rejectedFiles=await listArtifacts(s.env.DB,new URLSearchParams(),NOW+13);assert.equal(rejectedFiles.status,200);assert(!rejectedFiles.body.items.some(x=>x.id===parent));
+ assert(!(await projectPythonFiles(s.env.DB,PROJECT)).some(x=>x.id===n.id));assert.equal((await readNativePython(s.env,n.id,NOW+13)).body.artifact_sha256,H(files),'rejected history is retained');
  assert.equal(s.db.prepare('SELECT human_review FROM hud_cloud_workforce_jobs WHERE id=?').get(parent).human_review,'not_recorded');
  assert.equal((await maintainSupervisorReviews(s.env,NOW+14)).state,'correction_queued');
  const sc=s.db.prepare('SELECT * FROM hud_supervisor_corrections').get(),job=s.db.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE id=?').get(sc.job_id);
@@ -577,6 +579,8 @@ test('Walter makes a real independent quality decision, then queues one scoped c
  assert.equal((await finishHosted(s.env,{job_id:childReview,lease_token:rt,state:'complete',output:'ACCEPT\nThe replacement now meets the brief.',provider:gemini.provider,actual_model:gemini.actual_model,requested_model:gemini.route,tokens_input:15,tokens_output:20,cost_usd:0,request_id:'supervisor-correction-review-fixture'},NOW+28)).status,200);
  const current=await supervisorStatus(s.env.DB);
  assert.equal(current.accepted,1);assert.equal(current.needs_revision,0);assert.equal(current.resolved_earlier_reviews,1);
+ const ownerFiles=await listArtifacts(s.env.DB,new URLSearchParams(),NOW+29);assert.equal(ownerFiles.status,200);assert(ownerFiles.body.items.some(x=>x.id===job.id));assert(!ownerFiles.body.items.some(x=>x.id===parent));
+ const projectFiles=await projectPythonFiles(s.env.DB,PROJECT);assert(projectFiles.some(x=>x.id===correction.id&&x.title));assert(!projectFiles.some(x=>x.id===n.id));
  assert.equal(s.db.prepare('SELECT output FROM hud_cloud_workforce_jobs WHERE id=?').get(w.id).output,decision);
 });
 
@@ -611,6 +615,7 @@ test('actual template quality gate rejects false model acceptance and queues bou
  assert.equal((await maintainSupervisorReviews(s.env,NOW+14)).state,'correction_queued');
  const f=s.db.prepare('SELECT * FROM hud_supervisor_quality_findings').get();
  assert.equal(f.rule,'qc_unverified_specs');assert.equal(f.artifact_sha256,H(actual));
+ const owner=await listArtifacts(s.env.DB,new URLSearchParams(),NOW+15);assert.equal(owner.status,200);assert(!owner.body.items.some(x=>x.id===parent));assert(!(await projectPythonFiles(s.env.DB,PROJECT)).some(x=>x.id===n.id));
  const result=await supervisorStatus(s.env.DB);
  assert.equal(result.accepted,0);assert.equal(result.needs_revision,1);assert.equal(result.last_decision.model_decision,'accepted');assert.equal(result.last_decision.quality_gate_rejected,true);
  assert.equal(s.db.prepare("SELECT output FROM hud_cloud_workforce_jobs WHERE id=?").get(w.id).output,decision);
@@ -783,3 +788,4 @@ test('owner file index includes all completed exact project archives, not pendin
  const motion=await listArtifacts(s.env.DB,new URLSearchParams({q:'brand motion clip'}),NOW);assert.equal(motion.body.items.length,1);assert.equal(motion.body.items[0].title,'ROVOR brand motion clip');
  assert.match(artifactPage(motion.body,'brand motion clip',NOW).files[0].href,/^\/api\/hud\/tools\/terminal-package\//);
 });
+

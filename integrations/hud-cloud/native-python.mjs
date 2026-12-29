@@ -1,9 +1,9 @@
 import {HOSTED_BACKGROUND_DAILY,HOSTED_PRIORITY_DAILY} from './attempt-budget.mjs';
 // Exact existing employee receipt -> one separately authorized execution
 // lease -> verified private editable bytes. Never a second model turn.
-import {PYTHON_SANDBOX_FORMAT,PYTHON_IMAGE,PYTHON_KINDS,nativePythonPrompt,parseNativePythonPrompt,parseNativePythonReceipt,pythonBrief,repairRejectedArtifactSource,nativeCorrectionLabel,BUSINESS_LANDING_ID,BUSINESS_LANDING_JOB,BUSINESS_LANDING_PROJECT} from './native-python-tools.mjs';
+import {PYTHON_SANDBOX_FORMAT,PYTHON_IMAGE,PYTHON_KINDS,nativePythonPrompt,parseNativePythonPrompt,parseNativePythonReceipt,pythonBrief,nativeOwnerTitle,nativeOwnerTitleSql,repairRejectedArtifactSource,nativeCorrectionLabel,BUSINESS_LANDING_ID,BUSINESS_LANDING_JOB,BUSINESS_LANDING_PROJECT} from './native-python-tools.mjs';
 import {projectCapacityLinksSql} from './project-link-capacity.mjs';
-import {nativeSupervisorAdmissionSql,supervisorCorrectionJobSql} from './supervisor-policy.mjs';
+import {nativeSupervisorAdmissionSql,supervisorCorrectionJobSql,ownerArtifactRejectedSql} from './supervisor-policy.mjs';
 const ID=/^[a-f0-9]{32}$/,HASH=/^[a-f0-9]{64}$/,UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,DAY=86400000,MAX=22000,CAP=512;
 const EMPLOYEES=['Mike','Gus','Hank','Saul','Walter'];
 const ret=(status,body)=>({status,body}),fail=(status,error)=>ret(status,{error});
@@ -89,7 +89,7 @@ async function enqueueNativePython(env,b,now,background){
    AND NOT EXISTS(SELECT 1 FROM hud_native_python_requests n JOIN hud_cloud_workforce_jobs j ON j.id=n.job_id LEFT JOIN hud_native_python_effective_attempts a ON a.id=n.id WHERE n.expires_at>? AND (j.state IN ('queued','running','uncertain') OR j.state='needs_review' AND a.id IS NULL OR a.state='running' AND a.expires_at>?) ${background?'':`AND NOT ((${unstartedBusiness('j')} OR (${unstartedObjective('j')})) AND a.id IS NULL)`})
    AND (SELECT COUNT(*) FROM hud_native_python_requests)<?
    AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<?
-   ${projectSql} ${backgroundSql}`).bind(job,job,b.employee,background?'Create ROVOR Social & content landing-page draft':'Generate a public-safe editable Python artifact',prompt,now,now,now-120000,now,now,now,background?CAP-1:CAP,now-DAY,now-DAY,background?BACKGROUND_DAILY:HOSTED_PRIORITY_DAILY,...(project?[project.id,project.revision,project.id]:[]),...backgroundArgs),
+   ${projectSql} ${backgroundSql}`).bind(job,job,b.employee,background?'Create ROVOR Social & content landing-page draft':nativeOwnerTitle(b.artifact_type,b.brief),prompt,now,now,now-120000,now,now,now,background?CAP-1:CAP,now-DAY,now-DAY,background?BACKGROUND_DAILY:HOSTED_PRIORITY_DAILY,...(project?[project.id,project.revision,project.id]:[]),...backgroundArgs),
    db.prepare(`INSERT INTO hud_native_python_requests(id,job_id,artifact_type,employee,created_at,series_approved_at,expires_at,project_id,project_revision)
     SELECT ?,?,?,?,?,z.approved_at,MIN(z.expires_at,?),?,? FROM hud_cloud_workforce_series z WHERE z.id=1 AND changes()=1 AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE id=? AND state='queued')`).bind(id,job,b.artifact_type,b.employee,now,now+(background?BACKGROUND_TTL:DAY),project?.id??null,project?.revision??null,job)];
   if(project)writes.push(db.prepare('INSERT INTO hud_project_assignment_links(project_id,job_id,linked_at) SELECT ?,?,? WHERE changes()=1 AND EXISTS(SELECT 1 FROM hud_native_python_requests WHERE id=? AND project_id=?)').bind(project.id,job,now,id,project.id));
@@ -256,6 +256,6 @@ export async function nativePythonFile(db,id,sha,preview=false,now=Date.now()){
  }catch{return null;}
 }
 export async function projectPythonFiles(db,id){
- const {results}=await db.prepare("SELECT n.id,n.employee,n.artifact_type,a.bytes,a.artifact_sha256 FROM hud_native_python_requests n JOIN hud_native_python_effective_attempts a ON a.id=n.id JOIN hud_project_assignment_links l ON l.job_id=n.job_id AND l.project_id=? WHERE a.state='complete' AND a.image=? ORDER BY a.finished_at DESC LIMIT 12").bind(id,PYTHON_IMAGE).all();
+ const {results}=await db.prepare(`SELECT n.id,n.employee,n.artifact_type,a.bytes,a.artifact_sha256,${nativeOwnerTitleSql('j','n')} AS title FROM hud_native_python_requests n JOIN hud_native_python_effective_attempts a ON a.id=n.id JOIN hud_cloud_workforce_jobs j ON j.id=n.job_id JOIN hud_project_assignment_links l ON l.job_id=n.job_id AND l.project_id=? WHERE a.state='complete' AND a.image=? AND j.state='needs_review' AND j.error_code='native_tool_call_recorded' AND j.human_review<>'failed' AND NOT ${ownerArtifactRejectedSql('j','a.artifact_sha256')} ORDER BY a.finished_at DESC LIMIT 12`).bind(id,PYTHON_IMAGE).all();
  return (results||[]).filter(r=>ID.test(r.id||'')&&HASH.test(r.artifact_sha256||'')&&PYTHON_KINDS.includes(r.artifact_type)&&Number.isSafeInteger(r.bytes)&&r.bytes>0&&r.bytes<=MAX).map(r=>({...r,href:'/api/hud/tools/python-file/'+r.id+'/'+r.artifact_sha256}));
 }
