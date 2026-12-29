@@ -48,8 +48,9 @@ export function ownerJobTitle(job){
  if(/^wr-/.test(job?.id||''))return 'Internal quality review';
  if(/^Investigate verified GitHub discovery run-\d+$/i.test(t)||['patch','code_review'].includes(job?.kind))return 'Engineering maintenance';
  if(/^Walter: next operational file after /i.test(t))return 'Saved operational worksheet';
+ if(/^[a-z][a-z0-9_]*(?:,[a-z][a-z0-9_]*){3,}(?:\s|$)/i.test(t)||/^\s*(?:const|function|import|export)\s+\w+/.test(t))return 'Internal document check';
  if(/^\s*[\[{<]|\b(?:sha256|traceback|stack trace)\b/i.test(t)||/\b[a-f0-9]{32,64}\b/i.test(t)||/\brun-\d{6,}\b/i.test(t))return 'Internal assignment';
- return t||'Recorded assignment';
+ return t.replace(/\s+(?:with rows|columns|fields):.*$/i,'')||'Recorded assignment';
 }
 export function ownerJobState(label){
  if(typeof label!=='string')return 'Status unavailable';
@@ -71,7 +72,7 @@ export function ownerRoleMark(doc,make,icon,name){
  const glyph=icon(doc,roleSymbols[name]||'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8 12h8');glyph.style.width=glyph.style.height='19px';mark.append(glyph);return mark;
 }
 export function ownerJobOrder(a,b){
- const rank=j=>j.category==='active'?0:!j.ownerTechnical&&j.saved?1:!j.ownerTechnical?2:3;
+ const rank=j=>j.category==='active'?0:!j.ownerTechnical&&/^(Walter accepted|Walter reviewed|Accepted result)$/.test(j.label)?1:!j.ownerTechnical&&j.saved?2:!j.ownerTechnical?3:4;
  return rank(a)-rank(b)||b.at-a.at;
 }
 export function mountWorkforceJobInspector({doc,win,root,make,button,linked,readWorkforce,now,validateTimeline,isDestroyed,openResult}){

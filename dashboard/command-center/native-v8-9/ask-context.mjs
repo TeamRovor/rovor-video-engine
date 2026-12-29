@@ -374,3 +374,53 @@ export function mountOwnerStatusCards(host,reading,unavailable,links){
         const symbol=el('span',{className:'rvc-overview-icon'});symbol.append(icon(kind));a.append(symbol,el('span',{className:'rvc-overview-action-label',textContent:clean}),icon('arrow'));actions.hidden=false;actions.append(a);
       }
 }
+
+// Static local visual reply presentation. No scripts, external references or storage writes.
+  const svgElements=new Set('svg g path circle ellipse rect line polyline polygon text tspan title desc'.split(' '));
+  const svgAttrs=new Set('viewBox width height x y x1 y1 x2 y2 cx cy r rx ry d points fill stroke stroke-width stroke-linecap stroke-linejoin stroke-dasharray fill-opacity stroke-opacity opacity font-size font-family font-weight text-anchor dominant-baseline transform preserveAspectRatio'.split(' '));
+  function safeVisualSource(raw){
+    if(typeof raw!=='string'||raw.length>22000||/<!|<\?/i.test(raw.replace(/^\s*<\?xml[^?]*\?>\s*/,'')))return null;
+    const src=raw.trim().replace(/^<\?xml[^?]*\?>\s*/,'');
+    if(!/^<svg(?:\s|>)/i.test(src)||!/<\/svg>\s*$/i.test(src)||src.includes('&')&&!/&(?:amp|lt|gt|quot|apos);/.test(src))return null;
+    const xml=new DOMParser().parseFromString(src,'image/svg+xml'),root=xml.documentElement;
+    if(root.namespaceURI!=='http://www.w3.org/2000/svg'||root.localName!=='svg'||xml.querySelector('parsererror'))return null;
+    const nodes=[root,...root.querySelectorAll('*')];if(nodes.length>300)return null;
+    for(const n of nodes){
+      if(n.namespaceURI!==root.namespaceURI||!svgElements.has(n.localName)||n!==root&&n.localName==='svg')return null;
+      for(const k of n.attributes){
+        if(k.name==='xmlns'&&n===root&&k.value===root.namespaceURI)continue;
+        if(k.namespaceURI||!svgAttrs.has(k.name)||k.value.length>6000||/[<>\u0000-\u001f]|url\s*\(|(?:javascript|data|https?):/i.test(k.value))return null;
+        if(['width','height'].includes(k.name)&&n===root&&!/^(?:[1-9]\d{0,3}(?:\.\d+)?|100%)$/.test(k.value))return null;
+        if(k.name==='viewBox'&&!/^[-.\d ]{5,100}$/.test(k.value))return null;
+        if((k.name==='d'||k.name==='points'||k.name==='transform')&&k.value.match(/[-+]?\d+(?:\.\d+)?(?:e[-+]?\d+)?/gi)?.some(v=>!Number.isFinite(Number(v))||Math.abs(Number(v))>100000))return null;
+      }
+      for(const child of n.childNodes)if(child.nodeType!==1&&child.nodeType!==3)return null;
+    }
+    return new XMLSerializer().serializeToString(root);
+  }
+  function mountVisualReply(node,raw){
+    const el=(tag,props={})=>Object.assign(node.ownerDocument.createElement(tag),props);
+    const safe=safeVisualSource(raw);if(!safe)return false;
+    const href='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(safe),card=el('div',{className:'rvc-visual-reply'}),preview=el('img',{src:href,alt:'Rendered visual returned by ROVOR'});
+    card.style.cssText='display:grid;gap:10px;padding:12px;margin:10px 0;border:1px solid #8fb9d04d;border-radius:14px;background:#112131';
+    preview.style.cssText='display:block;width:100%;max-height:360px;object-fit:contain;border-radius:9px;background:#f8fafc';
+    const save=el('a',{className:'rvc-copy',href,download:'rovor-visual.svg',textContent:'Download visual (SVG)'});
+    card.append(preview,el('small',{textContent:'Visual preview · not saved to Projects'}),save);node.append(card);return true;
+  }
+
+export function renderOwnerReply(node,value,renderText,el){
+ const raw=String(value||'').trim();
+ node.replaceChildren();
+ if(/^(?:<\?xml[^?]*\?>\s*)?<svg(?:\s|>)/i.test(raw)){
+  if(!mountVisualReply(node,raw))node.textContent='The model returned visual source, but it did not produce a verified usable preview.';return;
+ }
+ if(/^(?:<|\{\s*"[^"]+"\s*:)/i.test(raw)){node.textContent='The model returned technical source rather than a finished file.';return;}
+ for(const part of String(value||'').split(/(\x60\x60\x60[\s\S]*?(?:\x60\x60\x60|$))/g)){
+  if(part.startsWith('\x60\x60\x60')){
+   const code=part.replace(/^\x60\x60\x60[^\n]*\n?/,'').replace(/\x60\x60\x60$/,'');
+   if(!mountVisualReply(node,code))node.append(el('p',{className:'rvc-muted',textContent:'Technical source returned; a finished preview or file was not confirmed.'}));
+  }else if(/<\/?(?:svg|path|html|script|div)\b/i.test(part)){
+   node.append(el('p',{className:'rvc-muted',textContent:'Technical markup was returned instead of an actual file.'}));
+  }else if(part){const section=el('span');renderText(section,part);node.append(section);}
+ }
+}

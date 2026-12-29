@@ -947,3 +947,6 @@ body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] #rvc-log .rvc-bot .
 .rw-file-filter{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:0 0 8px}
 .rw-file-filter .rw-button{min-height:44px;white-space:normal}
 .rw-file-filter .rw-button[aria-pressed="true"]{border-color:#9bd7f4;background:#21435a;color:#f4fbff}
+
+/* STOP is distinct from ordinary workspace actions. */
+.rw .rw-workforce-action-row .rw-stop-workforce:not(:disabled){background:#47242f;border-color:#d16a78;color:#ffdce0}
