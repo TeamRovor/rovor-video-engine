@@ -3,7 +3,7 @@ import {nativePythonPrompt,parseNativePythonPrompt,pythonBrief,activeNativeReque
 import {nativePythonFile,readNativePython} from './native-python.mjs';
 import {walterVerdict,walterReviewFormat} from './walter-review-format.mjs';
 import {publicBusinessReviewParent,publicBusinessReviewProjects,PUBLIC_INTAKE_JOB,PUBLIC_INTAKE_PROJECT,PUBLIC_INTAKE_CORRECTION,PUBLIC_INTAKE_CORRECTION_TASK,INTAKE_CORRECTION_PREFIX,parseIntakeCorrectionPrompt,intakeCorrectionParentSql,supervisorAdmissionSql,supervisorReviewProofSql,supervisorCorrectionJobSql,supervisorQualityFindingSql,supervisorRequiresCorrectionSql,NATIVE_REVIEW_ARTIFACT_BYTES,NATIVE_REVIEW_PROMPT_BYTES,PUBLIC_OBJECTIVE_REVIEW_ARTIFACT_BYTES,PUBLIC_OBJECTIVE_REVIEW_PROMPT_BYTES,WALTER_REVIEW_PREFIX} from './supervisor-policy.mjs';
-import {supervisorQualityRule,supervisorQualityReason,SUPERVISOR_QUALITY_REASONS} from './supervisor-quality.mjs';
+import {supervisorQualityRule,clientHtmlQualityRule,supervisorQualityReason,SUPERVISOR_QUALITY_REASONS} from './supervisor-quality.mjs';
 import {isWalterContinuation,continuationRepairBrief} from './walter-continuation.mjs';
 import {projectCapacityLinksSql} from './project-link-capacity.mjs';
 const DAY=86400000,MAX=HOSTED_BACKGROUND_DAILY,HASH=/^[a-f0-9]{64}$/;
@@ -73,17 +73,17 @@ async function queueReview(env,p,series,now){
 async function checkReviewedTemplates(env,now){
  const db=env.DB;
  const {results}=await db.prepare(`SELECT sr.reviewer_id,sr.artifact_sha256,p.id,p.task_id,p.output,p.output_sha256,n.id AS native_id,
- COALESCE(original.task_id,p.task_id) AS canonical_task
+ COALESCE(original.task_id,p.task_id) AS canonical_task,COALESCE(original.prompt,p.prompt) AS canonical_prompt,n.artifact_type
  FROM hud_supervisor_reviews sr JOIN hud_cloud_workforce_jobs p ON p.id=sr.parent_job_id
  JOIN hud_native_python_requests n ON n.job_id=p.id AND n.project_id=sr.project_id AND n.project_revision=sr.project_revision
  LEFT JOIN hud_supervisor_corrections sc ON sc.job_id=p.id
  LEFT JOIN hud_supervisor_reviews old ON old.reviewer_id=sc.reviewer_id
  LEFT JOIN hud_cloud_workforce_jobs original ON original.id=old.parent_job_id
- WHERE n.artifact_type='csv' AND (COALESCE(original.task_id,p.task_id) IN ('rovor-video-asset-manifest-20261228','rovor-video-export-qc-20261228','rovor-composite-roundtrip-20261228') OR COALESCE(original.task_id,p.task_id) LIKE 'walter-continuation-%')
+ WHERE ((n.artifact_type='csv' AND (COALESCE(original.task_id,p.task_id) IN ('rovor-video-asset-manifest-20261228','rovor-video-export-qc-20261228','rovor-composite-roundtrip-20261228') OR COALESCE(original.task_id,p.task_id) LIKE 'walter-continuation-%')) OR (n.artifact_type='html' AND sr.project_id='a8c81b20-2dd6-4cf6-a839-881339d22901' AND COALESCE(original.task_id,p.task_id) LIKE 'walter-continuation-%'))
  AND ${supervisorReviewProofSql('sr')} AND NOT ${supervisorQualityFindingSql('sr')}
  ORDER BY sr.queued_at DESC LIMIT 10`).all();
  for(const row of results||[]){
-  const data=await parentContent(env,row,now),rule=supervisorQualityRule(row.canonical_task,data);
+  const data=await parentContent(env,row,now),rule=row.artifact_type==='html'?clientHtmlQualityRule(row.canonical_task,parseNativePythonPrompt(row.canonical_prompt)?.brief,data):supervisorQualityRule(row.canonical_task,data);
   if(rule)await db.prepare(`INSERT OR IGNORE INTO hud_supervisor_quality_findings(reviewer_id,artifact_sha256,rule,observed_at)
    SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM hud_supervisor_reviews sr WHERE sr.reviewer_id=? AND sr.artifact_sha256=? AND ${supervisorReviewProofSql('sr')})`)
   .bind(row.reviewer_id,row.artifact_sha256,rule,now,row.reviewer_id,row.artifact_sha256).run();
@@ -105,7 +105,7 @@ async function queueCorrection(env,series,now){
  // A single unusable older review must not starve the other exact candidates.
  for(const row of results||[]){
  if(!HASH.test(row.review_sha||'')||await hash(row.review_output)!==row.review_sha||(!row.quality_rule&&walterReviewFormat(row.review_output)!=='explicit_escalation'))continue;
- const p=parseNativePythonPrompt(row.prompt),reason=supervisorQualityReason(row.quality_rule,row.parent_task_id)||row.review_output.trim().split(/\r?\n/)[1];
+ const p=parseNativePythonPrompt(row.prompt),reason=supervisorQualityReason(row.quality_rule,row.parent_task_id,row.artifact_type)||row.review_output.trim().split(/\r?\n/)[1];
  const visualStudy=row.artifact_type==='svg'&&/^visual-study-[a-f0-9]{40}$/.test(row.parent_task_id||'')&&p?.brief.startsWith('Walter: create a distinct SVG companion for ROVOR Creative Production.');
  // Keep full verified editorial feedback. This narrow study format has its
  // own redundant first-pass instruction; remove that only for a correction.
@@ -178,9 +178,10 @@ export async function maintainSupervisorReviews(env,now=Date.now()){
  return {state:'no_new_supervisor_work'};
 }
 export async function supervisorStatus(db){
- const {results}=await db.prepare(`SELECT sr.parent_job_id,p.title,p.employee,w.state,w.error_code,w.output,w.output_sha256,
+ const {results}=await db.prepare(`SELECT sr.parent_job_id,p.title,p.employee,w.state,w.error_code,w.output,w.output_sha256,n.artifact_type,
   CASE WHEN ${supervisorReviewProofSql('sr')} THEN 1 ELSE 0 END AS verified,sc.job_id AS correction_job_id,q.rule AS quality_rule
   FROM hud_supervisor_reviews sr JOIN hud_cloud_workforce_jobs p ON p.id=sr.parent_job_id JOIN hud_cloud_workforce_jobs w ON w.id=sr.reviewer_id
+  LEFT JOIN hud_native_python_requests n ON n.job_id=p.id
   LEFT JOIN hud_supervisor_corrections sc ON sc.reviewer_id=sr.reviewer_id
   LEFT JOIN hud_supervisor_quality_findings q ON q.reviewer_id=sr.reviewer_id AND q.artifact_sha256=sr.artifact_sha256 ORDER BY sr.queued_at DESC LIMIT 50`).all();
  const out={source:'walter_internal_supervisor',accepted:0,needs_revision:0,reviewing:0,unconfirmed:0,resolved_earlier_reviews:0,last_decision:null};
@@ -192,7 +193,7 @@ export async function supervisorStatus(db){
    // the current disposition. Retain history, but don't count its parent again.
    if(row.correction_job_id&&verified.has(row.correction_job_id)){out.resolved_earlier_reviews++;continue;}
    const accepted=row.error_code==='walter_accepted'&&!SUPERVISOR_QUALITY_REASONS[row.quality_rule];out[accepted?'accepted':'needs_revision']++;
-   if(!out.last_decision)out.last_decision={job_id:row.parent_job_id,title:row.title,employee:row.employee,decision:accepted?'accepted':'needs_revision',reason:(SUPERVISOR_QUALITY_REASONS[row.quality_rule]||row.output.trim().split(/\r?\n/).at(-1)).slice(0,240),model_decision:row.error_code==='walter_accepted'?'accepted':'needs_revision',quality_gate_rejected:!!SUPERVISOR_QUALITY_REASONS[row.quality_rule],correction_job_id:row.correction_job_id||null};
+   if(!out.last_decision)out.last_decision={job_id:row.parent_job_id,title:row.title,employee:row.employee,decision:accepted?'accepted':'needs_revision',reason:(supervisorQualityReason(row.quality_rule,null,row.artifact_type)||row.output.trim().split(/\r?\n/).at(-1)).slice(0,240),model_decision:row.error_code==='walter_accepted'?'accepted':'needs_revision',quality_gate_rejected:!!SUPERVISOR_QUALITY_REASONS[row.quality_rule],correction_job_id:row.correction_job_id||null};
   }else if(['queued','running'].includes(row.state))out.reviewing++;else out.unconfirmed++;
  }
  return out;
