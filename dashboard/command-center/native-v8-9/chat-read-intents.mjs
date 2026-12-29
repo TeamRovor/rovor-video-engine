@@ -52,6 +52,7 @@ export function groundedIntent(text,previous=null){
       return {kind:'workforce',employee,diagnose:true};
   }
   if(/^(?:show|open|view) (?:the |my |our )?(?:rovor )?(?:project )?website (?:preview|draft)$/.test(q))return {kind:'website-preview'};
+  if(/^(?:show(?: me)?|open|view|find|download|retrieve) (?:my |our |the )?(?:rovor )?service[- ]fit(?: and project discovery)? guide$/.test(q))return {kind:'files',query:'service fit and project discovery guide',ready:true,preview:true};
   // Explicit retrieval only. Use the same ready view as Files.
   if(/^(?:(?:show(?: me)?|list|open|find|give me) (?:my |our |the |all )?(?:latest )?(?:finished|ready|completed) (?:work|files|results|deliverables)|what(?:'s| is) ready(?: to (?:open|download|review))?|what (?:can i|can we) download)$/.test(q))
     return {kind:'files',ready:true};
