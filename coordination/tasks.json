@@ -9311,6 +9311,27 @@
       "depends_on": [],
       "next_action": "Repair the exhaustion-cache invalidation predicate only; PR #1164 covers a separate queue-guard line. Verify that a settled rejected gap or definitive correction failure triggers reconsideration without replay or a new scheduler.",
       "acceptance": "Exact source regression demonstrates ACCEPT, ESCALATE, new deterministic quality finding and definitive linked correction failure wake objective discovery while unrelated failures and ongoing uncertain work do not; existing standing approval, deduplication, STOP and zero-cost proof gates unchanged."
+    },
+    {
+      "id": "walter-review-feedback-normalization-20261229",
+      "title": "Preserve actionable Walter correction feedback through response transport",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / ChatGPT Walter development 20261229-1912",
+      "branch": "fix/walter-review-feedback-normalization-20261229",
+      "scopes": [
+        "integrations/hud-cloud/walter-review-format.mjs",
+        "integrations/hud-cloud/supervisor.mjs",
+        "integrations/hud-cloud/supervisor-policy.mjs",
+        "integrations/hud-cloud/website-copy-quality.mjs",
+        "tests/test_walter_review_feedback.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-29T19:12:00Z",
+      "next_update": "After focused regression checks and reviewable PR, or confirmed coordination conflict.",
+      "next_action": "Unify exact explicit ESCALATE feedback extraction across correction admission, native prompt construction, and owner-facing quality summary. Retain original receipt bytes and all existing proof, STOP, free-only and correction guards.",
+      "acceptance": "An explicit two-line escalation with blank transport lines and an unambiguous one-line ESCALATE: reason retain the same concrete feedback in native and intake correction paths; malformed verdicts stay unconfirmed, ACCEPT behavior and immutable proof unchanged; focused tests exercise exact extraction and prompt parsing without inference.",
+      "evidence": []
     }
   ]
 }

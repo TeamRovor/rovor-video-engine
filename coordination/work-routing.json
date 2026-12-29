@@ -1711,6 +1711,14 @@
         "github-read",
         "github-write"
       ]
+    },
+    "walter-review-feedback-normalization-20261229": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "local-exec"
+      ]
     }
   }
 }
