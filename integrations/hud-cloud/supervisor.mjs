@@ -14,7 +14,17 @@ const safe=(s,max=2800)=>typeof s==='string'&&s.trim()&&encoder.encode(s).length
 const reviewerId=id=>'wr-'+id;
 const nowOk=n=>Number.isSafeInteger(n)&&n>0;
 const publicObjective=p=>p?.objective_id===p?.id&&/^gc-objective-[a-f0-9]{40}$/.test(p.id)||publicBusinessReviewParent(p);
-const parentJobs=`SELECT j.id,j.task_id,j.employee,j.title,j.kind,j.prompt,j.source_commit,j.output,j.output_sha256,u.provider,
+// A catalog entry alone is not a usable independent route. Apply the same
+// live pause/cooldown checks as the artifact correction lane at selection
+// and again at atomic reservation.
+const independentRoute=(provider,now)=>`EXISTS(SELECT 1 FROM hud_hosted_chat_presence cp,json_each(CASE WHEN json_valid(cp.models) THEN cp.models ELSE '[]' END) model
+ WHERE cp.id=1 AND cp.updated_at BETWEEN ${now-45000} AND ${now+5000} AND model.type='text'
+ AND instr(model.value,'/')>1 AND substr(model.value,1,instr(model.value,'/')-1)<>${provider}
+ AND NOT EXISTS(SELECT 1 FROM hud_hosted_provider_pause_state WHERE provider=substr(model.value,1,instr(model.value,'/')-1))
+ AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_rejections WHERE route=model.value AND cooldown_until>${now})
+ AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_holds WHERE route=model.value AND cooldown_until>${now}))`;
+const REVIEW_PAGE=16;
+const parentJobs=now=>`SELECT j.id,j.task_id,j.employee,j.title,j.kind,j.prompt,j.source_commit,j.output,j.output_sha256,u.provider,
  l.project_id,p.revision AS project_revision,a.job_id AS objective_id,n.id AS native_id,n.artifact_type,x.artifact_sha256
  FROM hud_cloud_workforce_jobs j JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.actual_model=j.actual_model AND u.recorded_at=j.finished_at AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0
  JOIN hud_hosted_workforce_claims c ON c.job_id=j.id AND c.provider=u.provider AND c.route=u.requested_model AND c.actual_model=u.actual_model AND c.authorized_at BETWEEN 1 AND u.recorded_at
@@ -26,7 +36,8 @@ const parentJobs=`SELECT j.id,j.task_id,j.employee,j.title,j.kind,j.prompt,j.sou
  ((a.job_id IS NOT NULL AND j.id LIKE 'gc-objective-%') OR (n.id IS NOT NULL AND x.id IS NOT NULL) OR (j.id LIKE 'gc-chat-task-%' AND EXISTS(SELECT 1 FROM hud_chat_work_assignments owner_job WHERE owner_job.job_id=j.id)) OR j.id IN ('gc-biz-client-operations-intake-v1','gc-biz-client-operations-delivery-v1','gc-biz-inquiry-response-kit-v1','gc-biz-local-website-seo-kit-v1') OR (j.id='${PUBLIC_INTAKE_CORRECTION}' AND ${supervisorCorrectionJobSql('j.id')}))
  AND NOT EXISTS(SELECT 1 FROM hud_supervisor_reviews sr WHERE sr.parent_job_id=j.id)
  AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs w WHERE w.id='wr-'||j.id)
- ORDER BY CASE WHEN n.id IS NOT NULL THEN 0 ELSE 1 END,j.finished_at DESC LIMIT 16`;
+ AND ${independentRoute('u.provider',now)}
+ ORDER BY CASE WHEN n.id IS NOT NULL THEN 0 ELSE 1 END,j.finished_at DESC,j.id,l.project_id LIMIT ${REVIEW_PAGE} OFFSET ?`;
 const guard=(now)=>`EXISTS(SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1)
  AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND approved_at=? AND source_commit=? AND expires_at>?)
  AND EXISTS(SELECT 1 FROM hud_hosted_worker_contact WHERE id=1 AND observed_at BETWEEN ? AND ?)
@@ -37,7 +48,9 @@ const guard=(now)=>`EXISTS(SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 
 async function parentContent(env,p,now){
  if(!HASH.test(p.output_sha256||'')||typeof p.output!=='string'||await hash(p.output)!==p.output_sha256)return null;
  if(p.native_id){
-  const r=(await readNativePython(env,p.native_id,now)).body;
+  const read=await readNativePython(env,p.native_id,now);
+  if(read.status===503)throw Error('supervisor_native_read_unconfirmed');
+  const r=read.body;
   if(r?.state!=='complete'||r.inference_used!==true||r.cost_usd!==0||r.job_id!==p.id||r.artifact_sha256!==p.artifact_sha256)return null;
   const file=await nativePythonFile(env.DB,p.native_id,r.artifact_sha256,false,now);
   if(!file)return null;
@@ -53,16 +66,16 @@ function reviewPrompt(p,content){
  const prompt=WALTER_REVIEW_PREFIX+JSON.stringify({objective:original,artifact_sha256:p.artifact_sha256||p.output_sha256,artifact:content});
  return encoder.encode(prompt).length<=(p.native_id?NATIVE_REVIEW_PROMPT_BYTES:publicJob?PUBLIC_OBJECTIVE_REVIEW_PROMPT_BYTES:4000)?prompt:null;
 }
-async function queueReview(env,p,series,now){
- const db=env.DB,content=await parentContent(env,p,now),prompt=reviewPrompt(p,content);
+async function queueReview(env,p,series,now,content){
+ const db=env.DB,prompt=reviewPrompt(p,content);
  if(!prompt)return false;
  const id=reviewerId(p.id);
  const put=db.prepare(`INSERT OR IGNORE INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review)
   SELECT ?,?,'Walter','checklist',?,?,?,?,?,'queued','not_recorded' WHERE ${guard(now)}
   AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs p JOIN hud_project_assignment_links l ON l.job_id=p.id AND l.project_id=? JOIN hud_project_revisions pr ON pr.id=l.project_id AND pr.revision=? AND pr.stage='active' WHERE p.id=? AND p.state='needs_review' AND p.human_review='not_recorded' AND p.output_sha256=? AND pr.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=pr.id))
   AND NOT EXISTS(SELECT 1 FROM hud_supervisor_reviews WHERE parent_job_id=?)
-  AND EXISTS(SELECT 1 FROM hud_hosted_chat_presence cp,json_each(CASE WHEN json_valid(cp.models) THEN cp.models ELSE '[]' END) model WHERE cp.id=1 AND cp.updated_at BETWEEN ? AND ? AND instr(model.value,'/')>1 AND substr(model.value,1,instr(model.value,'/')-1)<>?)`)
-  .bind(id,p.id,'Walter: review '+p.title.slice(0,155),prompt,series.source_commit,p.output_sha256,now,series.approved_at,series.source_commit,now,now-120000,now,now-DAY,now-DAY,p.project_id,p.project_revision,p.id,p.output_sha256,p.id,now-45000,now+5000,p.provider);
+  AND ${independentRoute('?',now)}`)
+  .bind(id,p.id,'Walter: review '+p.title.slice(0,155),prompt,series.source_commit,p.output_sha256,now,series.approved_at,series.source_commit,now,now-120000,now,now-DAY,now-DAY,p.project_id,p.project_revision,p.id,p.output_sha256,p.id,p.provider);
  const receipt=db.prepare(`INSERT INTO hud_supervisor_reviews(reviewer_id,parent_job_id,parent_output_sha256,artifact_sha256,parent_provider,project_id,project_revision,series_approved_at,queued_at)
   SELECT ?,?,?,?,?,?,?,?,? WHERE changes()=1`).bind(id,p.id,p.output_sha256,p.artifact_sha256??null,p.provider,p.project_id,p.project_revision,series.approved_at,now);
  const rows=await db.batch([put,receipt]);
@@ -82,16 +95,21 @@ async function checkReviewedTemplates(env,now){
  WHERE ((n.artifact_type='csv' AND (COALESCE(original.task_id,p.task_id) IN ('rovor-video-asset-manifest-20261228','rovor-video-export-qc-20261228','rovor-composite-roundtrip-20261228','${CROSSWALK_TASK}') OR COALESCE(original.task_id,p.task_id) LIKE 'walter-continuation-%')) OR (n.artifact_type='html' AND sr.project_id='a8c81b20-2dd6-4cf6-a839-881339d22901' AND COALESCE(original.task_id,p.task_id) LIKE 'walter-continuation-%'))
  AND ${supervisorReviewProofSql('sr')} AND NOT ${supervisorQualityFindingSql('sr')}
  ORDER BY sr.queued_at DESC LIMIT 10`).all();
+ let unconfirmed=false;
  for(const row of results||[]){
-  const data=await parentContent(env,row,now),rule=row.artifact_type==='html'?clientHtmlQualityRule(row.canonical_task,parseNativePythonPrompt(row.canonical_prompt)?.brief,data):supervisorQualityRule(row.canonical_task,data,parseNativePythonPrompt(row.canonical_prompt)?.brief);
+  let data;
+  try{data=await parentContent(env,row,now);}catch{unconfirmed=true;continue;}
+  const rule=row.artifact_type==='html'?clientHtmlQualityRule(row.canonical_task,parseNativePythonPrompt(row.canonical_prompt)?.brief,data):supervisorQualityRule(row.canonical_task,data,parseNativePythonPrompt(row.canonical_prompt)?.brief);
   if(rule)await db.prepare(`INSERT OR IGNORE INTO hud_supervisor_quality_findings(reviewer_id,artifact_sha256,rule,observed_at)
    SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM hud_supervisor_reviews sr WHERE sr.reviewer_id=? AND sr.artifact_sha256=? AND ${supervisorReviewProofSql('sr')})`)
   .bind(row.reviewer_id,row.artifact_sha256,rule,now,row.reviewer_id,row.artifact_sha256).run();
  }
+ return unconfirmed;
 }
 async function queueCorrection(env,series,now){
  const db=env.DB;
- const {results}=await db.prepare(`SELECT sr.*,w.output AS review_output,w.output_sha256 AS review_sha,w.error_code AS review_verdict,q.rule AS quality_rule,p.prompt,p.task_id AS parent_task_id,p.employee,p.title,n.artifact_type
+ for(let offset=0;;offset+=REVIEW_PAGE){
+ const {results=[]}=await db.prepare(`SELECT sr.*,w.output AS review_output,w.output_sha256 AS review_sha,w.error_code AS review_verdict,q.rule AS quality_rule,p.prompt,p.task_id AS parent_task_id,p.employee,p.title,n.artifact_type
   FROM hud_supervisor_reviews sr JOIN hud_cloud_workforce_jobs w ON w.id=sr.reviewer_id
   LEFT JOIN hud_supervisor_quality_findings q ON q.reviewer_id=sr.reviewer_id AND q.artifact_sha256=sr.artifact_sha256
   JOIN hud_cloud_workforce_jobs p ON p.id=sr.parent_job_id JOIN hud_native_python_requests n ON n.job_id=p.id
@@ -101,7 +119,7 @@ async function queueCorrection(env,series,now){
   AND NOT EXISTS(SELECT 1 FROM hud_supervisor_corrections sc WHERE sc.reviewer_id=sr.reviewer_id OR sc.job_id=sr.parent_job_id)
   AND ${activeNativeRequestsSql(now)}<511
   AND (${projectCapacityLinksSql.replace('l.project_id=?','l.project_id=sr.project_id')})<11
-  ORDER BY sr.queued_at LIMIT 16`).bind(series.approved_at).all();
+  ORDER BY sr.queued_at,sr.reviewer_id LIMIT ${REVIEW_PAGE} OFFSET ?`).bind(series.approved_at,offset).all();
  // A single unusable older review must not starve the other exact candidates.
  for(const row of results||[]){
  if(!HASH.test(row.review_sha||'')||await hash(row.review_output)!==row.review_sha||(!row.quality_rule&&walterReviewFormat(row.review_output)!=='explicit_escalation'))continue;
@@ -141,6 +159,8 @@ async function queueCorrection(env,series,now){
  const writes=await db.batch([put,correction,request,link]);if(writes[0]?.meta?.changes!==1)continue;
  if(writes.slice(1).some(r=>r?.meta?.changes!==1))throw Error('supervisor_correction_receipt_unconfirmed');return true;
  }
+ if(results.length<REVIEW_PAGE)break;
+ }
  return false;
 }
 async function queueIntakeCorrection(env,series,now){
@@ -178,10 +198,23 @@ export async function maintainSupervisorReviews(env,now=Date.now()){
  const series=await db.prepare('SELECT source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND approved_at<=? AND expires_at>?').bind(now,now).first();
  if(!series||!await db.prepare('SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1').first())return {state:'stopped'};
  if(await db.prepare("SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain') LIMIT 1").first())return {state:'queue_busy'};
- await checkReviewedTemplates(env,now);
+ const qualityUnconfirmed=await checkReviewedTemplates(env,now);
  if(await queueCorrection(env,series,now)||await queueIntakeCorrection(env,series,now))return {state:'correction_queued',queued:true};
- const list=await db.prepare(parentJobs).all();
- for(const p of list.results||[])if(await queueReview(env,p,series,now))return {state:'walter_review_queued',queued:true};
+ // A single unreadable source or a whole page of out-of-policy artifacts
+ // must not keep other eligible files from getting an independent decision.
+ // Page size bounds each read, not the lifetime number of useful reviews.
+ let readUnconfirmed=qualityUnconfirmed;
+ for(let offset=0;;offset+=REVIEW_PAGE){
+  const {results=[]}=await db.prepare(parentJobs(now)).bind(offset).all();
+  for(const p of results){
+   let content;try{content=await parentContent(env,p,now);}catch{readUnconfirmed=true;continue;}
+   if(await queueReview(env,p,series,now,content))return {state:'walter_review_queued',queued:true};
+  }
+  if(results.length<REVIEW_PAGE)break;
+ }
+ // Do not report exhaustion when storage was actually unavailable; mutations
+ // and immutable receipt failures are never caught by the per-artifact loop.
+ if(readUnconfirmed)throw Error('supervisor_artifact_read_unconfirmed');
  return {state:'no_new_supervisor_work'};
 }
 export async function supervisorStatus(db){
