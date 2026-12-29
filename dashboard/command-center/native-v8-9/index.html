@@ -2355,6 +2355,61 @@ html.private-workspace,html.private-workspace body{background:#040c18!important}
 &[data-chat-keyboard=true] #rvc .rvc-action-welcome :is(.ask-crown,.ask-pills,.ask-palette,.rvc-welcome-shortcuts){display:none!important}
 &[data-chat-keyboard=true] #rvc .rvc-action-welcome{margin-block:auto!important}}
 }
+/* Ask-first home. Keep the native chat, counter buttons and navigation. */
+#rovor-workspace-host .rw.rd-desktop.orbit-ui[data-rw-view=overview] {
+ & .rd-stage {
+   --planet:clamp(138px,23dvh,214px);
+   background:radial-gradient(ellipse at 50% 26%,#123254 0,transparent 64%),#080f1a!important;
+   border:1px solid #a4d6ff24!important;border-radius:28px!important;
+   margin:0;min-width:0;grid-template-rows:auto auto;gap:0;
+ }
+ & .rd-stage:before {display:block;opacity:.28;pointer-events:none}
+ & .rd-stage .orbit-visual {
+   position:absolute;inset:4px auto auto 50%;width:var(--planet);height:var(--planet);
+   transform:translateX(-50%);opacity:1;filter:none;pointer-events:none;
+ }
+ & .rd-stage .rd-launch {
+   flex-direction:column;align-items:center;justify-content:flex-end;gap:14px;
+   padding:calc(var(--planet) + 6px) 16px 18px;min-height:0;background:none;
+ }
+ & .studio-greeting {display:none}
+ & .studio-stamp {justify-content:center}
+ & .studio-stamp .orbit-date {color:#b2c8dd;font-size:13px;letter-spacing:.015em}
+ & .rd-launch .rd-ask {
+   align-self:center;width:min(100%,470px);min-height:60px;margin:0;padding:8px 10px 8px 19px;
+   border:1px solid #94daff66!important;border-radius:32px!important;
+   background:linear-gradient(110deg,#1e3953ed,#102136ed)!important;
+   box-shadow:inset 0 1px #ffffff17,0 5px 24px #00112677!important;gap:12px;
+ }
+ & .rd-launch .rd-ask :is(strong,svg) {color:#e9f7ff!important}
+ & .rd-launch .rd-ask strong {font:560 17px/1.25 system-ui}
+ & .rd-launch .rd-ask svg:last-child {box-sizing:border-box;width:40px;height:40px;padding:10px;background:#a8e5ff!important;border-radius:50%;color:#08192c!important}
+ & .rd-stage .rd-pulse {background:#ffffff04!important;padding:12px 4px;border-top:1px solid #a4d6ff21}
+ & .rd-pulse .rd-counter {min-width:0;min-height:54px;justify-content:center}
+ & .rd-pulse .rd-counter strong {font:560 22px/1.1 system-ui;font-variant-numeric:tabular-nums;color:#e7f4ff}
+ & .rd-pulse .rd-counter span {font:500 12px/1.25 system-ui;white-space:normal;color:#b1c6db;text-transform:none;letter-spacing:0}
+ & .rd-pulse .rd-counter:nth-child(2) strong {color:#80dfff}
+ & .rd-pulse .rd-counter:last-child strong {color:#89e4c5}
+ & .rw-command .rw-actions {gap:0;background:#ffffff04;border-radius:18px;padding:6px}
+ & .rw-command .rw-actions .rw-quick:nth-child(n) {
+   flex-direction:column;justify-content:center;align-items:center;min-height:69px!important;
+   padding:6px 2px!important;gap:5px!important;background:transparent!important;border:0!important;
+ }
+ & .rw-command .rw-actions .rw-quick:nth-child(n) svg {color:var(--tile)!important;width:23px;height:23px;padding:0}
+ & .rw-command .rw-actions .rw-quick:nth-child(n) strong {color:#dbe6f3;font:500 13px/1.25 system-ui!important;white-space:normal}
+ & :is(.rd-ask,.rd-counter,.rw-quick):focus-visible {outline:2px solid #90dfff;outline-offset:-2px}
+ @media(hover:hover){& .rw-command .rw-actions .rw-quick:nth-child(n):hover,& .rd-counter:hover {background:#9ddfff12!important}}
+ @media(max-height:540px){& .rd-stage {--planet:84px} & .studio-stamp {display:none}}
+}
+#rovor-workspace-host .rw.rd-desktop[data-rw-view=ai] #rvc.rw-chat-focused {
+ & .rvc-msg {line-height:1.55;overflow-wrap:anywhere}
+ & .rvc-msg.rvc-user {border-radius:21px 21px 6px 21px!important;background:#1b3852!important;color:#f0f8ff!important}
+ & .rvc-message-body {min-width:0;font-size:16px}
+ & form {border:1px solid #a1d7ff40!important;border-radius:25px!important;background:#152334!important;box-shadow:inset 0 1px #ffffff0d!important}
+ & form:focus-within {border-color:#82d4ff99!important}
+ & form textarea {font-size:16px!important;line-height:1.4;background:transparent!important}
+ & form button {min-width:44px;min-height:44px}
+}
 </style></head>
 <body>
 <div id="workspace-start" role="status"><span class="launch-name">ROVOR DIGITAL</span><span class="launch-wait">Opening workspace…</span><a hidden id="workspace-reload" href="">Reload workspace</a></div>
