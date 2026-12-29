@@ -79,7 +79,13 @@ export function installChatViewport(host,panel,win=host.ownerDocument.defaultVie
   if(lastTop!==geometry.top){lastTop=geometry.top;root.style.setProperty('--rw-chat-top',geometry.top+'px');}
   if(geometryChanged){lastHeight=geometry.height;root.style.setProperty('--rw-chat-height',geometry.height+'px');}
   fitComposer(geometry.height,geometryChanged);
-  if(wasPinned){
+  // A welcome screen is not a transcript. Following its bottom on keyboard
+  // resize cuts off its heading/actions, especially inside the iOS iframe.
+  const welcome=log.querySelector?.('.rvc-action-welcome');
+  if(welcome&&(focused||geometryChanged)){
+   if(log.scrollTop!==0)log.scrollTop=0;
+   pinned=true;
+  }else if(wasPinned){
    if(log.scrollHeight-log.clientHeight-log.scrollTop>1)log.scrollTop=log.scrollHeight;
    pinned=true;
   }

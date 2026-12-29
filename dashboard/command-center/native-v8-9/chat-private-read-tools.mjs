@@ -7,6 +7,20 @@ import {workforceEvidence,ownerWorkforceNext} from './workforce-job-detail.mjs';
 const groundedTime=(v,now)=>Number.isSafeInteger(v)&&v>0&&v<=now+60000;
 const groundedRecent=(v,now,age=300000)=>groundedTime(v,now)&&now-v<=age;
 const groundedText=(v,limit=120)=>typeof v==='string'?v.trim().replace(/[\u0000-\u001f\u007f]/g,' ').slice(0,limit):'';
+// Metadata is not prose. Keep exact titles, IDs and hashes in the
+// underlying reference/receipt; do not use machine data as display labels.
+export function ownerFacingTitle(value,fallback='Saved deliverable'){
+ const raw=typeof value==='string'?value.trim():'',title=groundedText(value);
+ if(!title)return fallback;
+ if(/^investigate verified github discovery run-\d+/i.test(title))return 'Review recent development activity';
+ const fields=raw.split(',').map(x=>x.trim().replace(/^"|"$/g,''));
+ const schema=fields.length>=3&&fields.slice(0,3).every(x=>/^[a-z][a-z0-9_]*$/i.test(x))&&fields.some(x=>x.includes('_'));
+ if(schema)return /\bhandoff_step\b/i.test(raw)?'Saved handoff worksheet':fallback;
+ if(/^\s*[\[{<]|(?:^|\s)(?:run|job|task|build)[-_]\d{5,}\b|\b[0-9a-f]{16,}\b|(?:^|\s)-?\d+\.\d+\s*,\s*-?\d+\.\d+(?:\s|$)/i.test(raw)||/\b[a-z][a-z\d]*(?:_[a-z\d]+){2,}\b/i.test(raw))return fallback;
+ return title;
+}
+const ownerFileTitle=f=>ownerFacingTitle(f?.title,f?.artifact_type==='csv'||f?.artifact_type==='recovered_csv'?'Saved worksheet':'Saved deliverable');
+const ownerWorkTitle=r=>ownerFacingTitle(r?.title,ownerTechnicalRecord(r)?'Internal engineering work':'Recorded assignment');
 const groundedCount=v=>Number.isSafeInteger(v)&&v>=0?v:null;
 const groundedStamp=v=>new Date(v).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'});
 const defaultProviderNames=quotaAtlas.PROVIDERS.map(p=>[p.id==='cloudflare'?'cloudflare-ai':p.id,p.label]);
@@ -64,7 +78,9 @@ const defaultProviderNames=quotaAtlas.PROVIDERS.map(p=>[p.id==='cloudflare'?'clo
     const focus=states.find(p=>p.provider===view.provider),available=states.filter(p=>p.selectable).map(p=>p.name);
     const count=live&&!live.stopped?live.counts.size:selected.length,models=live&&!live.stopped?live.models:selected.reduce((n,p)=>n+p.selectable_routes,0);
     const first=live?.stopped?'STOP active. No model submissions.':focus?focus.name+': '+focus.state+'.':view.provider?'Current selectability for '+(quotaAtlas.providerLabels[view.provider]||PROVIDERS.find(x=>x[0]===view.provider)?.[1]||'that provider')+' is unverified.':count?count+' provider'+(count===1?'':'s')+' selectable ('+models+' free route'+(models===1?'':'s')+').'+(!live&&unknown?' '+unknown+' unverified.':''):'No current selectable route confirmed. Saved connections are separate.';
-    const brief=[first,!view.provider&&!view.overview&&!live?.stopped&&available.length?'Available: '+available.join(', ')+'.':null].filter(Boolean);
+    const workforceOnly=valid?rows.filter(p=>p.workforce_only===true&&p.selectable_routes>0&&!['owner_paused','cooldown','stopped'].includes(p.state)).length:0;
+    const overviewAvailability=view.overview&&live&&!live.stopped&&!view.provider?count+' provider'+(count===1?'':'s')+' available for chat'+(workforceOnly?'; '+workforceOnly+' additional for employee work':'')+'.':first;
+    const brief=[overviewAvailability,!view.provider&&!view.overview&&!live?.stopped&&available.length?'Available: '+available.join(', ')+'.':null].filter(Boolean);
     if(!live?.stopped&&!view.overview)brief[0]+=' Remaining quota is not verified.';
     return {text,brief:brief.join('\n')};
   }
@@ -92,7 +108,7 @@ function describedTime(reference){
 }
 function explainReference(ref,prefix='I was referring to'){
  const j=ref.job;
- return j?prefix+' '+j.employee+'’s assignment: '+j.title+'. State in that reading: '+j.state.replaceAll('_',' ')+'.\n'+
+ return j?prefix+' '+j.employee+'’s assignment: '+ownerFacingTitle(j.title,'Recorded assignment')+'. State in that reading: '+j.state.replaceAll('_',' ')+'.\n'+
   [j.created_at?'Queued: '+fullStamp(j.created_at)+'.':null,j.started_at?'Started: '+fullStamp(j.started_at)+'.':null,j.finished_at?'Finished: '+fullStamp(j.finished_at)+'.':null].filter(Boolean).join('\n')+
   (!j.created_at&&!j.started_at&&!j.finished_at?'The assignment event time was not recorded.':'')+'\nLedger checked: '+fullStamp(ref.observed_at)+'.':
   'I was referring to the workforce status checked at '+fullStamp(ref.observed_at)+'. No specific assignment was shown.';
@@ -174,9 +190,9 @@ async function previousPrivateReply(previous,get,now){
     if(capacity)summary.push(capacity);
     if(intent.employee)summary.push(intent.employee+' — '+(shown.length?'recent recorded work:':'no work returned in this recent ledger.'));
     else if(shown.length)summary.push('Recent recorded work:');
-    const rowSummary=r=>{
+    const rowSummary=(r,owner=false)=>{
       const verdict=r.applied_commit?'Applied on main':r.superseded_commit?'Independently superseded':r.native_source_resolution?'Not applied; other work can continue':r.state==='needs_review'&&r.human_review==='passed'?'Accepted result':r.state==='needs_review'&&r.human_review==='failed'?'Not accepted':r.state==='needs_review'&&r.walter_verdict==='walter_accepted'?'Walter reviewed':labels[r.state]||'State unverified';
-      return groundedText(r.employee)+': '+groundedText(r.title)+' — '+verdict+'.';
+      return groundedText(r.employee)+': '+(owner?ownerWorkTitle(r):groundedText(r.title))+' — '+verdict+'.';
     };
     for(const r of shown)summary.push('• '+rowSummary(r));
     summary.push('Read from the private workforce ledger at '+groundedStamp(a.observed_at)+'.');
@@ -185,17 +201,24 @@ async function previousPrivateReply(previous,get,now){
     const contact=online?'worker connected':'worker contact unverified';
     const header=(data.enabled?'Workforce enabled':'STOP active')+'; '+contact+'. '+jobs;
     const queueBrief=a.running_or_uncertain===0?(a.queued_jobs?'No employee assignment is running. '+a.queued_jobs+' waiting.':'No employee assignment is running or queued.'):a.running_or_uncertain+' assignment'+(a.running_or_uncertain===1?' is':'s are')+' running or awaiting confirmation'+(a.queued_jobs?'; '+a.queued_jobs+' waiting':'')+'.';
-    const supervisor=data.supervisor,supervisorBrief=supervisor?.source==='walter_internal_supervisor'&&['accepted','needs_revision','reviewing','unconfirmed'].every(k=>groundedCount(supervisor[k])!==null)?' Walter: '+supervisor.accepted+' accepted, '+supervisor.reviewing+' in review, '+supervisor.needs_revision+' for internal correction.':'';
+    const supervisor=data.supervisor,supervisorBrief=supervisor?.source==='walter_internal_supervisor'&&['accepted','needs_revision','reviewing','unconfirmed'].every(k=>groundedCount(supervisor[k])!==null)?' '+supervisor.accepted+' results accepted by Walter, '+supervisor.reviewing+' being checked, '+supervisor.needs_revision+' need improvement.':'';
     const overviewHeader=(!data.enabled?'STOP is active. ':!online?'Worker contact is unverified. ':'')+queueBrief+supervisorBrief+(capacity?' '+capacity:'');
-    const latest=shown[0],active=shown.find(r=>['running','queued','uncertain'].includes(r.state));
+    const eligible=r=>!ownerTechnicalRecord(r)&&r.human_review!=='failed'&&!['walter_escalated','quality_gate_rejected'].includes(r.supervisor_disposition)&&r.walter_verdict!=='walter_escalated';
+    const accepted=r=>r.human_review==='passed'||r.walter_verdict==='walter_accepted'||r.supervisor_disposition==='walter_accepted';
+    const ordered=rows.slice().sort((a,b)=>order(a)-order(b)||(Number(b.created_at)||0)-(Number(a.created_at)||0));
+    const active=shown.find(r=>['running','queued','uncertain'].includes(r.state));
+    // Prefer reviewed, useful work over the most recent internal check.
+    const meaningful=ordered.filter(r=>eligible(r)&&!/^investigate verified github discovery run-/i.test(r.title)&&ownerWorkTitle(r)!=='Recorded assignment');
+    const latest=intent.kind==='overview'?(meaningful.find(accepted)||meaningful[0]||null):shown[0];
+    const picked=active||latest;
     let brief;
     if(intent.employee){
-      brief=[diagnosis||(!latest?'No recent recorded assignment for '+intent.employee+' in this ledger.':(active?'Current recorded assignment: ':'Latest recorded assignment: ')+rowSummary(active||latest)),diagnosis&&latest?rowSummary(active||latest):null,(!online||!data.enabled)?header:null].filter(Boolean);
-    }else brief=[intent.kind==='overview'?overviewHeader:header,diagnosis|| (waiting.length?waiting.join(' and ')+' waiting for pickup.':latest?(active?'Current: ':'Latest recorded: ')+rowSummary(active||latest):null)].filter(Boolean);
-        const result=[...rows].sort((a,b)=>(Number(b.finished_at)||0)-(Number(a.finished_at)||0)).find(r=>r.state==='needs_review'&&r.human_review!=='failed'&&!ownerTechnicalRecord(r)&&r.error_code!=='native_tool_call_recorded'&&/^[a-z0-9][a-z0-9-]{0,149}$/.test(r.id||'')&&/^[a-f0-9]{64}$/.test(r.output_sha256||''));
-    const picked=active||latest,reference=workReference(picked&&brief.some(line=>line.includes(rowSummary(picked)))?picked:null,a.observed_at);
-    if(reference.job){const index=brief.findIndex(line=>line.includes(rowSummary(picked)));brief[index]+=' '+describedTime(reference);}
-    return {text,brief:brief.join('\n'),reference,...(result?{links:[{label:groundedText(result.title),href:'/api/hud/workforce/artifact/'+result.id+'/'+result.output_sha256}]}:{})};
+      brief=[diagnosis||(!picked?'No recent recorded assignment for '+intent.employee+' in this ledger.':(active?'Current recorded assignment: ':'Latest recorded assignment: ')+rowSummary(picked,true)),diagnosis&&picked?rowSummary(picked,true):null,(!online||!data.enabled)?header:null].filter(Boolean);
+    }else brief=[intent.kind==='overview'?overviewHeader:header,diagnosis|| (waiting.length?waiting.join(' and ')+' waiting for pickup.':picked?(active?'Current: ':'Latest recorded: ')+rowSummary(picked,true):null)].filter(Boolean);
+    const result=ordered.filter(r=>r.state==='needs_review'&&eligible(r)&&!/^investigate verified github discovery run-/i.test(r.title)&&r.error_code!=='native_tool_call_recorded'&&/^[a-z0-9][a-z0-9-]{0,149}$/.test(r.id||'')&&/^[a-f0-9]{64}$/.test(r.output_sha256||'')).sort((a,b)=>Number(accepted(b))-Number(accepted(a))||(Number(b.finished_at)||0)-(Number(a.finished_at)||0))[0];
+    const reference=workReference(picked&&brief.some(line=>line.includes(rowSummary(picked,true)))?picked:null,a.observed_at);
+    if(reference.job){const index=brief.findIndex(line=>line.includes(rowSummary(picked,true)));brief[index]+=' '+describedTime(reference);}
+    return {text,brief:brief.join('\n'),reference,...(result?{links:[{label:ownerFileTitle(result),href:'/api/hud/workforce/artifact/'+result.id+'/'+result.output_sha256}]}:{})};
   }
   export function groundedProjects(data,now,view=false){
     if(data?.source!=='private_d1_project_library'||!groundedRecent(data.observed_at,now)||!Array.isArray(data.items))throw Error('projects_snapshot_unavailable');
@@ -386,16 +409,17 @@ export async function groundedFiles(data,intent={},now=Date.now(),fetcher=fetch,
  const portfolio=f=>((f.artifact_type===undefined&&f.id==='gc-objective-2e6f5d222b6f0a7eb91a7dbb5f8b2a96d81c54d9')||(f.artifact_type==='portfolio_html'&&/^motion-edition-[a-f0-9]{32}$/.test(f.id)&&Number.isSafeInteger(f.bytes)&&f.bytes>=1000&&f.bytes<=6291456))&&f.portfolio_preview==='/api/hud/projects/website-preview/a8c81b20-2dd6-4cf6-a839-881339d22901/'+f.id+'/'+f.output_sha256;
  if(rows.some(f=>f.artifact_type!==undefined&&!pythonFile(f)&&!terminal(f)&&!recovered(f)&&!portfolio(f)||f.portfolio_preview!==undefined&&!portfolio(f)))throw Error('files_snapshot_invalid');
  const shown=rows.slice(0,5),reference={kind:'files',observed_at:data.observed_at,focused:intent.preview===true?0:null,items:shown.map(f=>({id:f.id,sha256:f.output_sha256,title:fileText(f.title)}))},links=shown.flatMap(f=>{
-  if(terminal(f)){const path=f.id+'/'+f.output_sha256;return [{label:fileText(f.title)+' · Download',href:'/api/hud/tools/terminal-package/'+path},{label:'Open creative preview',href:'/api/hud/tools/terminal-preview/'+path}];}
-  if(portfolio(f))return [{label:fileText(f.title)+' · Download',href:f.portfolio_preview+'?download=1'},{label:'Open private portfolio',href:f.portfolio_preview}];
+  if(terminal(f)){const path=f.id+'/'+f.output_sha256;return [{label:ownerFileTitle(f)+' · Download',href:'/api/hud/tools/terminal-package/'+path},{label:'Open creative preview',href:'/api/hud/tools/terminal-preview/'+path}];}
+  if(portfolio(f))return [{label:ownerFileTitle(f)+' · Download',href:f.portfolio_preview+'?download=1'},{label:'Open private portfolio',href:f.portfolio_preview}];
   const href=recovered(f)?'/api/hud/tools/recovered-file/'+f.id+'/'+f.output_sha256:pythonFile(f)?'/api/hud/tools/python-file/'+f.id.slice(17)+'/'+f.output_sha256:'/api/hud/workforce/artifact/'+f.id+'/'+f.output_sha256;
-  return [{label:fileText(f.title),href},...(pythonFile(f)&&f.artifact_type==='html'?[{label:'Open private preview',href:href.replace('/python-file/','/python-preview/')}]:[])];
+  return [{label:ownerFileTitle(f),href},...(pythonFile(f)&&f.artifact_type==='html'?[{label:'Open private preview',href:href.replace('/python-file/','/python-preview/')}]:[])];
  });
  const lines=[intent.exactFile?'Here is the original saved deliverable:':intent.query?'Saved deliverables matching “'+fileText(intent.query,80)+'”:':employee?'Latest saved deliverables from '+employee+':':'Latest saved workforce deliverables:'];
- for(const f of shown)lines.push('• '+fileText(f.title)+' — '+fileText(f.employee)+(terminal(f)?(f.artifact_type==='blender_archive'?' · verified creative archive':' · verified project archive'):portfolio(f)?(f.artifact_type==='portfolio_html'?' · verified playable portfolio':' · private portfolio preview'):recovered(f)?' · validated recovered CSV (no AI call)':pythonFile(f)?' · verified editable file':['passed','failed','not_recorded'].includes(f.human_review)?' · '+({passed:'accepted result',failed:'not accepted',not_recorded:'saved result'})[f.human_review]:'')+'.');
+ for(const f of shown)lines.push('• '+ownerFileTitle(f)+' — '+fileText(f.employee)+(terminal(f)?(f.artifact_type==='blender_archive'?' · verified creative archive':' · verified project archive'):portfolio(f)?(f.artifact_type==='portfolio_html'?' · verified playable portfolio':' · private portfolio preview'):recovered(f)?' · validated recovered CSV (no AI call)':pythonFile(f)?' · verified editable file':['passed','failed','not_recorded'].includes(f.human_review)?' · '+({passed:'accepted result',failed:'not accepted',not_recorded:'saved result'})[f.human_review]:'')+'.');
  if(data.next)lines.push('More records are available in Files.');
  if(intent.preview===true){
   const first=shown[0];
+  const previewSummary=lines.join('\n');
   // Binary archives and composed HTML have a dedicated authenticated preview.
   // Never decode a ZIP as text or substitute the portfolio source copy.
   if(terminal(first)||portfolio(first)){lines.push('Open the private preview or download the original using the links below.');return {text:lines.join('\n'),links,reference};}
@@ -418,7 +442,12 @@ export async function groundedFiles(data,intent={},now=Date.now(),fetcher=fetch,
     if(intent.handoff)return {text:lines.join('\n'),brief:lines.slice(0,1+Number(!!report.csv)+Math.min(report.issues.length,4)).join('\n'),links,handoff:report,reference};
    }
    if(pythonFile(first)&&first.artifact_type==='html'&&intent.full!==true)lines.push('Verified original — '+fileText(first.title)+'. Open the private preview to see the page; download the editable source if needed.');
-   else lines.push((complete?'Verified original — ':'Verified original excerpt — ')+fileText(first.title)+':\n'+excerpt+(excerpt.length<original.length?'\n[Preview ends; open the original for the full deliverable.]':''));
+   else {
+    lines.push((complete?'Verified original — ':'Verified original excerpt — ')+ownerFileTitle(first)+':\n'+excerpt+(excerpt.length<original.length?'\n[Preview ends; open the original for the full deliverable.]':''));
+    // Structured deliverables are files, not chat prose. Keep exact bytes
+    // accessible through the link and detailed reading, not in the main reply.
+    if(intent.full!==true&&(pythonFile(first)||recovered(first)||ownerFileTitle(first)!==fileText(first.title)||/^[\w_]+(?:,[\w_]+){2,}/.test(original)))return {text:lines.join('\n'),brief:previewSummary+'\nVerified original. Open the saved file to view or download it.',links,reference};
+   }
   }catch{if(intent.handoff)return {text:'The saved handoff could not be verified. No file was validated.',unavailable:true,links:[]};
   lines.push('The saved file preview could not be independently verified. No output text was guessed or rerun.');}
  }
@@ -432,7 +461,7 @@ export async function readReferencedFile(value,get,now,fetcher=fetch){
  const ref=value?.reference,index=value?.index;
  const unavailable=(text)=>({text,links:[],unavailable:true});
  if(ref?.kind!=='files'||!groundedTime(ref.observed_at,now)||!Array.isArray(ref.items)||ref.items.length<1||ref.items.length>5||new Set(ref.items.map(x=>x?.id)).size!==ref.items.length||ref.items.some(x=>!fileId.test(x?.id||'')||!artHash.test(x.sha256||'')||!fileText(x.title)))return unavailable('I could not verify the earlier file list. Please ask for your saved files again.');
- if(index===null)return {text:'Which of the saved files did you mean?\n'+ref.items.map((x,i)=>(i+1)+'. '+fileText(x.title)).join('\n'),reference:ref,links:[]};
+ if(index===null)return {text:'Which of the saved files did you mean?\n'+ref.items.map((x,i)=>(i+1)+'. '+ownerFacingTitle(x.title)).join('\n'),reference:ref,links:[]};
  if(!Number.isSafeInteger(index)||index<0||index>=ref.items.length)return {text:'That list had '+ref.items.length+' saved files. Choose a number from 1 to '+ref.items.length+'.',reference:ref,links:[]};
  const exact=ref.items[index],query=exact.id.slice(0,80);
  try{
