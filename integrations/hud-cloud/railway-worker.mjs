@@ -176,7 +176,7 @@ export function validatedRequest(job){
 // substantially more. The hard-free account cap still applies. A bounded
 // output allowance reserves room for a final answer rather than returning
 // reasoning-only content; no model/connection/price authorization is changed.
-export function providerRequest(route,request,interactive=false){
+export function providerRequest(route,request,interactive=false,mode=undefined){
  // GPT-OSS 20B spent the entire default 1024 completion budget on hidden
  // reasoning during an actual short owner action request (finish_reason
  // length, no visible answer). Keep the exact zero-cost route and reserve
@@ -192,8 +192,19 @@ export function providerRequest(route,request,interactive=false){
   const analytical=typeof text==='string'&&(/\b(?:calculat(?:e|ion)|derive|diagnos(?:e|is)|debug|measure(?:ment)?|verify|analy[sz]e|compar(?:e|ison)|troubleshoot|distortion|algorithm|architecture|debugging)\b/i.test(text)||/\d(?:[,.]\d+)?\s*(?:px|mm|cm|ms|fps|%|×\s*\d|x\s*\d)(?=\b|\s|$)/i.test(text));
   return {...request,reasoning_effort:!(request.max_tokens<=1024)||analytical?'medium':'low',max_tokens:4096};
  }
- if(route?.provider==='cloudflare-ai'&&route.route===CF_ROUTE&&route.actual_model===CF_MODEL)
+ // Actual background GPT-OSS responses can consume the ordinary 2048-token
+ // budget before producing visible text. This is only the explicitly ordinary
+ // employee mode; preserve tool envelopes and independent quality reviews.
+ if(interactive===false&&mode===null&&route?.provider==='groq'&&route.route==='groq/openai/gpt-oss-20b'&&route.actual_model==='openai/gpt-oss-20b'&&request.max_tokens===2048&&!request.tools&&
+  !String(request.messages?.at(-1)?.content||'').startsWith('You are Walter, ROVOR internal supervisor.'))
   return {...request,reasoning_effort:'low',max_tokens:4096};
+ if(route?.provider==='cloudflare-ai'&&route.route===CF_ROUTE&&route.actual_model===CF_MODEL){
+  // A real corrected SVG was cut off even at low reasoning. Reserve more
+  // completion room only for the exact static file contract; its literal
+  // content bound, actual receipt, hard-free account and lease remain fixed.
+  const staticFile=interactive===false&&mode?.kind==='native_python_text'&&['html','svg'].includes(mode.artifact_type)&&request.max_tokens===4096&&!request.tools;
+  return {...request,reasoning_effort:'low',max_tokens:staticFile?8192:4096};
+ }
  return request;
 }
 const numericHeader=(h,name)=>{const s=h.get(name);return /^[1-9][0-9]{0,10}$/.test(s||'')?Number(s):null;};
@@ -779,7 +790,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
   try{
    if(mode?.kind==='vision'&&!visionKey)return failure('model_not_available');
    if(route.route===REQUESTY_ROUTE&&(interactive||mode!==null||requestyKey?.id!==route.key_id||!requestyKey?.key||requestyKey.expiresAt<=clock()+timeout))return failure('model_not_available');
-   const adjusted=providerRequest(route,request,interactive);
+   const adjusted=providerRequest(route,request,interactive,mode);
    const payload=config.bootstrap&&route.route===BOOTSTRAP_ROUTE?{...adjusted,provider:{only:['google-ai-studio'],allow_fallbacks:false,max_price:{prompt:0,completion:0}}}:adjusted;
    // Keep the existing lease budget. Reserve time for exact upstream receipt
    // lookup before sending BazaarLink inference; no started inference is replayed.
