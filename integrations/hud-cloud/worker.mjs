@@ -27,7 +27,7 @@ import {failedArtifactRecoveryFile} from './failed-artifact-recovery.mjs';
 import {artifactDocx} from './artifact-docx.mjs';
 import {reviewedBusinessDocument,maintainSupervisorReviews} from './supervisor.mjs';
 import {ownerDocumentIndex,saveOwnerDocument,removeOwnerDocument,ownerDocumentFile,readProjectDocuments,changeProjectDocument} from './owner-documents.mjs';
-import {recordHostedRuntime} from './hosted-runtime-evidence.mjs';
+import {recordHostedRuntime,readWorkerContinuity} from './hosted-runtime-evidence.mjs';
 import {usageScreen,hostedUsageSnapshot,requestCounts,scheduledHostedUsage,launch as launchConsole,channel as consoleChannel,authenticateConsoleWorker} from './omniroute-access.mjs';
 import {readGoogleGeminiQuota} from './gemini-cloud-monitoring.mjs';
 import {catalogBridgeStatus,refreshCatalogBridge,refreshOpenRouterAccountQuota} from './cloud-provider-catalog-bridge.mjs';
@@ -1814,6 +1814,10 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
     if (request.method === 'GET' && url.pathname.startsWith('/api/hud/workforce/evidence/')) {
       const result=await reviewEvidence(env,url.pathname.slice('/api/hud/workforce/evidence/'.length),now,fetcher);
       return response(result.status,result.body);
+    }
+    if (request.method === 'GET' && url.pathname === '/api/hud/workforce/continuity') {
+      if(url.search||env.ROVOR_VPS_PACKET_CAPACITY!==true||!await bootstrapMode(env.DB))return response(503,{error:'continuity_unavailable'});
+      const result=await readWorkerContinuity(env.DB,now);return response(result.status,result.body);
     }
     if (request.method === 'GET' && url.pathname === '/api/hud/workforce/status') {
       const result=await workforceStatus(env.DB,now,env.ROVOR_HOSTED_WORKFORCE==='1'||await bootstrapMode(env.DB));return response(result.status,result.body);

@@ -755,6 +755,19 @@ export async function readGroundedWorkspace(intent,fetcher=fetch,now=null,provid
           if(d?.source!=='private_d1_project_library'||d.project?.id!==id||!['gc-biz-client-website-copy-v1','gc-biz-client-website-copy-schema-v1'].includes(v?.job_id)||!/^[a-f0-9]{64}$/.test(v.sha256||'')||v.href!=='/api/hud/projects/website-preview/'+id+'/'+v.job_id+'/'+v.sha256)return {text:'The employee-built private website preview is not yet verified. Its project work continues automatically.',unavailable:true};
           return {text:'The website draft is built from Jane’s exact saved employee result. It is private, editable at the source, and has not been published.',links:[{label:'Open website preview',href:v.href}]};
         }
+        if(kind==='continuity'){
+          const d=await get('/api/hud/workforce/continuity'),at=suppliedNow??Date.now();
+          const numeric=['observed_minutes','tracked_ms','largest_worker_gap_ms','scheduler_checks','largest_scheduler_gap_ms','free_receipts','independent_approvals','independent_revisions','running','queued','uncertain'];
+          if(d?.source!=='private_worker_continuity'||d.mac_required!==false||!groundedRecent(d.observed_at,at)||!numeric.every(k=>Number.isSafeInteger(d[k])&&d[k]>=0)||typeof d.worker_online!=='boolean'||typeof d.verified_24h_contact!=='boolean'||typeof d.enabled!=='boolean')
+            throw Error('continuity_unverified');
+          const duration=ms=>ms<3600000?Math.floor(ms/60000)+' min':(Math.floor(ms/3600000))+' hr '+Math.floor(ms%3600000/60000)+' min';
+          const opening=d.enabled?(d.worker_online?'Walter’s cloud worker is responding.':'The worker’s latest contact is stale.'):'The workforce is paused.';
+          const proof=d.verified_24h_contact?'The past 24 hours have continuous cloud-contact and scheduler evidence.':'The 24-hour continuity check is not yet fully verified ('+duration(d.tracked_ms)+' tracked).';
+          const gap=Math.max(d.largest_worker_gap_ms,d.largest_scheduler_gap_ms)>600000?' Largest observed gap: '+duration(Math.max(d.largest_worker_gap_ms,d.largest_scheduler_gap_ms))+'.':'';
+          const work=d.independent_approvals?'Walter recorded '+d.independent_approvals+' independent approval'+(d.independent_approvals===1?'':'s')+'.':'No independently approved work is recorded in this observation window yet.';
+          const state=d.running?d.running+' assignment'+(d.running===1?' is':'s are')+' running.':d.queued?d.queued+' assignment'+(d.queued===1?' is':'s are')+' queued.':'No assignment is confirmed running.';
+          return {text:[opening,proof+gap,work,state,'The Mac is not required. Contact alone does not prove productive work.'].join(' ')};
+        }
         if(kind==='workforce'||kind==='projects'){
           const data=await get(kind==='workforce'?'/api/hud/workforce/status':'/api/hud/projects');
           return kind==='workforce'?groundedWork(data,intent,suppliedNow??Date.now(),true):groundedProjects(data,suppliedNow??Date.now(),true);
