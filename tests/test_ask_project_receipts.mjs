@@ -30,10 +30,12 @@ test('checks authenticated bytes on preparation and download',async()=>{
  await assert.rejects(prepareProjectZip('__proto__',null,server()),/unknown/);
 });
 test('review and technical checks differ, stale rows clear on project switch',()=>{
- const make=(_,tag,cl,text)=>({tag,text,style:{},children:[],append(...x){this.children.push(...x)},replaceChildren(){this.children=[]}});
+ const make=(_,tag,cl,text)=>({tag,text,style:{},children:[],addEventListener(){},append(...x){this.children.push(...x)},replaceChildren(){this.children=[]}});
  const ui=mountProjectTerminalFiles({make}),row={employee:'Jane',objective:'Prepare draft',checked_at:12345,next_action:'Review file',artifact_sha256:sha};
  ui.load([],null,[],null,['verified','waiting_for_review','blocked'].map(state=>({...row,state})),4);
- const text=JSON.stringify(ui.box);for(const s of ['File verified','Awaiting owner review','Blocked',sha,'Revision 4'])assert.ok(text.includes(s));
- ui.clear();assert.equal(ui.box.hidden,true);assert.ok(!JSON.stringify(ui.box).includes(sha));
- ui.load([],null,[],null,[{...row,state:'verified',artifact_sha256:null}],5);assert.match(JSON.stringify(ui.box),/Receipt unavailable/);
+ const text=JSON.stringify(ui.box);for(const s of ['Verified','Private draft ready','Needs internal work','Review file'])assert.ok(text.includes(s),s);
+ assert.ok(!text.includes(sha),'owner cards do not show raw receipt digests');
+ ui.clear();assert.equal(ui.box.hidden,true);assert.ok(!JSON.stringify(ui.box).includes('Review file'));
+ ui.load([],null,[],null,[{...row,state:'verified',artifact_sha256:null}],5);assert.match(JSON.stringify(ui.box),/Still being verified/);assert.match(JSON.stringify(ui.box),/Internal verification is pending/);
+ assert.ok(!JSON.stringify(ui.box).includes('Review file'),'no next step is offered without a receipt');
 });

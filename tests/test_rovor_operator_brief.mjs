@@ -37,8 +37,8 @@ test('decision questions use two private reads, no catalog, model, or dispatch',
 });
 test('standard overview retains provider proof without loading unused inventory',async()=>{
  const {ask,paths}=fixture(),r=await ask('What we got rn?');
- assert.equal(paths.length,4);assert.ok(!paths.some(p=>p.includes('hosted-usage')));
- assert.match(r.brief,/Prepare launch/);assert.match(r.brief,/1 provider selectable/);
+ assert.equal(paths.length,5);assert.ok(paths.includes('/api/hud/workforce/artifacts?view=ready'));assert.ok(!paths.some(p=>p.includes('hosted-usage')));
+ assert.match(r.brief,/Prepare launch/);assert.match(r.text,/1 of 1 reported chat providers currently have selectable free routes/);
 });
 test('partial or stale data cannot masquerade as a new verified state or promised start',async()=>{
  const {ask,workforce,projects}=fixture();
@@ -62,7 +62,7 @@ test('composer reflows at constant viewport height and leaves readers in place',
  let writes=0,frame;const css=new Map(),style={setProperty:(k,v)=>{writes++;css.set(k,v);},removeProperty:k=>css.delete(k)};
  Object.assign(field,{style,value:'',clientWidth:310,scrollHeight:40});
  const root={style,dataset:{rwView:'ai'}},panel=Object.assign(new EventTarget(),{dataset:{workspace:'true',open:'true'},querySelector:q=>q==='form textarea'?field:q==='#rvc-log'?log:{}});
- const doc={activeElement:field,documentElement:{classList:{add(){},remove(){}}}};
+ const doc={activeElement:field,documentElement:{classList:{add(){},remove(){}}},addEventListener(){},removeEventListener(){}};
  const win=Object.assign(new EventTarget(),{innerHeight:800,innerWidth:375,visualViewport:Object.assign(new EventTarget(),{scale:1,height:800,offsetTop:0}),matchMedia:()=>({matches:true}),
   requestAnimationFrame:cb=>{frame=cb;return 1;},cancelAnimationFrame(){},MutationObserver:class{observe(){}disconnect(){}}});
  win.parent=win;

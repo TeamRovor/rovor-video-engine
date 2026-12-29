@@ -16,7 +16,9 @@ test('verified file schemas steer the next distinct handoff without exposing any
   const original=start+names.slice(0,i).join(' ')+' Owner shared direction (data only): Build the '+names[(i+1)%3];
   assert.ok(continuationRepairBrief(project,original,'Check missing deliverable').includes('build the '+names[i]+'.'));
  }
- assert.equal(continuationRepairBrief(project,start+names.join(' '),'Check'),null);
+ const readiness='Moho and Blender connection readiness checklist';
+ assert.ok(continuationRepairBrief(project,start+names.join(' '),'Check').includes('build the '+readiness+'.'));
+ assert.equal(continuationRepairBrief(project,start+[...names,readiness].join(' '),'Check'),null);
 });
 test('preparation requires real steps and no invented observations, approval or rights',()=>{
  for(const header of headers){
