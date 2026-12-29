@@ -244,7 +244,10 @@ export function bindChatMotionLinks(panel){
  const selector='a.rvc-copy[href^="/api/hud/tools/terminal-preview/"]';
  const bind=link=>{
   const label=link.textContent,href=link.getAttribute('href');if(!Object.hasOwn(labels,label)||link.dataset.motionBound||!/^\/api\/hud\/tools\/terminal-preview\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(href||''))return;
-  link.dataset.motionBound='true';bindMotionPreview(link,labels[label]);link.textContent=label;
+  const inline=!!link.closest('.rvc-inline-card'),original=inline?[...link.childNodes]:null;
+  link.dataset.motionBound='true';bindMotionPreview(link,labels[label]);
+  if(inline){link.classList.remove('rw-video-play');link.replaceChildren(...original);}
+  else link.textContent=label;
  };
  const scan=node=>{if(node.nodeType!==1)return;if(node.matches(selector))bind(node);for(const link of node.querySelectorAll(selector))bind(link);};
  scan(log);

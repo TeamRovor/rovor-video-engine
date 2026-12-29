@@ -2154,6 +2154,7 @@ async function main(){
   const beforeVideos=submits;
   await typeLayout('Show me my saved videos');
   await waitFor(()=>evaluate('return [...document.querySelectorAll("#rvc-log a")].some(a=>a.textContent==="Play product animation"&&a.dataset.motionBound==="true")'),'saved video request renders an in-chat native play link');
+  assert(await evaluate('const a=[...document.querySelectorAll("#rvc-log a")].find(a=>a.textContent==="Play product animation"&&a.dataset.motionBound==="true");return a?.closest(".rvc-inline-card")&&a.querySelector("svg")&&!a.classList.contains("rw-video-play")&&a.getBoundingClientRect().height<=70&&a.closest(".rvc-inline-card").querySelector("a[download]")?.textContent==="Download video"'),'inline media actions stay legible with their icons and exact direct MP4 download');
   assert.equal(submits,beforeVideos,'saved video read never submits inference');
   await evaluate('[...document.querySelectorAll("#rvc-log a")].find(a=>a.textContent==="Play product animation").click();return true');
   await waitFor(()=>evaluate('return document.querySelector(".rw-motion-dialog")?.open&&document.querySelector(".rw-motion-dialog video")?.playsInline'),'Ask ROVOR opens the exact saved clip inside the HUD');

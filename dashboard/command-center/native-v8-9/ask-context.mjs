@@ -524,9 +524,10 @@ export function mountOwnerStatusCards(host,reading,unavailable,links,mode='overv
   const card=el('article',{className:'rvc-inline-card'}),head=el('div',{className:'rvc-inline-card-head'}),copy=el('div'),image=el('div',{className:'rvc-inline-preview'}),actions=el('div',{className:'rvc-inline-actions'});
   copy.append(el('strong',{textContent:title}),el('small',{textContent:'Saved work · actual file'}));head.append(mark(r.kind==='terminal'?'play':'file'),copy);card.append(head,image,actions);
   const uri=preview?.href||primary.href;
+  const playable=r.kind==='terminal'&&!!preview&&(items.some(l=>/^play\b/i.test(l.label))||mode==='terminal'&&/^(?:Gale · )?(?:ROVOR silent logo animation|Original Blender product motion clip)$/.test(raw.split(':')[0]));
   if(r.kind==='terminal'&&preview){
    image.classList.add('rvc-inline-media');
-   if(items.some(l=>/^play\b/i.test(l.label))||mode==='terminal'&&/^(?:Gale · )?(?:ROVOR silent logo animation|Original Blender product motion clip)$/.test(raw.split(':')[0])){
+   if(playable){
     const video=el('video',{src:preview.href,poster:preview.href+'?poster=1',controls:true,playsInline:true,preload:'metadata'});image.append(video);
    }else{const img=el('img',{alt:title,src:preview.href,loading:'lazy'});img.onerror=()=>{image.hidden=true;};image.append(img);}
   }else if(r.kind==='terminal'){
@@ -537,6 +538,7 @@ export function mountOwnerStatusCards(host,reading,unavailable,links,mode='overv
   }
   const dl=inlineReference(primary.href)?.operation!=='preview';
   if(dl){const a=action(primary.href,mode==='overview'?'Download file':ownerVisualText(primary.label,100)||'Download file','download');a.download='';actions.append(a);}
+  if(playable){const a=action(preview.href,'Download video','download');a.download='';actions.append(a);}
   if(preview){const a=action(preview.href,ownerVisualText(preview.label,70)||'Open full preview','file',true);a.target='_blank';a.rel='noopener noreferrer';actions.append(a);}
   if(!dl&&!preview){const a=action(primary.href,'Open full preview','file',true);a.target='_blank';a.rel='noopener noreferrer';actions.append(a);}
   const extras=items.filter(l=>l!==primary&&l!==preview);
