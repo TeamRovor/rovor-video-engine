@@ -1,3 +1,4 @@
+import {projectCapacityLinksSql} from './project-link-capacity.mjs';
 import {HOSTED_PRIORITY_DAILY} from './attempt-budget.mjs';
 import {inspectProjectPacket} from './project-delivery-packet.mjs';
 import {stagingAvailable} from './business-quality.mjs';
@@ -116,7 +117,7 @@ export async function advanceClientOperations(env,now=Date.now()){
  AND EXISTS(SELECT 1 FROM hud_hosted_worker_contact WHERE id=1 AND observed_at BETWEEN ? AND ?)
  AND EXISTS(SELECT 1 FROM hud_project_revisions p WHERE p.id=? AND p.revision=? AND p.request_id=? AND p.stage='active' AND p.artifact_id=? AND p.artifact_sha256=? AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id))
  AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.recorded_at=j.finished_at AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0 WHERE j.id=? AND j.output_sha256=? AND j.state='needs_review' AND j.human_review<>'failed')
- AND (SELECT COUNT(*) FROM hud_project_assignment_links WHERE project_id=?)<12
+ AND (${projectCapacityLinksSql})<12
  AND ${stagingAvailable('client')}
  AND NOT EXISTS(SELECT 1 FROM hud_pending_typed_work WHERE state='waiting' AND expires_at>?)
  AND NOT EXISTS(SELECT 1 FROM hud_direct_source_requests WHERE state='waiting' AND expires_at>?)`)
