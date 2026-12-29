@@ -235,7 +235,7 @@ test('compositing handoff verifies exact separate PNG sequence, including real a
 for(const [profile,width,height] of [['product_motion',480,480],['product_motion_portrait',432,768]])test(profile+' validates exact editable scene, silent MP4 and byte-range playback',{skip:!ffmpeg},async()=>{
  const dir=mkdtempSync(join(tmpdir(),'rovor-motion-fixture-'));
  try{
-  const target=join(dir,'clip.mp4'),r=spawnSync('ffmpeg',['-v','error','-y','-f','lavfi','-i','testsrc2=size='+width+'x'+height+':rate=24','-frames:v','60','-an','-c:v','libx264','-crf','25','-pix_fmt','yuv420p','-movflags','+faststart','-threads','2',target],{encoding:'utf8',timeout:30000});assert.equal(r.status,0,r.stderr);
+  const target=join(dir,'clip.mp4'),r=spawnSync('ffmpeg',['-v','error','-y','-f','lavfi','-i','testsrc2=size='+width+'x'+height+':rate=24','-frames:v','60','-an','-c:v','libx264','-crf','25','-pix_fmt','yuv420p','-r','24','-fps_mode','cfr','-video_track_timescale','24000','-x264-params','bframes=0:keyint=24:min-keyint=24:scenecut=0','-movflags','+faststart','-threads','2',target],{encoding:'utf8',timeout:30000});assert.equal(r.status,0,r.stderr);
   const video=readFileSync(target),chunk=(kind,b)=>{const h=Buffer.alloc(8);h.writeUInt32BE(b.length);h.write(kind,4);const end=Buffer.alloc(4);end.writeUInt32BE(crc32(Buffer.concat([h.subarray(4),b])));return Buffer.concat([h,b,end]);};
   const hdr=Buffer.alloc(13);hdr.writeUInt32BE(width,0);hdr.writeUInt32BE(height,4);hdr[8]=8;hdr[9]=2;
   const raw=Buffer.alloc(height*(1+width*3));for(let y=0;y<120;y++)randomBytes(width*3).copy(raw,y*(1+width*3)+1);
@@ -243,6 +243,7 @@ for(const [profile,width,height] of [['product_motion',480,480],['product_motion
   const blend=Buffer.concat([Buffer.from('BLENDER'),randomBytes(15000)]),files=[['rovor-product-motion.blend',blend],['rovor-product-motion-preview.png',png],['rovor-product-motion-silent.mp4',video]];
   const manifest={format:'rovor-blender-product-motion-v1',blender:'4.5.14',source_commit:REV,profile,request_id:ID,inference_used:false,website_publication:false,public_repo_build:true,media:{width,height,fps:24,frames:60,duration_ms:2500,codec:'h264',audio:false},first_frame_sha256:'a'.repeat(64),last_frame_sha256:'b'.repeat(64),files:files.map(([name,b])=>({name,bytes:b.length,sha256:hash(b)}))};
   const outer=zip([...files,['manifest.json',JSON.stringify(manifest)]]),f=fixture('blender_studio_scene',outer,{profile});
+  await verifyTerminalPreview(outer,{id:ID,operation:'blender_studio_scene',commit:REV,sha:f.sha,profile});
   try{
    const preview=await terminalPreviewFile(f.db,ID,f.sha,'bytes=0-127');assert.equal(preview.status,206);assert.equal(preview.headers.get('Content-Type'),'video/mp4');assert.deepEqual(Buffer.from(await preview.arrayBuffer()),video.subarray(0,128));
    const poster=await terminalPreviewFile(f.db,ID,f.sha,null,true);assert.equal(poster.headers.get('Content-Type'),'image/png');assert.deepEqual(Buffer.from(await poster.arrayBuffer()),png);
