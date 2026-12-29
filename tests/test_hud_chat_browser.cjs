@@ -922,6 +922,11 @@ async function main(){
       assert.equal(submits,0);assert.equal(canonicalSubmissions,before);
       await runAction('Make yourself useful');
       await waitFor(async()=>evolveRequests===priorEvolution+2&&await evaluate('return document.querySelector("#rvc-log .rvc-msg:last-child").textContent.includes("Walter will choose the next assignment")'),'broad instruction selects existing work without asking for a task');
+      await runAction('Are you working');
+      await waitFor(async()=>evolveRequests===priorEvolution+3&&await evaluate('return !!document.querySelector("#rvc-log .rvc-msg:last-child .rvc-autonomy-live")'),'work status question routes to real autonomous scheduler and current workspace card');
+      await runAction('It’s not my job to tell you what you have to do. You are supposed to actively always look for work.');
+      await waitFor(async()=>evolveRequests===priorEvolution+4&&await evaluate('return !!document.querySelector("#rvc-log .rvc-msg:last-child .rvc-autonomy-live")'),'natural correction continues independent work without asking the owner for jobs');
+      assert.equal(submits,0,'status and broad delegation do not spend conversational inference');
       assert.equal(await evaluate('return document.querySelector("#rvc-log .rvc-msg:last-child").textContent.includes("PRIVATE HUD READ")'),false);
       assert.equal(submits,0);assert.equal(canonicalSubmissions,before);
       const roleRequest='Have Mike review the public HUD source';

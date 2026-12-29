@@ -57,7 +57,7 @@
     }
     return {messages,omitted:eligible.length-(messages.length-1)};
   }
-  // Group only by explicit route prefixes. Exact verified routes only.
+  // Group only by explicit route prefixes
   function routeGroup(id){
     if(id.startsWith('rovor-'))return 'Owner-approved OmniRoute combos';
     const prefix=id.split('/')[0].toLowerCase();
@@ -378,8 +378,6 @@
       !['image/png','image/jpeg'].includes(a.mime))return null;
     return {state:'saved',href:'/api/hud/tools/concept-image/'+id+'/'+x.sha256,width:x.width,height:x.height};
   }
-  // Explicit requests inspect only the existing public company homepage
-  // or its two already-approved discovery files, never arbitrary URLs.
   function naturalWebsiteToolIntent(text){
     const command=String(text||'').trim().replace(/\s+/g,' ')
       .replace(/^(?:please |(?:can|could|would) you |i (?:want|need) you to )+/i,'').replace(/(?: now| please)$/i,'');
@@ -442,8 +440,7 @@
     if(intent?.[0]==='edit'||intent?.[0]==='github-edit'||intent?.[0]==='work')return ['work-detail','Send'];
     return null;
   }
-  // A clearly directed, reversible hosted control is processed locally in
-  // the existing signed-in browser. A model never chooses an action/provider.
+  // A clearly directed, reversible hosted control
   function naturalLayoutIntent(text){
     const raw=String(text||'').trim().toLowerCase();
     if(raw.endsWith('?')&&!/^(?:please )?(?:can|could|would) you\b/.test(raw))return null;
@@ -1509,6 +1506,7 @@
       const idx=history.indexOf(meta),prior=(idx>=0?history.slice(0,idx):history).findLast(m=>m.role==='user')?.content;
       if(!ownerView){const reply=meta?.local_kind==='business-autonomy'&&brief?brief.split('\n')[0]:brief||text;
         if(reviewHost&&cls==='rvc-bot'&&!meta?.local_kind)renderOwnerText(inner,reply,technicalRequest(prior));else renderText(inner,reply);}n.append(inner);
+      if(meta?.local_kind==='business-autonomy')void import('/chat-autonomy.mjs').then(m=>m.mountAutonomyProgress(n)).catch(()=>{});
       if(!ownerView&&brief&&meta.local_kind!=='business-autonomy'){const detail=el('details',{className:'rvc-private-reading'}),body=el('div',{className:'rvc-message-body'});renderText(body,text);detail.append(el('summary',{textContent:'Details'}),body);n.append(detail);}
       if(meta?.role==='assistant'&&meta.outcome==='local_read'&&meta.local_kind!=='business-autonomy'){
         n.classList.add('rvc-work-message');
@@ -2252,6 +2250,7 @@
   return null;
  }
     function evolutionCommand(text){
+      if(/^\s*(?:are you (?:still |actually |currently )?working|what are you working on|is the workforce working)[.!? ]*$/i.test(text))return 'work';
       if(/^\s*get to it[.!]*$/i.test(text)&&naturalEvolutionIntent(previousSourceUser(history)))return 'work';
       if(!naturalEvolutionIntent(text))return null;
       const last=history.at(-1),explicitScope=/\b(?:hud|github|repository|rovor|workforce|employees?|workers?|jobs?|tasks?|assign|find|discover|choose|pick|useful|get busy|get to work|autonomously)\b/i.test(text);

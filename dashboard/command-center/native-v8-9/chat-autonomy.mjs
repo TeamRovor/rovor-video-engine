@@ -91,6 +91,49 @@ export async function runAutonomyCommand(text,fetcher=fetch){
  return {source:false,ownerText,brief:terminalActivity??lead+progress+milestone,text:details.join('\n'),links,queued:d.state==='queued'||d.state==='waiting_capacity'};
 }
 
+
+const teamNames=new Set(['Walter','Mike','Jane','Jesse','Gale','Gus','Saul','Hank']);
+function liveWorkTitle(value){
+ const t=String(value||'').trim().replace(/^(?:Create|Build|Prepare|Draft|Write) (?:a |an |the )?(?:reusable |editable )?/i,'');
+ return t&&!/\b(?:password|api key|credential|secret|source commit|run id)\b|[{}<>]|[a-f0-9]{24,}/i.test(t)?t.slice(0,120):'Project assignment';
+}
+export function liveAutonomyReading(data,now=Date.now()){
+ const a=data?.admission,h=data?.hosted_presence,recent=(v,age=90000)=>Number.isSafeInteger(v)&&v>0&&v>=now-age&&v<=now+5000;
+ if(data?.source!=='existing_cloudflare_hud_gemini_workforce'||data.mac_required!==false||typeof data.enabled!=='boolean'||a?.source!=='read_only_private_D1'||!recent(a.observed_at)||
+  ![a.queued_jobs,a.running_or_uncertain].every(x=>Number.isSafeInteger(x)&&x>=0&&x<=100)||!Array.isArray(data.items))return null;
+ if(!data.enabled)return {state:'paused',title:'Workforce paused',detail:'STOP is active.'};
+ if(h?.source!=='authenticated_private_hosted_policy'||h.contact_fresh!==true||!recent(h.last_contact_at,120000))return {state:'attention',title:'Connection not confirmed',detail:'No live assignment status can be verified.'};
+ const own=data.items.filter(x=>x&&teamNames.has(x.employee)&&['queued','running','uncertain'].includes(x.state));
+ const running=own.find(x=>x.state==='running'),queued=own.find(x=>x.state==='queued');
+ if(running&&a.running_or_uncertain>0)return {state:'running',title:'Working now',detail:running.employee+' · '+liveWorkTitle(running.title)};
+ if(a.running_or_uncertain>0)return {state:'attention',title:'Work awaiting confirmation',detail:'Walter is reconciling the actual result.'};
+ if(a.queued_jobs>0)return {state:'queued',title:'Ready for pickup',detail:queued?queued.employee+' · '+liveWorkTitle(queued.title):'An authorized assignment is saved.'};
+ const check=data.objective_replenishment?.last_check||a.objective_replenishment?.last_check;
+ return {state:'idle',title:'No assignment running',detail:recent(check?.observed_at,180000)&&['already_attempted','no_fresh_approved_objective'].includes(check.result_state)?'The existing backlog is exhausted. Walter must discover the next useful objective.':'The worker is connected. A new assignment has not yet been confirmed.'};
+}
+// A low-cost read-only companion to the existing scheduler. Old answers remain
+// saved as originally received; this card labels its current live read.
+export function mountAutonomyProgress(message,fetcher=fetch){
+ const doc=message?.ownerDocument,log=message?.closest('#rvc-log');if(!doc||!log||log.lastElementChild!==message||message.querySelector('.rvc-autonomy-live'))return;
+ const make=(tag,text='')=>{const x=doc.createElement(tag);x.textContent=text;return x};
+ const card=make('section'),head=make('div'),mark=make('span','◉'),copy=make('div'),title=make('strong','Checking real work'),detail=make('small','Reading the current VPS workforce.'),check=make('button','Refresh status');
+ card.className='rvc-autonomy-live';card.setAttribute('role','status');card.style.cssText='margin:10px 0 2px;display:grid;gap:8px;padding:13px;border-radius:15px;background:#142434;border:1px solid #a7d8ff35;color:#e5f3ff;max-width:100%;font:14px/1.45 system-ui';
+ head.style.cssText='display:flex;align-items:center;gap:10px;min-width:0';mark.style.cssText='font-size:22px;color:#a6dbff';copy.style.cssText='display:grid;gap:3px;min-width:0';detail.style.cssText='color:#bdd2e4;overflow-wrap:anywhere';
+ check.type='button';check.className='rvc-copy';check.hidden=true;check.style.minHeight='44px';copy.append(title,detail);head.append(mark,copy);card.append(head,check);message.append(card);
+ let timer,attempts=0,busy=false;
+ const visible=()=>message.isConnected&&log.lastElementChild===message&&!doc.hidden;
+ async function read(){
+  if(busy||!visible())return;busy=true;check.hidden=true;
+  try{const r=await fetcher('/api/hud/workforce/status',{method:'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(6000)}),v=r.ok?liveAutonomyReading(await r.json()):null;
+   if(!v)throw Error('workforce_read_unconfirmed');if(!visible())return;
+   card.dataset.state=v.state;title.textContent=v.title;detail.textContent=v.detail;mark.textContent=v.state==='running'?'▶':v.state==='queued'?'◷':v.state==='paused'?'■':v.state==='attention'?'!':'◉';mark.style.color=v.state==='running'?'#82e3c5':v.state==='attention'?'#ffd095':'#a6dbff';
+   if(v.state==='paused'){check.hidden=false;return;}
+  }catch{if(visible()){title.textContent='Live status unconfirmed';detail.textContent='The original request is preserved.';}}
+  finally{busy=false;}
+  attempts++;if(visible()&&attempts<15)timer=setTimeout(read,4000);else if(message.isConnected)check.hidden=false;
+ }
+ check.onclick=()=>{clearTimeout(timer);attempts=0;void read();};void read();
+}
 // Private exports reuse the authenticated project packet builder. Never cache bytes
 // in a conversation or silently substitute a newer file for an earlier receipt.
 const MAX_PROJECT_PACKET=20*1024*1024;

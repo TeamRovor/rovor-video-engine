@@ -1536,3 +1536,40 @@ test('Walter corrects the exact escalated public client intake once, then obtain
  assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_supervisor_corrections').get().n,1);
  await control(f.DB,false,null,at+17);assert.equal((await maintainSupervisorReviews(f.env,at+18)).state,'stopped');
 });
+
+
+test('Walter continues Client Delivery from verified unused native evidence without owner job prompts or oversized metadata',async()=>{
+ const {NATIVE_PYTHON_FORMAT,PYTHON_SANDBOX_FORMAT,PYTHON_IMAGE}=await import('../integrations/hud-cloud/native-python-tools.mjs');
+ const {claimNativePython,finishNativePython}=await import('../integrations/hud-cloud/native-python.mjs');
+ const {maintainSupervisorReviews}=await import('../integrations/hud-cloud/supervisor.mjs');
+ const {nextOperationalGap}=await import('../integrations/hud-cloud/walter-continuation.mjs');
+ const f=objectiveFixture(),d=f.sqlite,H=s=>createHash('sha256').update(s).digest('hex'),client='1cefd927-4346-4b7e-8fe0-0c84b77a51a1';
+ const prepare=f.DB.prepare.bind(f.DB);f.DB.prepare=sql=>Object.assign(prepare(sql),{read:/^\s*SELECT\b/i.test(sql)||/^\s*WITH\b/i.test(sql)&&!(/\b(?:UPDATE|INSERT INTO|DELETE FROM)\s+hud_/i.test(sql))});
+ f.DB.batch=async stmts=>{d.exec('BEGIN');try{const out=[];for(const stmt of stmts)out.push(await(stmt.read?stmt.all():stmt.run()));d.exec('COMMIT');return out;}catch(e){d.exec('ROLLBACK');throw e;}};
+ d.prepare("INSERT INTO hud_project_revisions(id,revision,request_id,title,objective,next_action,priority,stage,milestones,updated_at) VALUES(?,3,?,'Client Delivery Operations','PRIVATE CUSTOMER OBJECTIVE','PRIVATE NEXT','high','active',?,?)").run(client,client,JSON.stringify([{title:'PRIVATE MILESTONE',done:false}]),NOW);
+ d.prepare('INSERT INTO hud_native_python_contact VALUES(1,?)').run(NOW);d.prepare('INSERT INTO hud_hosted_chat_presence VALUES(1,0,?,?)').run(NOW,JSON.stringify([rule.route,rule2.route]));
+ const packet={...f.packet,id:'client-accepted-native-qc',title:'Create an editable video export quality-control worksheet',cloud_inference:{...f.packet.cloud_inference,employee:'Gus',prompt:'Create the reusable video export CSV checks. Leave actual observations unknown.'}};
+ const tasks={tasks:[packet]},routing={tasks:{[packet.id]:{lane:'delivery',requires:[],objective:'deliver-promised-work',project:'client_delivery',artifact_type:'csv'}}},send=async url=>Response.json(url.endsWith('/tasks.json')?tasks:routing);
+ assert.equal(nextOperationalGap(client,['Quote workbook','Video export quality-control worksheet']).title,'Client change-control register');
+ assert.equal(nextOperationalGap(client,['Client change-control register']).title,'Client asset release evidence register');
+ assert.equal(nextOperationalGap(client,['Client change-control register','Client asset release evidence register']),null);
+ assert.equal((await maintainObjectiveWork(f.env,NOW,24,send)).state,'objective_queued');
+ const source=d.prepare("SELECT * FROM hud_cloud_workforce_jobs WHERE task_id=?").get(packet.id),n=d.prepare('SELECT * FROM hud_native_python_requests WHERE job_id=?').get(source.id),file=Buffer.from('field,value\r\nvideo_check,\r\n');
+ const cl=(await claimObjective(f.env,{proofs:[proof(rule,NOW)],native_tool_contract:'rovor.native_tool_call.v1',native_python_contract:NATIVE_PYTHON_FORMAT,native_python_image:PYTHON_IMAGE},NOW)).body.job;
+ assert.equal(cl.id,source.id);assert.equal((await authorizeObjective(f.env,{job_id:cl.id,lease_token:cl.lease_token,proof:proof(rule,NOW)},NOW+1)).body.authorized,true);
+ const code="import csv, io\nb=io.StringIO()\nw=csv.writer(b)\nw.writerow(['field','value'])\nw.writerow(['video_check',''])\nprint(b.getvalue(),end='')";
+ const rr=completionReceipt({model:rule.actual_model,usage:{prompt_tokens:7,completion_tokens:10},choices:[{finish_reason:'tool_calls',message:{role:'assistant',content:null,tool_calls:[{id:'native-client',type:'function',function:{name:'run_python_artifact',arguments:JSON.stringify({artifact_type:'csv',code})}}]}}]},new Headers({'X-OmniRoute-Provider':rule.provider,'X-OmniRoute-Model':rule.actual_model,'X-OmniRoute-Tokens-In':'7','X-OmniRoute-Tokens-Out':'10','X-OmniRoute-Response-Cost':'0.0000000000','X-OmniRoute-Cache':'MISS','X-OmniRoute-Request-Id':'client-anchor-receipt'}),rule,{kind:'native_python',artifact_type:'csv'});
+ assert.equal((await finishObjective(f.env,{job_id:cl.id,lease_token:cl.lease_token,...rr},NOW+2)).body.accepted,true);
+ const run=(await claimNativePython(f.env,{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE},NOW+3)).body.job;
+ assert.equal((await finishNativePython(f.env,{job_id:run.job_id,lease_token:run.lease_token,result:{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,job_id:run.job_id,code_sha256:run.code_sha256,artifact_type:'csv',state:'complete',bytes:file.length,sha256:H(file),content_b64:file.toString('base64')}},NOW+4)).body.accepted,true);
+ assert.equal((await maintainSupervisorReviews(f.env,NOW+6)).state,'walter_review_queued');
+ const review=d.prepare('SELECT reviewer_id FROM hud_supervisor_reviews WHERE parent_job_id=?').get(source.id).reviewer_id,rc=(await claimObjective(f.env,{proofs:[proof(rule2,NOW+7)]},NOW+7)).body.job;assert.equal(rc.id,review);
+ assert.equal((await authorizeObjective(f.env,{job_id:review,lease_token:rc.lease_token,proof:proof(rule2,NOW+7)},NOW+8)).body.authorized,true);
+ assert.equal((await finishObjective(f.env,{job_id:review,lease_token:rc.lease_token,state:'complete',output:'ACCEPT\nUsable editable worksheet.',provider:rule2.provider,requested_model:rule2.route,actual_model:rule2.actual_model,tokens_input:7,tokens_output:5,cost_usd:0,request_id:'accepted-client-anchor'},NOW+9)).body.accepted,true);
+ for(let i=0;i<7;i++){const id='existing-client-history-'+i;d.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,output) VALUES(?,?, 'Gus','plan',?,'PRIVATE LONG PROMPT',?,'v2',?,'needs_review','private source')").run(id,id,'Private old file title '+i+' '+('unrelated metadata '.repeat(7)),objectiveCommit,NOW);d.prepare('INSERT INTO hud_project_assignment_links VALUES(?,?,?)').run(client,id,NOW);}
+ const next=await maintainObjectiveWork(f.env,NOW+10,24,send);assert.deepEqual(next,{state:'objective_queued',queued:true});
+ const row=d.prepare('SELECT * FROM hud_walter_continuations').get(),j=d.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE id=?').get(row.job_id);
+ assert.equal(row.anchor_job_id,source.id);assert.equal(j.employee,'Walter');assert.match(j.prompt,/Client change-control register/);assert.match(j.prompt,/change_request/);assert(!j.prompt.includes('PRIVATE CUSTOMER'));assert(!j.prompt.includes('PRIVATE LONG PROMPT'));assert(j.prompt.length<1200);
+ assert.equal((await maintainObjectiveWork(f.env,NOW+11,24,send)).state,'queue_busy');
+ assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_walter_continuations').get().n,1,'next work remains durable and cannot duplicate');
+});

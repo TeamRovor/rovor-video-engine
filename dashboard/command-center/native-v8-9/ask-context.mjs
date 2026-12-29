@@ -172,7 +172,13 @@ export function delegatedAutonomyIntent(value,history=[]){
  const normalize=v=>String(v||'').trim().toLowerCase().replace(/[’]/g,"'").replace(/[.!?]+$/,'').replace(/\s+/g,' ');
  const broad=q=>/^(?:please )?(?:(?:get to work and )?make yourself useful(?: for once)?|work,? do something (?:actually )?useful|be useful|get busy|get to work|work(?: then)?|ask walter|find your own (?:jobs?|tasks?|work)|assign (?:every|all|each) employees? (?:a |some )?(?:jobs?|tasks?|work)|choose what to work on|work autonomously)(?: now| please)?$/.test(q);
  const q=normalize(value);
- if(broad(q)&&!/\?\s*$/.test(String(value||'')))return true;
+ // Owner asks about actual work or delegates the next useful task: use the
+ // authorized scheduler and live records, not a blank-slate model response.
+ if(/\b(?:stop|pause) (?:the |all |autonomous )?(?:work|workforce|employees)|\b(?:do not|don't|never) (?:start|continue|do|assign) (?:work|jobs|tasks)\b/.test(q))return false;
+ const workStatus=/^(?:(?:hey|hi|okay|ok) (?:rovor )?)?(?:are (?:you|the employees|my employees|our employees|they) (?:actually |still |currently )?(?:working|busy|doing anything|doing any work)|is (?:rovor|the workforce|walter|anyone) (?:actually |still |currently )?(?:working|busy|doing anything|doing any work)|what (?:are (?:you|the employees|they) (?:currently )?(?:working on|doing)|is (?:rovor|walter|the workforce) (?:working on|doing))|(?:any|is there any) work (?:happening|in progress))(?: right now| now)?$/.test(q);
+ const correction=/\b(?:not my job|shouldn't have to|should not have to|don't ask me|do not ask me)\b.{0,160}\b(?:tell|give|find|assign|provide|what to work on|what you should)\b.{0,240}\b(?:work|task|job|assignment|what you have to do)\b/.test(q);
+ const selfDirected=/\b(?:you|walter|the (?:workforce|employees)) (?:are supposed to|should|must|need to|have to) (?:actively |automatically |independently |always |continuously ){0,5}(?:look for|find|discover|choose|identify|assign|keep finding) (?:your own |new |useful |meaningful |more )?(?:work|tasks?|jobs?|assignments?)\b/.test(q);
+ if(workStatus||correction||selfDirected||broad(q)&&!/\?\s*$/.test(String(value||'')))return true;
  const last=history.at(-1),prior=history.at(-2);
  const context=last?.role==='assistant'&&(last.local_kind==='business-autonomy'||/^(?:what (?:would you like me to (?:change|do|work on)|specific (?:task|deliverable))|sure[!—–,: ]*what (?:specific |would you like)|could you (?:provide|specify|tell me).*?(?:jobs|tasks|employees)|which (?:job|task|employee|of (?:the |those )?listed items|of (?:these|those) items))/i.test(last.content||'')||prior?.role==='user'&&broad(normalize(prior.content)));
  if(!context)return false;

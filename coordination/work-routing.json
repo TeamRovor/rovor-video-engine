@@ -1633,6 +1633,26 @@
         "github-write",
         "hosted-ci"
       ]
+    },
+    "rovor-original-3d-creative-service-page-20261229": {
+      "lane": "delivery",
+      "requires": [],
+      "objective": "win-qualified-clients",
+      "artifact_type": "html"
+    },
+    "rovor-client-project-scope-agreement-20261229": {
+      "lane": "delivery",
+      "requires": [],
+      "objective": "deliver-promised-work",
+      "project": "client_delivery",
+      "artifact_type": "html"
+    },
+    "rovor-original-brand-social-vector-study-20261229": {
+      "lane": "delivery",
+      "requires": [],
+      "objective": "develop-content-engine",
+      "project": "creative_delivery",
+      "artifact_type": "svg"
     }
   }
 }
