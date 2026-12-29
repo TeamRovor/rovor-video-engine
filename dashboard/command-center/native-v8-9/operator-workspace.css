@@ -947,18 +947,3 @@ body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] #rvc-log .rvc-bot .
 .rw-file-filter{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:0 0 8px}
 .rw-file-filter .rw-button{min-height:44px;white-space:normal}
 .rw-file-filter .rw-button[aria-pressed="true"]{border-color:#9bd7f4;background:#21435a;color:#f4fbff}
-
-/* Project files are grouped by how they are used, not their technical receipts. */
-.rw-project-file-head{display:flex;align-items:center;gap:12px;min-width:0}
-.rw-project-file-head .rw-file-icon{flex:none}
-.rw-project-file-head .rw-file-name{min-width:0;display:grid;gap:4px}
-.rw-project-file-head strong{overflow-wrap:anywhere;font-size:14px}
-.rw-project-file-head small{color:#9db7ce;font-size:12px}
-.rw-project-group-title{margin:18px 0 10px;font-size:16px;letter-spacing:-.01em}
-.rw-project-group-title[hidden]{display:none!important}
-.rw-project-original{margin-top:4px;color:#a6b9cc;font-size:12px}
-.rw-project-original summary{padding:6px;cursor:pointer;min-height:32px}
-.rw-project-original a{margin-top:8px}
-@media(max-width:520px){.rw-project-file-head{gap:9px}.rw-project-file-head strong{font-size:13px}.rw-project-group-title{margin-top:16px}}
-
-.rw-project-group[hidden]{display:none!important}

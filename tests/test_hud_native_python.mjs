@@ -930,7 +930,7 @@ test('creative milestone evidence distinguishes saved planning and animation fil
  const proof={scope:source('a'),decision:source('b'),revision:source('c'),campaign:{...source('d'),reviewed:false},page:{...source('e'),reviewed:false},chart:source('f'),roundtrip:{...source('1'),reviewed:false},composite:source('2'),motion:source('3')};
  const partial=creativeProgressFromEvidence(proof);assert.deepEqual(partial.map(x=>x.state),['verified','verified','blocked']);assert.equal(partial[0].sha,proof.page.sha);assert.equal(partial[1].sha,proof.composite.sha);assert.match(partial[1].next,/Moho rendering is not confirmed/);
  assert.equal(creativeProgressFromEvidence({...proof,inspection:{...source('4'),reviewed:false}})[2].state,'waiting_for_review');
- assert.equal(creativeProgressFromEvidence({...proof,inspection:source('4')})[2].state,'verified');
+ assert.equal(creativeProgressFromEvidence({...proof,inspection:source('4')})[2].state,'verified');assert.equal(creativeProgressFromEvidence({...proof,inspection:{...source('4'),reviewed:false,validatedTemplate:true}})[2].state,'verified');
  assert.equal(creativeProgressFromEvidence({...proof,page:{sha:'bad'}})[0].state,'blocked');
 });
 
@@ -952,7 +952,8 @@ test('exact failed approved creative acceptance checklist recovers a validated b
  assert.equal(H(contents),row.sha256);assert.equal(s.db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(job.id).state,'failed');
  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage').get().n,0);
  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_supervisor_reviews').get().n,0);
- const {creativeProjectEvidence}=await import('../integrations/hud-cloud/creative-project-evidence.mjs');
+ const {creativeProjectEvidence,validateCreativeAcceptanceChecklist}=await import('../integrations/hud-cloud/creative-project-evidence.mjs');
+ assert(validateCreativeAcceptanceChecklist(contents));assert(!validateCreativeAcceptanceChecklist(contents.replace(',,,,'+'\r\n',',,,ACCEPT,'+'\r\n')));assert(!validateCreativeAcceptanceChecklist(contents.replace('Confirm source artwork, footage, fonts, audio and model rights from documented approvals.','Check the file.')));
  const progress=await creativeProjectEvidence(s.env.DB,{id:project,revision:1,stage:'active'},at+4);
  assert.equal(progress[2].state,'waiting_for_review');assert.equal(progress[2].sha,row.sha256);
 });
