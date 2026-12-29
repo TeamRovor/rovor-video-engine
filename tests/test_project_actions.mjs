@@ -166,3 +166,16 @@ test('Ask reports real rolling attempts, retries and unresolved calls separately
  assert.match(ask.text,/47\/48 overall/);
  assert.doesNotMatch(ask.text,/already working|provider quota|fixture-connection/);
 });
+
+
+test('Walter review precedes ordinary producers but preserves ready project action priority',async()=>{
+ const {db,sqlite}=fixture();
+ await reconcileProjectActions(db,now);
+ const stages=[['initial_business'],['client_operations_next'],['supervisor_review'],['system_project'],['client_operations'],['research_next'],['website_quality'],['objective_replenishment']];
+ const ready=(await prioritizeActions(db,stages)).map(([name])=>name);
+ assert.deepEqual(ready,['system_project','client_operations','website_quality','supervisor_review','initial_business','client_operations_next','research_next','objective_replenishment']);
+ sqlite.exec("UPDATE hud_project_actions SET state='blocked'");
+ const empty=(await prioritizeActions(db,stages)).map(([name])=>name);
+ assert.deepEqual(empty,['system_project','client_operations','supervisor_review','initial_business','client_operations_next','research_next','website_quality','objective_replenishment']);
+ sqlite.close();
+});
