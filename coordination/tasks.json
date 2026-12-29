@@ -8793,6 +8793,25 @@
       }
     },
     {
+      "id": "ask-direct-delivery-20261229",
+      "title": "Open exact saved results and playable video follow-ups from chat",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / Codex direct delivery",
+      "branch": "fix/ask-direct-delivery-1229",
+      "scopes": [
+        "dashboard/command-center/native-v8-9/chat-read-intents.mjs",
+        "dashboard/command-center/native-v8-9/chat-private-read-tools.mjs",
+        "dashboard/command-center/native-v8-9/project-terminal-files.mjs",
+        "tests/test_ask_direct_delivery.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-29T02:35:53.808Z",
+      "next_update": "After direct delivery regression checks",
+      "next_action": "Verify precise file and video selection and mobile playback.",
+      "acceptance": "Exact verified file links, no substituted video, no inference for saved-work requests, mobile browser check."
+    },
+    {
       "id": "rovor-original-studio-portfolio-copy-20261228",
       "title": "Write original studio portfolio captions and alt text",
       "priority": 1,
@@ -8877,25 +8896,6 @@
           "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1114"
         }
       ]
-    },
-    {
-      "id": "ask-direct-delivery-20261229",
-      "title": "Open exact saved results and playable video follow-ups from chat",
-      "priority": 1,
-      "status": "active",
-      "owner": "Amar / Codex direct delivery",
-      "branch": "fix/ask-direct-delivery-1229",
-      "scopes": [
-        "dashboard/command-center/native-v8-9/chat-read-intents.mjs",
-        "dashboard/command-center/native-v8-9/chat-private-read-tools.mjs",
-        "dashboard/command-center/native-v8-9/project-terminal-files.mjs",
-        "tests/test_ask_direct_delivery.mjs"
-      ],
-      "depends_on": [],
-      "updated_at": "2026-12-29T02:35:53.808Z",
-      "next_update": "After direct delivery regression checks",
-      "next_action": "Verify precise file and video selection and mobile playback.",
-      "acceptance": "Exact verified file links, no substituted video, no inference for saved-work requests, mobile browser check."
     }
   ]
 }
