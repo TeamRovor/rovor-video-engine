@@ -195,6 +195,17 @@ test('blank Excel quote and intake workbook is included only with exact authoriz
  assert.equal(verifyProjectPacket(packet,detail).client_quote_workbook_verified,true);
  const tamper=Buffer.from(packet);tamper[tamper.indexOf(workbook)+20]^=1;
  assert.throws(()=>verifyProjectPacket(tamper,detail),/private_project_packet_unverified/);
+ const reviewer='wr-'+id,feedback='ESCALATE\nRevise the public intake instructions before using them.',feedbackSha=hash(Buffer.from(feedback));
+ f.sqlite.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,actual_model,output,output_sha256,human_review,error_code) VALUES(?,?,'Walter','plan','Review intake','Public review',?,?,?, ?,?,'needs_review',?,?,?,'not_recorded','walter_escalated')`).run(reviewer,id,commit,sha,now-900,now-800,now-500,'other-free-model',feedback,feedbackSha);
+ f.sqlite.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,0)').run(reviewer,feedbackSha,'cloudflare-ai','cloudflare-ai/other-free-model','other-free-model',20,45,now-500,'exact-review-fixture');
+ f.sqlite.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(reviewer,'f'.repeat(64),now+1000,'cloudflare-ai/other-free-model','cloudflare-ai','other-free-model','fixture',now-800);
+ f.sqlite.prepare('INSERT INTO hud_supervisor_reviews(reviewer_id,parent_job_id,parent_output_sha256,artifact_sha256,parent_provider,project_id,project_revision,series_approved_at,queued_at) VALUES(?,?,?,NULL,?,?,?,?,?)').run(reviewer,id,sha,'groq',CLIENT_QUOTE_PROJECT,3,now-4000,now-900);
+ const rejected=await read(),safeMembers=members(rejected),safeManifest=JSON.parse(safeMembers.get('MANIFEST.json'));
+ assert(!safeMembers.has('employee/'+id+'.txt'),'exact independently rejected prose never appears in the owner packet');
+ assert.deepEqual(safeMembers.get(CLIENT_QUOTE_PATH),workbook,'the independent blank template remains useful');
+ assert.equal(safeManifest.entries.find(e=>e.path===CLIENT_QUOTE_PATH).kind,'blank_client_quote_template');
+ assert.equal(verifyProjectPacket(rejected,{...detail,quote:ref}).client_quote_template_only,true);
+ assert.throws(()=>verifyProjectPacket(rejected,detail),/private_project_packet_unverified/);
  f.sqlite.prepare("UPDATE hud_cloud_workforce_jobs SET human_review='failed',reviewed_at=? WHERE id=?").run(now,id);
  assert(!members(await read()).has(CLIENT_QUOTE_PATH),'rejected source does not expose new workbook');
  assert.equal(await clientQuoteTemplateFile(f.db,CLIENT_QUOTE_PROJECT,3),null,'explicit human rejection withholds the template');
