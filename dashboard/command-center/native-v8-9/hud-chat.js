@@ -777,8 +777,9 @@
 @media (prefers-reduced-motion:no-preference){#rvc[data-open=true]{animation:rvcin .12s ease-out}@keyframes rvcin{from{opacity:0;transform:translateY(6px)}}}`;
   const el=(tag,props={},...kids)=>{const n=document.createElement(tag);Object.assign(n,props);for(const k of kids)n.append(k);return n;};
   let history=[],busy=false,controller=null,ready=false,source='gemini',currentId=null;
+  const readSavedSessions=()=>{const rows=JSON.parse(localStorage.getItem(SESSIONS_KEY)||'[]');return Array.isArray(rows)?rows.filter(s=>s&&typeof s.id==='string'&&Array.isArray(s.history)):[];};
   let sessions=[];
-  try{sessions=JSON.parse(localStorage.getItem(SESSIONS_KEY)||'[]').filter(s=>s&&typeof s.id==='string'&&Array.isArray(s.history)).slice(0,16);}catch{}
+  try{sessions=readSavedSessions();}catch{}
   if(sessions.length){let selected;try{selected=localStorage.getItem(SESSIONS_KEY+'_active');}catch{}
     const active=sessions.find(s=>s.id===selected)||sessions[0];currentId=active.id;history=active.history;}else{
     currentId=crypto.randomUUID();sessions=[{id:currentId,title:'New conversation',source:'gemini',model:null,history:[]}];
@@ -789,18 +790,17 @@
     // The portable archive and model request remain bounded independently.
     // Do not drop older local messages or pending receipts when persisting.
     const active=sessions.find(s=>s.id===currentId);if(active)active.history=history.slice();
-    localStorage.setItem(SESSIONS_KEY,JSON.stringify(sessions.slice(0,16)));
+    // A different tab can have created or updated another conversation.
+    // Preserve its most recently persisted copy without imposing a count cap.
+    const persisted=typeof localStorage.getItem==='function'?readSavedSessions():[];
+    const byId=new Map(persisted.map(s=>[s.id,s]));
+    for(const row of sessions)if(row.id===currentId||!byId.has(row.id))byId.set(row.id,row);
+    const order=new Set([...sessions.map(s=>s.id),...persisted.map(s=>s.id)]);
+    sessions=[...order].map(id=>byId.get(id));
+    localStorage.setItem(SESSIONS_KEY,JSON.stringify(sessions));
     localStorage.setItem(SESSIONS_KEY+'_active',currentId);
     historyPersistenceFailed=false;
   }catch{historyPersistenceFailed=true;}};
-
-  // Preserve conversations, drafts and pending receipts.
-  function conversationSlot(sessions,currentId,history,currentDraft,otherDraft){
-    if(sessions.length<16)return {removeId:null};
-    const empty=sessions.find(s=>s.id===currentId?history.length===0&&currentDraft==='':
-      Array.isArray(s.history)&&s.history.length===0&&typeof otherDraft==='function'&&otherDraft(s.id)==='');
-    return empty?{removeId:empty.id}:null;
-  }
 
   function bindLatestControl(log,button){
     const update=()=>{button.hidden=log.scrollHeight-log.clientHeight-log.scrollTop<=80;};
@@ -1027,7 +1027,6 @@
 @media(max-width:560px){#rvc .rvc-library-filter{grid-template-columns:minmax(0,1fr);gap:5px}#rvc .rvc-library-segments button{flex:1;min-height:46px!important}#rvc .rvc-model-sheet-card{padding:12px!important}#rvc .rvc-model-option{font-size:13px}}
 `}));
     modelSheet.append(el('div',{className:'rvc-model-sheet-card'},modelSheetHeader,modelSearch,modelFilterBar,modelCount,modelSheetInfo,modelCatalogLink,modelRows));
-    const capacityNotice='16 conversations saved. Clear an unused conversation to open another; existing chats and drafts are preserved.';
     const stateLabel=el('div',{className:'rvc-state',textContent:'Checking available models…'});
     stateLabel.setAttribute('role','status');
     stateLabel.setAttribute('aria-live','polite');
@@ -1691,7 +1690,7 @@
       sessions.forEach(s=>{const b=el('button',{type:'button',textContent:s.title, title:s.title});
         b.setAttribute('aria-current',String(s.id===currentId));
         b.onclick=()=>{if(busy)return;warmSend=null;flushDraft();save();retryDraft=null;
-          rememberReading();historySearch.value='';currentId=s.id;history=s.history.slice();restoreDraft();save();panel.dataset.sideOpen='false';sourceSelect.value=reviewHost?'omniroute':['cloudflare','gemini','groq','omniroute'].includes(s.source)?s.source:'gemini';load();redraw();restoreReading();drawSessions();receiptPass=0;resumePendingReplies();};
+          rememberReading();historySearch.value='';const next=sessions.find(row=>row.id===s.id)||s;currentId=next.id;history=next.history.slice();restoreDraft();save();panel.dataset.sideOpen='false';sourceSelect.value=reviewHost?'omniroute':['cloudflare','gemini','groq','omniroute'].includes(next.source)?next.source:'gemini';load();redraw();restoreReading();drawSessions();receiptPass=0;resumePendingReplies();};
         sessionsList.append(b);});
       filterSessions();
     };
@@ -2179,7 +2178,7 @@
         else if(omni)select.value=AUTO_ROUTE;
         else if(requestedSource==='gemini'&&models.includes('gemini-auto-free'))select.value='gemini-auto-free';
         else if(explicitGemini)select.value='';
-        if(!stateLabel.textContent?.startsWith('16 conversations saved.'))stateLabel.textContent=omni?(reviewHost?models.length+' selectable model'+(models.length===1?'':'s')+' · free-route check on send':'Mac bridge reported · '+models.length+' allowed routes · confirm a reply to verify use · optional local execution'):
+        stateLabel.textContent=omni?(reviewHost?models.length+' selectable model'+(models.length===1?'':'s')+' · free-route check on send':'Mac bridge reported · '+models.length+' allowed routes · confirm a reply to verify use · optional local execution'):
           requestedSource==='gemini'?'Google key lists '+Math.max(0,models.length-(models.includes('gemini-auto-free')?1:0))+
              ' approved text routes · '+(info.verified_model_count??'unknown')+' recently verified · external quota UNKNOWN'+(explicitGemini?' · Smart unavailable; choose an exact model or Cloudflare AI':''):
           requestedSource==='groq'?'Groq cloud route available · no Mac required · remaining quota unverified':
@@ -3173,11 +3172,8 @@
     };
     clear.onclick=()=>{if(busy)return;readingPositions.delete(currentId);history=[];save();redraw();};
     const reserveConversation=()=>{
-      const slot=conversationSlot(sessions,currentId,history,input.value,drafts?id=>drafts.get(id):reviewHost?null:()=> '');
-      if(!slot){stateLabel.textContent=capacityNotice;return false;}
       rememberReading();historySearch.value='';
-      if(slot.removeId!==null)readingPositions.delete(slot.removeId);
-      if(slot.removeId!==null)sessions=sessions.filter(s=>s.id!==slot.removeId);
+      // Opening a conversation never deletes, evicts or replaces another.
       return true;
     };
     newChat.onclick=()=>{if(busy)return;warmSend=null;flushDraft();save();if(!reserveConversation())return;retryDraft=null;panel.dataset.sideOpen='false';currentId=crypto.randomUUID();history=[];input.value='';restoreDraft();
