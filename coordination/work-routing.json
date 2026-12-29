@@ -1726,6 +1726,14 @@
         "github-read",
         "github-write"
       ]
+    },
+    "walter-reviewed-source-opportunity-expansion-20261229": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "local-exec"
+      ]
     }
   }
 }

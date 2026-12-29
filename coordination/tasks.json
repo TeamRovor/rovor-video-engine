@@ -9404,6 +9404,25 @@
           "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52595931268"
         }
       ]
+    },
+    {
+      "id": "walter-reviewed-source-opportunity-expansion-20261229",
+      "title": "Let Walter generate distinct useful files from independently reviewed existing business and owner-native artifacts",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / ChatGPT Walter opportunity engineering 20261229",
+      "branch": "fix/walter-reviewed-source-opportunities-20261229",
+      "scopes": [
+        "integrations/hud-cloud/walter-business-opportunities.mjs",
+        "integrations/hud-cloud/walter-continuation.mjs",
+        "tests/test_walter_business_opportunities.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-29T19:38:35Z",
+      "next_update": "After exact proof regression and protected PR.",
+      "next_action": "Expand existing continuation source selection to verified public business assets and explicitly requested project-native artifacts with fixed privacy-safe opportunity classification; do not change Dot's scheduler, STOP, quotas, or queue guard semantics.",
+      "acceptance": "Known accepted public business documents and exact public-safe owner-native files with current project/revision/series and independent free proof can authorize one distinct private client-ready or creative artifact. Match source identity, digest and review; no raw source/owner data flows into the derived brief; de-duplicate consumed sources and equivalent files; wake after accepted proof and revalidate on release. Unrecognized, stale, rejected, conflicting or unverified sources fail closed.",
+      "evidence": []
     }
   ]
 }
