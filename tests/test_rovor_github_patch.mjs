@@ -2357,3 +2357,27 @@ test('one explicit public website repair uses exact website root, independent re
  assert.equal(await verifiedWebsiteRelease(merge,c,async()=>Response.json(marker)),false);
  assert.equal(await verifiedWebsiteRelease(merge,c,async()=>new Response('',{status:302,headers:{Location:'https://example.org/'}})),false);
 });
+
+test('a source patch with exact protected deployment proof releases its project slot without fabricating human approval',async()=>{
+ const {projectCapacityLinksSql,settledObjectiveLinkSql}=await import('../integrations/hud-cloud/project-link-capacity.mjs');
+ const {saveProject}=await import('../integrations/hud-cloud/project-library.mjs');
+ const s=setup(),d=s.sqlite,id=crypto.randomUUID(),job='gc-patch-src-'+ 'b'.repeat(40),model='openai/gpt-oss-20b',output=JSON.stringify(proposal),sha=digest(output);
+ assert.equal((await saveProject(s.env.DB,{id,request_id:crypto.randomUUID(),base_revision:0,title:'Mature project',objective:'Public source work',next_action:'',priority:'normal',stage:'draft',milestones:[],artifact:null},NOW)).status,201);
+ d.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,actual_model,output,output_sha256,human_review) VALUES(?,?,'Mike','code_review','Patch','Approved public task',?,'v2',?,?,?,'needs_review',?,?,?,'not_recorded')").run(job,job,base,NOW-3000,NOW-2000,NOW-1000,model,output,sha);
+ d.prepare('INSERT INTO hud_project_assignment_links VALUES(?,?,?)').run(id,job,NOW-3000);
+ d.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(job,digest('lease'),NOW+1000,'groq/'+model,'groq',model,'fixture',NOW-2000);
+ d.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,0)').run(job,sha,'groq','groq/'+model,model,20,30,NOW-1000,'patch-fixture');
+ d.prepare("INSERT INTO hud_github_patch_jobs(job_id,output_sha256,base_commit,path,branch,authorized_at,expires_at,started_at,finished_at,state,commit_sha,pr_number) VALUES(?,?,?,?,?,?,?,?,?,'opened',?,?)").run(job,sha,base,path,'fixture-deployed',NOW-900,NOW+1000,NOW-800,NOW-700,commit,99);
+ d.prepare("INSERT INTO hud_github_native_releases(job_id,head_sha,pr_number,started_at,state,finished_at,merge_sha) VALUES(?,?,?,?,'merged',?,?)").run(job,commit,99,NOW-600,NOW-500,ahead);
+ const slots=()=>Object.values(d.prepare(projectCapacityLinksSql).get(id))[0],settled=()=>d.prepare('SELECT '+settledObjectiveLinkSql('l')+' AS settled FROM hud_project_assignment_links l WHERE l.job_id=?').get(job).settled;
+ assert.equal(slots(),1);assert.equal(settled(),0,'merge alone is not live deployment');
+ d.prepare('UPDATE hud_github_native_releases SET deployed_at=?,deployment_run_id=123 WHERE job_id=?').run(NOW-100,job);
+ assert.equal(slots(),0);assert.equal(settled(),1);assert.equal(d.prepare('SELECT human_review FROM hud_cloud_workforce_jobs WHERE id=?').get(job).human_review,'not_recorded');
+ d.prepare('UPDATE hud_github_native_releases SET head_sha=? WHERE job_id=?').run('7'.repeat(40),job);assert.equal(slots(),1,'changed patch head does not release capacity');
+ d.prepare('UPDATE hud_github_native_releases SET head_sha=? WHERE job_id=?').run(commit,job);
+ d.prepare('UPDATE hud_github_native_releases SET deployment_run_id=NULL WHERE job_id=?').run(job);assert.equal(slots(),1,'unknown protected run remains unresolved');
+ d.prepare('INSERT INTO hud_github_direct_release_observations(job_id,head_sha,pr_number,merge_sha,observed_at,deployed_at,deployment_run_id) VALUES(?,?,?,?,?,?,?)').run(job,commit,99,ahead,NOW-200,NOW-100,124);
+ assert.equal(slots(),0,'independently observed exact protected release also settles');
+ d.prepare('UPDATE hud_github_patch_jobs SET output_sha256=? WHERE job_id=?').run('8'.repeat(64),job);assert.equal(slots(),1,'wrong output digest denies settlement');
+ assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_project_assignment_links WHERE project_id=?').get(id).n,1);
+});

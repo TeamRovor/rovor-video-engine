@@ -31,12 +31,22 @@ const humanSettledLinkSql=l=>`EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j
  JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.actual_model=j.actual_model AND u.recorded_at=j.finished_at AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0
  JOIN hud_hosted_workforce_claims c ON c.job_id=j.id AND c.provider=u.provider AND c.route=u.requested_model AND c.actual_model=u.actual_model AND c.authorized_at BETWEEN 1 AND u.recorded_at
  WHERE j.id=${l}.job_id AND j.state='needs_review' AND j.human_review='passed' AND length(j.output_sha256)=64)`;
+// A real reviewed code assignment can be fully deployed without a separate
+// human PASS. Release its project slot only with immutable source usage,
+// exact opened patch and independently verified protected deployment.
+const deployedSourceLinkSql=l=>`EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j
+ JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.actual_model=j.actual_model AND u.recorded_at=j.finished_at AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0
+ JOIN hud_hosted_workforce_claims c ON c.job_id=j.id AND c.provider=u.provider AND c.route=u.requested_model AND c.actual_model=u.actual_model AND c.authorized_at BETWEEN 1 AND u.recorded_at
+ JOIN hud_github_patch_jobs p ON p.job_id=j.id AND p.output_sha256=j.output_sha256 AND p.base_commit=j.source_commit AND p.state='opened' AND length(p.commit_sha)=40 AND p.pr_number>0
+ WHERE j.id=${l}.job_id AND j.id LIKE 'gc-patch-src-%' AND j.state='needs_review' AND j.human_review<>'failed'
+ AND (EXISTS(SELECT 1 FROM hud_github_native_releases r WHERE r.job_id=p.job_id AND r.state='merged' AND r.head_sha=p.commit_sha AND r.pr_number=p.pr_number AND length(r.merge_sha)=40 AND r.deployed_at>0 AND r.deployment_run_id>0)
+ OR EXISTS(SELECT 1 FROM hud_github_direct_release_observations r WHERE r.job_id=p.job_id AND r.head_sha=p.commit_sha AND r.pr_number=p.pr_number AND length(r.merge_sha)=40 AND r.deployed_at>0 AND r.deployment_run_id>0)))`;
 // The rejected/invalid predicate is separately used by previews and history.
 export const archivedObjectiveLinkSql=(l='l')=>`(${unusableLinkSql(l)} OR ${reviewedLinkSql(l,supervisorRequiresCorrectionSql('sr','w'))})`;
-export const settledObjectiveLinkSql=(l='l')=>`(${reviewedLinkSql(l,"w.error_code='walter_accepted' AND NOT "+supervisorQualityFindingSql('sr'))} OR ${humanSettledLinkSql(l)})`;
+export const settledObjectiveLinkSql=(l='l')=>`(${reviewedLinkSql(l,"w.error_code='walter_accepted' AND NOT "+supervisorQualityFindingSql('sr'))} OR ${humanSettledLinkSql(l)} OR ${deployedSourceLinkSql(l)})`;
 // An exact independent ACCEPT or ESCALATE is a settled decision, even if
 // the rejected file needs one existing supervisor correction. Do not spend
 // another live slot on the already handled parent. The correction is a
 // separate current link and reserves a normal slot until its own decision.
 export const projectCapacityLinksSql=`SELECT COUNT(*) FROM hud_project_assignment_links l WHERE l.project_id=? AND NOT ${unusableLinkSql('l')}
- AND NOT ${reviewedLinkSql('l','1')} AND NOT ${humanSettledLinkSql('l')}`;
+ AND NOT ${reviewedLinkSql('l','1')} AND NOT ${humanSettledLinkSql('l')} AND NOT ${deployedSourceLinkSql('l')}`;

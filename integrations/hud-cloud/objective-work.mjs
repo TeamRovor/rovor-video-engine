@@ -36,7 +36,11 @@ export async function objectiveCandidates(tasks,routing,commit,approvedAt,now,ve
    typeof p.prompt==='string'&&p.prompt.length<=4000&&!secret.test(p.prompt)&&!secret.test(t.title||'');
  }).sort((a,b)=>a.priority-b.priority||Date.parse(a.updated_at)-Date.parse(b.updated_at)||a.id.localeCompare(b.id));
  const out=[];
- const fresh=eligible.filter(t=>Date.parse(t.updated_at)>=now-7*DAY).slice(0,30);
+ // Process the entire bounded canonical feed. A prefix of already-attempted
+ // or dependency-blocked packets must not hide later permitted objectives.
+ // The existing 500-task input limit, one-job atomic queue gate, and
+ // provider/standing-authorization checks still bound work.
+ const fresh=eligible.filter(t=>Date.parse(t.updated_at)>=now-7*DAY);
  // An exact completed still-approved canonical source retains its evidence
  // even after the seven-day new-work promotion window. It is never requeued.
  const anchorOnly=eligible.filter(t=>!fresh.includes(t)&&verifiedDependencies.get(t.id)?.kind==='native');
