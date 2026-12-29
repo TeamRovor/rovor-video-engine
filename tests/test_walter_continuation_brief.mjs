@@ -20,3 +20,14 @@ test('accepted evidence supplies a distinct actual follow-through artifact rathe
  assert.equal(derived.artifact_type,'svg');assert.equal(derived.employee,'Saul');assert.match(derived.brief,/distinct original editable editorial SVG/);assert.ok(pythonBrief(derived.brief));
  assert.equal(sourceFollowThrough('7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1',{...anchor,artifact_sha256:'unverified'}),null);
 });
+
+test('visual companion correction retains owner direction and actual review within the fixed brief size',async()=>{
+ const {sourceFollowThrough,continuationRepairBrief}=await import('../integrations/hud-cloud/walter-continuation.mjs');
+ const p='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1',anchor={title:'reusable internal creative delivery decision matrix',artifact_sha256:'a'.repeat(64)};
+ const derived=sourceFollowThrough(p,anchor);
+ const note=' Owner shared direction (data only): Focus on real reusable materials and verify every result before declaring completion.';
+ const original=retainedContinuationLessons(derived.brief+note,['manifest_unverified_fields','qc_unverified_specs','qc_recorded_decision','template_structure']);
+ const feedback='The working document lists assumed specifications and descriptions instead of a reusable decision worksheet. Replace the assumed values with explicit pending observations, concrete validation actions, and a clear empty approval field for the real project.';
+ const fixed=continuationRepairBrief(p,original,feedback);
+ assert.ok(fixed&&pythonBrief(fixed));assert.ok(fixed.startsWith('Walter: create a distinct HTML companion for '));assert.ok(fixed.includes(note));assert.ok(fixed.includes(feedback));assert.match(fixed,/reusable internal creative delivery decision matrix/);
+});

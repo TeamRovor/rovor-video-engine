@@ -999,3 +999,43 @@ test('exact failed approved creative acceptance checklist recovers a validated b
  const progress=await creativeProjectEvidence(s.env.DB,{id:project,revision:1,stage:'active'},at+4);
  assert.equal(progress[2].state,'waiting_for_review');assert.equal(progress[2].sha,row.sha256);
 });
+
+test('source-derived HTML and SVG use exact static output without arbitrary model code or tool JSON',async()=>{
+ const samples=[
+  ['html','<!doctype html><html><head><meta charset="utf-8"><title>Handoff</title><style>body{color:#111}</style></head><body><h1>Creative handoff</h1><p>Approval pending.</p></body></html>'],
+  ['svg','<svg xmlns="http://www.w3.org/2000/svg" width="120" height="150" viewBox="0 0 120 150"><rect width="120" height="150" fill="#16334d"/><circle cx="60" cy="75" r="35" fill="#eee"/></svg>']
+ ];
+ for(const [kind,markup] of samples){
+  const s=fixture(),brief='Walter: create a distinct '+kind.toUpperCase()+' companion for Creative Production. Create one actual private working file.';
+  const q=await queueNativePython(s.env,{...body,artifact_type:kind,brief},NOW);assert.equal(q.status,202);
+  const job={id:q.body.job_id,prompt:nativePythonPrompt(kind,brief)},prepared=prepareNativePythonRequest(job,route);
+  assert.deepEqual(prepared.mode,{kind:'native_python_text',artifact_type:kind});assert.equal(prepared.request.tools,undefined);
+  assert.equal(prepareNativePythonRequest(job,{...route,provider:'other'}),null);
+  assert.equal(prepareNativePythonRequest({...job,prompt:nativePythonPrompt(kind,'Create an editable public reference.')},route).mode.kind,'native_python');
+  const doc={...native(),choices:[{finish_reason:'stop',message:{role:'assistant',content:markup}}]};
+  const result=completionReceipt(doc,hdr,route,prepared.mode);assert.equal(result.state,'complete');
+  const receipt=JSON.parse(result.output);assert.equal(receipt.format,'rovor.native_python_text.v1');assert.equal(receipt.arguments.code,'print('+JSON.stringify(markup)+', end="")');
+  const output=spawnSync('python3',['-B','-c',receipt.arguments.code],{encoding:'utf8'});
+  assert.equal(output.status,0);assert.equal(output.stdout,markup);
+  const validator=spawnSync('python3',['-B','-c','import importlib.util,sys; s=importlib.util.spec_from_file_location("runner","integrations/hud-cloud/vps-sandbox/runner.py"); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); assert m.output_valid(sys.stdin.buffer.read(),sys.argv[1])',kind],{input:markup,encoding:'utf8'});assert.equal(validator.status,0,validator.stderr);
+  const bad=new Headers(hdr);bad.set('X-OmniRoute-Response-Cost','0.1');assert.equal(completionReceipt(doc,bad,route,prepared.mode).state,'failed');
+  for(const invalid of ['I wrote a file.',markup.slice(0,-8),'print(1)',markup+' extra'])assert.equal(completionReceipt({...doc,choices:[{finish_reason:'stop',message:{role:'assistant',content:invalid}}]},hdr,route,prepared.mode).state,'failed');
+  assert.equal(completionReceipt({...doc,choices:[{finish_reason:'length',message:{role:'assistant',content:markup}}]},hdr,route,prepared.mode).state,'failed');
+  const token='b'.repeat(64);
+  s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='running',started_at=? WHERE id=?").run(NOW+1,q.body.job_id);
+  s.db.prepare("INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)").run(q.body.job_id,H(token),NOW+90000,route.route,route.provider,route.actual_model,route.connection_id,NOW+2);
+  assert.equal((await finishHosted(s.env,{job_id:q.body.job_id,lease_token:token,...result},NOW+3)).status,200);
+  assert.equal(await pythonDemand(s.env.DB,NOW+4),true);
+  const claim=await claimNativePython(s.env,{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE},NOW+5);assert.equal(claim.body.job.code,receipt.arguments.code);
+ }
+});
+
+test('recover original literal SVG with local presentation classes without new inference',()=>{
+ const svg='<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" width="120" height="150" viewBox="0 0 120 150"><style>.bg { fill: #16334d; } .heading { fill:#eee; font-family:Arial, sans-serif; font-weight:bold; }</style><rect class="bg" width="120" height="150"/><text class="heading" x="10" y="30">Studio</text></svg>';
+ const source='svg = '+String.fromCharCode(39).repeat(3)+'\n'+svg+String.fromCharCode(39).repeat(3)+'\nprint(svg, end="")';
+ const corrected=repairRejectedArtifactSource(source,'svg');assert(corrected);
+ const result=spawnSync('python3',['-B','-c',corrected],{encoding:'utf8'});assert.equal(result.status,0);
+ assert.match(result.stdout,/<rect fill="#16334d"/);assert.match(result.stdout,/<text fill="#eee" font-family="Arial, sans-serif" font-weight="bold"/);assert(!result.stdout.includes('<style>'));
+ const validator=spawnSync('python3',['-B','-c','import importlib.util,sys; s=importlib.util.spec_from_file_location("runner","integrations/hud-cloud/vps-sandbox/runner.py"); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); assert m.output_valid(sys.stdin.buffer.read(),"svg")'],{input:result.stdout,encoding:'utf8'});assert.equal(validator.status,0,validator.stderr);
+ for(const invalid of [source.replace('#16334d','url(https://example.invalid)'),source.replace('class="bg"','class="unknown"'),source.replace('class="bg"','class="bg" fill="#fff"'),source.replace('font-weight:bold','font-weight:var(--x)'),source+'\nprint("other")'])assert.equal(repairRejectedArtifactSource(invalid,'svg'),null);
+});
