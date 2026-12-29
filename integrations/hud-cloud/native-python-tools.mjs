@@ -141,13 +141,17 @@ export function repairRejectedCsvSource(code,kind){
 // original immutable receipt is retained. Remove editing controls and link
 // destinations, not text or styling; the unchanged sandbox validates again.
 function repairInertHtml(code){
- if(!codeValid(code)||code.includes('\\'))return null;
+ if(!codeValid(code))return null;
  const m=/^print\(\s*('''|""")([\s\S]+)\1(?:\s*,\s*end\s*=\s*(?:""|'')\s*)?\s*\)\s*$/.exec(code);
- if(!m||m[2].includes(m[1])||! /^\s*(?:<!doctype html>\s*)?<html(?:\s[^<>]*)?>[\s\S]*<\/html>\s*$/i.test(m[2])||/<!--|<\?|<(?!\/?[a-z]|!doctype html>)/i.test(m[2]))return null;
+ if(!m)return null;
+ // Some models escape every quote inside a triple-quoted literal. Decode
+ // only escapes for that delimiter; all other Python escapes fail closed.
+ const quote=m[1][0],escaped='\\'+quote,document=m[2].replaceAll(escaped,quote);
+ if(document.includes('\\')||document.includes(m[1])||! /^\s*(?:<!doctype html>\s*)?<html(?:\s[^<>]*)?>[\s\S]*<\/html>\s*$/i.test(document)||/<!--|<\?|<(?!\/?[a-z]|!doctype html>)/i.test(document))return null;
  const tags=new Set('html head meta title body main section article header footer div p h1 h2 h3 h4 h5 h6 table thead tbody tfoot tr td th ul li ol dl dt dd strong em b i span br hr pre code caption style'.split(' '));
  const attributes=new Set('class id lang dir aria-label role colspan rowspan scope style charset name content'.split(' '));
  let modified=false,bad=false,anchors=0;
- const html=m[2].replace(/<(\/?)([a-z][a-z0-9]*)([^<>]*)>/gi,(whole,close,tag,tail)=>{
+ const html=document.replace(/<(\/?)([a-z][a-z0-9]*)([^<>]*)>/gi,(whole,close,tag,tail)=>{
   const name=tag.toLowerCase();
   if(name!=='a'&&!tags.has(name)){bad=true;return whole;}
   if(close){
