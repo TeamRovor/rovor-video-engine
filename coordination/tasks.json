@@ -9423,6 +9423,23 @@
       "next_action": "Expand existing continuation source selection to verified public business assets and explicitly requested project-native artifacts with fixed privacy-safe opportunity classification; do not change Dot's scheduler, STOP, quotas, or queue guard semantics.",
       "acceptance": "Known accepted public business documents and exact public-safe owner-native files with current project/revision/series and independent free proof can authorize one distinct private client-ready or creative artifact. Match source identity, digest and review; no raw source/owner data flows into the derived brief; de-duplicate consumed sources and equivalent files; wake after accepted proof and revalidate on release. Unrecognized, stale, rejected, conflicting or unverified sources fail closed.",
       "evidence": []
+    },
+    {
+      "id": "walter-review-eligible-backfill-20261229",
+      "title": "Walter: recover useful review and correction work when other candidates are unavailable",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / ChatGPT Walter execution 20261229",
+      "branch": "walter-review-eligible-backfill-20261229",
+      "scopes": [
+        "integrations/hud-cloud/supervisor.mjs",
+        "tests/test_walter_review_queue_backfill.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-29T19:41:27.375Z",
+      "next_update": "2026-12-29T19:56:27.375Z",
+      "next_action": "Only reserve independently routable reviews, skip individual unreadable artifacts without blocking healthy candidates, and page past ineligible results using existing supervisor queue. Preserve atomic STOP, receipts, route independence and scope checks.",
+      "acceptance": "Focused regression verifies alternative route paused/held/rejected, later candidates behind unusable ones, healthy exact review after an isolated artifact failure, and no blind replay or changes to authorization. Protected release and live readback."
     }
   ]
 }

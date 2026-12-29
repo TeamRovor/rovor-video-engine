@@ -1734,6 +1734,13 @@
         "github-write",
         "local-exec"
       ]
+    },
+    "walter-review-eligible-backfill-20261229": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write"
+      ]
     }
   }
 }
