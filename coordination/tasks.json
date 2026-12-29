@@ -9294,6 +9294,23 @@
         "kind": "plan",
         "prompt": "Create the exact client handoff crosswalk CSV, not another manifest or QC sheet. Columns: asset_role,required_input,verification_check,delivery_role,received_file,version,observed_result,evidence,status. Exactly six roles: Source footage; Audio; Brand artwork; Caption file; Master video export; Social cut. Each needs a specific input, check against approved brief, and distinct delivery role. Check footage playback/rights; audio clarity/rights; artwork approved brand/rights; captions spelling/sync; master agreed format/full playback; social approved variant/captions. Leave received_file,version,observed_result,evidence empty; status Pending. No real client details, filenames, fixed specs, approvals or publication. Return complete usable file.\nTransport: verified_csv_source_v1"
       }
+    },
+    {
+      "id": "walter-settled-gap-wake-20261229",
+      "title": "Wake Walter's exhausted objective discovery when an independent correction settles",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / ChatGPT Walter execution 20261229",
+      "updated_at": "2026-12-29T19:12:00Z",
+      "next_update": "2026-12-29T19:45:00Z",
+      "branch": "codex/walter-settled-gap-wake",
+      "scopes": [
+        "integrations/hud-cloud/walter-continuation.mjs",
+        "tests/test_walter_replenishment_wake.mjs"
+      ],
+      "depends_on": [],
+      "next_action": "Repair the exhaustion-cache invalidation predicate only; PR #1164 covers a separate queue-guard line. Verify that a settled rejected gap or definitive correction failure triggers reconsideration without replay or a new scheduler.",
+      "acceptance": "Exact source regression demonstrates ACCEPT, ESCALATE, new deterministic quality finding and definitive linked correction failure wake objective discovery while unrelated failures and ongoing uncertain work do not; existing standing approval, deduplication, STOP and zero-cost proof gates unchanged."
     }
   ]
 }

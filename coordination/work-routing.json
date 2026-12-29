@@ -1704,6 +1704,13 @@
         "rovor-video-asset-manifest-20261228",
         "rovor-video-export-qc-20261228"
       ]
+    },
+    "walter-settled-gap-wake-20261229": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write"
+      ]
     }
   }
 }
