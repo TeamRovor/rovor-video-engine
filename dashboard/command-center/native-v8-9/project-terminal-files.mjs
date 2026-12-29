@@ -192,6 +192,7 @@ export function mountMotionGallery(doc,{load}){
  const retry=el('button','rw-button','Refresh videos');retry.type='button';retry.hidden=true;retry.onclick=()=>void refresh(true);
  const style=el('style');style.textContent=`
   .rv-result-older{display:none!important}.rv-gallery{min-width:0}.rv-gallery h2{font-size:clamp(22px,6vw,30px);letter-spacing:-.04em}.rv-gallery-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:16px;margin:16px 0}
+ @media(prefers-reduced-motion:no-preference){.rv-caption .rw-button:active{transform:scale(.98)}.rv-caption .rw-button{transition:transform .1s ease}.rw-motion-dialog[open]{animation:rv-reveal .16s ease-out}@keyframes rv-reveal{from{opacity:0;transform:translateY(6px)}}}
  .rv-card{min-width:0;overflow:hidden;border:1px solid #b1d9fe28;border-radius:20px;background:#101d2d;box-shadow:0 9px 26px #0002}
  .rv-visual{display:block;position:relative;aspect-ratio:1.4;background:#0a111c;overflow:hidden;color:white;text-decoration:none}
  .rv-visual img{width:100%;height:100%;object-fit:cover;display:block}
@@ -200,23 +201,30 @@ export function mountMotionGallery(doc,{load}){
  .rv-caption .rw-button{min-height:44px;justify-content:center;text-align:center}.rv-library-compact .rv-gallery-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.rv-library-compact .rv-visual{aspect-ratio:1.75}.rv-library-compact .rv-card{border-radius:14px}.rv-library-compact .rv-caption{gap:4px;padding:10px}.rv-library-compact .rv-caption strong{font-size:14px}.rv-library-compact .rv-caption .rw-button{display:none}.rv-library-compact .rv-play-symbol{width:40px;height:40px;font-size:16px}.rv-visual:focus-visible{outline:3px solid #b6ebff;outline-offset:-3px}
  @media(max-width:500px){.rv-gallery-grid:not(.rv-library-compact .rv-gallery-grid){grid-template-columns:1fr;gap:12px}.rv-card{border-radius:17px}.rv-visual{aspect-ratio:1.6}.rv-caption{padding:12px}}`;
  root.append(style,heading,text,cards,status,retry);
- let lastLoadedAt=0,ctl=null;
+ let lastLoadedAt=0,ctl=null,signature=null;
+ const date=new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'});
  async function refresh(force=false){
   if(ctl||(!force&&lastLoadedAt&&Date.now()-lastLoadedAt<30000))return;ctl=new AbortController();const controller=ctl;
   const timer=doc.defaultView.setTimeout(()=>controller.abort(),10000);status.textContent='Loading videos…';retry.hidden=true;
   try{
    const model=await load(controller.signal);if(!model)throw Error('Video library unavailable');
    const files=model.files.filter(f=>f.terminal&&motionTitles.has(f.title)&&/^\/api\/hud\/tools\/terminal-preview\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(f.previewHref));
+   files.sort((a,b)=>b.at-a.at);
+   // Preserve the focused control and loaded posters on unchanged reads.
+   const key=JSON.stringify(files.map(f=>[f.previewHref,f.title,f.at]));
+   if(key===signature&&files.length){status.textContent='';lastLoadedAt=Date.now();return;}
    const rows=[];
    for(const f of files){
     const card=el('article','rv-card'),cover=el('a','rv-visual');cover.href=f.previewHref;
     bindMotionPreview(cover,f.title);cover.setAttribute('aria-label','Play '+f.title);
-    const img=el('img');img.src=f.previewHref+'?poster=1';img.alt='';img.loading='lazy';img.addEventListener('error',()=>{img.hidden=true});
+    const img=el('img');img.src=f.previewHref+'?poster=1';img.alt='';img.loading=rows.length?'lazy':'eager';img.decoding='async';img.addEventListener('error',()=>{img.hidden=true});
     cover.replaceChildren(img,el('span','rv-play-symbol','▶'));
     const details=el('div','rv-caption'),name=el('strong','',f.title==='ROVOR brand motion clip'?'ROVOR logo animation':'Product animation'),meta=el('small','','Saved video · MP4'),play=el('a','rw-button rw-primary');play.href=f.previewHref;bindMotionPreview(play,f.title);
+    if(Number.isSafeInteger(f.at)&&f.at>0&&f.at<=8640000000000000)meta.textContent=date.format(f.at)+' · MP4';
+    play.setAttribute('aria-label','Play '+name.textContent+' · '+meta.textContent);
     details.append(name,meta,play);card.append(cover,details);rows.push(card);
    }
-   cards.replaceChildren(...rows);status.textContent=rows.length?'':'No saved videos yet.';lastLoadedAt=rows.length?Date.now():0;retry.hidden=rows.length>0;
+   cards.replaceChildren(...rows);signature=key;status.textContent=rows.length?'':'No saved videos yet.';lastLoadedAt=rows.length?Date.now():0;retry.hidden=rows.length>0;
   }catch{lastLoadedAt=0;status.textContent=cards.childElementCount?'Could not refresh videos. Your previously loaded clips are still available.':'Videos could not load. Refresh to try again.';retry.hidden=false;}
   finally{doc.defaultView.clearTimeout(timer);if(ctl===controller)ctl=null;}
  }

@@ -49,6 +49,11 @@ export function groundedIntent(text,previous=null){
       return {kind:'workforce',employee,diagnose:true};
   }
   if(/^(?:show|open|view) (?:the |my |our )?(?:rovor )?(?:project )?website (?:preview|draft)$/.test(q))return {kind:'website-preview'};
+  // Explicit retrieval only. Use the same ready view as Files.
+  if(/^(?:(?:show(?: me)?|list|open|find|give me) (?:my |our |the |all )?(?:latest )?(?:finished|ready|completed) (?:work|files|results|deliverables)|what(?:'s| is) ready(?: to (?:open|download|review))?|what (?:can i|can we) download)$/.test(q))
+    return {kind:'files',ready:true};
+  if(/^(?:show(?: me)?|open|watch|play|view|find) (?:my |our |the )?(?:latest|last|newest|most recent) (?:saved |finished )?(?:video|animation|clip|motion clip)$/.test(q))
+    return {kind:'files',query:'motion clip',videos:true,latest:true};
   if(/^(?:(?:show(?: me)?|list|open|watch|play|view|find) (?:my |our |the |all )?(?:saved |finished |completed )?(?:videos|video clips|animations)|(?:what|which) (?:saved )?videos (?:have we made|have you made|do we have))$/.test(q))
     return {kind:'files',query:'motion clip',videos:true};
   const video=/^(?:show(?: me)?|open|play|watch|view|find) (?:my |our |the )?(?:saved |original )?(product|(?:rovor )?(?:logo|brand)) (?:animation|video|motion clip)$/.exec(q);

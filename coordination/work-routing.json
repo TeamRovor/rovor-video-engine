@@ -1457,7 +1457,9 @@
       "objective": "deliver-promised-work",
       "project": "client_delivery",
       "artifact_type": "csv",
-      "artifact_dependencies": ["rovor-video-asset-manifest-20261228"]
+      "artifact_dependencies": [
+        "rovor-video-asset-manifest-20261228"
+      ]
     },
     "rovor-creative-video-shot-list-20261228": {
       "lane": "delivery",
@@ -1583,6 +1585,54 @@
       "lane": "sales",
       "requires": [],
       "objective": "win-qualified-clients"
+    },
+    "ask-direct-delivery-20261229": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci"
+      ]
+    },
+    "ask-owner-readable-status-20261228": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci"
+      ]
+    },
+    "rovor-quiet-owner-shell-20261228": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci"
+      ]
+    },
+    "rovor-owner-focus-home-chat-20261228": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci"
+      ]
+    },
+    "ask-mobile-continuity-20261229": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci"
+      ]
+    },
+    "rovor-owner-deliverable-first-answer-20261228": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci"
+      ]
     }
   }
 }
