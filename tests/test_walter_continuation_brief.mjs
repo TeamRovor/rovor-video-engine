@@ -12,3 +12,11 @@ test('large histories remain bounded by selecting a concrete nonduplicate gap ra
  const titles=Array.from({length:48},(_,i)=>'Previously reviewed workflow file '+i+' '+ 'x'.repeat(90));
  const next=nextOperationalGap('1cefd927-4346-4b7e-8fe0-0c84b77a51a1',titles);assert.equal(next.title,'Client change-control register');assert.ok(pythonBrief('Create '+next.title+'. '+next.contract));
 });
+
+test('accepted evidence supplies a distinct actual follow-through artifact rather than another fixed list',async()=>{
+ const {sourceFollowThrough}=await import('../integrations/hud-cloud/walter-continuation.mjs');
+ const anchor={title:'Produce an original editable editorial social poster artwork',artifact_sha256:'a'.repeat(64)};
+ const derived=sourceFollowThrough('7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1',anchor);
+ assert.equal(derived.artifact_type,'svg');assert.equal(derived.employee,'Saul');assert.match(derived.brief,/distinct original editable editorial SVG/);assert.ok(pythonBrief(derived.brief));
+ assert.equal(sourceFollowThrough('7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1',{...anchor,artifact_sha256:'unverified'}),null);
+});

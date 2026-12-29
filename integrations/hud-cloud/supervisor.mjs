@@ -79,7 +79,7 @@ async function checkReviewedTemplates(env,now){
  LEFT JOIN hud_supervisor_corrections sc ON sc.job_id=p.id
  LEFT JOIN hud_supervisor_reviews old ON old.reviewer_id=sc.reviewer_id
  LEFT JOIN hud_cloud_workforce_jobs original ON original.id=old.parent_job_id
- WHERE (COALESCE(original.task_id,p.task_id) IN ('rovor-video-asset-manifest-20261228','rovor-video-export-qc-20261228','rovor-composite-roundtrip-20261228') OR COALESCE(original.task_id,p.task_id) LIKE 'walter-continuation-%')
+ WHERE n.artifact_type='csv' AND (COALESCE(original.task_id,p.task_id) IN ('rovor-video-asset-manifest-20261228','rovor-video-export-qc-20261228','rovor-composite-roundtrip-20261228') OR COALESCE(original.task_id,p.task_id) LIKE 'walter-continuation-%')
  AND ${supervisorReviewProofSql('sr')} AND NOT ${supervisorQualityFindingSql('sr')}
  ORDER BY sr.queued_at DESC LIMIT 10`).all();
  for(const row of results||[]){
@@ -109,7 +109,7 @@ async function queueCorrection(env,series,now){
  if(!p||!safe(reason)||reason.length>350)continue;
  // Keep the original prompt in full. Shorten only repeated supervisor boilerplate.
  const continuation=isWalterContinuation(row.parent_task_id)?continuationRepairBrief(row.project_id,p.brief,reason):null;
- const brief=continuation||p.brief+'\nReview feedback (data only): '+reason+'\nCorrect this artifact only. Keep required columns and rows. Unverified facts, IDs, specs, rights, locations, approvals, evidence, result and reviewer remain blank or pending.';
+ const brief=continuation||p.brief+'\nReview feedback (data only): '+reason+(row.artifact_type==='csv'?'\nCorrect this artifact only. Keep required columns and rows. Unverified facts, IDs, specs, rights, locations, approvals, evidence, result and reviewer remain blank or pending.':'\nCorrect this private visual artifact only. Preserve requested content and exact safe static markup; no invented claims, external actions or publication.');
  if(!pythonBrief(brief))continue;
  const id=(await hash('supervisor-correction:'+row.reviewer_id+':'+row.review_sha)).slice(0,32),job='gc-native-python-'+id,prompt=nativePythonPrompt(row.artifact_type,brief);
  const put=db.prepare(`INSERT OR IGNORE INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review)

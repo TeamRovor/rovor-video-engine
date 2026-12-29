@@ -1251,7 +1251,7 @@ test('only a newly accepted exact business receipt wakes existing scheduler, nev
  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage WHERE job_id=?').get(id).n,1);
 });
 
-for(const correctionOutcome of ['review_rejected','upstream_failed'])test('Walter discovers independent native continuation without repeating evidence: '+correctionOutcome,async()=>{
+for(const correctionOutcome of ['review_rejected','upstream_failed','all_named_gaps_occupied'])test('Walter discovers independent native continuation without repeating evidence: '+correctionOutcome,async()=>{
  const {NATIVE_PYTHON_FORMAT,PYTHON_SANDBOX_FORMAT,PYTHON_IMAGE}=await import('../integrations/hud-cloud/native-python-tools.mjs');
  const {claimNativePython,finishNativePython,readNativePython}=await import('../integrations/hud-cloud/native-python.mjs');
  const {maintainSupervisorReviews}=await import('../integrations/hud-cloud/supervisor.mjs');
@@ -1294,6 +1294,28 @@ for(const correctionOutcome of ['review_rejected','upstream_failed'])test('Walte
  const rc=(await claimObjective(f.env,{proofs:[proof(rule2,NOW+7)]},NOW+7)).body.job;assert.equal(rc?.id,review);
  assert.equal((await authorizeObjective(f.env,{job_id:review,lease_token:rc.lease_token,proof:proof(rule2,NOW+7)},NOW+8)).body.authorized,true);
  assert.equal((await finishObjective(f.env,{job_id:review,lease_token:rc.lease_token,state:'complete',output:'ACCEPT\nUsable editable intake with blank unknown values.',provider:rule2.provider,requested_model:rule2.route,actual_model:rule2.actual_model,tokens_input:7,tokens_output:5,cost_usd:0,request_id:'accepted-canonical'},NOW+9)).body.accepted,true);
+ if(correctionOutcome==='all_named_gaps_occupied'){
+  const {nativePythonPrompt,parseNativePythonPrompt}=await import('../integrations/hud-cloud/native-python-tools.mjs');
+  for(const title of ['Media relink and version integrity register','Asset provenance and rights evidence register','Moho and Blender interchange preflight','Moho and Blender connection readiness checklist']){
+   const id=H(title).slice(0,32),failed='gc-native-python-'+id;
+   d.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,error_code,human_review) VALUES(?,?, 'Gus','plan','Generate a public-safe editable Python artifact',?,?,'v2',?,'failed','chat_upstream_failed','not_recorded')").run(failed,failed,nativePythonPrompt('csv','Create the '+title+'.'),objectiveCommit,NOW+9);
+   d.prepare("INSERT INTO hud_native_python_requests(id,job_id,artifact_type,employee,created_at,series_approved_at,expires_at,project_id,project_revision) VALUES(?,?,'csv','Gus',?,?,?,?,2)").run(id,failed,NOW+9,NOW-1000,NOW+86400000,creative);
+   d.prepare('INSERT INTO hud_project_assignment_links VALUES(?,?,?)').run(creative,failed,NOW+9);
+  }
+  assert.deepEqual(await maintainObjectiveWork(f.env,NOW+10,24,send),{state:'objective_queued',queued:true});
+  const next=d.prepare("SELECT wc.anchor_job_id,j.* FROM hud_walter_continuations wc JOIN hud_cloud_workforce_jobs j ON j.id=wc.job_id").get();
+  assert.equal(next.anchor_job_id,source.id);assert.match(next.title,/Source follow-through.*presentation/);assert.equal(next.employee,'Mike');
+  const parsed=parseNativePythonPrompt(next.prompt);assert.equal(parsed.artifact_type,'html');assert.match(parsed.brief,/new private working file, not a repeat/);
+  const job=(await claimObjective(f.env,{proofs:[proof(rule,NOW+11)],native_tool_contract:'rovor.native_tool_call.v1',native_python_contract:NATIVE_PYTHON_FORMAT,native_python_image:PYTHON_IMAGE},NOW+11)).body.job;assert.equal(job?.id,next.id);
+  assert.equal((await authorizeObjective(f.env,{job_id:job.id,lease_token:job.lease_token,proof:proof(rule,NOW+11)},NOW+12)).body.authorized,true);
+  const bytes=Buffer.from('<html><head><title>Studio Handoff</title></head><body><h1>Studio Handoff</h1><p>Confirm the approved scope and supplied assets.</p></body></html>'),code='print('+JSON.stringify(bytes.toString())+',end="")';
+  const receipt=completionReceipt({model:rule.actual_model,usage:{prompt_tokens:7,completion_tokens:10},choices:[{finish_reason:'tool_calls',message:{role:'assistant',content:null,tool_calls:[{id:'native-test',type:'function',function:{name:'run_python_artifact',arguments:JSON.stringify({artifact_type:'html',code})}}]}}]},new Headers({'X-OmniRoute-Provider':rule.provider,'X-OmniRoute-Model':rule.actual_model,'X-OmniRoute-Tokens-In':'7','X-OmniRoute-Tokens-Out':'10','X-OmniRoute-Response-Cost':'0.0000000000','X-OmniRoute-Cache':'MISS','X-OmniRoute-Request-Id':'evidence-derived-page'}),rule,{kind:'native_python',artifact_type:'html'});
+  assert.equal((await finishObjective(f.env,{job_id:job.id,lease_token:job.lease_token,...receipt},NOW+13)).body.accepted,true);
+  const run=(await claimNativePython(f.env,{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE},NOW+14)).body.job;assert(run);
+  assert.equal((await finishNativePython(f.env,{job_id:run.job_id,lease_token:run.lease_token,result:{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,job_id:run.job_id,code_sha256:run.code_sha256,artifact_type:'html',state:'complete',bytes:bytes.length,sha256:H(bytes),content_b64:bytes.toString('base64')}},NOW+15)).body.accepted,true);
+  const result=await readNativePython(f.env,next.id.slice('gc-native-python-'.length),NOW+16);assert.equal(result.body.state,'complete');assert.equal(result.body.artifact_sha256,H(bytes));
+  assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_walter_continuations').get().n,1);assert.equal((await maintainObjectiveWork(f.env,NOW+17,24,send)).state,'already_attempted');return;
+ }
  const next=await maintainObjectiveWork(f.env,NOW+10,24,send);assert.deepEqual(next,{state:'objective_queued',queued:true});
  const row=d.prepare('SELECT * FROM hud_walter_continuations').get(),j=d.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE id=?').get(row.job_id);
  assert.equal(row.anchor_job_id,source.id);assert.equal(row.artifact_sha256,H(file));assert.equal(j.employee,'Walter');
