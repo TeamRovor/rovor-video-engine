@@ -24,6 +24,8 @@ const fixtureJpeg=Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLC
 const artIndexId='11111111-1111-4111-8111-111111111111';
 let conceptEnabled=false,conceptSubmits=0;const manualConceptPending=new Map();
 let hostedFileDecisionFixture=false;
+let inlineOverviewFixture=false;
+const inlinePageId='c'.repeat(32),inlinePage='<html><head><title>Creative delivery status</title></head><body><main><h1>Creative delivery status</h1><p>Actual saved project fields.</p><section><h2>Project scope</h2><div contenteditable="true" aria-label="Approved scope">Pending</div></section><section><h2>Next milestones</h2><div contenteditable="true" aria-label="Next milestone">Pending</div></section></main></body></html>',inlinePageSha=createHash('sha256').update(inlinePage).digest('hex');
 let draftRejectSeen=false,pythonDirectCalls=0,pythonDirectBody=null,pythonDirectReady=false,pythonDirectReads=0;
  let routeCatalogStale=false,privateReadFailure=false,usageRefreshes=0,usageRefreshAt=0,providerPauseAt=null,providerPauseWrites=0,ownerSessionValid=true,ownerSessionDelay=0,ownerSessionReads=0,workforceStatusReads=0,runtimeRss=41943040,hostedUsageReads=0,usageRemaining=16;
 let canonicalEnabled=false,canonicalSubmissions=0,projectCanonicalSubmissions=0,projectTaskMode=false,batchFixtureMode=false,batchSubmissions=0,controlReady=false,reserveFixture=false,sourceWaitFixture=false,controlWrites=[],nativeReviewVerdict='not_recorded',nativeReviewApplied=false,nativeReviewWrites=0,cancelFixture=null,cancelWrites=0,uncertainFixture=null;
@@ -295,6 +297,7 @@ async function main(){
     if(route==='/api/hud/workforce/artifacts'){
       const params=new URL(req.url,'http://127.0.0.1').searchParams,q=(params.get('q')||'').trim(),cursor=params.get('before_id'),view=params.get('view');
       if(q==='motion clip'&&view==='ready')return respond(res,{source:'private_d1_artifact_index',observed_at:Date.now(),query:q,view,items:[{id:'a'.repeat(32),title:'Original Blender product motion clip',employee:'Creative Studio',human_review:'not_recorded',finished_at:fileStamp,output_sha256:'b'.repeat(64),bytes:85000,artifact_type:'blender_archive'}],next:null});
+      if(inlineOverviewFixture&&view==='ready'&&!q)return respond(res,{source:'private_d1_artifact_index',observed_at:Date.now(),query:q,view,items:[{id:inlinePageId,title:'Creative delivery status page',employee:'Creative Studio',human_review:'not_recorded',finished_at:Date.now()-500,output_sha256:inlinePageSha,bytes:Buffer.byteLength(inlinePage),artifact_type:'recovered_html'}],next:null});
       const all=[{id:'gc-timeline-draft',title:'Review a scoped change',employee:'Mike',human_review:'not_recorded',finished_at:fileStamp,output_sha256:fileDigest,bytes:Buffer.byteLength(fixtureFile)},
        ...Array.from({length:24},(_,i)=>({id:'gc-older-'+String(i).padStart(2,'0'),title:'Older project '+i,employee:'Gale',human_review:'passed',finished_at:fileStamp-(i+1)*1000,output_sha256:fileDigest,bytes:Buffer.byteLength(fixtureFile)}))]
        .filter(r=>(view!=='ready'||r.human_review==='passed')&&(!q||(r.title+' '+r.employee+' '+r.id).toLowerCase().includes(q.toLowerCase())));
@@ -302,6 +305,7 @@ async function main(){
       return respond(res,{source:'private_d1_artifact_index',observed_at:Date.now(),query:q,...(view?{view}:{}),items,next:start+24<all.length?{before_at:last.finished_at,before_id:last.id}:null});
     }
     if(route==='/api/hud/tools/terminal-preview/'+'a'.repeat(32)+'/'+'b'.repeat(64)&&new URL(req.url,'http://127.0.0.1').searchParams.get('poster')==='1'){res.writeHead(200,{'Content-Type':'image/jpeg'});return res.end(fixtureJpeg);}
+    if(route==='/api/hud/tools/recovered-preview/'+inlinePageId+'/'+inlinePageSha){res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','X-ROVOR-Artifact-SHA256':inlinePageSha});return res.end(inlinePage);}
     if(route==='/api/hud/workforce/artifact/gc-timeline-draft/'+fileDigest){res.writeHead(200,{'Content-Type':'text/plain; charset=utf-8','X-ROVOR-Output-SHA256':fileDigest});return res.end(fixtureFile);}
     if(route==='/api/hud/owner/canonical-assignments'){
       if(req.method==='POST'){
@@ -2399,6 +2403,11 @@ async function main(){
   await waitFor(()=>evaluate('return !document.querySelector("#rvc form button[type=submit]").disabled'),'unsafe reply settled');
   await memoryCommand('Show me the SVG source code for a circle');
   await waitFor(()=>evaluate('const n=[...document.querySelectorAll("#rvc-log .rvc-bot")].at(-1);return n?.querySelector("pre")?.textContent.includes("<circle")'),'explicit source-code request still shows actual requested source');
+  inlineOverviewFixture=true;const beforeInlineStatus=submits;
+  await waitFor(()=>evaluate('return !document.querySelector("#rvc form button[type=submit]").disabled'),'inline status composer ready');
+  await memoryCommand('What do we got');
+  await waitFor(()=>evaluate('const n=[...document.querySelectorAll("#rvc-log .rvc-bot")].at(-1),p=n?.querySelector(".rvc-inline-preview");return p?.textContent.includes("Project scope")&&p.textContent.includes("Approved scope: Pending")&&n.querySelector(".rvc-inline-card")&&![...n.querySelectorAll("a")].some(a=>a.textContent==="Open projects"||a.textContent==="Open Files")'),'real saved page content is shown inside conversation without forced navigation');
+  assert.equal(submits,beforeInlineStatus,'inline project status never consumes AI inference');
   console.log('PASS Ask ROVOR responsive Chromium: iPhone, iPad portrait/landscape, Mac/Windows desktop.');
   console.log('PASS model discovery, nine historical provider slots, keyboard-safe font sizing, receipts and history.');
   console.log('All model responses were mocked; real iOS Safari and private Mac inference remain unverified.');

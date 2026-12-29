@@ -356,25 +356,175 @@ export function mountContext({el,input,form,repoOptions,getHost,limit,getThread,
 }
 
 // Owner overview cards preserve exact prevalidated links and expose no technical ledger.
-export function mountOwnerStatusCards(host,reading,unavailable,links){
-      const document=host.ownerDocument,el=(tag,attrs)=>Object.assign(document.createElement(tag),attrs);
-      const icons={file:'M6 3h8l4 4v14H6zM14 3v5h4M9 13h6M9 16h6',work:'M4 7h16v13H4zM8 7V4h8v3M9 13l2 2 4-4',folder:'M3 7h7l2 3h9v10H3z',network:'M12 2v5m0 10v5M2 12h5m10 0h5M5 5l3 3m8 8 3 3M19 5l-3 3m-8 8-3 3',play:'M5 3h14v18H5zM10 9l5 3-5 3z',arrow:'M9 6l6 6-6 6'};
-      const icon=kind=>{const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');const p=document.createElementNS(svg.namespaceURI,'path');p.setAttribute('d',icons[kind]||icons.file);svg.append(p);return svg};
-      const safe=(s,fallback)=>{s=String(s||'').trim();return s&&s.length<=120&&!/[{}<>\[\]]|[a-f0-9]{16,}|(?:run|job)[_-]?\d{5,}|\b(?:SELECT|INSERT|function)\s|\d{3,}[,;:]\s*\d{3,}/i.test(s)?s:fallback};
-      const box=el('section',{className:'rvc-owner-overview'}),head=el('h3',{textContent:'Workspace update'}),actions=el('div',{className:'rvc-overview-actions'}),rows=el('div',{className:'rvc-overview-status'});actions.hidden=true;box.append(head,actions,rows);host.append(box);
-      const row=(kind,label,value)=>{const r=el('div',{className:'rvc-overview-row'}),symbol=el('span',{className:'rvc-overview-icon'}),copy=el('span',{className:'rvc-overview-copy'});symbol.append(icon(kind));copy.append(el('strong',{textContent:label}),el('small',{textContent:value}));r.append(symbol,copy);rows.append(r)};
-      const raw=String(reading||'');
-      const stopped=/STOP is active|Workforce dispatch is stopped|Workforce is paused/i.test(raw),unknown=/Worker contact is unverified|Workforce connection could not be confirmed|workforce reading.*(?:unavailable|not verify)/i.test(raw),idle=/No employee assignment is running or queued|No (?:employee )?assignments? (?:are |is )?(?:running|active)\b/i.test(raw),waiting=/No employee assignment is running\. \d+ waiting|\b\d+ waiting for pickup/i.test(raw),active=/\b[1-9]\d* assignments? (?:is|are) running or awaiting confirmation|\b[1-9]\d* running or uncertain/i.test(raw);
-      if(stopped)row('work','Workforce','Paused · STOP is active');else if(unknown||unavailable)row('work','Workforce','Current status not confirmed');else if(waiting)row('work','Workforce','Waiting for pickup');else if(idle)row('work','Workforce','Idle · no assignments running');else if(active)row('work','Workforce','Work in flight · some outcomes may be pending');else row('work','Workforce','Current assignment status not confirmed');
-      const focus=/(?:^|\n)(?:High priority|Open project) · ([^\n·]+)(?: ·|$)/.exec(raw)||/(?:^|\n)(?:Priority project|Project): ([^\n]+?)(?: — \d+ of \d+ milestones complete)?\.(?:\n|$)/.exec(raw);if(focus)row('folder','Priority project',safe(focus[1],'Open Projects'));
-      const providers=/(?:^|\n)(\d+) providers? available for chat(?:; (\d+) additional for employee work)?/i.exec(raw);row('network','AI connections',providers?(+providers[1]>0?(+providers[2]>0?'Chat and workforce available':'Chat available'):+providers[2]>0?'Workforce available':'No chat route confirmed'):'See AI network for current routes');
-      for(const {href: url,label,blank} of links){
-        const play=/^Play\b/i.test(label),nav=url.startsWith('/#workspace='),kind=play?'play':nav?'folder':'file',clean=safe(label,nav?'Open workspace':'Open saved deliverable');
-        const a=el('a',{className:'rvc-copy rvc-overview-action',href:url,...(blank?{target:'_blank',rel:'noopener noreferrer'}:{})});a.dataset.icon=kind;
-        const symbol=el('span',{className:'rvc-overview-icon'});symbol.append(icon(kind));a.append(symbol,el('span',{className:'rvc-overview-action-label',textContent:clean}),icon('arrow'));actions.hidden=false;actions.append(a);
-      }
+// Read only the exact existing private artifact references already admitted by
+// the chat renderer. Never load arbitrary URLs or inject returned HTML.
+const inlinePath=/^\/api\/hud\/tools\/(recovered|python|terminal)-(file|preview|package)\/([a-f0-9]{32})\/([a-f0-9]{64})$/;
+const inlineArtifact=/^\/api\/hud\/workforce\/artifact\/([a-z0-9][a-z0-9-]{0,149})\/([a-f0-9]{64})$/;
+const inlineWebsite=/^\/api\/hud\/projects\/website-preview\/a8c81b20-2dd6-4cf6-a839-881339d22901\/([a-z0-9-]{1,90})\/([a-f0-9]{64})(?:\?download=1)?$/;
+function inlineReference(href){
+ const f=inlinePath.exec(href||'');if(f)return {key:f[1]+f[3]+f[4],kind:f[1],operation:f[2],sha:f[4]};
+ const t=inlineArtifact.exec(href||'');if(t)return {key:t[1]+t[2],kind:'document',operation:'file',sha:t[2]};
+ const w=inlineWebsite.exec(href||'');if(w)return {key:w[1]+w[2],kind:'website',operation:href.endsWith('?download=1')?'file':'preview',sha:w[2]};
+ return null;
 }
-
+const ownerVisualText=(s,limit=160)=>{
+ const v=String(s||'').replace(/\s+/g,' ').trim();
+ return v&&!/[{}<>]|[a-f0-9]{24,}|(?:run|job)[_-]?\d{5,}|\b(?:SELECT|INSERT|function)\s|\d{3,}[,;:]\s*\d{3,}/i.test(v)?v.slice(0,limit):'';
+};
+const labelHuman=s=>ownerVisualText(s,56).replace(/_/g,' ').replace(/^./,x=>x.toUpperCase());
+export function parseInlineCsv(raw){
+ if(typeof raw!=='string'||raw.length>22000)return null;
+ const rows=[];let row=[],cell='',quote=false;
+ for(let i=0;i<raw.length;i++){
+  const c=raw[i];if(c==='"'){if(quote&&raw[i+1]==='"'){cell+='"';i++;}else if(!cell||quote)quote=!quote;else return null;}
+  else if(!quote&&(c===','||c==='\n'||c==='\r')){
+   row.push(cell);cell='';if(c!==','){if(c==='\r'&&raw[i+1]==='\n')i++;rows.push(row);row=[];}
+  }else cell+=c;
+  if(row.length>50||rows.length>500)return null;
+ }
+ if(quote)return null;if(cell||row.length){row.push(cell);rows.push(row);}
+ return rows.length>=2&&rows[0].length>=2&&rows.every(r=>r.length===rows[0].length)?rows:null;
+}
+function inlineHtmlSummary(raw){
+ if(typeof raw!=='string'||raw.length>65000||/<(?:script|iframe|frame|object|embed|link|base|img|video|audio|svg|math|form)\b|<!ENTITY|http-equiv\s*=|\bsrc\s*=|@import|url\s*\(/i.test(raw))return null;
+ const parsed=new DOMParser().parseFromString(raw,'text/html');
+ const heading=ownerVisualText(parsed.querySelector('h1')?.textContent||parsed.title,100);
+ const intro=ownerVisualText(parsed.querySelector('main p, body p')?.textContent,170);
+ const sections=[...parsed.querySelectorAll('h2,h3')].slice(0,4).map(h=>{
+  const box=h.closest('section,article')||h.parentElement,label=ownerVisualText(h.textContent,90);
+  const fields=[...box.querySelectorAll('[contenteditable], .status, label')].map(x=>{const value=ownerVisualText(x.textContent,45),label=ownerVisualText(x.getAttribute('aria-label'),45);return value&&label?label+': '+value:value;}).filter(Boolean).slice(0,2);
+  const description=fields.join(' · ')||ownerVisualText(box.querySelector('p,small,li')?.textContent,100);
+  return {label,description};
+ }).filter(x=>x.label);
+ return heading||sections.length?{heading,intro,sections}:null;
+}
+function previewStyle(document){
+ if(document.getElementById('rovor-inline-work-style'))return;
+ const style=document.createElement('style');style.id='rovor-inline-work-style';style.textContent=`
+ #rvc .rvc-owner-inline{display:grid;gap:13px;max-width:100%;width:100%;color:#eaf2fb;white-space:normal}
+ #rvc .rvc-inline-top{display:flex;gap:10px;align-items:center;margin:3px 0 2px}
+ #rvc .rvc-inline-top .rw-mark{width:29px;height:24px;flex:none}
+ #rvc .rvc-inline-top strong{font-size:15px;letter-spacing:.02em}
+ #rvc .rvc-inline-top small{display:block;color:#9bb5c9;font:12px/1.4 system-ui}
+ #rvc .rvc-inline-lead{margin:0;color:#d8e7f3;font:15px/1.55 system-ui}
+ #rvc .rvc-inline-status{display:grid;gap:7px;padding:11px;border-radius:17px;background:#14212e;border:1px solid #b8dcfa20}
+ #rvc .rvc-inline-status .rvc-overview-row{padding:6px 8px;display:flex;gap:10px;align-items:center;min-width:0}
+ #rvc .rvc-inline-status .rvc-overview-copy{display:grid;min-width:0;gap:2px}
+ #rvc .rvc-inline-status strong{font-size:12px;color:#bcd0e2}#rvc .rvc-inline-status small{font-size:14px;color:#f1f6fc;overflow-wrap:anywhere}
+ #rvc .rvc-inline-files{display:grid;gap:10px;min-width:0}
+ #rvc .rvc-inline-card{min-width:0;display:grid;gap:12px;padding:14px;border:1px solid #98d6f43b;border-radius:18px;background:linear-gradient(145deg,#182c40,#101b28);box-shadow:0 8px 26px #0003}
+ #rvc .rvc-inline-card-head{display:flex;align-items:center;gap:11px}
+ #rvc .rvc-inline-card-head>div{min-width:0;display:grid;gap:3px}
+ #rvc .rvc-inline-card-head strong{font:650 15px/1.35 system-ui;overflow-wrap:anywhere}
+ #rvc .rvc-inline-card-head small{font:12px/1.4 system-ui;color:#a9c9db}
+ #rvc .rvc-inline-card .rvc-overview-icon{flex:none;width:38px;height:38px;background:#223e55;border-radius:11px;color:#b9e8ff;display:grid;place-items:center}
+ #rvc .rvc-inline-card svg{width:20px;height:20px}
+ #rvc .rvc-inline-preview{min-width:0;border-radius:12px;padding:12px;background:#eef4f8;color:#172d40;border:1px solid #b2c7d4;overflow:hidden}
+ #rvc .rvc-inline-preview[hidden]{display:none}
+ #rvc .rvc-inline-preview strong{color:#15324a;display:block;font:650 14px/1.4 system-ui;margin:0 0 4px}
+ #rvc .rvc-inline-preview p,#rvc .rvc-inline-preview small{font:12px/1.5 system-ui;color:#315266;overflow-wrap:anywhere;margin:3px 0}
+ #rvc .rvc-inline-page-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:7px;margin-top:10px}
+ #rvc .rvc-inline-page-tile{padding:8px;color:#17344c;background:white;border:1px solid #c8d9e3;border-radius:9px;min-width:0}
+ #rvc .rvc-inline-media{padding:0;background:#091019;overflow:hidden}
+ #rvc .rvc-inline-media :is(img,video){display:block;width:100%;max-height:300px;object-fit:contain}
+ #rvc .rvc-inline-table{border-collapse:collapse;width:100%;table-layout:fixed;font:11px/1.45 system-ui}
+ #rvc .rvc-inline-table th,#rvc .rvc-inline-table td{padding:5px;overflow-wrap:anywhere;text-align:left;border:1px solid #c9dce7;vertical-align:top}
+ #rvc .rvc-inline-table th{background:#d4e8f2;color:#173448}
+ #rvc .rvc-inline-actions{display:flex;align-items:center;flex-wrap:wrap;gap:7px}
+ #rvc .rvc-inline-actions .rvc-overview-action{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:8px 12px;border-radius:11px;background:#24475d;border:1px solid #91d4fc50;flex:1 1 auto;justify-content:center;font:600 12px/1.35 system-ui;white-space:normal}
+ #rvc .rvc-inline-actions a[data-secondary=true]{background:#162938;border-color:#a4cde326;color:#d0e4f3}
+ #rvc .rvc-inline-actions .rvc-overview-icon{width:22px;height:22px;background:transparent}
+ #rvc .rvc-inline-actions .rvc-overview-icon svg{width:17px;height:17px}
+ @media(max-width:520px){#rvc .rvc-inline-card{padding:11px;gap:10px}#rvc .rvc-inline-preview{padding:9px}#rvc .rvc-inline-page-grid{grid-template-columns:minmax(0,1fr)}}
+ `;document.head.append(style);
+}
+export async function renderInlineFilePreview(host,href,reference,fetcher=fetch){
+ const doc=host.ownerDocument,el=(tag,props={})=>Object.assign(doc.createElement(tag),props);
+ const ordinary=inlineReference(href);
+ if(!reference||!ordinary||ordinary.key!==reference.key||reference.kind==='terminal')return false;
+ try{
+  const reply=await fetcher(href,{method:'GET',credentials:'same-origin',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(7000)});
+  const type=reply.headers.get('content-type')||'',size=Number(reply.headers.get('content-length')||0);
+  if(!reply.ok||size>120000||!/^text\/(?:html|csv|plain)|^image\/svg\+xml/i.test(type))return false;
+  const bytes=new Uint8Array(await reply.arrayBuffer());if(!bytes.length||bytes.length>120000)return false;
+  if(reference.kind==='website'){
+   if(reply.headers.get('X-ROVOR-Output-SHA256')!==reference.sha)return false;
+  }else{
+   const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),v=>v.toString(16).padStart(2,'0')).join('');
+   if(digest!==reference.sha)return false;
+  }
+  const raw=new TextDecoder('utf-8',{fatal:true}).decode(bytes);
+  if(!host.isConnected)return false;
+  if(/^image\/svg\+xml/i.test(type)){
+   const safe=safeVisualSource(raw);if(!safe)return false;
+   host.classList.add('rvc-inline-media');host.replaceChildren(el('img',{alt:'Actual saved visual',src:'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(safe)}));return true;
+  }
+  if(/^text\/html/i.test(type)){
+   const data=inlineHtmlSummary(raw);if(!data)return false;
+   const grid=el('div',{className:'rvc-inline-page-grid'});host.replaceChildren(el('small',{textContent:'Read-only preview of saved page'}));
+   if(data.heading)host.append(el('strong',{textContent:data.heading}));if(data.intro)host.append(el('p',{textContent:data.intro}));
+   for(const item of data.sections){const tile=el('div',{className:'rvc-inline-page-tile'});tile.append(el('strong',{textContent:item.label}));if(item.description)tile.append(el('small',{textContent:item.description}));grid.append(tile);}if(grid.children.length)host.append(grid);
+   return true;
+  }
+  if(/^text\/csv/i.test(type)){
+   const rows=parseInlineCsv(raw);if(!rows)return false;const table=el('table',{className:'rvc-inline-table'}),width=Math.min(rows[0].length,4);
+   for(let i=0;i<Math.min(rows.length,4);i++){const tr=el('tr');for(const cell of rows[i].slice(0,width)){const v=i===0?labelHuman(cell):ownerVisualText(cell,55);tr.append(el(i?'td':'th',{textContent:v||'—'}));}table.append(tr);}
+   host.replaceChildren(el('small',{textContent:'Read-only worksheet preview · sample of saved rows'}),table);return true;
+  }
+  let fence=false;const lines=[];for(const line of raw.split(/\r?\n/)){if(/^\s*\x60\x60\x60/.test(line)){fence=!fence;continue;}if(fence)continue;const clean=ownerVisualText(line.replace(/^\s*(?:#{1,6}|[-*])\s+/,'').replace(/\*\*([^*]+)\*\*/g,'$1'),150);if(clean)lines.push(clean);if(lines.length>=4)break;}
+  if(!lines.length)return false;
+  host.replaceChildren(el('small',{textContent:'Excerpt from saved document'}),...lines.map(textContent=>el('p',{textContent})));return true;
+ }catch{return false;}
+}
+export function mountOwnerStatusCards(host,reading,unavailable,links,mode='overview'){
+ const doc=host.ownerDocument,el=(tag,attrs={})=>Object.assign(doc.createElement(tag),attrs);previewStyle(doc);
+ const icons={file:'M6 3h8l4 4v14H6zM14 3v5h4M9 13h6M9 16h6',work:'M4 7h16v13H4zM8 7V4h8v3M9 13l2 2 4-4',folder:'M3 7h7l2 3h9v10H3z',network:'M12 2v5m0 10v5M2 12h5m10 0h5M5 5l3 3m8 8 3 3M19 5l-3 3m-8 8-3 3',play:'M5 3h14v18H5zM10 9l5 3-5 3z',download:'M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4',check:'M4 12l5 5L20 6'};
+ const icon=kind=>{const svg=doc.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');const p=doc.createElementNS(svg.namespaceURI,'path');p.setAttribute('d',icons[kind]||icons.file);svg.append(p);return svg};
+ const mark=(kind)=>{const x=el('span',{className:'rvc-overview-icon'});x.append(icon(kind));return x};
+ const box=el('section',{className:'rvc-owner-overview rvc-owner-inline'}),top=el('div',{className:'rvc-inline-top'}),logo=el('span',{className:'rw-mark'}),identity=el('div');logo.setAttribute('aria-hidden','true');identity.append(el('strong',{textContent:'ROVOR'}),el('small',{textContent:mode==='overview'?'Workspace update · verified records':'Saved work · private'}));top.append(logo,identity);box.append(top);
+ const raw=String(reading||''),rows=el('div',{className:'rvc-inline-status'}),files=el('div',{className:'rvc-inline-files'}),groups=new Map(),nav=[];
+ for(const l of Array.isArray(links)?links:[]){
+  const r=inlineReference(l.href);if(!r){if(/^\/#workspace=(?:files|projects|work)$/.test(l.href||''))nav.push(l);continue;}
+  if(!groups.has(r.key))groups.set(r.key,{r,items:[]});groups.get(r.key).items.push(l);
+ }
+ if(mode==='overview'){
+  const row=(kind,label,value)=>{const r=el('div',{className:'rvc-overview-row'}),copy=el('span',{className:'rvc-overview-copy'});copy.append(el('strong',{textContent:label}),el('small',{textContent:value}));r.append(mark(kind),copy);rows.append(r)};
+  const stopped=/STOP is active|Workforce dispatch is stopped|Workforce is paused/i.test(raw),unknown=/Worker contact is unverified|Workforce connection could not be confirmed|workforce reading.*(?:unavailable|not verify)/i.test(raw),idle=/No employee assignment is running or queued|No (?:employee )?assignments? (?:are |is )?(?:running|active)\b/i.test(raw),waiting=/No employee assignment is running\. \d+ waiting|\b\d+ waiting for pickup/i.test(raw),active=/\b[1-9]\d* assignments? (?:is|are) running or awaiting confirmation|\b[1-9]\d* running or uncertain/i.test(raw);
+  row('work','Workforce',stopped?'Paused · STOP is active':unknown||unavailable?'Current status not confirmed':waiting?'Waiting for pickup':idle?'Idle · no assignments running':active?'Work in flight · outcome may be pending':'Current assignment status not confirmed');
+  const focus=/(?:^|\n)(?:High priority|Open project) · ([^\n·]+)(?: ·|$)/.exec(raw)||/(?:^|\n)(?:Priority project|Project): ([^\n]+?)(?: — \d+ of \d+ milestones complete)?\.(?:\n|$)/.exec(raw);
+  if(focus)row('folder','Priority project',ownerVisualText(focus[1],110)||'Project available');
+  const providers=/(?:^|\n)(\d+) providers? available for chat(?:; (\d+) additional for employee work)?/i.exec(raw);
+  row('network','AI connections',providers?(+providers[1]>0?(+providers[2]>0?'Chat and workforce available':'Chat available'):+providers[2]>0?'Workforce available':'No chat route confirmed'):'Availability not confirmed');
+  box.append(rows);
+ }else if(!groups.size){box.append(el('p',{className:'rvc-inline-lead',textContent:ownerVisualText(raw,200)||'No verified saved file was returned.'}));}
+ const action=(href,label,kind,secondary=false)=>{
+  const elA=el('a',{className:'rvc-copy rvc-overview-action',href});elA.dataset.icon=kind;if(secondary)elA.dataset.secondary='true';elA.append(mark(kind),el('span',{textContent:label}));return elA;
+ };
+ for(const {r,items} of [...groups.values()].slice(0,mode==='overview'?1:4)){
+  const primary=items.find(l=>inlineReference(l.href)?.operation==='file'||inlineReference(l.href)?.operation==='package')||items[0],preview=items.find(l=>inlineReference(l.href)?.operation==='preview'),name=ownerVisualText(primary.label.replace(/^(?:Open|Download|Play)\s+/i,''),110);
+  const title=name&&!/^(?:private preview|editable page|files|deliverable|preview|video)$/i.test(name)?name:r.kind==='website'?'Website preview':'Saved deliverable';
+  const card=el('article',{className:'rvc-inline-card'}),head=el('div',{className:'rvc-inline-card-head'}),copy=el('div'),image=el('div',{className:'rvc-inline-preview'}),actions=el('div',{className:'rvc-inline-actions'});
+  copy.append(el('strong',{textContent:title}),el('small',{textContent:'Saved work · actual file'}));head.append(mark(r.kind==='terminal'?'play':'file'),copy);card.append(head,image,actions);
+  const uri=preview?.href||primary.href;
+  if(r.kind==='terminal'&&preview){
+   image.classList.add('rvc-inline-media');
+   if(items.some(l=>/^play\b/i.test(l.label))){
+    const video=el('video',{src:preview.href,poster:preview.href+'?poster=1',controls:true,playsInline:true,preload:'metadata'});image.append(video);
+   }else{const img=el('img',{alt:title,src:preview.href,loading:'lazy'});img.onerror=()=>{image.hidden=true;};image.append(img);}
+  }else{
+   image.append(el('small',{textContent:'Loading verified file preview…'}));
+   void renderInlineFilePreview(image,uri,r).then(ok=>{if(!ok&&image.isConnected)image.replaceChildren(el('small',{textContent:'The saved file is available; an inline preview could not be confirmed.'}));});
+  }
+  const dl=inlineReference(primary.href)?.operation!=='preview';
+  if(dl){const a=action(primary.href,mode==='overview'?'Download file':ownerVisualText(primary.label,100)||'Download file','download');a.download='';actions.append(a);}
+  if(preview){const a=action(preview.href,ownerVisualText(preview.label,70)||'Open full preview','file',true);a.target='_blank';a.rel='noopener noreferrer';actions.append(a);}
+  if(!dl&&!preview){const a=action(primary.href,'Open full preview','file',true);a.target='_blank';a.rel='noopener noreferrer';actions.append(a);}
+  files.append(card);
+ }
+ if(groups.size){box.append(files);}
+ else if(mode==='overview'&&nav.length){const wrap=el('div',{className:'rvc-inline-actions'});const l=nav.find(x=>x.href==='/#workspace=files')||nav[0];wrap.append(action(l.href,'Browse saved work','folder',true));box.append(wrap);}
+ host.append(box);
+}
 // Static local visual reply presentation. No scripts, external references or storage writes.
   const svgElements=new Set('svg g path circle ellipse rect line polyline polygon text tspan title desc'.split(' '));
   const svgAttrs=new Set('viewBox width height x y x1 y1 x2 y2 cx cy r rx ry d points fill stroke stroke-width stroke-linecap stroke-linejoin stroke-dasharray fill-opacity stroke-opacity opacity font-size font-family font-weight text-anchor dominant-baseline transform preserveAspectRatio'.split(' '));

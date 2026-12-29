@@ -544,15 +544,24 @@ const progressPaths={
 };
 function workProgress(line){
  const doc=line.ownerDocument,ns='http://www.w3.org/2000/svg';
- const icon=doc.createElementNS(ns,'svg'),path=doc.createElementNS(ns,'path'),label=doc.createElement('span');
- for(const [key,value] of Object.entries({viewBox:'0 0 24 24',width:20,height:20,fill:'none',stroke:'currentColor','stroke-width':1.8,'stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':true}))icon.setAttribute(key,value);
- icon.style.flex='none';icon.append(path);
- line.style.cssText='display:flex;align-items:center;gap:11px;max-width:100%;box-sizing:border-box;padding:12px 14px;border-radius:15px;border:1px solid #b0dcff26;background:#81baff0b;color:#e5effb;font:500 14px/1.45 system-ui;letter-spacing:normal;text-transform:none';
- line.setAttribute('role','status');line.replaceChildren(icon,label);
+ const makeIcon=(d,width=20)=>{const svg=doc.createElementNS(ns,'svg'),path=doc.createElementNS(ns,'path');for(const [key,value] of Object.entries({viewBox:'0 0 24 24',width,height:width,fill:'none',stroke:'currentColor','stroke-width':'1.8','stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':'true'}))svg.setAttribute(key,value);path.setAttribute('d',d);svg.append(path);svg.style.flex='none';return [svg,path];};
+ const [icon,path]=makeIcon(progressPaths.inspecting),label=doc.createElement('span'),heading=doc.createElement('div'),track=doc.createElement('ol');
+ heading.style.cssText='display:flex;align-items:center;gap:10px;min-width:0';label.style.cssText='font:650 14px/1.4 system-ui;overflow-wrap:anywhere';heading.append(icon,label);
+ line.style.cssText='display:grid;gap:12px;max-width:100%;box-sizing:border-box;padding:15px;border-radius:18px;border:1px solid #a9d5fa35;background:linear-gradient(145deg,#14283a,#101a28);color:#e5effb;font:500 14px/1.45 system-ui;letter-spacing:normal;text-transform:none';
+ track.style.cssText='margin:0;padding:0;list-style:none;display:grid;gap:5px;grid-template-columns:repeat(2,minmax(0,1fr))';track.setAttribute('aria-label','Verified assignment stages');track.hidden=true;track.style.display='none';
+ const stages=[['Request saved',progressPaths.waiting],['Work underway',progressPaths.creating],['Checking result',progressPaths.review],['Result ready',progressPaths.ready]].map(([name,d])=>{
+  const row=doc.createElement('li'),[symbol]=makeIcon(d,18),copy=doc.createElement('span');copy.textContent=name;row.style.cssText='display:flex;align-items:center;gap:8px;font:12px/1.3 system-ui;min-width:0;padding:8px;border:1px solid #bedaf51c;border-radius:10px;color:#8497aa';row.append(symbol,copy);track.append(row);return {row,symbol};
+ });
+ line.setAttribute('role','status');line.replaceChildren(heading,track);
+ let confirmed=-1;
  return (stage,text)=>{
   if(line.dataset.stage===stage&&label.textContent===text)return;
-  line.dataset.stage=stage;path.setAttribute('d',progressPaths[stage]);label.textContent=text;
+  line.dataset.stage=stage;path.setAttribute('d',progressPaths[stage]||progressPaths.inspecting);label.textContent=text;
   icon.style.color=stage==='ready'?'#82e3c5':stage==='attention'?'#ffd095':'#89caff';
+  // Initial connection checking is not evidence of a picked-up assignment.
+  const active=stage==='waiting'?0:stage==='creating'?1:stage==='review'?2:stage==='ready'?3:stage==='inspecting'&&!/^Checking saved work/.test(text)?1:-1;
+  if(active>=0){confirmed=Math.max(confirmed,active);track.hidden=false;track.style.display='grid';}
+  for(let i=0;i<stages.length;i++){const {row,symbol}=stages[i],done=active===3||i<confirmed;row.dataset.state=done?'complete':i===active?'current':'pending';row.style.color=done?'#aee6da':i===active?'#d8f1ff':'#8497aa';row.style.borderColor=done?'#6cbeaa60':i===active?'#89caff85':'#bedaf51c';row.style.background=i===active?'#22465f':'transparent';symbol.style.color=done?'#82e3c5':i===active?'#8bcfff':'#708494';}
   if(!doc.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
    icon.animate?.([{opacity:.45,transform:'scale(.9)'},{opacity:1,transform:'scale(1)'}],{duration:180});
  };
@@ -629,20 +638,22 @@ export function incompleteWrittenResult(text){
 function addWrittenResult(container,r,result,render,jobLink){
  const doc=container.ownerDocument,body=doc.createElement('div'),copy=doc.createElement('button'),download=doc.createElement('button');
  body.className='rvc-message-body';body.style.whiteSpace='pre-wrap';body.style.overflowWrap='anywhere';
- if(render)render(body,result.text);else body.textContent=result.text;
+ body.textContent='Preparing the saved result…';
+ const make=(tag,props={})=>Object.assign(doc.createElement(tag),props);
+ void import('/ask-context.mjs').then(m=>m.renderOwnerReply(body,result.text,render||((node,text)=>{node.textContent=text;}),make)).catch(()=>{body.textContent='The exact saved result is available to download.';});
  for(const b of [copy,download]){b.className='rvc-copy';b.type='button';b.style.minHeight='44px';}
  copy.textContent='Copy text';
  copy.onclick=async()=>{try{await navigator.clipboard.writeText(result.text);copy.textContent='Copied';}catch{copy.textContent='Copy unavailable';}};
  download.textContent='Download text';
  const save=(content,type,ext)=>{
   const url=URL.createObjectURL(new Blob([content],{type:type+';charset=utf-8'}));
-  const a=doc.createElement('a');a.href=url;a.download='ROVOR-'+r.employee+'-'+result.output_sha256.slice(0,10)+'.'+ext;
+  const a=doc.createElement('a');a.href=url;a.download='ROVOR-'+r.employee+'-deliverable.'+ext;
   doc.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
  };
  const details=doc.createElement('details'),summary=doc.createElement('summary'),actions=doc.createElement('div');
  summary.textContent='Result details';summary.style.cssText='cursor:pointer;min-height:44px;line-height:44px';
  details.style.cssText='overflow-wrap:anywhere;color:#adc1d6;font:400 13px/1.55 system-ui';
- details.append(summary,jobLink,doc.createElement('br'),'Hash-verified written result · '+result.provider+'/'+result.actual_model+' · $0 · SHA-256 '+result.output_sha256);
+ details.append(summary,jobLink,doc.createElement('br'),'Saved result verified · $0. Internal review may still be pending.');
  body.style.marginBlock='14px';
  actions.style.cssText='display:flex;gap:8px;flex-wrap:wrap;align-items:center';
  for(const b of [download,copy])b.style.cssText='min-height:44px;padding:0 16px;margin:0;font:550 14px system-ui;border-radius:14px;border:1px solid #b9dcff26';
@@ -672,7 +683,7 @@ export function watchTypedWorkReceipt(id,container,statusLine,isVisible,fetcher=
   const [stage,label]=states[r.job_state];show(stage,r.employee+' · '+label);
   if(!jobLink){
    jobLink=container.ownerDocument.createElement('a');jobLink.className='rvc-copy';jobLink.textContent='View assignment';
-   jobLink.href='/#workspace=work';jobLink.dataset.jobId=r.job_id;container.append(jobLink);
+   jobLink.href='/#workspace=work';jobLink.dataset.jobId=r.job_id;
   }
   if(r.job_state!=='needs_review')return ['succeeded','failed'].includes(r.job_state);
   const result=await verifiedTypedWorkResult(r,id);
@@ -916,7 +927,7 @@ export function watchSourceRequest(id,container,statusLine,visible,job=null,pref
    r.job_state==='running'?(evidence.job?.startsWith('gc-native-src-')?'inspecting':'creating'):
    ['needs_review','succeeded'].includes(r.job_state)?'review':'waiting';
   show(stage,prefix+evidence.text);
-  if(evidence.job){if(!jobLink)jobLink=link('View assignment','/#workspace=work');jobLink.dataset.jobId=evidence.job;}
+  if(evidence.job){if(!jobLink){const details=container.ownerDocument.createElement('details'),summary=container.ownerDocument.createElement('summary');summary.textContent='Assignment details';jobLink=link('View assignment','/#workspace=work');details.append(summary,jobLink);container.append(details);}jobLink.dataset.jobId=evidence.job;}
   else if(jobLink){jobLink.remove();jobLink=null;}
   if(evidence.live)link('Open updated HUD','/#workspace=overview');
   return evidence.terminal;
@@ -1023,10 +1034,17 @@ export async function pollPublicTerminal(id,visible,confirmed,fetcher=fetch,dela
 
 // Reuse exact native artifact status, not model text or a second POST.
 export function mountHostedActionReceipt(container,action,el,visible){
- if(!container.isConnected||!action?.job_id)return;
- const match=/^gc-native-python-([a-f0-9]{32})$/.exec(action.job_id);
- if(!match||action.kind!=='assign_task'||action.state!=='complete'){
-  container.append(el('a',{className:'rvc-copy',href:'/#workspace=work',textContent:'Open workforce'}));return;
+ if(!container.isConnected||!action||action.state!=='complete')return;
+ const request=/^[a-f0-9]{64}$/.test(action.request_id||'')?action.request_id:null;
+ const match=/^gc-native-python-([a-f0-9]{32})$/.exec(action.job_id||'');
+ if(request&&!match&&['assign_task','repair_hud'].includes(action.kind)){
+  const line=el('div',{className:'rvc-receipt',textContent:'Checking the saved assignment…'});container.append(line);
+  if(action.kind==='repair_hud')watchSourceRequest(request,container,line,visible,action.job_id||null);
+  else watchTypedWorkReceipt(request,container,line,visible);
+  return;
+ }
+ if(!match||action.kind!=='assign_task'){
+  container.append(el('small',{textContent:'The assignment receipt does not yet include a confirmed file or result.'}));return;
  }
  const status=el('div',{className:'rvc-receipt',textContent:'Checking the actual file…'}),files=el('div',{}),check=el('button',{type:'button',className:'rvc-copy',textContent:'Check file'});
  const id='py-'+match[1],active=()=>container.isConnected&&visible();
@@ -1034,7 +1052,7 @@ export function mountHostedActionReceipt(container,action,el,visible){
  const update=result=>{
   if(!container.isConnected||result.task_id!==id)return;
   status.textContent=result.text;files.replaceChildren();
-  for(const link of result.links||[])files.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label,target:'_blank',rel:'noopener noreferrer'}));
+  if(result.links?.length)void import('/ask-context.mjs').then(m=>{if(container.isConnected&&files.isConnected)m.mountOwnerStatusCards(files,result.text,false,result.links,'files');}).catch(()=>{for(const link of result.links||[])files.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label,target:'_blank',rel:'noopener noreferrer'}));});
   check.hidden=result.terminal;
  };
  const read=async()=>{
