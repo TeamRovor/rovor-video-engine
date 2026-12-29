@@ -1732,6 +1732,7 @@ test('autonomy live status never claims unconfirmed work and shows the real queu
  const invalid={...complete,objective_replenishment:{last_assignment:{...complete.objective_replenishment.last_assignment,artifact_sha256:'not-verified'}}};assert.equal(liveAutonomyReading(invalid,now).result,undefined);
  const recovery={verified:true,inference_used:false,id:'e'.repeat(32),title:'Website content preparation pack',artifact_type:'html',sha256:'f'.repeat(64),bytes:6390,saved_at:now-500};
  const recovered={...data,objective_replenishment:{last_assignment:{job_id,state:'failed',queued_at:now-2000,positive_zero_cost_receipt:false,artifact_state:'failed',artifact_verified:false,recovery}}};
+ for(const [review_state,state] of [['pending','review'],['changes_requested','attention'],['accepted','complete']]){const reviewed=liveAutonomyReading({...recovered,objective_replenishment:{last_assignment:{...recovered.objective_replenishment.last_assignment,recovery:{...recovery,review_state}}}},now);assert.equal(reviewed.state,state);if(review_state==='accepted')assert.match(reviewed.detail,/Independently reviewed by Walter/);else assert.equal(reviewed.result,undefined);}
  const ready=liveAutonomyReading(recovered,now);assert.equal(ready.state,'complete');assert.equal(ready.title,'Recovered file ready');assert.match(ready.detail,/Saved without another model request/);
  assert.equal(ready.result.links[0].href,'/api/hud/tools/recovered-file/'+recovery.id+'/'+recovery.sha256);
  assert.equal(ready.result.links[1].href,'/api/hud/tools/recovered-preview/'+recovery.id+'/'+recovery.sha256);
@@ -1851,4 +1852,14 @@ test('a restored Walter reading keeps the original and refreshes exactly one aut
  message.isConnected=false;mounted.card['rovor-continuity-open']();assert.equal(calls.length,2);assert.equal(handlers.size,0,'no document listeners accumulate across restored threads');
  assert.match(src,/latestContinuity=reviewHost\?history\.findLast/);
  assert.match(src,/stored\.append\(el\('summary',\{textContent:'Earlier status reading'\}\),inner\)/);
+});
+
+test('Ask ROVOR opens the verified combined service catalog directly without inference',async()=>{
+ const now=Date.now(),id='a8c81b20-2dd6-4cf6-a839-881339d22901',sha='b'.repeat(64),catalogId='service-catalog-v1-'+sha.slice(0,32),href='/api/hud/projects/website-preview/'+id+'/'+catalogId+'/'+sha;
+ for(const q of ['Show me our service catalog','Download the ROVOR service catalogue','Walter, open the combined service catalog','Can you find the verified service catalog?'])assert.deepEqual(groundedIntent(q),{kind:'files',serviceCatalog:true},q);
+ assert.notEqual(groundedIntent('Create a service catalog')?.serviceCatalog,true);assert.notEqual(groundedIntent('Improve our service catalog')?.serviceCatalog,true);
+ const fixture={source:'private_d1_project_library',observed_at:now,project:{id,revision:2,stage:'active'},service_catalog:{id:catalogId,sha256:sha,href,revision:2,bytes:9967,source_count:4,source_refs:['branding','advertising','experience','renovation'].map((key,i)=>({key,sha256:String(i+1).repeat(64)}))}};
+ const calls=[],result=await privateReadTools.readGroundedWorkspace({kind:'files',serviceCatalog:true},async path=>{calls.push(path);return Response.json(fixture);},now);
+ assert.deepEqual(calls,['/api/hud/projects?id='+id]);assert.equal(result.unavailable,false);assert.deepEqual(result.links,[{label:'Open service catalog',href},{label:'Download editable service catalog',href:href+'?download=1'}]);
+ for(const bad of [{...fixture,service_catalog:{...fixture.service_catalog,href:'https://example.invalid/'+sha}},{...fixture,service_catalog:{...fixture.service_catalog,source_count:3}},{...fixture,service_catalog:{...fixture.service_catalog,revision:1}},{...fixture,observed_at:now-300001}]){const denied=await privateReadTools.readGroundedWorkspace({kind:'files',serviceCatalog:true},async()=>Response.json(bad),now);assert.equal(denied.unavailable,true);assert.deepEqual(denied.links,[]);}
 });
