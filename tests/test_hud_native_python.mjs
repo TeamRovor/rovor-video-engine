@@ -624,6 +624,29 @@ test('actual template quality gate rejects false model acceptance and queues bou
  assert.equal((await s.env.DB.prepare('SELECT '+supervisorDecisionSql("'"+parent+"'")+' AS result').first()).result,'quality_gate_rejected');
  assert.equal((await s.env.DB.prepare('SELECT 1 AS ok WHERE '+supervisorAdmissionSql("'"+job.id+"'",NOW+15)).first()).ok,1);
  assert.equal((await maintainSupervisorReviews(s.env,NOW+16)).state,'queue_busy');
+ const {maintainRecoveredTemplates,recoveredTemplateFile,projectRecoveredTemplates}=await import('../integrations/hud-cloud/recovered-templates.mjs');
+ assert.equal((await maintainRecoveredTemplates(s.env,NOW+17)).saved,false,'pending correction must not be duplicated');
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed',error_code='chat_upstream_failed',finished_at=? WHERE id=?").run(NOW+18,job.id);
+ s.db.prepare('UPDATE hud_cloud_workforce_control SET enabled=0 WHERE id=1').run();
+ assert.equal((await maintainRecoveredTemplates(s.env,NOW+19)).saved,false,'STOP blocks recovery');
+ s.db.prepare('UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1').run();
+ const recovered=await maintainRecoveredTemplates(s.env,NOW+20);assert.equal(recovered.saved,true);
+ assert.equal((await maintainRecoveredTemplates(s.env,NOW+21)).saved,false,'no second recovery');
+ const resultFiles=await projectRecoveredTemplates(s.env.DB,PROJECT);assert.equal(resultFiles.length,1);
+ const f2=await recoveredTemplateFile(s.env.DB,resultFiles[0].id,resultFiles[0].sha256);assert.equal(f2.status,200);
+ const text=await f2.text();assert.equal(supervisorQualityRule(id,text),null);assert.match(text,/check_id,asset_id,category/);
+ assert.equal(s.db.prepare('SELECT count(*) n FROM hud_hosted_workforce_usage').get().n,2);
+ assert.equal(s.db.prepare('SELECT output FROM hud_cloud_workforce_jobs WHERE id=?').get(w.id).output,decision);
+ const indexed=await listArtifacts(s.env.DB,new URLSearchParams({q:'Video export quality-control worksheet'}),NOW+22);assert.equal(indexed.status,200);assert.equal(indexed.body.items.length,1);assert.equal(indexed.body.items[0].artifact_type,'recovered_csv');
+ const projection=artifactPage(indexed.body,'Video export quality-control worksheet',NOW+22);assert.equal(projection.files[0].href,resultFiles[0].href);assert.equal(projection.files[0].status,'Validated recovered CSV');
+ const env={...s.env,HUD_READER_TOKEN:'r'.repeat(48),HUD_WRITER_TOKEN:'w'.repeat(48)},origin='https://rovor-hud-telemetry.rovordigital.workers.dev';
+ assert.equal((await handle(new Request(origin+resultFiles[0].href),env,NOW+22)).status,401);
+ const permitted=await handle(new Request(origin+resultFiles[0].href,{headers:{Cookie:'rovor_hud_reader='+'r'.repeat(48)}}),env,NOW+22);assert.equal(permitted.status,200);assert.equal(await permitted.text(),text);
+ assert.notEqual((await handle(new Request(origin+resultFiles[0].href+'?bad=1',{headers:{Cookie:'rovor_hud_reader='+'r'.repeat(48)}}),env,NOW+22)).status,200);
+ const packet=await projectDeliveryPacket(s.env.DB,PROJECT,1,NOW+22,false);assert.equal(packet.status,200);
+ const verified=verifyProjectPacket(Buffer.from(await packet.arrayBuffer()),{project:{id:PROJECT,revision:1},assignments:[],python_files:[],recovered_files:resultFiles});assert.equal(verified.recovered_files,1);assert.equal(verified.employee_files,0);
+ const {RECOVERABLE_TASKS,recoveredTemplate}=await import('../integrations/hud-cloud/recovered-template-recipes.mjs');for(const task of RECOVERABLE_TASKS){const recipe=recoveredTemplate(task);assert(recipe&&supervisorQualityRule(task,recipe.text)===null);}
+
 });
 
 import {objectiveTeamPlan} from '../integrations/hud-cloud/objective-work.mjs';

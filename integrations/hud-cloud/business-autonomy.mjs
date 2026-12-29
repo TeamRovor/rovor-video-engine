@@ -2,6 +2,7 @@ import {events,backgroundEvents,HOSTED_PROVIDER_LIMITED} from './attempt-budget.
 import {prioritizeActions,reconcileProjectActions} from './project-actions.mjs';
 import {maintainObjectiveWork,objectiveTeamPlan} from './objective-work.mjs';
 import {maintainSupervisorReviews} from './supervisor.mjs';
+import {maintainRecoveredTemplates} from './recovered-templates.mjs';
 import {advanceWebsiteQuality,websiteQualityReviewIdsSql} from './website-copy-quality.mjs';
 // Broad normal-key "keep working" advances real private projects. Independent
 // bounded lanes share the same existing queue, standing scope, STOP and budget.
@@ -31,6 +32,7 @@ export async function maintainBusinessLanes(env,now=Date.now(),clock=null){
   ['website_quality',()=>advanceWebsiteQuality(db,now)],
   ['project_actions',()=>reconcileProjectActions(db,typeof clock==='function'?Math.max(now,clock()):now,validateClientFile)],
   ['supervisor_review',()=>maintainSupervisorReviews(env,typeof clock==='function'?Math.max(now,clock()):now)],
+  ['template_recovery',()=>maintainRecoveredTemplates(env,typeof clock==='function'?Math.max(now,clock()):now)],
   ['objective_replenishment',()=>maintainObjectiveWork(env,typeof clock==='function'?Math.max(now,clock()):now,HOSTED_BACKGROUND_DAILY,fetch,clock)]
  ];
  const ordered=await prioritizeActions(db,stages).catch(()=>stages);
