@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
+import {projectCapacityLinksSql,archivedObjectiveLinkSql} from '../integrations/hud-cloud/project-link-capacity.mjs';
 import {projectDeliveryPacket} from '../integrations/hud-cloud/project-delivery-packet.mjs';
 import {prepareProjectZip} from '../dashboard/command-center/native-v8-9/chat-autonomy.mjs';
 const project='a8c81b20-2dd6-4cf6-a839-881339d22901',other='a8c81b20-2dd6-4cf6-a839-881339d22911';
@@ -87,6 +88,27 @@ test('archived failed objective links do not crowd out existing verified project
  const r=await projectDeliveryPacket(f.db,project,1,now,true);assert.equal(r.status,200);
  const m=members(Buffer.from(await r.arrayBuffer()));assert.deepEqual(m.get('employee/gc-delivery.txt'),output);
  assert(m.has('employee/gc-draft.txt'));assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_project_assignment_links').get().n,19);
+});
+test('Walter does not exhaust project capacity on definitively failed supervisor and other noncanonical assignments',async()=>{
+ const f=fixture(),d=f.sqlite,count=()=>Object.values(d.prepare(projectCapacityLinksSql).get(project))[0],initial=count();
+ const put=d.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,error_code) VALUES(?,?,'Saul','plan','past','past',?,'v2',?,?,?,?,?)");
+ for(let i=0;i<15;i++){
+  const id='gc-correction-fixture-'+i,reason=['invalid_receipt','chat_upstream_failed'][i%2];
+  put.run(id,'correction-fixture-'+i,'a'.repeat(40),now-3000,now-2000,now-1000,'failed',reason);
+  d.prepare('INSERT INTO hud_project_assignment_links VALUES(?,?,?)').run(project,id,now-3000);
+ }
+ assert.equal(count(),initial,'settled noncanonical failures never consume live slots');
+ const add=(id,state,reason)=>{put.run(id,id,'a'.repeat(40),now-3000,now-2000,now-1000,state,reason);d.prepare('INSERT INTO hud_project_assignment_links VALUES(?,?,?)').run(project,id,now-3000);};
+ add('gc-unknown-fixture','failed','unclassified_failure');
+ add('gc-rate-limited-fixture','failed','chat_rate_limited');
+ add('gc-uncertain-fixture','uncertain','sandbox_attempt_unconfirmed');
+ add('gc-receipted-fixture','failed','invalid_receipt');
+ d.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,0)').run('gc-receipted-fixture','e'.repeat(64),'groq','groq/free-model','free-model',20,45,now-1000,'receipt-fixture');
+ assert.equal(count(),initial+4,'retryable, uncertain, unclassified or receipted failed work stays reserved');
+ const archived=d.prepare('SELECT COUNT(*) n FROM hud_project_assignment_links l WHERE l.project_id=? AND '+archivedObjectiveLinkSql('l')).get(project).n;
+ assert(archived>=15);assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_project_assignment_links').get().n,23,'retain every historical project link');
+ const packet=await projectDeliveryPacket(f.db,project,1,now,true);assert.equal(packet.status,200);
+ assert.deepEqual(members(Buffer.from(await packet.arrayBuffer())).get('employee/gc-delivery.txt'),output);
 });
 test('unrelated project cannot collect ROVOR outputs, archives or owner documents and stale revision is rejected',async()=>{
  const f=fixture(),r=await projectDeliveryPacket(f.db,other,1,now),m=members(Buffer.from(await r.arrayBuffer()));
