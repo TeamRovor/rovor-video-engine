@@ -142,7 +142,7 @@ test('direct generated project file card opens verified Social & content HTML an
  view.load([],null,[],{job_id:id,sha256:digest,href});
  assert.equal(view.box.hidden,false);
  const card=view.box.children[1].children[0],actions=card.children.at(-1).children;
- assert.equal(card.children[0].text,'Social & content service page');assert.equal(actions[0].href,href);
+ assert.equal(card.children[0].children[1].children[0].text,'Social & content service page');assert.equal(actions[0].href,href);
  assert.equal(actions[0].target,'_blank');assert.equal(actions[1].href,href);assert.equal(actions[1].download,'rovor-social-content.html');
 });
 
@@ -175,10 +175,10 @@ test('project card shows an actual review reason without treating it as publicat
  view.load([],null,[],ref);
  let card=view.box.children[1].children[0];
  assert(card.children.some(x=>x.text==='Independent copy review: accepted (not publication approval)'));
- assert(card.children.some(x=>x.text==='The offer is clear.'));
+ assert(!card.children.some(x=>x.text==='The offer is clear.'));const review=card.children.find(x=>x.tag==='details');assert.equal(review.children[0].text,'Internal review details');assert.equal(review.children[1].text,'The offer is clear.');
  ref.independent_review.verified=false;view.load([],null,[],ref);card=view.box.children[1].children[0];
  assert(card.children.some(x=>x.text==='Independent copy review not verified'));
- assert(!card.children.some(x=>x.text==='The offer is clear.'));
+ assert(!card.children.some(x=>x.text==='The offer is clear.'));assert(!card.children.some(x=>x.tag==='details'));
 });
 
 test('original portfolio accepts just the fixed four studies and renders inert image-only editable HTML',async()=>{

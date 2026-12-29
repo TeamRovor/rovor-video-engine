@@ -912,4 +912,48 @@ test('definitively failed delivery page becomes an exact private responsive prev
  const packet=await projectDeliveryPacket(s.env.DB,project,1,at+5,false);assert.equal(packet.status,200);
  assert.equal(verifyProjectPacket(Buffer.from(await packet.arrayBuffer()),{project:{id:project,revision:1},assignments:[],python_files:[],recovered_files:[row]}).recovered_files,1);
  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage').get().n,0);
+ const {reconcileProjectActions,readProjectActions}=await import('../integrations/hud-cloud/project-actions.mjs');
+ const {creativeProjectEvidence}=await import('../integrations/hud-cloud/creative-project-evidence.mjs');
+ const evidence=await creativeProjectEvidence(s.env.DB,{id:project,revision:1,stage:'active'},at+6);
+ assert.deepEqual(evidence.map(x=>x.state),['blocked','blocked','blocked'],'one saved page must not imply other milestones complete');
+ await reconcileProjectActions(s.env.DB,at+7,async()=>false);
+ const actions=await readProjectActions(s.env.DB,project,1);assert.equal(actions.length,3);assert(actions.every(a=>a.state==='blocked'));
+ const {readProjects}=await import('../integrations/hud-cloud/project-library.mjs');const listed=await readProjects(s.env.DB,new URLSearchParams(),at+8);assert.equal(listed.status,200);assert.equal(listed.body.creative_progress.project_id,project);assert.equal(listed.body.creative_progress.actions.length,3);assert(listed.body.creative_progress.actions.every(a=>Object.keys(a).sort().join(',')==='action,state'));
+ const {projectIndex}=await import('../dashboard/command-center/native-v8-9/operator-workspace.mjs');assert.equal(projectIndex(listed.body,at+8).creative_progress.revision,1);assert.equal(projectIndex({...listed.body,creative_progress:{...listed.body.creative_progress,revision:2}},at+8).creative_progress,undefined);
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_project_revisions WHERE id=?').get(project).n,1,'automated checks do not mutate the owner plan');
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage').get().n,0,'proof projection does not consume inference');
+});
+
+test('creative milestone evidence distinguishes saved planning and animation files from independent delivery review',async()=>{
+ const {creativeProgressFromEvidence}=await import('../integrations/hud-cloud/creative-project-evidence.mjs');
+ const source=sha=>({sha:sha.repeat(64),reviewed:true});
+ const proof={scope:source('a'),decision:source('b'),revision:source('c'),campaign:{...source('d'),reviewed:false},page:{...source('e'),reviewed:false},chart:source('f'),roundtrip:{...source('1'),reviewed:false},composite:source('2'),motion:source('3')};
+ const partial=creativeProgressFromEvidence(proof);assert.deepEqual(partial.map(x=>x.state),['verified','verified','blocked']);assert.equal(partial[0].sha,proof.page.sha);assert.equal(partial[1].sha,proof.composite.sha);assert.match(partial[1].next,/Moho rendering is not confirmed/);
+ assert.equal(creativeProgressFromEvidence({...proof,inspection:{...source('4'),reviewed:false}})[2].state,'waiting_for_review');
+ assert.equal(creativeProgressFromEvidence({...proof,inspection:source('4')})[2].state,'verified');assert.equal(creativeProgressFromEvidence({...proof,inspection:{...source('4'),reviewed:false,validatedTemplate:true}})[2].state,'verified');
+ assert.equal(creativeProgressFromEvidence({...proof,page:{sha:'bad'}})[0].state,'blocked');
+});
+
+test('exact failed approved creative acceptance checklist recovers a validated blank editable CSV, not an approval',async()=>{
+ const s=artifactObjectiveFixture(),taskId='rovor-creative-delivery-inspection-20261228',project='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1';
+ const task=JSON.parse(readFileSync(new URL('../coordination/tasks.json',import.meta.url),'utf8')).tasks.find(t=>t.id===taskId);
+ const routing=JSON.parse(readFileSync(new URL('../coordination/work-routing.json',import.meta.url),'utf8')).tasks[taskId];
+ s.tasks.tasks.splice(0,1,{...task,updated_at:new Date(NOW-10).toISOString()});s.routing.tasks[taskId]=routing;
+ s.db.prepare("INSERT INTO hud_project_revisions(id,revision,request_id,title,objective,next_action,priority,stage,milestones,updated_at) VALUES(?,1,?,'Creative Production','Develop content','','high','active','[]',?)").run(project,project,NOW);
+ assert.equal((await maintainObjectiveWork(s.env,NOW,24,s.send)).queued,true);
+ const job=s.db.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE task_id=?').get(taskId);assert(job);const at=job.created_at+100;
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed',error_code='invalid_receipt',finished_at=? WHERE id=?").run(at+1,job.id);
+ const {maintainRecoveredTemplates,projectRecoveredTemplates,recoveredTemplateFile}=await import('../integrations/hud-cloud/recovered-templates.mjs');
+ assert.equal((await maintainRecoveredTemplates(s.env,at+2)).saved,true);assert.equal((await maintainRecoveredTemplates(s.env,at+3)).saved,false);
+ const [row]=await projectRecoveredTemplates(s.env.DB,project);assert.equal(row.title,'Creative delivery acceptance checklist');
+ const response=await recoveredTemplateFile(s.env.DB,row.id,row.sha256);assert.equal(response.status,200);const contents=await response.text();
+ const lines=contents.split('\r\n').filter(Boolean);assert.equal(lines[0],'check_id,deliverable_type,check,expected_from_approved_brief,evidence,outcome,reviewer');
+ assert.equal(lines.length,13);assert(lines.slice(1).every(l=>l.endsWith(',,,,')),'actual specs, evidence, outcomes and reviewers must be blank');
+ assert.equal(H(contents),row.sha256);assert.equal(s.db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(job.id).state,'failed');
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage').get().n,0);
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_supervisor_reviews').get().n,0);
+ const {creativeProjectEvidence,validateCreativeAcceptanceChecklist}=await import('../integrations/hud-cloud/creative-project-evidence.mjs');
+ assert(validateCreativeAcceptanceChecklist(contents));assert(!validateCreativeAcceptanceChecklist(contents.replace(',,,,'+'\r\n',',,,ACCEPT,'+'\r\n')));assert(!validateCreativeAcceptanceChecklist(contents.replace('Confirm source artwork, footage, fonts, audio and model rights from documented approvals.','Check the file.')));
+ const progress=await creativeProjectEvidence(s.env.DB,{id:project,revision:1,stage:'active'},at+4);
+ assert.equal(progress[2].state,'waiting_for_review');assert.equal(progress[2].sha,row.sha256);
 });

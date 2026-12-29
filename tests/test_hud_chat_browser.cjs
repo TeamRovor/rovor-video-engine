@@ -288,9 +288,9 @@ async function main(){
         fixtureProjects.set(b.id,[p,...prev]);return respond(res,{source,project:p,assignments:fixtureAssignmentLinks.get(b.id)||[],knowledge:fixtureKnowledge.get(b.id)||[],duplicate:false},201);
       }
       if(id){const rows=fixtureProjects.get(id);if(!rows)return respond(res,{error:'project_not_found'},404);
-       return respond(res,{source,observed_at:Date.now(),project:rows[0],history:rows.map(({revision,stage,updated_at})=>({revision,stage,updated_at})),assignments:fixtureAssignmentLinks.get(id)||[],knowledge:fixtureKnowledge.get(id)||[],terminal_files:[{id:'a'.repeat(32),sha256:'b'.repeat(64),operation:'brand_asset_kit',bytes:3622,saved_at:Date.now(),href:'/api/hud/tools/terminal-file/'+'a'.repeat(32)+'/'+'b'.repeat(64),preview:'/api/hud/tools/terminal-preview/'+'a'.repeat(32)+'/'+'b'.repeat(64)}]});}
+       return respond(res,{source,observed_at:Date.now(),project:rows[0],history:rows.map(({revision,stage,updated_at})=>({revision,stage,updated_at})),assignments:fixtureAssignmentLinks.get(id)||[],knowledge:fixtureKnowledge.get(id)||[],terminal_files:[{id:'a'.repeat(32),sha256:'b'.repeat(64),operation:'brand_asset_kit',bytes:3622,saved_at:Date.now(),href:'/api/hud/tools/terminal-file/'+'a'.repeat(32)+'/'+'b'.repeat(64),preview:'/api/hud/tools/terminal-preview/'+'a'.repeat(32)+'/'+'b'.repeat(64)}],...(id==='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1'?{actions:[{action:'creative-templates',objective:'Creative planning files',employee:'Walter',state:'verified',next_action:'Planning files are ready to edit.',artifact_sha256:'b'.repeat(64),checked_at:Date.now()},{action:'creative-animation',objective:'Animation handoff',employee:'Walter',state:'verified',next_action:'Studio handoff assets saved.',artifact_sha256:'c'.repeat(64),checked_at:Date.now()},{action:'creative-commercial',objective:'Delivery readiness',employee:'Walter',state:'blocked',next_action:'Delivery acceptance checklist still needs independent verification.',artifact_sha256:null,checked_at:Date.now()}],recovered_files:[{id:'1'.repeat(32),sha256:'2'.repeat(64),bytes:6251,title:'Creative delivery status page',artifact_type:'html',href:'/api/hud/tools/recovered-file/'+'1'.repeat(32)+'/'+'2'.repeat(64)}]}:{})});}
       const current=[...fixtureProjects.values()].map(rows=>rows[0]),dates=current.flatMap(p=>p.stage==='closed'?[]:p.milestones.flatMap((m,index)=>m.done||!m.due_date?[]:[{project_id:p.id,revision:p.revision,index,title:m.title,due_date:m.due_date}])).sort((a,b)=>a.due_date.localeCompare(b.due_date)||a.project_id.localeCompare(b.project_id)||a.index-b.index);
-      return respond(res,{source,observed_at:Date.now(),capacity:100,deadline_agenda:{total:dates.length,items:dates.slice(0,8)},items:current.map(({id,revision,title,priority,stage,updated_at,milestones_total,milestones_done})=>({id,revision,title,priority,stage,updated_at,milestones_total,milestones_done}))});
+      return respond(res,{source,observed_at:Date.now(),capacity:100,...(fixtureProjects.has('7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1')?{creative_progress:{project_id:'7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1',revision:1,actions:[{action:'creative-templates',state:'verified'},{action:'creative-animation',state:'verified'},{action:'creative-commercial',state:'blocked'}]}}:{}),deadline_agenda:{total:dates.length,items:dates.slice(0,8)},items:current.map(({id,revision,title,priority,stage,updated_at,milestones_total,milestones_done})=>({id,revision,title,priority,stage,updated_at,milestones_total,milestones_done}))});
     }
     if(route==='/api/hud/workforce/artifacts'){
       const params=new URL(req.url,'http://127.0.0.1').searchParams,q=(params.get('q')||'').trim(),cursor=params.get('before_id'),view=params.get('view');
@@ -1526,7 +1526,7 @@ async function main(){
     await evaluate('const a=document.querySelector("[aria-label=\'Choose saved deliverable\']");a.selectedIndex=1;a.dispatchEvent(new Event("change",{bubbles:true}));const stage=document.querySelector("[aria-label=Stage]");stage.value="review";document.querySelector("[aria-label=\'Milestone done\']").checked=true;document.querySelector(".rw-project-form").requestSubmit();return true');
     await waitFor(()=>evaluate('return document.querySelector(".rw-project-editor h3").textContent.includes("revision 2")&&!document.querySelector(".rw-project-editor").inert&&document.querySelector(".rw-project-editor").textContent.includes("Saved revision 2.")'),'second revision');
     await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("ai");window.ROVOR_OPERATOR_WORKSPACE.navigate("projects");return true');
-    await waitFor(()=>evaluate('return [...document.querySelectorAll(".rw-project-row")].some(x=>x.textContent.includes('+JSON.stringify(fixtureTitle)+')&&x.textContent.includes("1/1 milestones"))'),'project revision readback');
+    await waitFor(()=>evaluate('return [...document.querySelectorAll(".rw-project-row")].some(x=>x.textContent.includes('+JSON.stringify(fixtureTitle)+')&&x.textContent.includes("Plan complete"))'),'project revision readback');
     assert(await evaluate('return ![...document.querySelectorAll(".rw-project-agenda-row")].some(x=>x.textContent.includes('+JSON.stringify(fixtureTitle)+'))'),'completed milestone leaves agenda');
 
     await evaluate('[...document.querySelectorAll(".rw-project-row")].find(x=>x.textContent.includes('+JSON.stringify(fixtureTitle)+')).click();return true');
@@ -2360,6 +2360,21 @@ async function main(){
     assert.equal(layout.width,width);assert(layout.scroll<=width,'no horizontal overflow in actual delivery page');assert(layout.fields>=12,'actual editable project fields');assert.equal(layout.resources,0,'no external resources');
     assert(await evaluate('const x=document.querySelector("[contenteditable=true]");x.focus();return x===document.activeElement&&x.textContent==="Pending"'));
   }
+
+
+  // A project with saved files but unchecked owner milestones must show the
+  // verified work and internal checks, never a misleading raw zero or digest.
+  const creativeId='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1';
+  fixtureProjects.set(creativeId,[{id:creativeId,title:'Creative Production Operations',objective:'Create verified production handoffs',next_action:'Check delivery readiness',artifact:null,revision:1,stage:'active',priority:'high',updated_at:Date.now()-1000,milestones:[{title:'Planning',done:false},{title:'Animation',done:false},{title:'Delivery readiness',done:false}],milestones_total:3,milestones_done:0}]);
+  await cmd('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+  await cmd('Page.navigate',{url:origin+'/?workspaceFixture=1#workspace=projects'});
+  await waitFor(()=>evaluate('return !!document.querySelector(".rw-project-row[data-project-id=\\"'+creativeId+'\\"]")'),'creative project row rendered');
+  const rowText=await evaluate('return document.querySelector(".rw-project-row[data-project-id=\\"'+creativeId+'\\"]").textContent');
+  assert.match(rowText,/Planning files ready/);assert.match(rowText,/Animation handoff ready/);assert(!rowText.includes('0/3'));
+  await evaluate('document.querySelector(".rw-project-row[data-project-id=\\"'+creativeId+'\\"]").click();return true');
+  await waitFor(()=>evaluate('return [...document.querySelectorAll(".rw-project-file-head")].some(n=>n.textContent.includes("Creative delivery status page"))'),'actual visual project files rendered');
+  const visible=await evaluate('return {text:document.querySelector(".rw-project-editor").innerText,icons:document.querySelectorAll(".rw-project-editor .rw-project-file-head svg").length,archive:document.querySelector(".rw-project-original a")?.getAttribute("href")}');
+  assert(visible.icons>=4);assert.match(visible.text,/Saved project files/);assert.match(visible.text,/Studio media and source files/);assert.match(visible.text,/Verified project progress/);assert.match(visible.text,/Needs internal work/);assert.doesNotMatch(visible.text,/File SHA-256|private verified archive|Original receipt ZIP|6,251 B/);assert(visible.archive.startsWith('/api/hud/tools/terminal-file/'));
 
   console.log('PASS Ask ROVOR responsive Chromium: iPhone, iPad portrait/landscape, Mac/Windows desktop.');
   console.log('PASS model discovery, nine historical provider slots, keyboard-safe font sizing, receipts and history.');
