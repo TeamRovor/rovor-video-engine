@@ -20,6 +20,7 @@ import {conceptIndex,generateConcept,conceptFile} from './concept-image.mjs';
 import {observeArtworkTick,artworkIndex,queueManualArtwork,manualArtworkStatus} from './artwork-lane.mjs';
 import {readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,projectHandoff,projectReportQuery,readProjectRevision,ensureRovorProjectFromVerifiedWork,ensureClientOperationsFromVerifiedWork} from './project-library.mjs';
 import {projectDeliveryPacket} from './project-delivery-packet.mjs';
+import {clientQuoteTemplateFile,CLIENT_QUOTE_PROJECT} from './client-quote-workbook.mjs';
 import {listArtifacts} from './artifact-library.mjs';
 import {recoveredTemplateFile} from './recovered-templates.mjs';
 import {failedArtifactRecoveryFile} from './failed-artifact-recovery.mjs';
@@ -1934,6 +1935,13 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
       if(request.headers.get('Origin')!==url.origin)return response(403,{error:'browser_access_required'});
       let body;try{body=await boundedJSON(request);}catch{return response(400,{error:'invalid_project_knowledge'});}
       const result=['remember_memory','forget_memory'].includes(body?.action)?await changeProjectModelMemory(env.DB,body,now):await changeProjectKnowledge(env.DB,body,now);return response(result.status,result.body);
+    }
+    if(url.pathname==='/api/hud/projects/client-quote-template'){
+      if(request.method!=='GET'||url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev')return response(405,{error:'native_project_template_only'});
+      const p=url.searchParams,id=p.get('id'),revision=p.get('revision');
+      if([...p.keys()].length!==2||id!==CLIENT_QUOTE_PROJECT||!/^\d{1,5}$/.test(revision||''))return response(400,{error:'invalid_project_template_reference'});
+      const file=await clientQuoteTemplateFile(env.DB,id,Number(revision));
+      return file||response(409,{error:'project_template_not_verified'});
     }
     if(url.pathname==='/api/hud/projects/delivery-packet'){
       if(request.method!=='GET'||url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev')return response(405,{error:'native_project_packet_only'});
