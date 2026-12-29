@@ -1,4 +1,4 @@
-import {renderOwnerExecutionStep} from './chat-autonomy.mjs';
+import {renderOwnerExecutionStep,mountPremiumChatStyle} from './chat-autonomy.mjs';
 import {mountProjectTerminalFiles,projectZipIntent,bindMotionPreview,projectProgress,projectListLabel,mountProjectLayout,focusProjectHeading,markProjectSelection} from './project-terminal-files.mjs';
 /** Native private operator workspace. No secondary scheduler, inference trigger,
  *  credentials, arbitrary destinations, or simulated status. Existing private
@@ -420,7 +420,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   intervalMs=60000}={}){
  if(!host?.ownerDocument||![readHostedUsage,readWorkforce,openAsk,openNative,getEngineering].every(fn=>typeof fn==='function'))
   throw Error('workspace requires authenticated host adapters');
- const doc=host.ownerDocument,win=doc.defaultView;
+ const doc=host.ownerDocument,win=doc.defaultView;mountPremiumChatStyle(doc);
  const root=make(doc,'div','rw');root.dataset.rwView='overview';root.classList.add('rd-desktop');
  const sidebar=make(doc,'aside','rw-sidebar'),brand=make(doc,'div','rw-brand');
  brand.append(make(doc,'span','rw-mark'),make(doc,'div','rw-brand-text','ROVOR DIGITAL'));brand.lastChild.append(make(doc,'small','','Business operating system'));
