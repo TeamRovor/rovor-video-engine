@@ -1,3 +1,4 @@
+import {serviceCoverageLabels} from './service-coverage-opportunities.mjs';
 import {clientMediaWorkbookFile} from './client-media-workbook.mjs';
 import {VISION_BODY_MAX} from './hosted-chat-vision.mjs';
 import {EMPLOYEE_GATEWAY,employeeGateway} from './employee-portal-gateway.mjs';
@@ -721,6 +722,49 @@ export function staticWebsiteNavigation(markup,url,complete){
  return {source:'sampled_html_navigation',coverage:complete?'complete':'prefix',paths:combined.slice(0,12),more:combined.length>12,fragment_refs:fragmentRefs,relative_suppressed:baseSeen};
 }
 
+// Only the actual public inquiry select authorizes service discovery. Never
+// persist raw option text/attributes, hidden templates, or truncated evidence.
+export function staticServiceCategories(markup,complete){
+ if(!complete)return [];
+ const tags=/<\/?([a-z][a-z0-9:-]*)(?=[\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>/gi;
+ const decode=x=>String(x||'').replace(/&(?:amp|#38|#x26);/gi,'&').trim();
+ const keys=new Set();let depth=0,selected=false,seen=0,closed=false,option=null;
+ for(let tag;(tag=tags.exec(markup));){
+  const name=tag[1].toLowerCase(),closing=tag[0].startsWith('</');
+  if(name==='template'){depth=closing?Math.max(0,depth-1):depth+1;continue;}
+  if(!closing&&['title','textarea','noscript','iframe','xmp','script','style','noembed','noframes'].includes(name)){
+   const end=new RegExp('</'+name+'\\s*>','ig');end.lastIndex=tags.lastIndex;const match=end.exec(markup);
+   if(!match)break;tags.lastIndex=end.lastIndex;continue;
+  }
+  if(depth)continue;
+  if(name==='select'){
+   if(closing&&selected){if(option)return [];selected=false;closed=true;continue;}
+   if(!closing){
+    if(selected)return [];
+    const a=webAttributes(tag[0],tag[1]);if(a?.get('id')==='interest'&&a.get('name')==='interest'){if(++seen!==1||a.has('disabled'))return [];selected=true;closed=false;}
+   }
+   continue;
+  }
+  if(!selected)continue;
+  if(name==='optgroup')return []; // No ambiguous disabled-group semantics.
+  if(name==='option'&&!closing){
+   if(option)return [];const a=webAttributes(tag[0],tag[1]);if(!a)return [];
+   option={start:tags.lastIndex,value:a.get('value'),disabled:a.has('disabled')};continue;
+  }
+  if(name==='option'&&closing){
+   if(!option)return [];
+   const text=markup.slice(option.start,tag.index);
+   if(!option.disabled&&!/[<>]/.test(text)){
+    const label=decode(text),value=option.value===undefined?label:decode(option.value);
+    const service=serviceCoverageLabels.find(s=>s.label===label&&s.label===value);
+    if(service){if(keys.has(service.key))return [];keys.add(service.key);}
+   }
+   option=null;
+  }
+ }
+ return seen===1&&closed&&!selected?[...keys].sort():[];
+}
+
 /** Read the fixed public home, without transmitting company secrets or running HTML.
  *  Metadata is observable HTML evidence only, not a rendered-browser QA verdict. */
 export async function inspectPublicWebsite(send=fetch,now=Date.now(),path=null,home=WEBSITE_TOOL_URL){
@@ -728,7 +772,7 @@ export async function inspectPublicWebsite(send=fetch,now=Date.now(),path=null,h
  const requested=path===null?WEBSITE_TOOL_URL:new URL(home).origin+path;
  let url=new URL(requested);
  const base={source:'rovor_public_website_tool',tool:path===null?'website.inspect_home':'website.inspect_page',requested_url:requested,
-  ...(path===null?{}:{path}),observed_at:now};
+  ...(path===null?{service_inventory_version:1}:{path}),observed_at:now};
  const finish=(fields)=>({...base,final_url:url.href,...fields});
  try{
   for(let i=0;i<2;i++){
@@ -774,7 +818,7 @@ export async function inspectPublicWebsite(send=fetch,now=Date.now(),path=null,h
    const metadata={title:title||null,head_complete:headComplete,description_tag:meta('description'),viewport_tag:meta('viewport'),
     canonical_tag:observed(/<link\b[^>]*\brel\s*=\s*["']?canonical(?:["'\s/>])/i.test(metaSource)),
     static_accessibility:kind==='text/html'?staticWebsiteAccessibility(html):{language:'unobserved',viewport_zoom:'unobserved'},
-    ...(kind==='text/html'&&path===null?{navigation:staticWebsiteNavigation(html,url.href,complete)}:{})};
+    ...(kind==='text/html'&&path===null?{navigation:staticWebsiteNavigation(html,url.href,complete),service_categories:staticServiceCategories(html,complete)}:{})};
    if(!complete)return finish({state:'inspected_prefix',http_status:r.status,sample_bytes:size,sample_sha256:digest,...metadata});
    return finish({state:'inspected',http_status:r.status,bytes:size,sha256:digest,...metadata,
     anchor_elements:(html.match(/<a(?:\s|>)/gi)||[]).length});
@@ -827,11 +871,13 @@ async function websiteWorkerAllowed(db,now){
 async function websiteMaintenanceStatus(db,now){
  const gate=await websiteMaintenanceGate(db,now);
  if(gate.state!=='active')return {state:gate.state,next_eligible_at:null};
- const row=await db.prepare(`SELECT started_at FROM hud_website_tool_receipts WHERE ${HOME_RECEIPT_FILTER} ORDER BY started_at DESC LIMIT 1`).first();
- const next=row?row.started_at+WEBSITE_MAINTENANCE_INTERVAL:now;
+ const row=await db.prepare(`SELECT started_at,finished_at,report FROM hud_website_tool_receipts WHERE ${HOME_RECEIPT_FILTER} ORDER BY started_at DESC LIMIT 1`).first();
+ let interval=WEBSITE_MAINTENANCE_INTERVAL;
+ try{const previous=JSON.parse(row?.report||'null');if(row?.finished_at&&previous?.source==='rovor_public_website_tool'&&previous.state==='inspected'&&previous.service_inventory_version!==1)interval=WEBSITE_TOOL_INTERVAL;}catch{}
+ const next=row?row.started_at+interval:now;
  if(!Number.isSafeInteger(next)||next<1)return {state:'unavailable',next_eligible_at:null};
  if(next>=gate.expires_at)return {state:'ends_before_next',next_eligible_at:null};
- return {state:next<=now?'due':'waiting',next_eligible_at:next};
+ return {state:next<=now?'due':'waiting',next_eligible_at:next,...(interval!==WEBSITE_MAINTENANCE_INTERVAL?{inventory_upgrade:true}:{})};
 }
 async function websiteInspectionWithSchedule(db,now,result=null){
  return {...(result??await latestWebsiteInspection(db,now)),maintenance:await websiteMaintenanceStatus(db,now)};
@@ -863,7 +909,7 @@ export async function scheduledWebsiteInspection(env,now=Date.now(),send=fetch){
  const maintenance=await websiteMaintenanceStatus(env.DB,now);
  if(['paused','inactive','expired','unavailable'].includes(maintenance.state))return {state:'not_authorized'};
  if(maintenance.state!=='due')return {state:'not_due'};
- const result=await runWebsiteInspection(env.DB,'worker',now,send,WEBSITE_MAINTENANCE_INTERVAL);
+ const result=await runWebsiteInspection(env.DB,'worker',now,send,maintenance.inventory_upgrade?WEBSITE_TOOL_INTERVAL:WEBSITE_MAINTENANCE_INTERVAL);
  return {state:result.reused?'reused':'recorded',receipt:result.receipt??null};
 }
 
