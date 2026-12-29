@@ -942,3 +942,8 @@ body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] #rvc-log .rvc-bot .
 
 /* A one-pixel touch floor avoids fractional rendering below the 44px desktop accessibility target. */
 @media(min-width:881px){.rd-desktop.rw[data-rw-view=overview] :is(.rw-button,.rw-link,.rw-review-mini,.rw-home-mark,.rw-find,.rw-app-finder,.rw-ask){min-height:45px}}
+
+/* A compact owner choice; drafts remain available without dominating Files. */
+.rw-file-filter{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:0 0 8px}
+.rw-file-filter .rw-button{min-height:44px;white-space:normal}
+.rw-file-filter .rw-button[aria-pressed="true"]{border-color:#9bd7f4;background:#21435a;color:#f4fbff}
