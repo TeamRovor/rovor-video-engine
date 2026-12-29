@@ -1,7 +1,7 @@
 import {HOSTED_BACKGROUND_DAILY,HOSTED_PRIORITY_DAILY} from './attempt-budget.mjs';
 // Exact existing employee receipt -> one separately authorized execution
 // lease -> verified private editable bytes. Never a second model turn.
-import {PYTHON_SANDBOX_FORMAT,PYTHON_IMAGE,PYTHON_KINDS,nativePythonPrompt,parseNativePythonPrompt,parseNativePythonReceipt,pythonBrief,nativeOwnerTitle,nativeOwnerTitleSql,repairRejectedArtifactSource,nativeCorrectionLabel,BUSINESS_LANDING_ID,BUSINESS_LANDING_JOB,BUSINESS_LANDING_PROJECT} from './native-python-tools.mjs';
+import {PYTHON_SANDBOX_FORMAT,PYTHON_IMAGE,PYTHON_KINDS,nativePythonPrompt,parseNativePythonPrompt,parseNativePythonReceipt,pythonBrief,nativeOwnerTitle,nativeOwnerTitleSql,repairRejectedArtifactSource,nativeCorrectionLabel,BUSINESS_LANDING_ID,BUSINESS_LANDING_JOB,BUSINESS_LANDING_PROJECT,activeNativeRequestsSql} from './native-python-tools.mjs';
 import {projectCapacityLinksSql} from './project-link-capacity.mjs';
 import {nativeSupervisorAdmissionSql,supervisorCorrectionJobSql,ownerArtifactRejectedSql} from './supervisor-policy.mjs';
 const ID=/^[a-f0-9]{32}$/,HASH=/^[a-f0-9]{64}$/,UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,DAY=86400000,MAX=22000,CAP=512;
@@ -87,7 +87,7 @@ async function enqueueNativePython(env,b,now,background){
    FROM hud_cloud_workforce_series z WHERE z.id=1 AND z.active=1 AND z.expires_at>? AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
    AND EXISTS(SELECT 1 FROM hud_native_python_contact WHERE id=1 AND observed_at BETWEEN ? AND ?)
    AND NOT EXISTS(SELECT 1 FROM hud_native_python_requests n JOIN hud_cloud_workforce_jobs j ON j.id=n.job_id LEFT JOIN hud_native_python_effective_attempts a ON a.id=n.id WHERE n.expires_at>? AND (j.state IN ('queued','running','uncertain') OR j.state='needs_review' AND a.id IS NULL OR a.state='running' AND a.expires_at>?) ${background?'':`AND NOT ((${unstartedBusiness('j')} OR (${unstartedObjective('j')})) AND a.id IS NULL)`})
-   AND (SELECT COUNT(*) FROM hud_native_python_requests)<?
+   AND ${activeNativeRequestsSql(now)}<?
    AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<?
    ${projectSql} ${backgroundSql}`).bind(job,job,b.employee,background?'Create ROVOR Social & content landing-page draft':nativeOwnerTitle(b.artifact_type,b.brief),prompt,now,now,now-120000,now,now,now,background?CAP-1:CAP,now-DAY,now-DAY,background?BACKGROUND_DAILY:HOSTED_PRIORITY_DAILY,...(project?[project.id,project.revision,project.id]:[]),...backgroundArgs),
    db.prepare(`INSERT INTO hud_native_python_requests(id,job_id,artifact_type,employee,created_at,series_approved_at,expires_at,project_id,project_revision)

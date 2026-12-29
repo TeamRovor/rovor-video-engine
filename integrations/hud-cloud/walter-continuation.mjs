@@ -69,7 +69,7 @@ async function evidence(db,project,revision,candidates,verified){
  LEFT JOIN hud_supervisor_reviews sr ON sr.parent_job_id=oa.job_id
  LEFT JOIN hud_cloud_workforce_jobs w ON w.id=sr.reviewer_id
  WHERE oa.project_id=? AND oa.project_revision=? AND oa.task_id NOT LIKE '${PREFIX}%'
- ORDER BY oa.queued_at DESC LIMIT 24`).bind(project,revision).all();
+ ORDER BY accepted DESC,oa.queued_at DESC LIMIT 500`).bind(project,revision).all();
  const context=[],anchors=[];
  for(const r of results||[]){
   const c=candidates.find(v=>v.project===project&&v.job.id===r.job_id&&v.job.task_id===r.task_id&&v.revision===r.task_revision&&v.canonical_job_id===r.canonical_job_id&&v.job.prompt===r.prompt);

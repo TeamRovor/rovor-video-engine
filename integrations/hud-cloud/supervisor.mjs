@@ -1,5 +1,5 @@
 import {attemptCount,HOSTED_BACKGROUND_DAILY} from './attempt-budget.mjs';
-import {nativePythonPrompt,parseNativePythonPrompt,pythonBrief} from './native-python-tools.mjs';
+import {nativePythonPrompt,parseNativePythonPrompt,pythonBrief,activeNativeRequestsSql} from './native-python-tools.mjs';
 import {nativePythonFile,readNativePython} from './native-python.mjs';
 import {walterVerdict,walterReviewFormat} from './walter-review-format.mjs';
 import {publicBusinessReviewParent,publicBusinessReviewProjects,PUBLIC_INTAKE_JOB,PUBLIC_INTAKE_PROJECT,PUBLIC_INTAKE_CORRECTION,PUBLIC_INTAKE_CORRECTION_TASK,INTAKE_CORRECTION_PREFIX,parseIntakeCorrectionPrompt,intakeCorrectionParentSql,supervisorAdmissionSql,supervisorReviewProofSql,supervisorCorrectionJobSql,supervisorQualityFindingSql,supervisorRequiresCorrectionSql,NATIVE_REVIEW_ARTIFACT_BYTES,NATIVE_REVIEW_PROMPT_BYTES,PUBLIC_OBJECTIVE_REVIEW_ARTIFACT_BYTES,PUBLIC_OBJECTIVE_REVIEW_PROMPT_BYTES,WALTER_REVIEW_PREFIX} from './supervisor-policy.mjs';
@@ -99,7 +99,7 @@ async function queueCorrection(env,series,now){
   WHERE sr.series_approved_at=? AND sr.artifact_sha256 IS NOT NULL AND ${supervisorRequiresCorrectionSql('sr','w')} AND pr.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=pr.id)
   AND ${supervisorReviewProofSql('sr')}
   AND NOT EXISTS(SELECT 1 FROM hud_supervisor_corrections sc WHERE sc.reviewer_id=sr.reviewer_id OR sc.job_id=sr.parent_job_id)
-  AND (SELECT COUNT(*) FROM hud_native_python_requests)<511
+  AND ${activeNativeRequestsSql(now)}<511
   AND (${projectCapacityLinksSql.replace('l.project_id=?','l.project_id=sr.project_id')})<11
   ORDER BY sr.queued_at LIMIT 16`).bind(series.approved_at).all();
  // A single unusable older review must not starve the other exact candidates.

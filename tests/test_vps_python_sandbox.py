@@ -2,6 +2,7 @@ import importlib.util
 import pathlib
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 spec=importlib.util.spec_from_file_location("runner",ROOT/"integrations/hud-cloud/vps-sandbox/runner.py")
@@ -84,5 +85,49 @@ class SandboxTests(unittest.TestCase):
         self.assertEqual(receipt["changes"][0]["new_blob_sha"],worktree.blob(root.replace(f["before"],f["after"]).encode()))
         for files in ([{**f,"path":"website/public/employees/index.html"}],[{**f,"path":"business/notes.md"}],[f,{**f,"path":"business/notes.md"}],[f,{**f,"path":"website/public/_headers"}]):
             with self.assertRaises(ValueError):worktree.worktree({**payload,"files":files})
+
+    def test_prior_receipts_never_exhaust_future_execution_and_low_disk_denies_only_new_nonce(self):
+        with tempfile.TemporaryDirectory() as d:
+            calls=[]
+            def fake(image,job,code,runtime):
+                calls.append(job)
+                return b"day,task\n1,Plan\n",None
+            bot=runner.Broker(pathlib.Path(d)/"attempts.sqlite",IMAGE,d,fake)
+            code="print('day,task\\n1,Plan')";sha=runner.digest(code.encode())
+            for i in range(513):
+                bot.db.execute("INSERT INTO runs VALUES(?,?,?,?)",(format(i+1,"032x"),sha,"csv",'{"state":"failed"}'))
+            request={"format":runner.FORMAT,"op":"execute","job_id":"f"*32,"code":code,"code_sha256":sha,"artifact_type":"csv"}
+            with mock.patch.object(runner.shutil,"disk_usage",return_value=mock.Mock(free=2**30,total=10*2**30)):
+                first=bot.handle(request)
+                self.assertEqual(first["state"],"complete")
+            self.assertEqual(bot.db.execute("SELECT count(*) FROM runs").fetchone()[0],514)
+            with mock.patch.object(runner.shutil,"disk_usage",return_value=mock.Mock(free=10,total=10*2**30)):
+                self.assertEqual(bot.handle(request),first)
+                denial=bot.handle({**request,"job_id":"e"*32})
+                self.assertEqual(denial["error"],"sandbox_storage_cap")
+                self.assertEqual(len(calls),1)
+                self.assertEqual(bot.db.execute("SELECT count(*) FROM runs").fetchone()[0],514)
+            bot.db.close()
+
+    def test_worktree_history_does_not_exhaust_new_verification(self):
+        with tempfile.TemporaryDirectory() as d:
+            calls=[]
+            def fake(image,job,payload,runtime):
+                calls.append(job)
+                return {"format":runner.REPO_FORMAT,"job_id":job,"state":"complete"}
+            bot=runner.Broker(pathlib.Path(d)/"attempts.sqlite",IMAGE,d,repo_execute=fake)
+            bot.db.execute("CREATE TABLE repo_runs(id TEXT PRIMARY KEY,request_sha TEXT NOT NULL,result TEXT)")
+            for i in range(129):
+                bot.db.execute("INSERT INTO repo_runs VALUES(?,?,?)",(format(i+1,"064x"),"a"*64,'{"state":"failed"}'))
+            request={"format":runner.REPO_FORMAT,"op":"verify","job_id":"f"*64,"base_commit":"d"*40,"files":[]}
+            with mock.patch.object(runner.shutil,"disk_usage",return_value=mock.Mock(free=2**30,total=10*2**30)):
+                first=bot.handle(request)
+            self.assertEqual(first["state"],"complete")
+            with mock.patch.object(runner.shutil,"disk_usage",return_value=mock.Mock(free=10,total=10*2**30)):
+                self.assertEqual(bot.handle(request),first)
+                self.assertEqual(bot.handle({**request,"job_id":"e"*64})["error"],"worktree_storage_cap")
+            self.assertEqual(len(calls),1)
+            self.assertEqual(bot.db.execute("SELECT count(*) FROM repo_runs").fetchone()[0],130)
+            bot.db.close()
 
 if __name__=="__main__":unittest.main()
