@@ -59,6 +59,7 @@ export function groundedIntent(text,previous=null){
     return {kind:'files',query:'motion clip',videos:true,latest:true};
   if(/^(?:(?:show(?: me)?|list|open|watch|play|view|find) (?:my |our |the |all )?(?:saved |finished |completed )?(?:videos|video clips|animations)|(?:what|which) (?:saved )?videos (?:have we made|have you made|do we have))$/.test(q))
     return {kind:'files',query:'motion clip',videos:true};
+  if(/^(?:show(?: me)?|open|play|watch|view|find) (?:my |our |the )?(?:saved )?(?:portrait|vertical) (?:product )?(?:animation|video|motion clip)$/.test(q))return {kind:'files',query:'portrait blender product motion clip',videos:true};
   const video=/^(?:show(?: me)?|open|play|watch|view|find) (?:my |our |the )?(?:saved |original )?(product|(?:rovor )?(?:logo|brand)) (?:animation|video|motion clip)$/.exec(q);
   if(video)return {kind:'files',query:video[1]==='product'?'product motion clip':'brand motion clip',videos:true};
   // Retrieve an existing named artifact instead of asking the model to

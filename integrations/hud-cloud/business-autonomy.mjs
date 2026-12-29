@@ -58,7 +58,7 @@ async function terminalWorkSnapshot(db){
   const r=await db.prepare(`SELECT operation,${profileSql('t')} AS profile FROM hud_public_terminal_tasks_v4 t WHERE state='running' AND run_id>0 ORDER BY updated_at DESC,id LIMIT 1`).first();
   if(r&&['website_starter_kit','brand_asset_kit','brand_motion_clip','brand_raster_kit','blender_studio_scene'].includes(r.operation)){
    const kind=r.operation==='blender_studio_scene'?r.profile:r.operation;
-   if(['website_starter_kit','brand_asset_kit','brand_motion_clip','brand_raster_kit','orbital','product_pedestal','editorial_tunnel','product_composite_handoff','product_motion'].includes(kind))current=kind;
+   if(['website_starter_kit','brand_asset_kit','brand_motion_clip','brand_raster_kit','orbital','product_pedestal','editorial_tunnel','product_composite_handoff','product_motion','product_motion_portrait'].includes(kind))current=kind;
   }
  }
  return {...c,current};

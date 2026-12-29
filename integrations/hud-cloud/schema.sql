@@ -1656,3 +1656,18 @@ CREATE TABLE IF NOT EXISTS hud_project_failed_artifact_recoveries (
 );
 CREATE TRIGGER IF NOT EXISTS hud_failed_artifact_recovery_immutable BEFORE UPDATE ON hud_project_failed_artifact_recoveries BEGIN SELECT RAISE(ABORT,'failed_artifact_recovery_immutable'); END;
 CREATE TRIGGER IF NOT EXISTS hud_failed_artifact_recovery_retain BEFORE DELETE ON hud_project_failed_artifact_recoveries BEGIN SELECT RAISE(ABORT,'failed_artifact_recovery_immutable'); END;
+
+-- One independently scoped portrait variant of the verified square animation.
+-- No second terminal queue or worker; original motion receipt stays immutable.
+CREATE TABLE IF NOT EXISTS hud_blender_portrait_profiles (
+ id TEXT PRIMARY KEY REFERENCES hud_public_terminal_tasks_v4(id) CHECK(length(id)=32 AND id NOT GLOB '*[^a-f0-9]*')
+);
+CREATE TRIGGER IF NOT EXISTS hud_blender_portrait_profile_scope BEFORE INSERT ON hud_blender_portrait_profiles
+ WHEN EXISTS(SELECT 1 FROM hud_blender_portrait_profiles) OR EXISTS(SELECT 1 FROM hud_blender_scene_profiles WHERE id=NEW.id) OR EXISTS(SELECT 1 FROM hud_blender_composite_profiles WHERE id=NEW.id) OR EXISTS(SELECT 1 FROM hud_blender_motion_profiles WHERE id=NEW.id)
+ OR NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v4 WHERE id=NEW.id AND operation='blender_studio_scene' AND state='dispatching')
+ BEGIN SELECT RAISE(ABORT,'blender_portrait_profile_scope'); END;
+CREATE TRIGGER IF NOT EXISTS hud_blender_portrait_profile_immutable BEFORE UPDATE ON hud_blender_portrait_profiles BEGIN SELECT RAISE(ABORT,'blender_portrait_profile_immutable'); END;
+CREATE TRIGGER IF NOT EXISTS hud_blender_portrait_profile_retain BEFORE DELETE ON hud_blender_portrait_profiles BEGIN SELECT RAISE(ABORT,'blender_portrait_profile_immutable'); END;
+CREATE TRIGGER IF NOT EXISTS hud_blender_scene_portrait_exclusive BEFORE INSERT ON hud_blender_scene_profiles WHEN EXISTS(SELECT 1 FROM hud_blender_portrait_profiles WHERE id=NEW.id) BEGIN SELECT RAISE(ABORT,'blender_portrait_profile_scope'); END;
+CREATE TRIGGER IF NOT EXISTS hud_blender_composite_portrait_exclusive BEFORE INSERT ON hud_blender_composite_profiles WHEN EXISTS(SELECT 1 FROM hud_blender_portrait_profiles WHERE id=NEW.id) BEGIN SELECT RAISE(ABORT,'blender_portrait_profile_scope'); END;
+CREATE TRIGGER IF NOT EXISTS hud_blender_motion_portrait_exclusive BEFORE INSERT ON hud_blender_motion_profiles WHEN EXISTS(SELECT 1 FROM hud_blender_portrait_profiles WHERE id=NEW.id) BEGIN SELECT RAISE(ABORT,'blender_portrait_profile_scope'); END;

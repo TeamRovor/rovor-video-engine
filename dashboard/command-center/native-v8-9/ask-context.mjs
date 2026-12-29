@@ -532,7 +532,7 @@ export function mountOwnerStatusCards(host,reading,unavailable,links,mode='overv
   const card=el('article',{className:'rvc-inline-card'}),head=el('div',{className:'rvc-inline-card-head'}),copy=el('div'),image=el('div',{className:'rvc-inline-preview'}),actions=el('div',{className:'rvc-inline-actions'});
   copy.append(el('strong',{textContent:title}),el('small',{textContent:'Saved work · actual file'}));head.append(mark(r.kind==='terminal'?'play':'file'),copy);card.append(head,image,actions);
   const uri=preview?.href||primary.href;
-  const playable=r.kind==='terminal'&&!!preview&&(items.some(l=>/^play\b/i.test(l.label))||mode==='terminal'&&/^(?:Gale · )?(?:ROVOR silent logo animation|Original Blender product motion clip)$/.test(raw.split(':')[0]));
+  const playable=r.kind==='terminal'&&!!preview&&(items.some(l=>/^play\b/i.test(l.label))||mode==='terminal'&&/^(?:Gale · )?(?:ROVOR silent logo animation|Original Blender product motion clip|Portrait Blender product motion clip)$/.test(raw.split(':')[0]));
   if(r.kind==='terminal'&&preview){
    image.classList.add('rvc-inline-media');
    if(playable){

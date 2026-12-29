@@ -38,3 +38,10 @@ test('spreadsheet export preserves quotes and refuses unsafe or partial tables',
  assert.ok(incompleteWrittenResult('~~~js\nlet a='));
  assert.ok(!incompleteWrittenResult('~~~js\nlet a=1\n~~~'));
 });
+
+test('portrait video is separately playable and never substituted for the square source',async()=>{
+ const portrait={...product,id:'c'.repeat(32),title:'Portrait Blender product motion clip',finished_at:now-20};
+ const all=await read(groundedIntent('Show me my saved videos'),[product,brand,portrait],'q=motion%20clip&view=ready');assert(all.links.some(l=>l.label==='Play portrait product animation'&&l.href.endsWith(portrait.id+'/'+portrait.output_sha256)));
+ const exact=await read(groundedIntent('Play the portrait product animation'),[product,portrait],'q=portrait%20blender%20product%20motion%20clip&view=ready');assert.equal(exact.links.length,1);assert.equal(exact.links[0].label,'Play portrait product animation');
+ const square=await read(groundedIntent('Play the product animation'),[portrait,product],'q=product%20motion%20clip&view=ready');assert.equal(square.links.length,1);assert.equal(square.links[0].label,'Play product animation');
+});
