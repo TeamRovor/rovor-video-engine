@@ -947,3 +947,18 @@ body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] #rvc-log .rvc-bot .
 .rw-file-filter{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:0 0 8px}
 .rw-file-filter .rw-button{min-height:44px;white-space:normal}
 .rw-file-filter .rw-button[aria-pressed="true"]{border-color:#9bd7f4;background:#21435a;color:#f4fbff}
+
+/* Native, private media viewer: one calm full-width player, no new tab. */
+.rw-video-play::before{content:"▶";font-size:.77em;margin-right:.45em}
+.rw-motion-dialog{box-sizing:border-box;color:#ecf5fc;background:#111b28;border:1px solid #3b5369;border-radius:24px;padding:clamp(14px,3vw,24px);width:min(620px,calc(100% - 24px));max-height:calc(100dvh - 24px);overflow:auto;box-shadow:0 24px 85px #0009;font:15px/1.45 system-ui,sans-serif}
+.rw-motion-dialog::backdrop{background:#040b16d9;backdrop-filter:blur(7px)}
+.rw-motion-dialog header,.rw-motion-dialog footer{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.rw-motion-dialog header{margin-bottom:16px}.rw-motion-dialog header div{min-width:0}
+.rw-motion-dialog small{display:block;color:#8bbbd1;font-size:10px;font-weight:700;letter-spacing:.16em}
+.rw-motion-dialog h2{margin:4px 0 0;font-size:clamp(17px,4vw,21px);line-height:1.25;letter-spacing:-.025em}
+.rw-motion-close{flex:none;width:44px;height:44px;border:1px solid #3b5268;background:#233347;color:#fff;border-radius:50%;font:26px/1 system-ui;cursor:pointer}
+.rw-motion-dialog video{display:block;width:100%;max-height:min(58dvh,520px);aspect-ratio:1;object-fit:contain;background:#05090f;border-radius:15px}
+.rw-motion-dialog footer{margin-top:16px;flex-wrap:wrap;color:#a4becf;font-size:12px}
+.rw-motion-save{display:inline-flex;align-items:center;min-height:44px;padding:0 15px;border:1px solid #42667d;border-radius:12px;background:#204058;color:#f5fbff;font-weight:650;font-size:14px;text-decoration:none}
+.rw-motion-save:focus-visible,.rw-motion-close:focus-visible{outline:2px solid #9de4ff;outline-offset:3px}
+@media(prefers-reduced-motion:reduce){.rw-motion-dialog::backdrop{backdrop-filter:none}}

@@ -130,7 +130,7 @@ export function mountProjectTerminalFiles({doc,make,linked}){
    const card=make(doc,'div','rw-list-item'),actions=make(doc,'div','rw-actions');
    const preview=linked(doc,'Open preview',r.preview,'rw-button'),download=linked(doc,'Download files (ZIP)',r.href.replace('/terminal-file/','/terminal-package/'),'rw-button'),receipt=linked(doc,'Original receipt ZIP',r.href,'rw-button');
    preview.target='_blank';preview.rel='noopener noreferrer';download.rel=receipt.rel='noreferrer';download.download=receipt.download='';
-   actions.append(preview,download,receipt);card.append(make(doc,'strong','',(r.operation==='blender_studio_scene'&&({product_pedestal:'Editable Blender product pedestal',editorial_tunnel:'Editable Blender editorial tunnel',product_composite_handoff:'Blender-to-2D compositing handoff',product_motion:'Original Blender product motion clip'})[r.profile])||names[r.operation]),make(doc,'small','',Math.ceil(r.bytes/1024)+' KB · private verified archive'),actions);list.append(card);box.hidden=false;
+   bindMotionPreview(preview,r.profile==='product_motion'?'Original Blender product motion clip':r.operation==='brand_motion_clip'?'ROVOR brand motion clip':null);actions.append(preview,download,receipt);card.append(make(doc,'strong','',(r.operation==='blender_studio_scene'&&({product_pedestal:'Editable Blender product pedestal',editorial_tunnel:'Editable Blender editorial tunnel',product_composite_handoff:'Blender-to-2D compositing handoff',product_motion:'Original Blender product motion clip'})[r.profile])||names[r.operation]),make(doc,'small','',Math.ceil(r.bytes/1024)+' KB · private verified archive'),actions);list.append(card);box.hidden=false;
   }
  }
  return {box,load,clear:()=>load([])};
@@ -140,3 +140,30 @@ export function projectZipIntent(text){
     const m=/^(?:please |(?:can|could|would) you )*(?:export|package|download|zip|prepare|build|create|make) (?:me )?(?:(?:a|the|our|my) )?(?:private )?(?:rovor (?:digital )?)?(website|client delivery(?: operations)?) (?:project (?:as (?:a )?)?|delivery )?(?:zip(?: file)?|packet|bundle)(?: please)?[.!?]?$/i.exec(text.trim().replace(/\s+/g,' '));
     return m?(/^website$/i.test(m[1])?'website':'client'):null;
   }
+
+ // Verified same-origin video playback stays inside the employee workspace.
+ const motionTitles=new Set(['Original Blender product motion clip','ROVOR brand motion clip']);
+ export function bindMotionPreview(link,title){
+  if(!motionTitles.has(title))return;
+  const href=link.getAttribute('href');
+  if(!/^\/api\/hud\/tools\/terminal-preview\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(href||''))return;
+  link.textContent='Play video';link.removeAttribute('target');link.classList.add('rw-video-play');
+  link.addEventListener('click',event=>{
+   if(event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
+   const doc=link.ownerDocument;const dialog=doc.createElement('dialog');
+   if(typeof dialog.showModal!=='function')return;
+   event.preventDefault();
+   const previous=doc.querySelector('dialog.rw-motion-dialog');if(previous?.open)previous.close();
+   dialog.className='rw-motion-dialog';dialog.setAttribute('aria-label',title);
+   const header=doc.createElement('header'),copy=doc.createElement('div'),eyebrow=doc.createElement('small'),heading=doc.createElement('h2'),close=doc.createElement('button');
+   eyebrow.textContent='ROVOR STUDIO · VIDEO';heading.textContent=title;copy.append(eyebrow,heading);
+   close.type='button';close.className='rw-motion-close';close.textContent='×';close.setAttribute('aria-label','Close video');close.onclick=()=>dialog.close();header.append(copy,close);
+   const video=doc.createElement('video');video.controls=true;video.playsInline=true;video.preload='metadata';video.src=href;video.setAttribute('aria-label',title);
+   const footer=doc.createElement('footer'),status=doc.createElement('span'),save=doc.createElement('a');status.textContent='Original • MP4 • Silent';status.setAttribute('role','status');
+   save.textContent='Download MP4';save.href=href;save.download=title==='ROVOR brand motion clip'?'rovor-brand-motion-silent.mp4':'rovor-product-motion-silent.mp4';save.className='rw-motion-save';footer.append(status,save);
+   video.addEventListener('error',()=>{status.textContent='Playback unavailable. Try downloading the original.'});
+   dialog.append(header,video,footer);doc.body.append(dialog);
+   dialog.addEventListener('close',()=>{video.pause();video.removeAttribute('src');video.load();dialog.remove();if(link.isConnected)link.focus({preventScroll:true});},{once:true});
+   try{dialog.showModal();video.play().catch(()=>{});}catch{dialog.remove();doc.defaultView.location.assign(href);}
+  });
+ }
