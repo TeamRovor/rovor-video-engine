@@ -841,8 +841,9 @@ async function main(){
       groundedAdmissionCold=false;
       await runAction('last report');
       await waitFor(()=>evaluate('return !!document.querySelector("#rvc-log").lastElementChild.querySelector(".rvc-owner-overview")'),'actual queue report appears as owner-facing cards');
+      await waitFor(()=>evaluate('return !document.querySelector("#rvc .rvc-quick-new").disabled&&document.querySelector("#rvc textarea").value===""'),'status read completes before the next question');
       await runAction('Why are my workers not working?');
-      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("Workforce dispatch is stopped")&&document.querySelector("#rvc-log").lastElementChild.textContent.includes("Internal quality checks waiting")'),'natural inactivity question reports actual STOP and review capacity rather than generating an explanation');
+      try{await waitFor(()=>evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("Workforce dispatch is stopped")&&document.querySelector("#rvc-log").lastElementChild.textContent.includes("Internal quality checks waiting")'),'natural inactivity question reports actual STOP and review capacity rather than generating an explanation');}catch(e){throw Error(e.message+'; '+await evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.slice(0,450)'));}
       assert.equal(submits,0);assert.equal(typedWorkSubmissions,0);
 
       // Exercise the portal form and click path using a local ZIP fixture only.
