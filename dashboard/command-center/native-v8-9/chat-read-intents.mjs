@@ -49,6 +49,15 @@ export function groundedIntent(text,previous=null){
       return {kind:'workforce',employee,diagnose:true};
   }
   if(/^(?:show|open|view) (?:the |my |our )?(?:rovor )?(?:project )?website (?:preview|draft)$/.test(q))return {kind:'website-preview'};
+  // Retrieve an existing named artifact instead of asking the model to
+  // recreate it. Only explicit read/open/download phrasing; edits and general
+  // questions continue through normal intent routing.
+  const lookup=/^(?:show(?: me)?|find|open|download|retrieve) (?:my |our |the )?(?:latest |saved |original )?(?:(?:file|deliverable|artifact|archive) (?:named|called|for|about) (.+)|(.+?) (?:file|deliverable|artifact|archive)|((?:[a-z0-9 -]+ )?(?:portfolio|motion clip|vector kit|raster kit|website starter kit|compositing handoff|blender scene)))$/.exec(q);
+  if(lookup){
+    const query=(lookup[1]||lookup[2]||lookup[3]).trim();
+    if(query.length>=3&&query.length<=80&&!/^(?:a|an|new|latest|last|saved|original|my|our|the|your|all|every|recent|private|public|source|current|full|entire)$/.test(query)&&!/[^\x20-\x7e]/.test(query))
+      return {kind:'files',query,preview:true};
+  }
   // A narrow refresh-timing question is an authenticated GET, never a refresh command.
   if(/^(?:when (?:was|were|did|will|is|are) (?:my |our |the )?(?:(?:hosted|provider|omniroute|vps) )?(?:usage|allowances?|quotas?)(?: (?:last|next))? (?:refresh(?:ed)?|update(?:d)?|read)(?: again)?|when (?:is|was) (?:the )?(?:last|next) (?:(?:hosted|provider|omniroute|vps) )?(?:usage|allowance|quota) refresh)$/.test(q))return {kind:'capacity',refreshStatus:true};
   const idle=q.match(/^why (is|are|has|have|isn['’]t|aren['’]t|hasn['’]t|haven['’]t) (?:my |our |the )?(workforce|workers|employees|walter|mike|jane|jesse|gale|gus|saul|hank|nobody|they) (idle|stopped(?: working)?|not working|not running|not doing (?:anything|work)|not assigning (?:itself )?(?:tasks|work)|doing nothing|working|running|doing anything|done anything)(?: (?:right )?now)?$/);

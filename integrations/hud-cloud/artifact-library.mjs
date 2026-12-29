@@ -42,14 +42,25 @@ export async function listArtifacts(db,params,now=Date.now()){
     AND a.artifact_id=t.artifact_id AND a.bytes=t.artifact_bytes AND t.artifact_digest='sha256:'||a.sha256
     AND a.saved_at>0 AND a.saved_at<=? AND a.bytes BETWEEN 22 AND 2097152
     AND length(a.sha256)=64 AND a.sha256 NOT GLOB '*[^a-f0-9]*'
-    AND (s.profile IS NULL OR s.profile IN ('product_pedestal','editorial_tunnel')))
+    AND (s.profile IS NULL OR s.profile IN ('product_pedestal','editorial_tunnel'))
+   UNION ALL
+   SELECT t.id,CASE t.operation WHEN 'website_starter_kit' THEN 'Editable website starter kit'
+     WHEN 'brand_asset_kit' THEN 'ROVOR brand vector kit' WHEN 'brand_motion_clip' THEN 'ROVOR brand motion clip'
+     WHEN 'brand_raster_kit' THEN 'ROVOR brand raster kit' END,
+     CASE WHEN t.operation='website_starter_kit' THEN 'Web Studio' ELSE 'Creative Studio' END,
+     a.saved_at,a.sha256,'not_recorded',a.bytes,'terminal_archive'
+   FROM hud_public_terminal_tasks_v4 t JOIN hud_public_terminal_archives_v4 a ON a.task_id=t.id
+   WHERE t.operation IN ('website_starter_kit','brand_asset_kit','brand_motion_clip','brand_raster_kit')
+    AND t.state='complete' AND a.state='saved' AND t.run_id>0 AND t.artifact_id>0 AND length(t.commit_sha)=40 AND a.artifact_id=t.artifact_id AND a.bytes=t.artifact_bytes
+    AND t.artifact_digest='sha256:'||a.sha256 AND a.saved_at>0 AND a.saved_at<=? AND a.bytes BETWEEN 22 AND 131072
+    AND length(a.sha256)=64 AND a.sha256 NOT GLOB '*[^a-f0-9]*')
    SELECT * FROM originals WHERE (?='' OR instr(lower(title),lower(?))>0 OR instr(lower(employee),lower(?))>0 OR instr(id,lower(?))>0)
    AND (? IS NULL OR finished_at<? OR (finished_at=? AND id<?))
-   ORDER BY finished_at DESC,id DESC LIMIT ?`).bind(now,now,now,q,q,q,q,at===null?null:+at,+at,+at,id,ARTIFACT_PAGE_SIZE+1).all()).results;
+   ORDER BY finished_at DESC,id DESC LIMIT ?`).bind(now,now,now,now,q,q,q,q,at===null?null:+at,+at,+at,id,ARTIFACT_PAGE_SIZE+1).all()).results;
   if(!Array.isArray(rows)||rows.length>ARTIFACT_PAGE_SIZE+1||rows.some(r=>typeof r.id!=='string'||!ID.test(r.id)||typeof r.output_sha256!=='string'||!HASH.test(r.output_sha256)||
    typeof r.title!=='string'||!r.title.trim()||r.title.length>180||typeof r.employee!=='string'||!r.employee.trim()||r.employee.length>50||
-   !Number.isSafeInteger(r.finished_at)||r.finished_at<=0||r.finished_at>now||!Number.isSafeInteger(r.bytes)||r.bytes<1||r.bytes>(r.artifact_type==='blender_archive'?2097152:120000)||
-   r.artifact_type==='blender_archive'&&(!/^[a-f0-9]{32}$/.test(r.id)||r.bytes<22)||
+   !Number.isSafeInteger(r.finished_at)||r.finished_at<=0||r.finished_at>now||!Number.isSafeInteger(r.bytes)||r.bytes<1||r.bytes>(r.artifact_type==='blender_archive'?2097152:r.artifact_type==='terminal_archive'?131072:120000)||
+   ['blender_archive','terminal_archive'].includes(r.artifact_type)&&(!/^[a-f0-9]{32}$/.test(r.id)||r.bytes<22)||
    !['not_recorded','passed','failed'].includes(r.human_review)))return ret(503,{error:'artifact_index_invalid'});
   const items=rows.slice(0,ARTIFACT_PAGE_SIZE).map(r=>{if(r.artifact_type===null){const {artifact_type,...rest}=r;return rest;}return r;}),last=items.at(-1);
   const portfolio=items.find(r=>r.id===PORTFOLIO_JOB);
