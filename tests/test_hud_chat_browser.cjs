@@ -841,6 +841,7 @@ async function main(){
       groundedAdmissionCold=false;
       await runAction('last report');
       await waitFor(()=>evaluate('return !!document.querySelector("#rvc-log").lastElementChild.querySelector(".rvc-owner-overview")'),'actual queue report appears as owner-facing cards');
+      assert(await evaluate('return document.querySelector("#rvc-log").lastElementChild.querySelector(".rvc-owner-overview").textContent.includes("Paused · STOP is active")'),'STOP remains explicit in the graphical overview');
       await waitFor(()=>evaluate('return !document.querySelector("#rvc .rvc-quick-new").disabled&&document.querySelector("#rvc textarea").value===""'),'status read completes before the next question');
       await runAction('Why are my workers not working?');
       try{await waitFor(()=>evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("Workforce dispatch is stopped")&&document.querySelector("#rvc-log").lastElementChild.textContent.includes("Internal quality checks waiting")'),'natural inactivity question reports actual STOP and review capacity rather than generating an explanation');}catch(e){throw Error(e.message+'; '+await evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.slice(0,450)'));}
