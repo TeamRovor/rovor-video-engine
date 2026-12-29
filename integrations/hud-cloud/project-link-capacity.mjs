@@ -13,7 +13,7 @@ const unusableLinkSql=(l='l')=>`(EXISTS(
  AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u WHERE u.job_id=failed.id))
  OR EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs failed
  WHERE failed.id=${l}.job_id AND failed.state='failed'
- AND failed.error_code IN ('chat_upstream_failed','invalid_receipt','chat_rate_limited')
+ AND failed.error_code IN ('chat_upstream_failed','invalid_receipt')
  AND failed.output IS NULL AND failed.output_sha256 IS NULL
  AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u WHERE u.job_id=failed.id)
  AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_usage u WHERE u.job_id=failed.id)
