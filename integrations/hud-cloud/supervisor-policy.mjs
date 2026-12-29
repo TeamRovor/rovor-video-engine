@@ -34,6 +34,11 @@ export const supervisorReviewProofSql=r=>`EXISTS(SELECT 1 FROM hud_cloud_workfor
  AND u.provider<>${r}.parent_provider AND length(w.output_sha256)=64)`;
 export const supervisorQualityFindingSql=r=>`EXISTS(SELECT 1 FROM hud_supervisor_quality_findings q WHERE q.reviewer_id=${r}.reviewer_id AND q.artifact_sha256=${r}.artifact_sha256 AND q.rule IN ('manifest_unverified_fields','qc_unverified_specs','qc_recorded_decision','template_structure'))`;
 export const supervisorRequiresCorrectionSql=(r,w)=>`(${w}.error_code='walter_escalated' OR ${supervisorQualityFindingSql(r)})`;
+// Owner deliverables exclude only a proven decision on this exact original.
+// A prior rejected digest must not hide a different corrected artifact.
+export const ownerArtifactRejectedSql=(j,sha)=>`EXISTS(SELECT 1 FROM hud_supervisor_reviews sr JOIN hud_cloud_workforce_jobs verdict ON verdict.id=sr.reviewer_id
+ WHERE sr.parent_job_id=${j}.id AND sr.parent_output_sha256=${j}.output_sha256 AND sr.artifact_sha256=${sha}
+ AND ${supervisorReviewProofSql('sr')} AND ${supervisorRequiresCorrectionSql('sr','verdict')})`;
 const parentScope=(r,now)=>`EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs p
  JOIN hud_project_assignment_links l ON l.job_id=p.id AND l.project_id=${r}.project_id
  JOIN hud_project_revisions pr ON pr.id=l.project_id AND pr.revision=${r}.project_revision AND pr.stage='active'

@@ -21,6 +21,16 @@ export const pythonBrief=s=>clean(s,1200)&&!/(?:https?:\/\/|\b[\w.+-]+@[\w.-]+\.
 const codeValid=s=>clean(s,8192);
 const JSON_STRING_TOKEN=String.raw`"(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"`;
 const EXACT_ARGUMENT_PAIRS=new RegExp(String.raw`^\s*\{\s*${JSON_STRING_TOKEN}\s*:\s*${JSON_STRING_TOKEN}\s*,\s*${JSON_STRING_TOKEN}\s*:\s*${JSON_STRING_TOKEN}\s*\}\s*$`);
+// Presentation uses the saved task title, not code, tool arguments or the
+// full brief. A new explicit file request retains its short task name.
+export function nativeOwnerTitle(kind,brief){
+ const fallback=PYTHON_KINDS.includes(kind)?'Editable '+kind.toUpperCase()+' file':'Editable file';
+ if(!PYTHON_KINDS.includes(kind)||!pythonBrief(brief))return fallback;
+ const title=brief.trim().split(/[\r\n]/,1)[0].replace(/\s+/g,' ').split(/[:;]|\.(?:\s|$)/,1)[0].trim().slice(0,140).replace(/[\uD800-\uDBFF]$/,'');
+ return /^(?:create|build|make|prepare|generate|design|write|draft|produce|assemble)\s+/i.test(title)&&title.length>=8&&!/[\x60{}<>]/.test(title)?title:fallback;
+}
+export const nativeOwnerTitleSql=(j='j',n='n')=>`CASE WHEN ${j}.title IN ('Generate a public-safe editable Python artifact','Correct Generate a public-safe editable Python artifact') OR length(trim(${j}.title)) NOT BETWEEN 1 AND 180
+ THEN 'Editable '||upper(${n}.artifact_type)||' file' WHEN ${j}.title LIKE 'Correct %' AND length(trim(substr(${j}.title,9)))>0 THEN substr(${j}.title,9) ELSE ${j}.title END`;
 export function nativePythonPrompt(kind,brief){return PYTHON_KINDS.includes(kind)&&pythonBrief(brief)?JSON.stringify({format:NATIVE_PYTHON_FORMAT,artifact_type:kind,brief}):null;}
 export function parseNativePythonPrompt(text){try{const p=JSON.parse(text);return keys(p,'artifact_type,brief,format')&&nativePythonPrompt(p.artifact_type,p.brief)===text?p:null;}catch{return null;}}
 const envelope=(id,kind,code,format=NATIVE_PYTHON_FORMAT)=>({format,id,name:NAME,arguments:{artifact_type:kind,code}});

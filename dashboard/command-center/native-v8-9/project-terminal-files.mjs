@@ -47,7 +47,7 @@ export function mountProjectTerminalFiles({doc,make,linked}){
   }
   if(Array.isArray(python)&&python.length<=12)for(const r of python){
    if(!r||!['csv','html','svg'].includes(r.artifact_type)||!/^[a-f0-9]{32}$/.test(r.id||'')||!/^[a-f0-9]{64}$/.test(r.artifact_sha256||'')||r.href!=='/api/hud/tools/python-file/'+r.id+'/'+r.artifact_sha256||!Number.isSafeInteger(r.bytes)||r.bytes<1||r.bytes>22000)continue;
-   const card=make(doc,'div','rw-list-item'),link=linked(doc,'Download editable '+r.artifact_type.toUpperCase(),r.href,'rw-button');link.download='';link.rel='noreferrer';card.append(make(doc,'strong','',r.artifact_type==='html'?'Private HTML draft':'Python-generated '+r.artifact_type.toUpperCase()),make(doc,'small','',r.bytes.toLocaleString()+' B · verified private file'));
+   const card=make(doc,'div','rw-list-item'),link=linked(doc,'Download editable '+r.artifact_type.toUpperCase(),r.href,'rw-button');link.download='';link.rel='noreferrer';card.append(make(doc,'strong','',typeof r.title==='string'&&r.title.trim()&&r.title.length<=180?r.title:r.artifact_type==='html'?'Private HTML draft':'Editable '+r.artifact_type.toUpperCase()+' file'),make(doc,'small','',r.bytes.toLocaleString()+' B · verified private file'));
    if(r.artifact_type==='html'){const preview=linked(doc,'Open private preview',r.href.replace('/python-file/','/python-preview/'),'rw-button');preview.target='_blank';preview.rel='noopener noreferrer';card.append(preview);}
    card.append(link);list.append(card);box.hidden=false;
   }
