@@ -198,6 +198,12 @@ export function providerRequest(route,request,interactive=false,mode=undefined){
  if(interactive===false&&mode===null&&route?.provider==='groq'&&route.route==='groq/openai/gpt-oss-20b'&&route.actual_model==='openai/gpt-oss-20b'&&request.max_tokens===2048&&!request.tools&&
   !String(request.messages?.at(-1)?.content||'').startsWith('You are Walter, ROVOR internal supervisor.'))
   return {...request,reasoning_effort:'low',max_tokens:4096};
+ // A real approved renovation assignment spent 1798 of 1800 completion
+ // tokens on hidden Groq reasoning and returned no visible copy. Only
+ // the fixed public service-copy mode gets low reasoning and room for
+ // the bounded JSON result. No route, cost, or receipt gate changes.
+ if(interactive===false&&mode?.kind==='native_python_text'&&mode.artifact_type==='html'&&['Branding','Advertising & local presence','Customer experience','Complete digital renovation'].includes(mode.service_content)&&route?.provider==='groq'&&route.route==='groq/openai/gpt-oss-20b'&&route.actual_model==='openai/gpt-oss-20b'&&request.max_tokens===1800&&!request.tools)
+  return {...request,reasoning_effort:'low',max_tokens:4096};
  // A static companion on the existing exact public OpenRouter route
  // must remain pinned to its verified zero-price upstream even when the
  // worker is not in bootstrap mode. No arbitrary model or native tools.
