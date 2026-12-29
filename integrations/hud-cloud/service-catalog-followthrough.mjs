@@ -35,7 +35,7 @@ export function reviewedServiceDependencyProofSql(alias,project,revision,series)
 }
 const catalogGuard=(project,revision,series,hash)=>`EXISTS(SELECT 1 FROM hud_project_actions p WHERE p.project_id=${project} AND p.revision=${revision} AND p.action='service-catalog' AND p.state='verified' AND p.artifact_sha256=${hash}) AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series z WHERE z.id=1 AND z.active=1 AND z.approved_at=${series})`;
 export const serviceCatalogFollowthroughAdmissionSql=a=>`(${a}.task_id<>'${TASK}' OR (${a}.job_id='${JOB}' AND ${a}.canonical_job_id=${a}.job_id AND ${a}.project_id='${PROJECT}' AND ${a}.task_revision='v2' AND ${a}.objective='win-qualified-clients'
- AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j WHERE j.id=${a}.job_id AND j.task_id='${TASK}' AND j.employee='Walter' AND j.kind='plan' AND j.title=${esc(TITLE)} AND j.prompt=${esc(prompt)})
+ AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j WHERE j.id=${a}.job_id AND j.task_id='${TASK}' AND j.employee='Saul' AND j.kind='plan' AND j.title=${esc(TITLE)} AND j.prompt=${esc(prompt)})
  AND EXISTS(SELECT 1 FROM hud_project_objective_dependency_receipts r WHERE r.job_id=${a}.job_id AND json_array_length(r.evidence)=4 AND (SELECT COUNT(DISTINCT json_extract(value,'$.task_id')) FROM json_each(r.evidence) WHERE json_extract(value,'$.task_id') IN (${taskList}))=4 AND NOT EXISTS(SELECT 1 FROM json_each(r.evidence) dep WHERE json_extract(dep.value,'$.kind')<>'reviewed_service' OR json_extract(dep.value,'$.catalog_sha')<>json_extract(r.evidence,'$[0].catalog_sha'))
  AND length(json_extract(r.evidence,'$[0].catalog_sha'))=64)))`;
 // This wake is immutable new work only, never repeat the periodically updated
@@ -56,7 +56,7 @@ export async function serviceCatalogFollowthroughCandidate(env,projects,series,c
   if(!r)return null;dependencies.push({kind:'reviewed_service',source:r.source,id:r.id,job_id:r.job_id,task_id,project:PROJECT,sha:sha256,catalog_sha:cat.sha256});
  }
  if(dependencies.length!==4)return null;
- return {job:{id:JOB,task_id:TASK,employee:'Walter',kind:'plan',title:TITLE,prompt,source_commit:commit},project:PROJECT,revision:'v2',canonical_job_id:JOB,objective:'win-qualified-clients',artifact_type:'html',dependencies,serviceCatalogFollowthrough:cat.sha256};
+ return {job:{id:JOB,task_id:TASK,employee:'Saul',kind:'plan',title:TITLE,prompt,source_commit:commit},project:PROJECT,revision:'v2',canonical_job_id:JOB,objective:'win-qualified-clients',artifact_type:'html',dependencies,serviceCatalogFollowthrough:cat.sha256};
 }
 export function serviceCatalogFollowthroughQueueGuard(c,project,revision,series){
  if(project!==PROJECT||c.job.id!==JOB||c.job.prompt!==prompt||!HASH.test(c.serviceCatalogFollowthrough||''))throw Error('service_catalog_scope_invalid');

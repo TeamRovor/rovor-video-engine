@@ -2154,7 +2154,7 @@ test('all four accepted service files automatically become one verified editable
  s.db.prepare('UPDATE hud_hosted_chat_presence SET updated_at=?').run(at);
  s.db.prepare('UPDATE hud_native_python_contact SET observed_at=?').run(at);
  const nextWork=await maintainObjectiveWork(s.env,at,24,s.send);assert.equal(nextWork.queued,true,JSON.stringify(nextWork));
- const nextJob=s.db.prepare("SELECT id,task_id,employee,prompt FROM hud_cloud_workforce_jobs WHERE state='queued'").get();assert.equal(nextJob.task_id,'service-catalog-fit-guide-v1');assert.equal(nextJob.employee,'Walter');assert.match(nextJob.prompt,/practical client-facing service fit guide/);
+ const nextJob=s.db.prepare("SELECT id,task_id,employee,prompt FROM hud_cloud_workforce_jobs WHERE state='queued'").get();assert.equal(nextJob.task_id,'service-catalog-fit-guide-v1');assert.equal(nextJob.employee,'Saul');assert.match(nextJob.prompt,/practical client-facing service fit guide/);
  const deps=JSON.parse(s.db.prepare('SELECT evidence FROM hud_project_objective_dependency_receipts WHERE job_id=?').get(nextJob.id).evidence);assert.equal(deps.length,4);assert(deps.every(x=>x.kind==='reviewed_service'&&x.catalog_sha===ref.sha256));
  assert.ok(await s.env.DB.prepare('SELECT 1 WHERE '+objectiveAdmissionSql("'"+nextJob.id+"'",at,HEAD)).first());
  const guideInput=prepareNativePythonRequest(nextJob,route);assert.equal(guideInput.mode.service_content,'Service fit and project discovery');
