@@ -2096,6 +2096,7 @@ test('Walter independently reviews the exact deterministic service recovery usin
  s.db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(review.id,H(token),later+90000,route.route,route.provider,route.actual_model,route.connection_id,later+4);
  assert.equal((await finishHosted(s.env,{job_id:review.id,lease_token:token,state:'complete',output:'ACCEPT\nComplete private service copy covers discovery, delivery and review.',provider:route.provider,actual_model:route.actual_model,requested_model:route.route,tokens_input:150,tokens_output:15,cost_usd:0,request_id:'exact-service-recovery-review'},later+5)).status,200);
  const after=await projectFailedArtifactRecoveries(s.env.DB,PROJECT);
+ const status=(await objectiveWorkStatus(s.env.DB,later+5)).last_assignment;assert.equal(status.state,'failed');assert.equal(status.positive_zero_cost_receipt,false);assert.equal(status.recovery.review_state,'accepted');assert.equal(status.recovery.title,'Branding service page');
  assert.equal(after[0].independent_review.verified,true);assert.equal(after[0].independent_review.verdict,'walter_accepted');
  assert.equal(after[0].title,'Branding service page');
  assert.equal(s.db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(j.id).state,'failed');

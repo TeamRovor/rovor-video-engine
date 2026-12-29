@@ -813,6 +813,12 @@ export async function readGroundedWorkspace(intent,fetcher=fetch,now=null,provid
     const kinds=overview?(decisions?['workforce','projects']:['workforce','projects','providers','ready-file']):[intent.kind];
     const results=await Promise.all(kinds.map(async kind=>{
       try{
+        if(kind==='files'&&intent.serviceCatalog===true){
+          const id='a8c81b20-2dd6-4cf6-a839-881339d22901',d=await get('/api/hud/projects?id='+id),p=d?.project,c=d?.service_catalog,at=suppliedNow??Date.now(),hash=/^[a-f0-9]{64}$/;
+          const valid=d?.source==='private_d1_project_library'&&Number.isSafeInteger(d.observed_at)&&d.observed_at>0&&d.observed_at<=at+60000&&at-d.observed_at<=300000&&p?.id===id&&p.stage==='active'&&Number.isSafeInteger(p.revision)&&p.revision>0&&c?.revision===p.revision&&c.source_count===4&&hash.test(c.sha256||'')&&c.id==='service-catalog-v1-'+c.sha256.slice(0,32)&&Number.isSafeInteger(c.bytes)&&c.bytes>=1000&&c.bytes<=40000&&c.href==='/api/hud/projects/website-preview/'+id+'/'+c.id+'/'+c.sha256&&Array.isArray(c.source_refs)&&c.source_refs.length===4&&c.source_refs.every((r,i)=>r?.key===['branding','advertising','experience','renovation'][i]&&hash.test(r.sha256||''));
+          if(!valid)return {text:'The combined service catalog is not yet verified.',unavailable:true};
+          return {text:'Here is your service catalog: four independently reviewed service pages in one private presentation. Open it or download the editable HTML. Nothing was published.',links:[{label:'Open service catalog',href:c.href},{label:'Download editable service catalog',href:c.href+'?download=1'}]};
+        }
         if(kind==='files'&&intent.mediaWorkbook===true){
           const d=await get('/api/hud/projects?id=1cefd927-4346-4b7e-8fe0-0c84b77a51a1'),link=clientMediaWorkbookLink(d,suppliedNow??Date.now());
           if(!link)return {text:'The combined media handoff workbook is not yet verified.',unavailable:true};

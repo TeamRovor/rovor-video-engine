@@ -1,3 +1,5 @@
+import {recoveredServiceReview} from './failed-artifact-recovery.mjs';
+import {servicePageRecoveryRecipe} from './service-page-recovery.mjs';
 import {isServiceCoverage,serviceCoverageAdmissionSql,serviceCoverageChangedSql,serviceCoverageCandidate,serviceCoverageQueueGuard,revalidateServiceCoverage} from './service-coverage-opportunities.mjs';
 import {supervisorCorrectionJobSql,supervisorReviewJobSql,ownerArtifactRejectedSql,supervisorReviewProofSql,supervisorQualityFindingSql} from './supervisor-policy.mjs';
 import {walterVerdict} from './walter-review-format.mjs';
@@ -303,14 +305,16 @@ async function objectiveArtifactReview(db,job,sha){
 // verify the stored file through the same download path before displaying it.
 async function objectiveRecoveredFile(db,row,now){
  if(!['failed','needs_review'].includes(row.state)||row.human_review==='failed')return null;
- const r=await db.prepare(`SELECT id,title,artifact_type,sha256,bytes,saved_at
+ const r=await db.prepare(`SELECT id,title,artifact_type,sha256,bytes,saved_at,task_id,recipe_version
  FROM hud_project_failed_artifact_recoveries WHERE failed_job_id=? AND task_id=? AND task_revision=? AND project_id=? AND project_revision=? AND saved_at BETWEEN ? AND ? ORDER BY saved_at DESC LIMIT 1`)
   .bind(row.job_id,row.task_id,row.task_revision,row.project_id,row.project_revision,now-86400000,now).first();
  if(!r||!(/^[a-f0-9]{32}$/.test(r.id||'')&&/^[a-f0-9]{64}$/.test(r.sha256||''))||!['html','csv'].includes(r.artifact_type)||
   !Number.isSafeInteger(r.bytes)||r.bytes<1||r.bytes>22000||!safeTime(r.saved_at)||r.saved_at<now-86400000||r.saved_at>now||typeof r.title!=='string'||r.title.trim()!==r.title||r.title.length<3||r.title.length>180||secret.test(r.title)||/[{}<>\x00-\x1f\x7f]|[a-f0-9]{24,}/i.test(r.title))return null;
  const f=await recoveredTemplateFile(db,r.id,r.sha256);
  if(!f||f.status!==200||f.headers.get('X-ROVOR-Artifact-SHA256')!==r.sha256||f.headers.get('Content-Type')!=='text/'+r.artifact_type+'; charset=utf-8'||(await f.arrayBuffer()).byteLength!==r.bytes)return null;
- return {verified:true,inference_used:false,id:r.id,title:r.title,artifact_type:r.artifact_type,sha256:r.sha256,bytes:r.bytes,saved_at:r.saved_at};
+ const recipe=servicePageRecoveryRecipe(r.task_id,r.recipe_version),review=recipe?await recoveredServiceReview(db,r,recipe).catch(()=>null):null;
+ const reviewState=recipe?(review?.verified&&review.verdict==='walter_accepted'?'accepted':review?.verified&&review.verdict==='walter_escalated'?'changes_requested':'pending'):null;
+ return {verified:true,inference_used:false,id:r.id,title:reviewState==='accepted'?r.title.replace(' · review pending',''):r.title,artifact_type:r.artifact_type,sha256:r.sha256,bytes:r.bytes,saved_at:r.saved_at,...(reviewState?{review_state:reviewState}:{})};
 }
 export async function objectiveWorkStatus(db,now=Date.now()){
  const clock=await db.prepare('SELECT observed_at,result_state FROM hud_project_objective_clock WHERE id=1').first();
