@@ -127,7 +127,7 @@ export async function runAutonomyCommand(text,fetcher=fetch){
 
 const teamNames=new Set(['Walter','Mike','Jane','Jesse','Gale','Gus','Saul','Hank']);
 function liveWorkTitle(value){
- const t=String(value||'').trim().replace(/^(?:Create|Build|Prepare|Draft|Write|Produce|Make|Generate|Design) (?:a |an |the )?(?:actual |reusable |editable )*/i,'');
+ const t=String(value||'').trim().replace(/^(?:Correct )?(?:Walter|Mike|Jane|Jesse|Gale|Gus|Saul|Hank):\s*/i,'').replace(/^(?:Create|Build|Prepare|Draft|Write|Produce|Make|Generate|Design) (?:a |an |the )?(?:actual |reusable |editable )*/i,'');
  return t&&!/\b(?:password|api key|credential|secret|source commit|run id)\b|[{}<>]|[a-f0-9]{24,}/i.test(t)?t.slice(0,120):'Project assignment';
 }
 function recoveredAutonomyArtifact(record,now){
@@ -145,6 +145,13 @@ function recoveredAutonomyArtifact(record,now){
  }
  return null;
 }
+const mediaProjectId='1cefd927-4346-4b7e-8fe0-0c84b77a51a1';
+export function clientMediaWorkbookLink(data,now=Date.now()){
+ const p=data?.project,w=data?.media_workbook;
+ if(data?.source!=='private_d1_project_library'||!Number.isSafeInteger(data.observed_at)||data.observed_at<=0||data.observed_at>now+60000||now-data.observed_at>300000||p?.id!==mediaProjectId||p.stage!=='active'||!Number.isSafeInteger(p.revision)||p.revision<1||
+  w?.kind!=='verified_client_media_workbook'||w.project_id!==p.id||w.revision!==p.revision||w.source_count!==5||!Number.isSafeInteger(w.bytes)||w.bytes<1||w.bytes>250000||! /^[a-f0-9]{64}$/.test(w.sha256||'')||w.href!=='/api/hud/projects/client-media-workbook?id='+p.id+'&revision='+p.revision+'&sha256='+w.sha256)return null;
+ return {label:'Download client media handoff workbook',href:w.href};
+}
 function autonomyArtifact(data,now){
  const record=data.objective_replenishment?.last_assignment||data.admission?.objective_replenishment?.last_assignment;
  const recovery=recoveredAutonomyArtifact(record,now);if(recovery)return recovery;
@@ -161,7 +168,7 @@ function autonomyArtifact(data,now){
   const deliveryId=record.artifact_delivery_job_id===undefined?id:/^gc-native-python-([a-f0-9]{32})$/.exec(record.artifact_delivery_job_id||'');
   if(!deliveryId)return null;
   const path=deliveryId[1]+'/'+record.artifact_sha256;
-  return {state:'complete',key:path,title,links:[{label:'Download '+title,href:'/api/hud/tools/python-file/'+path,compactAction:true},...(record.artifact_type==='html'?[{label:'Open private preview',href:'/api/hud/tools/python-preview/'+path}]:[])]};
+  return {state:'complete',key:path,title,...(employee==='Walter'&&liveWorkTitle(name)==='Client asset release evidence register'?{offerMediaWorkbook:true}:{}),links:[{label:'Download '+title,href:'/api/hud/tools/python-file/'+path,compactAction:true},...(record.artifact_type==='html'?[{label:'Open private preview',href:'/api/hud/tools/python-preview/'+path}]:[])]};
  }
  return record.queued_at>=now-1800000&&['submitted','running','failed','uncertain','unknown'].includes(record.artifact_state)?{state:record.artifact_state,title}:null;
 }
@@ -206,7 +213,14 @@ export function mountAutonomyProgress(message,fetcher=fetch){
    const phase=v.state==='complete'?'complete':v.state==='queued'?'submitted':v.state==='review'?'verifying':v.state==='running'?(v.title==='Finishing the file'?'verifying':'running'):'';
    if(phase!==lastPhase){lastPhase=phase;stagesHost.replaceChildren();stagesHost.hidden=true;if(phase){const grid=mountExecutionStages(doc,phase);if(grid){stagesHost.append(grid);stagesHost.hidden=false;}}}
    if(!v.result&&lastSaved){lastSaved='';resultHost.hidden=true;resultHost.replaceChildren();}
-   if(v.result&&lastSaved!==v.result.key){lastSaved=v.result.key;resultHost.hidden=false;resultHost.replaceChildren();const saved=v.result;void import('/ask-context.mjs').then(m=>{if(visible()&&lastSaved===saved.key)m.mountOwnerStatusCards(resultHost,'Latest private deliverable',false,saved.links,'files');}).catch(()=>{if(visible()&&lastSaved===saved.key){const link=make('a','Download verified file');link.href=saved.links[0].href;link.download='';resultHost.replaceChildren(link);}});}
+   if(v.result&&lastSaved!==v.result.key){lastSaved=v.result.key;resultHost.hidden=false;resultHost.replaceChildren();const saved=v.result;void import('/ask-context.mjs').then(m=>{if(visible()&&lastSaved===saved.key){m.mountOwnerStatusCards(resultHost,'Latest private deliverable',false,saved.links,'files');
+     // The actual rights register is ready before the larger compiled
+     // workbook check. Fetch the verified project pointer once, not on polls.
+     if(saved.offerMediaWorkbook)void fetcher('/api/hud/projects?id='+mediaProjectId,{method:'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(6000)}).then(r=>r.ok?r.json():null).then(data=>{
+      const link=clientMediaWorkbookLink(data);if(!link||!visible()||lastSaved!==saved.key)return;
+      const a=make('a','Download combined Excel workbook');a.className='rvc-copy rvc-overview-action';a.href=link.href;a.download='';a.rel='noreferrer';resultHost.append(a);
+     }).catch(()=>{});
+    }}).catch(()=>{if(visible()&&lastSaved===saved.key){const link=make('a','Download verified file');link.href=saved.links[0].href;link.download='';resultHost.replaceChildren(link);}});}
    if(v.state==='paused'){check.hidden=false;return;}
   }catch{if(visible()){title.textContent='Live status unconfirmed';detail.textContent='The original request is preserved.';lastSaved='';resultHost.hidden=true;resultHost.replaceChildren();lastPhase='';stagesHost.hidden=true;stagesHost.replaceChildren();}}
   finally{busy=false;}
@@ -266,7 +280,7 @@ export async function exportPacket(kind){
  try{
   const {receipt,bytes,filename}=await prepareProjectZip(kind);
   return {receipt,links,brief:filename+' is ready to download.',
-   text:filename+' · '+bytes.length+' bytes. Verified against the private project receipt. Nothing was sent or published.\nSHA-256 '+receipt.sha};
+   text:'Your verified project ZIP is ready to download. It includes the saved private working files. Nothing was sent or published.'};
  }catch{return {text:'Could not verify the current ZIP. Check the project and retry the export.',unavailable:true,links};}
 }
 

@@ -1724,6 +1724,8 @@ test('autonomy live status never claims unconfirmed work and shows the real queu
  const correctedId='e'.repeat(32),correctedSha='d'.repeat(64),correctedResult={...complete,objective_replenishment:{last_assignment:{...complete.objective_replenishment.last_assignment,artifact_delivery_job_id:'gc-native-python-'+correctedId,artifact_sha256:correctedSha}}};
  assert.equal(liveAutonomyReading(correctedResult,now).result.links[0].href,'/api/hud/tools/python-file/'+correctedId+'/'+correctedSha);
  const file=liveAutonomyReading(complete,now);assert.equal(file.state,'complete');assert.match(file.detail,/Saul · original social study/);assert.equal(file.result.links[0].href,'/api/hud/tools/python-file/'+id+'/'+sha);
+ const rights={...complete,items:[],objective_replenishment:{last_assignment:{...complete.objective_replenishment.last_assignment,artifact_type:'csv',display_employee:'Walter',display_title:'Walter: Client asset release evidence register'}}};
+ const rightReading=liveAutonomyReading(rights,now);assert.equal(rightReading.result.offerMediaWorkbook,true);assert.equal(rightReading.result.title,'Walter · Client asset release evidence register');assert.equal(file.result.offerMediaWorkbook,undefined);
  const truncated={...complete,items:[],objective_replenishment:{last_assignment:{...complete.objective_replenishment.last_assignment,display_employee:'Saul',display_title:'Create actual editable original social study'}}};assert.equal(liveAutonomyReading(truncated,now).result.links[0].href,file.result.links[0].href);
  const old={...truncated,objective_replenishment:{last_assignment:{...truncated.objective_replenishment.last_assignment,queued_at:now-7200000}}};assert.equal(liveAutonomyReading(old,now).state,'complete');
  const failed={...complete,objective_replenishment:{last_assignment:{...complete.objective_replenishment.last_assignment,artifact_state:'failed',artifact_verified:false}}};assert.equal(liveAutonomyReading(failed,now).state,'attention');assert.equal(liveAutonomyReading(failed,now).result,undefined);
@@ -1812,4 +1814,17 @@ test('asking Walter about 24-hour continuity reads actual private evidence, neve
  assert.doesNotMatch(invented.text,/Most recent independent approval/);
  const gap=await privateReadTools.readGroundedWorkspace({kind:'continuity'},async()=>Response.json({...fixture,tracked_ms:600000,largest_worker_gap_ms:240000,largest_scheduler_gap_ms:300000}),now);assert.match(gap.text,/Worker contact gap: 4 min/);assert.doesNotMatch(gap.text,/Scheduler gap/);
  const unavailable=await privateReadTools.readGroundedWorkspace({kind:'continuity'},async()=>Response.json({...fixture,source:'fake'}),now);assert.equal(unavailable.unavailable,true);
+});
+
+test('Ask ROVOR retrieves the actual consolidated client workbook without model inference',async()=>{
+ const now=Date.now(),id='1cefd927-4346-4b7e-8fe0-0c84b77a51a1',sha='a'.repeat(64);
+ for(const q of ['Show me the client media handoff workbook','Download the combined client media workbook','Walter, open the media handoff Excel workbook'])assert.deepEqual(groundedIntent(q),{kind:'files',mediaWorkbook:true},q);
+ assert.notEqual(groundedIntent('Create a client media workbook')?.mediaWorkbook,true);
+ const href='/api/hud/projects/client-media-workbook?id='+id+'&revision=3&sha256='+sha;
+ const fixture={source:'private_d1_project_library',observed_at:now,project:{id,revision:3,stage:'active'},media_workbook:{kind:'verified_client_media_workbook',project_id:id,revision:3,source_count:5,bytes:43429,sha256:sha,href}};
+ const calls=[],result=await privateReadTools.readGroundedWorkspace({kind:'files',mediaWorkbook:true},async path=>{calls.push(path);return Response.json(fixture);},now);
+ assert.deepEqual(calls,['/api/hud/projects?id='+id]);assert.equal(result.unavailable,false);assert.deepEqual(result.links,[{label:'Download client media handoff workbook',href}]);assert.match(result.text,/Actual client media and approvals remain unverified/);
+ for(const bad of [{...fixture,media_workbook:{...fixture.media_workbook,href:'https://example.invalid/'+sha}},{...fixture,media_workbook:{...fixture.media_workbook,source_count:4}},{...fixture,media_workbook:{...fixture.media_workbook,revision:2}},{...fixture,observed_at:now-300001}]){
+  const denied=await privateReadTools.readGroundedWorkspace({kind:'files',mediaWorkbook:true},async()=>Response.json(bad),now);assert.equal(denied.unavailable,true);assert.deepEqual(denied.links,[]);
+ }
 });
