@@ -711,6 +711,30 @@ CREATE TABLE IF NOT EXISTS hud_hosted_worker_contact (
  observed_at INTEGER NOT NULL
 );
 
+-- Durable liveness evidence for Walter's cloud companion. Store only one
+-- actual authenticated contact per minute; keep seven days of timestamps,
+-- without any prompt, provider output, access token, or inferred work.
+CREATE TABLE IF NOT EXISTS hud_hosted_worker_heartbeat_minutes (
+ minute INTEGER PRIMARY KEY CHECK(minute>=0),
+ observed_at INTEGER NOT NULL CHECK(observed_at>0 AND minute=CAST(observed_at/60000 AS INTEGER))
+);
+CREATE TRIGGER IF NOT EXISTS hosted_worker_heartbeat_insert
+ AFTER INSERT ON hud_hosted_worker_contact WHEN NEW.id=1 AND NEW.observed_at>0
+ BEGIN
+  INSERT OR IGNORE INTO hud_hosted_worker_heartbeat_minutes(minute,observed_at)
+   VALUES(CAST(NEW.observed_at/60000 AS INTEGER),NEW.observed_at);
+  DELETE FROM hud_hosted_worker_heartbeat_minutes
+   WHERE minute<CAST(NEW.observed_at/60000 AS INTEGER)-10079;
+ END;
+CREATE TRIGGER IF NOT EXISTS hosted_worker_heartbeat_update
+ AFTER UPDATE OF observed_at ON hud_hosted_worker_contact WHEN NEW.id=1 AND NEW.observed_at>OLD.observed_at
+ BEGIN
+  INSERT OR IGNORE INTO hud_hosted_worker_heartbeat_minutes(minute,observed_at)
+   VALUES(CAST(NEW.observed_at/60000 AS INTEGER),NEW.observed_at);
+  DELETE FROM hud_hosted_worker_heartbeat_minutes
+   WHERE minute<CAST(NEW.observed_at/60000 AS INTEGER)-10079;
+ END;
+
 
 -- Owner-only administrative closure of an expired, authorized hosted attempt.
 -- The original uncertainty remains auditable; no inference receipt is invented.
