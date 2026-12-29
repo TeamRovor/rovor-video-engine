@@ -1722,3 +1722,10 @@ test('autonomy live status never claims unconfirmed work and shows the real queu
  const invalid={...complete,objective_replenishment:{last_assignment:{...complete.objective_replenishment.last_assignment,artifact_sha256:'not-verified'}}};assert.equal(liveAutonomyReading(invalid,now).result,undefined);
  assert.equal(liveAutonomyReading({...data,admission:{...data.admission,observed_at:now-90001}},now),null);
 });
+
+test('verified saved SVG preview omits only well-formed XML comments without changing downloaded source',async()=>{
+ const {stripSavedSvgComments}=await import('../dashboard/command-center/native-v8-9/ask-context.mjs');
+ const xml='<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"><!-- original editorial study --><rect width="10" height="10"/></svg>';
+ assert.equal(stripSavedSvgComments(xml),xml.replace('<!-- original editorial study -->',''));
+ for(const unsafe of ['<!DOCTYPE svg>','<!--invalid--comment-->','<!--open'])assert.equal(stripSavedSvgComments(unsafe),unsafe);
+});
