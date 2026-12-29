@@ -1,0 +1,182 @@
+#!/usr/bin/env python3
+"""Read-only static gate for ROVOR's actual Netlify Drop bundle.
+
+Based on the saved Hank release-gate draft (reviewed and corrected). No upload,
+form submission, inference, execution of archived code, or ZIP extraction.
+A static pass is not proof of Netlify Forms registration or real login.
+"""
+import argparse
+from collections import Counter
+from html.parser import HTMLParser
+from pathlib import PurePosixPath
+import stat
+from urllib.parse import urlsplit
+from xml.etree import ElementTree
+from zipfile import BadZipFile, ZipFile
+
+REQUIRED = frozenset(("index.html", "employees/index.html", "_headers",
+                      "_redirects", "robots.txt", "sitemap.xml"))
+EMPLOYEE_ORIGIN = "https://employees.rovordigital.com"
+REDIRECT = ("https://employees.rovordigital.com/* "
+            "https://rovor-hud-telemetry.rovordigital.workers.dev/_rovor-employee-v1/:splat 200!")
+EMPLOYEE_PATHS = ("/employees", "/employees/*")
+MAX_FILE = 16 * 1024 * 1024
+MAX_BUNDLE = 64 * 1024 * 1024
+
+
+class Page(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.forms = []
+        self.current_form = None
+        self.frames = []
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag == "form":
+            form = {"attrs": a, "hidden": False}
+            self.forms.append(form)
+            self.current_form = form
+        elif tag == "input" and self.current_form is not None:
+            if (a.get("type", "").lower() == "hidden"
+                    and a.get("name") == "form-name"
+                    and a.get("value") == "project-inquiry"):
+                self.current_form["hidden"] = True
+        elif tag == "iframe":
+            self.frames.append(a.get("src", ""))
+
+    def handle_endtag(self, tag):
+        if tag == "form":
+            self.current_form = None
+
+
+def parse_headers(content):
+    """Retain raw indentation; stripping it first made every header a path."""
+    blocks, errors = {}, []
+    paths = []
+    for raw in content.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if not raw[0].isspace():
+            paths = line.split()
+            for path in paths:
+                if not path.startswith("/"):
+                    errors.append(f"Invalid Netlify header path: {path}")
+                if path in blocks:
+                    errors.append(f"Duplicate Netlify header block: {path}")
+                blocks.setdefault(path, {})
+            continue
+        name, sep, value = line.partition(":")
+        if not paths or not sep or not name.strip():
+            errors.append("Invalid indented Netlify header")
+            continue
+        name = name.strip().lower()
+        for path in paths:
+            if name in blocks[path]:
+                errors.append(f"Duplicate {name} header for {path}")
+            blocks[path][name] = value.strip()
+    return blocks, errors
+
+
+def check_bundle(path):
+    errors = []
+    try:
+        with ZipFile(path) as z:
+            entries = z.infolist()
+            names = [entry.filename for entry in entries]
+            duplicates = sorted(name for name, count in Counter(names).items() if count > 1)
+            if duplicates:
+                errors.append("Duplicate ZIP entries: " + ", ".join(duplicates))
+            for entry in entries:
+                name = entry.filename
+                p = PurePosixPath(name)
+                if (p.is_absolute() or "\\" in name or ".." in p.parts
+                        or stat.S_ISLNK(entry.external_attr >> 16)
+                        or (p.parts and ":" in p.parts[0])):
+                    errors.append(f"Unsafe ZIP entry: {name}")
+                if entry.file_size > MAX_FILE:
+                    errors.append(f"ZIP entry exceeds static size cap: {name}")
+            if sum(i.file_size for i in entries) > MAX_BUNDLE:
+                errors.append("ZIP exceeds static uncompressed size cap")
+            for name in sorted(REQUIRED - set(names)):
+                errors.append(f"Missing required file: {name}")
+            if errors:
+                return errors
+            data = {name: z.read(name).decode("utf-8") for name in REQUIRED}
+    except (BadZipFile, OSError, UnicodeError, RuntimeError, ValueError) as exc:
+        return [f"Unable to read required ZIP contents: {type(exc).__name__}"]
+
+    public, employee = Page(), Page()
+    public.feed(data["index.html"])
+    employee.feed(data["employees/index.html"])
+    if any(urlsplit(src).hostname == "employees.rovordigital.com"
+           for src in public.frames if src):
+        errors.append("Public home contains the private employee iframe")
+    inquiries = [f for f in public.forms if f["attrs"].get("name") == "project-inquiry"]
+    if len(inquiries) != 1:
+        errors.append("Expected exactly one project-inquiry form")
+    else:
+        f = inquiries[0]
+        if (f["attrs"].get("method", "").upper() != "POST"
+                or str(f["attrs"].get("data-netlify", "")).lower() != "true"):
+            errors.append("Inquiry form must use POST and data-netlify=true")
+        if not f["hidden"]:
+            errors.append("Inquiry form lacks its own hidden form-name input")
+    if employee.frames != [EMPLOYEE_ORIGIN + "/"]:
+        errors.append("Employee entrance must have one iframe at the exact employee origin")
+    redirect_lines = [line.strip() for line in data["_redirects"].splitlines()
+                      if line.strip() and not line.lstrip().startswith("#")]
+    matching = [line for line in redirect_lines if line.split()[0] == EMPLOYEE_ORIGIN + "/*"]
+    if matching != [REDIRECT]:
+        errors.append("Employee proxy redirect is missing, duplicated or changed")
+    blocks, malformed = parse_headers(data["_headers"])
+    errors.extend(malformed)
+    for path in EMPLOYEE_PATHS:
+        block = blocks.get(path, {})
+        if "no-store" not in [part.strip().lower() for part in block.get("cache-control", "").split(",")]:
+            errors.append(f"{path}: Cache-Control must include no-store")
+        robots = {part.strip().lower() for part in block.get("x-robots-tag", "").split(",")}
+        if not {"noindex", "nofollow"} <= robots:
+            errors.append(f"{path}: X-Robots-Tag must include noindex and nofollow")
+        csp = {}
+        for part in block.get("content-security-policy", "").split(";"):
+            tokens = part.split()
+            if tokens:
+                if tokens[0] in csp:
+                    errors.append(f"{path}: duplicate CSP directive {tokens[0]}")
+                csp[tokens[0]] = tokens[1:]
+        if csp.get("frame-src") != [EMPLOYEE_ORIGIN]:
+            errors.append(f"{path}: CSP frame-src must be the exact employee origin")
+        if csp.get("frame-ancestors") != ["'none'"]:
+            errors.append(f"{path}: CSP frame-ancestors must be none")
+    try:
+        xml = data["sitemap.xml"]
+        if "<!DOCTYPE" in xml.upper() or "<!ENTITY" in xml.upper():
+            raise ValueError("external declaration")
+        root = ElementTree.fromstring(xml)
+        for node in root.iter():
+            if node.tag.endswith("}loc") or node.tag == "loc":
+                link = urlsplit((node.text or "").strip())
+                if (link.hostname == "employees.rovordigital.com"
+                        or link.path == "/employees" or link.path.startswith("/employees/")):
+                    errors.append("Public sitemap exposes an employee URL")
+    except (ElementTree.ParseError, ValueError):
+        errors.append("Invalid sitemap XML")
+    return errors
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("zip_path", help="Existing local Netlify Drop ZIP")
+    args = parser.parse_args()
+    errors = check_bundle(args.zip_path)
+    if errors:
+        print("\n".join(errors))
+        return 1
+    print("Static bundle checks passed. Netlify Forms registration and employee login still require live verification.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
