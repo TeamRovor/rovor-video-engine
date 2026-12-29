@@ -1044,6 +1044,7 @@ export async function pollPublicTerminal(id,visible,confirmed,fetcher=fetch,dela
 // Reuse exact native artifact status, not model text or a second POST.
 export function mountHostedActionReceipt(container,action,el,visible){
  if(!container.isConnected||!action||action.state!=='complete')return;
+ if(['continue_work','ask_walter','read_workforce'].includes(action.kind)){void import('/chat-autonomy.mjs').then(m=>m.mountAutonomyProgress(container)).catch(()=>{});return;}
  const request=/^[a-f0-9]{64}$/.test(action.request_id||'')?action.request_id:null;
  const match=/^gc-native-python-([a-f0-9]{32})$/.exec(action.job_id||'');
  if(request&&!match&&['assign_task','repair_hud'].includes(action.kind)){

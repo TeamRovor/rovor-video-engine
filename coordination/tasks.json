@@ -8984,6 +8984,81 @@
           "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1124"
         }
       ]
+    },
+    {
+      "id": "rovor-original-3d-creative-service-page-20261229",
+      "title": "Create the actual editable original studio service page",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Mike",
+      "branch": "fix/rovor-autonomous-work-discovery-20261229",
+      "scopes": [
+        "subsystem:original-studio-service-page"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-29T05:54:00Z",
+      "next_update": "After a verified editable file and independent review.",
+      "next_action": "Produce the actual private editable deliverable; do not publish.",
+      "acceptance": "Actual complete safe HTML file in the active project, with exact free receipt and independent quality review. No invented approvals or customer claims.",
+      "evidence": [],
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Mike",
+        "kind": "plan",
+        "prompt": "Create one complete standalone responsive HTML service page for ROVOR Digital's original studio work: concept product visualization, video creative and 3D presentation. This is a private draft, not a publication. Use truthful public portfolio concepts only: orbital plinth with cyan rings, warm limestone product pedestal, petrol editorial tunnel and 2D/3D compositing handoff. Make a premium restrained editorial layout with concise services, project fit, what clients supply, a concept-only portfolio note and clear inquiry action text, editable copy blocks, semantic responsive layout and accessible contrast. Do not use external assets, links, scripts, forms, guessed logos, prices, fake clients, endorsements or guaranteed outcomes. Do not claim Moho access or paid client work. Return a real complete HTML artifact, not a strategy or code explanation."
+      }
+    },
+    {
+      "id": "rovor-client-project-scope-agreement-20261229",
+      "title": "Create a client-ready editable project scope and delivery agreement worksheet",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Gus",
+      "branch": "fix/rovor-autonomous-work-discovery-20261229",
+      "scopes": [
+        "subsystem:client-project-scope-agreement"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-29T05:54:00Z",
+      "next_update": "After a verified editable file and independent review.",
+      "next_action": "Produce the actual private editable deliverable; do not publish.",
+      "acceptance": "Actual complete safe HTML file in the active project, with exact free receipt and independent quality review. No invented approvals or customer claims.",
+      "evidence": [],
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Gus",
+        "kind": "plan",
+        "prompt": "Build a complete editable responsive standalone HTML working template for the scope agreement and delivery commitment after the separate quote workbook. Include blank client/project identifiers, objective, in-scope and out-of-scope deliverables, dependencies, delivery milestones, agreed revision/change-control process, client-provided assets and rights, acceptance criteria, and a clearly unapproved acceptance/sign-off section. Use accessible headings, editable placeholders, print-friendly layout and no sample clients, rates, dates, signatures, terms pretending to be legal advice, forms, scripts, external resources, publication or outreach. It is a blank working copy, not a signed agreement. Deliver a real usable HTML artifact."
+      }
+    },
+    {
+      "id": "rovor-original-brand-social-vector-study-20261229",
+      "title": "Produce an original editable editorial social poster artwork",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Saul",
+      "branch": "fix/rovor-autonomous-work-discovery-20261229",
+      "scopes": [
+        "subsystem:original-editorial-social-poster"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-29T05:54:00Z",
+      "next_update": "After a verified editable file and independent review.",
+      "next_action": "Produce the actual private editable deliverable; do not publish.",
+      "acceptance": "Actual complete safe SVG file in the active project, with exact free receipt and independent quality review. No invented approvals or customer claims.",
+      "evidence": [],
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Saul",
+        "kind": "plan",
+        "prompt": "Create an actual original 4:5 editorial social artwork study for ROVOR's visual production portfolio in editable SVG. Compose a distinctly original asymmetric sculptural design using layered ivory paper planes, deep petrol shadow, controlled warm metallic accents, bold editorial negative space and clear hierarchy. This is a visual concept only, not a copied advertisement. Use simple truthful text such as ORIGINAL STUDIO STUDY, with a dedicated reserved space for the real logo rather than drawing or substituting any logo. It must look intentionally composed and premium, not generic logo wallpaper. Make a complete safe standalone SVG with a viewBox, basic vector shapes, restrained text and no scripts, foreignObject, external links, embedded images, animation, third-party logos or client claims. Output the actual SVG artifact, not raw code in a separate explanation."
+      }
     }
   ]
 }

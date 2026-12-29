@@ -1548,6 +1548,8 @@ test('approved employee-owned Walter routing repair preserves negative and ordin
 test('delegated useful work uses the existing workforce rather than asking the owner for jobs',async()=>{
  const {delegatedAutonomyIntent}=await import('../dashboard/command-center/native-v8-9/ask-context.mjs');
  for(const q of ['Make yourself useful','Be useful','Work','Work then','Ask Walter','Assign every employee a job','Find your own jobs','Choose what to work on'])assert.equal(delegatedAutonomyIntent(q),true,q);
+ for(const q of ['Are you working','Are you working?','Are my employees actually working?','Is the workforce busy?','What are you working on?','Are they doing anything right now?','It’s not my job to tell you what you have to do. You are supposed to actively always look for work.','You should independently discover useful tasks.'])assert.equal(delegatedAutonomyIntent(q),true,q);
+ for(const q of ['Stop work','Do not assign jobs','Are you working on a new illustration for my client?','What does working capital mean?','Write a dialogue where someone asks are you working?'])assert.equal(delegatedAutonomyIntent(q),false,q);
  const history=[{role:'user',content:'Make yourself useful'},{role:'assistant',content:'What would you like me to change or get done?'}];
  for(const q of ['It’s not my job to figure out what you have to','It is not my job to do that. It is your job to know and decide that for yourself','Get to it','Figure it out','Excuse me? it is not my job to find that for you','Its not my job to find that for you','Don’t ask me what to work on'])assert.equal(delegatedAutonomyIntent(q,history),true,q);
  for(const q of ['Stop working','Do not assign every employee a job','Write a scene where someone says make yourself useful','How can you make yourself useful?','Make yourself useful by writing a proposal'])assert.equal(delegatedAutonomyIntent(q,history),false,q);
@@ -1698,4 +1700,18 @@ test('owner workforce labels hide raw CSV rows and rank verified accepted delive
  const rows=[{category:'result',saved:true,ownerTechnical:true,label:'Internal planning',at:3},{category:'result',saved:true,ownerTechnical:false,label:'Draft saved',at:2},{category:'result',saved:true,ownerTechnical:false,label:'Walter accepted',at:1}];
  assert.deepEqual(rows.sort(ownerJobOrder).map(x=>x.label),['Walter accepted','Draft saved','Internal planning']);
  assert.equal(ownerJobState('Rate limited · 2 recorded refusals'),'Waiting for free capacity');
+});
+
+
+test('autonomy live status never claims unconfirmed work and shows the real queued or running assignment',async()=>{
+ const {liveAutonomyReading}=await import('../dashboard/command-center/native-v8-9/chat-autonomy.mjs');
+ const now=Date.now(),data={source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,enabled:true,admission:{source:'read_only_private_D1',observed_at:now,queued_jobs:0,running_or_uncertain:0},hosted_presence:{source:'authenticated_private_hosted_policy',contact_fresh:true,last_contact_at:now},items:[],objective_replenishment:{last_check:{observed_at:now,result_state:'already_attempted'}}};
+ assert.match(liveAutonomyReading(data,now).detail,/backlog is exhausted/);
+ assert.equal(liveAutonomyReading({...data,enabled:false},now).state,'paused');
+ assert.equal(liveAutonomyReading({...data,admission:{...data.admission,running_or_uncertain:1}},now).state,'attention');
+ const q={...data,admission:{...data.admission,queued_jobs:1},items:[{employee:'Gus',state:'queued',title:'Create editable client agreement'}]};
+ assert.equal(liveAutonomyReading(q,now).state,'queued');assert.match(liveAutonomyReading(q,now).detail,/Gus · client agreement/);
+ const a={...data,admission:{...data.admission,running_or_uncertain:1},items:[{employee:'Walter',state:'running',title:'Prepare operational change register'}]};
+ assert.equal(liveAutonomyReading(a,now).state,'running');assert.match(liveAutonomyReading(a,now).detail,/Walter · operational change register/);
+ assert.equal(liveAutonomyReading({...data,admission:{...data.admission,observed_at:now-90001}},now),null);
 });
