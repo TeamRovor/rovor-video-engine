@@ -13,6 +13,7 @@ import json
 import os
 import re
 import selectors
+import shutil
 import socket
 import sqlite3
 import struct
@@ -32,7 +33,7 @@ MAX_REQUEST = 910000
 REPO_FORMAT = 'rovor.repo_worktree.v1'
 REPO_SOURCE = Path(__file__).with_name('repo-worktree.py')
 MAX_REPLY = 60000
-MAX_RECORDS = 512
+MIN_LEDGER_FREE = 128 * 1024 * 1024
 HOST_TIMEOUT = 12
 FORMATS = {"csv", "html", "svg"}
 MODULES = {"math", "statistics", "decimal", "fractions", "itertools", "functools",
@@ -306,9 +307,19 @@ class Broker:
     def __init__(self, ledger, image, runtime, execute=run_docker, repo_execute=run_repo_docker):
         if not IMAGE.fullmatch(image): raise ValueError("unpinned_image")
         self.image, self.runtime, self.execute, self.repo_execute = image, runtime, execute, repo_execute
+        self.ledger_dir = Path(ledger).resolve().parent
         self.db = sqlite3.connect(ledger, isolation_level=None)
         self.db.execute("PRAGMA synchronous=FULL")
         self.db.execute("CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,code_sha TEXT NOT NULL,kind TEXT NOT NULL,result TEXT)")
+    def storage_available(self):
+        # Receipts stay durable across the lifetime of the workforce. Historical
+        # invocation counts are not a service limit; protect real disk space.
+        # Existing nonce lookups are served before this gate, even on low disk.
+        try:
+            usage = shutil.disk_usage(self.ledger_dir)
+            return usage.free >= max(MIN_LEDGER_FREE, usage.total // 100)
+        except OSError:
+            return False
     def repo(self, request):
         if not isinstance(request, dict) or set(request) != {"format", "op", "job_id", "base_commit", "files"} or not isinstance(request.get("job_id"), str) or not DIGEST.fullmatch(request["job_id"]) or request.get("format") != REPO_FORMAT or request.get("op") != "verify":
             return {"format": REPO_FORMAT, "error": "invalid_request"}
@@ -323,7 +334,7 @@ class Broker:
         if existing:
             if existing[0] != fingerprint: return {"format": REPO_FORMAT, "error": "nonce_conflict"}
             return json.loads(existing[1]) if existing[1] else {"format": REPO_FORMAT, "error": "worktree_uncertain"}
-        if self.db.execute("SELECT count(*) FROM repo_runs").fetchone()[0] >= 128:
+        if not self.storage_available():
             return {"format": REPO_FORMAT, "error": "worktree_storage_cap"}
         self.db.execute("INSERT INTO repo_runs VALUES(?,?,NULL)",(job,fingerprint))
         try:
@@ -349,7 +360,7 @@ class Broker:
         if existing:
             if existing[:2]!=(code_sha,kind): return {"format":FORMAT,"error":"nonce_conflict"}
             return json.loads(existing[2]) if existing[2] else {**base,"state":"uncertain","error":"sandbox_attempt_unconfirmed"}
-        if self.db.execute("SELECT count(*) FROM runs").fetchone()[0]>=MAX_RECORDS:
+        if not self.storage_available():
             return {"format":FORMAT,"error":"sandbox_storage_cap"}
         self.db.execute("INSERT INTO runs(id,code_sha,kind,result) VALUES(?,?,?,NULL)",(job,code_sha,kind))
         data,error=self.execute(self.image,job,code,self.runtime)
