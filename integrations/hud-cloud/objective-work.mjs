@@ -295,9 +295,23 @@ async function objectiveArtifactReview(db,job,sha){
  if(!r||typeof r.output!=='string'||!(/^[a-f0-9]{64}$/).test(r.output_sha256||'')||await hash(r.output)!==r.output_sha256||walterVerdict(r.output)!==r.error_code)return {state:'pending'};
  return {state:r.error_code==='walter_accepted'&&!r.quality_rejected?'accepted':'changes_requested',reviewer_id:r.reviewer_id,review_sha:r.output_sha256};
 }
+// A saved deterministic replacement is a real private file, not a successful
+// model receipt or an independent model decision. Preserve both outcomes and
+// verify the stored file through the same download path before displaying it.
+async function objectiveRecoveredFile(db,row,now){
+ if(!['failed','needs_review'].includes(row.state)||row.human_review==='failed')return null;
+ const r=await db.prepare(`SELECT id,title,artifact_type,sha256,bytes,saved_at
+ FROM hud_project_failed_artifact_recoveries WHERE failed_job_id=? AND task_id=? AND task_revision=? AND project_id=? AND project_revision=? AND saved_at BETWEEN ? AND ? ORDER BY saved_at DESC LIMIT 1`)
+  .bind(row.job_id,row.task_id,row.task_revision,row.project_id,row.project_revision,now-86400000,now).first();
+ if(!r||!(/^[a-f0-9]{32}$/.test(r.id||'')&&/^[a-f0-9]{64}$/.test(r.sha256||''))||!['html','csv'].includes(r.artifact_type)||
+  !Number.isSafeInteger(r.bytes)||r.bytes<1||r.bytes>22000||!safeTime(r.saved_at)||r.saved_at<now-86400000||r.saved_at>now||typeof r.title!=='string'||r.title.trim()!==r.title||r.title.length<3||r.title.length>180||secret.test(r.title)||/[{}<>\x00-\x1f\x7f]|[a-f0-9]{24,}/i.test(r.title))return null;
+ const f=await recoveredTemplateFile(db,r.id,r.sha256);
+ if(!f||f.status!==200||f.headers.get('X-ROVOR-Artifact-SHA256')!==r.sha256||f.headers.get('Content-Type')!=='text/'+r.artifact_type+'; charset=utf-8'||(await f.arrayBuffer()).byteLength!==r.bytes)return null;
+ return {verified:true,inference_used:false,id:r.id,title:r.title,artifact_type:r.artifact_type,sha256:r.sha256,bytes:r.bytes,saved_at:r.saved_at};
+}
 export async function objectiveWorkStatus(db,now=Date.now()){
  const clock=await db.prepare('SELECT observed_at,result_state FROM hud_project_objective_clock WHERE id=1').first();
- const row=await db.prepare(`SELECT a.job_id,a.objective,a.task_id,a.task_revision,a.queued_at,j.state,j.human_review,j.employee,j.title,
+ const row=await db.prepare(`SELECT a.job_id,a.objective,a.task_id,a.task_revision,a.project_id,a.project_revision,a.queued_at,j.state,j.human_review,j.employee,j.title,
   CASE WHEN j.state='needs_review' AND j.human_review<>'failed' AND length(j.output_sha256)=64 AND EXISTS(
    SELECT 1 FROM hud_hosted_workforce_usage u JOIN hud_hosted_workforce_claims c ON c.job_id=u.job_id
    WHERE u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.actual_model=j.actual_model
@@ -338,7 +352,22 @@ export async function objectiveWorkStatus(db,now=Date.now()){
   }catch{}
   artifact??={artifact_state:'unknown',artifact_verified:false};
  }
- return {last_check:clock&&safeTime(clock.observed_at)&&STATES.has(clock.result_state)?clock:null,last_assignment:valid?{job_id:row.job_id,objective:row.objective,task_id:row.task_id,task_revision:row.task_revision,queued_at:row.queued_at,state:row.state,human_review:row.human_review,positive_zero_cost_receipt:row.positive===1,...display,...(artifact||{})}:null};
+ const recovery=valid?await objectiveRecoveredFile(db,row,now).catch(()=>null):null;
+ // A new assignment must not erase the most recently saved private file.
+ // Use exact linked objective identity, not an arbitrary recovery or job title.
+ let latestRecovery=null;
+ try{
+  const latest=await db.prepare(`SELECT a.job_id,a.task_id,a.task_revision,a.project_id,a.project_revision,j.state
+   FROM hud_project_failed_artifact_recoveries r JOIN hud_project_objective_assignments a ON a.job_id=r.failed_job_id AND a.task_id=r.task_id AND a.task_revision=r.task_revision AND a.project_id=r.project_id AND a.project_revision=r.project_revision
+   JOIN hud_cloud_workforce_jobs j ON j.id=a.job_id AND j.state IN ('failed','needs_review') AND j.human_review<>'failed'
+   JOIN hud_project_assignment_links l ON l.project_id=a.project_id AND l.job_id=j.id
+   WHERE r.saved_at BETWEEN ? AND ? ORDER BY r.saved_at DESC,r.id LIMIT 1`).bind(now-86400000,now).first();
+  if(latest){
+   const file=latest.job_id===row?.job_id?recovery:await objectiveRecoveredFile(db,latest,now);
+   if(file)latestRecovery={job_id:latest.job_id,state:latest.state,recovery:file};
+  }
+ }catch{}
+ return {last_check:clock&&safeTime(clock.observed_at)&&STATES.has(clock.result_state)?clock:null,last_assignment:valid?{job_id:row.job_id,objective:row.objective,task_id:row.task_id,task_revision:row.task_revision,queued_at:row.queued_at,state:row.state,human_review:row.human_review,positive_zero_cost_receipt:row.positive===1,...display,...(artifact||{}),...(recovery?{recovery}:{})}:null,...(latestRecovery?{latest_recovery:latestRecovery}:{})};
 }
 
 // On an explicit owner request, read the current reviewed task feed and

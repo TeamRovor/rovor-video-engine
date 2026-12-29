@@ -1728,6 +1728,18 @@ test('autonomy live status never claims unconfirmed work and shows the real queu
  const old={...truncated,objective_replenishment:{last_assignment:{...truncated.objective_replenishment.last_assignment,queued_at:now-7200000}}};assert.equal(liveAutonomyReading(old,now).state,'complete');
  const failed={...complete,objective_replenishment:{last_assignment:{...complete.objective_replenishment.last_assignment,artifact_state:'failed',artifact_verified:false}}};assert.equal(liveAutonomyReading(failed,now).state,'attention');assert.equal(liveAutonomyReading(failed,now).result,undefined);
  const invalid={...complete,objective_replenishment:{last_assignment:{...complete.objective_replenishment.last_assignment,artifact_sha256:'not-verified'}}};assert.equal(liveAutonomyReading(invalid,now).result,undefined);
+ const recovery={verified:true,inference_used:false,id:'e'.repeat(32),title:'Website content preparation pack',artifact_type:'html',sha256:'f'.repeat(64),bytes:6390,saved_at:now-500};
+ const recovered={...data,objective_replenishment:{last_assignment:{job_id,state:'failed',queued_at:now-2000,positive_zero_cost_receipt:false,artifact_state:'failed',artifact_verified:false,recovery}}};
+ const ready=liveAutonomyReading(recovered,now);assert.equal(ready.state,'complete');assert.equal(ready.title,'Recovered file ready');assert.match(ready.detail,/Saved without another model request/);
+ assert.equal(ready.result.links[0].href,'/api/hud/tools/recovered-file/'+recovery.id+'/'+recovery.sha256);
+ assert.equal(ready.result.links[1].href,'/api/hud/tools/recovered-preview/'+recovery.id+'/'+recovery.sha256);
+ assert.equal(liveAutonomyReading({...recovered,admission:{...data.admission,queued_jobs:1}},now).result.key,ready.result.key,'keep latest file available while a distinct job is queued');
+ const next={...data,admission:{...data.admission,queued_jobs:1},objective_replenishment:{last_assignment:{job_id:'gc-native-python-'+'1'.repeat(32),state:'queued',queued_at:now-100},latest_recovery:{job_id,state:'failed',recovery}}};
+ const nextReading=liveAutonomyReading(next,now);assert.equal(nextReading.state,'queued');assert.equal(nextReading.result.key,ready.result.key,'a new objective preserves the separate latest recovered file');
+ for(const altered of [{verified:false},{inference_used:true},{sha256:'bogus'},{title:'a'.repeat(32)},{saved_at:now-86400001},{bytes:22001}]){
+  const bad={...recovered,objective_replenishment:{last_assignment:{...recovered.objective_replenishment.last_assignment,recovery:{...recovery,...altered}}}};
+  assert.equal(liveAutonomyReading(bad,now).result,undefined);
+ }
  assert.equal(liveAutonomyReading({...data,admission:{...data.admission,observed_at:now-90001}},now),null);
 });
 
