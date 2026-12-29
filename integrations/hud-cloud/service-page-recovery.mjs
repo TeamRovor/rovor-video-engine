@@ -1,0 +1,82 @@
+// Deterministic recovery of an actual failed, source-grounded service assignment.
+// No inference, result fabrication, publication, or new authorization.
+import {serviceCoverageAdmissionSql,serviceCoverageLabels} from './service-coverage-opportunities.mjs';
+import {renderPublicServiceContent} from './service-page-renderer.mjs';
+
+export const SERVICE_RECOVERY_VERSION='public-service-page-recovery-v1';
+const COPY={
+ branding:['A brand people can recognize and remember','Give your business a distinct visual identity, with a coherent system that works across your website, campaigns and everyday customer touchpoints.',
+  [['Discover the difference','Clarify your audience, positioning, existing identity and the specific impression your business needs to make. Review the current assets and agree on the design direction.'],
+   ['Define the visual system','Develop an agreed visual direction for logo usage, type, color and imagery. Show how these elements work together rather than delivering disconnected design files.'],
+   ['Apply it where it matters','Explore use across the website, social content, business materials and relevant customer touchpoints. Prioritize the applications that fit your actual business.'],
+   ['Prepare an editable handoff','Agree the final file formats, brand guidance, revision checkpoints and acceptance criteria before delivery. Keep source assets organized for future updates.']],
+  'Share your business goals, audience and current brand materials. Together we can define the scope and the identity applications that matter most.'],
+ advertising:['Make it easier for local customers to find you','Build a coherent local presence around the places customers actually discover, compare and contact your business, with a clear path from message to inquiry.',
+  [['Review the current presence','Identify where your business appears, how consistently it is presented and what information a customer needs to make a confident inquiry.'],
+   ['Choose the right channels','Prioritize campaign and local discovery channels based on your audience, service area and business goals. Define the message and creative requirements for each selected placement.'],
+   ['Build the inquiry journey','Prepare compatible campaign assets and a focused landing experience with clear service information, an appropriate contact action and mobile-friendly layout.'],
+   ['Measure and improve','Agree what counts as a qualified inquiry, establish a baseline and identify which results can be measured. Use that evidence to guide revisions rather than assuming campaign performance.']],
+  'Tell us where your customers currently find you and what local demand you want to reach. We can establish a practical scope and measurement approach.'],
+ experience:['Make every step from inquiry to delivery feel clear','Create a smoother customer experience by connecting the moments that matter: finding information, reaching your business, understanding next steps and receiving the promised work.',
+  [['Map the actual journey','Trace the customer path from initial discovery to inquiry, quote, project delivery and follow-up. Identify handoff gaps and points where information becomes confusing.'],
+   ['Simplify communication','Define concise service information, sensible contact options, confirmation messages and next-step guidance so customers know what to expect after reaching out.'],
+   ['Prototype connected touchpoints','Prepare a coherent experience across the relevant website, forms, follow-up messages and delivery interface. Review the transitions on mobile and desktop.'],
+   ['Agree what good looks like','Define acceptance criteria for clarity, accessibility, successful inquiry handling and feedback. Review the working experience before any changes are released.']],
+  'Describe the customer journey today and the points that feel difficult or disconnected. We can prioritize improvements together.'],
+ renovation:['Bring your digital presence together','A complete digital renovation connects the identity, website, content and inquiry experience into one coherent business presence, with a phased approach to change.',
+  [['Diagnose before redesigning','Review the existing identity, website, content and customer journey. Identify what is working, which gaps affect real users and which existing materials should be preserved.'],
+   ['Prioritize the renovation','Agree the audiences, desired outcomes and the order of work. Separate essential repairs from design improvements and new capabilities so the project remains practical.'],
+   ['Build a connected experience','Develop coordinated identity applications, website pages, content and inquiry touchpoints. Establish consistent visual direction and review the experience across devices.'],
+   ['Verify and prepare handoff','Use the approved scope to check navigation, accessibility, content, customer actions and editable deliverables. Agree revisions, acceptance criteria and release responsibilities before publishing.']],
+  'Share your existing website, brand materials and biggest business frustrations. We can define which changes should come first and what a completed renovation should include.']
+};
+export function servicePageRecoveryRecipe(taskId,version){
+ if(version!==SERVICE_RECOVERY_VERSION)return null;
+ const service=serviceCoverageLabels.find(({key})=>taskId==='service-coverage-'+key+'-v1');
+ if(!service)return null;
+ const text=renderPublicServiceContent(JSON.stringify(COPY[service.key]),service.label);
+ return text?{title:service.label+' service page · review pending',artifact_type:'html',text,recipe_version:version}:null;
+}
+const enc=new TextEncoder();
+const hash=async text=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(text))),b=>b.toString(16).padStart(2,'0')).join('');
+const candidate=now=>`SELECT a.task_id,a.task_revision,a.project_id,a.project_revision,a.series_approved_at,j.id AS failed_job_id
+ FROM hud_project_objective_assignments a
+ JOIN hud_cloud_workforce_jobs j ON j.id=a.job_id AND j.task_id=a.task_id AND j.revision=a.task_revision AND j.source_commit=a.source_commit
+ JOIN hud_project_assignment_links l ON l.job_id=j.id AND l.project_id=a.project_id
+ JOIN hud_project_revisions p ON p.id=a.project_id AND p.revision=a.project_revision AND p.stage='active'
+ JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at=a.series_approved_at
+ JOIN hud_native_python_requests n ON n.job_id=j.id AND n.id=substr(j.id,18) AND n.project_id=a.project_id AND n.project_revision=a.project_revision AND n.series_approved_at=a.series_approved_at AND n.artifact_type='html' AND n.employee=j.employee
+ JOIN hud_hosted_workforce_claims cl ON cl.job_id=j.id
+ WHERE a.task_id LIKE 'service-coverage-%' AND ${serviceCoverageAdmissionSql('a',now)}
+ AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id)
+ AND z.approved_at<=${now} AND z.expires_at>${now} AND n.expires_at>${now}
+ AND j.state='failed' AND j.error_code IN ('invalid_receipt','chat_upstream_failed','chat_rate_limited')
+ AND j.human_review='not_recorded' AND j.output IS NULL AND j.output_sha256 IS NULL
+ AND j.started_at>=n.created_at AND cl.authorized_at BETWEEN j.started_at AND j.finished_at AND j.finished_at<=${now} AND cl.expires_at<=${now}
+ AND (j.error_code<>'chat_rate_limited' OR EXISTS(SELECT 1 FROM hud_hosted_rate_limit_evidence e WHERE e.job_id=j.id AND e.lease_digest=cl.lease_digest))
+ AND EXISTS(SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1)
+ AND EXISTS(SELECT 1 FROM hud_hosted_worker_contact WHERE id=1 AND observed_at BETWEEN ${now-120000} AND ${now})
+ AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u WHERE u.job_id=j.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_native_python_effective_attempts x WHERE x.id=n.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_supervisor_reviews sr WHERE sr.parent_job_id=j.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain'))
+ AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_jobs WHERE state IN ('queued','running','uncertain'))
+ AND NOT EXISTS(SELECT 1 FROM hud_pending_typed_work WHERE state='waiting')
+ AND NOT EXISTS(SELECT 1 FROM hud_direct_source_requests WHERE state='waiting')
+ AND NOT EXISTS(SELECT 1 FROM hud_project_recovered_templates r WHERE r.task_id=a.task_id AND r.task_revision=a.task_revision AND r.project_id=a.project_id AND r.project_revision=a.project_revision)
+ AND NOT EXISTS(SELECT 1 FROM hud_project_failed_artifact_recoveries r WHERE r.task_id=a.task_id AND r.task_revision=a.task_revision AND r.project_id=a.project_id AND r.project_revision=a.project_revision)`;
+export async function maintainServicePageRecovery(env,now){
+ const db=env.DB,commit=env.ROVOR_HUD_RELEASE_SHA;
+ if(!Number.isSafeInteger(now)||now<=0||!/^[a-f0-9]{40}$/.test(commit||''))return {state:'unavailable',saved:false};
+ const sql=candidate(now);
+ const row=await db.prepare(sql+' ORDER BY j.finished_at,j.id LIMIT 1').first();
+ if(!row)return {state:'no_recovery_due',saved:false};
+ const recipe=servicePageRecoveryRecipe(row.task_id,SERVICE_RECOVERY_VERSION);
+ if(!recipe)return {state:'no_recovery_due',saved:false};
+ const sha=await hash(recipe.text),bytes=enc.encode(recipe.text).length;
+ const id=(await hash(JSON.stringify([row.task_id,row.task_revision,row.project_id,row.project_revision,row.failed_job_id,SERVICE_RECOVERY_VERSION]))).slice(0,32);
+ const result=await db.prepare(`INSERT OR IGNORE INTO hud_project_failed_artifact_recoveries(id,task_id,task_revision,project_id,project_revision,series_approved_at,failed_job_id,recipe_version,source_commit,artifact_type,title,content,sha256,bytes,saved_at)
+ SELECT ?,g.task_id,g.task_revision,g.project_id,g.project_revision,g.series_approved_at,g.failed_job_id,?,?,?,?,?,?,?,? FROM (${sql}) g
+ WHERE g.failed_job_id=? AND g.project_revision=? AND g.series_approved_at=?`).bind(id,SERVICE_RECOVERY_VERSION,commit,recipe.artifact_type,recipe.title,recipe.text,sha,bytes,now,row.failed_job_id,row.project_revision,row.series_approved_at).run();
+ return {state:result.meta?.changes===1?'recovered':'unchanged',saved:result.meta?.changes===1};
+}
