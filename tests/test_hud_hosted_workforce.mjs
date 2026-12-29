@@ -1710,8 +1710,33 @@ test('Walter uses independently accepted public canonical copy for a distinct bu
  assert.equal((await finishObjective(f.env,{job_id:r2.id,lease_token:r2.lease_token,state:'complete',provider:rule2.provider,requested_model:rule2.route,actual_model:rule2.actual_model,tokens_input:15,tokens_output:8,cost_usd:0,request_id:'guide-review',output:'ACCEPT\nUseful public guide.'},at+17)).body.accepted,true);
  assert.equal((await maintainSupervisorReviews(f.env,at+18)).state,'correction_queued');
  assert.equal(d.prepare('SELECT rule FROM hud_supervisor_quality_findings WHERE reviewer_id=? AND artifact_sha256=?').get(r2.id,digest).rule,'template_structure');
- const correction=d.prepare('SELECT j.prompt FROM hud_supervisor_corrections c JOIN hud_cloud_workforce_jobs j ON j.id=c.job_id WHERE c.reviewer_id=?').get(r2.id);
+ const correction=d.prepare('SELECT j.id,j.prompt FROM hud_supervisor_corrections c JOIN hud_cloud_workforce_jobs j ON j.id=c.job_id WHERE c.reviewer_id=?').get(r2.id);
  assert.match(parseNativePythonPrompt(correction.prompt).brief,/Remove internal infrastructure/);
+ // The original was accepted by the model but rejected by deterministic
+ // content quality. Only the independently accepted replacement may seed
+ // the next distinct asset. Reproduce this exact production lineage.
+ const fixed=(await claimObjective(f.env,{proofs:[proof(rule,at+20)],native_tool_contract:'rovor.native_tool_call.v1',native_python_contract:NATIVE_PYTHON_FORMAT,native_python_image:PYTHON_IMAGE},at+20)).body.job;assert.equal(fixed.id,correction.id);
+ assert.equal((await authorizeObjective(f.env,{job_id:fixed.id,lease_token:fixed.lease_token,proof:proof(rule,at+20)},at+21)).body.authorized,true);
+ const fixedReceipt=completionReceipt({model:rule.actual_model,usage:{prompt_tokens:7,completion_tokens:10},choices:[{finish_reason:'stop',message:{role:'assistant',content:good}}]},new Headers({'X-OmniRoute-Provider':rule.provider,'X-OmniRoute-Model':rule.actual_model,'X-OmniRoute-Tokens-In':'7','X-OmniRoute-Tokens-Out':'10','X-OmniRoute-Response-Cost':'0.0000000000','X-OmniRoute-Cache':'MISS','X-OmniRoute-Request-Id':'corrected-guide-copy'}),rule,{kind:'native_python_text',artifact_type:'html'});
+ assert.equal(fixedReceipt.state,'complete');assert.equal((await finishObjective(f.env,{job_id:fixed.id,lease_token:fixed.lease_token,...fixedReceipt},at+22)).body.accepted,true);
+ const fixedRun=(await claimNativePython(f.env,{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE},at+23)).body.job;assert(fixedRun);
+ const fixedBytes=Buffer.from(good),fixedDigest=createHash('sha256').update(fixedBytes).digest('hex');
+ assert.equal((await finishNativePython(f.env,{job_id:fixedRun.job_id,lease_token:fixedRun.lease_token,result:{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,job_id:fixedRun.job_id,code_sha256:fixedRun.code_sha256,artifact_type:'html',state:'complete',bytes:fixedBytes.length,sha256:fixedDigest,content_b64:fixedBytes.toString('base64')}},at+24)).status,200);
+ assert.equal((await maintainSupervisorReviews(f.env,at+25)).state,'walter_review_queued');
+ const r3=(await claimObjective(f.env,{proofs:[proof(rule2,at+26)]},at+26)).body.job;assert.equal(r3.id,'wr-'+fixed.id);
+ assert.equal((await authorizeObjective(f.env,{job_id:r3.id,lease_token:r3.lease_token,proof:proof(rule2,at+26)},at+27)).body.authorized,true);
+ assert.equal((await finishObjective(f.env,{job_id:r3.id,lease_token:r3.lease_token,state:'complete',provider:rule2.provider,requested_model:rule2.route,actual_model:rule2.actual_model,tokens_input:15,tokens_output:8,cost_usd:0,request_id:'corrected-guide-review',output:'ACCEPT\nClear customer onboarding resource.'},at+28)).body.accepted,true);
+ assert.equal((await maintainObjectiveWork(f.env,at+29,24,f.send)).state,'objective_queued');
+ const follow=d.prepare('SELECT wc.*,j.title,j.prompt FROM hud_walter_continuations wc JOIN hud_cloud_workforce_jobs j ON j.id=wc.job_id WHERE wc.anchor_job_id=?').get(fixed.id);
+ assert(follow);assert.equal(follow.artifact_sha256,fixedDigest);assert.equal(follow.reviewer_id,r3.id);assert.match(follow.title,/Website content preparation pack/);
+ assert(!d.prepare('SELECT 1 FROM hud_walter_continuations WHERE anchor_job_id=?').get(native.id),'deterministically rejected original never anchors next work');
+ assert(!follow.prompt.includes(good));assert(!follow.prompt.includes(output));
+ const descendantGate=()=>d.prepare('SELECT 1 ok FROM hud_project_objective_assignments a WHERE job_id=? AND '+walterContinuationAdmissionSql('a')).get(follow.job_id);
+ assert(descendantGate());assert.equal(await revalidateWalterContinuation(f.DB,{job_id:follow.job_id},new Map(),candidates),true);assert.equal(await revalidateWalterContinuation(f.DB,{job_id:follow.job_id},new Map(),[]),false);
+ const oldReview=d.prepare('SELECT review_sha256 FROM hud_supervisor_corrections WHERE job_id=?').get(fixed.id).review_sha256;
+ d.prepare('UPDATE hud_supervisor_corrections SET review_sha256=? WHERE job_id=?').run('c'.repeat(64),fixed.id);assert.equal(descendantGate(),undefined,'tampered corrective lineage blocks descendant');
+ d.prepare('UPDATE hud_supervisor_corrections SET review_sha256=? WHERE job_id=?').run(oldReview,fixed.id);assert(descendantGate());
+
 });
 
 test('accepted public onboarding guide autonomously unlocks a distinct website copy pack with exact lineage',async()=>{
