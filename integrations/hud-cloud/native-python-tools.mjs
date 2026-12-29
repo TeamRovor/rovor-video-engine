@@ -299,6 +299,21 @@ function repairStaticSvgPresentation(code){
  // accept nested markup, entity definitions or a malformed comment.
  svg=svg.replace(/<!--([\s\S]*?)-->/g,(whole,comment)=>{if(!/^[\x20-\x7e\t\r\n]{0,200}$/.test(comment)||/--|[<>]/.test(comment)){bad=true;return whole;}changed=true;return '';});
  if(bad||/<!--|-->/.test(svg))return null;
+ // An identical repeated numeric font-size invalidates XML without changing
+ // its intended appearance. Remove only the duplicate in a fully tokenized
+ // text element; conflicting values or other duplicated attrs stay rejected.
+ svg=svg.replace(/<text\b([^<>]*)>/g,(whole,tail)=>{
+  const attrs=[...tail.matchAll(/\s+([A-Za-z][\w:-]*)\s*=\s*(["'])([^<>]*?)\2/g)];
+  if(attrs.map(a=>a[0]).join('')!==tail.trimEnd())return whole;
+  const seen=new Map(),drop=[];
+  for(const a of attrs){
+   if(!seen.has(a[1])){seen.set(a[1],a[3]);continue;}
+   if(a[1]!=='font-size'||seen.get(a[1])!==a[3]||!/^\d{1,4}(?:\.\d{1,4})?$/.test(a[3])){bad=true;return whole;}
+   drop.push(a.index);changed=true;
+  }
+  return drop.length?'<text'+attrs.filter(a=>!drop.includes(a.index)).map(a=>a[0]).join('')+tail.slice(tail.trimEnd().length)+'>':whole;
+ });
+ if(bad)return null;
  const styleAttr=/\sstyle=(["'])([^"']*)\1/g;
  svg=svg.replace(/<stop\b([^<>]*)>/g,(whole,tail)=>{
   const styles=[...tail.matchAll(styleAttr)];if(!styles.length)return whole;if(styles.length!==1){bad=true;return whole;}
