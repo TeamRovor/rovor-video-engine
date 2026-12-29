@@ -19,6 +19,7 @@ export function groundedIntent(text,previous=null){
   const q=String(text||'').trim().toLowerCase().replace(/[.!?]+$/,'').replace(/\s+/g,' ')
     .replace(/^(?:please\s+|(?:can|could|would) you\s+|i (?:need|want) (?:you to\s+)?)+/,'');
   if(!q||/^(?:do not|don't|never)\b/.test(q))return null;
+  if(/\b(?:walter|rovor|hud|workforce|cloud worker)\b/.test(q)&&(/\b(?:uptime|continuity|around the clock|24\s*[\/ -]?\s*7|all day and night)\b/.test(q)||/\bhow long\b.*\b(?:running|online|working)\b/.test(q))&&/^(?:(?:walter[:,]? )?(?:is|are|has|have|how|what|show|check|tell|verify)\b)/.test(q))return {kind:'continuity'};
   if(/^(?:who (?:are|is) (?:your|our|the|my) (?:employees|workers|team)|(?:list|show|name|tell me)(?: me)? (?:all |every )?(?:your |our |the |my )?(?:employees|workers|team(?: members)?|employee roster)|(?:what|which) (?:jobs|tasks) (?:are|do|should) (?:your|our|the|my) (?:employees|workers) (?:doing|have|do|work on|assigned))$/.test(q))return {kind:'workforce',roster:true};
 
   // Talking to an employee by name uses their actual private records for
