@@ -14,6 +14,16 @@ function read(intent,items,expected){
   return Response.json({source:'private_d1_artifact_index',view:'ready',next:null,query,items,observed_at:now});
  },now).then(result=>{assert.deepEqual(hits,[['/api/hud/workforce/artifacts?'+expected,'GET']]);return result;});
 }
+test('open the service-fit guide uses only the actual independently reviewed ready artifact',async()=>{
+ const guide={id:'e'.repeat(32),title:'Service fit and project discovery guide',artifact_type:'recovered_html',employee:'ROVOR Recovery',bytes:3461,finished_at:now-20,human_review:'not_recorded',review_state:'accepted',output_sha256:'f'.repeat(64)};
+ const intent=groundedIntent('Show me our service-fit guide');
+ assert.deepEqual(intent,{kind:'files',query:'service fit and project discovery guide',ready:true,preview:true});
+ const result=await read(intent,[guide],'q=service%20fit%20and%20project%20discovery%20guide&view=ready');
+ assert(result.links.some(l=>l.href==='/api/hud/tools/recovered-preview/'+guide.id+'/'+guide.output_sha256));
+ assert(result.links.some(l=>l.href==='/api/hud/tools/recovered-file/'+guide.id+'/'+guide.output_sha256));
+ assert.equal(groundedIntent('Create a service-fit guide'),null);
+});
+
 test('ready view rejects drafts, preserves exact video followup, no model call',async()=>{
  const intent=groundedIntent('What is ready to download?');
  const result=await read(intent,[product,brand],'view=ready');
@@ -37,14 +47,4 @@ test('spreadsheet export preserves quotes and refuses unsafe or partial tables',
  for(const t of [table+'\n| Short |',table.replace('Jane','=A1'),table.replace('Jane',' +1'),table+'\nMore'])assert.equal(writtenExport(t),null);
  assert.ok(incompleteWrittenResult('~~~js\nlet a='));
  assert.ok(!incompleteWrittenResult('~~~js\nlet a=1\n~~~'));
-});
-
-test('open the service-fit guide uses only the actual independently reviewed ready artifact',async()=>{
- const guide={id:'e'.repeat(32),title:'Service fit and project discovery guide',artifact_type:'recovered_html',employee:'ROVOR Recovery',bytes:3461,finished_at:now-20,human_review:'not_recorded',review_state:'accepted',output_sha256:'f'.repeat(64)};
- const intent=groundedIntent('Show me our service-fit guide');
- assert.deepEqual(intent,{kind:'files',query:'service fit and project discovery guide',ready:true,preview:true});
- const result=await read(intent,[guide],'q=service%20fit%20and%20project%20discovery%20guide&view=ready');
- assert(result.links.some(l=>l.href==='/api/hud/tools/recovered-preview/'+guide.id+'/'+guide.output_sha256));
- assert(result.links.some(l=>l.href==='/api/hud/tools/recovered-file/'+guide.id+'/'+guide.output_sha256));
- assert.equal(groundedIntent('Create a service-fit guide'),null);
 });
