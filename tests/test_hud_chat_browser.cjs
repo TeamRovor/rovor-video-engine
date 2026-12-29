@@ -811,17 +811,15 @@ async function main(){
       // and document focus false even though the page is visibly active.
       const reconnectChecks=readinessRequests;groundedAdmissionCold=true;routeCatalogStale=true;
       await evaluate('Object.defineProperty(document,"hasFocus",{configurable:true,value:()=>false});document.dispatchEvent(new Event("visibilitychange"));return true');
-      await runAction('where we at');
-      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("Jobs:")&&document.querySelector("#rvc-log").textContent.includes("PRIVATE HUD READ")'),'grounded overview appears in conversation');
-      assert(await evaluate('return document.querySelector("#rvc-log").textContent.includes("confirmed selectable")||document.querySelector("#rvc-log").textContent.includes("Confirmed selectable")'));
-      assert(await evaluate('return document.querySelector("#rvc-log").textContent.includes("2 providers have 2 selectable free models")&&document.querySelector("#rvc-log").textContent.includes("authenticated live chat catalog")'),'normal-key chat catalog wins over the idle provider-admission snapshot');
+      await runAction('What do we got');
+      await waitFor(()=>evaluate('return !!document.querySelector("#rvc-log").lastElementChild.querySelector(".rvc-owner-overview")&&document.querySelector("#rvc-log").lastElementChild.textContent.includes("PRIVATE HUD READ")'),'grounded status appears as an owner dashboard');
+      const ownerStatus=await evaluate('const m=document.querySelector("#rvc-log").lastElementChild,o=m.querySelector(".rvc-owner-overview");return {work:o.textContent.includes("Workforce"),ai:o.textContent.includes("AI connections"),rows:o.querySelectorAll(".rvc-overview-row").length,actions:o.querySelectorAll(".rvc-overview-action").length,icons:o.querySelectorAll("svg").length,detail:!!m.querySelector(".rvc-private-reading"),raw:m.textContent.includes("Attempts in the rolling day")||m.textContent.includes("Jobs:")}');
+      assert(ownerStatus.work&&ownerStatus.ai&&ownerStatus.rows>=2&&ownerStatus.icons>=ownerStatus.rows+ownerStatus.actions&&!ownerStatus.detail&&!ownerStatus.raw,'default overview is succinct, icon-based and has no raw ledger or hidden technical dump: '+JSON.stringify(ownerStatus));
+      assert(await evaluate('const a=[...document.querySelectorAll("#rvc-log .rvc-overview-action")];return a.length>0&&a.every(n=>n.getBoundingClientRect().height>=44&&n.querySelector("svg"))'),'saved work and workspace links are easy to tap and use consistent icons');
       assert(readinessRequests>reconnectChecks,'the visible mobile session reconnects before a status reply even with focus false');
-      assert(await evaluate('const message=document.querySelector("#rvc-log").lastElementChild,d=message.querySelector(".rvc-private-reading");return !!d&&!d.open&&d.textContent.includes("Attempts in the rolling day")&&!message.querySelector(".rvc-message-body").textContent.includes("Attempts in the rolling day")&&message.querySelector(".rvc-message-body").textContent.split(String.fromCharCode(10)).length<=3'),'overview shows three concise verified facts with exact technical reading collapsed');
-      await evaluate('document.querySelector("#rvc-log").lastElementChild.querySelector(".rvc-private-reading summary").click();return true');
-      assert(await evaluate('return document.querySelector("#rvc-log").lastElementChild.querySelector(".rvc-private-reading").open'),'full reading expands in place');
       await waitFor(()=>evaluate('return !document.querySelector("#rvc textarea").disabled'),'overview composer ready');
       await runAction('Show me the full reading');
-      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("Earlier saved reading (not a new check)")&&document.querySelector("#rvc-log").lastElementChild.textContent.includes("Attempts in the rolling day")'),'plain-language follow-up reads the exact previous reading, no new model call');
+      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("Earlier saved reading (not a new check)")&&document.querySelector("#rvc-log").lastElementChild.textContent.includes("Attempts in the rolling day")&&document.querySelector("#rvc-log").lastElementChild.textContent.includes("2 providers have 2 selectable free models")'),'plain-language follow-up reads the exact previous reading, no new model call');
       assert.equal(submits,0);assert.equal(typedWorkSubmissions,0);
       await waitFor(()=>evaluate('return !document.querySelector("#rvc textarea").disabled'),'private reading composer restored');
       await runAction('When was this?');
@@ -842,9 +840,10 @@ async function main(){
 
       groundedAdmissionCold=false;
       await runAction('last report');
-      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("rolling day")'),'actual queue report appears as local conversational response');
+      await waitFor(()=>evaluate('return !!document.querySelector("#rvc-log").lastElementChild.querySelector(".rvc-owner-overview")'),'actual queue report appears as owner-facing cards');
+      await waitFor(()=>evaluate('return !document.querySelector("#rvc .rvc-quick-new").disabled&&document.querySelector("#rvc textarea").value===""'),'status read completes before the next question');
       await runAction('Why are my workers not working?');
-      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("Workforce dispatch is stopped")&&document.querySelector("#rvc-log").lastElementChild.textContent.includes("Internal quality checks waiting")'),'natural inactivity question reports actual STOP and review capacity rather than generating an explanation');
+      try{await waitFor(()=>evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("Workforce dispatch is stopped")&&document.querySelector("#rvc-log").lastElementChild.textContent.includes("Internal quality checks waiting")'),'natural inactivity question reports actual STOP and review capacity rather than generating an explanation');}catch(e){throw Error(e.message+'; '+await evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.slice(0,450)'));}
       assert.equal(submits,0);assert.equal(typedWorkSubmissions,0);
 
       // Exercise the portal form and click path using a local ZIP fixture only.

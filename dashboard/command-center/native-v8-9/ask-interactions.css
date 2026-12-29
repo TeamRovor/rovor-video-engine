@@ -256,3 +256,24 @@ body.rw-active #rvc .rvc-msg:has(.ask-step[data-phase=complete]) a.rvc-copy[href
 @media(prefers-reduced-motion:no-preference){
  body.rw-active .rw[data-quiet=false] #rvc .ask-step svg{animation:ask-arrive .2s ease-out}
 }
+
+/* Owner updates: readable, actionable cards instead of a technical transcript. */
+body.rw-active #rvc .rvc-owner-overview{max-width:min(100%,560px);display:grid;gap:10px;margin:0 0 6px}
+body.rw-active #rvc .rvc-owner-overview h3{font-size:20px;font-weight:650;line-height:1.25;letter-spacing:-.025em;margin:0 0 2px;color:#edf4fd}
+body.rw-active #rvc :is(.rvc-overview-actions,.rvc-overview-status){display:grid;gap:6px;min-width:0}
+body.rw-active #rvc .rvc-overview-actions[hidden]{display:none!important}
+body.rw-active #rvc .rvc-overview-action{display:grid!important;grid-template-columns:36px minmax(0,1fr) 19px;align-items:center;gap:10px;min-height:54px!important;padding:8px 10px!important;border:1px solid #a1c9f335!important;border-radius:14px!important;background:linear-gradient(145deg,#1a2d42,#142131)!important;color:#edf4fd!important;text-decoration:none!important;margin:0!important;box-shadow:none!important}
+body.rw-active #rvc .rvc-overview-action-label{font-size:14px;font-weight:600;line-height:1.3;overflow-wrap:anywhere}
+body.rw-active #rvc .rvc-overview-icon{width:36px;height:36px;display:grid;place-items:center;border-radius:10px;background:#23394d;color:#b8e0fd;flex:none}
+body.rw-active #rvc .rvc-owner-overview svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
+body.rw-active #rvc .rvc-overview-action>svg{color:#89b5db}
+body.rw-active #rvc .rvc-overview-status{border:1px solid #bbd2e820;background:#111b27;border-radius:14px;padding:4px 10px;gap:0}
+body.rw-active #rvc .rvc-overview-row{min-height:49px;display:flex;align-items:center;gap:10px;padding:7px 1px}
+body.rw-active #rvc .rvc-overview-row+.rvc-overview-row{border-top:1px solid #c4d8ea1a}
+body.rw-active #rvc .rvc-overview-status .rvc-overview-icon{background:#1b2b3b;color:#aacce8}
+body.rw-active #rvc .rvc-overview-copy{display:grid;min-width:0;gap:2px;line-height:1.3;overflow-wrap:anywhere}
+body.rw-active #rvc .rvc-overview-copy strong{font-size:12px;font-weight:600;color:#b8cada}
+body.rw-active #rvc .rvc-overview-copy small{font-size:14px;font-weight:540;color:#f0f4fa}
+body.rw-active #rvc .rvc-overview-action[data-icon=play]:not(:has(.rvc-overview-icon)){display:flex!important;justify-content:flex-start}
+body.rw-active #rvc .rvc-overview-action[data-icon=play]:not(:has(.rvc-overview-icon))::before{content:'▶';color:#b8e0fd;background:#23394d;border-radius:10px;width:36px;height:36px;display:grid;place-items:center;font-size:14px}
+@media(max-width:480px){body.rw-active #rvc .rvc-owner-overview h3{font-size:18px}body.rw-active #rvc .rvc-overview-action{min-height:52px!important}body.rw-active #rvc .rvc-overview-row{min-height:46px}}

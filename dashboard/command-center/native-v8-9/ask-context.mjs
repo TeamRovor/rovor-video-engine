@@ -354,3 +354,23 @@ export function mountContext({el,input,form,repoOptions,getHost,limit,getThread,
     }
  return {loadReference,attachContext,reference,hasImage,imageReady,imageConsent,prepareImage,attachImage,clearImage,memoryIntent:modelMemoryIntent,runMemory:runModelMemory,executionIntent:naturalExecutionIntent,delegationIntent:delegatedAutonomyIntent,followupIntent:privateFollowupIntent};
 }
+
+// Owner overview cards preserve exact prevalidated links and expose no technical ledger.
+export function mountOwnerStatusCards(host,reading,unavailable,links){
+      const document=host.ownerDocument,el=(tag,attrs)=>Object.assign(document.createElement(tag),attrs);
+      const icons={file:'M6 3h8l4 4v14H6zM14 3v5h4M9 13h6M9 16h6',work:'M4 7h16v13H4zM8 7V4h8v3M9 13l2 2 4-4',folder:'M3 7h7l2 3h9v10H3z',network:'M12 2v5m0 10v5M2 12h5m10 0h5M5 5l3 3m8 8 3 3M19 5l-3 3m-8 8-3 3',play:'M5 3h14v18H5zM10 9l5 3-5 3z',arrow:'M9 6l6 6-6 6'};
+      const icon=kind=>{const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');const p=document.createElementNS(svg.namespaceURI,'path');p.setAttribute('d',icons[kind]||icons.file);svg.append(p);return svg};
+      const safe=(s,fallback)=>{s=String(s||'').trim();return s&&s.length<=120&&!/[{}<>\[\]]|[a-f0-9]{16,}|(?:run|job)[_-]?\d{5,}|\b(?:SELECT|INSERT|function)\s|\d{3,}[,;:]\s*\d{3,}/i.test(s)?s:fallback};
+      const box=el('section',{className:'rvc-owner-overview'}),head=el('h3',{textContent:'Workspace update'}),actions=el('div',{className:'rvc-overview-actions'}),rows=el('div',{className:'rvc-overview-status'});actions.hidden=true;box.append(head,actions,rows);host.append(box);
+      const row=(kind,label,value)=>{const r=el('div',{className:'rvc-overview-row'}),symbol=el('span',{className:'rvc-overview-icon'}),copy=el('span',{className:'rvc-overview-copy'});symbol.append(icon(kind));copy.append(el('strong',{textContent:label}),el('small',{textContent:value}));r.append(symbol,copy);rows.append(r)};
+      const raw=String(reading||'');
+      const stopped=/STOP is active|Workforce dispatch is stopped/i.test(raw),unknown=/Worker contact is unverified|workforce reading.*(?:unavailable|not verify)/i.test(raw),idle=/No employee assignment is running or queued|No (?:employee )?assignments? (?:are |is )?(?:running|active)\b/i.test(raw),waiting=/No employee assignment is running\. \d+ waiting|\b\d+ waiting for pickup/i.test(raw),active=/\b[1-9]\d* assignments? (?:is|are) running or awaiting confirmation|\b[1-9]\d* running or uncertain/i.test(raw);
+      if(stopped)row('work','Workforce','Paused · STOP is active');else if(unknown||unavailable)row('work','Workforce','Current status not confirmed');else if(waiting)row('work','Workforce','Waiting for pickup');else if(idle)row('work','Workforce','Idle · no assignments running');else if(active)row('work','Workforce','Work in flight · some outcomes may be pending');else row('work','Workforce','Current assignment status not confirmed');
+      const focus=/(?:^|\n)(?:High priority|Open project) · ([^\n·]+)(?: ·|$)/.exec(raw);if(focus)row('folder','Priority project',safe(focus[1],'Open Projects'));
+      const providers=/(?:^|\n)(\d+) providers? available for chat(?:; (\d+) additional for employee work)?/i.exec(raw);row('network','AI connections',providers?(+providers[1]>0?(+providers[2]>0?'Chat and workforce available':'Chat available'):+providers[2]>0?'Workforce available':'No chat route confirmed'):'See AI network for current routes');
+      for(const {href: url,label,blank} of links){
+        const play=/^Play\b/i.test(label),nav=url.startsWith('/#workspace='),kind=play?'play':nav?'folder':'file',clean=safe(label,nav?'Open workspace':'Open saved deliverable');
+        const a=el('a',{className:'rvc-copy rvc-overview-action',href:url,...(blank?{target:'_blank',rel:'noopener noreferrer'}:{})});a.dataset.icon=kind;
+        const symbol=el('span',{className:'rvc-overview-icon'});symbol.append(icon(kind));a.append(symbol,el('span',{className:'rvc-overview-action-label',textContent:clean}),icon('arrow'));actions.hidden=false;actions.append(a);
+      }
+}

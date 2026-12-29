@@ -15,7 +15,7 @@
     ready:'Owner-approved cloud inference available'
   });
   const groqAdmissionLabel=data=>GROQ_ADMISSION_LABELS[data?.admission?.reason]||'Inference approval unverified';
-  // Private conversation archives contain inert display text, never receipts or credentials.
+  // Archives: inert text only, no receipts or credentials.
   const ARCHIVE_SOURCE='rovor_private_conversation_v1',ARCHIVE_MAX=16384;
   const archiveBytes=s=>new TextEncoder().encode(s).length;
   function parseConversationArchive(text){
@@ -118,8 +118,7 @@
     response_too_large:'The hosted response exceeded the safe output limit.'
   }[error]||'The hosted request ended without a verified response.');
 
-  // A fresh alternative is offered only for the last exact terminal 429,
-  // never for an uncertain request, timeout, restored text or old thread.
+  // Alternate only the last exact terminal 429; never uncertain/restored/old.
   function rateLimitedPrompt(history,item){
     if(!Array.isArray(history)||history.at(-1)!==item||item?.role!=='assistant'||item.platform!=='omniroute'||item.outcome!=='failed'||
        item.retryable_reason!=='chat_rate_limited'||!hostedJobId(item.receipt)||!exactRoute(item.model))return null;
@@ -185,15 +184,12 @@
       ['speed',/\b(?:summari[sz]e|translate|quick(?:ly)?|brief(?:ly)?|short|simple|extract|convert|format|list)\b/g]
     ];
     const scores=Object.fromEntries(rules.map(([category,re])=>[category,Math.min(4,(intent.match(re)||[]).length)]));
-    // Opening action words override incidental subject references. E.g. a
-    // caption about GitHub is writing; implementing a redesign is coding.
+    // Action verbs outrank incidental subject references.
     if(/^\s*(?:please\s+)?(?:write|rewrite|draft|brainstorm|design|redesign|create (?:a |an )?(?:caption|story|campaign|logo|layout))\b/.test(text))scores.creative+=4;
     if(/^\s*(?:please\s+)?(?:debug|implement|refactor|fix (?:the |my )?(?:code|bug|script)|write (?:a |some )?(?:code|script|function|program))\b/.test(text))scores.code+=5;
     if(/^\s*(?:please\s+)?(?:summari[sz]e|translate|extract|convert|format|list)\b/.test(text))scores.speed+=5;
     if(/^\s*(?:please\s+)?(?:analy[sz]e|compare|diagnose|audit|investigate|evaluate)\b/.test(text))scores.reason+=4;
-    // Explicitly short output is interactive even when the prompt contains
-    // a brand or mentions a creative task. Preserve genuinely technical and
-    // analytical requests instead of sending them to a fast model blindly.
+    // Short output is interactive; retain technical/analytical routing.
     if(!scores.code&&!scores.reason&&/\b(?:one|single|1)(?:[- ](?:short|brief|concise|friendly|clear|simple|professional|direct|punchy|plain|strong|polished|catchy|natural)){0,3}[- ](?:sentence|line|phrase)\b|\bin (?:one|a single) (?:sentence|line)\b|\b(?:a few words|brief reply|short answer)\b/.test(text))scores.speed+=6;
     const ranked=Object.entries(scores).sort((a,b)=>b[1]-a[1]);
     return ranked[0][1]>0?ranked[0][0]:'general';
@@ -230,8 +226,7 @@
     if(nav==='workforce'||nav==='employees')return ['workforce','Open workforce'];
     return ['activity','Open activity'];
   }
-  // Exact model-family capability guidelines from the providers' current
-  // model documentation. Preferences are editorial (not measured scores).
+  // Editorial model-family preferences, not benchmark scores.
   // Live admission and exact identity always take precedence.
   const HOSTED_ROUTE_ADVICE=Object.freeze({
     'groq/openai/gpt-oss-20b':{primary:['speed','general'],secondary:['code','reason'],source:'https://console.groq.com/docs/model/openai/gpt-oss-20b'},
@@ -291,7 +286,7 @@
     const asked=q.replace(/^(?:please\s+|(?:can|could|would) you\s+|i (?:need|want) you to\s+)+/i,'').replace(/^(?:use|ask|query|run through) (?:groq|gemini|google ai|open ?router|cloudflare(?: ai)?|nvidia|mistral|cohere|samba ?nova|hugging ?face|bazaar ?link)(?:\/\S+)? to /i,'');
     if(/^(?:answer|write|draft|compose|summari[sz]e|translate|compare|recommend|brainstorm|tell me a story|imagine|pretend|roleplay|explain|describe)\b/i.test(asked)||
        /^(?:make|build|create|design|implement|add) (?:me )?(?:a|an|one) (?:new )?(?:model|provider|file|document|project|website|page|app|script|story)\b/i.test(asked)&&! /\b(?:hud|ask rovor|existing workspace|our repo|my repo)\b/i.test(asked))return null;
-    // Pasted code and general examples are ordinary chat without an exact HUD target.
+    // Pasted examples are chat unless a HUD target is exact.
     if(!/\b(?:hud|ask rovor|rovor dashboard|my (?:repo|workspace)|our (?:repo|workspace)|existing workspace|teamrovor)\b/i.test(q)&&(/\x60\x60\x60/.test(q)||/\b(?:example|hypothetical|fictional|sample|tutorial|in general|my (?:react|vue|angular|python|javascript|typescript|html|css) (?:app|project|website|code))\b/i.test(q)))return null;
     if(/\b(?:hud|ask rovor|ask ai|chat|composer|keyboard|typing)\b.{0,60}\b(?:slow|laggy|lagging|unresponsive)\b/i.test(q)||
        /\b(?:slow|laggy|lagging|unresponsive)\b.{0,60}\b(?:hud|ask rovor|ask ai|chat|composer|keyboard|typing)\b/i.test(q))return ['work-source','Send',/^Fix HUD chat responsiveness: /i.test(q)?q:'Fix HUD chat responsiveness: '+q];
@@ -337,8 +332,7 @@
     const entry=specific?[...history].reverse().find(m=>m?.role==='assistant'&&(/^[a-f0-9]{64}$/.test(m.source_request||'')||batch(m))):latest;
     return batch(entry)?entry.source_requests:/^[a-f0-9]{64}$/.test(entry?.source_request||'')?entry.source_request:null;
   }
-  // A natural follow-up in this conversation reads the exact preceding
-  // typed assignment, never starts another one or sends its receipt to AI.
+  // Follow-up reads the exact prior assignment; no new task or AI receipt.
   function typedStatusIntent(text,history){
     if(!/^(?:did you (?:finish|complete)(?: (?:it|that|the (?:task|assignment)))?|(?:is|was) (?:it|that|the (?:task|assignment)) (?:done|finished|complete|ready)|(?:how(?:'s| is) (?:it|that|the (?:task|assignment)) going)|(?:show(?: me)?|open|read|give me) (?:it|(?:the|that) (?:result|deliverable|output|assignment))|what(?:'s| is) (?:the|its) (?:status|result))(?: yet| now)?[.!?]?$/i.test(String(text||'').trim()))return null;
     const last=history.at(-1);
@@ -550,8 +544,7 @@
       && /^(?:what|which|why|how|where|give|tell|quote|repeat|explain|summarize|according)\b/i.test(text.trim()))return null;
     return groundedParser(text,previous);
   }
-  // The normal-key chat catalog is the actual selectable-model surface.
-  // It is already filtered against STOP, owner pauses and durable 429 holds.
+  // Chat catalog accounts for STOP, owner pauses and durable 429s.
   // Do not report "zero providers" from an idle admission snapshot when the
   // signed-in browser has current exact registered routes.
   async function readGroundedWorkspace(intent,fetcher=fetch,now=null,loadTools=()=>import('/chat-private-read-tools.mjs'),recoverCatalog=null){
@@ -1386,7 +1379,7 @@
     document.body.append(fab,panel);
     bindLatestControl(log,jumpLatest);
 
-    // A deliberately separate route browser keeps the chat composer uncluttered.
+    // Keep route directory separate from composer.
     // Selection is explicit and never starts inference or changes providers.
     function closeModelSheet(){
       const wasOpen=!modelSheet.hidden;
@@ -1513,14 +1506,16 @@
       if(meta&&typeof meta==='object')messageNodes.set(meta,n);
       if(reviewHost&&meta?.outcome==='failed'&&text==='No confirmed model reply: invalid_receipt')text='I couldn’t verify that response. No answer was accepted.';
       const brief=meta?.outcome==='local_read'&&typeof meta.local_brief==='string'&&meta.local_brief.trim()&&meta.local_brief!==text?meta.local_brief:null;
-      const inner=el('div',{className:'rvc-message-body'});if(cls==='rvc-user'&&meta?.image_attached===true)n.append(el('small',{className:'ask-evidence',textContent:'Image attached'}));renderText(inner,meta?.local_kind==='business-autonomy'&&brief?brief.split('\n')[0]:brief||text);n.append(inner);
-      if(brief&&meta.local_kind!=='business-autonomy'){const detail=el('details',{className:'rvc-private-reading'}),body=el('div',{className:'rvc-message-body'});renderText(body,text);detail.append(el('summary',{textContent:'Details'}),body);n.append(detail);}
+      const inner=el('div',{className:'rvc-message-body'});if(cls==='rvc-user'&&meta?.image_attached===true)n.append(el('small',{className:'ask-evidence',textContent:'Image attached'}));
+      const ownerView=meta?.role==='assistant'&&meta.outcome==='local_read'&&meta.local_kind==='overview'&&!/^Earlier saved reading \(not a new check\):/.test(text||'')?[]:null;
+      if(!ownerView)renderText(inner,meta?.local_kind==='business-autonomy'&&brief?brief.split('\n')[0]:brief||text);n.append(inner);
+      if(!ownerView&&brief&&meta.local_kind!=='business-autonomy'){const detail=el('details',{className:'rvc-private-reading'}),body=el('div',{className:'rvc-message-body'});renderText(body,text);detail.append(el('summary',{textContent:'Details'}),body);n.append(detail);}
       if(meta?.role==='assistant'&&meta.outcome==='local_read'&&meta.local_kind!=='business-autonomy'){
         n.classList.add('rvc-work-message');
         if(meta.phase)window.ROVOR_OPERATOR_WORKSPACE?.showStep?.(n,meta.phase,meta.terminal_artifact_type);
         if(meta.local_kind==='model-choice')n.classList.add('rvc-model-choice');
         n.append(el('div',{className:'rvc-receipt',hidden:true,textContent:meta.local_kind==='layout'?'DISPLAY PREFERENCE · THIS DEVICE':meta.local_kind==='model-choice'?'LOCAL MODEL CHOICE · NO INFERENCE':meta.local_unavailable?'PRIVATE HUD READ · NOT VERIFIED':'PRIVATE HUD READ · NO MODEL CALL'}));
-        const openLink=({href,label},textContent=label,blank=true)=>n.append(el('a',{className:'rvc-copy',href,textContent,...(blank?{target:'_blank',rel:'noopener noreferrer'}:{})}));
+        const openLink=({href,label},textContent=label,blank=true)=>ownerView?ownerView.push({href,label:textContent,blank}):n.append(el('a',{className:'rvc-copy',href,textContent,...(blank?{target:'_blank',rel:'noopener noreferrer'}:{})}));
         for(const link of Array.isArray(meta.local_links)?meta.local_links.slice(0,meta.local_kind==='source-status'?6:meta.local_kind==='files'?10:5):[]){
           if(typeof link?.label==='string'&&/^\/api\/hud\/workforce\/artifact\/[a-z0-9][a-z0-9-]{0,149}\/[a-f0-9]{64}$/.test(link.href||''))openLink(link,'Open '+link.label,false);
           else if(link?.label==='Open assignment'&&/^\/workforce-review\.html#job-gc-(?:patch-src|native-src)-[a-f0-9]{40}$/.test(link.href||''))openLink({href:'/#workspace=work',label:'Open workforce'},'Open workforce',false);
@@ -1532,14 +1527,16 @@
           }else if(meta.local_kind==='artwork'&&link?.label==='Creative Studio'&&link.href==='/#workspace=creative')openLink(link,'Open Creative Studio',false);
           else if(link?.label==='Provider usage and limits'&&link.href==='/usage?view=cloud')openLink(link,'Open provider usage and limits',false);
           else if(link?.label==='Open website preview'&&/^\/api\/hud\/projects\/website-preview\/a8c81b20-2dd6-4cf6-a839-881339d22901\/gc-biz-client-website-copy-(?:v1|schema-v1)\/[a-f0-9]{64}$/.test(link.href||''))openLink(link);
-          else if(meta.local_kind==='files'&&typeof link?.label==='string'&&/^\/api\/hud\/tools\/terminal-(?:preview|package)\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(link.href||''))openLink(link);
-          else if(meta.local_kind==='files'&&typeof link?.label==='string'&&/^\/api\/hud\/projects\/website-preview\/a8c81b20-2dd6-4cf6-a839-881339d22901\/(?:gc-objective-2e6f5d222b6f0a7eb91a7dbb5f8b2a96d81c54d9|motion-edition-[a-f0-9]{32})\/[a-f0-9]{64}(?:\?download=1)?$/.test(link.href||''))openLink(link);
-          else if(['terminal','files'].includes(meta.local_kind)&&link?.label==='Open private preview'&&/^\/api\/hud\/tools\/python-preview\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(link.href||''))openLink(link);
-          else if(['terminal','files'].includes(meta.local_kind)&&typeof link?.label==='string'&&/^\/api\/hud\/tools\/(?:python|recovered)-file\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(link.href||''))openLink(link,meta.local_kind==='files'?'Download '+link.label:link.label,true);
+          else if(['files','overview'].includes(meta.local_kind)&&typeof link?.label==='string'&&/^\/api\/hud\/tools\/terminal-(?:preview|package)\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(link.href||''))openLink(link);
+          else if(['files','overview'].includes(meta.local_kind)&&typeof link?.label==='string'&&/^\/api\/hud\/projects\/website-preview\/a8c81b20-2dd6-4cf6-a839-881339d22901\/(?:gc-objective-2e6f5d222b6f0a7eb91a7dbb5f8b2a96d81c54d9|motion-edition-[a-f0-9]{32})\/[a-f0-9]{64}(?:\?download=1)?$/.test(link.href||''))openLink(link);
+          else if(['terminal','files','overview'].includes(meta.local_kind)&&link?.label==='Open private preview'&&/^\/api\/hud\/tools\/python-preview\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(link.href||''))openLink(link);
+          else if(['terminal','files','overview'].includes(meta.local_kind)&&typeof link?.label==='string'&&/^\/api\/hud\/tools\/(?:python|recovered)-file\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(link.href||''))openLink(link,meta.local_kind==='files'?'Download '+link.label:link.label,true);
            else if(meta.local_kind==='terminal'&&/^(?:Open terminal run|Download deliverable|Original receipt ZIP|Open preview)$/.test(link?.label||'')&&/^(?:https:\/\/github\.com\/TeamRovor\/rovor-video-engine\/actions\/runs\/[1-9][0-9]*(?:\/artifacts\/[1-9][0-9]*)?|\/api\/hud\/tools\/terminal-(?:file|preview|package)\/[a-f0-9]{32}\/[a-f0-9]{64})$/.test(link.href||''))openLink(link);
+          else if(link?.label==='Files'&&link.href==='/#workspace=files')openLink(link,'Open Files',false);
           else if(link?.label==='Projects'&&link.href==='/#workspace=projects')openLink(link,'Open projects',false);
           else if(link?.label==='Web Studio'&&link.href==='/#workspace=website')openLink(link,'Open Web Studio',false);
         }
+        if(ownerView)void import('/ask-context.mjs').then(m=>m.mountOwnerStatusCards(inner,brief||text,meta.local_unavailable,ownerView)).catch(()=>{inner.textContent='Open Files for saved work.'});
         if(meta.local_kind==='worksheet')void import('/chat-autonomy.mjs').then(m=>m.mountWorksheet(n,meta.worksheet)).catch(()=>n.append(' File tools unavailable. Reopen this chat when connected.'));
         if(meta.local_kind==='projects'&&meta.project_packet)void import('/chat-autonomy.mjs').then(m=>m.zipButton(n,el,meta.project_packet)).catch(()=>{});
         if(meta.local_kind==='terminal'&&terminalTaskId(meta.terminal_task)&&(meta.terminal_pending===true||meta.terminal_unconfirmed===true)){
@@ -3120,8 +3117,7 @@
         return;
       }
       const plan=currentPlan(text);if(plan.canWarm){void sendWhenReady(text);return;}if(!ready||readySource!==sourceSelect.value||plan.error||!plan.routes.length)return;input.value='';flushDraft();ask(text,plan);};
-    // Touch keyboards use Return for a newline. Sending always needs an
-    // explicit tap; desktop keyboards retain Enter to send / Shift+Enter newline.
+    // Touch Return inserts newline; desktop Enter sends, Shift+Enter newline.
     const touchCompose=window.matchMedia('(pointer:coarse)').matches;
     input.placeholder=reviewHost?'Message ROVOR or describe a task…':touchCompose?'Message an available model…':'Message… Enter to send · Shift+Enter for newline';
     input.onkeydown=e=>{
