@@ -1931,9 +1931,14 @@ test('service opportunity uses existing free native executor and independent Wal
  const job=s.db.prepare('SELECT * FROM hud_cloud_workforce_jobs').get(),nativeJob=s.db.prepare('SELECT * FROM hud_native_python_requests').get();
  const selection=await selectPreflightJob(s.env.DB,{active:0},NOW+1,()=>true,24,[route],48,true,true,true,true,HEAD);
  assert.equal(selection.next.id,job.id);
- const source='<html><head><title>Branding</title></head><body><h1>Define your identity</h1><p>Discovery, direction, and editable brand assets.</p></body></html>';
- const prepared=prepareNativePythonRequest(job,route),doc={model:route.actual_model,usage:{prompt_tokens:7,completion_tokens:10},choices:[{finish_reason:'stop',message:{role:'assistant',content:source}}]};
+ const copy=JSON.stringify(['A distinct identity for your business','Build a coherent identity that reflects what makes your business useful and memorable.',[['Discovery','Understand what sets the business apart and align visual direction with its audience.'],['Identity','Create a visual system with logo usage, type and color applications across touchpoints.'],['Delivery','Supply editable brand assets and practical guidelines for consistent use.'],['Review','Review the agreed deliverables and clarify changes before moving forward.']],'Share your goals and existing identity materials to start a discovery conversation.']);
+ const prepared=prepareNativePythonRequest(job,route),doc={model:route.actual_model,usage:{prompt_tokens:7,completion_tokens:10},choices:[{finish_reason:'stop',message:{role:'assistant',content:copy}}]};
+ assert.equal(prepared.mode.service_content,'Branding');
  const result=completionReceipt(doc,hdr,route,prepared.mode);assert.equal(result.state,'complete');
+ const source=JSON.parse(JSON.parse(result.output).arguments.code.slice(6,-9));
+ assert.match(source,/A distinct identity for your business/);
+ const validator=spawnSync('python3',['-B','-c','import importlib.util,sys; s=importlib.util.spec_from_file_location("runner","integrations/hud-cloud/vps-sandbox/runner.py"); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); assert m.output_valid(sys.stdin.buffer.read(),"html")'],{input:source,encoding:'utf8'});assert.equal(validator.status,0,validator.stderr);
+ assert.equal(completionReceipt({...doc,choices:[{finish_reason:'stop',message:{role:'assistant',content:'<html><body>instead</body></html>'}}]},hdr,route,prepared.mode).state,'failed');
  const token='a'.repeat(64);
  s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='running',started_at=? WHERE id=?").run(NOW+2,job.id);
  s.db.prepare("INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)").run(job.id,H(token),NOW+90000,route.route,route.provider,route.actual_model,route.connection_id,NOW+3);
@@ -1954,4 +1959,15 @@ test('Walter skips an equivalent existing service page instead of regenerating i
  s.db.prepare('INSERT INTO hud_project_assignment_links(project_id,job_id,linked_at) VALUES(?,?,?)').run(PROJECT,'existing-brand',NOW-1);
  assert.equal((await maintainObjectiveWork(s.env,NOW,24,s.send)).queued,true);
  assert.equal(s.db.prepare("SELECT task_id FROM hud_cloud_workforce_jobs WHERE id<>'existing-brand'").get().task_id,'service-coverage-advertising-v1');
+});
+
+test('a rejected exact service HTML reflows original copy into trusted markup without another model call',async()=>{
+ const html='<!doctype html><html><head><title>Brand identity</title><style>@media(max-width:500px){nav{display:none}}</style></head><body><nav><a href="#contact">Explore branding</a></nav><!-- layout --><header><h1>Build a memorable identity</h1><p>Discover what makes the business distinct and align its visual identity to the people it needs to reach.</p></header><section><h2>Your system</h2><p>Prepare practical typography, color and editable identity assets with a clear review cycle and defined deliverables before client acceptance.</p></section><aside><p>Discuss your project and supply current brand assets before agreeing scope.</p></aside></body></html>';
+ const code='print('+JSON.stringify(html)+', end="")',repaired=repairRejectedArtifactSource(code,'html','service-coverage-branding-v1');
+ assert.ok(repaired);assert.equal(repairRejectedArtifactSource(code,'html','unrelated-task'),null);
+ const markup=JSON.parse(repaired.slice(6,-9));assert.match(markup,/Build a memorable identity/);assert.match(markup,/Prepare practical typography, color and editable identity assets/);assert.doesNotMatch(markup,/@media|href=|<nav|<aside|<!--/);
+ const validator=spawnSync('python3',['-B','-c','import importlib.util,sys; s=importlib.util.spec_from_file_location("runner","integrations/hud-cloud/vps-sandbox/runner.py"); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); assert m.output_valid(sys.stdin.buffer.read(),"html")'],{input:markup,encoding:'utf8'});assert.equal(validator.status,0,validator.stderr);
+ for(const wrong of [html.replace('</body>','<script>x()</script></body>'),html.replace('</section>',''),html.replace('<nav>','<nav onclick="x()">')]){
+  assert.equal(repairRejectedArtifactSource('print('+JSON.stringify(wrong)+', end="")','html','service-coverage-branding-v1'),null);
+ }
 });
