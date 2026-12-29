@@ -1,3 +1,4 @@
+import {readWorkerContinuity} from '../integrations/hud-cloud/hosted-runtime-evidence.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
@@ -616,4 +617,24 @@ test('Walter cloud liveness stores real minute contacts, not fabricated history 
  assert.deepEqual(rows().map(r=>r.observed_at),[NOW+8*86400000],'retention removes old telemetry only');
  assert.equal((await hostedPresence(f.DB,NOW+8*86400000)).contact_fresh,true);
  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage').get().n,0,'heartbeat is not work or inference');
+});
+
+
+test('Walter continuity reports observed coverage, real gaps, and no fabricated productivity',async()=>{
+ const f=setup();f.sqlite.prepare('UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1').run();
+ assert.equal((await readWorkerContinuity(f.DB,NOW)).status,503);
+ await recordHostedContact(f.DB,NOW);
+ await recordHostedContact(f.DB,NOW+60000);
+ const partial=(await readWorkerContinuity(f.DB,NOW+60000)).body;
+ assert.equal(partial.tracked_ms,60000);assert.equal(partial.observed_minutes,2);assert.equal(partial.verified_24h_contact,false);assert.equal(partial.independent_approvals,0);
+ const day=86400000,end=NOW+day;
+ f.sqlite.prepare('DELETE FROM hud_hosted_worker_heartbeat_minutes').run();
+ const hb=f.sqlite.prepare('INSERT INTO hud_hosted_worker_heartbeat_minutes VALUES(?,?)');
+ for(let at=NOW;at<=end;at+=60000)hb.run(Math.floor(at/60000),at);
+ const tick=f.sqlite.prepare("INSERT INTO hud_cloud_workforce_native_ticks(id,scheduled_at,started_at,finished_at,result_state,http_status,dispatch_reported,inference_completed) VALUES(?,?,?,?,'hosted_worker_managed',200,0,0)");
+ for(let at=NOW;at<=end;at+=300000)tick.run('tick-'+at,at,at,at);
+ const full=(await readWorkerContinuity(f.DB,end)).body;
+ assert.equal(full.verified_24h_contact,true);assert.equal(full.observed_minutes,1441);assert.equal(full.independent_approvals,0);assert.equal(full.free_receipts,0);
+ f.sqlite.prepare('DELETE FROM hud_hosted_worker_heartbeat_minutes WHERE observed_at BETWEEN ? AND ?').run(NOW+600000,NOW+960000);
+ const gap=(await readWorkerContinuity(f.DB,end)).body;assert.equal(gap.verified_24h_contact,false);assert(gap.largest_worker_gap_ms>180000);
 });
