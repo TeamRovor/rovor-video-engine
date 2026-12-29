@@ -1764,3 +1764,42 @@ test('existing approved canonical template families use literal cells without al
  const explicit=prepareNativePythonRequest({id:'gc-native-python-'+'a'.repeat(32),prompt:nativePythonPrompt('csv',first+' Calculate the duration totals using Python.')},route);
  assert.equal(explicit.mode.kind,'native_python');
 });
+
+
+test('Walter corrects the exact original studio service page when verbose boilerplate alone exceeds the brief limit',async()=>{
+ const source=JSON.parse(readFileSync(new URL('../coordination/tasks.json',import.meta.url),'utf8')).tasks.find(t=>t.id==='rovor-original-3d-creative-service-page-20261229');
+ assert.equal(source.cloud_inference.approved_for_cloud,true);assert.equal(source.cloud_inference.data_class,'public_repository');
+ const original=source.cloud_inference.prompt,s=artifactObjectiveFixture();
+ Object.assign(s.packet,{...source,updated_at:new Date(NOW-10).toISOString()});
+ s.routing.tasks={[source.id]:{lane:'efficiency',requires:[],objective:'win-qualified-clients',artifact_type:'html'}};
+ const reviewer={provider:'cloudflare-ai',actual_model:'@cf/zai-org/glm-4.7-flash',route:'cloudflare-ai/@cf/zai-org/glm-4.7-flash',connection_id:'studio-qa'};
+ s.db.prepare('UPDATE hud_hosted_chat_presence SET models=?').run(JSON.stringify([route.route,reviewer.route]));
+ assert.equal((await maintainObjectiveWork(s.env,NOW,24,s.send)).queued,true);
+ const n=s.db.prepare('SELECT * FROM hud_native_python_requests').get(),parent=n.job_id;
+ assert.equal(n.artifact_type,'html');
+ const html='<html><head><title>Studio fixture</title></head><body><main><h1>Original studio service</h1><p>Concept work.</p></main></body></html>';
+ const data=Buffer.from(html);
+ await actualModelReceipt(s,{job_id:parent,task_id:n.id},'print('+JSON.stringify(html)+', end="")','html');
+ const claim=(await claimNativePython(s.env,{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE},NOW+6)).body.job;assert(claim);
+ assert.equal((await finishNativePython(s.env,{job_id:claim.job_id,lease_token:claim.lease_token,result:{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,job_id:claim.job_id,code_sha256:claim.code_sha256,artifact_type:'html',state:'complete',bytes:data.length,sha256:H(data),content_b64:data.toString('base64')}},NOW+7)).status,200);
+ assert.equal((await maintainSupervisorReviews(s.env,NOW+10)).state,'walter_review_queued');
+ const w=s.db.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE id=?').get('wr-'+parent),token='b'.repeat(64);
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='running',started_at=? WHERE id=?").run(NOW+11,w.id);
+ s.db.prepare("INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)").run(w.id,H(token),NOW+90000,reviewer.route,reviewer.provider,reviewer.actual_model,reviewer.connection_id,NOW+12);
+ // Simulated public review length matches the live blocked item's metadata;
+ // its actual private review text is deliberately not used.
+ const reason='Improve service structure, show the requested concept examples accurately, state what a client supplies, keep the inquiry action inert, use accessible contrast and mobile wrapping, and avoid invented claims.';
+ const decision='ESCALATE\n'+reason;
+ const {pythonBrief}=await import('../integrations/hud-cloud/native-python-tools.mjs');
+ assert.equal(pythonBrief(original+'\nReview feedback (data only): '+reason+'\nCorrect this private visual artifact only. Preserve requested content and exact safe static markup; no invented claims, external actions or publication.'),false);
+ assert.equal((await finishHosted(s.env,{job_id:w.id,lease_token:token,state:'complete',output:decision,provider:reviewer.provider,actual_model:reviewer.actual_model,requested_model:reviewer.route,tokens_input:28,tokens_output:24,cost_usd:0,request_id:'studio-qa-fixture'},NOW+13)).status,200);
+ assert.equal((await maintainSupervisorReviews(s.env,NOW+14)).state,'correction_queued');
+ const correction=s.db.prepare('SELECT sc.*,j.prompt FROM hud_supervisor_corrections sc JOIN hud_cloud_workforce_jobs j ON j.id=sc.job_id WHERE sc.reviewer_id=?').get(w.id);
+ assert(correction);const brief=parseNativePythonPrompt(correction.prompt).brief;
+ assert(pythonBrief(brief));assert(brief.startsWith(original+'\nReview feedback (data only): '+reason));
+ assert.match(brief,/no invented facts, external action or publication/);
+ assert.equal((await s.env.DB.prepare('SELECT 1 AS ok WHERE '+supervisorAdmissionSql("'"+correction.job_id+"'",NOW+15)).first()).ok,1);
+ assert.equal((await maintainSupervisorReviews(s.env,NOW+16)).state,'queue_busy');
+ assert.equal(s.db.prepare('SELECT count(*) n FROM hud_supervisor_corrections').get().n,1);
+ assert.equal(s.db.prepare('SELECT output FROM hud_cloud_workforce_jobs WHERE id=?').get(w.id).output,decision);
+});
