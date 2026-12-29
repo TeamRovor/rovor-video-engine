@@ -253,6 +253,14 @@ test('product motion validates exact original editable scene, real silent MP4, a
  }finally{rmSync(dir,{recursive:true,force:true});}
 });
 
+test('original audio recipe is deterministic, bounded PCM, and distinct across source digests',async()=>{
+ const {renderOriginalAudio,ORIGINAL_AUDIO_BYTES}=await import('../integrations/hud-cloud/original-audio.mjs');
+ const a=renderOriginalAudio('a'.repeat(64)),b=renderOriginalAudio('b'.repeat(64));
+ assert.equal(a.length,ORIGINAL_AUDIO_BYTES);assert.equal(hash(a),hash(renderOriginalAudio('a'.repeat(64))));assert.notEqual(hash(a),hash(b));
+ const h=new DataView(a.buffer);assert.equal(h.getUint32(24,true),44100);assert.equal(h.getUint16(22,true),2);assert.equal(h.getUint32(40,true),441000);
+ assert.equal(renderOriginalAudio('invalid'),null);
+});
+
 test('idle cloud saves one distinct playable private portfolio from five exact linked renders and independently accepted copy',{skip:!ffmpeg},async()=>{
  const {maintainMotionPortfolioEdition,projectMotionEdition,motionEditionFile,projectPortfolioPreview,PORTFOLIO_PROJECT,PORTFOLIO_JOB,PORTFOLIO_TASK}=await import('../integrations/hud-cloud/project-portfolio-preview.mjs');
  const {listArtifacts}=await import('../integrations/hud-cloud/artifact-library.mjs');const {artifactPage}=await import('../dashboard/command-center/native-v8-9/operator-workspace.mjs');
@@ -324,5 +332,25 @@ test('idle cloud saves one distinct playable private portfolio from five exact l
   const packet=await projectDeliveryPacket(db,PORTFOLIO_PROJECT,1,now+1000,false,true);assert.equal(packet.status,200);const packetBytes=Buffer.from(await packet.arrayBuffer());const detail={project:{id:PORTFOLIO_PROJECT,revision:1},assignments:[{id:PORTFOLIO_JOB,output_sha256:copySha,state:'needs_review'}],terminal_files:refs,motion_portfolio:meta};
   assert.equal(verifyProjectPacket(packetBytes,detail).motion_portfolio_verified,true);
   assert.throws(()=>sqlite.prepare("UPDATE hud_project_motion_portfolio_editions SET html='' WHERE id=?").run(meta.id),/motion_edition_immutable/);
+  const {maintainOriginalAudio,originalAudioFile,ORIGINAL_AUDIO_BYTES}=await import('../integrations/hud-cloud/original-audio.mjs');
+  const {groundedIntent}=await import('../dashboard/command-center/native-v8-9/chat-read-intents.mjs');
+  const {groundedFiles}=await import('../dashboard/command-center/native-v8-9/chat-private-read-tools.mjs');
+  const audioEnv={...env,ROVOR_VPS_PACKET_CAPACITY:true};
+  sqlite.prepare('INSERT OR REPLACE INTO hud_hosted_worker_contact(id,observed_at) VALUES(1,?)').run(now);
+  assert.equal((await maintainOriginalAudio(env,now)).saved,false,'not a free Cloudflare worker CPU job');
+  sqlite.prepare('UPDATE hud_cloud_workforce_control SET enabled=0 WHERE id=1').run();assert.equal((await maintainOriginalAudio(audioEnv,now)).saved,false);
+  sqlite.prepare('UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1').run();
+  assert.equal((await maintainOriginalAudio(audioEnv,now)).saved,true);
+  const score=sqlite.prepare('SELECT * FROM hud_project_original_audio').get();assert.equal(score.bytes,ORIGINAL_AUDIO_BYTES);assert.equal(score.source_id,refs[4].id);assert.equal(score.source_sha256,refs[4].sha256);
+  assert.equal((await maintainOriginalAudio(audioEnv,now+1)).saved,false,'no repeat');
+  assert.equal(sqlite.prepare('SELECT count(*) n FROM hud_hosted_workforce_usage').get().n,2,'no inference');
+  const scoreFile=await originalAudioFile(db,score.id,score.sha256);assert.equal(scoreFile.headers.get('Content-Type'),'audio/wav');assert.equal(hash(Buffer.from(await scoreFile.arrayBuffer())),score.sha256);
+  const scorePath='/api/hud/tools/original-audio-preview/'+score.id+'/'+score.sha256,scoreUri='https://rovor-hud-telemetry.rovordigital.workers.dev'+scorePath;
+  assert.equal((await handle(new Request(scoreUri),env,now+1)).status,401);const played=await handle(new Request(scoreUri,{headers:{Cookie:'rovor_hud_reader='+'r'.repeat(48)}}),env,now+1);assert.equal(played.status,200);assert.equal(played.headers.get('Content-Type'),'audio/wav');
+  const index=await listArtifacts(db,new URLSearchParams({q:'original soundtrack',view:'ready'}),now+1);assert.equal(index.status,200);assert.equal(index.body.items.length,1);assert.equal(index.body.items[0].artifact_type,'audio_wav');
+  assert.equal(artifactPage(index.body,'original soundtrack',now+1,'ready').files[0].previewHref,scorePath);
+  const intent=groundedIntent('Play our original soundtrack');const links=await groundedFiles(index.body,intent,now+1);assert.equal(links.links[1].href,scorePath);
+  assert.throws(()=>sqlite.prepare('UPDATE hud_project_original_audio SET content_b64=? WHERE id=?').run('changed',score.id),/original_audio_immutable/);
+
  }finally{sqlite.close();rmSync(dir,{recursive:true,force:true});}
 });

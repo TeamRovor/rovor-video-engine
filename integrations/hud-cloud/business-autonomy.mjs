@@ -5,6 +5,7 @@ import {maintainSupervisorReviews} from './supervisor.mjs';
 import {nativeDiscoveryTick} from './native-github-discovery.mjs';
 import {maintainRecoveredTemplates} from './recovered-templates.mjs';
 import {maintainMotionPortfolioEdition} from './project-portfolio-preview.mjs';
+import {maintainOriginalAudio} from './original-audio.mjs';
 import {profileSql} from './blender-profiles.mjs';
 import {advanceWebsiteQuality,websiteQualityReviewIdsSql} from './website-copy-quality.mjs';
 // Broad normal-key "keep working" advances real private projects. Independent
@@ -38,6 +39,7 @@ export async function maintainBusinessLanes(env,now=Date.now(),clock=null){
   ['project_actions',()=>reconcileProjectActions(db,typeof clock==='function'?Math.max(now,clock()):now,validateClientFile)],
   ['template_recovery',()=>maintainRecoveredTemplates(env,typeof clock==='function'?Math.max(now,clock()):now)],
   ['motion_portfolio',()=>maintainMotionPortfolioEdition(env,typeof clock==='function'?Math.max(now,clock()):now)],
+  ['original_audio',()=>maintainOriginalAudio(env,typeof clock==='function'?Math.max(now,clock()):now)],
   ['objective_replenishment',()=>maintainObjectiveWork(env,typeof clock==='function'?Math.max(now,clock()):now,HOSTED_BACKGROUND_DAILY,fetch,clock)]
  ];
  const ordered=await prioritizeActions(db,stages).catch(()=>stages);
