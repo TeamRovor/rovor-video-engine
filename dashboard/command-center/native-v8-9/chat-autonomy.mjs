@@ -76,9 +76,9 @@ export async function runAutonomyCommand(text,fetcher=fetch){
  if(terminalActivity&&!links.some(x=>x.href==='/#workspace=projects'))links.push({label:'Projects',href:'/#workspace=projects'});
  const wc=d.work_counts,actual=wc&&[wc.executing,wc.queued,wc.uncertain].every(n=>Number.isSafeInteger(n)&&n>=0)?wc:activity?stats:null;
  const ownerText=actual&&actual.executing>0
-  ?'The workforce has '+amount(actual.executing,'assignment','assignments')+' in progress.'+(terminalActivity?' '+terminalActivity:' Walter will choose the next useful work.')
+  ?'When you asked: '+amount(actual.executing,'assignment','assignments')+' in progress.'+(terminalActivity?' '+terminalActivity:' Current status is below.')
   :terminalActivity?terminalActivity
-  :actual&&actual.queued>0?'Walter has '+amount(actual.queued,'assignment','assignments')+' queued. Nothing is running yet; the workforce must resolve that without another instruction.'
+  :actual&&actual.queued>0?'When you asked: '+amount(actual.queued,'assignment','assignments')+' queued. Nothing is running yet. Current status is below.'
   :terminal?.queued>0?'ROVOR has '+amount(terminal.queued,'creative or technical job','creative or technical jobs')+' queued in the cloud. No render is confirmed running yet.'
   :actual&&actual.uncertain>0?'No assignment is confirmed running. Walter is responsible for recovery.'
   :terminal?.uncertain>0?'A creative or technical job needs confirmation. No render is confirmed running.'
@@ -86,7 +86,7 @@ export async function runAutonomyCommand(text,fetcher=fetch){
   :d.state==='queued'||d.state==='waiting_capacity'?'The next assignment is queued. Walter is responsible for getting it started.'
   :d.state==='project_created'?'A project was saved. Walter is responsible for selecting its next task.'
   :d.state==='partial'?'I could not verify every step. Walter is responsible for recovery.'
-  :d.background_requested===true?'Walter is checking existing projects for the next useful assignment. Nothing is running yet.'
+  :d.background_requested===true?'Walter is checking existing projects for the next useful assignment. Current status is below.'
   :'Nothing new is running yet. Walter is responsible for finding the next useful assignment.';
  return {source:false,ownerText,brief:terminalActivity??lead+progress+milestone,text:details.join('\n'),links,queued:d.state==='queued'||d.state==='waiting_capacity'};
 }
@@ -94,8 +94,21 @@ export async function runAutonomyCommand(text,fetcher=fetch){
 
 const teamNames=new Set(['Walter','Mike','Jane','Jesse','Gale','Gus','Saul','Hank']);
 function liveWorkTitle(value){
- const t=String(value||'').trim().replace(/^(?:Create|Build|Prepare|Draft|Write) (?:a |an |the )?(?:reusable |editable )?/i,'');
+ const t=String(value||'').trim().replace(/^(?:Create|Build|Prepare|Draft|Write) (?:a |an |the )?(?:actual |reusable |editable )*/i,'');
  return t&&!/\b(?:password|api key|credential|secret|source commit|run id)\b|[{}<>]|[a-f0-9]{24,}/i.test(t)?t.slice(0,120):'Project assignment';
+}
+function autonomyArtifact(data,now){
+ const record=data.objective_replenishment?.last_assignment||data.admission?.objective_replenishment?.last_assignment;
+ const id=/^gc-native-python-([a-f0-9]{32})$/.exec(record?.job_id||'');
+ if(!id||record.state!=='needs_review'||record.positive_zero_cost_receipt!==true||!Number.isSafeInteger(record.queued_at)||record.queued_at<now-1800000||record.queued_at>now+5000)return null;
+ const row=data.items.find(x=>x?.id===record.job_id&&teamNames.has(x.employee));
+ if(!row)return null;
+ const title=row.employee+' · '+liveWorkTitle(row.title);
+ if(record.artifact_state==='complete'&&record.artifact_verified===true&&['csv','html','svg'].includes(record.artifact_type)&&/^[a-f0-9]{64}$/.test(record.artifact_sha256||'')&&Number.isSafeInteger(record.artifact_bytes)&&record.artifact_bytes>0&&record.artifact_bytes<=22000){
+  const path=id[1]+'/'+record.artifact_sha256;
+  return {state:'complete',key:path,title,links:[{label:'Download '+title,href:'/api/hud/tools/python-file/'+path},...(record.artifact_type==='html'?[{label:'Open private preview',href:'/api/hud/tools/python-preview/'+path}]:[])]};
+ }
+ return ['submitted','running','failed','uncertain','unknown'].includes(record.artifact_state)?{state:record.artifact_state,title}:null;
 }
 export function liveAutonomyReading(data,now=Date.now()){
  const a=data?.admission,h=data?.hosted_presence,recent=(v,age=90000)=>Number.isSafeInteger(v)&&v>0&&v>=now-age&&v<=now+5000;
@@ -103,11 +116,15 @@ export function liveAutonomyReading(data,now=Date.now()){
   ![a.queued_jobs,a.running_or_uncertain].every(x=>Number.isSafeInteger(x)&&x>=0&&x<=100)||!Array.isArray(data.items))return null;
  if(!data.enabled)return {state:'paused',title:'Workforce paused',detail:'STOP is active.'};
  if(h?.source!=='authenticated_private_hosted_policy'||h.contact_fresh!==true||!recent(h.last_contact_at,120000))return {state:'attention',title:'Connection not confirmed',detail:'No live assignment status can be verified.'};
+ const result=autonomyArtifact(data,now),saved=result?.state==='complete'?{result}:{};
  const own=data.items.filter(x=>x&&teamNames.has(x.employee)&&['queued','running','uncertain'].includes(x.state));
  const running=own.find(x=>x.state==='running'),queued=own.find(x=>x.state==='queued');
- if(running&&a.running_or_uncertain>0)return {state:'running',title:'Working now',detail:running.employee+' · '+liveWorkTitle(running.title)};
+ if(running&&a.running_or_uncertain>0)return {state:'running',title:'Working now',detail:running.employee+' · '+liveWorkTitle(running.title),...saved};
  if(a.running_or_uncertain>0)return {state:'attention',title:'Work awaiting confirmation',detail:'Walter is reconciling the actual result.'};
- if(a.queued_jobs>0)return {state:'queued',title:'Ready for pickup',detail:queued?queued.employee+' · '+liveWorkTitle(queued.title):'An authorized assignment is saved.'};
+ if(a.queued_jobs>0)return {state:'queued',title:'Ready for pickup',detail:queued?queued.employee+' · '+liveWorkTitle(queued.title):'An authorized assignment is saved.',...saved};
+ if(result?.state==='complete')return {state:'complete',title:'Latest file ready',detail:result.title+' · No other assignment confirmed running.',result};
+ if(result?.state==='submitted'||result?.state==='running')return {state:'running',title:'Finishing the file',detail:result.title+' · Waiting for the verified file.'};
+ if(result?.state==='failed'||result?.state==='uncertain')return {state:'attention',title:'Internal correction needed',detail:result.title+' · No verified file yet.'};
  const check=data.objective_replenishment?.last_check||a.objective_replenishment?.last_check;
  return {state:'idle',title:'No assignment running',detail:recent(check?.observed_at,180000)&&['already_attempted','no_fresh_approved_objective'].includes(check.result_state)?'The existing backlog is exhausted. Walter must discover the next useful objective.':'The worker is connected. A new assignment has not yet been confirmed.'};
 }
@@ -116,17 +133,18 @@ export function liveAutonomyReading(data,now=Date.now()){
 export function mountAutonomyProgress(message,fetcher=fetch){
  const doc=message?.ownerDocument,log=message?.closest('#rvc-log');if(!doc||!log||log.lastElementChild!==message||message.querySelector('.rvc-autonomy-live'))return;
  const make=(tag,text='')=>{const x=doc.createElement(tag);x.textContent=text;return x};
- const card=make('section'),head=make('div'),mark=make('span','◉'),copy=make('div'),title=make('strong','Checking real work'),detail=make('small','Reading the current VPS workforce.'),check=make('button','Refresh status');
+ const card=make('section'),head=make('div'),mark=make('span','◉'),copy=make('div'),title=make('strong','Checking real work'),detail=make('small','Reading the current VPS workforce.'),check=make('button','Refresh status'),resultHost=make('div');
  card.className='rvc-autonomy-live';card.setAttribute('role','status');card.style.cssText='margin:10px 0 2px;display:grid;gap:8px;padding:13px;border-radius:15px;background:#142434;border:1px solid #a7d8ff35;color:#e5f3ff;max-width:100%;font:14px/1.45 system-ui';
  head.style.cssText='display:flex;align-items:center;gap:10px;min-width:0';mark.style.cssText='font-size:22px;color:#a6dbff';copy.style.cssText='display:grid;gap:3px;min-width:0';detail.style.cssText='color:#bdd2e4;overflow-wrap:anywhere';
- check.type='button';check.className='rvc-copy';check.hidden=true;check.style.minHeight='44px';copy.append(title,detail);head.append(mark,copy);card.append(head,check);message.append(card);
- let timer,attempts=0,busy=false;
+ check.type='button';check.className='rvc-copy';check.hidden=true;check.style.minHeight='44px';copy.append(title,detail);head.append(mark,copy);resultHost.hidden=true;card.append(head,resultHost,check);message.append(card);
+ let timer,attempts=0,busy=false,lastSaved='';
  const visible=()=>message.isConnected&&log.lastElementChild===message&&!doc.hidden;
  async function read(){
   if(busy||!visible())return;busy=true;check.hidden=true;
   try{const r=await fetcher('/api/hud/workforce/status',{method:'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(6000)}),v=r.ok?liveAutonomyReading(await r.json()):null;
    if(!v)throw Error('workforce_read_unconfirmed');if(!visible())return;
-   card.dataset.state=v.state;title.textContent=v.title;detail.textContent=v.detail;mark.textContent=v.state==='running'?'▶':v.state==='queued'?'◷':v.state==='paused'?'■':v.state==='attention'?'!':'◉';mark.style.color=v.state==='running'?'#82e3c5':v.state==='attention'?'#ffd095':'#a6dbff';
+   card.dataset.state=v.state;title.textContent=v.title;detail.textContent=v.detail;mark.textContent=v.state==='running'?'▶':v.state==='queued'?'◷':v.state==='paused'?'■':v.state==='attention'?'!':v.state==='complete'?'✓':'◉';mark.style.color=v.state==='running'||v.state==='complete'?'#82e3c5':v.state==='attention'?'#ffd095':'#a6dbff';
+   if(v.result&&lastSaved!==v.result.key){lastSaved=v.result.key;resultHost.hidden=false;resultHost.replaceChildren();const saved=v.result;void import('/ask-context.mjs').then(m=>{if(visible()&&lastSaved===saved.key)m.mountOwnerStatusCards(resultHost,'Latest private deliverable',false,saved.links,'files');}).catch(()=>{if(visible()&&lastSaved===saved.key){const link=make('a','Download verified file');link.href=saved.links[0].href;link.download='';resultHost.replaceChildren(link);}});}
    if(v.state==='paused'){check.hidden=false;return;}
   }catch{if(visible()){title.textContent='Live status unconfirmed';detail.textContent='The original request is preserved.';}}
   finally{busy=false;}
