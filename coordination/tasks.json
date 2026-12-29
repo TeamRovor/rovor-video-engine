@@ -9220,6 +9220,25 @@
         "kind": "code_review",
         "prompt": "Produce actual complete reusable Python 3 standard-library source for a read-only timing preflight that converts an explicitly supplied CSV with marker_name,start_ms,end_ms into a new CSV written to stdout, using 60 fps as default and an explicit fps command option. Validate headers, safe numeric nonnegative integer milliseconds, positive durations, sorted boundaries, safe label lengths, bounded input size; flag accidental overlap or intervals lost to frame quantization. Clearly define half-open frame intervals using integer arithmetic, no floating-point drift, preserve original milliseconds and identify problems instead of fabricating timings. Include reproducible self-test cases for exact boundary, subframe duration, malformed rows and overlap; do not claim tests ran. Output complete source under 100 lines, not planning prose. Do not operate Moho, edit rigs, invent phoneme positions, open assets, install software or touch network. This is generic marker exchange preparation, not a replacement for ROVOR's established phoneme engine."
       }
+    },
+    {
+      "id": "ask-early-readiness-dec29",
+      "title": "Shorten first Ask readiness waits",
+      "priority": 1,
+      "status": "active",
+      "owner": "Codex / Amar chat responsiveness",
+      "branch": "perf/ask-early-readiness-dec29",
+      "scopes": [
+        "subsystem:performCatalogLoad-readiness-waits",
+        "tests/test_hud_chat_mobile.mjs"
+      ],
+      "depends_on": [],
+      "next_action": "Check timing, STOP and shared loads",
+      "acceptance": "Faster model discovery without additional polls or a shorter overall window",
+      "links": [],
+      "updated_at": "2026-12-29T09:06:28.716Z",
+      "next_update": "After timed checks",
+      "blocker": ""
     }
   ]
 }
