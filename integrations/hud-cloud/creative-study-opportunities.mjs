@@ -12,6 +12,12 @@ const PREFIX='visual-study-',HASH=/^[a-f0-9]{64}$/,COMMIT=/^[a-f0-9]{40}$/;
 const sha=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))),b=>b.toString(16).padStart(2,'0')).join('');
 export const isVisualStudy=task=>typeof task==='string'&&/^visual-study-[a-f0-9]{40}$/.test(task);
 const open=p=>`EXISTS(SELECT 1 FROM json_each(CASE WHEN json_valid(${p}.milestones) THEN ${p}.milestones ELSE '[]' END) gm WHERE gm.type='object' AND json_type(CASE WHEN gm.type='object' THEN gm.value ELSE '{}' END,'$.done')='false' AND json_extract(CASE WHEN gm.type='object' THEN gm.value ELSE '{}' END,'$.title')='${MILESTONE}')`;
+// Apply source deduplication before ordering or limiting the result set.
+// This mirrors the atomic queue guard; source evidence is never replayed.
+export const unconsumedVisualStudySourceSql=(n='n',j='j',x='x')=>`NOT EXISTS(
+ SELECT 1 FROM hud_project_visual_studies old WHERE old.project_id=${n}.project_id
+ AND old.project_revision=${n}.project_revision AND old.source_job_id=${j}.id
+ AND old.source_sha256=${x}.artifact_sha256)`;
 const visualTitle=j=>`(lower(${j}.title) LIKE '%artwork%' OR lower(${j}.title) LIKE '%editorial poster%')`;
 const resolved=(j,w,sr)=>`(${w}.error_code='walter_accepted' OR ${j}.task_id LIKE 'supervisor-correction-%' OR EXISTS(SELECT 1 FROM hud_supervisor_corrections sc JOIN hud_cloud_workforce_jobs cj ON cj.id=sc.job_id WHERE sc.reviewer_id=${sr}.reviewer_id AND sc.review_sha256=${w}.output_sha256 AND sc.project_id=${sr}.project_id AND sc.project_revision=${sr}.project_revision AND sc.series_approved_at=${sr}.series_approved_at AND cj.state='failed' AND cj.error_code IN ('chat_upstream_failed','invalid_receipt','chat_rate_limited')))`;
 const proof=v=>`EXISTS(SELECT 1 FROM hud_native_python_requests n
@@ -69,12 +75,22 @@ async function actualSource(env,id,shaValue,now){
  const receipt=await readNativePython(env,id,now),r=receipt.body;
  return receipt.status===200&&r.state==='complete'&&r.inference_used===true&&r.cost_usd===0&&r.artifact_type==='svg'&&r.artifact_sha256===shaValue&&!!await nativePythonFile(env.DB,id,shaValue,false,now);
 }
+// A malformed or unavailable newest record must not block a different,
+// independently verified source. No candidate is returned without exact proof.
+export async function pickVerifiedVisualStudySource(rows,verify){
+ for(const source of rows){
+  if(!HASH.test(source.source_sha256||'')||!HASH.test(source.review_sha256||'')||typeof source.review_output!=='string'||
+    await sha(source.review_output)!==source.review_sha256||walterVerdict(source.review_output)!==source.verdict)continue;
+  try{if(await verify(source))return source;}catch{} // Unreadable evidence never authorizes work.
+ }
+ return null;
+}
 export async function visualStudyCandidate(env,projects,series,commit,now){
  const p=projects.get(PROJECT);if(!p||p.links.n>=11||p.p.stage!=='active'||!COMMIT.test(commit||''))return null;
  const db=env.DB,revision=p.p.revision;
  if(!await db.prepare(`SELECT 1 FROM hud_project_revisions p WHERE p.id=? AND p.revision=? AND ${open('p')}`).bind(PROJECT,revision).first())return null;
  if(await db.prepare("SELECT 1 FROM hud_native_python_requests n JOIN hud_native_python_effective_attempts x ON x.id=n.id WHERE n.project_id=? AND n.project_revision=? AND x.state='uncertain' LIMIT 1").bind(PROJECT,revision).first())return null;
- const source=await db.prepare(`SELECT n.id native_id,n.project_id,n.project_revision,n.series_approved_at,j.id source_job_id,x.artifact_sha256 source_sha256,sr.reviewer_id,w.output review_output,w.output_sha256 review_sha256,w.error_code verdict
+ const {results=[]}=await db.prepare(`SELECT n.id native_id,n.project_id,n.project_revision,n.series_approved_at,j.id source_job_id,x.artifact_sha256 source_sha256,sr.reviewer_id,w.output review_output,w.output_sha256 review_sha256,w.error_code verdict
  FROM hud_native_python_requests n JOIN hud_cloud_workforce_jobs j ON j.id=n.job_id AND j.state='needs_review' AND j.human_review<>'failed'
  JOIN hud_native_python_effective_attempts x ON x.id=n.id AND x.state='complete'
  JOIN hud_supervisor_reviews sr ON sr.parent_job_id=j.id AND sr.parent_output_sha256=j.output_sha256 AND sr.artifact_sha256=x.artifact_sha256
@@ -82,9 +98,14 @@ export async function visualStudyCandidate(env,projects,series,commit,now){
  WHERE n.project_id=? AND n.project_revision=? AND n.series_approved_at=? AND n.artifact_type='svg' AND ${visualTitle('j')}
  AND sr.project_id=n.project_id AND sr.project_revision=n.project_revision AND sr.series_approved_at=n.series_approved_at
  AND ${supervisorReviewProofSql('sr')} AND NOT ${supervisorQualityFindingSql('sr')} AND ${resolved('j','w','sr')}
- ORDER BY w.finished_at DESC,j.id LIMIT 1`).bind(PROJECT,revision,series.approved_at).first();
- if(!source||!HASH.test(source.source_sha256||'')||!HASH.test(source.review_sha256||'')||typeof source.review_output!=='string'||await sha(source.review_output)!==source.review_sha256||walterVerdict(source.review_output)!==source.verdict||!await actualSource(env,source.native_id,source.source_sha256,now))return null;
- if(await db.prepare('SELECT 1 FROM hud_project_visual_studies WHERE project_id=? AND project_revision=? AND source_job_id=? AND source_sha256=?').bind(PROJECT,revision,source.source_job_id,source.source_sha256).first())return null;
+ AND ${unconsumedVisualStudySourceSql('n','j','x')}
+ ORDER BY w.finished_at DESC,j.id LIMIT 8`).bind(PROJECT,revision,series.approved_at).all();
+ // Bound archive verification per wake. A concurrent reservation is skipped;
+ // visualStudyQueueGuard checks both the immutable proof and uniqueness again.
+ const source=await pickVerifiedVisualStudySource(results,async candidate=>
+  !await db.prepare('SELECT 1 FROM hud_project_visual_studies WHERE project_id=? AND project_revision=? AND source_job_id=? AND source_sha256=?').bind(PROJECT,revision,candidate.source_job_id,candidate.source_sha256).first()
+  &&await actualSource(env,candidate.native_id,candidate.source_sha256,now));
+ if(!source)return null;
  const prior=await db.prepare('SELECT design_key FROM hud_project_visual_studies WHERE project_id=? AND project_revision=?').bind(PROJECT,revision).all();
  const design=creativeStudyDesign(await sha(source.source_sha256+source.review_sha256),new Set((prior.results||[]).map(r=>r.design_key)));if(!design)return null;
  const brief='Walter: create a distinct SVG companion for ROVOR Creative Production. The independent review of a prior original studio visual '+(source.verdict==='walter_accepted'?'accepted that different work.':'required stronger editorial polish.')+' Make a completely new editorial visual, not a retry or copy. Compose '+design.composition+' on '+design.format+' with '+design.palette+'. Use generous negative space, clear focal hierarchy, precise alignment, layered visual depth and at most one short typographic headline ROVOR DIGITAL. Reserve clean space for the authentic mark instead of drawing a guessed logo. No customer claims, external assets or publication. The actual artwork must be legible, intentionally composed and complete.';
