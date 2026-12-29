@@ -1653,6 +1653,13 @@
       "objective": "develop-content-engine",
       "project": "creative_delivery",
       "artifact_type": "svg"
+    },
+    "ask-provider-audience-20261229": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write"
+      ]
     }
   }
 }
