@@ -62,3 +62,12 @@ test('Pages upload and deployment use one artifact per workflow attempt',()=>{
  assert.equal((workflow.match(/uses: actions\/deploy-pages@v4/g)||[]).length,1);
 
 });
+
+test('owner landing prioritizes Ask and real work without repeating saved files and conversations',()=>{
+ const shell=html.split('/* Conversation-first private shell */')[1].split('</style>')[0];
+ assert.match(shell,/#rvc \.rvc-action-welcome :is\(\.ask-inbox,\.ask-resume\)\{display:none!important\}/);
+ assert.match(shell,/\.rw-command \.rw-quick:nth-child\(n\+4\)\{background:transparent!important;min-height:48px;flex-direction:row/);
+ assert.match(shell,/\[data-chat-keyboard=true\] #rvc \.rvc-action-welcome :is\(\.ask-crown,\.ask-pills,\.ask-palette,\.rvc-welcome-shortcuts\)\{display:none!important\}/);
+ assert.match(shell,/\.rvc-welcome-shortcuts summary\{min-height:44px/);
+ assert.ok(!shell.includes('.rw-home-controls{display:none'));
+});
