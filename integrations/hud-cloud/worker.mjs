@@ -24,6 +24,7 @@ import {listArtifacts} from './artifact-library.mjs';
 import {recoveredTemplateFile} from './recovered-templates.mjs';
 import {failedArtifactRecoveryFile} from './failed-artifact-recovery.mjs';
 import {artifactDocx} from './artifact-docx.mjs';
+import {reviewedBusinessDocument} from './supervisor.mjs';
 import {ownerDocumentIndex,saveOwnerDocument,removeOwnerDocument,ownerDocumentFile,readProjectDocuments,changeProjectDocument} from './owner-documents.mjs';
 import {recordHostedRuntime} from './hosted-runtime-evidence.mjs';
 import {usageScreen,hostedUsageSnapshot,requestCounts,scheduledHostedUsage,launch as launchConsole,channel as consoleChannel,authenticateConsoleWorker} from './omniroute-access.mjs';
@@ -1988,11 +1989,11 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
     // independently rehash its stored UTF-8 bytes before allowing retrieval.
     if(url.pathname.startsWith('/api/hud/workforce/artifact/')){
       if(request.method!=='GET')return response(405,{error:'method_not_allowed'});
-      const match=/^\/api\/hud\/workforce\/artifact\/([a-z0-9][a-z0-9-]{0,149})\/([a-f0-9]{64})(\/docx)?$/.exec(url.pathname);
+      const match=/^\/api\/hud\/workforce\/artifact\/([a-z0-9][a-z0-9-]{0,149})\/([a-f0-9]{64})(\/docx|\/reviewed-docx)?$/.exec(url.pathname);
       if(!match||url.search)return response(400,{error:'invalid_artifact_reference'});
       const [,id,expected,docx]=match,result=await workforceDraft(env.DB,id);
       if(result.status!==200)return response(result.status,result.body);
-      if(docx){const file=await artifactDocx(result.body,id,expected);return file instanceof Response?file:response(file.status,file.body);}
+      if(docx){const presentation=await reviewedBusinessDocument(env.DB,id,expected);if(docx==='/reviewed-docx'&&!presentation)return response(409,{error:'internal_review_not_confirmed'});const file=await artifactDocx(result.body,id,expected,presentation);return file instanceof Response?file:response(file.status,file.body);}
       const row=result.body;
       if(row?.id!==id||row.state!=='needs_review'||row.output_sha256!==expected||
          typeof row.output!=='string'||!row.output.trim()||row.output.length>30000)

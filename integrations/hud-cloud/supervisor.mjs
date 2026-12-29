@@ -2,7 +2,7 @@ import {attemptCount,HOSTED_BACKGROUND_DAILY} from './attempt-budget.mjs';
 import {nativePythonPrompt,parseNativePythonPrompt,pythonBrief} from './native-python-tools.mjs';
 import {nativePythonFile,readNativePython} from './native-python.mjs';
 import {walterVerdict,walterReviewFormat} from './walter-review-format.mjs';
-import {publicBusinessReviewParent,supervisorAdmissionSql,supervisorReviewProofSql,supervisorCorrectionJobSql,supervisorQualityFindingSql,supervisorRequiresCorrectionSql,NATIVE_REVIEW_ARTIFACT_BYTES,NATIVE_REVIEW_PROMPT_BYTES,PUBLIC_OBJECTIVE_REVIEW_ARTIFACT_BYTES,PUBLIC_OBJECTIVE_REVIEW_PROMPT_BYTES,WALTER_REVIEW_PREFIX} from './supervisor-policy.mjs';
+import {publicBusinessReviewParent,publicBusinessReviewProjects,PUBLIC_INTAKE_JOB,PUBLIC_INTAKE_PROJECT,PUBLIC_INTAKE_CORRECTION,PUBLIC_INTAKE_CORRECTION_TASK,INTAKE_CORRECTION_PREFIX,parseIntakeCorrectionPrompt,intakeCorrectionParentSql,supervisorAdmissionSql,supervisorReviewProofSql,supervisorCorrectionJobSql,supervisorQualityFindingSql,supervisorRequiresCorrectionSql,NATIVE_REVIEW_ARTIFACT_BYTES,NATIVE_REVIEW_PROMPT_BYTES,PUBLIC_OBJECTIVE_REVIEW_ARTIFACT_BYTES,PUBLIC_OBJECTIVE_REVIEW_PROMPT_BYTES,WALTER_REVIEW_PREFIX} from './supervisor-policy.mjs';
 import {supervisorQualityRule,supervisorQualityReason,SUPERVISOR_QUALITY_REASONS} from './supervisor-quality.mjs';
 import {isWalterContinuation,continuationRepairBrief} from './walter-continuation.mjs';
 import {projectCapacityLinksSql} from './project-link-capacity.mjs';
@@ -23,7 +23,7 @@ const parentJobs=`SELECT j.id,j.task_id,j.employee,j.title,j.kind,j.prompt,j.sou
  LEFT JOIN hud_native_python_requests n ON n.job_id=j.id AND n.project_id=p.id AND n.project_revision=p.revision
  LEFT JOIN hud_native_python_effective_attempts x ON x.id=n.id AND x.state='complete'
  WHERE j.state='needs_review' AND j.human_review='not_recorded' AND
- ((a.job_id IS NOT NULL AND j.id LIKE 'gc-objective-%') OR (n.id IS NOT NULL AND x.id IS NOT NULL) OR (j.id LIKE 'gc-chat-task-%' AND EXISTS(SELECT 1 FROM hud_chat_work_assignments owner_job WHERE owner_job.job_id=j.id)) OR j.id IN ('gc-biz-client-operations-intake-v1','gc-biz-client-operations-delivery-v1','gc-biz-inquiry-response-kit-v1','gc-biz-local-website-seo-kit-v1'))
+ ((a.job_id IS NOT NULL AND j.id LIKE 'gc-objective-%') OR (n.id IS NOT NULL AND x.id IS NOT NULL) OR (j.id LIKE 'gc-chat-task-%' AND EXISTS(SELECT 1 FROM hud_chat_work_assignments owner_job WHERE owner_job.job_id=j.id)) OR j.id IN ('gc-biz-client-operations-intake-v1','gc-biz-client-operations-delivery-v1','gc-biz-inquiry-response-kit-v1','gc-biz-local-website-seo-kit-v1') OR (j.id='${PUBLIC_INTAKE_CORRECTION}' AND ${supervisorCorrectionJobSql('j.id')}))
  AND NOT EXISTS(SELECT 1 FROM hud_supervisor_reviews sr WHERE sr.parent_job_id=j.id)
  AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs w WHERE w.id='wr-'||j.id)
  ORDER BY CASE WHEN n.id IS NOT NULL THEN 0 ELSE 1 END,j.finished_at DESC LIMIT 16`;
@@ -46,7 +46,8 @@ async function parentContent(env,p,now){
  return safe(p.output,publicObjective(p)?PUBLIC_OBJECTIVE_REVIEW_ARTIFACT_BYTES:2800)?p.output:null;
 }
 function reviewPrompt(p,content){
- const original=p.native_id?parseNativePythonPrompt(p.prompt)?.brief:p.prompt;
+ const correction=p.id===PUBLIC_INTAKE_CORRECTION?parseIntakeCorrectionPrompt(p.prompt):null;
+ const original=p.native_id?parseNativePythonPrompt(p.prompt)?.brief:p.id===PUBLIC_INTAKE_CORRECTION?(correction?correction.objective+'\nCorrection to verify: '+correction.reason:null):p.prompt;
  const publicJob=publicObjective(p);
  if(!safe(original,publicJob?4000:2800)||!safe(content,p.native_id?NATIVE_REVIEW_ARTIFACT_BYTES:publicJob?PUBLIC_OBJECTIVE_REVIEW_ARTIFACT_BYTES:2800))return null;
  const prompt=WALTER_REVIEW_PREFIX+JSON.stringify({objective:original,artifact_sha256:p.artifact_sha256||p.output_sha256,artifact:content});
@@ -131,18 +132,43 @@ async function queueCorrection(env,series,now){
  }
  return false;
 }
+async function queueIntakeCorrection(env,series,now){
+ const db=env.DB;
+ const row=await db.prepare(`SELECT sr.reviewer_id,sr.parent_job_id,sr.parent_output_sha256,sr.project_id,sr.project_revision,p.prompt,p.output,p.output_sha256,w.output AS feedback,w.output_sha256 AS review_sha
+ FROM hud_supervisor_reviews sr JOIN hud_cloud_workforce_jobs w ON w.id=sr.reviewer_id JOIN hud_cloud_workforce_jobs p ON p.id=sr.parent_job_id
+ WHERE sr.series_approved_at=? AND p.employee='Gus' AND ${intakeCorrectionParentSql('sr','w',now)}
+ AND NOT EXISTS(SELECT 1 FROM hud_supervisor_corrections sc WHERE sc.reviewer_id=sr.reviewer_id OR sc.job_id='${PUBLIC_INTAKE_CORRECTION}')
+ AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j WHERE j.id='${PUBLIC_INTAKE_CORRECTION}')
+ AND (${projectCapacityLinksSql.replace('l.project_id=?','l.project_id=sr.project_id')})<11`).bind(series.approved_at).first();
+ if(!row||!HASH.test(row.output_sha256||'')||row.parent_output_sha256!==row.output_sha256||!HASH.test(row.review_sha||'')||!safe(row.prompt,4000)||!safe(row.output,PUBLIC_OBJECTIVE_REVIEW_ARTIFACT_BYTES)||!safe(row.feedback,1200)||
+  await hash(row.output)!==row.output_sha256||await hash(row.feedback)!==row.review_sha||walterReviewFormat(row.feedback)!=='explicit_escalation')return false;
+ const prompt=INTAKE_CORRECTION_PREFIX+JSON.stringify({objective:row.prompt,artifact_sha256:row.output_sha256,review_sha256:row.review_sha,artifact:row.output,feedback:row.feedback});
+ const parsed=parseIntakeCorrectionPrompt(prompt);
+ if(!parsed||!safe(parsed.reason,350)||!safe(parsed.objective+'\nCorrection to verify: '+parsed.reason,4000))return false;
+ const job=PUBLIC_INTAKE_CORRECTION,put=db.prepare(`INSERT OR IGNORE INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review)
+ SELECT ?,?,'Gus','plan','Correct client intake and quote instructions',?,?,?,?,'queued','not_recorded' WHERE ${guard(now)}
+ AND (${projectCapacityLinksSql})<11
+ AND NOT EXISTS(SELECT 1 FROM hud_supervisor_corrections WHERE reviewer_id=? OR job_id=?)
+ AND EXISTS(SELECT 1 FROM hud_hosted_chat_presence cp,json_each(CASE WHEN json_valid(cp.models) THEN cp.models ELSE '[]' END) model WHERE cp.id=1 AND cp.updated_at BETWEEN ? AND ? AND instr(model.value,'/')>1)
+ AND EXISTS(SELECT 1 FROM hud_supervisor_reviews sr JOIN hud_cloud_workforce_jobs w ON w.id=sr.reviewer_id JOIN hud_cloud_workforce_jobs p ON p.id=sr.parent_job_id WHERE sr.reviewer_id=? AND sr.project_revision=? AND sr.series_approved_at=? AND p.employee='Gus' AND p.prompt=? AND p.output=? AND p.output_sha256=? AND w.output=? AND w.output_sha256=? AND ${intakeCorrectionParentSql('sr','w',now)})`)
+ .bind(job,PUBLIC_INTAKE_CORRECTION_TASK,prompt,series.source_commit,row.review_sha,now,series.approved_at,series.source_commit,now,now-120000,now,now-DAY,now-DAY,PUBLIC_INTAKE_PROJECT,row.reviewer_id,job,now-45000,now+5000,row.reviewer_id,row.project_revision,series.approved_at,row.prompt,row.output,row.output_sha256,row.feedback,row.review_sha);
+ const correction=db.prepare('INSERT INTO hud_supervisor_corrections(job_id,reviewer_id,review_sha256,project_id,project_revision,series_approved_at,queued_at) SELECT ?,?,?,?,?,?,? WHERE changes()=1').bind(job,row.reviewer_id,row.review_sha,PUBLIC_INTAKE_PROJECT,row.project_revision,series.approved_at,now);
+ const link=db.prepare('INSERT INTO hud_project_assignment_links(project_id,job_id,linked_at) SELECT ?,?,? WHERE changes()=1').bind(PUBLIC_INTAKE_PROJECT,job,now);
+ const writes=await db.batch([put,correction,link]);if(writes[0]?.meta?.changes!==1)return false;
+ if(writes.slice(1).some(r=>r?.meta?.changes!==1))throw Error('supervisor_intake_correction_unconfirmed');return true;
+}
 export async function maintainSupervisorReviews(env,now=Date.now()){
  if(!nowOk(now))return {state:'invalid'};
  const db=env.DB;
  // No revived, ambiguous, or authorized call may be discarded or repeated.
  await db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='failed',finished_at=?,error_code='supervisor_scope_changed' WHERE state='queued' AND started_at IS NULL
- AND (EXISTS(SELECT 1 FROM hud_supervisor_reviews r WHERE r.reviewer_id=hud_cloud_workforce_jobs.id) OR ${supervisorCorrectionJobSql('hud_cloud_workforce_jobs.id')})
+ AND (EXISTS(SELECT 1 FROM hud_supervisor_reviews r WHERE r.reviewer_id=hud_cloud_workforce_jobs.id) OR ${supervisorCorrectionJobSql('hud_cloud_workforce_jobs.id')} OR id='${PUBLIC_INTAKE_CORRECTION}')
  AND NOT ${supervisorAdmissionSql('hud_cloud_workforce_jobs.id',now)}`).bind(now).run();
  const series=await db.prepare('SELECT source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND approved_at<=? AND expires_at>?').bind(now,now).first();
  if(!series||!await db.prepare('SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1').first())return {state:'stopped'};
  if(await db.prepare("SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain') LIMIT 1").first())return {state:'queue_busy'};
  await checkReviewedTemplates(env,now);
- if(await queueCorrection(env,series,now))return {state:'correction_queued',queued:true};
+ if(await queueCorrection(env,series,now)||await queueIntakeCorrection(env,series,now))return {state:'correction_queued',queued:true};
  const list=await db.prepare(parentJobs).all();
  for(const p of list.results||[])if(await queueReview(env,p,series,now))return {state:'walter_review_queued',queued:true};
  return {state:'no_new_supervisor_work'};
@@ -166,4 +192,39 @@ export async function supervisorStatus(db){
   }else if(['queued','running'].includes(row.state))out.reviewing++;else out.unconfirmed++;
  }
  return out;
+}
+
+// Only exact public business files with an actual accepted independent review
+// appear as owner-ready documents. Never infer approval from a job status.
+const businessDocumentTitles=Object.freeze({
+ [PUBLIC_INTAKE_JOB]:'Client intake and quote instructions',
+ [PUBLIC_INTAKE_CORRECTION]:'Client intake and quote instructions',
+ 'gc-biz-client-operations-delivery-v1':'Client delivery and acceptance guide',
+ 'gc-biz-inquiry-response-kit-v1':'Client inquiry response guide',
+ 'gc-biz-local-website-seo-kit-v1':'Local website SEO kit'
+});
+export async function projectReviewedBusinessFiles(db,project,revision=null){
+ if(!Object.values(publicBusinessReviewProjects).includes(project)||revision!==null&&(!Number.isSafeInteger(revision)||revision<1))return [];
+ const ids=Object.keys(businessDocumentTitles).filter(id=>publicBusinessReviewProjects[id]===project);
+ const {results}=await db.prepare(`SELECT p.id,p.output,p.output_sha256,w.output review_output,w.output_sha256 review_sha
+ FROM hud_cloud_workforce_jobs p JOIN hud_project_assignment_links l ON l.job_id=p.id
+ JOIN hud_project_revisions pr ON pr.id=l.project_id AND pr.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=pr.id) AND pr.stage='active'
+ JOIN hud_hosted_workforce_usage u ON u.job_id=p.id AND u.output_sha256=p.output_sha256 AND u.actual_model=p.actual_model AND u.recorded_at=p.finished_at AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0
+ JOIN hud_hosted_workforce_claims c ON c.job_id=p.id AND c.provider=u.provider AND c.route=u.requested_model AND c.actual_model=u.actual_model AND c.authorized_at BETWEEN 1 AND u.recorded_at
+ JOIN hud_supervisor_reviews sr ON sr.parent_job_id=p.id AND sr.parent_output_sha256=p.output_sha256 AND sr.project_id=l.project_id AND sr.project_revision=pr.revision AND sr.parent_provider=u.provider AND sr.reviewer_id='wr-'||p.id AND sr.artifact_sha256 IS NULL
+ JOIN hud_cloud_workforce_jobs w ON w.id=sr.reviewer_id
+ WHERE l.project_id=? AND (? IS NULL OR pr.revision=?) AND p.id IN (${ids.map(()=>'?').join(',')}) AND p.state='needs_review' AND p.human_review<>'failed'
+ AND w.error_code='walter_accepted' AND ${supervisorReviewProofSql('sr')} AND NOT ${supervisorQualityFindingSql('sr')}
+ ORDER BY p.finished_at DESC LIMIT 5`).bind(project,revision,revision,...ids).all();
+ const files=[];
+ for(const row of results||[]){
+  if(!Object.hasOwn(businessDocumentTitles,row.id)||!HASH.test(row.output_sha256||'')||!HASH.test(row.review_sha||'')||!safe(row.output,PUBLIC_OBJECTIVE_REVIEW_ARTIFACT_BYTES)||!safe(row.review_output,1200)||await hash(row.output)!==row.output_sha256||await hash(row.review_output)!==row.review_sha||walterVerdict(row.review_output)!=='walter_accepted')continue;
+  const href='/api/hud/workforce/artifact/'+row.id+'/'+row.output_sha256;
+  files.push({id:row.id,title:businessDocumentTitles[row.id],sha256:row.output_sha256,href:href+'/reviewed-docx',verified:true});
+ }
+ return files;
+}
+export async function reviewedBusinessDocument(db,id,digest){
+ if(!Object.hasOwn(businessDocumentTitles,id)||!HASH.test(digest||''))return null;
+ return (await projectReviewedBusinessFiles(db,publicBusinessReviewProjects[id]).catch(()=>[])).find(r=>r.id===id&&r.sha256===digest)||null;
 }

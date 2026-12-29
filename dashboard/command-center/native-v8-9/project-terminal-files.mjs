@@ -72,7 +72,7 @@ export function mountProjectTerminalFiles({doc,make,linked,icon}){
   card.append(make(doc,'small','',label));
   if(verified&&typeof r.reason==='string'&&r.reason.length>0&&r.reason.length<=800){const detail=make(doc,'details','rw-project-original');detail.append(make(doc,'summary','','Internal review details'),make(doc,'small','',r.reason));card.append(detail);}
  }
- function load(rows,website,python,social,checks,revision,portfolio,recovered,motionEdition){
+ function load(rows,website,python,social,checks,revision,portfolio,recovered,motionEdition,businessDocs){
   list.replaceChildren();media.replaceChildren();progress.replaceChildren();toolsList.replaceChildren();box.hidden=true;media.hidden=mediaTitle.hidden=progress.hidden=progressTitle.hidden=studioJump.hidden=progressJump.hidden=true;
   const states={ready:'Ready',queued:'Queued',executing:'Running',blocked:'Needs internal work',verified:'Verified',waiting_for_review:'Private draft ready'};
   if(Array.isArray(checks)&&checks.length<=4&&Number.isSafeInteger(revision))for(const c of checks){
@@ -85,6 +85,11 @@ export function mountProjectTerminalFiles({doc,make,linked,icon}){
    cardHeader(card,'check',c.objective,verified&&!digest?'Still being verified':states[c.state]);
    card.append(make(doc,'span','',verified&&!digest?'Internal verification is pending.':c.next_action));
    progress.append(card);progress.hidden=progressTitle.hidden=progressJump.hidden=false;box.hidden=false;
+  }
+  const approvedBusinessIds=['gc-biz-client-operations-intake-v1','gc-biz-client-operations-intake-correction-v1','gc-biz-client-operations-delivery-v1','gc-biz-inquiry-response-kit-v1','gc-biz-local-website-seo-kit-v1'];
+  if(Array.isArray(businessDocs)&&businessDocs.length<=5)for(const file of businessDocs){
+   if(!file||file.verified!==true||!approvedBusinessIds.includes(file.id)||!/^[a-f0-9]{64}$/.test(file.sha256||'')||file.href!=='/api/hud/workforce/artifact/'+file.id+'/'+file.sha256+'/reviewed-docx'||typeof file.title!=='string'||!file.title.trim()||file.title.length>180)continue;
+   const card=make(doc,'div','rw-list-item'),download=linked(doc,'Download editable document',file.href,'rw-button');download.download='';download.rel='noreferrer';cardHeader(card,'doc',file.title,'Reviewed by Walter · Private working copy');card.append(download);list.append(card);box.hidden=false;
   }
   if(website&&['gc-biz-client-website-copy-v1','gc-biz-client-website-copy-schema-v1'].includes(website.job_id)&&/^[a-f0-9]{64}$/.test(website.sha256||'')&&website.href==='/api/hud/projects/website-preview/a8c81b20-2dd6-4cf6-a839-881339d22901/'+website.job_id+'/'+website.sha256){
    const card=make(doc,'div','rw-list-item'),link=linked(doc,'Open website preview',website.href,'rw-button');link.target='_blank';link.rel='noopener noreferrer';cardHeader(card,'page','ROVOR website draft','Private preview');appendReview(card,website);card.append(link);list.append(card);box.hidden=false;
