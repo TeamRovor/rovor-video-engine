@@ -2300,7 +2300,12 @@ html.private-workspace,html.private-workspace body{background:#040c18!important}
 &[data-rw-view] .rw-file-filter button{flex:1;min-height:44px;background:transparent!important;border-color:transparent!important;border-radius:9px!important;color:#b5c6d9!important}
 &[data-rw-view] .rw-file-filter button[aria-pressed=true]{background:#263a4c!important;color:#eff8ff!important}
 & #rvc .rvc-main footer textarea{font-size:max(16px,1rem)!important}
-& #rvc .rvc-action-welcome :is(.ask-inbox,.ask-resume){display:none!important}
+& #rvc .rvc-action-welcome :is(.ask-inbox,.ask-resume>:nth-child(n+2)),&[data-chat-keyboard=true] #rvc .ask-resume{display:none!important}
+& #rvc .ask-resume:not([hidden]) .ask-file:first-child{display:flex;align-items:center;gap:8px;width:100%;min-height:48px;margin:16px auto 0;padding:0 12px;background:#ffffff08;border:1px solid #ffffff18;border-radius:16px;color:#aadfff;font:500 13px system-ui;
+&:before{content:"Continue chat";flex:none}
+& strong{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:#dbe7f3;font-weight:450;text-align:left}
+& svg{width:16px;height:16px;flex:none}
+& svg:first-child{order:-1}}
 & #rvc .rvc-action-welcome .rvc-welcome-shortcuts{margin:12px auto 0}
 & #rvc .rvc-action-welcome .rvc-welcome-shortcuts summary{min-height:44px;display:grid;place-items:center}
 & #rvc .rvc-action-welcome .ask-pills{flex-wrap:wrap}}
