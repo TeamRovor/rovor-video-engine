@@ -18,6 +18,10 @@ export function bundleSitesWorker(core, adapter, html, quotaJS = '') {
   if (adapter.split(adapterImport).length !== 2) throw Error('Unexpected source module shape');
   if (!html.includes('window.ROVOR_START_OMNIROUTE') || !html.includes('</body>')) throw Error('Original HUD live adapter missing');
   const plain = code => code.replace(/^export (?=(?:(?:async )?function|(?:const|let|class))\b)/gm, '');
+  // Legacy Site must not discover or schedule production service work.
+  const serviceCoverageImport="import {serviceCoverageLabels} from './service-coverage-opportunities.mjs';";
+  if(core.split(serviceCoverageImport).length!==2)throw Error('Unexpected service coverage import');
+  core=core.replace(serviceCoverageImport,'const serviceCoverageLabels=Object.freeze([]);\n');
   // The legacy Site never participates in owner console ticket issuance or exchange.
   const canonicalAssignmentImport="import {listOwnerCanonicalAssignments,queueOwnerCanonicalAssignment} from './owner-canonical-assignment.mjs';";
   if(core.split(canonicalAssignmentImport).length!==2)throw Error('Unexpected native canonical assignment import');
