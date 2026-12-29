@@ -9059,6 +9059,24 @@
         "kind": "plan",
         "prompt": "Create an actual original 4:5 editorial social artwork study for ROVOR's visual production portfolio in editable SVG. Compose a distinctly original asymmetric sculptural design using layered ivory paper planes, deep petrol shadow, controlled warm metallic accents, bold editorial negative space and clear hierarchy. This is a visual concept only, not a copied advertisement. Use simple truthful text such as ORIGINAL STUDIO STUDY, with a dedicated reserved space for the real logo rather than drawing or substituting any logo. It must look intentionally composed and premium, not generic logo wallpaper. Make a complete safe standalone SVG with a viewBox, basic vector shapes, restrained text and no scripts, foreignObject, external links, embedded images, animation, third-party logos or client claims. Output the actual SVG artifact, not raw code in a separate explanation."
       }
+    },
+    {
+      "id": "ask-first-home-dec29",
+      "title": "Redesign private home and conversation layout",
+      "priority": 1,
+      "status": "active",
+      "owner": "Codex / Amar HUD redesign Dec 29",
+      "branch": "design/ask-first-home-dec29",
+      "scopes": [
+        "dashboard/command-center/native-v8-9/index.html"
+      ],
+      "depends_on": [],
+      "next_action": "Check phone and desktop layout",
+      "acceptance": "Chat first with accessible work counters and no horizontal overflow",
+      "links": [],
+      "updated_at": "2026-12-29T06:42:00Z",
+      "next_update": "After Chromium check",
+      "blocker": ""
     }
   ]
 }
