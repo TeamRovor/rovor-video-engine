@@ -8877,6 +8877,24 @@
           "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1114"
         }
       ]
+    },
+    {
+      "id": "rovor-owner-focus-home-chat-20261228",
+      "title": "Remove duplicated owner-facing chat panels and establish a focused Home hierarchy",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / ChatGPT owner focus 20261228",
+      "branch": "fix/owner-focus-home-chat-20261228",
+      "scopes": [
+        "dashboard/command-center/native-v8-9/index.html",
+        "dashboard/command-center/tests/native-v8-9.test.cjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-29T02:35:52.645Z",
+      "next_update": "After focused mobile/desktop visual-layout checks and protected release.",
+      "next_action": "Replace repeated home tile styles with primary and secondary action hierarchy, keep STOP and current metrics, remove duplicated saved-work/history lists from the empty chat landing (available from Files and conversation history), retain one keyboard-safe scroll surface.",
+      "acceptance": "At 320/390/desktop an idle chat has a focused greeting, action palette and composer without duplicated file/history strips; true source controls and disclosures still work; Home keeps clear launch, Videos, results, projects and STOP; native HTML under 450 KB; protect live release.",
+      "evidence": []
     }
   ]
 }
