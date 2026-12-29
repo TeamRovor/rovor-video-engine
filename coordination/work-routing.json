@@ -1625,6 +1625,14 @@
         "github-write",
         "hosted-ci"
       ]
+    },
+    "rovor-owner-deliverable-first-answer-20261228": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci"
+      ]
     }
   }
 }

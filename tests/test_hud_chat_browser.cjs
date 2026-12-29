@@ -577,15 +577,17 @@ async function main(){
     else assert.equal(visibleNav.length,11);
 
     const placement=await evaluate(`const rect=s=>document.querySelector(s).getBoundingClientRect();
-      const stage=rect('.rd-stage'),controls=rect('.rw-home-controls'),actions=rect('.rw-command'),priority=rect('.rw-attention'),ask=rect('.rd-ask');
+      const stage=rect('.rd-stage'),controls=rect('.rw-home-controls'),actions=rect('.rw-command'),priority=rect('.rw-attention'),ask=rect('.rd-ask'),shelf=rect('.rh-ready-shelf');
       return {launch:ask.width>=200&&ask.height>=44&&ask.top>=stage.top&&ask.bottom<=stage.bottom,
         ordered:stage.bottom<=controls.top&&controls.bottom<=actions.top,
-        stacked:actions.bottom<=priority.top,
-        alongside:priority.left>=stage.right&&priority.left>=actions.right&&priority.top<stage.bottom&&priority.right<=innerWidth};`);
+        stacked:actions.bottom<=shelf.top&&shelf.bottom<=priority.top,
+        alongside:shelf.left>=stage.right&&shelf.left>=actions.right&&shelf.top<stage.bottom&&shelf.right<=innerWidth&&priority.top>=shelf.bottom};`);
     assert(placement.launch&&placement.ordered,'chat, STOP and shortcuts are separate usable surfaces');
-    assert(mobile?placement.stacked:placement.alongside,'work panel stacks on phones and occupies its own column on desktop');
+    assert(mobile?placement.stacked:placement.alongside,'ready work is immediately after shortcuts on phones and beside Ask on desktop');
     assert(await evaluate('return !document.querySelector(".ask-home-files")&&!document.querySelector(".rd-recent .rw-job-usage")&&!document.querySelector(".rw-secondary-apps details").open'),'home hides duplicated draft strip, raw model usage and optional tools');
     assert(await evaluate('const d=document.querySelector(".rw-secondary-apps details");d.open=true;const visible=d.querySelector(".rw-app-grid").getClientRects().length>0;d.open=false;return visible;'),'additional tools remain reachable through a disclosure');
+    await waitFor(()=>evaluate('return document.querySelectorAll(".rh-ready-file").length===3'),'home loads actual ready files independently');
+    assert(await evaluate('return [...document.querySelectorAll(".rh-ready-file")].every(n=>!n.textContent.includes("Review a scoped change")&&n.querySelector("a").getAttribute("href").startsWith("/api/hud/"))&&document.querySelectorAll(".rw-command .rw-quick").length===3&&!document.querySelector(".rh-system-details").open'),'home prioritizes three useful shortcuts and three ready files before technical details');
     assert.equal(await evaluate('return document.querySelectorAll(".rd-pulse button").length'),3);
     assert(await evaluate('const stage=document.querySelector(".rd-stage").getBoundingClientRect();return [...document.querySelectorAll(".rd-pulse button")].every(b=>{const r=b.getBoundingClientRect();return r.width>=64&&r.height>=44&&r.left>=stage.left-1&&r.right<=stage.right+1&&r.bottom<=stage.bottom+1})'),'all three live workload counters are visible within the dashboard');
     assert.equal(await evaluate('return document.querySelector(".rd-counter:last-child strong").textContent'),'1');
@@ -1364,13 +1366,14 @@ async function main(){
     }
     await evaluate('const b=[...document.querySelectorAll(".rw-launch")].find(x=>x.textContent==="FilesWorkspace");b.click();return true');
     assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),"files");
+    await waitFor(()=>evaluate('return document.querySelector(".rv-library-compact .rv-card img")?.naturalWidth>0&&!document.querySelector(".rv-gallery").classList.contains("desk-away")&&!document.querySelector("[data-view-section=files] .rw-file-list").closest(".rw-card").classList.contains("desk-away")'),'Files opens directly to videos AND ready documents, without another click');
     await evaluate('[...document.querySelectorAll("[data-view-section=files] .desk-switch button")].find(b=>b.textContent==="Videos").click();return true');
     await waitFor(()=>evaluate('return document.querySelector(".rv-card img")?.naturalWidth>0&&!document.querySelector(".rv-gallery").classList.contains("desk-away")'),'video gallery shows a real poster surface');
     assert(await evaluate('const r=document.querySelector(".rv-card").getBoundingClientRect();return r.width>200&&r.left>=0&&r.right<=innerWidth+1&&document.querySelector("[data-view-section=files] .rw-file-list").closest(".rw-card").classList.contains("desk-away")'));
     await evaluate('document.querySelector(".rv-caption a").click();return true');
     await waitFor(()=>evaluate('return document.querySelector(".rw-motion-dialog")?.open'),'in-HUD video player opens');
     assert(await evaluate('const v=document.querySelector(".rw-motion-dialog video"),r=v.closest("dialog").getBoundingClientRect();return v.controls&&v.playsInline&&v.getAttribute("src").startsWith("/api/hud/tools/terminal-preview/")&&v.getAttribute("poster").endsWith("?poster=1")&&r.left>=0&&r.right<=innerWidth+1&&r.top>=0&&r.bottom<=innerHeight+1'));
-    await evaluate('document.querySelector(".rw-motion-close").click();[...document.querySelectorAll("[data-view-section=files] .desk-switch button")].find(b=>b.textContent==="Results").click();return true');
+    await evaluate('document.querySelector(".rw-motion-close").click();[...document.querySelectorAll("[data-view-section=files] .desk-switch button")].find(b=>b.textContent==="Library").click();return true');
     await waitFor(()=>evaluate('return document.querySelectorAll(".rw-file-row[data-file-id]").length===24'),'ready artifact index');
     assert(await evaluate('return [...document.querySelectorAll(".rw-file-row[data-file-id]")].every(r=>!r.textContent.includes("Saved draft"))&&document.querySelector(".rw-file-filter [aria-pressed=true]").textContent==="Ready to open"'));
     assert.equal(await evaluate('return [...document.querySelectorAll(".rw-file-row[data-file-id]")].filter(r=>r.getClientRects().length).length'),6,'compact Results opens with six visible files');
@@ -1396,7 +1399,7 @@ async function main(){
       await waitFor(()=>evaluate('return document.querySelector(".rw-owner-documents").textContent.includes("No private text files saved")'),'fixture copy removed');
       assert.equal(fixtureOwnerDocs.size,0);
     }
-    await evaluate('[...document.querySelectorAll("[data-view-section=files] .desk-switch button")].find(b=>b.textContent==="Results").click();[...document.querySelectorAll(".rw [data-view-section=files] button")].find(x=>x.textContent==="Close preview").click();return true');
+    await evaluate('[...document.querySelectorAll("[data-view-section=files] .desk-switch button")].find(b=>b.textContent==="Library").click();[...document.querySelectorAll(".rw [data-view-section=files] button")].find(x=>x.textContent==="Close preview").click();return true');
     await evaluate('const b=[...document.querySelectorAll(".rw [data-view-section=files] button")].find(x=>x.textContent==="Next");b.click();return true');
     await waitFor(()=>evaluate('return document.querySelectorAll(".rw-file-row[data-file-id]").length===1 && document.querySelector(".rw-file-row[data-file-id]").textContent.includes("Older project 23")'),'keyset next page');
     await evaluate('const field=document.querySelector(".rw-search");field.value="Hank";field.dispatchEvent(new Event("input",{bubbles:true}));return true');

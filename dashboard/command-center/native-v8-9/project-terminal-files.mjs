@@ -198,8 +198,8 @@ export function mountMotionGallery(doc,{load}){
  .rv-visual img{width:100%;height:100%;object-fit:cover;display:block}
  .rv-play-symbol{display:grid;place-items:center;position:absolute;inset:50% auto auto 50%;transform:translate(-50%,-50%);width:58px;height:58px;border-radius:50%;background:#0f1e30cc;border:1px solid #ffffff75;color:#fff;font:21px system-ui;backdrop-filter:blur(8px)}
  .rv-caption{padding:15px;display:flex;flex-direction:column;gap:10px}.rv-caption strong{font-size:17px;letter-spacing:-.02em}.rv-caption small{color:#b4cbdc;font-size:13px}
- .rv-caption .rw-button{min-height:44px;justify-content:center;text-align:center}.rv-visual:focus-visible{outline:3px solid #b6ebff;outline-offset:-3px}
- @media(max-width:500px){.rv-gallery-grid{grid-template-columns:1fr;gap:12px}.rv-card{border-radius:17px}.rv-visual{aspect-ratio:1.6}.rv-caption{padding:12px}}`;
+ .rv-caption .rw-button{min-height:44px;justify-content:center;text-align:center}.rv-library-compact .rv-gallery-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.rv-library-compact .rv-visual{aspect-ratio:1.75}.rv-library-compact .rv-card{border-radius:14px}.rv-library-compact .rv-caption{gap:4px;padding:10px}.rv-library-compact .rv-caption strong{font-size:14px}.rv-library-compact .rv-caption .rw-button{display:none}.rv-library-compact .rv-play-symbol{width:40px;height:40px;font-size:16px}.rv-visual:focus-visible{outline:3px solid #b6ebff;outline-offset:-3px}
+ @media(max-width:500px){.rv-gallery-grid:not(.rv-library-compact .rv-gallery-grid){grid-template-columns:1fr;gap:12px}.rv-card{border-radius:17px}.rv-visual{aspect-ratio:1.6}.rv-caption{padding:12px}}`;
  root.append(style,heading,text,cards,status,retry);
  let lastLoadedAt=0,ctl=null,signature=null;
  const date=new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'});
@@ -227,6 +227,62 @@ export function mountMotionGallery(doc,{load}){
    cards.replaceChildren(...rows);signature=key;status.textContent=rows.length?'':'No saved videos yet.';lastLoadedAt=rows.length?Date.now():0;retry.hidden=rows.length>0;
   }catch{lastLoadedAt=0;status.textContent=cards.childElementCount?'Could not refresh videos. Your previously loaded clips are still available.':'Videos could not load. Refresh to try again.';retry.hidden=false;}
   finally{doc.defaultView.clearTimeout(timer);if(ctl===controller)ctl=null;}
+ }
+ return {root,refresh};
+}
+
+/** A small ready-only shelf, loaded independently of the rest of Home. */
+export function mountOwnerReadyShelf(doc,{load,openFiles}){
+ const make=(tag,cls,text)=>{const e=doc.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e;};
+ const root=make('section','rw-card rh-ready-shelf'),head=make('header','rh-shelf-header'),copy=make('div',''),title=make('h2','','Latest work'),sub=make('p','rw-muted','Finished files, ready to open.'),more=make('button','rw-button','View all');more.type='button';more.onclick=openFiles;
+ copy.append(title,sub);head.append(copy,more);
+ const list=make('div','rh-ready-list'),status=make('p','rw-muted','Loading recent files…');status.setAttribute('role','status');
+ const style=make('style');style.textContent=`
+ #rovor-workspace-host .rh-owner-home[data-rw-view=overview] [data-view-section=overview]{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
+ #rovor-workspace-host .rh-owner-home[data-rw-view=overview] [data-view-section=overview]>*{grid-row:auto!important;grid-column:1!important;min-width:0}
+ #rovor-workspace-host .rh-owner-home .rh-ready-shelf{padding:18px;align-self:start;border-radius:22px;background:linear-gradient(155deg,#142233,#111a25);border:1px solid #b8dafa25}
+ .rh-shelf-header{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:14px}
+ .rh-shelf-header h2{font-size:clamp(20px,4vw,24px);letter-spacing:-.04em;margin:0}.rh-shelf-header p{margin:3px 0 0;font-size:12px}
+ .rh-shelf-header .rw-button{flex:none;font-size:12px;min-height:44px;white-space:nowrap}
+ .rh-ready-list{display:flex;flex-direction:column;gap:9px}.rh-ready-file{display:grid;grid-template-columns:44px minmax(0,1fr) auto;align-items:center;gap:10px;padding:10px;border-radius:14px;background:#0d1825;border:1px solid #a8d3ff1f;min-width:0}
+ .rh-ready-mark{display:grid;place-items:center;width:44px;height:44px;border-radius:11px;background:#1e3449;color:#b9e8ff;font-size:20px;overflow:hidden}.rh-ready-mark img{width:100%;height:100%;object-fit:cover}
+ .rh-ready-name{min-width:0;display:flex;flex-direction:column;gap:3px}.rh-ready-name strong{font-size:14px;line-height:1.3;overflow-wrap:anywhere}.rh-ready-name small{font-size:12px;color:#a9bed0}
+ .rh-ready-file a{font-size:12px;min-height:44px;white-space:nowrap;padding:8px;justify-content:center;text-align:center}.rh-system-details{width:100%}.rh-system-details>summary{font-weight:650;font-size:14px;cursor:pointer;padding:10px}.rh-system-metrics{display:grid;gap:4px}.rh-secondary-actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px;margin:10px 0}
+ .rh-secondary-actions .rw-quick{min-height:44px}.rh-secondary-actions svg{width:22px;height:22px}
+ #rovor-workspace-host .rh-owner-home[data-rw-view=overview] .rw-attention .rw-priority{padding:16px!important}#rovor-workspace-host .rh-owner-home[data-rw-view=overview] .rw-attention h2{font-size:20px}
+ #rovor-workspace-host .rh-owner-home[data-rw-view=overview] .rw-home-controls{margin:0!important}#rovor-workspace-host .rh-owner-home .rw-home-controls .rw-stop-workforce:not(:disabled){background:#301a23!important;color:#ffd0d5!important;border:1px solid #9c5263!important}
+ @media(min-width:881px){
+  #rovor-workspace-host .rh-owner-home[data-rw-view=overview] [data-view-section=overview]{grid-template-columns:minmax(0,1.2fr) minmax(300px,1fr);column-gap:20px}
+  #rovor-workspace-host .rh-owner-home[data-rw-view=overview] [data-view-section=overview]>.rd-stage{grid-column:1!important;grid-row:1!important}
+  #rovor-workspace-host .rh-owner-home[data-rw-view=overview] [data-view-section=overview]>.rw-home-controls{grid-column:1!important;grid-row:2!important}
+  #rovor-workspace-host .rh-owner-home[data-rw-view=overview] [data-view-section=overview]>.rw-command{grid-column:1!important;grid-row:3!important}
+  #rovor-workspace-host .rh-owner-home[data-rw-view=overview] [data-view-section=overview]>.rh-ready-shelf{grid-column:2!important;grid-row:1/span 3!important}
+  #rovor-workspace-host .rh-owner-home[data-rw-view=overview] [data-view-section=overview]>.rw-attention{grid-column:1!important;grid-row:4!important}
+  #rovor-workspace-host .rh-owner-home[data-rw-view=overview] [data-view-section=overview]>.rw-readout{grid-column:2!important;grid-row:4!important;align-self:start}
+  #rovor-workspace-host .rh-owner-home[data-rw-view=overview] [data-view-section=overview]>.rd-recent,#rovor-workspace-host .rh-owner-home[data-rw-view=overview] [data-view-section=overview]>.rw-secondary-apps,#rovor-workspace-host .rh-owner-home[data-rw-view=overview] [data-view-section=overview]>.rw-home-access{grid-column:1/-1!important}
+ }
+ @media(max-width:500px){.rh-ready-file{grid-template-columns:40px minmax(0,1fr) auto;gap:7px;padding:8px}.rh-ready-mark{width:40px;height:40px}.rh-ready-file a{padding:6px}.rh-ready-name strong{font-size:13px}#rovor-workspace-host .rh-owner-home .rh-ready-shelf{padding:13px}}
+ `;
+ root.append(style,head,list,status);
+ let loaded=0,ctl=null;
+ async function refresh(){
+  if(ctl||loaded&&Date.now()-loaded<30000)return;ctl=new AbortController();const current=ctl,timer=doc.defaultView.setTimeout(()=>current.abort(),8000);
+  try{
+   const result=await load(current.signal);if(!result)throw Error('latest_files_unavailable');
+   const rows=result.files.slice(0,3).map(f=>{
+    const motion=f.terminal&&motionTitles.has(f.title),row=make('article','rh-ready-file'),mark=make('div','rh-ready-mark',motion?'▶':f.portfolio?'▣':'▤');mark.setAttribute('aria-hidden','true');
+    if(motion){const img=make('img');img.src=f.previewHref+'?poster=1';img.alt='';img.loading='lazy';mark.replaceChildren(img);}
+    const title=f.title==='Original Blender product motion clip'?'Product animation':f.title==='ROVOR brand motion clip'?'ROVOR logo animation':f.edition?'Studio motion portfolio':f.title;
+    const text=make('div','rh-ready-name');text.append(make('strong','',title),make('small','',motion?'Video':f.portfolio?'Website preview':f.terminal?'Creative asset':'Saved document'));
+    const link=make('a','rw-button rw-primary',motion?'Play':f.previewHref?'Open':'Download');link.href=f.previewHref||f.href;
+    if(motion){bindMotionPreview(link,f.title);link.textContent='Play';link.setAttribute('aria-label','Play '+title);}
+    else if(f.previewHref){link.target='_blank';link.rel='noopener noreferrer';link.setAttribute('aria-label','Open '+title);}
+    else{link.download='';link.setAttribute('aria-label','Download '+title);}
+    row.append(mark,text,link);return row;
+   });
+   list.replaceChildren(...rows);status.textContent=rows.length?'':'No finished files yet.';loaded=rows.length?Date.now():0;
+  }catch{if(!list.childElementCount)status.textContent='Recent files unavailable. Open Files to try again.';}
+  finally{doc.defaultView.clearTimeout(timer);if(ctl===current)ctl=null;}
  }
  return {root,refresh};
 }

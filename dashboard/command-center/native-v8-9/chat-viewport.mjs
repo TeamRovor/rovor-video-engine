@@ -30,17 +30,23 @@ export function installChatViewport(host,panel,win=host.ownerDocument.defaultVie
  const input=panel?.querySelector('form textarea'),log=panel?.querySelector('#rvc-log'),footer=panel?.querySelector('footer');
  if(!root||!input||!log||!footer)return ()=>{};
  const query=win.matchMedia(mobileQuery),viewport=win.visualViewport;
- let frame=null,active=false,lastHeight=0,lastWidth=0,lastTop=null,fieldWidth=0,closedHeight=0,keyboard=false,parentKeyboard=null,pinned=true,lastComposerHeight=44,lastValue=null;
+ let frame=null,active=false,lastHeight=0,lastWidth=0,lastTop=null,fieldWidth=0,closedHeight=0,keyboard=false,parentKeyboard=null,pinned=true,lastComposerHeight=44,overflowing=false,lastValue=null;
  const nearBottom=()=>log.scrollHeight-log.clientHeight-log.scrollTop<=48;
  function keepPosition(){pinned=nearBottom();}
  function fitComposer(height,changed){
   const width=input.clientWidth;
   if(!changed&&fieldWidth===width&&lastValue===input.value)return;
+  // At the height cap, appending to an overflowing draft cannot require
+  // another collapse/measure/expand cycle. Keep edits and rotations measurable.
+  const capped=!changed&&fieldWidth===width&&lastValue&&overflowing&&input.value.startsWith(lastValue);
   fieldWidth=width;lastValue=input.value;
+  if(capped)return;
   // Only a previously expanded textarea needs collapsing to measure shrinkage.
   const variable='--rvc-composer-height';
   if(lastComposerHeight>44)input.style.setProperty(variable,'44px');
-  lastComposerHeight=nextComposerHeight(input.scrollHeight,height);
+  const measured=input.scrollHeight;
+  lastComposerHeight=nextComposerHeight(measured,height);
+  overflowing=measured>lastComposerHeight;
   if(lastComposerHeight>44)input.style.setProperty(variable,lastComposerHeight+'px');
  }
  function clear(){
@@ -65,7 +71,7 @@ export function installChatViewport(host,panel,win=host.ownerDocument.defaultVie
   const geometry=viewportGeometry(win,parentKeyboard!==null&&win.parent!==win);if(!geometry)return;
   const focused=doc.activeElement===input;
   const wasPinned=active?pinned:nearBottom();
-  if(!active){active=true;root.dataset.chatViewport='true';doc.documentElement.classList.add('rvc-viewport-active');}
+  if(!active){pinned=wasPinned;active=true;root.dataset.chatViewport='true';doc.documentElement.classList.add('rvc-viewport-active');}
   if(lastWidth!==win.innerWidth){lastWidth=win.innerWidth;closedHeight=Math.max(geometry.height,geometry.layoutHeight||0);keyboard=false;}
   // A physical iframe resize or interactive-widget resize can make
   // innerHeight equal the keyboard-reduced viewport. Retain a closed height.
@@ -94,12 +100,13 @@ export function installChatViewport(host,panel,win=host.ownerDocument.defaultVie
  const receive=event=>{const value=trustedKeyboardMessage(event,win);if(value===null)return;parentKeyboard=value;schedule();};
  const resume=()=>{
   if(doc.hidden)return;
+  if(frame!==null){win.cancelAnimationFrame(frame);frame=null;}
   // A suspended Safari tab can miss viewport or parent resize events.
   lastValue=null;
   if(win.parent!==win)win.parent.postMessage({type:MESSAGE,request:true},PARENT);
   schedule();
  };
- const orientation=()=>{closedHeight=0;lastWidth=0;keyboard=false;parentKeyboard=null;schedule();};
+ const orientation=()=>{closedHeight=0;lastWidth=0;keyboard=false;parentKeyboard=null;resume();};
  const observer=new win.MutationObserver(schedule);
  observer.observe(root,{attributes:true,attributeFilter:['data-rw-view']});
  observer.observe(panel,{attributes:true,attributeFilter:['data-open','data-workspace']});
