@@ -57,7 +57,7 @@
     }
     return {messages,omitted:eligible.length-(messages.length-1)};
   }
-  // Group exact verified route prefixes.
+  // Group only by explicit route prefixes. Exact verified routes only.
   function routeGroup(id){
     if(id.startsWith('rovor-'))return 'Owner-approved OmniRoute combos';
     const prefix=id.split('/')[0].toLowerCase();
@@ -170,7 +170,9 @@
     });
   }
 
-  // Task fit is heuristic; selection and follow-up intent stay local.
+  // Task-fit preferences are intentionally not benchmark scores. The prompt
+  // and a short follow-up's prior user intent stay on-device; a classifier
+  // never makes an extra provider request just to select the actual model.
   function taskIntent(prompt, previous=''){
     const text=String(prompt||'').toLowerCase();
     const followup=text.length<=125&&/^(?:\s*)(?:yes\b|no\b|continue\b|go ahead\b|do it\b|try again\b|make (?:it|that|this)\b|what about\b|now (?:do|make|fix|change|rewrite)\b|keep going\b|more\b|shorter\b|longer\b|better\b)/.test(text);
