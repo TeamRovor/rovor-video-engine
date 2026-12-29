@@ -1029,3 +1029,13 @@ test('source-derived HTML and SVG use exact static output without arbitrary mode
   const claim=await claimNativePython(s.env,{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE},NOW+5);assert.equal(claim.body.job.code,receipt.arguments.code);
  }
 });
+
+test('recover original literal SVG with local presentation classes without new inference',()=>{
+ const svg='<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" width="120" height="150" viewBox="0 0 120 150"><style>.bg { fill: #16334d; } .heading { fill:#eee; font-family:Arial, sans-serif; font-weight:bold; }</style><rect class="bg" width="120" height="150"/><text class="heading" x="10" y="30">Studio</text></svg>';
+ const source='svg = '+String.fromCharCode(39).repeat(3)+'\n'+svg+String.fromCharCode(39).repeat(3)+'\nprint(svg, end="")';
+ const corrected=repairRejectedArtifactSource(source,'svg');assert(corrected);
+ const result=spawnSync('python3',['-B','-c',corrected],{encoding:'utf8'});assert.equal(result.status,0);
+ assert.match(result.stdout,/<rect fill="#16334d"/);assert.match(result.stdout,/<text fill="#eee" font-family="Arial, sans-serif" font-weight="bold"/);assert(!result.stdout.includes('<style>'));
+ const validator=spawnSync('python3',['-B','-c','import importlib.util,sys; s=importlib.util.spec_from_file_location("runner","integrations/hud-cloud/vps-sandbox/runner.py"); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); assert m.output_valid(sys.stdin.buffer.read(),"svg")'],{input:result.stdout,encoding:'utf8'});assert.equal(validator.status,0,validator.stderr);
+ for(const invalid of [source.replace('#16334d','url(https://example.invalid)'),source.replace('class="bg"','class="unknown"'),source.replace('class="bg"','class="bg" fill="#fff"'),source.replace('font-weight:bold','font-weight:var(--x)'),source+'\nprint("other")'])assert.equal(repairRejectedArtifactSource(invalid,'svg'),null);
+});
