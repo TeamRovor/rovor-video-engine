@@ -836,7 +836,7 @@ test('model-selected editable file action queues genuine sandbox bytes rather th
  const n=s.db.prepare('SELECT * FROM hud_native_python_requests WHERE job_id=?').get(r.job_id);
  assert.equal(n.artifact_type,'csv');assert.equal(n.project_id,creative);assert.equal(n.employee,'Gus');
  const stored=s.db.prepare('SELECT id,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(r.job_id);
- assert.deepEqual(prepareNativePythonRequest(stored,route).mode,{kind:'native_python_text',artifact_type:'csv'});
+ assert.deepEqual(prepareNativePythonRequest(stored,route).mode,{kind:'native_python_csv_cells',artifact_type:'csv'});
  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_pending_typed_work').get().n,0);
  const repeated=await queueHostedArtifactDecision(s.env,text,NOW+1);assert.equal(repeated.job_id,r.job_id);
  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_native_python_requests').get().n,1);
@@ -1457,7 +1457,7 @@ test('actual client handoff crosswalk requires both exact public-source recovere
  assert.equal(ready.project,project);assert.equal(ready.job.employee,'Gus');assert.equal(ready.artifact_type,'csv');
  assert.deepEqual(ready.dependencies.map(d=>[d.task_id,d.kind,d.sha]),[[a,'recovered','a'.repeat(64)],[b,'recovered','b'.repeat(64)]]);
  assert(!ready.job.prompt.includes('a'.repeat(64))&&!ready.job.prompt.includes('b'.repeat(64)),'private receipt content is not sent to the model');
- assert.equal(prepareNativePythonRequest(ready.job,route).mode.kind,'native_python_text','bounded verified CSV source transport');
+ assert.equal(prepareNativePythonRequest(ready.job,route).mode.kind,'native_python_csv_cells','bounded verified CSV literal cells transport');
  const safeRows=[
   ['Source footage','Original footage','Check full playback and rights against approved brief','Source archive'],
   ['Audio','Source voice or sound','Check clarity and rights against approved brief','Audio sources'],
@@ -1469,6 +1469,13 @@ test('actual client handoff crosswalk requires both exact public-source recovere
  const header='asset_role,required_input,verification_check,delivery_role,received_file,version,observed_result,evidence,status\r\n';
  const csv=header+safeRows.map(r=>r.join(',')+',,,,,Pending\r\n').join('');
  assert.equal(supervisorQualityRule(id,csv),null);
+ const cells=[header.trim().split(','),...safeRows.map(r=>[...r,'','','','','Pending'])];
+ const modelReply={...native(),choices:[{finish_reason:'stop',message:{role:'assistant',content:JSON.stringify(cells)}}]};
+ const transport=prepareNativePythonRequest(ready.job,route).mode;
+ const generated=completionReceipt(modelReply,hdr,route,transport);assert.equal(generated.state,'complete');
+ const wrapper=JSON.parse(generated.output).arguments.code;
+ const literal=JSON.parse(/^print\(([\s\S]+), end=""\)$/.exec(wrapper)[1]);
+ assert.equal(supervisorQualityRule(id,literal),null,'trusted serialization preserves the exact blank fields and validated crosswalk contract');
  for(const bad of [csv.replace('Check full playback and rights','Looks good'),csv.replace(',,,,,Pending','actual.mp4,,,,Pending'),csv.replace(',,,,,Pending',',,,,verified,Pending'),csv.replace('Social cut','Audio'),csv.replace('Social delivery','Master delivery'),csv.replace('Check agreed format and full playback','Check 60 fps format and full playback'),csv.replace('received_file','filename'),header+safeRows.slice(0,5).map(r=>r.join(',')+',,,,,Pending\r\n').join('')])
   assert.equal(supervisorQualityRule(id,bad),'template_structure');
 });
@@ -1708,4 +1715,35 @@ test('employee download names are human-readable and safe, never raw IDs',()=>{
  assert.equal(artifactDownloadName('Correct Walter: Client asset release evidence register','csv'),'ROVOR-client-asset-release-evidence-register.csv');
  assert.equal(artifactDownloadName('Video export quality-control worksheet','csv'),'ROVOR-video-export-quality-control-worksheet.csv');
  for(const bad of ['hello\r\nX-Header: injected','Password secret','?','<script>\x00','A'.repeat(181)])assert.equal(artifactDownloadName(bad,'html'),'ROVOR-editable-html.html');
+});
+
+test('approved public-safe worksheet uses inert literal cells instead of model-generated Python',async()=>{
+ const {parseNativePythonReceipt,nativePythonCsvCellsValidation,nativePythonReceiptRouteAllowed,NATIVE_PYTHON_CSV_CELLS_FORMAT}=await import('../integrations/hud-cloud/native-python-tools.mjs');
+ const brief='Create an editable handoff crosswalk worksheet with column names role, verification, approved_by. Leave approval blank until verified.\nTransport: verified_csv_source_v1';
+ const s=fixture(),q=await queueNativePython(s.env,{...body,brief},NOW);assert.equal(q.status,202);
+ const job={id:q.body.job_id,prompt:nativePythonPrompt('csv',brief)},prepared=prepareNativePythonRequest(job,route);
+ assert.deepEqual(prepared.mode,{kind:'native_python_csv_cells',artifact_type:'csv'});assert.equal(prepared.request.tools,undefined);
+ assert.equal(prepareNativePythonRequest(job,{provider:'cloudflare-ai',route:'cloudflare-ai/@cf/zai-org/glm-4.7-flash',actual_model:'@cf/zai-org/glm-4.7-flash'}),null,'no new provider admission');
+ assert.equal(prepareNativePythonRequest({...job,prompt:nativePythonPrompt('csv','Create a blank budget template and calculate the total amount.\nTransport: verified_csv_source_v1')},route).mode.kind,'native_python_text','computed CSV retains existing executable contract');
+ const rows=[['role','verification','approved_by'],['Footage','Play, then check the "approved" brief.',''],['Artwork','Verify café logo rights','']];
+ const doc=content=>({...native(),choices:[{finish_reason:'stop',message:{role:'assistant',content}}]});
+ const response=doc(JSON.stringify(rows)),result=completionReceipt(response,hdr,route,prepared.mode);
+ assert.equal(result.state,'complete');assert.equal(result.cost_usd,0);
+ const call=JSON.parse(result.output),csv='"role","verification","approved_by"\r\n"Footage","Play, then check the ""approved"" brief.",""\r\n"Artwork","Verify café logo rights",""\r\n';
+ assert.equal(call.format,NATIVE_PYTHON_CSV_CELLS_FORMAT);assert.equal(call.arguments.code,'print('+JSON.stringify(csv)+', end="")');
+ assert.deepEqual(parseNativePythonReceipt(result.output,'csv'),call);
+ assert.equal(nativePythonReceiptRouteAllowed(job.prompt,call,route.provider,route.route,route.actual_model,'req-python'),true);
+ assert.equal(nativePythonReceiptRouteAllowed(job.prompt,call,route.provider,route.route,route.actual_model,'wrong-id'),false);
+ assert.equal(nativePythonReceiptRouteAllowed(nativePythonPrompt('csv','Create a computed dataset.'),call,route.provider,route.route,route.actual_model,'req-python'),false);
+ for(const value of ['print("unsafe")','I created a file.',JSON.stringify([['a','b'],['=1+1','']]),JSON.stringify([['a','b'],['only one']]),JSON.stringify([['a','a'],['','']]),JSON.stringify([['a','b'],['',null]]),JSON.stringify([['a','b'],['line\nbreak','']]),JSON.stringify([['a','b'],['\ud800','']])])assert.equal(nativePythonCsvCellsValidation(doc(value),'req-python').receipt,null,value);
+ const bad=doc(JSON.stringify(rows));bad.choices[0].finish_reason='length';assert.equal(completionReceipt(bad,hdr,route,prepared.mode).state,'failed');
+ const paid=new Headers(hdr);paid.set('X-OmniRoute-Response-Cost','0.0010');assert.equal(completionReceipt(response,paid,route,prepared.mode).state,'failed');
+ assert.equal(parseNativePythonReceipt(JSON.stringify({...call,arguments:{...call.arguments,code:'print("not a canonical CSV")'}}),'csv'),null);
+ // The existing exact claim, receipt, and isolated sandbox queue are still
+ // required. The new mode does not count a model's text as a saved file.
+ const token='b'.repeat(64);
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='running',started_at=? WHERE id=?").run(NOW+1,q.body.job_id);
+ s.db.prepare("INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)").run(q.body.job_id,H(token),NOW+90000,route.route,route.provider,route.actual_model,route.connection_id,NOW+2);
+ assert.equal((await finishHosted(s.env,{job_id:q.body.job_id,lease_token:token,...result},NOW+3)).status,200);
+ assert.equal(await pythonDemand(s.env.DB,NOW+4),true);assert.notEqual((await readNativePython(s.env,q.body.task_id,NOW+4)).body.state,'complete');
 });
