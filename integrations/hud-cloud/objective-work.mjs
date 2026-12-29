@@ -103,7 +103,7 @@ async function verifiedNativeObjectives(env,tasks,routing,commit,now){
   JOIN hud_cloud_workforce_jobs j ON j.id=a.job_id AND j.source_commit=a.source_commit AND j.task_id=a.task_id AND j.revision=a.task_revision
   JOIN hud_project_revisions p ON p.id=r.project_id AND p.revision=r.project_revision AND p.stage='active'
   WHERE p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id) AND r.recipe_version=? AND r.saved_at<=?
-  ORDER BY r.saved_at DESC LIMIT 8`).bind(RECOVERY_RECIPE_VERSION,now).all()).results||[];
+  ORDER BY r.saved_at DESC LIMIT 500`).bind(RECOVERY_RECIPE_VERSION,now).all()).results||[];
  for(const row of recovered){
   if(verified.has(row.task_id))continue;
   const task=tasks.tasks.find(t=>t.id===row.task_id),route=routing.tasks[row.task_id];

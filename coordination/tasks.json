@@ -9269,6 +9269,31 @@
           "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52511433642"
         }
       ]
+    },
+    {
+      "id": "rovor-client-media-handoff-crosswalk-20261229",
+      "title": "Create the client media asset-to-delivery reconciliation crosswalk",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / hosted client delivery",
+      "branch": "fix/walter-client-handoff-dependency-20261229",
+      "scopes": [
+        "subsystem:client-media-handoff-crosswalk"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-29T14:27:00Z",
+      "next_update": "After exact verified private artifact receipt and independent quality review.",
+      "next_action": "Use the existing verified asset manifest and video export quality-control worksheet to make a directly usable private client handoff crosswalk. No private client assets are available yet.",
+      "acceptance": "One editable CSV with six distinct source-to-delivery mappings and concrete verification checks, all actual file, version, inspection, evidence and status fields blank or Pending. Exact verified manifest and export QC predecessors in current Client Delivery Operations revision. Do not repeat either predecessor, claim actual client asset access, inspect, approve, publish or contact anyone.",
+      "evidence": [],
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Gus",
+        "kind": "plan",
+        "prompt": "Create the exact client handoff crosswalk CSV, not another manifest or QC sheet. Columns: asset_role,required_input,verification_check,delivery_role,received_file,version,observed_result,evidence,status. Exactly six roles: Source footage; Audio; Brand artwork; Caption file; Master video export; Social cut. Each needs a specific input, check against approved brief, and distinct delivery role. Check footage playback/rights; audio clarity/rights; artwork approved brand/rights; captions spelling/sync; master agreed format/full playback; social approved variant/captions. Leave received_file,version,observed_result,evidence empty; status Pending. No real client details, filenames, fixed specs, approvals or publication. Return complete usable file.\nTransport: verified_csv_source_v1"
+      }
     }
   ]
 }
