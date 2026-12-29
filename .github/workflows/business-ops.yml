@@ -21,6 +21,14 @@ on:
       - 'tests/test_creative_handoff_preflight.py'
       - 'tools/netlify_release_preflight.py'
       - 'tests/test_netlify_release_preflight.py'
+      - 'tools/netlify_release_gate.py'
+      - 'tests/test_netlify_release_gate.py'
+      - 'website/public/_redirects'
+      - 'website/public/_headers'
+      - 'website/public/index.html'
+      - 'website/public/employees/index.html'
+      - 'website/public/robots.txt'
+      - 'website/public/sitemap.xml'
       - 'tools/run_employee_public_terminal.sh'
       - 'tests/test_employee_public_terminal.py'
       - 'tools/work_brief.py'
@@ -45,6 +53,14 @@ on:
       - 'tests/test_creative_handoff_preflight.py'
       - 'tools/netlify_release_preflight.py'
       - 'tests/test_netlify_release_preflight.py'
+      - 'tools/netlify_release_gate.py'
+      - 'tests/test_netlify_release_gate.py'
+      - 'website/public/_redirects'
+      - 'website/public/_headers'
+      - 'website/public/index.html'
+      - 'website/public/employees/index.html'
+      - 'website/public/robots.txt'
+      - 'website/public/sitemap.xml'
       - 'tools/run_employee_public_terminal.sh'
       - 'tests/test_employee_public_terminal.py'
       - 'tools/work_brief.py'
@@ -86,6 +102,7 @@ jobs:
           python -m unittest discover -s tests -p test_ops_worker.py -v
           python -m unittest discover -s tests -p test_employee_public_terminal.py -v
           python -m unittest discover -s tests -p test_netlify_release_preflight.py -v
+          python -m unittest discover -s tests -p test_netlify_release_gate.py -v
           python -m unittest discover -s tests -p test_creative_handoff_preflight.py -v
           python -m unittest discover -s architecture/evaluations -p test_evaluate.py -v
           python architecture/evaluations/evaluate.py --answers architecture/evaluations/good-answers.json

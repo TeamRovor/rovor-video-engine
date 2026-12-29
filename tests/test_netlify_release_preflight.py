@@ -7,6 +7,7 @@ from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from netlify_release_preflight import check_zip, REDIRECT
+from netlify_release_gate import check_bundle
 
 FORM = '<form name="project-inquiry" method="POST" data-netlify="true"><input type="hidden" name="form-name" value="project-inquiry"></form>'
 HEADER = "  Cache-Control: no-store\n  X-Robots-Tag: noindex, nofollow\n  Content-Security-Policy: default-src 'none'; frame-src https://employees.rovordigital.com; frame-ancestors 'none'; base-uri 'none'; form-action 'none'\n"
@@ -17,7 +18,7 @@ class NetlifyReleaseTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.path = Path(self.temp.name) / 'site.zip'
-        self.files = {'index.html': FORM, 'employees/index.html': '<iframe src="https://employees.rovordigital.com/"></iframe>', '_redirects': REDIRECT+'\n', '_headers': '/employees/*\n'+HEADER+'/employees\n'+HEADER, 'robots.txt': '', 'sitemap.xml': '<urlset/>'}
+        self.files = {'index.html': FORM, 'employees/index.html': '<iframe src="https://employees.rovordigital.com/"></iframe>', '_redirects': '# Private employee host served directly by VPS\n', '_headers': '/employees/*\n'+HEADER+'/employees\n'+HEADER, 'robots.txt': '', 'sitemap.xml': '<urlset/>'}
 
     def build(self, changes=None, duplicate=False):
         files = dict(self.files)
@@ -41,6 +42,8 @@ class NetlifyReleaseTests(unittest.TestCase):
         self.assertTrue(self.build({'employees/index.html':'<iframe src="https://example.invalid/"></iframe>'}))
 
     def test_proxy_and_private_headers(self):
+        self.assertIs(check_zip, check_bundle)
+        self.assertTrue(self.build({'_redirects': REDIRECT}))
         self.assertTrue(self.build({'_redirects': REDIRECT.replace('200!','302')}))
         self.assertTrue(self.build({'_headers': '/employees\n'+HEADER}))
         self.assertTrue(self.build({'_headers': self.files['_headers'].replace('no-store','public',1)}))

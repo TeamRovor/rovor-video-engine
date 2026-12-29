@@ -13,6 +13,7 @@ import stat
 from urllib.parse import urlsplit
 from xml.etree import ElementTree
 from zipfile import BadZipFile, ZipFile
+from zlib import error as ZlibError
 
 REQUIRED = frozenset(("index.html", "employees/index.html", "_headers",
                       "_redirects", "robots.txt", "sitemap.xml"))
@@ -30,18 +31,21 @@ class Page(HTMLParser):
         self.forms = []
         self.current_form = None
         self.frames = []
+        self.malformed = False
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
+        if tag in ("form", "input", "iframe") and len(a) != len(attrs):
+            self.malformed = True
         if tag == "form":
-            form = {"attrs": a, "hidden": False}
+            if self.current_form is not None:
+                self.malformed = True
+            form = {"attrs": a, "hidden": []}
             self.forms.append(form)
             self.current_form = form
         elif tag == "input" and self.current_form is not None:
-            if (a.get("type", "").lower() == "hidden"
-                    and a.get("name") == "form-name"
-                    and a.get("value") == "project-inquiry"):
-                self.current_form["hidden"] = True
+            if a.get("name") == "form-name":
+                self.current_form["hidden"].append(a)
         elif tag == "iframe":
             self.frames.append(a.get("src", ""))
 
@@ -103,27 +107,37 @@ def check_bundle(path):
                 errors.append(f"Missing required file: {name}")
             if errors:
                 return errors
+            corrupt = z.testzip()
+            if corrupt is not None:
+                return ["Corrupt ZIP entry: " + corrupt]
             data = {name: z.read(name).decode("utf-8") for name in REQUIRED}
-    except (BadZipFile, OSError, UnicodeError, RuntimeError, ValueError) as exc:
+    except (BadZipFile, OSError, UnicodeError, RuntimeError, NotImplementedError, ValueError, ZlibError) as exc:
         return [f"Unable to read required ZIP contents: {type(exc).__name__}"]
 
     public, employee = Page(), Page()
     public.feed(data["index.html"])
+    public.close()
     employee.feed(data["employees/index.html"])
-    if any(urlsplit(src).hostname == "employees.rovordigital.com"
-           for src in public.frames if src):
-        errors.append("Public home contains the private employee iframe")
+    employee.close()
+    for src in public.frames:
+        try:
+            if urlsplit(src or "").hostname == "employees.rovordigital.com":
+                errors.append("Public home contains the private employee iframe")
+        except ValueError:
+            errors.append("Malformed public iframe URL")
     inquiries = [f for f in public.forms if f["attrs"].get("name") == "project-inquiry"]
-    if len(inquiries) != 1:
-        errors.append("Expected exactly one project-inquiry form")
+    if public.malformed or public.current_form is not None or len(inquiries) != 1:
+        errors.append("Expected exactly one complete project-inquiry form with unambiguous attributes")
     else:
         f = inquiries[0]
-        if (f["attrs"].get("method", "").upper() != "POST"
+        if ((f["attrs"].get("method") or "").upper() != "POST"
                 or str(f["attrs"].get("data-netlify", "")).lower() != "true"):
             errors.append("Inquiry form must use POST and data-netlify=true")
-        if not f["hidden"]:
-            errors.append("Inquiry form lacks its own hidden form-name input")
-    if employee.frames != [EMPLOYEE_ORIGIN + "/"]:
+        hidden = f["hidden"]
+        if (len(hidden) != 1 or (hidden[0].get("type") or "").lower() != "hidden"
+                or hidden[0].get("value") != "project-inquiry"):
+            errors.append("Inquiry form requires exactly one correct hidden form-name input")
+    if employee.malformed or employee.frames != [EMPLOYEE_ORIGIN + "/"]:
         errors.append("Employee entrance must have one iframe at the exact employee origin")
     redirect_lines = [line.strip() for line in data["_redirects"].splitlines()
                       if line.strip() and not line.lstrip().startswith("#")]
@@ -135,7 +149,11 @@ def check_bundle(path):
         if len(tokens) < 2:
             errors.append("Invalid Netlify redirect rule")
             continue
-        source, target = (urlsplit(tokens[0]), urlsplit(tokens[1]))
+        try:
+            source, target = (urlsplit(tokens[0]), urlsplit(tokens[1]))
+        except ValueError:
+            errors.append("Malformed Netlify redirect URL")
+            continue
         if source.hostname == "employees.rovordigital.com":
             errors.append("Netlify must not redirect the direct employee hostname")
         if (target.hostname == "rovor-hud-telemetry.rovordigital.workers.dev"
@@ -154,13 +172,17 @@ def check_bundle(path):
         for part in block.get("content-security-policy", "").split(";"):
             tokens = part.split()
             if tokens:
-                if tokens[0] in csp:
-                    errors.append(f"{path}: duplicate CSP directive {tokens[0]}")
-                csp[tokens[0]] = tokens[1:]
+                key = tokens[0].lower()
+                if key in csp:
+                    errors.append(f"{path}: duplicate CSP directive {key}")
+                csp[key] = tokens[1:]
         if csp.get("frame-src") != [EMPLOYEE_ORIGIN]:
             errors.append(f"{path}: CSP frame-src must be the exact employee origin")
         if csp.get("frame-ancestors") != ["'none'"]:
             errors.append(f"{path}: CSP frame-ancestors must be none")
+        for directive in ("default-src", "form-action", "base-uri"):
+            if csp.get(directive) != ["'none'"]:
+                errors.append(f"{path}: CSP {directive} must be none")
     try:
         xml = data["sitemap.xml"]
         if "<!DOCTYPE" in xml.upper() or "<!ENTITY" in xml.upper():
