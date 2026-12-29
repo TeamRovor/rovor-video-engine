@@ -354,8 +354,42 @@ function repairStaticSvgPresentation(code){
 // A valid XML declaration must be the first bytes of an SVG. The exact
 // multiline print spelling below puts a newline before it. Remove only
 // that newline or an explicit default aspect ratio; never alter artwork or validator.
-export function repairRejectedArtifactSource(code,kind){
- if(kind==='csv')return repairRejectedCsvSource(code,kind);
+// Repair one missing empty evidence cell in the canonical crosswalk only.
+// Every line must be a complete inert standard-library CSV skeleton. Never
+// guess a populated value, run Python here, or override the artifact validator.
+export const CROSSWALK_TASK='rovor-client-media-handoff-crosswalk-20261229';
+function repairCrosswalkBlankCell(code){
+ if(!codeValid(code)||code.includes('\\')||/["']{3}/.test(code))return null;
+ const lines=code.split('\n'),i=lines.map((line,index)=>line.trim()?index:-1).filter(index=>index>=0);
+ if(i.length!==11||!/^import csv,\s*io$/.test(lines[i[0]].trim()))return null;
+ const buffer=/^([A-Za-z][A-Za-z0-9_]*)\s*=\s*io\.StringIO\(\)$/.exec(lines[i[1]].trim());
+ const writer=/^([A-Za-z][A-Za-z0-9_]*)\s*=\s*csv\.writer\(([A-Za-z][A-Za-z0-9_]*)\)$/.exec(lines[i[2]].trim());
+ const end=/^print\(([A-Za-z][A-Za-z0-9_]*)\.getvalue\(\),\s*end\s*=\s*(?:""|'')\)$/.exec(lines[i[10]].trim());
+ if(!buffer||!writer||!end||writer[1]===buffer[1]||writer[2]!==buffer[1]||end[1]!==buffer[1])return null;
+ const header='asset_role,required_input,verification_check,delivery_role,received_file,version,observed_result,evidence,status'.split(',');
+ const roles=new Set(['Source footage','Audio','Brand artwork','Caption file','Master video export','Social cut']);
+ for(let offset=3;offset<10;offset++){
+  const at=i[offset],line=lines[at],row=/^(\s*)([A-Za-z][A-Za-z0-9_]*)\.writerow\(\s*\[(.*)\]\s*\)\s*$/.exec(line);
+  if(!row||row[2]!==writer[1])return null;
+  let rest=row[3],values=[],lastStart=-1;
+  while(rest.length){
+   const token=/^\s*(?:"([^"\r\n]*)"|'([^'\r\n]*)')\s*(,|$)/.exec(rest);
+   if(!token)return null;
+   lastStart=row[3].length-rest.length;
+   values.push(token[1]??token[2]);rest=rest.slice(token[0].length);
+   if(token[3]===','&&!rest.length)return null;
+  }
+  if(offset===3){if(values.length!==header.length||!values.every((v,j)=>v===header[j]))return null;continue;}
+  if(values.length!==8||!roles.delete(values[0])||!values.slice(0,4).every(v=>v.trim().length>=4&&!/^[=+@-]/.test(v.trim()))||values.slice(4,7).some(v=>v!=='')||values[7]!=='Pending')return null;
+  // Preserve every original token and byte except inserting one empty cell.
+  const start=line.indexOf('[')+1+lastStart;
+  lines[at]=line.slice(0,start)+' "",'+line.slice(start);
+ }
+ const corrected=lines.join('\n');
+ return roles.size===0&&codeValid(corrected)&&corrected!==code?corrected:null;
+}
+export function repairRejectedArtifactSource(code,kind,taskId){
+ if(kind==='csv')return taskId===CROSSWALK_TASK?repairCrosswalkBlankCell(code):repairRejectedCsvSource(code,kind);
  if(kind==='html')return repairInertHtml(code);
  if(kind!=='svg'||!codeValid(code))return null;
  const staticPresentation=repairStaticSvgPresentation(code);if(staticPresentation)return staticPresentation;
@@ -377,4 +411,4 @@ export function repairRejectedArtifactSource(code,kind){
  const corrected=code.replace(literal[1]+literal[2]+literal[1],()=>literal[1]+normalized+literal[1]);
  return corrected!==code&&codeValid(corrected)?corrected:null;
 }
-export const nativeCorrectionLabel=(kind,source)=>kind==='svg'?(typeof source==='string'&&repairStaticSvgPresentation(source)?'svg_static_presentation_v1':typeof source==='string'&&repairSvgLocalClasses(source)?'svg_local_class_presentation_v1':typeof source==='string'&&source.includes('preserveAspectRatio=')&&!source.startsWith("print('''\n<?xml")?'svg_default_aspect_ratio_v1':'svg_xml_prefix_v1'):kind==='html'?'html_inert_markup_v1':'csv_stdlib_v1';
+export const nativeCorrectionLabel=(kind,source,taskId)=>kind==='csv'&&taskId===CROSSWALK_TASK&&repairCrosswalkBlankCell(source)?'csv_crosswalk_blank_cell_v1':kind==='svg'?(typeof source==='string'&&repairStaticSvgPresentation(source)?'svg_static_presentation_v1':typeof source==='string'&&repairSvgLocalClasses(source)?'svg_local_class_presentation_v1':typeof source==='string'&&source.includes('preserveAspectRatio=')&&!source.startsWith("print('''\n<?xml")?'svg_default_aspect_ratio_v1':'svg_xml_prefix_v1'):kind==='html'?'html_inert_markup_v1':'csv_stdlib_v1';

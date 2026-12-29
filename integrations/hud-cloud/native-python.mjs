@@ -1,7 +1,7 @@
 import {HOSTED_BACKGROUND_DAILY,HOSTED_PRIORITY_DAILY} from './attempt-budget.mjs';
 // Exact existing employee receipt -> one separately authorized execution
 // lease -> verified private editable bytes. Never a second model turn.
-import {PYTHON_SANDBOX_FORMAT,PYTHON_IMAGE,PYTHON_KINDS,nativePythonPrompt,parseNativePythonPrompt,parseNativePythonReceipt,pythonBrief,nativeOwnerTitle,nativeOwnerTitleSql,repairRejectedArtifactSource,nativeCorrectionLabel,BUSINESS_LANDING_ID,BUSINESS_LANDING_JOB,BUSINESS_LANDING_PROJECT,activeNativeRequestsSql,nativePythonReceiptRouteAllowed,nativePythonRouteSql} from './native-python-tools.mjs';
+import {PYTHON_SANDBOX_FORMAT,PYTHON_IMAGE,PYTHON_KINDS,nativePythonPrompt,parseNativePythonPrompt,parseNativePythonReceipt,pythonBrief,nativeOwnerTitle,nativeOwnerTitleSql,repairRejectedArtifactSource,nativeCorrectionLabel,CROSSWALK_TASK,BUSINESS_LANDING_ID,BUSINESS_LANDING_JOB,BUSINESS_LANDING_PROJECT,activeNativeRequestsSql,nativePythonReceiptRouteAllowed,nativePythonRouteSql} from './native-python-tools.mjs';
 import {projectCapacityLinksSql} from './project-link-capacity.mjs';
 import {nativeSupervisorAdmissionSql,supervisorCorrectionJobSql,ownerArtifactRejectedSql} from './supervisor-policy.mjs';
 const ID=/^[a-f0-9]{32}$/,HASH=/^[a-f0-9]{64}$/,UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,DAY=86400000,MAX=22000,CAP=512;
@@ -12,7 +12,7 @@ const digest=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('
 const hash=async s=>digest(new TextEncoder().encode(s));
 const keys=(o,k)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).sort().join(',')===k;
 const objectiveScope=`(NOT EXISTS(SELECT 1 FROM hud_project_objective_assignments a WHERE a.job_id=n.job_id) OR EXISTS(SELECT 1 FROM hud_project_objective_assignments a JOIN hud_project_revisions op ON op.id=a.project_id AND op.revision=a.project_revision AND op.stage='active' WHERE a.job_id=n.job_id AND a.project_id=n.project_id AND a.project_revision=n.project_revision AND a.series_approved_at=n.series_approved_at AND op.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=op.id)))`;
-const query=`SELECT n.*,j.state AS job_state,j.error_code,j.prompt,j.output,j.output_sha256,j.finished_at,j.human_review,
+const query=`SELECT n.*,j.state AS job_state,j.error_code,j.task_id AS source_task_id,j.prompt,j.output,j.output_sha256,j.finished_at,j.human_review,
  u.provider,u.requested_model,u.actual_model,u.tokens_input,u.tokens_output,u.cost_usd,u.recorded_at,u.request_id,c.authorized_at,
  a.state AS attempt_state,a.bytes,a.artifact_sha256,a.error_code AS attempt_error,a.expires_at AS attempt_expires_at,a.image,a.code_sha256,a.content_b64,a.corrected,a.prior_code_sha256,a.runner_id,
  d.stage AS claim_failure_stage,d.code AS claim_failure_code,d.observed_at AS claim_failure_at,
@@ -31,8 +31,8 @@ async function validCall(r){
  return call;
 }
 async function correctionFor(r,call){
- if(!r||!call||r.corrected!==0||r.attempt_state!=='failed'||!(r.artifact_type==='csv'&&r.attempt_error==='sandbox_source_rejected'||['svg','html'].includes(r.artifact_type)&&r.attempt_error==='sandbox_artifact_invalid')||await hash(call.arguments.code)!==r.code_sha256)return null;
- return repairRejectedArtifactSource(call.arguments.code,r.artifact_type);
+ if(!r||!call||r.corrected!==0||r.attempt_state!=='failed'||!(r.artifact_type==='csv'&&(r.attempt_error==='sandbox_source_rejected'||r.source_task_id===CROSSWALK_TASK&&r.attempt_error==='sandbox_artifact_invalid')||['svg','html'].includes(r.artifact_type)&&r.attempt_error==='sandbox_artifact_invalid')||await hash(call.arguments.code)!==r.code_sha256)return null;
+ return repairRejectedArtifactSource(call.arguments.code,r.artifact_type,r.source_task_id);
 }
 async function receipt(r,now){
  const call=await validCall(r),base={source:'private_python_artifact',task_id:r.id,job_id:r.job_id,employee:r.employee,artifact_type:r.artifact_type,inference_used:!!call,external_publication:false,...(call?{provider:r.provider,tokens_input:r.tokens_input,tokens_output:r.tokens_output,cost_usd:0,tool_call_sha256:r.output_sha256}:{})};
@@ -40,13 +40,13 @@ async function receipt(r,now){
  if(state==='failed'&&live(r,now)&&await correctionFor(r,call))state='submitted';
  if(state==='running'&&r.attempt_expires_at!==null&&r.attempt_expires_at<=now)state='uncertain';
  if(state==='complete')try{
-  const code=call&&(r.corrected===1?repairRejectedArtifactSource(call.arguments.code,r.artifact_type):call.arguments.code);
+  const code=call&&(r.corrected===1?repairRejectedArtifactSource(call.arguments.code,r.artifact_type,r.source_task_id):call.arguments.code);
   if(!call||!code||r.corrected===1&&await hash(call.arguments.code)!==r.prior_code_sha256||r.image!==PYTHON_IMAGE||!HASH.test(r.artifact_sha256||'')||!HASH.test(r.code_sha256||'')||await hash(code)!==r.code_sha256||!Number.isSafeInteger(r.bytes)||r.bytes<1||r.bytes>MAX)throw Error('invalid');
   const bytes=decode(r.content_b64);if(bytes.length!==r.bytes||await digest(bytes)!==r.artifact_sha256)throw Error('invalid');
  }catch{state='uncertain';}
  const executionState=r.attempt_state?state:call&&state==='running'?'awaiting_sandbox_lease':state==='submitted'?'awaiting_model':state;
  const claimFailure=!r.attempt_state&&call&&claimFailureStages.has(r.claim_failure_stage)&&claimFailureCodes.has(r.claim_failure_code)&&Number.isSafeInteger(r.claim_failure_at)&&r.claim_failure_at>0&&r.claim_failure_at<=now?{stage:r.claim_failure_stage,reason:r.claim_failure_code,observed_at:r.claim_failure_at}:null;
- return {...base,state,execution_state:executionState,...(r.attempt_state&&Number.isSafeInteger(r.attempt_expires_at)?{attempt_expires_at:r.attempt_expires_at}:{}),...(claimFailure?{last_claim_failure:claimFailure}:{}),...(state==='complete'?{artifact_sha256:r.artifact_sha256,code_sha256:r.code_sha256,...(r.corrected===1?{original_code_sha256:r.prior_code_sha256,correction:nativeCorrectionLabel(r.artifact_type,call.arguments.code)}:{}),artifact_bytes:r.bytes,artifact_url:'/api/hud/tools/python-file/'+r.id+'/'+r.artifact_sha256,...(r.artifact_type==='html'?{preview_url:'/api/hud/tools/python-preview/'+r.id+'/'+r.artifact_sha256}:{})}:{})};
+ return {...base,state,execution_state:executionState,...(r.attempt_state&&Number.isSafeInteger(r.attempt_expires_at)?{attempt_expires_at:r.attempt_expires_at}:{}),...(claimFailure?{last_claim_failure:claimFailure}:{}),...(state==='complete'?{artifact_sha256:r.artifact_sha256,code_sha256:r.code_sha256,...(r.corrected===1?{original_code_sha256:r.prior_code_sha256,correction:nativeCorrectionLabel(r.artifact_type,call.arguments.code,r.source_task_id)}:{}),artifact_bytes:r.bytes,artifact_url:'/api/hud/tools/python-file/'+r.id+'/'+r.artifact_sha256,...(r.artifact_type==='html'?{preview_url:'/api/hud/tools/python-preview/'+r.id+'/'+r.artifact_sha256}:{})}:{})};
 }
 const validProject=p=>keys(p,'id,revision')&&UUID.test(p.id||'')&&Number.isSafeInteger(p.revision)&&p.revision>0;
 const INQUIRY='gc-biz-inquiry-response-kit-v1',BACKGROUND_DAILY=HOSTED_BACKGROUND_DAILY,BACKGROUND_TTL=30*60000;
@@ -124,7 +124,7 @@ export async function queueBusinessLandingDraft(env,now=Date.now()){
  const r=await enqueueNativePython(env,{artifact_type:'html',employee:'Mike',brief:BUSINESS_PAGE_BRIEF,confirm:'public_safe_python_v1',project:{id:BUSINESS_LANDING_PROJECT,revision:prior.revision}},now,{approvedAt:prior.approved_at,sourceCommit:prior.source_commit,priorSha:prior.output_sha256});
  return r.status===202;
 }
-const candidateWhere=now=>` WHERE (a.id IS NULL OR a.corrected=0 AND a.state='failed' AND (n.artifact_type='csv' AND a.error_code='sandbox_source_rejected' OR n.artifact_type IN ('svg','html') AND a.error_code='sandbox_artifact_invalid')) AND g.enabled=1 AND z.active=1 AND n.series_approved_at=z.approved_at AND n.expires_at>? AND z.expires_at>? AND j.state='needs_review' AND j.error_code='native_tool_call_recorded' AND ${objectiveScope} AND ${nativeSupervisorAdmissionSql('n.job_id',now)} AND (n.id<>'${BUSINESS_LANDING_ID}' OR EXISTS(SELECT 1 FROM hud_project_revisions p WHERE p.id=n.project_id AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id) AND p.stage<>'closed'))`;
+const candidateWhere=now=>` WHERE (a.id IS NULL OR a.corrected=0 AND a.state='failed' AND (n.artifact_type='csv' AND (a.error_code='sandbox_source_rejected' OR j.task_id='${CROSSWALK_TASK}' AND a.error_code='sandbox_artifact_invalid') OR n.artifact_type IN ('svg','html') AND a.error_code='sandbox_artifact_invalid')) AND g.enabled=1 AND z.active=1 AND n.series_approved_at=z.approved_at AND n.expires_at>? AND z.expires_at>? AND j.state='needs_review' AND j.error_code='native_tool_call_recorded' AND ${objectiveScope} AND ${nativeSupervisorAdmissionSql('n.job_id',now)} AND (n.id<>'${BUSINESS_LANDING_ID}' OR EXISTS(SELECT 1 FROM hud_project_revisions p WHERE p.id=n.project_id AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id) AND p.stage<>'closed'))`;
 async function nextCandidate(db,now,allowRepair=false){
  const {results}=await db.prepare(query+candidateWhere(now)+(allowRepair?"":" AND a.id IS NULL")+" AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('running','uncertain')) AND NOT EXISTS(SELECT 1 FROM hud_native_python_effective_attempts WHERE state='running') ORDER BY n.created_at LIMIT 48").bind(now,now).all();
  for(const r of results||[]){const call=await validCall(r);if(!call||!live(r,now))continue;
