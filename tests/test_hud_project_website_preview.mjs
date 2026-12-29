@@ -1,4 +1,4 @@
-import {mountProjectTerminalFiles} from '../dashboard/command-center/native-v8-9/project-terminal-files.mjs';
+import {mountProjectTerminalFiles,mountProjectLayout,markProjectSelection,focusProjectHeading,projectFileTitle} from '../dashboard/command-center/native-v8-9/project-terminal-files.mjs';
 import {SOCIAL_CONTENT_COPY_JOB,SOCIAL_CONTENT_COPY_TASK,projectSocialContentPreviewReference} from '../integrations/hud-cloud/project-website-preview.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -200,4 +200,34 @@ test('original portfolio accepts just the fixed four studies and renders inert i
  const data={source:'private_d1_artifact_index',query:'',observed_at:now,items:[{id:PORTFOLIO_JOB,title:'Portfolio copy',employee:'Saul',finished_at:now-1,bytes:1000,output_sha256:digest,human_review:'not_recorded',portfolio_preview:href}],next:null};
  const item=artifactPage(data,'',now)?.files[0];assert(item?.portfolio);assert.equal(item.previewHref,href);assert.equal(item.href,href+'?download=1');
  assert.equal(artifactPage({...data,items:[{...data.items[0],portfolio_preview:'https://example.com'}]},'',now),null);
+});
+
+test('project navigation preserves the real project editor and puts selected details into view on phones',()=>{
+ const make=(_doc,tag,css,text='')=>({tag,css,text,children:[],append(...x){this.children.push(...x)},prepend(...x){this.children.unshift(...x)}});
+ const projectA={dataset:{projectId:'a'},setAttribute(name,value){this[name]=value}},projectB={dataset:{projectId:'b'},setAttribute(name,value){this[name]=value}};
+ const rows=make(null,'div','rows'),editor=make(null,'section','editor');
+ rows.querySelectorAll=()=>[projectA,projectB];
+ const original=make(null,'h3','','Creative Production');editor.append(original);
+ const view=mountProjectLayout({},make,rows,editor);
+ assert.equal(view.children[0],rows);assert.equal(view.children[1],editor);
+ assert.equal(editor.children[0].text,'‹ All projects');assert.equal(editor.children[1],original);
+ markProjectSelection(rows,'b');assert.equal(projectA['aria-current'],'false');assert.equal(projectB['aria-current'],'true');
+ let scrolls=0,focuses=0;const heading={setAttribute(name,value){this[name]=value},focus(){focuses++},scrollIntoView(){scrolls++}};
+ focusProjectHeading(heading,{innerWidth:390});assert.equal(scrolls,1);assert.equal(focuses,1);
+ focusProjectHeading(heading,{innerWidth:1440});assert.equal(scrolls,1);assert.equal(focuses,2);
+ assert.equal(projectFileTitle('Create the editable video revision tracker'),'Video revision tracker');
+ assert.equal(projectFileTitle('Walter: next operational file after Create the tracker'),'Saved operational worksheet');
+});
+test('private project media uses a lazy local thumbnail only for exact verified source links',()=>{
+ const make=(_doc,tag,css,text='')=>({tag,css,text,children:[],append(...x){this.children.push(...x)},replaceChildren(...x){this.children=x}});
+ const linked=(_doc,text,href,css)=>({...make(null,'a',css,text),href});
+ const view=mountProjectTerminalFiles({doc:{},make,linked});
+ const id='f'.repeat(32),sha='e'.repeat(64),href='/api/hud/tools/terminal-file/'+id+'/'+sha,preview='/api/hud/tools/terminal-preview/'+id+'/'+sha;
+ view.load([{id,sha256:sha,href,preview:'https://foreign.example',operation:'blender_studio_scene',profile:'product_pedestal',bytes:100}]);
+ assert.equal(view.box.hidden,true);
+ view.load([{id,sha256:sha,href,preview,operation:'blender_studio_scene',profile:'product_pedestal',bytes:100}]);
+ assert.equal(view.box.hidden,false);
+ const media=view.box.children[3],card=media.children[0],img=card.children.find(x=>x.tag==='img');
+ assert.equal(img.src,preview);assert.equal(img.loading,'lazy');assert.equal(img.alt,'');assert.equal(img.decoding,'async');
+ img.onerror();assert.equal(img.hidden,true);assert.equal(card.children.find(x=>x.css==='rw-actions').children[0].href,preview);
 });

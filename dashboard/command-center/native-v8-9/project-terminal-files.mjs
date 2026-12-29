@@ -1,11 +1,62 @@
 // Existing project library, not a second storage system. Only exact saved
 // archive paths from the authenticated project response are rendered.
 const names={website_starter_kit:'Website starter kit',brand_asset_kit:'ROVOR brand kit',brand_motion_clip:'Silent logo animation',brand_raster_kit:'Transparent logo PNG and app icon kit',blender_studio_scene:'Editable Blender studio scene and preview'};
+// The project library is one responsive workspace; selection never creates another scroll container.
+export function mountProjectLayout(doc,make,rows,editor){
+ const layout=make(doc,'div','rw-project-layout'),back=make(doc,'button','rw-button rw-project-back','‹ All projects');
+ back.type='button';back.onclick=()=>{rows.scrollIntoView({block:'start'});rows.querySelector('[aria-current=true],button')?.focus({preventScroll:true});};
+ editor.prepend(back);
+ layout.append(rows,editor,make(doc,'style','',`
+ .rw-project-layout{display:grid;align-items:start;grid-template-columns:minmax(0,1fr);gap:18px;min-width:0}
+ .rw-project-layout .rw-project-rows{gap:8px;scroll-margin-top:12px}
+ .rw-project-layout .rw-project-row{border-radius:15px;background:linear-gradient(145deg,#142739,#101c29);min-height:76px}
+ .rw-project-layout .rw-project-row[aria-current=true]{border-color:#82dcff;background:linear-gradient(145deg,#234559,#142b3a);box-shadow:inset 3px 0 #8ee6ff}
+ .rw-project-layout .rw-project-name strong{font-size:14px;line-height:1.26}.rw-project-layout .rw-project-name small{font-size:12px;line-height:1.45}
+ .rw-project-layout .rw-project-editor h3{overflow-wrap:anywhere;scroll-margin-top:12px}
+ .rw-project-layout .rw-project-back{justify-self:start;font-size:12px;min-height:44px}
+ @media(min-width:1130px){
+ .rw-project-layout:has(.rw-project-editor:not([hidden])){grid-template-columns:minmax(220px,25%) minmax(0,1fr);gap:22px}
+ .rw-project-layout .rw-project-editor{border-top:0;border-left:1px solid #b8dafa25;padding:0 0 0 20px}
+ .rw-project-layout .rw-project-row{grid-template-columns:minmax(0,1fr) 14px;gap:6px;padding:13px}
+ .rw-project-layout .rw-project-name{grid-column:1;grid-row:1}.rw-project-layout .rw-project-stage{grid-column:1;grid-row:2;justify-self:start}.rw-project-layout .rw-project-chevron{grid-column:2;grid-row:1}
+ .rw-project-layout .rw-project-back{display:none}
+ }`));
+ return layout;
+}
+export function focusProjectHeading(heading,win){
+ heading.setAttribute('tabindex','-1');heading.focus({preventScroll:true});
+ if(win.innerWidth<1130)heading.scrollIntoView({block:'start'});
+}
+export function markProjectSelection(rows,id){
+ for(const row of rows.querySelectorAll?.('[data-project-id]')||[])row.setAttribute('aria-current',String(row.dataset.projectId===id));
+}
+export function projectFileTitle(title){
+ if(typeof title!=='string')return '';
+ const cleaned=title.replace(/^Walter: next operational file after .+$/i,'Saved operational worksheet').replace(/^(?:Create|Build|Prepare|Design) (?:the |a |an )?(?:editable |reusable )?/i,'');
+ return cleaned?cleaned[0].toUpperCase()+cleaned.slice(1):title;
+}
 export function mountProjectTerminalFiles({doc,make,linked,icon}){
- const box=make(doc,'section','rw-panel');box.hidden=true;
- const title=make(doc,'h3','','Saved project files'),list=make(doc,'div','rw-list'),media=make(doc,'div','rw-list rw-project-group'),progress=make(doc,'div','rw-list rw-project-group'),toolsList=make(doc,'div','rw-list');
+ const box=make(doc,'section','rw-panel rw-project-shelf');box.hidden=true;
+ const title=make(doc,'div','rw-project-shelf-heading'),list=make(doc,'div','rw-list rw-project-file-grid'),media=make(doc,'div','rw-list rw-project-group rw-project-file-grid rw-project-media-grid'),progress=make(doc,'div','rw-list rw-project-group rw-project-file-grid'),toolsList=make(doc,'div','rw-list');
+ const fileHeading=make(doc,'h3','','Saved project files'),jump=make(doc,'div','rw-actions'),studioJump=make(doc,'button','rw-button','Studio media ↓'),progressJump=make(doc,'button','rw-button','Progress ↓');
+ studioJump.type=progressJump.type='button';studioJump.onclick=()=>mediaTitle.scrollIntoView({block:'start'});progressJump.onclick=()=>progressTitle.scrollIntoView({block:'start'});jump.append(studioJump,progressJump);title.append(fileHeading,jump);
  const mediaTitle=make(doc,'h3','rw-project-group-title','Studio media and source files'),progressTitle=make(doc,'h3','rw-project-group-title','Verified project progress');
- box.append(title,list,mediaTitle,media,progressTitle,progress,toolsList,make(doc,'style','',"\n/* Project files are grouped by how they are used, not their technical receipts. */\n.rw-project-file-head{display:flex;align-items:center;gap:12px;min-width:0}\n.rw-project-file-head .rw-file-icon{flex:none}\n.rw-project-file-head .rw-file-name{min-width:0;display:grid;gap:4px}\n.rw-project-file-head strong{overflow-wrap:anywhere;font-size:14px}\n.rw-project-file-head small{color:#9db7ce;font-size:12px}\n.rw-project-group-title{margin:18px 0 10px;font-size:16px;letter-spacing:-.01em}\n.rw-project-group-title[hidden]{display:none!important}\n.rw-project-original{margin-top:4px;color:#a6b9cc;font-size:12px}\n.rw-project-original summary{padding:6px;cursor:pointer;min-height:32px}\n.rw-project-original a{margin-top:8px}\n@media(max-width:520px){.rw-project-file-head{gap:9px}.rw-project-file-head strong{font-size:13px}.rw-project-group-title{margin-top:16px}}\n\n.rw-project-group[hidden]{display:none!important}\n"));
+ box.append(title,list,mediaTitle,media,progressTitle,progress,toolsList,make(doc,'style','',`\n/* Project files are grouped by how they are used, not their technical receipts. */\n.rw-project-file-head{display:flex;align-items:center;gap:12px;min-width:0}\n.rw-project-file-head .rw-file-icon{flex:none}\n.rw-project-file-head .rw-file-name{min-width:0;display:grid;gap:4px}\n.rw-project-file-head strong{overflow-wrap:anywhere;font-size:14px}\n.rw-project-file-head small{color:#9db7ce;font-size:12px}\n.rw-project-group-title{margin:18px 0 10px;font-size:16px;letter-spacing:-.01em}\n.rw-project-group-title[hidden]{display:none!important}\n.rw-project-original{margin-top:4px;color:#a6b9cc;font-size:12px}\n.rw-project-original summary{padding:6px;cursor:pointer;min-height:32px}\n.rw-project-original a{margin-top:8px}\n@media(max-width:520px){.rw-project-file-head{gap:9px}.rw-project-file-head strong{font-size:13px}.rw-project-group-title{margin-top:16px}}\n\n.rw-project-group[hidden]{display:none!important}
+ .rw-project-shelf{min-width:0;padding:14px!important}
+ .rw-project-shelf-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:12px}.rw-project-shelf-heading h3{margin:0}
+ .rw-project-shelf-heading .rw-button{min-height:44px;font-size:12px;padding:7px 10px}
+ .rw-project-shelf-heading button[hidden]{display:none!important}
+ .rw-project-shelf .rw-project-file-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:10px;align-items:stretch}
+ .rw-project-shelf .rw-project-file-grid>.rw-list-item{display:flex;flex-direction:column;gap:9px;border:1px solid #b8dafa25;border-radius:15px;padding:12px;background:linear-gradient(152deg,#142638,#0e1b28);min-width:0}
+ .rw-project-shelf .rw-project-file-grid>.rw-list-item>a:last-child,.rw-project-shelf .rw-project-file-grid>.rw-list-item>.rw-actions{margin-top:auto}
+ .rw-project-shelf .rw-project-file-grid .rw-button{min-height:44px;font-size:12px;justify-content:center;text-align:center;white-space:normal;overflow-wrap:anywhere}
+ .rw-project-shelf .rw-project-file-grid .rw-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+ .rw-project-shelf .rw-project-file-grid .rw-actions>.rw-button{flex:1 1 110px}
+ .rw-project-shelf .rw-project-group-title{scroll-margin-top:12px}
+ .rw-project-thumbnail{width:100%;aspect-ratio:16/9;object-fit:contain;display:block;border-radius:10px;background:#08111b;border:1px solid #b8dafa16}
+ .rw-project-thumbnail[hidden]{display:none!important}
+ @media(max-width:520px){.rw-project-shelf{padding:10px!important}.rw-project-shelf .rw-project-file-grid{grid-template-columns:minmax(0,1fr)}}
+ `));
  const symbols={doc:'M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6',page:'M3 5h18v14H3zM3 9h18M7 13h5m-5 3h8',motion:'M5 3h14v18H5zM10 9l5 3-5 3z',asset:'M12 3l8 5v8l-8 5-8-5V8zM12 12l8-4M12 12L4 8m8 4v9',check:'M4 7h16v13H4zM8 7V4h8v3M9 13l2 2 4-4'};
  function cardHeader(card,kind,label,caption){
   const row=make(doc,'div','rw-project-file-head'),mark=make(doc,'span','rw-file-icon'),copy=make(doc,'span','rw-file-name');
@@ -22,7 +73,7 @@ export function mountProjectTerminalFiles({doc,make,linked,icon}){
   if(verified&&typeof r.reason==='string'&&r.reason.length>0&&r.reason.length<=800){const detail=make(doc,'details','rw-project-original');detail.append(make(doc,'summary','','Internal review details'),make(doc,'small','',r.reason));card.append(detail);}
  }
  function load(rows,website,python,social,checks,revision,portfolio,recovered,motionEdition){
-  list.replaceChildren();media.replaceChildren();progress.replaceChildren();toolsList.replaceChildren();box.hidden=true;media.hidden=mediaTitle.hidden=progress.hidden=progressTitle.hidden=true;
+  list.replaceChildren();media.replaceChildren();progress.replaceChildren();toolsList.replaceChildren();box.hidden=true;media.hidden=mediaTitle.hidden=progress.hidden=progressTitle.hidden=studioJump.hidden=progressJump.hidden=true;
   const states={ready:'Ready',queued:'Queued',executing:'Running',blocked:'Needs internal work',verified:'Verified',waiting_for_review:'Private draft ready'};
   if(Array.isArray(checks)&&checks.length<=4&&Number.isSafeInteger(revision))for(const c of checks){
    if(!c||!Object.hasOwn(states,c.state)||!Number.isSafeInteger(c.checked_at)||c.checked_at<1||
@@ -33,7 +84,7 @@ export function mountProjectTerminalFiles({doc,make,linked,icon}){
    card.style.minWidth='0';card.style.overflowWrap='anywhere';
    cardHeader(card,'check',c.objective,verified&&!digest?'Still being verified':states[c.state]);
    card.append(make(doc,'span','',verified&&!digest?'Internal verification is pending.':c.next_action));
-   progress.append(card);progress.hidden=progressTitle.hidden=false;box.hidden=false;
+   progress.append(card);progress.hidden=progressTitle.hidden=progressJump.hidden=false;box.hidden=false;
   }
   if(website&&['gc-biz-client-website-copy-v1','gc-biz-client-website-copy-schema-v1'].includes(website.job_id)&&/^[a-f0-9]{64}$/.test(website.sha256||'')&&website.href==='/api/hud/projects/website-preview/a8c81b20-2dd6-4cf6-a839-881339d22901/'+website.job_id+'/'+website.sha256){
    const card=make(doc,'div','rw-list-item'),link=linked(doc,'Open website preview',website.href,'rw-button');link.target='_blank';link.rel='noopener noreferrer';cardHeader(card,'page','ROVOR website draft','Private preview');appendReview(card,website);card.append(link);list.append(card);box.hidden=false;
@@ -59,7 +110,7 @@ export function mountProjectTerminalFiles({doc,make,linked,icon}){
   }
   if(Array.isArray(python)&&python.length<=12)for(const r of python){
    if(!r||!['csv','html','svg'].includes(r.artifact_type)||!/^[a-f0-9]{32}$/.test(r.id||'')||!/^[a-f0-9]{64}$/.test(r.artifact_sha256||'')||r.href!=='/api/hud/tools/python-file/'+r.id+'/'+r.artifact_sha256||!Number.isSafeInteger(r.bytes)||r.bytes<1||r.bytes>22000)continue;
-   const card=make(doc,'div','rw-list-item'),link=linked(doc,'Download editable '+r.artifact_type.toUpperCase(),r.href,'rw-button');link.download='';link.rel='noreferrer';cardHeader(card,r.artifact_type==='html'?'page':r.artifact_type==='svg'?'asset':'doc',typeof r.title==='string'&&r.title.trim()&&r.title.length<=180?r.title:r.artifact_type==='html'?'Private page draft':'Editable '+r.artifact_type.toUpperCase()+' file','Ready to edit');
+   const card=make(doc,'div','rw-list-item'),link=linked(doc,'Download editable '+r.artifact_type.toUpperCase(),r.href,'rw-button');link.download='';link.rel='noreferrer';cardHeader(card,r.artifact_type==='html'?'page':r.artifact_type==='svg'?'asset':'doc',typeof r.title==='string'&&r.title.trim()&&r.title.length<=180?projectFileTitle(r.title):r.artifact_type==='html'?'Private page draft':'Editable '+r.artifact_type.toUpperCase()+' file','Ready to edit');
    if(r.artifact_type==='html'){const preview=linked(doc,'Open private preview',r.href.replace('/python-file/','/python-preview/'),'rw-button');preview.target='_blank';preview.rel='noopener noreferrer';card.append(preview);}
    card.append(link);list.append(card);box.hidden=false;
   }
@@ -137,7 +188,10 @@ export function mountProjectTerminalFiles({doc,make,linked,icon}){
    actions.append(preview,download);
    const archive=make(doc,'details','rw-project-original');archive.append(make(doc,'summary','','Original source archive'),receipt);receipt.textContent='Download original archive';
    cardHeader(card,motion?'motion':'asset',(r.operation==='blender_studio_scene'&&({product_pedestal:'Editable Blender product pedestal',editorial_tunnel:'Editable Blender editorial tunnel',product_composite_handoff:'Blender-to-2D compositing handoff',product_motion:'Original Blender product motion clip'})[r.profile])||names[r.operation],motion?'Ready to play':'Editable source and preview');
-   card.append(actions,archive);media.append(card);media.hidden=mediaTitle.hidden=false;box.hidden=false;
+   if(motion||r.operation==='blender_studio_scene'){
+    const photo=make(doc,'img','rw-project-thumbnail');photo.alt='';photo.loading='lazy';photo.decoding='async';photo.onerror=()=>{photo.hidden=true;};photo.src=r.preview+(motion?'?poster=1':'');card.append(photo);
+   }
+   card.append(actions,archive);media.append(card);media.hidden=mediaTitle.hidden=studioJump.hidden=false;box.hidden=false;
   }
  }
  return {box,load,clear:()=>load([])};
