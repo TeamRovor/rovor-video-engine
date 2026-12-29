@@ -11,6 +11,7 @@ import {advanceBusinessQuality} from './business-quality.mjs';
 import {queueNextBusinessProject} from './business-next.mjs';
 import {terminalPreviewFile,terminalPackageFile} from './terminal-preview.mjs';
 import {projectWebsitePreview} from './project-website-preview.mjs';
+import {motionEditionFile} from './project-portfolio-preview.mjs';
 import {requestBusinessWork,maintainBusinessLanes} from './business-autonomy.mjs';
 import {queueWebsiteCopyRepair} from './website-copy-repair.mjs';
 import {queueBusinessResearchNext} from './business-research-next.mjs';
@@ -1957,9 +1958,10 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
       if(request.method!=='GET'||url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev')return response(405,{error:'native_project_website_preview_only'});
       const match=/^\/api\/hud\/projects\/website-preview\/([a-f0-9-]{36})\/([a-z0-9-]{1,150})\/([a-f0-9]{64})$/.exec(url.pathname);
       if(!match)return response(400,{error:'invalid_website_preview_reference'});
-      const download=url.search==='?download=1'&&match[2]==='gc-objective-2e6f5d222b6f0a7eb91a7dbb5f8b2a96d81c54d9';
+      const edition=/^motion-edition-[a-f0-9]{32}$/.test(match[2]);
+      const download=url.search==='?download=1'&&(edition||match[2]==='gc-objective-2e6f5d222b6f0a7eb91a7dbb5f8b2a96d81c54d9');
       if(url.search&&!download)return response(405,{error:'native_project_website_preview_only'});
-      const result=await projectWebsitePreview(env.DB,match[1],match[2],match[3],now,download);return result instanceof Response?result:response(result.status,result.body);
+      const result=edition?await motionEditionFile(env.DB,match[1],match[2],match[3],download):await projectWebsitePreview(env.DB,match[1],match[2],match[3],now,download);return result instanceof Response?result:response(result.status,result.body);
     }
     if(url.pathname==='/api/hud/projects'){
       if(request.method==='GET'){

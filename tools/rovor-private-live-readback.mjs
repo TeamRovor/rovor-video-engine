@@ -41,13 +41,13 @@ export function verifyProjectPacket(bytes,detail){
   const size=bytes.readUInt32LE(off+18),n=bytes.readUInt16LE(off+26),extra=bytes.readUInt16LE(off+28),start=off+30+n+extra;
   if(size!==bytes.readUInt32LE(off+22)||n<1||n>200||extra!==0||start+size>bytes.length)return fail();
   const name=bytes.subarray(off+30,off+30+n).toString('utf8');
-  if(!/^(?:README\.txt|MANIFEST\.json|PROJECT-BRIEF\.txt|website\/(?:social-content|services|services-repaired)\.html|client\/(?:quote-and-asset-intake\.xlsx|delivery-and-acceptance\.md)|employee\/[a-z0-9-]{1,150}\.txt|terminal\/[a-f0-9]{32}\.zip|python\/[a-f0-9]{32}\.(?:csv|html|svg)|recovered\/[a-f0-9]{32}\.csv)$/.test(name)||members.has(name))return fail();
+  if(!/^(?:README\.txt|MANIFEST\.json|PROJECT-BRIEF\.txt|website\/(?:social-content|services|services-repaired)\.html|client\/(?:quote-and-asset-intake\.xlsx|delivery-and-acceptance\.md)|employee\/[a-z0-9-]{1,150}\.txt|terminal\/[a-f0-9]{32}\.zip|python\/[a-f0-9]{32}\.(?:csv|html|svg)|recovered\/[a-f0-9]{32}\.csv|portfolio\/motion-edition-[a-f0-9]{32}\.html)$/.test(name)||members.has(name))return fail();
   members.set(name,bytes.subarray(start,start+size));off=start+size;
  }
  if(off+4>bytes.length||bytes.readUInt32LE(off)!==0x02014b50||!members.has('README.txt')||!members.has('PROJECT-BRIEF.txt')||!members.has('MANIFEST.json'))return fail();
  let manifest;try{manifest=JSON.parse(members.get('MANIFEST.json').toString('utf8'));}catch{return fail();}
  if(manifest?.schema!=='rovor.private_delivery_packet.v1'||manifest.private!==true||manifest.owner_document_access!==false||manifest.project_id!==detail.project.id||manifest.revision!==detail.project.revision||!Array.isArray(manifest.entries)||manifest.entries.length!==members.size-2)return fail();
- const seen=new Set();let employees=0,terminals=0,python=0,recovered=0,inquiryKit=null,landingPage=false,servicesPage=false,socialPage=false,handoff=false,quoteWorkbook=false,websiteCopyReference=false;const objectiveDeliverables=[];
+ const seen=new Set();let employees=0,terminals=0,python=0,recovered=0,motionPortfolios=0,inquiryKit=null,landingPage=false,servicesPage=false,socialPage=false,handoff=false,quoteWorkbook=false,websiteCopyReference=false;const objectiveDeliverables=[];
  for(const entry of manifest.entries){
   const b=members.get(entry.path);if(!b||seen.has(entry.path)||entry.bytes!==b.length||createHash('sha256').update(b).digest('hex')!==entry.sha256)return fail();seen.add(entry.path);
   if(entry.kind==='owner_project_brief'){if(entry.path!=='PROJECT-BRIEF.txt'||entry.revision!==detail.project.revision)return fail();}
@@ -64,6 +64,9 @@ export function verifyProjectPacket(bytes,detail){
   }else if(entry.kind==='project_recovered_template'){
    const recipe=recoveredTemplate(entry.task_id);
    if(!recipe||entry.recipe_version!==recipe.recipe_version||entry.inference_used!==false||entry.path!=='recovered/'+entry.recovery_id+'.csv'||entry.artifact_sha256!==entry.sha256||!b.equals(Buffer.from(recipe.text))||!detail.recovered_files?.some(t=>t.id===entry.recovery_id&&t.sha256===entry.sha256&&t.bytes===entry.bytes&&t.task_id===entry.task_id&&t.recipe_version===entry.recipe_version))return fail();recovered++;
+  }else if(entry.kind==='project_motion_portfolio'){
+   const m=detail.motion_portfolio;
+   if(!m||entry.edition_id!==m.id||entry.path!=='portfolio/'+m.id+'.html'||entry.artifact_sha256!==entry.sha256||entry.sha256!==m.sha256||entry.bytes!==m.bytes||entry.copy_sha256!==m.copy_sha256||entry.review_sha256!==m.review_sha256||JSON.stringify(entry.source_refs)!==JSON.stringify(m.source_refs)||entry.inference_used!==false||m.inference_used!==false)return fail();motionPortfolios++;
   }else if(entry.kind==='rendered_employee_website'){
    const expected=new Map([[SOCIAL_CONTENT_COPY_JOB,'website/social-content.html'],[WEBSITE_PREVIEW_JOB,'website/services.html'],[WEBSITE_PREVIEW_REPAIR_JOB,'website/services-repaired.html']]);
    const sourcePath='employee/'+entry.job_id+'.txt',source=members.get(sourcePath);
@@ -91,8 +94,8 @@ export function verifyProjectPacket(bytes,detail){
    quoteWorkbook=true;
   }else return fail();
  }
- if(employees>13||terminals>8||python>12||recovered>8||manifest.verified_employee_results!==employees||(manifest.verified_python_files??0)!==python||(manifest.verified_recovered_files??0)!==recovered||employees+python+recovered<1)return fail();
- return {verified:true,employee_files:employees,terminal_files:terminals,...(python?{python_files:python}:{}),...(recovered?{recovered_files:recovered}:{}),...(inquiryKit?{inquiry_kit:inquiryKit}:{}),...(landingPage?{landing_page_verified:true}:{}),...(servicesPage?{services_page_verified:true}:{}),...(socialPage?{social_content_page_verified:true}:{}),...(handoff?{client_handoff_verified:true}:{}),...(quoteWorkbook?{client_quote_workbook_verified:true}:{}),...(objectiveDeliverables.length?{objective_deliverables:objectiveDeliverables}:{}),...(websiteCopyReference?{website_copy_reference_verified:true}:{}),bytes:bytes.length};
+ if(employees>13||terminals>8||python>12||recovered>8||motionPortfolios>1||(manifest.verified_motion_portfolios??0)!==motionPortfolios||manifest.verified_employee_results!==employees||(manifest.verified_python_files??0)!==python||(manifest.verified_recovered_files??0)!==recovered||employees+python+recovered<1)return fail();
+ return {verified:true,employee_files:employees,terminal_files:terminals,...(python?{python_files:python}:{}),...(recovered?{recovered_files:recovered}:{}),...(motionPortfolios?{motion_portfolio_verified:true}:{}),...(inquiryKit?{inquiry_kit:inquiryKit}:{}),...(landingPage?{landing_page_verified:true}:{}),...(servicesPage?{services_page_verified:true}:{}),...(socialPage?{social_content_page_verified:true}:{}),...(handoff?{client_handoff_verified:true}:{}),...(quoteWorkbook?{client_quote_workbook_verified:true}:{}),...(objectiveDeliverables.length?{objective_deliverables:objectiveDeliverables}:{}),...(websiteCopyReference?{website_copy_reference_verified:true}:{}),bytes:bytes.length};
 }
 
 class PrivateReadFailure extends Error {

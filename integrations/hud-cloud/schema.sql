@@ -1582,3 +1582,18 @@ CREATE TRIGGER IF NOT EXISTS hud_objective_dependency_immutable BEFORE UPDATE ON
 CREATE TRIGGER IF NOT EXISTS hud_objective_dependency_retain BEFORE DELETE ON hud_project_objective_dependency_receipts BEGIN SELECT RAISE(ABORT,'objective_dependency_immutable'); END;
 CREATE TRIGGER IF NOT EXISTS hud_recovered_template_immutable BEFORE UPDATE ON hud_project_recovered_templates BEGIN SELECT RAISE(ABORT,'recovered_template_immutable'); END;
 CREATE TRIGGER IF NOT EXISTS hud_recovered_template_retain BEFORE DELETE ON hud_project_recovered_templates BEGIN SELECT RAISE(ABORT,'recovered_template_immutable'); END;
+
+-- The offline motion edition preserves the original still-only portfolio and
+-- uses five exact archived sources and an independently reviewed copy receipt.
+CREATE TABLE IF NOT EXISTS hud_project_motion_portfolio_editions (
+ id TEXT PRIMARY KEY CHECK(length(id)=47 AND substr(id,1,15)='motion-edition-' AND substr(id,16) NOT GLOB '*[^a-f0-9]*'),
+ project_id TEXT NOT NULL,project_revision INTEGER NOT NULL,creative_revision INTEGER NOT NULL,series_approved_at INTEGER NOT NULL,
+ recipe_version TEXT NOT NULL UNIQUE,source_commit TEXT NOT NULL CHECK(length(source_commit)=40),
+ copy_sha256 TEXT NOT NULL CHECK(length(copy_sha256)=64),reviewer_id TEXT NOT NULL REFERENCES hud_cloud_workforce_jobs(id),review_sha256 TEXT NOT NULL CHECK(length(review_sha256)=64),
+ source_refs TEXT NOT NULL CHECK(json_valid(source_refs) AND json_type(source_refs)='array' AND json_array_length(source_refs)=5 AND length(source_refs)<=1500),
+ title TEXT NOT NULL CHECK(length(title) BETWEEN 1 AND 180),html TEXT NOT NULL,sha256 TEXT NOT NULL CHECK(length(sha256)=64),
+ bytes INTEGER NOT NULL CHECK(bytes BETWEEN 1000 AND 6291456),saved_at INTEGER NOT NULL,
+ FOREIGN KEY(project_id,project_revision) REFERENCES hud_project_revisions(id,revision)
+);
+CREATE TRIGGER IF NOT EXISTS hud_motion_edition_immutable BEFORE UPDATE ON hud_project_motion_portfolio_editions BEGIN SELECT RAISE(ABORT,'motion_edition_immutable'); END;
+CREATE TRIGGER IF NOT EXISTS hud_motion_edition_retain BEFORE DELETE ON hud_project_motion_portfolio_editions BEGIN SELECT RAISE(ABORT,'motion_edition_immutable'); END;

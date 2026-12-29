@@ -13,7 +13,7 @@ export function mountProjectTerminalFiles({doc,make,linked}){
   card.append(make(doc,'small','',label));
   if(verified&&typeof r.reason==='string'&&r.reason.length>0&&r.reason.length<=800)card.append(make(doc,'small','',r.reason));
  }
- function load(rows,website,python,social,checks,revision,portfolio,recovered){
+ function load(rows,website,python,social,checks,revision,portfolio,recovered,motionEdition){
   list.replaceChildren();box.hidden=true;
   const states={ready:'Ready',queued:'Queued',executing:'Running',blocked:'Blocked',verified:'File verified',waiting_for_review:'Awaiting owner review'};
   if(Array.isArray(checks)&&checks.length<=4&&Number.isSafeInteger(revision))for(const c of checks){
@@ -39,6 +39,11 @@ export function mountProjectTerminalFiles({doc,make,linked}){
    const card=make(doc,'div','rw-list-item'),actions=make(doc,'div','rw-actions'),preview=linked(doc,'Open service page',social.href,'rw-button'),download=linked(doc,'Download editable HTML',social.href,'rw-button');
    preview.target='_blank';preview.rel='noopener noreferrer';download.rel='noreferrer';download.download='rovor-social-content.html';
    actions.append(preview,download);card.append(make(doc,'strong','','Social & content service page'),make(doc,'small','','Private HTML · verified employee copy'));appendReview(card,social);card.append(actions);list.append(card);box.hidden=false;
+  }
+  if(/^motion-edition-[a-f0-9]{32}$/.test(motionEdition?.id||'')&&/^[a-f0-9]{64}$/.test(motionEdition.sha256||'')&&motionEdition.href==='/api/hud/projects/website-preview/a8c81b20-2dd6-4cf6-a839-881339d22901/'+motionEdition.id+'/'+motionEdition.sha256&&Number.isSafeInteger(motionEdition.bytes)&&motionEdition.bytes>=1000&&motionEdition.bytes<=6291456){
+   const card=make(doc,'div','rw-list-item'),actions=make(doc,'div','rw-actions'),preview=linked(doc,'Open playable portfolio',motionEdition.href,'rw-button'),download=linked(doc,'Download offline HTML',motionEdition.href+'?download=1','rw-button');
+   preview.target='_blank';preview.rel='noopener noreferrer';download.rel='noreferrer';download.download='rovor-studio-motion-portfolio.html';
+   card.append(make(doc,'strong','','ROVOR motion portfolio · original studio edition'),make(doc,'small','','Verified private presentation · four stills and playable product motion'),actions);actions.append(preview,download);list.append(card);box.hidden=false;
   }
   if(portfolio?.job_id==='gc-objective-2e6f5d222b6f0a7eb91a7dbb5f8b2a96d81c54d9'&&/^[a-f0-9]{64}$/.test(portfolio.sha256||'')&&portfolio.href==='/api/hud/projects/website-preview/a8c81b20-2dd6-4cf6-a839-881339d22901/'+portfolio.job_id+'/'+portfolio.sha256){
    const card=make(doc,'div','rw-list-item'),actions=make(doc,'div','rw-actions'),preview=linked(doc,'Open portfolio preview',portfolio.href,'rw-button'),download=linked(doc,'Download editable HTML',portfolio.href+'?download=1','rw-button');
@@ -125,7 +130,7 @@ export function mountProjectTerminalFiles({doc,make,linked}){
    const card=make(doc,'div','rw-list-item'),actions=make(doc,'div','rw-actions');
    const preview=linked(doc,'Open preview',r.preview,'rw-button'),download=linked(doc,'Download files (ZIP)',r.href.replace('/terminal-file/','/terminal-package/'),'rw-button'),receipt=linked(doc,'Original receipt ZIP',r.href,'rw-button');
    preview.target='_blank';preview.rel='noopener noreferrer';download.rel=receipt.rel='noreferrer';download.download=receipt.download='';
-   actions.append(preview,download,receipt);card.append(make(doc,'strong','',(r.operation==='blender_studio_scene'&&({product_pedestal:'Editable Blender product pedestal',editorial_tunnel:'Editable Blender editorial tunnel',product_composite_handoff:'Blender-to-2D compositing handoff',product_motion:'Original Blender product motion clip'})[r.profile])||names[r.operation]),make(doc,'small','',Math.ceil(r.bytes/1024)+' KB · private verified archive'),actions);list.append(card);box.hidden=false;
+   bindMotionPreview(preview,r.profile==='product_motion'?'Original Blender product motion clip':r.operation==='brand_motion_clip'?'ROVOR brand motion clip':null);actions.append(preview,download,receipt);card.append(make(doc,'strong','',(r.operation==='blender_studio_scene'&&({product_pedestal:'Editable Blender product pedestal',editorial_tunnel:'Editable Blender editorial tunnel',product_composite_handoff:'Blender-to-2D compositing handoff',product_motion:'Original Blender product motion clip'})[r.profile])||names[r.operation]),make(doc,'small','',Math.ceil(r.bytes/1024)+' KB · private verified archive'),actions);list.append(card);box.hidden=false;
   }
  }
  return {box,load,clear:()=>load([])};
@@ -135,3 +140,32 @@ export function projectZipIntent(text){
     const m=/^(?:please |(?:can|could|would) you )*(?:export|package|download|zip|prepare|build|create|make) (?:me )?(?:(?:a|the|our|my) )?(?:private )?(?:rovor (?:digital )?)?(website|client delivery(?: operations)?) (?:project (?:as (?:a )?)?|delivery )?(?:zip(?: file)?|packet|bundle)(?: please)?[.!?]?$/i.exec(text.trim().replace(/\s+/g,' '));
     return m?(/^website$/i.test(m[1])?'website':'client'):null;
   }
+
+ // Verified same-origin video playback stays inside the employee workspace.
+ const motionTitles=new Set(['Original Blender product motion clip','ROVOR brand motion clip']);
+ export function bindMotionPreview(link,title){
+  if(!motionTitles.has(title))return;
+  const href=link.getAttribute('href');
+  if(!/^\/api\/hud\/tools\/terminal-preview\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(href||''))return;
+  link.textContent='Play video';link.removeAttribute('target');link.classList.add('rw-video-play');
+  link.addEventListener('click',event=>{
+   if(event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
+   const doc=link.ownerDocument;const dialog=doc.createElement('dialog');
+   if(typeof dialog.showModal!=='function')return;
+   event.preventDefault();
+   const previous=doc.querySelector('dialog.rw-motion-dialog');if(previous?.open)previous.close();
+   dialog.className='rw-motion-dialog';dialog.setAttribute('aria-label',title);
+   const header=doc.createElement('header'),copy=doc.createElement('div'),eyebrow=doc.createElement('small'),heading=doc.createElement('h2'),close=doc.createElement('button');
+   eyebrow.textContent='ROVOR STUDIO · VIDEO';heading.textContent=title;copy.append(eyebrow,heading);
+   close.type='button';close.className='rw-motion-close';close.textContent='×';close.setAttribute('aria-label','Close video');close.onclick=()=>dialog.close();header.append(copy,close);
+   const video=doc.createElement('video');video.controls=true;video.playsInline=true;video.preload='metadata';video.src=href;video.setAttribute('aria-label',title);
+   const footer=doc.createElement('footer'),status=doc.createElement('span'),save=doc.createElement('a');status.textContent='Original • MP4 • Silent';status.setAttribute('role','status');
+   save.textContent='Download MP4';save.href=href;save.download=title==='ROVOR brand motion clip'?'rovor-brand-motion-silent.mp4':'rovor-product-motion-silent.mp4';save.className='rw-motion-save';footer.append(status,save);
+   video.addEventListener('error',()=>{status.textContent='Playback unavailable. Try downloading the original.'});
+   const style=doc.createElement('style');style.textContent=motionViewerCSS;dialog.append(style,header,video,footer);doc.body.append(dialog);
+   dialog.addEventListener('close',()=>{video.pause();video.removeAttribute('src');video.load();dialog.remove();if(link.isConnected)link.focus({preventScroll:true});},{once:true});
+   try{dialog.showModal();video.play().catch(()=>{});}catch{dialog.remove();doc.defaultView.location.assign(href);}
+  });
+ }
+
+const motionViewerCSS="\n/* Native, private media viewer: one calm full-width player, no new tab. */\n.rw-motion-dialog{box-sizing:border-box;color:#ecf5fc;background:#111b28;border:1px solid #3b5369;border-radius:24px;padding:clamp(14px,3vw,24px);width:min(620px,calc(100% - 24px));max-height:calc(100dvh - 24px);overflow:auto;box-shadow:0 24px 85px #0009;font:15px/1.45 system-ui,sans-serif}\n.rw-motion-dialog::backdrop{background:#040b16d9;backdrop-filter:blur(7px)}\n.rw-motion-dialog header,.rw-motion-dialog footer{display:flex;align-items:center;justify-content:space-between;gap:12px}\n.rw-motion-dialog header{margin-bottom:16px}.rw-motion-dialog header div{min-width:0}\n.rw-motion-dialog small{display:block;color:#8bbbd1;font-size:10px;font-weight:700;letter-spacing:.16em}\n.rw-motion-dialog h2{margin:4px 0 0;font-size:clamp(17px,4vw,21px);line-height:1.25;letter-spacing:-.025em}\n.rw-motion-close{flex:none;width:44px;height:44px;border:1px solid #3b5268;background:#233347;color:#fff;border-radius:50%;font:26px/1 system-ui;cursor:pointer}\n.rw-motion-dialog video{display:block;width:100%;max-height:min(58dvh,520px);aspect-ratio:1;object-fit:contain;background:#05090f;border-radius:15px}\n.rw-motion-dialog footer{margin-top:16px;flex-wrap:wrap;color:#a4becf;font-size:12px}\n.rw-motion-save{display:inline-flex;align-items:center;min-height:44px;padding:0 15px;border:1px solid #42667d;border-radius:12px;background:#204058;color:#f5fbff;font-weight:650;font-size:14px;text-decoration:none}\n.rw-motion-save:focus-visible,.rw-motion-close:focus-visible{outline:2px solid #9de4ff;outline-offset:3px}\n@media(prefers-reduced-motion:reduce){.rw-motion-dialog::backdrop{backdrop-filter:none}}\n";
