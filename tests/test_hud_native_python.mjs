@@ -1121,16 +1121,17 @@ for(const outcome of ['accepted','rejected_correction','accepted_correction'])te
  };
  assert.equal((await maintainObjectiveWork(s.env,NOW,24,s.send)).queued,true);
  const root=s.db.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE task_id=?').get(s.packet.id);
- await complete(root,NOW+1,route,visual('#192c40'));
- assert.equal((await maintainObjectiveWork(s.env,NOW+6,24,s.send)).state,'already_attempted','no unreviewed source can discover a visual study');
- await accept(root,NOW+7,cf);
- assert.equal((await maintainObjectiveWork(s.env,NOW+11,24,s.send)).queued,true);
- const consumed=s.db.prepare('SELECT j.id FROM hud_walter_continuations w JOIN hud_cloud_workforce_jobs j ON j.id=w.job_id WHERE w.anchor_job_id=?').get(root.id);assert(consumed);
- s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed',error_code='stopped_before_claim',finished_at=? WHERE id=?").run(NOW+12,consumed.id);
- assert.equal((await maintainObjectiveWork(s.env,NOW+13,24,s.send)).queued,true);
+ const rootAt=Math.max(NOW+1,root.created_at+1);
+ await complete(root,rootAt,route,visual('#192c40'));
+ assert.equal((await maintainObjectiveWork(s.env,rootAt+5,24,s.send)).state,'already_attempted','no unreviewed source can discover a visual study');
+ await accept(root,rootAt+6,cf);
+ assert.equal((await maintainObjectiveWork(s.env,rootAt+10,24,s.send)).queued,true);
+ const consumed=s.db.prepare('SELECT j.id,j.created_at FROM hud_walter_continuations w JOIN hud_cloud_workforce_jobs j ON j.id=w.job_id WHERE w.anchor_job_id=?').get(root.id);assert(consumed);
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed',error_code='stopped_before_claim',finished_at=? WHERE id=?").run(consumed.created_at+1,consumed.id);
+ assert.equal((await maintainObjectiveWork(s.env,consumed.created_at+2,24,s.send)).queued,true);
  const a=s.db.prepare('SELECT v.*,j.title,j.prompt FROM hud_project_visual_studies v JOIN hud_cloud_workforce_jobs j ON j.id=v.job_id').get();assert(a);assert.equal(a.source_job_id,root.id);assert.match(a.title,/Original editorial artwork/);assert.doesNotMatch(a.prompt,/Private project goal|Private next action/);
- assert.equal((await s.env.DB.prepare('SELECT 1 ok WHERE '+objectiveAdmissionSql("'"+a.job_id+"'",NOW+14,HEAD)).first()).ok,1);
- const selected=await selectPreflightJob(s.env.DB,{active:0},NOW+14,()=>true,24,[cf],48,true,true,true,true,HEAD);assert.equal(selected.next.id,a.job_id);
+ assert.equal((await s.env.DB.prepare('SELECT 1 ok WHERE '+objectiveAdmissionSql("'"+a.job_id+"'",a.queued_at+1,HEAD)).first()).ok,1);
+ const selected=await selectPreflightJob(s.env.DB,{active:0},a.queued_at+1,()=>true,24,[cf],48,true,true,true,true,HEAD);assert.equal(selected.next.id,a.job_id);
  const study=s.db.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE id=?').get(a.job_id);
  // Actual admission timestamps include elapsed validation work. Use the
  // recorded queue instant as the fixture's clock rather than assuming it
