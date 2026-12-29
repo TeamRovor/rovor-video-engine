@@ -29,8 +29,11 @@ test('standalone app is scoped to employees, using existing brand icons and exac
  }
  assert.match(html,/sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-popups allow-popups-to-escape-sandbox"/);
  assert.match(html,/header\{display:var\(--employee-header-display,flex\)/);
+ assert.match(html,/@media\s*\(display-mode:standalone\)\{body>header\{display:none\}\}/);
+ assert.match(html,/@media\(max-width:880px\)\{body>header\{display:none\}/);
+ assert.match(html,/<a href="\/">Customer site<\/a>/);
 });
-test('keyboard opening reclaims entrance header; closing and desktop restore it',()=>{
+test('viewport bridge reports keyboard state without changing authentication or frame permissions',()=>{
  const props=new Map(),events={},vvEvents={},messages=[];
  let raf=null,mobile=true;
  const frame={contentWindow:{postMessage:(body,origin)=>messages.push({body,origin})},addEventListener(){}};

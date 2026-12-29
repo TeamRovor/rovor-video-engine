@@ -2271,71 +2271,94 @@ html.private-workspace,html.private-workspace body{background:#040c18!important}
 }
 /* Conversation-first private shell */
 @scope (#rovor-workspace-host .rw.rd-desktop) {
- .ask-crown{display:grid;place-items:center;width:100%;isolation:isolate;position:relative;height:clamp(95px,14dvh,152px)}
- .ask-crown svg{position:absolute;width:116%;height:100%;fill:none;stroke:#85adff;stroke-width:.68;mask-image:linear-gradient(90deg,transparent,#fff 22%,#fff 78%,transparent)}
- .ask-insignia{position:relative;width:68px;height:68px;display:grid;place-items:center;border-radius:50%;background:#0e1423;box-shadow:0 0 24px 11px #0b1224,0 0 48px 8px #5879d25c,inset 0 0 1px 1px #b5d3ff4d}
- .ask-insignia:after{content:"";background:var(--rd-logo) center/contain no-repeat;width:42px;height:34px}
+ .ask-crown{display:grid;place-items:center;width:100%;isolation:isolate;position:relative;height:clamp(66px,10dvh,100px)}
+ .ask-crown svg{position:absolute;width:116%;height:100%;fill:none;stroke:#83b7f0;stroke-width:.55;opacity:.55;mask-image:linear-gradient(90deg,transparent,#fff 22%,#fff 78%,transparent)}
+ .ask-insignia{position:relative;width:58px;height:58px;display:grid;place-items:center;border-radius:50%;background:#0e1423;box-shadow:0 0 30px #65a6ed29,inset 0 0 0 1px #c8e2ff30}
+ .ask-insignia:after{content:"";background:var(--rd-logo) center/contain no-repeat;width:36px;height:30px}
 }
-#rovor-workspace-host .rw.rd-desktop[data-rw-view]{--studio:#accbff;--edge:#ffffff15;--paper:#141517;--ice:#a8caff;background:#090a0d!important;font-family:-apple-system,BlinkMacSystemFont,"Inter","Segoe UI",system-ui,sans-serif}
-#rovor-workspace-host .rw.rd-desktop[data-rw-view] :is(.rw-main,.rw-content,.rw-toolbar,.rw-sidebar,#rvc .rvc-main,#rvc .rvc-main>header,#rvc .rvc-main>footer,#rvc-log){background:#090a0d!important;border-color:transparent!important}
-#rovor-workspace-host .rw.rd-desktop[data-rw-view] .rw-nav{background:#111216fa!important;border-color:var(--edge)!important;box-shadow:none!important}
-#rovor-workspace-host .rw.rd-desktop[data-rw-view] .rw-nav-button.selected{background:#ffffff10!important;border-color:transparent!important;color:#fff!important;box-shadow:none!important}
-#rovor-workspace-host .rw.rd-desktop[data-rw-view] .rw-nav-button.selected svg{color:var(--studio)!important}
-#rovor-workspace-host .rw.rd-desktop[data-rw-view] :is(.rw-card:not(.rw-command),.rw-launch,.rw-role-button,.rw-attention,.desk-switch,[data-provider-state]){background:var(--paper)!important;border:1px solid var(--edge)!important;border-radius:20px!important;box-shadow:none!important}
-#rovor-workspace-host .rw.rd-desktop[data-rw-view] :is(.rw-job-row,.rw-file-row){background:transparent!important;border:0!important;border-top:1px solid var(--edge)!important;border-radius:0!important;padding-block:15px!important}
-#rovor-workspace-host .rw.rd-desktop[data-rw-view] :is(.rw-quick,.rd-jump,.rw-button:not(.rw-stop,.rw-primary,.rw-danger),.rw-find,.desk-switch [aria-pressed=true]){background:#202228!important;color:#e5e9f0!important;border-color:#ffffff09!important;box-shadow:none!important}
-#rovor-workspace-host .rw.rd-desktop[data-rw-view] .rw-heading h1{display:flex;align-items:center;gap:13px;font-size:clamp(27px,4vw,40px);letter-spacing:-.055em}
-#rovor-workspace-host .rw.rd-desktop .studio-emblem{width:1em;height:1em;color:var(--studio);flex:none}
-#rovor-workspace-host .rw.rd-desktop.orbit-ui .rd-stage{border-radius:22px!important;background:radial-gradient(ellipse at 92% 30%,#35456a,transparent 57%),#151922!important;border:1px solid var(--edge)!important}
-#rovor-workspace-host .rw.rd-desktop.orbit-ui .orbit-visual{width:39%;top:0;right:-2%;filter:grayscale(.8);opacity:.67}
-#rovor-workspace-host .rw.rd-desktop.orbit-ui .rd-launch{background:none;gap:10px;align-items:start;padding:19px}
-#rovor-workspace-host .rw.rd-desktop.orbit-ui .studio-stamp{display:flex;gap:10px;align-items:center}
-#rovor-workspace-host .rw.rd-desktop.orbit-ui .studio-stamp :is(.orbit-date,.orbit-hours,.orbit-meridian,.orbit-time){font:550 11px/1.2 system-ui;letter-spacing:.03em;color:#c4cbdc;text-shadow:none;gap:3px}
-#rovor-workspace-host .rw.rd-desktop.orbit-ui .studio-greeting{font-size:clamp(30px,4vw,46px);font-weight:600;letter-spacing:-.055em;line-height:1.12;color:white}
-#rovor-workspace-host .rw.rd-desktop.orbit-ui .rd-launch .rd-ask{background:white!important;border-radius:28px!important;margin:4px 0 0;box-shadow:none}
-#rovor-workspace-host .rw.rd-desktop.orbit-ui .rd-launch .rd-ask svg{background:none!important}
-#rovor-workspace-host .rw.rd-desktop.orbit-ui .rd-pulse{background:#11131a!important}
-#rovor-workspace-host .rw.rd-desktop #rvc.rw-chat-focused .rvc-action-welcome{box-sizing:border-box;width:min(100%,500px)!important;text-align:center!important;display:block;position:relative;padding:0 4px 6px!important;margin:auto;isolation:isolate}
-#rovor-workspace-host .rw.rd-desktop #rvc.rw-chat-focused .rvc-action-welcome:before{display:none!important}
-#rovor-workspace-host .rw.rd-desktop #rvc.rw-chat-focused .rvc-action-welcome h2{font-size:clamp(24px,5vw,38px)!important;font-weight:560!important;line-height:1.15!important;letter-spacing:-.05em!important;text-align:center!important;margin:6px 0 22px!important}
-#rovor-workspace-host .rw.rd-desktop #rvc .ask-pills{display:flex;justify-content:center;gap:7px}
-#rovor-workspace-host .rw.rd-desktop :is(#rvc,.ask-home-files) :is(.ask-pill,.ask-command,.ask-file,.studio-download){cursor:pointer;min-height:45px;font:520 14px/1.3 system-ui;display:flex;align-items:center;justify-content:center;gap:7px;background:#191b21;color:#e4e7ef;border:1px solid #ffffff15;border-radius:24px;padding:8px 14px}
-#rovor-workspace-host .rw.rd-desktop :is(#rvc,.ask-home-files) :is(.ask-file,.ask-pill) svg{width:18px;height:18px;flex:none;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round}
-#rovor-workspace-host .rw.rd-desktop #rvc .ask-pill[aria-expanded=true],#rovor-workspace-host .rw.rd-desktop #rvc .studio-download{background:#eef1f9;color:#11141a}
-#rovor-workspace-host .rw.rd-desktop #rvc :is(.ask-palette,.ask-inbox):not([hidden]):not(:empty){margin:22px auto 0;width:min(100%,420px);display:grid;gap:6px}
-#rovor-workspace-host .rw.rd-desktop #rvc .ask-palette:not([hidden]){grid-template-columns:1fr 1fr}
-#rovor-workspace-host .rw.rd-desktop #rvc .ask-command{border-radius:14px;background:#14161b}
-#rovor-workspace-host .rw.rd-desktop :is(#rvc,.ask-home-files) .ask-file{background:transparent;border:0;border-radius:0;border-top:1px solid var(--edge);width:100%;padding:13px 5px;gap:12px;justify-content:start;text-align:left;min-width:0}
-#rovor-workspace-host .rw.rd-desktop :is(#rvc,.ask-home-files) .ask-file span{flex:1;min-width:0;display:grid;gap:4px}
-#rovor-workspace-host .rw.rd-desktop :is(#rvc,.ask-home-files) .ask-file :is(strong,small){display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#rovor-workspace-host .rw.rd-desktop :is(#rvc,.ask-home-files) .ask-file strong{font-weight:550}
-#rovor-workspace-host .rw.rd-desktop :is(#rvc,.ask-home-files) .ask-file :is(small,svg){color:#a2abbd}
-#rovor-workspace-host .rw.rd-desktop #rvc .studio-preview summary{padding:12px 0;cursor:pointer;color:var(--studio)}
-#rovor-workspace-host .rw.rd-desktop #rvc .studio-preview ol{padding-left:22px;line-height:1.6}
-#rovor-workspace-host .rw.rd-desktop #rvc.rw-chat-focused .rvc-main header :is(.rvc-quick-new,.rvc-mobile-menu){background:none!important;color:#eef1f8!important;border:none!important;box-shadow:none!important}
-#rovor-workspace-host .rw.rd-desktop #rvc.rw-chat-focused .rvc-mobile-menu{font-size:0!important}
-#rovor-workspace-host .rw.rd-desktop #rvc.rw-chat-focused .rvc-mobile-menu:after{content:"";display:block;margin:auto;width:22px;height:12px;background:linear-gradient(white,white) left top/100% 2px no-repeat,linear-gradient(white,white) left bottom/65% 2px no-repeat}
-#rovor-workspace-host .rw.rd-desktop #rvc.rw-chat-focused .rvc-main footer form{background:#1c1e24!important;border-color:#ffffff1f!important;box-shadow:0 8px 28px #0003!important;padding:7px!important}
-#rovor-workspace-host .rw.rd-desktop #rvc.rw-chat-focused .rvc-main footer form:focus-within{border-color:#9bbcff99!important}
-#rovor-workspace-host .rw.rd-desktop #rvc .rvc-user .rvc-message-body{background:#24262f!important;color:#f8f9ff!important}
+#rovor-workspace-host .rw.rd-desktop{&[data-rw-view]{--studio:#a6d6fc;--edge:#b7d2ee20;--paper:#151d28;--ice:#a6d6fc;background:#0b1018!important;font-family:-apple-system,BlinkMacSystemFont,"Inter","Segoe UI",system-ui,sans-serif}
+&[data-rw-view] :is(.rw-main,.rw-content,.rw-toolbar,.rw-sidebar,#rvc .rvc-main,#rvc .rvc-main>header,#rvc .rvc-main>footer,#rvc-log){background:#0b1018!important;border-color:transparent!important}
+&[data-rw-view] .rw-nav{background:#111923f5!important;border-color:var(--edge)!important;box-shadow:none!important}
+&[data-rw-view] .rw-nav-button.selected{background:#b3d8ff15!important;border-color:transparent!important;color:#fff!important;box-shadow:none!important}
+&[data-rw-view] .rw-nav-button.selected svg{color:var(--studio)!important}
+&[data-rw-view] :is(.rw-card:not(.rw-command),.rw-launch,.rw-role-button,.rw-attention,.desk-switch,[data-provider-state]){background:var(--paper)!important;border:1px solid var(--edge)!important;border-radius:16px!important;box-shadow:none!important}
+&[data-rw-view] :is(.rw-job-row,.rw-file-row){background:transparent!important;border:0!important;border-top:1px solid var(--edge)!important;border-radius:0!important;padding-block:15px!important}
+&[data-rw-view] :is(.rw-quick,.rd-jump,.rw-button:not(.rw-stop,.rw-primary,.rw-danger),.rw-find,.desk-switch [aria-pressed=true]){background:#1a2532!important;color:#e5e9f0!important;border-color:#ffffff09!important;box-shadow:none!important}
+&[data-rw-view] .rw-heading h1{display:flex;align-items:center;gap:13px;font-size:clamp(26px,4vw,36px);letter-spacing:-.055em}
+& .studio-emblem{width:1em;height:1em;color:var(--studio);flex:none}
+&.orbit-ui .rd-stage{border-radius:22px!important;background:radial-gradient(ellipse at 94% 18%,#254561 0%,transparent 60%),linear-gradient(145deg,#152435,#101923)!important;border:1px solid var(--edge)!important}
+&.orbit-ui .orbit-visual{width:39%;top:0;right:-2%;filter:saturate(.8);opacity:.5}
+&.orbit-ui .rd-launch{background:none;gap:10px;align-items:start;padding:18px}
+&.orbit-ui .studio-stamp{display:flex;gap:10px;align-items:center}
+&.orbit-ui .studio-stamp :is(.orbit-date,.orbit-hours,.orbit-meridian,.orbit-time){font:550 11px/1.2 system-ui;letter-spacing:.03em;color:#c4cbdc;text-shadow:none;gap:3px}
+&.orbit-ui .studio-greeting{font-size:clamp(28px,4vw,42px);font-weight:600;letter-spacing:-.055em;line-height:1.12;color:white}
+&.orbit-ui .rd-launch .rd-ask{background:#d6eaff!important;color:#11263b!important;border-radius:15px!important;margin:4px 0 0;box-shadow:none}
+&.orbit-ui .rd-launch .rd-ask svg{background:none!important}
+&.orbit-ui .rd-pulse{background:#0c1520a8!important}
+& #rvc.rw-chat-focused .rvc-action-welcome{box-sizing:border-box;width:min(100%,500px)!important;text-align:center!important;display:block;position:relative;padding:0 4px 6px!important;margin:auto;isolation:isolate}
+& #rvc.rw-chat-focused .rvc-action-welcome:before{display:none!important}
+& #rvc.rw-chat-focused .rvc-action-welcome h2{font-size:clamp(24px,5vw,34px)!important;font-weight:560!important;line-height:1.15!important;letter-spacing:-.05em!important;text-align:center!important;margin:6px 0 17px!important}
+& #rvc .ask-pills{display:flex;justify-content:center;gap:7px}
+& :is(#rvc,.ask-home-files) :is(.ask-pill,.ask-command,.ask-file,.studio-download){cursor:pointer;min-height:45px;font:520 14px/1.3 system-ui;display:flex;align-items:center;justify-content:center;gap:7px;background:#172330;color:#e4edf7;border:1px solid var(--edge);border-radius:13px;padding:8px 14px}
+& :is(#rvc,.ask-home-files) :is(.ask-file,.ask-pill) svg{width:18px;height:18px;flex:none;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round}
+& #rvc .ask-pill[aria-expanded=true],& #rvc .studio-download{background:#eef1f9;color:#11141a}
+& #rvc :is(.ask-palette,.ask-inbox):not([hidden]):not(:empty){margin:16px auto 0;width:min(100%,420px);display:grid;gap:6px}
+& #rvc .ask-palette:not([hidden]){grid-template-columns:1fr 1fr}
+& #rvc .ask-command{border-radius:14px;background:#141e29}
+& :is(#rvc,.ask-home-files) .ask-file{background:transparent;border:0;border-radius:0;border-top:1px solid var(--edge);width:100%;padding:13px 5px;gap:12px;justify-content:start;text-align:left;min-width:0}
+& :is(#rvc,.ask-home-files) .ask-file span{flex:1;min-width:0;display:grid;gap:4px}
+& :is(#rvc,.ask-home-files) .ask-file :is(strong,small){display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+& :is(#rvc,.ask-home-files) .ask-file strong{font-weight:560;white-space:normal;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-height:1.35}
+& :is(#rvc,.ask-home-files) .ask-file :is(small,svg){color:#a2abbd}
+& #rvc .studio-preview summary{padding:12px 0;cursor:pointer;color:var(--studio)}
+& #rvc .studio-preview ol{padding-left:22px;line-height:1.6}
+& #rvc.rw-chat-focused .rvc-main header :is(.rvc-quick-new,.rvc-mobile-menu){background:none!important;color:#eef1f8!important;border:none!important;box-shadow:none!important}
+& #rvc.rw-chat-focused .rvc-mobile-menu{font-size:0!important}
+& #rvc.rw-chat-focused .rvc-mobile-menu:after{content:"";display:block;margin:auto;width:22px;height:12px;background:linear-gradient(white,white) left top/100% 2px no-repeat,linear-gradient(white,white) left bottom/65% 2px no-repeat}
+& #rvc.rw-chat-focused .rvc-main footer form{background:#182431!important;border-color:var(--edge)!important;box-shadow:0 6px 22px #0003!important;padding:6px!important;border-radius:19px!important}
+& #rvc.rw-chat-focused .rvc-main footer form:focus-within{border-color:#9bbcff99!important}
+& #rvc .rvc-user .rvc-message-body{background:#20364a!important;color:#f8f9ff!important}}
 @media(max-width:375px){#rovor-workspace-host .rw.rd-desktop #rvc .ask-pill{font-size:13px;gap:5px;padding-inline:9px}}
 @media(max-height:540px){#rovor-workspace-host .rw.rd-desktop #rvc .ask-crown{display:none}}
 @media(prefers-reduced-motion:no-preference){
- #rovor-workspace-host .rw.rd-desktop :is(.ask-command,.ask-pill,.rw-quick,.rw-nav-button,.rd-ask){transition:transform 100ms ease,background-color 150ms ease}
- #rovor-workspace-host .rw.rd-desktop :is(.ask-command,.ask-pill,.rw-quick,.rw-nav-button,.rd-ask):active{transform:scale(.97)}
- #rovor-workspace-host .rw.rd-desktop[data-quiet=false] :is(.ask-palette,.rw-heading:has(.studio-emblem)){animation:ask-open .18s ease-out}
+#rovor-workspace-host .rw.rd-desktop{& :is(.ask-command,.ask-pill,.rw-quick,.rw-nav-button,.rd-ask){transition:transform 100ms ease,background-color 150ms ease}
+& :is(.ask-command,.ask-pill,.rw-quick,.rw-nav-button,.rd-ask):active{transform:scale(.97)}
+&[data-quiet=false] :is(.ask-palette,.rw-heading:has(.studio-emblem)){animation:ask-open .18s ease-out}}
  @keyframes ask-open{from{opacity:.4;transform:translateY(5px)}}
 }
 
-#rovor-workspace-host .rw.rd-desktop .ask-home-files:empty{display:none}
-#rovor-workspace-host .rw.rd-desktop .ask-home-files:not(:empty){order:4;min-width:0;grid-column:1;padding:10px}
-#rovor-workspace-host .rw.rd-desktop .ask-home-files:not(:empty):before{content:"Saved work";font-size:20px;display:block;font-weight:600;margin-bottom:10px}
-#rovor-workspace-host .rw.rd-desktop #rvc .ask-resume:not([hidden]):not(:empty){margin:16px auto 0;width:min(100%,420px);text-align:left}
-#rovor-workspace-host .rw.rd-desktop #rvc .ask-resume:not(:empty):before{content:"Recent conversations";display:block;font-size:12px;color:#9fa9bc;margin:0 4px 7px}
-#rovor-workspace-host .rw.rd-desktop #rvc .ask-resume strong{min-width:0;flex:1}
-#rovor-workspace-host .rw.rd-desktop #rvc .ask-inbox:not(:empty)+.ask-resume button:nth-child(2){display:none}
-#rovor-workspace-host .rw.rd-desktop #rvc .ask-inbox:not(:empty):before{content:"Saved work";text-align:left;font-size:12px;color:#9fa9bc;padding-left:4px}
-#rovor-workspace-host .rw.rd-desktop #rvc .rvc-action-welcome:has(.ask-resume:not(:empty)) .ask-crown{height:80px}
+#rovor-workspace-host .rw.rd-desktop{& .ask-home-files:empty{display:none}
+& .ask-home-files:not(:empty){order:4;min-width:0;grid-column:1;padding:12px 6px}
+& .ask-home-files:not(:empty):before{content:"Saved work";font-size:17px;display:block;font-weight:600;margin-bottom:10px}
+& #rvc .ask-resume:not([hidden]):not(:empty){margin:16px auto 0;width:min(100%,420px);text-align:left}
+& #rvc .ask-resume:not(:empty):before{content:"Recent conversations";display:block;font-size:12px;color:#9fa9bc;margin:0 4px 7px}
+& #rvc .ask-resume strong{min-width:0;flex:1}
+& #rvc .ask-inbox:not(:empty)+.ask-resume button:nth-child(2){display:none}
+& #rvc .ask-inbox:not(:empty):before{content:"Saved work";text-align:left;font-size:12px;color:#9fa9bc;padding-left:4px}
+& #rvc .rvc-action-welcome:has(.ask-resume:not(:empty)) .ask-crown{height:66px}}
+
+/* Primary owner surfaces: one calm hierarchy, without changing any routes. */
+#rovor-workspace-host .rw.rd-desktop{&[data-rw-view] .rw-toolbar{border-bottom:1px solid var(--edge)!important}
+&[data-rw-view] .rw-toolbar .rw-find{background:transparent!important;border-color:var(--edge)!important;border-radius:12px!important}
+&[data-rw-view] .rw-heading>.rw-kicker{display:none}
+&.orbit-ui[data-rw-view=overview] .rd-stage:before{opacity:.13}
+&.orbit-ui[data-rw-view=overview] .rd-stage{box-shadow:none!important}
+&.orbit-ui[data-rw-view=overview] .rw-command .rw-quick{border-radius:13px!important;background:#131e2a!important;border:1px solid var(--edge)!important;box-shadow:none!important}
+&.orbit-ui[data-rw-view=overview] .rw-command .rw-quick svg{background:transparent!important;color:var(--studio)!important}
+&.orbit-ui[data-rw-view=overview] .rw-command .rw-quick small{display:none}
+&[data-rw-view] .rw-file-filter{display:flex;gap:6px;flex-wrap:wrap;padding:4px;border:1px solid var(--edge);border-radius:13px;background:#101923}
+&[data-rw-view] .rw-file-filter button{flex:1;min-height:44px;background:transparent!important;border-color:transparent!important;border-radius:9px!important;color:#b5c6d9!important}
+&[data-rw-view] .rw-file-filter button[aria-pressed=true]{background:#263a4c!important;color:#eff8ff!important}
+& #rvc .rvc-main footer textarea{font-size:max(16px,1rem)!important}
+& #rvc .ask-resume .ask-file,& #rvc .ask-inbox .ask-file{padding-block:10px}}
+@media(max-width:880px){
+#rovor-workspace-host .rw.rd-desktop{&[data-rw-view] .rw-toolbar-status{font-size:11px}
+&[data-rw-view=overview] .rw-command .rw-quick{min-height:55px!important;padding:7px 4px!important;gap:3px!important}
+&[data-rw-view=overview] .rw-command .rw-quick strong{font-size:12px!important}
+& #rvc.rw-chat-focused .rvc-action-welcome{padding-inline:8px!important}
+& #rvc.rw-chat-focused .rvc-main:has(footer textarea:focus) .rvc-action-welcome :is(.ask-crown,.ask-pills,.ask-palette,.ask-inbox,.ask-resume,.rvc-welcome-shortcuts){display:none!important}
+& #rvc.rw-chat-focused .rvc-main:has(footer textarea:focus) .rvc-action-welcome{margin-block:auto!important}}
+}
 </style></head>
 <body>
 <div id="workspace-start" role="status"><span class="launch-name">ROVOR DIGITAL</span><span class="launch-wait">Opening workspace…</span><a hidden id="workspace-reload" href="">Reload workspace</a></div>
