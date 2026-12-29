@@ -476,6 +476,17 @@ test('only the exact admitted Cloudflare GLM route receives bounded low reasonin
  }
  const quick={...groqInput,messages:[{role:'user',content:'Make yourself useful.'}]};assert.equal(providerRequest(rule,quick,true).reasoning_effort,'low');
  assert.equal(providerRequest(rule,groqInput,false),groqInput);
+ const ordinary={...groqInput,max_tokens:2048,messages:[{role:'system',content:'Approved employee guidance'},{role:'user',content:'Create the offline texture bundle validator.'}]};
+ assert.deepEqual(providerRequest(rule,ordinary,false,null),{...ordinary,reasoning_effort:'low',max_tokens:4096});
+ assert.equal(providerRequest(rule,{...ordinary,tools:[{type:'function'}]},false,null).max_tokens,2048);
+ assert.equal(providerRequest(rule,ordinary,false,{kind:'native_python'}),ordinary);
+ const independent={...ordinary,messages:[{role:'user',content:'You are Walter, ROVOR internal supervisor. Review the exact output.'}]};
+ assert.equal(providerRequest(rule,independent,false,null),independent);
+ const staticRequest={...input,max_tokens:4096,messages:[{role:'system',content:'Return only one complete editable static SVG document.'},{role:'user',content:'Verified original visual brief.'}]};
+ assert.deepEqual(providerRequest(route,staticRequest,false,{kind:'native_python_text',artifact_type:'svg'}),{...staticRequest,reasoning_effort:'low',max_tokens:8192});
+ assert.equal(providerRequest(route,staticRequest,false,{kind:'native_python_text',artifact_type:'csv'}).max_tokens,4096);
+ assert.equal(providerRequest(route,staticRequest,true,{kind:'native_python_text',artifact_type:'svg'}).max_tokens,4096);
+ assert.equal(providerRequest({...route,actual_model:'@cf/other'},staticRequest,false,{kind:'native_python_text',artifact_type:'svg'}),staticRequest);
  assert.equal(providerRequest({...rule,actual_model:'other'},groqInput,true),groqInput);
  assert.equal(providerRequest({...route,actual_model:'@cf/other'},input),input);
  assert.equal(providerRequest({...route,route:'cloudflare-ai/other'},input),input);
