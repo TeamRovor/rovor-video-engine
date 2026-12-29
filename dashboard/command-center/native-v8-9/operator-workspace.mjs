@@ -248,7 +248,7 @@ const navItems=[
  ['network','AI network','M12 5v14M5 12h14M8 8l8 8M16 8l-8 8','Infrastructure'],
  ['system','System','M4 7h16M4 12h16M4 17h16M8 4v6m7-1v6m-5-1v6','Infrastructure']
 ];
-const dockDefaults=Object.freeze(['ai','work','network']);
+const dockDefaults=Object.freeze(['ai','projects','files']);
 const mobileTabLabels=Object.freeze({overview:'Home',ai:'AI',projects:'Projects',work:'Work',files:'Files',activity:'Activity',creative:'Studio',website:'Web',google:'Google',network:'Models',system:'More'});
 export function workspaceDockPreference(value){
  const selectable=new Set(navItems.filter(x=>x[0]!=='overview'&&x[0]!=='system').map(x=>x[0]));
@@ -449,7 +449,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const titles={overview:['Command Center',''],
   ai:['Ask ROVOR',''],
   projects:['Projects','Plan the work, track milestones and connect saved deliverables.'],
-  files:['Files','Find and retrieve exact saved employee deliverables.'],
+  files:['Files','Saved work, videos and private documents.'],
   creative:['Creative Studio','Image, audio, video and rendering tools.'],
   website:['Web Studio','Repository changes and website delivery.'],
   google:['Google Workspace','Company mail, documents, calendar and storage.'],
@@ -1511,7 +1511,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  filter.value='summary';
  const jobRows=make(doc,'div','rw-job-list'),jobMeta=make(doc,'p','rw-source'),inboxBoundary=make(doc,'p','rw-source');inboxBoundary.setAttribute('role','status');inboxBoundary.hidden=true;jobFeed.append(filter,jobMeta,jobRows,button(doc,'Open files',()=>navigate('files')));
  let lastTimeline=null;const paintedJobLists=new WeakMap();
- const files=views.get('files'),filePanel=group(doc,'PRIVATE OUTPUTS','Saved deliverables','Finished work first. Earlier drafts are under All saved work.');
+ const files=views.get('files'),filePanel=group(doc,'RESULTS','Saved deliverables','Finished work first. Earlier drafts are under All saved work.');
  const fileFilters=make(doc,'div','rw-file-filter'),readyFiles=button(doc,'Ready to open',()=>setFileView('ready')),allFiles=button(doc,'All saved work',()=>setFileView('all'));readyFiles.setAttribute('aria-pressed','true');allFiles.setAttribute('aria-pressed','false');fileFilters.setAttribute('role','group');fileFilters.setAttribute('aria-label','Saved work view');fileFilters.append(readyFiles,allFiles);
  const fileSearch=make(doc,'input','rw-search');fileSearch.type='search';fileSearch.maxLength=80;fileSearch.placeholder='Search files';fileSearch.setAttribute('aria-label','Search saved deliverables');
  const fileMeta=make(doc,'p','rw-source'),fileRows=make(doc,'div','rw-file-list');fileMeta.setAttribute('role','status');

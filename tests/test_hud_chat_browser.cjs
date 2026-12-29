@@ -573,7 +573,7 @@ async function main(){
     if(width===390){assert(await evaluate('const b=[...document.querySelectorAll(".rw-quick")].find(x=>x.querySelector("strong")?.textContent==="Videos");return b.getBoundingClientRect().bottom<innerHeight-65&&document.querySelector(".rw-home-controls").getBoundingClientRect().bottom<innerHeight-65'),'phone can see Videos and workforce controls before scrolling');}
     if(width===320){for(const [label,view] of [['Projects','projects'],['Videos','files'],['View results','files']]){await evaluate(`const b=[...document.querySelectorAll(".rw-quick")].find(x=>x.querySelector("strong")?.textContent===${JSON.stringify(label)});b.click();return true`);assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),view);await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("overview");return true');}}
     const visibleNav=await evaluate('return [...document.querySelectorAll(".rw-nav-button")].filter(b=>b.getClientRects().length).map(b=>b.dataset.nav)');
-    if(mobile){assert.deepEqual(visibleNav,['overview','ai','work','network','system']);assert(await evaluate('return document.querySelector("[data-nav=ai] .rw-nav-mobile-label").getClientRects().length>0'));}
+    if(mobile){assert.deepEqual(visibleNav,['overview','ai','projects','files','system']);assert(await evaluate('return document.querySelector("[data-nav=ai] .rw-nav-mobile-label").getClientRects().length>0'));}
     else assert.equal(visibleNav.length,11);
 
     const placement=await evaluate(`const rect=s=>document.querySelector(s).getBoundingClientRect();
@@ -1358,7 +1358,7 @@ async function main(){
       await evaluate('const s=document.querySelectorAll(".rw-dock-settings select");s[1].value="projects";[...document.querySelectorAll(".rw-dock-settings button")].find(b=>b.textContent==="Save shortcuts").click();return true');
       assert(await evaluate('return document.querySelector(".rw-dock-settings [role=status]").textContent.includes("three different")'));
       await evaluate('[...document.querySelectorAll(".rw-dock-settings button")].find(b=>b.textContent==="Reset defaults").click();document.querySelector(".rw-dock-settings").open=false;return true');
-      assert.deepEqual(await evaluate('return [...document.querySelectorAll(".rw-nav-button")].filter(b=>b.getClientRects().length).map(b=>b.dataset.nav)'),['overview','ai','work','network','system']);
+      assert.deepEqual(await evaluate('return [...document.querySelectorAll(".rw-nav-button")].filter(b=>b.getClientRects().length).map(b=>b.dataset.nav)'),['overview','ai','projects','files','system']);
     }
     await evaluate('const b=[...document.querySelectorAll(".rw-launch")].find(x=>x.textContent==="FilesWorkspace");b.click();return true');
     assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),"files");
@@ -1590,7 +1590,7 @@ async function main(){
       }
 
       assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'app overflow '+app+' '+width);
-      const tooSmall=await evaluate('return [...document.querySelectorAll(".rw button,.rw a")].filter(b=>b.getClientRects().length&&b.getBoundingClientRect().height<44).map(b=>({label:(b.getAttribute("aria-label")||b.textContent||"").trim().slice(0,80),height:b.getBoundingClientRect().height,className:String(b.className).slice(0,100)}))');
+      const tooSmall=await evaluate('return [...document.querySelectorAll(".rw button,.rw a")].filter(b=>b.getClientRects().length&&Math.round(b.getBoundingClientRect().height*1000)/1000<44).map(b=>({label:(b.getAttribute("aria-label")||b.textContent||"").trim().slice(0,80),height:b.getBoundingClientRect().height,className:String(b.className).slice(0,100)}))');
       assert.deepEqual(tooSmall,[],'app touch targets '+app+' '+width+' '+JSON.stringify(tooSmall));
     }
     conceptEnabled=false;

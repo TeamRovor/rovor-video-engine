@@ -156,7 +156,7 @@ export function projectZipIntent(text){
    const previous=doc.querySelector('dialog.rw-motion-dialog');if(previous?.open)previous.close();
    dialog.className='rw-motion-dialog';dialog.setAttribute('aria-label',title);
    const header=doc.createElement('header'),copy=doc.createElement('div'),eyebrow=doc.createElement('small'),heading=doc.createElement('h2'),close=doc.createElement('button');
-   eyebrow.textContent='ROVOR STUDIO · VIDEO';heading.textContent=title;copy.append(eyebrow,heading);
+   eyebrow.textContent='ROVOR STUDIO · VIDEO';heading.textContent=title==='ROVOR brand motion clip'?'ROVOR logo animation':'Product animation';copy.append(eyebrow,heading);
    close.type='button';close.className='rw-motion-close';close.textContent='×';close.setAttribute('aria-label','Close video');close.onclick=()=>dialog.close();header.append(copy,close);
    const video=doc.createElement('video');video.controls=true;video.playsInline=true;video.preload='metadata';video.poster=href+'?poster=1';video.src=href;video.setAttribute('aria-label',title);
    const footer=doc.createElement('footer'),status=doc.createElement('span'),save=doc.createElement('a');status.textContent='Original • MP4 • Silent';status.setAttribute('role','status');
