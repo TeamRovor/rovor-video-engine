@@ -127,9 +127,9 @@ export function bundleSitesWorker(core, adapter, html, quotaJS = '') {
   const reviewedBusinessImport="import {reviewedBusinessDocument,maintainSupervisorReviews} from './supervisor.mjs';";
   if(core.split(reviewedBusinessImport).length!==2)throw Error('Unexpected reviewed business document import');
   const docxUnavailable='const artifactDocx=__cloudflareOnlyWorkforce,reviewedBusinessDocument=async()=>null,maintainSupervisorReviews=__cloudflareOnlyWorkforce;\n';
-  const runtimeImport="import {recordHostedRuntime} from './hosted-runtime-evidence.mjs';";
+  const runtimeImport="import {recordHostedRuntime,readWorkerContinuity} from './hosted-runtime-evidence.mjs';";
   if(core.split(runtimeImport).length!==2)throw Error('Unexpected hosted runtime import');
-  const runtimeUnavailable='const recordHostedRuntime=()=>false;\n';
+  const runtimeUnavailable='const recordHostedRuntime=()=>false,readWorkerContinuity=__cloudflareOnlyWorkforce;\n';
   const bazaarBootstrapImport="import {prepareBazaarBootstrap,activateBazaarBootstrap,revokeBazaarBootstrap} from './hosted-bazaarlink-bootstrap.mjs';";
   if(core.split(bazaarBootstrapImport).length!==2)throw Error('Unexpected BazaarLink bootstrap import');
   const bazaarBootstrapUnavailable='const prepareBazaarBootstrap=__cloudflareOnlyWorkforce,activateBazaarBootstrap=__cloudflareOnlyWorkforce,revokeBazaarBootstrap=__cloudflareOnlyWorkforce;\n';
