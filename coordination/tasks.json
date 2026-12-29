@@ -8821,7 +8821,7 @@
       "id": "ask-owner-readable-status-20261228",
       "title": "Stop leaking technical titles into owner chat and keep mobile welcome fully visible",
       "priority": 1,
-      "status": "active",
+      "status": "done",
       "owner": "Amar / ChatGPT owner readability 20261228",
       "branch": "fix/ask-owner-readable-status-20261228",
       "scopes": [
@@ -8830,17 +8830,25 @@
         "tests/test_hud_hosted_chat.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2026-12-29T01:39:24.680Z",
-      "next_update": "After focused regression and PR handoff.",
-      "next_action": "Repair the deterministic overview presentation and exact-file action labels; preserve raw evidence and identity; fix welcome scroll anchoring without changing Dot-owned CSS or composer shell.",
+      "updated_at": "2026-12-29T02:02:05.021Z",
+      "next_update": "Complete; signed-in Safari visual feedback remains welcome.",
+      "next_action": "Review new status conversations if owner reports remaining raw data; historic cached conversations are unchanged.",
       "acceptance": "No workflow IDs or CSV headers in default status replies or links; exact file references retained; compact mobile chat begins at visible top when composing; no model call or policy change.",
-      "evidence": []
+      "evidence": [
+        {
+          "commit": "daf133bb86b4ef2141aea5c314c80a36e1aa81d7",
+          "platform": "GitHub Actions / production VPS",
+          "check": "Owner-readable status and exact file links; mobile welcome scroll; protected production release",
+          "result": "Focused regressions and protected deploy succeeded. New replies use cleaner action titles; historical cached threads not rewritten.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52427723486"
+        }
+      ]
     },
     {
       "id": "rovor-quiet-owner-shell-20261228",
       "title": "Simplify the owner-facing HUD into a coherent mobile-first application",
       "priority": 1,
-      "status": "active",
+      "status": "done",
       "owner": "Amar / ChatGPT premium owner shell 20261228",
       "branch": "fix/quiet-owner-shell-20261228",
       "scopes": [
@@ -8849,11 +8857,26 @@
         "tests/test_employee_entrance_pwa.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2026-12-29T01:49:50.920Z",
-      "next_update": "After focused visual review and protected release check.",
-      "next_action": "Replace the final competing presentation layer with a consistent quiet owner UI; remove redundant mobile entrance chrome; promote Ask, Projects, Files and saved work; leave Dot-owned player, chat internals and operator data unchanged.",
+      "updated_at": "2026-12-29T02:02:05.021Z",
+      "next_update": "Complete; signed-in iPhone visual acceptance is still pending owner feedback.",
+      "next_action": "Continue owner-facing simplification based on signed-in visual feedback; preserve existing capabilities and coordinate shared UI modules.",
       "acceptance": "One compact mobile shell with preserved STOP and access, legible conversation and files, no clipped controls or duplicate visible entrance branding; live protected release checks and user visual review.",
-      "evidence": []
+      "evidence": [
+        {
+          "commit": "675f024b5f0d16b4b3e53b7abb378bfe17de9266",
+          "platform": "Chromium phone, tablet and desktop / GitHub Actions",
+          "check": "Protected HUD browser tests and initial payload budget",
+          "result": "All three PR workflows passed; private protected VPS release succeeded. The existing 450 KB initial HTML budget is retained. Signed-in iPhone visual acceptance was not independently verified.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52429324569"
+        },
+        {
+          "commit": "675f024b5f0d16b4b3e53b7abb378bfe17de9266",
+          "platform": "Netlify production / www.rovordigital.com",
+          "check": "Employee entrance mobile/standalone header and exact CSP-hashed script",
+          "result": "Published exact merge commit; both entrance tests passed. Desktop customer link remains; no authentication or iframe permission change.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1114"
+        }
+      ]
     }
   ]
 }
