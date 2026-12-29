@@ -1,3 +1,4 @@
+import {HOSTED_PRIORITY_DAILY} from './attempt-budget.mjs';
 // One genuine project deliverable receives bounded independent quality review.
 // Use the existing jobs, exact hosted receipts, STOP, authorized series and
 // priority budget. No human approval or client acceptance is fabricated.
@@ -78,9 +79,26 @@ export async function advanceBusinessQuality(db,now=Date.now()){
    AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE id=? AND state='needs_review' AND output_sha256=? AND human_review<>'failed')
    AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain'))
    AND NOT EXISTS(SELECT 1 FROM hud_pending_typed_work WHERE state='waiting')
-   AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<48`)
+   AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<${HOSTED_PRIORITY_DAILY}`)
    .bind(key,PARENT,'Review client website package part '+(i+1)+' of '+parts.length,prompt,series.source_commit,p.output_sha256,now,series.approved_at,now,now-120000,now,PROJECT,project.revision,PROJECT,PARENT,p.output_sha256,now-DAY,now-DAY).run();
   return {...status,queued:row.meta?.changes===1};
  }
  return status;
+}
+
+// At most one staged assignment per known business resource. The VPS still
+// owns free-route selection, attempt caps and execution. Never classify an
+// unknown job, direct instruction or overlapping assignment as independent.
+const resources={
+ client:['gc-biz-client-operations-intake-v1','gc-biz-client-operations-delivery-v1'],
+ site:['gc-biz-client-website-copy-v1','gc-biz-client-website-copy-schema-v1',
+       'wr-gc-biz-client-website-copy-v1','wr-gc-biz-client-website-copy-schema-v1',
+       'wr-gc-biz-social-content-copy-v1']
+};
+export function stagingAvailable(resource){
+ const other=resource==='client'?resources.site:resource==='site'?resources.client:null;
+ if(!other)throw Error('unknown_business_resource');
+ return `(SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain'))<2
+ AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain')
+ AND id NOT IN ('${other.join("','")}'))`;
 }

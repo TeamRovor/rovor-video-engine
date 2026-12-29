@@ -60,3 +60,15 @@ test('hosted workload reports a review target without falsely claiming reviews b
  assert.match(text,/4 reviews waiting \(review target 3\)/);
  assert.doesNotMatch(text,/4 of 3|review queue is full|pauses new recurring jobs/);
 });
+
+test('native file link is available only for an exact verified completed sandbox artifact',async()=>{
+ const {nativePythonResult}=await import('../dashboard/command-center/native-v8-9/workforce-job-detail.mjs');
+ const id='a'.repeat(32),job='gc-native-python-'+id,sha='b'.repeat(64);
+ const receipt={source:'private_python_artifact',task_id:id,job_id:job,artifact_type:'csv',state:'complete',inference_used:true,cost_usd:0,tokens_input:7,tokens_output:9,artifact_sha256:sha,artifact_bytes:715,artifact_url:'/api/hud/tools/python-file/'+id+'/'+sha};
+ assert.deepEqual(nativePythonResult(receipt,job),{state:'complete',href:receipt.artifact_url,bytes:715,artifactType:'csv'});
+ assert.deepEqual(nativePythonResult({...receipt,state:'running'},job),{state:'running'});
+ assert.deepEqual(nativePythonResult({...receipt,artifact_url:'https://example.com/file'},job),{state:'uncertain'});
+ assert.deepEqual(nativePythonResult({...receipt,cost_usd:1},job),{state:'uncertain'});
+ assert.equal(nativePythonResult({...receipt,task_id:'c'.repeat(32)},job),null);
+ assert.equal(nativePythonResult(receipt,'gc-objective-'+'a'.repeat(40)),null);
+});

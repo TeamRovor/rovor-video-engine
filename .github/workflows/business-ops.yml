@@ -16,6 +16,19 @@ on:
       - 'tools/ops_worker.py'
       - 'tools/employee_public_terminal.py'
       - 'tools/website_preflight.py'
+      - 'tools/texture_bundle_preflight.py'
+      - 'tools/frame_marker_converter.py'
+      - 'tests/test_creative_handoff_preflight.py'
+      - 'tools/netlify_release_preflight.py'
+      - 'tests/test_netlify_release_preflight.py'
+      - 'tools/netlify_release_gate.py'
+      - 'tests/test_netlify_release_gate.py'
+      - 'website/public/_redirects'
+      - 'website/public/_headers'
+      - 'website/public/index.html'
+      - 'website/public/employees/index.html'
+      - 'website/public/robots.txt'
+      - 'website/public/sitemap.xml'
       - 'tools/run_employee_public_terminal.sh'
       - 'tests/test_employee_public_terminal.py'
       - 'tools/work_brief.py'
@@ -35,6 +48,19 @@ on:
       - 'tools/ops_worker.py'
       - 'tools/employee_public_terminal.py'
       - 'tools/website_preflight.py'
+      - 'tools/texture_bundle_preflight.py'
+      - 'tools/frame_marker_converter.py'
+      - 'tests/test_creative_handoff_preflight.py'
+      - 'tools/netlify_release_preflight.py'
+      - 'tests/test_netlify_release_preflight.py'
+      - 'tools/netlify_release_gate.py'
+      - 'tests/test_netlify_release_gate.py'
+      - 'website/public/_redirects'
+      - 'website/public/_headers'
+      - 'website/public/index.html'
+      - 'website/public/employees/index.html'
+      - 'website/public/robots.txt'
+      - 'website/public/sitemap.xml'
       - 'tools/run_employee_public_terminal.sh'
       - 'tests/test_employee_public_terminal.py'
       - 'tools/work_brief.py'
@@ -75,6 +101,9 @@ jobs:
           python -m unittest discover -s tests -p test_work_brief.py -v
           python -m unittest discover -s tests -p test_ops_worker.py -v
           python -m unittest discover -s tests -p test_employee_public_terminal.py -v
+          python -m unittest discover -s tests -p test_netlify_release_preflight.py -v
+          python -m unittest discover -s tests -p test_netlify_release_gate.py -v
+          python -m unittest discover -s tests -p test_creative_handoff_preflight.py -v
           python -m unittest discover -s architecture/evaluations -p test_evaluate.py -v
           python architecture/evaluations/evaluate.py --answers architecture/evaluations/good-answers.json
           python architecture/evaluations/evaluate.py --answers architecture/evaluations/bad-answers.json --expect fail
@@ -169,7 +198,7 @@ jobs:
   # installed ROVOR App's exact request on main is eligible; no protected
   # environment, secrets, provider inference, deploy or repository writes.
   terminal:
-    if: github.event_name == 'repository_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'TeamRovor/rovor-video-engine' && github.event.repository.private == false && github.actor == 'rovor-cloud-workforce[bot]'
+    if: github.event_name == 'repository_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'TeamRovor/rovor-video-engine' && github.event.repository.private == false && github.actor == 'rovor-cloud-workforce[bot]' && github.event.client_payload.operation != 'blender_studio_scene'
     name: Public terminal deliverable (fixed recipe)
     runs-on: ubuntu-latest
     timeout-minutes: 4
@@ -199,3 +228,31 @@ jobs:
           path: ${{ runner.temp }}/rovor-terminal-result/
           retention-days: 7
           if-no-files-found: error
+
+  blender-terminal:
+    if: github.event_name == 'repository_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'TeamRovor/rovor-video-engine' && github.event.repository.private == false && github.actor == 'rovor-cloud-workforce[bot]' && github.event.client_payload.operation == 'blender_studio_scene' && github.event.client_payload.profile != 'product_composite_handoff' && github.event.client_payload.profile != 'product_motion'
+    name: Public Blender deliverable (fixed recipe)
+    permissions:
+      contents: read
+    uses: ./.github/workflows/rovor-blender-scene.yml
+    with:
+      request_id: ${{ github.event.client_payload.request_id }}
+      profile: ${{ github.event.client_payload.profile || '' }}
+
+  blender-compositing-terminal:
+    if: github.event_name == 'repository_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'TeamRovor/rovor-video-engine' && github.event.repository.private == false && github.actor == 'rovor-cloud-workforce[bot]' && github.event.client_payload.operation == 'blender_studio_scene' && github.event.client_payload.profile == 'product_composite_handoff'
+    name: Public Blender compositing handoff (fixed recipe)
+    permissions:
+      contents: read
+    uses: ./.github/workflows/rovor-blender-composite-handoff.yml
+    with:
+      request_id: ${{ github.event.client_payload.request_id }}
+
+  blender-motion-terminal:
+    if: github.event_name == 'repository_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'TeamRovor/rovor-video-engine' && github.event.repository.private == false && github.actor == 'rovor-cloud-workforce[bot]' && github.event.client_payload.operation == 'blender_studio_scene' && github.event.client_payload.profile == 'product_motion'
+    name: Public Blender product motion (fixed recipe)
+    permissions:
+      contents: read
+    uses: ./.github/workflows/rovor-blender-product-motion.yml
+    with:
+      request_id: ${{ github.event.client_payload.request_id }}

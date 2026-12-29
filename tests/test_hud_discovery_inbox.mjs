@@ -119,12 +119,27 @@ test('discovery preflight preserves unattempted jobs on temporary or unknown evi
   assert.deepEqual(classifyDiscoveryEvidence({state}),{state:'unavailable'});
  }
  assert.deepEqual(classifyDiscoveryEvidence(null),{state:'unavailable'});
- for(const reason of ['check_failed','newer_check_failed','issue_open','pull_open']){
+ for(const reason of ['check_failed','issue_open','pull_open']){
   assert.deepEqual(classifyDiscoveryEvidence({state:reason}),{state:'actionable',reason});
  }
+ // A later failed push supersedes the old exact job only when the related
+ // run identity was independently verified. Unknown identity stays queued.
+ assert.deepEqual(classifyDiscoveryEvidence({state:'newer_check_failed'}),{state:'unavailable'});
+ assert.deepEqual(classifyDiscoveryEvidence({state:'newer_check_failed',related_id:99},'run-98'),
+  {state:'stale',reason:'newer_check_failed'});
  for(const reason of ['check_passed_now','check_other_outcome','newer_check_passed',
   'issue_closed','issue_assigned','issue_no_longer_labeled','pull_merged','pull_closed',
   'pull_now_draft','pull_assigned','pull_recently_active']){
   assert.deepEqual(classifyDiscoveryEvidence({state:reason}),{state:'stale',reason});
  }
+});
+
+test('native hosted intake has bounded unattempted work, not a lifetime daily exhaustion',async()=>{
+ const e=env();
+ for(let i=0;i<6;i++)assert.equal((await submitDiscovery(e.DB,idea(300+i),NOW,()=>uuid(300+i),true)).status,202);
+ assert.equal((await submitDiscovery(e.DB,idea(307),NOW,()=>uuid(307),true)).body.error,'hosted_discovery_queue_full');
+ await e.DB.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review) VALUES(?,?,'Mike','code_review','Prior work','Already attempted',?,'v2',?,'failed','not_recorded')").bind('prior','cloud-discovery-run-400','a'.repeat(40),NOW).run();
+ assert.equal((await submitDiscovery(e.DB,idea(307),NOW,()=>uuid(307),true)).status,202);
+ const status=(await discoveryStatus(e.DB,NOW)).body;assert.equal(status.submitted_today,7);assert.equal(status.fresh_unattempted,6);
+ assert.equal((await submitDiscovery(e.DB,idea(300),NOW,()=>uuid(309),true)).status,409,'immutable duplicate never reopens');
 });

@@ -93,21 +93,26 @@ test('protected verifier checks anonymous denial and exact saved file bytes with
  const bytes=new TextEncoder().encode(output);
  const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
  const item={...job,output_sha256:digest,title:'Private test result',employee:'Mike',created_at:now-2000};
- const answer=({tamper=false,expose=false,exposeIndex=false,invalidIndex=false,python=false}={})=>verifyWorkforce({now,token,verifyArtifact:true,send:async(url,init)=>{
-   const isArtifact=url.includes('/artifact/')||url.includes('/python-file/'),isIndex=url.endsWith('/artifacts');
-   const id=python?'gc-native-python-'+'a'.repeat(32):item.id;
+ const answer=({tamper=false,expose=false,exposeIndex=false,invalidIndex=false,python=false,recovered=false,archive=false}={})=>verifyWorkforce({now,token,verifyArtifact:true,send:async(url,init)=>{
+   const isArtifact=url.includes('/artifact/')||url.includes('/python-file/')||url.includes('/recovered-file/')||url.includes('/terminal-file/'),isIndex=url.endsWith('/artifacts');
+   const id=recovered||archive?'a'.repeat(32):python?'gc-native-python-'+'a'.repeat(32):item.id;
    if(init.method==='POST'||!init.headers.Authorization){
     if(isIndex&&exposeIndex)return Response.json({});
     if(isArtifact&&expose)return new Response(output,{status:200});
     return new Response(null,{status:401});
    }
-   if(isIndex)return Response.json({source:'private_d1_artifact_index',observed_at:now,query:'',next:null,items:[{id,title:item.title,employee:item.employee,finished_at:item.finished_at,human_review:item.human_review,output_sha256:digest,bytes:bytes.length,...(python?{artifact_type:'csv'}:{}),...(invalidIndex?{prompt:'not allowed'}:{})}]});
+   if(isIndex)return Response.json({source:'private_d1_artifact_index',observed_at:now,query:'',next:null,items:[{id,title:item.title,employee:item.employee,finished_at:item.finished_at,human_review:item.human_review,output_sha256:digest,bytes:bytes.length,...(recovered?{artifact_type:'recovered_csv'}:archive?{artifact_type:'terminal_archive'}:python?{artifact_type:'csv'}:{}),...(invalidIndex?{prompt:'not allowed'}:{})}]});
    if(isArtifact)return new Response(tamper?output+'tampered':output,{headers:{
-    'Content-Type':python?'text/csv; charset=utf-8':'text/plain; charset=utf-8','Content-Disposition':python?'attachment; filename="rovor-python-aaaaaaaa.csv"':'attachment; filename="rovor-'+item.id+'.txt"',
-    [python?'X-ROVOR-Artifact-SHA256':'X-ROVOR-Output-SHA256']:digest,'Cache-Control':'private, no-store'}});
+    'Content-Type':archive?'application/zip':python||recovered?'text/csv; charset=utf-8':'text/plain; charset=utf-8','Content-Disposition':archive?'attachment; filename="rovor-brand_motion_clip.zip"':recovered?'attachment; filename="rovor-recovered-aaaaaaaa.csv"':python?'attachment; filename="rovor-python-aaaaaaaa.csv"':'attachment; filename="rovor-'+item.id+'.txt"',
+    [python||archive||recovered?'X-ROVOR-Artifact-SHA256':'X-ROVOR-Output-SHA256']:digest,'Cache-Control':'private, no-store'}});
    return Response.json({...base,items:[item]});
  }});
  const proof=await answer();
+ for(const kind of [{recovered:true},{archive:true}]){
+  assert.equal((await answer(kind)).private_saved_artifact_verified,true);
+  await assert.rejects(()=>answer({...kind,tamper:true}),/saved_artifact_readback_digest_mismatch/);
+  await assert.rejects(()=>answer({...kind,expose:true}),/anonymous_artifact_exposed/);
+ }
  assert.equal((await answer({python:true})).private_saved_artifact_verified,true);
  await assert.rejects(()=>answer({python:true,tamper:true}),/saved_artifact_readback_digest_mismatch/);
  assert.equal(proof.private_saved_artifact_verified,true);
@@ -267,4 +272,20 @@ test('footer evidence permits only exact scoped public CSS and fixed Walter diag
  assert.equal(reviewFormat('ACCEPT with reservations: concrete reason.'),'accept_format_invalid');
  assert.equal(reviewFormat('ACCEPT\nESCALATE due to unsafe change.'),'accept_format_invalid');
  assert.equal(reviewFormat('other private content'),'noncanonical');
+});
+
+test('protected saved file verifier checks the exact playable portfolio HTML and anonymous denial',async()=>{
+ const id='motion-edition-'+'a'.repeat(32),output='<html><body>'+('original fixture '.repeat(100))+'</body></html>',bytes=new TextEncoder().encode(output);
+ const sha=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
+ const path='/api/hud/projects/website-preview/a8c81b20-2dd6-4cf6-a839-881339d22901/'+id+'/'+sha;
+ const reply=({exposed=false,tamper=false}={})=>verifyWorkforce({now,token,verifyArtifact:true,send:async(url,init)=>{
+  const file=url.endsWith(path+'?download=1'),index=url.endsWith('/artifacts');
+  if(!init.headers.Authorization||init.method==='POST')return new Response(file&&exposed?output:null,{status:file&&exposed?200:401});
+  if(index)return Response.json({source:'private_d1_artifact_index',observed_at:now,query:'',next:null,items:[{id,title:'ROVOR motion portfolio · original studio edition',employee:'ROVOR Studio',artifact_type:'portfolio_html',portfolio_preview:path,finished_at:now-1,human_review:'not_recorded',output_sha256:sha,bytes:bytes.length}]});
+  if(file)return new Response(tamper?output+'bad':output,{headers:{'Content-Type':'text/html; charset=utf-8','Content-Disposition':'attachment; filename="rovor-studio-motion-portfolio.html"','X-ROVOR-Artifact-SHA256':sha,'Cache-Control':'private, no-store'}});
+  return Response.json(base);
+ }});
+ assert.equal((await reply()).private_saved_artifact_verified,true);
+ await assert.rejects(()=>reply({exposed:true}),/anonymous_artifact_exposed/);
+ await assert.rejects(()=>reply({tamper:true}),/saved_artifact_readback_digest_mismatch/);
 });

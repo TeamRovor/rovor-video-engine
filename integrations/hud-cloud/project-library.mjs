@@ -1,8 +1,17 @@
-import {archivedObjectiveLinkSql,projectCapacityLinksSql} from './project-link-capacity.mjs';
+import {clientMediaWorkbookReference} from './client-media-workbook.mjs';
+import {projectPortfolioPreviewReference,projectMotionEdition} from './project-portfolio-preview.mjs';
+import {profileSql,publicProfile} from './blender-profiles.mjs';
+import {readProjectActions} from './project-actions.mjs';
+import {archivedObjectiveLinkSql,settledObjectiveLinkSql,projectCapacityLinksSql} from './project-link-capacity.mjs';
 import {websiteQualityReference} from './website-copy-quality.mjs';
 import {projectPythonFiles} from './native-python.mjs';
+import {projectRecoveredTemplates} from './recovered-templates.mjs';
 import {projectWebsitePreviewReference,projectSocialContentPreviewReference} from './project-website-preview.mjs';
 import {businessQualityStatus} from './business-quality.mjs';
+import {projectReviewedBusinessFiles} from './supervisor.mjs';
+import {projectCreativeWorksheets} from './creative-worksheets.mjs';
+export {creativeWorksheetFile} from './creative-worksheets.mjs';
+import {clientQuoteTemplateReference,CLIENT_QUOTE_PROJECT} from './client-quote-workbook.mjs';
 // Private owner-managed project plans. Revisions are append-only. No job,
 // model, sharing, publishing, or provider calls occur on this path.
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -30,7 +39,7 @@ const ASSIGNMENT_LIMIT=12;
 const assignmentQuery=(db,id)=>db.prepare(`SELECT j.id,j.title,j.employee,j.state,j.human_review,j.error_code,
   j.output_sha256,l.linked_at FROM hud_project_assignment_links l
   JOIN hud_cloud_workforce_jobs j ON j.id=l.job_id WHERE l.project_id=?
-  ORDER BY ${archivedObjectiveLinkSql()} ASC,l.linked_at DESC,j.id LIMIT ${ASSIGNMENT_LIMIT}`).bind(id);
+  ORDER BY CASE WHEN ${archivedObjectiveLinkSql()} THEN 2 WHEN ${settledObjectiveLinkSql()} THEN 1 ELSE 0 END,l.linked_at DESC,j.id LIMIT ${ASSIGNMENT_LIMIT}`).bind(id);
 async function linkedAssignments(db,id){return (await assignmentQuery(db,id).all()).results;}
 const KNOWLEDGE_LIMIT=24,KNOWLEDGE_KINDS=['decision','requirement','context','risk'];
 const knowledgeSource='private_d1_project_knowledge';
@@ -113,13 +122,13 @@ export async function changeProjectAssignment(db,b,now=Date.now()){
 // brand/site/motion packages. Read the exact existing private archive ledger;
 // this is an association, not a second file store or inference call.
 async function projectTerminalFiles(db,id){
- const {results}=await db.prepare(`SELECT t.id,t.operation,a.sha256,a.bytes,a.saved_at
- FROM hud_public_terminal_tasks_v3 t JOIN hud_public_terminal_archives_v3 a ON a.task_id=t.id AND a.artifact_id=t.artifact_id AND a.sha256=substr(t.artifact_digest,8) AND a.state='saved'
+ const {results}=await db.prepare(`SELECT t.id,t.operation,a.sha256,a.bytes,a.saved_at,${profileSql('t')} AS scene_profile
+ FROM hud_public_terminal_tasks_v4 t JOIN hud_public_terminal_archives_v4 a ON a.task_id=t.id AND a.artifact_id=t.artifact_id AND a.sha256=substr(t.artifact_digest,8) AND a.state='saved'
  WHERE t.state='complete' AND ((?='a8c81b20-2dd6-4cf6-a839-881339d22901' AND t.created_at>=(SELECT updated_at FROM hud_project_revisions WHERE id=? AND revision=1))
- OR EXISTS(SELECT 1 FROM hud_project_terminal_links l WHERE l.project_id=? AND l.task_id=t.id AND l.sha256=a.sha256))
+ OR EXISTS(SELECT 1 FROM hud_project_terminal_links_v4 l WHERE l.project_id=? AND l.task_id=t.id AND l.sha256=a.sha256))
  ORDER BY a.saved_at DESC LIMIT 8`).bind(id,id,id).all();
- return (results||[]).filter(t=>/^[a-f0-9]{32}$/.test(t.id||'')&&HASH.test(t.sha256||'')&&['website_starter_kit','brand_asset_kit','brand_motion_clip','brand_raster_kit'].includes(t.operation)&&Number.isSafeInteger(t.bytes)&&t.bytes>=22&&t.bytes<=131072)
- .map(t=>({id:t.id,operation:t.operation,sha256:t.sha256,bytes:t.bytes,saved_at:t.saved_at,href:'/api/hud/tools/terminal-file/'+t.id+'/'+t.sha256,preview:'/api/hud/tools/terminal-preview/'+t.id+'/'+t.sha256}));
+ return (results||[]).filter(t=>/^[a-f0-9]{32}$/.test(t.id||'')&&HASH.test(t.sha256||'')&&['website_starter_kit','brand_asset_kit','brand_motion_clip','brand_raster_kit','blender_studio_scene'].includes(t.operation)&&Number.isSafeInteger(t.bytes)&&t.bytes>=22&&t.bytes<=(t.operation==='blender_studio_scene'?2097152:131072))
+ .map(t=>({id:t.id,operation:t.operation,...(publicProfile(t.scene_profile)?{profile:t.scene_profile}:{}),sha256:t.sha256,bytes:t.bytes,saved_at:t.saved_at,href:'/api/hud/tools/terminal-file/'+t.id+'/'+t.sha256,preview:'/api/hud/tools/terminal-preview/'+t.id+'/'+t.sha256}));
 }
 export async function readProjects(db,params,now=Date.now(),includeAgenda=false){
  const p=[...params.keys()],id=params.get('id');
@@ -127,12 +136,23 @@ export async function readProjects(db,params,now=Date.now(),includeAgenda=false)
  if(id){
   const r=await latest(db,id);if(!r)return ret(404,{error:'project_not_found'});
   const history=(await db.prepare('SELECT revision,stage,updated_at FROM hud_project_revisions WHERE id=? ORDER BY revision DESC LIMIT 12').bind(id).all()).results;
-  return ret(200,{source,observed_at:now,project:details(r),history,assignments:await linkedAssignments(db,id),knowledge:await knowledgeRows(db,id),python_files:await projectPythonFiles(db,id),terminal_files:await projectTerminalFiles(db,id),...(id==='a8c81b20-2dd6-4cf6-a839-881339d22901'?{business_quality:await businessQualityStatus(db),website_preview:await websiteQualityReference(db,await projectWebsitePreviewReference(db,id,now),now),social_content_preview:await websiteQualityReference(db,await projectSocialContentPreviewReference(db,id,now),now)}:{})});
+  return ret(200,{source,observed_at:now,project:details(r),history,actions:await readProjectActions(db,id,r.revision).catch(()=>null),assignments:await linkedAssignments(db,id),knowledge:await knowledgeRows(db,id),python_files:await projectPythonFiles(db,id),recovered_files:await projectRecoveredTemplates(db,id),terminal_files:await projectTerminalFiles(db,id),reviewed_business_files:await projectReviewedBusinessFiles(db,id,r.revision).catch(()=>[]),creative_worksheets:await projectCreativeWorksheets(db,id,r.revision,now).catch(()=>[]),...(id===CLIENT_QUOTE_PROJECT?{quote:await clientQuoteTemplateReference(db,id,r.revision).catch(()=>null),media_workbook:await clientMediaWorkbookReference(db,id,r.revision,now).catch(()=>null)}:{}),...(id==='a8c81b20-2dd6-4cf6-a839-881339d22901'?{business_quality:await businessQualityStatus(db),website_preview:await websiteQualityReference(db,await projectWebsitePreviewReference(db,id,now),now),social_content_preview:await websiteQualityReference(db,await projectSocialContentPreviewReference(db,id,now),now),portfolio_preview:await projectPortfolioPreviewReference(db,id,now),motion_portfolio:await projectMotionEdition(db,id)}:{})});
  }
  const {results}=await db.prepare(`SELECT r.id,r.revision,r.title,r.priority,r.stage,r.updated_at,r.milestones
    FROM hud_project_revisions r JOIN (SELECT id,MAX(revision) revision FROM hud_project_revisions GROUP BY id) h
    ON r.id=h.id AND r.revision=h.revision ORDER BY r.updated_at DESC,r.id DESC LIMIT ${LIMIT}`).all();
- return ret(200,{source,observed_at:now,items:results.map(summary),capacity:LIMIT,...(results.some(r=>r.id==='a8c81b20-2dd6-4cf6-a839-881339d22901')?{business_quality:await businessQualityStatus(db)}:{}),...(includeAgenda?{deadline_agenda:deadlineAgenda(results)}:{})});
+ const creative=results.find(r=>r.id==='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1');
+ const progress=creative?await readProjectActions(db,creative.id,creative.revision).catch(()=>[]):[];
+ const creative_progress=creative&&Array.isArray(progress)&&progress.length===3&&progress.every(x=>['creative-templates','creative-animation','creative-commercial'].includes(x.action)&&Number.isSafeInteger(x.checked_at)&&x.checked_at>0&&x.checked_at<=now&&now-x.checked_at<=900000)?{project_id:creative.id,revision:creative.revision,actions:progress.map(x=>({action:x.action,state:x.state}))}:null;
+ const business=results.find(r=>r.id==='a8c81b20-2dd6-4cf6-a839-881339d22901'&&r.stage==='active');
+ const businessActions=business?await readProjectActions(db,business.id,business.revision).catch(()=>[]):[];
+ const toolchain=businessActions.find(a=>a.action==='business-toolchain'&&a.state==='verified'&&HASH.test(a.artifact_sha256||'')&&Number.isSafeInteger(a.checked_at)&&a.checked_at>0&&a.checked_at<=now&&now-a.checked_at<=900000);
+ const business_progress=business&&toolchain?{project_id:business.id,revision:business.revision,toolchain_verified:true,checked_at:toolchain.checked_at}:null;
+ const client=results.find(r=>r.id==='1cefd927-4346-4b7e-8fe0-0c84b77a51a1'&&r.stage==='active');
+ const clientActions=client?await readProjectActions(db,client.id,client.revision).catch(()=>[]):[];
+ const handoff=clientActions.find(a=>a.action==='media-handoff'&&a.state==='verified'&&HASH.test(a.artifact_sha256||'')&&Number.isSafeInteger(a.checked_at)&&a.checked_at>0&&a.checked_at<=now&&now-a.checked_at<=900000);
+ const client_progress=client&&handoff?{project_id:client.id,revision:client.revision,media_handoff_verified:true,checked_at:handoff.checked_at}:null;
+ return ret(200,{source,observed_at:now,items:results.map(summary),capacity:LIMIT,...(client_progress?{client_progress}:{}),...(creative_progress?{creative_progress}:{}),...(business_progress?{business_progress}:{}),...(results.some(r=>r.id==='a8c81b20-2dd6-4cf6-a839-881339d22901')?{business_quality:await businessQualityStatus(db)}:{}),...(includeAgenda?{deadline_agenda:deadlineAgenda(results)}:{})});
 }
 // Historical plans require the existing signed-in browser on the native route. No historical file,
  // knowledge, assignment or report contents/links are returned or restored.

@@ -1411,6 +1411,336 @@
         "github-write",
         "local-exec"
       ]
+    },
+    "rovor-discovery-superseded-failure-20261227": {
+      "lane": "efficiency",
+      "requires": [
+        "github-read",
+        "github-write",
+        "local-exec"
+      ]
+    },
+    "rovor-client-scope-change-form-20261227": {
+      "lane": "delivery",
+      "requires": [],
+      "objective": "deliver-promised-work"
+    },
+    "rovor-netlify-release-bundle-check-20261227": {
+      "lane": "efficiency",
+      "requires": [],
+      "objective": "reduce-repeat-work"
+    },
+    "project-business-actions-20261227": {
+      "lane": "delivery",
+      "requires": [
+        "github-write"
+      ],
+      "objective": "deliver-promised-work"
+    },
+    "ask-project-execution-receipts-1227": {
+      "lane": "delivery",
+      "requires": [
+        "github-write"
+      ],
+      "objective": "deliver-promised-work"
+    },
+    "rovor-video-asset-manifest-20261228": {
+      "lane": "delivery",
+      "requires": [],
+      "objective": "deliver-promised-work",
+      "project": "client_delivery",
+      "artifact_type": "csv"
+    },
+    "rovor-video-export-qc-20261228": {
+      "lane": "delivery",
+      "requires": [],
+      "objective": "deliver-promised-work",
+      "project": "client_delivery",
+      "artifact_type": "csv",
+      "artifact_dependencies": [
+        "rovor-video-asset-manifest-20261228"
+      ]
+    },
+    "rovor-creative-video-shot-list-20261228": {
+      "lane": "delivery",
+      "requires": [],
+      "objective": "develop-content-engine",
+      "project": "creative_delivery"
+    },
+    "rovor-creative-moho-rig-handoff-20261228": {
+      "lane": "delivery",
+      "requires": [],
+      "objective": "develop-content-engine",
+      "project": "creative_delivery"
+    },
+    "rovor-creative-blender-scene-manifest-20261228": {
+      "lane": "delivery",
+      "requires": [],
+      "objective": "develop-content-engine",
+      "project": "creative_delivery"
+    },
+    "rovor-creative-scope-intake-20261228": {
+      "lane": "delivery",
+      "requires": [],
+      "objective": "develop-content-engine",
+      "project": "creative_delivery",
+      "artifact_type": "csv"
+    },
+    "rovor-creative-campaign-brief-20261228": {
+      "lane": "delivery",
+      "requires": [],
+      "objective": "develop-content-engine",
+      "project": "creative_delivery",
+      "artifact_type": "csv"
+    },
+    "rovor-creative-delivery-inspection-20261228": {
+      "lane": "delivery",
+      "requires": [],
+      "objective": "develop-content-engine",
+      "project": "creative_delivery",
+      "artifact_type": "csv"
+    },
+    "rovor-creative-delivery-interface-20261228": {
+      "lane": "delivery",
+      "requires": [],
+      "objective": "develop-content-engine",
+      "project": "creative_delivery",
+      "artifact_type": "html"
+    },
+    "rovor-creative-decision-matrix-20261228": {
+      "lane": "delivery",
+      "requires": [],
+      "objective": "develop-content-engine",
+      "project": "creative_delivery",
+      "artifact_type": "csv"
+    },
+    "rovor-operator-brief-mobile-20261228": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci"
+      ]
+    },
+    "rovor-customer-entry-20261228": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci"
+      ]
+    },
+    "rovor-creative-video-revision-tracker-20261228": {
+      "lane": "delivery",
+      "requires": [],
+      "objective": "develop-content-engine",
+      "project": "creative_delivery",
+      "artifact_type": "csv",
+      "artifact_dependencies": [
+        "rovor-creative-scope-intake-20261228"
+      ]
+    },
+    "rovor-requesty-free-route-20261228": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci"
+      ]
+    },
+    "ask-continuity-20261228": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci"
+      ]
+    },
+    "studio-home-1228": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci"
+      ]
+    },
+    "rovor-composite-registration-20261228": {
+      "lane": "delivery",
+      "requires": [],
+      "objective": "develop-content-engine",
+      "project": "creative_delivery",
+      "artifact_type": "svg"
+    },
+    "rovor-composite-roundtrip-20261228": {
+      "lane": "delivery",
+      "requires": [],
+      "objective": "develop-content-engine",
+      "project": "creative_delivery",
+      "artifact_type": "csv",
+      "artifact_dependencies": [
+        "rovor-composite-registration-20261228"
+      ]
+    },
+    "rovor-original-studio-portfolio-copy-20261228": {
+      "lane": "sales",
+      "requires": [],
+      "objective": "win-qualified-clients"
+    },
+    "ask-direct-delivery-20261229": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci"
+      ]
+    },
+    "ask-owner-readable-status-20261228": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci"
+      ]
+    },
+    "rovor-quiet-owner-shell-20261228": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci"
+      ]
+    },
+    "rovor-owner-focus-home-chat-20261228": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci"
+      ]
+    },
+    "ask-mobile-continuity-20261229": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci"
+      ]
+    },
+    "rovor-owner-deliverable-first-answer-20261228": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci"
+      ]
+    },
+    "rovor-original-3d-creative-service-page-20261229": {
+      "lane": "delivery",
+      "requires": [],
+      "objective": "win-qualified-clients",
+      "artifact_type": "html"
+    },
+    "rovor-client-project-scope-agreement-20261229": {
+      "lane": "delivery",
+      "requires": [],
+      "objective": "deliver-promised-work",
+      "project": "client_delivery",
+      "artifact_type": "html"
+    },
+    "rovor-original-brand-social-vector-study-20261229": {
+      "lane": "delivery",
+      "requires": [],
+      "objective": "develop-content-engine",
+      "project": "creative_delivery",
+      "artifact_type": "svg"
+    },
+    "ask-provider-audience-20261229": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write"
+      ]
+    },
+    "ask-draft-bounded-autosave-20261229": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write"
+      ]
+    },
+    "ask-rovor-relay-db-roundtrips-20261229": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write"
+      ]
+    },
+    "rovor-visual-source-starvation-20261229": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write"
+      ]
+    },
+    "rovor-gale-portable-texture-bundle-preflight-20261229": {
+      "lane": "delivery",
+      "requires": [],
+      "objective": "develop-content-engine",
+      "project": "creative_delivery"
+    },
+    "rovor-jesse-frame-marker-converter-20261229": {
+      "lane": "delivery",
+      "requires": [],
+      "objective": "develop-content-engine",
+      "project": "creative_delivery"
+    },
+    "rovor-client-media-handoff-crosswalk-20261229": {
+      "lane": "delivery",
+      "requires": [],
+      "objective": "deliver-promised-work",
+      "project": "client_delivery",
+      "artifact_type": "csv",
+      "artifact_dependencies": [
+        "rovor-video-asset-manifest-20261228",
+        "rovor-video-export-qc-20261228"
+      ]
+    },
+    "walter-settled-gap-wake-20261229": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write"
+      ]
+    },
+    "walter-review-feedback-normalization-20261229": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "local-exec"
+      ]
+    },
+    "walter-review-dispatch-priority-20261229": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write"
+      ]
+    },
+    "walter-reviewed-source-opportunity-expansion-20261229": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "local-exec"
+      ]
+    },
+    "walter-review-eligible-backfill-20261229": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write"
+      ]
     }
   }
 }

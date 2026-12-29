@@ -1,0 +1,45 @@
+// Host the existing application and its authoritative SQLite connection in a
+// single VPS process. No second scheduler starts while Cloudflare owns D1.
+import {createEdgeVerifier} from './edge-envelope.mjs';
+import {openHudDatabase} from './sqlite-d1.mjs';
+import {EMPLOYEE_GATEWAY} from '../employee-portal-gateway.mjs';
+import {githubAppConfigured} from '../github-app.mjs';
+const canonical='https://rovor-hud-telemetry.rovordigital.workers.dev';
+const employee='https://employees.rovordigital.com';
+export function createVpsHudRuntime({application,environment,filename,edgeSecret,clock=Date.now}){
+ if(typeof application?.fetch!=='function')throw Error('hud_application_missing');
+ // The authoritative VPS migration retained the approved GitHub App but
+ // omitted its former Worker discovery flag. Restore read-only discovery on
+ // this single scheduler if configuration is present; explicit false wins.
+ const discovery=environment?.ROVOR_NATIVE_DISCOVERY_ENABLED===undefined&&githubAppConfigured(environment)?{ROVOR_NATIVE_DISCOVERY_ENABLED:'true'}:{};
+ const verify=createEdgeVerifier(edgeSecret,{clock}),DB=openHudDatabase(filename),env={...environment,...discovery,DB,ROVOR_VPS_PACKET_CAPACITY:true};
+ let closed=false;const pending=new Set();
+ async function dispatch(original){
+  if(closed)return new Response('Unavailable',{status:503});
+  try{return await application.fetch(original,env,{waitUntil(promise){const p=Promise.resolve(promise);pending.add(p);p.finally(()=>pending.delete(p)).catch(()=>{});}});}
+  catch{return new Response('Unavailable',{status:503,headers:{'Cache-Control':'no-store'}});}
+ }
+ const deny=()=>new Response('Not found',{status:404,headers:{'Cache-Control':'no-store'}});
+ return Object.freeze({
+  async fetch(request){
+   if(closed)return new Response('Unavailable',{status:503});
+   let original;try{original=await verify(request);}catch{return deny();}if(!original)return deny();
+   return dispatch(original);
+  },
+  // Direct owner-facing DNS route to the VPS. Reuse the SAME browser-cookie
+  // and CSRF boundary, restricted route list and framing logic already used
+  // by the company domain. No Cloudflare Worker or D1 call is needed here.
+  async fetchEmployee(request){
+   const u=new URL(request.url);if(u.origin!==employee||u.pathname.startsWith(EMPLOYEE_GATEWAY))return deny();
+   u.pathname=EMPLOYEE_GATEWAY+u.pathname.slice(1);const url=canonical+u.pathname+u.search;
+   return dispatch(new Request(url,{method:request.method,headers:request.headers,...(['GET','HEAD'].includes(request.method)?{}:{body:request.body,duplex:'half'})}));
+  },
+  // The HTTP listener for this method binds a PRIVATE loopback port only.
+  // Original worker route authentication (writer/scoped service) still applies.
+  async fetchInternal(request){const u=new URL(request.url);if(u.origin!==canonical||u.pathname.startsWith(EMPLOYEE_GATEWAY))return deny();return dispatch(request);},
+  // Invoked by the single VPS service only AFTER the edge scheduler was
+  // disabled during the planned cutover; not an independently active timer.
+  async scheduled(event){if(closed)throw Error('hud_runtime_closed');return application.scheduled(event,env);},
+  async close(){closed=true;await Promise.allSettled([...pending]);DB.close();}
+ });
+}

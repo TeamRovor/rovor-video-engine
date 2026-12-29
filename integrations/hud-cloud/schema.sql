@@ -578,6 +578,15 @@ CREATE TABLE IF NOT EXISTS hud_hosted_kilo_receipts (
  tokens_input INTEGER NOT NULL CHECK(tokens_input>0), tokens_output INTEGER NOT NULL CHECK(tokens_output>0),
  cost_usd REAL NOT NULL CHECK(cost_usd=0), observed_at INTEGER NOT NULL, recorded_at INTEGER NOT NULL
 );
+-- Requesty exact public-task route proof: separate optional provider lifecycle.
+CREATE TABLE IF NOT EXISTS hud_hosted_requesty_binding (
+ id INTEGER PRIMARY KEY CHECK(id=1), connection_id TEXT NOT NULL,
+ marker TEXT NOT NULL CHECK(length(marker)=64), verified_at INTEGER NOT NULL,
+ activated_at INTEGER, key_id TEXT
+);
+CREATE TABLE IF NOT EXISTS hud_hosted_requesty_pause (
+ provider TEXT PRIMARY KEY CHECK(provider='requesty'), paused_at INTEGER NOT NULL CHECK(paused_at>0)
+);
 CREATE VIEW IF NOT EXISTS hud_hosted_provider_pause_state AS
  SELECT provider,paused_at FROM hud_hosted_provider_pauses
  UNION ALL SELECT provider,paused_at FROM hud_hosted_bazaarlink_pause;
@@ -592,6 +601,13 @@ CREATE TABLE IF NOT EXISTS hud_hosted_workforce_claims (
  actual_model TEXT NOT NULL,
  connection_id TEXT NOT NULL,
  authorized_at INTEGER
+);
+-- Transient admission receipts are inserted and deleted in the same atomic
+-- D1 batch. No model output, user data, provider credential or durable lease.
+CREATE TABLE IF NOT EXISTS hud_hosted_workforce_batch_checks (
+ batch_id TEXT NOT NULL CHECK(length(batch_id)=64),
+ gate_no INTEGER NOT NULL CHECK(gate_no>=0),
+ PRIMARY KEY(batch_id,gate_no)
 );
 CREATE TABLE IF NOT EXISTS hud_hosted_workforce_usage (
  job_id TEXT PRIMARY KEY REFERENCES hud_cloud_workforce_jobs(id),
@@ -694,6 +710,30 @@ CREATE TABLE IF NOT EXISTS hud_hosted_worker_contact (
  id INTEGER PRIMARY KEY CHECK(id=1),
  observed_at INTEGER NOT NULL
 );
+
+-- Durable liveness evidence for Walter's cloud companion. Store only one
+-- actual authenticated contact per minute; keep seven days of timestamps,
+-- without any prompt, provider output, access token, or inferred work.
+CREATE TABLE IF NOT EXISTS hud_hosted_worker_heartbeat_minutes (
+ minute INTEGER PRIMARY KEY CHECK(minute>=0),
+ observed_at INTEGER NOT NULL CHECK(observed_at>0 AND minute=CAST(observed_at/60000 AS INTEGER))
+);
+CREATE TRIGGER IF NOT EXISTS hosted_worker_heartbeat_insert
+ AFTER INSERT ON hud_hosted_worker_contact WHEN NEW.id=1 AND NEW.observed_at>0
+ BEGIN
+  INSERT OR IGNORE INTO hud_hosted_worker_heartbeat_minutes(minute,observed_at)
+   VALUES(CAST(NEW.observed_at/60000 AS INTEGER),NEW.observed_at);
+  DELETE FROM hud_hosted_worker_heartbeat_minutes
+   WHERE minute<CAST(NEW.observed_at/60000 AS INTEGER)-10079;
+ END;
+CREATE TRIGGER IF NOT EXISTS hosted_worker_heartbeat_update
+ AFTER UPDATE OF observed_at ON hud_hosted_worker_contact WHEN NEW.id=1 AND NEW.observed_at>OLD.observed_at
+ BEGIN
+  INSERT OR IGNORE INTO hud_hosted_worker_heartbeat_minutes(minute,observed_at)
+   VALUES(CAST(NEW.observed_at/60000 AS INTEGER),NEW.observed_at);
+  DELETE FROM hud_hosted_worker_heartbeat_minutes
+   WHERE minute<CAST(NEW.observed_at/60000 AS INTEGER)-10079;
+ END;
 
 
 -- Owner-only administrative closure of an expired, authorized hosted attempt.
@@ -818,6 +858,17 @@ CREATE TABLE IF NOT EXISTS hud_project_knowledge (
 
 CREATE INDEX IF NOT EXISTS hud_project_knowledge_live ON hud_project_knowledge(updated_at DESC,id,project_id) WHERE deleted_at IS NULL;
 
+-- Explicit model-sharing grant for an existing private project note revision.
+-- Editing or deleting the note invalidates the old grant; no transcript stored.
+CREATE TABLE IF NOT EXISTS hud_project_model_memory (
+ project_id TEXT NOT NULL,
+ note_id TEXT NOT NULL,
+ note_revision INTEGER NOT NULL CHECK(note_revision>0),
+ model_allowed INTEGER NOT NULL CHECK(model_allowed IN (0,1)),
+ updated_at INTEGER NOT NULL,
+ PRIMARY KEY(project_id,note_id)
+);
+
 -- Owner-approved, public-prompt-only concept images. No workforce dispatch
 -- or paid account. Bounded binary originals remain private under exact SHA.
 CREATE TABLE IF NOT EXISTS hud_concept_images (
@@ -901,6 +952,17 @@ CREATE INDEX IF NOT EXISTS hud_hosted_chat_started_at ON hud_hosted_chat_jobs(st
 CREATE TABLE IF NOT EXISTS hud_hosted_chat_access (
  job_id TEXT PRIMARY KEY, session_sha256 TEXT NOT NULL
 );
+
+-- A model-selected action remains bound to the original exact chat receipt.
+-- No raw prompt, model output, account or secret is copied into this table.
+CREATE TABLE IF NOT EXISTS hud_hosted_chat_actions (
+ job_id TEXT PRIMARY KEY REFERENCES hud_hosted_chat_jobs(id) ON DELETE CASCADE,
+ output_sha256 TEXT NOT NULL,
+ kind TEXT NOT NULL CHECK(kind IN ('continue_work','ask_walter','read_workforce','assign_task','repair_hud')),
+ state TEXT NOT NULL CHECK(state IN ('pending','running','complete','failed','uncertain')),
+ created_at INTEGER NOT NULL, started_at INTEGER, finished_at INTEGER, result_json TEXT
+);
+CREATE INDEX IF NOT EXISTS hud_hosted_chat_actions_pending ON hud_hosted_chat_actions(state,created_at);
 
 -- Opt-in interrupted reply mailbox. Only completed, unacknowledged replies
 -- may survive the former ten-minute window, for a hard maximum of one day.
@@ -1239,6 +1301,14 @@ CREATE TABLE IF NOT EXISTS hud_native_python_requests (
  project_id TEXT,project_revision INTEGER,
  CHECK((project_id IS NULL AND project_revision IS NULL) OR (project_id IS NOT NULL AND project_revision IS NOT NULL))
 );
+
+-- Exact request-scoped native claim failure, no raw D1 error text or code.
+CREATE TABLE IF NOT EXISTS hud_native_python_claim_diagnostics (
+ id TEXT PRIMARY KEY REFERENCES hud_native_python_requests(id),
+ stage TEXT NOT NULL CHECK(stage IN ('candidate','lease_write','lease_confirmation')),
+ code TEXT NOT NULL CHECK(code IN ('constraint_rejected','schema_unavailable','binding_mismatch','query_complexity','database_busy','sql_rejected','database_error','timeout','response_unconfirmed')),
+ observed_at INTEGER NOT NULL CHECK(observed_at>0)
+);
 CREATE TABLE IF NOT EXISTS hud_native_python_attempts (
  id TEXT PRIMARY KEY REFERENCES hud_native_python_requests(id),
  code_sha256 TEXT NOT NULL CHECK(length(code_sha256)=64),
@@ -1288,6 +1358,43 @@ CREATE TABLE IF NOT EXISTS hud_project_objective_assignments (
  UNIQUE(task_id,task_revision),
  FOREIGN KEY(project_id,project_revision) REFERENCES hud_project_revisions(id,revision)
 );
+-- One real continuation per independently accepted exact artifact and
+-- current project revision. An accepted descendant may seed a distinct
+-- successor only with verified canonical lineage. The objective job owns
+-- execution; the anchor reservation remains immutable.
+CREATE TABLE IF NOT EXISTS hud_walter_continuations (
+ job_id TEXT PRIMARY KEY REFERENCES hud_project_objective_assignments(job_id),
+ project_id TEXT NOT NULL,
+ project_revision INTEGER NOT NULL CHECK(project_revision>0),
+ series_approved_at INTEGER NOT NULL,
+ anchor_job_id TEXT NOT NULL REFERENCES hud_cloud_workforce_jobs(id),
+ artifact_sha256 TEXT NOT NULL CHECK(length(artifact_sha256)=64),
+ reviewer_id TEXT NOT NULL REFERENCES hud_cloud_workforce_jobs(id),
+ review_sha256 TEXT NOT NULL CHECK(length(review_sha256)=64),
+ memory_refs TEXT NOT NULL CHECK(json_valid(memory_refs)),
+ memory_checked_at INTEGER NOT NULL,
+ queued_at INTEGER NOT NULL,
+ UNIQUE(project_id,project_revision,anchor_job_id,artifact_sha256),
+ FOREIGN KEY(project_id,project_revision) REFERENCES hud_project_revisions(id,revision)
+);
+-- Independently reviewed visual evidence seeds distinct original studies
+-- for the active creative collateral goal. Immutable source/decision proof.
+CREATE TABLE IF NOT EXISTS hud_project_visual_studies (
+ job_id TEXT PRIMARY KEY REFERENCES hud_project_objective_assignments(job_id),
+ project_id TEXT NOT NULL,
+ project_revision INTEGER NOT NULL CHECK(project_revision>0),
+ series_approved_at INTEGER NOT NULL,
+ source_job_id TEXT NOT NULL REFERENCES hud_cloud_workforce_jobs(id),
+ source_sha256 TEXT NOT NULL CHECK(length(source_sha256)=64),
+ reviewer_id TEXT NOT NULL REFERENCES hud_cloud_workforce_jobs(id),
+ review_sha256 TEXT NOT NULL CHECK(length(review_sha256)=64),
+ verdict TEXT NOT NULL CHECK(verdict IN ('walter_accepted','walter_escalated')),
+ design_key TEXT NOT NULL CHECK(length(design_key) BETWEEN 3 AND 180),
+ queued_at INTEGER NOT NULL,
+ UNIQUE(project_id,project_revision,source_job_id,source_sha256),
+ UNIQUE(project_id,project_revision,design_key),
+ FOREIGN KEY(project_id,project_revision) REFERENCES hud_project_revisions(id,revision)
+);
 CREATE TABLE IF NOT EXISTS hud_project_objective_clock (
  id INTEGER PRIMARY KEY CHECK(id=1),
  observed_at INTEGER NOT NULL,
@@ -1295,3 +1402,257 @@ CREATE TABLE IF NOT EXISTS hud_project_objective_clock (
  source_commit TEXT,
  series_approved_at INTEGER
 );
+
+-- Delegated internal supervisor decisions: exact parent/reviewer receipts.
+-- Human review and publication approvals are never impersonated.
+CREATE TABLE IF NOT EXISTS hud_supervisor_reviews (
+ reviewer_id TEXT PRIMARY KEY REFERENCES hud_cloud_workforce_jobs(id),
+ parent_job_id TEXT NOT NULL UNIQUE REFERENCES hud_cloud_workforce_jobs(id),
+ parent_output_sha256 TEXT NOT NULL,
+ artifact_sha256 TEXT,
+ parent_provider TEXT NOT NULL,
+ project_id TEXT NOT NULL,
+ project_revision INTEGER NOT NULL,
+ series_approved_at INTEGER NOT NULL,
+ queued_at INTEGER NOT NULL,
+ FOREIGN KEY(project_id,project_revision) REFERENCES hud_project_revisions(id,revision)
+);
+CREATE TABLE IF NOT EXISTS hud_supervisor_corrections (
+ job_id TEXT PRIMARY KEY REFERENCES hud_cloud_workforce_jobs(id),
+ reviewer_id TEXT NOT NULL UNIQUE REFERENCES hud_supervisor_reviews(reviewer_id),
+ review_sha256 TEXT NOT NULL,
+ project_id TEXT NOT NULL,
+ project_revision INTEGER NOT NULL,
+ series_approved_at INTEGER NOT NULL,
+ queued_at INTEGER NOT NULL,
+ FOREIGN KEY(project_id,project_revision) REFERENCES hud_project_revisions(id,revision)
+);
+
+-- A deterministic artifact check can overrule a model's acceptance without
+-- rewriting that model receipt or impersonating an owner.
+CREATE TABLE IF NOT EXISTS hud_supervisor_quality_findings (
+ reviewer_id TEXT PRIMARY KEY REFERENCES hud_supervisor_reviews(reviewer_id),
+ artifact_sha256 TEXT NOT NULL,
+ rule TEXT NOT NULL CHECK(rule IN ('manifest_unverified_fields','qc_unverified_specs','qc_recorded_decision','template_structure')),
+ observed_at INTEGER NOT NULL
+);
+
+-- Atomic two-file engineering work. Scope is fixed before inference, source
+-- is re-read at the original revision, and one isolated VPS receipt is required.
+CREATE TABLE IF NOT EXISTS hud_repo_worktrees (
+ job_id TEXT PRIMARY KEY REFERENCES hud_cloud_workforce_jobs(id),
+ scope_json TEXT NOT NULL, series_approved_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
+ state TEXT NOT NULL CHECK(state IN ('planned','running','complete','failed','uncertain')),
+ lease_sha256 TEXT, lease_expires_at INTEGER, expected_json TEXT, result_json TEXT,
+ CHECK(length(scope_json)<=6000)
+);
+
+-- Content-free, session-bound proof of the actual attached image. The raw JPEG is only in the short-lived chat request and removed by completion/expiry.
+CREATE TABLE IF NOT EXISTS hud_hosted_chat_vision_receipts (
+ job_id TEXT PRIMARY KEY REFERENCES hud_hosted_chat_jobs(id) ON DELETE CASCADE,
+ sha256 TEXT NOT NULL CHECK(length(sha256)=64),
+ mime_type TEXT NOT NULL CHECK(mime_type='image/jpeg'),
+ width INTEGER NOT NULL CHECK(width BETWEEN 1 AND 1280),
+ height INTEGER NOT NULL CHECK(height BETWEEN 1 AND 1280),
+ bytes INTEGER NOT NULL CHECK(bytes BETWEEN 1 AND 196608),
+ verified_at INTEGER
+);
+
+
+-- Forward-only terminal lane expansion for the fixed public Blender build.
+CREATE TABLE IF NOT EXISTS hud_terminal_v4_migration (id INTEGER PRIMARY KEY CHECK(id=1));
+-- Preserve every v3 task, archive, project link and employee receipt. A
+-- single authoritative v4 lane admits both old recipes and the new operation.
+CREATE TABLE IF NOT EXISTS hud_public_terminal_tasks_v4 (
+ id TEXT PRIMARY KEY CHECK(length(id)=32 AND id NOT GLOB '*[^a-f0-9]*'),
+ operation TEXT NOT NULL CHECK(operation IN ('website_starter_kit','brand_asset_kit','brand_motion_clip','brand_raster_kit','blender_studio_scene')),
+ state TEXT NOT NULL CHECK(state IN ('dispatching','submitted','running','uncertain','complete','failed')),
+ created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,
+ run_id INTEGER,commit_sha TEXT,artifact_id INTEGER,artifact_bytes INTEGER,artifact_digest TEXT,artifact_expires_at INTEGER,error_code TEXT
+);
+CREATE INDEX IF NOT EXISTS hud_public_terminal_v4_operation ON hud_public_terminal_tasks_v4(operation,created_at);
+INSERT OR IGNORE INTO hud_public_terminal_tasks_v4 SELECT id,operation,state,created_at,updated_at,run_id,commit_sha,artifact_id,artifact_bytes,artifact_digest,artifact_expires_at,error_code FROM hud_public_terminal_tasks_v3;
+CREATE TRIGGER IF NOT EXISTS hud_public_terminal_v3_v4_guard BEFORE INSERT ON hud_public_terminal_tasks_v3
+ WHEN NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v3 WHERE id=NEW.id)
+ AND (EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v4 WHERE id=NEW.id OR (operation=NEW.operation AND created_at>=NEW.created_at-86400000) OR (state IN ('dispatching','submitted','running','uncertain') AND created_at>=NEW.created_at-86400000))
+ OR (SELECT COUNT(*) FROM hud_public_terminal_tasks_v4 WHERE created_at>=NEW.created_at-86400000)>=2)
+ BEGIN SELECT RAISE(ABORT,'terminal_v4_lane_active'); END;
+CREATE TRIGGER IF NOT EXISTS hud_public_terminal_v3_v4_insert AFTER INSERT ON hud_public_terminal_tasks_v3
+ BEGIN INSERT OR IGNORE INTO hud_public_terminal_tasks_v4 VALUES(NEW.id,NEW.operation,NEW.state,NEW.created_at,NEW.updated_at,NEW.run_id,NEW.commit_sha,NEW.artifact_id,NEW.artifact_bytes,NEW.artifact_digest,NEW.artifact_expires_at,NEW.error_code); END;
+CREATE TRIGGER IF NOT EXISTS hud_public_terminal_v3_v4_update AFTER UPDATE ON hud_public_terminal_tasks_v3
+ BEGIN INSERT INTO hud_public_terminal_tasks_v4 VALUES(NEW.id,NEW.operation,NEW.state,NEW.created_at,NEW.updated_at,NEW.run_id,NEW.commit_sha,NEW.artifact_id,NEW.artifact_bytes,NEW.artifact_digest,NEW.artifact_expires_at,NEW.error_code)
+ ON CONFLICT(id) DO UPDATE SET state=excluded.state,updated_at=excluded.updated_at,run_id=excluded.run_id,commit_sha=excluded.commit_sha,artifact_id=excluded.artifact_id,artifact_bytes=excluded.artifact_bytes,artifact_digest=excluded.artifact_digest,artifact_expires_at=excluded.artifact_expires_at,error_code=excluded.error_code
+ WHERE hud_public_terminal_tasks_v4.operation=excluded.operation AND hud_public_terminal_tasks_v4.updated_at<=excluded.updated_at AND hud_public_terminal_tasks_v4.state NOT IN ('complete','failed'); END;
+
+-- Only the new reviewed Blender recipe may archive up to 2 MiB.
+CREATE TABLE IF NOT EXISTS hud_public_terminal_archives_v4 (
+ task_id TEXT PRIMARY KEY REFERENCES hud_public_terminal_tasks_v4(id),
+ artifact_id INTEGER NOT NULL,sha256 TEXT NOT NULL CHECK(length(sha256)=64),
+ bytes INTEGER NOT NULL CHECK(bytes BETWEEN 22 AND 2097152),
+ attempts INTEGER NOT NULL CHECK(attempts BETWEEN 0 AND 3),next_at INTEGER NOT NULL,
+ state TEXT NOT NULL CHECK(state IN ('pending','saved')),saved_at INTEGER,content_b64 TEXT,
+ CHECK((state='pending' AND saved_at IS NULL AND content_b64 IS NULL) OR (state='saved' AND saved_at IS NOT NULL AND content_b64 IS NOT NULL))
+);
+INSERT OR IGNORE INTO hud_public_terminal_archives_v4 SELECT task_id,artifact_id,sha256,bytes,attempts,next_at,state,saved_at,content_b64 FROM hud_public_terminal_archives_v3;
+CREATE TRIGGER IF NOT EXISTS hud_public_terminal_archive_v4_guard BEFORE INSERT ON hud_public_terminal_archives_v4
+ WHEN NEW.bytes>131072 AND NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v4 WHERE id=NEW.task_id AND operation='blender_studio_scene')
+ BEGIN SELECT RAISE(ABORT,'terminal_archive_recipe_limit'); END;
+CREATE TRIGGER IF NOT EXISTS hud_public_terminal_archive_v4_legacy_guard BEFORE INSERT ON hud_public_terminal_archives_v3
+ WHEN NOT EXISTS(SELECT 1 FROM hud_public_terminal_archives_v3 WHERE task_id=NEW.task_id)
+ AND NOT EXISTS(SELECT 1 FROM hud_public_terminal_archives_v4 WHERE task_id=NEW.task_id)
+ AND (SELECT COUNT(*) FROM hud_public_terminal_archives_v4)>=128
+ BEGIN SELECT RAISE(ABORT,'terminal_v4_archive_cap'); END;
+CREATE TRIGGER IF NOT EXISTS hud_public_terminal_archive_v4_insert AFTER INSERT ON hud_public_terminal_archives_v3
+ BEGIN INSERT OR IGNORE INTO hud_public_terminal_archives_v4 VALUES(NEW.task_id,NEW.artifact_id,NEW.sha256,NEW.bytes,NEW.attempts,NEW.next_at,NEW.state,NEW.saved_at,NEW.content_b64); END;
+CREATE TRIGGER IF NOT EXISTS hud_public_terminal_archive_v4_update AFTER UPDATE ON hud_public_terminal_archives_v3
+ BEGIN INSERT INTO hud_public_terminal_archives_v4 VALUES(NEW.task_id,NEW.artifact_id,NEW.sha256,NEW.bytes,NEW.attempts,NEW.next_at,NEW.state,NEW.saved_at,NEW.content_b64)
+ ON CONFLICT(task_id) DO UPDATE SET attempts=MAX(hud_public_terminal_archives_v4.attempts,excluded.attempts),next_at=MAX(hud_public_terminal_archives_v4.next_at,excluded.next_at),state=excluded.state,saved_at=excluded.saved_at,content_b64=excluded.content_b64
+ WHERE hud_public_terminal_archives_v4.state='pending' AND hud_public_terminal_archives_v4.artifact_id=excluded.artifact_id AND hud_public_terminal_archives_v4.sha256=excluded.sha256 AND hud_public_terminal_archives_v4.bytes=excluded.bytes AND (excluded.state='saved' OR hud_public_terminal_archives_v4.attempts<=excluded.attempts); END;
+CREATE TRIGGER IF NOT EXISTS hud_public_terminal_archive_v4_retry_guard BEFORE UPDATE ON hud_public_terminal_archives_v3
+ WHEN NEW.attempts>OLD.attempts AND EXISTS(SELECT 1 FROM hud_public_terminal_archives_v4 a WHERE a.task_id=OLD.task_id AND (a.state<>'pending' OR a.attempts<>OLD.attempts OR a.next_at<>OLD.next_at))
+ BEGIN SELECT RAISE(ABORT,'terminal_v4_archive_retry_reserved'); END;
+
+CREATE TABLE IF NOT EXISTS hud_public_terminal_archive_diagnostics_v4 (
+ task_id TEXT PRIMARY KEY REFERENCES hud_public_terminal_tasks_v4(id),
+ stage TEXT NOT NULL CHECK(stage IN ('app_token','github_redirect','storage_location','storage_fetch','archive_length','archive_bytes','archive_digest','private_write','saved')),
+ observed_at INTEGER NOT NULL
+);
+INSERT OR IGNORE INTO hud_public_terminal_archive_diagnostics_v4 SELECT task_id,stage,observed_at FROM hud_public_terminal_archive_diagnostics_v3;
+CREATE TRIGGER IF NOT EXISTS hud_public_terminal_archive_diag_v4_insert AFTER INSERT ON hud_public_terminal_archive_diagnostics_v3
+ BEGIN INSERT INTO hud_public_terminal_archive_diagnostics_v4 VALUES(NEW.task_id,NEW.stage,NEW.observed_at)
+ ON CONFLICT(task_id) DO UPDATE SET stage=excluded.stage,observed_at=excluded.observed_at WHERE hud_public_terminal_archive_diagnostics_v4.observed_at<=excluded.observed_at; END;
+CREATE TRIGGER IF NOT EXISTS hud_public_terminal_archive_diag_v4_update AFTER UPDATE ON hud_public_terminal_archive_diagnostics_v3
+ BEGIN INSERT INTO hud_public_terminal_archive_diagnostics_v4 VALUES(NEW.task_id,NEW.stage,NEW.observed_at)
+ ON CONFLICT(task_id) DO UPDATE SET stage=excluded.stage,observed_at=excluded.observed_at WHERE hud_public_terminal_archive_diagnostics_v4.observed_at<=excluded.observed_at; END;
+
+CREATE TABLE IF NOT EXISTS hud_project_terminal_links_v4 (
+ project_id TEXT NOT NULL,
+ task_id TEXT NOT NULL REFERENCES hud_public_terminal_tasks_v4(id),
+ sha256 TEXT NOT NULL CHECK(length(sha256)=64),
+ project_revision INTEGER NOT NULL CHECK(project_revision>0),
+ linked_at INTEGER NOT NULL CHECK(linked_at>0),
+ PRIMARY KEY(project_id,task_id)
+);
+INSERT OR IGNORE INTO hud_project_terminal_links_v4 SELECT project_id,task_id,sha256,project_revision,linked_at FROM hud_project_terminal_links WHERE NOT EXISTS(SELECT 1 FROM hud_terminal_v4_migration WHERE id=1);
+CREATE TRIGGER IF NOT EXISTS hud_project_terminal_links_v4_insert AFTER INSERT ON hud_project_terminal_links
+ BEGIN INSERT OR IGNORE INTO hud_project_terminal_links_v4 VALUES(NEW.project_id,NEW.task_id,NEW.sha256,NEW.project_revision,NEW.linked_at); END;
+CREATE TRIGGER IF NOT EXISTS hud_project_terminal_links_v4_update AFTER UPDATE ON hud_project_terminal_links
+ BEGIN UPDATE hud_project_terminal_links_v4 SET sha256=NEW.sha256,project_revision=NEW.project_revision,linked_at=NEW.linked_at WHERE project_id=OLD.project_id AND task_id=OLD.task_id; END;
+CREATE TRIGGER IF NOT EXISTS hud_project_terminal_links_v4_delete AFTER DELETE ON hud_project_terminal_links
+ BEGIN DELETE FROM hud_project_terminal_links_v4 WHERE project_id=OLD.project_id AND task_id=OLD.task_id; END;
+
+-- v2 preserves original native terminal receipts and permits Gale only for
+-- the exact new Blender recipe. No generic shell or additional tool scope.
+CREATE TABLE IF NOT EXISTS hud_native_terminal_requests_v2 (
+ id TEXT PRIMARY KEY CHECK(length(id)=32 AND id NOT GLOB '*[^a-f0-9]*'),
+ job_id TEXT NOT NULL UNIQUE REFERENCES hud_cloud_workforce_jobs(id),
+ operation TEXT NOT NULL CHECK(operation IN ('website_starter_kit','brand_asset_kit','brand_motion_clip','brand_raster_kit','blender_studio_scene')),
+ employee TEXT NOT NULL CHECK(employee IN ('Mike','Gus','Hank','Saul','Walter') OR (employee='Gale' AND operation='blender_studio_scene')),
+ created_at INTEGER NOT NULL,series_approved_at INTEGER NOT NULL,expires_at INTEGER NOT NULL
+);
+INSERT OR IGNORE INTO hud_native_terminal_requests_v2 SELECT id,job_id,operation,employee,created_at,series_approved_at,expires_at FROM hud_native_terminal_requests;
+CREATE TRIGGER IF NOT EXISTS hud_native_terminal_requests_v2_insert AFTER INSERT ON hud_native_terminal_requests
+ BEGIN INSERT OR IGNORE INTO hud_native_terminal_requests_v2 VALUES(NEW.id,NEW.job_id,NEW.operation,NEW.employee,NEW.created_at,NEW.series_approved_at,NEW.expires_at); END;
+
+INSERT OR IGNORE INTO hud_terminal_v4_migration VALUES(1);
+
+-- Exact optional public-safe Blender preset; legacy recipes and old orbital
+-- archives remain unchanged. The preset is set atomically with a verified
+-- task or native request, immutable, and never carries owner text or assets.
+CREATE TABLE IF NOT EXISTS hud_blender_scene_profiles (
+ id TEXT PRIMARY KEY CHECK(length(id)=32 AND id NOT GLOB '*[^a-f0-9]*'),
+ profile TEXT NOT NULL CHECK(profile IN ('product_pedestal','editorial_tunnel'))
+);
+CREATE TRIGGER IF NOT EXISTS hud_blender_scene_profile_scope BEFORE INSERT ON hud_blender_scene_profiles
+ WHEN NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v4 WHERE id=NEW.id AND operation='blender_studio_scene' AND state='dispatching') AND NOT EXISTS(SELECT 1 FROM hud_native_terminal_requests_v2 n JOIN hud_cloud_workforce_jobs j ON j.id=n.job_id WHERE n.id=NEW.id AND n.operation='blender_studio_scene' AND j.state='queued')
+ BEGIN SELECT RAISE(ABORT,'blender_profile_scope'); END;
+CREATE TRIGGER IF NOT EXISTS hud_blender_scene_profile_immutable BEFORE UPDATE ON hud_blender_scene_profiles
+ BEGIN SELECT RAISE(ABORT,'blender_profile_immutable'); END;
+CREATE TRIGGER IF NOT EXISTS hud_blender_scene_profile_retain BEFORE DELETE ON hud_blender_scene_profiles
+ BEGIN SELECT RAISE(ABORT,'blender_profile_immutable'); END;
+
+-- One bounded, distinct compositing project output. Do not mutate historic
+-- Blender scene profiles or infer this separate file format from a name.
+CREATE TABLE IF NOT EXISTS hud_blender_composite_profiles (
+ id TEXT PRIMARY KEY REFERENCES hud_public_terminal_tasks_v4(id) CHECK(length(id)=32 AND id NOT GLOB '*[^a-f0-9]*')
+);
+CREATE TRIGGER IF NOT EXISTS hud_blender_composite_profile_scope BEFORE INSERT ON hud_blender_composite_profiles
+ WHEN EXISTS(SELECT 1 FROM hud_blender_composite_profiles) OR EXISTS(SELECT 1 FROM hud_blender_scene_profiles WHERE id=NEW.id)
+ OR NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v4 WHERE id=NEW.id AND operation='blender_studio_scene' AND state='dispatching')
+ BEGIN SELECT RAISE(ABORT,'blender_composite_profile_scope'); END;
+CREATE TRIGGER IF NOT EXISTS hud_blender_composite_profile_immutable BEFORE UPDATE ON hud_blender_composite_profiles
+ BEGIN SELECT RAISE(ABORT,'blender_composite_profile_immutable'); END;
+CREATE TRIGGER IF NOT EXISTS hud_blender_composite_profile_retain BEFORE DELETE ON hud_blender_composite_profiles
+ BEGIN SELECT RAISE(ABORT,'blender_composite_profile_immutable'); END;
+CREATE TRIGGER IF NOT EXISTS hud_blender_scene_profile_exclusive BEFORE INSERT ON hud_blender_scene_profiles
+ WHEN EXISTS(SELECT 1 FROM hud_blender_composite_profiles WHERE id=NEW.id)
+ BEGIN SELECT RAISE(ABORT,'blender_composite_profile_scope'); END;
+
+
+-- Deterministically repaired public templates after an exact exhausted
+-- independent review and correction. Never misrepresent a model receipt.
+CREATE TABLE IF NOT EXISTS hud_project_recovered_templates (
+ id TEXT PRIMARY KEY CHECK(length(id)=32 AND id NOT GLOB '*[^a-f0-9]*'),
+ task_id TEXT NOT NULL, task_revision TEXT NOT NULL, project_id TEXT NOT NULL, project_revision INTEGER NOT NULL,
+ series_approved_at INTEGER NOT NULL, parent_job_id TEXT NOT NULL REFERENCES hud_cloud_workforce_jobs(id),
+ rejected_sha256 TEXT NOT NULL CHECK(length(rejected_sha256)=64), reviewer_id TEXT NOT NULL REFERENCES hud_supervisor_reviews(reviewer_id),
+ correction_job_id TEXT NOT NULL REFERENCES hud_supervisor_corrections(job_id), recipe_version TEXT NOT NULL,
+ source_commit TEXT NOT NULL CHECK(length(source_commit)=40), title TEXT NOT NULL CHECK(length(title) BETWEEN 1 AND 180),
+ content TEXT NOT NULL, sha256 TEXT NOT NULL CHECK(length(sha256)=64), bytes INTEGER NOT NULL CHECK(bytes BETWEEN 1 AND 22000),
+ saved_at INTEGER NOT NULL, UNIQUE(task_id,task_revision,project_id,project_revision),
+ FOREIGN KEY(project_id,project_revision) REFERENCES hud_project_revisions(id,revision)
+);
+
+-- One distinct silent product-motion package after the actual compositing handoff.
+CREATE TABLE IF NOT EXISTS hud_blender_motion_profiles (
+ id TEXT PRIMARY KEY REFERENCES hud_public_terminal_tasks_v4(id) CHECK(length(id)=32 AND id NOT GLOB '*[^a-f0-9]*')
+);
+CREATE TRIGGER IF NOT EXISTS hud_blender_motion_profile_scope BEFORE INSERT ON hud_blender_motion_profiles
+ WHEN EXISTS(SELECT 1 FROM hud_blender_motion_profiles) OR EXISTS(SELECT 1 FROM hud_blender_scene_profiles WHERE id=NEW.id) OR EXISTS(SELECT 1 FROM hud_blender_composite_profiles WHERE id=NEW.id)
+ OR NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v4 WHERE id=NEW.id AND operation='blender_studio_scene' AND state='dispatching')
+ BEGIN SELECT RAISE(ABORT,'blender_motion_profile_scope'); END;
+CREATE TRIGGER IF NOT EXISTS hud_blender_motion_profile_immutable BEFORE UPDATE ON hud_blender_motion_profiles BEGIN SELECT RAISE(ABORT,'blender_motion_profile_immutable'); END;
+CREATE TRIGGER IF NOT EXISTS hud_blender_motion_profile_retain BEFORE DELETE ON hud_blender_motion_profiles BEGIN SELECT RAISE(ABORT,'blender_motion_profile_immutable'); END;
+CREATE TRIGGER IF NOT EXISTS hud_blender_scene_motion_exclusive BEFORE INSERT ON hud_blender_scene_profiles WHEN EXISTS(SELECT 1 FROM hud_blender_motion_profiles WHERE id=NEW.id) BEGIN SELECT RAISE(ABORT,'blender_motion_profile_scope'); END;
+CREATE TRIGGER IF NOT EXISTS hud_blender_composite_motion_exclusive BEFORE INSERT ON hud_blender_composite_profiles WHEN EXISTS(SELECT 1 FROM hud_blender_motion_profiles WHERE id=NEW.id) BEGIN SELECT RAISE(ABORT,'blender_motion_profile_scope'); END;
+
+-- Exact prerequisite files persist with newly queued dependent objectives.
+CREATE TABLE IF NOT EXISTS hud_project_objective_dependency_receipts (
+ job_id TEXT PRIMARY KEY REFERENCES hud_project_objective_assignments(job_id),
+ evidence TEXT NOT NULL CHECK(json_valid(evidence) AND json_type(evidence)='array' AND json_array_length(evidence) BETWEEN 1 AND 8 AND length(evidence)<=5000)
+);
+CREATE TRIGGER IF NOT EXISTS hud_objective_dependency_immutable BEFORE UPDATE ON hud_project_objective_dependency_receipts BEGIN SELECT RAISE(ABORT,'objective_dependency_immutable'); END;
+CREATE TRIGGER IF NOT EXISTS hud_objective_dependency_retain BEFORE DELETE ON hud_project_objective_dependency_receipts BEGIN SELECT RAISE(ABORT,'objective_dependency_immutable'); END;
+CREATE TRIGGER IF NOT EXISTS hud_recovered_template_immutable BEFORE UPDATE ON hud_project_recovered_templates BEGIN SELECT RAISE(ABORT,'recovered_template_immutable'); END;
+CREATE TRIGGER IF NOT EXISTS hud_recovered_template_retain BEFORE DELETE ON hud_project_recovered_templates BEGIN SELECT RAISE(ABORT,'recovered_template_immutable'); END;
+
+-- The offline motion edition preserves the original still-only portfolio and
+-- uses five exact archived sources and an independently reviewed copy receipt.
+CREATE TABLE IF NOT EXISTS hud_project_motion_portfolio_editions (
+ id TEXT PRIMARY KEY CHECK(length(id)=47 AND substr(id,1,15)='motion-edition-' AND substr(id,16) NOT GLOB '*[^a-f0-9]*'),
+ project_id TEXT NOT NULL,project_revision INTEGER NOT NULL,creative_revision INTEGER NOT NULL,series_approved_at INTEGER NOT NULL,
+ recipe_version TEXT NOT NULL UNIQUE,source_commit TEXT NOT NULL CHECK(length(source_commit)=40),
+ copy_sha256 TEXT NOT NULL CHECK(length(copy_sha256)=64),reviewer_id TEXT NOT NULL REFERENCES hud_cloud_workforce_jobs(id),review_sha256 TEXT NOT NULL CHECK(length(review_sha256)=64),
+ source_refs TEXT NOT NULL CHECK(json_valid(source_refs) AND json_type(source_refs)='array' AND json_array_length(source_refs)=5 AND length(source_refs)<=1500),
+ title TEXT NOT NULL CHECK(length(title) BETWEEN 1 AND 180),html TEXT NOT NULL,sha256 TEXT NOT NULL CHECK(length(sha256)=64),
+ bytes INTEGER NOT NULL CHECK(bytes BETWEEN 1000 AND 6291456),saved_at INTEGER NOT NULL,
+ FOREIGN KEY(project_id,project_revision) REFERENCES hud_project_revisions(id,revision)
+);
+CREATE TRIGGER IF NOT EXISTS hud_motion_edition_immutable BEFORE UPDATE ON hud_project_motion_portfolio_editions BEGIN SELECT RAISE(ABORT,'motion_edition_immutable'); END;
+CREATE TRIGGER IF NOT EXISTS hud_motion_edition_retain BEFORE DELETE ON hud_project_motion_portfolio_editions BEGIN SELECT RAISE(ABORT,'motion_edition_immutable'); END;
+
+
+-- Deterministic replacement of a definitively failed approved artifact job.
+-- No rejected artifact, reviewer, or positive model receipt is invented.
+CREATE TABLE IF NOT EXISTS hud_project_failed_artifact_recoveries (
+ id TEXT PRIMARY KEY CHECK(length(id)=32 AND id NOT GLOB '*[^a-f0-9]*'),
+ task_id TEXT NOT NULL, task_revision TEXT NOT NULL, project_id TEXT NOT NULL, project_revision INTEGER NOT NULL,
+ series_approved_at INTEGER NOT NULL, failed_job_id TEXT NOT NULL REFERENCES hud_cloud_workforce_jobs(id),
+ recipe_version TEXT NOT NULL, source_commit TEXT NOT NULL CHECK(length(source_commit)=40),
+ artifact_type TEXT NOT NULL CHECK(artifact_type IN ('csv','html')),
+ title TEXT NOT NULL CHECK(length(title) BETWEEN 1 AND 180), content TEXT NOT NULL,
+ sha256 TEXT NOT NULL CHECK(length(sha256)=64), bytes INTEGER NOT NULL CHECK(bytes BETWEEN 1 AND 22000), saved_at INTEGER NOT NULL,
+ UNIQUE(task_id,task_revision,project_id,project_revision), FOREIGN KEY(project_id,project_revision) REFERENCES hud_project_revisions(id,revision)
+);
+CREATE TRIGGER IF NOT EXISTS hud_failed_artifact_recovery_immutable BEFORE UPDATE ON hud_project_failed_artifact_recoveries BEGIN SELECT RAISE(ABORT,'failed_artifact_recovery_immutable'); END;
+CREATE TRIGGER IF NOT EXISTS hud_failed_artifact_recovery_retain BEFORE DELETE ON hud_project_failed_artifact_recoveries BEGIN SELECT RAISE(ABORT,'failed_artifact_recovery_immutable'); END;

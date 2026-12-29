@@ -60,3 +60,17 @@ test('orbital shell uses the actual interactive Earth and native command routes'
  assert.match(html,/#hud \.deck \.core\{height:auto!important;min-height:0!important;max-height:none!important;display:flex!important/);
  assert.match(html,/open\(\['dashboard','workload','tasks','activity','settings'\]\[Number\(e\.key\)-1\]\)/);
 });
+
+
+test('video gallery recovers from an empty or temporarily unavailable saved file read',async()=>{
+ const {mountMotionGallery}=await import('../dashboard/command-center/native-v8-9/project-terminal-files.mjs');
+ const doc={defaultView:{setTimeout,clearTimeout},createElement(tag){return {tag,children:[],hidden:false,textContent:'',classList:{add(){}},setAttribute(k,v){this[k]=v},getAttribute(k){return this[k]},removeAttribute(k){delete this[k]},append(...a){this.children.push(...a)},replaceChildren(...a){this.children=a},get childElementCount(){return this.children.length},addEventListener(){}}}};
+ const clip={terminal:true,title:'Original Blender product motion clip',previewHref:'/api/hud/tools/terminal-preview/'+'a'.repeat(32)+'/'+'b'.repeat(64)};
+ let reads=0;const gallery=mountMotionGallery(doc,{load:async()=>{reads++;if(reads===1)return {files:[]};if(reads===3)throw Error('temporarily unavailable');return {files:[clip]};}});
+ const [, , ,cards,status,retry]=gallery.root.children;
+ await gallery.refresh();assert.equal(status.textContent,'No saved videos yet.');assert.equal(retry.hidden,false);
+ await gallery.refresh();assert.equal(reads,2);assert.equal(cards.childElementCount,1);assert.equal(retry.hidden,true);
+ await gallery.refresh();assert.equal(reads,2);
+ await gallery.refresh(true);assert.equal(reads,3);assert.equal(cards.childElementCount,1);assert.equal(retry.hidden,false);
+ await gallery.refresh();assert.equal(reads,4);assert.equal(cards.childElementCount,1);assert.equal(retry.hidden,true);
+});

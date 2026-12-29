@@ -1,21 +1,41 @@
 // Transport normalization only. Retain the original response and digest;
 // the exact source review, zero-cost evidence and scoped write gate remain
 // independent. Never infer ACCEPT from prose or a contradictory verdict.
+const reviewLines=value=>value.trim().split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+function escalationReason(lines){
+ if(lines[0]==='ESCALATE'&&lines.length===2)return lines[1];
+ // Some free providers collapse the required two lines to a single label.
+ // Accept only an explicit, bounded reason; never turn it into ACCEPT.
+ if(lines.length!==1)return null;
+ const match=/^ESCALATE[ \t]*:[ \t]+(.+)$/u.exec(lines[0]);
+ const reason=match?.[1]?.trim();
+ return reason&&reason.length>=8&&reason.length<=800&&!/[\x00-\x1f\x7f]|\x60{3}/u.test(reason)&&!/^ACCEPT\b/u.test(reason)?reason:null;
+}
+function acceptReason(lines){
+ if(lines[0]==='ACCEPT'&&lines.length===2)return lines[1];
+ if(lines.length===1){const match=/^ACCEPT[ \t]*:[ \t]+(.+)$/u.exec(lines[0]);if(match)return match[1].trim();}
+ return null;
+}
 export function walterReviewFormat(raw){
  if(typeof raw!=='string'||!raw.trim()||raw.length>1200)return 'noncanonical';
  const value=raw.trim();
- const lines=value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
- const explicitEscalate=lines[0]==='ESCALATE'&&lines.length===2;
- if(explicitEscalate)return 'explicit_escalation';
+ const lines=reviewLines(value);
+ if(escalationReason(lines)!==null)return 'explicit_escalation';
  if(/^ESCALATE\b/u.test(value))return 'escalation_format_invalid';
- let reason=null;
- if(lines[0]==='ACCEPT'&&lines.length===2)reason=lines[1];
- else if(lines.length===1){const match=/^ACCEPT[ \t]*:[ \t]+(.+)$/u.exec(lines[0]);if(match)reason=match[1].trim();}
+ const reason=acceptReason(lines);
  if(reason===null||reason.length<8||reason.length>800||/[\x00-\x1f\x7f]|\x60{3}/i.test(reason)||
   /(?:^|[.!?;:]\s+)\s*(?:ESCALATE|REJECT|DENY|FAIL|DO NOT ACCEPT|DO NOT APPLY)\b/i.test(reason)||
   /(?:^|[.!?]\s+)\s*I (?:cannot|do not) (?:accept|recommend|approve)\b/i.test(reason))
   return /^ACCEPT\b/u.test(value)?'accept_format_invalid':'noncanonical';
  return /^ACCEPT\r?\n[^\r\n]{8,800}$/u.test(value)?'exact_accept':'accept_normalizable';
+}
+// Interpret the exact stored bytes without changing the receipt or digest.
+// All callers must still enforce their own scope, size and safety checks.
+export function walterReviewReason(raw){
+ const format=walterReviewFormat(raw);
+ if(format==='explicit_escalation')return escalationReason(reviewLines(raw));
+ if(format==='exact_accept'||format==='accept_normalizable')return acceptReason(reviewLines(raw));
+ return null;
 }
 export function walterVerdict(raw){
  return ['exact_accept','accept_normalizable'].includes(walterReviewFormat(raw))?'walter_accepted':'walter_escalated';

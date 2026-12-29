@@ -1,5 +1,11 @@
+import {buildClientMediaWorkbook,CLIENT_MEDIA_WORKBOOK_PATH,CLIENT_MEDIA_WORKBOOK_KIND} from '../integrations/hud-cloud/client-media-workbook.mjs';
+import {recoveredTemplate} from '../integrations/hud-cloud/recovered-template-recipes.mjs';
+import {failedArtifactRecipe} from '../integrations/hud-cloud/failed-artifact-recovery.mjs';
+import {HANDOFF_JOB,HANDOFF_PATH,handoffForm} from '../integrations/hud-cloud/project-delivery-packet.mjs';
+import {renderProjectPacketIndex} from '../integrations/hud-cloud/project-packet-index.mjs';
+import {creativeWorksheetSpec,createCreativeWorksheet,CREATIVE_WORKSHEET_PROJECT} from '../integrations/hud-cloud/creative-worksheets.mjs';
 import {CLIENT_QUOTE_PROJECT,CLIENT_QUOTE_JOB,CLIENT_QUOTE_PATH,CLIENT_QUOTE_SHA256,CLIENT_QUOTE_BYTES,clientQuoteWorkbookBytes} from '../integrations/hud-cloud/client-quote-workbook.mjs';
-import {parseWebsiteCopy,renderWebsitePreview,SOCIAL_CONTENT_COPY_JOB} from '../integrations/hud-cloud/project-website-preview.mjs';
+import {WEBSITE_PREVIEW_JOB,WEBSITE_PREVIEW_REPAIR_JOB,parseWebsiteCopy,renderWebsitePreview,SOCIAL_CONTENT_COPY_JOB} from '../integrations/hud-cloud/project-website-preview.mjs';
 import {BUSINESS_LANDING_ID,BUSINESS_LANDING_JOB} from '../integrations/hud-cloud/native-python-tools.mjs';
 // A bounded GET-only observer of the one existing private production HUD.
 // No worker tick, model call, provider credential, GitHub write or deploy.
@@ -32,40 +38,81 @@ const packetPath=/^\/api\/hud\/projects\/delivery-packet\?id=(?:a8c81b20-2dd6-4c
 // Validate actual private STORE ZIP member bytes without printing any content.
 export function verifyProjectPacket(bytes,detail){
  const fail=()=>{throw Error('private_project_packet_unverified');};
- if(!Buffer.isBuffer(bytes)||bytes.length<100||bytes.length>2*1024*1024)return fail();
+ if(!Buffer.isBuffer(bytes)||bytes.length<100||bytes.length>20*1024*1024)return fail();
  const members=new Map();let off=0;
  while(off+30<=bytes.length&&bytes.readUInt32LE(off)===0x04034b50){
-  if(members.size>=28||bytes.readUInt16LE(off+6)!==0||bytes.readUInt16LE(off+8)!==0)return fail();
+  if(members.size>=52||bytes.readUInt16LE(off+6)!==0||bytes.readUInt16LE(off+8)!==0)return fail();
   const size=bytes.readUInt32LE(off+18),n=bytes.readUInt16LE(off+26),extra=bytes.readUInt16LE(off+28),start=off+30+n+extra;
   if(size!==bytes.readUInt32LE(off+22)||n<1||n>200||extra!==0||start+size>bytes.length)return fail();
   const name=bytes.subarray(off+30,off+30+n).toString('utf8');
-  if(!/^(?:README\.txt|MANIFEST\.json|PROJECT-BRIEF\.txt|website\/social-content\.html|client\/quote-and-asset-intake\.xlsx|employee\/[a-z0-9-]{1,150}\.txt|terminal\/[a-f0-9]{32}\.zip|python\/[a-f0-9]{32}\.(?:csv|html|svg))$/.test(name)||members.has(name))return fail();
+  if(!/^(?:README\.txt|MANIFEST\.json|START-HERE\.html|PROJECT-BRIEF\.txt|website\/(?:social-content|services|services-repaired)\.html|client\/(?:quote-and-asset-intake\.xlsx|media-handoff-workbook\.xlsx|delivery-and-acceptance\.md)|employee\/[a-z0-9-]{1,150}\.txt|terminal\/[a-f0-9]{32}\.zip|python\/[a-f0-9]{32}\.(?:csv|html|svg)|recovered\/[a-f0-9]{32}\.(?:csv|html)|creative\/(?:video-shot-continuity|moho-rig-handoff|blender-scene-manifest)\.csv|portfolio\/motion-edition-[a-f0-9]{32}\.html)$/.test(name)||members.has(name))return fail();
   members.set(name,bytes.subarray(start,start+size));off=start+size;
  }
  if(off+4>bytes.length||bytes.readUInt32LE(off)!==0x02014b50||!members.has('README.txt')||!members.has('PROJECT-BRIEF.txt')||!members.has('MANIFEST.json'))return fail();
  let manifest;try{manifest=JSON.parse(members.get('MANIFEST.json').toString('utf8'));}catch{return fail();}
  if(manifest?.schema!=='rovor.private_delivery_packet.v1'||manifest.private!==true||manifest.owner_document_access!==false||manifest.project_id!==detail.project.id||manifest.revision!==detail.project.revision||!Array.isArray(manifest.entries)||manifest.entries.length!==members.size-2)return fail();
- const seen=new Set();let employees=0,terminals=0,python=0,inquiryKit=null,landingPage=false,socialPage=false,quoteWorkbook=false,websiteCopyReference=false;const objectiveDeliverables=[];
+ const seen=new Set();let employees=0,terminals=0,python=0,recovered=0,creativeWorksheets=0,motionPortfolios=0,inquiryKit=null,landingPage=false,servicesPage=false,socialPage=false,handoff=false,quoteWorkbook=false,blankQuote=false,mediaWorkbook=false,websiteCopyReference=false;const objectiveDeliverables=[];
  for(const entry of manifest.entries){
   const b=members.get(entry.path);if(!b||seen.has(entry.path)||entry.bytes!==b.length||createHash('sha256').update(b).digest('hex')!==entry.sha256)return fail();seen.add(entry.path);
-  if(entry.kind==='owner_project_brief'){if(entry.path!=='PROJECT-BRIEF.txt'||entry.revision!==detail.project.revision)return fail();}
+  if(entry.kind==='project_file_index'){if(entry.path!=='START-HERE.html'||!b.equals(Buffer.from(renderProjectPacketIndex(manifest.entries.filter(e=>e.kind!=='project_file_index')))))return fail();}
+  else if(entry.kind==='owner_project_brief'){if(entry.path!=='PROJECT-BRIEF.txt'||entry.revision!==detail.project.revision)return fail();}
   else if(entry.kind==='verified_employee_result'){
    if(entry.path!=='employee/'+entry.job_id+'.txt'||entry.output_sha256!==entry.sha256||entry.hosted_receipt?.cost_usd!==0||!num(entry.hosted_receipt.tokens_input)||entry.hosted_receipt.tokens_input<1||!num(entry.hosted_receipt.tokens_output)||entry.hosted_receipt.tokens_output<1||(!detail.assignments.some(j=>j.id===entry.job_id&&j.output_sha256===entry.sha256&&j.state==='needs_review')&&!(detail.project.artifact?.id===entry.job_id&&detail.project.artifact?.sha256===entry.sha256)))return fail();employees++;
    if(['gc-biz-client-website-copy-v1','gc-biz-client-website-copy-schema-v1'].includes(entry.job_id)&&detail.website_preview?.job_id===entry.job_id&&detail.website_preview?.sha256===entry.sha256)websiteCopyReference=true;
    if(/^gc-objective-[a-f0-9]{40}$/.test(entry.job_id))objectiveDeliverables.push({job_id:entry.job_id,verified:true,bytes:b.length,tokens_input:entry.hosted_receipt.tokens_input,tokens_output:entry.hosted_receipt.tokens_output,cost_usd:0});
    if(entry.job_id==='gc-biz-inquiry-response-kit-v1'){const t=b.toString('utf8').toLowerCase();inquiryKit={verified:true,complete_categories:['website','branding','social','advertising','customer experience','complete digital renovation','not sure yet'].every(c=>t.includes(c))};}
   }else if(entry.kind==='project_terminal_archive'){
-   if(entry.path!=='terminal/'+entry.task_id+'.zip'||entry.archive_sha256!==entry.sha256||!detail.terminal_files?.some(t=>t.id===entry.task_id&&t.sha256===entry.sha256&&t.bytes===entry.bytes))return fail();terminals++;
+   if(!['website_starter_kit','brand_asset_kit','brand_motion_clip','brand_raster_kit','blender_studio_scene'].includes(entry.operation)||b.length<22||b.length>(entry.operation==='blender_studio_scene'?2097152:131072)||entry.path!=='terminal/'+entry.task_id+'.zip'||entry.archive_sha256!==entry.sha256||!detail.terminal_files?.some(t=>t.id===entry.task_id&&t.sha256===entry.sha256&&t.bytes===entry.bytes))return fail();terminals++;
   }else if(entry.kind==='project_python_artifact'){
    if(!['csv','html','svg'].includes(entry.artifact_type)||entry.path!=='python/'+entry.task_id+'.'+entry.artifact_type||entry.job_id!=='gc-native-python-'+entry.task_id||entry.artifact_sha256!==entry.sha256||entry.hosted_receipt?.cost_usd!==0||!num(entry.hosted_receipt.tokens_input)||entry.hosted_receipt.tokens_input<1||!num(entry.hosted_receipt.tokens_output)||entry.hosted_receipt.tokens_output<1||!detail.python_files?.some(t=>t.id===entry.task_id&&t.artifact_sha256===entry.sha256&&t.bytes===entry.bytes&&t.artifact_type===entry.artifact_type))return fail();python++;
    if(entry.task_id===BUSINESS_LANDING_ID&&entry.artifact_type==='html')landingPage=true;
+  }else if(entry.kind==='project_recovered_template'){
+   const recipe=recoveredTemplate(entry.task_id)||failedArtifactRecipe(entry.task_id);
+   if(!recipe||entry.recipe_version!==recipe.recipe_version||entry.inference_used!==false||entry.path!=='recovered/'+entry.recovery_id+'.'+(recipe.artifact_type==='html'?'html':'csv')||entry.artifact_sha256!==entry.sha256||!b.equals(Buffer.from(recipe.text))||!detail.recovered_files?.some(t=>t.id===entry.recovery_id&&t.sha256===entry.sha256&&t.bytes===entry.bytes&&t.task_id===entry.task_id&&t.recipe_version===entry.recipe_version))return fail();recovered++;
+  }else if(entry.kind==='project_creative_worksheet'){
+   const spec=creativeWorksheetSpec(entry.task_id),ref=detail.creative_worksheets?.find(f=>f.id===entry.job_id&&f.sha256===entry.sha256),source=members.get('employee/'+entry.job_id+'.txt');
+   if(!spec||detail.project.id!==CREATIVE_WORKSHEET_PROJECT||entry.path!=='creative/'+spec.filename||entry.inference_used!==false||!ref||ref.task_id!==entry.task_id||ref.mode!==entry.mode||ref.source_sha256!==entry.source_sha256||ref.bytes!==entry.bytes||entry.project_revision!==detail.project.revision||ref.project_revision!==entry.project_revision)return fail();
+   if(entry.mode==='reviewed_csv'&&(!source||createHash('sha256').update(source).digest('hex')!==entry.source_sha256))return fail();
+   const derived=createCreativeWorksheet(entry.task_id,source?.toString('utf8'),entry.mode==='reviewed_csv');
+   if(!derived||derived.mode!==entry.mode||!b.equals(Buffer.from(derived.content)))return fail();creativeWorksheets++;
+  }else if(entry.kind==='project_motion_portfolio'){
+   const m=detail.motion_portfolio;
+   if(!m||entry.edition_id!==m.id||entry.path!=='portfolio/'+m.id+'.html'||entry.artifact_sha256!==entry.sha256||entry.sha256!==m.sha256||entry.bytes!==m.bytes||entry.copy_sha256!==m.copy_sha256||entry.review_sha256!==m.review_sha256||JSON.stringify(entry.source_refs)!==JSON.stringify(m.source_refs)||entry.inference_used!==false||m.inference_used!==false)return fail();motionPortfolios++;
   }else if(entry.kind==='rendered_employee_website'){
-   const sourcePath='employee/'+SOCIAL_CONTENT_COPY_JOB+'.txt',source=members.get(sourcePath);
-   if(entry.path!=='website/social-content.html'||entry.job_id!==SOCIAL_CONTENT_COPY_JOB||entry.rendering!=='deterministic_website_copy_v1'||!source||!SHA.test(entry.source_commit||'')||createHash('sha256').update(source).digest('hex')!==entry.output_sha256||
-    !manifest.entries.some(v=>v.kind==='verified_employee_result'&&v.path===sourcePath&&v.job_id===SOCIAL_CONTENT_COPY_JOB&&v.output_sha256===entry.output_sha256&&v.source_commit===entry.source_commit))return fail();
+   const expected=new Map([[SOCIAL_CONTENT_COPY_JOB,'website/social-content.html'],[WEBSITE_PREVIEW_JOB,'website/services.html'],[WEBSITE_PREVIEW_REPAIR_JOB,'website/services-repaired.html']]);
+   const sourcePath='employee/'+entry.job_id+'.txt',source=members.get(sourcePath);
+   if(!expected.has(entry.job_id)||expected.get(entry.job_id)!==entry.path||entry.rendering!=='deterministic_website_copy_v1'||!source||!SHA.test(entry.source_commit||'')||createHash('sha256').update(source).digest('hex')!==entry.output_sha256||
+    !manifest.entries.some(v=>v.kind==='verified_employee_result'&&v.path===sourcePath&&v.job_id===entry.job_id&&v.output_sha256===entry.output_sha256&&v.source_commit===entry.source_commit))return fail();
    const copy=parseWebsiteCopy(source.toString('utf8'));if(!copy)return fail();
    let rendered;try{rendered=Buffer.from(renderWebsitePreview(copy,{job_id:entry.job_id,output_sha256:entry.output_sha256,source_commit:entry.source_commit}));}catch{return fail();}
-   if(!b.equals(rendered))return fail();socialPage=true;
+   if(!b.equals(rendered))return fail();
+   if(entry.job_id===SOCIAL_CONTENT_COPY_JOB)socialPage=true;
+   else if(detail.website_preview?.job_id===entry.job_id&&detail.website_preview.sha256===entry.output_sha256)servicesPage=true;
+  }else if(entry.kind==='derived_client_handoff'){
+   const sourcePath='employee/'+HANDOFF_JOB+'.txt',source=members.get(sourcePath);
+   if(detail.project.id!==CLIENT_QUOTE_PROJECT||entry.path!==HANDOFF_PATH||entry.job_id!==HANDOFF_JOB||
+    entry.rendering!=='blank_handoff_v1'||!b.equals(Buffer.from(handoffForm))||
+    !source||createHash('sha256').update(source).digest('hex')!==entry.output_sha256||
+    !manifest.entries.some(v=>v.kind==='verified_employee_result'&&v.path===sourcePath&&v.job_id===HANDOFF_JOB&&v.employee==='Jane'&&v.output_sha256===entry.output_sha256&&v.source_commit===entry.source_commit))return fail();
+   handoff=true;
+  }else if(entry.kind==='blank_client_quote_template'){
+   const ref=detail.quote;
+   if(detail.project.id!==CLIENT_QUOTE_PROJECT||entry.path!==CLIENT_QUOTE_PATH||entry.authorized_job_id!==CLIENT_QUOTE_JOB||
+    entry.rendering!=='blank_quote_workbook_v1'||entry.sha256!==CLIENT_QUOTE_SHA256||b.length!==CLIENT_QUOTE_BYTES||!b.equals(Buffer.from(clientQuoteWorkbookBytes()))||
+    ref?.kind!=='blank_client_quote_template'||ref.project_id!==detail.project.id||ref.revision!==detail.project.revision||ref.sha256!==entry.sha256||ref.bytes!==entry.bytes||
+    ref.href!=='/api/hud/projects/client-quote-template?id='+detail.project.id+'&revision='+detail.project.revision||members.has('employee/'+CLIENT_QUOTE_JOB+'.txt'))return fail();
+   blankQuote=true;
+  }else if(entry.kind===CLIENT_MEDIA_WORKBOOK_KIND){
+   const ref=detail.media_workbook;
+   if(detail.project.id!==CLIENT_QUOTE_PROJECT||entry.path!==CLIENT_MEDIA_WORKBOOK_PATH||entry.rendering!=='verified_media_workbook_v1'||entry.source_count!==5||!Array.isArray(entry.sources)||entry.sources.length!==5||ref?.kind!==CLIENT_MEDIA_WORKBOOK_KIND||ref.project_id!==detail.project.id||ref.revision!==detail.project.revision||ref.sha256!==entry.sha256||ref.bytes!==entry.bytes||ref.source_count!==5||ref.href!=='/api/hud/projects/client-media-workbook?id='+detail.project.id+'&revision='+detail.project.revision+'&sha256='+entry.sha256||JSON.stringify(ref.sources)!==JSON.stringify(entry.sources))return fail();
+   const sources=[];
+   for(const source of entry.sources){
+    const original=members.get(source.path);
+    if(!original||createHash('sha256').update(original).digest('hex')!==source.sha256||!manifest.entries.some(e=>e.path===source.path&&e.sha256===source.sha256&&['project_python_artifact','project_recovered_template'].includes(e.kind)))return fail();
+    sources.push({key:source.key,text:original.toString('utf8')});
+   }
+   const rebuilt=buildClientMediaWorkbook(sources);if(!rebuilt||!b.equals(Buffer.from(rebuilt)))return fail();
+   mediaWorkbook=true;
   }else if(entry.kind==='derived_client_quote_workbook'){
    const sourcePath='employee/'+CLIENT_QUOTE_JOB+'.txt',source=members.get(sourcePath);
    if(detail.project.id!==CLIENT_QUOTE_PROJECT||entry.path!==CLIENT_QUOTE_PATH||entry.job_id!==CLIENT_QUOTE_JOB||
@@ -76,8 +123,8 @@ export function verifyProjectPacket(bytes,detail){
    quoteWorkbook=true;
   }else return fail();
  }
- if(manifest.verified_employee_results!==employees||(manifest.verified_python_files??0)!==python||employees+python<1)return fail();
- return {verified:true,employee_files:employees,terminal_files:terminals,...(python?{python_files:python}:{}),...(inquiryKit?{inquiry_kit:inquiryKit}:{}),...(landingPage?{landing_page_verified:true}:{}),...(socialPage?{social_content_page_verified:true}:{}),...(quoteWorkbook?{client_quote_workbook_verified:true}:{}),...(objectiveDeliverables.length?{objective_deliverables:objectiveDeliverables}:{}),...(websiteCopyReference?{website_copy_reference_verified:true}:{}),bytes:bytes.length};
+ if(employees>13||terminals>8||python>12||recovered>8||creativeWorksheets>3||(manifest.verified_creative_worksheets??0)!==creativeWorksheets||motionPortfolios>1||(manifest.verified_motion_portfolios??0)!==motionPortfolios||manifest.verified_employee_results!==employees||(manifest.verified_python_files??0)!==python||(manifest.verified_recovered_files??0)!==recovered||employees+python+recovered+Number(blankQuote)<1)return fail();
+ return {verified:true,employee_files:employees,terminal_files:terminals,...(python?{python_files:python}:{}),...(recovered?{recovered_files:recovered}:{}),...(creativeWorksheets?{creative_worksheets:creativeWorksheets}:{}),...(motionPortfolios?{motion_portfolio_verified:true}:{}),...(inquiryKit?{inquiry_kit:inquiryKit}:{}),...(landingPage?{landing_page_verified:true}:{}),...(servicesPage?{services_page_verified:true}:{}),...(socialPage?{social_content_page_verified:true}:{}),...(handoff?{client_handoff_verified:true}:{}),...(quoteWorkbook||blankQuote?{client_quote_workbook_verified:true,...(blankQuote?{client_quote_template_only:true}:{})}:{}),...(mediaWorkbook?{client_media_workbook_verified:true}:{}),...(objectiveDeliverables.length?{objective_deliverables:objectiveDeliverables}:{}),...(websiteCopyReference?{website_copy_reference_verified:true}:{}),bytes:bytes.length};
 }
 
 class PrivateReadFailure extends Error {
@@ -122,7 +169,7 @@ export async function observePrivateHud({token,send=fetch,clock=Date.now,expecte
  const [work,route,patch,art,web,discovery,usage,catalog,projects,terminal]=await Promise.all([...paths].filter(path=>path!=='/api/hud/release').map(path=>read(path,path.endsWith('/artwork')?100000:60000)));
  if(projects?.source!=='private_d1_project_library'||!Array.isArray(projects.items)||projects.items.length>100)throw Error('private_project_evidence_invalid');
  if(terminal?.source!=='private_terminal_summary'||!Array.isArray(terminal.items)||terminal.items.length>12)throw Error('private_terminal_summary_invalid');
- const terminalDeliverables=terminal.items.filter(t=>['brand_asset_kit','website_starter_kit','brand_motion_clip','brand_raster_kit'].includes(t.operation)&&t.state==='complete'&&typeof t.run_url==='string'&&/^https:\/\/github\.com\/TeamRovor\/rovor-video-engine\/actions\/runs\/[1-9][0-9]*$/.test(t.run_url)&&typeof t.artifact_url==='string'&&t.artifact_url.startsWith(t.run_url+'/artifacts/')&&/^[1-9][0-9]*$/.test(t.artifact_url.slice((t.run_url+'/artifacts/').length))&&num(t.artifact_bytes)&&t.artifact_bytes>0&&Number.isSafeInteger(t.expires_at)&&t.expires_at>clock()).map(t=>({operation:t.operation,artifact_url:t.artifact_url,artifact_bytes:t.artifact_bytes,expires_at:t.expires_at}));
+ const terminalDeliverables=terminal.items.filter(t=>['brand_asset_kit','website_starter_kit','brand_motion_clip','brand_raster_kit','blender_studio_scene'].includes(t.operation)&&t.state==='complete'&&typeof t.run_url==='string'&&/^https:\/\/github\.com\/TeamRovor\/rovor-video-engine\/actions\/runs\/[1-9][0-9]*$/.test(t.run_url)&&typeof t.artifact_url==='string'&&t.artifact_url.startsWith(t.run_url+'/artifacts/')&&/^[1-9][0-9]*$/.test(t.artifact_url.slice((t.run_url+'/artifacts/').length))&&num(t.artifact_bytes)&&t.artifact_bytes>0&&Number.isSafeInteger(t.expires_at)&&t.expires_at>clock()).map(t=>({operation:t.operation,artifact_url:t.artifact_url,artifact_bytes:t.artifact_bytes,expires_at:t.expires_at}));
  const savedTerminals=terminal.items.filter(t=>['brand_asset_kit','website_starter_kit','brand_motion_clip','brand_raster_kit'].includes(t.operation)&&t.state==='complete'&&archivePath.test(t.archive_url||'')&&num(t.artifact_bytes)&&t.artifact_bytes>=22&&t.artifact_bytes<=131072);
  let archiveSampleVerified=false,previewSampleVerified=false,packageSampleVerified=false;
  if(savedTerminals[0]){
@@ -351,7 +398,7 @@ export async function observePrivateHud({token,send=fetch,clock=Date.now,expecte
 
 
  return {source:'read_only_private_production_observation',observed_at:now,live_release_sha:release.release_sha,mac_required:false,inference_sent:false,repository_written:false,
-  projects:{count:projects.items.length,initial_link_verified:linkedProjectVerified,delivery_packet:projectPacket,client_starter_packet:clientStarterPacket,client_quote_packet:clientQuotePacket},document_export_sample_verified:documentSampleVerified,business_project:businessProject,inquiry_kit:inquiryKit,landing_draft:landingDraft,social_content_page:socialContentPage,terminal:{count:terminal.items.length,archive_scan:terminal.archive_scan&&at(terminal.archive_scan.observed_at,now)&&['scanning','no_candidate','reservation_blocked','attempted','saved','failed_before_reservation'].includes(terminal.archive_scan.state)?{state:terminal.archive_scan.state,observed_at:terminal.archive_scan.observed_at}:null,deliverables:terminalDeliverables,archive_evidence:terminal.items.filter(t=>['brand_asset_kit','website_starter_kit','brand_motion_clip','brand_raster_kit'].includes(t.operation)&&num(t.archive_attempts)&&t.archive_attempts<=3&&['pending','saved'].includes(t.archive_state)).map(t=>({operation:t.operation,attempts:t.archive_attempts,state:t.archive_state,stage:['app_token','github_redirect','storage_location','storage_fetch','archive_length','archive_bytes','archive_digest','private_write','saved'].includes(t.archive_stage)?t.archive_stage:null})),archived_count:savedTerminals.length,archive_sample_operation:archiveSampleVerified?savedTerminals[0]?.operation??null:null,archive_sample_verified:archiveSampleVerified,preview_sample_verified:previewSampleVerified,package_sample_verified:packageSampleVerified},
+  projects:{count:projects.items.length,initial_link_verified:linkedProjectVerified,delivery_packet:projectPacket,client_starter_packet:clientStarterPacket,client_quote_packet:clientQuotePacket},document_export_sample_verified:documentSampleVerified,business_project:businessProject,inquiry_kit:inquiryKit,landing_draft:landingDraft,social_content_page:socialContentPage,terminal:{count:terminal.items.length,archive_scan:terminal.archive_scan&&at(terminal.archive_scan.observed_at,now)&&['scanning','no_candidate','reservation_blocked','attempted','saved','failed_before_reservation'].includes(terminal.archive_scan.state)?{state:terminal.archive_scan.state,observed_at:terminal.archive_scan.observed_at}:null,deliverables:terminalDeliverables,archive_evidence:terminal.items.filter(t=>['brand_asset_kit','website_starter_kit','brand_motion_clip','brand_raster_kit','blender_studio_scene'].includes(t.operation)&&num(t.archive_attempts)&&t.archive_attempts<=3&&['pending','saved'].includes(t.archive_state)).map(t=>({operation:t.operation,attempts:t.archive_attempts,state:t.archive_state,stage:['app_token','github_redirect','storage_location','storage_fetch','archive_length','archive_bytes','archive_digest','private_write','saved'].includes(t.archive_stage)?t.archive_stage:null})),archived_count:savedTerminals.length,archive_sample_operation:archiveSampleVerified?savedTerminals[0]?.operation??null:null,archive_sample_verified:archiveSampleVerified,preview_sample_verified:previewSampleVerified,package_sample_verified:packageSampleVerified},
   objective_replenishment:work.objective_replenishment??null,
   gemini_extra_models:Array.isArray(route.gemini_extra_models)?route.gemini_extra_models:null,
   workforce:{observed_at:model.observedAt,enabled:model.enabled,contact_fresh:model.contact==='fresh',contact_at:model.contactAt,queued:model.queued,running_or_uncertain:model.running,pending_reviews:model.reviews,rolling_attempts:model.attempts?.used??null,rolling_attempt_limit:model.attempts?.limit??null,background_next_at:model.attempts?.backgroundNextAt??null,fresh_unattempted_discoveries:discoveryCount,source_waiting:model.sourceWaiting,typed_waiting:model.typedWaiting,outputs_30d:admission.rows.reduce((total,r)=>total+r.outputCount,0),visible_receipts:timeline.hostedOutputs.count,visible_applied:timeline.hostedOutputs.applied},

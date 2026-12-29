@@ -46,8 +46,24 @@ const canonicalJob={job_id:'gc-'+'e'.repeat(48),task_id:'fixture-owner-task',rev
 canonicalJob.packet_sha256=hash(JSON.stringify([canonicalJob.job_id,canonicalJob.task_id,canonicalJob.employee,canonicalJob.kind,canonicalJob.title,canonicalJob.prompt,canonicalJob.source_commit]));
 let canonicalReads=0;const canonicalQueues=[];
 async function main(){
+ const {QUOTE_FEEDBACK_HTML}=await import('../integrations/hud-cloud/quote-feedback-template.mjs');
+ const {STUDIO_SERVICE_PAGE_HTML}=await import('../integrations/hud-cloud/studio-service-page-recovery.mjs');
+ const {renderProjectPacketIndex}=await import('../integrations/hud-cloud/project-packet-index.mjs');
+ const privateIndex=renderProjectPacketIndex([
+  {kind:'owner_project_brief',path:'PROJECT-BRIEF.txt'},
+  {kind:'blank_client_quote_template',path:'client/quote-and-asset-intake.xlsx'},
+  {kind:'project_python_artifact',path:'python/'+'a'.repeat(32)+'.html',artifact_type:'html',title:'Website onboarding guide'},
+  {kind:'project_recovered_template',path:'recovered/'+'b'.repeat(32)+'.csv',title:'Video delivery worksheet'},
+  {kind:'verified_employee_result',path:'employee/gc-test-draft.txt',title:'Internal draft notes'}
+ ]);
+
  server=http.createServer(async(req,res)=>{
   const route=new URL(req.url,'http://127.0.0.1').pathname;
+  if(route==='/quote-demo'||route==='/quote-sandbox'){
+   res.writeHead(200,{'Content-Type':'text/html','Cache-Control':'no-store',...(route==='/quote-sandbox'?{'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'; sandbox"}:{})});return res.end(QUOTE_FEEDBACK_HTML);
+  }
+  if(route==='/studio-recovery'){res.writeHead(200,{'Content-Type':'text/html','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'; sandbox"});return res.end(STUDIO_SERVICE_PAGE_HTML);}
+  if(route==='/project-index'){res.writeHead(200,{'Content-Type':'text/html','Cache-Control':'no-store'});return res.end(privateIndex);}
   if(route==='/workforce-review.html'){res.writeHead(200,{'Content-Type':'text/html','Cache-Control':'no-store'});return res.end(html);}
   if(route==='/workforce-review.js'){res.writeHead(200,{'Content-Type':'text/javascript','Cache-Control':'no-store'});return res.end(js);}
   if(route==='/api/hud/workforce/status')return respond(res,{source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,enabled:projectMode||!ownerMode,recurring_execution_authorized:!ownerMode,site_review_ledger_synced:false,items:records,
@@ -297,6 +313,45 @@ async function main(){
  await waitFor(()=>evaluate('return document.querySelector("#canonical-assignment-status").textContent.includes("Assignment queued")'),'actual canonical queue receipt');
  assert.equal(canonicalQueues.length,1);assert(await evaluate('return document.querySelector("#canonical-submit").disabled'));
  console.log('PASS native owner canonical task chooser: explicit read and exact packet preview, one queue receipt, no arbitrary prompt or automatic inference.');
+ // Actual project recovery demo remains fully interactive on the protected
+ // script-free preview as well as the standalone offline file.
+ for(const [width,height,name] of [[390,844,'phone'],[1440,900,'desktop']]){
+  await cmd('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:name==='phone'});
+  for(const preview of [false,true]){
+   await cmd('Page.navigate',{url:origin+(preview?'/quote-sandbox':'/quote-demo')});
+   await waitFor(()=>evaluate('return location.pathname==='+JSON.stringify(preview?'/quote-sandbox':'/quote-demo')+' && document.title==="ROVOR · Quote request feedback" && !!document.querySelector("#unknown")'),'quote feedback demo');
+   assert(!await evaluate('return document.documentElement.scrollWidth>innerWidth+3'),name+' feedback overflow');
+   for(const [id,heading] of [['validation','Check your information'],['delivered','Request received'],['failure','We could not deliver your request'],['unknown','Delivery status unknown']]){
+    const shown=await evaluate(`document.querySelector('label[for="${id}"]').click(); const panels=[...document.querySelectorAll(".panel")].filter(p=>getComputedStyle(p).display!=="none"); return panels.map(p=>p.querySelector("h2").textContent);`);
+    assert.deepEqual(shown,[heading],name+' '+id+' visible');
+   }
+   assert(await evaluate('return document.querySelector(".unknown").textContent.includes("Do not submit it again immediately")'));
+   assert.equal(await evaluate('return document.querySelector("#announcement").textContent'),preview?'':'Delivery status unknown');
+   assert.equal(await evaluate('return document.querySelectorAll("form,a,iframe,img").length'),0);
+  }
+ }
+ console.log('PASS recovered quote feedback: all four outcomes at phone and desktop widths, with and without preview scripts.');
+ for(const [width,height,name] of [[390,844,'phone'],[1440,900,'desktop']]){
+  await cmd('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:name==='phone'});
+  await cmd('Page.navigate',{url:origin+'/project-index'});
+  await waitFor(()=>evaluate('return location.pathname==="/project-index" && document.title==="ROVOR · Start here"'),'offline project index');
+  const view=await evaluate('return {overflow:document.documentElement.scrollWidth>innerWidth+3,visible:[...document.querySelectorAll("a.file")].filter(e=>e.getBoundingClientRect().height>0).map(e=>e.innerText),drafts:document.querySelector("details").open,text:document.body.innerText}');
+  assert(!view.overflow,name+' index overflow');assert.equal(view.visible.length,4);assert(!view.drafts);
+  assert(view.text.includes('Quote & asset intake workbook'));assert(view.text.includes('Website onboarding guide'));assert(view.text.includes('Video delivery worksheet'));assert(!view.text.includes('gc-test-draft'));assert(!view.text.includes('Internal draft notes'));
+  assert(await evaluate('document.querySelector("summary").click();return document.querySelector("details").open&&document.body.innerText.includes("Internal draft notes")'));
+ }
+ // The real private studio fallback is a fully composed, inert page, not
+ // a model or owner approval. Test at the existing protected browser gate.
+ for(const [width,height,name] of [[320,740,'small phone'],[390,844,'phone'],[1440,900,'desktop']]){
+  await cmd('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:width<500});
+  await cmd('Page.navigate',{url:origin+'/studio-recovery'});
+  await waitFor(()=>evaluate('return location.pathname==="/studio-recovery" && document.title==="ROVOR Digital | Original Studio"'),'studio recovery loaded');
+  const v=await evaluate('return {overflow:document.documentElement.scrollWidth>innerWidth+1,title:document.querySelector("h1").innerText,sections:document.querySelectorAll("section").length,visuals:[...document.querySelectorAll("[role=img]")].map(x=>({label:x.getAttribute("aria-label"),height:x.getBoundingClientRect().height})),unsafe:document.querySelectorAll("script,form,a,iframe,img,object,embed").length,resources:performance.getEntriesByType("resource").length,text:document.body.innerText}');
+  assert(!v.overflow,name+' studio page overflow');assert.equal(v.title,'Make the idea tangible.');assert.equal(v.sections,5);assert.equal(v.visuals.length,3);assert(v.visuals.every(x=>x.label&&x.height>=180));assert.equal(v.unsafe,0);assert.equal(v.resources,0);
+  for(const text of ['Product visualization','Video creative','3D presentation','Warm limestone','Petrol editorial tunnel','Compositing handoff','What to bring','independent review pending'])assert(v.text.toLowerCase().includes(text.toLowerCase()),name+' '+text);
+ }
+ console.log('PASS private studio recovery at small phone, phone and desktop widths; complete concept page, no external resources or claims of approval.');
+ console.log('PASS private offline project index: responsive grouped files and collapsed internal drafts.');
  console.log('PASS decision-first review on iPhone, iPad portrait/landscape and desktop; defer, resume, mutually exclusive confirmation, hash rejection, PASS/FAIL readback, explicit unknown closure, history, no auto-mutation.');
 }
 main().catch(e=>{console.error(e.stack||e);process.exitCode=1;}).finally(()=>{

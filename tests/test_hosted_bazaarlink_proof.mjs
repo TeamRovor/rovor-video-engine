@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {BAZAAR_MODEL,BAZAAR_ROUTE,bazaarReadOnlyProof,bazaarReceiptEvidence,bazaarReceiptProof,exactBazaarAccount,exactBazaarNativeBinding,exactBazaarPublicPrice} from '../integrations/hud-cloud/hosted-bazaarlink-proof.mjs';
+import {BAZAAR_MODEL,BAZAAR_ROUTE,bazaarReceiptBudget,bazaarReadOnlyProof,bazaarReceiptEvidence,bazaarReceiptProof,exactBazaarAccount,exactBazaarNativeBinding,exactBazaarPublicPrice} from '../integrations/hud-cloud/hosted-bazaarlink-proof.mjs';
 const key='sk-bl-'+ 'test'.repeat(8),now=1798124100000;
 function fixture(){
  const credits={data:{total_credits:0,total_usage:0}},info={data:{label:'fixture-standard-free',is_free_tier:true,is_management_key:false,is_provisioning_key:false,limit:0.01,limit_remaining:0.01,limit_reset:'monthly',usage:0,usage_daily:0,usage_weekly:0,usage_monthly:0,requests_daily:1}};
@@ -61,4 +61,23 @@ test('receipt rejection reports only one fixed mismatch code; never retries 200 
  const id='opaque-id-123',data={id,provider:'bazaarlink',model:BAZAAR_MODEL,status:200,created_at:new Date(now).toISOString(),usage:{prompt_tokens:7,completion_tokens:9,cost:0},cost_breakdown:{total:0}};
  const cases=[[{...data,id:'different-id'},'bazaar_generation_id_mismatch'],[{...data,provider:'upstream-unknown'},'bazaar_generation_provider_mismatch'],[{...data,model:'paid-model'},'bazaar_generation_model_mismatch'],[{...data,status:429},'bazaar_generation_status_invalid'],[{...data,usage:{...data.usage,prompt_tokens:8}},'bazaar_generation_token_mismatch'],[{...data,usage:{...data.usage,cost:0.01}},'bazaar_generation_cost_unconfirmed'],[{...data,created_at:new Date(now-60000).toISOString()},'bazaar_generation_timestamp_invalid']];
  for(const [candidate,reason] of cases){let calls=0,reasons=[];const r=await bazaarReceiptEvidence({key,receiptId:id,input:7,output:9,startedAt:now,clock:()=>now,diagnostic:x=>reasons.push(x),send:async()=>{calls++;return Response.json({data:candidate});}});assert.equal(r,null);assert.equal(calls,1);assert.deepEqual(reasons,[reason]);}
+});
+
+test('unused existing execution time permits later settlement for actual Europe route without a second inference',async()=>{
+ const id='fixture-europe-generation',data={id,provider:'Alibaba Cloud (Europe)',model:BAZAAR_MODEL,status:200,created_at:new Date(now).toISOString(),usage:{prompt_tokens:258,completion_tokens:1326,cost:0},cost_breakdown:{total:0}};
+ assert.equal(bazaarReceiptBudget(75000,12400),60000);
+ assert.equal(bazaarReceiptBudget(75000,25400),49600);
+ assert.equal(bazaarReceiptBudget(75000,51000),24000);
+ assert.equal(bazaarReceiptBudget(75000,75001),0);
+ assert.equal(bazaarReceiptBudget(75000,-1),0);
+ let elapsed=0,calls=0;const args={key,receiptId:id,input:258,output:1326,startedAt:now,clock:()=>now+12400+elapsed,monotonic:()=>elapsed,wait:async ms=>{elapsed+=ms;},send:async(url,opts)=>{
+  assert.equal(url,'https://api.bazaarlink.ai/v1/generation?id='+id);assert.equal(opts.method,'GET');assert.equal(opts.body,undefined);calls++;
+  return elapsed<35000?new Response(null,{status:404}):Response.json({data});}};
+ assert.equal(await bazaarReceiptEvidence(args),null);assert(elapsed<24000);
+ elapsed=0;calls=0;const receipt=await bazaarReceiptEvidence({...args,lookupMs:bazaarReceiptBudget(75000,12400)});
+ assert.equal(receipt?.tokens_output,1326);assert.equal(receipt?.cost_usd,0);assert(elapsed>=35000&&elapsed<60000);assert(calls<15);
+ elapsed=0;calls=0;assert.equal(await bazaarReceiptEvidence({...args,lookupMs:0}),null);assert.equal(calls,0);
+ elapsed=0;calls=0;assert.equal(await bazaarReceiptEvidence({...args,lookupMs:100000,send:async()=>{calls++;return new Response(null,{status:404});}}),null);assert(elapsed<60000);assert(calls<=14);
+ for(const bad of [{...data,provider:'Alibaba Cloud (unknown)'},{...data,usage:{...data.usage,cost:0.0001}},{...data,id:'wrong-exact-generation'}])
+  assert.equal(await bazaarReceiptEvidence({...args,lookupMs:60000,send:async()=>Response.json({data:bad})}),null);
 });

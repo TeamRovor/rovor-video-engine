@@ -2,11 +2,12 @@
 // command, HTTP port, shell invocation, path options or credential transfer.
 import {createConnection} from 'node:net';
 import {PYTHON_SANDBOX_FORMAT,PYTHON_IMAGE} from './native-python-tools.mjs';
+const REPO='rovor.repo_worktree.v1';
 const SOCKET='/run/rovor-python-sandbox.sock',MAX=60000;
 export function sandboxRPC(body,{connect=createConnection,timeout=22000}={}){
  return new Promise((resolve,reject)=>{
   const request=JSON.stringify({format:PYTHON_SANDBOX_FORMAT,...body});
-  if(Buffer.byteLength(request)>20000)return reject(Error('sandbox_request_large'));
+  if(Buffer.byteLength(request)>(body.format===REPO?910000:20000))return reject(Error('sandbox_request_large'));
   const sock=connect({path:SOCKET}),chunks=[];let bytes=0,finished=false;
   const close=(error,value)=>{if(finished)return;finished=true;clearTimeout(timer);sock.destroy();error?reject(error):resolve(value);};
   const timer=setTimeout(()=>close(Error('sandbox_timeout')),timeout);
@@ -18,6 +19,6 @@ export function sandboxRPC(body,{connect=createConnection,timeout=22000}={}){
  });
 }
 export async function sandboxCapabilities(call=sandboxRPC){
- try{const r=await call({op:'hello'},{timeout:5000}),ready=r?.format===PYTHON_SANDBOX_FORMAT&&r.ready===true&&r.image===PYTHON_IMAGE;return {ready,repair:ready&&r.csv_stdlib_v1===true};}catch{return {ready:false,repair:false};}
+ try{const r=await call({op:'hello'},{timeout:5000}),ready=r?.format===PYTHON_SANDBOX_FORMAT&&r.ready===true&&r.image===PYTHON_IMAGE;return {ready,repair:ready&&r.csv_stdlib_v1===true,...(ready&&r.repo_worktree_v1===true?{worktree:true}:{})};}catch{return {ready:false,repair:false};}
 }
 export async function sandboxReady(call=sandboxRPC){return (await sandboxCapabilities(call)).ready;}

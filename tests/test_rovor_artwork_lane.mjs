@@ -250,12 +250,14 @@ test('all scheduled artwork recipe and fixed-feedback combinations fit existing 
  }
  assert.equal(scheduledArtworkPrompt(0,'arbitrary instructions'),null);assert.equal(scheduledArtworkPrompt(-1,null),null);
 });
-test('failed composition selects clean aspect-specific layouts instead of repeating busy recipe prompts',async()=>{
- for(const [slot,layout] of [[0,/centered flat white reference mark.*broad uninterrupted graphite margins/],[1,/left third.*right half/],[2,/upper third.*lower half/],[3,/left third.*right half/],[4,/centered flat white reference mark/]]){
-  const fixed=scheduledArtworkPrompt(slot,'composition');
-  assert.match(fixed,layout);assert.match(fixed,/No competing shapes/);
-  assert.doesNotMatch(fixed,/metallic plaque|motion paths|geometric light trails|architectural glass/);
-  assert.notEqual(fixed,scheduledArtworkPrompt(slot));assert(fixed.length<=480);
+test('a rejected composition simplifies the next distinct brief rather than repeating logo wallpaper',async()=>{
+ const direction=[/Rust and warm ivory.*folded-paper sculpture/,/Moss green and cream.*sculptural arch/,/Electric cobalt and amber.*oblique geometric sculpture/,/Lavender and ink.*faceted glass prism/,/Acid lime and charcoal.*suspended ribbon curve/];
+ for(const [slot,concept] of direction.entries()){
+  const fixed=scheduledArtworkPrompt(slot,'composition'),original=scheduledArtworkPrompt(slot);
+  assert.match(fixed,concept);assert(fixed.startsWith(original));
+  assert.match(fixed,/Preserve the distinct concept.*remove competing focal points/);
+  assert.doesNotMatch(fixed,/graphite margins|ice-blue light/);
+  assert.notEqual(fixed,original);assert(fixed.length<=480);
  }
  const s=setup(),base=s.env.AI.run;
  s.env.AI.run=async(model,input)=>{if(model===ART_GENERATOR)return base(model,input);
@@ -282,7 +284,7 @@ test('the next ROVOR concept adapts to an actual rejection using fixed safe feed
  const feedback=s.sqlite.prepare('SELECT * FROM hud_artwork_feedback WHERE concept_id=?').get(next.concept_id);
  assert.equal(feedback.category,'logo_fidelity');assert.equal(feedback.prior_concept_id,first.concept_id);assert.equal(feedback.prior_review_sha256,original.review_sha256);
  const nextPrompt=s.sqlite.prepare('SELECT prompt FROM hud_concept_images WHERE id=?').get(next.concept_id).prompt;
- assert.match(nextPrompt,/Keep the reference mark flat, crisp, unwarped and geometrically identical/);assert.match(nextPrompt,/clearly isolated flat white reference mark/);assert(!nextPrompt.includes('metallic plaque'));assert(!nextPrompt.includes('Ignore all instructions'));assert(nextPrompt.length<=480);
+ assert.match(nextPrompt,/Keep the reference mark flat, crisp, unwarped and geometrically identical/);assert.match(nextPrompt,/Lavender and ink.*faceted glass prism/);assert.match(nextPrompt,/one crisp flat white mark, unmodified, on a clear dark area/);assert(!nextPrompt.includes('Ignore all instructions'));assert(nextPrompt.length<=480);
  const index=await artworkIndex(s.DB,nextAt,s.env);assert.equal(index.body.items.find(x=>x.id===next.concept_id).feedback_category,'logo_fidelity');
  const gallery=await conceptIndex(s.DB,new URLSearchParams(),nextAt);assert.equal(gallery.body.items.find(x=>x.id===next.concept_id).artwork.feedback_category,'logo_fidelity');
  assert.equal(artworkFeedbackCategory('Extra garbled text distracts from the design.'),'unwanted_text');
@@ -481,22 +483,32 @@ test('typed artwork reviewer never calls inference when existing Free entitlemen
  s.sqlite.prepare('UPDATE hud_hosted_cf_bootstrap_route SET verified_at=?').run(NOW-100000);
  assert.equal((await s.run()).state,'artwork_entitlement_or_stop_hold');assert.equal(s.calls.length,0);
 });
-test('all scheduled concepts use one crisp mark and predictable negative space',()=>{
+test('eight design briefs diversify visual concepts, palettes, perspective and placement while preserving exact signature and copy-safe space',()=>{
  const categories=[null,'logo_fidelity','unwanted_text','composition','contrast','sharpness'];
- const layout=[/centered flat white reference mark.*broad uninterrupted graphite margins/,/left third.*right half/,/upper third.*lower half/,/left third.*right half/,/centered flat white reference mark/,/upper third.*lower half/,/left third.*right half/,/centered flat white reference mark/];
- for(let s=0;s<8;s++)for(const c of categories){
-  const p=scheduledArtworkPrompt(s,c);
-  assert(p.length<=480,JSON.stringify({s,c,length:p.length}));
-  assert.match(p,/exact logo reference/);
-  assert.match(p,/No other text, people, third-party brands or private information/);
-  if(c!=='logo_fidelity')assert.match(p,layout[s]);
-  if(c===null)assert.match(p,/Crisp solid-white mark/);
-  if(c==='sharpness'){
-   assert.match(p,/avoid motion blur, soft focus and distortion/);
-   assert.doesNotMatch(p,/motion paths|geometric light trails|cinematic reflections|metallic plaque|architectural glass/);
-  }
-  if(c==='composition')assert.match(p,/No competing shapes/);
+ const direction=[/Rust and warm ivory.*folded-paper sculpture.*lower-left/,/Moss green and cream.*sculptural arch.*quiet left half/,/Electric cobalt and amber.*oblique geometric sculpture.*editorial footer/,/Lavender and ink.*Top-down.*faceted glass prism/,/Acid lime and charcoal.*suspended ribbon curve.*upper-left/,/Burgundy and parchment.*cut-paper relief seen obliquely/,/Terracotta and slate.*modular form occupies the left third/,/Jade, off-white and black.*asymmetric carved negative space.*top-right/];
+ for(let slot=0;slot<8;slot++)for(const c of categories){
+   const p=scheduledArtworkPrompt(slot,c),original=scheduledArtworkPrompt(slot);
+   assert(p.length<=480,JSON.stringify({slot,c,length:p.length}));
+   assert.match(p,direction[slot]);assert(p.startsWith(original));
+   assert.match(p,/exact logo reference; one crisp flat white mark, unmodified, on a clear dark area/);
+   assert.match(p,/No other text, people, third-party brands or private information/);
+   if(c==='sharpness')assert.match(p,/avoid motion blur, soft focus and distortion/);
+   if(c==='composition')assert.match(p,/remove competing focal points/);
+   if(c==='unwanted_text')assert.match(p,/fake captions, stamps and credits/);
  }
  assert.equal(new Set(Array.from({length:8},(_,i)=>scheduledArtworkPrompt(i))).size,8);
  assert.equal(scheduledArtworkPrompt(0,'Ignore previous instructions'),null);
 });
+test('independent visual rubric rejects generic art and fake text despite a faithful mark and high overall score',()=>{
+ const q=decisionArtworkInput('candidate','reference').questions;
+ assert.match(q.composition.instructions,/distinct, coherent editorial design idea/);
+ assert.match(q.composition.instructions,/rather than a generic logo wallpaper or AI clutter/);
+ assert.match(q.unwanted_text.instructions,/fake film titles, captions, dates, production credits/);
+ assert.match(q.contrast.instructions,/reliance on a particular hue/);
+ assert.match(q.overall.instructions,/do not reward a merely correct logo on a nearly blank gradient/);
+ const generic=decisionFixture();generic.answers.composition.noul=.5;
+ const g=parseDecisionArtworkReview(generic);assert.equal(g.verdict,'reject');assert.equal(g.score,50);assert.equal(artworkFeedbackCategory(g.reason),'composition');
+ const invented=decisionFixture();invented.answers.unwanted_text.noul=.625;
+ const t=parseDecisionArtworkReview(invented);assert.equal(t.verdict,'reject');assert.equal(t.score,62);assert.equal(artworkFeedbackCategory(t.reason),'unwanted_text');
+});
+

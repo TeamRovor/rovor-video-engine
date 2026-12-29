@@ -1,6 +1,42 @@
 // Owner-selected local video. No upload, external decoding, microphone,
 // inference, cloud render, or automatic playback.
 const MAX_VIDEO_BYTES=80*1024*1024,MAX_VIDEO_SECONDS=120;
+const CAPTION_BYTES=1024*1024,MAX_CUES=5000;
+function timestamp(value,vtt){
+ const m=(vtt?/^(?:(\d{2,4}):)?([0-5]\d):([0-5]\d)\.(\d{3})$/:/^(\d{2,4}):([0-5]\d):([0-5]\d),(\d{3})$/).exec(value);
+ return m?((Number(m[1]||0)*60+Number(m[2]))*60+Number(m[3]))*1000+Number(m[4]):null;
+}
+// Read-only mechanical preflight, not spelling, audio sync or editorial approval.
+// Public pure function: results contain no caption text, client data or filenames.
+export function inspectCaptionTiming(text,format,durationMs=null){
+ const problems=[],warnings=[];
+ const bad=message=>({valid:false,cues:0,problems:[message],warnings:[],durationChecked:false});
+ if(!['srt','vtt'].includes(format)||typeof text!=='string'||!text.length||text.length>CAPTION_BYTES||/[\x00-\x08\x0b\x0c\x0e-\x1f\uFFFD]/.test(text))return bad('Choose a valid UTF-8 SRT or WebVTT file under 1 MiB.');
+ if(durationMs!==null&&(!Number.isSafeInteger(durationMs)||durationMs<=0))return bad('The video duration is not available.');
+ const vtt=format==='vtt',blocks=text.replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n').trimEnd().split(/\n[ \t]*\n+/);
+ if(vtt){const header=blocks.shift();if(!/^WEBVTT(?:[ \t][^\n]*)?(?:\n(?!.*-->).*)*$/u.test(header||''))return bad('WebVTT header is missing or invalid.');}
+ let count=0,priorStart=-1,latestEnd=-1,lastEnd=0;const ids=new Set();
+ for(const block of blocks){
+  if(!block.trim())continue;
+  if(vtt&&/^(?:NOTE(?:[ \t]|\n|$)|(?:STYLE|REGION)(?:\n|$))/.test(block))continue;
+  const lines=block.split('\n');let timing=lines.shift();let id=null;
+  if(!timing.includes('-->')){id=timing;timing=lines.shift()||'';}
+  if(++count>MAX_CUES)return bad('The caption file exceeds 5,000 cues.');
+  const label='Cue '+count+': ';
+  if(!vtt&&(!id||!/^\d{1,9}$/.test(id)))problems.push(label+'missing numeric SRT sequence.');
+  if(id!==null){if(ids.has(id))warnings.push(label+'duplicate cue identifier.');ids.add(id);}
+  const match=/^(\S+)[ \t]+-->[ \t]+(\S+)(.*)$/.exec(timing);
+  const start=match?timestamp(match[1],vtt):null,end=match?timestamp(match[2],vtt):null;
+  if(!match||start===null||end===null||(!vtt&&match[3].trim())||end<=start){problems.push(label+'invalid start or end time.');continue;}
+  if(!lines.some(line=>line.trim()))problems.push(label+'caption text is empty.');
+  if(start<priorStart)problems.push(label+'starts out of sequence.');
+  if(start<latestEnd)warnings.push(label+'overlaps an earlier cue; confirm if intentional.');
+  if(durationMs!==null&&end>durationMs)problems.push(label+'ends beyond the selected video.');
+  priorStart=start;latestEnd=Math.max(latestEnd,end);lastEnd=Math.max(lastEnd,end);
+ }
+ if(!count)return bad('No caption cues found.');
+ return {valid:!problems.length,cues:count,problems,warnings,lastEndMs:lastEnd,durationChecked:durationMs!==null};
+}
 export function videoFrameGeometry(width,height){
  if(!Number.isSafeInteger(width)||!Number.isSafeInteger(height)||width<16||height<16||
     width>4096||height>4096||width*height>16777216)return null;
@@ -8,7 +44,7 @@ export function videoFrameGeometry(width,height){
  return {width:Math.max(1,Math.floor(width*scale)),height:Math.max(1,Math.floor(height*scale))};
 }
 export function mountLocalVideoTool({doc,win,creative,group,make,button,linked,isActive,isDestroyed}){
- const section=group(doc,'LOCAL MEDIA TOOL','Capture a video frame','Open a short MP4, MOV or WebM on this device, scrub to a moment and export a still image. Video remains local; cloud video editing is not connected.');
+ const section=group(doc,'LOCAL MEDIA TOOL','Video frame and caption checks','Open a short video to capture a still or check caption timing. Files stay on this device.');
  const details=make(doc,'details','rw-local-video'),pick=make(doc,'input','rw-project-input');
  pick.type='file';pick.accept='.mp4,.mov,.webm,video/mp4,video/quicktime,video/webm';pick.setAttribute('aria-label','Choose local video');
  const info=make(doc,'p','rw-source','Maximum 120 seconds and 80 MiB. Browser codec support varies.');
@@ -22,13 +58,32 @@ export function mountLocalVideoTool({doc,win,creative,group,make,button,linked,i
  const download=linked(doc,'Download PNG','#','rw-button');download.download='';download.hidden=true;actions.append(capture,download);
  const canvas=make(doc,'canvas','rw-video-frame');canvas.width=canvas.height=1;canvas.hidden=true;canvas.setAttribute('role','img');canvas.style.cssText='max-width:100%;max-height:260px;width:auto;height:auto;object-fit:contain';
  const status=make(doc,'p','rw-source');status.setAttribute('role','status');
- details.append(make(doc,'summary','','Open video frame tool'),pick,info,video,timing,actions,canvas,status);section.append(details);creative.append(section);
+ const caption=make(doc,'input','rw-project-input');caption.type='file';caption.accept='.srt,.vtt,text/vtt';caption.setAttribute('aria-label','Choose SRT or WebVTT captions');
+ const captionLabel=make(doc,'label','rw-project-field','Check caption timing');captionLabel.append(caption);
+ const captionStatus=make(doc,'p','rw-source','Choose captions to check sequence, time ranges and overlaps. Select the matching clip first to also check its duration.');captionStatus.setAttribute('role','status');
+ const captionIssues=make(doc,'ul','rw-source');captionIssues.hidden=true;
+ let captionEpoch=0;
+ function clearCaption(){captionEpoch++;caption.value='';captionIssues.replaceChildren();captionIssues.hidden=true;captionStatus.textContent='Choose captions to check sequence, time ranges and overlaps. Select the matching clip first to also check its duration.';}
+ function displayCaption(report){captionIssues.replaceChildren();const total=report.problems.length+report.warnings.length;
+  for(const issue of [...report.problems,...report.warnings].slice(0,12))captionIssues.append(make(doc,'li','',issue));
+  if(total>12)captionIssues.append(make(doc,'li','',(total-12)+' more findings.'));captionIssues.hidden=!total;
+  captionStatus.textContent=(report.valid?(report.warnings.length?'Timing checks passed with warnings.':'Timing checks passed.'):'Timing needs correction.')+' '+report.cues+' cues. '+(report.durationChecked?'Checked against selected video duration.':'Video duration not checked.')+' Spelling, audio sync and approval remain unverified.';
+ }
+ caption.addEventListener('change',async()=>{const file=caption.files?.[0];clearCaption();if(!file)return;const token=captionEpoch;
+  const format=/\.(srt|vtt)$/i.exec(file.name)?.[1]?.toLowerCase();
+  if(!format||!file.size||file.size>CAPTION_BYTES){captionStatus.textContent='Choose an SRT or WebVTT file under 1 MiB.';return;}
+  try{const bytes=await file.arrayBuffer();if(token!==captionEpoch||!isActive()||isDestroyed())return;
+   const text=new TextDecoder('utf-8',{fatal:true}).decode(bytes);
+   displayCaption(inspectCaptionTiming(text,format,geometry&&active()?Math.round(video.duration*1000):null));
+  }catch{if(token===captionEpoch&&!isDestroyed())captionStatus.textContent='Unable to read this UTF-8 caption file.';}
+ });
+ details.append(make(doc,'summary','','Open video and caption tools'),pick,info,video,timing,actions,canvas,status,captionLabel,captionStatus,captionIssues);section.append(details);creative.append(section);
  let sourceUrl=null,outputUrl=null,epoch=0,geometry=null,busy=false,metadataTimer=null;
  const active=()=>!isDestroyed()&&isActive()&&sourceUrl!==null&&video.currentSrc===sourceUrl;
  function clearOutput(){epoch++;busy=false;if(outputUrl){win.URL.revokeObjectURL(outputUrl);outputUrl=null;}download.hidden=true;download.href='#';download.download='';canvas.hidden=true;canvas.width=canvas.height=1;}
  function controls(){capture.disabled=busy||!active()||!geometry||video.seeking||video.readyState<2;go.disabled=!active()||!geometry;}
  function clear(){
-  clearOutput();win.clearTimeout(metadataTimer);metadataTimer=null;geometry=null;pick.value='';video.pause();video.removeAttribute('src');video.hidden=true;timing.hidden=true;
+  clearCaption();clearOutput();win.clearTimeout(metadataTimer);metadataTimer=null;geometry=null;pick.value='';video.pause();video.removeAttribute('src');video.hidden=true;timing.hidden=true;
   if(sourceUrl){win.URL.revokeObjectURL(sourceUrl);sourceUrl=null;}video.load();capture.disabled=true;go.disabled=true;
   status.textContent='';info.textContent='Maximum 120 seconds and 80 MiB. Browser codec support varies.';
  }

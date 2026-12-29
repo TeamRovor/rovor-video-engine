@@ -296,22 +296,27 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArt
   const index=JSON.parse(rawIndex),projection=artifactPage(index,'',now+Math.max(0,Date.now()-startedWall));
   if(!projection||index.items.some(x=>Object.hasOwn(x,'output')||Object.hasOwn(x,'prompt')))throw Error('private_artifact_index_invalid');
   artifactIndexVerified=true;artifactIndexPageCount=index.items.length;
-  const selected=index.items[0];if(selected?.id?.length<=80)searchKnownId=selected.id;
+  const selected=index.items[0];searchKnownId=index.items.find(x=>x.id.startsWith('gc-')&&x.id.length<=80&&!x.id.startsWith('gc-native-python-'))?.id??null;
   if(selected){
    const python=projection.files[0].python===true;
-   const resource=projection.files[0].href;
-   const expectedType=python?{csv:'text/csv',html:'text/html',svg:'image/svg+xml'}[selected.artifact_type]:'text/plain';
-   const expectedFilename=python?'rovor-python-'+selected.id.slice(17,25)+'.'+selected.artifact_type:'rovor-'+selected.id+'.txt';
+   const recovered=['recovered_csv','recovered_html'].includes(selected.artifact_type),archive=['terminal_archive','blender_archive'].includes(selected.artifact_type);
+   const edition=selected.artifact_type==='portfolio_html',portfolio=Boolean(selected.portfolio_preview)&&!edition;
+   const resource=archive?'/api/hud/tools/terminal-file/'+selected.id+'/'+selected.output_sha256:portfolio?'/api/hud/workforce/artifact/'+selected.id+'/'+selected.output_sha256:projection.files[0].href;
+   const expectedType=archive?'application/zip':recovered?'text/'+selected.artifact_type.slice(10):edition?'text/html':python?{csv:'text/csv',html:'text/html',svg:'image/svg+xml'}[selected.artifact_type]:'text/plain';
+   const expectedFilename=edition?'rovor-studio-motion-portfolio.html':selected.artifact_type==='blender_archive'?'rovor-blender_studio_scene.zip':recovered?'rovor-recovered-'+selected.id.slice(0,8)+'.'+selected.artifact_type.slice(10):python?'rovor-python-'+selected.id.slice(17,25)+'.'+selected.artifact_type:'rovor-'+selected.id+'.txt';
+   const bound=edition?6291456:selected.artifact_type==='blender_archive'?2097152:archive?131072:recovered?22000:120000;
    const anonymous=await request(resource,false);if(anonymous.status!==401)throw Error('anonymous_artifact_exposed');
    await anonymous.body?.cancel().catch(()=>{});
    const file=await request(resource,true);
-   if(file.status!==200||file.headers.get(python?'X-ROVOR-Artifact-SHA256':'X-ROVOR-Output-SHA256')!==selected.output_sha256||
-      !file.headers.get('Content-Type')?.startsWith(expectedType+';')||
-      file.headers.get('Content-Disposition')!=='attachment; filename="'+expectedFilename+'"'||
+   const filename=file.headers.get('Content-Disposition')||'';
+   const validFilename=selected.artifact_type==='terminal_archive'?/^attachment; filename="rovor-(website_starter_kit|brand_asset_kit|brand_motion_clip|brand_raster_kit)\.zip"$/.test(filename):filename==='attachment; filename="'+expectedFilename+'"';
+   const validType=archive?file.headers.get('Content-Type')===expectedType:file.headers.get('Content-Type')?.startsWith(expectedType+';');
+   if(file.status!==200||file.headers.get(python||archive||recovered||edition?'X-ROVOR-Artifact-SHA256':'X-ROVOR-Output-SHA256')!==selected.output_sha256||
+      !validType||!validFilename||
       !/no-store/.test(file.headers.get('Cache-Control')||''))throw Error('saved_artifact_readback_invalid');
    const chunks=[],reader=file.body?.getReader();let len=0;
    if(!reader)throw Error('saved_artifact_readback_invalid');
-   try{for(;;){const next=await reader.read();if(next.done)break;len+=next.value.byteLength;if(len>120000)throw Error('saved_artifact_readback_too_large');chunks.push(next.value);}}
+   try{for(;;){const next=await reader.read();if(next.done)break;len+=next.value.byteLength;if(len>bound)throw Error('saved_artifact_readback_too_large');chunks.push(next.value);}}
    finally{await reader.cancel().catch(()=>{});}
    const actual=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',Buffer.concat(chunks.map(c=>Buffer.from(c))))),b=>b.toString(16).padStart(2,'0')).join('');
    if(!len||len!==selected.bytes||actual!==selected.output_sha256)throw Error('saved_artifact_readback_digest_mismatch');

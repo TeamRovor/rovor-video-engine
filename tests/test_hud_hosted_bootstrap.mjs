@@ -1,3 +1,4 @@
+import {readWorkerContinuity} from '../integrations/hud-cloud/hosted-runtime-evidence.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
@@ -40,6 +41,19 @@ test('dedicated Site status key can read only production route admission, never 
  f.env.ROVOR_SITE_STATUS_READER_ENABLED='0';assert.equal((await request(origin+path)).status,401);
  f.env.ROVOR_SITE_STATUS_READER_ENABLED='1';delete f.env.ROVOR_SITE_STATUS_READER_TOKEN;assert.equal((await request(origin+path)).status,401);
  assert.equal(f.sqlite.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').get().enabled,0);
+});
+test('authenticated MCP shares live aggregate authority instead of local telemetry; stale counts stay unknown',async()=>{
+ const f=setup(),origin='https://rovor-hud-telemetry.rovordigital.workers.dev',site='a'.repeat(96);
+ await prepareBootstrap(f.env,proof,NOW,price());await activateBootstrap(f.env,{...proof,key_id:id,restricted_key_verified:true},NOW);
+ f.env.ROVOR_SITE_STATUS_READER_TOKEN=site;f.env.ROVOR_SITE_STATUS_READER_ENABLED='1';
+ const call=(at=NOW,token=f.env.HUD_READER_TOKEN)=>handle(new Request(origin+'/mcp',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'rovor_workforce_status',arguments:{period:'24h'}}})}),f.env,at,()=>{throw Error('no outside requests');});
+ const read=async at=>JSON.parse((await (await call(at)).json()).result.content[0].text);
+ let data=await read(NOW);assert.equal(data.source,'production_hud');assert.equal(data.production_status,'live');assert.equal(data.stop_open,false);assert.equal(data.selectable_providers,null);assert.equal(data.selectable_routes,null);assert.equal(data.verified_outputs_30d,0);assert.equal(data.providers.find(p=>p.provider==='openrouter').verified_policy_routes,1);
+ assert.equal((await call(NOW,site)).status,401);assert(!JSON.stringify(data).includes(connection));assert(!JSON.stringify(data).includes(marker));
+ f.sqlite.prepare('UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1').run();
+ await publishHostedChat(f.DB,await verifiedHostedChatRoutes(f.env,[{route:BOOTSTRAP_ROUTE,connection_id:connection,connection_key_marker_sha256:marker,observed_at:NOW}],NOW),NOW);
+ data=await read(NOW);assert.equal(data.stop_open,true);assert.equal(data.catalog_observed_at,NOW);assert.equal(data.selectable_providers,1);assert.equal(data.selectable_routes,1);
+ data=await read(NOW+46000);assert.equal(data.selectable_providers,null);assert.equal(data.selectable_routes,null);assert.equal(data.verified_outputs_30d,0);
 });
 test('reject paid, different provider, fake route or unverified key',async()=>{
  const f=setup();
@@ -225,19 +239,9 @@ test('auto-bootstrap admits exact independently reviewed second provider, rotate
  omitDemand=true;now+=10000;assert.equal((await worker.runOnce()).state,'idle');omitDemand=false;
  const idleReads=nativeReads;
  const job='gc-multi-bootstrap-test';f.sqlite.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review) VALUES(?,?,?,?,?,?,?,?,?,'queued','not_recorded')").run(job,'test','Hank','research','Public test','Draft a public engineering brief.','a'.repeat(40),'v2',NOW);
- // A full rolling budget previously woke the gateway repeatedly even though
- // the atomic claim could never issue a lease. Keep contact, preserve queue.
+ // Past attempts remain recorded but cannot block an eligible free provider.
  const seed=f.sqlite.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,started_at,finished_at) VALUES(?,?,'Hank','research','History','Draft',?,'v2',?,'failed',?,?)");
  for(let i=0;i<24;i++)seed.run('gc-budget-'+i,'budget-'+i,'a'.repeat(40),NOW,NOW,NOW);
- assert.equal((await policyResponse(f.env,now)).body.work_demand,'idle');
- assert.equal((await worker.runOnce()).state,'idle');assert.equal(posts.length,0);
- now+=30000;assert.equal((await worker.runOnce()).state,'idle');assert(nativeReads>=idleReads);assert.equal(posts.length,0);
- assert.equal((await hostedChatCatalog(f.DB,now)).online,true);
-
- assert.equal(f.sqlite.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(job).state,'queued');
- // Aging out recorded attempts reopens the same exact queued job without a
- // restart or model/key permission change. Leave room for real 429 rotation.
- f.sqlite.prepare("UPDATE hud_cloud_workforce_jobs SET started_at=? WHERE id LIKE 'gc-budget-%'").run(now-86400001);
  assert.equal((await policyResponse(f.env,now)).body.work_demand,'pending');
   const done=await worker.runOnce();assert.equal(done.state,'employee_complete');assert.deepEqual(posts,[BOOTSTRAP_ROUTE,second.route]);assert(nativeReads>idleReads);
   assert.equal(worker.nextPollDelay(done),1000,'check the owner queue immediately after a definitive employee result');
@@ -335,7 +339,7 @@ test('registered worker runtime samples are exact, bounded, throttled and read b
  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,0);assert.equal(calls,3);
 });
 
-test('rolling budget hint counts rerouted attempts and keeps separate Ask AI demand visible',async()=>{
+test('provider-governed hint preserves reroute history and separate Ask AI demand',async()=>{
  const f=setup(),db=f.sqlite;
  await prepareBootstrap(f.env,proof,NOW,price());await activateBootstrap(f.env,{...proof,key_id:id,restricted_key_verified:true},NOW);
  db.exec('UPDATE hud_cloud_workforce_control SET enabled=1');
@@ -343,11 +347,11 @@ test('rolling budget hint counts rerouted attempts and keeps separate Ask AI dem
  for(let i=0;i<23;i++)seed.run('gc-cap-'+i,'cap-'+i,'a'.repeat(40),NOW,'failed',NOW);
  seed.run('gc-cap-wait','cap-wait','a'.repeat(40),NOW,'queued',null);
  db.prepare('INSERT INTO hud_hosted_workforce_rejections VALUES(?,?,?,?,?,?,1)').run('gc-cap-0','route','provider','connection',NOW,NOW+120000);
- assert.equal(await hostedDemand(f.DB,NOW),'idle');
+ assert.equal(await hostedDemand(f.DB,NOW),'pending');
  db.prepare("INSERT INTO hud_hosted_chat_presence(id,demand_until,models) VALUES(1,?,'[]') ON CONFLICT(id) DO UPDATE SET demand_until=excluded.demand_until").run(NOW+60000);
  const state=(await policyResponse(f.env,NOW)).body;
- assert.equal(state.work_demand,'idle');assert.equal(state.chat_demand,true);
- assert.equal(await hostedDemand(f.DB,NOW+86400000),'idle','inclusive rolling limit');
+ assert.equal(state.work_demand,'pending');assert.equal(state.chat_demand,true);
+ assert.equal(await hostedDemand(f.DB,NOW+86400000),'pending','historic attempts do not gate provider admission');
  assert.equal(await hostedDemand(f.DB,NOW+86400001),'pending','automatically eligible when first attempt leaves the window');
  assert.equal(db.prepare("SELECT state FROM hud_cloud_workforce_jobs WHERE id='gc-cap-wait'").get().state,'queued');
 });
@@ -596,4 +600,41 @@ test('same VPS bootstrap admits keyless Kilo through exact native model and excl
  const worker=createWorker(conf,{send,clock:()=>NOW,log:()=>{}});
  assert.deepEqual(new Set(await worker.listEligible()),new Set([BOOTSTRAP_ROUTE,KILO_ROUTE]));assert.equal(posts,0);
  assert(patched);assert.equal((await hostedChatCatalog(f.DB,NOW)).models.includes(KILO_ROUTE),false);
+});
+
+
+test('Walter cloud liveness stores real minute contacts, not fabricated history or model activity',async()=>{
+ const f=setup(),rows=()=>f.sqlite.prepare('SELECT minute,observed_at FROM hud_hosted_worker_heartbeat_minutes ORDER BY minute').all();
+ assert.deepEqual(rows(),[]);
+ assert.equal(await recordHostedContact(f.DB,NOW),true);
+ await recordHostedContact(f.DB,NOW+10000);
+ await recordHostedContact(f.DB,NOW+59000);
+ assert.deepEqual(rows().map(r=>r.observed_at),[NOW]);
+ await recordHostedContact(f.DB,NOW+61000);
+ await recordHostedContact(f.DB,NOW+180000);
+ assert.deepEqual(rows().map(r=>r.observed_at),[NOW,NOW+61000,NOW+180000],'missing minute stays missing');
+ await recordHostedContact(f.DB,NOW+8*86400000);
+ assert.deepEqual(rows().map(r=>r.observed_at),[NOW+8*86400000],'retention removes old telemetry only');
+ assert.equal((await hostedPresence(f.DB,NOW+8*86400000)).contact_fresh,true);
+ assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage').get().n,0,'heartbeat is not work or inference');
+});
+
+
+test('Walter continuity reports observed coverage, real gaps, and no fabricated productivity',async()=>{
+ const f=setup();f.sqlite.prepare('UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1').run();
+ assert.equal((await readWorkerContinuity(f.DB,NOW)).status,503);
+ await recordHostedContact(f.DB,NOW);
+ await recordHostedContact(f.DB,NOW+60000);
+ const partial=(await readWorkerContinuity(f.DB,NOW+60000)).body;
+ assert.equal(partial.tracked_ms,60000);assert.equal(partial.observed_minutes,2);assert.equal(partial.verified_24h_contact,false);assert.equal(partial.independent_approvals,0);
+ const day=86400000,end=NOW+day;
+ f.sqlite.prepare('DELETE FROM hud_hosted_worker_heartbeat_minutes').run();
+ const hb=f.sqlite.prepare('INSERT INTO hud_hosted_worker_heartbeat_minutes VALUES(?,?)');
+ for(let at=NOW;at<=end;at+=60000)hb.run(Math.floor(at/60000),at);
+ const tick=f.sqlite.prepare("INSERT INTO hud_cloud_workforce_native_ticks(id,scheduled_at,started_at,finished_at,result_state,http_status,dispatch_reported,inference_completed) VALUES(?,?,?,?,'hosted_worker_managed',200,0,0)");
+ for(let at=NOW;at<=end;at+=300000)tick.run('tick-'+at,at,at,at);
+ const full=(await readWorkerContinuity(f.DB,end)).body;
+ assert.equal(full.verified_24h_contact,true);assert.equal(full.observed_minutes,1441);assert.equal(full.independent_approvals,0);assert.equal(full.free_receipts,0);assert.equal(full.last_free_receipt_at,null);assert.equal(full.last_independent_approval_at,null);
+ f.sqlite.prepare('DELETE FROM hud_hosted_worker_heartbeat_minutes WHERE observed_at BETWEEN ? AND ?').run(NOW+600000,NOW+960000);
+ const gap=(await readWorkerContinuity(f.DB,end)).body;assert.equal(gap.verified_24h_contact,false);assert(gap.largest_worker_gap_ms>180000);
 });

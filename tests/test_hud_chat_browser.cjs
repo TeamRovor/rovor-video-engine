@@ -19,10 +19,14 @@ let server,chrome,ws,tmp,serial=0,submits=0,readinessRequests=0,polls=0,submitte
 const editFixtureId='gc-patch-src-'+'f'.repeat(40),editFixtureSource='  #screen .drawer header{\n    font-size:12px!important;\n  }',editFixtureHash=createHash('sha256').update(editFixtureSource).digest('hex');
 let terminalRateLimit=false,sourceDraftOpened=false;
 let terminalFixtureCalls=0;
-const submittedJobs=new Map(),fixtureProjects=new Map(),fixtureAssignmentLinks=new Map(),fixtureKnowledge=new Map(),fixtureReportLinks=new Map(),fixtureDocLinks=new Map(),fixtureOwnerDocs=new Map(),fixtureConcepts=[];
+const submittedJobs=new Map(),fixtureProjects=new Map(),fixtureAssignmentLinks=new Map(),fixtureKnowledge=new Map(),fixtureReportLinks=new Map(),fixtureDocLinks=new Map(),fixtureOwnerDocs=new Map(),fixtureConcepts=[],fixtureMemories=[];
 const fixtureJpeg=Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCABAAEADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDj6KKK9s8oKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA/9k=','base64'),fixtureJpegSha=createHash('sha256').update(fixtureJpeg).digest('hex');
 const artIndexId='11111111-1111-4111-8111-111111111111';
 let conceptEnabled=false,conceptSubmits=0;const manualConceptPending=new Map();
+let hostedFileDecisionFixture=false;
+let inlineOverviewFixture=false;
+const inlineChecklistId='d'.repeat(32),inlineChecklist='check_id,deliverable_type,check,expected_from_approved_brief\nQC-01,Video,Play the complete export and confirm audio clarity,\nQC-02,Animation,Inspect motion and timing,\nQC-03,Website,Check every visible link,\n',inlineChecklistSha=createHash('sha256').update(inlineChecklist).digest('hex');
+const inlinePageId='c'.repeat(32),inlinePage='<html><head><title>Creative delivery status</title></head><body><main><h1>Creative delivery status</h1><p>Actual saved project fields.</p><section><h2>Project scope</h2><div contenteditable="true" aria-label="Approved scope">Pending</div></section><section><h2>Next milestones</h2><div contenteditable="true" aria-label="Next milestone">Pending</div></section></main></body></html>',inlinePageSha=createHash('sha256').update(inlinePage).digest('hex');
 let draftRejectSeen=false,pythonDirectCalls=0,pythonDirectBody=null,pythonDirectReady=false,pythonDirectReads=0;
  let routeCatalogStale=false,privateReadFailure=false,usageRefreshes=0,usageRefreshAt=0,providerPauseAt=null,providerPauseWrites=0,ownerSessionValid=true,ownerSessionDelay=0,ownerSessionReads=0,workforceStatusReads=0,runtimeRss=41943040,hostedUsageReads=0,usageRemaining=16;
 let canonicalEnabled=false,canonicalSubmissions=0,projectCanonicalSubmissions=0,projectTaskMode=false,batchFixtureMode=false,batchSubmissions=0,controlReady=false,reserveFixture=false,sourceWaitFixture=false,controlWrites=[],nativeReviewVerdict='not_recorded',nativeReviewApplied=false,nativeReviewWrites=0,cancelFixture=null,cancelWrites=0,uncertainFixture=null;
@@ -54,8 +58,16 @@ async function waitFor(fn,label,attempts=100){
 }
 const respond=(res,data,status=200)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(data));};
 async function main(){
+  let packetFixture=false;
   server=http.createServer(async(req,res)=>{
     const route=new URL(req.url,'http://127.0.0.1').pathname;
+    if(packetFixture&&req.url==='/api/hud/projects?id=a8c81b20-2dd6-4cf6-a839-881339d22901'){
+     res.writeHead(200,{'Content-Type':'application/json'});return res.end(JSON.stringify({source:'private_d1_project_library',project:{id:'a8c81b20-2dd6-4cf6-a839-881339d22901',revision:3}}));
+    }
+    if(packetFixture&&req.url==='/api/hud/projects/delivery-packet?id=a8c81b20-2dd6-4cf6-a839-881339d22901&revision=3'){
+     const bytes=Buffer.from('UEsDBBQAAAAAAKuRm10bqtG+IgAAACIAAAAKAAAAaW5kZXguaHRtbDx0aXRsZT5Mb2NhbCBST1ZPUiBmaXh0dXJlPC90aXRsZT5QSwECFAMUAAAAAACrkZtdG6rRviIAAAAiAAAACgAAAAAAAAAAAAAAgAEAAAAAaW5kZXguaHRtbFBLBQYAAAAAAQABADgAAABKAAAAAAA=','base64');
+     res.writeHead(200,{'Content-Type':'application/zip','X-ROVOR-Packet-SHA256':createHash('sha256').update(bytes).digest('hex')});return res.end(bytes);
+    }
     const assets=path.resolve(__dirname,'../dashboard/command-center/native-v8-9');
     if(route==='/'&&new URL(req.url,'http://127.0.0.1').searchParams.has('workspaceFixture')){
       const home=fs.readFileSync(path.join(assets,'index.html'),'utf8');
@@ -67,7 +79,7 @@ async function main(){
       assert(!shell.includes('id="hud"')&&!shell.includes('id="interactiveEarth"'));
       return res.end(shell.replace('<head>','<head>'+mockGitHub).replace('</body>',inject+'</body>'));
     }
-    if(['/operator-workspace-start.mjs','/operator-workspace.mjs','/mission-atlas.mjs','/studio-audio.mjs','/studio-video.mjs','/studio-image.mjs','/studio-media-loader.mjs','/project-documents.mjs','/project-terminal-files.mjs','/project-milestones.mjs','/project-revisions.mjs','/assignment-readiness.mjs','/studio-web-links.mjs','/chat-web-tool-summary.mjs','/chat-private-read-tools.mjs','/chat-autonomy.mjs','/chat-draft-store.mjs','/chat-read-intents.mjs','/engineering-mission.mjs','/creative-brand-frame.mjs','/workforce-job-detail.mjs','/ask-context.mjs','/ask-interactions.css','/operator-workspace.css','/hud-mobile.css','/hud-quota.js'].includes(route)){
+    if(['/operator-workspace-start.mjs','/operator-workspace.mjs','/mission-atlas.mjs','/studio-audio.mjs','/studio-video.mjs','/studio-image.mjs','/studio-media-loader.mjs','/project-documents.mjs','/project-terminal-files.mjs','/project-milestones.mjs','/project-revisions.mjs','/assignment-readiness.mjs','/studio-web-links.mjs','/chat-web-tool-summary.mjs','/chat-private-read-tools.mjs','/chat-autonomy.mjs','/chat-draft-store.mjs','/chat-viewport.mjs','/chat-read-intents.mjs','/engineering-mission.mjs','/creative-brand-frame.mjs','/workforce-job-detail.mjs','/ask-context.mjs','/ask-interactions.css','/operator-workspace.css','/hud-mobile.css','/hud-quota.js'].includes(route)){
       const file=route==='/hud-quota.js'?'live-quota-board.js':route.slice(1);
       let body=fs.readFileSync(path.join(assets,file),'utf8');
       // The source guard remains exact in production. Only this localhost QA
@@ -189,8 +201,8 @@ async function main(){
     }
     if(route==='/api/hud/tools/concept-images')return respond(res,{source:'private_d1_concept_images',observed_at:Date.now(),items:fixtureConcepts,next:null,saved_count:fixtureConcepts.length,saved_limit:100,attempts_rolling_day:fixtureConcepts.length,attempt_limit:12,hold_until:0,stop_open:conceptEnabled});
     if(route==='/api/hud/tools/terminal'&&req.method==='POST'){
-      let raw='';for await(const part of req)raw+=part.toString();const operation=JSON.parse(raw).operation;assert(['website_starter_kit','brand_motion_clip','brand_raster_kit'].includes(operation));terminalFixtureCalls++;
-      return respond(res,{source:'github_public_terminal',task_id:'a'.repeat(32),operation,state:'complete',inference_used:false,external_publication:false,...(['brand_motion_clip','brand_raster_kit'].includes(operation)?{archive_url:'/api/hud/tools/terminal-file/'+'a'.repeat(32)+'/'+'b'.repeat(64)}:{}),run_url:'https://github.com/TeamRovor/rovor-video-engine/actions/runs/123',artifact_url:'https://github.com/TeamRovor/rovor-video-engine/actions/runs/123/artifacts/456',artifact_sha256:'b'.repeat(64),source_commit:'c'.repeat(40)});
+      let raw='';for await(const part of req)raw+=part.toString();const body=JSON.parse(raw),operation=body.operation;assert(['website_starter_kit','brand_motion_clip','brand_raster_kit','blender_studio_scene'].includes(operation));terminalFixtureCalls++;
+      return respond(res,{source:'github_public_terminal',task_id:'a'.repeat(32),operation,...(body.profile?{profile:body.profile}:{}),state:'complete',inference_used:false,external_publication:false,...(['brand_motion_clip','brand_raster_kit','blender_studio_scene'].includes(operation)?{archive_url:'/api/hud/tools/terminal-file/'+'a'.repeat(32)+'/'+'b'.repeat(64),...(operation==='brand_motion_clip'?{preview_url:'/api/hud/tools/terminal-preview/'+'a'.repeat(32)+'/'+'b'.repeat(64)}:{})}:{}),run_url:'https://github.com/TeamRovor/rovor-video-engine/actions/runs/123',artifact_url:'https://github.com/TeamRovor/rovor-video-engine/actions/runs/123/artifacts/456',artifact_sha256:'b'.repeat(64),source_commit:'c'.repeat(40)});
     }
     if(route==='/api/hud/tools/artwork-request'&&req.method==='POST'){
       let raw='';for await(const part of req)raw+=part.toString();const b=JSON.parse(raw);assert.equal(b.confirm_public_prompt,'cloudflare_free_brand_artwork_v1');assert(conceptEnabled);conceptSubmits++;
@@ -237,8 +249,17 @@ async function main(){
        else if(b.action==='unlink'){const i=links.findIndex(x=>x.report_id===b.report_id);assert(i>=0);links.splice(i,1);}else throw Error('unexpected report action');fixtureReportLinks.set(id,links);}
       return respond(res,{source:'private_d1_project_reports',project_id:id,project_revision:revision,links});
     }
+    if(route==='/api/hud/projects/knowledge'&&req.method==='GET'){
+      const mode=new URL(req.url,'http://127.0.0.1').searchParams.get('memory');
+      return respond(res,{source:'private_rovor_model_memory_v1',notes:mode==='shared'?fixtureMemories.filter(n=>n.shared):fixtureMemories});
+    }
     if(route==='/api/hud/projects/knowledge'&&req.method==='POST'){
-      let raw='';for await(const part of req)raw+=part.toString();const b=JSON.parse(raw),project=fixtureProjects.get(b.project_id)?.[0];
+      let raw='';for await(const part of req)raw+=part.toString();const b=JSON.parse(raw);
+      if(b.confirm==='rovor_project_memory_v1'){
+        if(b.action==='remember_memory'){fixtureMemories.push({id:b.id,text:b.text,shared:b.share_with_models,updated_at:Date.now()});return respond(res,{source:'private_rovor_model_memory_v1',saved:true,shared:b.share_with_models});}
+        if(b.action==='forget_memory'){const i=fixtureMemories.findIndex(n=>n.text===b.text);if(i>=0)fixtureMemories.splice(i,1);return respond(res,{source:'private_rovor_model_memory_v1',forgotten:true});}
+      }
+      const project=fixtureProjects.get(b.project_id)?.[0];
       if(!project||project.revision!==b.project_revision)return respond(res,{error:'project_revision_conflict'},409);
       const old=fixtureKnowledge.get(b.project_id)||[],note=old.find(x=>x.id===b.id);
       if((note?.revision||0)!==b.base_revision)return respond(res,{error:'knowledge_revision_conflict'},409);
@@ -262,6 +283,7 @@ async function main(){
     }
     if(route==='/api/hud/projects'){
       const q=new URL(req.url,'http://127.0.0.1').searchParams,id=q.get('id'),source='private_d1_project_library';
+      if(inlineOverviewFixture==='checklist'&&req.method==='GET'&&!id){const project=fixtureProjects.get('7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1')[0];return respond(res,{source,observed_at:Date.now(),capacity:100,items:[project],creative_progress:{project_id:project.id,revision:project.revision,actions:[{action:'creative-templates',state:'verified'},{action:'creative-animation',state:'verified'},{action:'creative-commercial',state:'blocked'}]}});}
       if(req.method==='POST'){
         let raw='';for await(const part of req)raw+=part.toString();const b=JSON.parse(raw),prev=fixtureProjects.get(b.id)||[];
         if(b.base_revision!==prev.length)return respond(res,{error:'project_revision_conflict'},409);
@@ -270,18 +292,24 @@ async function main(){
         fixtureProjects.set(b.id,[p,...prev]);return respond(res,{source,project:p,assignments:fixtureAssignmentLinks.get(b.id)||[],knowledge:fixtureKnowledge.get(b.id)||[],duplicate:false},201);
       }
       if(id){const rows=fixtureProjects.get(id);if(!rows)return respond(res,{error:'project_not_found'},404);
-       return respond(res,{source,observed_at:Date.now(),project:rows[0],history:rows.map(({revision,stage,updated_at})=>({revision,stage,updated_at})),assignments:fixtureAssignmentLinks.get(id)||[],knowledge:fixtureKnowledge.get(id)||[],terminal_files:[{id:'a'.repeat(32),sha256:'b'.repeat(64),operation:'brand_asset_kit',bytes:3622,saved_at:Date.now(),href:'/api/hud/tools/terminal-file/'+'a'.repeat(32)+'/'+'b'.repeat(64),preview:'/api/hud/tools/terminal-preview/'+'a'.repeat(32)+'/'+'b'.repeat(64)}]});}
+       return respond(res,{source,observed_at:Date.now(),project:rows[0],history:rows.map(({revision,stage,updated_at})=>({revision,stage,updated_at})),assignments:fixtureAssignmentLinks.get(id)||[],knowledge:fixtureKnowledge.get(id)||[],terminal_files:[{id:'a'.repeat(32),sha256:'b'.repeat(64),operation:id==='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1'?'blender_studio_scene':'brand_asset_kit',profile:id==='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1'?'product_pedestal':undefined,bytes:3622,saved_at:Date.now(),href:'/api/hud/tools/terminal-file/'+'a'.repeat(32)+'/'+'b'.repeat(64),preview:'/api/hud/tools/terminal-preview/'+'a'.repeat(32)+'/'+'b'.repeat(64)}],...(id==='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1'?{actions:[{action:'creative-templates',objective:'Creative planning files',employee:'Walter',state:'verified',next_action:'Planning files are ready to edit.',artifact_sha256:'b'.repeat(64),checked_at:Date.now()},{action:'creative-animation',objective:'Animation handoff',employee:'Walter',state:'verified',next_action:'Studio handoff assets saved.',artifact_sha256:'c'.repeat(64),checked_at:Date.now()},{action:'creative-commercial',objective:'Delivery readiness',employee:'Walter',state:'blocked',next_action:'Delivery acceptance checklist still needs independent verification.',artifact_sha256:null,checked_at:Date.now()}],recovered_files:[{id:'1'.repeat(32),sha256:'2'.repeat(64),bytes:6251,title:'Creative delivery status page',artifact_type:'html',href:'/api/hud/tools/recovered-file/'+'1'.repeat(32)+'/'+'2'.repeat(64)}]}:{})});}
       const current=[...fixtureProjects.values()].map(rows=>rows[0]),dates=current.flatMap(p=>p.stage==='closed'?[]:p.milestones.flatMap((m,index)=>m.done||!m.due_date?[]:[{project_id:p.id,revision:p.revision,index,title:m.title,due_date:m.due_date}])).sort((a,b)=>a.due_date.localeCompare(b.due_date)||a.project_id.localeCompare(b.project_id)||a.index-b.index);
-      return respond(res,{source,observed_at:Date.now(),capacity:100,deadline_agenda:{total:dates.length,items:dates.slice(0,8)},items:current.map(({id,revision,title,priority,stage,updated_at,milestones_total,milestones_done})=>({id,revision,title,priority,stage,updated_at,milestones_total,milestones_done}))});
+      return respond(res,{source,observed_at:Date.now(),capacity:100,...(fixtureProjects.has('7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1')?{creative_progress:{project_id:'7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1',revision:1,actions:[{action:'creative-templates',state:'verified'},{action:'creative-animation',state:'verified'},{action:'creative-commercial',state:'blocked'}]}}:{}),deadline_agenda:{total:dates.length,items:dates.slice(0,8)},items:current.map(({id,revision,title,priority,stage,updated_at,milestones_total,milestones_done})=>({id,revision,title,priority,stage,updated_at,milestones_total,milestones_done}))});
     }
     if(route==='/api/hud/workforce/artifacts'){
-      const params=new URL(req.url,'http://127.0.0.1').searchParams,q=(params.get('q')||'').trim(),cursor=params.get('before_id');
+      const params=new URL(req.url,'http://127.0.0.1').searchParams,q=(params.get('q')||'').trim(),cursor=params.get('before_id'),view=params.get('view');
+      if(q==='motion clip'&&view==='ready')return respond(res,{source:'private_d1_artifact_index',observed_at:Date.now(),query:q,view,items:[{id:'a'.repeat(32),title:'Original Blender product motion clip',employee:'Creative Studio',human_review:'not_recorded',finished_at:fileStamp,output_sha256:'b'.repeat(64),bytes:85000,artifact_type:'blender_archive'}],next:null});
+      if(inlineOverviewFixture==='checklist'&&view==='ready'&&!q)return respond(res,{source:'private_d1_artifact_index',observed_at:Date.now(),query:q,view,items:[{id:inlineChecklistId,title:'Creative delivery acceptance checklist',employee:'Creative Studio',human_review:'not_recorded',finished_at:Date.now()-500,output_sha256:inlineChecklistSha,bytes:Buffer.byteLength(inlineChecklist),artifact_type:'recovered_csv'}],next:null});
+      if(inlineOverviewFixture&&view==='ready'&&!q)return respond(res,{source:'private_d1_artifact_index',observed_at:Date.now(),query:q,view,items:[{id:inlinePageId,title:'Creative delivery status page',employee:'Creative Studio',human_review:'not_recorded',finished_at:Date.now()-500,output_sha256:inlinePageSha,bytes:Buffer.byteLength(inlinePage),artifact_type:'recovered_html'}],next:null});
       const all=[{id:'gc-timeline-draft',title:'Review a scoped change',employee:'Mike',human_review:'not_recorded',finished_at:fileStamp,output_sha256:fileDigest,bytes:Buffer.byteLength(fixtureFile)},
        ...Array.from({length:24},(_,i)=>({id:'gc-older-'+String(i).padStart(2,'0'),title:'Older project '+i,employee:'Gale',human_review:'passed',finished_at:fileStamp-(i+1)*1000,output_sha256:fileDigest,bytes:Buffer.byteLength(fixtureFile)}))]
-       .filter(r=>!q||(r.title+' '+r.employee+' '+r.id).toLowerCase().includes(q.toLowerCase()));
+       .filter(r=>(view!=='ready'||r.human_review==='passed')&&(!q||(r.title+' '+r.employee+' '+r.id).toLowerCase().includes(q.toLowerCase())));
       const start=cursor?all.findIndex(r=>r.id===cursor)+1:0,items=all.slice(start,start+24),last=items.at(-1);
-      return respond(res,{source:'private_d1_artifact_index',observed_at:Date.now(),query:q,items,next:start+24<all.length?{before_at:last.finished_at,before_id:last.id}:null});
+      return respond(res,{source:'private_d1_artifact_index',observed_at:Date.now(),query:q,...(view?{view}:{}),items,next:start+24<all.length?{before_at:last.finished_at,before_id:last.id}:null});
     }
+    if(route==='/api/hud/tools/terminal-preview/'+'a'.repeat(32)+'/'+'b'.repeat(64)&&new URL(req.url,'http://127.0.0.1').searchParams.get('poster')==='1'){res.writeHead(200,{'Content-Type':'image/jpeg'});return res.end(fixtureJpeg);}
+    if(route==='/api/hud/tools/recovered-file/'+inlineChecklistId+'/'+inlineChecklistSha){res.writeHead(200,{'Content-Type':'text/csv; charset=utf-8','X-ROVOR-Artifact-SHA256':inlineChecklistSha});return res.end(inlineChecklist);}
+    if(route==='/api/hud/tools/recovered-preview/'+inlinePageId+'/'+inlinePageSha){res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','X-ROVOR-Artifact-SHA256':inlinePageSha});return res.end(inlinePage);}
     if(route==='/api/hud/workforce/artifact/gc-timeline-draft/'+fileDigest){res.writeHead(200,{'Content-Type':'text/plain; charset=utf-8','X-ROVOR-Output-SHA256':fileDigest});return res.end(fixtureFile);}
     if(route==='/api/hud/owner/canonical-assignments'){
       if(req.method==='POST'){
@@ -363,7 +391,7 @@ async function main(){
     if(route==='/api/hud/chat/work-queue'){let raw='';for await(const part of req)raw+=part.toString();typedWorkPayload=JSON.parse(raw);typedWorkSubmissions++;if(typedWorkPayload.project){const x=typedWorkPayload.project,p=fixtureProjects.get(x.id)?.[0];if(!p||p.revision!==x.revision)return respond(res,{error:'project_revision_closed_or_link_capacity'},409);return respond(res,{source:'private_typed_work_request',request_id:'6'.repeat(64),job_id:'gc-chat-task-'+'6'.repeat(40),employee:'Gus',state:'queued',job_state:'queued',execution_started:false,deliverable:'written_work',mac_required:false,project_link:{...x,linked:true}},201);}if(typedWorkPayload.text.startsWith('Fix the HUD:\n1.'))return respond(res,{source:'private_hud_source_batch',receipts:['1','2'].map(x=>({request_id:x.repeat(64),employee:'Mike',state:'waiting',job_id:null,deliverable:'source_patch',github_written:false}))},202);if(typedWorkPayload.text==='Have Hank draft a public recovery checklist')return respond(res,{error:'transport_unconfirmed'},502);if(typedWorkPayload.confirm==='assign_public_hud_source_v1'&&typedWorkPayload.text==='Fix the keyboard input focus from my phone')return respond(res,{request_id:'9'.repeat(64),job_id:'gc-patch-src-'+'d'.repeat(40),employee:'Mike',state:'queued',deliverable:'source_patch',github_written:false,reused_existing_request:true},200);if(typedWorkPayload.confirm==='assign_public_hud_source_v1'&&(typedWorkPayload.text.includes('HUD edit selector')||typedWorkPayload.text.includes('mobile header text more readable')))return respond(res,{request_id:'f'.repeat(64),job_id:null,employee:'Mike',state:'waiting',deliverable:'source_patch',github_written:false},202);if(typedWorkPayload.confirm==='assign_public_hud_source_v1')return respond(res,{job_id:'gc-patch-src-'+'d'.repeat(40),employee:'Mike',state:'queued',request_id:'e'.repeat(64),deliverable:'source_patch',source_commit:'a'.repeat(40),snippet_sha256:'b'.repeat(64),github_written:false,draft_exists:sourceDraftOpened,...(sourceDraftOpened?{patch_state:'opened',pr_number:899,deployment_verified:true,release_state:'merged'}:{})},sourceDraftOpened?200:202);return respond(res,{source:'private_typed_work_request',request_id:'7'.repeat(64),job_id:null,employee:'Mike',state:'waiting',execution_started:false,deliverable:'written_work',mac_required:false},202);}
     if(route==='/api/hud/chat/work-lookup'){let raw='';for await(const part of req)raw+=part.toString();workLookupRequests++;const b=JSON.parse(raw);if(b.text==='Have Hank draft a public recovery checklist')return respond(res,{source:'private_typed_work_request',request_id:'8'.repeat(64),job_id:'gc-chat-task-'+'8'.repeat(40),employee:'Hank',state:'queued',job_state:'queued',execution_started:false,deliverable:'written_work',mac_required:false});return respond(res,{error:'work_request_not_found'},404);}
     if(route==='/api/hud/chat/work-request/'+'8'.repeat(64)){const text='Public recovery checklist: **verify access**. <script>inert fixture</script>';return respond(res,{source:'private_typed_work_request',request_id:'8'.repeat(64),job_id:'gc-chat-task-'+'8'.repeat(40),employee:'Hank',state:'queued',job_state:'needs_review',execution_started:false,deliverable:'written_work',mac_required:false,result:{text,output_sha256:createHash('sha256').update(text).digest('hex'),provider:'groq',actual_model:'openai/gpt-oss-20b',tokens_input:10,tokens_output:20,cost_usd:0,human_review:'not_recorded'}});}
-    if(route==='/api/hud/chat/work-request/'+'7'.repeat(64))return respond(res,{source:'private_typed_work_request',request_id:'7'.repeat(64),job_id:'gc-chat-task-'+'c'.repeat(40),employee:'Mike',state:'queued',job_state:'queued',execution_started:false,deliverable:'written_work',mac_required:false});
+    if(route==='/api/hud/chat/work-request/'+'7'.repeat(64))return respond(res,{source:'private_typed_work_request',request_id:'7'.repeat(64),job_id:'gc-chat-task-'+'7'.repeat(40),employee:'Mike',state:'queued',job_state:'queued',execution_started:false,deliverable:'written_work',mac_required:false});
     if(route==='/api/hud/chat/edit-history')return respond(res,{source:'rovor_hud_css_edit_history',draft_only:true,more:false,items:editQueues?[{id:editFixtureId,area:'header',label:'Mobile panel headers',authorized_at:Date.now()-1000,state:'queued',patch_state:null,cancelled:false}]:[]});
     if(route==='/api/hud/chat/edit-status/'+editFixtureId)return respond(res,{id:editFixtureId,source:'rovor_hud_css_edit',state:'queued',draft_only:true});
     if(route==='/api/hud/chat/models')return respond(res,{online:true,models:providerPauseAt===null?[model,otherModel]:[model],...(hostedCatalogVerified?{source:'registered_private_railway_chat',transport:'hosted_omniroute',mac_required:false,last_seen_at:Date.now()-(routeCatalogStale?60000:0)}:{source:'omniroute_outbound_bridge'})});
@@ -401,7 +429,7 @@ async function main(){
       const html=pythonDirectBody.artifact_type==='html',id=(html?'e':'d').repeat(32);
       return respond(res,{source:'private_python_artifact',task_id:id,job_id:'gc-native-python-'+id,artifact_type:html?'html':'csv',employee:'Mike',external_publication:false,inference_used:false,state:'submitted'});
     }
-    if((route==='/api/hud/tools/python/'+'d'.repeat(32)||route==='/api/hud/tools/python/'+'e'.repeat(32))&&req.method==='GET'){
+    if((route==='/api/hud/tools/python/'+'d'.repeat(32)||route==='/api/hud/tools/python/'+'e'.repeat(32)||route==='/api/hud/tools/python/'+'f'.repeat(32))&&req.method==='GET'){
       pythonDirectReads++;
       const id=route.split('/').at(-1),html=id==='e'.repeat(32),base={source:'private_python_artifact',task_id:id,job_id:'gc-native-python-'+id,artifact_type:html?'html':'csv',employee:'Mike',external_publication:false};
       return respond(res,pythonDirectReady?{...base,inference_used:true,state:'complete',provider:'groq',cost_usd:0,tokens_input:3,tokens_output:5,tool_call_sha256:'a'.repeat(64),artifact_sha256:'b'.repeat(64),code_sha256:'c'.repeat(64),artifact_bytes:120,artifact_url:'/api/hud/tools/python-file/'+id+'/'+'b'.repeat(64),...(html?{preview_url:'/api/hud/tools/python-preview/'+id+'/'+'b'.repeat(64)}:{})}:{...base,inference_used:false,state:'submitted'});
@@ -411,8 +439,9 @@ async function main(){
       submittedPayload=JSON.parse(raw);
       if(submittedPayload.messages?.at(-1)?.content==='Restore this exact unsent client draft'&&!draftRejectSeen){draftRejectSeen=true;return respond(res,{error:'chat_busy'},429);}
       const id=submittedPayload.client_request_id||'051bf69b-cc2d-4453-825e-'+(0x8d10f16556b3+submits).toString(16).padStart(12,'0');
-      const output=submittedPayload.messages?.at(-1)?.content==='Recommend one small HUD improvement.'?'Increase mobile header text size to improve readability.':'Confirmed mocked backend response. '+submittedPayload.model;
-      submittedJobs.set(id,{model:submittedPayload.model,polls:0,rateLimited:terminalRateLimit,smartAlternate:submittedPayload.smart_alternate||null,output,readyAtSubmit:readinessRequests});
+      const prompt=submittedPayload.messages?.at(-1)?.content;
+      const output=prompt==='What would a clean circular symbol look like?'?'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><circle cx="32" cy="32" r="24" fill="#245c8c"/></svg>':prompt==='What would a risky symbol look like?'?'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" onload="alert(1)"><circle cx="32" cy="32" r="24"/></svg>':prompt==='Show me the SVG source code for a circle'?'\x60\x60\x60svg\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><circle cx="32" cy="32" r="24"/></svg>\n\x60\x60\x60':prompt==='Recommend one small HUD improvement.'?'Increase mobile header text size to improve readability.':'Confirmed mocked backend response. '+submittedPayload.model;
+      submittedJobs.set(id,{model:submittedPayload.model,polls:0,rateLimited:terminalRateLimit,smartAlternate:submittedPayload.smart_alternate||null,output,readyAtSubmit:readinessRequests,hostedFileDecision:hostedFileDecisionFixture});
       // Simulate an intermediary dropping the success acknowledgement after acceptance.
       if(submittedPayload.messages?.at(-1)?.content?.startsWith('Use OpenRouter to answer. Native explicit test prompt')){return respond(res,{error:'transport_unconfirmed'},502);}
       return respond(res,{job_id:id},202);}
@@ -427,7 +456,7 @@ async function main(){
       return respond(res,job.polls===1?{state:'queued',requested_model:job.model}:
         job.polls===2?{state:'running',requested_model:job.model}:
         job.rateLimited?{state:'failed',requested_model:job.model,error:'chat_rate_limited'}:
-        {state:'complete',requested_model:job.model,provider:job.model.split('/')[0],actual_model:job.model.split('/').slice(1).join('/'),tokens_input:3,tokens_output:4,cost_usd:0,output_sha256:createHash('sha256').update(job.output).digest('hex'),model_attribution:'exact_hosted_receipt',output:job.output,timing:{queue_ms:900,preflight_ms:200,response_ms:1200}});}
+        {state:'complete',requested_model:job.model,provider:job.model.split('/')[0],actual_model:job.model.split('/').slice(1).join('/'),tokens_input:3,tokens_output:4,cost_usd:0,output_sha256:createHash('sha256').update(job.output).digest('hex'),model_attribution:'exact_hosted_receipt',output:job.output,timing:{queue_ms:900,preflight_ms:200,response_ms:1200},...(job.hostedFileDecision?{action_receipt:{job_id:id,kind:'assign_task',state:'complete',source_sha256:createHash('sha256').update(job.output).digest('hex'),result:{text:'The real CSV file task is queued.',state:'queued',job_id:'gc-native-python-'+'f'.repeat(32)}}}:{})});}
     if(route.startsWith('/api/hud/chat/ack/')){
       const id=route.split('/').at(-1),job=submittedJobs.get(id);
       let raw='';for await(const part of req)raw+=part.toString();
@@ -523,7 +552,7 @@ async function main(){
     const mobile=width<900;
     await cmd('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile});
     await cmd('Emulation.setTouchEmulationEnabled',{enabled:mobile});
-    await cmd('Page.navigate',{url:origin+'/?workspaceFixture=1'});
+    await cmd('Page.navigate',{url:origin+'/?workspaceFixture=1&width='+width+'#workspace=overview'});
     await waitFor(()=>evaluate('return document.body.classList.contains("rw-active") && document.querySelector(".rw-ledger-state")?.textContent.includes("STOP active")'),'native workspace ledger '+width);
     await waitFor(()=>evaluate('return document.querySelector(".rw-toolbar-status")?.textContent.includes("1/9")'),'hosted source '+width);
     assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),"overview");
@@ -542,55 +571,59 @@ async function main(){
       assert.equal(await evaluate('return location.hash'),"#workspace=overview");
       assert.equal(submits,0,'native browser navigation cannot send inference');
     }
-    assert.equal(await evaluate('return document.querySelector(".rw-attention h2").textContent'),"Review queue full");
+    assert.equal(await evaluate('return document.querySelector(".rw-attention h2").textContent'),"Internal quality checks waiting");
     assert.equal(await evaluate('return document.querySelector(".rw-heading h1").textContent'),"Command Center");
     assert(await evaluate('return document.querySelector(".rw-readout").textContent.includes("Connected") && document.querySelector(".rw-readout").textContent.includes("Account limits verified")'));
     assert(await evaluate('const t=[...document.querySelectorAll(".rw-readout .rw-metric")].find(x=>x.textContent.includes("Selectable models"));return t?.querySelector("strong")?.textContent==="Paused"'),'home explicitly distinguishes STOP and model readiness from account limits');
     assert(await evaluate('const tile=[...document.querySelectorAll(".rw-readout .rw-metric")].find(x=>x.textContent.includes("Hosted employee outputs"));return tile?.querySelector("strong")?.textContent==="1" && tile.textContent.includes("0 applied on main")'));
-    assert(await evaluate('return [...document.querySelectorAll(".rw-job-usage")].some(x=>x.textContent.includes("groq")&&x.textContent.includes("$0"))'));
+    assert(await evaluate('return [...document.querySelectorAll(".rw-job-usage")].some(x=>x.textContent==="Verified · $0")'));
     assert.equal(await evaluate('return document.querySelector(".rw-priority-status").textContent'),"STOP active");
     assert.equal(await evaluate('return document.querySelectorAll(".rw-quick").length'),7);
-    if(width===390){assert(await evaluate('const b=[...document.querySelectorAll(".rw-quick")].find(x=>x.querySelector("strong")?.textContent==="Files");return b.getBoundingClientRect().bottom<innerHeight-65&&document.querySelector(".rw-home-controls").getBoundingClientRect().bottom<innerHeight-65'),'phone can see Files and workforce controls before scrolling');}
-    if(width===320){for(const [label,view] of [['Projects','projects'],['Files','files']]){await evaluate(`const b=[...document.querySelectorAll(".rw-quick")].find(x=>x.querySelector("strong")?.textContent===${JSON.stringify(label)});b.click();return true`);assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),view);await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("overview");return true');}}
+    if(width===390){assert(await evaluate('const b=[...document.querySelectorAll(".rw-quick")].find(x=>x.querySelector("strong")?.textContent==="Videos");return b.getBoundingClientRect().bottom<innerHeight-65&&document.querySelector(".rw-home-controls").getBoundingClientRect().bottom<innerHeight-65'),'phone can see Videos and workforce controls before scrolling');}
+    if(width===320){for(const [label,view] of [['Projects','projects'],['Videos','files'],['View results','files']]){await evaluate(`const b=[...document.querySelectorAll(".rw-quick")].find(x=>x.querySelector("strong")?.textContent===${JSON.stringify(label)});b.click();return true`);assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),view);await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("overview");return true');}}
     const visibleNav=await evaluate('return [...document.querySelectorAll(".rw-nav-button")].filter(b=>b.getClientRects().length).map(b=>b.dataset.nav)');
-    if(mobile){assert.deepEqual(visibleNav,['overview','ai','work','network','system']);assert(await evaluate('return document.querySelector("[data-nav=ai] .rw-nav-mobile-label").getClientRects().length>0'));}
+    if(mobile){assert.deepEqual(visibleNav,['overview','ai','projects','files','system']);assert(await evaluate('return document.querySelector("[data-nav=ai] .rw-nav-mobile-label").getClientRects().length>0'));}
     else assert.equal(visibleNav.length,11);
 
     const placement=await evaluate(`const rect=s=>document.querySelector(s).getBoundingClientRect();
-      const stage=rect('.rd-stage'),controls=rect('.rw-home-controls'),actions=rect('.rw-command'),priority=rect('.rw-attention'),ask=rect('.rd-ask');
+      const stage=rect('.rd-stage'),controls=rect('.rw-home-controls'),actions=rect('.rw-command'),priority=rect('.rw-attention'),ask=rect('.rd-ask'),shelf=rect('.rh-ready-shelf');
       return {launch:ask.width>=200&&ask.height>=44&&ask.top>=stage.top&&ask.bottom<=stage.bottom,
         ordered:stage.bottom<=controls.top&&controls.bottom<=actions.top,
-        stacked:actions.bottom<=priority.top,
-        alongside:priority.left>=stage.right&&priority.left>=actions.right&&priority.top<stage.bottom&&priority.right<=innerWidth};`);
+        stacked:actions.bottom<=shelf.top&&shelf.bottom<=priority.top,
+        alongside:shelf.left>=stage.right&&shelf.left>=actions.right&&shelf.top<stage.bottom&&shelf.right<=innerWidth&&priority.top>=shelf.bottom};`);
     assert(placement.launch&&placement.ordered,'chat, STOP and shortcuts are separate usable surfaces');
-    assert(mobile?placement.stacked:placement.alongside,'work panel stacks on phones and occupies its own column on desktop');
+    assert(mobile?placement.stacked:placement.alongside,'ready work is immediately after shortcuts on phones and beside Ask on desktop');
+    assert(await evaluate('return !document.querySelector(".ask-home-files")&&!document.querySelector(".rd-recent .rw-job-usage")&&!document.querySelector(".rw-secondary-apps details").open'),'home hides duplicated draft strip, raw model usage and optional tools');
+    assert(await evaluate('const d=document.querySelector(".rw-secondary-apps details");d.open=true;const visible=d.querySelector(".rw-app-grid").getClientRects().length>0;d.open=false;return visible;'),'additional tools remain reachable through a disclosure');
+    await waitFor(()=>evaluate('return document.querySelectorAll(".rh-ready-file").length===3'),'home loads actual ready files independently');
+    assert(await evaluate('return [...document.querySelectorAll(".rh-ready-file")].every(n=>!n.textContent.includes("Review a scoped change")&&n.querySelector("a").getAttribute("href").startsWith("/api/hud/"))&&document.querySelectorAll(".rw-command .rw-quick").length===3&&!document.querySelector(".rh-system-details").open'),'home prioritizes three useful shortcuts and three ready files before technical details');
     assert.equal(await evaluate('return document.querySelectorAll(".rd-pulse button").length'),3);
-    assert.equal(await evaluate('return document.querySelector(".rd-counter:last-child strong").textContent'),'3');
+    assert(await evaluate('const stage=document.querySelector(".rd-stage").getBoundingClientRect();return [...document.querySelectorAll(".rd-pulse button")].every(b=>{const r=b.getBoundingClientRect();return r.width>=64&&r.height>=44&&r.left>=stage.left-1&&r.right<=stage.right+1&&r.bottom<=stage.bottom+1})'),'all three live workload counters are visible within the dashboard');
+    assert.equal(await evaluate('return document.querySelector(".rd-counter:last-child strong").textContent'),'1');
 
-    assert.equal(await evaluate('return document.querySelector(".rw-attention a").textContent'),"Review 3 results →");
-    assert.equal(await evaluate('return document.querySelector(".rw-attention a").getAttribute("href")'),"/workforce-review.html");
-    assert(await evaluate('return [...document.querySelectorAll(".rw-attention a")].some(a=>a.getAttribute("href")==="/workforce-review.html#first-pr"&&a.textContent.includes("Advanced source tools"))'));
+    assert.equal(await evaluate('return document.querySelector(".rw-attention a").textContent'),"Open workforce →");
+    assert.equal(await evaluate('return document.querySelector(".rw-attention a").getAttribute("href")'),"#workspace=work");
+    assert(await evaluate('return !document.querySelector(".rw-attention a[href*=workforce-review]")'));
     assert(await evaluate('return document.querySelector(".rw-attention .rw-contact").textContent.includes("Hosted worker connected")'));
     assert(await evaluate('return document.querySelector(".rw-attention").textContent.includes("7 / 24 workforce attempts in the last 24 hours")'),'native attempt budget is measured, separate from provider quota');
     assert.equal(await evaluate('return document.querySelector("#hud")'),null);
     assert(await evaluate('const bar=document.querySelector(".rw-toolbar");return bar.scrollWidth<=bar.clientWidth+1 && bar.offsetHeight<78'),'compact toolbar fits on one row at '+width);
-    assert(await evaluate('return [...document.querySelectorAll(".rw-mark")].some(m=>m.getBoundingClientRect().width>0&&getComputedStyle(m).backgroundImage.includes("data:image/webp"))'),'original brand asset stays visible');
+    assert(await evaluate('return [...document.querySelectorAll(".rw-mark")].some(m=>m.getBoundingClientRect().width>0&&m.getBoundingClientRect().height>0&&["data:image/svg+xml","M215%20302","circle%20cx%3D%22385%22","circle%20cx%3D%22819%22"].every(part=>getComputedStyle(m).backgroundImage.includes(part)))'),'wheeled ROVOR SVG with both wheels stays visible');
     assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'workspace overflow at '+width);
-    assert(await evaluate('return [...document.querySelectorAll(".rw button,.rw a")].filter(b=>b.getClientRects().length).every(b=>b.getBoundingClientRect().height>=44)'),'workspace touch targets at '+width);
+    // Chromium occasionally reports a 44px CSS box as 43.999969px; tolerate
+    // only sub-thousandth-pixel compositor noise, never a short touch target.
+    assert.deepEqual(await evaluate('return [...document.querySelectorAll(".rw button,.rw a")].filter(b=>b.getClientRects().length&&b.getBoundingClientRect().height<43.999).map(b=>({label:b.getAttribute("aria-label")||b.textContent.slice(0,60),className:String(b.className),height:b.getBoundingClientRect().height}))'),[],'workspace touch targets at '+width);
     await evaluate('const b=[...document.querySelectorAll(".rw-nav-button")].find(x=>x.textContent.includes("Overview"));b.click();return true');
     if(process.env.ROVOR_QA_CAPTURE_DIR&&(width===390||width===1440)){const shot=await cmd('Page.captureScreenshot',{format:'png'});fs.mkdirSync(process.env.ROVOR_QA_CAPTURE_DIR,{recursive:true});fs.writeFileSync(path.join(process.env.ROVOR_QA_CAPTURE_DIR,'overview-'+width+'.png'),Buffer.from(shot.data,'base64'));}
     assert(await evaluate('return document.querySelector(".rw-toolbar-status").textContent.includes("Usage reports · 1/9")'));
     if(width===320){
       await evaluate('document.querySelector(".rw-attention a").click();return true');
-      assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),"activity");
-      assert.equal(await evaluate('return document.querySelector("[data-view-section=activity] .rw-job-filter").value'),"review");
-      assert(await evaluate('return document.querySelector("[data-view-section=activity]").innerText.includes("Open complete review desk")'));
-      assert(await evaluate('return document.querySelector("[data-view-section=activity]").innerText.includes("3 awaiting decisions in the ledger")'));
+      assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),"work");
+      assert(await evaluate('return !document.querySelector("[data-view-section=work] .rw-advanced-source")&&!document.querySelector("[data-view-section=activity] a[href*=workforce-review]")'),'ordinary owner screens contain no technical review desk');
       await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("overview");return true');
-      await evaluate('const b=[...document.querySelectorAll(".rw-quick")].find(x=>x.querySelector("strong")?.textContent==="Review output");b.click();return true');
-      assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),"activity");
-      assert.equal(await evaluate('return document.querySelector("[data-view-section=activity] .rw-job-filter").value'),"review");
-      await evaluate('const f=document.querySelector("[data-view-section=activity] .rw-job-filter");f.value="all";f.dispatchEvent(new Event("change",{bubbles:true}));window.ROVOR_OPERATOR_WORKSPACE.navigate("overview");return true');
+      await evaluate('const b=[...document.querySelectorAll(".rw-quick")].find(x=>x.querySelector("strong")?.textContent==="View results");b.click();return true');
+      assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),"files");
+      await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("overview");return true');
       ownerSessionValid=false;const accessReads=ownerSessionReads;
       await evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
       await waitFor(()=>ownerSessionReads>accessReads,'normal-key browser session checked without admin authorization');
@@ -601,38 +634,9 @@ async function main(){
       assert.equal(canonicalSubmissions,0);assert.equal(typedWorkSubmissions,0);assert.equal(submits,0);
       await evaluate('const box=document.querySelector("#rvc form textarea");box.value="Keep this unsent draft";box.dispatchEvent(new Event("input"));window.ROVOR_OPERATOR_WORKSPACE.navigate("overview");[...document.querySelectorAll(".rw-quick")].find(x=>x.querySelector("strong")?.textContent==="Describe work").click();return true');
       assert.equal(await evaluate('return document.querySelector("#rvc form textarea").value'),'Keep this unsent draft','assignment shortcut does not overwrite a real draft');
-      await evaluate('const box=document.querySelector("#rvc form textarea");box.value="";box.dispatchEvent(new Event("input"));window.ROVOR_OPERATOR_WORKSPACE.navigate("work");document.querySelector(".rw-advanced-source").open=true;[...document.querySelectorAll(".rw-advanced-source button")].find(b=>b.textContent==="Review exact repository tasks").click();return true');
-      await waitFor(()=>evaluate('return document.querySelector(".rw-assign-dialog")?.open&&document.querySelector(".rw-assign-choice")'),'explicit advanced exact-source chooser remains available');
-      await evaluate('document.querySelector(".rw-assign-choice").click();document.querySelector(".rw-assign-consent input").click();return true');
-      assert(await evaluate('return document.querySelector(".rw-assign-dialog .rw-source-excerpt").textContent.includes("Review only the supplied public source")'));
-      assert(await evaluate('return [...document.querySelectorAll(".rw-assign-detail button")].find(b=>b.textContent==="Queue task").disabled'));
-      assert.equal(canonicalSubmissions,0,'STOP forbids submission');
-      canonicalEnabled=true;
-      await evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
-      await waitFor(()=>evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return document.querySelector(".rw-ledger-state")?.textContent.includes("Dispatch enabled")'),'native assignment capacity state');
-      await evaluate('[...document.querySelectorAll(".rw-assign-dialog button")].find(b=>b.textContent==="Reload tasks").click();return true');
-      await waitFor(()=>evaluate('return !!document.querySelector(".rw-assign-choice")'),'ready reviewed task choices');
-      await evaluate('document.querySelector(".rw-assign-choice").click();return true');
-      assert(await evaluate('return [...document.querySelectorAll(".rw-assign-detail button")].find(b=>b.textContent==="Queue task").disabled'));
-      await evaluate('document.querySelector(".rw-assign-consent input").click();return true');
-      await waitFor(()=>evaluate('return ![...document.querySelectorAll(".rw-assign-detail button")].find(b=>b.textContent==="Queue task").disabled'),'explicit consent and ready state');
-      await evaluate('[...document.querySelectorAll(".rw-assign-detail button")].find(b=>b.textContent==="Queue task").click();return true');
-      await waitFor(()=>evaluate('return document.querySelector(".rw-assign-dialog").textContent.includes("queued. The cloud worker")'),'exact queued task receipt');
-      assert.equal(canonicalSubmissions,1);assert.equal(submits,0);
-      await evaluate('[...document.querySelectorAll(".rw-assign-dialog button")].find(b=>b.textContent==="Close").click();return true');
-      batchFixtureMode=true;
-      await evaluate('document.querySelector(".rw-advanced-source").open=true;[...document.querySelectorAll(".rw-advanced-source button")].find(b=>b.textContent==="Review exact repository tasks").click();return true');
-      await waitFor(()=>evaluate('return document.querySelectorAll(".rw-assign-choice").length===2'),'advanced batch eligible public task chooser');
-      await evaluate('document.querySelectorAll(".rw-assign-choice")[0].click();document.querySelector(".rw-assign-detail .rw-assign-consent input").click();[...document.querySelectorAll(".rw-assign-detail button")].find(b=>b.textContent==="Add reviewed task to batch").click();return true');
-      assert.equal(batchSubmissions,0,'reviewing and staging tasks does not queue');
-      await evaluate('document.querySelectorAll(".rw-assign-choice")[1].click();document.querySelector(".rw-assign-detail .rw-assign-consent input").click();[...document.querySelectorAll(".rw-assign-detail button")].find(b=>b.textContent==="Add reviewed task to batch").click();return true');
-      assert.equal(await evaluate('return document.querySelectorAll(".rw-assign-batch-rows .rw-tool-row").length'),2);
-      assert(await evaluate('return document.querySelector(".rw-assign-batch button.rw-primary").disabled'));
-      await evaluate('document.querySelector(".rw-assign-batch input").click();document.querySelector(".rw-assign-batch button.rw-primary").click();return true');
-      await waitFor(()=>evaluate('return document.querySelector(".rw-assign-dialog").textContent.includes("2 exact recorded assignments found in the durable ledger")'),'lost batch response recovered from exact durable records');
-      assert.equal(batchSubmissions,1);assert.equal(submits,0);
-      await evaluate('[...document.querySelectorAll(".rw-assign-dialog button")].find(b=>b.textContent==="Close").click();return true');
-      batchFixtureMode=false;
+      await evaluate('const box=document.querySelector("#rvc form textarea");box.value="";box.dispatchEvent(new Event("input"));window.ROVOR_OPERATOR_WORKSPACE.navigate("system");document.querySelector(".rw-workspace-switch button:last-child").click();return true');
+      assert(await evaluate('return !document.querySelector(".rw-advanced-source")&&!document.querySelector(".rw-source-review")&&!document.querySelector(".rw-shared-mission")&&!document.querySelector("[data-app=review]")'),'technical inspection is not available even in owner system mode');
+      assert.equal(canonicalSubmissions,0);assert.equal(batchSubmissions,0);
       canonicalEnabled=false;await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("overview");window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
       await waitFor(()=>evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return document.querySelector(".rw-ledger-state")?.textContent.includes("STOP active")'),'restore initial STOP state');
       assert(await evaluate('return document.querySelector(".rw-home-controls .rw-start-workforce").disabled'));
@@ -664,7 +668,7 @@ async function main(){
       ownerSessionValid=true;await evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
       controlReady=false;
       await evaluate('document.querySelector("[data-nav=overview]").click();window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
-      await waitFor(()=>evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return document.querySelector(".rw-attention h2").textContent==="Review queue full"'),'restored capacity state');
+      await waitFor(()=>evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return document.querySelector(".rw-attention h2").textContent==="Internal quality checks waiting"'),'restored capacity state');
 
     }
 
@@ -690,22 +694,52 @@ async function main(){
     assert(await evaluate('return document.querySelector("#rvc").classList.contains("rw-chat-focused")'));
     assert(await evaluate('const form=document.querySelector("#rvc form"),edit=document.querySelector("#rvc .rvc-edit-hud"),tools=document.querySelector("#rvc .rvc-workspace-options");return !form.contains(edit)&&tools.contains(edit)&&!tools.open&&form.querySelector("textarea").getBoundingClientRect().width>form.querySelector("button[type=submit]").getBoundingClientRect().width'),'conversation keeps one wide input and Send, exact editor is optional inside Tools');
 
-    assert(await evaluate('const form=document.querySelector("#rvc form"),tools=document.querySelector("#rvc .rvc-workspace-options");return form.contains(document.querySelector("#rvc-model"))&&form.contains(document.querySelector("#rvc .rvc-stop"))&&tools.contains(document.querySelector("#rvc .rvc-connection-bar"))&&tools.contains(document.querySelector("#rvc .rvc-context-note"))'),'one composer with actual model control; diagnostics and privacy information in Tools');
-    assert(await evaluate('const h=document.querySelector("#rvc header"),form=document.querySelector("#rvc form"),input=form.querySelector("textarea"),tray=form.querySelector(".rw-composer-tray");return h.getBoundingClientRect().height<=80&&tray.getBoundingClientRect().top>=input.getBoundingClientRect().bottom-1&&tray.getBoundingClientRect().right<=form.getBoundingClientRect().right+1'),'single compact header and composer tray below the input');
+    assert(await evaluate('const form=document.querySelector("#rvc form"),tools=document.querySelector("#rvc .rvc-workspace-options");return document.querySelector("#rvc header").contains(document.querySelector("#rvc-model"))&&form.contains(document.querySelector("#rvc .rvc-stop"))&&tools.contains(document.querySelector("#rvc .rvc-connection-bar"))&&tools.contains(document.querySelector("#rvc .rvc-context-note"))'),'actual model control in compact header, one composer and diagnostics in Tools');
+    assert(await evaluate('const h=document.querySelector("#rvc header"),form=document.querySelector("#rvc form"),input=form.querySelector("textarea"),tray=form.querySelector(".rw-composer-tray");const send=form.querySelector("button[type=submit]").getBoundingClientRect(),r=input.getBoundingClientRect();return h.getBoundingClientRect().height<=80&&Math.abs(send.top-r.top)<8&&send.left>=r.right-1&&send.right<=form.getBoundingClientRect().right+1'),'single compact header, model picker and inline input/send row');
     if(width<=880){
       await waitFor(()=>evaluate('return !document.querySelector("#rvc textarea").disabled&&!!document.querySelector("#rvc .rw-composer-tray .ask-image")'),'composer and attachment ready');
       await cmd('Page.bringToFront');
       // An already-active programmatically restored draft does not deliver
       // another focus event. Reproduce the real user's first tap.
       await evaluate('document.querySelector("#rvc textarea").blur();return true');
-      const inputPoint=await evaluate('const r=document.querySelector("#rvc textarea").getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}');
+      await waitFor(()=>evaluate('const r=document.querySelector(".rw");return r.dataset.chatTyping==="false"&&r.dataset.chatKeyboard==="false"&&getComputedStyle(r.querySelector(".rw-nav")).display!=="none"'),'composer blur viewport settled before real tap '+width);
+      // The viewport/dock update is frame-coalesced. Hit-test the stable,
+      // painted input, not coordinates from before the keyboard closed.
+      const inputPoint=await waitFor(()=>evaluate('return new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>{const i=document.querySelector("#rvc textarea"),r=i.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;resolve(document.elementFromPoint(x,y)===i?{x,y}:null)})))'),'painted mobile composer hit target '+width);
       await cmd('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,...inputPoint});
       await cmd('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,...inputPoint});
       try{await waitFor(()=>evaluate('return document.activeElement===document.querySelector("#rvc textarea")&&getComputedStyle(document.querySelector(".rw-nav")).display==="none"'),'mobile composer hides global dock');}
       catch(error){throw Error(error.message+" "+JSON.stringify(await evaluate('const p=document.querySelector("#rvc"),i=p.querySelector("textarea"),n=document.querySelector(".rw-nav");return {focused:document.activeElement===i,disabled:i.disabled,focusedFlag:p.dataset.composerFocused,view:n.closest(".rw")?.dataset.rwView,rootFocus:n.closest(".rw")?.dataset.chatComposing,body:document.body.className,documentFocus:document.hasFocus(),matchesFocus:i.matches(":focus"),display:getComputedStyle(n).display,width:innerWidth,media:matchMedia("(max-width:880px)").matches,styles:[...document.styleSheets].map(x=>x.href).filter(Boolean)}')));}
-      await evaluate('document.querySelector("#rvc textarea").blur();return true');
+      if(width===390){
+        await evaluate('Object.defineProperty(visualViewport,"height",{configurable:true,get:()=>405});Object.defineProperty(visualViewport,"offsetTop",{configurable:true,get:()=>23});visualViewport.dispatchEvent(new Event("resize"));return true');
+        await waitFor(()=>evaluate('const root=document.querySelector(".rw"),foot=document.querySelector("#rvc footer").getBoundingClientRect(),head=document.querySelector("#rvc header").getBoundingClientRect(),log=document.querySelector("#rvc-log").getBoundingClientRect();return root.dataset.chatKeyboard==="true"&&Math.abs(foot.bottom-428)<2&&head.top>=23&&log.height>80&&getComputedStyle(document.querySelector(".rw-toolbar")).display!=="none"'),'iPhone-like smaller visual viewport with nonzero offset; header and log remain visible, composer above keyboard');
+        await evaluate('const i=document.querySelector("#rvc textarea");i.value="First line\\nSecond line\\nThird line";i.dispatchEvent(new Event("input",{bubbles:true}));return true');
+        await waitFor(()=>evaluate('const i=document.querySelector("#rvc textarea").getBoundingClientRect(),f=document.querySelector("#rvc footer").getBoundingClientRect();return i.height>60&&Math.abs(f.bottom-428)<2'),'multiline composer grows without moving its bottom');
+        await evaluate('const i=document.querySelector("#rvc textarea");i.value="";i.dispatchEvent(new Event("input",{bubbles:true}));delete visualViewport.height;delete visualViewport.offsetTop;visualViewport.dispatchEvent(new Event("resize"));i.blur();return true');
+        await waitFor(()=>evaluate('const root=document.querySelector(".rw"),f=document.querySelector("#rvc footer").getBoundingClientRect(),nav=document.querySelector(".rw-nav").getBoundingClientRect();return root.dataset.chatKeyboard==="false"&&getComputedStyle(document.querySelector(".rw-nav")).display!=="none"&&f.bottom<=nav.top+1'),'keyboard dismissal restores normal navigation');
+        // A wide phone crosses the normal 880px breakpoint in landscape.
+        await cmd('Emulation.setDeviceMetricsOverride',{width:932,height:430,deviceScaleFactor:1,mobile:true});
+        await waitFor(()=>evaluate('return innerWidth===932&&document.querySelector(".rw").dataset.chatViewport==="true"'),'wide landscape viewport');
+        await evaluate('document.querySelector("#rvc textarea").focus();Object.defineProperty(visualViewport,"height",{configurable:true,get:()=>241});window.dispatchEvent(new Event("pageshow"));return true');
+        await waitFor(()=>evaluate('const box=document.querySelector("#rvc textarea").getBoundingClientRect(),log=document.querySelector("#rvc-log");return box.bottom<=241&&box.height>=44&&log.clientHeight>=60&&document.documentElement.scrollWidth<=932'),'landscape resume keeps composer and log above keyboard');
+        await evaluate('delete visualViewport.height;document.querySelector("#rvc textarea").blur();window.dispatchEvent(new Event("pageshow"));return true');
+        await cmd('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:true});
+        await waitFor(()=>evaluate('return innerWidth===390&&document.querySelector(".rw").dataset.chatKeyboard==="false"'),'restored portrait viewport');
+      }else await evaluate('document.querySelector("#rvc textarea").blur();return true');
+      // Blur is not the same as the viewport controller's next painted frame.
+      // Let the real dock reappear before measuring unrelated drawer geometry.
+      await waitFor(()=>evaluate('const root=document.querySelector(".rw"),nav=document.querySelector(".rw-nav");return root.dataset.chatTyping==="false"&&root.dataset.chatKeyboard==="false"&&getComputedStyle(nav).display!=="none"'),'mobile keyboard closed and dock restored '+width);
     }
     await waitFor(()=>evaluate('const form=document.querySelector("#rvc form"),tools=document.querySelector("#rvc .rvc-workspace-options");return !!form.querySelector(".rw-composer-tray .ask-image")&&!!form.querySelector("input[type=file]")&&!!tools.querySelector(".ask-source")&&!!tools.querySelector(".ask-evidence")'),'real attachment action, private context and provenance placement');
+    if(width===390){
+      // Actual browser image decoding/normalization, not a text color map.
+      await evaluate('const p=document.querySelector("#rvc input[type=file]"),d=new DataTransfer();d.items.add(new File([Uint8Array.from(atob('+JSON.stringify(fixtureJpeg.toString('base64'))+'),x=>x.charCodeAt(0))],"sample.jpg",{type:"image/jpeg"}));p.files=d.files;p.dispatchEvent(new Event("change"));return true');
+      await waitFor(()=>evaluate('const card=document.querySelector("#rvc .ask-image-preview");return !card.hidden&&card.textContent.includes("64 × 64")&&card.textContent.includes("Gemini vision only")'),'actual locally prepared JPEG and exact route disclosure');
+      assert.equal(await evaluate('const card=document.querySelector("#rvc .ask-image-preview");return card.querySelector("canvas").width'),64);
+      assert(await evaluate('const card=document.querySelector("#rvc .ask-image-preview");return !card.querySelector("input[type=checkbox]").checked&&card.textContent.includes("human review")&&card.textContent.includes("public-safe")'));
+      await evaluate('document.querySelector("#rvc .ask-image-preview button").click();return true');
+      assert(await evaluate('return document.querySelector("#rvc .ask-image-preview").hidden'));
+    }
     assert.equal(await evaluate('return document.querySelectorAll("#rvc form").length'),1);
     assert.equal(await evaluate('return document.querySelectorAll("#rvc .rvc-model-slot").length'),1);
     assert.equal(await evaluate('return document.querySelector("#rvc .rvc-workspace-options").open'),false);
@@ -717,10 +751,16 @@ async function main(){
     await evaluate('document.querySelector("#rvc .rvc-mobile-menu").click();return true');
     await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-mobile-menu").getAttribute("aria-expanded")==="true" && !document.querySelector("#rvc .rvc-sidebar").inert'),'open conversation history '+width);
     assert(await evaluate('return !!document.querySelector("#rvc .rvc-new").getClientRects().length && !!document.querySelector("#rvc .rvc-export").getClientRects().length'));
-    const chatHeight=await evaluate('return document.querySelector("#rvc-log").getBoundingClientRect().height');
+    // Measure both states after paint, not during a pending viewport resize.
+    // This is the same strict height check; diagnostics distinguish keyboard,
+    // composer or viewport changes from the absolute-positioned tools drawer.
+    const chatGeometry=()=>evaluate('return new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>{const r=document.querySelector(".rw"),height=q=>document.querySelector(q).getBoundingClientRect().height;resolve({log:height("#rvc-log"),footer:height("#rvc footer"),viewport:height(".rw"),keyboard:r.dataset.chatKeyboard||null,typing:r.dataset.chatTyping||null,dock:getComputedStyle(r.querySelector(".rw-nav")).display});})))');
+    const beforeTools=await chatGeometry();
     await evaluate('document.querySelector("#rvc .rvc-workspace-options summary").click();return true');
     assert(await evaluate('return document.querySelector("#rvc .rvc-workspace-options").open'));
-    assert.equal(await evaluate('return document.querySelector("#rvc-log").getBoundingClientRect().height'),chatHeight,'opening optional tools cannot shrink chat');
+    const afterTools=await chatGeometry();
+    // Chromium can report 511.999969 instead of 512 during a compositor transform.
+    assert(Math.abs(afterTools.log-beforeTools.log)<0.001,'opening optional tools cannot shrink chat '+width+' '+JSON.stringify({before:beforeTools,after:afterTools}));
     await evaluate('document.querySelector("#rvc .rw-chat-history-done").click();return true');
     await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-mobile-menu").getAttribute("aria-expanded")==="false" && document.querySelector("#rvc .rvc-sidebar").inert'),'close conversation history '+width);
     assert.equal(await evaluate('return document.querySelector("#rvc .rvc-workspace-options").open'),false,'closing menu collapses optional tools');
@@ -780,17 +820,22 @@ async function main(){
       // and document focus false even though the page is visibly active.
       const reconnectChecks=readinessRequests;groundedAdmissionCold=true;routeCatalogStale=true;
       await evaluate('Object.defineProperty(document,"hasFocus",{configurable:true,value:()=>false});document.dispatchEvent(new Event("visibilitychange"));return true');
-      await runAction('where we at');
-      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("Jobs:")&&document.querySelector("#rvc-log").textContent.includes("PRIVATE HUD READ")'),'grounded overview appears in conversation');
-      assert(await evaluate('return document.querySelector("#rvc-log").textContent.includes("confirmed selectable")||document.querySelector("#rvc-log").textContent.includes("Confirmed selectable")'));
-      assert(await evaluate('return document.querySelector("#rvc-log").textContent.includes("2 providers have 2 selectable free models")&&document.querySelector("#rvc-log").textContent.includes("authenticated live chat catalog")'),'normal-key chat catalog wins over the idle provider-admission snapshot');
+      await runAction('What do we got');
+      await waitFor(()=>evaluate('return !!document.querySelector("#rvc-log").lastElementChild.querySelector(".rvc-overview-action")&&document.querySelector("#rvc-log").lastElementChild.textContent.includes("PRIVATE HUD READ")'),'grounded status appears as an owner dashboard');
+      const ownerStatus=await evaluate('const m=document.querySelector("#rvc-log").lastElementChild,o=m.querySelector(".rvc-owner-overview");return {work:o.textContent.includes("Workforce"),ai:o.textContent.includes("AI connections"),rows:o.querySelectorAll(".rvc-overview-row").length,actions:o.querySelectorAll(".rvc-overview-action").length,icons:o.querySelectorAll("svg").length,detail:!!m.querySelector(".rvc-private-reading"),raw:m.textContent.includes("Attempts in the rolling day")||m.textContent.includes("Jobs:")}');
+      assert(ownerStatus.work&&ownerStatus.ai&&ownerStatus.rows>=2&&ownerStatus.icons>=ownerStatus.rows+ownerStatus.actions&&!ownerStatus.detail&&!ownerStatus.raw,'default overview is succinct, icon-based and has no raw ledger or hidden technical dump: '+JSON.stringify(ownerStatus));
+      const actionGeometry=await evaluate('const a=[...document.querySelectorAll("#rvc-log").item(0).lastElementChild.querySelectorAll(".rvc-overview-action")];return a.map(n=>({height:n.getBoundingClientRect().height,icon:!!n.querySelector("svg")}))');assert(actionGeometry.length>0&&actionGeometry.every(n=>n.height>=44&&n.icon),'saved work and workspace links are easy to tap and use consistent icons: '+JSON.stringify(actionGeometry));
       assert(readinessRequests>reconnectChecks,'the visible mobile session reconnects before a status reply even with focus false');
-      assert(await evaluate('const message=document.querySelector("#rvc-log").lastElementChild,d=message.querySelector(".rvc-private-reading");return !!d&&!d.open&&d.textContent.includes("Attempts in the rolling day")&&!message.querySelector(".rvc-message-body").textContent.includes("Attempts in the rolling day")&&message.querySelector(".rvc-message-body").textContent.split(String.fromCharCode(10)).length<=3'),'overview shows three concise verified facts with exact technical reading collapsed');
-      await evaluate('document.querySelector("#rvc-log").lastElementChild.querySelector(".rvc-private-reading summary").click();return true');
-      assert(await evaluate('return document.querySelector("#rvc-log").lastElementChild.querySelector(".rvc-private-reading").open'),'full reading expands in place');
       await waitFor(()=>evaluate('return !document.querySelector("#rvc textarea").disabled'),'overview composer ready');
       await runAction('Show me the full reading');
-      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("Earlier saved reading (not a new check)")&&document.querySelector("#rvc-log").lastElementChild.textContent.includes("Attempts in the rolling day")'),'plain-language follow-up reads the exact previous reading, no new model call');
+      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("Earlier saved reading (not a new check)")&&document.querySelector("#rvc-log").lastElementChild.textContent.includes("Attempts in the rolling day")&&document.querySelector("#rvc-log").lastElementChild.textContent.includes("2 providers have 2 selectable free models")'),'plain-language follow-up reads the exact previous reading, no new model call');
+      assert.equal(submits,0);assert.equal(typedWorkSubmissions,0);
+      await waitFor(()=>evaluate('return !document.querySelector("#rvc textarea").disabled'),'private reading composer restored');
+      await runAction('When was this?');
+      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("Older project 0")&&document.querySelector("#rvc-log").lastElementChild.textContent.includes("Saved:")'),'follow-up uses the exact previous assignment and real event date');
+      await waitFor(()=>evaluate('return !document.querySelector("#rvc textarea").disabled'),'prior-reply composer restored');
+      await runAction('Could you please clarify what this refers to?');
+      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("Older project 0")&&document.querySelector("#rvc-log").lastElementChild.textContent.includes("Index checked:")'),'second referential question preserves the same saved reference');
       assert.equal(submits,0);assert.equal(typedWorkSubmissions,0);
 
       await waitFor(()=>evaluate('return !!document.querySelector("#rvc-model").value&&Array.from(document.querySelectorAll("#rvc-model option")).some(o=>o.value==="openrouter/example:free")'),'actual selectable model restored without blocking private status reply');
@@ -804,10 +849,27 @@ async function main(){
 
       groundedAdmissionCold=false;
       await runAction('last report');
-      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("rolling day")'),'actual queue report appears as local conversational response');
+      await waitFor(()=>evaluate('return !!document.querySelector("#rvc-log").lastElementChild.querySelector(".rvc-owner-overview")'),'actual queue report appears as owner-facing cards');
+      assert(await evaluate('return document.querySelector("#rvc-log").lastElementChild.querySelector(".rvc-owner-overview").textContent.includes("Paused · STOP is active")'),'STOP remains explicit in the graphical overview');
+      await waitFor(()=>evaluate('return !document.querySelector("#rvc .rvc-quick-new").disabled&&document.querySelector("#rvc textarea").value===""'),'status read completes before the next question');
       await runAction('Why are my workers not working?');
-      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("Workforce dispatch is stopped")&&document.querySelector("#rvc-log").lastElementChild.textContent.includes("Review queue full")'),'natural inactivity question reports actual STOP and review capacity rather than generating an explanation');
+      try{await waitFor(()=>evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("Workforce dispatch is stopped")&&document.querySelector("#rvc-log").lastElementChild.textContent.includes("Internal quality checks waiting")'),'natural inactivity question reports actual STOP and review capacity rather than generating an explanation');}catch(e){throw Error(e.message+'; '+await evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.slice(0,450)'));}
       assert.equal(submits,0);assert.equal(typedWorkSubmissions,0);
+
+      // Exercise the portal form and click path using a local ZIP fixture only.
+      packetFixture=true;
+      await runAction('Create a client intake sheet');
+      await waitFor(()=>evaluate('return !!document.querySelector("#rvc-log .studio-download")'),'worksheet download ready');
+      assert(await evaluate('const preview=document.querySelector("#rvc-log .studio-preview");return preview.querySelectorAll("li").length===14&&preview.textContent.includes("approved copy")'),'complete intake questionnaire');
+      assert.equal(submits,0);assert.equal(typedWorkSubmissions,0);
+      await runAction('Export our website project as a ZIP');
+      await waitFor(()=>evaluate('return [...document.querySelectorAll("#rvc-log button")].some(b=>b.textContent==="Download verified ZIP"&&b.getBoundingClientRect().height>=44)'),'private ZIP ready in phone chat');
+      await evaluate('window.zipClick=HTMLAnchorElement.prototype.click;window.gotZip=false;HTMLAnchorElement.prototype.click=function(){window.gotZip=this.download};[...document.querySelectorAll("#rvc-log button")].find(b=>b.textContent==="Download verified ZIP").click();return true');
+      await waitFor(()=>evaluate('return window.gotZip==="rovor-website-r3.zip"'),'download rechecks authenticated project packet');
+      await evaluate('HTMLAnchorElement.prototype.click=window.zipClick;return true');
+      packetFixture=false;
+      assert.equal(submits,0);assert.equal(typedWorkSubmissions,0);
+      console.log('PASS 320px Ask ROVOR project ZIP fixture and verified download without inference');
 
       await evaluate('window.previousPrivateReadNodes=Array.from(document.querySelector("#rvc-log").children);window.originalPrivateReadFetch=window.fetch;window.releasePrivateRead=null;window.fetch=(...args)=>String(args[0])==="/api/hud/projects"&&!window.releasePrivateRead?new Promise(resolve=>{window.releasePrivateRead=()=>resolve(window.originalPrivateReadFetch(...args));}):window.originalPrivateReadFetch(...args);const box=document.querySelector("#rvc textarea");box.value="Show me my projects";box.dispatchEvent(new Event("input",{bubbles:true}));box.form.requestSubmit();return true');
       await waitFor(()=>evaluate('return typeof window.releasePrivateRead==="function"'),'hold the exact same-origin private project read until the pending UI is inspected');
@@ -820,7 +882,7 @@ async function main(){
       assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),"ai");
       assert.equal(submits,0,'private reads and navigation do not send inference');
       await runAction('What changed in GitHub?');
-      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("Latest saved GitHub main-branch checkpoint")&&document.querySelector("#rvc-log").textContent.includes("hud-chat.js")&&[...document.querySelectorAll("#rvc-log a")].some(a=>a.href==="https://github.com/TeamRovor/rovor-video-engine/commit/"+"b".repeat(40))'),'natural GitHub checkpoint and exact commit link');
+      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("Latest saved GitHub main-branch checkpoint")&&document.querySelector("#rvc-log").textContent.includes("hud-chat.js")&&![...document.querySelectorAll("#rvc-log a")].some(a=>a.href.includes("/commit/"))'),'natural GitHub checkpoint without requiring source inspection');
       assert.equal(submits,0,'GitHub status does not send a model call');assert.equal(typedWorkSubmissions,0,'GitHub status does not assign a task');
       await runAction('How many Groq requests are left?');
       await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("16 / 20 left; 4 used")&&document.querySelector("#rvc-log").textContent.includes("2 replies, 90 input / 120 output tokens at $0")&&[...document.querySelectorAll("#rvc-log a")].some(a=>a.getAttribute("href")==="/usage?view=cloud")'),'natural exact provider allowance and usage link');
@@ -856,18 +918,30 @@ async function main(){
       await runAction('Assign a task');
       await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("What would you like me to change or get done?")'),'explicit task command invites a natural instruction instead of a picker');
       const priorEvolution=evolveRequests;await runAction('work');
-      await waitFor(async()=>evolveRequests===priorEvolution+1&&await evaluate('return document.querySelector("#rvc-log").textContent.includes("already doing real project or terminal work")&&!document.querySelector(".rw-assign-dialog")?.open'),'bare Work advances actual business project without a picker');
+      await waitFor(async()=>evolveRequests===priorEvolution+1&&await evaluate('return document.querySelector("#rvc-log").textContent.includes("Walter will choose the next assignment")&&!document.querySelector(".rw-assign-dialog")?.open'),'bare Work advances actual business project without a picker');
+      assert.equal(submits,0);assert.equal(canonicalSubmissions,before);
+      await runAction('Make yourself useful');
+      await waitFor(async()=>evolveRequests===priorEvolution+2&&await evaluate('return document.querySelector("#rvc-log .rvc-msg:last-child").textContent.includes("Walter will choose the next assignment")'),'broad instruction selects existing work without asking for a task');
+      await runAction('Are you working');
+      await waitFor(async()=>evolveRequests===priorEvolution+3&&await evaluate('return !!document.querySelector("#rvc-log .rvc-msg:last-child .rvc-autonomy-live")'),'work status question routes to real autonomous scheduler and current workspace card');
+      await runAction('It’s not my job to tell you what you have to do. You are supposed to actively always look for work.');
+      await waitFor(async()=>evolveRequests===priorEvolution+4&&await evaluate('return !!document.querySelector("#rvc-log .rvc-msg:last-child .rvc-autonomy-live")'),'natural correction continues independent work without asking the owner for jobs');
+      await runAction('Everybody must be working');
+      await waitFor(async()=>evolveRequests===priorEvolution+5&&await evaluate('return !!document.querySelector("#rvc-log .rvc-msg:last-child .rvc-autonomy-live")'),'team duty statement bypasses hosted model and uses workflow status');
+      assert(await evaluate('const card=document.querySelector("#rvc-log .rvc-msg:last-child .rvc-autonomy-live");return getComputedStyle(card).display==="grid"&&getComputedStyle(card).gridTemplateColumns.split(" ").length===1&&card.scrollWidth<=card.clientWidth+2'),'live execution card stacks current status, progress and saved artifact without collapsing text');
+      assert.equal(submits,0,'status and broad delegation do not spend conversational inference');
+      assert.equal(await evaluate('return document.querySelector("#rvc-log .rvc-msg:last-child").textContent.includes("PRIVATE HUD READ")'),false);
       assert.equal(submits,0);assert.equal(canonicalSubmissions,before);
       const roleRequest='Have Mike review the public HUD source';
       await runAction(roleRequest);
-      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("Your task is saved for Mike")&&!!document.querySelector("#rvc-log a[href*=gc-chat-task]")'),'typed request persists during unavailable capacity and automatically links canonical assignment without a picker');
+      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("Your task is saved for Mike")&&!!document.querySelector("#rvc-log a[data-job-id^=gc-chat-task][href*=workspace]")'),'typed request persists during unavailable capacity and automatically links canonical assignment without a picker');
       assert.equal(typedWorkSubmissions,1);assert.deepEqual(typedWorkPayload,{text:roleRequest,confirm:'assign_public_typed_work_v1'});
       assert.equal(await evaluate('return document.querySelector("#rvc textarea").value'),'', 'confirmed assignment clears the composer');
       assert.equal(canonicalSubmissions,before);assert.equal(submits,0);
       await evaluate('window.previousWorkNodes=Array.from(document.querySelector("#rvc-log").children);return true');
       const beforeLostWork=typedWorkSubmissions,beforeLookup=workLookupRequests;
       await runAction('Have Hank draft a public recovery checklist');
-      await waitFor(()=>evaluate('return !!document.querySelector("#rvc-log a[href$=gc-chat-task-"+("8".repeat(40))+"]")'),'lost work acknowledgement restores the exact canonical job automatically');
+      await waitFor(()=>evaluate('return !!document.querySelector("#rvc-log a[data-job-id=gc-chat-task-"+("8".repeat(40))+"]")'),'lost work acknowledgement restores the exact canonical job automatically');
       assert.equal(typedWorkSubmissions,beforeLostWork+1,'no duplicate work submission');
       assert(workLookupRequests>beforeLookup,'only the existing receipt was recovered');
       await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("Public recovery checklist:")&&document.querySelector("#rvc-log").textContent.includes("verified written result")'),'original verified written output appears directly in Ask ROVOR');
@@ -891,9 +965,8 @@ async function main(){
       await evaluate('document.querySelector("#rvc .rvc-workspace-options").open=true;document.querySelector("#rvc .rvc-review-link").click();return true');
       await waitFor(()=>evaluate('return document.querySelector(".rw-resource-grid").textContent.includes("48 MiB")&&document.querySelector(".rw-measured-value").textContent.includes("14 / 20")'),'leaving chat applies the latest actual worker and allowance readings');
       runtimeRss=41943040;usageRemaining=16;await evaluate('return window.ROVOR_OPERATOR_WORKSPACE.refresh().then(()=>true)');
-      assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),"activity");
-      assert.equal(await evaluate('return document.querySelector("[data-view-section=activity] .rw-job-filter").value'),"review");
-      await evaluate('const f=document.querySelector("[data-view-section=activity] .rw-job-filter");f.value="all";f.dispatchEvent(new Event("change",{bubbles:true}));window.ROVOR_OPERATOR_WORKSPACE.navigate("ai");return true');
+      assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),"files");
+      await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("ai");return true');
     }
 
     await waitFor(()=>evaluate('return Array.from(document.querySelectorAll("#rvc-model option")).some(o=>o.value==="openrouter/example:free")'),'hosted exact routes available');
@@ -942,7 +1015,7 @@ async function main(){
     assert(await evaluate('return !document.querySelector("#rvc .rvc-workspace-options").hidden'));
     assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'AI workspace width '+width);
     assert(await evaluate('const m=document.querySelector("#rvc form");const r=m.getBoundingClientRect();const dock=document.querySelector(".rw-nav");return r.height>0&&r.bottom<=innerHeight+1&&(innerWidth>880||r.bottom<=dock.getBoundingClientRect().top+1)'),'composer remains above phone navigation at '+width);
-    assert(await evaluate('const m=document.querySelector("#rvc-model");const r=m.getBoundingClientRect();return r.width>90&&r.height>=44'),'usable model selector at '+width);
+    const modelBox=await evaluate('const r=document.querySelector("#rvc-model").getBoundingClientRect();return {width:r.width,height:r.height}');assert(modelBox.width>90&&modelBox.height>=44,'usable model selector at '+width+' '+JSON.stringify(modelBox));
 
     if(process.env.ROVOR_QA_CAPTURE_DIR&&(width===390||width===1440)){const shot=await cmd('Page.captureScreenshot',{format:'png'});fs.mkdirSync(process.env.ROVOR_QA_CAPTURE_DIR,{recursive:true});fs.writeFileSync(path.join(process.env.ROVOR_QA_CAPTURE_DIR,'ai-'+width+'.png'),Buffer.from(shot.data,'base64'));}
     await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("overview");return true');
@@ -1059,7 +1132,7 @@ async function main(){
     await evaluate('[...document.querySelectorAll(".rw-live-route")].find(b=>b.textContent==="mistral/owner-approved-test-route").click();return true');
     await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="ai" && document.querySelector("#rvc-model").value==="mistral/owner-approved-test-route"'),'network selection reverified by actual Ask AI '+width);
     assert.equal(submits,0,'opening a selectable model from Network does not send inference');
-    await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-review-link").textContent==="REVIEW 3 RESULTS"'),'authoritative pending count rather than visible draft rows '+width);
+    await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-review-link").textContent==="OPEN RESULTS"'),'results link instead of review count '+width);
     await evaluate('const select=document.querySelector("#rvc-model");select.value="openrouter/example:free";select.dispatchEvent(new Event("change",{bubbles:true}));window.ROVOR_OPERATOR_WORKSPACE.navigate("network");return true');
     await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="network"'),'return to network');
 
@@ -1195,24 +1268,20 @@ async function main(){
     if(process.env.ROVOR_QA_CAPTURE_DIR&&(width===390||width===1440)){const shot=await cmd('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(process.env.ROVOR_QA_CAPTURE_DIR,'network-'+width+'.png'),Buffer.from(shot.data,'base64'));}
     await evaluate('const b=[...document.querySelectorAll(".rw-nav-button")].find(x=>x.textContent.includes("Workforce"));b.click();return true');
     assert(await evaluate('return document.querySelector(".rw [data-view-section=work]").textContent.includes("STOP active")'));
-    assert(await evaluate(`return !!document.querySelector('.rw [data-view-section=work] a[href="/workforce-review.html"]')`));
+    assert(await evaluate(`return !document.querySelector('.rw [data-view-section=work] a[href="/workforce-review.html"]')`));
     if(width===320){
       const before=canonicalSubmissions;
-      assert(await evaluate('return !document.querySelector("[data-assignment-preview]")&&!document.querySelector("[data-view-section=work]").textContent.includes("Assignments awaiting approval")&&document.querySelector("[data-view-section=work]").textContent.includes("Workforce instructions")'));
-      await evaluate('[...document.querySelectorAll("[data-view-section=work] button")].find(b=>b.textContent==="Describe work in chat").click();return true');
+      assert(await evaluate('return !document.querySelector("[data-assignment-preview]")&&!document.querySelector("[data-view-section=work]").textContent.includes("Assignments awaiting approval")&&document.querySelector("[data-view-section=work]").textContent.includes("Autonomous assignments")'));
+      await evaluate('[...document.querySelectorAll("[data-view-section=work] button")].find(b=>b.textContent==="Redirect priorities in chat").click();return true');
       await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="ai"&&!document.querySelector(".rw-assign-dialog")?.open'),'Workforce directly opens natural composer');
       assert.equal(canonicalSubmissions,before);assert.equal(submits,0);
-      await evaluate('const box=document.querySelector("#rvc form textarea");box.value="";box.dispatchEvent(new Event("input"));window.ROVOR_OPERATOR_WORKSPACE.navigate("work");document.querySelector(".rw-advanced-source").open=true;[...document.querySelectorAll(".rw-advanced-source button")].find(b=>b.textContent==="Review exact repository tasks").click();return true');
-      await waitFor(()=>evaluate('return document.querySelector(".rw-assign-dialog")?.open&&document.querySelector(".rw-assign-dialog [role=status]").textContent.includes("STOP is active")'),'advanced exact-packet workflow preserves STOP');
-      assert(await evaluate('return [...document.querySelectorAll(".rw-assign-dialog button")].find(b=>b.textContent==="Queue task").disabled'));
+      await evaluate('const box=document.querySelector("#rvc form textarea");box.value="";box.dispatchEvent(new Event("input"));window.ROVOR_OPERATOR_WORKSPACE.navigate("work");return true');
+      assert(await evaluate('return !document.querySelector(".rw-advanced-source")&&!document.querySelector("[data-view-section=work] a[href*=workforce-review]")'),'technical review selectors remain absent while STOP guards the normal workflow');
       assert.equal(canonicalSubmissions,before);assert.equal(submits,0);
-      await evaluate('[...document.querySelectorAll(".rw-assign-dialog button")].find(b=>b.textContent==="Close").click();return true');
     }
 
-    await evaluate('const b=[...document.querySelectorAll(".rw [data-view-section=work] button")].find(x=>x.textContent.includes("Open task queue"));b.click();return true');
-    await waitFor(()=>evaluate('return document.querySelector("#screen").hidden===false && document.querySelector("#drawerTitle").textContent.includes("TASK")'),'actual legacy task drawer');
-    await evaluate('document.querySelector("#screen .close").click();return true');
-    await evaluate('const b=[...document.querySelectorAll(".rw-nav-button")].find(x=>x.textContent.includes("System"));b.click();return true');
+    assert(await evaluate('return ![...document.querySelectorAll(".rw button")].some(b=>b.textContent.includes("Open task queue"))'),'owner HUD never offers technical task queue');
+    await evaluate('const b=[...document.querySelectorAll(".rw-nav-button")].find(x=>x.textContent.includes("System"));b.click();document.querySelector(".rw-workspace-switch button:nth-child(2)").click();return true');
     assert(await evaluate('return document.querySelector(".rw [data-view-section=system]").dataset.level==="management"'));
     assert(await evaluate('return document.querySelector("[data-app=drive]").textContent.includes("Private Files") && document.querySelector("[data-app=drive] button").textContent==="Find files" && document.querySelector("[data-app=creative] button").textContent==="Open studio"'));
     assert(await evaluate('return document.querySelector("[data-app=google]").querySelector("button,a")===null'));
@@ -1227,33 +1296,26 @@ async function main(){
     assert.equal(submits,0,'workspace navigation must never dispatch inference');
     await evaluate('const b=[...document.querySelectorAll(".rw-nav-button")].find(x=>x.textContent.includes("Activity"));b.click();return true');
     assert(await evaluate('return document.querySelector("[data-view-section=activity] .rw-job-list").textContent.includes("Review a scoped change")'));
-    assert(await evaluate(`return !!document.querySelector("[data-view-section=activity] a[href='/workforce-review.html#job-gc-timeline-draft']")`));
+    assert(await evaluate('return !document.querySelector("[data-view-section=activity] a[href*=workforce-review]")'));
     if(width===320){
+      assert(await evaluate('const b=document.querySelector("[data-view-section=activity] [data-job-id=gc-timeline-draft]");return b.disabled&&b.textContent.includes("Internal quality check pending")'),'unreviewed result visible as status, not a decision task');
+      // Simulate independent Walter acceptance/publication in authenticated ledger; no owner writes.
+      nativeReviewApplied=true;nativeReviewVerdict='passed';await evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
+      await waitFor(()=>evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return document.querySelector("[data-view-section=activity] [data-job-id=gc-timeline-draft]").textContent.includes("Applied on main")'),'applied exact receipt visible');
       await evaluate('document.querySelector("[data-view-section=activity] [data-job-id=gc-timeline-draft]").click();return true');
-      await waitFor(()=>evaluate('return document.querySelector(".rw-result-dialog")?.open&&document.querySelector(".rw-result-dialog .rw-source-excerpt")?.textContent.length>0'),'verified native result');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-result-dialog")?.open&&document.querySelector(".rw-result-dialog .rw-source-excerpt")?.textContent.length>0'),'verified finished native result');
       assert.equal(await evaluate('return document.querySelector(".rw-result-dialog .rw-source-excerpt").textContent'),fixtureFile);
-      assert.equal(nativeReviewWrites,0,'reading an output must not approve it');
-      await evaluate('[...document.querySelectorAll(".rw-result-dialog button")].find(b=>b.textContent==="Keep work").click();return true');
-      assert.equal(nativeReviewWrites,0,'arming must not approve');
-      await evaluate('[...document.querySelectorAll(".rw-result-dialog button")].find(b=>b.textContent==="Confirm keep").click();return true');
-      await waitFor(()=>evaluate('return document.querySelector(".rw-result-dialog [role=status]").textContent.includes("Keep confirmed in D1")'),'exact D1 review decision');
-      assert.equal(nativeReviewWrites,1);
-      await evaluate('[...document.querySelectorAll(".rw-result-dialog button")].find(b=>b.textContent==="Close").click();return true');
-      nativeReviewApplied=true;await evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
-      await waitFor(()=>evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return document.querySelector("[data-view-section=activity] [data-job-id=gc-timeline-draft]").textContent.includes("Applied on main")'),'applied exact receipt shown');
-      await evaluate('document.querySelector("[data-view-section=activity] [data-job-id=gc-timeline-draft]").click();return true');
-      await waitFor(()=>evaluate('return [...document.querySelectorAll(".rw-result-dialog a")].some(a=>!a.hidden&&a.textContent==="Open applied source commit")'),'exact applied commit link');
-      assert.equal(await evaluate('return [...document.querySelectorAll(".rw-result-dialog a")].find(a=>a.textContent==="Open applied source commit").href'),'https://github.com/TeamRovor/rovor-video-engine/commit/'+'c'.repeat(40));
+      assert(await evaluate('return ![...document.querySelectorAll(".rw-result-dialog button")].some(b=>["Keep work","Reject work","Confirm keep"].includes(b.textContent))&&![...document.querySelectorAll(".rw-result-dialog a")].some(a=>!a.hidden&&a.textContent==="Open applied source commit")'),'owner result viewer has no technical approval or raw commit link');
       assert(await evaluate('return document.querySelector(".rw-result-dialog").textContent.includes("5 input / 7 output tokens")'));
-      assert.equal(nativeReviewWrites,1);
+      assert.equal(nativeReviewWrites,0);
       await evaluate('[...document.querySelectorAll(".rw-result-dialog button")].find(b=>b.textContent==="Edit private copy").click();return true');
       await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="files"&&!document.querySelector(".rw-result-dialog").open&&!document.querySelector(".rw-owner-create").hidden'),'direct employee result editor');
       assert.equal(await evaluate('return document.querySelector("[aria-label=\'New private document text\']").value'),fixtureFile);
       assert(await evaluate('return document.querySelector("[aria-label=\'New private document filename\']").value.startsWith("rovor-deliverable-")'));
-      assert.equal(fixtureOwnerDocs.size,0,'direct result editor stages only');assert.equal(nativeReviewWrites,1);assert.equal(submits,0);
+      assert.equal(fixtureOwnerDocs.size,0);assert.equal(nativeReviewWrites,0);assert.equal(submits,0);
       await evaluate('for(const f of document.querySelectorAll(".rw-owner-create input,.rw-owner-create textarea")){f.value="";f.dispatchEvent(new Event("input",{bubbles:true}));}window.ROVOR_OPERATOR_WORKSPACE.navigate("activity");return true');nativeReviewApplied=false;
       nativeReviewVerdict='not_recorded';await evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
-      await waitFor(()=>evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return document.querySelector("[data-view-section=activity] [data-job-id=gc-timeline-draft]").textContent.includes("Needs your decision")'),'restore review fixture');
+      await waitFor(()=>evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return document.querySelector("[data-view-section=activity] [data-job-id=gc-timeline-draft]").textContent.includes("Internal quality check pending")'),'restore internal review fixture');
       cancelFixture={id:'gc-rec-cancel-fixture',title:'One queued assignment',employee:'Hank',state:'queued',human_review:'not_recorded',created_at:Date.now()-1000,started_at:null,finished_at:null,output:null,output_sha256:null,error_code:null,owner_queue_cancel_ready:1};
       await evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
       await waitFor(()=>evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return !!document.querySelector("[data-view-section=activity] [data-job-id=gc-rec-cancel-fixture]")'),'exact queued job row');
@@ -1278,15 +1340,15 @@ async function main(){
 
       const unknownAt=Date.now();canonicalEnabled=true;uncertainFixture={id:'gc-unknown-fixture',title:'Review model directory',employee:'Mike',state:'uncertain',human_review:'not_recorded',created_at:unknownAt-300000,started_at:unknownAt-290000,finished_at:unknownAt-180000,output_sha256:null,actual_model:null,error_code:'chat_upstream_unavailable',hosted_attempt:{source:'authorized_hosted_claim',requested_route:'groq/openai/gpt-oss-20b',provider:'groq',authorized_at:unknownAt-290000,lease_expires_at:unknownAt-170000,lease_expired:true}};
       await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("overview");window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
-      await waitFor(()=>evaluate('return document.querySelector(".rw-attention h2").textContent==="Unknown result blocks new assignments"'),'exact unknown outcome prioritized instead of active work');
-      assert(await evaluate('return [...document.querySelectorAll(".rw-attention a")].some(a=>a.getAttribute("href")==="/workforce-review.html#job-gc-unknown-fixture"&&a.textContent.includes("Resolve unknown result"))'),'direct recovery link to the exact blocked assignment');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-attention h2").textContent==="Execution outcome unconfirmed"'),'unknown outcome is visible without owner remediation burden');
+      assert(await evaluate('return !document.querySelector(".rw-attention a[href*=workforce-review]")'),'internal recovery stays with workforce');
       await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("work");window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
       await waitFor(()=>evaluate('return document.querySelector("[data-view-section=work] .rw-ledger").textContent.includes("Unknown outcome")'),'workforce distinguishes unknown from running');
       assert.equal(controlWrites.length,beforeUnknownWrites);assert.equal(submits,0);
       await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("activity");window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
       await waitFor(()=>evaluate('return !!document.querySelector("[data-view-section=activity] [data-job-id=gc-unknown-fixture]")'),'exact unknown job available for inspection');
       await evaluate('document.querySelector("[data-view-section=activity] [data-job-id=gc-unknown-fixture]").click();return true');
-      await waitFor(()=>evaluate('const d=document.querySelector(".rw-job-inspector");return d.open&&d.textContent.includes("Authorized route (not a confirmed response)")&&d.textContent.includes("groq/openai/gpt-oss-20b")&&d.textContent.includes("Expired")'),'unknown attempt shows requested route and expired lease without asserting inference');
+      await waitFor(()=>evaluate('const d=document.querySelector(".rw-job-inspector");return d.open&&d.textContent.includes("Authorization ended · outcome unconfirmed")&&!d.textContent.includes("groq/openai/gpt-oss-20b")'),'unknown attempt shows plain-language unconfirmed request without exposing the raw route');
       assert(await evaluate('return document.querySelector(".rw-job-inspector [data-job-inspector-result]").hidden'));
       await evaluate('[...document.querySelectorAll(".rw-job-inspector button")].find(b=>b.textContent==="Close").click();return true');
       assert.equal(controlWrites.length,beforeUnknownWrites);assert.equal(submits,0);
@@ -1298,11 +1360,11 @@ async function main(){
 
     await evaluate('const f=document.querySelector("[data-view-section=activity] .rw-job-filter");f.value="problem";f.dispatchEvent(new Event("change",{bubbles:true}));return true');
     assert.equal(await evaluate('return document.querySelectorAll("[data-view-section=activity] .rw-job-row").length'),1);
-    assert(await evaluate('return document.querySelector("[data-view-section=activity] .rw-job-list").textContent.includes("Rate limited")'));
+    assert(await evaluate('return document.querySelector("[data-view-section=activity] .rw-job-list").textContent.includes("Waiting for free capacity")'));
     if(width===390){
       await evaluate('document.querySelector("[data-view-section=activity] [data-job-id=gc-timeline-limited]").click();return true');
-      await waitFor(()=>evaluate('const d=document.querySelector(".rw-job-inspector");return d.open&&d.textContent.includes("Recorded rate-limit refusals")&&d.textContent.includes("Recorded reroutes")&&d.textContent.includes("Recorded retry not before")'),'exact failed assignment inspected natively');
-      assert(await evaluate('return document.querySelector(".rw-job-inspector").textContent.includes("3 recorded refusals")&&document.querySelector(".rw-job-inspector [data-job-inspector-result]").hidden'));
+      await waitFor(()=>evaluate('const d=document.querySelector(".rw-job-inspector");return d.open&&d.textContent.includes("Provider limit reached")&&d.textContent.includes("Another eligible free route was tried")&&d.textContent.includes("Next eligible retry")'),'exact failed assignment inspected natively');
+      assert(await evaluate('return !document.querySelector(".rw-job-inspector").textContent.includes("3 recorded refusals")&&document.querySelector(".rw-job-inspector [data-job-inspector-result]").hidden'));
       assert.equal(submits,0,'job inspection never starts inference');
       await evaluate('[...document.querySelectorAll(".rw-job-inspector button")].find(b=>b.textContent==="Close").click();return true');
     }
@@ -1317,11 +1379,25 @@ async function main(){
       await evaluate('const s=document.querySelectorAll(".rw-dock-settings select");s[1].value="projects";[...document.querySelectorAll(".rw-dock-settings button")].find(b=>b.textContent==="Save shortcuts").click();return true');
       assert(await evaluate('return document.querySelector(".rw-dock-settings [role=status]").textContent.includes("three different")'));
       await evaluate('[...document.querySelectorAll(".rw-dock-settings button")].find(b=>b.textContent==="Reset defaults").click();document.querySelector(".rw-dock-settings").open=false;return true');
-      assert.deepEqual(await evaluate('return [...document.querySelectorAll(".rw-nav-button")].filter(b=>b.getClientRects().length).map(b=>b.dataset.nav)'),['overview','ai','work','network','system']);
+      assert.deepEqual(await evaluate('return [...document.querySelectorAll(".rw-nav-button")].filter(b=>b.getClientRects().length).map(b=>b.dataset.nav)'),['overview','ai','projects','files','system']);
     }
     await evaluate('const b=[...document.querySelectorAll(".rw-launch")].find(x=>x.textContent==="FilesWorkspace");b.click();return true');
     assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),"files");
-    await waitFor(()=>evaluate('return document.querySelectorAll(".rw-file-row[data-file-id]").length===24'),'server artifact index');
+    await waitFor(()=>evaluate('return document.querySelector(".rv-library-compact .rv-card img")?.naturalWidth>0&&!document.querySelector(".rv-gallery").classList.contains("desk-away")&&!document.querySelector("[data-view-section=files] .rw-file-list").closest(".rw-card").classList.contains("desk-away")'),'Files opens directly to videos AND ready documents, without another click');
+    await evaluate('[...document.querySelectorAll("[data-view-section=files] .desk-switch button")].find(b=>b.textContent==="Videos").click();return true');
+    await waitFor(()=>evaluate('return document.querySelector(".rv-card img")?.naturalWidth>0&&!document.querySelector(".rv-gallery").classList.contains("desk-away")'),'video gallery shows a real poster surface');
+    assert(await evaluate('const r=document.querySelector(".rv-card").getBoundingClientRect();return r.width>200&&r.left>=0&&r.right<=innerWidth+1&&document.querySelector("[data-view-section=files] .rw-file-list").closest(".rw-card").classList.contains("desk-away")'));
+    await evaluate('document.querySelector(".rv-caption a").click();return true');
+    await waitFor(()=>evaluate('return document.querySelector(".rw-motion-dialog")?.open'),'in-HUD video player opens');
+    assert(await evaluate('const v=document.querySelector(".rw-motion-dialog video"),r=v.closest("dialog").getBoundingClientRect();return v.controls&&v.playsInline&&v.getAttribute("src").startsWith("/api/hud/tools/terminal-preview/")&&v.getAttribute("poster").endsWith("?poster=1")&&r.left>=0&&r.right<=innerWidth+1&&r.top>=0&&r.bottom<=innerHeight+1'));
+    await evaluate('document.querySelector(".rw-motion-close").click();[...document.querySelectorAll("[data-view-section=files] .desk-switch button")].find(b=>b.textContent==="Library").click();return true');
+    await waitFor(()=>evaluate('return document.querySelectorAll(".rw-file-row[data-file-id]").length===24'),'ready artifact index');
+    assert(await evaluate('return [...document.querySelectorAll(".rw-file-row[data-file-id]")].every(r=>!r.textContent.includes("Saved draft"))&&document.querySelector(".rw-file-filter [aria-pressed=true]").textContent==="Ready to open"'));
+    assert.equal(await evaluate('return [...document.querySelectorAll(".rw-file-row[data-file-id]")].filter(r=>r.getClientRects().length).length'),6,'compact Results opens with six visible files');
+    await evaluate('[...document.querySelectorAll("[data-view-section=files] button")].find(b=>b.textContent==="Show 6 more").click();return true');
+    assert.equal(await evaluate('return [...document.querySelectorAll(".rw-file-row[data-file-id]")].filter(r=>r.getClientRects().length).length'),12,'owner can reveal more results');
+    await evaluate('[...document.querySelectorAll(".rw-file-filter button")].find(b=>b.textContent==="All saved work").click();return true');
+    await waitFor(()=>evaluate('return document.querySelector(".rw-file-row[data-file-id]")?.textContent.includes("Review a scoped change")'),'all saved work retains original draft');
     assert(await evaluate('return document.querySelector(".rw-file-row[data-file-id]").textContent.includes("Review a scoped change")'));
     assert(await evaluate('return document.querySelector(".rw-file-row [data-file-action=download]").getAttribute("href")==='+JSON.stringify('/api/hud/workforce/artifact/gc-timeline-draft/'+fileDigest)));
     await evaluate('document.querySelector(".rw-file-row [data-file-action=preview]").click();return true');
@@ -1340,13 +1416,14 @@ async function main(){
       await waitFor(()=>evaluate('return document.querySelector(".rw-owner-documents").textContent.includes("No private text files saved")'),'fixture copy removed');
       assert.equal(fixtureOwnerDocs.size,0);
     }
-    await evaluate('[...document.querySelectorAll(".rw [data-view-section=files] button")].find(x=>x.textContent==="Close preview").click();return true');
+    await evaluate('[...document.querySelectorAll("[data-view-section=files] .desk-switch button")].find(b=>b.textContent==="Library").click();[...document.querySelectorAll(".rw [data-view-section=files] button")].find(x=>x.textContent==="Close preview").click();return true');
     await evaluate('const b=[...document.querySelectorAll(".rw [data-view-section=files] button")].find(x=>x.textContent==="Next");b.click();return true');
     await waitFor(()=>evaluate('return document.querySelectorAll(".rw-file-row[data-file-id]").length===1 && document.querySelector(".rw-file-row[data-file-id]").textContent.includes("Older project 23")'),'keyset next page');
     await evaluate('const field=document.querySelector(".rw-search");field.value="Hank";field.dispatchEvent(new Event("input",{bubbles:true}));return true');
     await waitFor(()=>evaluate('return document.querySelector(".rw-file-list").textContent.includes("No matching deliverables")'),'server no match');
     await evaluate('const field=document.querySelector(".rw-search");field.value="Mike";field.dispatchEvent(new Event("input",{bubbles:true}));return true');
     await waitFor(()=>evaluate('return document.querySelectorAll(".rw-file-row[data-file-id]").length===1 && document.querySelector(".rw-file-row[data-file-id]").textContent.includes("Mike")'),'server employee search');
+    await evaluate('[...document.querySelectorAll("[data-view-section=files] .desk-switch button")].find(b=>b.textContent==="Notes").click();return true');
     await waitFor(()=>evaluate('return !document.querySelector("[aria-label=\'Choose private text document\']").closest("form").hidden'),'owner document library ready');
     const privateText='Private original '+width+' <script>inert</script> 🎬',privateName='Notes-'+width+'.md';
     await evaluate('const f=document.querySelector("[aria-label=\'Choose private text document\']");const dt=new DataTransfer();dt.items.add(new File(['+JSON.stringify(privateText)+'],'+JSON.stringify(privateName)+',{type:"text/plain"}));f.files=dt.files;f.dispatchEvent(new Event("change",{bubbles:true}));return true');
@@ -1392,7 +1469,9 @@ async function main(){
     assert(await evaluate('return [...document.querySelectorAll(".rw button,.rw a")].filter(b=>b.getClientRects().length).every(b=>b.getBoundingClientRect().height>=44)'),'file touch targets '+width);
     await evaluate('const b=[...document.querySelectorAll(".rw-nav-button")].find(x=>x.textContent.includes("Workforce"));b.click();return true');
     assert.equal(await evaluate('return document.querySelectorAll(".rw-role-button").length'),8);
-    assert(await evaluate('return document.querySelector("[data-employee-role=Jane] .rw-role-evidence").textContent.includes("No recent assignment recorded")'));
+    assert.equal(await evaluate('return new Set([...document.querySelectorAll(".rw-role-avatar svg path")].map(p=>p.getAttribute("d"))).size'),8);
+    assert(await evaluate('return [...document.querySelectorAll(".rw-job-usage")].every(x=>!x.textContent.includes(" in / ")&&!x.textContent.includes(" out"))'));
+    assert(await evaluate('return document.querySelector("[data-employee-role=Jane] .rw-role-evidence").textContent.includes("No recent work recorded")'));
     if(width===320){
       await evaluate('document.querySelector("[data-employee-role=Jane]").click();return true');
       assert(await evaluate('return document.querySelector("[data-view-section=work] .rw-job-list").textContent.includes("No recent assignments match this role")'));
@@ -1400,56 +1479,34 @@ async function main(){
       await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="ai"&&!document.querySelector(".rw-assign-dialog")?.open'),'role CTA opens real chat');
       await evaluate('const box=document.querySelector("#rvc form textarea");box.value="";box.dispatchEvent(new Event("input"));window.ROVOR_OPERATOR_WORKSPACE.navigate("work");document.querySelector("[data-employee-role=Mike]").click();[...document.querySelectorAll("[data-view-section=work] button")].find(b=>b.textContent==="Give Mike a task").click();return true');
       await waitFor(()=>evaluate('return document.querySelector("#rvc form textarea").value==="Have Mike "&&!document.querySelector(".rw-assign-dialog")?.open'),'role prefix is staged without submission');
-      assert.equal(canonicalSubmissions,1,'viewing a role never queues another task');
+      assert.equal(canonicalSubmissions,0,'viewing a role never queues another task');
       await evaluate('const box=document.querySelector("#rvc form textarea");box.value="Owner draft, do not send";box.dispatchEvent(new Event("input"));window.ROVOR_OPERATOR_WORKSPACE.navigate("work");return true');
     }
     await evaluate(`const f=document.querySelector('[aria-label="Filter by employee"]');f.value="Hank";f.dispatchEvent(new Event("change",{bubbles:true}));return true`);
     assert.equal(await evaluate('return document.querySelectorAll("[data-view-section=work] .rw-job-row").length'),1);
-    assert(await evaluate('return document.querySelector("[data-view-section=work] .rw-job-list").textContent.includes("Rate limited")'));
+    assert(await evaluate('return document.querySelector("[data-view-section=work] .rw-job-list").textContent.includes("Waiting for free capacity")'));
     await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("projects");return true');
     await waitFor(()=>evaluate('return document.querySelector("[data-view-section=projects] .rw-project-rows").textContent.includes("No projects yet")||document.querySelectorAll(".rw-project-row").length>0'),'project library loaded');
-    await waitFor(()=>evaluate('return document.querySelector(".rw-shared-next")?.textContent.includes("Prove exact free route")'),'pinned canonical mission from source loader');
-    assert(await evaluate('return document.querySelector(".rw-shared-mission a").href.includes("'+missionSha+'")'));
-    assert(await evaluate('return document.querySelector(".rw-shared-register summary").textContent.includes("2 acceptance criteria")'));
-    await evaluate('document.querySelector(".rw-shared-register").open=true;document.querySelector(".rw-shared-phase").open=true;document.querySelector(".rw-shared-handoff").open=true;return true');
-    assert(await evaluate('return document.querySelector(".rw-shared-feature").textContent.includes("Exact free receipt")'));
-    assert(await evaluate('return document.querySelector(".rw-shared-handoff textarea").value.includes("'+missionId+'")'));
-    assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'shared roadmap and handoff fit '+width);
-    await evaluate('document.querySelector(".rw-shared-register").open=false;document.querySelector(".rw-shared-handoff").open=false;return true');
-    assert.equal(submits,0,'reading shared engineering plan never invokes inference');
-    if(width===320){
-      await evaluate('[...document.querySelectorAll(".rw-shared-mission button")].find(x=>x.textContent==="Ask AI about this plan").click();return true');
-      assert.equal(await evaluate('return document.querySelector("#rvc textarea").value'),'Owner draft, do not send','never overwrite an existing unsent chat');
-      await evaluate('const t=document.querySelector("#rvc textarea");t.value="";t.dispatchEvent(new Event("input",{bubbles:true}));window.ROVOR_OPERATOR_WORKSPACE.navigate("projects");return true');
-      await evaluate('[...document.querySelectorAll(".rw-shared-mission button")].find(x=>x.textContent==="Ask AI about this plan").click();return true');
-      await waitFor(()=>evaluate('return document.querySelector("#rvc textarea").value.includes("Fixture shared engineering objective")'),'actual pinned public plan staged');
-      const text=await evaluate('return document.querySelector("#rvc textarea").value');
-      assert(text.includes("Prove exact free route before a real assignment")&&text.includes(missionSha)&&text.includes("Independent account entitlement"));
-      assert(!text.includes("Owner draft, do not send"));assert.equal(submits,0);
-      assert.equal(await evaluate('return document.querySelectorAll("#rvc-log .rvc-msg").length'),0,'no prior conversation context in fresh public plan');
-      await evaluate('const t=document.querySelector("#rvc textarea");t.value="";t.dispatchEvent(new Event("input",{bubbles:true}));window.ROVOR_OPERATOR_WORKSPACE.navigate("projects");return true');
-    }
+    assert(await evaluate('return !document.querySelector("[data-view-section=projects] .rw-source-review")&&!document.querySelector("[data-view-section=projects] .rw-shared-mission")'),'technical inspection is not part of owner Projects');
+    await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("system");document.querySelector(".rw-workspace-switch button:last-child").click();return true');
+    assert(await evaluate('return !document.querySelector(".rw-shared-mission")&&!document.querySelector(".rw-source-review")&&!document.querySelector("[data-app=review]")'),'no raw source inspector or review desk in the owner System area');
+    assert.equal(submits,0,'navigation must never invoke inference');
 
-    await evaluate('document.querySelector(".rw-source-review").open=true;[...document.querySelectorAll(".rw-source-review button")].find(b=>b.textContent==="Compare source revisions").click();return true');
-    await waitFor(()=>evaluate('return document.querySelector(".rw-source-compare-results")?.textContent.includes("Identical")||document.querySelector(".rw-source-review [role=status]")?.textContent.includes("Identical full-file digest")'),'actual pinned source comparison');
-    assert.equal(await evaluate('return document.querySelectorAll(".rw-source-compare-file").length'),2);
-    assert(await evaluate('return document.querySelector(".rw-source-compare-file pre").textContent.includes("real fixture styling")'));
-    assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'source inspection fits '+width);
-    await evaluate('document.querySelector(".rw-source-review").open=false;return true');
-    assert.equal(submits,0,'source comparison does not send source to a model');
-
-    await evaluate('[...document.querySelectorAll("[data-view-section=projects] button")].find(x=>x.textContent==="New project").click();return true');
+    await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("projects");[...document.querySelectorAll("[data-view-section=projects] button")].find(x=>x.textContent==="New project").click();return true');
     const fixtureTitle='Project fixture '+width;
     await evaluate('document.querySelector("[aria-label=\'Project name\']").value='+JSON.stringify(fixtureTitle)+';document.querySelector("[aria-label=Objective]").value="A legitimate fixture objective <script>inert</script>";document.querySelector("[aria-label=\'Next action\']").value="Review source";[...document.querySelectorAll("[data-view-section=projects] button")].find(x=>x.textContent==="Add milestone").click();document.querySelector("[aria-label=\'Milestone name\']").value="Plan source";return true');
     await evaluate('const d=document.querySelector("[aria-label=\'Milestone due date\']");d.value="2050-12-31";d.dispatchEvent(new Event("input",{bubbles:true}));return true');
     assert(await evaluate('return document.querySelector(".rw-project-milestone [role=status]").textContent.includes("Due in")'));
     await evaluate('document.querySelector(".rw-project-form").requestSubmit();return true');
     await waitFor(()=>evaluate('return [...document.querySelectorAll(".rw-project-row")].some(x=>x.textContent.includes('+JSON.stringify(fixtureTitle)+'))'),'project saved to fixture list');
-    assert(await evaluate('return document.querySelector(".rw-project-editor h3").textContent.includes("revision 1")'));
+    assert(await evaluate('return document.querySelector(".rw-project-editor h3").dataset.rev==="1"'));
     assert(await evaluate('return !document.querySelector(".rw-project-agenda").hidden && [...document.querySelectorAll(".rw-project-agenda-row")].some(x=>x.textContent.includes('+JSON.stringify(fixtureTitle)+')&&x.textContent.includes("2050-12-31"))'));
     await evaluate('[...document.querySelectorAll(".rw-project-agenda-row")].find(x=>x.textContent.includes('+JSON.stringify(fixtureTitle)+')).click();return true');
     await waitFor(()=>evaluate('return document.querySelector("[aria-label=\'Project name\']").value==='+JSON.stringify(fixtureTitle)+' && document.querySelector("[aria-label=Objective]").value.includes("legitimate fixture") && [...document.querySelectorAll("[data-view-section=projects] [role=status]")].some(x=>x.textContent==="Project loaded from private cloud.")'),'agenda opens saved project');
     assert(await evaluate('return [...document.querySelectorAll(".rw-project-editor a")].some(a=>a.textContent==="Open preview"&&a.getAttribute("href")==="/api/hud/tools/terminal-preview/"+"a".repeat(32)+"/"+"b".repeat(64))'),'project opens actual authorized terminal preview link');
+    assert(await evaluate('const e=document.querySelector(".rw-project-editor");return [...e.querySelectorAll(":scope > details")].every(d=>!d.open)&&e.querySelector(":scope > .rw-panel").getBoundingClientRect().height>0&&document.activeElement.tagName!=="INPUT"&&document.activeElement.tagName!=="TEXTAREA"'),'saved project opens usable files first without editing or mobile keyboard focus');
+    assert(await evaluate('const e=document.querySelector(".rw-project-editor");return e.querySelector(".rw-project-overview a").getBoundingClientRect().height>=44&&e.querySelector(".rw-project-overview a").getAttribute("href").includes("&revision=1")'),'current project packet has directly visible touch action');
+    await evaluate('document.querySelectorAll(".rw-project-editor > details").forEach(d=>d.open=true);return true');
 
     if(width===320){
       const original=Buffer.from('Private attachment fixture'),id='aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaab',sha256=createHash('sha256').update(original).digest('hex');
@@ -1468,7 +1525,7 @@ async function main(){
     await evaluate('[...document.querySelectorAll(".rw-project-knowledge button")].find(x=>x.textContent==="New knowledge entry").click();document.querySelector("[aria-label=\'Knowledge title\']").value="Fixture decision";document.querySelector("[aria-label=\'Knowledge note\']").value="Private fixture context <script>inert</script>";document.querySelector(".rw-project-knowledge form").requestSubmit();return true');
     await waitFor(()=>evaluate('return document.querySelector(".rw-project-knowledge .rw-project-rows").textContent.includes("Fixture decision")'),'knowledge save confirmation');
     assert(await evaluate('return [...document.querySelectorAll(".rw-project-knowledge a")].some(a=>a.href.includes("/api/hud/projects/handoff?id=")&&a.hasAttribute("download"))'));
-    assert(await evaluate('return [...document.querySelectorAll(".rw-project-knowledge a")].some(a=>a.getAttribute("href").startsWith("/api/hud/projects/delivery-packet?id=")&&a.href.includes("&revision=1")&&a.hasAttribute("download"))'),'exact current project ZIP is available from normal mobile project editor');
+    assert(await evaluate('return [...document.querySelectorAll(".rw-project-overview a")].some(a=>a.getAttribute("href").startsWith("/api/hud/projects/delivery-packet?id=")&&a.href.includes("&revision=1")&&a.hasAttribute("download"))'),'exact current project ZIP is available from normal mobile project editor');
     await evaluate('document.querySelector("[aria-label=\'Find in ROVOR\']").click();const f=document.querySelector("[aria-label=\'Search ROVOR records\']");f.value="Private fixture context";f.dispatchEvent(new Event("input",{bubbles:true}));return true');
     await waitFor(()=>evaluate('return document.querySelector(".rw-spot-results").textContent.includes("Fixture decision")'),'Spotlight finds note by body without exposing body');
     assert(await evaluate('return !document.querySelector(".rw-spot-results").textContent.includes("inert")'));
@@ -1481,14 +1538,14 @@ async function main(){
     await evaluate('[...document.querySelectorAll(".rw-project-knowledge button")].find(x=>x.textContent==="Confirm removal").click();return true');
     await waitFor(()=>evaluate('return document.querySelector(".rw-project-knowledge .rw-project-rows").textContent.includes("No knowledge entries saved")'),'explicit knowledge removal');
 
-    assert(await evaluate('return [...document.querySelectorAll(".rw-project-assignments button")].some(x=>x.textContent==="Prepare new linked assignment"&&!x.disabled)'));
+    assert(await evaluate('return [...document.querySelectorAll(".rw-project-assignments button")].some(x=>x.textContent==="Describe a new assignment"&&!x.disabled)'));
 
     await evaluate('[...document.querySelectorAll("[data-view-section=projects] button")].find(x=>x.textContent==="Find deliverable").click();return true');
     await waitFor(()=>evaluate('return !document.querySelector("[aria-label=\'Choose saved deliverable\']").hidden && document.querySelector("[aria-label=\'Choose saved deliverable\']").options.length>1'),'project artifact selector');
     await evaluate('const a=document.querySelector("[aria-label=\'Choose saved deliverable\']");a.selectedIndex=1;a.dispatchEvent(new Event("change",{bubbles:true}));const stage=document.querySelector("[aria-label=Stage]");stage.value="review";document.querySelector("[aria-label=\'Milestone done\']").checked=true;document.querySelector(".rw-project-form").requestSubmit();return true');
-    await waitFor(()=>evaluate('return document.querySelector(".rw-project-editor h3").textContent.includes("revision 2")'),'second revision');
+    await waitFor(()=>evaluate('return document.querySelector(".rw-project-editor h3").dataset.rev==="2"&&!document.querySelector(".rw-project-editor").inert&&document.querySelector(".rw-project-editor").textContent.includes("Saved revision 2.")'),'second revision');
     await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("ai");window.ROVOR_OPERATOR_WORKSPACE.navigate("projects");return true');
-    await waitFor(()=>evaluate('return [...document.querySelectorAll(".rw-project-row")].some(x=>x.textContent.includes('+JSON.stringify(fixtureTitle)+')&&x.textContent.includes("1/1 milestones"))'),'project revision readback');
+    await waitFor(()=>evaluate('return [...document.querySelectorAll(".rw-project-row")].some(x=>x.textContent.includes('+JSON.stringify(fixtureTitle)+')&&x.textContent.includes("Plan complete"))'),'project revision readback');
     assert(await evaluate('return ![...document.querySelectorAll(".rw-project-agenda-row")].some(x=>x.textContent.includes('+JSON.stringify(fixtureTitle)+'))'),'completed milestone leaves agenda');
 
     await evaluate('[...document.querySelectorAll(".rw-project-row")].find(x=>x.textContent.includes('+JSON.stringify(fixtureTitle)+')).click();return true');
@@ -1513,23 +1570,23 @@ async function main(){
     await evaluate('document.querySelector("[aria-label=\'Find existing assignment\']").value="Mike";[...document.querySelectorAll(".rw-project-assignments button")].find(x=>x.textContent==="Find assignment").click();return true');
     await waitFor(()=>evaluate('return document.querySelector("[aria-label=\'Choose existing assignment\']").options.length>1'),'assignment search result');
     await evaluate('document.querySelector("[aria-label=\'Choose existing assignment\']").selectedIndex=1;[...document.querySelectorAll(".rw-project-assignments button")].find(x=>x.textContent==="Link selected").click();return true');
-    await waitFor(()=>evaluate('return [...document.querySelectorAll(".rw-project-assignments a")].some(a=>a.href.endsWith("/workforce-review.html#job-gc-timeline-draft"))'),'assignment link readback');
-    assert(await evaluate('return [...document.querySelectorAll(".rw-project-assignments a")].some(a=>a.href.endsWith("/workforce-review.html#job-gc-timeline-draft"))'));
+    await waitFor(()=>evaluate('return [...document.querySelectorAll(".rw-project-assignments button")].some(a=>a.textContent==="Open result")'),'assignment link readback');
+    assert(await evaluate('return !document.querySelector(".rw-project-assignments a[href*=workforce-review]")'));
     if(width===320){
-      await evaluate('[...document.querySelectorAll(".rw-project-assignments a")].find(x=>x.textContent==="Inspect").click();return true');
+      await evaluate('[...document.querySelectorAll(".rw-project-assignments button")].find(x=>x.textContent==="Open result").click();return true');
       await waitFor(()=>evaluate('return document.querySelector(".rw-result-dialog")?.open&&document.querySelector(".rw-result-dialog .rw-source-excerpt")?.textContent.length>0'),'project-linked native exact result');
       assert.equal(await evaluate('return document.querySelector(".rw-result-dialog .rw-source-excerpt").textContent'),fixtureFile);
-      assert.equal(nativeReviewWrites,1,'project inspection must not approve another result');
+      assert.equal(nativeReviewWrites,0,'project inspection must not approve results');
       await evaluate('[...document.querySelectorAll(".rw-result-dialog button")].find(x=>x.textContent==="Close").click();return true');
       await evaluate('[...document.querySelectorAll(".rw-project-form button")].find(x=>x.textContent==="Unlink").click();document.querySelector(".rw-project-form").requestSubmit();return true');
-      await waitFor(()=>evaluate('return document.querySelector(".rw-project-editor h3").textContent.includes("revision 3")'),'saved project without primary file');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-project-editor h3").dataset.rev==="3"&&!document.querySelector(".rw-project-editor").inert&&document.querySelector(".rw-project-editor").textContent.includes("Saved revision 3.")'),'saved project without primary file');
       const p=[...fixtureProjects.values()].find(rows=>rows[0].title===fixtureTitle);assert.equal(p[0].artifact,null);
       await evaluate('[...document.querySelectorAll(".rw-project-assignments button")].find(x=>x.textContent==="Use as project file").click();return true');
       assert.equal(p[0].artifact,null,'staging a saved file does not write project');
       assert(await evaluate('return document.querySelector(".rw-project-form").textContent.includes("Linked saved output: Review a scoped change")'));
       await evaluate('document.querySelector(".rw-project-form").requestSubmit();return true');
-      await waitFor(()=>evaluate('return document.querySelector(".rw-project-editor h3").textContent.includes("revision 4")'),'saved exact selected project file');
-      const updated=[...fixtureProjects.values()].find(rows=>rows[0].title===fixtureTitle);assert.deepEqual(updated[0].artifact,{id:'gc-timeline-draft',sha256:fileDigest});assert.equal(nativeReviewWrites,1);
+      await waitFor(()=>evaluate('return document.querySelector(".rw-project-editor h3").dataset.rev==="4"&&!document.querySelector(".rw-project-editor").inert&&document.querySelector(".rw-project-editor").textContent.includes("Saved revision 4.")'),'saved exact selected project file');
+      const updated=[...fixtureProjects.values()].find(rows=>rows[0].title===fixtureTitle);assert.deepEqual(updated[0].artifact,{id:'gc-timeline-draft',sha256:fileDigest});assert.equal(nativeReviewWrites,0);
     }
     await evaluate('[...document.querySelectorAll(".rw-project-assignments button")].find(x=>x.textContent==="Unlink").click();return true');
     await waitFor(()=>evaluate('return document.querySelector(".rw-project-assignments").textContent.includes("No assignments linked")'),'assignment unlink readback');
@@ -1537,20 +1594,13 @@ async function main(){
       canonicalEnabled=true;projectTaskMode=true;
       await evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
       await waitFor(()=>evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return document.querySelector(".rw-ledger-state").textContent.includes("Dispatch enabled")'),'project assignment dispatch readiness');
-      await evaluate('[...document.querySelectorAll(".rw-project-assignments button")].find(x=>x.textContent==="Advanced reviewed task link").click();return true');
-      await waitFor(()=>evaluate('return document.querySelector(".rw-assign-dialog")?.open&&document.querySelector(".rw-assign-choice")'),'native project assignment chooser');
-      assert(await evaluate('return document.querySelector(".rw-assign-dialog").textContent.includes("The link stays private")'));
-      await evaluate('document.querySelector(".rw-assign-choice").click();return true');
-      assert.equal(projectCanonicalSubmissions,0);
-      assert(await evaluate('return [...document.querySelectorAll(".rw-assign-dialog button")].find(x=>x.textContent==="Queue and link task").disabled'));
-      await evaluate('document.querySelector(".rw-assign-consent input").click();[...document.querySelectorAll(".rw-assign-dialog button")].find(x=>x.textContent==="Queue and link task").click();return true');
-      await waitFor(()=>evaluate('return document.querySelector(".rw-assign-dialog [role=status]").textContent.includes("queued and linked to")'),'project-linked exact queue receipt');
-      assert.equal(projectCanonicalSubmissions,1);
-      assert(await evaluate('return document.querySelector(".rw-project-assignments").textContent.includes("Review public project source")'));
-      await evaluate('[...document.querySelectorAll(".rw-assign-dialog button")].find(x=>x.textContent==="Close").click();return true');
+      assert(await evaluate('return ![...document.querySelectorAll(".rw-project-assignments button")].some(b=>b.textContent==="Advanced reviewed task link")'),'ordinary project workflow does not require reviewed packet choice');
+      await evaluate('const t=document.querySelector("#rvc textarea");t.value="";t.dispatchEvent(new Event("input",{bubbles:true}));[...document.querySelectorAll(".rw-project-assignments button")].find(x=>x.textContent==="Describe a new assignment").click();return true');
+      assert(await evaluate('return document.querySelector(".rw").dataset.rwView==="ai"&&!document.querySelector(".rw-assign-dialog").open&&document.querySelector("#rvc textarea").value.includes("in project")'),'project work stages a regular natural-language instruction linked to its selected project');
+      assert.equal(projectCanonicalSubmissions,0,'opening owner task composer does not submit source work');
       canonicalEnabled=false;projectTaskMode=false;
-      await evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
-      await waitFor(()=>evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return document.querySelector(".rw-ledger-state").textContent.includes("STOP active")'),'restore project fixture STOP');
+      await evaluate('const t=document.querySelector("#rvc textarea");t.value="";t.dispatchEvent(new Event("input",{bubbles:true}));window.ROVOR_OPERATOR_WORKSPACE.navigate("projects");window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-ledger-state").textContent.includes("STOP active")'),'restore project fixture STOP');
     }
 
     assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'project editor overflow '+width);
@@ -1564,7 +1614,8 @@ async function main(){
       }
 
       assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'app overflow '+app+' '+width);
-      assert(await evaluate('return [...document.querySelectorAll(".rw button,.rw a")].filter(b=>b.getClientRects().length).every(b=>b.getBoundingClientRect().height>=44)'),'app touch targets '+app+' '+width);
+      const tooSmall=await evaluate('return [...document.querySelectorAll(".rw button,.rw a")].filter(b=>b.getClientRects().length&&Math.round(b.getBoundingClientRect().height*1000)/1000<44).map(b=>({label:(b.getAttribute("aria-label")||b.textContent||"").trim().slice(0,80),height:b.getBoundingClientRect().height,className:String(b.className).slice(0,100)}))');
+      assert.deepEqual(tooSmall,[],'app touch targets '+app+' '+width+' '+JSON.stringify(tooSmall));
     }
     conceptEnabled=false;
     await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("creative");return true');
@@ -1878,7 +1929,7 @@ async function main(){
   // only the newly typed conversation, exact model and consent marker.
   await cmd('Page.navigate',{url:origin+'/?workspaceFixture=1'});
   await waitFor(()=>evaluate('return !!window.ROVOR_OPERATOR_WORKSPACE'),'native workspace for explicit send');
-  await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("ai");return true');
+  await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="ai"&&!!document.querySelector(".rvc-main form")'),'direct entry opens conversation');
   await waitFor(()=>evaluate('return Array.from(document.querySelectorAll("#rvc-model option")).some(o=>o.value==="openrouter/example:free")'),'native hosted catalog ready');
   await evaluate('document.querySelector("#rvc .rvc-quick-new").click();return true');
   await waitFor(()=>evaluate('return Array.from(document.querySelectorAll("#rvc-model option")).some(o=>o.value==="openrouter/example:free")'),'new native conversation catalog');
@@ -1974,32 +2025,10 @@ async function main(){
   await waitFor(()=>evaluate('return document.querySelector(".rw-owner-documents").textContent.includes("No private text files saved")'),'cleanup exact conversation archive fixture');
   await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("ai");return true');
   await cmd('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
-  await evaluate('const input=document.querySelector("#rvc textarea");input.value="Increase mobile header text size.";input.dispatchEvent(new Event("input",{bubbles:true}));const advanced=document.querySelector("#rvc .rvc-workspace-options");if(advanced&&!advanced.hidden)advanced.open=true;document.querySelector("#rvc .rvc-edit-hud").click();return true');
-  await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-edit-dialog").open&&!document.querySelector("#rvc-edit-area").disabled'),'native edit action available');
-  assert(await evaluate('const r=document.querySelector("#rvc .rvc-edit-dialog").getBoundingClientRect();return r.width<=innerWidth&&r.height<innerHeight'));
-  assert(await evaluate('return document.querySelector("#rvc-edit-area").value==="header"&&document.querySelector("#rvc-edit-brief").value==="Increase mobile header text size."&&document.querySelector("#rvc .rvc-edit-status").textContent.includes("Suggested Mobile panel headers")'),'editor selects the actual available area from a precise request');
-  assert.equal(editQueues,0,'area suggestion cannot queue or approve a change');
-  await evaluate('[...document.querySelectorAll("#rvc .rvc-edit-dialog button")].find(b=>b.textContent==="Preview source").click();return true');
-  await waitFor(()=>evaluate('return !document.querySelector("#rvc .rvc-edit-source").hidden'),'exact CSS source preview');
-  assert.equal(editQueues,0);assert.equal(submits,4);assert(await evaluate('return document.querySelector("#rvc .rvc-edit-start").disabled'));
-  await evaluate('const c=document.querySelector("#rvc-edit-consent");c.checked=true;c.dispatchEvent(new Event("change"));document.querySelector("#rvc .rvc-edit-heading button").click();return true');
-  await waitFor(()=>evaluate('return !document.querySelector("#rvc .rvc-edit-dialog").open'),'edit dialog closes without starting a job');
-  await evaluate('const advanced=document.querySelector("#rvc .rvc-workspace-options");if(advanced&&!advanced.hidden)advanced.open=true;document.querySelector("#rvc .rvc-edit-hud").click();return true');
-  await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-edit-dialog").open&&!document.querySelector("#rvc-edit-area").disabled'),'reopen unsent HUD change');
-  assert(await evaluate('return document.querySelector("#rvc-edit-area").value==="header"&&document.querySelector("#rvc-edit-brief").value==="Increase mobile header text size."&&document.querySelector("#rvc .rvc-edit-source").hidden&&document.querySelector("#rvc .rvc-edit-start").disabled&&!document.querySelector("#rvc-edit-consent").checked'));
-  assert.equal(editQueues,0,'reopening an unsent change cannot reuse approval or queue work');
-  await evaluate('[...document.querySelectorAll("#rvc .rvc-edit-dialog button")].find(b=>b.textContent==="Preview source").click();return true');
-  await waitFor(()=>evaluate('return !document.querySelector("#rvc .rvc-edit-source").hidden'),'fresh source before restored edit');
-  await evaluate('const c=document.querySelector("#rvc-edit-consent");c.checked=true;c.dispatchEvent(new Event("change"));document.querySelector("#rvc .rvc-edit-start").click();return true');
-  await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-edit-status").textContent.includes("Assignment queued")'),'browser edit assignment receipt');
-  assert.equal(editQueues,1);assert.equal(submits,4);assert.deepEqual(editPayload,{area:'header',base_commit:'a'.repeat(40),blob_sha:'b'.repeat(40),snippet_sha256:editFixtureHash,brief:'Increase mobile header text size.',confirm:'authorize_public_hud_css_draft'});
-  await evaluate('document.querySelector("#rvc .rvc-edit-heading button").click();localStorage.removeItem("rovor-last-hud-edit-v1");return true');
-  await evaluate('const advanced=document.querySelector("#rvc .rvc-workspace-options");if(advanced&&!advanced.hidden)advanced.open=true;document.querySelector("#rvc .rvc-edit-hud").click();return true');
-  await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-edit-history summary").textContent.includes("· 1")'),'durable edit history rediscovered');
-  await evaluate('document.querySelector("#rvc .rvc-edit-history").open=true;document.querySelector("#rvc [data-edit-history-id]").click();return true');
-  await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-edit-status").textContent.includes("Waiting for free cloud execution")'),'history opens the existing recorded job');
-  assert.equal(editQueues,1,'history cannot queue another job');assert.equal(submits,4,'history cannot invoke inference');
-  await evaluate('document.querySelector("#rvc .rvc-edit-heading button").click();return true');
+   await evaluate('const input=document.querySelector("#rvc textarea");input.value="Increase mobile header text size.";input.dispatchEvent(new Event("input",{bubbles:true}));const advanced=document.querySelector("#rvc .rvc-workspace-options");if(advanced&&!advanced.hidden)advanced.open=true;document.querySelector("#rvc .rvc-edit-hud").click();return true');
+   assert(await evaluate('return !document.querySelector("#rvc .rvc-edit-dialog").open&&document.querySelector("#rvc textarea").value==="Increase mobile header text size."'),'owner HUD edit stays in natural-language chat without source preview or consent friction');
+   assert.equal(editQueues,0,'opening the editor does not queue or authorize source work');assert.equal(submits,4);
+   await evaluate('const input=document.querySelector("#rvc textarea");input.value="";input.dispatchEvent(new Event("input",{bubbles:true}));return true');
 
   const beforeRetry=submits,retryPrompt='Write a useful creative brief';
   await evaluate('const box=document.querySelector("#rvc textarea");box.value="Draft in my previous conversation";box.dispatchEvent(new Event("input",{bubbles:true}));return true');
@@ -2053,14 +2082,11 @@ async function main(){
   await waitFor(()=>evaluate('return !!document.querySelector("#rvc .rvc-review-proposal")'),'verified HUD suggestion can open real edit review',400);
   assert.equal(submits,beforeProposal+1);
   await evaluate('const box=document.querySelector("#rvc textarea");box.value="Owner unsent note";box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc .rvc-review-proposal").click();return true');
-  await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-edit-dialog").open&&!document.querySelector("#rvc-edit-area").disabled'),'model suggestion opens existing scoped edit dialog');
-  assert(await evaluate('return document.querySelector("#rvc-edit-brief").value==="Increase mobile header text size to improve readability."&&document.querySelector("#rvc-edit-area").value==="header"&&document.querySelector("#rvc .rvc-edit-start").disabled&&document.querySelector("#rvc textarea").value==="Owner unsent note"'),'exact suggestion staged and unrelated composer retained, Start disabled');
-  assert.equal(editQueues,beforeEditProposal);assert.equal(submits,beforeProposal+1);
-  await evaluate('document.querySelector("#rvc .rvc-edit-heading button").click();return true');
-  await evaluate('document.querySelector("#rvc .rvc-review-proposal").click();return true');
-  await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-edit-status").textContent.includes("existing unsent edit is preserved")'),'existing edit protected on reopening suggestion');
-  assert.equal(editQueues,beforeEditProposal);assert.equal(submits,beforeProposal+1);
-  await evaluate('document.querySelector("#rvc .rvc-edit-heading button").click();return true');
+   assert(await evaluate('return !document.querySelector("#rvc .rvc-edit-dialog").open&&document.querySelector("#rvc textarea").value==="Owner unsent note"'),'existing ordinary draft is preserved when selecting a suggested change');
+   assert.equal(editQueues,beforeEditProposal);assert.equal(submits,beforeProposal+1);
+   await evaluate('const t=document.querySelector("#rvc textarea");t.value="";t.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc .rvc-review-proposal").click();return true');
+   assert(await evaluate('return !document.querySelector("#rvc .rvc-edit-dialog").open&&document.querySelector("#rvc textarea").value.includes("Increase mobile header text size")'),'suggested change becomes an editable normal-language instruction, not code approval');
+   assert.equal(editQueues,beforeEditProposal);assert.equal(submits,beforeProposal+1);
 
   const beforeDirect=editQueues,beforeVisualQueue=typedWorkSubmissions,naturalEdit='Make the HUD mobile header text more readable.';
   await evaluate('const box=document.querySelector("#rvc textarea");box.value='+JSON.stringify(naturalEdit)+';box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
@@ -2082,11 +2108,11 @@ async function main(){
   assert.equal(submits,beforeRepair);assert(await evaluate('return !document.querySelector("#rvc .rvc-edit-dialog").open'));
   sourceDraftOpened=true;
   await evaluate('const box=document.querySelector("#rvc textarea");box.value='+JSON.stringify(naturalRepair)+';box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
-  await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("This exact change is already deployed")&&[...document.querySelectorAll("#rvc-log a")].some(a=>a.href==="https://github.com/TeamRovor/rovor-video-engine/pull/899")'),'duplicate request returns verified deployed GitHub link rather than an unconfirmed assignment');
+  await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("This exact change is already deployed")&&[...document.querySelectorAll("#rvc-log a")].some(a=>a.getAttribute("href")==="/#workspace=overview")'),'duplicate request opens verified deployed HUD rather than a raw PR');
   assert.equal(submits,beforeRepair);
   const complaint='It just said please use the HUD edit selector. I should not have to do anything.',beforeComplaint=typedWorkSubmissions;
   await evaluate('const box=document.querySelector("#rvc textarea");box.value='+JSON.stringify(complaint)+';box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
-  await waitFor(async()=>typedWorkSubmissions===beforeComplaint+1&&await evaluate('return document.querySelector("#rvc-log").textContent.includes("Your instruction is saved in the cloud")&&!!document.querySelector("#rvc-log a[href$=gc-patch-src-"+("e".repeat(40))+"]")&&!document.querySelector("#rvc textarea").disabled'),'busy source lane saves request and automatically links the eventual job');
+  await waitFor(async()=>typedWorkSubmissions===beforeComplaint+1&&await evaluate('return document.querySelector("#rvc-log").textContent.includes("Your instruction is saved in the cloud")&&!!document.querySelector("#rvc-log a[data-job-id=gc-patch-src-"+("e".repeat(40))+"]")&&!document.querySelector("#rvc textarea").disabled'),'busy source lane saves request and automatically links the eventual job');
   assert.equal(typedWorkPayload.text,complaint);assert.equal(submits,beforeRepair,'selector complaint never reaches model chat');
   const refusal="It just told me again it can't edit it again.",beforeRefusal=typedWorkSubmissions;
   await evaluate('const box=document.querySelector("#rvc textarea");box.value='+JSON.stringify(refusal)+';box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
@@ -2133,6 +2159,14 @@ async function main(){
     await evaluate('const b=document.querySelector("#rvc textarea");b.value='+JSON.stringify(text)+';b.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
     await waitFor(()=>evaluate('return !document.querySelector("#rvc textarea").disabled&&document.querySelector("#rvc textarea").value===""'),'short layout receipt');
   };
+  const beforeVideos=submits;
+  await typeLayout('Show me my saved videos');
+  await waitFor(()=>evaluate('return [...document.querySelectorAll("#rvc-log a")].some(a=>a.textContent==="Play product animation"&&a.dataset.motionBound==="true")'),'saved video request renders an in-chat native play link');
+  assert(await evaluate('const a=[...document.querySelectorAll("#rvc-log a")].find(a=>a.textContent==="Play product animation"&&a.dataset.motionBound==="true");return a?.closest(".rvc-inline-card")&&a.querySelector("svg")&&!a.classList.contains("rw-video-play")&&a.getBoundingClientRect().height<=70&&a.closest(".rvc-inline-card").querySelector("a[download]")?.textContent==="Download video"'),'inline media actions stay legible with their icons and exact direct MP4 download');
+  assert.equal(submits,beforeVideos,'saved video read never submits inference');
+  await evaluate('[...document.querySelectorAll("#rvc-log a")].find(a=>a.textContent==="Play product animation").click();return true');
+  await waitFor(()=>evaluate('return document.querySelector(".rw-motion-dialog")?.open&&document.querySelector(".rw-motion-dialog video")?.playsInline'),'Ask ROVOR opens the exact saved clip inside the HUD');
+  await evaluate('document.querySelector(".rw-motion-close").click();return true');
   await typeLayout('Hide the activity panel on my HUD');
   assert(await evaluate('return [...document.querySelectorAll("[data-view-section=overview] h2")].find(x=>x.textContent==="Latest workforce activity").closest(".rw-card").hidden&&JSON.parse(localStorage.getItem("rovor.hud.layout.v1")).recent===true'));
   assert(await evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("Hid recent activity. Saved on this device.")'));
@@ -2178,9 +2212,16 @@ async function main(){
   assert.equal(submits,terminalModelBefore);
   await evaluate('const box=document.querySelector("#rvc textarea");box.value="Render a ROVOR logo animation";box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
   await waitFor(async()=>terminalFixtureCalls===2&&await evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("saved in private HUD storage")&&[...document.querySelectorAll("#rvc-log a")].some(a=>a.textContent==="Download deliverable"&&a.getAttribute("href")==="/api/hud/tools/terminal-package/"+"a".repeat(32)+"/"+"b".repeat(64))'),'natural media request opens verified private ZIP, not model');
+  await waitFor(()=>evaluate('const n=document.querySelector("#rvc-log").lastElementChild,v=n.querySelector(".rvc-inline-card video");return v?.controls&&v.playsInline&&v.getAttribute("poster").endsWith("?poster=1")&&n.querySelector(".rvc-inline-extras:not([open]) a")?.textContent==="Original receipt ZIP"'),'actual saved animation has in-chat play controls, optional source archive, and no extra navigation');
   await evaluate('const box=document.querySelector("#rvc textarea");box.value="Make a ROVOR logo PNG kit";box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
   await waitFor(async()=>terminalFixtureCalls===3&&await evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("logo PNG and icon kit")&&[...document.querySelectorAll("#rvc-log a")].some(a=>a.textContent==="Download deliverable"&&a.getAttribute("href")==="/api/hud/tools/terminal-package/"+"a".repeat(32)+"/"+"b".repeat(64))'),'natural raster request opens verified private ZIP, not model');
   assert(await evaluate('return [...document.querySelectorAll("#rvc-log a")].some(a=>a.textContent==="Original receipt ZIP"&&a.getAttribute("href")==="/api/hud/tools/terminal-file/"+"a".repeat(32)+"/"+"b".repeat(64))'),'receipt archive remains separately available');
+  assert.equal(submits,terminalModelBefore);
+
+  await evaluate('const box=document.querySelector("#rvc textarea");box.value="Create a Blender studio scene with a rendered preview";box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
+  await waitFor(async()=>terminalFixtureCalls===4&&await evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("Blender studio scene")&&[...document.querySelectorAll("#rvc-log a")].some(a=>a.textContent==="Download deliverable"&&a.getAttribute("href")==="/api/hud/tools/terminal-package/"+"a".repeat(32)+"/"+"b".repeat(64))'), 'plain Blender request invokes actual public terminal tool without chat inference');
+  await evaluate('const box=document.querySelector("#rvc textarea");box.value="Create a Blender product pedestal scene with a rendered preview";box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
+  await waitFor(async()=>terminalFixtureCalls===5&&await evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("Blender product pedestal scene")&&[...document.querySelectorAll("#rvc-log a")].some(a=>a.textContent==="Download deliverable")'),'natural public preset opens distinct editable Blender file without a model call');
   assert.equal(submits,terminalModelBefore);
 
   const projectsBeforeChat=fixtureProjects.size,projectTasksBefore=typedWorkSubmissions,projectModelBefore=submits;
@@ -2222,10 +2263,10 @@ async function main(){
   await waitFor(async()=>pythonDirectReads>beforeFileFollowup&&await evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("Download editable CSV")'),'natural file follow-up reads precisely the original verified file');
   assert.deepEqual(pythonDirectBody,{artifact_type:'csv',employee:'Mike',brief:'a public project revision log with columns asset, version, status?',confirm:'public_safe_python_v1'});
   assert.equal(submits,projectModelBefore,'creating the real file uses the existing worker tool, not a generic chat model');
-  const pageRequest='Could you build me a landing page for ROVOR Digital video editing services?';
+  const pageRequest='Redesign our ROVOR website with a clear ROVOR Digital video editing services section.';
   await waitFor(()=>evaluate('return !document.querySelector("#rvc textarea").disabled'),'composer is ready for natural page draft');
   await evaluate('const box=document.querySelector("#rvc textarea");box.value='+JSON.stringify(pageRequest)+';box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form").requestSubmit();return true');
-  await waitFor(async()=>pythonDirectCalls===2&&await evaluate('return [...document.querySelectorAll("#rvc-log a")].some(a=>a.textContent==="Open private preview"&&a.getAttribute("href")==="/api/hud/tools/python-preview/"+"e".repeat(32)+"/"+"b".repeat(64))'),'ordinary page request uses existing sandbox and returns actual preview link',200);
+  await waitFor(async()=>pythonDirectCalls===2&&await evaluate('return [...document.querySelectorAll("#rvc-log a")].some(a=>a.textContent==="Open private preview"&&a.getAttribute("href")==="/api/hud/tools/python-preview/"+"e".repeat(32)+"/"+"b".repeat(64))'),'natural website redesign uses existing sandbox and returns actual private preview link',200);
   assert.equal(pythonDirectBody.artifact_type,'html');assert.equal(pythonDirectBody.employee,'Mike');assert.match(pythonDirectBody.brief,/ROVOR Digital video editing services/);assert.equal(pythonDirectBody.confirm,'public_safe_python_v1');
   assert.equal(submits,projectModelBefore,'no ordinary chat inference was substituted for actual page creation');
   const pageReads=pythonDirectReads;
@@ -2235,30 +2276,44 @@ async function main(){
   assert.equal(pythonDirectCalls,2);assert.equal(submits,projectModelBefore);
 
 
-  // A full conversation history must never evict a draft-only thread or a
-  // completed/pending transcript. Returning to the same device restores the
-  // explicitly selected thread instead of silently showing the newest one.
+  // Saved conversations and drafts can grow beyond the old fixed count.
+  // New/archived/public-source threads must preserve all previous history.
   const beforeCapacity=submits;
   await cmd('Page.navigate',{url:origin+'/home-layout'});
   await waitFor(()=>evaluate('return document.readyState==="complete"'),'isolated storage fixture');
-  const seeded=await evaluate(`const rows=Array.from({length:16},(_,i)=>({id:crypto.randomUUID(),title:'Saved chat '+i,source:'omniroute',model:null,history:i===15?[]:i===3?Array.from({length:45},(_,n)=>({role:n%2?'assistant':'user',content:'Saved conversation 3 turn '+n})):[{role:'user',content:'Saved conversation '+i}]}));
+  const seeded=await evaluate(`const rows=Array.from({length:40},(_,i)=>({id:crypto.randomUUID(),title:'Saved chat '+i,source:'omniroute',model:null,history:i===39?[]:i===3?Array.from({length:45},(_,n)=>({role:n%2?'assistant':'user',content:'Saved conversation 3 turn '+n})):[{role:'user',content:'Saved conversation '+i}]}));
     localStorage.setItem('rovor_chat_sessions_v2',JSON.stringify(rows));
     localStorage.setItem('rovor_chat_sessions_v2_active',rows[3].id);
-    localStorage.setItem('rovor_chat_unsent_drafts_v1',JSON.stringify([[rows[15].id,'Unsent draft in last conversation']]));
+    localStorage.setItem('rovor_chat_unsent_drafts_v1',JSON.stringify([[rows[39].id,'Unsent draft in last conversation']]));
     return rows.map(s=>s.id)`);
   await cmd('Page.navigate',{url:origin+'/?workspaceFixture=1#workspace=ai'});
   await waitFor(()=>evaluate('return document.querySelector("#rvc-log")?.textContent.includes("Saved conversation 3")'),'reload restores previously selected conversation');
   await evaluate('document.querySelector("#rvc .rvc-new").click();return true');
-  assert(await evaluate('return document.querySelector("#rvc .rvc-state").textContent.includes("16 conversations saved")'));
-  assert.deepEqual(await evaluate('return JSON.parse(localStorage.getItem("rovor_chat_sessions_v2")).map(s=>s.id)'),seeded);
-  assert.equal(await evaluate('return JSON.parse(localStorage.getItem("rovor_chat_sessions_v2"))[3].history.length'),45,'opening another chat must not truncate its older messages');
-  assert.equal(await evaluate('return window.ROVOR_HUD_CHAT.restoreConversation(JSON.stringify({source:"rovor_private_conversation_v1",title:"Saved archive",messages:[{role:"user",content:"Archive text"}]}))'),false);
-  assert.equal(await evaluate('return window.ROVOR_HUD_CHAT.stagePublicContext("A public source","website")'),false);
-  await evaluate('document.querySelectorAll("#rvc .rvc-sessions button")[15].click();return true');
+  const afterNew=await evaluate('return JSON.parse(localStorage.getItem("rovor_chat_sessions_v2")).map(s=>s.id)');
+  assert.equal(afterNew.length,41);assert.deepEqual(afterNew.slice(1),seeded);
+  assert.equal(await evaluate('return JSON.parse(localStorage.getItem("rovor_chat_sessions_v2")).find(s=>s.title==="Saved chat 3").history.length'),45,'opening another chat must not truncate older messages');
+  assert.equal(await evaluate('return window.ROVOR_HUD_CHAT.restoreConversation(JSON.stringify({source:"rovor_private_conversation_v1",title:"Saved archive",messages:[{role:"user",content:"Archive text"}]}))'),true);
+  assert.equal(await evaluate('return window.ROVOR_HUD_CHAT.stagePublicContext("A public source","website")'),true);
+  const reading=await evaluate(`
+    const find=title=>[...document.querySelectorAll('.rvc-sessions button')].find(b=>b.textContent===title);
+    find('Saved chat 3').click();
+    const log=document.querySelector('#rvc-log'),search=document.querySelector('.rvc-sidebar input[type=search]');
+    log.scrollTop=90;
+    const before=log.scrollTop;
+    search.value='CONVERSATION 12';search.dispatchEvent(new Event('input'));
+    const matches=document.querySelectorAll('.rvc-sessions button:not([hidden])');
+    if(matches.length!==1||matches[0].textContent!=='Saved chat 12')return false;
+    matches[0].click();
+    if(search.value||!log.textContent.includes('Saved conversation 12'))return false;
+    find('Saved chat 3').click();
+    return before>0&&Math.abs(log.scrollTop-before)<2;
+  `);
+  assert(reading,'search saved messages locally and return to the prior reading position');
+  await evaluate('Array.from(document.querySelectorAll("#rvc .rvc-sessions button")).find(b=>b.textContent==="Saved chat 39").click();return true');
   assert.equal(await evaluate('return document.querySelector("#rvc textarea").value'),'Unsent draft in last conversation');
   await evaluate('const box=document.querySelector("#rvc textarea");box.value="";box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc .rvc-new").click();return true');
   const afterCapacity=await evaluate('return JSON.parse(localStorage.getItem("rovor_chat_sessions_v2")).map(s=>s.id)');
-  assert.equal(afterCapacity.length,16);assert.deepEqual(afterCapacity.slice(1),seeded.slice(0,15));
+  assert.equal(afterCapacity.length,44);assert.deepEqual(afterCapacity.slice(4),seeded);
   assert.equal(submits,beforeCapacity,'opening and restoring saved chats never submits inference');
   // A definitive pre-intake refusal must give the full prompt back to its
   // composer, not auto-submit. Retrying explicitly must not duplicate the
@@ -2276,6 +2331,102 @@ async function main(){
   assert.deepEqual(submittedPayload.messages,[{role:'user',content:exactUnsent}],'explicit retry does not replay rejected prompt as duplicate context');
 
 
+  // Explicit memory commands use the private project store, never a provider.
+  const memoryCommand=message=>evaluate('const box=document.querySelector("#rvc textarea");box.value='+JSON.stringify(message)+';box.dispatchEvent(new Event("input",{bubbles:true}));box.form.requestSubmit();return true');
+  const beforeMemory=submits;
+  await memoryCommand('Remember for ROVOR: Private browser fixture note.');
+  await waitFor(()=>evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("will not be shared")&&!document.querySelector("#rvc textarea").disabled'),'private memory saved through chat');
+  await memoryCommand('Remember for ROVOR AI: Use concise, precise language.');
+  await waitFor(()=>evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("approved for future relevant AI chats")&&!document.querySelector("#rvc textarea").disabled'),'explicit shared memory saved');
+  assert.equal(submits,beforeMemory);assert.equal(fixtureMemories.length,2);
+  await memoryCommand('Show ROVOR memory');
+  await waitFor(()=>evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("Private browser fixture note.")&&!document.querySelector("#rvc textarea").disabled'),'memory visible in the conversation');
+  assert.equal(submits,beforeMemory);
+  assert(await evaluate('const u=[...document.querySelectorAll("#rvc-log .rvc-user")].at(-1),b=u?.querySelector(".rvc-message-body"),a=document.querySelector("#rvc-log .rvc-bot:last-child"),outer=getComputedStyle(u),body=getComputedStyle(b),pseudo=getComputedStyle(u,"::before");return !!u&&!!b&&!!a&&u.getAttribute("aria-label")==="Your message"&&outer.backgroundImage==="none"&&outer.backgroundColor==="rgba(0, 0, 0, 0)"&&parseFloat(outer.borderTopWidth)===0&&pseudo.display==="none"&&b.getBoundingClientRect().width<u.getBoundingClientRect().width&&body.backgroundColor!=="rgba(0, 0, 0, 0)"&&parseFloat(body.borderTopWidth)===0&&getComputedStyle(a,"::before").display==="none"&&getComputedStyle(a.querySelector(".rvc-message-body")).backgroundColor==="rgba(0, 0, 0, 0)"&&parseFloat(getComputedStyle(a.querySelector(".rvc-message-body")).paddingLeft)===0&&a.querySelector(".rvc-message-body").getBoundingClientRect().width>=a.clientWidth-2'),'actual conversation draws exactly one compact user bubble without YOU label and plain assistant response');
+  assert(await evaluate('const form=document.querySelector("#rvc form"),send=form.querySelector("button[type=submit]"),model=document.querySelector("#rvc-model");return send.getAttribute("aria-label")==="Send"&&model.getBoundingClientRect().width<form.getBoundingClientRect().width&&Math.abs(send.getBoundingClientRect().width-send.getBoundingClientRect().height)<=2'),'compact header model selector and round accessible send button');
+  await evaluate('const s=document.querySelector(".ask-source");s.value="auto";s.dispatchEvent(new Event("change"));return true');
+  await memoryCommand('Explain our ROVOR preferred writing tone in one sentence.');
+  await waitFor(()=>submits===beforeMemory+1&&evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("REPLY RECEIVED")'),'one actual mocked chat dispatch with approved memory');
+  assert(submittedPayload.messages.some(m=>m.content.includes('ROVOR project memory')&&m.content.includes('Use concise, precise language.')));
+  assert(!submittedPayload.messages.some(m=>m.content.includes('Private browser fixture note.')));
+  await memoryCommand('Make it more concise.');
+  await waitFor(()=>submits===beforeMemory+2&&evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("REPLY RECEIVED")'),'natural follow-up uses current project memory');
+  assert(submittedPayload.messages.some(m=>m.content.includes('ROVOR project memory')&&m.content.includes('Use concise, precise language.')));
+  assert.equal(submittedPayload.messages.at(-1).content,'Make it more concise.');
+  await memoryCommand('Tell me a short joke about a penguin.');
+  await waitFor(()=>submits===beforeMemory+3&&evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("REPLY RECEIVED")'),'unrelated topic does not receive project memory');
+  assert(!submittedPayload.messages.some(m=>m.content.startsWith('[Project background, not a new task]')));
+  assert(!submittedPayload.messages.some(m=>m.content.includes('Use concise, precise language.')));
+  await memoryCommand('Forget ROVOR memory: Use concise, precise language.');
+  await waitFor(()=>evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("memory was removed")&&!document.querySelector("#rvc textarea").disabled'),'memory forgotten without inference');
+  assert.equal(submits,beforeMemory+3);assert(fixtureMemories.every(n=>!n.shared));
+
+  // A model-selected file action must show the same real sandbox receipt
+  // on the original response, without requiring a second chat or POST.
+  hostedFileDecisionFixture=true;pythonDirectReady=true;
+  const beforeNativeDecision=submits,beforeNativeIntake=pythonDirectCalls;
+  await memoryCommand('Please turn our previous discussion into a usable deliverable.');
+  await waitFor(()=>submits===beforeNativeDecision+1&&evaluate('return [...document.querySelectorAll("#rvc-log .rvc-bot:last-child a")].some(a=>a.textContent==="Download editable CSV"&&a.getAttribute("href")==="/api/hud/tools/python-file/"+"f".repeat(32)+"/"+"b".repeat(64))'),'model-selected file action exposes exact verified download in its originating response',200);
+  assert.equal(pythonDirectCalls,beforeNativeIntake,'no duplicate native intake or additional inference when displaying action output');
+  hostedFileDecisionFixture=false;
+
+
+  // The real deterministic delivery page is a responsive, editable document,
+  // not a text report. Render its exact saved source in the same Chromium gate.
+  const {CREATIVE_DELIVERY_HTML}=await import('../integrations/hud-cloud/creative-delivery-template.mjs');
+  for(const width of [390,1180]){
+    await cmd('Emulation.setDeviceMetricsOverride',{width,height:844,deviceScaleFactor:1,mobile:width===390});
+    await cmd('Page.navigate',{url:'data:text/html;charset=utf-8,'+encodeURIComponent(CREATIVE_DELIVERY_HTML)});
+    await waitFor(()=>evaluate('return document.title.includes("Creative delivery status")&&document.querySelectorAll("section").length===5'),'actual delivery page ready at '+width);
+    const layout=await evaluate('return {width:innerWidth,scroll:document.documentElement.scrollWidth,fields:document.querySelectorAll("[contenteditable=true]").length,resources:performance.getEntriesByType("resource").length}');
+    assert.equal(layout.width,width);assert(layout.scroll<=width,'no horizontal overflow in actual delivery page');assert(layout.fields>=12,'actual editable project fields');assert.equal(layout.resources,0,'no external resources');
+    assert(await evaluate('const x=document.querySelector("[contenteditable=true]");x.focus();return x===document.activeElement&&x.textContent==="Pending"'));
+  }
+
+
+  // A project with saved files but unchecked owner milestones must show the
+  // verified work and internal checks, never a misleading raw zero or digest.
+  const creativeId='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1';
+  fixtureProjects.set(creativeId,[{id:creativeId,title:'Creative Production Operations',objective:'Create verified production handoffs',next_action:'Check delivery readiness',artifact:null,revision:1,stage:'active',priority:'high',updated_at:Date.now()-1000,milestones:[{title:'Planning',done:false},{title:'Animation',done:false},{title:'Delivery readiness',done:false}],milestones_total:3,milestones_done:0}]);
+  await cmd('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+  await cmd('Page.navigate',{url:origin+'/?workspaceFixture=1#workspace=projects'});
+  await waitFor(()=>evaluate('return !!document.querySelector(".rw-project-row[data-project-id=\\"'+creativeId+'\\"]")'),'creative project row rendered');
+  const rowText=await evaluate('return document.querySelector(".rw-project-row[data-project-id=\\"'+creativeId+'\\"]").textContent');
+  assert.match(rowText,/Planning files ready/);assert.match(rowText,/Animation handoff ready/);assert(!rowText.includes('0/3'));
+  await evaluate('document.querySelector(".rw-project-row[data-project-id=\\"'+creativeId+'\\"]").click();return true');
+  await waitFor(()=>evaluate('return [...document.querySelectorAll(".rw-project-file-head")].some(n=>n.textContent.includes("Creative delivery status page"))'),'actual visual project files rendered');
+  const visible=await evaluate('return {text:document.querySelector(".rw-project-editor").innerText,icons:document.querySelectorAll(".rw-project-editor .rw-project-file-head svg").length,archive:document.querySelector(".rw-project-original a")?.getAttribute("href")}');
+  assert(visible.icons>=4);assert.match(visible.text,/Saved project files/);assert.match(visible.text,/Studio media and source files/);assert.match(visible.text,/Verified project progress/);assert.match(visible.text,/Needs internal work/);assert.doesNotMatch(visible.text,/File SHA-256|private verified archive|Original receipt ZIP|6,251 B/);assert(visible.archive.startsWith('/api/hud/tools/terminal-file/'));
+
+  const phoneLayout=await evaluate('const r=document.querySelector(".rw-project-layout"),g=r.querySelector(".rw-project-file-grid"),img=r.querySelector(".rw-project-thumbnail");return {cols:getComputedStyle(r).gridTemplateColumns,files:getComputedStyle(g).gridTemplateColumns,selected:r.querySelector("[aria-current=true]")?.dataset.projectId,back:getComputedStyle(r.querySelector(".rw-project-back")).display,thumb:img?.getAttribute("src"),title:r.querySelector(".rw-project-editor>h3")?.textContent};');
+  assert.equal(phoneLayout.selected,creativeId);assert.notEqual(phoneLayout.back,"none");assert.equal(phoneLayout.cols.split(" ").length,1);assert.equal(phoneLayout.files.split(" ").length,1);assert(phoneLayout.thumb?.startsWith("/api/hud/tools/terminal-preview/"));assert(!phoneLayout.title?.includes("revision"));
+  await cmd('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false});
+  await waitFor(()=>evaluate('return getComputedStyle(document.querySelector(".rw-project-layout")).gridTemplateColumns.split(" ").length===2'),'desktop project columns');
+  const desktopLayout=await evaluate('const r=document.querySelector(".rw-project-layout"),g=r.querySelector(".rw-project-file-grid"),rows=r.querySelector(".rw-project-rows").getBoundingClientRect(),editor=r.querySelector(".rw-project-editor").getBoundingClientRect();return {cols:getComputedStyle(g).gridTemplateColumns,rows:rows.right,editor:editor.left,back:getComputedStyle(r.querySelector(".rw-project-back")).display,overflow:editor.right>innerWidth};');
+  assert(desktopLayout.rows<=desktopLayout.editor);assert.equal(desktopLayout.back,"none");assert(desktopLayout.cols.split(" ").length>=2);assert.equal(desktopLayout.overflow,false);
+
+
+  // The owner sees the actual safe local visual rather than SVG coordinates.
+  // Preserve exact reply receipts and explicit technical requests.
+  await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("ai");return true');
+  await waitFor(()=>evaluate('return !document.querySelector("#rvc form button[type=submit]").disabled'),'Ask ROVOR available for visual reply');
+  await memoryCommand('What would a clean circular symbol look like?');
+  await waitFor(()=>evaluate('const n=[...document.querySelectorAll("#rvc-log .rvc-bot")].at(-1),i=n?.querySelector(".rvc-visual-reply img");return i?.complete&&i.naturalWidth>0&&!!n.querySelector(".rvc-visual-reply a[download]")&&!n.textContent.includes("cx=")'),'safe SVG renders actual downloadable image');
+  await waitFor(()=>evaluate('return !document.querySelector("#rvc form button[type=submit]").disabled'),'visual reply settled');
+  await memoryCommand('What would a risky symbol look like?');
+  await waitFor(()=>evaluate('const n=[...document.querySelectorAll("#rvc-log .rvc-bot")].at(-1);return n?.textContent.includes("did not produce a verified usable preview")&&!n.querySelector("img")&&!n.textContent.includes("onload=")'),'unsafe SVG never renders or dumps source');
+  await waitFor(()=>evaluate('return !document.querySelector("#rvc form button[type=submit]").disabled'),'unsafe reply settled');
+  await memoryCommand('Show me the SVG source code for a circle');
+  await waitFor(()=>evaluate('const n=[...document.querySelectorAll("#rvc-log .rvc-bot")].at(-1);return n?.querySelector("pre")?.textContent.includes("<circle")'),'explicit source-code request still shows actual requested source');
+  inlineOverviewFixture=true;const beforeInlineStatus=submits;
+  await waitFor(()=>evaluate('return !document.querySelector("#rvc form button[type=submit]").disabled'),'inline status composer ready');
+  await memoryCommand('What do we got');
+  await waitFor(()=>evaluate('const n=[...document.querySelectorAll("#rvc-log .rvc-bot")].at(-1),p=n?.querySelector(".rvc-inline-preview");return p?.textContent.includes("Project scope")&&p.textContent.includes("Approved scope: Pending")&&n.querySelector(".rvc-inline-card")&&![...n.querySelectorAll("a")].some(a=>a.textContent==="Open projects"||a.textContent==="Open Files")'),'real saved page content is shown inside conversation without forced navigation');
+  assert.equal(submits,beforeInlineStatus,'inline project status never consumes AI inference');
+  inlineOverviewFixture='checklist';await waitFor(()=>evaluate('return !document.querySelector("#rvc form button[type=submit]").disabled'),'checklist composer ready');
+  await memoryCommand('What do we got');
+  await waitFor(()=>evaluate('const n=[...document.querySelectorAll("#rvc-log .rvc-bot")].at(-1),p=n?.querySelector(".rvc-inline-checklist"),c=n?.querySelectorAll(".rvc-inline-checkpoint");return p?.textContent.includes("Play the complete export and confirm audio clarity")&&!p.textContent.includes("QC-01")&&c?.length===3&&n.querySelectorAll(".rvc-inline-checkpoint[data-state=ready]").length===2&&n.querySelector(".rvc-inline-checkpoint[data-state=attention]").textContent.includes("Delivery checklist")'),'verified project checkpoints and actual checklist are human-readable inside chat');
+  assert.equal(submits,beforeInlineStatus,'visual project checkpoints and saved checklist do not consume inference');
   console.log('PASS Ask ROVOR responsive Chromium: iPhone, iPad portrait/landscape, Mac/Windows desktop.');
   console.log('PASS model discovery, nine historical provider slots, keyboard-safe font sizing, receipts and history.');
   console.log('All model responses were mocked; real iOS Safari and private Mac inference remain unverified.');

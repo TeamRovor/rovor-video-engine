@@ -41,14 +41,14 @@ test('unsent drafts are device-local, per-conversation, debounced, and never per
  const timers={setTimer:fn=>{pending.set(++seq,fn);return seq;},clearTimer:id=>pending.delete(id)};
  const a='11111111-1111-4111-8111-111111111111',b='22222222-2222-4222-8222-222222222222';
  const store=createChatDraftStore(storage,timers);
- store.stage(a,'First',[a,b]);store.stage(a,'First complete',[a,b]);assert.equal(writes,0);assert.equal(pending.size,1);
+ store.stage(a,'First',[a,b]);store.stage(a,'First complete',[a,b]);assert.equal(writes,0);assert.equal(pending.size,2);
  store.flush();assert.equal(writes,1);assert.equal(pending.size,0);
  store.stage(b,'Second',[a,b]);store.flush();const again=createChatDraftStore(storage,timers);
  assert.equal(again.get(a),'First complete');assert.equal(again.get(b),'Second');
  again.stage(a,'API key: sk-abcdefghijklmnopqrstuvwxyz',[a,b]);again.flush();
  assert.match(again.notice(),/Credential-like/);assert.equal(again.get(a),'API key: sk-abcdefghijklmnopqrstuvwxyz');assert.equal(createChatDraftStore(storage,timers).get(a),'');assert.doesNotMatch(values.get(LOCAL_DRAFT_KEY),/sk-abcdefghijklmnopqrstuvwxyz/);
  again.stage(b,'x'.repeat(20001),[a,b]);again.flush();assert.match(again.notice(),/too large/);assert.equal(again.get(b).length,20001);assert.equal(createChatDraftStore(storage,timers).get(b),'');
- again.stage(a,'Retained',[a,b]);again.flush();again.stage(b,'',[b]);again.flush();assert.equal(createChatDraftStore(storage,timers).get(a),'');
+ again.stage(a,'Retained',[a,b]);again.flush();again.stage(b,'',[b]);again.flush();assert.equal(createChatDraftStore(storage,timers).get(a),'Retained','a stale conversation list cannot erase another draft');
  const denied=createChatDraftStore({getItem:()=>null,setItem:()=>{throw Error('storage unavailable');}},timers);
  denied.stage(a,'Still in composer',[a]);assert.equal(denied.flush(),false);assert.match(denied.notice(),/not saving/);assert.equal(denied.get(a),'Still in composer');
 });
@@ -413,7 +413,7 @@ test('editing suggests exactly one available area without hiding ambiguous or un
  assert.equal(choose('Edit my HUD model selector',[...areas,'chat_model']),'chat_model');
 });
 test('hosted context keeps complete recent messages and the exact full current request',()=>{
- const start=src.indexOf('  const conversationContext='),end=src.indexOf('  // Group only by explicit route prefixes',start);
+ const start=src.indexOf('  const ownerReplyText='),end=src.indexOf('  // Group only by explicit route prefixes',start);
  const pack=vm.runInNewContext(src.slice(start,end)+'\npackHostedConversation',{TextEncoder});
  const model='groq/openai/gpt-oss-20b',current='  '+'a'.repeat(13999)+'Z\n';
  const prior=[{role:'user',content:'older '.repeat(3000)},{role:'assistant',outcome:'complete',content:'previous whole answer'},{role:'assistant',outcome:'failed',content:'private failure'},{role:'user',content:'recent whole question'}];
@@ -422,6 +422,9 @@ test('hosted context keeps complete recent messages and the exact full current r
  assert(p.messages.some(m=>m.content==='recent whole question'));
  assert(p.messages.some(m=>m.content==='previous whole answer'));
  assert(!p.messages.some(m=>m.content.includes('private failure')));
+ const malformed=pack([{role:'assistant',outcome:'complete',content:'{"rovor_action":"assign_task","text":"Draft a reusable Blender scene and asset delivery manifest"}'}],current,model);
+ assert(!malformed.messages.some(m=>m.content.includes('rovor_action')));
+ assert.match(malformed.messages[0].content,/No additional work was started/);
  assert.equal(p.omitted,1);
  assert.match(pack([], 'x'.repeat(20001),model).error,/20,000/);
  assert.match(pack([], '😀'.repeat(8000),model).error,/request size/);
@@ -445,7 +448,7 @@ test('a full browser storage does not silently pretend chat history was saved',(
  assert.match(src,/Chat history is not saving on this device/);
 });
 test('local chat persistence retains older text and pending receipts beyond the separate portable archive bound',()=>{
- const start=src.indexOf('  let historyPersistenceFailed=false;'),end=src.indexOf('  function conversationSlot(',start);
+ const start=src.indexOf('  let historyPersistenceFailed=false;'),end=src.indexOf('  function bindLatestControl(',start);
  const history=Array.from({length:46},(_,i)=>({role:i%2?'assistant':'user',content:'turn '+i,...(i===1?{outcome:'pending',receipt:'earlier-pending'}:{})}));
  const sessions=[{id:'chat',history:[]}];let saved=null,fail=false;
  const context={sessions,history,currentId:'chat',SESSIONS_KEY:'fixture',localStorage:{setItem(k,v){if(fail)throw Error('quota');if(k==='fixture')saved=v;}}};
@@ -456,18 +459,18 @@ test('local chat persistence retains older text and pending receipts beyond the 
  assert.equal(JSON.parse(saved)[0].history.length,46);assert.equal(sessions[0].history.length,47);
  assert.match(src,/A resumable private archive supports up to 30 messages and 16 KiB/);
 });
-test('conversation capacity cannot evict saved history, pending requests or draft-only sessions',()=>{
- const start=src.indexOf('  function conversationSlot('),end=src.indexOf('  function bindLatestControl',start);
- const slot=vm.runInNewContext(src.slice(start,end)+'\nconversationSlot');
- const rows=Array.from({length:16},(_,i)=>({id:String(i),history:[{role:'user',content:'saved '+i}]}));
- rows[15].history=[];const current=rows[3].history;
- assert.equal(slot(rows,'3',current,'',id=>id==='15'?'unsent draft':''),null);
- assert.equal(slot(rows,'3',current,'',null),null,'unknown drafts are not treated as empty');
- assert.equal(slot(rows,'3',current,'',()=> '').removeId,'15');
- assert.equal(slot(rows,'15',[],'unsent active text',()=> ''),null);
- assert.equal(slot(rows,'15',[],'',()=> '').removeId,'15');
- assert.equal(slot(rows.slice(0,15),'3',current,'draft',null).removeId,null);
- assert.match(src,/flushDraft\(\);save\(\);if\(!reserveConversation\(\)\)return/);
+test('more than sixteen saved conversations and concurrent distinct chats remain persisted without eviction',()=>{
+ const start=src.indexOf('  let historyPersistenceFailed=false;'),end=src.indexOf('  function bindLatestControl',start);
+ const sessions=Array.from({length:40},(_,i)=>({id:String(i),history:[{role:'user',content:'saved '+i}]}));
+ sessions[15].history.push({role:'assistant',outcome:'pending',receipt:'earlier-pending'});
+ const current=sessions[3].history;
+ let saved=JSON.stringify([...sessions,{id:'another-tab',history:[{role:'user',content:'external conversation'}]}]);
+ const context={sessions,history:current,currentId:'3',SESSIONS_KEY:'fixture',localStorage:{getItem:()=>saved,setItem(k,v){if(k==='fixture')saved=v;}},readSavedSessions:()=>JSON.parse(saved)};
+ const api=vm.runInNewContext(src.slice(start,end)+'\n({save,isFailed:()=>historyPersistenceFailed})',context);
+ current.push({role:'assistant',content:'new reply'});api.save();
+ const all=JSON.parse(saved);assert.equal(all.length,41);assert.equal(all.find(x=>x.id==='15').history[1].receipt,'earlier-pending');
+ assert.equal(all.find(x=>x.id==='3').history[1].content,'new reply');assert.equal(all.find(x=>x.id==='another-tab').history[0].content,'external conversation');
+ assert.equal(api.isFailed(),false);assert.doesNotMatch(src,/16 conversations saved|sessions\.slice\(0,16\)|sessions\.length<16/);
  assert.match(src,/localStorage.getItem\(SESSIONS_KEY\+'_active'\)/);
  assert.match(src,/localStorage.setItem\(SESSIONS_KEY\+'_active',currentId\)/);
 });
@@ -655,8 +658,8 @@ test('fresh registered readiness reply renders selectable models without a secon
  }
 });
 
-test('native Ask AI uses authoritative pending count, avoids unfocused wakeups and refreshes on return',()=>{
- assert.match(src,/const count=data\.admission\?\.pending_reviews/);
+test('native Ask AI offers saved results rather than technical review, avoids unfocused wakeups and refreshes on return',()=>{
+ assert.match(src,/className:'rvc-review-link',href:'\/#workspace=files'/);assert.match(src,/reviewLink.textContent='OPEN RESULTS'/);assert.doesNotMatch(src,/const count=data\.admission\?\.pending_reviews/);
  assert.match(src,/!document\.hasFocus\(\)&&!window\.matchMedia\('\(pointer:coarse\)'\)\.matches/);
  assert.match(src,/window\.addEventListener\('focus',resumeVisibleChat\)/);assert.match(src,/window\.addEventListener\('pageshow',resumeVisibleChat\)/);assert.match(src,/document\.addEventListener\('visibilitychange',resumeVisibleChat\)/);
  assert.match(src,/payload\.confirm_send='selected_hosted_provider_v1'/);
@@ -856,8 +859,12 @@ test('private workspace reads use only existing same-origin read routes, truthfu
  const mike=await api.readGroundedWorkspace(groundedIntent('Mike, list your files'),fetcher,now,async()=>privateReadTools);
  assert.equal(mike.links[0].href,'/api/hud/workforce/artifact/gc-test/'+'a'.repeat(64));
 
- assert.match(result.text,/2 queued, 1 running or uncertain, 3 awaiting review/);
- assert.match(result.brief,/1 assignment is running or awaiting confirmation; 2 waiting. 3 results await review/);assert.equal(result.brief.split('\n').length,3);assert(result.brief.length<result.text.length/2);assert.doesNotMatch(result.brief,/configured|enabled providers|ROVOR Workspace|Attempts in the rolling day/);
+ assert.match(result.text,/2 queued, 1 running or uncertain\./);
+ assert.match(result.brief,/1 assignment is running or awaiting confirmation; 2 waiting\./);
+ assert(result.brief.split('\n').length>=3&&result.brief.split('\n').length<=4);
+ assert.match(result.brief,/^Recorded work: Improve HUD source — Mike\. No verified file link/);
+ assert.match(result.brief,/Project: ROVOR Workspace — 2 of 5 milestones complete/);
+ assert(result.brief.length<result.text.length/2);assert.doesNotMatch(result.brief,/configured|enabled providers|selectable routes|Attempts in the rolling day/);
  assert.match(jane.brief,/No recent recorded assignment for Jane/);assert.doesNotMatch(jane.brief,/Mike|7 \/ 24/);
  const focused=await api.readGroundedWorkspace(groundedIntent('Is Groq available?'),fetcher,now,async()=>privateReadTools);
  assert.match(focused.brief,/Groq: 2 selectable routes/);assert.doesNotMatch(focused.brief,/Gemini|configured providers/);
@@ -870,7 +877,32 @@ test('private workspace reads use only existing same-origin read routes, truthfu
  const savedRow=fixtures['/api/hud/workforce/status'].items[0];savedRow.output_sha256='a'.repeat(64);savedRow.finished_at=now-1000;
  const linked=await api.readGroundedWorkspace({kind:'overview'},fetcher,now,async()=>privateReadTools);
  assert.equal(linked.links[0].href,'/api/hud/workforce/artifact/gc-test/'+'a'.repeat(64));
- savedRow.error_code='native_tool_call_recorded';assert.equal((await api.readGroundedWorkspace({kind:'overview'},fetcher,now,async()=>privateReadTools)).links.length,0);delete savedRow.error_code;delete savedRow.output_sha256;
+ assert.match(linked.brief,/^Saved work still being checked: Improve HUD source — Mike\./);
+ assert.equal(linked.reference.job.id,'gc-test');
+ savedRow.human_review='passed';
+ const reviewed=await api.readGroundedWorkspace({kind:'overview'},fetcher,now,async()=>privateReadTools);
+ assert.match(reviewed.brief,/^Reviewed work you can open: Improve HUD source — Mike\./);
+ assert.equal(reviewed.reference.job.id,'gc-test');
+ assert.equal(reviewed.links[0].href,linked.links[0].href);
+ fixtures['/api/hud/workforce/status'].items.unshift({id:'gc-internal',employee:'Hank',title:'Investigate verified GitHub discovery run-52421073818',state:'needs_review',human_review:'not_recorded',output_sha256:'b'.repeat(64),finished_at:now});
+ const owner=await api.readGroundedWorkspace({kind:'overview'},fetcher,now,async()=>privateReadTools);
+ assert.match(owner.brief,/^Reviewed work you can open: Improve HUD source — Mike\./);
+ assert.doesNotMatch(owner.brief,/run-52421073818|selectable routes|internal checks/);
+ assert.equal(owner.reference.job.id,'gc-test');
+ assert.match(owner.text,/run-52421073818/);
+ const readyId='1'.repeat(32),readySha='2'.repeat(64);
+ fixtures['/api/hud/workforce/artifacts?view=ready']={source:'private_d1_artifact_index',query:'',view:'ready',observed_at:now,next:null,items:[{id:readyId,title:'Creative delivery status page',employee:'ROVOR Recovery',artifact_type:'recovered_html',bytes:6251,human_review:'not_recorded',finished_at:now-1,output_sha256:readySha}]};
+ const newest=await api.readGroundedWorkspace({kind:'overview'},fetcher,now,async()=>privateReadTools);
+ assert.match(newest.brief,/^Ready to open: Creative delivery status page/);
+ assert.equal(newest.reference.items[0].id,readyId);
+ assert(newest.links.some(l=>l.href==='/api/hud/tools/recovered-preview/'+readyId+'/'+readySha));
+ assert(!newest.links.some(l=>l.href.includes('/gc-test/')));
+ assert.match(newest.brief,/assignment is running or awaiting confirmation/);
+ const exactSaved=await api.readGroundedWorkspace({kind:'previous-reply',previous:{reference:newest.reference}},fetcher,now,async()=>privateReadTools);
+ assert.match(exactSaved.text,/Creative delivery status page.*Saved:.*Index checked:/);
+ delete fixtures['/api/hud/workforce/artifacts?view=ready'];
+ fixtures['/api/hud/workforce/status'].items.shift();savedRow.human_review='not_recorded';
+ savedRow.error_code='native_tool_call_recorded';assert(!(await api.readGroundedWorkspace({kind:'overview'},fetcher,now,async()=>privateReadTools)).links.some(l=>l.href.startsWith('/api/hud/workforce/artifact/')));delete savedRow.error_code;delete savedRow.output_sha256;
  Object.assign(fixtures['/api/hud/workforce/status'].admission,{rolling_day_attempts:29,rolling_day_limit:48,background_attempt_limit:24,priority_reserve_active:true,priority_queued_jobs:0,earliest_background_slot_at:now+60000});
  const reserve=await api.readGroundedWorkspace({kind:'workforce'},fetcher,now,async()=>privateReadTools);
  assert.match(reserve.text,/Routine discovery next eligible/);assert.match(reserve.text,/19 attempts remain reserved/);
@@ -900,12 +932,16 @@ test('natural workforce inactivity diagnosis reuses actual writer, attempt reser
   admission:{source:'read_only_private_D1',observed_at:now,queued_jobs:0,running_or_uncertain:0,pending_reviews:0,pending_review_limit:4,rolling_day_attempts:26,rolling_day_limit:48,earliest_rolling_slot_at:null,background_attempt_limit:24,priority_reserve_active:true,priority_queued_jobs:0,background_queued_jobs:0,earliest_background_slot_at:next,source_requests_waiting:0,oldest_source_request_at:null,typed_requests_waiting:0,oldest_typed_request_at:null},items:[]};
  const calls=[],fetcher=async(path,opts)=>{calls.push([path,opts]);return Response.json(doc);};
  const result=await privateReadTools.readGroundedWorkspace(groundedIntent("Why are my workers not working?"),fetcher,now);
- assert.match(result.text,/Reviewed source waiting for publication/);assert.match(result.text,/next available writer slot/);assert.match(result.text,/22 attempts remain reserved/);assert.match(result.text,/Hosted worker contact is current/);
+ assert.match(result.text,/Change awaiting publication/);assert.match(result.text,/next available writer slot/);assert.match(result.text,/22 attempts remain reserved/);assert.match(result.text,/Hosted worker contact is current/);
  assert.equal(calls.length,1);assert(calls.every(([path,o])=>path==='/api/hud/workforce/status'&&o.method==='GET'&&o.credentials==='same-origin'&&!o.body));
  const stop=privateReadTools.groundedWork({...doc,enabled:false,recurring_execution_authorized:false},{diagnose:true},now);
  assert.match(stop,/Workforce paused/);assert.match(stop,/STOP is active/);assert.doesNotMatch(stop,/22 attempts remain reserved/);
  const unverified=privateReadTools.groundedWork({...doc,hosted_presence:null},{diagnose:true},now);
- assert.match(unverified,/Worker contact not current/);assert.doesNotMatch(unverified,/Reviewed source waiting for publication/);
+ assert.match(unverified,/Worker contact not current/);assert.doesNotMatch(unverified,/Change awaiting publication/);
+ const providerLimited={...doc,native_writer_budget:null,admission:{...doc.admission,provider_limited:true,rolling_day_attempts:960,rolling_day_limit:1000000,priority_reserve_active:false}};
+ const freeOnly=privateReadTools.groundedWork(providerLimited,{diagnose:true},now);
+ assert.match(freeOnly,/Attempts in the rolling day: 960 · governed by verified free provider availability/);
+ assert.doesNotMatch(freeOnly,/960 \/ 1000000|attempt limit reached|remain reserved/);
 });
 test('natural GitHub status reads one authenticated saved checkpoint and safely separates history from live deployment',async()=>{
  const start=src.indexOf('  function groundedIntent('),end=src.indexOf('  // Only currently advertised free-eligible routes',start);
@@ -1145,7 +1181,7 @@ test('lazy source receipt read checks all exact IDs in parallel without mutation
  const getter=async(path,o)=>{calls.push([path,o]);return Response.json(items.find(row=>path.endsWith(row.request_id)));};
  const result=await privateReadTools.readSourceStatuses(ids,getter);
  assert.match(result.text,/Change 1: HUD change deployed/);assert.match(result.text,/Change 2: Assigned to Mike/);
- assert.equal(result.links.length,3);assert.equal(calls.length,2);assert(calls.every(([p,o])=>p.startsWith('/api/hud/chat/source-request/')&&o.method==='GET'&&o.credentials==='same-origin'&&!o.body));
+ assert.deepEqual(result.links.map(x=>x.href),['/#workspace=work','/#workspace=overview']);assert.equal(calls.length,2);assert(calls.every(([p,o])=>p.startsWith('/api/hud/chat/source-request/')&&o.method==='GET'&&o.credentials==='same-origin'&&!o.body));
  await assert.rejects(()=>privateReadTools.readSourceStatuses([ids[0],ids[0]],getter),/request_status_unavailable/);assert.equal(calls.length,2);
  await assert.rejects(()=>privateReadTools.readSourceStatuses(ids,async path=>path.endsWith(ids[1])?Response.json({error:'denied'},{status:403}):Response.json(items[0])),/request_status_unavailable/);
 });
@@ -1216,6 +1252,11 @@ test('new live HUD release refreshes after a safe return, never during an unsent
  safe=true;doc.activeElement={tagName:'TEXTAREA'};callbacks.focus();await new Promise(resolve=>setImmediate(resolve));assert.equal(reloads,0);
  doc.activeElement={tagName:'BODY'};callbacks.visibilitychange();await new Promise(resolve=>setImmediate(resolve));assert.equal(reloads,1);assert.equal(JSON.parse(stored.get('rovor-hud-release-reload')).target,'b'.repeat(40));
  stop();
+ let fileSafe=false;reloads=0;stored.clear();
+ const stopFiles=ctx.watch(doc,win,'a'.repeat(40),{getView:()=> 'files',canReloadForUpdate:()=>fileSafe},{readRelease:async()=>({source:'private_hud_release',release_sha:'c'.repeat(40)}),chat:()=>({canReloadForUpdate:()=>true}),clock:()=>now});
+ await new Promise(resolve=>setImmediate(resolve));assert.equal(reloads,0,'never interrupt an open preview or document draft');
+ fileSafe=true;callbacks.visibilitychange();await new Promise(resolve=>setImmediate(resolve));assert.equal(reloads,1,'idle Files receives the new release on return');
+ stopFiles();
 });
 
 test('explicit natural artwork uses Cloudflare action rather than ordinary chat or a source-edit selector',()=>{
@@ -1244,8 +1285,8 @@ test('cold first Send is accepted as unsent intent while model selection remains
 test('broad natural work commands use autonomous scanning, not a category selector, and preserve specific edit instructions',()=>{
  const start=src.indexOf('  function naturalEvolutionIntent('),end=src.indexOf('  function naturalWorkIntent(',start);
  const c={};vm.runInNewContext(src.slice(start,end)+'\nthis.evolve=naturalEvolutionIntent;',c);
- for(const prompt of ['Keep working.','Work','Make useful changes','Work make useful changes','Work hard and innovative','Keep working. We are super behind','Make shit happen','Can you improve the HUD?','Can you edit the HUD?','Fix the HUD','Make the HUD better','Keep making useful changes','Keep improving and evolving the HUD and GitHub','Keep looking for ways to evolve and improve this.'])assert.equal(c.evolve(prompt),true,prompt);
- for(const prompt of ['Fix the keyboard covering the composer','Do not improve the HUD','Stop workforce','What improvements are possible?','Improve HUD provider usage levels','Generate artwork'])assert.equal(c.evolve(prompt),false,prompt);
+ for(const prompt of ['Keep working.','Work','Make useful changes','Work make useful changes','Work hard and innovative','Keep working. We are super behind','Make shit happen','Can you improve the HUD?','Can you edit the HUD?','Fix the HUD','Make the HUD better','Keep making useful changes','Keep improving and evolving the HUD and GitHub','Keep looking for ways to evolve and improve this.','Assign every employee a job','Give all employees work','Find and assign yourself some jobs','Get everyone working','Get busy','Get to work','Find something useful to do','Find things to work on','Find your own jobs','Choose what to work on','Work autonomously'])assert.equal(c.evolve(prompt),true,prompt);
+ for(const prompt of ['Fix the keyboard covering the composer','Do not improve the HUD','Stop workforce','What improvements are possible?','Improve HUD provider usage levels','Generate artwork','Why assign every employee a job?','Do not assign every employee a job','Assign every employee a job investigating my private files'])assert.equal(c.evolve(prompt),false,prompt);
 });
 
 test('explicit website actions route only the company homepage or fixed search discovery tools, not arbitrary sites or general questions',()=>{
@@ -1354,8 +1395,8 @@ test('broad Work uses the authenticated business lane, explicit HUD/GitHub reque
  };
  const broad=await runAutonomyCommand('Keep working',send);assert.equal(broad.source,false);assert.match(broad.text,/real project or terminal work/);assert.equal(broad.brief,'The workforce is already working.');assert.equal(broad.links[0].href,'/#workspace=projects');
  const exact=await runAutonomyCommand('Keep improving the HUD and GitHub',send);assert.equal(exact.source,true);assert.match(exact.text,/exact HUD change/);
- assert.deepEqual(calls.map(x=>x.path),['/api/hud/chat/ready','/api/hud/chat/evolve','/api/hud/chat/ready','/api/hud/chat/evolve']);
- assert.equal(calls[1].body.confirm,'continue_public_business_work_v1');assert.equal(calls[3].body.confirm,'continue_public_hud_improvements_v1');
+ assert.deepEqual(calls.map(x=>x.path),['/api/hud/chat/evolve','/api/hud/chat/evolve']);
+ assert.equal(calls[0].body.confirm,'continue_public_business_work_v1');assert.equal(calls[1].body.confirm,'continue_public_hud_improvements_v1');
 });
 
 test('native coding task specifically preserves the unsent pre-intake draft, no replay or overwrite',()=>{
@@ -1449,4 +1490,365 @@ test('GitHub execution follow-ups route prior HUD instructions or ask for a targ
   for(const previous of ['', 'Write me a poem', 'Do not change the HUD', 'Push this to GitHub'])assert.equal(route(command,previous)[0],'work-detail');
  }
  for(const question of ['How do I push this to GitHub?', 'Do not push this to GitHub','Explain how to commit it to GitHub'])assert.equal(route(question),null);
+});
+
+
+import {viewportGeometry,nextComposerHeight,trustedKeyboardMessage} from '../dashboard/command-center/native-v8-9/chat-viewport.mjs';
+test('mobile application layout reads actual offset/height without mistaking zoom for keyboard',()=>{
+ assert.deepEqual(viewportGeometry({innerHeight:844,visualViewport:{height:405,offsetTop:23,scale:1}}),{height:405,top:23,layoutHeight:844});
+ assert.equal(viewportGeometry({innerHeight:844,visualViewport:{height:405,offsetTop:23,scale:1.3}}),null);
+ assert.deepEqual(viewportGeometry({innerHeight:380}),{height:380,top:0,layoutHeight:380});
+ assert.equal(nextComposerHeight(31,405),44);
+ assert.equal(nextComposerHeight(85,405),85);
+ assert.equal(nextComposerHeight(400,405),113);
+});
+test('only the exact embedding parent can send keyboard visibility, never chat or dimensions',()=>{
+ const parent={},win={parent},data={type:'rovor:employee-viewport:v1',keyboard:true,height:9999,arbitrary:'ignored'};
+ assert.equal(trustedKeyboardMessage({origin:'https://www.rovordigital.com',source:parent,data},win),true);
+ assert.equal(trustedKeyboardMessage({origin:'https://rovordigital.com',source:parent,data},win),null);
+ assert.equal(trustedKeyboardMessage({origin:'https://www.rovordigital.com',source:{},data},win),null);
+ assert.equal(trustedKeyboardMessage({origin:'https://www.rovordigital.com',source:parent,data:{...data,keyboard:1}},win),null);
+});
+
+
+test('embedded entrance sizes its real iframe parent to VisualViewport and messages the precise origin only',()=>{
+ const src=readFileSync(new URL('../tools/employee_entrance_viewport.js',import.meta.url),'utf8'),props=new Map(),events={},vvEvents={},frameEvents={},messages=[];
+ let raf=null;
+ const frame={contentWindow:{postMessage:(body,origin)=>messages.push({body,origin})},addEventListener:(event,fn)=>frameEvents[event]=fn};
+ const document={activeElement:null,querySelector:()=>frame,documentElement:{style:{setProperty:(key,value)=>props.set(key,value),removeProperty:key=>props.delete(key)}}};
+ const context={document,innerWidth:390,innerHeight:844,window:{visualViewport:{height:844,scale:1,offsetTop:0,addEventListener:(event,fn)=>vvEvents[event]=fn}},matchMedia:()=>({matches:true}),addEventListener:(event,fn)=>events[event]=fn,requestAnimationFrame:fn=>{raf=fn;return 1;}};
+ const flush=()=>{const fn=raf;raf=null;fn();};
+ vm.runInNewContext(src,context);flush();assert.equal(props.get('--employee-height'),'844px');
+ document.activeElement=frame;
+ context.window.visualViewport.height=405;context.window.visualViewport.offsetTop=23;vvEvents.resize();flush();
+ assert.equal(props.get('--employee-height'),'405px');assert.equal(props.get('--employee-top'),'23px');
+ assert.equal(messages.at(-1).body.keyboard,true);assert.equal(messages.at(-1).origin,'https://employees.rovordigital.com');
+ events.message({origin:'https://untrusted.test',source:frame.contentWindow,data:{type:'rovor:employee-viewport:v1',request:true}});
+ assert.equal(raf,null);
+ context.window.visualViewport.height=844;context.window.visualViewport.offsetTop=0;document.activeElement=null;vvEvents.resize();flush();
+ assert.equal(props.get('--employee-height'),'844px');assert.equal(messages.at(-1).body.keyboard,false);
+});
+
+test('actual employee roster questions use authenticated workforce data instead of asking owner for names',()=>{
+ for(const q of ['Who are your employees?','List all employees','Show me the employee roster','What jobs are your employees doing?'])assert.equal(groundedIntent(q)?.roster,true,q);
+ assert.equal(groundedIntent('Assign every employee a job'),null);
+});
+
+test('approved employee-owned Walter routing repair preserves negative and ordinary chat intents',()=>{
+ const before="      .replace(/^(?:please |(?:can|could|would) you |i (?:want|need) you to )+/,'')";
+ const after="      .replace(/^walter[,:]? +/,'').replace(/^(?:please |(?:can|could|would) you |i (?:want|need) you to )+/,'')";
+ const start=src.indexOf('  function naturalEvolutionIntent('),end=src.indexOf('  function naturalWorkIntent(',start),actual=src.slice(start,end);
+ assert(actual.split('\n').includes(before)||actual.split('\n').includes(after));
+ const fixed=actual.split('\n').map(line=>line===before?after:line).join('\n');
+ const c={};vm.runInNewContext(fixed+'\nthis.evolve=naturalEvolutionIntent;',c);
+ for(const text of ['Walter, assign every employee a job','Walter find and assign yourself some jobs','Walter: get everyone working'])assert.equal(c.evolve(text),true,text);
+ for(const text of ['Walter, do not assign every employee a job','Walter, explain what a workforce is','Mike, assign every employee a job','Walter, stop workforce'])assert.equal(c.evolve(text),false,text);
+});
+
+test('delegated useful work uses the existing workforce rather than asking the owner for jobs',async()=>{
+ const {delegatedAutonomyIntent}=await import('../dashboard/command-center/native-v8-9/ask-context.mjs');
+ for(const q of ['Make yourself useful','Be useful','Work','Work then','Ask Walter','Assign every employee a job','Find your own jobs','Choose what to work on'])assert.equal(delegatedAutonomyIntent(q),true,q);
+ for(const q of ['Are you working','Are you working?','Are my employees actually working?','Is the workforce busy?','What are you working on?','Are they doing anything right now?','It’s not my job to tell you what you have to do. You are supposed to actively always look for work.','You should independently discover useful tasks.'])assert.equal(delegatedAutonomyIntent(q),true,q);
+ for(const q of ['Stop work','Do not assign jobs','Are you working on a new illustration for my client?','What does working capital mean?','Write a dialogue where someone asks are you working?'])assert.equal(delegatedAutonomyIntent(q),false,q);
+ const history=[{role:'user',content:'Make yourself useful'},{role:'assistant',content:'What would you like me to change or get done?'}];
+ for(const q of ['It’s not my job to figure out what you have to','It is not my job to do that. It is your job to know and decide that for yourself','Get to it','Figure it out','Excuse me? it is not my job to find that for you','Its not my job to find that for you','Don’t ask me what to work on'])assert.equal(delegatedAutonomyIntent(q,history),true,q);
+ for(const q of ['Stop working','Do not assign every employee a job','Write a scene where someone says make yourself useful','How can you make yourself useful?','Make yourself useful by writing a proposal'])assert.equal(delegatedAutonomyIntent(q,history),false,q);
+ assert.equal(delegatedAutonomyIntent('It is not my job to do that',[]),false);
+ const {runAutonomyCommand}=await import('../dashboard/command-center/native-v8-9/chat-autonomy.mjs');
+ const run=async(executing,queued)=>runAutonomyCommand('Make yourself useful',async path=>path.endsWith('/ready')?Response.json({ok:true}):Response.json({source:'authorized_business_autonomy',state:executing?'already_working':'queued',project_present:true,active_jobs:executing+queued,active_terminal:0,saved_project_results:0,inference_started:false,mac_required:false,throughput:{attempts:1,background_attempts:1,saved_outputs:0,executing,queued,uncertain:0,provider_limited:true}}));
+ const queued=await run(0,1);assert.match(queued.ownerText,/1 assignment queued. Nothing is running yet/);
+ assert.doesNotMatch(queued.ownerText,/Full reading|provider|unresolved|milestone/);
+ assert.match((await run(1,0)).ownerText,/1 assignment in progress/);
+ assert.match(src,/recordPrivateRead\(text,\{text:result\.ownerText\},'business-autonomy'\)/);
+});
+
+test('a workspace action renews only a definitely missing chat session, never retries an ambiguous or denied request',async()=>{
+ const {runAutonomyCommand}=await import('../dashboard/command-center/native-v8-9/chat-autonomy.mjs');
+ const calls=[];const result=await runAutonomyCommand('Work',async(path,opts)=>{
+  calls.push([path,JSON.parse(opts.body)]);
+  if(calls.length===1)return Response.json({error:'chat_session_required'},{status:403});
+  if(path.endsWith('/ready'))return Response.json({workspace_ready:true});
+  return Response.json({source:'authorized_business_autonomy',state:'waiting',project_present:null,active_jobs:0,active_terminal:null,saved_project_results:null,inference_started:false,mac_required:false,work_counts:{executing:0,queued:0,uncertain:0},background_requested:true});
+ });
+ assert.deepEqual(calls.map(x=>x[0]),['/api/hud/chat/evolve','/api/hud/chat/ready','/api/hud/chat/evolve']);
+ assert.deepEqual(calls[1][1],{workspace_action:true});assert.match(result.ownerText,/Walter is checking existing projects/);
+ let count=0;const denied=await runAutonomyCommand('Work',async()=>{count++;return Response.json({error:'origin_denied'},{status:403});});assert(denied.error);assert.equal(count,1);
+});
+
+test('definitions and comparisons do not open private company records',()=>{
+ for(const q of ['What is a project brief?','What’s an employee handbook?','What is the difference between a task and a project?',
+  'What does a provider quota mean?', 'What is a file extension?'])assert.equal(groundedIntent(q),null,q);
+ assert.equal(groundedIntent('Show my projects').kind,'projects');
+ assert.equal(groundedIntent('What are our current projects?').kind,'projects');
+ assert.equal(groundedIntent('Who are our employees?').roster,true);
+});
+
+test('Requesty is reported as workforce-only, with actual hosted receipt, never as a selectable chat model',async()=>{
+ const now=Date.now(),admission={source:'private_hosted_route_admission',mac_required:false,observed_at:now,providers:[{provider:'groq',state:'selectable',selectable_routes:1},{provider:'requesty',state:'selectable',selectable_routes:1,workforce_only:true,output_count_30d:1}]};
+ const catalog={source:'registered_private_railway_chat',transport:'hosted_omniroute',mac_required:false,online:true,last_seen_at:now,models:['groq/test']};
+ const report=privateReadTools.groundedProviders(admission,null,now,catalog,[['groq','Groq']],{provider:'requesty'});
+ assert.match(report.text,/Requesty: public workforce only · 1 verified \$0 outputs/);assert.match(report.brief,/Requesty: public workforce only/);assert.match(report.text,/1 providers have 1 selectable free model/);assert.doesNotMatch(report.text,/requesty\/google/);
+ assert.deepEqual(groundedIntent('Is Requesty working?'),{kind:'providers',provider:'requesty'});
+ const {verifiedHostedWorkforceReceipt,ownerTechnicalRecord}=await import('../dashboard/command-center/native-v8-9/operator-workspace.mjs');
+ assert.equal(verifiedHostedWorkforceReceipt({id:'gc-real',state:'needs_review',transport:'hosted_omniroute',provider:'requesty',actual_model:'google/gemma-4-31b-it',requested_model:'requesty/google/gemma-4-31b-it',output_sha256:'a'.repeat(64),tokens_input:709,tokens_output:1365,created_at:now-3,started_at:now-2,finished_at:now-1},now),true);
+ assert.equal(ownerTechnicalRecord({id:'gc-native-terminal-'+'a'.repeat(32)}),true);assert.equal(ownerTechnicalRecord({id:'a'.repeat(32)}),false);
+});
+
+test('Ask ROVOR lists actual Blender archives and portfolio links instead of rejecting the entire Files index',async()=>{
+ const now=Date.now(),sha='a'.repeat(64),id='b'.repeat(32),portfolioId='gc-objective-2e6f5d222b6f0a7eb91a7dbb5f8b2a96d81c54d9',preview='/api/hud/projects/website-preview/a8c81b20-2dd6-4cf6-a839-881339d22901/'+portfolioId+'/'+sha;
+ const archive={id,title:'Editable Blender scene',employee:'Gale',output_sha256:sha,artifact_type:'blender_archive',bytes:1000000,human_review:'not_recorded',finished_at:now-2};
+ const portfolio={id:portfolioId,title:'Original portfolio',employee:'Saul',output_sha256:sha,portfolio_preview:preview,bytes:1823,human_review:'not_recorded',finished_at:now-1};
+ const projection={source:'private_d1_artifact_index',query:'',observed_at:now,next:null,items:[portfolio,archive]};
+ const result=await privateReadTools.groundedFiles(projection,{preview:true},now,()=>{throw Error('do not fetch binary or HTML as text');});
+ assert.deepEqual(result.links.map(x=>x.href),[preview+'?download=1',preview,'/api/hud/tools/terminal-package/'+id+'/'+sha,'/api/hud/tools/terminal-preview/'+id+'/'+sha]);
+ assert.match(result.text,/private portfolio preview/);assert.match(result.text,/verified creative archive/);
+ await assert.rejects(()=>privateReadTools.groundedFiles({...projection,items:[{...portfolio,portfolio_preview:'https://example.com/unsafe'}]}, {},now),/files_snapshot_invalid/);
+ await assert.rejects(()=>privateReadTools.groundedFiles({...projection,items:[{...archive,id:'invalid'}]}, {},now),/files_snapshot_invalid/);
+});
+
+
+test('natural named artifact lookup uses existing private search and gives actual project archive links',async()=>{
+ assert.deepEqual(groundedIntent('Find my portfolio'),{kind:'files',query:'portfolio',preview:true});
+ assert.deepEqual(groundedIntent('Download the brand motion clip'),{kind:'files',query:'brand motion clip',preview:true});
+ assert.deepEqual(groundedIntent('Find the file named quarterly summary'),{kind:'files',query:'quarterly summary',preview:true});
+ assert.equal(groundedIntent('Create a new motion clip'),null);
+ assert.equal(groundedIntent('Show my files').kind,'files');
+ const now=Date.now(),id='1'.repeat(32),sha='a'.repeat(64),data={source:'private_d1_artifact_index',query:'brand motion clip',observed_at:now,next:null,items:[{id,title:'ROVOR brand motion clip',employee:'Creative Studio',artifact_type:'terminal_archive',bytes:110293,human_review:'not_recorded',finished_at:now-1,output_sha256:sha}]};
+ const result=await privateReadTools.groundedFiles(data,{query:'brand motion clip',preview:true},now,()=>{throw Error('no binary text fetch');});
+ assert.match(result.text,/verified project archive/);assert.deepEqual(result.links.map(x=>x.href),['/api/hud/tools/terminal-package/'+id+'/'+sha,'/api/hud/tools/terminal-preview/'+id+'/'+sha]);
+ await assert.rejects(()=>privateReadTools.groundedFiles(data,{query:'portfolio'},now),/files_snapshot_unavailable/);
+ const {artifactPage}=await import('../dashboard/command-center/native-v8-9/operator-workspace.mjs');assert.equal(artifactPage(data,'brand motion clip',now).files[0].previewHref,result.links[1].href);
+ assert.equal(artifactPage({...data,items:[{...data.items[0],bytes:131073}]},'brand motion clip',now),null);
+});
+
+
+test('file followups retrieve the exact earlier saved artifact, never a new latest result or model',async()=>{
+ const {privateFollowupIntent}=await import('../dashboard/command-center/native-v8-9/ask-context.mjs');
+ const now=Date.now(),sha='a'.repeat(64),a='1'.repeat(32),b='2'.repeat(32),files=[{id:a,title:'Original first file',employee:'Gale',artifact_type:'blender_archive',bytes:500,output_sha256:sha},{id:b,title:'Original second file',employee:'Gale',artifact_type:'blender_archive',bytes:600,output_sha256:sha}];
+ const data={source:'private_d1_artifact_index',query:'',observed_at:now,next:null,items:files};
+ const original=await privateReadTools.groundedFiles(data,{},now),history=[{role:'assistant',outcome:'local_read',local_kind:'files',local_reference:original.reference,content:original.text}];
+ const ambiguous=privateFollowupIntent('Open it',history);assert.equal(ambiguous[2].file_reference.index,null);
+ const asked=await privateReadTools.readReferencedFile(ambiguous[2].file_reference,()=>{throw Error('no lookup on ambiguity');},now);assert.match(asked.text,/2. Original second file/);
+ const next=privateFollowupIntent('Download the second one',history);assert.equal(next[2].file_reference.index,1);
+ const calls=[],fetcher=async(path,o)=>{calls.push([path,o.method]);return Response.json({...data,query:b,items:[files[1],{...files[0],id:'3'.repeat(32)}]});};
+ const retrieved=await privateReadTools.readGroundedWorkspace(next[2],fetcher,now);assert.deepEqual(calls,[['/api/hud/workforce/artifacts?q='+b,'GET']]);
+ assert.equal(retrieved.links[0].href,'/api/hud/tools/terminal-package/'+b+'/'+sha);assert.doesNotMatch(retrieved.text,/Original first file/);assert(!retrieved.text.includes(b));
+ const changed=await privateReadTools.readReferencedFile(next[2].file_reference,async()=>({...data,query:b,items:[{...files[1],output_sha256:'b'.repeat(64)}]}),now);assert.equal(changed.unavailable,true);assert.equal(changed.links.length,0);
+ const h=[{...history[0],local_reference:retrieved.reference}],again=privateFollowupIntent('Open it',h);assert.equal(again[2].file_reference.index,0);assert.equal(again[2].file_reference.reference.items[0].id,b);
+ assert.equal(privateFollowupIntent('Create another Blender scene',history),null);
+});
+
+
+test('recovered project CSV is named truthfully, verified by digest, and retrieved without inference',async()=>{
+ const now=Date.now(),id='1'.repeat(32),body='test,field\r\nexample,\r\n',sha=createHash('sha256').update(body).digest('hex'),path='/api/hud/tools/recovered-file/'+id+'/'+sha;
+ const data={source:'private_d1_artifact_index',query:'Video export',observed_at:now,next:null,items:[{id,title:'Video export quality-control worksheet',employee:'ROVOR Recovery',artifact_type:'recovered_csv',bytes:Buffer.byteLength(body),human_review:'not_recorded',finished_at:now-1,output_sha256:sha}]};
+ const {artifactPage}=await import('../dashboard/command-center/native-v8-9/operator-workspace.mjs');assert.equal(artifactPage(data,'Video export',now).files[0].href,path);
+ const calls=[],fetcher=async(p,o)=>{calls.push([p,o.method]);return new Response(body,{headers:{'Content-Type':'text/csv; charset=utf-8','X-ROVOR-Artifact-SHA256':sha}});};
+ const result=await privateReadTools.groundedFiles(data,{query:'Video export',preview:true},now,fetcher,webcrypto);assert.deepEqual(calls,[[path,'GET']]);assert.equal(result.links[0].href,path);assert.match(result.text,/validated recovered CSV \(no AI call\)/);assert.match(result.text,/test,field/);
+ assert.equal(artifactPage({...data,items:[{...data.items[0],bytes:22001}]},'Video export',now),null);
+ await assert.rejects(()=>privateReadTools.groundedFiles({...data,items:[{...data.items[0],id:'not-the-reference'}]},{query:'Video export'},now),/files_snapshot_invalid/);
+});
+
+test('ordinary owner chat describes real terminal motion and never calls it a running model assignment',async()=>{
+ const {runAutonomyCommand}=await import('../dashboard/command-center/native-v8-9/chat-autonomy.mjs');
+ const run=(terminal,state)=>runAutonomyCommand('Keep working',async()=>Response.json({source:'authorized_business_autonomy',state,project_present:null,active_jobs:0,active_terminal:terminal.running+terminal.queued+terminal.uncertain,saved_project_results:null,inference_started:false,mac_required:false,work_counts:{executing:0,queued:0,uncertain:0},terminal_work:terminal,background_requested:false}));
+ const active=await run({running:1,queued:0,uncertain:0,current:'product_motion'},'already_working');assert.match(active.ownerText,/rendering an original product animation in the cloud/);assert.doesNotMatch(active.ownerText,/Nothing.*running/);assert.equal(active.links[0].href,'/#workspace=projects');
+ const queued=await run({running:0,queued:1,uncertain:0,current:null},'queued');assert.match(queued.ownerText,/queued.*No render is confirmed running/);
+ const unknown=await run({running:0,queued:0,uncertain:1,current:null},'waiting');assert.match(unknown.ownerText,/needs confirmation.*No render is confirmed running/);
+});
+
+test('playable motion portfolio is a distinct immutable file with exact private preview and download links',async()=>{
+ const now=Date.now(),id='motion-edition-'+'a'.repeat(32),sha='b'.repeat(64),url='/api/hud/projects/website-preview/a8c81b20-2dd6-4cf6-a839-881339d22901/'+id+'/'+sha;
+ assert.deepEqual(groundedIntent('Find my motion portfolio'),{kind:'files',query:'motion portfolio',preview:true});
+ const item={id,title:'ROVOR motion portfolio · original studio edition',employee:'ROVOR Studio',artifact_type:'portfolio_html',bytes:1300000,finished_at:now-1,output_sha256:sha,human_review:'not_recorded',portfolio_preview:url};
+ const data={source:'private_d1_artifact_index',view:'ready',query:'motion portfolio',observed_at:now,next:null,items:[item]};
+ const {artifactPage}=await import('../dashboard/command-center/native-v8-9/operator-workspace.mjs');const file=artifactPage(data,'motion portfolio',now,'ready').files[0];assert.equal(file.edition,true);assert.equal(file.href,url+'?download=1');assert.equal(file.previewHref,url);
+ const result=await privateReadTools.groundedFiles(data,{query:'motion portfolio',preview:true},now,()=>{throw Error('no binary text fetch');});assert.match(result.text,/verified playable portfolio/);assert.deepEqual(result.links.map(x=>x.href),[url+'?download=1',url]);
+ const changed={...data,items:[{...item,portfolio_preview:'https://example.com'}]};assert.equal(artifactPage(changed,'motion portfolio',now,'ready'),null);await assert.rejects(()=>privateReadTools.groundedFiles(changed,{query:'motion portfolio'},now),/files_snapshot_invalid/);
+ assert.equal(artifactPage({...data,items:[{...item,bytes:6291457}]},'motion portfolio',now,'ready'),null);
+});
+
+
+test('saved video requests use the ready index and exact native playback links without inference',async()=>{
+ const intent=groundedIntent('Show me my saved videos');
+ assert.deepEqual(intent,{kind:'files',query:'motion clip',videos:true});
+ assert.deepEqual(groundedIntent('Play the ROVOR logo animation'),{kind:'files',query:'brand motion clip',videos:true});
+ assert.equal(groundedIntent('Create a new video'),null);
+ const f=(title,id,artifact_type)=>({title,id:id.repeat(32),output_sha256:'a'.repeat(64),artifact_type,bytes:10000,employee:'Gale',human_review:'not_recorded'});
+ const now=Date.now(),rows=[f('Original Blender product motion clip','1','blender_archive'),f('ROVOR brand motion clip','2','terminal_archive'),f('Video motion clip handling worksheet','3','csv')];
+ const r=await privateReadTools.groundedFiles({source:'private_d1_artifact_index',query:'motion clip',view:'ready',observed_at:now,items:rows},intent,now,()=>{throw Error('unexpected fetch')});
+ assert.deepEqual(r.links.map(x=>x.label),['Play product animation','Play ROVOR logo animation']);
+ assert.ok(r.links.every(x=>x.href.startsWith('/api/hud/tools/terminal-preview/')));
+ await assert.rejects(()=>privateReadTools.groundedFiles({source:'private_d1_artifact_index',query:'motion clip',view:'all',observed_at:now,items:rows},intent,now),/files_snapshot_unavailable/);
+});
+
+test('recovered delivery page opens the exact private preview rather than leaking its markup into ordinary Ask responses',async()=>{
+ const now=Date.now(),id='1'.repeat(32),sha='a'.repeat(64),href='/api/hud/tools/recovered-file/'+id+'/'+sha,preview=href.replace('/recovered-file/','/recovered-preview/');
+ const item={id,title:'Creative delivery status page',employee:'ROVOR Recovery',artifact_type:'recovered_html',bytes:6251,human_review:'not_recorded',finished_at:now-1,output_sha256:sha};
+ const data={source:'private_d1_artifact_index',query:'Creative delivery status page',observed_at:now,next:null,items:[item]};
+ const result=await privateReadTools.groundedFiles(data,{query:data.query,preview:true},now,()=>{throw Error('an HTML page should not be read into chat');});
+ assert.deepEqual(result.links.map(x=>x.href),[href,preview]);assert.match(result.text,/editable delivery page/);assert.doesNotMatch(result.text,/<html|<style|<!doctype/i);
+ const {artifactPage}=await import('../dashboard/command-center/native-v8-9/operator-workspace.mjs');assert.equal(artifactPage(data,data.query,now).files[0].previewHref,preview);
+ await assert.rejects(()=>privateReadTools.groundedFiles({...data,items:[{...item,bytes:22001}]},{query:data.query},now),/files_snapshot_invalid/);
+});
+
+test('owner workforce labels hide raw CSV rows and rank verified accepted deliverables before internal history',async()=>{
+ const {ownerJobTitle,ownerJobOrder,ownerJobState}=await import('../dashboard/command-center/native-v8-9/workforce-job-detail.mjs');
+ assert.equal(ownerJobTitle({title:'field,requirement,validation,result,reviewer row value'}),'Internal document check');
+ assert.equal(ownerJobTitle({title:'Create editable intake worksheet with rows: name, scope, deadline'}),'Create editable intake worksheet');
+ assert.equal(ownerJobTitle({title:'Create an animation handoff'}),'Create an animation handoff');
+ const rows=[{category:'result',saved:true,ownerTechnical:true,label:'Internal planning',at:3},{category:'result',saved:true,ownerTechnical:false,label:'Draft saved',at:2},{category:'result',saved:true,ownerTechnical:false,label:'Walter accepted',at:1}];
+ assert.deepEqual(rows.sort(ownerJobOrder).map(x=>x.label),['Walter accepted','Draft saved','Internal planning']);
+ assert.equal(ownerJobState('Rate limited · 2 recorded refusals'),'Waiting for free capacity');
+});
+
+
+test('autonomy live status never claims unconfirmed work and shows the real queued or running assignment',async()=>{
+ const {liveAutonomyReading}=await import('../dashboard/command-center/native-v8-9/chat-autonomy.mjs');
+ const now=Date.now(),data={source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,enabled:true,admission:{source:'read_only_private_D1',observed_at:now,queued_jobs:0,running_or_uncertain:0},hosted_presence:{source:'authenticated_private_hosted_policy',contact_fresh:true,last_contact_at:now},items:[],objective_replenishment:{last_check:{observed_at:now,result_state:'already_attempted'}}};
+ assert.match(liveAutonomyReading(data,now).detail,/No new approved assignment is ready/);
+ assert.equal(liveAutonomyReading({...data,enabled:false},now).state,'paused');
+ assert.equal(liveAutonomyReading({...data,admission:{...data.admission,running_or_uncertain:1}},now).state,'attention');
+ const q={...data,admission:{...data.admission,queued_jobs:1},items:[{employee:'Gus',state:'queued',title:'Create editable client agreement'}]};
+ assert.equal(liveAutonomyReading(q,now).state,'queued');assert.match(liveAutonomyReading(q,now).detail,/Gus · client agreement/);
+ const a={...data,admission:{...data.admission,running_or_uncertain:1},items:[{employee:'Walter',state:'running',title:'Prepare operational change register'}]};
+ assert.equal(liveAutonomyReading(a,now).state,'running');assert.match(liveAutonomyReading(a,now).detail,/Walter · operational change register/);
+ const id='a'.repeat(32),sha='b'.repeat(64),job_id='gc-native-python-'+id;
+ const complete={...data,items:[{id:job_id,employee:'Saul',title:'Create actual editable original social study',state:'needs_review'}],objective_replenishment:{last_assignment:{job_id,state:'needs_review',queued_at:now-2000,positive_zero_cost_receipt:true,artifact_state:'complete',artifact_verified:true,artifact_review_state:'accepted',artifact_type:'svg',artifact_sha256:sha,artifact_bytes:872}}};
+ const pending={...complete,objective_replenishment:{last_assignment:{...complete.objective_replenishment.last_assignment,artifact_review_state:'pending'}}};
+ assert.equal(liveAutonomyReading(pending,now).state,'review');assert.equal(liveAutonomyReading(pending,now).result,undefined);
+ const rejected={...complete,objective_replenishment:{last_assignment:{...complete.objective_replenishment.last_assignment,artifact_review_state:'changes_requested'}}};
+ assert.equal(liveAutonomyReading(rejected,now).state,'attention');assert.equal(liveAutonomyReading(rejected,now).result,undefined);
+ const missingReview={...complete,objective_replenishment:{last_assignment:{...complete.objective_replenishment.last_assignment,artifact_review_state:undefined}}};
+ assert.equal(liveAutonomyReading(missingReview,now).state,'review');assert.equal(liveAutonomyReading(missingReview,now).result,undefined);
+ const correctedId='e'.repeat(32),correctedSha='d'.repeat(64),correctedResult={...complete,objective_replenishment:{last_assignment:{...complete.objective_replenishment.last_assignment,artifact_delivery_job_id:'gc-native-python-'+correctedId,artifact_sha256:correctedSha}}};
+ assert.equal(liveAutonomyReading(correctedResult,now).result.links[0].href,'/api/hud/tools/python-file/'+correctedId+'/'+correctedSha);
+ const file=liveAutonomyReading(complete,now);assert.equal(file.state,'complete');assert.match(file.detail,/Saul · original social study/);assert.equal(file.result.links[0].href,'/api/hud/tools/python-file/'+id+'/'+sha);
+ const rights={...complete,items:[],objective_replenishment:{last_assignment:{...complete.objective_replenishment.last_assignment,artifact_type:'csv',display_employee:'Walter',display_title:'Walter: Client asset release evidence register'}}};
+ const rightReading=liveAutonomyReading(rights,now);assert.equal(rightReading.result.offerMediaWorkbook,true);assert.equal(rightReading.result.title,'Walter · Client asset release evidence register');assert.equal(file.result.offerMediaWorkbook,undefined);
+ const truncated={...complete,items:[],objective_replenishment:{last_assignment:{...complete.objective_replenishment.last_assignment,display_employee:'Saul',display_title:'Create actual editable original social study'}}};assert.equal(liveAutonomyReading(truncated,now).result.links[0].href,file.result.links[0].href);
+ const old={...truncated,objective_replenishment:{last_assignment:{...truncated.objective_replenishment.last_assignment,queued_at:now-7200000}}};assert.equal(liveAutonomyReading(old,now).state,'complete');
+ const failed={...complete,objective_replenishment:{last_assignment:{...complete.objective_replenishment.last_assignment,artifact_state:'failed',artifact_verified:false}}};assert.equal(liveAutonomyReading(failed,now).state,'attention');assert.equal(liveAutonomyReading(failed,now).result,undefined);
+ const invalid={...complete,objective_replenishment:{last_assignment:{...complete.objective_replenishment.last_assignment,artifact_sha256:'not-verified'}}};assert.equal(liveAutonomyReading(invalid,now).result,undefined);
+ const recovery={verified:true,inference_used:false,id:'e'.repeat(32),title:'Website content preparation pack',artifact_type:'html',sha256:'f'.repeat(64),bytes:6390,saved_at:now-500};
+ const recovered={...data,objective_replenishment:{last_assignment:{job_id,state:'failed',queued_at:now-2000,positive_zero_cost_receipt:false,artifact_state:'failed',artifact_verified:false,recovery}}};
+ const ready=liveAutonomyReading(recovered,now);assert.equal(ready.state,'complete');assert.equal(ready.title,'Recovered file ready');assert.match(ready.detail,/Saved without another model request/);
+ assert.equal(ready.result.links[0].href,'/api/hud/tools/recovered-file/'+recovery.id+'/'+recovery.sha256);
+ assert.equal(ready.result.links[1].href,'/api/hud/tools/recovered-preview/'+recovery.id+'/'+recovery.sha256);
+ assert.equal(liveAutonomyReading({...recovered,admission:{...data.admission,queued_jobs:1}},now).result.key,ready.result.key,'keep latest file available while a distinct job is queued');
+ const next={...data,admission:{...data.admission,queued_jobs:1},objective_replenishment:{last_assignment:{job_id:'gc-native-python-'+'1'.repeat(32),state:'queued',queued_at:now-100},latest_recovery:{job_id,state:'failed',recovery}}};
+ const nextReading=liveAutonomyReading(next,now);assert.equal(nextReading.state,'queued');assert.equal(nextReading.result.key,ready.result.key,'a new objective preserves the separate latest recovered file');
+ for(const altered of [{verified:false},{inference_used:true},{sha256:'bogus'},{title:'a'.repeat(32)},{saved_at:now-86400001},{bytes:22001}]){
+  const bad={...recovered,objective_replenishment:{last_assignment:{...recovered.objective_replenishment.last_assignment,recovery:{...recovery,...altered}}}};
+  assert.equal(liveAutonomyReading(bad,now).result,undefined);
+ }
+ assert.equal(liveAutonomyReading({...data,admission:{...data.admission,observed_at:now-90001}},now),null);
+});
+
+test('verified saved SVG preview omits only well-formed XML comments without changing downloaded source',async()=>{
+ const {stripSavedSvgComments}=await import('../dashboard/command-center/native-v8-9/ask-context.mjs');
+ const xml='<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"><!-- original editorial study --><rect width="10" height="10"/></svg>';
+ assert.equal(stripSavedSvgComments(xml),xml.replace('<!-- original editorial study -->',''));
+ for(const unsafe of ['<!DOCTYPE svg>','<!--invalid--comment-->','<!--open'])assert.equal(stripSavedSvgComments(unsafe),unsafe);
+});
+
+test('execution stages advance only on confirmed workflow phases',async()=>{
+ const {ownerExecutionStages}=await import('../dashboard/command-center/native-v8-9/chat-autonomy.mjs');
+ const states=x=>ownerExecutionStages(x).map(s=>s.state);
+ assert.deepEqual(states('dispatching'),['active','waiting','waiting','waiting']);
+ assert.deepEqual(states('submitted'),['done','active','waiting','waiting']);
+ assert.deepEqual(states('running'),['done','done','active','waiting']);
+ assert.deepEqual(states('verifying'),['done','done','done','active']);
+ assert.deepEqual(states('complete'),['done','done','done','done']);
+ for(const phase of ['idle','failed','uncertain','expired'])assert.deepEqual(states(phase),[]);
+});
+
+test('ordinary team duty instructions never need a hosted model or ask the owner for jobs',async()=>{
+ const {delegatedAutonomyIntent}=await import('../dashboard/command-center/native-v8-9/ask-context.mjs');
+ for(const prompt of ['Everybody must be working','Everyone should stay busy','All employees need to work','All of them must be working at all times'])assert.equal(delegatedAutonomyIntent(prompt,[]),true,prompt);
+ for(const prompt of ['Everybody must stop working','Should everybody be working?','Everybody must be working on a specific website instead of this'])assert.equal(delegatedAutonomyIntent(prompt,[]),false,prompt);
+});
+
+
+test('autonomy card resumes on mobile visibility return instead of remaining on Checking work',async()=>{
+ const {mountAutonomyProgress}=await import('../dashboard/command-center/native-v8-9/chat-autonomy.mjs');
+ const node=(tag)=>({tag,textContent:'',style:{},dataset:{},children:[],append(...items){this.children.push(...items)},replaceChildren(...items){this.children=items},setAttribute(){}});
+ const doc=new EventTarget();doc.hidden=true;doc.defaultView=new EventTarget();doc.createElement=node;
+ const message={...node('message'),ownerDocument:doc,isConnected:true,querySelector:()=>null};
+ const log={lastElementChild:message};message.closest=()=>log;
+ let calls=0;const status={source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,enabled:false,admission:{source:'read_only_private_D1',observed_at:Date.now(),queued_jobs:0,running_or_uncertain:0},items:[]};
+ mountAutonomyProgress(message,async()=>{calls++;return {ok:true,json:async()=>status}});
+ assert.equal(calls,0);assert.equal(message.children.length,1);
+ doc.hidden=false;doc.dispatchEvent(new Event('visibilitychange'));
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(calls,1);assert.equal(message.children[0].dataset.state,'paused');
+ message.isConnected=false;doc.dispatchEvent(new Event('visibilitychange'));doc.defaultView.dispatchEvent(new Event('pageshow'));
+ assert.equal(calls,1);
+});
+
+
+test('more than sixteen drafts survive storage and a stale tab cannot erase unrelated drafts',()=>{
+ const rows=Array.from({length:42},(_,i)=>['12345678-1234-4234-8234-'+i.toString(16).padStart(12,'0'),'draft '+i]);
+ const values=new Map([[LOCAL_DRAFT_KEY,JSON.stringify(rows.slice(0,40))]]);
+ const storage={getItem:k=>values.get(k)||null,setItem:(k,v)=>values.set(k,v)},timers={setTimer:()=>1,clearTimer:()=>{}};
+ const a=createChatDraftStore(storage,timers),b=createChatDraftStore(storage,timers);
+ assert.equal(a.get(rows[39][0]),'draft 39');
+ a.stage(rows[40][0],rows[40][1],[rows[40][0]]);assert.equal(a.flush(),true);assert.equal(b.get(rows[40][0]),'draft 40','a previously open tab restores the latest stored draft');
+ b.stage(rows[41][0],rows[41][1],[rows[41][0]]);assert.equal(b.flush(),true);
+ const restored=createChatDraftStore(storage,timers);assert.equal(JSON.parse(values.get(LOCAL_DRAFT_KEY)).length,42);
+ for(const [id,msg] of rows)assert.equal(restored.get(id),msg);
+});
+
+
+test('asking Walter about 24-hour continuity reads actual private evidence, never guesses or delegates',async()=>{
+ for(const q of ['Has Walter been running 24/7?','Walter, are you running 24/7?','Show Walter uptime','How long has the workforce been running?'])assert.equal(groundedIntent(q)?.kind,'continuity',q);
+ assert.notEqual(groundedIntent('Make Walter run 24/7')?.kind,'continuity');
+ const now=Date.now(),calls=[],fixture={source:'private_worker_continuity',observed_at:now,tracked_ms:180000,observed_minutes:4,worker_online:true,largest_worker_gap_ms:60000,scheduler_checks:1,largest_scheduler_gap_ms:180000,verified_24h_contact:false,free_receipts:0,independent_approvals:0,independent_revisions:0,enabled:true,queued:0,running:0,uncertain:0,mac_required:false};
+ const read=await privateReadTools.readGroundedWorkspace({kind:'continuity'},async path=>{calls.push(path);return Response.json(fixture)},now);
+ assert.deepEqual(calls,['/api/hud/workforce/continuity']);assert.match(read.text,/not yet fully verified/);assert.match(read.text,/No independently approved work/);assert.match(read.text,/Mac is not required/);
+ const recent=await privateReadTools.readGroundedWorkspace({kind:'continuity'},async()=>Response.json({...fixture,independent_approvals:1,last_independent_approval_at:now-120000,free_receipts:2,last_free_receipt_at:now-120000}),now);
+ assert.match(recent.text,/Most recent independent approval: 2 min ago/);
+ const unreviewed=await privateReadTools.readGroundedWorkspace({kind:'continuity'},async()=>Response.json({...fixture,free_receipts:1,last_free_receipt_at:now-60000,uncertain:1}),now);
+ assert.match(unreviewed.text,/Most recent free model result: 1 min ago/);assert.match(unreviewed.text,/earlier assignment is still being reconciled/);
+ const invented=await privateReadTools.readGroundedWorkspace({kind:'continuity'},async()=>Response.json({...fixture,independent_approvals:1,last_independent_approval_at:now+1000}),now);
+ assert.doesNotMatch(invented.text,/Most recent independent approval/);
+ const gap=await privateReadTools.readGroundedWorkspace({kind:'continuity'},async()=>Response.json({...fixture,tracked_ms:600000,largest_worker_gap_ms:240000,largest_scheduler_gap_ms:300000}),now);assert.match(gap.text,/Worker contact gap: 4 min/);assert.doesNotMatch(gap.text,/Scheduler gap/);
+ const unavailable=await privateReadTools.readGroundedWorkspace({kind:'continuity'},async()=>Response.json({...fixture,source:'fake'}),now);assert.equal(unavailable.unavailable,true);
+});
+
+test('Ask ROVOR retrieves the actual consolidated client workbook without model inference',async()=>{
+ const now=Date.now(),id='1cefd927-4346-4b7e-8fe0-0c84b77a51a1',sha='a'.repeat(64);
+ for(const q of ['Show me the client media handoff workbook','Download the combined client media workbook','Walter, open the media handoff Excel workbook'])assert.deepEqual(groundedIntent(q),{kind:'files',mediaWorkbook:true},q);
+ assert.notEqual(groundedIntent('Create a client media workbook')?.mediaWorkbook,true);
+ const href='/api/hud/projects/client-media-workbook?id='+id+'&revision=3&sha256='+sha;
+ const fixture={source:'private_d1_project_library',observed_at:now,project:{id,revision:3,stage:'active'},media_workbook:{kind:'verified_client_media_workbook',project_id:id,revision:3,source_count:5,bytes:43429,sha256:sha,href}};
+ const calls=[],result=await privateReadTools.readGroundedWorkspace({kind:'files',mediaWorkbook:true},async path=>{calls.push(path);return Response.json(fixture);},now);
+ assert.deepEqual(calls,['/api/hud/projects?id='+id]);assert.equal(result.unavailable,false);assert.deepEqual(result.links,[{label:'Download client media handoff workbook',href}]);assert.match(result.text,/Actual client media and approvals remain unverified/);
+ for(const bad of [{...fixture,media_workbook:{...fixture.media_workbook,href:'https://example.invalid/'+sha}},{...fixture,media_workbook:{...fixture.media_workbook,source_count:4}},{...fixture,media_workbook:{...fixture.media_workbook,revision:2}},{...fixture,observed_at:now-300001}]){
+  const denied=await privateReadTools.readGroundedWorkspace({kind:'files',mediaWorkbook:true},async()=>Response.json(bad),now);assert.equal(denied.unavailable,true);assert.deepEqual(denied.links,[]);
+ }
+});
+
+test('a restored Walter reading keeps the original and refreshes exactly one authenticated observation',async()=>{
+ const now=Date.now(),calls=[],handlers=new Map();let pending=null,visible=true,stamp=now;
+ const fixture={source:'private_worker_continuity',observed_at:now,tracked_ms:6*3600000,observed_minutes:355,worker_online:true,largest_worker_gap_ms:92000,scheduler_checks:95,largest_scheduler_gap_ms:304000,verified_24h_contact:false,free_receipts:20,independent_approvals:6,independent_revisions:4,last_independent_approval_at:now-2400000,last_free_receipt_at:now-2400000,enabled:true,queued:0,running:0,uncertain:0,mac_required:false};
+ const doc={hidden:false,addEventListener:(key,fn)=>handlers.set(key,fn),removeEventListener:key=>handlers.delete(key),defaultView:{addEventListener(){},removeEventListener(){}},createElement:tag=>node(tag)};
+ function node(tag){return {tag,ownerDocument:doc,isConnected:true,style:{},children:[],attributes:{},_text:'',set textContent(v){this._text=String(v);this.children=[];},get textContent(){return this._text+this.children.map(n=>n.textContent).join(' ')},setAttribute(k,v){this.attributes[k]=v},append(...nodes){this.children.push(...nodes)},replaceChildren(...nodes){this._text='';this.children=nodes},insertBefore(n,old){this.children.splice(this.children.indexOf(old),0,n)},querySelector(sel){return this.children.find(n=>'.'+String(n.className).split(' ')[0]===sel)||null},addEventListener(k,fn){this[k]=fn}}}
+ const message=node('div'),stored=node('details');stored.textContent='The earlier answer said 15 minutes tracked.';stored.open=true;message.append(stored);
+ const fetcher=(path,opts)=>{calls.push([path,opts.method,opts.credentials,opts.cache]);return new Promise(resolve=>{pending=resolve;})};
+ const mounted=privateReadTools.mountContinuityStatus(message,stored,()=>visible,fetcher,()=>stamp);
+ assert.equal(calls.length,1);assert.deepEqual(calls[0],['/api/hud/workforce/continuity','GET','same-origin','no-store']);
+ assert.equal(message.children[1],stored);assert.equal(stored.open,false);assert.match(stored.textContent,/15 minutes/);
+ assert.equal(privateReadTools.mountContinuityStatus(message,stored,()=>visible,fetcher,()=>stamp),undefined);
+ await mounted.refresh();assert.equal(calls.length,1,'an outstanding request is never duplicated');
+ pending(Response.json(fixture));await new Promise(resolve=>setImmediate(resolve));
+ assert.match(mounted.card.textContent,/6 hr 0 min/);assert.match(mounted.card.textContent,/6 independent approvals/);assert.match(mounted.card.textContent,/No assignment is confirmed running/);assert.match(mounted.card.textContent,/Contact alone does not prove productive work/);
+ assert.match(mounted.card.textContent,/Checked .*no model call/);assert.doesNotMatch(mounted.card.textContent,/15 minutes/);assert.match(stored.textContent,/15 minutes/);
+ mounted.card['rovor-continuity-open']();assert.equal(calls.length,1,'recent evidence is not reread on immediate visibility changes');
+ const second=mounted.refresh();assert.equal(calls.length,2);pending(Response.json({...fixture,source:'untrusted'}));await second;
+ assert.match(mounted.card.textContent,/Current status could not be verified/);assert.doesNotMatch(mounted.card.textContent,/6 independent approvals/);assert.match(stored.textContent,/15 minutes/);
+ visible=false;await mounted.refresh();assert.equal(calls.length,2,'hidden chat makes no request');
+ message.isConnected=false;mounted.card['rovor-continuity-open']();assert.equal(calls.length,2);assert.equal(handlers.size,0,'no document listeners accumulate across restored threads');
+ assert.match(src,/latestContinuity=reviewHost\?history\.findLast/);
+ assert.match(src,/stored\.append\(el\('summary',\{textContent:'Earlier status reading'\}\),inner\)/);
 });

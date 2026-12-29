@@ -1,11 +1,14 @@
 // Fixed public terminal lane. Existing GitHub App scope and workflow, no
 // private task text, arbitrary commands, model calls, Mac or paid fallback.
 // Reservation is atomic and a lost dispatch receipt is never replayed.
+import {validTerminalProfile,profileSql,publicProfile,COMPOSITE_PROFILE,MOTION_PROFILE} from './blender-profiles.mjs';
 import {githubAppConfigured,mintGithubPublicTerminalToken,mintGithubTerminalReadToken} from './github-app.mjs';
 
 const REPO='TeamRovor/rovor-video-engine',API='https://api.github.com/repos/'+REPO;
 const WORKFLOW='.github/workflows/business-ops.yml',BOT='rovor-cloud-workforce[bot]';
-export const PUBLIC_TERMINAL_OPERATIONS=Object.freeze(['website_starter_kit','brand_asset_kit','brand_motion_clip','brand_raster_kit']);
+const BLENDER='blender_studio_scene';
+const maxArtifact=op=>op===BLENDER?2*1024*1024:1024*1024;
+export const PUBLIC_TERMINAL_OPERATIONS=Object.freeze(['website_starter_kit','brand_asset_kit','brand_motion_clip','brand_raster_kit','blender_studio_scene']);
 const ID=/^[a-f0-9]{32}$/,SHA=/^[a-f0-9]{40}$/,DIGEST=/^sha256:[a-f0-9]{64}$/;
 const DAY=86400000,READ_INTERVAL=10000,MAX_BYTES=1024*1024;
 const result=(status,body)=>({status,body}),fail=(status,error)=>result(status,{error});
@@ -23,8 +26,8 @@ const configured=env=>env?.ROVOR_GITHUB_PATCH_ENABLED==='true'&&githubAppConfigu
 const activeBusinessProjectSql=`EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at>?)
  AND EXISTS(SELECT 1 FROM hud_project_revisions p WHERE p.id='a8c81b20-2dd6-4cf6-a839-881339d22901'
  AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id) AND p.stage<>'closed')`;
-const brandCompleteSql="EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v3 WHERE operation='brand_asset_kit' AND state='complete' AND run_id>0 AND artifact_id>0 AND artifact_bytes>0 AND length(artifact_digest)=71)";
-const motionCompleteSql="EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v3 t JOIN hud_public_terminal_archives_v3 a ON a.task_id=t.id AND a.artifact_id=t.artifact_id AND a.sha256=substr(t.artifact_digest,8) AND a.bytes=t.artifact_bytes AND a.state='saved' WHERE t.operation='brand_motion_clip' AND t.state='complete' AND t.run_id>0 AND t.artifact_id>0 AND t.artifact_bytes>0 AND length(t.artifact_digest)=71)";
+const brandCompleteSql="EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v4 WHERE operation='brand_asset_kit' AND state='complete' AND run_id>0 AND artifact_id>0 AND artifact_bytes>0 AND length(artifact_digest)=71)";
+const motionCompleteSql="EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v4 t JOIN hud_public_terminal_archives_v4 a ON a.task_id=t.id AND a.artifact_id=t.artifact_id AND a.sha256=substr(t.artifact_digest,8) AND a.bytes=t.artifact_bytes AND a.state='saved' WHERE t.operation='brand_motion_clip' AND t.state='complete' AND t.run_id>0 AND t.artifact_id>0 AND t.artifact_bytes>0 AND length(t.artifact_digest)=71)";
 // The project already has independently reviewed website copy. Its next
 // missing tool deliverable is editable, offline client-site source, not another
 // written plan. Reuse the existing zero-inference terminal recipe; require
@@ -49,10 +52,33 @@ const businessRecipes=Object.freeze([
  {operation:'brand_motion_clip',ready:brandCompleteSql},
  {operation:'brand_raster_kit',ready:motionCompleteSql}
 ]);
+// An independently verified creative project gap: two genuinely generated
+// scene packages already exist. A third distinct editorial environment is
+// useful for future title cards and product work. This is a closed, one-time
+// deterministic build, not a repeating provider prompt.
+const creativeProjectId='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1';
+const creativeSaved=profile=>`EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v4 t
+ JOIN hud_public_terminal_archives_v4 a ON a.task_id=t.id AND a.artifact_id=t.artifact_id AND a.sha256=substr(t.artifact_digest,8) AND a.bytes=t.artifact_bytes AND a.state='saved'
+ JOIN hud_project_terminal_links_v4 l ON l.task_id=t.id AND l.sha256=a.sha256 AND l.project_id='${creativeProjectId}'
+ WHERE t.operation='blender_studio_scene' AND t.state='complete' AND t.run_id>0 AND t.artifact_id>0 AND t.artifact_bytes>10000
+ AND ${profileSql('t')}='${profile}')`;
+const creativeScopeSql=`EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at>?)
+ AND EXISTS(SELECT 1 FROM hud_project_revisions p WHERE p.id='${creativeProjectId}' AND p.stage='active' AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id))
+ AND ${creativeSaved('orbital')} AND ${creativeSaved('product_pedestal')}
+ AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain'))
+ AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_jobs WHERE state IN ('queued','running','uncertain'))
+ AND NOT EXISTS(SELECT 1 FROM hud_pending_typed_work WHERE state='waiting')
+ AND NOT EXISTS(SELECT 1 FROM hud_direct_source_requests WHERE state='waiting')`;
+const creativeMissingSql="NOT EXISTS(SELECT 1 FROM hud_blender_scene_profiles WHERE profile='editorial_tunnel')";
+const compositeScopeSql=creativeScopeSql+' AND '+creativeSaved('editorial_tunnel');
+const compositeMissingSql='NOT EXISTS(SELECT 1 FROM hud_blender_composite_profiles)';
+const motionScopeSql=compositeScopeSql+' AND '+creativeSaved(COMPOSITE_PROFILE);
+const motionMissingSql='NOT EXISTS(SELECT 1 FROM hud_blender_motion_profiles)';
+const creativeScope=async(db,now,composite=false,motion=false)=>!!await db.prepare('SELECT 1 WHERE '+(motion?motionScopeSql:composite?compositeScopeSql:creativeScopeSql)).bind(now).first();
 const predecessorSql=operation=>' AND '+(businessRecipes.find(r=>r.operation===operation)?.ready||'0');
 const activeBusinessProject=async(db,now,operation)=>!!await db.prepare('SELECT 1 WHERE '+activeBusinessProjectSql+predecessorSql(operation)).bind(now).first();
-const withArchive=`SELECT t.*,a.saved_at AS archive_saved_at,a.attempts AS archive_attempts,a.state AS archive_state,d.stage AS archive_stage FROM hud_public_terminal_tasks_v3 t
- LEFT JOIN hud_public_terminal_archives_v3 a ON a.task_id=t.id AND a.artifact_id=t.artifact_id AND a.sha256=substr(t.artifact_digest,8) AND a.bytes=t.artifact_bytes LEFT JOIN hud_public_terminal_archive_diagnostics_v3 d ON d.task_id=t.id`;
+const withArchive=`SELECT t.*,${profileSql('t')} AS scene_profile,a.saved_at AS archive_saved_at,a.attempts AS archive_attempts,a.state AS archive_state,d.stage AS archive_stage FROM hud_public_terminal_tasks_v4 t
+ LEFT JOIN hud_public_terminal_archives_v4 a ON a.task_id=t.id AND a.artifact_id=t.artifact_id AND a.sha256=substr(t.artifact_digest,8) AND a.bytes=t.artifact_bytes LEFT JOIN hud_public_terminal_archive_diagnostics_v4 d ON d.task_id=t.id`;
 const getRow=(db,id)=>db.prepare(withArchive+' WHERE t.id=?').bind(id).first();
 
 async function boundedJson(response,max=MAX_BYTES){
@@ -67,11 +93,12 @@ async function boundedJson(response,max=MAX_BYTES){
 const get=(token,path,send)=>send(API+path,{method:'GET',headers:headers(token),redirect:'manual',signal:AbortSignal.timeout(10000)}).then(boundedJson);
 function receipt(row,now){
  if(!row||!validId(row.id)||!validOperation(row.operation)||!validNow(row.created_at)||!validNow(row.updated_at))throw Error('terminal_invalid_receipt');
- const artifactValid=isPositive(row.artifact_id)&&isPositive(row.run_id)&&isPositive(row.artifact_bytes)&&row.artifact_bytes<=MAX_BYTES&&
+ const artifactValid=isPositive(row.artifact_id)&&isPositive(row.run_id)&&isPositive(row.artifact_bytes)&&row.artifact_bytes<=maxArtifact(row.operation)&&
   DIGEST.test(row.artifact_digest||'')&&SHA.test(row.commit_sha||'')&&validNow(row.artifact_expires_at);
- const archived=artifactValid&&validNow(row.archive_saved_at),state=row.state==='complete'?(artifactValid?(row.artifact_expires_at>now||archived?'complete':'expired'):'uncertain'):row.state;
+ const archived=artifactValid&&validNow(row.archive_saved_at);
+ const state=row.operation===BLENDER&&row.state==='complete'&&!archived?(row.archive_attempts>=3||row.artifact_expires_at<=now?'uncertain':'running'):row.state==='complete'?(artifactValid?(row.artifact_expires_at>now||archived?'complete':'expired'):'uncertain'):row.state;
  const body={source:'github_public_terminal',task_id:row.id,operation:row.operation,state,
-  created_at:row.created_at,updated_at:row.updated_at,inference_used:false,external_publication:false};
+  created_at:row.created_at,updated_at:row.updated_at,inference_used:false,external_publication:false,...(row.operation===BLENDER&&publicProfile(row.scene_profile)?{profile:row.scene_profile}:{})};
  if(row.run_id&&isPositive(row.run_id))body.run_url='https://github.com/'+REPO+'/actions/runs/'+row.run_id;
  if(SHA.test(row.commit_sha||''))body.source_commit=row.commit_sha;
  if(artifactValid){body.artifact_sha256=row.artifact_digest.slice(7);body.artifact_bytes=row.artifact_bytes;body.expires_at=row.artifact_expires_at;}
@@ -83,11 +110,11 @@ function receipt(row,now){
  if(typeof row.error_code==='string'&&/^terminal_[a-z0-9_]{1,80}$/.test(row.error_code))body.error_code=row.error_code;
  return body;
 }
-async function recent(db,operation,now){
- return db.prepare(withArchive+' WHERE t.operation=? AND t.created_at>=? ORDER BY t.created_at DESC LIMIT 1').bind(operation,now-DAY).first();
+async function recent(db,operation,now,profile='orbital'){
+ return db.prepare(withArchive+' WHERE t.operation=? AND '+profileSql('t')+'=? AND t.created_at>=? ORDER BY t.created_at DESC LIMIT 1').bind(operation,profile,now-DAY).first();
 }
 async function updateClaim(db,id,state,now,error=null){
- await db.prepare("UPDATE hud_public_terminal_tasks_v3 SET state=?,updated_at=?,error_code=? WHERE id=? AND state='dispatching'").bind(state,now,error,id).run();
+ await db.prepare("UPDATE hud_public_terminal_tasks_v4 SET state=?,updated_at=?,error_code=? WHERE id=? AND state='dispatching'").bind(state,now,error,id).run();
 }
 
 // Caller MUST apply the normal authenticated HUD write/origin policy. The
@@ -95,37 +122,49 @@ async function updateClaim(db,id,state,now,error=null){
 // The optional linked receipt is supplied only by the trusted employee
 // reconciler. Its exact job and immutable usage join are rechecked in the
 // reservation and before the public dispatch, never accepted from a browser.
-const linkedTerminalSql=`EXISTS(SELECT 1 FROM hud_native_terminal_requests n JOIN hud_cloud_workforce_jobs j ON j.id=n.job_id
+const linkedTerminalSql=`EXISTS(SELECT 1 FROM hud_native_terminal_requests_v2 n JOIN hud_cloud_workforce_jobs j ON j.id=n.job_id
  JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.actual_model=j.actual_model
  JOIN hud_hosted_workforce_claims c ON c.job_id=j.id AND c.provider=u.provider AND c.route=u.requested_model AND c.actual_model=u.actual_model
  JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at=n.series_approved_at
- WHERE n.id=? AND n.operation=? AND j.output_sha256=? AND n.expires_at>? AND z.expires_at>? AND j.state='needs_review' AND j.error_code='native_tool_call_recorded' AND j.human_review='not_recorded'
+ WHERE n.id=? AND n.operation=? AND ${profileSql('n')}=? AND j.output_sha256=? AND n.expires_at>? AND z.expires_at>? AND j.state='needs_review' AND j.error_code='native_tool_call_recorded' AND j.human_review='not_recorded'
  AND u.provider='groq' AND u.requested_model='groq/openai/gpt-oss-20b' AND u.actual_model='openai/gpt-oss-20b' AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0 AND u.recorded_at=j.finished_at AND c.authorized_at>0 AND c.authorized_at<=j.finished_at)`;
 export async function startPublicTerminalTask(env,body,now=Date.now(),send=fetch,autonomous=false,linked=null){
- if(autonomous&&!businessRecipes.some(r=>r.operation===body?.operation))return fail(400,'terminal_invalid_operation');
+ const composite=autonomous&&body?.operation===BLENDER&&body?.profile===COMPOSITE_PROFILE;
+ const motion=autonomous&&body?.operation===BLENDER&&body?.profile===MOTION_PROFILE;
+ const creative=motion||composite||autonomous&&body?.operation===BLENDER&&body?.profile==='editorial_tunnel';
+ if(autonomous&&!creative&&!businessRecipes.some(r=>r.operation===body?.operation))return fail(400,'terminal_invalid_operation');
  if(!validNow(now)||!body||typeof body!=='object'||Array.isArray(body)||
-   Object.keys(body).length!==1||!validOperation(body.operation))return fail(400,'terminal_invalid_operation');
+   !['operation','operation,profile'].includes(Object.keys(body).sort().join(','))||!validOperation(body.operation)||(!motion&&!composite&&!validTerminalProfile(body)))return fail(400,'terminal_invalid_operation');
  if(!configured(env))return fail(503,'terminal_github_not_configured');
- const db=env.DB,operation=body.operation,id=linked?.id??nonce();
+ const db=env.DB,operation=body.operation,id=linked?.id??nonce(),profile=body.profile||'orbital';
  if(linked&&(autonomous||!validId(id)||! /^[a-f0-9]{64}$/.test(linked.hash||'')))return fail(400,'terminal_invalid_operation');
- const linkArgs=linked?[id,operation,linked.hash,now,now]:[];
+ const linkArgs=linked?[id,operation,profile,linked.hash,now,now]:[];
  try{
   if(!await gate(db))return fail(409,'terminal_stopped');
-  const existing=linked?await getRow(db,id):await recent(db,operation,now);if(existing)return existing.operation===operation?result(200,receipt(existing,now)):fail(409,'terminal_invalid_operation');
+  const existing=linked?await getRow(db,id):await recent(db,operation,now,profile);if(existing)return existing.operation===operation&&existing.scene_profile===profile?result(200,receipt(existing,now)):fail(409,'terminal_invalid_operation');
   // Four fixed no-inference recipes, two regular attempts per rolling day
   // plus one explicitly requested, independently verified native employee
   // execution when regular capacity is spent. One in flight. Public-repo
   // proof, STOP and exact linked receipt remain mandatory.
-  const reservation=await db.prepare(`INSERT INTO hud_public_terminal_tasks_v3(id,operation,state,created_at,updated_at)
+  const reservationStatement=db.prepare(`INSERT INTO hud_public_terminal_tasks_v4(id,operation,state,created_at,updated_at)
    SELECT ?,?,'dispatching',?,? WHERE EXISTS(SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1)
-   AND NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v3 WHERE operation=? AND created_at>=?)
-   AND NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v3 WHERE state IN ('dispatching','submitted','running','uncertain') AND created_at>=?)
-   AND (SELECT COUNT(*) FROM hud_public_terminal_tasks_v3 WHERE created_at>=?)<${linked?3:2}
-   ${linked?" AND ((SELECT COUNT(*) FROM hud_public_terminal_tasks_v3 WHERE created_at>=?)<2 OR NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v3 t JOIN hud_native_terminal_requests n ON n.id=t.id WHERE t.created_at>=?)) AND "+linkedTerminalSql:''}
-   ${autonomous?' AND '+activeBusinessProjectSql+" AND NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v3 WHERE operation=?)"+predecessorSql(operation):''} RETURNING id`)
-   .bind(id,operation,now,now,operation,now-DAY,now-DAY,now-DAY,...(linked?[now-DAY,now-DAY]:[]),...linkArgs,...(autonomous?[now,operation]:[])).first();
-  if(reservation?.id!==id){
-   const same=linked?await getRow(db,id):await recent(db,operation,now);if(same)return same.operation===operation?result(200,receipt(same,now)):fail(409,'terminal_invalid_operation');
+   AND NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v4 t WHERE operation=? AND ${profileSql('t')}=? AND created_at>=?)
+   AND NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v4 WHERE state IN ('dispatching','submitted','running','uncertain') AND created_at>=?)
+   ${creative?'':`AND (SELECT COUNT(*) FROM hud_public_terminal_tasks_v4 WHERE created_at>=?)<${linked?3:2}`}
+   ${linked?" AND ((SELECT COUNT(*) FROM hud_public_terminal_tasks_v4 WHERE created_at>=?)<2 OR NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v4 t JOIN hud_native_terminal_requests_v2 n ON n.id=t.id WHERE t.created_at>=?)) AND "+linkedTerminalSql:''}
+   ${creative?' AND '+(motion?motionScopeSql+' AND '+motionMissingSql:composite?compositeScopeSql+' AND '+compositeMissingSql:creativeScopeSql+' AND '+creativeMissingSql):autonomous?' AND '+activeBusinessProjectSql+" AND NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v4 WHERE operation=?)"+predecessorSql(operation):''} RETURNING id`)
+   .bind(id,operation,now,now,operation,profile,now-DAY,now-DAY,...(creative?[]:[now-DAY]),...(linked?[now-DAY,now-DAY]:[]),...linkArgs,...(creative?[now]:autonomous?[now,operation]:[]));
+  let reserved;
+  if(publicProfile(profile)&&!linked){
+   const profileInsert=motion?db.prepare(`INSERT INTO hud_blender_motion_profiles(id)
+    SELECT ? WHERE changes()=1 AND EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v4 WHERE id=? AND state='dispatching')`).bind(id,id):composite?db.prepare(`INSERT INTO hud_blender_composite_profiles(id)
+    SELECT ? WHERE changes()=1 AND EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v4 WHERE id=? AND state='dispatching')`).bind(id,id):db.prepare(`INSERT INTO hud_blender_scene_profiles(id,profile)
+    SELECT ?,? WHERE changes()=1 AND EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v4 WHERE id=? AND state='dispatching')`).bind(id,profile,id);
+   const result=await db.batch([reservationStatement,profileInsert]);
+   reserved=result.every(x=>x.meta?.changes===1);
+  }else reserved=(await reservationStatement.first())?.id===id;
+  if(!reserved){
+   const same=linked?await getRow(db,id):await recent(db,operation,now,profile);if(same)return same.operation===operation&&same.scene_profile===profile?result(200,receipt(same,now)):fail(409,'terminal_invalid_operation');
    return fail(409,await gate(db)?'terminal_attempt_in_progress_or_cap':'terminal_stopped');
   }
  }catch{return fail(503,'terminal_ledger_unavailable');}
@@ -140,14 +179,14 @@ export async function startPublicTerminalTask(env,body,now=Date.now(),send=fetch
    await updateClaim(db,id,'failed',now,'terminal_repository_not_public_ready');
    return result(409,receipt(await getRow(db,id),now));
   }
-  if(!await gate(db)||autonomous&&!await activeBusinessProject(db,now,operation)||linked&&!await db.prepare('SELECT 1 WHERE '+linkedTerminalSql).bind(...linkArgs).first()){
+  if(!await gate(db)||creative&&!await creativeScope(db,now,composite,motion)||autonomous&&!creative&&!await activeBusinessProject(db,now,operation)||linked&&!await db.prepare('SELECT 1 WHERE '+linkedTerminalSql).bind(...linkArgs).first()){
    await updateClaim(db,id,'failed',now,'terminal_stopped_before_dispatch');
    return result(409,receipt(await getRow(db,id),now));
   }
   mayHaveDispatched=true;
   const response=await send(API+'/dispatches',{method:'POST',redirect:'manual',
    headers:{...headers(token),'Content-Type':'application/json'},signal:AbortSignal.timeout(10000),
-   body:JSON.stringify({event_type:'rovor-public-terminal-v1',client_payload:{operation,request_id:id}})});
+   body:JSON.stringify({event_type:'rovor-public-terminal-v1',client_payload:{operation,request_id:id,...(publicProfile(profile)?{profile}:{})}})});
   await response.body?.cancel();
   // HTTP 204 proves request acceptance, never execution or a completed asset.
   // Non-204 or network failure is nonreplayable, even with no run visible yet.
@@ -171,14 +210,14 @@ export function validTerminalRun(run,row){
 export function validTerminalArtifact(a,row,run,now){
  const expires=Date.parse(a?.expires_at);
  return !!a&&isPositive(a.id)&&a.name===artifactName(row.operation,row.id)&&a.expired===false&&
-  isPositive(a.size_in_bytes)&&a.size_in_bytes<=MAX_BYTES&&DIGEST.test(a.digest||'')&&
+  isPositive(a.size_in_bytes)&&a.size_in_bytes<=maxArtifact(row.operation)&&DIGEST.test(a.digest||'')&&
   Number.isSafeInteger(expires)&&expires>now&&expires<=now+8*DAY&&
   a.workflow_run?.id===run.id&&a.workflow_run?.head_branch==='main'&&a.workflow_run?.head_sha===run.head_sha;
 }
-const wait=(db,id,now,error)=>db.prepare(`UPDATE hud_public_terminal_tasks_v3 SET updated_at=?,error_code=?
+const wait=(db,id,now,error)=>db.prepare(`UPDATE hud_public_terminal_tasks_v4 SET updated_at=?,error_code=?
  WHERE id=? AND state IN ('dispatching','submitted','running','uncertain')`).bind(now,error,id).run();
 async function saveRun(db,row,run,now,state,error=null){
- await db.prepare(`UPDATE hud_public_terminal_tasks_v3 SET state=?,run_id=?,commit_sha=?,updated_at=?,error_code=?
+ await db.prepare(`UPDATE hud_public_terminal_tasks_v4 SET state=?,run_id=?,commit_sha=?,updated_at=?,error_code=?
  WHERE id=? AND state IN ('dispatching','submitted','running','uncertain') AND (run_id IS NULL OR run_id=?)`)
  .bind(state,run.id,run.head_sha,now,error,row.id,run.id).run();
 }
@@ -202,7 +241,7 @@ export async function readPublicTerminalTask(env,id,now=Date.now(),send=fetch){
   row=await getRow(db,id);if(!row)return fail(404,'terminal_task_not_found');
   if(!['dispatching','submitted','running','uncertain'].includes(row.state)||now-row.updated_at<READ_INTERVAL)return result(200,receipt(row,now));
   // Coalesce repeated browser reads; no overlapping provider or remote work.
-  const claim=await db.prepare(`UPDATE hud_public_terminal_tasks_v3 SET updated_at=? WHERE id=?
+  const claim=await db.prepare(`UPDATE hud_public_terminal_tasks_v4 SET updated_at=? WHERE id=?
    AND updated_at<=? AND state IN ('dispatching','submitted','running','uncertain') RETURNING *`).bind(now,id,now-READ_INTERVAL).first();
   if(!claim)return result(200,receipt(await getRow(db,id),now));
   row=claim;
@@ -224,7 +263,7 @@ export async function readPublicTerminalTask(env,id,now=Date.now(),send=fetch){
     await saveRun(db,row,run,now,'running','terminal_artifact_not_yet_verified');
    }else{
     const a=matching[0];
-    await db.prepare(`UPDATE hud_public_terminal_tasks_v3 SET state='complete',run_id=?,commit_sha=?,artifact_id=?,artifact_bytes=?,
+    await db.prepare(`UPDATE hud_public_terminal_tasks_v4 SET state='complete',run_id=?,commit_sha=?,artifact_id=?,artifact_bytes=?,
      artifact_digest=?,artifact_expires_at=?,updated_at=?,error_code=NULL WHERE id=? AND state IN ('dispatching','submitted','running','uncertain')
      AND (run_id IS NULL OR run_id=?)`).bind(run.id,run.head_sha,a.id,a.size_in_bytes,a.digest,Date.parse(a.expires_at),now,id,run.id).run();
    }
@@ -247,10 +286,18 @@ export async function listPublicTerminalTasks(env,now=Date.now()){
 export async function maintainPublicTerminalTasks(env,now=Date.now(),send=fetch){
  if(!validNow(now)||!configured(env))return;
  const db=env.DB;
- const pending=await db.prepare("SELECT id FROM hud_public_terminal_tasks_v3 WHERE state IN ('dispatching','submitted','running','uncertain') AND created_at>=? ORDER BY created_at LIMIT 1").bind(now-DAY).first();
+ const pending=await db.prepare("SELECT id FROM hud_public_terminal_tasks_v4 WHERE state IN ('dispatching','submitted','running','uncertain') AND created_at>=? ORDER BY created_at LIMIT 1").bind(now-DAY).first();
  if(pending){await readPublicTerminalTask(env,pending.id,now,send);return;}
  if(!await gate(db))return;
- const candidates=businessRecipes.map(r=>"WHEN ("+r.ready+") AND NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v3 WHERE operation='"+r.operation+"') THEN '"+r.operation+"'").join('\n');
+ const candidates=businessRecipes.map(r=>"WHEN ("+r.ready+") AND NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v4 WHERE operation='"+r.operation+"') THEN '"+r.operation+"'").join('\n');
  const next=await db.prepare("SELECT CASE "+candidates+" ELSE NULL END AS operation WHERE "+activeBusinessProjectSql).bind(now).first();
- if(next?.operation)await startPublicTerminalTask(env,{operation:next.operation},now,send,true);
+ if(next?.operation){await startPublicTerminalTask(env,{operation:next.operation},now,send,true);return;}
+ // Standard public runner and manifest-only data, no inference. Prior
+ // attempts are retained, including uncertain or failed ones; never replay.
+ const gap=await db.prepare('SELECT 1 WHERE '+creativeScopeSql+' AND '+creativeMissingSql).bind(now).first();
+ if(gap){await startPublicTerminalTask(env,{operation:BLENDER,profile:'editorial_tunnel'},now,send,true);return;}
+ const handoff=await db.prepare('SELECT 1 WHERE '+compositeScopeSql+' AND '+compositeMissingSql).bind(now).first();
+ if(handoff){await startPublicTerminalTask(env,{operation:BLENDER,profile:COMPOSITE_PROFILE},now,send,true);return;}
+ const motion=await db.prepare('SELECT 1 WHERE '+motionScopeSql+' AND '+motionMissingSql).bind(now).first();
+ if(motion)await startPublicTerminalTask(env,{operation:BLENDER,profile:MOTION_PROFILE},now,send,true);
 }
