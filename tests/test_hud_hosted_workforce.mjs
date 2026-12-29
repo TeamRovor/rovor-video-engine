@@ -1097,21 +1097,22 @@ test('Kilo uses one anonymous exact public objective route, never private chat o
  assert.equal((await claimObjective(f.env,{proofs:[proof]},NOW)).body.job,null,'nonpublic ordinary work cannot use Kilo');
  d.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed',finished_at=? WHERE id=?").run(NOW,ordinary);
  assert.equal((await maintainObjectiveWork(f.env,NOW,24,f.send)).queued,true);
- const c=(await claimObjective(f.env,{proofs:[proof]},NOW+20)).body.job;assert(c);assert.equal(c.route.provider,KILO_PROVIDER);
- const auth=await authorizeObjective(f.env,{job_id:c.id,lease_token:c.lease_token,proof},NOW+21);assert.equal(auth.body.authorized,true);
+ const claimAt=Math.max(NOW+20,d.prepare("SELECT MAX(created_at) AS at FROM hud_cloud_workforce_jobs WHERE id LIKE 'gc-objective-%'").get().at+1);
+ const c=(await claimObjective(f.env,{proofs:[proof]},claimAt)).body.job;assert(c);assert.equal(c.route.provider,KILO_PROVIDER);
+ const auth=await authorizeObjective(f.env,{job_id:c.id,lease_token:c.lease_token,proof},claimAt+1);assert.equal(auth.body.authorized,true);
  const providerReply={id:'kilo-upstream-receipt-1',model:KILO_MODEL,provider:'primeintellect',choices:[{finish_reason:'stop',message:{content:'Actual public FAQ draft.'}}],usage:{prompt_tokens:123,completion_tokens:47,cost:0}};
  const wrap=x=>({choices:[{message:{content:JSON.stringify(x)}}],usage:{prompt_tokens:1,completion_tokens:1}});
- assert.equal(await kiloCompletionReceipt(wrap({...providerReply,usage:{...providerReply.usage,cost:1}}),NOW+22),null);
- assert.equal(await kiloCompletionReceipt(wrap({...providerReply,model:'unrelated/paid'}),NOW+22),null);
- const result=await kiloCompletionReceipt(wrap(providerReply),NOW+22);assert.equal(result.tokens_input,123);assert.equal(result.tokens_output,47);assert.equal(result.cost_usd,0);
- const done=await finishObjective(f.env,{job_id:c.id,lease_token:c.lease_token,...result},NOW+23);assert.equal(done.body.accepted,true);
+ assert.equal(await kiloCompletionReceipt(wrap({...providerReply,usage:{...providerReply.usage,cost:1}}),claimAt+2),null);
+ assert.equal(await kiloCompletionReceipt(wrap({...providerReply,model:'unrelated/paid'}),claimAt+2),null);
+ const result=await kiloCompletionReceipt(wrap(providerReply),claimAt+2);assert.equal(result.tokens_input,123);assert.equal(result.tokens_output,47);assert.equal(result.cost_usd,0);
+ const done=await finishObjective(f.env,{job_id:c.id,lease_token:c.lease_token,...result},claimAt+3);assert.equal(done.body.accepted,true);
  assert.equal((await objectiveWorkStatus(f.DB)).last_assignment.positive_zero_cost_receipt,true);
  assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_hosted_kilo_receipts').get().n,1);
  const {hostedRouteAdmissionSummary}=await import('../integrations/hud-cloud/hosted-workforce.mjs');
- const summary=await hostedRouteAdmissionSummary(f.env,NOW+24);
+ const summary=await hostedRouteAdmissionSummary(f.env,claimAt+4);
  const row=summary.body.providers.find(r=>r.provider==='kilo');assert.equal(row.output_count_30d,1);assert.equal(row.workforce_only,true);
  const {hostedAdmissionEvidence,providerCards}=await import('../dashboard/command-center/native-v8-9/mission-atlas.mjs');
- const atlas=hostedAdmissionEvidence(summary.body,NOW+24);assert(atlas);assert.equal(providerCards(null,atlas,NOW+24).rows.find(r=>r.provider==='kilo').workforceOnly,true);
+ const atlas=hostedAdmissionEvidence(summary.body,claimAt+4);assert(atlas);assert.equal(providerCards(null,atlas,claimAt+4).rows.find(r=>r.provider==='kilo').workforceOnly,true);
 });
 
 test('Requesty exact singleton admission, public objective, STOP, explicit receipt and HUD readback',async()=>{
