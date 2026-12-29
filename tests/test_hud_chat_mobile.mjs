@@ -860,7 +860,11 @@ test('private workspace reads use only existing same-origin read routes, truthfu
  assert.equal(mike.links[0].href,'/api/hud/workforce/artifact/gc-test/'+'a'.repeat(64));
 
  assert.match(result.text,/2 queued, 1 running or uncertain\./);
- assert.match(result.brief,/1 assignment is running or awaiting confirmation; 2 waiting\./);assert.equal(result.brief.split('\n').length,3);assert(result.brief.length<result.text.length/2);assert.doesNotMatch(result.brief,/configured|enabled providers|ROVOR Workspace|Attempts in the rolling day/);
+ assert.match(result.brief,/1 assignment is running or awaiting confirmation; 2 waiting\./);
+ assert.equal(result.brief.split('\n').length,3);
+ assert.match(result.brief,/^Recorded work: Improve HUD source — Mike\. No verified file link/);
+ assert.match(result.brief,/Project: ROVOR Workspace — 2 of 5 milestones complete/);
+ assert(result.brief.length<result.text.length/2);assert.doesNotMatch(result.brief,/configured|enabled providers|selectable routes|Attempts in the rolling day/);
  assert.match(jane.brief,/No recent recorded assignment for Jane/);assert.doesNotMatch(jane.brief,/Mike|7 \/ 24/);
  const focused=await api.readGroundedWorkspace(groundedIntent('Is Groq available?'),fetcher,now,async()=>privateReadTools);
  assert.match(focused.brief,/Groq: 2 selectable routes/);assert.doesNotMatch(focused.brief,/Gemini|configured providers/);
@@ -873,6 +877,20 @@ test('private workspace reads use only existing same-origin read routes, truthfu
  const savedRow=fixtures['/api/hud/workforce/status'].items[0];savedRow.output_sha256='a'.repeat(64);savedRow.finished_at=now-1000;
  const linked=await api.readGroundedWorkspace({kind:'overview'},fetcher,now,async()=>privateReadTools);
  assert.equal(linked.links[0].href,'/api/hud/workforce/artifact/gc-test/'+'a'.repeat(64));
+ assert.match(linked.brief,/^Saved work still being checked: Improve HUD source — Mike\./);
+ assert.equal(linked.reference.job.id,'gc-test');
+ savedRow.human_review='passed';
+ const reviewed=await api.readGroundedWorkspace({kind:'overview'},fetcher,now,async()=>privateReadTools);
+ assert.match(reviewed.brief,/^Reviewed work you can open: Improve HUD source — Mike\./);
+ assert.equal(reviewed.reference.job.id,'gc-test');
+ assert.equal(reviewed.links[0].href,linked.links[0].href);
+ fixtures['/api/hud/workforce/status'].items.unshift({id:'gc-internal',employee:'Hank',title:'Investigate verified GitHub discovery run-52421073818',state:'needs_review',human_review:'not_recorded',output_sha256:'b'.repeat(64),finished_at:now});
+ const owner=await api.readGroundedWorkspace({kind:'overview'},fetcher,now,async()=>privateReadTools);
+ assert.match(owner.brief,/^Reviewed work you can open: Improve HUD source — Mike\./);
+ assert.doesNotMatch(owner.brief,/run-52421073818|selectable routes|internal checks/);
+ assert.equal(owner.reference.job.id,'gc-test');
+ assert.match(owner.text,/run-52421073818/);
+ fixtures['/api/hud/workforce/status'].items.shift();savedRow.human_review='not_recorded';
  savedRow.error_code='native_tool_call_recorded';assert.equal((await api.readGroundedWorkspace({kind:'overview'},fetcher,now,async()=>privateReadTools)).links.length,0);delete savedRow.error_code;delete savedRow.output_sha256;
  Object.assign(fixtures['/api/hud/workforce/status'].admission,{rolling_day_attempts:29,rolling_day_limit:48,background_attempt_limit:24,priority_reserve_active:true,priority_queued_jobs:0,earliest_background_slot_at:now+60000});
  const reserve=await api.readGroundedWorkspace({kind:'workforce'},fetcher,now,async()=>privateReadTools);

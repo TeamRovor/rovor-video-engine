@@ -218,7 +218,19 @@ async function previousPrivateReply(previous,get,now){
     const result=ordered.filter(r=>r.state==='needs_review'&&eligible(r)&&!/^investigate verified github discovery run-/i.test(r.title)&&r.error_code!=='native_tool_call_recorded'&&/^[a-z0-9][a-z0-9-]{0,149}$/.test(r.id||'')&&/^[a-f0-9]{64}$/.test(r.output_sha256||'')).sort((a,b)=>Number(accepted(b))-Number(accepted(a))||(Number(b.finished_at)||0)-(Number(a.finished_at)||0))[0];
     const reference=workReference(picked&&brief.some(line=>line.includes(rowSummary(picked,true)))?picked:null,a.observed_at);
     if(reference.job){const index=brief.findIndex(line=>line.includes(rowSummary(picked,true)));brief[index]+=' '+describedTime(reference);}
-    return {text,brief:brief.join('\n'),reference,...(result?{links:[{label:ownerFileTitle(result),href:'/api/hud/workforce/artifact/'+result.id+'/'+result.output_sha256}]}:{})};
+    // A normal owner overview is a useful-work briefing, not a system ledger.
+    // The exact ledger and capacity readings still appear in Details and explicit questions.
+    const ordinaryOverview=intent.kind==='overview'&&intent.decisions!==true;
+    const ownerRecord=result||latest||null;
+    const ownerLead=result?
+      (accepted(result)?'Reviewed work you can open: ':'Saved work still being checked: ')+ownerFileTitle(result)+' — '+groundedText(result.employee)+'.':
+      latest?'Recorded work: '+ownerWorkTitle(latest)+' — '+groundedText(latest.employee)+'. No verified file link in this reading.':
+      'No verified saved deliverable was returned in this reading.';
+    const ownerState=(!data.enabled?'Workforce is paused. ':!online?'Workforce connection could not be confirmed. ':'')+queueBrief+
+      (routineFull&&data.enabled&&online?' Background work is waiting for its next available slot.':'');
+    const ownerBrief=ordinaryOverview?[ownerLead,ownerState].join('\n'):null;
+    const ownerReference=ordinaryOverview?workReference(ownerRecord,a.observed_at):reference;
+    return {text,brief:brief.join('\n'),reference:ownerReference,...(ownerBrief?{ownerBrief}:{}),...(result?{links:[{label:ownerFileTitle(result),href:'/api/hud/workforce/artifact/'+result.id+'/'+result.output_sha256}]}:{})};
   }
   export function groundedProjects(data,now,view=false){
     if(data?.source!=='private_d1_project_library'||!groundedRecent(data.observed_at,now)||!Array.isArray(data.items))throw Error('projects_snapshot_unavailable');
@@ -244,7 +256,10 @@ async function previousPrivateReply(previous,get,now){
     const focusLine=focus?(focus.priority==='high'?'High priority':'Open project')+' · '+groundedText(focus.title,70)+
      (focus.stage==='review'?' awaits feedback':focus.stage==='quality'?' is in quality checks':'')+
      (done!==null&&total>0&&done<=total?' · '+done+'/'+total+' milestones complete':'')+'.':null;
-    return {text,brief,focusLine};
+    const ownerProject=focus||rows[0],ownerDone=groundedCount(ownerProject.milestones_done),ownerTotal=groundedCount(ownerProject.milestones_total);
+    const ownerFocus=(focus&&focus.priority==='high'?'Priority project: ':'Project: ')+ownerFacingTitle(ownerProject.title,'Saved project')+
+      (ownerDone!==null&&ownerTotal>0&&ownerDone<=ownerTotal?' — '+ownerDone+' of '+ownerTotal+' milestones complete':'')+'.';
+    return {text,brief,focusLine,ownerFocus};
   }
 export function groundedGithub(data,now=Date.now()){
     const snap=data?.snapshot,sha=/^[a-f0-9]{40}$/,ids=v=>Array.isArray(v)&&v.length<=8&&v.every(n=>Number.isSafeInteger(n)&&n>0)&&new Set(v).size===v.length;
@@ -690,9 +705,9 @@ export async function readGroundedWorkspace(intent,fetcher=fetch,now=null,provid
     if(intent.kind==='files'&&intent.handoff===true)return results[0];
     const text=results.map(r=>r.text).join('\n\n');
     const project=overview?results[1]:null;
-    const brief=overview?
-      [results[0].brief||results[0].text,project.focusLine||(decisions||project.unavailable?project.brief||project.text:null),
-       decisions?null:results[2].brief||results[2].text].filter(Boolean).join('\n'):
+    const brief=overview&&!decisions?
+      [results[0].ownerBrief||results[0].brief||results[0].text,project.ownerFocus||(project.unavailable?project.text:null)].filter(Boolean).join('\n'):
+      overview?[results[0].brief||results[0].text,project.focusLine||project.brief||project.text].filter(Boolean).join('\n'):
       results.map(r=>r.brief||r.text).join('\n');
     if(project?.focusLine)project.links=[{label:'Projects',href:'/#workspace=projects'}];
     return {text,...(brief!==text?{brief}:{}),...(results[0].reference?{reference:results[0].reference}:{}),links:results.flatMap(r=>r.links||[]),
