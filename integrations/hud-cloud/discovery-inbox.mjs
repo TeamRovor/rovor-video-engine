@@ -3,6 +3,9 @@
 // a provider call, a GitHub write, self-approval or a main deployment.
 import {validateIdea} from './idea-inbox.mjs';
 export const DAILY_AUTOMATED_LIMIT=6;
+export const HOSTED_PENDING_DISCOVERY_LIMIT=6;
+const FRESH=36*3600000;
+const freshUnattempted=`d.created_at BETWEEN ? AND ? AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j WHERE j.task_id='cloud-discovery-'||d.discovery_key)`;
 const DAY=86400000;
 const KEY=/^(run|issue|pr)-[1-9][0-9]{0,11}$/;
 const denied=(status,error)=>({status,body:{error}});
@@ -15,7 +18,7 @@ export function validateDiscovery(value){
      !text.startsWith('[ROVOR-DISCOVERY:'+key+'] '))return null;
   return {key,priority,text};
 }
-export async function submitDiscovery(db,request,now=Date.now(),uuid=()=>crypto.randomUUID()){
+export async function submitDiscovery(db,request,now=Date.now(),uuid=()=>crypto.randomUUID(),hostedPending=false){
   const value=validateDiscovery(request);
   if(!value||!Number.isSafeInteger(now)||now<1)return denied(400,'invalid_discovery');
   const id=uuid();
@@ -23,21 +26,23 @@ export async function submitDiscovery(db,request,now=Date.now(),uuid=()=>crypto.
     return denied(503,'discovery_store_unavailable');
   const day=Math.floor(now/DAY);
   try{
-    // One atomic D1 statement enforces both the stable unique source key
-    // and the global six-per-UTC-day limit across concurrent GitHub runners.
-    // A separate daily counter could be consumed without a saved idea.
+    // Native hosted discovery bounds only the currently unattempted queue;
+    // completed/attempted historical evidence cannot exhaust the UTC day.
+    // Legacy external writers retain their existing daily intake limit.
+    const pending=hostedPending===true,cap=pending?HOSTED_PENDING_DISCOVERY_LIMIT:DAILY_AUTOMATED_LIMIT;
+    const gate=pending?freshUnattempted:'d.day_id=?',args=pending?[now-FRESH,now]:[day];
     const inserted=await db.prepare(`INSERT INTO hud_auto_discovery_inbox
       (id,discovery_key,day_id,created_at,content,priority,state)
       SELECT ?,?,?,?,?,?,'pending_review'
-      WHERE (SELECT COUNT(*) FROM hud_auto_discovery_inbox WHERE day_id=?)<?
+      WHERE (SELECT COUNT(*) FROM hud_auto_discovery_inbox d WHERE ${gate})<?
       ON CONFLICT(discovery_key) DO NOTHING RETURNING id`)
-      .bind(id,value.key,day,now,value.text,value.priority,day,DAILY_AUTOMATED_LIMIT).first();
+      .bind(id,value.key,day,now,value.text,value.priority,...args,cap).first();
     if(!inserted){
       const duplicate=await db.prepare(`SELECT id FROM hud_auto_discovery_inbox
         WHERE discovery_key=?`).bind(value.key).first();
       if(duplicate)return {status:409,body:{state:'already_recorded',queued:false,
         model_call_started:false,owner_review_required:true}};
-      return denied(429,'daily_discovery_budget_reached');
+      return denied(429,pending?'hosted_discovery_queue_full':'daily_discovery_budget_reached');
     }
     return {status:202,body:{id,state:'pending_review',queued:true,
       source:'autonomous_discovery',model_call_started:false,
@@ -49,12 +54,13 @@ export async function discoveryStatus(db,now=Date.now()){
     const day=Math.floor(now/DAY);
     const count=await db.prepare(`SELECT COUNT(*) AS n FROM hud_auto_discovery_inbox
       WHERE day_id=?`).bind(day).first();
+    const fresh=await db.prepare(`SELECT COUNT(*) AS n FROM hud_auto_discovery_inbox d WHERE ${freshUnattempted}`).bind(now-FRESH,now).first();
     const recent=await db.prepare(`SELECT discovery_key FROM hud_auto_discovery_inbox
       ORDER BY created_at DESC LIMIT 500`).bind().all();
-    if(!Number.isSafeInteger(count?.n)||count.n<0)return denied(503,'discovery_store_unavailable');
+    if(!Number.isSafeInteger(count?.n)||count.n<0||!Number.isSafeInteger(fresh?.n)||fresh.n<0)return denied(503,'discovery_store_unavailable');
     return {status:200,body:{source:'private_rovor_discovery',
       execution_authorized:false,mac_required:false,submitted_today:count.n,
-      daily_limit:DAILY_AUTOMATED_LIMIT,
+      daily_limit:DAILY_AUTOMATED_LIMIT,fresh_unattempted:fresh.n,hosted_pending_limit:HOSTED_PENDING_DISCOVERY_LIMIT,
       recent_keys:(recent.results||[]).map(x=>x.discovery_key).filter(x=>KEY.test(x)).slice(0,500)}};
   }catch{return denied(503,'discovery_store_unavailable');}
 }
