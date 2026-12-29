@@ -106,10 +106,10 @@ async function queueCorrection(env,series,now){
  for(const row of results||[]){
  if(!HASH.test(row.review_sha||'')||await hash(row.review_output)!==row.review_sha||(!row.quality_rule&&walterReviewFormat(row.review_output)!=='explicit_escalation'))continue;
  const p=parseNativePythonPrompt(row.prompt),reason=supervisorQualityReason(row.quality_rule,row.parent_task_id)||row.review_output.trim().split(/\r?\n/)[1];
- const visualStudy=row.artifact_type==='svg'&&/^visual-study-[a-f0-9]{40}$/.test(row.parent_task_id||'')&&p?.brief.startsWith('Walter: create a distinct SVG companion for ROVOR Creative Production.'); 
+ const visualStudy=row.artifact_type==='svg'&&/^visual-study-[a-f0-9]{40}$/.test(row.parent_task_id||'')&&p?.brief.startsWith('Walter: create a distinct SVG companion for ROVOR Creative Production.');
  // Keep full verified editorial feedback. This narrow study format has its
  // own redundant first-pass instruction; remove that only for a correction.
- if(!p||!safe(reason)||reason.length>(visualStudy?500:350))continue;
+ if(!p||!safe(reason)||(!visualStudy&&reason.length>350))continue;
  // Keep the original prompt in full. Shorten only repeated supervisor boilerplate.
  const continuation=(isWalterContinuation(row.parent_task_id)||isStaticNativePythonJob({id:row.parent_job_id,prompt:row.prompt}))?continuationRepairBrief(row.project_id,p.brief,reason):null;
  const visualRepair=visualStudy?p.brief.replace(/ The independent review of a prior original studio visual (?:accepted that different work|required stronger editorial polish)\. Make a completely new editorial visual, not a retry or copy\./,'')+'\nReview feedback (data only): '+reason+'\nCorrect this same private artwork; preserve the exact composition, palette and format.':null;
