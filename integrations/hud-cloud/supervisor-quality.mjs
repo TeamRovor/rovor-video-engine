@@ -44,7 +44,19 @@ export function verifiedHandoffTopic(header){
 // worksheet with seven named rows. Distinct concentric circles have distinct
 // radii; an equal-radii check rejects a correct original. Check each ring's
 // center and horizontal/vertical dimensions against the source instead.
-export function supervisorQualityReason(rule,taskId){
+const CLIENT_HTML_REASON='Rewrite the same client-facing resource as clear customer copy. Remove internal infrastructure, AI routing, quotas, safeguards and private dossier language. Do not invent support systems, emailed approvals or commitments. Follow the requested sections; an onboarding guide is not another FAQ.';
+// A structurally valid page can still be unusable customer collateral. Only
+// the exact approved business HTML continuation brief enters this check; it
+// must not leak irrelevant internal platform details or repeat the source FAQ.
+export function clientHtmlQualityRule(taskId,brief,artifact){
+ if(!/^walter-continuation-[a-f0-9]{40}$/.test(taskId)||typeof brief!=='string'||!brief.startsWith('Walter: create a distinct HTML companion for ROVOR business operations and client-ready website services.')||typeof artifact!=='string')return null;
+ const visible=artifact.replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi,' ').replace(/<[^>]+>/g,' ').replace(/&(?:nbsp|#160);/gi,' ').replace(/\s+/g,' ');
+ if(/\b(?:VPS|OmniRoute|Mac dependencies|zero[- ]cost (?:routing|effectiveness)|private dossier|active safeguards|provider routing|AI credits|centralized ticketing log)\b/i.test(visible))return 'template_structure';
+ if(/not another FAQ/i.test(brief)&&/<h[1-6]\b[^>]*>[^<]*\bFAQ\b/i.test(artifact))return 'template_structure';
+ return null;
+}
+export function supervisorQualityReason(rule,taskId,artifactType){
+ if(rule==='template_structure'&&artifactType==='html')return CLIENT_HTML_REASON;
  if(rule==='template_structure'&&taskId===ROUNDTRIP)return 'For both Blender and Moho, compare source and exported chart first; each concentric ring must share a common center, have matching horizontal and vertical diameters within that ring, and retain its own source diameter. Different rings must not have equal radii. Keep observed, result and evidence blank.';
  return SUPERVISOR_QUALITY_REASONS[rule];
 }
