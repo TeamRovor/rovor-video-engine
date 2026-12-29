@@ -370,12 +370,15 @@ export function projectProgress(data){
  if(progress!==undefined&&(!progress||progress.project_id!=='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1'||!data.items.some(x=>x.id===progress.project_id&&x.revision===progress.revision)||!Array.isArray(progress.actions)||progress.actions.length!==3||progress.actions.some(x=>!x||!keys.includes(x.action)||!['ready','queued','executing','blocked','verified','waiting_for_review'].includes(x.state))||new Set(progress.actions.map(x=>x.action)).size!==3))data={...data,creative_progress:undefined};
  const business=data.business_progress;
  if(business!==undefined&&(!business||business.project_id!=='a8c81b20-2dd6-4cf6-a839-881339d22901'||business.toolchain_verified!==true||!data.items.some(x=>x.id===business.project_id&&x.revision===business.revision&&x.stage==='active')||!Number.isSafeInteger(business.checked_at)||business.checked_at<1||business.checked_at>data.observed_at||data.observed_at-business.checked_at>900000))data={...data,business_progress:undefined};
+ const client=data.client_progress;
+ if(client!==undefined&&(!client||client.project_id!=='1cefd927-4346-4b7e-8fe0-0c84b77a51a1'||client.media_handoff_verified!==true||!data.items.some(x=>x.id===client.project_id&&x.revision===client.revision&&x.stage==='active')||!Number.isSafeInteger(client.checked_at)||client.checked_at<1||client.checked_at>data.observed_at||data.observed_at-client.checked_at>900000))data={...data,client_progress:undefined};
  return data;
 }
 export function projectListLabel(data,p){
  const progress=data.creative_progress?.project_id===p.id?data.creative_progress.actions:null;
  const ready=progress?.filter(x=>x.state==='verified').map(x=>({'creative-templates':'Planning files ready','creative-animation':'Animation handoff ready','creative-commercial':'Delivery checklist verified'})[x.action])||[];
  const core=data.business_progress?.project_id===p.id&&data.business_progress?.revision===p.revision&&data.business_progress.toolchain_verified===true;
- const state=ready.length?ready.join(' · '):core?'Core employee tools verified':p.milestones_total&&p.milestones_done===p.milestones_total?'Plan complete':p.milestones_done?'Milestones underway':'Work planned';
+ const handoff=data.client_progress?.project_id===p.id&&data.client_progress?.revision===p.revision&&data.client_progress.media_handoff_verified===true;
+ const state=ready.length?ready.join(' · '):core?'Core employee tools verified':handoff?'Media handoff files verified':p.milestones_total&&p.milestones_done===p.milestones_total?'Plan complete':p.milestones_done?'Milestones underway':'Work planned';
  return ({high:'High',normal:'Normal',low:'Low'})[p.priority]+' priority · '+state;
 }

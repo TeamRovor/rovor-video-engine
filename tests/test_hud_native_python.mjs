@@ -1548,3 +1548,67 @@ test('Walter independent ACCEPT cannot bypass the canonical media crosswalk qual
  const sc=s.db.prepare('SELECT * FROM hud_supervisor_corrections').get();
  assert(sc);assert.equal((await maintainSupervisorReviews(s.env,NOW+16)).state,'queue_busy');
 });
+
+test('client handoff checkpoint verifies two exact source files and independent crosswalk, not actual customer media',async()=>{
+ const {clientMediaHandoffEvidence,CLIENT_MEDIA_PROJECT:client}=await import('../integrations/hud-cloud/client-media-handoff-evidence.mjs');
+ const {reconcileProjectActions,readProjectActions}=await import('../integrations/hud-cloud/project-actions.mjs');
+ const {readProjects}=await import('../integrations/hud-cloud/project-library.mjs');
+ const {projectIndex}=await import('../dashboard/command-center/native-v8-9/operator-workspace.mjs');
+ const {projectListLabel}=await import('../dashboard/command-center/native-v8-9/project-terminal-files.mjs');
+ const {groundedProjects}=await import('../dashboard/command-center/native-v8-9/chat-private-read-tools.mjs');
+ const {recoveredTemplate}=await import('../integrations/hud-cloud/recovered-template-recipes.mjs');
+ const s=artifactObjectiveFixture(),manifest='rovor-video-asset-manifest-20261228',qc='rovor-video-export-qc-20261228',cross='rovor-client-media-handoff-crosswalk-20261229',p={id:client,revision:3,stage:'active'};
+ s.db.prepare("UPDATE hud_project_revisions SET stage='closed' WHERE id=?").run(PROJECT);
+ s.db.prepare("INSERT INTO hud_project_revisions(id,revision,request_id,title,objective,next_action,priority,stage,milestones,updated_at) VALUES(?,3,?,'Client Delivery Operations','Public-safe handoff','','high','active','[]',?)").run(client,client,NOW);
+ const reviewer={provider:'gemini',actual_model:'gemini-3.5-flash-lite',route:'gemini/gemini-3.5-flash-lite',connection_id:'gemini-test'};
+ s.db.prepare('UPDATE hud_hosted_chat_presence SET models=?').run(JSON.stringify([route.route,reviewer.route]));
+ const original=JSON.parse(readFileSync(new URL('../coordination/tasks.json',import.meta.url),'utf8')).tasks;
+ const routing={...s.routing.tasks[s.packet.id],project:'client_delivery'};
+ s.tasks.tasks=[manifest,qc,cross].map((id,i)=>({...s.packet,id,title:original.find(t=>t.id===id).title,priority:i+1,cloud_inference:{...s.packet.cloud_inference,prompt:original.find(t=>t.id===id).cloud_inference.prompt}}));
+ s.routing.tasks={[manifest]:routing,[qc]:routing,[cross]:{...routing,artifact_dependencies:[manifest,qc]}};
+ const rows=[
+  ['Source footage','Original footage','Check full playback and rights against approved brief','Source archive'],
+  ['Audio','Source voice or sound','Check clarity and rights against approved brief','Audio sources'],
+  ['Brand artwork','Approved visual assets','Check approved brand artwork and rights','Brand sources'],
+  ['Caption file','Caption text','Check spelling and synchronization against approved brief','Text track'],
+  ['Master video export','Completed master','Check agreed format and full playback','Master delivery'],
+  ['Social cut','Approved variation','Check approved variant and captions','Social delivery']
+ ];
+ const crossText='asset_role,required_input,verification_check,delivery_role,received_file,version,observed_result,evidence,status\r\n'+rows.map(r=>r.join(',')+',,,,,Pending\r\n').join('');
+ assert.equal((await clientMediaHandoffEvidence(s.env.DB,p,NOW)).state,'blocked');
+ let at=NOW,first,crossNative;
+ for(const [task,artifact] of [[manifest,recoveredTemplate(manifest).text],[qc,recoveredTemplate(qc).text],[cross,crossText]]){
+  assert.equal((await maintainObjectiveWork(s.env,at,24,s.send)).queued,true);
+  const n=s.db.prepare('SELECT n.* FROM hud_native_python_requests n JOIN hud_cloud_workforce_jobs j ON j.id=n.job_id WHERE j.task_id=?').get(task);assert(n);
+  if(task===manifest)first=n;if(task===cross)crossNative=n;
+  const modelToken='a'.repeat(64);
+  s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='running',started_at=? WHERE id=?").run(at+1,n.job_id);
+  s.db.prepare("INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)").run(n.job_id,H(modelToken),at+90000,route.route,route.provider,route.actual_model,route.connection_id,at+2);
+  const modelHeaders=new Headers(hdr);modelHeaders.set('X-OmniRoute-Request-Id','media-proof-'+task);
+  const modelReceipt=completionReceipt(native(),modelHeaders,route,{kind:'native_python',artifact_type:'csv'});
+  const done=await finishHosted(s.env,{job_id:n.job_id,lease_token:modelToken,...modelReceipt},at+3);
+  assert.equal(done.status,200,task+': '+JSON.stringify(done.body));
+  const lease=(await claimNativePython(s.env,{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE},at+6)).body.job;assert(lease);
+  const b=Buffer.from(artifact);
+  assert.equal((await finishNativePython(s.env,{job_id:lease.job_id,lease_token:lease.lease_token,result:{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,job_id:lease.job_id,code_sha256:lease.code_sha256,artifact_type:'csv',state:'complete',bytes:b.length,sha256:H(b),content_b64:b.toString('base64')}},at+7)).status,200);
+  at+=1000;
+ }
+ assert.equal((await clientMediaHandoffEvidence(s.env.DB,p,at)).state,'blocked','saved crosswalk alone is not independent acceptance');
+ assert.equal((await maintainSupervisorReviews(s.env,at+10)).state,'walter_review_queued');
+ const parent=crossNative.job_id,w=s.db.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE id=?').get('wr-'+parent),token='b'.repeat(64);assert(w);
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='running',started_at=? WHERE id=?").run(at+11,w.id);
+ s.db.prepare("INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)").run(w.id,H(token),at+90000,reviewer.route,reviewer.provider,reviewer.actual_model,reviewer.connection_id,at+12);
+ assert.equal((await finishHosted(s.env,{job_id:w.id,lease_token:token,state:'complete',output:'ACCEPT\nAll rows are actionable and no client evidence is invented.',provider:reviewer.provider,actual_model:reviewer.actual_model,requested_model:reviewer.route,tokens_input:20,tokens_output:10,cost_usd:0,request_id:'client-handoff-review-fixture'},at+13)).status,200);
+ const proof=await clientMediaHandoffEvidence(s.env.DB,p,at+14);assert.equal(proof.state,'verified');assert.equal(proof.sha,H(crossText));assert.match(proof.next,/Actual client media and approvals remain unverified/);
+ await reconcileProjectActions(s.env.DB,at+15,async()=>false);
+ const actions=await readProjectActions(s.env.DB,client,3);assert.equal(actions.find(x=>x.action==='media-handoff').state,'verified');
+ const list=(await readProjects(s.env.DB,new URLSearchParams(),at+15)).body;
+ assert.equal(list.client_progress.media_handoff_verified,true);
+ const index=projectIndex(list,at+15);assert.match(projectListLabel(index,index.items.find(x=>x.id===client)),/Media handoff files verified/);
+ assert.match(groundedProjects(list,at+15,true).ownerFocus,/Actual client media and approvals remain unverified/);
+ // Source bytes no longer match the immutable receipt: never claim readiness.
+ s.db.prepare("UPDATE hud_native_python_attempts SET content_b64='dGFtcGVyZWQ=' WHERE id=?").run(first.id);
+ assert.equal((await clientMediaHandoffEvidence(s.env.DB,p,at+16)).state,'blocked');
+ await reconcileProjectActions(s.env.DB,at+17,async()=>false);
+ assert.equal((await readProjects(s.env.DB,new URLSearchParams(),at+17)).body.client_progress,undefined);
+});

@@ -255,7 +255,8 @@ async function previousPrivateReply(previous,get,now){
     const creativeStates={verified:'ready',blocked:'needs internal work',executing:'in progress',queued:'waiting',ready:'waiting',waiting_for_review:'being checked'};
     const creativeVerified=p=>cp?.project_id==='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1'&&cp.project_id===p?.id&&cp.revision===p.revision&&Array.isArray(cp.actions)&&cp.actions.length===3&&creativeKeys.every(key=>cp.actions.filter(x=>x?.action===key&&Object.hasOwn(creativeStates,x.state)).length===1);
     const bp=data.business_progress,businessVerified=p=>bp?.project_id==='a8c81b20-2dd6-4cf6-a839-881339d22901'&&bp.project_id===p?.id&&bp.revision===p.revision&&p.stage==='active'&&bp.toolchain_verified===true&&Number.isSafeInteger(bp.checked_at)&&bp.checked_at>0&&bp.checked_at<=data.observed_at&&data.observed_at-bp.checked_at<=900000;
-    const checkpointText=p=>creativeVerified(p)?creativeKeys.map((key,i)=>['Planning files','Animation handoff','Delivery checklist'][i]+' — '+creativeStates[cp.actions.find(x=>x.action===key).state]).join('; '):businessVerified(p)?'Core employee tools verified':null;
+    const mp=data.client_progress,mediaVerified=p=>mp?.project_id==='1cefd927-4346-4b7e-8fe0-0c84b77a51a1'&&mp.project_id===p?.id&&mp.revision===p.revision&&p.stage==='active'&&mp.media_handoff_verified===true&&Number.isSafeInteger(mp.checked_at)&&mp.checked_at>0&&mp.checked_at<=data.observed_at&&data.observed_at-mp.checked_at<=900000;
+    const checkpointText=p=>creativeVerified(p)?creativeKeys.map((key,i)=>['Planning files','Animation handoff','Delivery checklist'][i]+' — '+creativeStates[cp.actions.find(x=>x.action===key).state]).join('; '):businessVerified(p)?'Core employee tools verified':mediaVerified(p)?'Media handoff files verified':null;
     const lines=[rows.length+' recorded project'+(rows.length===1?'':'s')+'.'];
     for(const p of rows.slice(0,6)){
       const done=groundedCount(p.milestones_done),total=groundedCount(p.milestones_total);
@@ -277,10 +278,10 @@ async function previousPrivateReply(previous,get,now){
      (focus.stage==='review'?' awaits feedback':focus.stage==='quality'?' is in quality checks':'')+
      (checkpointText(focus)?' · '+checkpointText(focus):done!==null&&total>0&&done<=total?' · '+done+'/'+total+' milestones complete':'')+'.':null;
     const ownerProject=focus||rows[0],ownerDone=groundedCount(ownerProject.milestones_done),ownerTotal=groundedCount(ownerProject.milestones_total);
-    const verifiedActions=creativeVerified(ownerProject),verifiedBusiness=businessVerified(ownerProject);
+    const verifiedActions=creativeVerified(ownerProject),verifiedBusiness=businessVerified(ownerProject),verifiedMedia=mediaVerified(ownerProject);
     const ownerFocus=(focus&&focus.priority==='high'?'Priority project: ':'Project: ')+ownerFacingTitle(ownerProject.title,'Saved project')+
-      (!verifiedActions&&!verifiedBusiness&&ownerDone!==null&&ownerTotal>0&&ownerDone<=ownerTotal?' — '+ownerDone+' of '+ownerTotal+' milestones complete':'')+'.'+
-      (verifiedActions?'\nProject checkpoints: '+checkpointText(ownerProject)+'.':verifiedBusiness?'\nCore employee tools verified: terminal build, public reference research, editable document and project link. Private app access remains separate.':'');
+      (!verifiedActions&&!verifiedBusiness&&!verifiedMedia&&ownerDone!==null&&ownerTotal>0&&ownerDone<=ownerTotal?' — '+ownerDone+' of '+ownerTotal+' milestones complete':'')+'.'+
+      (verifiedActions?'\nProject checkpoints: '+checkpointText(ownerProject)+'.':verifiedBusiness?'\nCore employee tools verified: terminal build, public reference research, editable document and project link. Private app access remains separate.':verifiedMedia?'\nMedia handoff files verified: manifest, export checklist and crosswalk. Actual client media and approvals remain unverified.':'');
     return {text,brief,focusLine,ownerFocus};
   }
 export function groundedGithub(data,now=Date.now()){
