@@ -8882,7 +8882,7 @@
       "id": "rovor-owner-focus-home-chat-20261228",
       "title": "Remove duplicated owner-facing chat panels and establish a focused Home hierarchy",
       "priority": 1,
-      "status": "active",
+      "status": "done",
       "owner": "Amar / ChatGPT owner focus 20261228",
       "branch": "fix/owner-focus-home-chat-20261228",
       "scopes": [
@@ -8890,10 +8890,36 @@
         "dashboard/command-center/tests/native-v8-9.test.cjs"
       ],
       "depends_on": [],
-      "updated_at": "2026-12-29T02:35:52.645Z",
-      "next_update": "After focused mobile/desktop visual-layout checks and protected release.",
-      "next_action": "Replace repeated home tile styles with primary and secondary action hierarchy, keep STOP and current metrics, remove duplicated saved-work/history lists from the empty chat landing (available from Files and conversation history), retain one keyboard-safe scroll surface.",
+      "updated_at": "2026-12-29T02:44:17.219Z",
+      "next_update": "Production release verified; signed-in iPhone visual acceptance pending.",
+      "next_action": "Continue user feedback-driven improvements; history and saved files remain accessible from dedicated surfaces.",
       "acceptance": "At 320/390/desktop an idle chat has a focused greeting, action palette and composer without duplicated file/history strips; true source controls and disclosures still work; Home keeps clear launch, Videos, results, projects and STOP; native HTML under 450 KB; protect live release.",
+      "evidence": [
+        {
+          "commit": "af22ea0e3ce240b87d1662ed1591ea6e37e4b05a",
+          "platform": "GitHub Actions Chromium phone, tablet and desktop / protected VPS",
+          "check": "Native presentation contract and private HUD release",
+          "result": "All three PR workflows passed, exact VPS release succeeded. Empty Ask has focused landing, duplicate file and history strips removed from default presentation, Home shortcuts have primary/secondary hierarchy and STOP is preserved. Signed-in iPhone acceptance remains unverified.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52434973484"
+        }
+      ]
+    },
+    {
+      "id": "rovor-owner-deliverable-first-answer-20261228",
+      "title": "Make everyday Ask ROVOR status responses deliverable-first and plain-language",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / ChatGPT owner answer 20261228",
+      "branch": "fix/owner-deliverable-first-answer-20261228",
+      "scopes": [
+        "dashboard/command-center/native-v8-9/chat-private-read-tools.mjs",
+        "tests/test_hud_chat_mobile.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-29T02:44:17.219Z",
+      "next_update": "After deterministic owner-question tests and protected release.",
+      "next_action": "For a normal overview prioritize exact saved result, then simple workload and priority project, keep technical provider/ledger information in Details; preserve exact references, actual file links, stale/unknown and STOP safeguards.",
+      "acceptance": "What do we got? leads with the exact useful saved result only if verified, distinguishes reviewed from awaiting review, no raw run/schema IDs or provider-count dump in the brief; explicit provider/workforce questions and full details remain intact; no inference or mutation.",
       "evidence": []
     }
   ]
