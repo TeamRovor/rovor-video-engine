@@ -361,10 +361,16 @@ export async function terminalPackageFile(db,id,sha){
   return new Response(verified.archive,{headers:h});
  }catch{return null;}
 }
-export async function terminalPreviewFile(db,id,sha,range=null){
+export async function terminalPreviewFile(db,id,sha,range=null,poster=false){
  try{
   const verified=await verifiedSavedTerminal(db,id,sha);if(!verified)return null;
   const {operation,inner}=verified;
+  if(poster){
+   if(range!==null)return null;
+   if(verified.profile===MOTION_PROFILE)return new Response(inner.get('rovor-product-motion-preview.png'),{headers:headers('image/png',sha)});
+   if(operation==='brand_motion_clip')return new Response(inner.get('preview.jpg'),{headers:headers('image/jpeg',sha)});
+   return null;
+  }
   if(operation==='brand_motion_clip'||verified.profile===MOTION_PROFILE){
    // A direct binary media document needs its own same-origin byte range
    // playback; no HTML, inline script or sandbox-opaque media origin.
