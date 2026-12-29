@@ -63,9 +63,11 @@ test('Pages upload and deployment use one artifact per workflow attempt',()=>{
 
 });
 
-test('owner landing prioritizes Ask and real work without repeating saved files and conversations',()=>{
+test('owner landing shows one conversation shortcut and hides it when typing',()=>{
  const shell=html.split('/* Conversation-first private shell */')[1].split('</style>')[0];
- assert.match(shell,/#rvc \.rvc-action-welcome :is\(\.ask-inbox,\.ask-resume\)\{display:none!important\}/);
+ assert.ok(shell.includes('.ask-inbox,.ask-resume>:nth-child(n+2)'));
+ assert.ok(shell.includes('[data-chat-keyboard=true] #rvc .ask-resume{display:none!important}'));
+ assert.ok(shell.includes('.ask-resume:not([hidden]) .ask-file:first-child'));
  assert.match(shell,/\.rw-command \.rw-quick:nth-child\(n\+4\)\{background:transparent!important;min-height:48px;flex-direction:row/);
  assert.match(shell,/\[data-chat-keyboard=true\] #rvc \.rvc-action-welcome :is\(\.ask-crown,\.ask-pills,\.ask-palette,\.rvc-welcome-shortcuts\)\{display:none!important\}/);
  assert.match(shell,/\.rvc-welcome-shortcuts summary\{min-height:44px/);
