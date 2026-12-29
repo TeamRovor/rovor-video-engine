@@ -1617,6 +1617,14 @@
         "github-write",
         "hosted-ci"
       ]
+    },
+    "ask-mobile-continuity-20261229": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci"
+      ]
     }
   }
 }
