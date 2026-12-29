@@ -1,3 +1,5 @@
+import {supervisorReviewProofSql,supervisorQualityFindingSql} from './supervisor-receipt-proof.mjs';
+export {supervisorReviewProofSql,supervisorQualityFindingSql} from './supervisor-receipt-proof.mjs';
 import {recoveredServiceReviewJobSql,recoveryReviewPromptAllowed,recoveryReviewScopeSql} from './recovered-service-review-policy.mjs';
 import {walterReviewFormat,walterReviewReason} from './walter-review-format.mjs';
 // Walter's private business review is not human approval or publication.
@@ -59,13 +61,6 @@ const liveAt=n=>Number.isSafeInteger(n)&&n>0?n:0;
 export const supervisorReviewJobSql=id=>`EXISTS(SELECT 1 FROM hud_supervisor_reviews sr WHERE sr.reviewer_id=${id})`;
 export const supervisorCorrectionJobSql=id=>`EXISTS(SELECT 1 FROM hud_supervisor_corrections sc WHERE sc.job_id=${id})`;
 export const supervisorManagedSql=id=>`EXISTS(SELECT 1 FROM hud_supervisor_reviews sr WHERE sr.parent_job_id=${id})`;
-export const supervisorReviewProofSql=r=>`EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs w
- JOIN hud_hosted_workforce_usage u ON u.job_id=w.id AND u.output_sha256=w.output_sha256 AND u.actual_model=w.actual_model AND u.recorded_at=w.finished_at AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0
- JOIN hud_hosted_workforce_claims c ON c.job_id=w.id AND c.provider=u.provider AND c.route=u.requested_model AND c.actual_model=u.actual_model AND c.authorized_at BETWEEN 1 AND u.recorded_at
- WHERE w.id=${r}.reviewer_id AND w.task_id=${r}.parent_job_id AND w.revision=${r}.parent_output_sha256
- AND w.employee='Walter' AND w.state='needs_review' AND w.error_code IN ('walter_accepted','walter_escalated') AND w.human_review<>'failed'
- AND u.provider<>${r}.parent_provider AND length(w.output_sha256)=64)`;
-export const supervisorQualityFindingSql=r=>`EXISTS(SELECT 1 FROM hud_supervisor_quality_findings q WHERE q.reviewer_id=${r}.reviewer_id AND q.artifact_sha256=${r}.artifact_sha256 AND q.rule IN ('manifest_unverified_fields','qc_unverified_specs','qc_recorded_decision','template_structure'))`;
 export const supervisorRequiresCorrectionSql=(r,w)=>`(${w}.error_code='walter_escalated' OR ${supervisorQualityFindingSql(r)})`;
 // Owner deliverables exclude only a proven decision on this exact original.
 // A prior rejected digest must not hide a different corrected artifact.
