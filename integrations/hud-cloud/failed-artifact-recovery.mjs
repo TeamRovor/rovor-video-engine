@@ -1,6 +1,7 @@
 import {CREATIVE_DELIVERY_HTML} from './creative-delivery-template.mjs';
 import {CLIENT_SCOPE_HTML} from './client-scope-template.mjs';
 import {QUOTE_FEEDBACK_HTML} from './quote-feedback-template.mjs';
+import {LAUNCH_DECISION_HTML} from './launch-decision-template.mjs';
 import {bootstrapMode} from './hosted-bootstrap.mjs';
 import {nativePythonPrompt} from './native-python-tools.mjs';
 // Fixed, public, already-approved creative objective. This does not retry
@@ -8,6 +9,7 @@ import {nativePythonPrompt} from './native-python-tools.mjs';
 const TASK='rovor-creative-campaign-brief-20261228',PROJECT='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1',VERSION='v1';
 const SCOPE_TASK='rovor-client-project-scope-agreement-20261229',CLIENT_PROJECT='1cefd927-4346-4b7e-8fe0-0c84b77a51a1';
 const QUOTE_TASK='rovor-quote-feedback-component-20261227',SYSTEM_PROJECT='a8c81b20-2dd6-4cf6-a839-881339d22901';
+const LAUNCH_TASK="rovor-launch-handoff-20261227",LAUNCH_PROMPT="Write two ready-to-edit plain-text emails for a service-business website project. First ask the client to review a preview and choose approve this version or hold for changes. Second acknowledge a hold, list the open items with owners and explain the retest step. Use placeholders for client, business, preview URL, version, fixes and contact. Match our launch sheet checks for phone layout, desktop navigation, contact action, test quote delivery and content rights. Give each a subject and a concise body under 130 words. Never imply a launch occurred. Draft only. No outreach, publishing, external actions, real client data, invented deadlines, prices or guarantees.";
 const QUOTE_PROMPT='Build actual complete standalone HTML/CSS/JS for a reusable responsive service-business quote-request feedback component. Include accessible status messages and four local demo state controls: validation error, confirmed delivery, confirmed failure, and unknown delivery; do not encourage duplicate submission after timeout. Use semantic HTML, clear mobile-first styling, focus-visible and aria-live. All controls are demonstrations only, with no fetch/network, real submission, data storage, client information, or invented prices or guarantees. Return complete HTML source under 1000 output tokens, not a plan, explanation or markdown. This is a private editable draft for owner review, not publication.';
 const SCOPE_PROMPT='Build a complete editable responsive standalone HTML working template for the scope agreement and delivery commitment after the separate quote workbook. Include blank client/project identifiers, objective, in-scope and out-of-scope deliverables, dependencies, delivery milestones, agreed revision/change-control process, client-provided assets and rights, acceptance criteria, and a clearly unapproved acceptance/sign-off section. Use accessible headings, editable placeholders, print-friendly layout and no sample clients, rates, dates, signatures, terms pretending to be legal advice, forms, scripts, external resources, publication or outreach. It is a blank working copy, not a signed agreement. Deliver a real usable HTML artifact.';
 const PAGE_TASK='rovor-creative-delivery-interface-20261228',PAGE_PROMPT="Create a standalone responsive HTML preview for communicating creative project delivery status. Include neutral editable sections for scope, assigned next milestones, deliverable files, feedback, and delivery readiness; use blank or Pending placeholders and restrained accessible layout. No fake customer, progress, links, forms, scripts, external resources, publication or actual source deployment. Produce actual HTML file, not code explanation.";
@@ -80,6 +82,7 @@ const acceptanceChecks=[
 ];
 export function failedArtifactRecipe(taskId){
  if(taskId===QUOTE_TASK)return {title:'Quote request feedback component',artifact_type:'html',text:QUOTE_FEEDBACK_HTML,recipe_version:VERSION};
+ if(taskId===LAUNCH_TASK)return {title:'Website launch decision emails',artifact_type:'html',text:LAUNCH_DECISION_HTML,recipe_version:VERSION};
  if(taskId===SCOPE_TASK)return {title:'Project scope and delivery worksheet',artifact_type:'html',text:CLIENT_SCOPE_HTML,recipe_version:VERSION};
  if(taskId===INSPECTION_TASK)return {title:'Creative delivery acceptance checklist',artifact_type:'csv',text:csv([['check_id','deliverable_type','check','expected_from_approved_brief','evidence','outcome','reviewer'],...acceptanceChecks.map(([type,check],i)=>['QC-'+String(i+1).padStart(2,'0'),type,check,'','','',''])]),recipe_version:VERSION};
  if(taskId===PAGE_TASK)return {title:'Creative delivery status page',artifact_type:'html',text:CREATIVE_DELIVERY_HTML,recipe_version:VERSION};
@@ -118,7 +121,7 @@ const candidateFor=(terminal=false,written=false)=>`SELECT oa.task_id,oa.task_re
 export async function maintainFailedArtifactRecovery(env,now=Date.now()){
  const db=env.DB,commit=env.ROVOR_HUD_RELEASE_SHA;
  if(!Number.isSafeInteger(now)||now<=0||!COMMIT.test(commit||'')||!await bootstrapMode(db))return {state:'unavailable',saved:false};
- for(const [task,artifactType,employee,prompt,project,terminal,written] of [[PAGE_TASK,'html','Mike',PAGE_PROMPT,PROJECT,false],[TASK,'csv','Saul',PROMPT,PROJECT,false],[INSPECTION_TASK,'csv','Hank',INSPECTION_PROMPT,PROJECT,false],[SCOPE_TASK,'html','Gus',SCOPE_PROMPT,CLIENT_PROJECT,true],[QUOTE_TASK,'html','Gus',QUOTE_PROMPT,SYSTEM_PROJECT,false,true]]){
+ for(const [task,artifactType,employee,prompt,project,terminal,written] of [[PAGE_TASK,'html','Mike',PAGE_PROMPT,PROJECT,false],[TASK,'csv','Saul',PROMPT,PROJECT,false],[INSPECTION_TASK,'csv','Hank',INSPECTION_PROMPT,PROJECT,false],[SCOPE_TASK,'html','Gus',SCOPE_PROMPT,CLIENT_PROJECT,true],[QUOTE_TASK,'html','Gus',QUOTE_PROMPT,SYSTEM_PROJECT,false,true],[LAUNCH_TASK,'html','Gus',LAUNCH_PROMPT,SYSTEM_PROJECT,false,true]]){
   const candidate=candidateFor(terminal,written);
   if(await db.prepare('SELECT 1 FROM hud_project_failed_artifact_recoveries WHERE task_id=? AND task_revision=\'v2\' AND project_id=?').bind(task,project).first())continue;
   const jobId=written?'gc-objective-'+(await hash(JSON.stringify([task,'v2']))).slice(0,40):'gc-native-python-'+(await hash(JSON.stringify([task,'v2',artifactType,project]))).slice(0,32);
@@ -143,5 +146,5 @@ export async function failedArtifactRecoveryFile(db,id,sha,preview=false){
 }
 export async function projectFailedArtifactRecoveries(db,project){
  const rows=(await db.prepare('SELECT id,title,sha256,bytes,saved_at,task_id,recipe_version,artifact_type FROM hud_project_failed_artifact_recoveries WHERE project_id=? ORDER BY saved_at DESC,id DESC LIMIT 8').bind(project).all()).results||[];
- return rows.filter(r=>[TASK,PAGE_TASK,INSPECTION_TASK,SCOPE_TASK,QUOTE_TASK].includes(r.task_id)&&r.recipe_version===VERSION&&r.artifact_type===failedArtifactRecipe(r.task_id).artifact_type&&ID.test(r.id||'')&&SHA.test(r.sha256||'')&&Number.isSafeInteger(r.bytes)&&r.bytes>0&&r.bytes<=22000&&r.title===failedArtifactRecipe(r.task_id).title).map(({artifact_type,...r})=>({...r,...(artifact_type==='html'?{artifact_type}:{}),href:'/api/hud/tools/recovered-file/'+r.id+'/'+r.sha256}));
+ return rows.filter(r=>[TASK,PAGE_TASK,INSPECTION_TASK,SCOPE_TASK,QUOTE_TASK,LAUNCH_TASK].includes(r.task_id)&&r.recipe_version===VERSION&&r.artifact_type===failedArtifactRecipe(r.task_id).artifact_type&&ID.test(r.id||'')&&SHA.test(r.sha256||'')&&Number.isSafeInteger(r.bytes)&&r.bytes>0&&r.bytes<=22000&&r.title===failedArtifactRecipe(r.task_id).title).map(({artifact_type,...r})=>({...r,...(artifact_type==='html'?{artifact_type}:{}),href:'/api/hud/tools/recovered-file/'+r.id+'/'+r.sha256}));
 }

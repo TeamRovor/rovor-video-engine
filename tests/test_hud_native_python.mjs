@@ -32,13 +32,13 @@ function fixture(){
  return {db,env:{DB}};
 }
 const body={artifact_type:'csv',brief:'Create a public ROVOR two-day content calendar.',employee:'Mike',confirm:'public_safe_python_v1',project:{id:PROJECT,revision:1}};
-async function actualModelReceipt(s,q,source=code,kind='csv'){
+async function actualModelReceipt(s,q,source=code,kind='csv',clock=NOW){
  const token='a'.repeat(64);
- s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='running',started_at=? WHERE id=?").run(NOW+1,q.job_id);
- s.db.prepare("INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)").run(q.job_id,H(token),NOW+90000,route.route,route.provider,route.actual_model,route.connection_id,NOW+2);
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='running',started_at=? WHERE id=?").run(clock+1,q.job_id);
+ s.db.prepare("INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)").run(q.job_id,H(token),clock+90000,route.route,route.provider,route.actual_model,route.connection_id,clock+2);
  const receipt=completionReceipt(native(source,kind),hdr,route,{kind:'native_python',artifact_type:kind});
  assert.equal(receipt.state,'complete');
- assert.equal((await finishHosted(s.env,{job_id:q.job_id,lease_token:token,...receipt},NOW+3)).status,200);
+ assert.equal((await finishHosted(s.env,{job_id:q.job_id,lease_token:token,...receipt},clock+3)).status,200);
  return receipt.output;
 }
 test('actual native code call transport, strict argument validation and no alternate route or cost',()=>{
@@ -1284,14 +1284,15 @@ test('terminally failed approved client scope worksheet automatically becomes a 
  s.db.prepare("INSERT INTO hud_project_revisions(id,revision,request_id,title,objective,next_action,priority,stage,milestones,updated_at) VALUES(?,1,?,'Client Delivery','Deliver scope worksheet','','high','active','[]',?)").run(project,project,NOW);
  assert.equal((await maintainObjectiveWork(s.env,NOW,24,s.send)).queued,true);
  const job=s.db.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE task_id=?').get(taskId),n=s.db.prepare('SELECT id FROM hud_native_python_requests WHERE job_id=?').get(job.id);assert(job&&n);
- await actualModelReceipt(s,{job_id:job.id},'print("<html><head><title>Invalid</title></head><body><script>bad</script></body></html>")','html');
+ const created=Math.max(NOW,job.created_at);
+ await actualModelReceipt(s,{job_id:job.id},'print("<html><head><title>Invalid</title></head><body><script>bad</script></body></html>")','html',created);
  const claim=s.db.prepare('SELECT expires_at FROM hud_hosted_workforce_claims WHERE job_id=?').get(job.id),at=claim.expires_at+1;
  s.db.prepare('UPDATE hud_hosted_worker_contact SET observed_at=? WHERE id=1').run(at);
  const {maintainFailedArtifactRecovery,failedArtifactRecipe,failedArtifactRecoveryFile,projectFailedArtifactRecoveries}=await import('../integrations/hud-cloud/failed-artifact-recovery.mjs');
  assert.equal((await maintainFailedArtifactRecovery(s.env,at)).saved,false,'model receipt alone is not terminal failure');
- s.db.prepare("INSERT INTO hud_native_python_attempts(id,code_sha256,lease_sha256,image,state,authorized_at,expires_at,finished_at,error_code) VALUES(?,?,?,?,'failed',?,?,?,'sandbox_artifact_invalid')").run(n.id,H('original'),H('lease1'),PYTHON_IMAGE,NOW+5,NOW+10000,NOW+10);
+ s.db.prepare("INSERT INTO hud_native_python_attempts(id,code_sha256,lease_sha256,image,state,authorized_at,expires_at,finished_at,error_code) VALUES(?,?,?,?,'failed',?,?,?,'sandbox_artifact_invalid')").run(n.id,H('original'),H('lease1'),PYTHON_IMAGE,created+5,created+10000,created+10);
  assert.equal((await maintainFailedArtifactRecovery(s.env,at)).saved,false,'first attempt remains recoverable');
- s.db.prepare("INSERT INTO hud_native_python_corrections(id,runner_id,prior_code_sha256,code_sha256,lease_sha256,image,state,authorized_at,expires_at,finished_at,error_code) VALUES(?,?,?,?,?,?,'failed',?,?,?,'sandbox_artifact_invalid')").run(n.id,'e'.repeat(32),H('original'),H('corrected'),H('lease2'),PYTHON_IMAGE,NOW+11,NOW+10000,NOW+15);
+ s.db.prepare("INSERT INTO hud_native_python_corrections(id,runner_id,prior_code_sha256,code_sha256,lease_sha256,image,state,authorized_at,expires_at,finished_at,error_code) VALUES(?,?,?,?,?,?,'failed',?,?,?,'sandbox_artifact_invalid')").run(n.id,'e'.repeat(32),H('original'),H('corrected'),H('lease2'),PYTHON_IMAGE,created+11,created+10000,created+15);
  s.db.prepare('UPDATE hud_cloud_workforce_control SET enabled=0 WHERE id=1').run();assert.equal((await maintainFailedArtifactRecovery(s.env,at)).saved,false);
  s.db.prepare('UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1').run();assert.equal((await maintainFailedArtifactRecovery(s.env,at)).saved,true);
  assert.equal((await maintainFailedArtifactRecovery(s.env,at+1)).saved,false,'immutable source cannot repeat');
@@ -1329,6 +1330,35 @@ test('Walter recovers exact failed quote feedback assignment as a working local 
  assert.equal(s.db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(job.id).state,'failed');
  const packet=await projectDeliveryPacket(s.env.DB,PROJECT,1,at+6,false,true);assert.equal(packet.status,200);
  assert.equal(verifyProjectPacket(Buffer.from(await packet.arrayBuffer()),{project:{id:PROJECT,revision:1},assignments:[],python_files:[],recovered_files:rows}).recovered_files,1);
+});
+
+test('Walter saves the exact failed public launch-decision assignment as two editable message drafts',async()=>{
+ const s=artifactObjectiveFixture(),taskId='rovor-launch-handoff-20261227';
+ const task=JSON.parse(readFileSync(new URL('../coordination/tasks.json',import.meta.url),'utf8')).tasks.find(t=>t.id===taskId);
+ const routing=JSON.parse(readFileSync(new URL('../coordination/work-routing.json',import.meta.url),'utf8')).tasks[taskId];
+ s.tasks.tasks.splice(0,1,{...task,updated_at:new Date(NOW-10).toISOString()});s.routing.tasks[taskId]=routing;
+ assert.equal((await maintainObjectiveWork(s.env,NOW,24,s.send)).queued,true);
+ const j=s.db.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE task_id=?').get(taskId),at=j.created_at+50;
+ const {maintainFailedArtifactRecovery,failedArtifactRecipe,failedArtifactRecoveryFile,projectFailedArtifactRecoveries}=await import('../integrations/hud-cloud/failed-artifact-recovery.mjs');
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed',error_code='invalid_receipt',finished_at=?,prompt=prompt||' changed' WHERE id=?").run(at,j.id);
+ assert.equal((await maintainFailedArtifactRecovery(s.env,at+1)).saved,false);
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET prompt=? WHERE id=?").run(j.prompt,j.id);
+ s.db.prepare("UPDATE hud_cloud_workforce_control SET enabled=0 WHERE id=1").run();
+ assert.equal((await maintainFailedArtifactRecovery(s.env,at+2)).saved,false);
+ s.db.prepare("UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1").run();
+ assert.equal((await maintainFailedArtifactRecovery(s.env,at+3)).saved,true);
+ assert.equal((await maintainFailedArtifactRecovery(s.env,at+4)).saved,false);
+ const rows=await projectFailedArtifactRecoveries(s.env.DB,PROJECT);assert.equal(rows.length,1);assert.equal(rows[0].title,'Website launch decision emails');
+ const preview=await failedArtifactRecoveryFile(s.env.DB,rows[0].id,rows[0].sha256,true),download=await failedArtifactRecoveryFile(s.env.DB,rows[0].id,rows[0].sha256,false);
+ assert.equal(preview.status,200);assert.equal(download.status,200);assert.match(download.headers.get('Content-Disposition'),/^attachment/);
+ const html=await preview.text();assert.equal(html,await download.text());assert.equal(H(html),rows[0].sha256);assert.equal(html,failedArtifactRecipe(taskId).text);
+ const messages=[...html.matchAll(/<div class="message">([\s\S]*?)<\/div>/g)];assert.equal(messages.length,2);
+ for(const m of messages){const body=m[1].replace(/<[^>]+>/g,' ').replace(/&amp;/g,'&');assert(body.trim().split(/\s+/).length<130);assert.match(body,/\[Client\]/);assert.match(body,/\[Contact\]/);}
+ for(const text of ['Approve this version','Hold for changes','Phone layout','desktop navigation','test quote delivery','content rights','[Owner]','not launch'])assert(html.includes(text),text);
+ assert.doesNotMatch(html,/<script|<form|<iframe|mailto:|https?:\/\//i);
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage').get().n,0);
+ assert.equal(s.db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(j.id).state,'failed');
+ const packet=await projectDeliveryPacket(s.env.DB,PROJECT,1,at+5,false,true);assert.equal(packet.status,200);assert.equal(verifyProjectPacket(Buffer.from(await packet.arrayBuffer()),{project:{id:PROJECT,revision:1},assignments:[],python_files:[],recovered_files:rows}).recovered_files,1);
 });
 
 test('creative worksheet conversion rejects malformed or unsafe CSV and uses a factual blank template',async()=>{
