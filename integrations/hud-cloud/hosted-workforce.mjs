@@ -13,7 +13,7 @@ import {normalizeHostedRateLimit} from './hosted-rate-limit.mjs';
 // Same private D1 workforce ledger; a separate transport, not a second queue.
 import {control,selectPreflightJob,activeDiscoverySeries,freshDiscovery,HOSTED_BACKGROUND_DAILY,HOSTED_PRIORITY_DAILY,hostedPriorityJobSql,hostedPriorityJob,initialBusinessProjectSql,clientOperationsDispatchSql} from './approved-workforce.mjs';
 import {prepareWalterReview,patchResolvedSql,RETIRED_MOBILE_MATRIX_OBJECTIVE} from './github-patch-gateway.mjs';
-import {groqConfigured,groqBinding,bootstrapPolicy,bootstrapMode,BOOTSTRAP_ROUTE} from './hosted-bootstrap.mjs';
+import {groqConfigured,groqBinding,groqExtraBindings,GROQ_EXTRA_ROUTES,bootstrapPolicy,bootstrapMode,BOOTSTRAP_ROUTE} from './hosted-bootstrap.mjs';
 import {CF_ROUTE,CF_EVIDENCE} from './hosted-cloudflare-proof.mjs';
 import {cloudflareAuthorizeSql,cloudflareAuthorizeArgs} from './hosted-cloudflare-bootstrap.mjs';
 import {BAZAAR_ROUTE,BAZAAR_PROVIDER} from './hosted-bazaarlink-proof.mjs';
@@ -97,7 +97,7 @@ export function routePolicies(env){
  const out=[],seen=new Set();
  for(const r of rows){
   // Exact Gemma models can only be admitted by the live project proof.
-  if(GEMINI_EXTRA_ROUTES.includes(r?.route))continue;
+  if(GEMINI_EXTRA_ROUTES.includes(r?.route)||GROQ_EXTRA_ROUTES.includes(r?.route))continue;
   if(!r||!MODEL.test(r.route||'')||typeof r.provider!=='string'||!r.route.startsWith(r.provider+'/')||
     /(?:^|\/)auto(?:\/|$)/i.test(r.route)||!/^[A-Za-z0-9@][A-Za-z0-9._:/+@-]{0,199}$/.test(r.actual_model||'')||!CONNECTION.test(r.connection_id||'')||!TOKEN.test(r.connection_key_marker_sha256||'')||
     !PROVIDERS.has(r.provider)||[BAZAAR_PROVIDER,KILO_PROVIDER,REQUESTY_PROVIDER].includes(r.provider)||r.route!==r.provider+'/'+r.actual_model||(r.provider==='openrouter'&&!r.route.endsWith(':free'))||
@@ -127,7 +127,7 @@ async function effectivePolicies(env,now){
  const [dynamic,active]=await Promise.all([bootstrapPolicy(env.DB,now),bootstrapMode(env.DB)]);
  const other=routePolicies(env).filter(r=>!(active&&(r.route===BOOTSTRAP_ROUTE||r.route===CF_ROUTE||r.route===GEMINI_ROUTE))&&!dynamic.some(x=>x.route===r.route));
  const [groq,gemini,bazaar,gemma,kilo,requesty]=await Promise.all([active&&!other.some(r=>r.provider==='groq')?groqBinding(env):null,active?geminiBinding(env,now):null,active?bazaarPolicy(env,now):[],active?geminiExtraBindings(env,now):[],active?kiloPolicy(env,now):[],active?requestyPolicy(env,now):[]]);
- return [...(groq?[groq]:[]),...(gemini?[gemini]:[]),...gemma,...dynamic,...bazaar,...kilo,...requesty,...other];
+ return [...(groq?[groq,...groqExtraBindings(env,groq)]:[]),...(gemini?[gemini]:[]),...gemma,...dynamic,...bazaar,...kilo,...requesty,...other];
 }
 // Exact, already verified route capabilities match the native Smart selector.
 // Prefer the least recently authorized provider among equally capable routes.
@@ -135,6 +135,8 @@ async function effectivePolicies(env,now){
 // Local activity is not a provider quota or a new admission proof.
 const WORK_AFFINITY=Object.freeze({
  'groq/openai/gpt-oss-20b':{code:3,review:2,research:2,creative:2,plan:3},
+ 'groq/openai/gpt-oss-120b':{code:3,review:3,research:3,creative:3,plan:3},
+ 'groq/qwen/qwen3.8-27b':{code:3,review:3,research:3,creative:3,plan:3},
  [GEMINI_ROUTE]:{code:2,review:3,research:3,creative:2,plan:3},
  [CF_ROUTE]:{code:3,review:3,research:2,creative:2,plan:2},
  [BOOTSTRAP_ROUTE]:{code:1,review:2,research:2,creative:3,plan:2},

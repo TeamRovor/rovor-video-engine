@@ -64,6 +64,7 @@ export function buildHudSecretPayload(env) {
     if(payload.ROVOR_ARTWORK_ENABLED==='1')payload.ROVOR_ARTWORK_ACCOUNT_SHA256=createHash('sha256').update('rovor-cf-account-v1:'+env.CLOUDFLARE_ACCOUNT_ID.toLowerCase()).digest('hex');
     payload.ROVOR_HOSTED_GROQ_MODEL=env.ROVOR_HOSTED_WORKFORCE!=='0'&&/^gsk_[A-Za-z0-9]{24,128}$/.test(env.GROQ_HUD_API_KEY||'')
       ?'openai/gpt-oss-20b':'disabled';
+    payload.ROVOR_HOSTED_GROQ_EXTRA_MODELS=payload.ROVOR_HOSTED_GROQ_MODEL==='openai/gpt-oss-20b'?'1':'0';
   }
   // Independent reviewed hard-free account policies are held only in
   // protected production config, not a model catalog or checked-in route list.

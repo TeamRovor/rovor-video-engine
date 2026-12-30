@@ -179,6 +179,13 @@ export function validatedRequest(job){
 // output allowance reserves room for a final answer rather than returning
 // reasoning-only content; no model/connection/price authorization is changed.
 export function providerRequest(route,request,interactive=false,mode=undefined){
+ // Ordinary exact Groq siblings use their own model quotas but retain the
+ // same connection-level safety hold. No unbounded reasoning budget or
+ // provider tools; existing native tool contracts stay on GPT-OSS 20B.
+ if(route?.provider==='groq'&&['openai/gpt-oss-120b','qwen/qwen3.8-27b'].includes(route.actual_model)&&route.route==='groq/'+route.actual_model&&(!mode||mode.kind==='ordinary')){
+  return {...request,reasoning_effort:'low',max_tokens:Math.min(4096,Math.max(1024,request.max_tokens||1024))};
+ }
+
  // GPT-OSS 20B spent the entire default 1024 completion budget on hidden
  // reasoning during an actual short owner action request (finish_reason
  // length, no visible answer). Keep the exact zero-cost route and reserve
