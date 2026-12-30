@@ -504,6 +504,18 @@ test('exact Cloudflare Qwen text uses low reasoning without expanding its output
  const tool={...request,tools:[{type:'function'}]};assert.equal(providerRequest(route,tool,false),tool);
  const vision={...request,messages:[{role:'user',content:[{type:'text',text:'image'}]}]};assert.equal(providerRequest(route,vision,true),vision);
 });
+test('exact Groq production campaign requests use strict JSON shape without enabling tools or changing other providers',()=>{
+ const mode={kind:'native_python_text',artifact_type:'html',service_content:'website'};
+ const request={model:rule.route,stream:false,max_tokens:4096,messages:[{role:'system',content:'Return a JSON object.'},{role:'user',content:'Produce the approved public campaign copy.'}]};
+ for(const actual_model of ['openai/gpt-oss-20b','openai/gpt-oss-120b']){
+  const route={provider:'groq',route:'groq/'+actual_model,actual_model},input={...request,model:route.route};
+  const result=providerRequest(route,input,false,mode);
+  assert.deepEqual(result.response_format,{type:'json_schema',json_schema:{name:'rovor_campaign_copy',strict:true,schema:{type:'object',properties:{headline:{type:'string'},sections:{type:'array',items:{type:'string'}},next_action:{type:'string'}},required:['headline','sections','next_action'],additionalProperties:false}}});
+  assert.equal(result.model,input.model);assert.equal(result.max_tokens,input.max_tokens);assert.equal(result.messages,input.messages);
+  assert.equal(input.response_format,undefined);
+  for(const [r,q,i,m] of [[route,input,true,mode],[route,{...input,stream:true},false,mode],[route,{...input,tools:[{type:'function'}]},false,mode],[route,{...input,tool_choice:'auto'},false,mode],[route,{...input,model:'different'},false,mode],[route,input,false,{...mode,service_content:'unrecognized'}],[{...route,actual_model:'other'},input,false,mode],[{...route,provider:'other'},input,false,mode]])assert.equal(providerRequest(r,q,i,m).response_format,undefined);
+ }
+});
 test('only the exact admitted Cloudflare GLM route receives bounded low reasoning and answer allowance',()=>{
  const actual_model='@cf/zai-org/glm-4.7-flash',route={provider:'cloudflare-ai',route:'cloudflare-ai/'+actual_model,actual_model};
  const input={model:route.route,stream:false,max_tokens:1024,messages:[{role:'user',content:'Produce a real result.'}]};
