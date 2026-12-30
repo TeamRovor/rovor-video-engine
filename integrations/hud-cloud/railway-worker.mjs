@@ -32,7 +32,7 @@ import {OWNER_CHAT_PREFERENCE,actionGuidance,parseHostedAction,internalActionKin
 import {ROVOR_OPERATING_PROFILE,ROVOR_EMPLOYEE_ROLES,rovorEmployeeRole} from './model-operating-profile.mjs';
 import {readHostedRateLimit} from './hosted-rate-limit.mjs';
 import {employeeNativeRequest,nativeCodeReceiptEnvelope,NATIVE_CODE_FORMAT} from './native-code-tools.mjs';
-import {publicCampaignReviewId,workforcePromptAllowed} from './supervisor-policy.mjs';
+import {publicCampaignReviewId,workforcePromptAllowed,WALTER_REVIEW_PREFIX} from './supervisor-policy.mjs';
 const HUD='https://rovor-hud-telemetry.rovordigital.workers.dev';
 const OMNI='http://omniroute.railway.internal:20128';
 const PREFIX='/api/hud/workforce/hosted/';
@@ -243,7 +243,10 @@ export function providerRequest(route,request,interactive=false,mode=undefined){
   // completion room only for the exact static file contract; its literal
   // content bound, actual receipt, hard-free account and lease remain fixed.
   const staticFile=interactive===false&&mode?.kind==='native_python_text'&&['html','svg'].includes(mode.artifact_type)&&request.max_tokens===4096&&!request.tools;
-  return {...request,reasoning_effort:'low',max_tokens:staticFile?8192:4096};
+  // Actual long independent review exhausted 4096 reasoning tokens without a verdict.
+  // Reserve the existing bounded 8192 allowance for that exact plain-text contract.
+  const review=interactive===false&&mode===null&&request.model===route.route&&request.stream===false&&request.max_tokens===2048&&!request.tools&&!request.tool_choice&&Array.isArray(request.messages)&&request.messages.every(m=>typeof m?.content==='string')&&request.messages.at(-1)?.role==='user'&&request.messages.at(-1).content.startsWith(WALTER_REVIEW_PREFIX)&&request.messages.at(-1).content.length>4000;
+  return {...request,reasoning_effort:'low',max_tokens:staticFile||review?8192:4096};
  }
  return request;
 }

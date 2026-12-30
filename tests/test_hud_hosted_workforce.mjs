@@ -1,3 +1,4 @@
+import {WALTER_REVIEW_PREFIX} from '../integrations/hud-cloud/supervisor-policy.mjs';
 import './test_hud_hosted_requesty.mjs';
 import './test_hud_native_code_tools.mjs';
 import {preferPatchRoute,chooseHostedTaskRoute,verifiedReviewRouteEvidence,hostedProviderDispatches} from '../integrations/hud-cloud/hosted-workforce.mjs';
@@ -548,6 +549,10 @@ test('only the exact admitted Cloudflare GLM route receives bounded low reasonin
  assert.deepEqual(providerRequest(route,staticRequest,false,{kind:'native_python_text',artifact_type:'svg'}),{...staticRequest,reasoning_effort:'low',max_tokens:8192});
  assert.equal(providerRequest(route,staticRequest,false,{kind:'native_python_text',artifact_type:'csv'}).max_tokens,4096);
  assert.equal(providerRequest(route,staticRequest,true,{kind:'native_python_text',artifact_type:'svg'}).max_tokens,4096);
+ // Long canonical independent review, with all other paths retaining the existing bound.
+ const longReview={...input,max_tokens:2048,messages:[{role:'user',content:WALTER_REVIEW_PREFIX+'x'.repeat(4500)}]};
+ assert.deepEqual(providerRequest(route,longReview,false,null),{...longReview,reasoning_effort:'low',max_tokens:8192});
+ for(const [q,i,m] of [[longReview,true,null],[{...longReview,tools:[{type:'function'}]},false,null],[{...longReview,stream:true},false,null],[{...longReview,messages:[{role:'user',content:'x'.repeat(5000)}]},false,null],[{...longReview,messages:[{role:'user',content:WALTER_REVIEW_PREFIX+'short'}]},false,null],[longReview,false,{kind:'native_python'}]])assert.equal(providerRequest(route,q,i,m).max_tokens,4096);
  const or={provider:'openrouter',route:'openrouter/google/gemma-4-31b-it:free',actual_model:'google/gemma-4-31b-it:free'};
  const request={...staticRequest,model:or.route,provider:{allow_fallbacks:true,max_price:{prompt:1,completion:1}}};
  assert.deepEqual(providerRequest(or,request,false,{kind:'native_python_text',artifact_type:'html'}).provider,{only:['google-ai-studio'],allow_fallbacks:false,max_price:{prompt:0,completion:0}});
