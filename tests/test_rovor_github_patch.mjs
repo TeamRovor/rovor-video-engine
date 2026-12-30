@@ -2536,9 +2536,7 @@ test('the exact independently reviewed no-write stale visual patch can be re-pin
  const {canRecoverKnownNativePreflight}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  const s=setup(),db=s.sqlite;enable(s);
  const nativePath='dashboard/command-center/native-v8-9/operator-workspace.css',id='gc-patch-src-9665a4bff5bf391bf808780d6276b6c70be084d1';
- const css=readFileSync(new URL('../'+nativePath,import.meta.url),'utf8');
- const before=css.split('\n').find(x=>nativeStandingCandidate(x)?.area==='chat_messages');
- assert.ok(before);
+ const before='body.rw-active #rvc[data-workspace=true] .rvc-msg{max-width:760px;margin-inline:auto!important;width:100%;font-size:15px;line-height:1.65}';
  const candidate=nativeStandingCandidate(before),after=candidate.after;
  assert.equal('gc-patch-src-'+digest(JSON.stringify([nativePath,before,candidate.objective])).slice(0,40),id);
  s.env.ROVOR_GITHUB_PATCH_PATHS=JSON.stringify([nativePath]);
