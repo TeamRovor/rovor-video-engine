@@ -1328,6 +1328,16 @@ function continueBusinessAfterReceipt(env,defer){
   await maintainBusinessLanes(env,Date.now(),Date.now);
  })().catch(()=>console.warn('business_receipt_continuation_unconfirmed')));}catch{}
 }
+// A durably settled failure also advances the existing queue; waiting for the
+// periodic sweep after a rejected artifact leaves Walter idle for five minutes.
+// Uncertain receipts are not settled. Native correction demand and STOP remain
+// enforced by the same authoritative business and objective lanes.
+export function wakeBusinessAfterPythonReceipt(env,op,result,body,defer){
+ if(op==='python-result'&&result.status===200&&result.body?.accepted===true&&['complete','failed'].includes(body.result?.state))continueBusinessAfterReceipt(env,defer);
+}
+export function wakeBusinessAfterHostedFailure(env,result,body,defer){
+ if(result.status===200&&result.body?.accepted===true&&body.state==='failed')continueBusinessAfterReceipt(env,defer);
+}
 export async function handle(request, env, now = Date.now(), fetcher = fetch, artworkWait = ms => new Promise(resolve => setTimeout(resolve,ms)), defer = null) {
   const url = new URL(request.url);
   if(url.pathname===EMPLOYEE_GATEWAY.slice(0,-1)||url.pathname.startsWith(EMPLOYEE_GATEWAY))return employeeGateway(request,inner=>handle(inner,env,now,fetcher,artworkWait,defer));
@@ -1438,7 +1448,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
       if(op==='python-claim'||op==='python-result'){
         if(request.headers.get('X-ROVOR-Console-Origin')!=='https://omni.rovordigital.com'||!await bootstrapMode(env.DB))return response(403,{error:'python_vps_only'});
         const result=op==='python-claim'?await claimNativePython(env,body,now):await finishNativePython(env,body,now);
-        if(op==='python-result'&&result.status===200&&result.body?.accepted===true&&body.result?.state==='complete')continueBusinessAfterReceipt(env,defer);
+        wakeBusinessAfterPythonReceipt(env,op,result,body,defer);
         return response(result.status,result.body);
       }
       const allowed=new Set(['policy','claim','authorize','retry','result']);
@@ -2183,6 +2193,9 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
       else if(operation==='retry')result=await retryHosted(env,body,now);
       else if(operation==='result'){
         result=await finishHosted(env,body,now);
+        // A terminal model failure also releases the queue without replaying
+        // the failed job or treating the failure as a positive usage receipt.
+        wakeBusinessAfterHostedFailure(env,result,body,defer);
         if(typeof defer==='function'&&result.status===200&&result.body?.accepted===true&&body.state==='complete'){
           // Tool result accepted durably: let the same authoritative queue
           // read the pinned source now, rather than waiting for another cron.
