@@ -25,3 +25,30 @@ test('missing or uninitialized database fails closed; exact bytes survive reopen
  db.exec('CREATE TABLE local_blobs (id INTEGER PRIMARY KEY, data BLOB)');const bytes=Uint8Array.from([0,2,255]);await db.prepare('INSERT INTO local_blobs VALUES (?,?)').bind(1,bytes).run();
  const reopened=openHudDatabase(file);try{assert.deepEqual(await reopened.prepare('SELECT data FROM local_blobs WHERE id=1').first('data'),bytes);assert.equal(await reopened.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first('enabled'),0);}finally{reopened.close();}
 });
+
+test('protected schema update grants existing public artifact capability to creative employees without losing receipts',async t=>{
+ const {DatabaseSync}=await import('node:sqlite');
+ const {schemaUpdate}=await import('../integrations/hud-cloud/vps-runtime/release-tools.mjs');
+ const dir=mkdtempSync(join(tmpdir(),'hud-creative-roles-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'hud.sqlite'),path=new URL('../integrations/hud-cloud/schema.sql',import.meta.url);
+ const old=schema.replace(/CREATE TABLE IF NOT EXISTS hud_native_python_requests \([\s\S]*?\n\);/,m=>m.replace(",'Jane','Jesse','Gale'",""));
+ let db=new DatabaseSync(file);db.exec(old);db.exec('PRAGMA foreign_keys=ON');
+ const id='a'.repeat(32),job='gc-native-python-'+id,source='b'.repeat(40);
+ const insertJob=(j,e)=>db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state) VALUES(?,?,?,'plan','Creative resource','Public copy',?,'v2',1,'queued')").run(j,j,e,source);
+ const insertRequest=(i,j,e)=>db.prepare("INSERT INTO hud_native_python_requests(id,job_id,artifact_type,employee,created_at,series_approved_at,expires_at) VALUES(?,?,'csv',?,1,1,999)").run(i,j,e);
+ insertJob(job,'Gus');insertRequest(id,job,'Gus');
+ db.prepare("INSERT INTO hud_native_python_claim_diagnostics VALUES(?,'candidate','database_busy',1)").run(id);
+ db.prepare("INSERT INTO hud_native_python_attempts(id,code_sha256,lease_sha256,image,state,authorized_at,expires_at,finished_at,bytes,artifact_sha256,content_b64) VALUES(?,?,?,'image','complete',1,999,2,3,?,'YWJj')").run(id,'c'.repeat(64),'d'.repeat(64),'e'.repeat(64));
+ insertJob('gc-native-python-'+'b'.repeat(32),'Jane');
+ assert.throws(()=>insertRequest('b'.repeat(32),'gc-native-python-'+'b'.repeat(32),'Jane'));
+ const expected=db.prepare('SELECT * FROM hud_native_python_attempts').all();db.close();
+ schemaUpdate(file,path);schemaUpdate(file,path);
+ db=new DatabaseSync(file);db.exec('PRAGMA foreign_keys=ON');
+ assert.deepEqual(db.prepare('SELECT * FROM hud_native_python_attempts').all(),expected);
+ assert.equal(db.prepare('SELECT code FROM hud_native_python_claim_diagnostics WHERE id=?').get(id).code,'database_busy');
+ for(const [c,e] of [['b','Jane'],['c','Jesse'],['d','Gale']]){
+  const i=c.repeat(32),j='gc-native-python-'+i;if(c!=='b')insertJob(j,e);insertRequest(i,j,e);
+  assert.equal(db.prepare('SELECT employee FROM hud_native_python_requests WHERE id=?').get(i).employee,e);
+ }
+ assert.equal(db.prepare('PRAGMA foreign_key_check').get(),undefined);db.close();
+});

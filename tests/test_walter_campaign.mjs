@@ -111,3 +111,16 @@ test('existing BazaarLink zero-cost route accepts only exact public campaign sta
  }
  db.close();
 });
+
+test('actual approved creative roster packets now select editable output for Jane, Jesse and Gale',async()=>{
+ const {readFileSync}=await import('node:fs');
+ const {objectiveCandidates}=await import('../integrations/hud-cloud/objective-work.mjs');
+ const tasks=JSON.parse(readFileSync(new URL('../coordination/tasks.json',import.meta.url),'utf8'));
+ const routing=JSON.parse(readFileSync(new URL('../coordination/work-routing.json',import.meta.url),'utf8'));
+ const now=Math.max(Date.now(),...tasks.tasks.map(t=>Date.parse(t.updated_at)||0));
+ const all=await objectiveCandidates(tasks,routing,'a'.repeat(40),now-1000,now,new Map(),253402214399999);
+ for(const [id,employee] of [['rovor-jane-social-cut-variant-map-20261230','Jane'],['rovor-jesse-mouth-shape-coverage-matrix-20261230','Jesse'],['rovor-gale-product-scene-layout-matrix-20261230','Gale']]){
+  const job=all.find(c=>c.job.task_id===id);
+  assert.ok(job,id);assert.equal(job.job.employee,employee);assert.equal(job.artifact_type,'csv');assert.equal(job.revision,'v2');assert.ok(prepareNativePythonRequest(job.job,route));
+ }
+});

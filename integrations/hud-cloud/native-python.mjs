@@ -5,7 +5,7 @@ import {PYTHON_SANDBOX_FORMAT,PYTHON_IMAGE,PYTHON_KINDS,nativePythonPrompt,parse
 import {projectCapacityLinksSql} from './project-link-capacity.mjs';
 import {nativeSupervisorAdmissionSql,supervisorCorrectionJobSql,ownerArtifactRejectedSql} from './supervisor-policy.mjs';
 const ID=/^[a-f0-9]{32}$/,HASH=/^[a-f0-9]{64}$/,UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,DAY=86400000,MAX=22000,CAP=512;
-const EMPLOYEES=['Mike','Gus','Hank','Saul','Walter'];
+const EMPLOYEES=['Mike','Gus','Hank','Saul','Walter','Jane','Jesse','Gale'];
 const ret=(status,body)=>({status,body}),fail=(status,error)=>ret(status,{error});
 const nonce=n=>Array.from(crypto.getRandomValues(new Uint8Array(n)),x=>x.toString(16).padStart(2,'0')).join('');
 const digest=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
