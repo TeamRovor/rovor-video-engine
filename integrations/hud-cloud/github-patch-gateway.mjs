@@ -848,6 +848,13 @@ async function processDirectHudRequest(env,row,series,now,send){
     AND (state IN ('queued','running','uncertain') OR (state='needs_review' AND human_review='not_recorded' AND NOT ${patchResolvedSql})) LIMIT 1`).first())
    return result(409,{error:'patch_task_duplicate_or_queue_busy'});
   const scope=target.id==='repository_source_v1'?await readScopedSource(env,target.path,target.start_line,target.end_line,now,send):target.id==='search'?await searchDirectHudSource(env,row.request_text,now,send,row.id):await readScopedSource(env,target.path,1,1,now,send,target.anchor?{anchor:target.anchor}:{span:target});
+  // A standing finding can become stale between discovery and admission.
+  // Never spend inference on a different line after a concurrent merge.
+  if(target.id==='repository_source_v1'){
+   for(const rule of STANDING_PRODUCT_RULES)if(row.session_sha256===await digest(rule.id)){
+    if(scope.path!==rule.path||scope.snippet.split(rule.find).length!==2)return result(409,{error:'patch_source_scope_invalid'});
+   }
+  }
   const {path,base_commit,blob_sha,start_line,end_line,snippet_sha256}=scope;
   const attempts=await env.DB.prepare('SELECT COUNT(*) n FROM hud_direct_source_attempt_outcomes WHERE request_id=?').bind(row.id).first();
   if(!Number.isSafeInteger(attempts?.n)||attempts.n<0||attempts.n>1)return result(409,{error:'source_retry_budget_exhausted'});
@@ -1461,24 +1468,42 @@ async function observeNativeRelease(db,now,result){
   ON CONFLICT(lane) DO UPDATE SET observed_at=excluded.observed_at,state=excluded.state
   WHERE hud_autonomous_lane_observations.observed_at<=excluded.observed_at`).bind(now,state).run();
 }
-// A real user-reported problem remains in the current video shelf: compact
-// Files mode hides the explicit Play button. Let the existing standing worker
-// discover the exact rule and assign its specialist; no owner click, new
-// scheduler, synthetic task, or repeated proposal when the rule disappears.
-export async function maintainRepositoryStandingVideoLibrary(env,now=Date.now(),send=fetch){
+// Product requirements are checked against the actual current public source,
+// not a list of assignments to keep employees artificially busy. Each proven
+// defect gets its own durable request and the existing independent publisher.
+const STANDING_PRODUCT_RULES=Object.freeze([
+ {id:'standing-public-repository-video-library-v1',path:'dashboard/command-center/native-v8-9/project-terminal-files.mjs',
+  find:'.rv-library-compact .rv-video-actions .rw-video-play{display:none}',
+  objective:'Make the saved video Play button visible in compact Files mode. Change only .rv-library-compact .rv-video-actions .rw-video-play{display:none} to display:inline-flex. Preserve the existing playback controls and downloadable original.'},
+ {id:'standing-product-attachment-touch-target-v1',path:'dashboard/command-center/native-v8-9/ask-interactions.css',
+  find:'body.rw-active #rvc .ask-image-preview .ask-image-consent{grid-column:1/-1;grid-row:2;display:flex;align-items:center;gap:8px;min-height:32px}',
+  objective:'Improve the photo attachment confirmation touch target for iPhone. Change only the existing label min-height from 32px to 44px. Keep the checkbox, explicit confirmation, text, and image privacy behavior unchanged.'}
+]);
+export function standingProductFinding(rule,source){
+ if(typeof source!=='string'||source.split(rule.find).length!==2)return null;
+ const lines=source.split('\n'),matches=lines.flatMap((line,i)=>line.includes(rule.find)?[i+1]:[]);
+ return matches.length===1&&validRange(matches[0],matches[0])&&safeText(lines[matches[0]-1],2000)?matches[0]:null;
+}
+export async function maintainRepositoryStandingProduct(env,now=Date.now(),send=fetch){
  if(!repositoryWideEnabled(env)||!ready(env)||!await gate(env.DB))return null;
  const db=env.DB,series=await db.prepare('SELECT active,source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1').first();
  if(!validDirectRequestSeries(series,now))return null;
  if(await db.prepare("SELECT id FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain') LIMIT 1").first())return null;
  if(await db.prepare(`SELECT a.id FROM hud_direct_source_requests a LEFT JOIN hud_cloud_workforce_jobs ON hud_cloud_workforce_jobs.id=a.job_id WHERE a.expires_at>? AND (a.state='waiting' OR (a.state='queued' AND hud_cloud_workforce_jobs.state='needs_review' AND hud_cloud_workforce_jobs.human_review='not_recorded' AND NOT ${patchResolvedSql})) LIMIT 1`).bind(now).first())return null;
- const name='dashboard/command-center/native-v8-9/project-terminal-files.mjs',hidden='.rv-library-compact .rv-video-actions .rw-video-play{display:none}';
- const session=await digest('standing-public-repository-video-library-v1');
- if(await db.prepare('SELECT id FROM hud_direct_source_requests WHERE session_sha256=? LIMIT 1').bind(session).first())return null;
- const source=await readScopedSource(env,name,1,1,now,send,{includeContent:true});
- const lines=source.content.split('\n'),matches=lines.flatMap((line,i)=>line.includes(hidden)?[i+1]:[]);
- if(matches.length!==1||source.content.split(hidden).length!==2)return null;
- const line=matches[0];
- return queueDirectHudRepair(env,{confirm:'assign_public_hud_source_v1',text:'Fix repository file '+name+':'+line+': Make the saved video Play button visible in compact Files mode. Change only .rv-library-compact .rv-video-actions .rw-video-play{display:none} to display:inline-flex. Preserve the existing playback controls and downloadable original.'},session,now,send);
+ let snapshot=null;
+ for(const rule of STANDING_PRODUCT_RULES){
+  const session=await digest(rule.id);
+  if(await db.prepare('SELECT id FROM hud_direct_source_requests WHERE session_sha256=? LIMIT 1').bind(session).first())continue;
+  // A current source read failure cannot make up evidence. Try on the next
+  // existing scheduler tick; no second scheduler or provider call is needed.
+  snapshot??=await readSourceSnapshot(env,now,send);
+  const source=await readScopedSource(env,rule.path,1,1,now,send,{includeContent:true,snapshot}).catch(()=>null);
+  if(!source)continue;
+  const line=standingProductFinding(rule,source.content);
+  if(line===null)continue;
+  return queueDirectHudRepair(env,{confirm:'assign_public_hud_source_v1',text:'Fix repository file '+rule.path+':'+line+': '+rule.objective},session,now,send);
+ }
+ return null;
 }
 export async function githubPatchTick(env,now=Date.now(),send=fetch){
  if(!ready(env))return {state:'not_configured'};
@@ -1489,7 +1514,7 @@ export async function githubPatchTick(env,now=Date.now(),send=fetch){
   // queue. Each lane is still serialized and has its original STOP checks.
   try{await maintainDirectHudRequests(env,now,send);}catch{console.warn('direct_source_request_maintenance_failed');}
   try{await maintainDirectCodeDrafts(env,now);}catch{console.warn('direct_code_draft_maintenance_failed');}
-  try{await maintainRepositoryStandingVideoLibrary(env,now,send);}catch{console.warn('repository_standing_video_maintenance_failed');}
+  try{await maintainRepositoryStandingProduct(env,now,send);}catch{console.warn('repository_standing_product_maintenance_failed');}
   try{await maintainMultiPatchDrafts(env,now);}catch{console.warn('repo_worktree_draft_maintenance_failed');}
   try{await maintainFunctionalDraft(env,now,send);}catch{console.warn('functional_draft_maintenance_failed');}
   try{await observeDirectCodeReleases(env,now,send);}catch{console.warn('direct_release_observation_failed');}
