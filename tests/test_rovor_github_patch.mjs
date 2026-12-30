@@ -2399,6 +2399,7 @@ test('one explicit public website repair uses exact website root, independent re
  const queued=await queueDirectHudRepair(s.env,request(input),auth,NOW,send);
  assert.equal(queued.status,202,JSON.stringify(queued.body));assert.equal(queued.body.files,1);
  const id=queued.body.request_id,job=queued.body.job_id,stage=db.prepare('SELECT scope_json,state FROM hud_repo_worktrees WHERE job_id=?').get(job);
+ assert.equal(queued.body.employee,'Saul'); assert.equal(db.prepare('SELECT employee FROM hud_cloud_workforce_jobs WHERE id=?').get(job).employee,'Saul');
  assert.equal(stage.state,'planned');assert.deepEqual(JSON.parse(stage.scope_json).map(x=>[x.path,x.blob_sha,x.snippet,x.target_id]),[[path,blob,before,'hero_copy']]);
  assert.equal((await directHudRequestStatus(s.env,id,auth)).body.job_id,job);
  const count=calls.length,dup=await queueDirectHudRepair(s.env,request(input),auth,NOW+1,send);
@@ -2518,3 +2519,12 @@ test('already recorded same-provider patch review remains immutable and releases
  assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_github_patch_jobs WHERE job_id=?').get(id).n,0);
  db.close();
 });
+
+ test('scoped GitHub worktree author follows real employee role without granting Walter self-review',async()=>{
+ const {scopedWorktreeAuthor}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const site=id=>[{path:'website/public/index.html',target_id:id}];
+ assert.equal(scopedWorktreeAuthor(site('hero_copy'),'Website copy'),'Saul');
+ assert.equal(scopedWorktreeAuthor(site('proof_typography'),'Website typography'),'Jane');
+ const hud=[{path:'dashboard/command-center/native-v8-9/hud-mobile.css'},{path:'dashboard/command-center/native-v8-9/hud-chat.js'}];
+ for(const [brief,role] of [['Fix Moho 2D animation controls','Jesse'],['Fix Blender 3D animation controls','Gale'],['Improve video playback','Jane'],['Improve marketing copy','Saul'],['Clarify provider utilization','Gus'],['Improve quality assurance status','Hank'],['Repair keyboard and composer','Mike'],['Walter should review the exact code','Mike']])assert.equal(scopedWorktreeAuthor(hud,brief),role);
+ });

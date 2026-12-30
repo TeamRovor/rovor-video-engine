@@ -436,7 +436,7 @@ async function chooseVerifiedJobRoute(db,id,routes,now){
  const job=await db.prepare('SELECT id,employee,kind,task_id,prompt FROM hud_cloud_workforce_jobs WHERE id=?').bind(id).first();
  if(isStaticNativePythonJob(job))return preferStaticNativePythonRoute(db,job,routes,now);
  if(NATIVE_PYTHON_JOB.test(job?.id||'')||NATIVE_TERMINAL_JOB.test(job?.id||'')||DIRECT_NATIVE_JOB.test(job?.id||'')||job?.id===NATIVE_TOOL_JOB_ID||job?.id?.startsWith('gc-patch-src-')&&job.prompt.includes('\"native_tool_call\":'))return routes.find(r=>r.route==='groq/openai/gpt-oss-20b')??null;
- if(job?.employee==='Mike'&&id.startsWith('gc-patch-src-'))routes=await preferPatchRoute(db,routes,now);
+ if(job?.kind==='code_review'&&id.startsWith('gc-patch-src-'))routes=await preferPatchRoute(db,routes,now);
  let priorProvider=null;
  if(job?.employee==='Walter'&&job.id.startsWith('wr-')){
   const parent=await db.prepare(`SELECT u.provider FROM hud_hosted_workforce_usage u JOIN hud_cloud_workforce_jobs j ON j.id=u.job_id
