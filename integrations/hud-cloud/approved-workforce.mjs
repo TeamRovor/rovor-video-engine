@@ -1,3 +1,4 @@
+import {CONTINUOUS_SERIES_UNTIL} from './standing-workforce-policy.mjs';
 import {recoveredServiceReviewJobSql} from './recovered-service-review-policy.mjs';
 import {PUBLIC_INTAKE_CORRECTION,supervisorAdmissionSql,supervisorDispatchSql,supervisorIndependentSql,supervisorReviewJobSql,supervisorCorrectionJobSql,supervisorManagedSql,supervisorDecisionSql} from './supervisor-policy.mjs';
 import {ROVOR_EMPLOYEE_ROLES} from './model-operating-profile.mjs';
@@ -55,7 +56,7 @@ const SERIES_DAYS=7;
 // Explicit owner authorization until STOP. Keep a safe integer timestamp for
 // all existing lease, receipt and dependency guards; no silent renewal of a
 // bounded grant and no bypass of any free-route or STOP checks.
-const CONTINUOUS_SERIES_UNTIL=253402214399999;
+
 const MAX_PENDING_REVIEWS=3;
 // An explicit canonical owner packet is still queued atomically. Match the
 // actual hosted bootstrap predicate inside that write, not a browser hint.
