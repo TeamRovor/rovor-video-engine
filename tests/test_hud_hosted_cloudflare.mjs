@@ -2,11 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
-import {CF_ROUTE,CF_MODEL,CF_EVIDENCE,exactDefaultFreeResponse,checkCloudflareFree,cloudflareProof} from '../integrations/hud-cloud/hosted-cloudflare-proof.mjs';
-import {prepareCloudflareBootstrap,activateCloudflareBootstrap,cloudflarePolicy} from '../integrations/hud-cloud/hosted-cloudflare-bootstrap.mjs';
+import {CF_ROUTE,CF_MODEL,CF_EXTRA_ROUTES,CF_EVIDENCE,exactDefaultFreeResponse,checkCloudflareFree,cloudflareProof} from '../integrations/hud-cloud/hosted-cloudflare-proof.mjs';
+import {prepareCloudflareBootstrap,activateCloudflareBootstrap,cloudflarePolicy,cloudflareAuthorizeArgs} from '../integrations/hud-cloud/hosted-cloudflare-bootstrap.mjs';
 import {bootstrapMode,bootstrapPolicy,hostedPresence,BOOTSTRAP_ROUTE,prepareBootstrap,activateBootstrap} from '../integrations/hud-cloud/hosted-bootstrap.mjs';
 import {createWorker,readConfig} from '../integrations/hud-cloud/railway-worker.mjs';
-import {policyResponse,claimHosted,authorizeHosted,finishHosted,retryHosted,verifiedHostedChatRoutes} from '../integrations/hud-cloud/hosted-workforce.mjs';
+import {policyResponse,verifiedRoutes,claimHosted,authorizeHosted,finishHosted,retryHosted,verifiedHostedChatRoutes} from '../integrations/hud-cloud/hosted-workforce.mjs';
 import {handle} from '../integrations/hud-cloud/worker.mjs';
 import {publishHostedChat,enqueueHostedChat,claimHostedChat,authorizeHostedChat,statusHostedChat,HOSTED_CHAT_CONSENT} from '../integrations/hud-cloud/hosted-chat-relay.mjs';
 const NOW=Date.parse('2026-12-23T08:40Z'),account='a'.repeat(32),token='c'.repeat(40),mask='12345678****abcd',key='k'.repeat(48),id='fixture-key',cid='cf-fixture',oid='or-fixture',omask='87654321****dcba',omodel='google/gemma-4-31b-it:free';
@@ -53,6 +53,20 @@ test('registered companion CF enrollment is exact, fresh and immutable; no STOP 
  assert.equal((await hostedPresence(f.DB,NOW)).route,CF_ROUTE);
  const unauth=await handle(new Request('https://rovor-hud-telemetry.rovordigital.workers.dev/api/hud/hosted-worker/cf-bootstrap',{method:'POST',body:JSON.stringify(p)}),f.env,NOW);
  assert.equal(unauth.status,401);
+});
+test('exact extra Cloudflare models inherit only the same current free account proof, not a new quota or unverified static policy',async()=>{
+ const f=db(),p=await proof();f.env.ROVOR_HOSTED_CF_EXTRA_MODELS='1';
+ await prepareCloudflareBootstrap(f.env,p,NOW);assert.deepEqual(await bootstrapPolicy(f.DB,NOW,f.env),[]);
+ await activateCloudflareBootstrap(f.env,{...p,key_id:id,restricted_key_verified:true},NOW);
+ const routes=await bootstrapPolicy(f.DB,NOW,f.env);assert.deepEqual(routes.map(r=>r.route),[CF_ROUTE,...CF_EXTRA_ROUTES]);
+ for(const r of routes){
+  assert.equal(r.connection_id,p.connection_id);assert.equal(r.account_sha256,p.account_sha256);
+  assert.equal(cloudflareAuthorizeArgs(r,NOW)[0],1);
+  assert.equal(verifiedRoutes(f.env,[{...p,route:r.route}],NOW,routes).length,1);
+  assert.equal(verifiedRoutes(f.env,[{...p,route:r.route,account_sha256:'b'.repeat(64)}],NOW,routes).length,0);
+ }
+ assert.deepEqual(await bootstrapPolicy(f.DB,NOW+91000,f.env),[]);
+ assert.deepEqual((await bootstrapPolicy(f.DB,NOW,{})).map(r=>r.route),[CF_ROUTE]);
 });
 test('real D1 integration: CF alone can bind exact restricted key; fresh proof is checked immediately before inference; no calls while STOP closed',async()=>{
  const f=db();let now=NOW,paid=false,created=false,patched=false,billing=0,inferences=0,claims=0,logs=[];

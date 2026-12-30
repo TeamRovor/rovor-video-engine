@@ -8,6 +8,14 @@
 // response, changed native account, proxy or override fails closed.
 export const CF_MODEL='@cf/zai-org/glm-4.7-flash';
 export const CF_ROUTE='cloudflare-ai/'+CF_MODEL;
+// Catalogued exact models under the same verified Workers Free account.
+// https://developers.cloudflare.com/changelog/post/2026-07-28-models-require-workers-paid/
+// https://developers.cloudflare.com/workers-ai/platform/pricing/
+// Gemma uses fewer output neurons; code and Llama are specialist diversity,
+// not extra account allowance. Keep every shared provider cooldown intact.
+export const CF_EXTRA_MODELS=Object.freeze(['@cf/google/gemma-4-26b-a4b-it','@cf/qwen/qwen2.5-coder-32b-instruct','@cf/meta/llama-3.3-70b-instruct-fp8-fast']);
+export const CF_EXTRA_ROUTES=Object.freeze(CF_EXTRA_MODELS.map(m=>'cloudflare-ai/'+m));
+export const cfAccountRoute=r=>r===CF_ROUTE||CF_EXTRA_ROUTES.includes(r);
 export const CF_EVIDENCE='cloudflare_default_free_no_subscriptions_v1';
 export const CF_FRESH_MS=90_000;
 const ACCOUNT=/^[a-f0-9]{32}$/i, ID=/^[A-Za-z0-9_-]{1,128}$/, MASK=/^[^*\s]{8}\*{4}[^*\s]{4}$/;
@@ -52,9 +60,9 @@ export async function cloudflareBinding(connections,account,connectionId=null){
  return {route:CF_ROUTE,provider:'cloudflare-ai',actual_model:CF_MODEL,connection_id:c.id,
   connection_key_marker_sha256:await sha(c.apiKey),account_sha256:await sha('rovor-cf-account-v1:'+account.toLowerCase())};
 }
-export function cloudflareCatalogListed(catalog){
+export function cloudflareCatalogListed(catalog,route=CF_ROUTE){
  const rows=catalog?.catalog?.['cloudflare-ai']?.models;
- return Array.isArray(rows)&&rows.filter(m=>m?.id===CF_ROUTE&&m.type==='chat').length===1;
+ return Array.isArray(rows)&&rows.filter(m=>m?.id===route&&m.type==='chat').length===1;
 }
 export async function cloudflareProof({account,token,management,send=fetch,clock=Date.now,connectionId=null}){
  if(typeof management!=='function')return null;

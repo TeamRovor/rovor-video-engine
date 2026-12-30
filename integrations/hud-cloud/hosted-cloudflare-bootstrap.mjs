@@ -1,7 +1,7 @@
 // The authenticated, registered private worker attests only this exact account
 // check. No raw account IDs, billing tokens, subscriptions or prompts are stored.
 // Immutable connection/account binding: subsequent verification cannot re-enroll.
-import {CF_ROUTE,CF_MODEL,CF_EVIDENCE,CF_FRESH_MS} from './hosted-cloudflare-proof.mjs';
+import {CF_ROUTE,CF_MODEL,CF_EVIDENCE,CF_FRESH_MS,CF_EXTRA_MODELS,cfAccountRoute} from './hosted-cloudflare-proof.mjs';
 const ID=/^[A-Za-z0-9_-]{1,128}$/, HASH=/^[a-f0-9]{64}$/;
 const ret=(status,body)=>({status,body});
 const route=r=>({route:CF_ROUTE,provider:'cloudflare-ai',actual_model:CF_MODEL,connection_id:r.connection_id,connection_key_marker_sha256:r.marker,account_sha256:r.account_sha256,verified_at:r.verified_at});
@@ -27,9 +27,11 @@ export async function activateCloudflareBootstrap(env,b,now=Date.now()){
   return r.meta?.changes===1?ret(200,{activated:true,scope:'public_repository_only',stop_unchanged:true,inference_sent:false}):ret(409,{error:'cf_account_proof_not_current'});
  }catch{return ret(503,{error:'cf_activation_unavailable'});}
 }
-export async function cloudflarePolicy(db,now=Date.now()){
+export async function cloudflarePolicy(db,now=Date.now(),extra=false){
  const r=await db.prepare('SELECT * FROM hud_hosted_cf_bootstrap_route WHERE id=1').first();
- return r?.activated_at>0&&r.verified_at<=now&&now-r.verified_at<=CF_FRESH_MS?[route(r)]:[];
+ if(!(r?.activated_at>0&&r.verified_at>0&&r.verified_at<=now&&now-r.verified_at<=CF_FRESH_MS))return [];
+ const base=route(r);
+ return [base,...(extra?CF_EXTRA_MODELS.map(actual_model=>({...base,route:'cloudflare-ai/'+actual_model,actual_model})):[])];
 }
 export async function cloudflareMode(db){
  const r=await db.prepare('SELECT activated_at FROM hud_hosted_cf_bootstrap_route WHERE id=1').first();
@@ -43,5 +45,5 @@ export const cloudflareAuthorizeSql=`AND (?=0 OR EXISTS(SELECT 1 FROM hud_hosted
  WHERE cf.id=1 AND cf.activated_at>0 AND cf.connection_id=? AND cf.marker=? AND cf.account_sha256=?
  AND cf.verified_at=? AND cf.verified_at>=? AND cf.verified_at<=?))`;
 export function cloudflareAuthorizeArgs(route,now){
- return [route.route===CF_ROUTE&&route.account_sha256?1:0,route.connection_id,route.connection_key_marker_sha256||'',route.account_sha256||'',route.verified_at||0,now-CF_FRESH_MS,now];
+ return [cfAccountRoute(route.route)&&route.account_sha256?1:0,route.connection_id,route.connection_key_marker_sha256||'',route.account_sha256||'',route.verified_at||0,now-CF_FRESH_MS,now];
 }
