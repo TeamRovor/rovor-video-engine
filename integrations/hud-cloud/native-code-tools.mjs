@@ -45,10 +45,21 @@ export function nativeCodeReceiptEnvelope(doc){
 }
 const sha256=async text=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text))),x=>x.toString(16).padStart(2,'0')).join('');
 const ordinarySystem='Produce the requested bounded employee deliverable as a draft for owner review. No tools, external actions, publication, fabricated execution or private data.';
+// A written deliverable gets exactly one response, and the receipt check rejects
+// a cut-off response whole. Give it room and tell the model the limits up front.
+// Reviews and exact patch jobs keep their existing strict request.
+export const DELIVERABLE_MAX_TOKENS=4096;
+export const DELIVERY_LIMIT='Delivery limit: you get one response, and a cut-off response is discarded entirely. The saved answer cannot exceed 12000 characters; aim under 8000 unless the assignment explicitly needs more. Cover every required section, field and column, shortening the wording rather than stopping early. Keep the required output format exactly, with no added preamble or closing notes.';
 const packetKeys=new Set(['path','base_commit','blob_sha','snippet_sha256','source_excerpt','objective','autonomous_functional','native_tool_call','functional_corrective','expected_exact_after','corrective_attempt']);
 export async function employeeNativeRequest(job,route){
  if(!workforcePromptAllowed(job))return null;
  const request={model:route.route,stream:false,max_tokens:2048,messages:[{role:'system',content:[ROVOR_OPERATING_PROFILE,rovorEmployeeProfile(job.employee),ordinarySystem].join('\n')},{role:'user',content:job.prompt}]};
+ if(!/^(wr-|gc-patch-src-)/.test(job.id||'')&&job.id!==NATIVE_CODE_JOB){
+  // The worker already gives background GPT-OSS more room at low reasoning,
+  // and recognises that case by the ordinary 2048 value: leave it in place.
+  if(route.route!=='groq/openai/gpt-oss-20b')request.max_tokens=DELIVERABLE_MAX_TOKENS;
+  request.messages[0].content+='\n'+DELIVERY_LIMIT;
+ }
  if(job.id===NATIVE_CODE_JOB){
   // This fixed pilot has the exact prior message used by a continuation.
   // Additional server prompt is an approved objective, not extra authority.
