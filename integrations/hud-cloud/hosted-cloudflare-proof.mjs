@@ -12,8 +12,11 @@ export const CF_ROUTE='cloudflare-ai/'+CF_MODEL;
 // https://developers.cloudflare.com/changelog/post/2026-07-28-models-require-workers-paid/
 // https://developers.cloudflare.com/workers-ai/platform/pricing/
 // Gemma uses fewer output neurons; code and Llama are specialist diversity,
-// not extra account allowance. Keep every shared provider cooldown intact.
-export const CF_EXTRA_MODELS=Object.freeze(['@cf/google/gemma-4-26b-a4b-it','@cf/qwen/qwen2.5-coder-32b-instruct','@cf/meta/llama-3.3-70b-instruct-fp8-fast']);
+// not extra account allowance. Mistral Small 3.1 is Apache-2.0 and
+// listed in the actual native Cloudflare catalog; its output uses 50,488
+// neurons/M vs Llama70B 204,805. Keep shared provider cooldown intact.
+// https://developers.cloudflare.com/workers-ai/models/mistral-small-3.1-24b-instruct/
+export const CF_EXTRA_MODELS=Object.freeze(['@cf/google/gemma-4-26b-a4b-it','@cf/qwen/qwen2.5-coder-32b-instruct','@cf/meta/llama-3.3-70b-instruct-fp8-fast','@cf/mistralai/mistral-small-3.1-24b-instruct']);
 export const CF_EXTRA_ROUTES=Object.freeze(CF_EXTRA_MODELS.map(m=>'cloudflare-ai/'+m));
 export const cfAccountRoute=r=>r===CF_ROUTE||CF_EXTRA_ROUTES.includes(r);
 export const CF_EVIDENCE='cloudflare_default_free_no_subscriptions_v1';
