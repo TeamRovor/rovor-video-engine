@@ -67,7 +67,14 @@ async function mintInstallationToken(env,permissions,now,send){
   method:'POST',redirect:'manual',headers:{...headers(jwt),'Content-Type':'application/json'},
   body:JSON.stringify({repositories:['rovor-video-engine'],permissions}),
   signal:AbortSignal.timeout(10000)});
- if(res.status!==201){await res.body?.cancel();throw Error('github_installation_token_denied');}
+ if(res.status!==201){
+  const failure=Error('github_installation_token_denied');
+  // A fixed, nonsecret category lets the source scanner distinguish network
+  // interruptions from credential denial or rate limiting. Never retry here.
+  failure.githubStatus=res.status===401||res.status===403?'authorization':
+   res.status===429?'rate_limited':[502,503,504].includes(res.status)&&!res.headers.has('Retry-After')?'service_unavailable':'denied';
+  await res.body?.cancel();throw failure;
+ }
  const data=await boundedJson(res,30000);
  if(typeof data.token!=='string'||data.token.length<20||data.token.length>1024||
     !Number.isFinite(Date.parse(data.expires_at))||Date.parse(data.expires_at)<=now||
