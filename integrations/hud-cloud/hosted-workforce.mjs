@@ -2,7 +2,7 @@ import {supervisorAdmissionSql,supervisorDispatchSql,supervisorIndependentSql,su
 import {attemptCount} from './attempt-budget.mjs';
 import {objectiveAdmissionSql,objectiveDispatchSql} from './objective-work.mjs';
 import {WEBSITE_QUALITY_REVIEW_IDS,websiteQualityReviewIdsSql,websiteQualityIndependentSql} from './website-copy-quality.mjs';
-import {NATIVE_PYTHON_JOB,NATIVE_PYTHON_FORMAT,PYTHON_IMAGE,parseNativePythonPrompt,parseNativePythonReceipt,nativePythonAdmissionSql,pythonExecutionIdleSql,isStaticNativePythonJob,nativeStaticJobSql,nativePythonRouteAllowed,nativePythonReceiptRouteAllowed} from './native-python-tools.mjs';
+import {NATIVE_PYTHON_JOB,NATIVE_PYTHON_FORMAT,PYTHON_IMAGE,parseNativePythonPrompt,parseNativePythonReceipt,nativePythonAdmissionSql,pythonExecutionIdleSql,isStaticNativePythonJob,nativeStaticJobSql,campaignNativeJobSql,nativePythonRouteAllowed,nativePythonReceiptRouteAllowed} from './native-python-tools.mjs';
 import {NATIVE_TERMINAL_JOB,NATIVE_TERMINAL_FORMAT,parseNativeTerminalPrompt,parseNativeTerminalReceipt,nativeTerminalAdmissionSql} from './native-terminal-tools.mjs';
 import {DIRECT_NATIVE_JOB,parseNativeDirectInitial,parseNativeDirectReceipt} from './native-direct-source.mjs';
 import {NATIVE_TOOL_JOB_ID,parseNativeToolCall} from './native-code-tools.mjs';
@@ -892,16 +892,20 @@ export async function closeHostedUncertain(db,id,now=Date.now()){
  }catch{return value(503,{error:'uncertain_closure_unconfirmed'});}
 }
 
+// Exact automatic public campaign parents and their own independent reviews
+// have the same definitive 429 proof requirements as canonical objectives.
+const campaignRetrySql=j=>`(${campaignNativeJobSql(j)} OR EXISTS(SELECT 1 FROM hud_supervisor_reviews sr JOIN hud_cloud_workforce_jobs p ON p.id=sr.parent_job_id WHERE sr.reviewer_id=${j}.id AND ${j}.id='wr-'||p.id AND ${campaignNativeJobSql('p')}))`;
 const scopedRetryPredicates=(now,release)=>[
  initialBusinessProjectSql('j.id'),clientOperationsDispatchSql('j.id',now),
- objectiveAdmissionSql('j.id',now,release||''),objectiveDispatchSql('j.id',now)
+ objectiveAdmissionSql('j.id',now,release||''),objectiveDispatchSql('j.id',now),
+ `(NOT ${campaignRetrySql('j')} OR (${supervisorAdmissionSql('j.id',now)} AND ${supervisorDispatchSql('j.id',now)}))`
 ];
 export async function findDueScopedRejection(db,now,approvedAt,release=null){
  if(!Number.isSafeInteger(approvedAt))return null;
- const candidates=(await db.prepare(`SELECT j.id,j.prompt,c.lease_digest,c.route,c.provider,c.connection_id FROM hud_cloud_workforce_jobs j
+ const candidates=(await db.prepare(`SELECT j.id,j.prompt,c.lease_digest,c.route,c.provider,c.connection_id,(SELECT parent_provider FROM hud_supervisor_reviews sr WHERE sr.reviewer_id=j.id) AS parent_provider FROM hud_cloud_workforce_jobs j
  JOIN hud_hosted_workforce_claims c ON c.job_id=j.id
  JOIN hud_hosted_workforce_rejections r ON r.job_id=j.id AND r.route=c.route
- WHERE (j.id LIKE 'gc-patch-src-%' OR j.id LIKE 'wr-gc-patch-src-%' OR (j.id LIKE 'gc-native-src-%' AND EXISTS(SELECT 1 FROM hud_native_direct_source_stages n JOIN hud_direct_source_requests a ON a.id=n.request_id AND a.job_id=j.id AND a.state='queued' WHERE n.stage_job_id=j.id AND n.continuation_job_id IS NULL AND a.expires_at>?)) OR j.id IN ('gc-biz-client-operations-intake-v1','gc-biz-client-operations-delivery-v1') OR (j.id LIKE 'gc-objective-%'
+ WHERE (j.id LIKE 'gc-patch-src-%' OR j.id LIKE 'wr-gc-patch-src-%' OR (j.id LIKE 'gc-native-src-%' AND EXISTS(SELECT 1 FROM hud_native_direct_source_stages n JOIN hud_direct_source_requests a ON a.id=n.request_id AND a.job_id=j.id AND a.state='queued' WHERE n.stage_job_id=j.id AND n.continuation_job_id IS NULL AND a.expires_at>?)) OR j.id IN ('gc-biz-client-operations-intake-v1','gc-biz-client-operations-delivery-v1') OR ((j.id LIKE 'gc-objective-%' OR ${campaignRetrySql('j')})
  AND EXISTS(SELECT 1 FROM hud_hosted_rate_limit_evidence e WHERE e.job_id=j.id AND e.lease_digest=c.lease_digest AND e.rejected_at=r.rejected_at))) AND j.created_at>=? AND j.state='failed'
  AND j.error_code='chat_rate_limited' AND j.output IS NULL AND j.human_review='not_recorded'
  AND c.authorized_at IS NOT NULL AND r.rerouted=0 AND r.cooldown_until<=?
@@ -945,7 +949,7 @@ export async function retryScopedRejection(db,now,approvedAt,eligible,release=nu
   UNION ALL SELECT '' AS job_id,route,provider,connection_id FROM hud_hosted_chat_holds WHERE cooldown_until>?`)
   .bind(now,id,id,prior.route,now,now).all()).results||[];
  const nativeDirect=NATIVE_PYTHON_JOB.test(id)||NATIVE_TERMINAL_JOB.test(id)||DIRECT_NATIVE_JOB.test(id)||id.startsWith('gc-patch-src-')&&prior.prompt.includes('\"native_direct_source_v2\":true');
- const ready=eligible.find(p=>(p.provider!==KILO_PROVIDER||kiloPublicJob(id))&&(p.provider!==REQUESTY_PROVIDER||requestyPublicJob(id))&&(!nativeDirect||p.route==='groq/openai/gpt-oss-20b'||isStaticNativePythonJob({id,prompt:prior.prompt})&&nativePythonRouteAllowed({id,prompt:prior.prompt},p))&&!rows.some(r=>r.connection_id===p.connection_id||r.route===p.route||(r.job_id===id&&r.provider===p.provider)));
+ const ready=eligible.find(p=>(!prior.parent_provider||p.provider!==prior.parent_provider)&&(p.provider!==KILO_PROVIDER||kiloPublicJob(id))&&(p.provider!==REQUESTY_PROVIDER||requestyPublicJob(id))&&(!nativeDirect||p.route==='groq/openai/gpt-oss-20b'||isStaticNativePythonJob({id,prompt:prior.prompt})&&nativePythonRouteAllowed({id,prompt:prior.prompt},p))&&!rows.some(r=>r.connection_id===p.connection_id||r.route===p.route||(r.job_id===id&&r.provider===p.provider)));
  if(!ready)return;
  const batchId=token(),predicates=scopedRetryPredicates(now,release);
  const gates=predicates.map((condition,index)=>db.prepare(`INSERT INTO hud_hosted_workforce_batch_checks(batch_id,gate_no)
@@ -959,7 +963,7 @@ export async function retryScopedRejection(db,now,approvedAt,eligible,release=nu
    JOIN hud_cloud_workforce_jobs j ON j.id=c.job_id
    WHERE c.job_id=? AND c.lease_digest=? AND j.state='failed' AND j.error_code='chat_rate_limited'
     AND (SELECT COUNT(*) FROM hud_hosted_workforce_batch_checks WHERE batch_id=?)=?
-    AND (j.id NOT LIKE 'gc-objective-%' OR (
+    AND ((j.id NOT LIKE 'gc-objective-%' AND NOT ${campaignRetrySql('j')}) OR (
       EXISTS(SELECT 1 FROM hud_hosted_rate_limit_evidence e WHERE e.job_id=j.id AND e.lease_digest=c.lease_digest AND e.rejected_at=r.rejected_at)
       AND ${attemptCount()}<${MAX_DAILY}))
     AND instr(j.prompt,?)=0 AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs parent
