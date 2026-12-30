@@ -541,7 +541,7 @@ function groupHit(tokens,term){
  const group=DIRECT_ALIASES.find(a=>a.includes(term));
  return group&&group.some(t=>tokens.has(t))?1:0;
 }
-export function rankHudRepairSource(text,sources){
+export function rankHudRepairSource(text,sources,{exclude=[]}={}){
  const wanted=directSearchTerms(text);
  if(!wanted.length||!Array.isArray(sources))return null;
  let best=null;const structuralMatches=new Set();
@@ -549,9 +549,13 @@ export function rankHudRepairSource(text,sources){
  const structural=/\b(?:hide|move|reorder|rearrange|collapse|expand|toggle|add|remove)\b/i.test(text)&&/\b(?:panel|widget|card|section|sidebar)\b/i.test(text);
  if(structural&&/\b(?:add|create|build|implement)\b/i.test(text)&&/\b(?:new|another)\b/i.test(text))return null;
  const structuralTerms=wanted.filter(x=>!['hide','show','move','reorder','rearrange','collapse','expand','toggle','widget','card','section','panel','new','top','bottom','left','right','display','show','working'].includes(x));
- const wantsChat=/\b(?:chat|conversation|composer|chatbot|message)\b/i.test(text),wantsProvider=/\b(?:providers?|quotas?|models?|usage|allowances?)\b/i.test(text);
+ // An explicit Ask ROVOR workforce-control target is the chat code,
+ // not the visually similar workspace START button. Never widen the allowlist.
+ const explicitChat=/\b(?:hud-chat\.js|ask\s+rovor(?:['’]s)?\s+(?:existing\s+)?(?:chat\s+)?workforce\s+controls)\b/i.test(text);
+ const rejected=Array.isArray(exclude)?exclude.filter(x=>HUD_BROWSER_PATHS.has(x?.path)&&SHA.test(x?.blob_sha||'')&&validRange(x.start_line,x.end_line)):[];
+ const wantsChat=explicitChat||/\b(?:chat|conversation|composer|chatbot|message)\b/i.test(text),wantsProvider=/\b(?:providers?|quotas?|models?|usage|allowances?)\b/i.test(text);
  for(const entry of sources){
-  if(!HUD_BROWSER_PATHS.has(entry?.path)||typeof entry.content!=='string'||!safeText(entry.content,fileLimit(entry.path)))continue;
+  if(!HUD_BROWSER_PATHS.has(entry?.path)||explicitChat&&entry.path!==CHAT_CODE||typeof entry.content!=='string'||!safeText(entry.content,fileLimit(entry.path)))continue;
   const lines=entry.content.split('\n'),isCode=HUD_CODE_PATHS.has(entry.path);
   if(structural&&!isCode)continue;
   let heading='',headingAt=-1;
@@ -579,6 +583,10 @@ export function rankHudRepairSource(text,sources){
    while(!safeText(snippet,1750)&&to>at){to--;snippet=lines.slice(from,to+1).join('\n');}
    while(!safeText(snippet,1750)&&from<at){from++;snippet=lines.slice(from,to+1).join('\n');}
    if(!safeText(snippet,1750)||unsafeScope.test(snippet)||looksSensitive(snippet)||!validRange(from+1,to+1))continue;
+   // The same unchanged excerpt independently rejected on this request
+   // cannot consume its one existing correction slot again. Other already
+   // permitted ranked scopes remain eligible; changed blobs are re-pinned.
+   if(rejected.some(x=>x.path===entry.path&&x.blob_sha===entry.blob_sha&&from+1<=x.end_line&&to+1>=x.start_line))continue;
    const tokens=scopeTokens(snippet),exactCount=wanted.filter(t=>tokens.has(t)||headLineExact(headline,t)).length;
    if(!exactCount||wanted.length>1&&exactCount<2&&wanted.every(t=>groupHit(tokens,t)<4||!DIRECT_ALIASES.some(g=>g.includes(t))))continue;
    const score=wanted.reduce((n,t)=>n+groupHit(tokens,t)+groupHit(exact,t)+2*groupHit(headline,t),0)+exactCount*3+(isCode?2:0)+(wantsProvider&&!wantsChat&&entry.path===WORKSPACE_CODE?10:0)+(wantsChat&&entry.path===CHAT_CODE?6:0);
@@ -592,7 +600,7 @@ function headLineExact(tokens,word){return tokens.has(word);}
 function targetAllowed(env,target){
  return !!target&&(target.id==='search'?pathPolicy(env).some(p=>HUD_BROWSER_PATHS.has(p)):pathPolicy(env).includes(target.path));
 }
-async function searchDirectHudSource(env,text,now,send){
+async function searchDirectHudSource(env,text,now,send,requestId=null){
  const paths=pathPolicy(env).filter(p=>HUD_BROWSER_PATHS.has(p));
  if(!ready(env)||!paths.length)throw Error('patch_source_unavailable');
  // Read one pinned public tree and scoped read token for all already allowed
@@ -601,7 +609,10 @@ async function searchDirectHudSource(env,text,now,send){
  const snapshot=await readSourceSnapshot(env,now,send);
  const sources=(await Promise.all(paths.map(path=>readScopedSource(env,path,1,1,now,send,{includeContent:true,snapshot}).catch(()=>null)))).filter(Boolean);
  if(!sources.length||new Set(sources.map(s=>s.base_commit)).size!==1)throw Error('patch_source_unavailable');
- const scope=rankHudRepairSource(text,sources);
+ const exclude=requestId?(await env.DB.prepare(`SELECT s.path,s.blob_sha,s.start_line,s.end_line FROM hud_direct_source_attempt_outcomes o
+ JOIN hud_github_patch_task_sources s ON s.job_id=o.job_id
+ WHERE o.request_id=? AND o.reason='independent_review_escalated'`).bind(requestId).all()).results||[]:[];
+ const scope=rankHudRepairSource(text,sources,{exclude});
  if(!scope)throw Error('hud_repair_target_unclear');
  return {...scope,snippet_sha256:await digest(scope.snippet)};
 }
@@ -805,7 +816,7 @@ async function processDirectHudRequest(env,row,series,now,send){
   if(await env.DB.prepare(`SELECT id FROM hud_cloud_workforce_jobs WHERE id LIKE 'gc-patch-src-%'
     AND (state IN ('queued','running','uncertain') OR (state='needs_review' AND human_review='not_recorded' AND NOT ${patchResolvedSql})) LIMIT 1`).first())
    return result(409,{error:'patch_task_duplicate_or_queue_busy'});
-  const scope=target.id==='search'?await searchDirectHudSource(env,row.request_text,now,send):await readScopedSource(env,target.path,1,1,now,send,target.anchor?{anchor:target.anchor}:{span:target});
+  const scope=target.id==='search'?await searchDirectHudSource(env,row.request_text,now,send,row.id):await readScopedSource(env,target.path,1,1,now,send,target.anchor?{anchor:target.anchor}:{span:target});
   const {path,base_commit,blob_sha,start_line,end_line,snippet_sha256}=scope;
   const attempts=await env.DB.prepare('SELECT COUNT(*) n FROM hud_direct_source_attempt_outcomes WHERE request_id=?').bind(row.id).first();
   if(!Number.isSafeInteger(attempts?.n)||attempts.n<0||attempts.n>1)return result(409,{error:'source_retry_budget_exhausted'});
