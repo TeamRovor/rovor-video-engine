@@ -52,6 +52,8 @@ export function groundedIntent(text,previous=null){
       return {kind:'workforce',employee,diagnose:true};
   }
   if(/^(?:show|open|view) (?:the |my |our )?(?:rovor )?(?:project )?website (?:preview|draft)$/.test(q))return {kind:'website-preview'};
+  if(/^(?:show(?: me)?|open|play|listen to|find|download) (?:my |our |the )?(?:original |saved )?(?:soundtrack|soundtracks|background music|audio tracks?)$/.test(q))return {kind:'files',query:'original soundtrack',ready:true,preview:true};
+  if(/^(?:show(?: me)?|open|view|find|download|retrieve) (?:my |our |the )?(?:rovor )?service[- ]fit(?: and project discovery)? guide$/.test(q))return {kind:'files',query:'service fit and project discovery guide',ready:true,preview:true};
   // Explicit retrieval only. Use the same ready view as Files.
   if(/^(?:(?:show(?: me)?|list|open|find|give me) (?:my |our |the |all )?(?:latest )?(?:finished|ready|completed) (?:work|files|results|deliverables)|what(?:'s| is) ready(?: to (?:open|download|review))?|what (?:can i|can we) download)$/.test(q))
     return {kind:'files',ready:true};
@@ -59,6 +61,7 @@ export function groundedIntent(text,previous=null){
     return {kind:'files',query:'motion clip',videos:true,latest:true};
   if(/^(?:(?:show(?: me)?|list|open|watch|play|view|find) (?:my |our |the |all )?(?:saved |finished |completed )?(?:videos|video clips|animations)|(?:what|which) (?:saved )?videos (?:have we made|have you made|do we have))$/.test(q))
     return {kind:'files',query:'motion clip',videos:true};
+  if(/^(?:show(?: me)?|open|play|watch|view|find) (?:my |our |the )?(?:saved )?(?:portrait|vertical) (?:product )?(?:animation|video|motion clip)$/.test(q))return {kind:'files',query:'portrait blender product motion clip',videos:true};
   const video=/^(?:show(?: me)?|open|play|watch|view|find) (?:my |our |the )?(?:saved |original )?(product|(?:rovor )?(?:logo|brand)) (?:animation|video|motion clip)$/.exec(q);
   if(video)return {kind:'files',query:video[1]==='product'?'product motion clip':'brand motion clip',videos:true};
   // Retrieve an existing named artifact instead of asking the model to

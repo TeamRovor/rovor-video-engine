@@ -1735,6 +1735,13 @@
         "local-exec"
       ]
     },
+    "walter-catalog-next-20261230": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write"
+      ]
+    },
     "walter-review-eligible-backfill-20261229": {
       "lane": "integration",
       "requires": [
@@ -1742,11 +1749,12 @@
         "github-write"
       ]
     },
-    "walter-catalog-next-20261230": {
+    "walter-rejected-project-slot-release-20261229": {
       "lane": "integration",
       "requires": [
         "github-read",
-        "github-write"
+        "github-write",
+        "local-exec"
       ]
     }
   }

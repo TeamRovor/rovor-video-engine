@@ -10,8 +10,10 @@ from pathlib import Path
 import bpy
 
 args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
-if len(args) != 1:
-    raise SystemExit("Exactly one fixed build output directory is required")
+if len(args) not in (1, 2) or (len(args) == 2 and args[1] not in ("product_motion", "product_motion_portrait")):
+    raise SystemExit("One fixed directory and optional approved motion profile required")
+profile = args[1] if len(args) == 2 else "product_motion"
+portrait = profile == "product_motion_portrait"
 out = Path(args[0]).resolve()
 out.mkdir(parents=True, exist_ok=True)
 source_dir = out.parent / "rovor-product-motion-source"
@@ -36,13 +38,13 @@ scene = bpy.context.scene
 camera = scene.camera
 if camera is None or scene.get("public_scene_profile") != "product_pedestal":
     raise RuntimeError("Exact product pedestal scene required")
-scene.name = "ROVOR Studio · Product Motion"
+scene.name = "ROVOR Studio · Product Motion" + (" · Portrait" if portrait else "")
 scene.render.engine = "CYCLES"
 scene.cycles.device = "CPU"
 scene.cycles.samples = 12
 scene.cycles.use_denoising = True
-scene.render.resolution_x = 480
-scene.render.resolution_y = 480
+scene.render.resolution_x = 432 if portrait else 480
+scene.render.resolution_y = 768 if portrait else 480
 scene.render.resolution_percentage = 100
 scene.render.fps = 24
 scene.frame_start = 1
@@ -68,7 +70,7 @@ for frame, angle, height, scale in [(1, 26, 4.85, 5.8), (10, 28, 4.8, 5.72),
     rad = math.radians(angle)
     camera.location = (radius * math.sin(rad), -radius * math.cos(rad), height)
     camera.keyframe_insert(data_path="location", frame=frame)
-    camera.data.ortho_scale = scale
+    camera.data.ortho_scale = scale * (16 / 9) * 0.94 if portrait else scale
     camera.data.keyframe_insert(data_path="ortho_scale", frame=frame)
 for obj in (camera, camera.data):
     action = obj.animation_data.action if obj.animation_data else None
@@ -80,7 +82,7 @@ for obj in (camera, camera.data):
                 key.handle_right_type = "AUTO_CLAMPED"
 scene["purpose"] = "Editable original unbranded product showcase. No customer assets or claim."
 scene["render_policy"] = "Fixed CPU render; no audio or external publication."
-scene["motion_profile"] = "product_camera_arc_v1"
+scene["motion_profile"] = "product_camera_arc_portrait_v1" if portrait else "product_camera_arc_v1"
 scene.frame_set(1)
 scene.render.filepath = "//frames/product_"
 bpy.ops.wm.save_as_mainfile(filepath=str(out / "rovor-product-motion.blend"), compress=False)

@@ -5,6 +5,7 @@ import {maintainSupervisorReviews} from './supervisor.mjs';
 import {nativeDiscoveryTick} from './native-github-discovery.mjs';
 import {maintainRecoveredTemplates} from './recovered-templates.mjs';
 import {maintainMotionPortfolioEdition} from './project-portfolio-preview.mjs';
+import {maintainOriginalAudio} from './original-audio.mjs';
 import {profileSql} from './blender-profiles.mjs';
 import {advanceWebsiteQuality,websiteQualityReviewIdsSql} from './website-copy-quality.mjs';
 // Broad normal-key "keep working" advances real private projects. Independent
@@ -38,6 +39,7 @@ export async function maintainBusinessLanes(env,now=Date.now(),clock=null){
   ['project_actions',()=>reconcileProjectActions(db,typeof clock==='function'?Math.max(now,clock()):now,validateClientFile)],
   ['template_recovery',()=>maintainRecoveredTemplates(env,typeof clock==='function'?Math.max(now,clock()):now)],
   ['motion_portfolio',()=>maintainMotionPortfolioEdition(env,typeof clock==='function'?Math.max(now,clock()):now)],
+  ['original_audio',()=>maintainOriginalAudio(env,typeof clock==='function'?Math.max(now,clock()):now)],
   ['objective_replenishment',()=>maintainObjectiveWork(env,typeof clock==='function'?Math.max(now,clock()):now,HOSTED_BACKGROUND_DAILY,fetch,clock)]
  ];
  const ordered=await prioritizeActions(db,stages).catch(()=>stages);
@@ -58,7 +60,7 @@ async function terminalWorkSnapshot(db){
   const r=await db.prepare(`SELECT operation,${profileSql('t')} AS profile FROM hud_public_terminal_tasks_v4 t WHERE state='running' AND run_id>0 ORDER BY updated_at DESC,id LIMIT 1`).first();
   if(r&&['website_starter_kit','brand_asset_kit','brand_motion_clip','brand_raster_kit','blender_studio_scene'].includes(r.operation)){
    const kind=r.operation==='blender_studio_scene'?r.profile:r.operation;
-   if(['website_starter_kit','brand_asset_kit','brand_motion_clip','brand_raster_kit','orbital','product_pedestal','editorial_tunnel','product_composite_handoff','product_motion'].includes(kind))current=kind;
+   if(['website_starter_kit','brand_asset_kit','brand_motion_clip','brand_raster_kit','orbital','product_pedestal','editorial_tunnel','product_composite_handoff','product_motion','product_motion_portrait'].includes(kind))current=kind;
   }
  }
  return {...c,current};
