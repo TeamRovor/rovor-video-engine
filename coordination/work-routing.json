@@ -1847,6 +1847,14 @@
         "github-write",
         "local-exec"
       ]
+    },
+    "ask-rovor-video-access-20261230": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "local-exec"
+      ]
     }
   }
 }
