@@ -294,6 +294,44 @@ export async function quarantineExpiredCatalogCorrection(db,now){
  if(result[0]?.meta?.changes!==1||result[1]?.meta?.changes!==1)throw Error('catalog_correction_quarantine_unconfirmed');
  return true;
 }
+// A public source proposal or its independent reviewer cannot mutate GitHub
+// until an exact completed result exists. Close an expired unknown inference
+// only after proving no result, no usage receipt and no possible GitHub write.
+// Preserve the original attempt as unknown, never replay it, and let the
+// workforce move on to distinct useful improvements without owner action.
+export async function quarantineExpiredPublicSource(db,now){
+ if(!nowOk(now))return false;
+ const match=`FROM hud_cloud_workforce_jobs j
+ JOIN hud_hosted_workforce_claims c ON c.job_id=j.id
+ JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1
+ JOIN hud_cloud_workforce_control g ON g.id=1 AND g.enabled=1
+ JOIN hud_github_patch_task_sources s ON s.job_id=CASE WHEN j.id LIKE 'wr-gc-patch-src-%' THEN substr(j.id,4) ELSE j.id END
+ JOIN hud_cloud_workforce_jobs p ON p.id=s.job_id AND p.source_commit=s.base_commit
+ WHERE j.state='uncertain' AND j.error_code IN ('chat_upstream_unavailable','hosted_claim_expired')
+ AND (j.id=p.id AND j.id LIKE 'gc-patch-src-%' AND length(j.id)=53 AND j.employee IN ('Mike','Jane','Saul','Gus','Hank','Gale','Jesse')
+ OR j.id='wr-'||p.id AND j.employee='Walter' AND j.task_id=p.id AND j.revision=p.output_sha256 AND EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u WHERE u.job_id=p.id AND u.output_sha256=p.output_sha256 AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0))
+ AND p.created_at>=z.approved_at AND s.authorized_at>=z.approved_at AND (instr(p.prompt,'"autonomous_native":true')>0 OR instr(p.prompt,'"autonomous_functional":true')>0 OR EXISTS(SELECT 1 FROM hud_direct_source_requests a WHERE a.job_id=p.id AND a.state='queued' AND a.series_approved_at=z.approved_at AND a.expires_at>?))
+ AND j.human_review='not_recorded' AND j.output IS NULL AND j.output_sha256 IS NULL AND j.actual_model IS NULL
+ AND c.authorized_at>0 AND j.finished_at>=c.authorized_at AND j.finished_at<=? AND c.expires_at<=? AND z.approved_at<=? AND z.expires_at>?
+ AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u WHERE u.job_id=j.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_usage u WHERE u.job_id=j.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_native_python_requests n WHERE n.job_id=j.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_repo_worktrees w WHERE w.job_id=p.id AND (w.state<>'planned' OR w.lease_sha256 IS NOT NULL OR w.lease_expires_at IS NOT NULL OR w.expected_json IS NOT NULL OR w.result_json IS NOT NULL))
+ AND NOT EXISTS(SELECT 1 FROM hud_github_patch_jobs w WHERE w.job_id=p.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_github_patch_events e WHERE e.job_id=p.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_github_native_releases r WHERE r.job_id=p.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_hosted_uncertain_closures r WHERE r.job_id=j.id)`;
+ const candidate=await db.prepare('SELECT j.id '+match+' ORDER BY j.finished_at LIMIT 1').bind(now,now,now,now,now).first();
+ if(!candidate)return false;
+ const audit=db.prepare(`INSERT INTO hud_hosted_uncertain_closures(job_id,closed_at,original_state,original_error_code,original_finished_at,original_authorized_at)
+ SELECT j.id,?,j.state,j.error_code,j.finished_at,c.authorized_at ${match} AND j.id=?`).bind(now,now,now,now,now,now,candidate.id);
+ const settle=db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='failed',error_code='walter_closed_unknown_result'
+ WHERE id=? AND state='uncertain' AND changes()=1 AND EXISTS(SELECT 1 FROM hud_hosted_uncertain_closures WHERE job_id=? AND closed_at=?)`).bind(candidate.id,candidate.id,now);
+ const result=await db.batch([audit,settle]);
+ if(result[0]?.meta?.changes===0)return false;
+ if(result[0]?.meta?.changes!==1||result[1]?.meta?.changes!==1)throw Error('source_quarantine_unconfirmed');
+ return true;
+}
 export async function maintainSupervisorReviews(env,now=Date.now()){
  if(!nowOk(now))return {state:'invalid'};
  const db=env.DB;
@@ -304,6 +342,7 @@ export async function maintainSupervisorReviews(env,now=Date.now()){
  const series=await db.prepare('SELECT source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND approved_at<=? AND expires_at>?').bind(now,now).first();
  if(!series||!await db.prepare('SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1').first())return {state:'stopped'};
  await quarantineExpiredCatalogCorrection(db,now);
+ await quarantineExpiredPublicSource(db,now);
  if(await db.prepare("SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain') LIMIT 1").first())return {state:'queue_busy'};
  const qualityUnconfirmed=await checkReviewedTemplates(env,now);
  if(await queueCorrection(env,series,now)||await queueIntakeCorrection(env,series,now))return {state:'correction_queued',queued:true};

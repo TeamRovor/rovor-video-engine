@@ -2133,3 +2133,14 @@ test('only a less-used exact Groq sibling with accepted public file evidence may
  scope=false;assert.equal(await pick(),rule);scope=true;accepted=false;assert.equal(await pick(),rule);
  assert.equal(await preferPublicReviewSibling({prepare(){throw Error('unavailable');}},job,[rule,large],rule,'cloudflare-ai',counts,new Set(),NOW),rule);
 });
+
+test('a specialist source timeout with immutable closure briefly favors another admitted free route without disabling the last route',async()=>{
+ const f=setup(),d=f.sqlite,g={route:'gemini/gemini-3.8-flash',connection_id:'gemini-fixture'},alt={route:'groq/openai/gpt-oss-20b',connection_id:'groq-fixture'},id='gc-patch-src-'+'f'.repeat(40);
+ const finished=NOW-1000,auth=NOW-2000;
+ d.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,error_code,human_review) VALUES(?,?,'Jane','code_review','Improve video','Public source',?,'v2',?,?,?,'failed','walter_closed_unknown_result','not_recorded')").run(id,id,'a'.repeat(40),NOW-3000,auth,finished);
+ d.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(id,'c'.repeat(64),finished+10,g.route,'gemini','gemini-3.8-flash',g.connection_id,auth);
+ assert.deepEqual(await preferPatchRoute(f.DB,[g,alt],NOW),[g,alt],'no audit, no route penalty');
+ d.prepare('INSERT INTO hud_hosted_uncertain_closures VALUES(?,?,?,?,?,?)').run(id,finished+20,'uncertain','chat_upstream_unavailable',finished,auth);
+ assert.deepEqual(await preferPatchRoute(f.DB,[g,alt],NOW),[alt]);assert.deepEqual(await preferPatchRoute(f.DB,[g],NOW),[g]);
+ assert.deepEqual(await preferPatchRoute(f.DB,[g,alt],NOW+900001),[g,alt]);
+});
