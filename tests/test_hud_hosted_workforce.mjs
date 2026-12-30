@@ -878,6 +878,16 @@ test('negative objective cache keeps the real scan watermark and expires even du
  await control(f.DB,false,null,start+300001);
  assert.equal((await poll(start+300001)).state,'stopped');assert.equal(f.reads(),4);
 });
+test('a newly settled execution invalidates negative objective cache before the five-minute sweep',async()=>{
+ const f=objectiveFixture(),d=f.sqlite,start=NOW+600000;f.tasks.tasks=[];
+ const poll=async at=>{d.prepare('UPDATE hud_hosted_worker_contact SET observed_at=?').run(at);return maintainObjectiveWork(f.env,at,24,f.send);};
+ assert.equal((await poll(start)).state,'no_fresh_approved_objective');assert.equal(f.reads(),2);
+ d.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,human_review,error_code) VALUES(?,?,'Walter','checklist','Independent review','Reviewed result',?,'v2',?,?,?,'failed','not_recorded','invalid_receipt')").run('fixture-settled-review','fixture-settled',objectiveCommit,start-2000,start-1000,start+1000);
+ assert.equal((await poll(start+2000)).state,'no_fresh_approved_objective');assert.equal(f.reads(),4,'actual settled receipt triggers a real source scan immediately');
+ assert.equal((await poll(start+3000)).state,'no_fresh_approved_objective');assert.equal(f.reads(),4,'same receipt does not repeatedly scan');
+ assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,1,'no fabricated work');
+ await control(f.DB,false,null,start+3001);assert.equal((await poll(start+3001)).state,'stopped');assert.equal(f.reads(),4);
+});
 test('objective selection fails closed for stale, unapproved, occupied, unsafe and unsupported packets',async()=>{
  const f=objectiveFixture(),p=f.packet;
  assert.equal((await objectiveCandidates(f.tasks,f.routing,objectiveCommit,NOW-1000,NOW)).length,1);

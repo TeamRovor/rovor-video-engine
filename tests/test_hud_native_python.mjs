@@ -2283,8 +2283,19 @@ test('all four accepted service files automatically become one verified editable
 
  // Exhaust the one-off catalog. The existing objective path must produce a
  // real private SVG reservation and retain its four revocable source proofs.
- const {catalogAssignments}=await import('../integrations/hud-cloud/service-catalog-followthrough-policy.mjs');
+ const {catalogAssignments,catalogBusinessAssignments}=await import('../integrations/hud-cloud/service-catalog-followthrough-policy.mjs');
  for(const item of catalogAssignments.slice(1)){
+  s.db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,title,employee,kind,prompt,state,revision,source_commit,created_at,finished_at) VALUES(?,?,?,'Saul','plan',?,'failed','v2',?,?,?)").run(item.id,item.task,item.title,item.prompt,HEAD,at-5,at-4);
+ }
+ const business=await maintainObjectiveWork(s.env,at,24,s.send);
+ assert.equal(business.queued,true,'existing reviewed catalog discovers a real ROVOR business resource before editorial studies');
+ const firstBusiness=s.db.prepare("SELECT id,task_id,created_at FROM hud_cloud_workforce_jobs WHERE state='queued'").get();
+ assert.equal(firstBusiness.task_id,catalogBusinessAssignments[0].task);
+ assert.equal(s.db.prepare('SELECT artifact_type FROM hud_native_python_requests WHERE job_id=?').get(firstBusiness.id).artifact_type,'html');
+ assert.equal(JSON.parse(s.db.prepare('SELECT evidence FROM hud_project_objective_dependency_receipts WHERE job_id=?').get(firstBusiness.id).evidence).length,4);
+ at=Math.max(at+10,firstBusiness.created_at+2);
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed',finished_at=?,error_code='invalid_receipt' WHERE id=?").run(at-1,firstBusiness.id);
+ for(const item of catalogBusinessAssignments.slice(1)){
   s.db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,title,employee,kind,prompt,state,revision,source_commit,created_at,finished_at) VALUES(?,?,?,'Saul','plan',?,'failed','v2',?,?,?)").run(item.id,item.task,item.title,item.prompt,HEAD,at-5,at-4);
  }
  const resumed=await maintainObjectiveWork(s.env,at,24,s.send);

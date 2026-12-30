@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {nextCatalogAssignment,serviceCatalogFollowthroughChangedSql as wake,serviceCatalogFollowthroughQueueGuard as guard} from '../integrations/hud-cloud/service-catalog-followthrough.mjs';
-import {catalogAssignments,serviceCatalogFollowthroughAdmissionSql as admit} from '../integrations/hud-cloud/service-catalog-followthrough-policy.mjs';
+import {catalogAssignments,catalogBusinessAssignments,serviceCatalogFollowthroughAdmissionSql as admit} from '../integrations/hud-cloud/service-catalog-followthrough-policy.mjs';
 import {isStaticNativePythonJob} from '../integrations/hud-cloud/native-python-tools.mjs';
 
 const project='a8c81b20-2dd6-4cf6-a839-881339d22901';
@@ -22,11 +22,12 @@ test('Walter skips failed and equivalent work, binds each exact sibling and exha
  const sha='a'.repeat(64);
  const evidence=['branding','experience','advertising','renovation'].map(k=>({task_id:'service-coverage-'+k+'-v1',catalog_sha:sha,kind:'reviewed_service'}));
  assert.equal(catalogAssignments.length,5);
- for(const item of catalogAssignments){
+ assert.equal(catalogBusinessAssignments.length,11);
+ for(const item of [...catalogAssignments,...catalogBusinessAssignments]){
   assert.deepEqual(await next(),item);
   const {task,id,title,prompt}=item;
   assert.ok(isStaticNativePythonJob({id,prompt}));
-  const c={job:{id,task_id:task,title,prompt},serviceCatalogFollowthrough:sha};
+  const c={job:{id,task_id:task,title,prompt},serviceCatalogFollowthrough:sha,artifact_type:item.kind||'html'};
   guard(c,project,1,{approved_at:1});
   assert.throws(()=>guard({...c,job:{...c.job,prompt:'changed'}},project,1,{approved_at:1}));
   db.prepare("INSERT INTO hud_cloud_workforce_jobs VALUES(?,?,?,'Saul','plan',?,'invalid_receipt',42,1)").run(id,task,title,prompt);
