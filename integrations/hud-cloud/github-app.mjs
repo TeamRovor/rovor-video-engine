@@ -108,13 +108,33 @@ export const mintGithubPublicTerminalToken=async(env,now=Date.now(),send=fetch)=
  {contents:'write'},now,send)).token;
 export const mintGithubTerminalReadToken=async(env,now=Date.now(),send=fetch)=>(await mintInstallationToken(env,
  {actions:'read'},now,send)).token;
+// Only fixed repository metadata GETs may retry one transient transport
+// failure. Keep the existing scoped read token, redirect denial and body
+// bounds; never retry an auth/rate refusal or any installation-token POST.
+async function readMetadataJSON(token,path,send,timeout,errorCode,max=400000){
+ for(let attempt=0;attempt<2;attempt++){
+  let res;
+  try{
+   res=await send(API+'/repos/'+REPO+path,{method:'GET',redirect:'manual',headers:headers(token),signal:AbortSignal.timeout(timeout)});
+   if(res.status===200)return await boundedJson(res,max);
+  }catch(e){
+   if(attempt===0&&(e?.name==='TypeError'||e?.name==='TimeoutError')&&!res?.headers?.has('Retry-After')&&res?.headers?.get('X-RateLimit-Remaining')!=='0')continue;
+   throw e;
+  }
+  const transient=[502,503,504].includes(res.status)&&!res.headers.has('Retry-After')&&res.headers.get('X-RateLimit-Remaining')!=='0';
+  await res.body?.cancel().catch(()=>{});
+  if(attempt===0&&transient)continue;
+  const failure=Error(errorCode);
+  failure.githubStatus=res.status===401||res.status===403?'authorization':res.status===429||res.headers.has('Retry-After')||res.headers.get('X-RateLimit-Remaining')==='0'?'rate_limited':transient?'service_unavailable':'denied';
+  throw failure;
+ }
+ throw Error(errorCode);
+}
 const routes=Object.freeze({runs:'/actions/runs?branch=main&status=failure&per_page=8',successes:'/actions/runs?branch=main&event=push&status=success&per_page=8',issues:'/issues?state=open&per_page=8',pulls:'/pulls?state=open&per_page=8'});
 export async function readGithubDiscovery(token,send=fetch){
  if(typeof token!=='string'||token.length<20)throw Error('github_installation_token_denied');
  const result=await Promise.all(Object.entries(routes).map(async ([key,path])=>{
-  const res=await send(API+'/repos/'+REPO+path,{method:'GET',redirect:'manual',headers:headers(token),signal:AbortSignal.timeout(12000)});
-  if(res.status!==200){await res.body?.cancel();throw Error('github_discovery_read_denied');}
-  const data=await boundedJson(res);
+  const data=await readMetadataJSON(token,path,send,12000,'github_discovery_read_denied');
   const rows=key==='runs'||key==='successes'?data?.workflow_runs:data;
   if(!Array.isArray(rows)||rows.length>8)throw Error('github_discovery_response_invalid');
   return [key,rows];
@@ -126,12 +146,7 @@ export async function readGithubDiscovery(token,send=fetch){
 // private source, patch contents, credentials or arbitrary repository URLs.
 export async function readGithubCommitCatchup(token,send=fetch){
  if(typeof token!=='string'||token.length<20)throw Error('github_catchup_token_invalid');
- const read=async route=>{
-  const res=await send(API+'/repos/'+REPO+route,{method:'GET',redirect:'manual',
-   headers:headers(token),signal:AbortSignal.timeout(12000)});
-  if(res.status!==200){await res.body?.cancel();throw Error('github_catchup_read_unavailable');}
-  return boundedJson(res,200000);
- };
+ const read=route=>readMetadataJSON(token,route,send,12000,'github_catchup_read_unavailable',200000);
  const commits=await read('/commits?sha=main&per_page=4');
  const validSha=x=>typeof x==='string'&&/^[a-f0-9]{40}$/.test(x);
  if(!Array.isArray(commits)||commits.length<1||commits.length>4||
@@ -173,10 +188,7 @@ const hasDefectLabel=row=>Array.isArray(row?.labels)&&row.labels.some(l=>
 const hasDiscoveryIssueEvidence=row=>hasDefectLabel(row)||titlePriority(row?.title)!==null;
 
 async function getEvidenceJSON(token,route,send){
- const res=await send(API+'/repos/'+REPO+route,{method:'GET',redirect:'manual',
-  headers:headers(token),signal:AbortSignal.timeout(10000)});
- if(res.status!==200){await res.body?.cancel();throw Error('github_evidence_unavailable');}
- return boundedJson(res);
+ return readMetadataJSON(token,route,send,10000,'github_evidence_unavailable');
 }
 export async function readGithubReviewEvidence(token,key,send=fetch,now=Date.now()){
  const parsed=evidenceKey.exec(key||'');
