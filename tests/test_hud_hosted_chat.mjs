@@ -526,6 +526,15 @@ test('native provider admission summary is read-only, exact-policy scoped and ne
  const readerDoc=await(await req(reader,'',NOW+1)).json();
  assert(!Object.hasOwn(readerDoc,'model_receipts_30d'));assert.equal(readerDoc.providers.find(x=>x.provider==='openrouter').output_count_30d,2);
  assert(!Object.hasOwn(readerDoc,'model_dispatches_24h'));assert.equal(readerDoc.providers.find(x=>x.provider==='openrouter').dispatch_count_24h,2);
+ const browserCookie=await connectBrowser(f,login,NOW+1);
+ const browserDoc=await(await req(null,browserCookie,NOW+2)).json();
+ assert.deepEqual(browserDoc.model_dispatches_24h.sort((a,b)=>a.model.localeCompare(b.model)),ownerDoc.model_dispatches_24h.sort((a,b)=>a.model.localeCompare(b.model)));
+ assert.deepEqual(browserDoc.model_receipts_30d.sort((a,b)=>a.model.localeCompare(b.model)),ownerDoc.model_receipts_30d.sort((a,b)=>a.model.localeCompare(b.model)));
+ const rawDoc=await(await req(null,login,NOW+2)).json();assert(!Object.hasOwn(rawDoc,'model_dispatches_24h'));assert(!Object.hasOwn(rawDoc,'model_receipts_30d'));
+ const invalidCookie=login+'; __Host-rovor_chat=v1.'+(NOW+300000)+'.'+'a'.repeat(36)+'.'+'0'.repeat(64);
+ assert(!Object.hasOwn(await(await req(null,invalidCookie,NOW+2)).json(),'model_dispatches_24h'));
+ assert(!Object.hasOwn(await(await req(reader,browserCookie,NOW+2)).json(),'model_dispatches_24h'));
+
 });
 
 test('public canonical preview caches only resolved matching commit for a bounded interval; writes remain uncached',async()=>{
