@@ -33,7 +33,7 @@ def inspect(path: Path) -> dict:
         raise ValueError("no video stream")
     return {"filename":path.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
             "width":vs['width'], "height":vs['height'], "nominal_fps":vs['r_frame_rate'],
-            "average_fps":vs['avg_frame_rate'],"frames":int(vs['nb_frames']),
+            "average_fps":vs['avg_frame_rate'],"frames":(int(vs['nb_frames']) if str(vs.get('nb_frames','')).isdigit() else None),
             "duration_seconds":float(vs.get('duration', data['format']['duration']))}
 
 

@@ -2,6 +2,10 @@
 import importlib.util
 from pathlib import Path
 import unittest
+import shutil
+import subprocess
+import tempfile
+import hashlib
 p=Path(__file__).resolve().parents[1]/'tools'/'video_version_delta_qa.py'
 spec=importlib.util.spec_from_file_location('video_delta_qa',p)
 video=importlib.util.module_from_spec(spec)
@@ -25,6 +29,20 @@ class DeltaQaTests(unittest.TestCase):
     def test_length_fail_closed(self):
         with self.assertRaises(ValueError):video.frame_mae(b'abc',b'ab')
         with self.assertRaises(ValueError):video.compare([b'a'],[b'a',b'a'])
+    @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'FFmpeg required')
+    def test_webm_unknown_frame_count_with_real_decoded_comparison(self):
+        with tempfile.TemporaryDirectory() as folder:
+            original=Path(folder)/'original.webm'
+            revised=Path(folder)/'revised.webm'
+            for path,color in ((original,'red'),(revised,'blue')):
+                subprocess.run(['ffmpeg','-nostdin','-v','error','-f','lavfi','-i',f'color={color}:s=64x64:r=12:d=2','-c:v','libvpx-vp9','-an','-threads','1',str(path)],check=True,timeout=30)
+            hashes=[hashlib.sha256(p.read_bytes()).hexdigest() for p in (original,revised)]
+            result=video.run(original,revised,audio=False)
+            self.assertIsNone(result['before']['frames'])
+            self.assertIsNone(result['after']['frames'])
+            self.assertEqual(result['frame_delta']['samples_at_1fps'],2)
+            self.assertEqual(result['frame_delta']['changed_seconds'],[0,1])
+            self.assertEqual(hashes,[hashlib.sha256(p.read_bytes()).hexdigest() for p in (original,revised)])
     def test_no_false_assertions(self):
         self.assertEqual(round(video.frame_mae(b'\0\0',b'\x01\0'),3),0.5)
 
