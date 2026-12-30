@@ -1,4 +1,5 @@
 import {campaignOpportunities,campaignRoleOpportunities} from '../integrations/hud-cloud/service-campaign-opportunities.mjs';
+import {editorialWindow} from '../integrations/hud-cloud/walter-editorial.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
@@ -43,6 +44,17 @@ test('Walter skips failed and equivalent work, binds each exact sibling and exha
  db.exec("DELETE FROM hud_cloud_workforce_jobs; INSERT INTO hud_cloud_workforce_jobs(id,task_id,title,employee,kind,prompt,error_code,finished_at,created_at) VALUES('other','other','Service comparison guide','Mike','plan','',null,null,1)");
  db.prepare("INSERT INTO hud_project_assignment_links VALUES('other',?)").run(project);
  assert.equal((await next()).task,catalogAssignments[1].task);
+});
+test('the exhausted 138-item catalog opens only eight new high-value role deliverables, never repeats old failures',async()=>{
+ const db=fixture(),now=Date.parse('2026-12-30T12:50:00Z'),roles=campaignRoleOpportunities();
+ const next=()=>nextCatalogAssignment({prepare:sql=>({bind:(...args)=>({all:()=>({results:db.prepare(sql).all(...args)})})})},now);
+ const save=item=>db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,title,employee,kind,prompt,error_code,finished_at,created_at,state) VALUES(?,?,?,?,'plan',?,'invalid_receipt',42,1,'failed')").run(item.id,item.task,item.title,item.employee||'Saul',item.prompt);
+ const exhausted=[...catalogAssignments,...catalogBusinessAssignments,...roles.slice(0,20),...campaignOpportunities(),...editorialWindow(now)];
+ assert.equal(exhausted.length,138);
+ exhausted.forEach(save);
+ for(const item of roles.slice(20)){assert.deepEqual(await next(),item);save(item);}
+ assert.equal(await next(),null);
+ db.close();
 });
 test('cached exhaustion is revisited across a heartbeat boundary or on fresh recovery',()=>{
  const db=fixture(),changed=db.prepare('SELECT 1 WHERE '+wake);
