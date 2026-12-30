@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import fs from 'node:fs';
 import {createHash} from 'node:crypto';
-import {prepareBootstrap,activateBootstrap,bootstrapMode,bootstrapPolicy,BOOTSTRAP_ROUTE,OPENROUTER_GLM_ROUTE,OPENROUTER_GLM_MODEL,recordHostedContact,hostedPresence} from '../integrations/hud-cloud/hosted-bootstrap.mjs';
+import {prepareBootstrap,activateBootstrap,bootstrapMode,bootstrapPolicy,BOOTSTRAP_ROUTE,OPENROUTER_GLM_ROUTE,OPENROUTER_GLM_MODEL,OPENROUTER_EXTRA_SPECS,openRouterExtraReadiness,recordHostedContact,hostedPresence} from '../integrations/hud-cloud/hosted-bootstrap.mjs';
 import {status,freshDiscovery} from '../integrations/hud-cloud/approved-workforce.mjs';
 import {policyResponse,claimHosted,authorizeHosted,retryHosted,finishHosted,hostedDemand,verifiedHostedChatRoutes,hostedRouteAdmissionSummary} from '../integrations/hud-cloud/hosted-workforce.mjs';
 import {publishHostedChat,hostedChatCatalog,claimHostedChat,enqueueHostedChat,authorizeHostedChat,finishHostedChat} from '../integrations/hud-cloud/hosted-chat-relay.mjs';
@@ -41,6 +41,26 @@ test('GLM free sibling requires the original account, exact Decart zero-price en
  assert.deepEqual(await verifiedHostedChatRoutes(f.env,[{route:OPENROUTER_GLM_ROUTE,connection_id:connection,connection_key_marker_sha256:marker,observed_at:NOW}],NOW),[]);
  assert.equal((await prepareBootstrap(f.env,candidate,NOW+1,glmPrice({status:-5}))).status,409);
  assert.deepEqual((await bootstrapPolicy(f.DB,NOW+1)).map(x=>x.route),[BOOTSTRAP_ROUTE]);
+});
+test('additional exact OpenRouter models each require their own current zero price and worker proof; shared account and private-chat boundaries remain',async()=>{
+ const f=setup();await prepareBootstrap(f.env,proof,NOW,price());await activateBootstrap(f.env,{...proof,key_id:id,restricted_key_verified:true},NOW);
+ for(const spec of OPENROUTER_EXTRA_SPECS){
+  const candidate={...proof,route:spec.route};
+  const exact=(overrides={})=>async(url,opt)=>{assert.equal(url,'https://openrouter.ai/api/v1/models/'+spec.model+'/endpoints');assert(!opt.headers.Authorization);return Response.json({data:{id:spec.model,endpoints:[{model_id:spec.model,tag:spec.tag,provider_name:spec.provider,status:0,pricing:{prompt:'0',completion:'0',discount:0},...overrides}]}});};
+  assert.equal((await prepareBootstrap(f.env,candidate,NOW,exact({tag:'unapproved'}))).status,409);
+  assert.equal((await prepareBootstrap(f.env,candidate,NOW,exact())).status,200);
+  assert.equal((await activateBootstrap(f.env,{...candidate,key_id:id,restricted_key_verified:true},NOW)).status,200);
+ }
+ const routes=await bootstrapPolicy(f.DB,NOW);assert.equal(routes.length,5);assert.equal(new Set(routes.map(r=>r.connection_id)).size,1);
+ f.sqlite.exec('UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1');
+ const extraProofs=routes.slice(1).map(r=>({...r,observed_at:NOW}));
+ assert.deepEqual(await verifiedHostedChatRoutes(f.env,extraProofs,NOW),[]);
+ assert.equal((await openRouterExtraReadiness(f.DB,NOW)).size,4);
+ assert.equal((await openRouterExtraReadiness(f.DB,NOW+91000)).size,0);
+ const failed=OPENROUTER_EXTRA_SPECS[1];
+ assert.equal((await prepareBootstrap(f.env,{...proof,route:failed.route},NOW+1,async()=>Response.json({data:{id:failed.model,endpoints:[{model_id:failed.model,tag:failed.tag,provider_name:failed.provider,status:0,pricing:{prompt:'0',completion:'0.01'}}]}}))).status,409);
+ assert.equal((await bootstrapPolicy(f.DB,NOW+1)).length,4);
+ assert.equal((await bootstrapPolicy(f.DB,NOW+301000)).length,0);
 });
 test('dedicated Site status key can read only production route admission, never normal HUD or controls',async()=>{
  const f=setup(),origin='https://rovor-hud-telemetry.rovordigital.workers.dev',path='/api/hud/omniroute/route-admission',site='a'.repeat(96);
