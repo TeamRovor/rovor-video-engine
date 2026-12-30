@@ -29,6 +29,14 @@ test('72 private service-resource opportunities use unique exact scope, identity
   assert.equal(prepared.mode.service_content,kind);
   const html=renderCampaignResource(raw,kind);
   assert.match(html,/<\/html>$/);
+  const [headline,sections,next_action]=JSON.parse(raw);
+  const object=JSON.stringify({headline,sections,next_action});
+  assert.equal(renderCampaignResource(object,kind),html);
+  assert.equal(renderCampaignResource(JSON.stringify([headline,...sections,next_action]),kind),html);
+  assert.equal(renderCampaignResource(JSON.stringify({headline:' '+headline+' ',sections:sections.map((paragraph,i)=>({heading:'Section '+i,paragraph})),next_action}),kind),html);
+  const longer=JSON.stringify({headline,sections:sections.map(p=>p+' '+p+' '+p+' '+p),next_action});
+  assert.match(renderCampaignResource(longer,kind),/<\/html>$/);
+  assert.equal(renderCampaignResource(JSON.stringify({headline,sections,next_action,extra:'unexpected'}),kind),null);
   assert.equal(serviceHtmlQualityRule(item.task,brief,html),null);
   assert.equal(serviceHtmlQualityRule(item.task,brief,html.replace('Agree which pieces','We include two rounds of revisions. Agree which pieces')),'template_structure');
   assert.equal(renderCampaignResource(raw.replace('Connect the','<script>Connect the'),kind),null);
