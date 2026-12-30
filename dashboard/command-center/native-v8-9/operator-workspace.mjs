@@ -521,8 +521,8 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    start.textContent=controlArmed?'Confirm continuous operation':'Start workforce';cancel.hidden=!controlArmed;cancel.disabled=controlBusy;
    note.textContent=controlNote||(latestLedger?
     latestLedger?.enabled===true?'STOP prevents new claims; requests already submitted may finish.':
-    canStart?'Ready to authorize free-only operation until STOP.':
-    'Start requires verified readiness. Internal quality and provider checks still apply.':
+    canStart?'Ready for free-only operation until STOP.':
+    'Start requires verified readiness and free-route checks.':
     ledgerAuthLost?'Your access expired. Sign in with the existing access key.':'Workforce status unavailable. Refresh to confirm current controls.');
   }
  }
@@ -530,7 +530,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   if(controlBusy||typeof writeWorkforceControl!=='function')return;
   if(action==='start'){
    if(!canStartWorkforce())return;
-   if(!controlArmed){controlArmed=true;controlNote='Authorize continuous $0-only public-source work until you press STOP? Free-route and task checks still apply.';paintControls();return;}
+   if(!controlArmed){controlArmed=true;controlNote='Authorize continuous $0-only work until STOP?';paintControls();return;}
   }else if(action!=='stop'||latestLedger?.enabled!==true)return;
   controlBusy=true;controlArmed=false;controlConfirmed=null;controlEpoch++;controlNote='Saving private control…';paintControls();
   controlCtl=new AbortController();const signal=controlCtl.signal,timer=win.setTimeout(()=>controlCtl?.abort(),12000);
@@ -539,7 +539,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    const check=await readWorkforce(signal);
    if(destroyed)return;
    if(!confirmedWorkforceControl(action,saved,check,now())||(action==='start'&&(saved.continuous_until_stop!==true||check.standing_plan?.continuous_until_stop!==true)))throw Error('readback_mismatch');
-   controlConfirmed=action==='start';controlNote=action==='stop'?'STOP confirmed · no new job claims.':'Continuous operation authorized until STOP · free-route and task checks apply.';
+   controlConfirmed=action==='start';controlNote=action==='stop'?'STOP confirmed · no new job claims.':'Continuous operation authorized until STOP.';
    updateLedger(workforceEvidence(check,now()));renderRuntime(runtimeEvidence(check,now()));updateTimeline(workforceTimeline(check,now()));
   }catch(error){
    if(!destroyed){
