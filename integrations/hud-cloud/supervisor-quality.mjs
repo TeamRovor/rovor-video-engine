@@ -1,3 +1,4 @@
+import {campaignKind} from './service-campaign-renderer.mjs';
 import {publicServiceLabel,SERVICE_FIT_LABEL} from './service-page-renderer.mjs';
 import {isServiceCoverage,serviceCoverageLabels} from './service-coverage-opportunities.mjs';
 // Deterministic checks for authorized reusable creative-production files.
@@ -78,7 +79,8 @@ export function clientHtmlQualityRule(taskId,brief,artifact){
 export function serviceHtmlQualityRule(taskId,brief,artifact){
  const service=serviceCoverageLabels.find(({key})=>taskId==='service-coverage-'+key+'-v1');
  const guide=taskId==='service-catalog-fit-guide-v1'&&publicServiceLabel(brief)===SERVICE_FIT_LABEL;
- if((!guide&&(!service||publicServiceLabel(brief)!==service.label))||typeof artifact!=='string')return null;
+ const campaign=typeof taskId==='string'&&taskId.startsWith('service-catalog-campaign-')&&campaignKind(brief);
+ if((!campaign&&!guide&&(!service||publicServiceLabel(brief)!==service.label))||typeof artifact!=='string')return null;
  if(guide&&(!serviceCoverageLabels.every(({label})=>artifact.includes('<h2>'+label.replaceAll('&','&amp;')+'</h2>'))||!/\b(?:choose|select|primary|start|prioritize)\b/i.test(artifact)||!/\b(?:combine|together|alongside|pair|also)\b/i.test(artifact)||!/\b(?:discovery|conversation|discuss)\b/i.test(artifact)))return 'template_structure';
  const visible=artifact.replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi,' ').replace(/<\/(?:p|li|section|article|h[1-6])\s*>/gi,'. ').replace(/<[^>]+>/g,' ').replace(/&(?:nbsp|#160);/gi,' ').replace(/&(?:mdash|ndash);/gi,' ').replace(/\s+/g,' ');
  const number='(?:[0-9]+|one|two|three|four|five|six|seven|eight|nine|ten|unlimited)';
@@ -91,7 +93,7 @@ export function serviceHtmlQualityRule(taskId,brief,artifact){
  return visible.split(/[.!?]+\s*/).some(sentence=>!conditional.test(sentence)&&(fixed.test(sentence)||provided.test(sentence)||recurring.test(sentence)||deadline.test(sentence)||guarantee.test(sentence)))?'template_structure':null;
 }
 export function supervisorQualityReason(rule,taskId,artifactType,brief=null){
- if(rule==='template_structure'&&artifactType==='html'&&(isServiceCoverage(taskId)||taskId==='service-catalog-fit-guide-v1'))return 'Remove unapproved revision counts, specified delivery formats, fixed reporting cadence, guaranteed results and fixed timelines. Explain how those terms will be agreed in the project scope. Preserve the exact service, practical stages and invitation; no publication or client commitments.';
+ if(rule==='template_structure'&&artifactType==='html'&&(isServiceCoverage(taskId)||taskId==='service-catalog-fit-guide-v1'||(typeof taskId==='string'&&taskId.startsWith('service-catalog-campaign-'))))return 'Remove unapproved revision counts, specified delivery formats, fixed reporting cadence, guaranteed results and fixed timelines. Explain how those terms will be agreed in the project scope. Preserve the exact service, practical stages and invitation; no publication or client commitments.';
  if(rule==='template_structure'&&artifactType==='html'&&typeof brief==='string'&&/Website content preparation pack/i.test(brief))return 'Produce a real five-page copy deck: Home, Services, About, Work or Portfolio, Contact or Inquiry. Give each page copy, specific facts/evidence needed, asset role and call to action. Unknown facts stay Pending. Remove internal details and do not repeat the onboarding guide.';
  if(rule==='template_structure'&&artifactType==='html')return CLIENT_HTML_REASON;
  if(rule==='template_structure'&&taskId===CROSSWALK)return 'Use six exact asset roles and nine requested columns; each role needs its own input, required check and delivery role. Leave received file, version, observed result and evidence empty and status Pending.';

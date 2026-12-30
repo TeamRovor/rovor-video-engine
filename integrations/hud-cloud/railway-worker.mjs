@@ -207,6 +207,7 @@ export function providerRequest(route,request,interactive=false,mode=undefined){
   return {...request,reasoning_effort:'low',max_tokens:4096};
  // Exact catalog vector copy is short structured text; reserve final-answer room.
  if(interactive===false&&mode?.kind==='native_python_text'&&mode.artifact_type==='svg'&&['agency-intro','branding-service','local-campaign','experience-flow','renovation-service'].includes(mode.service_content)&&route?.provider==='groq'&&route.route==='groq/openai/gpt-oss-20b'&&route.actual_model==='openai/gpt-oss-20b'&&!request.tools)return {...request,reasoning_effort:'low',max_tokens:4096};
+ if(interactive===false&&mode?.kind==='native_python_text'&&mode.artifact_type==='html'&&['landing','discovery','handoff'].includes(mode.service_content)&&route?.provider==='groq'&&route.route==='groq/openai/gpt-oss-20b'&&route.actual_model==='openai/gpt-oss-20b'&&!request.tools)return {...request,reasoning_effort:'low',max_tokens:4096};
  // A static companion on the existing exact public OpenRouter route
  // must remain pinned to its verified zero-price upstream even when the
  // worker is not in bootstrap mode. No arbitrary model or native tools.

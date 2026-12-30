@@ -1,5 +1,6 @@
 import {publicServiceLabel,renderPublicServiceContent,reflowPublicServiceHtml,SERVICE_FIT_LABEL} from './service-page-renderer.mjs';
 import {CF_ROUTE,CF_MODEL} from './hosted-cloudflare-proof.mjs';
+import {campaignKind,campaignInstruction,renderCampaignResource} from './service-campaign-renderer.mjs';
 import {serviceCardSpec,serviceCardInstruction,renderServiceCard,renderServiceCardRecovery} from './service-card-renderer.mjs';
 // This module is identical in the VPS worker and private Cloudflare controller.
 // The only model-selected executable content is bounded Python for a fixed
@@ -162,7 +163,7 @@ function nativePythonTextValidation(doc,kind,requestId,serviceLabel=null){
  // existing networkless sandbox still independently validates its bytes.
  if(kind==='html'||kind==='svg'){
   const fence=/^\x60\x60\x60(?:html|svg|xml)?\s*\n([\s\S]+?)\n\x60\x60\x60$/i.exec(raw);
-  const markup=serviceLabel?kind==='html'?renderPublicServiceContent(raw,serviceLabel):kind==='svg'?renderServiceCard(raw,serviceLabel):null:fence?fence[1]:raw;
+  const markup=serviceLabel?kind==='html'?(renderPublicServiceContent(raw,serviceLabel)||renderCampaignResource(raw,serviceLabel)):kind==='svg'?renderServiceCard(raw,serviceLabel):null:fence?fence[1]:raw;
   if(serviceLabel&&!markup)return reject('service_content_shape');
   if(!clean(markup,6000)||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(markup)||markup.includes('\x60\x60\x60'))return reject('static_markup_bounds');
   const complete=kind==='html'?/^\s*(?:<!doctype html>\s*)?<html(?:\s[^<>]*)?>[\s\S]+<\/html>\s*$/i:/^\s*(?:<\?xml[^<>]*\?>\s*)?<svg(?:\s[^<>]*)?>[\s\S]+<\/svg>\s*$/i;
@@ -213,6 +214,8 @@ export function prepareNativePythonRequest(job,route){
  if(!NATIVE_PYTHON_JOB.test(job?.id||'')||!nativePythonRouteAllowed(job,route))return null;
  const p=parseNativePythonPrompt(job.prompt);if(!p)return null;
  if(staticCompanion(p)){
+  const campaign=p.artifact_type==='html'?campaignKind(p.brief):null;
+  if(campaign)return {mode:{kind:'native_python_text',artifact_type:'html',service_content:campaign},request:{model:route.route,stream:false,max_tokens:4096,messages:[{role:'system',content:campaignInstruction(campaign)},{role:'user',content:p.brief}]}};
   const card=p.artifact_type==='svg'?serviceCardSpec(p.brief):null;
   if(card)return {mode:{kind:'native_python_text',artifact_type:'svg',service_content:card[0]},request:{model:route.route,stream:false,max_tokens:4096,messages:[{role:'system',content:serviceCardInstruction(card)},{role:'user',content:p.brief}]}};
   const serviceLabel=publicServiceLabel(p.brief);

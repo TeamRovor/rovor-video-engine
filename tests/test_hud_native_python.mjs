@@ -2301,8 +2301,8 @@ test('all four accepted service files automatically become one verified editable
  const resumed=await maintainObjectiveWork(s.env,at,24,s.send);
  assert.equal(resumed.queued,true,JSON.stringify(resumed));
  const sibling=s.db.prepare("SELECT id,task_id FROM hud_cloud_workforce_jobs WHERE state='queued'").get();
- assert.match(sibling.task_id,/^service-catalog-post-/);
- assert.equal(s.db.prepare("SELECT artifact_type FROM hud_native_python_requests WHERE job_id=?").get(sibling.id).artifact_type,'svg');
+ assert.match(sibling.task_id,/^service-catalog-campaign-/);
+ assert.equal(s.db.prepare("SELECT artifact_type FROM hud_native_python_requests WHERE job_id=?").get(sibling.id).artifact_type,'html');
  assert.equal((await maintainObjectiveWork(s.env,at+1,24,s.send)).queued,false);
  assert.ok(await s.env.DB.prepare('SELECT 1 WHERE '+objectiveAdmissionSql("'"+sibling.id+"'",at,HEAD)).first());
  const sources=['branding','advertising','experience','renovation'].map(key=>{const html=servicePageRecoveryRecipe('service-coverage-'+key+'-v1',SERVICE_RECOVERY_VERSION).text;return {key,sha256:H(html),html};});

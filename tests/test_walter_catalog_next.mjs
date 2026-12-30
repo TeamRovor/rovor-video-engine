@@ -1,3 +1,4 @@
+import {campaignOpportunities} from '../integrations/hud-cloud/service-campaign-opportunities.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
@@ -23,7 +24,7 @@ test('Walter skips failed and equivalent work, binds each exact sibling and exha
  const evidence=['branding','experience','advertising','renovation'].map(k=>({task_id:'service-coverage-'+k+'-v1',catalog_sha:sha,kind:'reviewed_service'}));
  assert.equal(catalogAssignments.length,5);
  assert.equal(catalogBusinessAssignments.length,11);
- for(const item of [...catalogAssignments,...catalogBusinessAssignments]){
+ for(const item of [...catalogAssignments,...catalogBusinessAssignments,...campaignOpportunities()]){
   assert.deepEqual(await next(),item);
   const {task,id,title,prompt}=item;
   assert.ok(isStaticNativePythonJob({id,prompt}));
