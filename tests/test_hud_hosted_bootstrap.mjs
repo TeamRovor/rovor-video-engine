@@ -435,6 +435,14 @@ test('protected Groq connection binds once while idle and survives OpenRouter ex
  assert(!JSON.stringify(log).includes(mask));
  const policy=(await policyResponse(env,now)).body;
  assert.deepEqual(policy.routes.map(r=>r.route),[route]);assert(!policy.bind_groq);
+ // Extra exact verified-free models use the same protected account and
+ // connection, and never a fabricated provider or broad alias.
+ env.ROVOR_HOSTED_GROQ_EXTRA_MODELS='1';
+ const expanded=(await policyResponse(env,now)).body.routes;
+ assert.deepEqual(expanded.map(r=>r.route),[route,'groq/openai/gpt-oss-120b','groq/qwen/qwen3.8-27b']);
+ assert.ok(expanded.every(r=>r.provider==='groq'&&r.connection_id===candidate.connection_id&&r.connection_key_marker_sha256===candidate.connection_key_marker_sha256));
+ env.ROVOR_HOSTED_GROQ_EXTRA_MODELS='0';assert.deepEqual((await policyResponse(env,now)).body.routes.map(r=>r.route),[route]);env.ROVOR_HOSTED_GROQ_EXTRA_MODELS='1';
+
  assert(!JSON.stringify(policy).includes(key));
  assert.equal((await prepareBootstrap(env,{...candidate,connection_id:'groqB'},now,catalog)).status,409);
  env.GROQ_HUD_API_KEY=key+'1';assert.deepEqual((await policyResponse(env,now)).body.routes,[]);

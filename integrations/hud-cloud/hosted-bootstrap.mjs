@@ -33,6 +33,15 @@ export async function bootstrapMode(db){
  return (Number.isSafeInteger(row?.activated_at)&&row.activated_at>0)||await cloudflareMode(db);
 }
 const GROQ_MODEL='openai/gpt-oss-20b', GROQ_ROUTE='groq/'+GROQ_MODEL;
+// The actual ROVOR Groq Free organization confirmed these exact models
+// allowed with distinct model-level 100 RPD / 200k TPD entries. Retain the
+// primary key binding and all account cooldowns; native gateway catalog and
+// restricted connection/model key proof are still required before inference.
+export const GROQ_EXTRA_MODELS=Object.freeze(['openai/gpt-oss-120b','qwen/qwen3.8-27b']);
+export const GROQ_EXTRA_ROUTES=Object.freeze(GROQ_EXTRA_MODELS.map(m=>'groq/'+m));
+export const groqExtraBindings=(env,primary)=>env.ROVOR_HOSTED_GROQ_EXTRA_MODELS==='1'&&primary?.route===GROQ_ROUTE&&primary.provider==='groq'
+ ?GROQ_EXTRA_MODELS.map(actual_model=>({...primary,route:'groq/'+actual_model,actual_model})):[];
+
 export function groqConfigured(env){
  return env.ROVOR_HOSTED_GROQ_MODEL===GROQ_MODEL&&/^gsk_[A-Za-z0-9]{24,128}$/.test(env.GROQ_HUD_API_KEY||'');
 }
