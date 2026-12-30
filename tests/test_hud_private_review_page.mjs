@@ -273,7 +273,7 @@ test('workforce live contact, start and emergency STOP are visible above review 
   assert(panel.includes('id="'+id+'"'));assert.equal(html.split('id="'+id+'"').length,2);
  }
  assert.match(pageJS,/action==='start'&&ownerStart\.disabled/);
- assert.match(pageJS,/confirm:'authorize_7_day_discovery'/);
+ assert.match(pageJS,/confirm:'authorize_continuous_until_stop'/);
  const a=pageJS.indexOf('function startGuidance('),b=pageJS.indexOf('function ownerButtons(',a),context={};
  vm.runInNewContext(pageJS.slice(a,b)+'\nthis.guide=startGuidance;',context);
  const now=1796461800000,r={source:'read_only_private_D1',observed_at:now,prior_owner_pass:true,stopped:true,standing_inactive:true,queue_clear:true,review_slot_available:true,attempt_slot_available:true};

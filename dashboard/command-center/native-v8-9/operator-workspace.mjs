@@ -518,11 +518,11 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   for(const {start,stop,cancel,note} of controlSurfaces){
    start.hidden=latestLedger?.enabled===true;start.disabled=controlBusy||!canStart;
    stop.hidden=latestLedger?.enabled===false;stop.disabled=controlBusy||latestLedger?.enabled!==true;
-   start.textContent=controlArmed?'Confirm seven-day authorization':'Start workforce';cancel.hidden=!controlArmed;cancel.disabled=controlBusy;
+   start.textContent=controlArmed?'Confirm continuous operation':'Start workforce';cancel.hidden=!controlArmed;cancel.disabled=controlBusy;
    note.textContent=controlNote||(latestLedger?
     latestLedger?.enabled===true?'STOP prevents new claims; requests already submitted may finish.':
-    canStart?'Ready to authorize a seven-day bounded work window.':
-    'Start requires verified readiness. Internal quality and provider checks still apply.':
+    canStart?'Ready for free-only operation until STOP.':
+    'Start requires verified readiness and free-route checks.':
     ledgerAuthLost?'Your access expired. Sign in with the existing access key.':'Workforce status unavailable. Refresh to confirm current controls.');
   }
  }
@@ -530,16 +530,16 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   if(controlBusy||typeof writeWorkforceControl!=='function')return;
   if(action==='start'){
    if(!canStartWorkforce())return;
-   if(!controlArmed){controlArmed=true;controlNote='Authorize bounded public-source work for seven days? Free-route checks still apply.';paintControls();return;}
+   if(!controlArmed){controlArmed=true;controlNote='Authorize continuous $0-only work until STOP?';paintControls();return;}
   }else if(action!=='stop'||latestLedger?.enabled!==true)return;
   controlBusy=true;controlArmed=false;controlConfirmed=null;controlEpoch++;controlNote='Saving private control…';paintControls();
   controlCtl=new AbortController();const signal=controlCtl.signal,timer=win.setTimeout(()=>controlCtl?.abort(),12000);
   try{
-   const saved=await writeWorkforceControl(action==='start'?{action,confirm:'authorize_7_day_discovery'}:{action},signal);
+   const saved=await writeWorkforceControl(action==='start'?{action,confirm:'authorize_continuous_until_stop'}:{action},signal);
    const check=await readWorkforce(signal);
    if(destroyed)return;
-   if(!confirmedWorkforceControl(action,saved,check,now()))throw Error('readback_mismatch');
-   controlConfirmed=action==='start';controlNote=action==='stop'?'STOP confirmed · no new job claims.':'Authorized through '+time(saved.expires_at)+' · route and task checks apply.';
+   if(!confirmedWorkforceControl(action,saved,check,now())||(action==='start'&&(saved.continuous_until_stop!==true||check.standing_plan?.continuous_until_stop!==true)))throw Error('readback_mismatch');
+   controlConfirmed=action==='start';controlNote=action==='stop'?'STOP confirmed · no new job claims.':'Continuous operation authorized until STOP.';
    updateLedger(workforceEvidence(check,now()));renderRuntime(runtimeEvidence(check,now()));updateTimeline(workforceTimeline(check,now()));
   }catch(error){
    if(!destroyed){

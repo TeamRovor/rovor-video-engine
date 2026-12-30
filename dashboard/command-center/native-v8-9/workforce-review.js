@@ -182,7 +182,7 @@ function startGuidance(data,authenticated,configured,now=Date.now()){
  if(!r.prior_owner_pass)return {canStart:false,note:'A verified prior owner PASS is required before recurring work can be authorized.'};
  if(!r.queue_clear||!r.standing_inactive)return {canStart:false,note:'Resolve the existing queued or uncertain work first; no previous job will be replayed.'};
  if(!r.attempt_slot_available)return {canStart:false,note:'The rolling-day limit is reached. Start will become available when the next slot opens.'};
- return {canStart:true,note:'Ready for owner authorization. Start opens the seven-day work window; free models and queued work are checked before dispatch.'};
+ return {canStart:true,note:'Ready for owner authorization. Start opens continuous free-only operation until STOP; work and free models are checked before dispatch.'};
 }
 function ownerButtons(data){
  const readiness=startGuidance(data,browserActive,ownerConfigured);
@@ -472,22 +472,22 @@ async function refreshOwner(){
 async function ownerControl(action){
  if(!browserActive||ownerBusy||(action==='start'&&ownerStart.disabled))return;
  if(action==='start'&&!ownerStartArmed){
-  ownerStartArmed=true;ownerStart.textContent='Confirm seven-day authorization';
-  ownerActionStatus.textContent='Confirm to authorize future bounded triage, not an immediate inference.';
+  ownerStartArmed=true;ownerStart.textContent='Confirm continuous operation';
+  ownerActionStatus.textContent='Confirm continuous free-only work until STOP; this does not immediately invoke inference.';
   return;
  }
  ownerBusy=true;ownerStartArmed=false;ownerButtons(latestWorkforce);
  ownerActionStatus.textContent='Saving private owner control…';
  try{
-  const body=action==='start'?{action,confirm:'authorize_7_day_discovery'}:{action};
+  const body=action==='start'?{action,confirm:'authorize_continuous_until_stop'}:{action};
   const saved=await privateRequest('/api/hud/owner/workforce',{method:'POST',body});
   const check=await privateRequest('/api/hud/workforce/status');
   if(action==='start'&&(saved.enabled!==true||saved.recurring_authorized!==true||
      check.enabled!==true||check.recurring_execution_authorized!==true||
-     check.standing_plan?.expires_at!==saved.expires_at))throw Error('owner_control_readback_mismatch');
+     check.standing_plan?.expires_at!==saved.expires_at||saved.continuous_until_stop!==true||check.standing_plan?.continuous_until_stop!==true))throw Error('owner_control_readback_mismatch');
   if(action==='stop'&&(saved.enabled!==false||check.enabled!==false||
      check.recurring_execution_authorized!==false))throw Error('owner_control_readback_mismatch');
-  ownerActionStatus.textContent=action==='start'?'D1 CONFIRMED · recurring discovery authorized through '+formatTime(saved.expires_at):
+  ownerActionStatus.textContent=action==='start'?'D1 CONFIRMED · continuous free-only operation until STOP':
    'D1 CONFIRMED · STOPPED · no new job claims';
  }catch{ownerActionStatus.textContent='Owner control not confirmed. Check current D1 state; do not assume it changed.';}
  finally{ownerBusy=false;await refresh(false);}
@@ -946,7 +946,7 @@ async function refresh(clearNotice=true){
    nativeDetail.textContent+=' · contact is not inference';
   }
   standing.textContent=data.recurring_execution_authorized===true?'ARMED':'NOT ARMED';
-  standing.title=data.recurring_execution_authorized===true?'Expires '+formatTime(data.standing_plan?.expires_at):
+  standing.title=data.recurring_execution_authorized===true?(data.standing_plan?.continuous_until_stop===true?'Authorized until STOP':'Expires '+formatTime(data.standing_plan?.expires_at)):
    'Recurring execution requires a reviewed PASS and standing owner authorization';
   const max=data.standing_plan?.max_pending_reviews;
   const hosted=data.execution_transport==='hosted_omniroute';

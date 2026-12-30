@@ -1,3 +1,4 @@
+import {continuousSeriesExpiry} from './standing-workforce-policy.mjs';
 import {isServiceCatalogFollowthrough,serviceCatalogFollowthroughAdmissionSql,serviceCatalogFollowthroughChangedSql,serviceCatalogFollowthroughCandidate,serviceCatalogFollowthroughQueueGuard,revalidateServiceCatalogFollowthrough} from './service-catalog-followthrough.mjs';
 import {recoveredServiceReview} from './failed-artifact-recovery.mjs';
 import {servicePageRecoveryRecipe} from './service-page-recovery.mjs';
@@ -31,12 +32,13 @@ const hash=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-25
 // The original approved canonical packet, including task dependencies and
 // capability constraints, is validated by the existing public job planner.
 // Revision, rather than a new deploy SHA or elapsed time, is the identity.
-export async function objectiveCandidates(tasks,routing,commit,approvedAt,now,verifiedDependencies=new Map()){
+export async function objectiveCandidates(tasks,routing,commit,approvedAt,now,verifiedDependencies=new Map(),standingExpiresAt=null){
  if(!Array.isArray(tasks?.tasks)||tasks.tasks.length>500||!routing?.tasks||!SHA.test(commit)||!safeTime(approvedAt)||!safeTime(now))throw Error('objective_source_invalid');
+ const durable=continuousSeriesExpiry(standingExpiresAt);
  const eligible=tasks.tasks.filter(t=>{
   const at=Date.parse(t?.updated_at||''),p=t?.cloud_inference,r=routing.tasks[t?.id];
   return t?.status==='active'&&p?.approved_for_cloud===true&&p.data_class==='public_repository'&&REV.test(p.revision||'')&&
-   GOALS.has(r?.objective)&&Number.isSafeInteger(t.priority)&&t.priority>0&&Number.isFinite(at)&&at<=now&&(at>=now-7*DAY||verifiedDependencies.get(t.id)?.kind==='native')&&
+   GOALS.has(r?.objective)&&Number.isSafeInteger(t.priority)&&t.priority>0&&Number.isFinite(at)&&at<=now&&(durable||at>=now-7*DAY||verifiedDependencies.get(t.id)?.kind==='native')&&
    typeof p.prompt==='string'&&p.prompt.length<=4000&&!secret.test(p.prompt)&&!secret.test(t.title||'');
  }).sort((a,b)=>a.priority-b.priority||Date.parse(a.updated_at)-Date.parse(b.updated_at)||a.id.localeCompare(b.id));
  const out=[];
@@ -44,7 +46,11 @@ export async function objectiveCandidates(tasks,routing,commit,approvedAt,now,ve
  // or dependency-blocked packets must not hide later permitted objectives.
  // The existing 500-task input limit, one-job atomic queue gate, and
  // provider/standing-authorization checks still bound work.
- const fresh=eligible.filter(t=>Date.parse(t.updated_at)>=now-7*DAY);
+ // A still-active, explicitly approved v2+ public packet is durable under
+ // the owner's until-STOP grant. Its unchanged exact identity is still
+ // excluded by the existing attempt/receipt gate. Finite grants retain
+ // their prior seven-day window. Future dates and revoked packets fail.
+ const fresh=eligible.filter(t=>durable||Date.parse(t.updated_at)>=now-7*DAY);
  // An exact completed still-approved canonical source retains its evidence
  // even after the seven-day new-work promotion window. It is never requeued.
  const anchorOnly=eligible.filter(t=>!fresh.includes(t)&&verifiedDependencies.get(t.id)?.kind==='native');
@@ -175,7 +181,7 @@ export async function maintainObjectiveWork(env,now=Date.now(),backgroundLimit=H
  if(pending&&pending.validated_release_sha!==commit){
   if(!SHA.test(commit||''))return done('source_unavailable');
   let current,verified;
-  try{const {tasks,routing}=await fetchCanonicalQueue(commit,send);verified=await verifiedNativeObjectives(env,tasks,routing,commit,now);current=await objectiveCandidates(tasks,routing,commit,z.approved_at,now,verified);}catch{return done('source_unavailable');}
+  try{const {tasks,routing}=await fetchCanonicalQueue(commit,send);verified=await verifiedNativeObjectives(env,tasks,routing,commit,now);current=await objectiveCandidates(tasks,routing,commit,z.approved_at,now,verified,z.expires_at);}catch{return done('source_unavailable');}
   const same=isServiceCatalogFollowthrough(pending.task_id)?await revalidateServiceCatalogFollowthrough(db,pending,now):isServiceCoverage(pending.task_id)?await revalidateServiceCoverage(db,pending,now):isVisualStudy(pending.task_id)?await revalidateVisualStudy(env,pending,now):isWalterContinuation(pending.task_id)?await revalidateWalterContinuation(db,pending,verified,current):current.some(c=>c.job.id===pending.job_id&&c.canonical_job_id===pending.canonical_job_id&&c.job.task_id===pending.task_id&&c.revision===pending.task_revision);
   if(same){
    await db.prepare(`UPDATE hud_project_objective_assignments SET validated_release_sha=? WHERE job_id=? AND validated_release_sha=?
@@ -206,7 +212,7 @@ export async function maintainObjectiveWork(env,now=Date.now(),backgroundLimit=H
  if(['no_fresh_approved_objective','already_attempted'].includes(last?.result_state)&&!await db.prepare(`SELECT 1 WHERE EXISTS(SELECT 1 FROM hud_native_python_effective_attempts x JOIN hud_native_python_requests n ON n.id=x.id JOIN hud_project_objective_assignments a ON a.job_id=n.job_id WHERE x.state='complete' AND x.finished_at>=?) OR EXISTS(SELECT 1 FROM hud_project_recovered_templates r WHERE r.saved_at>=?) OR ${walterContinuationChangedSql} OR ${visualStudyChangedSql} OR ${serviceCoverageChangedSql} OR ${serviceCatalogFollowthroughChangedSql}`).bind(last.observed_at,last.observed_at,last.observed_at,last.observed_at,last.observed_at,last.observed_at,last.observed_at,last.observed_at).first())return record(db,now,last.result_state,false,commit,z.approved_at);
  let candidates,verified;
  const started=Date.now();
- try{const {tasks,routing}=await fetchCanonicalQueue(commit,send);verified=await verifiedNativeObjectives(env,tasks,routing,commit,now);candidates=await objectiveCandidates(tasks,routing,commit,z.approved_at,now,verified);}catch{return done('source_unavailable');}
+ try{const {tasks,routing}=await fetchCanonicalQueue(commit,send);verified=await verifiedNativeObjectives(env,tasks,routing,commit,now);candidates=await objectiveCandidates(tasks,routing,commit,z.approved_at,now,verified,z.expires_at);}catch{return done('source_unavailable');}
  // Recheck live time and all mutable prerequisites in the *same atomic batch*
  // that inserts the existing job, project link and authorization receipt.
  const at=Math.max(now+Math.max(0,Date.now()-started),typeof clock==='function'?clock():now);
@@ -386,10 +392,10 @@ export async function objectiveWorkStatus(db,now=Date.now()){
 export async function objectiveTeamPlan(env,now=Date.now(),send=fetch){
  const db=env.DB,commit=env.ROVOR_HUD_RELEASE_SHA;
  if(!SHA.test(commit||'')||!safeTime(now))return null;
- const series=await db.prepare('SELECT approved_at FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at>?').bind(now).first();
+ const series=await db.prepare('SELECT approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at>?').bind(now).first();
  if(!series)return null;
  const {tasks,routing}=await fetchCanonicalQueue(commit,send);
- const candidates=await objectiveCandidates(tasks,routing,commit,series.approved_at,now,await verifiedNativeObjectives(env,tasks,routing,commit,now));
+ const candidates=await objectiveCandidates(tasks,routing,commit,series.approved_at,now,await verifiedNativeObjectives(env,tasks,routing,commit,now),series.expires_at);
  const project=await db.prepare('SELECT revision,stage FROM hud_project_revisions WHERE id=? ORDER BY revision DESC LIMIT 1').bind(CREATIVE_PROJECT).first();
  if(project?.stage!=='active')return null;
  const plan=[];

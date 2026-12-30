@@ -406,6 +406,37 @@ function artifactObjectiveFixture(){
  const send=async url=>Response.json(url.endsWith('/tasks.json')?tasks:routing);
  return {...s,packet,tasks,routing,send};
 }
+
+test('continuous grant admits an unchanged old approved v2 objective once; finite mode never widens',async()=>{
+ const finite=artifactObjectiveFixture(),old=new Date(NOW-8*86400000).toISOString();
+ finite.packet.updated_at=old;
+ assert.equal((await objectiveCandidates(finite.tasks,finite.routing,HEAD,NOW-1000,NOW)).length,0);
+ assert.equal((await maintainObjectiveWork(finite.env,NOW,24,finite.send)).queued,false);
+ assert.equal(finite.db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,0);
+ const s=artifactObjectiveFixture(),until=253402214399999;s.packet.updated_at=old;
+ s.db.prepare('UPDATE hud_cloud_workforce_series SET expires_at=? WHERE id=1').run(until);
+ const [candidate]=await objectiveCandidates(s.tasks,s.routing,HEAD,NOW-1000,NOW,new Map(),until);
+ assert(candidate);assert.equal(candidate.anchor_only,undefined);
+ assert.equal((await maintainObjectiveWork(s.env,NOW,24,s.send)).queued,true);
+ const j=s.db.prepare('SELECT id FROM hud_cloud_workforce_jobs').get();assert.equal(j.id,candidate.job.id);
+ s.env.ROVOR_HUD_RELEASE_SHA='b'.repeat(40);
+ assert.equal((await maintainObjectiveWork(s.env,NOW+20,24,s.send)).state,'queue_busy');
+ assert.equal(s.db.prepare('SELECT validated_release_sha FROM hud_project_objective_assignments').get().validated_release_sha,s.env.ROVOR_HUD_RELEASE_SHA);
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed',error_code='invalid_receipt',finished_at=? WHERE id=?").run(NOW+30,j.id);
+ assert.equal((await maintainObjectiveWork(s.env,NOW+40,24,s.send)).state,'already_attempted');
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,1);
+});
+test('continuous objective retention cannot revive revoked, future, v1, or unsupported packets',async()=>{
+ const s=artifactObjectiveFixture(),until=253402214399999;
+ s.packet.updated_at=new Date(NOW-8*86400000).toISOString();
+ const candidates=()=>objectiveCandidates(s.tasks,s.routing,HEAD,NOW-1000,NOW,new Map(),until);
+ assert.equal((await candidates()).length,1);
+ s.packet.cloud_inference.approved_for_cloud=false;assert.equal((await candidates()).length,0);
+ s.packet.cloud_inference.approved_for_cloud=true;s.packet.cloud_inference.revision='v1';assert.equal((await candidates()).length,0);
+ s.packet.cloud_inference.revision='v2';s.packet.updated_at=new Date(NOW+1).toISOString();assert.equal((await candidates()).length,0);
+ s.packet.updated_at=new Date(NOW-8*86400000).toISOString();s.routing.tasks[s.packet.id].artifact_type='arbitrary_shell';assert.equal((await candidates()).length,0);
+});
+
 test('approved background artifact goes through actual native tool, existing sandbox result and project download, never owner reserve or prose',async()=>{
  const s=artifactObjectiveFixture();
  assert.equal((await maintainObjectiveWork(s.env,NOW,24,s.send)).state,'objective_queued');
