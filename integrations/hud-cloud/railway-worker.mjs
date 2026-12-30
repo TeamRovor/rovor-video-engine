@@ -12,7 +12,7 @@ import {makeRuntimeSampler} from './hosted-runtime-sample.mjs';
 import {CF_ROUTE,CF_MODEL,CF_EVIDENCE,cloudflareProof,cloudflareBinding,cfAccountRoute,CF_EXTRA_ROUTES,cloudflareCatalogListed} from './hosted-cloudflare-proof.mjs';
 import {BAZAAR_ROUTE,BAZAAR_PROVIDER,BAZAAR_MODEL,BAZAAR_RECEIPT_LOOKUP_MS,bazaarReceiptBudget,exactBazaarNativeBinding,bazaarReadOnlyProof,bazaarReceiptEvidence} from './hosted-bazaarlink-proof.mjs';
 import {BAZAAR_EVIDENCE} from './hosted-bazaarlink-bootstrap.mjs';
-import {REQUESTY_ROUTE,REQUESTY_PROVIDER,REQUESTY_MODEL,REQUESTY_EVIDENCE,requestyConnectionBinding,exactRequestyNativeDiscovery,requestyPublicPriceVerified,requestyPublicJob,requestyAdmissionWindow,requestyCompletionReceipt} from './hosted-requesty-free.mjs';
+import {REQUESTY_ROUTE,REQUESTY_PROVIDER,REQUESTY_MODEL,REQUESTY_EVIDENCE,requestyConnectionBinding,exactRequestyNativeDiscovery,requestyPublicPriceVerified,requestyReadOnlyRetry,requestyPublicJob,requestyAdmissionWindow,requestyCompletionReceipt} from './hosted-requesty-free.mjs';
 import {KILO_ROUTE,KILO_PROVIDER,KILO_MODEL,KILO_ENDPOINT,KILO_EVIDENCE,kiloConnectionBinding,kiloPublicJob,kiloCompletionReceipt,kiloCompletionReceiptProblem} from './hosted-kilo-free.mjs';
 /** ROVOR persistent private Railway worker. One replica. No public server.
  * bun integrations/hud-cloud/railway-worker.mjs
@@ -457,36 +457,49 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
     candidate.actual_model!==REQUESTY_MODEL||candidate.evidence!==REQUESTY_EVIDENCE||candidate.workforce_only!==true||
     !CONNECTION.test(candidate.connection_id||'')||clock()<requestySuppressedUntil)return null;
   const path='/api/providers/'+encodeURIComponent(candidate.connection_id);
+  let stage='proxy_read';
   try{
-   const proxy=await management('/api/settings/proxy?resolve='+encodeURIComponent(candidate.connection_id));
+   const proxy=await requestyReadOnlyRetry(()=>management('/api/settings/proxy?resolve='+encodeURIComponent(candidate.connection_id)));
+   stage='connection_binding';
    if(!await requestyConnectionBinding(connections,candidate,proxy,true))throw Error('binding');
+   stage='public_price';
    if(!await requestyPublicPriceVerified(send))throw Error('price');
    if(!connections.find(c=>c.id===candidate.connection_id)?.isActive){
+    stage='connection_enable';
     await management(path,'PATCH',{isActive:true});
    }
    // Requesty is a built-in provider, not a compatible custom node. Its standard
     // fresh authenticated discovery endpoint returns the scoped account catalog.
-    const exact=await management(path+'/models?excludeCustom=true&refresh=true');
+   stage='account_catalog';
+   const exact=await requestyReadOnlyRetry(()=>management(path+'/models?excludeCustom=true&refresh=true'));
    if(!exactRequestyNativeDiscovery(exact,candidate.connection_id))throw Error('account_catalog');
-   if(!await requestyConnectionBinding((await management('/api/providers')).connections,candidate,proxy))throw Error('binding');
+   stage='connection_reread';
+   if(!await requestyConnectionBinding((await requestyReadOnlyRetry(()=>management('/api/providers'))).connections,candidate,proxy))throw Error('binding');
+   stage='controller_price_proof';
    const prepared=await rpc(PRIVATE+'requesty-bootstrap',{...candidate,connection_enabled:true,exact_account_catalog:true,inference_sent:false,observed_at:clock()});
    const r=prepared?.route;
    if(r?.route!==REQUESTY_ROUTE||r.connection_id!==candidate.connection_id||r.connection_key_marker_sha256!==candidate.connection_key_marker_sha256||prepared.raw_zero_pricing!==true||!count(r.verified_at))throw Error('proof');
+   stage='key_retirement';
    if(requestyKey&&requestyKey.expiresAt<=clock()+180000){await retireVisionKey(requestyKey.id);requestyKey=null;}
    if(!requestyKey){
     const expiresAt=clock()+600000,models=[REQUESTY_ROUTE],bound=[r.connection_id];
+    stage='key_create';
     const created=await management('/api/keys','POST',{name:'rovor-public-requesty-'+clock(),modelAccessMode:'restricted',allowedModels:models,allowedCombos:[],allowedConnections:bound,scopes:['inference'],noLog:true,expiresAt:new Date(expiresAt).toISOString()});
     if(!CONNECTION.test(created?.id||''))throw Error('key_creation');
     requestyKey={id:created.id,key:created.key,expiresAt};
     if(!secret(created.key))throw Error('key_creation');
+    stage='key_restrict';
     await management('/api/keys/'+encodeURIComponent(created.id),'PATCH',{modelAccessMode:'restricted',allowedModels:models,connectionAccessMode:'restricted',allowedConnections:bound,allowAutoCombos:false,autoResolve:false,allowedCombos:[],noLog:true,forcedModel:null});
    }
-   const verified=await management('/api/keys/'+encodeURIComponent(requestyKey.id));
+   stage='key_policy';
+   const verified=await requestyReadOnlyRetry(()=>management('/api/keys/'+encodeURIComponent(requestyKey.id)));
    if(!exactVisionKeyPolicy(verified,requestyKey.key,r.connection_id,clock(),REQUESTY_ROUTE))throw Error('key_policy');
-   const listed=await native('/v1/models?prefix=canonical',undefined,{},10000,requestyKey.key);
+   stage='key_catalog';
+   const listed=await requestyReadOnlyRetry(()=>native('/v1/models?prefix=canonical',undefined,{},10000,requestyKey.key));
    if(!listed.ok){await listed.body?.cancel();throw Error('key_catalog');}
    const data=(await json(listed,8*1024*1024)).data;
    if(!Array.isArray(data)||data.length!==1||!nativeModelMatch(data[0],r,connections))throw Error('key_catalog');
+   stage='activation';
    const activated=await rpc(PRIVATE+'requesty-activate',{...r,key_id:requestyKey.id,restricted_key_verified:true});
    if(activated.activated!==true||activated.stop_unchanged!==true)throw Error('activation');
    return {...r,key_id:requestyKey.id,proof:{route:r.route,connection_id:r.connection_id,connection_key_marker_sha256:r.connection_key_marker_sha256,observed_at:r.verified_at,evidence:REQUESTY_EVIDENCE,key_id:requestyKey.id,exact_account_catalog:true,raw_zero_pricing:true},catalog_verified_at:clock()};
@@ -494,7 +507,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
     requestySuppressedUntil=clock()+300000;await clearRequesty(candidate);
     // Only closed diagnostic labels are emitted, never upstream response text.
     const reason=typeof e?.message==='string'&&/^(?:binding|price|account_catalog|proof|key_creation|key_policy|key_catalog|activation|native_(?:login|keys|providers|read)_[45][0-9]{2}|hud_request_[45][0-9]{2})$/.test(e.message)?e.message:'transport_or_unexpected_response';
-    log({event:'requesty_optional_admission_unconfirmed',reason});return null;
+    log({event:'requesty_optional_admission_unconfirmed',reason,stage});return null;
    }
  }
  const nativeModelMatch=(m,r,connections)=>m?.id===r.route&&(!m.type||m.type==='chat')&&(m.owned_by===r.provider||r.route===CLOD_ROUTE&&m.owned_by===r.native_provider||r.route===KILO_ROUTE&&m.owned_by===connections.find(c=>c.id===r.connection_id)?.provider);
