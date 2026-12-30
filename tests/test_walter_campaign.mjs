@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {campaignOpportunities,campaignItem,campaignAdmissionSql,campaignRepairAdmissionSql,nextCampaignRepair,campaignReceiptHold} from '../integrations/hud-cloud/service-campaign-opportunities.mjs';
 import {campaignKind,renderCampaignResource} from '../integrations/hud-cloud/service-campaign-renderer.mjs';
-import {prepareNativePythonRequest,nativePythonTextReceipt,nativePythonReceiptRouteAllowed,parseNativePythonPrompt} from '../integrations/hud-cloud/native-python-tools.mjs';
+import {prepareNativePythonRequest,nativePythonTextReceipt,nativePythonReceiptRouteAllowed,parseNativePythonPrompt,nativePythonPrompt,isCampaignNativePythonJob,campaignNativeJobSql,nativePythonRouteSql,nativeStaticAlternativeRouteSql} from '../integrations/hud-cloud/native-python-tools.mjs';
 import {serviceHtmlQualityRule} from '../integrations/hud-cloud/supervisor-quality.mjs';
 const route={provider:'groq',route:'groq/openai/gpt-oss-20b',actual_model:'openai/gpt-oss-20b'};
 const raw=JSON.stringify(['Build an identity shoppers recognize',[
@@ -81,5 +81,30 @@ test('receipt-contract breaker holds only campaign generation on the release tha
  assert.equal(await campaignReceiptHold(adapter,'newrelease'),false);
  db.prepare("INSERT INTO hud_cloud_workforce_jobs VALUES(?,?,'needs_review','native_tool_call_recorded',4)").run('service-catalog-campaign-4','badrelease');
  assert.equal(await campaignReceiptHold(adapter,'badrelease'),false);
+ db.close();
+});
+
+test('existing BazaarLink zero-cost route accepts only exact public campaign static output',()=>{
+ const bazaar={provider:'bazaarlink',route:'bazaarlink/qwen/qwen3.7-flash:free',actual_model:'qwen/qwen3.7-flash:free'};
+ const db=new DatabaseSync(':memory:');
+ const sql=db.prepare('WITH j(id,prompt) AS (VALUES(?,?)), u(provider,requested_model,actual_model) AS (VALUES(?,?,?)) SELECT 1 FROM j,u WHERE '+nativePythonRouteSql('j','u'));
+ const eligible=db.prepare('WITH j(id,prompt) AS (VALUES(?,?)) SELECT 1 FROM j WHERE '+campaignNativeJobSql('j'));
+ const admit=db.prepare('WITH j(id,prompt) AS (VALUES(?,?)) SELECT 1 FROM j WHERE '+nativeStaticAlternativeRouteSql("'bazaarlink/qwen/qwen3.7-flash:free'",campaignNativeJobSql('j')));
+ for(const item of campaignOpportunities()){
+  const repaired=campaignItem(item.task.replace(/-v1$/,'-repair-v2'));
+  for(const job of [item,repaired]){
+   assert.ok(isCampaignNativePythonJob(job));assert.ok(eligible.get(job.id,job.prompt));assert.ok(admit.get(job.id,job.prompt));
+   assert.ok(sql.get(job.id,job.prompt,bazaar.provider,bazaar.route,bazaar.actual_model));
+   const req=prepareNativePythonRequest(job,bazaar);assert.ok(req);
+   const receipt=nativePythonTextReceipt({choices:[{finish_reason:'stop',message:{role:'assistant',content:raw}}]},'html','request-123',req.mode.service_content);
+   assert.ok(nativePythonReceiptRouteAllowed(job.prompt,receipt,bazaar.provider,bazaar.route,bazaar.actual_model,'request-123'));
+   assert.equal(prepareNativePythonRequest(job,{...bazaar,actual_model:'other'}),null);
+   const arbitrary={...job,id:'gc-native-python-'+'a'.repeat(32)};
+   assert.equal(prepareNativePythonRequest(arbitrary,bazaar),null);
+   assert.equal(sql.get(arbitrary.id,arbitrary.prompt,bazaar.provider,bazaar.route,bazaar.actual_model),undefined);
+   assert.equal(admit.get(arbitrary.id,arbitrary.prompt),undefined);
+   assert.equal(prepareNativePythonRequest({...job,prompt:nativePythonPrompt('html','Create a private editable HTML file.')},bazaar),null);
+  }
+ }
  db.close();
 });
