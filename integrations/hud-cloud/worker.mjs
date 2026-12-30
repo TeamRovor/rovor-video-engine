@@ -30,7 +30,7 @@ import {listArtifacts} from './artifact-library.mjs';
 import {recoveredTemplateFile} from './recovered-templates.mjs';
 import {failedArtifactRecoveryFile} from './failed-artifact-recovery.mjs';
 import {artifactDocx} from './artifact-docx.mjs';
-import {reviewedBusinessDocument,maintainSupervisorReviews} from './supervisor.mjs';
+import {reviewedBusinessDocument,maintainSupervisorReviews,quarantineExpiredCatalogCorrection} from './supervisor.mjs';
 import {ownerDocumentIndex,saveOwnerDocument,removeOwnerDocument,ownerDocumentFile,readProjectDocuments,changeProjectDocument} from './owner-documents.mjs';
 import {recordHostedRuntime,readWorkerContinuity} from './hosted-runtime-evidence.mjs';
 import {usageScreen,hostedUsageSnapshot,requestCounts,scheduledHostedUsage,launch as launchConsole,channel as consoleChannel,authenticateConsoleWorker} from './omniroute-access.mjs';
@@ -1307,6 +1307,7 @@ export function wakeNativeSupervisorReview(env,now,defer){
  const started=Date.now();
  try{defer((async()=>{
   const at=now+Math.max(0,Date.now()-started);
+  if(await env.DB.prepare("SELECT 1 FROM hud_cloud_workforce_jobs WHERE state='uncertain' LIMIT 1").first()&&await bootstrapMode(env.DB)&&await quarantineExpiredCatalogCorrection(env.DB,at)){await maintainBusinessLanes(env,at,()=>Math.max(at,Date.now()));return;}
   const candidate=await env.DB.prepare(`SELECT 1 pending FROM hud_native_python_requests n
    JOIN hud_native_python_effective_attempts x ON x.id=n.id AND x.state='complete'
    JOIN hud_cloud_workforce_jobs j ON j.id=n.job_id AND j.state='needs_review' AND j.human_review='not_recorded'
