@@ -2042,10 +2042,25 @@ export async function requestAutonomousHudWork(env,body,now=Date.now(),send=fetc
   return draft?receipt('waiting',draft.job_id):receipt('no_new_exact_candidate');
  }catch{return result(503,{error:'autonomy_scan_unavailable'});}
 }
+// One exact, explicitly requested public command alias. This is NOT a
+// generic permission to patch workforce controls: the existing guarded
+// continuous operation and STOP branch must be present byte for byte.
+// The normal exact request, independent review, free receipts, source
+// pin, protected checks, writer and release gates still apply.
+const CONTINUOUS_ALIAS_OBJECTIVE="Fix the HUD: In public hud-chat.js, naturalHudControl's existing regular expression group (continuously|until stop) should also recognize 24/7 when an owner explicitly says start or resume workforce 24/7. Add only the escaped 24/7 alternative to that group. Preserve STOP, ordinary bounded starts and all existing authorization/readback checks. Produce the exact actual source patch.";
+const CONTINUOUS_ALIAS_LINE="    const wf=/^(stop|start|resume) (?:the |my |our )?(?:rovor )?workforce(?: (continuously|until stop))?(?: now| please)?$/.exec(q);";
+const CONTINUOUS_ALIAS_GUARD="    if(wf&&!(wf[1]==='stop'&&wf[2]))return {kind:'workforce',action:wf[1]==='stop'?'stop':'start',...(wf[2]?{continuous:true}:{})};";
+export function approvedContinuousCommandAlias(change,packet){
+ const alias='24'+String.fromCharCode(92)+'/7';
+ return change?.path===CHAT_CODE&&change.before==='(continuously|until stop)'&&
+  [`(${alias}|continuously|until stop)`,`(continuously|until stop|${alias})`,`(continuously|${alias}|until stop)`].includes(change.after)&&
+  packet?.objective===CONTINUOUS_ALIAS_OBJECTIVE&&typeof packet.source_excerpt==='string'&&
+  packet.source_excerpt.split(change.before).length===2&&packet.source_excerpt.includes(CONTINUOUS_ALIAS_LINE+'\n'+CONTINUOUS_ALIAS_GUARD);
+}
 async function acceptedDirectCodeDraft(env,job,now){
  if(job.human_review!=='not_recorded'||!job.id.startsWith('gc-patch-src-'))return false;
  const proposal=parsePatch(job.output,job.source_commit,env),c=proposal.change;
- if(!safeDirectHudCodeDraft(c)||looksSensitive(proposal.title)||looksSensitive(proposal.summary))return false;
+ if(looksSensitive(proposal.title)||looksSensitive(proposal.summary))return false;
  const row=await env.DB.prepare(`SELECT a.request_text,a.expires_at,j.prompt,s.snippet,w.output,w.output_sha256
   FROM hud_direct_source_requests a JOIN hud_cloud_workforce_jobs j ON j.id=a.job_id
   JOIN hud_github_patch_task_sources s ON s.job_id=j.id AND s.base_commit=j.source_commit AND s.path=?
@@ -2057,7 +2072,7 @@ async function acceptedDirectCodeDraft(env,job,now){
   AND u.tokens_input>0 AND u.tokens_output>0 AND v.tokens_input>0 AND v.tokens_output>0`).bind(c.path,now,now,job.id,job.output_sha256).first();
  if(!row||walterVerdict(row.output)!=='walter_accepted'||await digest(row.output)!==row.output_sha256)return false;
  let packet;try{packet=JSON.parse(row.prompt.slice(row.prompt.indexOf('\n')+1));}catch{return false;}
- return packet.objective===row.request_text&&packet.base_commit===job.source_commit&&packet.path===c.path&&packet.blob_sha===c.blob_sha&&packet.source_excerpt===row.snippet&&row.snippet.split(c.before).length===2;
+ return (safeDirectHudCodeDraft(c)||approvedContinuousCommandAlias(c,packet))&&packet.objective===row.request_text&&packet.base_commit===job.source_commit&&packet.path===c.path&&packet.blob_sha===c.blob_sha&&packet.source_excerpt===row.snippet&&row.snippet.split(c.before).length===2;
 }
 async function maintainDirectCodeDrafts(env,now){
  const db=env.DB;
@@ -2121,6 +2136,7 @@ async function acceptedCuratedCss(env,job){
 // expressions are eligible. New calls, condition operators, labels, account,
 // policy, STOP, navigation and arbitrary code never enter this release class.
 export function directPresentationReleaseChange(c,packet){
+ if(approvedContinuousCommandAlias(c,packet))return true;
  if(c?.path!==CHAT_CODE||!safeDirectHudCodeDraft(c)||typeof packet?.source_excerpt!=='string'||packet.source_excerpt.split(c.before).length!==2)return false;
  let before=c.before.split('\n'),after=c.after.split('\n');
  // A native model may return the smallest unique expression instead of its
