@@ -14,7 +14,7 @@ import {normalizeHostedRateLimit} from './hosted-rate-limit.mjs';
 // Same private D1 workforce ledger; a separate transport, not a second queue.
 import {control,selectPreflightJob,activeDiscoverySeries,freshDiscovery,HOSTED_BACKGROUND_DAILY,HOSTED_PRIORITY_DAILY,hostedPriorityJobSql,hostedPriorityJob,initialBusinessProjectSql,clientOperationsDispatchSql} from './approved-workforce.mjs';
 import {prepareWalterReview,patchResolvedSql,RETIRED_MOBILE_MATRIX_OBJECTIVE} from './github-patch-gateway.mjs';
-import {groqConfigured,groqBinding,groqExtraBindings,GROQ_EXTRA_ROUTES,bootstrapPolicy,bootstrapMode,BOOTSTRAP_ROUTE,OPENROUTER_GLM_ROUTE,isOpenRouterExtraRoute,openRouterExtraReadiness,recordOpenRouterExtraReadiness,openRouterReady} from './hosted-bootstrap.mjs';
+import {groqConfigured,groqBinding,groqExtraBindings,GROQ_EXTRA_ROUTES,bootstrapPolicy,bootstrapMode,BOOTSTRAP_ROUTE,OPENROUTER_GLM_ROUTE,OPENROUTER_TRIAL_ONLY_ROUTES,isOpenRouterExtraRoute,openRouterExtraReadiness,recordOpenRouterExtraReadiness,openRouterReady} from './hosted-bootstrap.mjs';
 import {CF_ROUTE,CF_EVIDENCE,CF_EXTRA_ROUTES,cfAccountRoute} from './hosted-cloudflare-proof.mjs';
 import {cloudflareAuthorizeSql,cloudflareAuthorizeArgs} from './hosted-cloudflare-bootstrap.mjs';
 import {BAZAAR_ROUTE,BAZAAR_PROVIDER} from './hosted-bazaarlink-proof.mjs';
@@ -98,7 +98,7 @@ export function routePolicies(env){
  const out=[],seen=new Set();
  for(const r of rows){
   // Exact Gemma models can only be admitted by the live project proof.
-  if(GEMINI_ALL_EXTRA_ROUTES.includes(r?.route)||GROQ_EXTRA_ROUTES.includes(r?.route))continue;
+  if(GEMINI_ALL_EXTRA_ROUTES.includes(r?.route)||GROQ_EXTRA_ROUTES.includes(r?.route)||OPENROUTER_TRIAL_ONLY_ROUTES.includes(r?.route))continue;
   if(!r||!MODEL.test(r.route||'')||typeof r.provider!=='string'||!r.route.startsWith(r.provider+'/')||
     /(?:^|\/)auto(?:\/|$)/i.test(r.route)||!/^[A-Za-z0-9@][A-Za-z0-9._:/+@-]{0,199}$/.test(r.actual_model||'')||!CONNECTION.test(r.connection_id||'')||!TOKEN.test(r.connection_key_marker_sha256||'')||
     !PROVIDERS.has(r.provider)||[BAZAAR_PROVIDER,KILO_PROVIDER,REQUESTY_PROVIDER].includes(r.provider)||r.route!==r.provider+'/'+r.actual_model||(r.provider==='openrouter'&&!r.route.endsWith(':free'))||
@@ -146,8 +146,6 @@ const WORK_AFFINITY=Object.freeze({
  'cloudflare-ai/@cf/meta/llama-3.3-70b-instruct-fp8-fast':{code:1,review:2,research:2,creative:2,plan:2},
  [BOOTSTRAP_ROUTE]:{code:1,review:2,research:2,creative:3,plan:2},
  [OPENROUTER_GLM_ROUTE]:{code:3,review:3,research:3,creative:2,plan:3},
- 'openrouter/nvidia/nemotron-3.5-lightning:free':{code:3,review:2,research:3,creative:3,plan:3},
- 'openrouter/nvidia/nemotron-3-ultra-550b-a55b:free':{code:3,review:3,research:3,creative:2,plan:3},
  'openrouter/prime-intellect/intellect-4:free':{code:3,review:2,research:3,creative:2,plan:3},
  // The already account-bound, exact zero-cost Bazaar route is a legitimate
  // ordinary writing/planning candidate; it is not a benchmarked code or
@@ -349,7 +347,8 @@ export async function recentInvalidTextReceiptRoutes(db,now){
 // outcomes, not merely an enabled catalog. Keep the existing Cloudflare
 // default, but choose the other independently admitted exact route when the
 // default's latest comparable receipt, final sandbox correction, or exact
-// independently reviewed deliverable failed. A valid file can still need
+// independently reviewed deliverable failed, or an authorized transport
+// timeout was durably quarantined without a receipt. A valid file can still need
 // revision; a verified Walter decision is evidence, not an extra model call.
 // Keep the last comparable outcome for one rolling day; a newer exact
 // file restores preference, and the last eligible route is never excluded.
@@ -371,9 +370,9 @@ export async function preferStaticNativePythonRoute(db,job,routes,now){
    LEFT JOIN hud_native_python_effective_attempts x ON x.id=n.id
    LEFT JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.actual_model=j.actual_model AND u.recorded_at=j.finished_at AND u.requested_model=c.route AND u.provider=c.provider AND u.actual_model=c.actual_model AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0
    WHERE n.artifact_type=? AND COALESCE(x.finished_at,j.finished_at) BETWEEN ? AND ?
-   AND ((j.state='failed' AND j.error_code='invalid_receipt' AND j.output IS NULL AND j.output_sha256 IS NULL AND x.id IS NULL AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage existing WHERE existing.job_id=j.id))
+   AND ((j.state='failed' AND (j.error_code='invalid_receipt' OR (j.error_code='walter_closed_unknown_result' AND j.actual_model IS NULL AND EXISTS(SELECT 1 FROM hud_hosted_uncertain_closures q WHERE q.job_id=j.id AND q.original_state='uncertain' AND q.original_error_code='chat_upstream_unavailable' AND q.original_finished_at=j.finished_at AND q.original_authorized_at=c.authorized_at AND q.closed_at BETWEEN j.finished_at AND ?))) AND j.output IS NULL AND j.output_sha256 IS NULL AND x.id IS NULL AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage existing WHERE existing.job_id=j.id))
     OR (j.state='needs_review' AND u.job_id IS NOT NULL AND (x.state='complete' OR x.state='failed' AND x.corrected=1 AND x.error_code IN ('sandbox_artifact_invalid','sandbox_source_rejected','sandbox_process_failed','sandbox_output_cap'))))
-   ORDER BY at DESC,failed DESC LIMIT 96`).bind(now,kind,now-DAY,now).all();
+   ORDER BY at DESC,failed DESC LIMIT 96`).bind(now,kind,now-DAY,now,now).all();
   const recent=r=>results.find(x=>x.route===r.route&&x.provider===r.provider&&x.actual_model===r.actual_model&&x.connection_id===r.connection_id);
   const healthyRoutes=eligible.filter(r=>recent(r)?.failed!==1),healthy=healthyRoutes[0];
   if(healthy&&isCampaignNativePythonJob(job)&&healthyRoutes.length>1){
@@ -417,7 +416,7 @@ async function availableRoutes(db,env,proofs,now,jobId=null){
  // authorization still rechecks control, holds and exact proof atomically.
  const [paused,policies,held]=await Promise.all([pausedProviders(db),effectivePolicies(env,now),db.prepare(`SELECT connection_id,route,job_id,provider FROM hud_hosted_workforce_rejections WHERE cooldown_until>? OR job_id=? UNION ALL SELECT connection_id,route,'' AS job_id,provider FROM hud_hosted_chat_holds WHERE cooldown_until>?`).bind(now,jobId||'',now).all()]);
  const publicReview=publicCampaignReviewId(jobId)&&!!await db.prepare('SELECT 1 WHERE '+publicCampaignReviewScopeSql('?')).bind(jobId).first();
- const eligible=verifiedRoutes(env,proofs,now,policies).filter(p=>!paused.has(p.provider)&&(p.provider!==KILO_PROVIDER||jobId===null||kiloPublicJob(jobId))&&(p.provider!==REQUESTY_PROVIDER||jobId===null||requestyPublicJob(jobId))&&(p.provider!==CLOD_PROVIDER&&!isOpenRouterExtraRoute(p.route)||jobId===null||clodPublicJob(jobId)||isPublicCampaignNativeJobId(jobId)||publicReview)),rows=held.results||[];
+ const eligible=verifiedRoutes(env,proofs,now,policies).filter(p=>!paused.has(p.provider)&&(p.route!==OPENROUTER_GLM_ROUTE||jobId===null||publicReview)&&(p.provider!==KILO_PROVIDER||jobId===null||kiloPublicJob(jobId))&&(p.provider!==REQUESTY_PROVIDER||jobId===null||requestyPublicJob(jobId))&&(p.provider!==CLOD_PROVIDER&&!isOpenRouterExtraRoute(p.route)||jobId===null||clodPublicJob(jobId)||isPublicCampaignNativeJobId(jobId)||publicReview)),rows=held.results||[];
  return eligible.filter(p=>!rows.some(r=>r.connection_id===p.connection_id||r.route===p.route||(r.job_id===jobId&&r.provider===p.provider)));
 }
 // Native source admission is a transport capability, not merely worker contact.
@@ -983,7 +982,7 @@ export async function retryScopedRejection(db,now,approvedAt,eligible,release=nu
   .bind(now,id,id,prior.route,now,now).all()).results||[];
  const nativeDirect=NATIVE_PYTHON_JOB.test(id)||NATIVE_TERMINAL_JOB.test(id)||DIRECT_NATIVE_JOB.test(id)||id.startsWith('gc-patch-src-')&&prior.prompt.includes('\"native_direct_source_v2\":true');
  const publicReview=publicCampaignReviewId(id)&&!!await db.prepare('SELECT 1 WHERE '+publicCampaignReviewScopeSql('?')).bind(id).first();
- const ready=eligible.find(p=>(!prior.parent_provider||p.provider!==prior.parent_provider)&&(p.provider!==KILO_PROVIDER||kiloPublicJob(id))&&(p.provider!==REQUESTY_PROVIDER||requestyPublicJob(id))&&(p.provider!==CLOD_PROVIDER&&!isOpenRouterExtraRoute(p.route)||clodPublicJob(id)||isPublicCampaignNativeJobId(id)||publicReview)&&(!nativeDirect||p.route==='groq/openai/gpt-oss-20b'||isStaticNativePythonJob({id,prompt:prior.prompt})&&nativePythonRouteAllowed({id,prompt:prior.prompt},p))&&!rows.some(r=>r.connection_id===p.connection_id||r.route===p.route||(r.job_id===id&&r.provider===p.provider)));
+ const ready=eligible.find(p=>(p.route!==OPENROUTER_GLM_ROUTE||publicReview)&&(!prior.parent_provider||p.provider!==prior.parent_provider)&&(p.provider!==KILO_PROVIDER||kiloPublicJob(id))&&(p.provider!==REQUESTY_PROVIDER||requestyPublicJob(id))&&(p.provider!==CLOD_PROVIDER&&!isOpenRouterExtraRoute(p.route)||clodPublicJob(id)||isPublicCampaignNativeJobId(id)||publicReview)&&(!nativeDirect||p.route==='groq/openai/gpt-oss-20b'||isStaticNativePythonJob({id,prompt:prior.prompt})&&nativePythonRouteAllowed({id,prompt:prior.prompt},p))&&!rows.some(r=>r.connection_id===p.connection_id||r.route===p.route||(r.job_id===id&&r.provider===p.provider)));
  if(!ready)return;
  const batchId=token(),predicates=scopedRetryPredicates(now,release);
  const gates=predicates.map((condition,index)=>db.prepare(`INSERT INTO hud_hosted_workforce_batch_checks(batch_id,gate_no)

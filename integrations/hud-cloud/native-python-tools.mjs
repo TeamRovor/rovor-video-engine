@@ -3,7 +3,7 @@ export {isPublicCampaignNativeJobId} from './public-campaign-scope.mjs';
 import {KILO_ROUTE,KILO_PROVIDER,KILO_MODEL} from './hosted-kilo-free.mjs';
 import {REQUESTY_ROUTE,REQUESTY_PROVIDER,REQUESTY_MODEL} from './hosted-requesty-free.mjs';
 import {CLOD_ROUTE,CLOD_MODEL,CLOD_PROVIDER} from './hosted-clod-free.mjs';
-import {OPENROUTER_EXTRA_SQL,isOpenRouterExtraRoute,GROQ_EXTRA_ROUTES} from './hosted-bootstrap.mjs';
+import {OPENROUTER_EXTRA_PRODUCER_SQL,isOpenRouterExtraProducerRoute,GROQ_EXTRA_ROUTES} from './hosted-bootstrap.mjs';
 import {GEMINI_ALL_EXTRA_ROUTES,GEMINI_ROUTE} from './hosted-gemini-free.mjs';
 import {BAZAAR_PROVIDER,BAZAAR_ROUTE,BAZAAR_MODEL} from './hosted-bazaarlink-proof.mjs';
 import {publicServiceLabel,renderPublicServiceContent,reflowPublicServiceHtml,SERVICE_FIT_LABEL} from './service-page-renderer.mjs';
@@ -223,10 +223,10 @@ const exactOpenRouter=(provider,route,model)=>provider==='openrouter'&&route===S
 // models. Native tool execution, private uploads and owner chat are unchanged.
 const STATIC_SIBLINGS=[...CF_EXTRA_ROUTES,...GROQ_EXTRA_ROUTES,GEMINI_ROUTE,...GEMINI_ALL_EXTRA_ROUTES];
 const exactSibling=(provider,route,model)=>STATIC_SIBLINGS.includes(route)&&route===provider+'/'+model;
-const exactPublicCampaign=(provider,route,model)=>provider===CLOD_PROVIDER&&route===CLOD_ROUTE&&model===CLOD_MODEL||provider==='openrouter'&&isOpenRouterExtraRoute(route)&&route===provider+'/'+model||provider===KILO_PROVIDER&&route===KILO_ROUTE&&model===KILO_MODEL||provider===REQUESTY_PROVIDER&&route===REQUESTY_ROUTE&&model===REQUESTY_MODEL;
+const exactPublicCampaign=(provider,route,model)=>provider===CLOD_PROVIDER&&route===CLOD_ROUTE&&model===CLOD_MODEL||provider==='openrouter'&&isOpenRouterExtraProducerRoute(route)&&route===provider+'/'+model||provider===KILO_PROVIDER&&route===KILO_ROUTE&&model===KILO_MODEL||provider===REQUESTY_PROVIDER&&route===REQUESTY_ROUTE&&model===REQUESTY_MODEL;
 const exactStaticAlternative=(provider,route,model)=>exactCloudflare(provider,route,model)||exactOpenRouter(provider,route,model)||exactSibling(provider,route,model);
 const staticAlternatives=[CF_ROUTE,STATIC_OPENROUTER_ROUTE,...STATIC_SIBLINGS].map(r=>"'"+r+"'").join(',');
-export const nativeStaticAlternativeRouteSql=(route,campaign='0',publicCampaign='0')=>`(${route} IN (${staticAlternatives}) OR (${campaign} AND ${route}='${BAZAAR_ROUTE}') OR (${publicCampaign} AND ${route} IN ('${CLOD_ROUTE}','${KILO_ROUTE}','${REQUESTY_ROUTE}',${OPENROUTER_EXTRA_SQL})))`;
+export const nativeStaticAlternativeRouteSql=(route,campaign='0',publicCampaign='0')=>`(${route} IN (${staticAlternatives}) OR (${campaign} AND ${route}='${BAZAAR_ROUTE}') OR (${publicCampaign} AND ${route} IN ('${CLOD_ROUTE}','${KILO_ROUTE}','${REQUESTY_ROUTE}',${OPENROUTER_EXTRA_PRODUCER_SQL})))`;
 export const nativeStaticJobSql=j=>`(${roleWorksheetNativeJobSql(j)} OR (${j}.id LIKE 'gc-native-python-%' AND json_extract(CASE WHEN json_valid(${j}.prompt) THEN ${j}.prompt ELSE '{}' END,'$.format')='${NATIVE_PYTHON_FORMAT}'
  AND ((json_extract(CASE WHEN json_valid(${j}.prompt) THEN ${j}.prompt ELSE '{}' END,'$.artifact_type')='html' AND json_extract(CASE WHEN json_valid(${j}.prompt) THEN ${j}.prompt ELSE '{}' END,'$.brief') LIKE 'Walter: create a distinct HTML companion for %')
  OR (json_extract(CASE WHEN json_valid(${j}.prompt) THEN ${j}.prompt ELSE '{}' END,'$.artifact_type')='svg' AND json_extract(CASE WHEN json_valid(${j}.prompt) THEN ${j}.prompt ELSE '{}' END,'$.brief') LIKE 'Walter: create a distinct SVG companion for %'))))`;

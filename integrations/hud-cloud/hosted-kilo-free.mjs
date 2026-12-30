@@ -71,15 +71,24 @@ export const kiloAuthorizeSql=`AND (?=0 OR ((job_id LIKE 'gc-objective-%' OR ${p
  WHERE b.id=1 AND b.connection_id=? AND b.marker=? AND b.verified_at=? AND b.verified_at BETWEEN ? AND ? AND b.activated_at>0 AND b.key_id IS NOT NULL)
  AND NOT EXISTS(SELECT 1 FROM hud_hosted_kilo_pause WHERE provider='kilo')))`;
 export const kiloAuthorizeArgs=(p,now)=>[p.route===KILO_ROUTE?1:0,p.connection_id,p.connection_key_marker_sha256||'',p.verified_at||0,now-KILO_FRESH,now];
+// Diagnostic codes only: no content, provider-supplied identifiers, usage
+// amounts or credentials enter logs. Admission is unchanged.
+function parseKiloReceipt(outer){
+ const c=outer?.choices;if(!Array.isArray(c)||c.length!==1||typeof c[0]?.message?.content!=='string'||c[0].message.content.length>256000)return {problem:'wrapper'};
+ let d;try{d=JSON.parse(c[0].message.content);}catch{return {problem:'wrapper_json'};}
+ const u=d?.usage,x=d?.choices;
+ if(!d||typeof d.id!=='string'||!/^[A-Za-z0-9._:-]{1,160}$/.test(d.id))return {problem:'request_identity'};
+ if(![KILO_MODEL,KILO_MODEL.slice(0,-5)].includes(d.model)||d.provider!=null&&d.provider!=='primeintellect')return {problem:'exact_model_provider'};
+ if(!Array.isArray(x)||x.length!==1||x[0]?.finish_reason!=='stop')return {problem:'completion_state'};
+ if(typeof x[0]?.message?.content!=='string'||!x[0].message.content.trim()||x[0].message.content.length>12000)return {problem:'content_bounds'};
+ if(!Number.isSafeInteger(u?.prompt_tokens)||u.prompt_tokens<=0||!Number.isSafeInteger(u?.completion_tokens)||u.completion_tokens<=0||u.completion_tokens>1800)return {problem:'token_meter'};
+ if(!['cost','cost_usd','cost_microdollars','total_cost'].every(k=>!Object.hasOwn(u,k)||zero(u[k]))||u.is_byok===true)return {problem:'zero_cost'};
+ return {d,u,x};
+}
+export const kiloCompletionReceiptProblem=outer=>parseKiloReceipt(outer).problem??null;
 export async function kiloCompletionReceipt(outer,now){
  // The outer OmniRoute wrapper's synthetic usage is not provider evidence.
- const c=outer?.choices;if(!Array.isArray(c)||c.length!==1||typeof c[0]?.message?.content!=='string'||c[0].message.content.length>256000)return null;
- let d;try{d=JSON.parse(c[0].message.content);}catch{return null;}
- const u=d?.usage,x=d?.choices;
- if(!d||typeof d.id!=='string'||!/^[A-Za-z0-9._:-]{1,160}$/.test(d.id)||![KILO_MODEL,KILO_MODEL.slice(0,-5)].includes(d.model)||d.provider!=null&&d.provider!=='primeintellect'||
- !Array.isArray(x)||x.length!==1||x[0]?.finish_reason!=='stop'||typeof x[0]?.message?.content!=='string'||!x[0].message.content.trim()||x[0].message.content.length>12000||
- !Number.isSafeInteger(u?.prompt_tokens)||u.prompt_tokens<=0||!Number.isSafeInteger(u?.completion_tokens)||u.completion_tokens<=0||u.completion_tokens>1800||
- !['cost','cost_usd','cost_microdollars','total_cost'].every(k=>!Object.hasOwn(u,k)||zero(u[k]))||u.is_byok===true)return null;
+ const {problem,d,u,x}=parseKiloReceipt(outer);if(problem)return null;
  // Exact anonymous model requests cannot bill; the current catalog proof is
  // revalidated at authorization. Preserve upstream positive usage, not an
  // estimate, and reject every observed nonzero cost or unexpected model.

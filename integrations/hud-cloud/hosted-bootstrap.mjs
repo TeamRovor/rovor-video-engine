@@ -7,24 +7,29 @@ import {CF_ROUTE,CF_FRESH_MS} from './hosted-cloudflare-proof.mjs';
 export const BOOTSTRAP_ROUTE='openrouter/google/gemma-4-31b-it:free';
 const MODEL='google/gemma-4-31b-it:free';
 export const OPENROUTER_GLM_MODEL='z-ai/glm-5.3:free',OPENROUTER_GLM_ROUTE='openrouter/'+OPENROUTER_GLM_MODEL;
-// Fixed exact model+endpoint pairs, not dynamic free aliases. All five
+// Fixed exact model+endpoint pairs, not dynamic free aliases. All three
 // share the existing OpenRouter account allowance and provider cooldown.
 // Model publishers explicitly permit commercial use:
 // https://huggingface.co/zai-org/GLM-5.3/blob/main/LICENSE
-// https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4
-// https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16
+// NVIDIA-hosted free variants are trial-only even though the weights are open.
+// https://assets.ngc.nvidia.com/products/api-catalog/legal/NVIDIA%20API%20Trial%20Terms%20of%20Service.pdf
 // https://huggingface.co/PrimeIntellect/INTELLECT-4
 // https://ai.google.dev/gemma/docs/gemma_4_license
+export const OPENROUTER_TRIAL_ONLY_ROUTES=Object.freeze(['openrouter/nvidia/nemotron-3.5-lightning:free','openrouter/nvidia/nemotron-3-ultra-550b-a55b:free']);
 export const OPENROUTER_EXTRA_SPECS=Object.freeze([
  [OPENROUTER_GLM_MODEL,'decart/fp4','Decart'],
- ['nvidia/nemotron-3.5-lightning:free','nvidia/nvfp4','Nvidia'],
- ['nvidia/nemotron-3-ultra-550b-a55b:free','nvidia','Nvidia'],
  ['prime-intellect/intellect-4:free','primeintellect/mxfp8','PrimeIntellect'],
  ['google/gemma-4-26b-a4b-it:free','google-ai-studio','Google AI Studio']
 ].map(([model,tag,provider])=>Object.freeze({route:'openrouter/'+model,model,tag,provider})));
 export const openRouterExtraSpec=route=>OPENROUTER_EXTRA_SPECS.find(s=>s.route===route);
 export const isOpenRouterExtraRoute=route=>!!openRouterExtraSpec(route);
 export const OPENROUTER_EXTRA_SQL=OPENROUTER_EXTRA_SPECS.map(s=>"'"+s.route+"'").join(',');
+// Decart's hosted terms limit sharing generated output with third parties.
+// Use GLM 5.3 only for internal independent review, not client-ready copy.
+// https://cogito.decart.ai/legal/terms.pdf section 3.6(c)
+export const isOpenRouterExtraProducerRoute=route=>isOpenRouterExtraRoute(route)&&route!==OPENROUTER_GLM_ROUTE;
+export const OPENROUTER_EXTRA_PRODUCER_SQL=OPENROUTER_EXTRA_SPECS.filter(s=>isOpenRouterExtraProducerRoute(s.route)).map(s=>"'"+s.route+"'").join(',');
+
 const ENDPOINT='https://openrouter.ai/api/v1/models/google/gemma-4-31b-it:free/endpoints';
 const FRESH=300000, TOKEN=/^[a-f0-9]{64}$/, ID=/^[a-zA-Z0-9_-]{1,128}$/;
 const ret=(status,body)=>({status,body});

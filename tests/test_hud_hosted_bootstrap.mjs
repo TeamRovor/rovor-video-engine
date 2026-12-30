@@ -51,16 +51,29 @@ test('additional exact OpenRouter models each require their own current zero pri
   assert.equal((await prepareBootstrap(f.env,candidate,NOW,exact())).status,200);
   assert.equal((await activateBootstrap(f.env,{...candidate,key_id:id,restricted_key_verified:true},NOW)).status,200);
  }
- const routes=await bootstrapPolicy(f.DB,NOW);assert.equal(routes.length,6);assert.equal(new Set(routes.map(r=>r.connection_id)).size,1);
+ const routes=await bootstrapPolicy(f.DB,NOW);assert.equal(routes.length,4);assert.equal(new Set(routes.map(r=>r.connection_id)).size,1);
  f.sqlite.exec('UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1');
  const extraProofs=routes.slice(1).map(r=>({...r,observed_at:NOW}));
  assert.deepEqual(await verifiedHostedChatRoutes(f.env,extraProofs,NOW),[]);
- assert.equal((await openRouterExtraReadiness(f.DB,NOW)).size,5);
+ assert.equal((await openRouterExtraReadiness(f.DB,NOW)).size,3);
  assert.equal((await openRouterExtraReadiness(f.DB,NOW+91000)).size,0);
  const failed=OPENROUTER_EXTRA_SPECS[1];
  assert.equal((await prepareBootstrap(f.env,{...proof,route:failed.route},NOW+1,async()=>Response.json({data:{id:failed.model,endpoints:[{model_id:failed.model,tag:failed.tag,provider_name:failed.provider,status:0,pricing:{prompt:'0',completion:'0.01'}}]}}))).status,409);
- assert.equal((await bootstrapPolicy(f.DB,NOW+1)).length,5);
+ assert.equal((await bootstrapPolicy(f.DB,NOW+1)).length,3);
  assert.equal((await bootstrapPolicy(f.DB,NOW+301000)).length,0);
+});
+test('NVIDIA free hosted trial endpoints are never admitted to production even with historical price proofs',async()=>{
+ const {routePolicies}=await import('../integrations/hud-cloud/hosted-workforce.mjs');
+ const f=setup(),d=f.sqlite;await prepareBootstrap(f.env,proof,NOW,price());await activateBootstrap(f.env,{...proof,key_id:id,restricted_key_verified:true},NOW);
+ for(const route of ['openrouter/nvidia/nemotron-3.5-lightning:free','openrouter/nvidia/nemotron-3-ultra-550b-a55b:free']){
+  d.prepare('INSERT INTO hud_hosted_openrouter_extra_routes_v2 VALUES(?,?,?,?,?,?,?)').run(route,connection,marker,NOW,NOW,id,NOW);
+  assert.equal((await prepareBootstrap(f.env,{...proof,route},NOW,async()=>{throw Error('must not contact trial endpoint');})).status,400);
+  assert.equal((await activateBootstrap(f.env,{...proof,route,key_id:id,restricted_key_verified:true},NOW)).status,400);
+  assert.deepEqual(routePolicies({ROVOR_HOSTED_WORKFORCE:'1',ROVOR_HOSTED_ROUTE_POLICY:JSON.stringify([{route,provider:'openrouter',actual_model:route.slice('openrouter/'.length),connection_id:connection,connection_key_marker_sha256:marker,hard_zero_cost:true,production_terms_verified:true,restricted_connection:true,no_fallback:true}])}),[]);
+ }
+ assert.deepEqual((await bootstrapPolicy(f.DB,NOW)).map(r=>r.route),[BOOTSTRAP_ROUTE]);
+ assert.equal((await openRouterExtraReadiness(f.DB,NOW)).size,0);
+ assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_hosted_openrouter_extra_routes_v2').get().n,2,'historical connection proofs are retained');
 });
 test('Gemma 26B route migration preserves existing proofs without reviving a revoked route',()=>{
  const f=setup(),d=f.sqlite,schema=fs.readFileSync(new URL('../integrations/hud-cloud/schema.sql',import.meta.url),'utf8');

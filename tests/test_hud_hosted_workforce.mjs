@@ -1156,7 +1156,7 @@ test('a 429 objective revoked in the current release stays failed and never reva
 });
 
 test('Kilo uses one anonymous exact public objective route, never private chat or an ordinary job, and saves upstream receipt tokens',async()=>{
- const {KILO_ROUTE,KILO_MODEL,KILO_PROVIDER,KILO_EVIDENCE,KILO_ENDPOINT,kiloConnectionBinding,prepareKilo,activateKilo,kiloCompletionReceipt}=await import('../integrations/hud-cloud/hosted-kilo-free.mjs');
+ const {KILO_ROUTE,KILO_MODEL,KILO_PROVIDER,KILO_EVIDENCE,KILO_ENDPOINT,kiloConnectionBinding,prepareKilo,activateKilo,kiloCompletionReceipt,kiloCompletionReceiptProblem}=await import('../integrations/hud-cloud/hosted-kilo-free.mjs');
  const {verifiedHostedChatRoutes}=await import('../integrations/hud-cloud/hosted-workforce.mjs');
  const f=objectiveFixture(),d=f.sqlite;
  const conn={id:'keyless-kilo-connection',provider:'openai-compatible-custom-json-fixture',isActive:true,providerSpecificData:{baseUrl:KILO_ENDPOINT,customJson:{method:'POST',authType:'none',authHeader:'X-API-Key',requestTemplate:{model:KILO_MODEL,messages:'{{messages}}',stream:false,max_tokens:1800},responsePath:'$'}}};
@@ -1182,6 +1182,11 @@ test('Kilo uses one anonymous exact public objective route, never private chat o
  const wrap=x=>({choices:[{message:{content:JSON.stringify(x)}}],usage:{prompt_tokens:1,completion_tokens:1}});
  assert.equal(await kiloCompletionReceipt(wrap({...providerReply,usage:{...providerReply.usage,cost:1}}),claimAt+2),null);
  assert.equal(await kiloCompletionReceipt(wrap({...providerReply,model:'unrelated/paid'}),claimAt+2),null);
+ assert.equal(kiloCompletionReceiptProblem(wrap({...providerReply,model:'unrelated/paid'})),'exact_model_provider');
+ assert.equal(kiloCompletionReceiptProblem(wrap({...providerReply,usage:{...providerReply.usage,cost:1}})),'zero_cost');
+ assert.equal(kiloCompletionReceiptProblem(wrap({...providerReply,usage:{...providerReply.usage,completion_tokens:0}})),'token_meter');
+ assert.equal(kiloCompletionReceiptProblem(wrap({...providerReply,choices:[{finish_reason:'length',message:{content:'truncated'}}]})),'completion_state');
+ assert.equal(kiloCompletionReceiptProblem(wrap(providerReply)),null);
  const result=await kiloCompletionReceipt(wrap(providerReply),claimAt+2);assert.equal(result.tokens_input,123);assert.equal(result.tokens_output,47);assert.equal(result.cost_usd,0);
  const done=await finishObjective(f.env,{job_id:c.id,lease_token:c.lease_token,...result},claimAt+3);assert.equal(done.body.accepted,true);
  assert.equal((await objectiveWorkStatus(f.DB)).last_assignment.positive_zero_cost_receipt,true);
@@ -2016,4 +2021,15 @@ test('static artifact routing learns from exact comparable failure and recovery 
  assert.equal((await pick([groq,cf],later)).route,groq.route,'an exact deterministic quality finding beats a standalone model accept');
  const recovered=add(10,'html',cf,'needs_review',NOW+400);review(recovered,'walter_accepted');
  assert.equal((await pick([groq,cf],later)).route,cf.route,'later accepted artifact restores the route, without activating a new provider');
+ const timeout=add(11,'html',cf,'failed',NOW+500),timeoutJob='gc-native-python-'+timeout;
+ d.prepare("UPDATE hud_cloud_workforce_jobs SET error_code='walter_closed_unknown_result',actual_model=NULL WHERE id=?").run(timeoutJob);
+ assert.equal((await pick([groq,cf],later)).route,cf.route,'unproven closure is not route-outcome evidence');
+ d.prepare("INSERT INTO hud_hosted_uncertain_closures VALUES(?,?,'uncertain','chat_upstream_unavailable',?,?)").run(timeoutJob,NOW+600,NOW+500,NOW+420);
+ assert.equal((await pick([groq,cf],NOW+550)).route,cf.route,'future closure cannot change current preference');
+ assert.equal((await pick([groq,cf],later)).route,groq.route,'actual quarantined transport timeout prefers healthy alternative for distinct work');
+ assert.equal((await pick([cf],later)).route,cf.route,'closure never disables last eligible route');
+ const laterFile=add(12,'html',cf,'needs_review',NOW+700);review(laterFile,'walter_accepted');
+ assert.equal((await pick([groq,cf],later)).route,cf.route,'new verified accepted file restores preference');
+ assert.equal(d.prepare('SELECT state,error_code FROM hud_cloud_workforce_jobs WHERE id=?').get(timeoutJob).error_code,'walter_closed_unknown_result','original outcome remains immutable');
+
 });
