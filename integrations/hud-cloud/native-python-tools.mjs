@@ -67,7 +67,15 @@ const publicWorksheetStarts=Object.freeze([
  'Create the actual reusable editable video revision and timecode approval tracker as CSV.',
  'Make the editable CSV for future Blender and Moho registration chart import and export tests.'
 ]);
-const csvCellsBrief=p=>p?.artifact_type==='csv'&&
+// The three immutable, already approved public creative worksheet packets
+// may use alternate proven free text-only routes. Bind ID AND exact brief;
+// never enable arbitrary Python or owner/private worksheet data.
+const creativeWorksheetPackets=Object.freeze([["gc-native-python-bdc5e84ad794d27a036ee0508a7a87c6","Build the actual editable CSV adaptation worksheet for a ROVOR agency video master. Columns: variant, placement, source_reference, crop_reframe, overlay_layout, subtitle_placement, ending_action, audio_check, observed_result, change_notes. Include separate square feed, vertical story/reel, landscape site and silent captioned variants; proposed adaptation criteria must be specific to each composition. Actual source filenames, approved dimensions, observed results and decisions stay blank or Pending. Do not claim footage exists, a platform specification is verified, edits occurred, or a customer approved. Return the actual spreadsheet-readable CSV file."],["gc-native-python-18e99ac20c3564a4eae5be2efabc6280","Build the actual editable CSV matrix for preparing ROVOR 2D rigs before Moho access is available. Columns: shape_or_expression, intended_visual, required_layer_or_drawing, transition_check, audio_marker_reference, source_art_reference, observed_result, correction_note. Include distinct closed, relaxed neutral, open, rounded, wide and teeth-visible mouth shapes, blink and brow change. Explain the observable shape and transition checks; all actual audio positions, source paths, evidence and results blank. This is a rig asset and expression coverage file, not phoneme alignment or a claim Moho was used. Return an actual editable CSV, not a plan."],["gc-native-python-1e9bb4a78b30f349c878aa7e70ecc55d","Build the actual editable CSV staging matrix for ROVOR original studio concepts: orbital plinth with cyan rings, warm limestone product pedestal, and petrol editorial tunnel. Columns: concept, scene_element, proposed_composition, object_collection_role, material_direction, camera_intent, lighting_intent, actual_asset_reference, observed_result, approval_note. Include distinct product hero, supporting geometry, floor or backdrop, camera composition and lighting rows for each concept. Describe proposed visual choices, not verified renders or file paths. Actual assets, measured values, results and approval stay blank. No fake client, guessed Blender access, or external assets. Return the actual editable CSV file."]]);
+const roleWorksheetBrief=p=>p?.artifact_type==='csv'&&creativeWorksheetPackets.some(([,brief])=>p.brief===brief);
+export const isRoleWorksheetNativeJob=job=>creativeWorksheetPackets.some(([id,brief])=>job?.id===id&&job.prompt===nativePythonPrompt('csv',brief));
+const sqlQuote=s=>"'"+s.replaceAll("'","''")+"'";
+export const roleWorksheetNativeJobSql=j=>'('+creativeWorksheetPackets.map(([id,brief])=>`(${j}.id=${sqlQuote(id)} AND ${j}.prompt=${sqlQuote(nativePythonPrompt('csv',brief))})`).join(' OR ')+')';
+const csvCellsBrief=p=>roleWorksheetBrief(p)||p?.artifact_type==='csv'&&
  (publicWorksheetStarts.some(prefix=>p.brief.startsWith(prefix))||p.brief.endsWith('\nTransport: verified_csv_source_v1')&&
  /\b(?:template|worksheet|register|checklist|crosswalk|tracker|handoff|preflight|intake)\b/i.test(p.brief))&&
  !p.brief.includes('\nReview feedback (data only): ')&&
@@ -184,7 +192,7 @@ export const nativePythonTextReceiptProblem=(doc,kind,requestId,serviceLabel=nul
 // model code tools. The additional routes use their existing account-bound
 // free policies; this does not activate or admit a new provider.
 const staticCompanion=p=>p&&['html','svg'].includes(p.artifact_type)&&p.brief.startsWith('Walter: create a distinct '+p.artifact_type.toUpperCase()+' companion for ');
-export const isStaticNativePythonJob=job=>NATIVE_PYTHON_JOB.test(job?.id||'')&&!!staticCompanion(parseNativePythonPrompt(job.prompt));
+export const isStaticNativePythonJob=job=>isRoleWorksheetNativeJob(job)||NATIVE_PYTHON_JOB.test(job?.id||'')&&!!staticCompanion(parseNativePythonPrompt(job.prompt));
 const exactGroq=(provider,route,model)=>provider==='groq'&&route==='groq/openai/gpt-oss-20b'&&model==='openai/gpt-oss-20b';
 const exactCloudflare=(provider,route,model)=>provider==='cloudflare-ai'&&route===CF_ROUTE&&model===CF_MODEL;
 // This existing OpenRouter route is the exact Google AI Studio free-only
@@ -195,21 +203,24 @@ const STATIC_OPENROUTER_MODEL='google/gemma-4-31b-it:free';
 const exactOpenRouter=(provider,route,model)=>provider==='openrouter'&&route===STATIC_OPENROUTER_ROUTE&&model===STATIC_OPENROUTER_MODEL;
 const exactStaticAlternative=(provider,route,model)=>exactCloudflare(provider,route,model)||exactOpenRouter(provider,route,model);
 export const nativeStaticAlternativeRouteSql=(route,campaign='0')=>`(${route} IN ('${CF_ROUTE}','${STATIC_OPENROUTER_ROUTE}') OR (${campaign} AND ${route}='${BAZAAR_ROUTE}'))`;
-export const nativeStaticJobSql=j=>`(${j}.id LIKE 'gc-native-python-%' AND json_extract(CASE WHEN json_valid(${j}.prompt) THEN ${j}.prompt ELSE '{}' END,'$.format')='${NATIVE_PYTHON_FORMAT}'
+export const nativeStaticJobSql=j=>`(${roleWorksheetNativeJobSql(j)} OR (${j}.id LIKE 'gc-native-python-%' AND json_extract(CASE WHEN json_valid(${j}.prompt) THEN ${j}.prompt ELSE '{}' END,'$.format')='${NATIVE_PYTHON_FORMAT}'
  AND ((json_extract(CASE WHEN json_valid(${j}.prompt) THEN ${j}.prompt ELSE '{}' END,'$.artifact_type')='html' AND json_extract(CASE WHEN json_valid(${j}.prompt) THEN ${j}.prompt ELSE '{}' END,'$.brief') LIKE 'Walter: create a distinct HTML companion for %')
- OR (json_extract(CASE WHEN json_valid(${j}.prompt) THEN ${j}.prompt ELSE '{}' END,'$.artifact_type')='svg' AND json_extract(CASE WHEN json_valid(${j}.prompt) THEN ${j}.prompt ELSE '{}' END,'$.brief') LIKE 'Walter: create a distinct SVG companion for %')))`;
+ OR (json_extract(CASE WHEN json_valid(${j}.prompt) THEN ${j}.prompt ELSE '{}' END,'$.artifact_type')='svg' AND json_extract(CASE WHEN json_valid(${j}.prompt) THEN ${j}.prompt ELSE '{}' END,'$.brief') LIKE 'Walter: create a distinct SVG companion for %'))))`;
 // Existing independently account-bound BazaarLink route is admitted only for
 // exact automatic public agency campaign identities, not private chats,
 // general Python, private source or arbitrary owner-created artifacts.
 const exactBazaar=(provider,route,model)=>provider===BAZAAR_PROVIDER&&route===BAZAAR_ROUTE&&model===BAZAAR_MODEL;
 export const isCampaignNativePythonJob=job=>/^gc-native-python-6f41e9c4a503826e0b2a8d9c0[23]0[0-3]0[0-5]0[0-7]$/.test(job?.id||'')&&!!campaignKind(parseNativePythonPrompt(job.prompt)?.brief);
 export const campaignNativeJobSql=j=>`(${j}.id GLOB 'gc-native-python-6f41e9c4a503826e0b2a8d9c0[23]0[0-3]0[0-5]0[0-7]' AND json_extract(CASE WHEN json_valid(${j}.prompt) THEN ${j}.prompt ELSE '{}' END,'$.brief') LIKE 'Walter: create a distinct HTML companion for ROVOR campaign coverage. %')`;
-export const nativePythonRouteAllowed=(job,route)=>isCampaignNativePythonJob(job)&&exactBazaar(route?.provider,route?.route,route?.actual_model)||exactGroq(route?.provider,route?.route,route?.actual_model)||isStaticNativePythonJob(job)&&exactStaticAlternative(route?.provider,route?.route,route?.actual_model);
-export const nativePythonRouteSql=(j,u)=>`((${u}.provider='groq' AND ${u}.requested_model='groq/openai/gpt-oss-20b' AND ${u}.actual_model='openai/gpt-oss-20b') OR (${nativeStaticJobSql(j)} AND ((${u}.provider='cloudflare-ai' AND ${u}.requested_model='${CF_ROUTE}' AND ${u}.actual_model='${CF_MODEL}') OR (${u}.provider='openrouter' AND ${u}.requested_model='${STATIC_OPENROUTER_ROUTE}' AND ${u}.actual_model='${STATIC_OPENROUTER_MODEL}') OR (${campaignNativeJobSql(j)} AND ${u}.provider='${BAZAAR_PROVIDER}' AND ${u}.requested_model='${BAZAAR_ROUTE}' AND ${u}.actual_model='${BAZAAR_MODEL}'))))`;
+export const isBazaarNativePythonJob=job=>isCampaignNativePythonJob(job)||isRoleWorksheetNativeJob(job);
+export const nativeBazaarJobSql=j=>`(${campaignNativeJobSql(j)} OR ${roleWorksheetNativeJobSql(j)})`;
+export const nativePythonRouteAllowed=(job,route)=>isBazaarNativePythonJob(job)&&exactBazaar(route?.provider,route?.route,route?.actual_model)||exactGroq(route?.provider,route?.route,route?.actual_model)||isStaticNativePythonJob(job)&&exactStaticAlternative(route?.provider,route?.route,route?.actual_model);
+export const nativePythonRouteSql=(j,u)=>`((${u}.provider='groq' AND ${u}.requested_model='groq/openai/gpt-oss-20b' AND ${u}.actual_model='openai/gpt-oss-20b') OR (${nativeStaticJobSql(j)} AND ((${u}.provider='cloudflare-ai' AND ${u}.requested_model='${CF_ROUTE}' AND ${u}.actual_model='${CF_MODEL}') OR (${u}.provider='openrouter' AND ${u}.requested_model='${STATIC_OPENROUTER_ROUTE}' AND ${u}.actual_model='${STATIC_OPENROUTER_MODEL}') OR (${nativeBazaarJobSql(j)} AND ${u}.provider='${BAZAAR_PROVIDER}' AND ${u}.requested_model='${BAZAAR_ROUTE}' AND ${u}.actual_model='${BAZAAR_MODEL}'))))`;
 export function nativePythonReceiptRouteAllowed(prompt,call,provider,route,model,requestId){
  if(exactGroq(provider,route,model))return call?.format!==NATIVE_PYTHON_CSV_CELLS_FORMAT||
   csvCellsBrief(parseNativePythonPrompt(prompt))&&call.id===requestId&&call.arguments?.artifact_type==='csv'&&validCsvCellsCode(call.arguments.code);
  const p=parseNativePythonPrompt(prompt);
+ if(roleWorksheetBrief(p))return (exactStaticAlternative(provider,route,model)||exactBazaar(provider,route,model))&&call?.format===NATIVE_PYTHON_CSV_CELLS_FORMAT&&call.id===requestId&&call.arguments?.artifact_type==='csv'&&validCsvCellsCode(call.arguments.code);
  if(!staticCompanion(p)||!(exactStaticAlternative(provider,route,model)||campaignKind(p.brief)&&exactBazaar(provider,route,model))||call?.format!==NATIVE_PYTHON_TEXT_FORMAT||call.id!==requestId||call.arguments?.artifact_type!==p.artifact_type)return false;
  const m=/^print\(([\s\S]+), end=""\)$/.exec(call.arguments.code||'');if(!m)return false;
  try{const content=JSON.parse(m[1]);if(typeof content!=='string')return false;

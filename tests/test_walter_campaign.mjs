@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {campaignOpportunities,campaignRoleOpportunities,campaignEmployeeSql,campaignItem,campaignAdmissionSql,campaignRepairAdmissionSql,nextCampaignRepair,campaignReceiptHold} from '../integrations/hud-cloud/service-campaign-opportunities.mjs';
 import {campaignKind,renderCampaignResource} from '../integrations/hud-cloud/service-campaign-renderer.mjs';
-import {prepareNativePythonRequest,nativePythonTextReceipt,nativePythonReceiptRouteAllowed,parseNativePythonPrompt,nativePythonPrompt,isCampaignNativePythonJob,campaignNativeJobSql,nativePythonRouteSql,nativeStaticAlternativeRouteSql} from '../integrations/hud-cloud/native-python-tools.mjs';
+import {prepareNativePythonRequest,nativePythonTextReceipt,nativePythonReceiptRouteAllowed,parseNativePythonPrompt,nativePythonPrompt,isCampaignNativePythonJob,campaignNativeJobSql,nativePythonRouteSql,nativeStaticAlternativeRouteSql,nativePythonCsvCellsReceipt,isRoleWorksheetNativeJob,roleWorksheetNativeJobSql,nativeBazaarJobSql} from '../integrations/hud-cloud/native-python-tools.mjs';
 import {serviceHtmlQualityRule} from '../integrations/hud-cloud/supervisor-quality.mjs';
 const route={provider:'groq',route:'groq/openai/gpt-oss-20b',actual_model:'openai/gpt-oss-20b'};
 const raw=JSON.stringify(['Build an identity shoppers recognize',[
@@ -122,6 +122,25 @@ test('actual approved creative roster packets now select editable output for Jan
  for(const [id,employee] of [['rovor-jane-social-cut-variant-map-20261230','Jane'],['rovor-jesse-mouth-shape-coverage-matrix-20261230','Jesse'],['rovor-gale-product-scene-layout-matrix-20261230','Gale']]){
   const job=all.find(c=>c.job.task_id===id);
   assert.ok(job,id);assert.equal(job.job.employee,employee);assert.equal(job.artifact_type,'csv');assert.equal(job.revision,'v2');assert.ok(prepareNativePythonRequest(job.job,route));
+  const exact=job.job;
+  assert.ok(isRoleWorksheetNativeJob(exact));
+  const db=new DatabaseSync(':memory:');
+  const admit=db.prepare('WITH j(id,prompt) AS (VALUES(?,?)) SELECT 1 FROM j WHERE '+roleWorksheetNativeJobSql('j'));
+  const receiptSQL=db.prepare('WITH j(id,prompt) AS (VALUES(?,?)), u(provider,requested_model,actual_model) AS (VALUES(?,?,?)) SELECT 1 FROM j,u WHERE '+nativePythonRouteSql('j','u'));
+  for(const alt of [{provider:'bazaarlink',route:'bazaarlink/qwen/qwen3.7-flash:free',actual_model:'qwen/qwen3.7-flash:free'},{provider:'cloudflare-ai',route:'cloudflare-ai/@cf/zai-org/glm-4.7-flash',actual_model:'@cf/zai-org/glm-4.7-flash'}]){
+   assert.ok(admit.get(exact.id,exact.prompt));
+   assert.ok(receiptSQL.get(exact.id,exact.prompt,alt.provider,alt.route,alt.actual_model));
+   const prepared=prepareNativePythonRequest(exact,alt);assert.ok(prepared);
+   const receipt=nativePythonCsvCellsReceipt({choices:[{finish_reason:'stop',message:{role:'assistant',content:JSON.stringify([['variant','status'],['hero','pending']])}}]},'request-123');
+   assert.ok(receipt);
+   assert.ok(nativePythonReceiptRouteAllowed(exact.prompt,receipt,alt.provider,alt.route,alt.actual_model,'request-123'));
+   assert.equal(prepareNativePythonRequest({...exact,id:'gc-native-python-'+'a'.repeat(32)},alt),null);
+   assert.equal(prepareNativePythonRequest({...exact,prompt:nativePythonPrompt('csv','Private arbitrary worksheet')},alt),null);
+   assert.equal(prepareNativePythonRequest(exact,{...alt,actual_model:'other'}),null);
+   assert.equal(receiptSQL.get('gc-native-python-'+'a'.repeat(32),exact.prompt,alt.provider,alt.route,alt.actual_model),undefined);
+  }
+  db.close();
+
  }
 });
 

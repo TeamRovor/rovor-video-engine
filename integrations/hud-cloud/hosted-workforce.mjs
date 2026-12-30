@@ -2,7 +2,7 @@ import {supervisorAdmissionSql,supervisorDispatchSql,supervisorIndependentSql,su
 import {attemptCount} from './attempt-budget.mjs';
 import {objectiveAdmissionSql,objectiveDispatchSql} from './objective-work.mjs';
 import {WEBSITE_QUALITY_REVIEW_IDS,websiteQualityReviewIdsSql,websiteQualityIndependentSql} from './website-copy-quality.mjs';
-import {NATIVE_PYTHON_JOB,NATIVE_PYTHON_FORMAT,PYTHON_IMAGE,parseNativePythonPrompt,parseNativePythonReceipt,nativePythonAdmissionSql,pythonExecutionIdleSql,isStaticNativePythonJob,nativeStaticJobSql,campaignNativeJobSql,nativePythonRouteAllowed,nativePythonReceiptRouteAllowed} from './native-python-tools.mjs';
+import {NATIVE_PYTHON_JOB,NATIVE_PYTHON_FORMAT,PYTHON_IMAGE,parseNativePythonPrompt,parseNativePythonReceipt,nativePythonAdmissionSql,pythonExecutionIdleSql,isStaticNativePythonJob,nativeStaticJobSql,nativeBazaarJobSql,nativePythonRouteAllowed,nativePythonReceiptRouteAllowed} from './native-python-tools.mjs';
 import {NATIVE_TERMINAL_JOB,NATIVE_TERMINAL_FORMAT,parseNativeTerminalPrompt,parseNativeTerminalReceipt,nativeTerminalAdmissionSql} from './native-terminal-tools.mjs';
 import {DIRECT_NATIVE_JOB,parseNativeDirectInitial,parseNativeDirectReceipt} from './native-direct-source.mjs';
 import {NATIVE_TOOL_JOB_ID,parseNativeToolCall} from './native-code-tools.mjs';
@@ -894,7 +894,7 @@ export async function closeHostedUncertain(db,id,now=Date.now()){
 
 // Exact automatic public campaign parents and their own independent reviews
 // have the same definitive 429 proof requirements as canonical objectives.
-const campaignRetrySql=j=>`(${campaignNativeJobSql(j)} OR EXISTS(SELECT 1 FROM hud_supervisor_reviews sr JOIN hud_cloud_workforce_jobs p ON p.id=sr.parent_job_id WHERE sr.reviewer_id=${j}.id AND ${j}.id='wr-'||p.id AND ${campaignNativeJobSql('p')}))`;
+const campaignRetrySql=j=>`(${nativeBazaarJobSql(j)} OR EXISTS(SELECT 1 FROM hud_supervisor_reviews sr JOIN hud_cloud_workforce_jobs p ON p.id=sr.parent_job_id WHERE sr.reviewer_id=${j}.id AND ${j}.id='wr-'||p.id AND ${nativeBazaarJobSql('p')}))`;
 const scopedRetryPredicates=(now,release)=>[
  initialBusinessProjectSql('j.id'),clientOperationsDispatchSql('j.id',now),
  objectiveAdmissionSql('j.id',now,release||''),objectiveDispatchSql('j.id',now),
