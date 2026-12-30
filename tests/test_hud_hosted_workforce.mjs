@@ -2145,3 +2145,18 @@ test('a specialist source timeout with immutable closure briefly favors another 
  assert.deepEqual(await preferPatchRoute(f.DB,[g,alt],NOW),[alt]);assert.deepEqual(await preferPatchRoute(f.DB,[g],NOW),[g]);
  assert.deepEqual(await preferPatchRoute(f.DB,[g,alt],NOW+900001),[g,alt]);
 });
+
+test('source routing favors exact successful fast applied models over unused eligible peers',async()=>{
+ const f=setup(),d=f.sqlite,fast={route:'groq/openai/gpt-oss-120b',connection_id:'fast'},slow={route:'cloudflare-ai/@cf/zai-org/glm-4.7-flash',connection_id:'slow'},unused={route:'gemini/gemini-3.8-flash',connection_id:'unused'};
+ function add(letter,r,ms,applied){
+  const id='gc-patch-src-'+letter.repeat(40),at=NOW-1000,authorized=at-ms,hash=letter.repeat(64),[provider,...m]=r.route.split('/'),model=m.join('/');
+  d.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,actual_model,output,output_sha256,human_review) VALUES(?,?,'Hank','code_review','Source improvement','Public source',?,'v2',?,?,?,'needs_review',?,? ,?,'not_recorded')").run(id,id,'a'.repeat(40),authorized-10,authorized,at,model,'fixture',hash);
+  d.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(id,letter.repeat(64),at+1,r.route,provider,model,r.connection_id,authorized);
+  d.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,?)').run(id,hash,provider,r.route,model,10,20,at,'request-'+letter,0);
+  if(applied)d.prepare('INSERT INTO hud_github_patch_applied_sources VALUES(?,?,?,?,?)').run(id,hash,'c'.repeat(40),'d'.repeat(40),at);
+ }
+ add('a',fast,1200,true);add('b',slow,40000,true);
+ assert.deepEqual(await preferPatchRoute(f.DB,[unused,slow,fast],NOW),[fast]);
+ assert.deepEqual(await preferPatchRoute(f.DB,[unused,slow],NOW),[slow]);
+ assert.deepEqual(await preferPatchRoute(f.DB,[unused],NOW),[unused]);
+});

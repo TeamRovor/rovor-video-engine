@@ -194,6 +194,7 @@ jobs:
             sudo apt-get update -qq
             sudo apt-get install --yes --no-install-recommends ffmpeg
           fi
+          python3 tests/test_video_version_delta_qa.py
           node --test --test-name-pattern='creative project automatically fills|product_motion.*validates|portrait video' tests/test_hud_public_terminal.mjs tests/test_hud_terminal_preview.mjs tests/test_ask_direct_delivery.mjs
 
       - name: Verify interactive Ask ROVOR on phone, tablet and desktop Chromium viewports

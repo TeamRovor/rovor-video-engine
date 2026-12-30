@@ -314,6 +314,31 @@ export async function preferPatchRoute(db,routes,now){
   const best=Math.max(...routes.map(score)),peers=routes.filter(r=>score(r)===best);
   if(!best||peers.length<2)return routes;
   const clean=peers.filter(r=>{const last=rows.find(x=>x.route===r.route&&x.connection_id===r.connection_id);return last?.state!=='failed'||last.error_code!=='invalid_receipt';});
+  const preferred=clean.length&&clean.length<peers.length?clean:peers;
+  // For specialized source changes, prioritize actual zero-cost completed
+  // source proposals, especially those whose exact changes reached main.
+  // Catalog affinity and historical dispatch load alone can otherwise favor
+  // a model that has never successfully produced a source change.
+  const evidence=(await db.prepare(`SELECT c.route,c.connection_id,
+    COUNT(*) AS valid_results,COUNT(a.job_id) AS applied_results,
+    AVG(j.finished_at-c.authorized_at) AS avg_ms
+    FROM hud_hosted_workforce_claims c JOIN hud_cloud_workforce_jobs j ON j.id=c.job_id
+    JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.provider=c.provider AND u.requested_model=c.route
+     AND u.actual_model=c.actual_model AND u.actual_model=j.actual_model
+     AND u.output_sha256=j.output_sha256 AND u.recorded_at=j.finished_at AND u.cost_usd=0
+     AND u.tokens_input>0 AND u.tokens_output>0
+    LEFT JOIN hud_github_patch_applied_sources a ON a.job_id=j.id AND a.output_sha256=j.output_sha256
+    WHERE j.id LIKE 'gc-patch-src-%' AND j.state='needs_review' AND c.authorized_at>0
+      AND j.finished_at>=c.authorized_at AND j.finished_at BETWEEN ? AND ?
+    GROUP BY c.route,c.connection_id`).bind(now-DAY,now).all()).results;
+  const proven=preferred.map(r=>({r,e:evidence.find(x=>x.route===r.route&&x.connection_id===r.connection_id)})).filter(x=>x.e?.valid_results>0&&Number.isFinite(x.e.avg_ms)&&x.e.avg_ms>=0);
+  if(proven.length){
+   const applied=proven.filter(x=>x.e.applied_results>0),pool=applied.length?applied:proven;
+   // Keep comparably fast proven routes, permitting the existing load
+   // balancer to rotate them. Do not impose an inference or daily budget.
+   const fastest=Math.min(...pool.map(x=>x.e.avg_ms));
+   return pool.filter(x=>x.e.avg_ms<=Math.max(fastest*3,fastest+5000)).map(x=>x.r);
+  }
   return clean.length&&clean.length<peers.length?clean:routes;
  }catch{return routes;}
 }
