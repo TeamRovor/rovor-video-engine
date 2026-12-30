@@ -3,7 +3,7 @@ import {CLOD_PROVIDER,CLOD_ROUTE,clodBoundConnection,clodPublicJob,clodRequestAl
 import {MEDIA_FORMAT,MEDIA_IMAGE,GRAPHICS_FORMAT,GRAPHICS_IMAGE,GRAPHICS_RECIPE,BRAND_SHA} from './native-media.mjs';
 import {VOICE_FORMAT,VOICE_NAMES} from './native-voice.mjs';
 import {VISION_ROUTE,parseVisionAttachment,visionPart} from './hosted-chat-vision.mjs';
-import {NATIVE_PYTHON_FORMAT,NATIVE_PYTHON_JOB,PYTHON_SANDBOX_FORMAT,PYTHON_IMAGE,PYTHON_KINDS,prepareNativePythonRequest,nativePythonReceipt,nativePythonReceiptProblem,nativePythonTextReceipt,nativePythonTextReceiptProblem,nativePythonCsvCellsReceipt,nativePythonCsvCellsValidation,isCampaignNativePythonJob} from './native-python-tools.mjs';
+import {NATIVE_PYTHON_FORMAT,NATIVE_PYTHON_JOB,PYTHON_SANDBOX_FORMAT,PYTHON_IMAGE,PYTHON_KINDS,prepareNativePythonRequest,nativePythonReceipt,nativePythonReceiptProblem,nativePythonTextReceipt,nativePythonTextReceiptProblem,nativePythonCsvCellsReceipt,nativePythonCsvCellsValidation,isCampaignNativePythonJob,publicCampaignCompletionArtifact} from './native-python-tools.mjs';
 import {sandboxRPC,sandboxCapabilities} from './python-sandbox-client.mjs';
 import {NATIVE_TERMINAL_FORMAT,NATIVE_TERMINAL_JOB,prepareNativeTerminalRequest,nativeTerminalReceipt} from './native-terminal-tools.mjs';
 import {DIRECT_NATIVE_FORMAT,DIRECT_NATIVE_JOB,prepareNativeDirectRequest,nativeDirectReceiptEnvelope} from './native-direct-source.mjs';
@@ -841,12 +841,20 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
  }
  async function execute(route,request,timeout=75000,mode=null,interactive=false,visionKey=null){
   const compactPublicCampaign=mode?.kind==='native_python_text'&&mode.artifact_type==='html'&&['landing','discovery','handoff','edit','rig','scene','website','quality'].includes(mode.service_content);
+  // Preserve the exact upstream metering tuple and request identity. Only
+  // after independently verifying the raw provider response, render its
+  // literal public copy with the same deterministic campaign parser.
+  const compactReceipt=answer=>{
+   if(!answer)return failure('invalid_receipt');
+   if(!compactPublicCampaign)return answer;
+   return publicCampaignCompletionArtifact(answer,mode)||failure('invalid_receipt');
+  };
   if(isOpenRouterExtraRoute(route.route)&&(interactive||mode!==null&&!compactPublicCampaign||request.tools||request.tool_choice||!request.messages?.every(m=>typeof m.content==='string')))return failure('invalid_request');
   if(route.route===CLOD_ROUTE){if(!clodRequestAllowed(request,compactPublicCampaign?null:mode,interactive))return failure('invalid_request');request=clodRequest(request);}
   let r,phase='request_or_headers';const requestStarted=clock(),monotonicStarted=performance.now();
   try{
    if(mode?.kind==='vision'&&!visionKey)return failure('model_not_available');
-   if(route.route===REQUESTY_ROUTE&&(interactive||mode!==null||requestyKey?.id!==route.key_id||!requestyKey?.key||requestyKey.expiresAt<=clock()+timeout))return failure('model_not_available');
+   if(route.route===REQUESTY_ROUTE&&(interactive||mode!==null&&!compactPublicCampaign||requestyKey?.id!==route.key_id||!requestyKey?.key||requestyKey.expiresAt<=clock()+timeout))return failure('model_not_available');
    const adjusted=providerRequest(route,request,interactive,mode);
    const spec=openRouterExtraSpec(route.route);
    const payload=spec?{...adjusted,provider:{only:[spec.tag],allow_fallbacks:false,max_price:{prompt:0,completion:0}}}:config.bootstrap&&route.route===BOOTSTRAP_ROUTE?{...adjusted,provider:{only:['google-ai-studio'],allow_fallbacks:false,max_price:{prompt:0,completion:0}}}:adjusted;
@@ -867,15 +875,15 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
     await r.body?.cancel();return failure('chat_upstream_failed');
    }
    const doc=await json(r,512*1024);
-   if(route.route===REQUESTY_ROUTE)return await requestyCompletionReceipt(doc,r.headers,route,clock())||failure('invalid_receipt');
+   if(route.route===REQUESTY_ROUTE)return compactReceipt(await requestyCompletionReceipt(doc,r.headers,route,clock()));
    if(route.route===KILO_ROUTE){
     const provider=r.headers.get('X-OmniRoute-Provider');
-    if(mode!==null||![KILO_PROVIDER,route.native_provider].includes(provider)||r.headers.get('X-OmniRoute-Model')!==KILO_MODEL||
+    if(mode!==null&&!compactPublicCampaign||![KILO_PROVIDER,route.native_provider].includes(provider)||r.headers.get('X-OmniRoute-Model')!==KILO_MODEL||
      r.headers.get('X-OmniRoute-Cache-Hit')==='true'||r.headers.get('X-OmniRoute-Cache')==='HIT'||Number(r.headers.get('X-OmniRoute-Fallback-Attempts')||'0')!==0)
      return failure('invalid_receipt');
     const receipt=await kiloCompletionReceipt(doc,clock());
     if(!receipt)log({event:'receipt_contract_rejected',provider:KILO_PROVIDER,reason:'kilo_exact_upstream_receipt_invalid'});
-    return receipt||failure('invalid_receipt');
+    return compactReceipt(receipt);
    }
    const answer=completionReceipt(doc,r.headers,route,mode);
    if(route.route===BAZAAR_ROUTE&&answer.state==='complete'){
@@ -941,7 +949,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
    // No provider request if the result reserve cannot be preserved.
    if(budget<1000)safeLog('employee_lease_budget_exhausted');
    let answer;
-   if(budget>=1000&&prepared&&(r.route!==KILO_ROUTE||kiloPublicJob(j.id)&&prepared.mode===null)&&(r.route!==REQUESTY_ROUTE||requestyPublicJob(j.id)&&prepared.mode===null)&&(r.route!==CLOD_ROUTE&&!isOpenRouterExtraRoute(r.route)||(clodPublicJob(j.id)&&prepared.mode===null||isCampaignNativePythonJob(j)&&prepared.mode?.kind==='native_python_text'&&prepared.mode.artifact_type==='html'))){
+   if(budget>=1000&&prepared&&(r.route!==KILO_ROUTE||kiloPublicJob(j.id)&&(prepared.mode===null||isCampaignNativePythonJob(j)&&prepared.mode?.kind==='native_python_text'&&prepared.mode.artifact_type==='html'))&&(r.route!==REQUESTY_ROUTE||requestyPublicJob(j.id)&&(prepared.mode===null||isCampaignNativePythonJob(j)&&prepared.mode?.kind==='native_python_text'&&prepared.mode.artifact_type==='html'))&&(r.route!==CLOD_ROUTE&&!isOpenRouterExtraRoute(r.route)||(clodPublicJob(j.id)&&prepared.mode===null||isCampaignNativePythonJob(j)&&prepared.mode?.kind==='native_python_text'&&prepared.mode.artifact_type==='html'))){
     activeEmployee=r;
     try{answer=await execute(r,prepared.request,budget,prepared.mode);}
     finally{activeEmployee=null;}

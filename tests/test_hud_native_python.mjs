@@ -1,3 +1,5 @@
+import {KILO_ROUTE,KILO_MODEL,KILO_PROVIDER,validKiloResult} from '../integrations/hud-cloud/hosted-kilo-free.mjs';
+import {REQUESTY_ROUTE,REQUESTY_PROVIDER,REQUESTY_MODEL,validRequestyResult} from '../integrations/hud-cloud/hosted-requesty-free.mjs';
 import {CLOD_ROUTE,CLOD_PROVIDER,CLOD_MODEL} from '../integrations/hud-cloud/hosted-clod-free.mjs';
 import {OPENROUTER_GLM_ROUTE,OPENROUTER_GLM_MODEL,GROQ_EXTRA_ROUTES} from '../integrations/hud-cloud/hosted-bootstrap.mjs';
 import {CF_EXTRA_ROUTES} from '../integrations/hud-cloud/hosted-cloudflare-proof.mjs';
@@ -11,7 +13,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
-import {nativePythonPrompt,parseNativePythonPrompt,artifactDownloadName,nativePythonReceipt,nativePythonReceiptProblem,nativePythonTextReceiptProblem,NATIVE_PYTHON_FORMAT,PYTHON_IMAGE,PYTHON_SANDBOX_FORMAT,prepareNativePythonRequest,nativePythonRouteAllowed,nativePythonReceiptRouteAllowed,nativePythonRouteSql,repairRejectedCsvSource,repairRejectedArtifactSource,BUSINESS_LANDING_ID,BUSINESS_LANDING_JOB} from '../integrations/hud-cloud/native-python-tools.mjs';
+import {nativePythonPrompt,parseNativePythonPrompt,artifactDownloadName,nativePythonReceipt,nativePythonReceiptProblem,nativePythonTextReceiptProblem,NATIVE_PYTHON_FORMAT,PYTHON_IMAGE,PYTHON_SANDBOX_FORMAT,prepareNativePythonRequest,nativePythonRouteAllowed,nativePythonReceiptRouteAllowed,nativePythonRouteSql,publicCampaignCompletionArtifact,repairRejectedCsvSource,repairRejectedArtifactSource,BUSINESS_LANDING_ID,BUSINESS_LANDING_JOB} from '../integrations/hud-cloud/native-python-tools.mjs';
 import {queueNativePython,claimNativePython,finishNativePython,pythonDemand,readNativePython,nativePythonFile,projectPythonFiles,queueBusinessLandingDraft} from '../integrations/hud-cloud/native-python.mjs';
 import {finishHosted} from '../integrations/hud-cloud/hosted-workforce.mjs';
 import {selectPreflightJob,hostedPriorityJob} from '../integrations/hud-cloud/approved-workforce.mjs';
@@ -42,6 +44,23 @@ test('expanded exact models can produce structured public campaign files, not ar
  }
  for(const r of routes.slice(0,2))assert.equal(nativePythonRouteAllowed({...job,id:'gc-native-python-'+'f'.repeat(32)},r),false);
  sql.close();
+});
+test('Kilo and Requesty retain their genuine upstream receipt tuple through the public campaign renderer only',()=>{
+ const job={id:'gc-native-python-6f41e9c4a503826e0b2a8d9c02000104',prompt:nativePythonPrompt('html','Walter: create a distinct HTML companion for ROVOR campaign coverage. Deliverable: landing page copy. Public ROVOR branding for small businesses.')};
+ const content=JSON.stringify({headline:'Clarify your local brand identity',sections:['Start with the actual business identity and identify the specific customer need.','Make the visual and written signals consistent in the existing business materials.','Confirm the service scope and audience before providing new creative work.','Invite the customer to share existing assets and select a first priority.'],next_action:'Prepare existing brand materials and request a discovery conversation.'});
+ for(const [provider,route,model] of [[KILO_PROVIDER,KILO_ROUTE,KILO_MODEL],[REQUESTY_PROVIDER,REQUESTY_ROUTE,REQUESTY_MODEL]]){
+  const r={provider,route,actual_model:model},prepared=prepareNativePythonRequest(job,r),digest='a'.repeat(64);
+  assert.equal(prepared.mode.kind,'native_python_text');assert.equal(prepared.request.tools,undefined);
+  const evidence={receipt_sha256:digest,observed_at:NOW,tokens_input:100,tokens_output:100,cost_usd:0,...(provider===REQUESTY_PROVIDER?{connection_id:'test-connection'}:{})};
+  const receipt={state:'complete',provider,actual_model:model,requested_model:route,request_id:provider+'-'+digest,tokens_input:100,tokens_output:100,cost_usd:0,output:content,[provider+'_receipt']:evidence};
+  const artifact=publicCampaignCompletionArtifact(receipt,prepared.mode);assert.ok(artifact);assert.deepEqual(artifact[provider+'_receipt'],evidence);
+  assert.equal(artifact.request_id,receipt.request_id);assert.equal(artifact.cost_usd,0);
+  assert.ok(nativePythonReceiptRouteAllowed(job.prompt,JSON.parse(artifact.output),provider,route,model,artifact.request_id));
+  assert.ok(provider===KILO_PROVIDER?validKiloResult(artifact,job.id,NOW,NOW):validRequestyResult(artifact,job.id,'test-connection',NOW,NOW));
+  assert.equal(nativePythonRouteAllowed({...job,id:'gc-native-python-'+'f'.repeat(32)},r),false);
+  assert.equal(publicCampaignCompletionArtifact(receipt,{kind:'native_python',artifact_type:'html'}),null);
+  assert.equal(publicCampaignCompletionArtifact({...receipt,output:'not a useful campaign'},prepared.mode),null);
+ }
 });
 function fixture(){
  const db=new DatabaseSync(':memory:');db.exec(readFileSync(new URL('../integrations/hud-cloud/schema.sql',import.meta.url),'utf8'));
