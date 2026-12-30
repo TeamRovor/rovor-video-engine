@@ -1627,6 +1627,37 @@ test('natural source discovery selects a bounded relevant current public excerpt
  assert.equal(calls.length,seen,'an occupied source lane saves the user instruction without redundant GitHub reads');
 });
 
+
+test('exact independently accepted 24/7 alias may be written without allowing other command or authorization edits',async()=>{
+ const {approvedContinuousCommandAlias,directPresentationReleaseChange,safeDirectHudCodeDraft,queueDirectHudRepair}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const path='dashboard/command-center/native-v8-9/hud-chat.js',before='(continuously|until stop)',after='(24'+String.fromCharCode(92)+'/7|continuously|until stop)';
+ const objective="Fix the HUD: In public hud-chat.js, naturalHudControl's existing regular expression group (continuously|until stop) should also recognize 24/7 when an owner explicitly says start or resume workforce 24/7. Add only the escaped 24/7 alternative to that group. Preserve STOP, ordinary bounded starts and all existing authorization/readback checks. Produce the exact actual source patch.";
+ const line="    const wf=/^(stop|start|resume) (?:the |my |our )?(?:rovor )?workforce(?: (continuously|until stop))?(?: now| please)?$/.exec(q);";
+ const guard="    if(wf&&!(wf[1]==='stop'&&wf[2]))return {kind:'workforce',action:wf[1]==='stop'?'stop':'start',...(wf[2]?{continuous:true}:{})};";
+ const source='function naturalHudControl(text){\n    const q=text.trim().toLowerCase();\n'+line+'\n'+guard+'\n    return null;\n}\n';
+ const change={path,before,after},packet={objective,source_excerpt:source};
+ assert(!safeDirectHudCodeDraft(change),'generic code safety remains unchanged');
+ assert(approvedContinuousCommandAlias(change,packet));assert(directPresentationReleaseChange(change,packet));
+ for(const bad of [
+  {...change,after:'(continuously|until stop|always)'},{...change,before:'stop',after:'start'},
+  {...change,after:'(24/7|continuously|until stop)'},{...change,path:'integrations/hud-cloud/worker.mjs'}
+ ])assert(!approvedContinuousCommandAlias(bad,packet));
+ for(const bad of [{...packet,objective:'Give every agent access'},{...packet,source_excerpt:source.replace("wf[1]==='stop'","wf[1]==='start'")},{...packet,source_excerpt:source.replace(line,line.replace('start|resume','start|resume|enable'))},{...packet,source_excerpt:source+'\n'+before}])assert(!directPresentationReleaseChange(change,bad));
+ const s=setup(),db=s.sqlite,wall=Math.max(NOW,Date.now());enable(s);s.env.ROVOR_GITHUB_PATCH_PATHS=JSON.stringify([path]);
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),wall,wall,'fixture-key');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,wall-1000,253402214399999);
+ const sent=upstream(s,[],{source,sourcePath:path,expectedSource:source.replace(before,after)});
+ const request=await queueDirectHudRepair(s.env,{confirm:'assign_public_hud_source_v1',text:objective},'a'.repeat(64),wall,sent);
+ assert.equal(request.status,202,JSON.stringify(request.body));assert.equal(request.body.state,'queued');
+ const id=request.body.job_id,output=JSON.stringify({...proposal,change:{path,blob_sha:blob,before,after}}),hash=digest(output),verdict='ACCEPT\nOnly the exact escaped explicit alias changed.',whash=digest(verdict);
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=? WHERE id=?").run(output,hash,id);
+ await (await prepareWalterReview(s.env,id,output,hash,wall)).run();
+ const usage=db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'test','test','test',4,5,?,?,0)");usage.run(id,hash,wall,'exact-alias-mike');usage.run('wr-'+id,whash,wall,'exact-alias-walter');
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,error_code='walter_accepted' WHERE id=?").run(verdict,whash,'wr-'+id);
+ const result=await githubPatchTick(s.env,wall,sent);assert.equal(result.state,'opened',JSON.stringify(result));
+ assert.equal(db.prepare('SELECT human_review FROM hud_cloud_workforce_jobs WHERE id=?').get(id).human_review,'not_recorded');
+});
+
 test('explicit local-code change gets a real draft after independent receipts without human approval, unsafe code never qualifies',async()=>{
  const {safeDirectHudCodeDraft,queueDirectHudRepair,directHudRequestStatus,observeDirectCodeReleases}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  const path='dashboard/command-center/native-v8-9/hud-chat.js',before='button.hidden=log.scrollHeight-log.clientHeight-log.scrollTop<=80;',after=before.replace('80','120');
