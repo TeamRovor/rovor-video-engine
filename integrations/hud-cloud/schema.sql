@@ -1689,3 +1689,11 @@ CREATE TRIGGER IF NOT EXISTS hud_blender_portrait_profile_retain BEFORE DELETE O
 CREATE TRIGGER IF NOT EXISTS hud_blender_scene_portrait_exclusive BEFORE INSERT ON hud_blender_scene_profiles WHEN EXISTS(SELECT 1 FROM hud_blender_portrait_profiles WHERE id=NEW.id) BEGIN SELECT RAISE(ABORT,'blender_portrait_profile_scope'); END;
 CREATE TRIGGER IF NOT EXISTS hud_blender_composite_portrait_exclusive BEFORE INSERT ON hud_blender_composite_profiles WHEN EXISTS(SELECT 1 FROM hud_blender_portrait_profiles WHERE id=NEW.id) BEGIN SELECT RAISE(ABORT,'blender_portrait_profile_scope'); END;
 CREATE TRIGGER IF NOT EXISTS hud_blender_motion_portrait_exclusive BEFORE INSERT ON hud_blender_motion_profiles WHEN EXISTS(SELECT 1 FROM hud_blender_portrait_profiles WHERE id=NEW.id) BEGIN SELECT RAISE(ABORT,'blender_portrait_profile_scope'); END;
+
+-- Existing worker's fixed local narration lane; no model-provider job.
+CREATE TABLE IF NOT EXISTS hud_native_voice_contact(id INTEGER PRIMARY KEY CHECK(id=1),observed_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS hud_native_voice_jobs(
+ id TEXT PRIMARY KEY,state TEXT NOT NULL CHECK(state IN ('queued','running','complete','failed')),source TEXT NOT NULL,
+ script_text TEXT,script_sha256 TEXT NOT NULL,voice TEXT NOT NULL,speed REAL NOT NULL,created_at INTEGER NOT NULL,
+ lease_sha256 TEXT,expires_at INTEGER,not_before INTEGER,finished_at INTEGER,sha256 TEXT,bytes INTEGER,content_b64 TEXT,error_code TEXT);
+CREATE UNIQUE INDEX IF NOT EXISTS hud_native_voice_single_active ON hud_native_voice_jobs((1)) WHERE state IN ('queued','running');

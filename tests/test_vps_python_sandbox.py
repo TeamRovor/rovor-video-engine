@@ -138,4 +138,17 @@ class SandboxTests(unittest.TestCase):
             self.assertEqual(bot.db.execute("SELECT count(*) FROM repo_runs").fetchone()[0],130)
             bot.db.close()
 
+class VoiceBrokerTests(unittest.TestCase):
+    def test_voice_nonce_and_fixed_protocol(self):
+        import hashlib,base64
+        calls=[]
+        def fake(job,payload):
+            calls.append((job,payload));return {'bytes':4844,'sha256':'a'*64,'content_b64':base64.b64encode(b'a'*4844).decode()},None
+        with tempfile.TemporaryDirectory() as d:
+            b=runner.Broker(pathlib.Path(d)/'voice.db',IMAGE,d,voice_execute=fake)
+            t='Make your ideas move.';req={'format':runner.VOICE_FORMAT,'op':'execute','job_id':'a'*32,'text':t,'text_sha256':hashlib.sha256(t.encode()).hexdigest(),'voice':'Jasper','speed':.96}
+            r=b.handle(req);self.assertEqual(r['state'],'complete');self.assertEqual(b.handle(req),r);self.assertEqual(len(calls),1)
+            self.assertEqual(b.handle({**req,'voice':'Luna'})['error'],'voice_unconfirmed');self.assertEqual(len(calls),1)
+            self.assertEqual(b.handle({**req,'job_id':'b'*32,'text':'bad','text_sha256':'0'*64})['error'],'invalid_voice_request')
+
 if __name__=="__main__":unittest.main()

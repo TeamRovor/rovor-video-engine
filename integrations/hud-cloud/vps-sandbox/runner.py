@@ -31,6 +31,10 @@ MAX_SOURCE = 8192
 MAX_OUTPUT = 22000
 MAX_REQUEST = 910000
 REPO_FORMAT = 'rovor.repo_worktree.v1'
+VOICE_FORMAT = 'rovor.voice.v1'
+VOICE_ROOT = Path('/opt/rovor/voice-runtime-v1')
+VOICE_REPLY = 800000
+VOICE_NAMES = {'Bella','Jasper','Luna','Bruno','Rosie','Hugo','Kiki','Leo'}
 REPO_SOURCE = Path(__file__).with_name('repo-worktree.py')
 MAX_REPLY = 60000
 MIN_LEDGER_FREE = 128 * 1024 * 1024
@@ -304,10 +308,44 @@ def run_repo_docker(image, job, request, runtime):
             except (OSError, subprocess.TimeoutExpired):
                 pass
 
+def voice_ready():
+    try:
+        paths=[VOICE_ROOT,VOICE_ROOT/'voice-job.py',VOICE_ROOT/'rovor_kitten_narration.py',VOICE_ROOT/'site',VOICE_ROOT/'assets/kitten-model/kitten_tts_mini_v0_8.onnx']
+        return all(p.exists() and not p.is_symlink() and p.stat().st_uid==0 and not p.stat().st_mode&0o022 for p in paths)
+    except OSError:
+        return False
+
+def voice_headroom():
+    try:return int(next(x.split()[1] for x in Path('/proc/meminfo').read_text().splitlines() if x.startswith('MemAvailable:')))>=850000
+    except (OSError,ValueError,StopIteration):return False
+
+def run_voice(job,payload):
+    if not voice_ready():return None,'voice_runtime_unavailable'
+    try:
+        if not voice_headroom():return None,'voice_busy'
+        cmd=['/usr/bin/systemd-run','--wait','--pipe','--collect','--quiet','--unit=rovor-voice-'+job,
+             '-p','User=nobody','-p','Group=nogroup','-p','PrivateNetwork=yes','-p','PrivateDevices=yes','-p','PrivateTmp=yes',
+             '-p','ProtectSystem=strict','-p','ProtectHome=yes','-p','NoNewPrivileges=yes','-p','RestrictSUIDSGID=yes',
+             '-p','ProtectKernelTunables=yes','-p','ProtectKernelModules=yes','-p','ProtectControlGroups=yes','-p','CapabilityBoundingSet=',
+             '-p','BindReadOnlyPaths='+str(VOICE_ROOT)+':/run/rovor-voice-runtime',
+             '-p','CPUQuota=35%','-p','CPUWeight=1','-p','MemoryMax=450M','-p','TasksMax=32','-p','RuntimeMaxSec=60','-p','Nice=19',
+             '--setenv=PYTHONPATH=/run/rovor-voice-runtime/site','--setenv=PYTHONDONTWRITEBYTECODE=1',
+             '/usr/bin/python3','-B','-s','/run/rovor-voice-runtime/voice-job.py']
+        r=subprocess.run(cmd,input=json.dumps(payload,separators=(',',':')).encode(),capture_output=True,timeout=66,env={'PATH':'/usr/bin:/bin','LANG':'C.UTF-8'},check=False)
+        if r.returncode or len(r.stdout)>VOICE_REPLY:return None,'voice_generation_failed'
+        doc=strict_json(r.stdout)
+        if not isinstance(doc,dict) or set(doc)!={'bytes','sha256','content_b64'} or type(doc['bytes']) is not int or not 4844<=doc['bytes']<=576044 or not DIGEST.fullmatch(doc['sha256']):return None,'voice_generation_failed'
+        data=base64.b64decode(doc['content_b64'],validate=True)
+        if len(data)!=doc['bytes'] or digest(data)!=doc['sha256']:return None,'voice_generation_failed'
+        return doc,None
+    except subprocess.TimeoutExpired:return None,'voice_unconfirmed'
+    except (OSError,ValueError,StopIteration,TypeError):return None,'voice_generation_failed'
+
 class Broker:
-    def __init__(self, ledger, image, runtime, execute=run_docker, repo_execute=run_repo_docker):
+    def __init__(self, ledger, image, runtime, execute=run_docker, repo_execute=run_repo_docker, voice_execute=run_voice):
         if not IMAGE.fullmatch(image): raise ValueError("unpinned_image")
         self.image, self.runtime, self.execute, self.repo_execute = image, runtime, execute, repo_execute
+        self.voice_execute=voice_execute
         self.ledger_dir = Path(ledger).resolve().parent
         self.db = sqlite3.connect(ledger, isolation_level=None)
         self.db.execute("PRAGMA synchronous=FULL")
@@ -346,11 +384,32 @@ class Broker:
             result = {"format":REPO_FORMAT,"error":"worktree_failed"}
         self.db.execute("UPDATE repo_runs SET result=? WHERE id=? AND result IS NULL",(json.dumps(result,separators=(",",":")),job))
         return result
+    def voice(self,request):
+        if not isinstance(request,dict) or set(request)!={'format','op','job_id','text','text_sha256','voice','speed'} or request.get('format')!=VOICE_FORMAT or request.get('op')!='execute':return {'format':VOICE_FORMAT,'error':'invalid_voice_request'}
+        job,text,sha,voice,speed=(request[k] for k in ('job_id','text','text_sha256','voice','speed'))
+        if not isinstance(job,str) or not ID.fullmatch(job) or not isinstance(text,str) or not 1<=len(text)<=180 or len(text.encode())>720 or text!=text.strip() or any(ord(x)<32 or ord(x)==127 for x in text) or not isinstance(sha,str) or digest(text.encode())!=sha or not isinstance(voice,str) or voice not in VOICE_NAMES or type(speed) not in (float,int) or not .8<=speed<=1.2:return {'format':VOICE_FORMAT,'error':'invalid_voice_request'}
+        base={'format':VOICE_FORMAT,'job_id':job,'text_sha256':sha,'voice':voice,'speed':speed}
+        fp=digest(json.dumps([sha,voice,speed],separators=(',',':')).encode());existing=self.db.execute('SELECT code_sha,kind,result FROM runs WHERE id=?',(job,)).fetchone()
+        if existing:
+            if existing[:2]!=(fp,'voice'):return {**base,'state':'failed','error':'voice_unconfirmed'}
+            return json.loads(existing[2]) if existing[2] else {**base,'state':'failed','error':'voice_unconfirmed'}
+        if not self.storage_available():return {**base,'state':'failed','error':'voice_storage_cap'}
+        self.db.execute('INSERT INTO runs(id,code_sha,kind,result) VALUES(?,?,?,NULL)',(job,fp,'voice'))
+        data,error=self.voice_execute(job,{'text':text,'voice':voice,'speed':speed})
+        # This exact error is emitted only before any execution starts. A
+        # resource wait need not permanently consume the durable job nonce.
+        if error=='voice_busy':
+            self.db.execute('DELETE FROM runs WHERE id=? AND code_sha=? AND kind="voice" AND result IS NULL',(job,fp))
+            return {**base,'state':'failed','error':'voice_busy'}
+        result={**base,'state':'failed','error':error or 'voice_generation_failed'} if error or not data else {**base,'state':'complete',**data}
+        self.db.execute('UPDATE runs SET result=? WHERE id=? AND result IS NULL',(json.dumps(result,separators=(',',':')),job))
+        return result
     def handle(self, request):
+        if isinstance(request,dict) and request.get("format") == VOICE_FORMAT:return self.voice(request)
         if isinstance(request,dict) and request.get("format") == REPO_FORMAT:
             return self.repo(request)
         if request == {"format": FORMAT, "op": "hello"}:
-            return {"format":FORMAT,"ready":True,"image":self.image,"csv_stdlib_v1":True,**({"repo_worktree_v1":True} if REPO_SOURCE.is_file() else {})}
+            return {"format":FORMAT,"ready":True,"image":self.image,"csv_stdlib_v1":True,**({"repo_worktree_v1":True} if REPO_SOURCE.is_file() else {}),**({"voice_v1":True} if voice_ready() and voice_headroom() else {})}
         if not isinstance(request,dict) or set(request)!={"format","op","job_id","code","code_sha256","artifact_type"} or request["format"]!=FORMAT or request["op"]!="execute":
             return {"format":FORMAT,"error":"invalid_request"}
         job, code, code_sha, kind = (request[k] for k in ("job_id","code","code_sha256","artifact_type"))
@@ -399,7 +458,7 @@ def serve():
                 if len(raw)>20000 and (not isinstance(request,dict) or request.get('format')!=REPO_FORMAT):raise ValueError('request_cap')
                 result=broker.handle(request)
                 output=json.dumps(result,separators=(",",":")).encode()
-                if len(output)>MAX_REPLY: raise ValueError("response_cap")
+                if len(output)>(VOICE_REPLY if isinstance(request,dict) and request.get("format")==VOICE_FORMAT else MAX_REPLY): raise ValueError("response_cap")
                 conn.settimeout(3);conn.sendall(output)
             except Exception:
                 # Never log model source/output or private environment.

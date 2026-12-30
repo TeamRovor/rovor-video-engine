@@ -175,3 +175,34 @@ export function mountLocalWavTool({doc,win,creative,group,make,button,linked,isA
  }
  return {clear:clearAudioTool};
 }
+
+// The existing worker executes a bounded, networkless speech job on the VPS.
+// Text is never sent to a hosted AI provider. Only the owner-access browser
+// may submit; the result is a verified private WAV, not browser synthesis.
+export function mountVoiceStudio({doc,win,creative,group,make,button,linked,isActive,isDestroyed}){
+ const panel=group(doc,'CREATIVE STUDIO','Voice studio','Generate original narration with locally hosted neural voices. Choose a voice, adjust pacing, and listen to the actual saved result. No paid AI inference.');
+ const details=make(doc,'details','rw-audio-tool'),summary=make(doc,'summary','','Open voice studio'),field=make(doc,'label','rw-project-field','Script'),script=make(doc,'textarea','rw-project-input');script.rows=3;script.maxLength=180;script.placeholder='Write a short line to narrate (up to 12 seconds)…';script.setAttribute('aria-label','Narration script');field.append(script);
+ const voice=make(doc,'select','rw-project-input');voice.setAttribute('aria-label','Narration voice');for(const v of ['Jasper','Luna','Bella','Bruno','Rosie','Hugo','Kiki','Leo']){const o=make(doc,'option','',v);o.value=v;voice.append(o);}
+ const speed=make(doc,'select','rw-project-input');speed.setAttribute('aria-label','Narration speed');for(const [value,label] of [['0.85','Measured'],['0.96','Natural'],['1.08','Lively']]){const o=make(doc,'option','',label);o.value=value;speed.append(o);}speed.value='0.96';
+ const controls=make(doc,'div','rw-actions'),status=make(doc,'p','rw-source');status.setAttribute('role','status');const player=make(doc,'audio','');player.controls=true;player.preload='metadata';player.hidden=true;player.style.width='100%';const download=linked(doc,'Download narration WAV','#','rw-button');download.hidden=true;
+ let ready=false,busy=false,poll=null,epoch=0,selected=null;
+ const gen=button(doc,'Generate narration',()=>void generate(),'rw-button rw-primary'),refresh=button(doc,'Refresh saved voice',()=>void load(),'rw-button');gen.disabled=true;
+ controls.append(voice,speed,gen,refresh);details.append(summary,field,controls,status,player,download);panel.append(details);creative.append(panel);
+ function update(){gen.disabled=!ready||busy||!script.value.trim();}
+ script.addEventListener('input',update);
+ function stop(){if(poll!==null){win.clearTimeout(poll);poll=null;}}
+ function show(result){
+  ready=result.ready===true;const j=result.job;busy=j?.state==='queued'||j?.state==='running';
+  if(j?.state==='complete'&&/^[a-f0-9]{32}$/.test(j.id)&&/^[a-f0-9]{64}$/.test(j.sha256)){
+   const p='/api/hud/tools/voice-preview/'+j.id+'/'+j.sha256,d='/api/hud/tools/voice-file/'+j.id+'/'+j.sha256;
+   if(player.getAttribute('src')!==p)player.src=p;player.hidden=false;download.href=d;download.download='rovor-narration.wav';download.hidden=false;status.textContent='Narration saved · '+j.voice+' · $0 provider spend.';
+  }else if(busy){player.hidden=true;download.hidden=true;status.textContent=j.state==='queued'?'Queued on the VPS; waits for the creative execution lane.':'Recording original narration on the VPS…';}
+  else if(j?.state==='failed'){status.textContent='Narration could not finish. Try a shorter line or different voice.';}
+  else status.textContent=ready?'Ready. Short lines produce the most natural pacing.':'Voice studio is waiting for a verified VPS worker.';
+  update();stop();if(busy&&isActive()&&!isDestroyed())poll=win.setTimeout(()=>void load(),2000);
+ }
+ async function load(){const e=++epoch;try{const r=await win.fetch('/api/hud/tools/voice'+(selected?'/'+selected:''),{credentials:'same-origin',cache:'no-store'});if(!r.ok)throw Error('unavailable');const data=await r.json();if(e!==epoch||isDestroyed()||!isActive())return;show(data);}catch{if(e===epoch&&isActive()&&!isDestroyed()){ready=false;update();status.textContent='Voice status unavailable. Refresh to check the VPS.';}}}
+ async function generate(){if(!ready||busy||!script.value.trim())return;const e=++epoch;const id=Array.from(win.crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');busy=true;update();status.textContent='Sending a private narration job…';try{const r=await win.fetch('/api/hud/tools/voice',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({client_id:id,text:script.value.trim().replace(/\s+/g,' '),voice:voice.value,speed:Number(speed.value)})});const data=await r.json();if(e!==epoch||isDestroyed()||!isActive())return;if(!r.ok||!data.job)throw Error('unavailable');selected=data.job.id;show({ready:true,job:data.job});}catch{if(e===epoch&&isActive()&&!isDestroyed()){busy=false;selected=id;status.textContent='Submission not confirmed. Refresh to recover its status.';update();}}}
+ details.addEventListener('toggle',()=>{if(details.open)void load();});
+ return {clear(){epoch++;stop();if(!player.paused)player.pause();}};
+}

@@ -1,3 +1,4 @@
+import './test_hud_native_voice.mjs';
 import './test_hud_hosted_model_usage.mjs'; // Keep hosted evidence checks in the protected HUD release suite.
 import './test_hud_caption_timing.mjs'; // Exercise the private local caption checker in protected releases.
 import {test} from 'node:test';

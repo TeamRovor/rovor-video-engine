@@ -447,7 +447,7 @@ export async function groundedFiles(data,intent={},now=Date.now(),fetcher=fetch,
  if(intent.ready&&!rows.length)return {text:'No finished deliverables found. Drafts are under Files → All saved work.',links:[]};
  if(intent.handoff&&!rows.length)return {text:'No matching handoff from '+employee+' was found in the latest saved files. No file was validated.',links:[],unavailable:true};
  if(!rows.length)return {text:intent.videos?'No saved videos were found.':intent.query?'No saved deliverable matching “'+fileText(intent.query,80)+'” was found.':employee?'No saved deliverables for '+employee+' were returned by the private file index.':'No saved workforce deliverables were returned by the private file index.',links:[]};
- const audioFile=f=>f.artifact_type==='audio_wav'&&/^[a-f0-9]{32}$/.test(f.id)&&f.bytes===441044;
+ const audioFile=f=>/^[a-f0-9]{32}$/.test(f.id)&&(f.artifact_type==='audio_wav'&&f.bytes===441044||f.artifact_type==='voice_wav'&&Number.isSafeInteger(f.bytes)&&f.bytes>=4844&&f.bytes<=576044);
  const recovered=f=>['recovered_csv','recovered_html'].includes(f.artifact_type)&&/^[a-f0-9]{32}$/.test(f.id)&&Number.isSafeInteger(f.bytes)&&f.bytes>=1&&f.bytes<=22000;
  const pythonFile=f=>['csv','html','svg'].includes(f.artifact_type)&&/^gc-native-python-[a-f0-9]{32}$/.test(f.id)&&f.bytes<=22000;
  const terminal=f=>['blender_archive','terminal_archive'].includes(f.artifact_type)&&/^[a-f0-9]{32}$/.test(f.id)&&Number.isSafeInteger(f.bytes)&&f.bytes>=22&&f.bytes<=(f.artifact_type==='blender_archive'?2097152:131072);
@@ -458,7 +458,7 @@ export async function groundedFiles(data,intent={},now=Date.now(),fetcher=fetch,
   rows.sort((a,b)=>b.finished_at-a.finished_at);
  }
  const shown=rows.slice(0,intent.latest?1:5),reference={kind:'files',observed_at:data.observed_at,focused:intent.preview===true?0:null,items:shown.map(f=>({id:f.id,sha256:f.output_sha256,title:fileText(f.title),...(groundedTime(f.finished_at,now)&&f.finished_at<=data.observed_at?{finished_at:f.finished_at}:{})}))},links=shown.flatMap(f=>{
-  if(audioFile(f)){const path=f.id+'/'+f.output_sha256;return [{label:'Download original soundtrack',href:'/api/hud/tools/original-audio-file/'+path},{label:'Play original soundtrack',href:'/api/hud/tools/original-audio-preview/'+path}];}
+  if(audioFile(f)){const path=f.id+'/'+f.output_sha256,voice=f.artifact_type==='voice_wav',prefix='/api/hud/tools/'+(voice?'voice':'original-audio'),label=voice?'narration':'original soundtrack';return [{label:'Download '+label,href:prefix+'-file/'+path},{label:'Play '+label,href:prefix+'-preview/'+path}];}
   if(terminal(f)){if(motion(f))return [{label:ownerFileTitle(f)+' · Download',href:'/api/hud/tools/terminal-package/'+f.id+'/'+f.output_sha256},play(f)];const path=f.id+'/'+f.output_sha256;return [{label:ownerFileTitle(f)+' · Download',href:'/api/hud/tools/terminal-package/'+path},{label:'Open creative preview',href:'/api/hud/tools/terminal-preview/'+path}];}
   if(portfolio(f))return [{label:ownerFileTitle(f)+' · Download',href:f.portfolio_preview+'?download=1'},{label:'Open private portfolio',href:f.portfolio_preview}];
   const href=recovered(f)?'/api/hud/tools/recovered-file/'+f.id+'/'+f.output_sha256:pythonFile(f)?'/api/hud/tools/python-file/'+f.id.slice(17)+'/'+f.output_sha256:'/api/hud/workforce/artifact/'+f.id+'/'+f.output_sha256;
