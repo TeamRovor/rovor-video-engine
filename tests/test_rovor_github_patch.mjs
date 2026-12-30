@@ -1997,6 +1997,37 @@ test('registered native tool worker admits one genuine code task, old worker can
 
 });
 
+
+test('provider-governed native direct source admission still works after 110 historical attempts',async()=>{
+ const {queueDirectHudRepair,directHudRequestStatus}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const {selectPreflightJob}=await import('../integrations/hud-cloud/approved-workforce.mjs');
+ const {HOSTED_BACKGROUND_DAILY,HOSTED_PRIORITY_DAILY}=await import('../integrations/hud-cloud/attempt-budget.mjs');
+ const codePath='dashboard/command-center/native-v8-9/hud-chat.js',session='a'.repeat(64),source='before\n    const syncVisualViewport=()=>{\n      const vv=window.visualViewport;\n      panel.style.setProperty("height",vv.height+"px");\n    };\nafter\n';
+ const s=setup(),db=s.sqlite,calls=[];s.env.ROVOR_GITHUB_PATCH_PATHS=JSON.stringify([codePath]);enable(s);
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
+ db.prepare('INSERT INTO hud_native_direct_source_contact VALUES(1,?)').run(NOW);
+ const route={route:'groq/openai/gpt-oss-20b',provider:'groq',actual_model:'openai/gpt-oss-20b',connection_id:'groq-id'};
+ s.env.ROVOR_HOSTED_WORKFORCE='1';s.env.ROVOR_HOSTED_ROUTE_POLICY=JSON.stringify([{...route,connection_key_marker_sha256:'f'.repeat(64),hard_zero_cost:true,production_terms_verified:true,restricted_connection:true,no_fallback:true}]);
+ db.prepare('INSERT INTO hud_hosted_chat_presence VALUES(1,0,?,?)').run(NOW,JSON.stringify([route.route]));
+ const old=db.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,human_review,error_code)
+  VALUES(?,?,'Gus','plan','Prior bounded result','Prior public-safe objective',?,'v2',?,?,?,'failed','not_recorded','invalid_receipt')`);
+ for(let i=0;i<110;i++)old.run('gc-history-'+i,'history-'+i,base,NOW-3000,NOW-2000,NOW-1500);
+ const req={confirm:'assign_public_hud_source_v1',text:'Fix mobile keyboard covering the chat composer.'};
+ const send=upstream(s,calls,{source,sourcePath:codePath});
+ const created=await queueDirectHudRepair(s.env,req,session,NOW,send);
+ assert.equal(created.status,202,JSON.stringify(created.body));assert.match(created.body.job_id,/^gc-native-src-[a-f0-9]{40}$/);
+ assert.equal((await directHudRequestStatus(s.env,created.body.request_id,session)).body.job_id,created.body.job_id);
+ const series=db.prepare('SELECT active,source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1').get();
+ const picked=await selectPreflightJob(s.env.DB,series,NOW,()=>true,HOSTED_BACKGROUND_DAILY,[route],HOSTED_PRIORITY_DAILY,true,true);
+ assert.equal(picked.next?.id,created.body.job_id);
+ assert.equal((await queueDirectHudRepair(s.env,req,session,NOW,send)).body.job_id,created.body.job_id);
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_native_direct_source_stages').get().n,1);
+ db.exec('UPDATE hud_cloud_workforce_control SET enabled=0');
+ assert.equal((await queueDirectHudRepair(s.env,{...req,text:'Improve keyboard focus.'},session,NOW,send)).body.error,'workforce_stopped');
+ assert(calls.every(c=>c.method==='GET'||c.url.endsWith('/access_tokens')),'admission must not send inference or GitHub writes');
+});
+
 test('normal-key source repair uses its own native tool stage and separate exact source continuation, across unrelated main advance',async()=>{
  const {queueDirectHudRepair,directHudRequestStatus,maintainDirectHudRequests}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  const {DIRECT_NATIVE_FORMAT,parseNativeDirectInitial,prepareNativeDirectRequest,nativeDirectReceiptEnvelope}=await import('../integrations/hud-cloud/native-direct-source.mjs');
