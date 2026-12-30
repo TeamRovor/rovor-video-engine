@@ -700,7 +700,7 @@ export async function hostedRouteAdmissionSummary(env,now=Date.now(),ownerModelU
       AND j.finished_at BETWEEN ? AND ? AND u.recorded_at=j.finished_at
     GROUP BY u.provider${ownerModelUsage?",u.actual_model":""}`).bind(now-30*86400000,now).all();
   const [holdRows,outputRows,geminiSetup,exactDispatches]=await Promise.all([holds,history,geminiSetupSummary(env,now),hostedProviderDispatches(env.DB,now,ownerModelUsage)]);
-  // Owner model breakdown shares the same dispatch query and window. If its
+  // Authenticated workspace model breakdown shares the same dispatch query and window. If its
   // bounded detail cannot be read, preserve provider-only counts.
   const dispatches=exactDispatches??(ownerModelUsage?await hostedProviderDispatches(env.DB,now):null);
   const rows=holdRows.results||[],completed=outputRows.results||[];
@@ -740,7 +740,7 @@ export async function hostedRouteAdmissionSummary(env,now=Date.now(),ownerModelU
     cooldown_retry_at:retry,state,owner_paused_at:pausedAt,...(dispatches?{dispatch_count_24h:dispatches.get(provider)??0}:{}),...(historicalChecks[provider]!=null?{last_free_check_at:historicalChecks[provider]}:{}),...(provider==='gemini'?{setup:geminiSetup}:{}),output_count_30d:history?.outputs??0,last_output_at:history?.last_output_at??null,tokens_input_30d:usage?history.input_tokens:null,tokens_output_30d:usage?history.output_tokens:null};
   });
   const modelDispatches=ownerModelUsage&&exactDispatches?Array.from(exactDispatches.entries()).filter(([key])=>key.includes('/')&&providerList.includes(key.slice(0,key.indexOf('/')))).map(([route,attempts])=>({provider:route.slice(0,route.indexOf('/')),model:route.slice(route.indexOf('/')+1),attempts})):null;
-  // Model rows are available only to the existing owner session and only
+  // Model rows are available only to the authenticated private workspace and only
   // when the exact same receipt query produced a bounded valid breakdown.
   const modelReceipts=ownerModelUsage&&completed.length<=100&&completed.every(r=>
    PROVIDERS.has(r.provider)&&/^[A-Za-z0-9@][A-Za-z0-9._:/+@-]{0,199}$/.test(r.actual_model||'')&&

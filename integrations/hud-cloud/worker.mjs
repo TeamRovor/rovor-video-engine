@@ -1641,7 +1641,13 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
     if(request.method==='GET'&&url.pathname==='/usage')return await usageScreen(env.DB,await latest(env.DB,'24h',now),now,url.searchParams.get('view'));
     if(request.method==='GET'&&url.pathname==='/api/hud/omniroute/route-admission'&&!url.search){
       if(url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev')return response(404,{error:'cloudflare_only'});
-      const result=await hostedRouteAdmissionSummary(env,now,await ownerSession(request,env,now),await chatBrowser(request,env));return response(result.status,result.body);
+      const browser=await chatBrowser(request,env);
+      // Model utilization is read-only operational metadata in the existing
+      // authenticated workspace. The normal signed browser can inspect it
+      // without a second owner sign-in; bearer/raw reader access remains
+      // aggregate, and no owner mutation permission changes.
+      const modelDetail=await ownerSession(request,env,now)||browser&&!!await chatSession(request,env,now);
+      const result=await hostedRouteAdmissionSummary(env,now,modelDetail,browser);return response(result.status,result.body);
     }
     if(request.method==='GET'&&url.pathname==='/api/hud/omniroute/hosted-usage'&&(!url.search||url.search==='?view=summary')){
       const hosted=await hostedUsageSnapshot(env.DB,now,!url.search);

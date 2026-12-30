@@ -482,7 +482,7 @@ export function mountAtlas(root,{inspector=null,onSelect=()=>{},onInspect=()=>{}
     getModel:()=>current,getSelected:()=>selected};
 }
 
-// Optional owner-only model receipt detail must reconcile exactly with the
+// Optional authenticated workspace model receipt detail must reconcile exactly with the
 // corresponding already-validated provider totals. Unknown detail stays hidden.
 export function employeeModelUsage(detail,rows,observedAt){
  if(!Array.isArray(detail)||detail.length>100)return null;
@@ -504,7 +504,7 @@ export function employeeModelUsage(detail,rows,observedAt){
  }
  return groups;
 }
-// Optional owner-only dispatch detail uses the identical rolling 24h window.
+// Optional authenticated workspace dispatch detail uses the identical rolling 24h window.
 // Missing or mismatched detail is unknown, never fabricated as zero.
 export function employeeModelDispatches(detail,rows){
  if(!Array.isArray(detail)||detail.length>100||rows.some(r=>!validCount(r.dispatchCount24h)))return null;
