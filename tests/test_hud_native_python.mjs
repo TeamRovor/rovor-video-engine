@@ -2484,3 +2484,21 @@ test('expired internal catalog reviewer preserves unknown outcome rather than ap
  assert.equal(d.prepare('SELECT human_review FROM hud_cloud_workforce_jobs WHERE id=?').get(parent).human_review,'not_recorded');
  assert.equal(d.prepare('SELECT state FROM hud_native_python_attempts WHERE id=?').get('4'.repeat(32)).state,'complete');
 });
+
+test('Walter reviews the one requested service card, not the four-service context; previous layouts stay immutable',async()=>{
+ const {catalogBusinessAssignments}=await import('../integrations/hud-cloud/service-catalog-followthrough-policy.mjs');
+ const {serviceCardSpec,renderServiceCard,renderServiceCardRecovery}=await import('../integrations/hud-cloud/service-card-renderer.mjs');
+ const {employeeNativeRequest}=await import('../integrations/hud-cloud/native-code-tools.mjs');
+ const {WALTER_REVIEW_PREFIX}=await import('../integrations/hud-cloud/supervisor-policy.mjs');
+ const expected=['10ab73c513538b2dfd6312cd7725d95a287cafb7ed50776da7199864ae5a17ab','5ca7c7e4fa15783a8fd743707dded82fee17418a4aae6a2c6e0c7c72b007be0e','874aa0f582bb9ba9c81fd724f9230f66d21e55b8cf50e0418f49d3b05b0d3e7d','37421c12b9dfafbda94bc1c9902aeeb3f1fb66c242af87a2d83cb6eaa152298a','6c1cd7c161101663cd78bd4510a35dcbb75d3706e53df7d397e69fd6695e2851'];
+ for(const [i,item] of catalogBusinessAssignments.filter(a=>a.kind==='svg').entries()){
+  const p=parseNativePythonPrompt(item.prompt),spec=serviceCardSpec(p.brief);
+  assert.equal(H(renderServiceCardRecovery(item.task)),expected[i],'immutable previously saved source');
+  const svg=renderServiceCard(JSON.stringify([spec[2],'blue']),spec[0]);assert(svg.includes('>MARK</text>'));
+  if(i===0)for(const word of ['BRANDING','ADVERTISING','EXPERIENCE','RENOVATION'])assert(svg.includes('>'+word+'</text>'));
+  const input=WALTER_REVIEW_PREFIX+JSON.stringify({objective:p.brief,artifact_sha256:H(svg),artifact:svg});
+  const r=await employeeNativeRequest({id:'wr-'+item.id,employee:'Walter',prompt:input},route);
+  assert.equal(r.request.messages.at(-1).content,input,'exact immutable artifact and review input unchanged');
+  assert.match(r.request.messages[0].content,i===0?/must represent the four services/:/other three service categories are not required/);
+ }
+});
