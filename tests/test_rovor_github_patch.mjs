@@ -2723,8 +2723,13 @@ test('standing discovery gives Hank the reproduced WebM metadata problem while a
  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='running' WHERE id=?").run(s.body.job_id);
  const path='tools/video_version_delta_qa.py',rule="            \"average_fps\":vs['avg_frame_rate'],\"frames\":int(vs['nb_frames']),";
- const upstream0=upstream(s,calls,{source:'# public frame comparison\n'+rule+'\n',sourcePath:path});const send=(url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):upstream0(url,init);
+ const actual="#!/usr/bin/env python3\n"+'"""Read-only video QA fixture."""\n'+"def inspect(path):\n    return {\n"+rule+"\n    }\n";
+ const upstream0=upstream(s,calls,{source:actual,sourcePath:path});const send=(url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):upstream0(url,init);
+ const failed=await maintainRepositoryStandingProduct(s.env,NOW,async()=>{throw Error('fixture source unavailable');});assert.equal(failed,null);
+ assert.equal((await githubPatchStatus(s.env)).standing_product_discovery.state,'github_snapshot_unavailable');
  const created=await maintainRepositoryStandingProduct(s.env,NOW,send);assert.equal(created.status,202,JSON.stringify(created.body));assert.equal(created.body.employee,'Hank');
+ assert.equal((await githubPatchStatus(s.env)).standing_product_discovery.state,'assignment_queued');
+ assert.equal(calls.filter(x=>x.url?.endsWith('/git/ref/heads/main')).length,2);
  const job=db.prepare('SELECT state,employee,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(created.body.job_id);assert.equal(job.state,'queued');assert.equal(job.employee,'Hank');assert.match(job.prompt,/unknown frame counts/);
  assert.equal(db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(s.body.job_id).state,'running');
  assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,send),null);

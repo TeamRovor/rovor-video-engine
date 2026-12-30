@@ -431,6 +431,7 @@ export async function githubPatchStatus(env){
    native_writer_budget:await nativeWriterBudget(env.DB,Date.now()).catch(()=>null),
    native_code_agent:await nativeCodeAgentStatus(env.DB,Date.now()).catch(()=>null),
    functional_writer_window:await functionalWriterWindow(env.DB,Date.now()).catch(()=>null),
+   standing_product_discovery:standingProductObservations.get(env.DB)??null,
    native_releases:(await env.DB.prepare('SELECT job_id,pr_number,state,merge_sha,finished_at,deployed_at,deployment_run_id,error_code FROM hud_github_native_releases ORDER BY started_at DESC LIMIT 12').all()).results||[],native_release_observation:await env.DB.prepare("SELECT observed_at,state FROM hud_autonomous_lane_observations WHERE lane='native_release'").first(),
    functional_outcomes:(await env.DB.prepare(`SELECT j.title,j.state AS source_state,p.state AS draft_state,p.error_code,p.pr_number,p.started_at,
     r.reason AS source_rejection,CASE WHEN r.corrective_job_id IS NOT NULL THEN 1 ELSE 0 END AS correction_queued
@@ -848,7 +849,7 @@ async function maintainNativeDirectStage(env,series,now,send){
  if(reply.status!==202&&['patch_source_changed_preview_again','patch_source_packet_too_large','patch_source_scope_invalid','patch_source_not_public_safe','matching_source_already_attempted','native_tool_source_not_authorized'].includes(reply.body.error))await db.prepare("UPDATE hud_direct_source_requests SET state='blocked',error_code=? WHERE id=? AND job_id=? AND state='queued'").bind(reply.body.error,r.id,r.stage_job_id).run();
  return reply.status===202?reply:null;
 }
-async function processDirectHudRequest(env,row,series,now,send){
+async function processDirectHudRequest(env,row,series,now,send,standingSnapshot=null){
  if(row.target==='multi_worktree_v1')return processCoordinatedHudRequest(env,row,series,now,send);
  if(row.target.startsWith('website_root:'))return processWebsiteSourceRequest(env,row,series,now,send);
  const target=directHudRepairTarget(row.request_text,{visual:row.target.startsWith('visual_')});
@@ -860,7 +861,7 @@ async function processDirectHudRequest(env,row,series,now,send){
   if(await env.DB.prepare(`SELECT id FROM hud_cloud_workforce_jobs WHERE id LIKE 'gc-patch-src-%'
     AND (state IN ('queued','running','uncertain') OR (state='needs_review' AND human_review='not_recorded' AND NOT ${patchResolvedSql})) LIMIT 1`).first())
    return result(409,{error:'patch_task_duplicate_or_queue_busy'});
-  const scope=target.id==='repository_source_v1'?await readScopedSource(env,target.path,target.start_line,target.end_line,now,send):target.id==='search'?await searchDirectHudSource(env,row.request_text,now,send,row.id):await readScopedSource(env,target.path,1,1,now,send,target.anchor?{anchor:target.anchor}:{span:target});
+  const scope=target.id==='repository_source_v1'?await readScopedSource(env,target.path,target.start_line,target.end_line,now,send,{snapshot:standingSnapshot}):target.id==='search'?await searchDirectHudSource(env,row.request_text,now,send,row.id):await readScopedSource(env,target.path,1,1,now,send,target.anchor?{anchor:target.anchor}:{span:target});
   // A standing finding can become stale between discovery and admission.
   // Never spend inference on a different line after a concurrent merge.
   if(target.id==='repository_source_v1'){
@@ -1002,7 +1003,7 @@ async function processWebsiteSourceRequest(env,row,series,now,send){
   return reply;
  }catch(e){return result(409,{error:['patch_source_scope_invalid','patch_source_not_public_safe','hud_repair_target_unclear'].includes(e?.message)?e.message:'patch_source_unavailable'});}
 }
-export async function queueDirectHudRepair(env,body,session,now=Date.now(),send=fetch){
+export async function queueDirectHudRepair(env,body,session,now=Date.now(),send=fetch,standingSnapshot=null){
  const website=websiteRepairTarget(body?.text);
  if(website===false)return result(409,{error:'hud_repair_target_unclear'});
  const coordinated=directCoordinatedHudParts(body?.text);
@@ -1035,7 +1036,7 @@ export async function queueDirectHudRepair(env,body,session,now=Date.now(),send=
   // Preserve order; a request is accepted even while an earlier source patch runs.
   const first=await db.prepare("SELECT id FROM hud_direct_source_requests WHERE state='waiting' AND expires_at>? ORDER BY created_at,id LIMIT 1").bind(now).first();
   if(first?.id!==id)return result(202,directRequestReceipt({id,state:'waiting'}));
-  const reply=await processDirectHudRequest(env,row,series,now,send);
+  const reply=await processDirectHudRequest(env,row,series,now,send,standingSnapshot);
   if(reply.status===202)return reply;
   if(['patch_source_scope_invalid','patch_source_not_public_safe','hud_repair_target_unclear','patch_source_packet_too_large','matching_source_already_attempted'].includes(reply.body.error)){
    await db.prepare("UPDATE hud_direct_source_requests SET state='blocked',error_code=? WHERE id=? AND state='waiting'").bind(reply.body.error,id).run();
@@ -1502,29 +1503,44 @@ export function standingProductFinding(rule,source){
  const lines=source.split('\n'),matches=lines.flatMap((line,i)=>line.includes(rule.find)?[i+1]:[]);
  return matches.length===1&&validRange(matches[0],matches[0])&&safeText(lines[matches[0]-1],2000)?matches[0]:null;
 }
+// A process-local, fixed-code observation describes the actual last scan,
+// not a guessed completion. The VPS owns one process; a restart honestly
+// returns null until the next scheduler scan. No prompts or GitHub errors.
+const standingProductObservations=new WeakMap();
+function standingProductState(db,now,state){
+ if(!db||typeof db!=='object')return;
+ const previous=standingProductObservations.get(db);
+ if(!previous||previous.observed_at<=now)standingProductObservations.set(db,{observed_at:now,state});
+}
 export async function maintainRepositoryStandingProduct(env,now=Date.now(),send=fetch){
- if(!repositoryWideEnabled(env)||!ready(env)||!await gate(env.DB))return null;
- const db=env.DB,series=await db.prepare('SELECT active,source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1').first();
- if(!validDirectRequestSeries(series,now))return null;
- // A real next improvement may wait behind current useful work. The
- // existing request and source gates still permit one waiting request and
- // serialize repository changes; do not idle discovery behind other roles.
- if(await db.prepare("SELECT id FROM hud_cloud_workforce_jobs WHERE state='uncertain' LIMIT 1").first())return null;
- if(await db.prepare(`SELECT a.id FROM hud_direct_source_requests a LEFT JOIN hud_cloud_workforce_jobs ON hud_cloud_workforce_jobs.id=a.job_id WHERE a.expires_at>? AND (a.state='waiting' OR (a.state='queued' AND hud_cloud_workforce_jobs.state='needs_review' AND hud_cloud_workforce_jobs.human_review='not_recorded' AND NOT ${patchResolvedSql})) LIMIT 1`).bind(now).first())return null;
- let snapshot=null;
- for(const rule of STANDING_PRODUCT_RULES){
-  const session=await digest(rule.id);
-  if(await db.prepare('SELECT id FROM hud_direct_source_requests WHERE session_sha256=? LIMIT 1').bind(session).first())continue;
-  // A current source read failure cannot make up evidence. Try on the next
-  // existing scheduler tick; no second scheduler or provider call is needed.
-  snapshot??=await readSourceSnapshot(env,now,send);
-  const source=await readScopedSource(env,rule.path,1,1,now,send,{includeContent:true,snapshot}).catch(()=>null);
-  if(!source)continue;
-  const line=standingProductFinding(rule,source.content);
-  if(line===null)continue;
-  return queueDirectHudRepair(env,{confirm:'assign_public_hud_source_v1',text:'Fix repository file '+rule.path+':'+line+': '+rule.objective},session,now,send);
- }
- return null;
+ const observe=state=>standingProductState(env?.DB,now,state);
+ try{
+  if(!repositoryWideEnabled(env)||!ready(env)||!await gate(env.DB)){observe('disabled_or_stopped');return null;}
+  const db=env.DB,series=await db.prepare('SELECT active,source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1').first();
+  if(!validDirectRequestSeries(series,now)){observe('standing_inactive');return null;}
+  // Preserve the existing one waiting source request and serialized writes.
+  if(await db.prepare("SELECT id FROM hud_cloud_workforce_jobs WHERE state='uncertain' LIMIT 1").first()){observe('uncertain_work');return null;}
+  if(await db.prepare(`SELECT a.id FROM hud_direct_source_requests a LEFT JOIN hud_cloud_workforce_jobs ON hud_cloud_workforce_jobs.id=a.job_id WHERE a.expires_at>? AND (a.state='waiting' OR (a.state='queued' AND hud_cloud_workforce_jobs.state='needs_review' AND hud_cloud_workforce_jobs.human_review='not_recorded' AND NOT ${patchResolvedSql})) LIMIT 1`).bind(now).first()){observe('earlier_source_request');return null;}
+  let snapshot=null,unread=false,remaining=false;
+  for(const rule of STANDING_PRODUCT_RULES){
+   const session=await digest(rule.id);
+   if(await db.prepare('SELECT id FROM hud_direct_source_requests WHERE session_sha256=? LIMIT 1').bind(session).first())continue;
+   remaining=true;
+   // Do not create work without current public source evidence. The same
+   // immutable snapshot can pin the request; intake still independently
+   // re-reads current main and checks its commit, blob and excerpt hash.
+   if(!snapshot)try{snapshot=await readSourceSnapshot(env,now,send);}catch{observe('github_snapshot_unavailable');return null;}
+   const source=await readScopedSource(env,rule.path,1,1,now,send,{includeContent:true,snapshot}).catch(()=>null);
+   if(!source){unread=true;continue;}
+   const line=standingProductFinding(rule,source.content);
+   if(line===null)continue;
+   const outcome=await queueDirectHudRepair(env,{confirm:'assign_public_hud_source_v1',text:'Fix repository file '+rule.path+':'+line+': '+rule.objective},session,now,send,snapshot);
+   observe(outcome.status===202?(outcome.body?.job_id?'assignment_queued':outcome.body?.state==='blocked'?'request_blocked':'request_waiting'):'request_not_admitted');
+   return outcome;
+  }
+  observe(unread?'source_read_unavailable':remaining?'no_matching_source':'all_rules_attempted');
+  return null;
+ }catch{observe('discovery_unavailable');return null;}
 }
 // GitHub can create a draft but lose the POST response. Reconcile only the
 // exact already-written standing repository edit, using read-only GitHub
@@ -2222,7 +2238,7 @@ export async function requestAutonomousHudWork(env,body,now=Date.now(),send=fetc
     ON CONFLICT(id) DO UPDATE SET observed_at=excluded.observed_at WHERE observed_at<=?`).bind(now,now-60000).run();
   if(cooldown.meta?.changes!==1)return receipt('recently_scanned');
   // Functional source problems take priority over visual source candidates.
-  for(const scan of [maintainFunctionalDraft,maintainNativeDraft]){
+  for(const scan of [maintainRepositoryStandingProduct,maintainFunctionalDraft,maintainNativeDraft]){
    const outcome=await scan(env,now,send);
    if(outcome?.status===202&&ID.test(outcome.body?.job_id||''))return receipt('queued',outcome.body.job_id);
    if(outcome?.status===409)return receipt('waiting');
