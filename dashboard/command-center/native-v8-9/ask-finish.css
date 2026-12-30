@@ -262,3 +262,44 @@
  }
  #rovor-workspace-host .rw.rd-desktop[data-rw-view=ai] #rvc.rw-chat-focused :is(.ask-pill,.ask-command,.rvc-mobile-menu,.rvc-quick-new,.ask-image,.rw-composer-tray button[type=submit]):not(:disabled):active {transform:scale(.96)}
 }
+
+/* Live assignment receipts use different markup than local file execution.
+   The state attributes are set by the existing observer, including failures. */
+#rovor-workspace-host .rw.rd-desktop[data-rw-view=ai] #rvc.rw-chat-focused {
+ & .rvc-receipt[data-stage] {
+  background:var(--ask-surface)!important;border:1px solid var(--ask-line)!important;
+  color:var(--ask-ink)!important;border-radius:16px!important;padding:13px!important;
+  gap:10px!important;margin:10px 0 6px!important;
+ }
+ & .rvc-receipt[data-stage]>div:first-child {gap:9px!important}
+ & .rvc-receipt[data-stage]>div:first-child>svg {
+  box-sizing:border-box;width:30px;height:30px;padding:6px;
+  border:1px solid var(--ask-line);border-radius:9px;background:#ffffff08;
+ }
+ & .rvc-receipt[data-stage]>div:first-child>span {font:600 14px/1.4 system-ui!important;letter-spacing:-.01em}
+ & .rvc-receipt[data-stage] ol[aria-label="Verified assignment stages"]:not([hidden]) {gap:6px!important}
+ & .rvc-receipt[data-stage] li[data-state] {
+  background:#ffffff05!important;border:1px solid var(--ask-line)!important;
+  color:var(--ask-subtle)!important;min-width:0;font:500 12px/1.35 system-ui!important;
+ }
+ & .rvc-receipt[data-stage] li[data-state] span {min-width:0;overflow-wrap:anywhere}
+ & .rvc-receipt[data-stage] li[data-state=complete] {
+  color:var(--ask-success)!important;background:#a1dfc509!important;border-color:#a1dfc52b!important;
+ }
+ & .rvc-receipt[data-stage] li[data-state=current] {
+  color:var(--ask-ink)!important;background:#273a49!important;border-color:#b2d9f552!important;
+ }
+ & .rvc-receipt[data-stage=ready] {border-color:#a1dfc540!important}
+ & .rvc-receipt[data-stage=attention] {border-color:#edc28e60!important}
+ & .rvc-msg>.rvc-copy:not([hidden]):not(.rvc-save-text):not([aria-label="Copy this model response"]) {
+  margin:7px 6px 0 0!important;padding:9px 13px!important;border-radius:12px!important;
+  background:var(--ask-surface)!important;border:1px solid var(--ask-line)!important;
+  color:var(--ask-ink)!important;font:550 13px/1.3 system-ui!important;
+ }
+ & .rvc-msg>a.rvc-copy[href^="/api/hud/"]:not([hidden]) {
+  background:var(--ask-accent)!important;border-color:transparent!important;color:#11202d!important;
+ }
+ @media(hover:hover) {
+  & .rvc-msg>.rvc-copy:not([hidden]):not(:disabled):hover {border-color:var(--ask-accent)!important}
+ }
+}

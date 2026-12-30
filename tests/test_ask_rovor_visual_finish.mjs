@@ -57,3 +57,11 @@ test('the quiet palette maintains strong text contrast',()=>{
     assert.ok((Math.max(a,b)+.05)/(Math.min(a,b)+.05)>=4.5,fg+' on '+bg);
   }
 });
+test('live assignment receipts and verified file links receive equivalent treatment',()=>{
+  assert.match(css,/\.rvc-receipt\[data-stage\]\s*\{[\s\S]*?border-radius:16px!important/);
+  assert.match(css,/li\[data-state=complete\]/);
+  assert.match(css,/li\[data-state=current\]/);
+  assert.match(css,/\.rvc-receipt\[data-stage=ready\]/);
+  assert.match(css,/\.rvc-receipt\[data-stage=attention\]/);
+  assert.match(css,/a\.rvc-copy\[href\^="\/api\/hud\/"\]:not\(\[hidden\]\)/);
+});
