@@ -57,6 +57,28 @@ test('native clock discovers one real evidence key with scoped GitHub App token 
  assert.equal(calls.length,10);
  assert.equal(sqlite.prepare('SELECT count(*) n FROM hud_cloud_workforce_jobs').get().n,0);
 });
+test('one transient authenticated metadata interruption recovers the genuine discovery without another token mint',async()=>{
+ for(const fault of ['timeout','network','503']){
+  const {env,sqlite}=setup();arm(sqlite);let attempts=0;const calls=[],base=upstream(calls);
+  const send=async(url,init)=>{
+   if(url.includes('/issues?')&&++attempts===1){assert.equal(init.method,'GET');assert.equal(init.headers.Authorization,'Bearer mock-installation-token-123456');
+    if(fault==='timeout')throw new DOMException('fixture','TimeoutError');if(fault==='network')throw new TypeError('fixture');return new Response(null,{status:503});}
+   return base(url,init);
+  };
+  const result=await nativeDiscoveryTick(env,NOW,send);assert.equal(result.state,'owner_review_draft_queued');assert.equal(attempts,2);
+  assert.equal(calls.filter(x=>x.method==='POST').length,1);assert.equal(sqlite.prepare('SELECT count(*) n FROM hud_auto_discovery_inbox').get().n,1);
+ }
+});
+test('discovery refuses auth, rate metadata, redirects and repeated transient failure without spending or retrying token mint',async()=>{
+ for(const [status,headers,count] of [[401,{},1],[403,{},1],[429,{},1],[503,{'Retry-After':'30'},1],[503,{'X-RateLimit-Remaining':'0'},1],[302,{Location:'https://evil.test/'},1],[503,{},2]]){
+  const {env,sqlite}=setup();arm(sqlite);let attempts=0;const calls=[],base=upstream(calls);
+  const send=async(url,init)=>{if(url.includes('/issues?')){attempts++;assert.equal(init.method,'GET');assert.equal(init.headers.Authorization,'Bearer mock-installation-token-123456');return new Response(null,{status,headers});}return base(url,init);};
+  assert.equal((await nativeDiscoveryTick(env,NOW,send)).state,'github_read_unavailable');assert.equal(attempts,count);
+  assert.equal(calls.filter(x=>x.method==='POST').length,1);assert.equal(sqlite.prepare('SELECT count(*) n FROM hud_auto_discovery_inbox').get().n,0);
+ }
+ const {env,sqlite}=setup();arm(sqlite);let attempts=0;
+ assert.equal((await nativeDiscoveryTick(env,NOW,async()=>{attempts++;throw new DOMException('fixture','TimeoutError');})).state,'github_read_unavailable');assert.equal(attempts,1);
+});
 test('credential scope escalation and redirect fail closed without repository access',async()=>{
  const {env,sqlite}=setup();arm(sqlite);
  const calls=[];const result=await nativeDiscoveryTick(env,NOW,upstream(calls,{permissions:{contents:'write',issues:'read',pull_requests:'read',actions:'read'}}));

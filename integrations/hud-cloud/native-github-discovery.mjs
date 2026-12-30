@@ -58,20 +58,23 @@ export async function nativeDiscoveryTick(env,now=Date.now(),send=fetch){
   finished_at=NULL,result_state='checking',discovery_key=NULL
   WHERE hud_native_discovery_clock.started_at<=? RETURNING id`).bind(now,now-(idle?IDLE_SCAN:HOUR)).first();
  if(!lease)return {state:'interval_not_due'};
- let state='github_read_unavailable',key=null,assignmentQueued=false;
+ let state='github_read_unavailable',key=null,assignmentQueued=false,stage='read_token';
  try{
   const token=await mintGithubReadToken(env,now,send);
   if(await stopped(db,Math.max(now,Date.now())))state='stopped';
   else{
+   stage='discovery_lists';
    const data=await readGithubDiscovery(token,send);
    // The read-only catch-up is metadata-only and never blocks discovery.
    if(!await stopped(db,Math.max(now,Date.now())))await recordRepoCatchup(db,token,data,now,send);
+   stage='candidate_evidence';
    const seen=new Set(record.body.recent_keys);
    const picks=draftBudgetReached?[]:(await currentDiscoveryCandidates(data,now,seen,async key=>{
     if(await stopped(db,Math.max(now,Date.now())))return null;
     return readGithubReviewEvidence(token,key,send,now);
    })).slice(0,6);
    state=draftBudgetReached?full:'no_new_evidence_backed_work';
+   stage='discovery_intake';
    for(const pick of picks){
     if(await stopped(db,Math.max(now,Date.now()))){state='stopped';break;}
     const result=await submitDiscovery(db,pick,now,undefined,hostedPending);
@@ -85,7 +88,14 @@ export async function nativeDiscoveryTick(env,now=Date.now(),send=fetch){
     break;
    }
   }
- }catch{state='github_read_unavailable';}
+ }catch(e){
+  state='github_read_unavailable';
+  // Log only fixed categories, never upstream response bodies, URLs,
+  // installation tokens, app credentials, or exception messages.
+  const category=['authorization','rate_limited','service_unavailable','denied'].includes(e?.githubStatus)?e.githubStatus:
+   e?.name==='TimeoutError'?'timeout':e?.name==='TypeError'?'transport':e?.name==='SyntaxError'?'invalid_json':'unconfirmed';
+  console.warn('native_discovery_unavailable:'+stage+':'+category);
+ }
  const receipt=await db.prepare(`UPDATE hud_native_discovery_clock
   SET finished_at=?,result_state=?,discovery_key=? WHERE id=1 AND started_at=?`)
   .bind(Math.max(now,Date.now()),state,key,now).run();
