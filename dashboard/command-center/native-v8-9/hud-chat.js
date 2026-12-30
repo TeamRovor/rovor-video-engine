@@ -495,8 +495,8 @@
       if((!name.includes(' ')||['google gemini','open router','cloudflare workers ai','cloudflare ai','samba nova','hugging face','bazaar link'].includes(name))&&
        exactRoute(id)&&(PROVIDERS.some(([p])=>p===id.split('/')[0])||id.split('/')[0]==='bazaarlink'))return {kind:'model-choice',model:id};
     }
-    const wf=/^(stop|start|resume) (?:the |my |our )?(?:rovor )?workforce(?: now| please)?$/.exec(q);
-    if(wf)return {kind:'workforce',action:wf[1]==='stop'?'stop':'start'};
+    const wf=/^(stop|start|resume) (?:the |my |our )?(?:rovor )?workforce(?: (continuously|until stop))?(?: now| please)?$/.exec(q);
+    if(wf&&!(wf[1]==='stop'&&wf[2]))return {kind:'workforce',action:wf[1]==='stop'?'stop':'start',...(wf[2]?{continuous:true}:{})};
     const p=/^(pause|resume|stop using) (?:the |my |our )?(google gemini|gemini|groq|openrouter|open router|cloudflare(?: workers ai| ai)?|nvidia|mistral|cohere|sambanova|samba nova|hugging face|huggingface|bazaarlink|bazaar link)(?: provider)?(?: for (?:hosted |future )?(?:jobs|workforce|chat))?(?: now| please)?$/.exec(q);
     if(!p)return null;
     const name=p[2],provider=name.startsWith('cloudflare')?'cloudflare-ai':name==='google gemini'?'gemini':name.replaceAll(' ','');
@@ -529,15 +529,15 @@
         if(d.source!=='existing_cloudflare_hud_gemini_workforce'||d.mac_required!==false||d.admission?.source!=='read_only_private_D1'||!Number.isSafeInteger(observed)||observed>now+5000||now-observed>300000||typeof d.enabled!=='boolean'||typeof d.recurring_execution_authorized!=='boolean')throw Error('workforce_state_unconfirmed');
         return d;
       };
-      const prior=await read(),stop=intent.action==='stop';
+      const prior=await read(),stop=intent.action==='stop',continuous=!stop&&intent.continuous===true,active=prior.enabled===true&&prior.recurring_execution_authorized===true;
       if(stop&&prior.enabled===false&&prior.recurring_execution_authorized===false)return 'STOP is already active. No new workforce jobs can be claimed.';
-      if(!stop&&prior.enabled===true&&prior.recurring_execution_authorized===true)return 'The workforce is already enabled and its standing authorization is active.';
-      if(!stop&&(prior.enabled!==false||prior.start_readiness?.source!=='read_only_private_D1'||!['prior_owner_pass','standing_inactive','queue_clear','attempt_slot_available','review_slot_available'].every(k=>prior.start_readiness[k]===true)))throw Error('workforce_not_ready');
-      const saved=await rpc('/api/hud/owner/workforce',stop?{action:'stop'}:{action:'start',confirm:'authorize_7_day_discovery'}),after=await read(),now=clock();
+      if(!stop&&active&&(!continuous||prior.standing_plan?.continuous_until_stop===true))return prior.standing_plan?.continuous_until_stop===true?'Workforce enabled continuously until STOP.':'Workforce enabled under its bounded authorization.';
+      if(!stop&&!(continuous&&active)&&(prior.enabled!==false||prior.start_readiness?.source!=='read_only_private_D1'||!['prior_owner_pass','standing_inactive','queue_clear','attempt_slot_available','review_slot_available'].every(k=>prior.start_readiness[k]===true)))throw Error('workforce_not_ready');
+      const saved=await rpc('/api/hud/owner/workforce',stop?{action:'stop'}:{action:'start',confirm:continuous?'authorize_continuous_until_stop':'authorize_7_day_discovery'}),after=await read(),now=clock();
       if(stop){if(saved.enabled!==false||after.enabled!==false||after.recurring_execution_authorized!==false)throw Error('workforce_state_unconfirmed');return 'STOP confirmed. No new workforce claims can start; already submitted requests may finish.';}
       if(saved.enabled!==true||saved.recurring_authorized!==true||after.enabled!==true||after.recurring_execution_authorized!==true||
-       !Number.isSafeInteger(saved.expires_at)||saved.expires_at<=now||after.standing_plan?.expires_at!==saved.expires_at)throw Error('workforce_state_unconfirmed');
-      return 'Workforce enabled through '+new Date(saved.expires_at).toLocaleString()+'. Existing free-route and bounded task checks still apply.';
+       !Number.isSafeInteger(saved.expires_at)||saved.expires_at<=now||after.standing_plan?.expires_at!==saved.expires_at||continuous&&(saved.continuous_until_stop!==true||after.standing_plan?.continuous_until_stop!==true))throw Error('workforce_state_unconfirmed');
+      return continuous?'Workforce authorized until STOP; free-route checks apply.':'Workforce enabled through '+new Date(saved.expires_at).toLocaleString()+'. Free-route checks apply.';
     }
     throw Error('control_unconfirmed');
   }
