@@ -1,4 +1,4 @@
-import {isPublicCampaignNativeJobId} from './public-campaign-scope.mjs';
+import {isPublicCampaignNativeJobId,publicCampaignNativeJobIdSql} from './public-campaign-scope.mjs';
 // Kilo's anonymous API permits only free models. A native custom-json node
 // has no credentials, pins one exact request template and wraps the entire
 // upstream JSON because OmniRoute's custom JSON executor doesn't map usage.
@@ -67,7 +67,7 @@ export async function kiloPolicy(env,now){
  const r=await env.DB.prepare('SELECT * FROM hud_hosted_kilo_binding WHERE id=1').first();
  return r?.connection_id===env.ROVOR_KILO_CONNECTION_ID&&r.marker===env.ROVOR_KILO_BINDING_SHA256&&ID.test(r.key_id||'')&&validTime(r.activated_at)&&validTime(r.verified_at)&&r.verified_at<=now&&now-r.verified_at<=KILO_FRESH?[route(r)]:[];
 }
-export const kiloAuthorizeSql=`AND (?=0 OR (job_id LIKE 'gc-objective-%' AND EXISTS(SELECT 1 FROM hud_hosted_kilo_binding b
+export const kiloAuthorizeSql=`AND (?=0 OR ((job_id LIKE 'gc-objective-%' OR ${publicCampaignNativeJobIdSql('job_id')}) AND EXISTS(SELECT 1 FROM hud_hosted_kilo_binding b
  WHERE b.id=1 AND b.connection_id=? AND b.marker=? AND b.verified_at=? AND b.verified_at BETWEEN ? AND ? AND b.activated_at>0 AND b.key_id IS NOT NULL)
  AND NOT EXISTS(SELECT 1 FROM hud_hosted_kilo_pause WHERE provider='kilo')))`;
 export const kiloAuthorizeArgs=(p,now)=>[p.route===KILO_ROUTE?1:0,p.connection_id,p.connection_key_marker_sha256||'',p.verified_at||0,now-KILO_FRESH,now];
