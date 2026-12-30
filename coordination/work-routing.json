@@ -1839,6 +1839,14 @@
         "github-write",
         "local-exec"
       ]
+    },
+    "walter-service-coverage-matrix-20261230": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "local-exec"
+      ]
     }
   }
 }

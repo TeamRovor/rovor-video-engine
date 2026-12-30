@@ -9768,6 +9768,24 @@
       "acceptance": "Canonical workload popup inline/source CSS parity with readable mobile layout; actual media cards expose accessible preview and clear file actions with fallback; deterministic fixture proves independent reference lookups overlap without widening private/public scope. Focused checks and a single reversible PR; deploy only existing protected release path.",
       "updated_at": "2026-12-30T07:20:51.017Z",
       "next_update": "When all three independent patches have been reviewed; publish exact checks and PR/release evidence."
+    },
+    {
+      "id": "walter-service-coverage-matrix-20261230",
+      "title": "Walter: automatically discover missing website and acceptance resources across approved customers",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / ChatGPT Walter service coverage 20261230",
+      "branch": "fix/walter-service-coverage-matrix-20261230",
+      "scopes": [
+        "integrations/hud-cloud/service-campaign-opportunities.mjs",
+        "tests/test_walter_campaign.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-30T18:40:39Z",
+      "next_update": "After exact admission regressions and protected release readback.",
+      "next_action": "Keep all existing task identities and original order, then dynamically enumerate the remaining exact website and acceptance service/customer pairs; use the existing deduplicating scheduler and identical JS/SQL admission predicates.",
+      "acceptance": "Every reviewed service/customer combination has one distinct website content deck and one acceptance card; historical prompt/id/ordering stays intact; arbitrary substitution or unsupported role pair still denied. No retry, STOP, project cap, provider, source or review changes; focused real SQLite tests and protected release.",
+      "evidence": []
     }
   ]
 }
