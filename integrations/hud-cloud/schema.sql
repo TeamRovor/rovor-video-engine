@@ -698,6 +698,18 @@ CREATE TABLE IF NOT EXISTS hud_hosted_bootstrap_route (
 );
 
 
+-- One separately verified exact OpenRouter free sibling, never a paid alias.
+CREATE TABLE IF NOT EXISTS hud_hosted_openrouter_glm_route (
+ id INTEGER PRIMARY KEY CHECK(id=1),
+ connection_id TEXT NOT NULL,
+ marker TEXT NOT NULL CHECK(length(marker)=64),
+ verified_at INTEGER NOT NULL,
+ activated_at INTEGER,
+ key_id TEXT,
+ ready_at INTEGER
+);
+
+
 -- Separate fixed Cloudflare account enrollment, with fresh Billing Read proof.
 CREATE TABLE IF NOT EXISTS hud_hosted_cf_bootstrap_route (
  id INTEGER PRIMARY KEY CHECK(id=1),

@@ -1,3 +1,4 @@
+import {OPENROUTER_GLM_MODEL,OPENROUTER_GLM_ROUTE} from './hosted-bootstrap.mjs';
 import {CLOD_PROVIDER,CLOD_ROUTE,clodBoundConnection,clodPublicJob,clodRequestAllowed,clodRequest} from './hosted-clod-free.mjs';
 import {MEDIA_FORMAT,MEDIA_IMAGE,GRAPHICS_FORMAT,GRAPHICS_IMAGE,GRAPHICS_RECIPE,BRAND_SHA} from './native-media.mjs';
 import {VOICE_FORMAT,VOICE_NAMES} from './native-voice.mjs';
@@ -647,7 +648,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
   // Independently reviewed policy rows remain usable if the OpenRouter public
   // price endpoint or one native account is unavailable. No route becomes
   // eligible merely because its key/model appears in the catalog.
-  let prepared=null,bootstrapFailure=null;
+  let prepared=null,preparedGlm=null,bootstrapFailure=null;
   try{
    const matches=connections.filter(c=>c.provider==='openrouter'&&c.isActive!==false&&CONNECTION.test(c.id||'')&&typeof c.apiKey==='string'&&/^[^*]{8}\*{4}[^*]{4}$/.test(c.apiKey));
    if(matches.length!==1)throw Error('bootstrap_connection_ambiguous');
@@ -659,6 +660,13 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
    if(r?.route!==BOOTSTRAP_ROUTE||r.provider!=='openrouter'||r.actual_model!==BOOTSTRAP_MODEL||r.connection_id!==c.id||r.connection_key_marker_sha256!==marker)throw Error('bootstrap_policy_mismatch');
    prepared=r;safeLog('bootstrap_price_verified');
   }catch(e){bootstrapFailure=e;}
+  try{
+   const matches=connections.filter(c=>c.provider==='openrouter'&&c.isActive!==false&&CONNECTION.test(c.id||'')&&typeof c.apiKey==='string'&&/^[^*]{8}\*{4}[^*]{4}$/.test(c.apiKey));
+   if(matches.length===1&&listedCandidate({route:OPENROUTER_GLM_ROUTE,provider:'openrouter',actual_model:OPENROUTER_GLM_MODEL})){
+    const c=matches[0],marker=await sha(c.apiKey),out=await rpc(PRIVATE+'bootstrap',{route:OPENROUTER_GLM_ROUTE,connection_id:c.id,connection_key_marker_sha256:marker,catalog_listed:true}),r=out.route;
+    if(r?.route===OPENROUTER_GLM_ROUTE&&r.provider==='openrouter'&&r.actual_model===OPENROUTER_GLM_MODEL&&r.connection_id===c.id&&r.connection_key_marker_sha256===marker&&r.workforce_only===true)preparedGlm=r;
+   }
+  }catch{safeLog('openrouter_glm_price_not_verified');}
   let cfPrepared=null;
   if(config.cfAccount){
    cfPrepared=await freshCloudflare();
@@ -672,7 +680,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
   try{
   // This private companion is public-task-only. For OpenRouter it may send
   // only the specific independently price-checked, upstream-pinned alias.
-  const proposed=[...(prepared?[prepared]:[]),...(cfPrepared?[cfPrepared]:[]),...(bazaarPrepared?[bazaarPrepared]:[]),...(kiloPrepared?[kiloPrepared]:[]),...(policy.enabled===true?policy.routes.filter(r=>r?.provider!=='openrouter'&&r?.route!==CF_ROUTE&&r?.route!==BAZAAR_ROUTE&&r?.route!==KILO_ROUTE&&r?.provider!==REQUESTY_PROVIDER):[])];
+  const proposed=[...(prepared?[prepared]:[]),...(preparedGlm?[preparedGlm]:[]),...(cfPrepared?[cfPrepared]:[]),...(bazaarPrepared?[bazaarPrepared]:[]),...(kiloPrepared?[kiloPrepared]:[]),...(policy.enabled===true?policy.routes.filter(r=>r?.provider!=='openrouter'&&r?.route!==CF_ROUTE&&r?.route!==BAZAAR_ROUTE&&r?.route!==KILO_ROUTE&&r?.provider!==REQUESTY_PROVIDER):[])];
   for(const r of proposed){
    if(!r||seen.has(r.route)||(!config.usePolicy&&!config.routes.has(r.route))||!PROVIDERS.has(r.provider)||!ID.test(r.route)||
       !CONNECTION.test(r.connection_id||'')||!TOKEN.test(r.connection_key_marker_sha256||'')||
@@ -711,6 +719,15 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
   if(prepared&&seen.has(prepared.route)){
    const activated=await rpc(PRIVATE+'activate',{route:prepared.route,connection_id:prepared.connection_id,connection_key_marker_sha256:prepared.connection_key_marker_sha256,key_id:config.keyId,restricted_key_verified:true});
    if(activated.activated!==true||activated.stop_unchanged!==true)throw Error('bootstrap_activation_unconfirmed');
+  }
+  if(preparedGlm&&seen.has(OPENROUTER_GLM_ROUTE)){
+   let admitted=false;
+   try{const a=await rpc(PRIVATE+'activate',{route:preparedGlm.route,connection_id:preparedGlm.connection_id,connection_key_marker_sha256:preparedGlm.connection_key_marker_sha256,key_id:config.keyId,restricted_key_verified:true});admitted=a.activated===true&&a.stop_unchanged===true;}catch{}
+   if(!admitted){
+    const remaining=pool.filter(x=>x.route!==OPENROUTER_GLM_ROUTE);if(!remaining.length)throw Error('bootstrap_activation_unconfirmed');
+    await management('/api/keys/'+encodeURIComponent(config.keyId),'PATCH',{modelAccessMode:'restricted',allowedModels:remaining.map(x=>x.route),connectionAccessMode:'restricted',allowedConnections:[...new Set(remaining.map(x=>x.connection_id))],allowAutoCombos:false,autoResolve:false,allowedCombos:[],noLog:true,forcedModel:null});
+    if(!await keyPolicy(remaining,true))throw Error('restricted_key_policy_unverified');
+   }
   }
   if(cfPrepared&&seen.has(CF_ROUTE)){
    const activated=await rpc(PRIVATE+'cf-activate',{route:CF_ROUTE,connection_id:cfPrepared.connection_id,connection_key_marker_sha256:cfPrepared.connection_key_marker_sha256,account_sha256:cfPrepared.account_sha256,key_id:config.keyId,restricted_key_verified:true});
@@ -813,13 +830,14 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
    }else safeLog('admission_unavailable');}
  }
  async function execute(route,request,timeout=75000,mode=null,interactive=false,visionKey=null){
+  if(route.route===OPENROUTER_GLM_ROUTE&&(interactive||mode!==null||request.tools||request.tool_choice||!request.messages?.every(m=>typeof m.content==='string')))return failure('invalid_request');
   if(route.route===CLOD_ROUTE){if(!clodRequestAllowed(request,mode,interactive))return failure('invalid_request');request=clodRequest(request);}
   let r,phase='request_or_headers';const requestStarted=clock(),monotonicStarted=performance.now();
   try{
    if(mode?.kind==='vision'&&!visionKey)return failure('model_not_available');
    if(route.route===REQUESTY_ROUTE&&(interactive||mode!==null||requestyKey?.id!==route.key_id||!requestyKey?.key||requestyKey.expiresAt<=clock()+timeout))return failure('model_not_available');
    const adjusted=providerRequest(route,request,interactive,mode);
-   const payload=config.bootstrap&&route.route===BOOTSTRAP_ROUTE?{...adjusted,provider:{only:['google-ai-studio'],allow_fallbacks:false,max_price:{prompt:0,completion:0}}}:adjusted;
+   const payload=route.route===OPENROUTER_GLM_ROUTE?{...adjusted,provider:{only:['decart/fp4'],allow_fallbacks:false,max_price:{prompt:0,completion:0}}}:config.bootstrap&&route.route===BOOTSTRAP_ROUTE?{...adjusted,provider:{only:['google-ai-studio'],allow_fallbacks:false,max_price:{prompt:0,completion:0}}}:adjusted;
    // Keep the existing lease budget. Reserve time for exact upstream receipt
    // lookup before sending BazaarLink inference; no started inference is replayed.
    const inferenceTimeout=route.route===BAZAAR_ROUTE?timeout-BAZAAR_RECEIPT_LOOKUP_MS:timeout;
@@ -911,7 +929,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
    // No provider request if the result reserve cannot be preserved.
    if(budget<1000)safeLog('employee_lease_budget_exhausted');
    let answer;
-   if(budget>=1000&&prepared&&(r.route!==KILO_ROUTE||kiloPublicJob(j.id)&&prepared.mode===null)&&(r.route!==REQUESTY_ROUTE||requestyPublicJob(j.id)&&prepared.mode===null)&&(r.route!==CLOD_ROUTE||clodPublicJob(j.id)&&prepared.mode===null)){
+   if(budget>=1000&&prepared&&(r.route!==KILO_ROUTE||kiloPublicJob(j.id)&&prepared.mode===null)&&(r.route!==REQUESTY_ROUTE||requestyPublicJob(j.id)&&prepared.mode===null)&&(r.route!==CLOD_ROUTE&&r.route!==OPENROUTER_GLM_ROUTE||clodPublicJob(j.id)&&prepared.mode===null)){
     activeEmployee=r;
     try{answer=await execute(r,prepared.request,budget,prepared.mode);}
     finally{activeEmployee=null;}
@@ -947,10 +965,10 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
  }
  async function hostedChat(eligible=routes){
   if(!chatDemand||!eligible.size)return 'idle';
-  let result;try{result=await rpc(PRIVATE+'chat-claim',{proofs:[...eligible.values()].filter(r=>r.provider!==REQUESTY_PROVIDER&&r.provider!==KILO_PROVIDER&&r.provider!==CLOD_PROVIDER).map(r=>r.proof)});}catch{heldUntil=clock()+120000;return 'chat_claim_unconfirmed';}
+  let result;try{result=await rpc(PRIVATE+'chat-claim',{proofs:[...eligible.values()].filter(r=>r.provider!==REQUESTY_PROVIDER&&r.provider!==KILO_PROVIDER&&r.provider!==CLOD_PROVIDER&&r.route!==OPENROUTER_GLM_ROUTE).map(r=>r.proof)});}catch{heldUntil=clock()+120000;return 'chat_claim_unconfirmed';}
   if(result?.job===null)return 'idle';
   const j=result?.job,r=eligible.get(j?.model);
-  if(!UUID.test(j?.id||'')||!TOKEN.test(j?.lease_token||'')||!r||(r.provider===KILO_PROVIDER||r.provider===REQUESTY_PROVIDER||r.provider===CLOD_PROVIDER)||j.route?.connection_id!==r.connection_id){heldUntil=clock()+120000;return 'chat_claim_unconfirmed';}
+  if(!UUID.test(j?.id||'')||!TOKEN.test(j?.lease_token||'')||!r||(r.provider===KILO_PROVIDER||r.provider===REQUESTY_PROVIDER||r.provider===CLOD_PROVIDER||r.route===OPENROUTER_GLM_ROUTE)||j.route?.connection_id!==r.connection_id){heldUntil=clock()+120000;return 'chat_claim_unconfirmed';}
   const lease={job_id:j.id,lease_token:j.lease_token},req=validatedRequest(j);
   const vision=j.request?.image_attachment,mode=vision&&req&&!req.error?{kind:'vision',sha256:vision.sha256}:workspaceMode(j,req);
   let proof=null,visionKey=null;
