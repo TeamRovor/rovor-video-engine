@@ -2353,3 +2353,25 @@ test('rejected static dashed rounded frame becomes the same inert vector geometr
   assert.equal(repairRejectedArtifactSource(literal(svg.replace(frame,bad)),'svg'),null);
  }
 });
+
+test('fresh authenticated tool catalog immediately resumes an empty Walter queue after a transient artifact obstruction',async()=>{
+ const s=fixture(),at=Date.now();
+ s.db.prepare("INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)").run('test','b'.repeat(64),at-1000,at-1000,'key-id');
+ s.db.prepare('UPDATE hud_cloud_workforce_series SET approved_at=?,expires_at=? WHERE id=1').run(at-60000,at+86400000);
+ s.db.prepare('INSERT OR REPLACE INTO hud_hosted_worker_contact VALUES(1,?)').run(at);
+ s.db.prepare('UPDATE hud_native_python_contact SET observed_at=? WHERE id=1').run(at);
+ s.db.prepare("INSERT INTO hud_project_objective_clock VALUES(1,?,'artifact_tool_unavailable',?,?)").run(at-20000,HEAD,at-60000);
+ s.db.prepare('INSERT OR REPLACE INTO hud_hosted_chat_presence VALUES(1,?,?,?)').run(at+60000,at-22000,JSON.stringify([route.route]));
+ const {wakeNativeSupervisorReview}=await import('../integrations/hud-cloud/worker.mjs');
+ const results=[],wake=async()=>{wakeNativeSupervisorReview(s.env,at,p=>results.push(p));await results.pop();};
+ await wake();assert.equal(s.db.prepare('SELECT result_state FROM hud_project_objective_clock').get().result_state,'artifact_tool_unavailable','old catalog does not wake');
+ s.db.prepare('UPDATE hud_hosted_chat_presence SET updated_at=?').run(at);
+ s.db.prepare('UPDATE hud_cloud_workforce_control SET enabled=0 WHERE id=1').run();
+ await wake();assert.equal(s.db.prepare('SELECT result_state FROM hud_project_objective_clock').get().result_state,'artifact_tool_unavailable','STOP prevents retry');
+ s.db.prepare('UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1').run();
+ await wake();
+ assert.equal(s.db.prepare('SELECT result_state FROM hud_project_objective_clock').get().result_state,'queue_busy','existing lanes selected actual approved work immediately');
+ assert.deepEqual(s.db.prepare('SELECT id,state FROM hud_cloud_workforce_jobs').all().map(x=>[x.id,x.state]),[['gc-biz-client-website-package-v1','queued']]);
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage').get().n,0,'no fake inference receipt');
+ await wake();assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,1,'freshness retries do not duplicate queued work');
+});

@@ -3251,7 +3251,7 @@
       return true;
     };
     // Do not update over unsent text or active work.
-    window.ROVOR_HUD_CHAT.canReloadForUpdate=()=>!busy&&!historyPersistenceFailed&&!input.value.trim()&&
+    window.ROVOR_HUD_CHAT.canReloadForUpdate=()=>!busy&&!warmSend&&!historyPersistenceFailed&&!input.value&&!projectContext?.hasImage()&&
       !panel.querySelector('dialog[open]')&&!panel.querySelector('#rvc-edit-brief')?.value?.trim();
     window.ROVOR_HUD_CHAT.unmountWorkspace=()=>{
       if(!workspaceHost)return;

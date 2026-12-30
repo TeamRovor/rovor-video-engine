@@ -27,11 +27,17 @@ async function readExactText(path,digest,signal,maxBytes,mime='text/plain',heade
 // ordinary chat, overview or explicitly idle Files when safe; never while a draft/request is active.
 export function watchHudRelease(doc,win,baseline,workspace,{readRelease=signal=>read('/api/hud/release',signal),chat=()=>win.ROVOR_HUD_CHAT,clock=Date.now}={}){
  if(!/^[a-f0-9]{40}$/.test(baseline||'')||!workspace)return ()=>{};
- let stopped=false,checking=false,last=0,pending=null,controller=null;
- const safe=()=>!doc.hidden&&(['overview','ai'].includes(workspace.getView())||workspace.canReloadForUpdate?.()===true)&&!doc.querySelector('dialog[open]')&&
-  !doc.querySelector('#screen:not([hidden])')&&
-  !['INPUT','TEXTAREA','SELECT'].includes(doc.activeElement?.tagName)&&
-  chat()?.canReloadForUpdate?.()===true;
+ let stopped=false,checking=false,last=0,pending=null,controller=null,lastInteraction=-Infinity;
+ const safe=()=>{
+  const active=doc.activeElement,editable=['INPUT','TEXTAREA','SELECT'].includes(active?.tagName);
+  // An empty, idle desktop composer can stay focused indefinitely. Do not
+  // let that pin a stale release; a visible keyboard or any attachment/draft
+  // still blocks the update via the viewport and chat's own readiness.
+  const keyboard=doc.querySelector('.rw')?.dataset?.chatKeyboard==='true'||(win.visualViewport&&win.innerHeight-win.visualViewport.height>100);
+  const emptyComposer=active?.tagName==='TEXTAREA'&&active.matches?.('#rvc form textarea')&&!active.value&&!keyboard&&clock()-lastInteraction>=2000;
+  return !doc.hidden&&(['overview','ai'].includes(workspace.getView())||workspace.canReloadForUpdate?.()===true)&&!doc.querySelector('dialog[open]')&&
+   !doc.querySelector('#screen:not([hidden])')&&(!editable||emptyComposer)&&chat()?.canReloadForUpdate?.()===true;
+ };
  const apply=()=>{
   if(!pending||!safe()||stopped)return;
   try{
@@ -53,10 +59,11 @@ export function watchHudRelease(doc,win,baseline,workspace,{readRelease=signal=>
    }
   }catch{}finally{win.clearTimeout(timer);controller=null;checking=false;}
  };
- const visible=()=>{if(!doc.hidden)void check(true);};
- doc.addEventListener('visibilitychange',visible);win.addEventListener('pageshow',visible);win.addEventListener('focus',visible);
+ const visible=()=>{if(!doc.hidden)void check(true);},interaction=()=>{lastInteraction=clock();};
+ doc.addEventListener('visibilitychange',visible);doc.addEventListener('focusout',visible);win.addEventListener('pageshow',visible);win.addEventListener('focus',visible);
+ for(const event of ['input','keydown','pointerdown','compositionstart'])doc.addEventListener(event,interaction);
  const poll=win.setInterval(()=>void check(),30000);void check(true);
- return ()=>{stopped=true;controller?.abort();win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);win.removeEventListener('pageshow',visible);win.removeEventListener('focus',visible);};
+ return ()=>{stopped=true;controller?.abort();win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);doc.removeEventListener('focusout',visible);win.removeEventListener('pageshow',visible);win.removeEventListener('focus',visible);for(const event of ['input','keydown','pointerdown','compositionstart'])doc.removeEventListener(event,interaction);};
 }
 function start(){
  if(!PRIVATE.has(location.hostname)||!['/','/index.html'].includes(location.pathname))return;
