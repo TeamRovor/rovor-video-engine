@@ -1111,7 +1111,7 @@ for(const rebased of [false,true])test('trusted native publisher promotes only e
  await (await prepareWalterReview(s.env,id,output,hash,NOW)).run();
  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,error_code='walter_accepted' WHERE id=?").run(verdict,whash,'wr-'+id);
  const usage=db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'test','test','test',4,5,?,?,0)");
- usage.run(id,hash,NOW,'release-mike');usage.run('wr-'+id,whash,NOW,'release-walter');
+ usage.run(id,hash,NOW,'release-mike');usage.run('wr-'+id,whash,NOW,'release-walter');db.prepare("UPDATE hud_hosted_workforce_usage SET provider='groq' WHERE job_id=?").run('wr-'+id);
  assert.equal((await maintainNativeDraft(s.env,NOW,upstream(s,[],{source,sourcePath:nativePath}))).status,202);
  const queued=(await workforceStatus(s.env.DB,NOW,true)).body.items.find(x=>x.id===id);
  assert.equal(queued.source_write_state,'queued');assert.equal(queued.source_write_at,NOW);assert.equal(queued.source_write_pr,undefined);assert(!Object.hasOwn(queued,'patch_state'));
@@ -1177,7 +1177,7 @@ test('worker detects and publishes the exact cold-model local-command functional
  await (await prepareWalterReview(s.env,id,output,hash,NOW)).run();
  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,error_code='walter_accepted' WHERE id=?").run(verdict,whash,'wr-'+id);
  const usage=db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'test','test','test',4,5,?,?,0)");
- usage.run(id,hash,NOW,'release-mike');usage.run('wr-'+id,whash,NOW,'release-walter');
+ usage.run(id,hash,NOW,'release-mike');usage.run('wr-'+id,whash,NOW,'release-walter');db.prepare("UPDATE hud_hosted_workforce_usage SET provider='groq' WHERE job_id=?").run('wr-'+id);
  // Three prior visual drafts spent the former shared budget. The actual
  // independently accepted functional fix must still open its own draft.
  for(let i=0;i<3;i++){
@@ -1250,7 +1250,7 @@ test('normal-key visual edit is published automatically after independent review
  await (await prepareWalterReview(s.env,id,output,hash,NOW)).run();
  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,error_code='walter_accepted' WHERE id=?").run(verdict,whash,'wr-'+id);
  const usage=db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'test','test','test',4,5,?,?,0)");
- usage.run(id,hash,NOW,'release-mike');usage.run('wr-'+id,whash,NOW,'release-walter');
+ usage.run(id,hash,NOW,'release-mike');usage.run('wr-'+id,whash,NOW,'release-walter');db.prepare("UPDATE hud_hosted_workforce_usage SET provider='groq' WHERE job_id=?").run('wr-'+id);
  assert.equal((await queueGithubPatch(s.env,{job_id:id,output_sha256:hash},NOW)).status,202);
  assert.equal((await githubPatchTick(s.env,NOW,upstream(s,[],{source,expectedSource:expected,sourcePath:nativePath}))).state,'opened');
  db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
@@ -1317,7 +1317,7 @@ test('durable natural-key visual edit publishes after exact checks even when unr
  await (await prepareWalterReview(s.env,id,output,hash,NOW)).run();
  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,error_code='walter_accepted' WHERE id=?").run(verdict,whash,'wr-'+id);
  const usage=db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'test','test','test',4,5,?,?,0)");
- usage.run(id,hash,NOW,'release-mike');usage.run('wr-'+id,whash,NOW,'release-walter');
+ usage.run(id,hash,NOW,'release-mike');usage.run('wr-'+id,whash,NOW,'release-walter');db.prepare("UPDATE hud_hosted_workforce_usage SET provider='groq' WHERE job_id=?").run('wr-'+id);
  assert.equal((await queueGithubPatch(s.env,{job_id:id,output_sha256:hash},NOW)).status,202);
  assert.equal((await githubPatchTick(s.env,NOW,upstream(s,[],{source,expectedSource:expected,sourcePath:nativePath}))).state,'opened');
 
@@ -1652,7 +1652,7 @@ test('exact independently accepted 24/7 alias may be written without allowing ot
  const id=request.body.job_id,output=JSON.stringify({...proposal,change:{path,blob_sha:blob,before,after}}),hash=digest(output),verdict='ACCEPT\nOnly the exact escaped explicit alias changed.',whash=digest(verdict);
  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=? WHERE id=?").run(output,hash,id);
  await (await prepareWalterReview(s.env,id,output,hash,wall)).run();
- const usage=db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'test','test','test',4,5,?,?,0)");usage.run(id,hash,wall,'exact-alias-mike');usage.run('wr-'+id,whash,wall,'exact-alias-walter');
+ const usage=db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'test','test','test',4,5,?,?,0)");usage.run(id,hash,wall,'exact-alias-mike');usage.run('wr-'+id,whash,wall,'exact-alias-walter');db.prepare("UPDATE hud_hosted_workforce_usage SET provider='groq' WHERE job_id=?").run('wr-'+id);
  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,error_code='walter_accepted' WHERE id=?").run(verdict,whash,'wr-'+id);
  const result=await githubPatchTick(s.env,wall,sent);assert.equal(result.state,'opened',JSON.stringify(result));
  assert.equal(db.prepare('SELECT human_review FROM hud_cloud_workforce_jobs WHERE id=?').get(id).human_review,'not_recorded');
@@ -1676,7 +1676,7 @@ test('explicit local-code change gets a real draft after independent receipts wi
  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=? WHERE id=?").run(output,hash,id);
  await (await prepareWalterReview(s.env,id,output,hash,wall)).run();
  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,error_code='walter_accepted' WHERE id=?").run(verdict,whash,'wr-'+id);
- const usage=db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'test','test','test',4,5,?,?,0)");usage.run(id,hash,wall,'code-mike');usage.run('wr-'+id,whash,wall,'code-walter');
+ const usage=db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'test','test','test',4,5,?,?,0)");usage.run(id,hash,wall,'code-mike');usage.run('wr-'+id,whash,wall,'code-walter');db.prepare("UPDATE hud_hosted_workforce_usage SET provider='groq' WHERE job_id=?").run('wr-'+id);
  const result=await githubPatchTick(s.env,wall,send);assert.equal(result.state,'opened',JSON.stringify(result));
  assert.equal(db.prepare('SELECT human_review FROM hud_cloud_workforce_jobs WHERE id=?').get(id).human_review,'not_recorded');
  assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_github_native_releases').get().n,0);
@@ -1731,7 +1731,7 @@ for(const mobile of [false,true])test((mobile?'explicit safe mobile visual':'exp
  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=? WHERE id=?").run(output,hash,id);
  await (await prepareWalterReview(s.env,id,output,hash,wall)).run();
  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,error_code='walter_accepted' WHERE id=?").run(verdict,whash,'wr-'+id);
- const usage=db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'test','test','test',4,5,?,?,0)");usage.run(id,hash,wall,'mike');usage.run('wr-'+id,whash,wall,'walter');
+ const usage=db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'test','test','test',4,5,?,?,0)");usage.run(id,hash,wall,'mike');usage.run('wr-'+id,whash,wall,'walter');db.prepare("UPDATE hud_hosted_workforce_usage SET provider='groq' WHERE job_id=?").run('wr-'+id);
  assert.equal((await githubPatchTick(s.env,wall,fixture)).state,'opened');
  const row=db.prepare('SELECT * FROM hud_github_patch_jobs WHERE job_id=?').get(id);
  let draftFlag=true,green=false,merged=false,tampered=false;const calls=[],finalSha='9'.repeat(40),finalTree='8'.repeat(40),headBlob='7'.repeat(40),protectedId=398705089;
@@ -2479,4 +2479,42 @@ test('a source patch with exact protected deployment proof releases its project 
  assert.equal(slots(),0,'independently observed exact protected release also settles');
  d.prepare('UPDATE hud_github_patch_jobs SET output_sha256=? WHERE job_id=?').run('8'.repeat(64),job);assert.equal(slots(),1,'wrong output digest denies settlement');
  assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_project_assignment_links WHERE project_id=?').get(id).n,1);
+});
+
+test('source patch review requires a different provider and a positive parent receipt',async()=>{
+ const {supervisorIndependentSql}=await import('../integrations/hud-cloud/supervisor-policy.mjs');
+ const s=setup(),id='gc-patch-src-'+'b'.repeat(40),hash='d'.repeat(64);
+ s.sqlite.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,output,output_sha256,human_review) VALUES(?,?,'Mike','patch','Real change','Public scope',?,'v2',?,'needs_review','patch',?,'not_recorded')").run(id,id,base,NOW,hash);
+ const check=s.sqlite.prepare("WITH j(id) AS (VALUES (?)), p(provider) AS (VALUES (?)) SELECT 1 FROM j,p WHERE "+supervisorIndependentSql('j.id','p.provider'));
+ assert.equal(check.get('wr-'+id,'groq'),undefined);
+ s.sqlite.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'bazaarlink','bazaarlink/qwen/qwen3.7-flash:free','qwen/qwen3.7-flash:free',4,5,?,?,0)").run(id,hash,NOW,'independent-parent');
+ assert.equal(check.get('wr-'+id,'bazaarlink'),undefined);
+ assert.ok(check.get('wr-'+id,'groq'));
+ assert.ok(check.get('gc-objective-'+'a'.repeat(40),'bazaarlink'));
+ s.sqlite.close();
+});
+
+test('already recorded same-provider patch review remains immutable and releases direct request for one corrected attempt',async()=>{
+ const {queueDirectHudRepair,reconcileDirectSourceAttempts,directHudRequestStatus}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const s=setup(),db=s.sqlite;enable(s);const nativePath='dashboard/command-center/native-v8-9/operator-workspace.css';
+ s.env.ROVOR_GITHUB_PATCH_PATHS=JSON.stringify([nativePath]);
+ const before='.rw .rw-app-status{font-size:11px;color:#fff}',after=before.replace('11px','13px'),sent=upstream(s,[],{source:before+'\n',sourcePath:nativePath});
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
+ const session='d'.repeat(64),picked=await queueDirectHudRepair(s.env,{confirm:'assign_public_hud_source_v1',text:'Improve tool status badge font readability.'},session,NOW,sent);
+ assert.equal(picked.status,202);const id=picked.body.job_id;assert.ok(id);
+ const output=JSON.stringify({...proposal,change:{path:nativePath,blob_sha:blob,before,after}}),hash=digest(output),verdict='ACCEPT\nThe font is readable.',whash=digest(verdict);
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=? WHERE id=?").run(output,hash,id);
+ await(await prepareWalterReview(s.env,id,output,hash,NOW)).run();
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,error_code='walter_accepted' WHERE id=?").run(verdict,whash,'wr-'+id);
+ const receipt=db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'bazaarlink','model','model',4,5,?,?,0)");
+ receipt.run(id,hash,NOW,'bad-provider-mike');receipt.run('wr-'+id,whash,NOW,'bad-provider-walter');
+ assert.equal((await queueGithubPatch(s.env,{job_id:id,output_sha256:hash},NOW)).status,409);
+ await reconcileDirectSourceAttempts(s.env,NOW+1);
+ const recovered=(await directHudRequestStatus(s.env,picked.body.request_id,session)).body;
+ assert.equal(recovered.state,'waiting');assert.equal(recovered.job_id,null);
+ assert.equal(db.prepare('SELECT reason FROM hud_direct_source_attempt_outcomes WHERE job_id=?').get(id).reason,'review_attempt_failed');
+ assert.equal(db.prepare('SELECT output_sha256 FROM hud_cloud_workforce_jobs WHERE id=?').get('wr-'+id).output_sha256,whash);
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_github_patch_jobs WHERE job_id=?').get(id).n,0);
+ db.close();
 });

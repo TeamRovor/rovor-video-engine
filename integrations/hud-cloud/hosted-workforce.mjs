@@ -377,7 +377,7 @@ async function chooseVerifiedJobRoute(db,id,routes,now){
    WHERE j.id=? AND j.output_sha256=u.output_sha256 AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0`).bind(job.task_id).first();
   if(PROVIDERS.has(parent?.provider))priorProvider=parent.provider;
  }
- if(job?.employee==='Walter'&&job.id.startsWith('wr-')&&(await db.prepare('SELECT 1 WHERE '+supervisorReviewJobSql('?')).bind(id).first()||await db.prepare('SELECT 1 FROM hud_repo_worktrees WHERE job_id=?').bind(job.task_id).first())){
+ if(job?.employee==='Walter'&&job.id.startsWith('wr-')&&(job.id.startsWith('wr-gc-patch-src-')||await db.prepare('SELECT 1 WHERE '+supervisorReviewJobSql('?')).bind(id).first()||await db.prepare('SELECT 1 FROM hud_repo_worktrees WHERE job_id=?').bind(job.task_id).first())){
   if(!priorProvider)return null;
   routes=routes.filter(r=>r.provider!==priorProvider);if(!routes.length)return null;
  }

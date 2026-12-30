@@ -1001,13 +1001,13 @@ export async function reconcileDirectSourceAttempts(env,now){
  if(!ready(env)||!await gate(db))return;
  const rows=await db.prepare(`SELECT a.id AS request_id,a.job_id,j.state,j.error_code,j.output,j.output_sha256,j.source_commit,j.human_review,
   w.id AS reviewer_id,w.state AS reviewer_state,w.output AS reviewer_output,w.output_sha256 AS reviewer_hash,w.error_code AS reviewer_error,
-  u.tokens_input AS mi,u.tokens_output AS mo,v.tokens_input AS wi,v.tokens_output AS wo
+  u.tokens_input AS mi,u.tokens_output AS mo,v.tokens_input AS wi,v.tokens_output AS wo,u.provider AS mike_provider,v.provider AS review_provider
   FROM hud_direct_source_requests a JOIN hud_cloud_workforce_jobs j ON j.id=a.job_id
   LEFT JOIN hud_cloud_workforce_jobs w ON w.id='wr-'||j.id AND w.revision=j.output_sha256
   LEFT JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.cost_usd=0
   LEFT JOIN hud_hosted_workforce_usage v ON v.job_id=w.id AND v.output_sha256=w.output_sha256 AND v.cost_usd=0
   WHERE a.state='queued' AND a.target<>'multi_worktree_v1' AND a.target NOT LIKE 'website_root:%' AND j.id NOT LIKE 'gc-native-src-%' AND a.expires_at>? AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series z WHERE z.id=1 AND z.active=1 AND z.approved_at=a.series_approved_at AND z.expires_at>?) AND j.state IN ('failed','needs_review') AND j.human_review='not_recorded'
-  AND (j.state='failed' OR w.id IS NULL OR w.state='failed' OR (w.state='needs_review' AND w.error_code='walter_escalated'))
+  AND (j.state='failed' OR w.id IS NULL OR w.state='failed' OR (w.state='needs_review' AND (w.error_code='walter_escalated' OR (w.error_code='walter_accepted' AND u.provider=v.provider))))
   AND NOT EXISTS(SELECT 1 FROM hud_direct_source_attempt_outcomes o WHERE o.job_id=j.id)
   AND NOT EXISTS(SELECT 1 FROM hud_github_patch_jobs p WHERE p.job_id=j.id)
   AND NOT EXISTS(SELECT 1 FROM hud_github_patch_applied_sources p WHERE p.job_id=j.id)
@@ -1037,7 +1037,7 @@ export async function reconcileDirectSourceAttempts(env,now){
     const review=await prepareWalterReview(env,j.job_id,j.output,j.output_sha256,now);
     if(review){await review.run();continue;}
     reason='source_review_preflight_failed';
-   }else if(!reason&&j.reviewer_state==='failed')reason='review_attempt_failed';
+   }else if(!reason&&(j.reviewer_state==='failed'||j.reviewer_state==='needs_review'&&j.reviewer_error==='walter_accepted'&&j.mike_provider&&j.mike_provider===j.review_provider&&j.wi>0&&j.wo>0))reason='review_attempt_failed';
    else if(!reason&&j.reviewer_state==='needs_review'&&j.reviewer_error==='walter_escalated'&&j.wi>0&&j.wo>0&&
      typeof j.reviewer_output==='string'&&DIGEST.test(j.reviewer_hash||'')&&await digest(j.reviewer_output)===j.reviewer_hash&&walterVerdict(j.reviewer_output)==='walter_escalated')reason='independent_review_escalated';
   }
@@ -2066,7 +2066,7 @@ async function acceptedDirectCodeDraft(env,job,now){
   JOIN hud_github_patch_task_sources s ON s.job_id=j.id AND s.base_commit=j.source_commit AND s.path=?
   JOIN hud_cloud_workforce_jobs w ON w.id='wr-'||j.id AND w.task_id=j.id AND w.revision=j.output_sha256
   JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.cost_usd=0
-  JOIN hud_hosted_workforce_usage v ON v.job_id=w.id AND v.output_sha256=w.output_sha256 AND v.cost_usd=0
+  JOIN hud_hosted_workforce_usage v ON v.job_id=w.id AND v.output_sha256=w.output_sha256 AND v.cost_usd=0 AND v.provider<>u.provider
   WHERE a.state='queued' AND a.expires_at>? AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series z WHERE z.id=1 AND z.active=1 AND z.approved_at=a.series_approved_at AND z.expires_at>?) AND j.id=? AND j.output_sha256=? AND j.employee='Mike' AND w.employee='Walter'
   AND w.state='needs_review' AND w.error_code='walter_accepted' AND w.human_review!='failed'
   AND u.tokens_input>0 AND u.tokens_output>0 AND v.tokens_input>0 AND v.tokens_output>0`).bind(c.path,now,now,job.id,job.output_sha256).first();
@@ -2103,7 +2103,7 @@ async function acceptedCuratedCss(env,job){
  JOIN hud_cloud_workforce_jobs w ON w.task_id=j.id AND w.id='wr-'||j.id AND w.revision=j.output_sha256
  JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.cost_usd=0
  JOIN hud_hosted_workforce_usage v ON v.job_id=w.id AND v.output_sha256=w.output_sha256 AND v.cost_usd=0
- WHERE j.id=? AND j.output_sha256=? AND j.employee='Mike' AND w.employee='Walter'
+ WHERE j.id=? AND j.output_sha256=? AND (NOT EXISTS(SELECT 1 FROM hud_direct_source_requests a WHERE a.job_id=j.id) OR v.provider<>u.provider) AND j.employee='Mike' AND w.employee='Walter'
  AND u.tokens_input>0 AND u.tokens_output>0 AND v.tokens_input>0 AND v.tokens_output>0
  AND w.state='needs_review' AND w.error_code='walter_accepted' AND w.human_review!='failed'`).bind(c.path,job.id,job.output_sha256).first();
  if(!row||walterVerdict(row.output)!=='walter_accepted'||await digest(row.output)!==row.output_sha256)return false;
