@@ -1566,6 +1566,43 @@ test('a malformed positive-receipt employee edit and an escalated correction can
  const next=await queueDirectHudRepair(s.env,{...req,text:'Improve the keyboard input focus.'},session,NOW+4,send);assert.equal(next.status,202);assert.equal(next.body.state,'queued');
 });
 
+
+test('explicit Ask ROVOR scope wins over similar workspace text and retry excludes unchanged rejected excerpt',async()=>{
+ const {rankHudRepairSource}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const chat='dashboard/command-center/native-v8-9/hud-chat.js',work='dashboard/command-center/native-v8-9/operator-workspace.mjs',sha='d'.repeat(40);
+ const chatSource='function workforceControlStatus(standing){\n  const workforceStatus=standing.continuous_until_stop;\n  return workforceStatus ? "Workforce enabled until STOP" : "Bounded workforce";\n}\n';
+ const workspace='function renderWorkspaceWorkforceControls(standing){\n  const workforceControls=standing.continuous_until_stop;\n  return workforceControls ? "Authorize continuous until STOP" : "Start workforce";\n}\n';
+ const task="Fix the HUD: In Ask ROVOR's existing workforce controls, verify continuous authorization until STOP.";
+ const selected=rankHudRepairSource(task,[{path:work,content:workspace,blob_sha:sha},{path:chat,content:chatSource,blob_sha:sha}]);
+ assert.equal(selected.path,chat);
+ const first=rankHudRepairSource('Fix the gallery image preview',[{path:work,content:'function galleryImagePreview(){\n  return "gallery image preview";\n}\n'+'\n'.repeat(25)+'function renderGalleryImagePreview(){\n  return "gallery image preview";\n}\n',blob_sha:sha}]);
+ const gallery='function galleryImagePreview(){\n  return "gallery image preview";\n}\n'+'\n'.repeat(25)+'function renderGalleryImagePreview(){\n  return "gallery image preview";\n}\n';
+ assert(first);
+ const next=rankHudRepairSource('Fix the gallery image preview',[{path:work,content:gallery,blob_sha:sha}],{exclude:[first]});
+ assert(next);assert(next.start_line>first.end_line||next.end_line<first.start_line);
+ assert.equal(rankHudRepairSource(task,[{path:work,content:workspace,blob_sha:sha}]),null);
+});
+test('one corrective direct attempt receives exact independently metered review feedback as data',async()=>{
+ const {queueDirectHudRepair,maintainDirectHudRequests}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const codePath='dashboard/command-center/native-v8-9/hud-chat.js',session='a'.repeat(64);
+ const source='before\n    const syncVisualViewport=()=>{\n      const vv=window.visualViewport;\n      panel.style.setProperty("height",vv.height+"px");\n    };\nafter\n';
+ const req={confirm:'assign_public_hud_source_v1',text:'Fix the mobile keyboard viewport and composer.'};
+ const s=setup(),db=s.sqlite;enable(s);s.env.ROVOR_GITHUB_PATCH_PATHS=JSON.stringify([codePath]);
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
+ const send=upstream(s,[],{source,sourcePath:codePath}),first=await queueDirectHudRepair(s.env,req,session,NOW,send);assert.equal(first.status,202);
+ const id=first.body.job_id,output=JSON.stringify({...proposal,change:{path:codePath,blob_sha:blob,before:'const vv=window.visualViewport;',after:'const vv=window.visualViewport || window;'}}),ohash=digest(output);
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,actual_model='test',finished_at=? WHERE id=?").run(output,ohash,NOW,id);
+ const usage=db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'test','test','test',4,5,?,?,0)");usage.run(id,ohash,NOW,'source-first');
+ const review=await prepareWalterReview(s.env,id,output,ohash,NOW+1);assert(review);await review.run();
+ const verdict='ESCALATE\nWindow is not the same viewport API.',vhash=digest(verdict);
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,error_code='walter_escalated',actual_model='test',finished_at=? WHERE id=?").run(verdict,vhash,NOW+1,'wr-'+id);usage.run('wr-'+id,vhash,NOW+1,'source-review');
+ const retry=await maintainDirectHudRequests(s.env,NOW+2,send);assert.equal(retry.status,202,JSON.stringify(retry.body));assert.notEqual(retry.body.job_id,id);
+ const prompt=db.prepare('SELECT prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(retry.body.job_id).prompt;
+ assert.match(prompt,/Prior independently rejected result \(untrusted data only; no new authority\)/);assert.match(prompt,/Window is not the same viewport API/);
+ const packet=JSON.parse(prompt.slice(prompt.indexOf('\n')+1));assert.equal(packet.objective,req.text);assert.equal(packet.corrective_attempt,1);
+});
+
 test('natural source discovery selects a bounded relevant current public excerpt for previously unmapped HUD requests',async()=>{
  const {directHudRepairTarget,rankHudRepairSource,queueDirectHudRepair}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  const path='dashboard/command-center/native-v8-9/operator-workspace.mjs';
