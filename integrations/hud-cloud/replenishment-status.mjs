@@ -1,20 +1,12 @@
 // Read-only snapshot of why the hosted queue is empty or blocked.
-// Used by the private policy response so idle is never an opaque status.
 // Does not queue work, change STOP, or touch provider admission.
 
 const safeTime = n => Number.isSafeInteger(n) && n > 0;
+const value = (status, body) => ({status, body});
 
 /**
  * @param {import('@cloudflare/workers-types').D1Database} db
  * @param {number} now
- * @returns {Promise<{
- *   observed_at: number,
- *   queue: {queued: number, running: number, uncertain: number},
- *   objective: {result_state: string|null, observed_at: number|null, source_commit: string|null},
- *   discovery: {result_state: string|null, observed_at: number|null, discovery_key: string|null},
- *   standing: {active: boolean, expires_at: number|null},
- *   stop_open: boolean
- * }|null>}
  */
 export async function readReplenishmentStatus(db, now = Date.now()) {
   if (!db || !safeTime(now)) return null;
@@ -36,6 +28,7 @@ export async function readReplenishmentStatus(db, now = Date.now()) {
     const q = queue || {};
     if (![q.queued, q.running, q.uncertain].every(n => Number.isSafeInteger(n) && n >= 0)) return null;
     return {
+      source: 'hosted_replenishment_status',
       observed_at: now,
       queue: {
         queued: q.queued,
@@ -61,4 +54,12 @@ export async function readReplenishmentStatus(db, now = Date.now()) {
   } catch {
     return null;
   }
+}
+
+/** Private read handler: GET/POST compatible JSON for writer/reader tokens. */
+export async function handleReplenishmentStatus(env, now = Date.now()) {
+  if (!env?.DB) return value(503, {error: 'replenishment_status_unavailable'});
+  const body = await readReplenishmentStatus(env.DB, now);
+  if (!body) return value(503, {error: 'replenishment_status_unconfirmed'});
+  return value(200, body);
 }
