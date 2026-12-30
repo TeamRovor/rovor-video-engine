@@ -2060,3 +2060,27 @@ test('static artifact routing learns from exact comparable failure and recovery 
  assert.equal(d.prepare('SELECT state,error_code FROM hud_cloud_workforce_jobs WHERE id=?').get(timeoutJob).error_code,'walter_closed_unknown_result','original outcome remains immutable');
 
 });
+
+
+test('only a less-used exact Groq sibling with accepted public file evidence may share already independent campaign reviews',async()=>{
+ const {preferPublicReviewSibling}=await import('../integrations/hud-cloud/hosted-workforce.mjs');
+ const qwen={...rule,route:'groq/qwen/qwen3.8-27b',actual_model:'qwen/qwen3.8-27b'};
+ const large={...rule,route:'groq/openai/gpt-oss-120b',actual_model:'openai/gpt-oss-120b'};
+ const job={id:'wr-gc-native-python-6f41e9c4a503826e0b2a8d9c02000000',employee:'Walter'};
+ const counts=new Map([[rule.route,110],[qwen.route,16],[large.route,2]]);
+ let calls=[],scope=true,accepted=true;
+ const db={prepare(sql){return{bind(...args){calls.push({sql,args});return this;},async first(){const last=calls.at(-1);return (last.args.length===1?scope:accepted&&last.args[0]===qwen.route)?{ok:1}:null;}};}};
+ const pick=(j=job,rs=[rule,qwen,large],prior='cloudflare-ai',load=counts,bad=new Set())=>preferPublicReviewSibling(db,j,rs,rule,prior,load,bad,NOW);
+ assert.equal(await pick(),qwen,'the cheaper-load 120B has no accepted producer proof; Qwen does');
+ assert.deepEqual(calls.at(-1).args,[qwen.route,'groq',qwen.actual_model,rule.connection_id,NOW-86400000,NOW]);
+ assert.match(calls.at(-1).sql,/w\.error_code='walter_accepted'/);
+ assert.match(calls.at(-1).sql,/u\.cost_usd=0/);
+ assert.match(calls.at(-1).sql,/u\.provider<>sr\.parent_provider/);
+ calls=[];assert.equal(await pick(job,[rule,qwen],'groq'),rule);assert.equal(calls.length,0,'never use the producer provider to market as independent review');
+ assert.equal(await pick({...job,id:'wr-private-job'}),rule);assert.equal(calls.length,0);
+ assert.equal(await pick(job,[rule,{...qwen,connection_id:'other'}]),rule);assert.equal(calls.length,0);
+ assert.equal(await pick(job,[rule,qwen],'cloudflare-ai',new Map([[rule.route,20],[qwen.route,16]])),rule);assert.equal(calls.length,0);
+ assert.equal(await pick(job,[rule,qwen],'cloudflare-ai',counts,new Set([qwen.route])),rule);assert.equal(calls.length,0);
+ scope=false;assert.equal(await pick(),rule);scope=true;accepted=false;assert.equal(await pick(),rule);
+ assert.equal(await preferPublicReviewSibling({prepare(){throw Error('unavailable');}},job,[rule,qwen],rule,'cloudflare-ai',counts,new Set(),NOW),rule);
+});

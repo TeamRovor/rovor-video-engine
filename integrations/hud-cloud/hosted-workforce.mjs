@@ -392,6 +392,35 @@ export async function preferStaticNativePythonRoute(db,job,routes,now){
   return eligible.reduce((older,r)=>recent(r).at<recent(older).at?r:older);
  }catch{return eligible[0];}
 }
+// Keep native repo/tools and all independent review validation unchanged.
+// A lightly used exact Groq sibling can earn a *real* public campaign
+// review from its own previously accepted campaign file, rather than
+// spending nearly all of the separate model allowances on GPT-OSS 20B.
+export async function preferPublicReviewSibling(db,job,routes,selected,priorProvider,counts,recentInvalid,now){
+ if(selected?.route!=='groq/openai/gpt-oss-20b'||selected.provider!=='groq'||!priorProvider||priorProvider==='groq'||
+  job?.employee!=='Walter'||!publicCampaignReviewId(job.id)||!(counts instanceof Map)||!n(now))return selected;
+ const alternatives=routes.filter(r=>GROQ_EXTRA_ROUTES.includes(r.route)&&r.provider==='groq'&&r.connection_id===selected.connection_id&&
+  r.route==='groq/'+r.actual_model&&!(recentInvalid instanceof Set&&recentInvalid.has(r.route))&&
+  (counts.get(selected.route)??0)-(counts.get(r.route)??0)>=8).sort((a,b)=>(counts.get(a.route)??0)-(counts.get(b.route)??0));
+ if(!alternatives.length)return selected;
+ try{
+  if(!await db.prepare('SELECT 1 WHERE '+publicCampaignReviewScopeSql('?')).bind(job.id).first())return selected;
+  for(const r of alternatives){
+   const accepted=await db.prepare(`SELECT 1 FROM hud_hosted_workforce_usage u
+    JOIN hud_cloud_workforce_jobs p ON p.id=u.job_id AND p.output_sha256=u.output_sha256 AND p.actual_model=u.actual_model AND p.finished_at=u.recorded_at
+    JOIN hud_hosted_workforce_claims c ON c.job_id=p.id AND c.route=u.requested_model AND c.provider=u.provider AND c.actual_model=u.actual_model AND c.authorized_at BETWEEN 1 AND u.recorded_at
+    JOIN hud_supervisor_reviews sr ON sr.parent_job_id=p.id AND sr.parent_output_sha256=p.output_sha256 AND sr.parent_provider=u.provider
+    JOIN hud_cloud_workforce_jobs w ON w.id=sr.reviewer_id AND w.error_code='walter_accepted'
+    WHERE u.requested_model=? AND u.provider=? AND u.actual_model=? AND c.connection_id=?
+     AND u.recorded_at BETWEEN ? AND ? AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0
+     AND p.state='needs_review' AND p.human_review<>'failed' AND ${publicCampaignReviewScopeSql('sr.reviewer_id')}
+     AND ${supervisorReviewProofSql('sr')} AND NOT ${supervisorRequiresCorrectionSql('sr','w')} LIMIT 1`)
+    .bind(r.route,r.provider,r.actual_model,r.connection_id,now-DAY,now).first();
+   if(accepted)return r;
+  }
+ }catch{/* Retain the already eligible reviewer if any history is unavailable. */}
+ return selected;
+}
 async function chooseVerifiedJobRoute(db,id,routes,now){
  const job=await db.prepare('SELECT id,employee,kind,task_id,prompt FROM hud_cloud_workforce_jobs WHERE id=?').bind(id).first();
  if(isStaticNativePythonJob(job))return preferStaticNativePythonRoute(db,job,routes,now);
@@ -415,7 +444,8 @@ async function chooseVerifiedJobRoute(db,id,routes,now){
  }
  const ordinary=job?.kind!=='code_review'&&job?.employee!=='Mike'&&!(job?.employee==='Walter'&&id.startsWith('wr-'));
  const [dispatches,invalidText]=routes.length>1?await Promise.all([hostedProviderDispatches(db,now,true),ordinary?recentInvalidTextReceiptRoutes(db,now):null]):[null,null];
- return chooseHostedTaskRoute(job,routes,priorProvider,evidence?.proven,evidence?.recentInvalid,dispatches,invalidText);
+ const selected=chooseHostedTaskRoute(job,routes,priorProvider,evidence?.proven,evidence?.recentInvalid,dispatches,invalidText);
+ return preferPublicReviewSibling(db,job,routes,selected,priorProvider,dispatches,evidence?.recentInvalid,now);
 }
 async function availableRoutes(db,env,proofs,now,jobId=null){
  // Read independent current evidence together; every actual claim and
