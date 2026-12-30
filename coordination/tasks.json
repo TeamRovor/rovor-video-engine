@@ -9715,7 +9715,7 @@
       "id": "ask-rovor-reading-stability-20261230",
       "title": "Keep Ask ROVOR reading position stable during typing, keyboard and resize",
       "priority": 1,
-      "status": "active",
+      "status": "done",
       "owner": "Amar / Codex Ask interaction stability 20261230",
       "branch": "fix/ask-reading-stability-20261230",
       "scopes": [
@@ -9723,9 +9723,9 @@
         "tests/test_ask_rovor_viewport_stability.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2026-12-30T07:25:18.429Z",
-      "next_update": "After the protected exact main VPS release including PR #1279; then physical iPhone Safari acceptance.",
-      "next_action": "PR #1279 merged on ef300d91eb4d83cb966ce185cec229423c8b2b24. Preserve the tested behavior and verify the latest protected main release includes this commit; Safari hardware keyboard, home-screen mode and owner visual approval are still unverified. CSS detail pass PR #1280 is independent.",
+      "updated_at": "2026-12-30T18:48:13.260Z",
+      "next_update": "Owner-reported physical iPhone Safari/home-screen acceptance or further observed regression.",
+      "next_action": "Implemented and deployed: PR #1279 merged; its exact viewport blob is present in verified VPS release 2a1a564a4bc1ffcfc71a45b111eed61275264adb. Phone/tablet/desktop Chromium safety suite passed. Physical iPhone Safari, hardware keyboard/accessory bar and owner visual acceptance remain unverified. No paid inference, STOP or auth change.",
       "acceptance": "Phone and desktop composer reflow keeps a latest-following user at the latest message, preserves an older reading position, and avoids jumping the welcome content back to the top for each keystroke; no auth, STOP, model or duplicate composer changes.",
       "links": [
         "https://github.com/TeamRovor/rovor-video-engine/pull/1279",
@@ -9745,6 +9745,13 @@
           "check": "Private HUD safety-tests; interactive phone/tablet/desktop Chromium viewports",
           "result": "passed",
           "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52702165066"
+        },
+        {
+          "commit": "2a1a564a4bc1ffcfc71a45b111eed61275264adb",
+          "platform": "Existing production VPS / private employee domain",
+          "check": "Exact protected release readback; exact viewport blob present",
+          "result": "passed, release complete at 2026-12-30T14:31:28Z; physical Safari not verified",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52769965077"
         }
       ]
     },
