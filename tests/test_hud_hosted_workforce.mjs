@@ -1634,7 +1634,7 @@ test('Walter corrects the exact escalated public client intake once, then obtain
 });
 
 
-test('Walter continues Client Delivery from verified unused native evidence without owner job prompts or oversized metadata',async()=>{
+test('Walter continues Client Delivery from verified unused native evidence despite an independent blocked canonical artifact',async()=>{
  const {NATIVE_PYTHON_FORMAT,PYTHON_SANDBOX_FORMAT,PYTHON_IMAGE}=await import('../integrations/hud-cloud/native-python-tools.mjs');
  const {claimNativePython,finishNativePython}=await import('../integrations/hud-cloud/native-python.mjs');
  const {maintainSupervisorReviews}=await import('../integrations/hud-cloud/supervisor.mjs');
@@ -1645,7 +1645,17 @@ test('Walter continues Client Delivery from verified unused native evidence with
  d.prepare("INSERT INTO hud_project_revisions(id,revision,request_id,title,objective,next_action,priority,stage,milestones,updated_at) VALUES(?,3,?,'Client Delivery Operations','PRIVATE CUSTOMER OBJECTIVE','PRIVATE NEXT','high','active',?,?)").run(client,client,JSON.stringify([{title:'PRIVATE MILESTONE',done:false}]),NOW);
  d.prepare('INSERT INTO hud_native_python_contact VALUES(1,?)').run(NOW);d.prepare('INSERT INTO hud_hosted_chat_presence VALUES(1,0,?,?)').run(NOW,JSON.stringify([rule.route,rule2.route]));
  const packet={...f.packet,id:'client-accepted-native-qc',title:'Create an editable video export quality-control worksheet',cloud_inference:{...f.packet.cloud_inference,employee:'Gus',prompt:'Create the reusable video export CSV checks. Leave actual observations unknown.'}};
- const tasks={tasks:[packet]},routing={tasks:{[packet.id]:{lane:'delivery',requires:[],objective:'deliver-promised-work',project:'client_delivery',artifact_type:'csv'}}},send=async url=>Response.json(url.endsWith('/tasks.json')?tasks:routing);
+ // The Business project's eleven unresolved links reserve its last file slot
+ // for the owner. Its separately approved canonical artifact remains valid
+ // but cannot run; the Client Delivery continuation must still be considered.
+ for(let i=0;i<11;i++){
+  const id='independent-business-capacity-'+i;
+  d.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,output) VALUES(?,?, 'Gus','plan',?,'Public safe work',?,'v2',?,'needs_review','unreviewed result')").run(id,id,'Business pending review '+i,objectiveCommit,NOW);
+  d.prepare('INSERT INTO hud_project_assignment_links VALUES(?,?,?)').run(objectiveProject,id,NOW);
+ }
+ const blocked={...f.packet,id:'business-artifact-reserved-owner-slot',priority:2,title:'Business intake worksheet',cloud_inference:{...f.packet.cloud_inference,employee:'Gus',prompt:'Create a reusable public business website intake CSV worksheet.'}};
+ const tasks={tasks:[packet,blocked]},routing={tasks:{[packet.id]:{lane:'delivery',requires:[],objective:'deliver-promised-work',project:'client_delivery',artifact_type:'csv'},[blocked.id]:{lane:'sales',requires:[],objective:'win-qualified-clients',artifact_type:'csv'}}},send=async url=>Response.json(url.endsWith('/tasks.json')?tasks:routing);
+ assert.equal((await objectiveCandidates(tasks,routing,objectiveCommit,NOW-1000,NOW)).length,2,'both canonical artifacts are valid');
  assert.equal(nextOperationalGap(client,['Quote workbook','Video export quality-control worksheet']).title,'Client change-control register');
  assert.equal(nextOperationalGap(client,['Client change-control register']).title,'Client asset release evidence register');
  assert.equal(nextOperationalGap(client,['Client change-control register','Client asset release evidence register']),null);
@@ -1668,6 +1678,7 @@ test('Walter continues Client Delivery from verified unused native evidence with
  assert.equal(row.anchor_job_id,source.id);assert.equal(j.employee,'Walter');assert.match(j.prompt,/Client change-control register/);assert.match(j.prompt,/change_request/);assert(!j.prompt.includes('PRIVATE CUSTOMER'));assert(!j.prompt.includes('PRIVATE LONG PROMPT'));assert(j.prompt.length<1200);
  assert.equal((await maintainObjectiveWork(f.env,NOW+11,24,send)).state,'queue_busy');
  assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_walter_continuations').get().n,1,'next work remains durable and cannot duplicate');
+ assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE task_id=?').get(blocked.id).n,0,'do not bypass reserved file capacity');
 });
 
 
