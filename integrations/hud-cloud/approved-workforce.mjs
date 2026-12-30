@@ -1,3 +1,4 @@
+import {CLOD_PROVIDER,clodPublicJobSql} from './hosted-clod-free.mjs';
 import {CONTINUOUS_SERIES_UNTIL} from './standing-workforce-policy.mjs';
 import {recoveredServiceReviewJobSql} from './recovered-service-review-policy.mjs';
 import {PUBLIC_INTAKE_CORRECTION,supervisorAdmissionSql,supervisorDispatchSql,supervisorIndependentSql,supervisorReviewJobSql,supervisorCorrectionJobSql,supervisorManagedSql,supervisorDecisionSql} from './supervisor-policy.mjs';
@@ -68,7 +69,7 @@ const REPO='https://github.com/TeamRovor/rovor-video-engine';
 const json=(value,status=200)=>Response.json(value,{status,headers:{'Cache-Control':'no-store'}});
 const validId=id=>typeof id==='string'&&/^[a-z0-9][a-z0-9-]{0,149}$/.test(id);
 const verifiedCount=value=>typeof value==='string'&&/^(0|[1-9][0-9]{0,15})$/.test(value)&&Number.isSafeInteger(Number(value))?Number(value):null;
-const ATTEMPT_PROVIDERS=new Set(['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface','bazaarlink','kilo']);
+const ATTEMPT_PROVIDERS=new Set(['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface','bazaarlink','kilo','requesty','clodfree']);
 // This is the authorized claim, NOT a provider completion receipt. Never
 // expose lease digests, connection IDs, credentials or extra private data.
 function projectAuthorizedAttempt(row,now){
@@ -925,6 +926,7 @@ export async function selectPreflightJob(db,plan,now,checkFreshness,daily=MAX_DA
     AND ${routeJSON!==null&&priorityDaily-daily===24?attemptCount(hostedPriorityJobSql('j.id')):`((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))`}<${budgetLimit}`;
  const routeFilter=` AND EXISTS(SELECT 1 FROM json_each(?) AS candidate_route
     WHERE (NOT ${requiresNative} OR json_extract(candidate_route.value,'$.route')='groq/openai/gpt-oss-20b' OR (${nativeStaticJobSql('j')} AND ${nativeStaticAlternativeRouteSql("json_extract(candidate_route.value,'$.route')",nativeBazaarJobSql("j"))}))
+    AND (json_extract(candidate_route.value,'$.provider')<>'${CLOD_PROVIDER}' OR ${clodPublicJobSql('j.id')})
     AND ${websiteQualityIndependentSql('j.id',"json_extract(candidate_route.value,'$.provider')")}
     AND ${supervisorIndependentSql('j.id',"json_extract(candidate_route.value,'$.provider')")}
     AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_rejections r

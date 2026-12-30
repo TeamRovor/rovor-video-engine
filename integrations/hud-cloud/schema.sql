@@ -587,9 +587,13 @@ CREATE TABLE IF NOT EXISTS hud_hosted_requesty_binding (
 CREATE TABLE IF NOT EXISTS hud_hosted_requesty_pause (
  provider TEXT PRIMARY KEY CHECK(provider='requesty'), paused_at INTEGER NOT NULL CHECK(paused_at>0)
 );
+CREATE TABLE IF NOT EXISTS hud_hosted_clod_readiness(id INTEGER PRIMARY KEY CHECK(id=1),connection_id TEXT NOT NULL,marker TEXT NOT NULL CHECK(length(marker)=64),observed_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS hud_hosted_clod_pause (provider TEXT PRIMARY KEY CHECK(provider='clodfree'), paused_at INTEGER NOT NULL CHECK(paused_at>0));
+DROP VIEW IF EXISTS hud_hosted_provider_pause_state;
 CREATE VIEW IF NOT EXISTS hud_hosted_provider_pause_state AS
  SELECT provider,paused_at FROM hud_hosted_provider_pauses
- UNION ALL SELECT provider,paused_at FROM hud_hosted_bazaarlink_pause;
+ UNION ALL SELECT provider,paused_at FROM hud_hosted_bazaarlink_pause
+ UNION ALL SELECT provider,paused_at FROM hud_hosted_clod_pause;
 
 -- Private Railway claims use the canonical employee job ID, and never reset it.
 CREATE TABLE IF NOT EXISTS hud_hosted_workforce_claims (
