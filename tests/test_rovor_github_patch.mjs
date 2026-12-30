@@ -855,7 +855,8 @@ test('autonomous native HUD work advances from a current exact issue through Wal
  const queued=await maintainNativeDraft(s.env,NOW,send);
  assert.equal(queued.status,202);
  const id=queued.body.job_id,db=s.sqlite;
- const job=db.prepare('SELECT prompt,title,state FROM hud_cloud_workforce_jobs WHERE id=?').get(id);
+ const job=db.prepare('SELECT prompt,title,state,employee FROM hud_cloud_workforce_jobs WHERE id=?').get(id);
+ assert.equal(job.employee,'Jane');
  const packet=JSON.parse(job.prompt.slice(job.prompt.indexOf('\n')+1));
  assert.equal(packet.source_excerpt,before);assert.equal(packet.autonomous_native,true);
  assert.equal(job.state,'queued');assert.equal(job.title,candidate.label);
@@ -868,9 +869,11 @@ test('autonomous native HUD work advances from a current exact issue through Wal
  assert.equal((await (await prepareWalterReview(s.env,id,output,hash,NOW)).run()).meta.changes,1);
  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,error_code='walter_accepted' WHERE id=?").run(verdict,whash,'wr-'+id);
  const usage=db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'test','test','test',4,5,?,?,0)");
- usage.run(id,hash,NOW,'native-standing-mike');
+ usage.run(id,hash,NOW,'native-standing-jane');
  assert.equal((await queueGithubPatch(s.env,{job_id:id,output_sha256:hash},NOW)).status,409);
  usage.run('wr-'+id,whash,NOW,'native-standing-walter');
+ assert.equal((await queueGithubPatch(s.env,{job_id:id,output_sha256:hash},NOW)).status,409,'same-provider review cannot approve Jane’s edit');
+ db.prepare("UPDATE hud_hosted_workforce_usage SET provider='groq' WHERE job_id=?").run('wr-'+id);
  assert.equal((await maintainNativeDraft(s.env,NOW+2,send)).status,202);
  assert.equal((await githubPatchTick(s.env,NOW+3,send)).state,'opened');
  assert.equal(calls.filter(c=>c.method==='POST'&&c.url.endsWith('/pulls')).length,1);
@@ -1006,7 +1009,7 @@ for(const variant of ['verified_prewrite','write_event','other_failure','four_pr
  await (await prepareWalterReview(s.env,id,output,hash,NOW)).run();
  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,error_code='walter_accepted' WHERE id=?").run(verdict,whash,'wr-'+id);
  const usage=db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'test','test','test',4,5,?,?,0)");
- usage.run(id,hash,NOW,'budget-mike');usage.run('wr-'+id,whash,NOW,'budget-walter');
+ usage.run(id,hash,NOW,'budget-jane');usage.run('wr-'+id,whash,NOW,'budget-walter');db.prepare("UPDATE hud_hosted_workforce_usage SET provider='groq' WHERE job_id=?").run('wr-'+id);
  assert.equal((await maintainNativeDraft(s.env,NOW,upstream(s,[],{source,sourcePath:nativePath}))).status,202);
  const prior=db.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,output,output_sha256)
  VALUES(?,?,'Mike','code_review','Prior native result','{"autonomous_native":true}',?,'v2',?,'needs_review',?,?)`);
@@ -1041,7 +1044,7 @@ for(const variant of ['valid','unrelated_byte','not_deployed','wrong_protected_r
   db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,finished_at=? WHERE id=?").run(output,hash,NOW,id);
   await (await prepareWalterReview(s.env,id,output,hash,NOW)).run();
   db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,error_code='walter_accepted',finished_at=? WHERE id=?").run(verdict,whash,NOW,'wr-'+id);
-  usage.run(id,hash,NOW,id+'-mike');usage.run('wr-'+id,whash,NOW,id+'-walter');return hash;
+  usage.run(id,hash,NOW,id+'-jane');usage.run('wr-'+id,whash,NOW,id+'-walter');db.prepare("UPDATE hud_hosted_workforce_usage SET provider='groq' WHERE job_id=?").run('wr-'+id);return hash;
  }
  const priorHash=await finish(prior,first,a.after);
  // Two exact independent results were already approved against the old
