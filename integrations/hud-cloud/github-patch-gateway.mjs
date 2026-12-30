@@ -1532,7 +1532,13 @@ const STANDING_PRODUCT_RULES=Object.freeze([
  // safe counts and can now record higher work volume.
  {id:'standing-product-high-provider-utilization-visibility-v1',path:'dashboard/command-center/native-v8-9/mission-atlas.mjs',
   find:"if(Object.hasOwn(r||{},'dispatch_count_24h')&&(!validCount(dispatchCount)||dispatchCount>1000))return null;",
-  objective:'Keep provider utilization visible when daily authorized attempts exceed 1000. Remove only ||dispatchCount>1000 from the existing dispatch_count_24h validation; preserve validCount (safe nonnegative bounded integer), all other admission validation and displayed count.'}
+  objective:'Keep provider utilization visible when daily authorized attempts exceed 1000. Remove only ||dispatchCount>1000 from the existing dispatch_count_24h validation; preserve validCount (safe nonnegative bounded integer), all other admission validation and displayed count.'},
+ // The actual embedded Projects view reported unavailable during a slow
+ // private read; a valid subsequent read returned all three saved projects.
+ // The existing catch discards even prior validated rows on a refresh error.
+ {id:'standing-product-project-list-transient-recovery-v1',path:'dashboard/command-center/native-v8-9/operator-workspace.mjs',
+  find:"}catch{if(projectListController===ctl&&!destroyed){projectStatus.textContent='Private project library unavailable.';projectRows.replaceChildren();}}",
+  objective:'Keep previously verified project rows on refresh failure. Change only the loadProjects catch: retain rows with data-project-id and label them last known / refresh unavailable; otherwise keep the initial unavailable state and clear placeholders. Preserve controller/destroyed guards. Never show stale rows as current.'}
 ]);
 export function standingProductFinding(rule,source){
  if(typeof source!=='string'||source.split(rule.find).length!==2)return null;
