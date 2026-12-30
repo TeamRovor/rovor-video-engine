@@ -1,7 +1,7 @@
 // Fixed public terminal lane. Existing GitHub App scope and workflow, no
 // private task text, arbitrary commands, model calls, Mac or paid fallback.
 // Reservation is atomic and a lost dispatch receipt is never replayed.
-import {validTerminalProfile,profileSql,publicProfile,COMPOSITE_PROFILE,MOTION_PROFILE} from './blender-profiles.mjs';
+import {validTerminalProfile,profileSql,publicProfile,COMPOSITE_PROFILE,MOTION_PROFILE,PORTRAIT_PROFILE} from './blender-profiles.mjs';
 import {githubAppConfigured,mintGithubPublicTerminalToken,mintGithubTerminalReadToken} from './github-app.mjs';
 
 const REPO='TeamRovor/rovor-video-engine',API='https://api.github.com/repos/'+REPO;
@@ -74,7 +74,9 @@ const compositeScopeSql=creativeScopeSql+' AND '+creativeSaved('editorial_tunnel
 const compositeMissingSql='NOT EXISTS(SELECT 1 FROM hud_blender_composite_profiles)';
 const motionScopeSql=compositeScopeSql+' AND '+creativeSaved(COMPOSITE_PROFILE);
 const motionMissingSql='NOT EXISTS(SELECT 1 FROM hud_blender_motion_profiles)';
-const creativeScope=async(db,now,composite=false,motion=false)=>!!await db.prepare('SELECT 1 WHERE '+(motion?motionScopeSql:composite?compositeScopeSql:creativeScopeSql)).bind(now).first();
+const portraitScopeSql=motionScopeSql+' AND '+creativeSaved(MOTION_PROFILE);
+const portraitMissingSql='NOT EXISTS(SELECT 1 FROM hud_blender_portrait_profiles)';
+const creativeScope=async(db,now,composite=false,motion=false,portrait=false)=>!!await db.prepare('SELECT 1 WHERE '+(portrait?portraitScopeSql:motion?motionScopeSql:composite?compositeScopeSql:creativeScopeSql)).bind(now).first();
 const predecessorSql=operation=>' AND '+(businessRecipes.find(r=>r.operation===operation)?.ready||'0');
 const activeBusinessProject=async(db,now,operation)=>!!await db.prepare('SELECT 1 WHERE '+activeBusinessProjectSql+predecessorSql(operation)).bind(now).first();
 const withArchive=`SELECT t.*,${profileSql('t')} AS scene_profile,a.saved_at AS archive_saved_at,a.attempts AS archive_attempts,a.state AS archive_state,d.stage AS archive_stage FROM hud_public_terminal_tasks_v4 t
@@ -131,10 +133,11 @@ const linkedTerminalSql=`EXISTS(SELECT 1 FROM hud_native_terminal_requests_v2 n 
 export async function startPublicTerminalTask(env,body,now=Date.now(),send=fetch,autonomous=false,linked=null){
  const composite=autonomous&&body?.operation===BLENDER&&body?.profile===COMPOSITE_PROFILE;
  const motion=autonomous&&body?.operation===BLENDER&&body?.profile===MOTION_PROFILE;
- const creative=motion||composite||autonomous&&body?.operation===BLENDER&&body?.profile==='editorial_tunnel';
+ const portrait=autonomous&&body?.operation===BLENDER&&body?.profile===PORTRAIT_PROFILE;
+ const creative=portrait||motion||composite||autonomous&&body?.operation===BLENDER&&body?.profile==='editorial_tunnel';
  if(autonomous&&!creative&&!businessRecipes.some(r=>r.operation===body?.operation))return fail(400,'terminal_invalid_operation');
  if(!validNow(now)||!body||typeof body!=='object'||Array.isArray(body)||
-   !['operation','operation,profile'].includes(Object.keys(body).sort().join(','))||!validOperation(body.operation)||(!motion&&!composite&&!validTerminalProfile(body)))return fail(400,'terminal_invalid_operation');
+   !['operation','operation,profile'].includes(Object.keys(body).sort().join(','))||!validOperation(body.operation)||(!portrait&&!motion&&!composite&&!validTerminalProfile(body)))return fail(400,'terminal_invalid_operation');
  if(!configured(env))return fail(503,'terminal_github_not_configured');
  const db=env.DB,operation=body.operation,id=linked?.id??nonce(),profile=body.profile||'orbital';
  if(linked&&(autonomous||!validId(id)||! /^[a-f0-9]{64}$/.test(linked.hash||'')))return fail(400,'terminal_invalid_operation');
@@ -152,11 +155,12 @@ export async function startPublicTerminalTask(env,body,now=Date.now(),send=fetch
    AND NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v4 WHERE state IN ('dispatching','submitted','running','uncertain') AND created_at>=?)
    ${creative?'':`AND (SELECT COUNT(*) FROM hud_public_terminal_tasks_v4 WHERE created_at>=?)<${linked?3:2}`}
    ${linked?" AND ((SELECT COUNT(*) FROM hud_public_terminal_tasks_v4 WHERE created_at>=?)<2 OR NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v4 t JOIN hud_native_terminal_requests_v2 n ON n.id=t.id WHERE t.created_at>=?)) AND "+linkedTerminalSql:''}
-   ${creative?' AND '+(motion?motionScopeSql+' AND '+motionMissingSql:composite?compositeScopeSql+' AND '+compositeMissingSql:creativeScopeSql+' AND '+creativeMissingSql):autonomous?' AND '+activeBusinessProjectSql+" AND NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v4 WHERE operation=?)"+predecessorSql(operation):''} RETURNING id`)
+   ${creative?' AND '+(portrait?portraitScopeSql+' AND '+portraitMissingSql:motion?motionScopeSql+' AND '+motionMissingSql:composite?compositeScopeSql+' AND '+compositeMissingSql:creativeScopeSql+' AND '+creativeMissingSql):autonomous?' AND '+activeBusinessProjectSql+" AND NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v4 WHERE operation=?)"+predecessorSql(operation):''} RETURNING id`)
    .bind(id,operation,now,now,operation,profile,now-DAY,now-DAY,...(creative?[]:[now-DAY]),...(linked?[now-DAY,now-DAY]:[]),...linkArgs,...(creative?[now]:autonomous?[now,operation]:[]));
   let reserved;
   if(publicProfile(profile)&&!linked){
-   const profileInsert=motion?db.prepare(`INSERT INTO hud_blender_motion_profiles(id)
+   const profileInsert=portrait?db.prepare(`INSERT INTO hud_blender_portrait_profiles(id)
+    SELECT ? WHERE changes()=1 AND EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v4 WHERE id=? AND state='dispatching')`).bind(id,id):motion?db.prepare(`INSERT INTO hud_blender_motion_profiles(id)
     SELECT ? WHERE changes()=1 AND EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v4 WHERE id=? AND state='dispatching')`).bind(id,id):composite?db.prepare(`INSERT INTO hud_blender_composite_profiles(id)
     SELECT ? WHERE changes()=1 AND EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v4 WHERE id=? AND state='dispatching')`).bind(id,id):db.prepare(`INSERT INTO hud_blender_scene_profiles(id,profile)
     SELECT ?,? WHERE changes()=1 AND EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v4 WHERE id=? AND state='dispatching')`).bind(id,profile,id);
@@ -179,7 +183,7 @@ export async function startPublicTerminalTask(env,body,now=Date.now(),send=fetch
    await updateClaim(db,id,'failed',now,'terminal_repository_not_public_ready');
    return result(409,receipt(await getRow(db,id),now));
   }
-  if(!await gate(db)||creative&&!await creativeScope(db,now,composite,motion)||autonomous&&!creative&&!await activeBusinessProject(db,now,operation)||linked&&!await db.prepare('SELECT 1 WHERE '+linkedTerminalSql).bind(...linkArgs).first()){
+  if(!await gate(db)||creative&&!await creativeScope(db,now,composite,motion,portrait)||autonomous&&!creative&&!await activeBusinessProject(db,now,operation)||linked&&!await db.prepare('SELECT 1 WHERE '+linkedTerminalSql).bind(...linkArgs).first()){
    await updateClaim(db,id,'failed',now,'terminal_stopped_before_dispatch');
    return result(409,receipt(await getRow(db,id),now));
   }
@@ -299,5 +303,7 @@ export async function maintainPublicTerminalTasks(env,now=Date.now(),send=fetch)
  const handoff=await db.prepare('SELECT 1 WHERE '+compositeScopeSql+' AND '+compositeMissingSql).bind(now).first();
  if(handoff){await startPublicTerminalTask(env,{operation:BLENDER,profile:COMPOSITE_PROFILE},now,send,true);return;}
  const motion=await db.prepare('SELECT 1 WHERE '+motionScopeSql+' AND '+motionMissingSql).bind(now).first();
- if(motion)await startPublicTerminalTask(env,{operation:BLENDER,profile:MOTION_PROFILE},now,send,true);
+ if(motion){await startPublicTerminalTask(env,{operation:BLENDER,profile:MOTION_PROFILE},now,send,true);return;}
+ const portrait=await db.prepare('SELECT 1 WHERE '+portraitScopeSql+' AND '+portraitMissingSql).bind(now).first();
+ if(portrait)await startPublicTerminalTask(env,{operation:BLENDER,profile:PORTRAIT_PROFILE},now,send,true);
 }

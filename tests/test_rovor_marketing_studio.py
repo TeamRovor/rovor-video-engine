@@ -1,0 +1,69 @@
+"""Actual editable vector exports and fail-closed brief/output handling."""
+import hashlib,importlib.util,json,os,runpy,shutil,struct,subprocess,sys,tempfile,unittest,wave
+from xml.etree import ElementTree as ET
+from pathlib import Path
+ROOT=Path(__file__).resolve().parents[1]
+SCRIPT=ROOT/"tools"/"rovor_marketing_studio.py"
+BRIEF=ROOT/"tools"/"rovor-marketing-brief.json"
+class MarketingStudio(unittest.TestCase):
+ def test_doctor_is_local_and_non_publishing(self):
+  r=subprocess.check_output([sys.executable,str(SCRIPT),"--doctor"],text=True)
+  d=json.loads(r);self.assertFalse(d["inference_used"]);self.assertFalse(d["publication"]);self.assertIn("inkscape",d["available"])
+ def test_editable_source_always_validates_without_renderer(self):
+  tool=runpy.run_path(str(SCRIPT));brief=tool["load_brief"](BRIEF)
+  for fmt,size in tool["FORMATS"].items():
+   src=tool["svg_for"](brief,fmt)
+   xml=ET.fromstring(src)
+   self.assertEqual(xml.attrib["viewBox"],f"0 0 {size[0]} {size[1]}")
+   self.assertIn("One connected",src)
+   self.assertNotIn("<script",src.lower())
+   self.assertIn("viewBox=\"0 0 837 601\"",src)
+ def test_media_layout_is_editable_and_local(self):
+  sys.path.insert(0,str(ROOT/"tools"))
+  module=runpy.run_path(str(ROOT/"tools"/"rovor_marketing_media.py"))
+  src=module["layout"](["Make your","ideas move."])
+  self.assertEqual(ET.fromstring(src).attrib["viewBox"],"0 0 1080 1920")
+  self.assertIn("Make your",src);self.assertIn('viewBox="0 0 837 601"',src)
+  self.assertNotIn("<script",src.lower())
+ def test_dependency_free_lite_sources_and_audio(self):
+  with tempfile.TemporaryDirectory() as tmp:
+   out=Path(tmp)/"vectors"
+   r=subprocess.run([sys.executable,str(SCRIPT),"--brief",str(BRIEF),"--output",str(out),"--editable-only"],capture_output=True,text=True)
+   self.assertEqual(r.returncode,0,r.stderr)
+   self.assertTrue((out/"ROVOR-story.svg").is_file());self.assertFalse((out/"ROVOR-story.png").exists())
+   self.assertTrue(json.loads((out/"manifest.json").read_text())["editable_only"])
+   audio=Path(tmp)/"audio"
+   r=subprocess.run([sys.executable,str(ROOT/"tools"/"rovor_audio_lite.py"),"--output",str(audio),"--style","ambient","--seconds","3","--seed","7"],capture_output=True,text=True)
+   self.assertEqual(r.returncode,0,r.stderr)
+   m=json.loads((audio/"audio-lite-manifest.json").read_text());self.assertFalse(m["imported_recordings"]);self.assertFalse(m["inference_used"])
+   with wave.open(str(audio/"ROVOR-Original-Backdrop.wav")) as w:self.assertEqual(w.getnframes(),132300);self.assertEqual(w.getnchannels(),2)
+   for f in m["files"]:self.assertEqual(hashlib.sha256((audio/f["filename"]).read_bytes()).hexdigest(),f["sha256"])
+ @unittest.skipUnless(importlib.util.find_spec("numpy") and importlib.util.find_spec("scipy"),"Audio synthesis dependencies not installed")
+ def test_original_audio_styles_and_effects(self):
+  with tempfile.TemporaryDirectory() as tmp:
+   out=Path(tmp)/"audio"
+   r=subprocess.run([sys.executable,str(ROOT/"tools"/"rovor_marketing_audio.py"),"--output",str(out),"--style","ambient","--seconds","3","--seed","61"],capture_output=True,text=True)
+   self.assertEqual(r.returncode,0,r.stderr)
+   m=json.loads((out/"audio-manifest.json").read_text());self.assertFalse(m["imported_recordings"]);self.assertFalse(m["inference_used"])
+   self.assertEqual(m["style"],"ambient");self.assertEqual(m["seed"],61)
+   with wave.open(str(out/"ROVOR-Original-Backdrop.wav")) as w:self.assertEqual(w.getnframes(),144000);self.assertEqual(w.getnchannels(),2)
+   for k in ("whoosh","sparkle","impact","click","rise"):self.assertTrue((out/("ROVOR-SFX-"+k+".wav")).is_file())
+   for f in m["files"]:self.assertEqual(hashlib.sha256((out/f["name"]).read_bytes()).hexdigest(),f["sha256"])
+ @unittest.skipUnless(shutil.which("inkscape"),"Inkscape required for actual exports")
+ def test_real_formats_manifest_and_fail_closed(self):
+  with tempfile.TemporaryDirectory() as tmp:
+   dest=Path(tmp)/"new-campaign"
+   r=subprocess.run([sys.executable,str(SCRIPT),"--brief",str(BRIEF),"--output",str(dest)],capture_output=True,text=True)
+   self.assertEqual(r.returncode,0,r.stderr)
+   m=json.loads((dest/"manifest.json").read_text());self.assertFalse(m["publication"]);self.assertFalse(m["inference_used"])
+   for fmt,size in [("square",(1080,1080)),("story",(1080,1920)),("landscape",(1920,1080))]:
+    png=(dest/f"ROVOR-{fmt}.png").read_bytes();self.assertEqual(struct.unpack(">II",png[16:24]),size)
+    self.assertIn('viewBox="0 0', (dest/f"ROVOR-{fmt}.svg").read_text())
+   for f in m["files"]:
+    b=(dest/f["filename"]).read_bytes();self.assertEqual(hashlib.sha256(b).hexdigest(),f["sha256"])
+   overwrite=subprocess.run([sys.executable,str(SCRIPT),"--brief",str(BRIEF),"--output",str(dest)],capture_output=True)
+   self.assertNotEqual(overwrite.returncode,0)
+   bad=json.loads(BRIEF.read_text());bad["headline"][0]="<script>bad</script>";p=Path(tmp)/"bad.json";p.write_text(json.dumps(bad))
+   blocked=subprocess.run([sys.executable,str(SCRIPT),"--brief",str(p),"--output",str(Path(tmp)/"forbidden")],capture_output=True)
+   self.assertNotEqual(blocked.returncode,0);self.assertFalse((Path(tmp)/"forbidden").exists())
+if __name__=="__main__":unittest.main()

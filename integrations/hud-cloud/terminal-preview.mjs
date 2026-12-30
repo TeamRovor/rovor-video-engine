@@ -5,7 +5,7 @@
 import {terminalArchiveFile} from './terminal-archive.mjs';
 const ID=/^[a-f0-9]{32}$/,HASH=/^[a-f0-9]{64}$/,COMMIT=/^[a-f0-9]{40}$/;
 const MAX_ARCHIVE=131072,MAX_EXPANDED=196608,MANIFEST='manifest.json';
-import {validBlenderProfile,profileSql,publicProfile,COMPOSITE_PROFILE,MOTION_PROFILE} from './blender-profiles.mjs';
+import {validBlenderProfile,profileSql,publicProfile,COMPOSITE_PROFILE,MOTION_PROFILE,PORTRAIT_PROFILE,isMotionProfile} from './blender-profiles.mjs';
 const BLENDER='blender_studio_scene',BLENDER_ARCHIVE=2097152,BLENDER_EXPANDED=3145728;
 const LOGO_PATH='dashboard/command-center/rovor-mark.svg';
 const LOGO_SHA='b216cfcf97912ee299b0a034e5411085ceffc42038f36da46de76d117f4851ce';
@@ -224,12 +224,13 @@ async function verifyCompositePreview(outer,{id,commit,sha}){
  return {operation:BLENDER,profile:COMPOSITE_PROFILE,inner,archive:outer,archive_sha256:sha,pngName:'pedestal_contact_sheet.png'};
 }
 const motionLimits={'rovor-product-motion.blend':2097152,'rovor-product-motion-preview.png':1048576,[PRODUCT_MOTION]:1048576};
-async function verifyProductMotion(outer,{id,commit,sha}){
+async function verifyProductMotion(outer,{id,commit,sha,profile}){
+ const [width,height]=profile===PORTRAIT_PROFILE?[432,768]:[480,480];
  const inner=await readTerminalZip(outer,{...motionLimits,[MANIFEST]:8192},true),m=json(inner.get(MANIFEST));
  if(!keys(m,['format','blender','source_commit','profile','request_id','inference_used','website_publication','public_repo_build','media','first_frame_sha256','last_frame_sha256','files'])||
-  m.format!=='rovor-blender-product-motion-v1'||m.blender!=='4.5.14'||m.source_commit!==commit||m.profile!==MOTION_PROFILE||m.request_id!==id||
+  m.format!=='rovor-blender-product-motion-v1'||m.blender!=='4.5.14'||m.source_commit!==commit||m.profile!==profile||m.request_id!==id||
   m.inference_used!==false||m.website_publication!==false||m.public_repo_build!==true||
-  !keys(m.media,['width','height','fps','frames','duration_ms','codec','audio'])||m.media.width!==480||m.media.height!==480||m.media.fps!==24||m.media.frames!==60||m.media.duration_ms!==2500||m.media.codec!=='h264'||m.media.audio!==false||
+  !keys(m.media,['width','height','fps','frames','duration_ms','codec','audio'])||m.media.width!==width||m.media.height!==height||m.media.fps!==24||m.media.frames!==60||m.media.duration_ms!==2500||m.media.codec!=='h264'||m.media.audio!==false||
   !HASH.test(m.first_frame_sha256||'')||!HASH.test(m.last_frame_sha256||'')||m.first_frame_sha256===m.last_frame_sha256||!Array.isArray(m.files)||m.files.length!==3)invalid();
  const seen=new Set();
  for(const f of m.files){
@@ -237,14 +238,14 @@ async function verifyProductMotion(outer,{id,commit,sha}){
   seen.add(f.name);
  }
  const blend=inner.get('rovor-product-motion.blend'),png=inner.get('rovor-product-motion-preview.png'),video=inner.get(PRODUCT_MOTION);
- if(blend.length<10000||fatal.decode(blend.subarray(0,7))!=='BLENDER'||png.length<4096||!mp4Silent(video,480,480,1048576,60,24))invalid();
+ if(blend.length<10000||fatal.decode(blend.subarray(0,7))!=='BLENDER'||png.length<4096||!mp4Silent(video,width,height,1048576,60,24))invalid();
  const v=new DataView(png.buffer,png.byteOffset,png.byteLength);
- if(v.getUint32(0)!==0x89504e47||v.getUint32(4)!==0x0d0a1a0a||v.getUint32(8)!==13||v.getUint32(12)!==0x49484452||v.getUint32(16)!==480||v.getUint32(20)!==480||
+ if(v.getUint32(0)!==0x89504e47||v.getUint32(4)!==0x0d0a1a0a||v.getUint32(8)!==13||v.getUint32(12)!==0x49484452||v.getUint32(16)!==width||v.getUint32(20)!==height||
   png[24]!==8||![2,6].includes(png[25])||v.getUint32(png.length-12)!==0||v.getUint32(png.length-8)!==0x49454e44)invalid();
- return {operation:BLENDER,profile:MOTION_PROFILE,inner,archive:outer,archive_sha256:sha,pngName:'rovor-product-motion-preview.png'};
+ return {operation:BLENDER,profile,inner,archive:outer,archive_sha256:sha,pngName:'rovor-product-motion-preview.png'};
 }
 async function verifyBlenderPreview(outer,{id,commit,sha,profile=null}){
- if(profile===MOTION_PROFILE)return verifyProductMotion(outer,{id,commit,sha});
+ if(isMotionProfile(profile))return verifyProductMotion(outer,{id,commit,sha,profile});
  if(profile===COMPOSITE_PROFILE)return verifyCompositePreview(outer,{id,commit,sha});
  if(profile!==null&&!validBlenderProfile(profile))invalid();
  const prefix=profile?'rovor-'+profile.replaceAll('_','-'):'rovor-orbital';
@@ -357,7 +358,7 @@ export async function terminalPackageFile(db,id,sha){
   const verified=await verifiedSavedTerminal(db,id,sha);if(!verified)return null;
   const h=headers('application/zip',verified.archive_sha256);
   h.set('X-ROVOR-Outer-Artifact-SHA256',sha);
-  h.set('Content-Disposition','attachment; filename="rovor-'+(verified.profile===MOTION_PROFILE?'product-motion':verified.profile===COMPOSITE_PROFILE?'product-compositing-handoff':verified.operation)+'.zip"');
+  h.set('Content-Disposition','attachment; filename="rovor-'+(verified.profile===PORTRAIT_PROFILE?'product-motion-portrait':verified.profile===MOTION_PROFILE?'product-motion':verified.profile===COMPOSITE_PROFILE?'product-compositing-handoff':verified.operation)+'.zip"');
   return new Response(verified.archive,{headers:h});
  }catch{return null;}
 }
@@ -367,17 +368,17 @@ export async function terminalPreviewFile(db,id,sha,range=null,poster=false){
   const {operation,inner}=verified;
   if(poster){
    if(range!==null)return null;
-   if(verified.profile===MOTION_PROFILE)return new Response(inner.get('rovor-product-motion-preview.png'),{headers:headers('image/png',sha)});
+   if(isMotionProfile(verified.profile))return new Response(inner.get('rovor-product-motion-preview.png'),{headers:headers('image/png',sha)});
    if(operation==='brand_motion_clip')return new Response(inner.get('preview.jpg'),{headers:headers('image/jpeg',sha)});
    return null;
   }
-  if(operation==='brand_motion_clip'||verified.profile===MOTION_PROFILE){
+  if(operation==='brand_motion_clip'||isMotionProfile(verified.profile)){
    // A direct binary media document needs its own same-origin byte range
    // playback; no HTML, inline script or sandbox-opaque media origin.
    const h=headers('video/mp4',sha);
    h.set('Content-Security-Policy',"default-src 'none'; media-src 'self'; script-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'");
-   const name=verified.profile===MOTION_PROFILE?PRODUCT_MOTION:MOTION;
-   return videoResponse(inner.get(name),range,h,name);
+   const name=isMotionProfile(verified.profile)?PRODUCT_MOTION:MOTION;
+   return videoResponse(inner.get(name),range,h,verified.profile===PORTRAIT_PROFILE?"rovor-product-motion-portrait.mp4":name);
   }
   if(range!==null)return null;
   if(operation==='brand_raster_kit')return rasterPreviewResponse(inner,sha);

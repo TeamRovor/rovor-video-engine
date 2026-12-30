@@ -80,6 +80,8 @@ test('self-contained bundle preserves original HUD and imports without dependenc
   assert.equal(typeof module.default.fetch, 'function');
   const hosted=await module.default.fetch(req('/api/hud/omniroute/hosted-usage',{identity:'owner-id'}),env);
   assert.equal(hosted.status,404);
+  const originalAudio=await module.default.fetch(req('/api/hud/tools/original-audio-preview/'+'a'.repeat(32)+'/'+'b'.repeat(64),{identity:'owner-id'}),env);
+  assert.equal(originalAudio.status,404);
   const quota = await module.default.fetch(req('/api/hud/gemini/project-quota', {identity: 'owner-id'}), env);
   assert.equal(quota.status, 200);
   assert.equal((await quota.json()).status, 'not_configured');

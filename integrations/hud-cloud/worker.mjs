@@ -13,6 +13,7 @@ import {archiveTerminalArtifact,terminalArchiveFile,deferCompletedBlenderArchive
 import {advanceBusinessQuality} from './business-quality.mjs';
 import {queueNextBusinessProject} from './business-next.mjs';
 import {terminalPreviewFile,terminalPackageFile} from './terminal-preview.mjs';
+import {originalAudioFile} from './original-audio.mjs';
 import {projectWebsitePreview} from './project-website-preview.mjs';
 import {motionEditionFile} from './project-portfolio-preview.mjs';
 import {requestBusinessWork,maintainBusinessLanes} from './business-autonomy.mjs';
@@ -1875,6 +1876,11 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
     if(url.pathname==='/api/hud/search'){
       if(request.method!=='GET')return response(405,{error:'method_not_allowed'});
       const result=await findWorkspace(env.DB,url.searchParams,now,await ownerSession(request,env,now));return response(result.status,result.body);
+    }
+    if(url.pathname.startsWith('/api/hud/tools/original-audio-preview/')||url.pathname.startsWith('/api/hud/tools/original-audio-file/')){
+      if(request.method!=='GET'||url.search||url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev')return response(405,{error:'native_audio_file_only'});
+      const m=/^\/api\/hud\/tools\/original-audio-(file|preview)\/([a-f0-9]{32})\/([a-f0-9]{64})$/.exec(url.pathname);
+      return m&&await originalAudioFile(env.DB,m[2],m[3],m[1]==='preview')||response(404,{error:'original_audio_unavailable'});
     }
     if(url.pathname.startsWith('/api/hud/tools/recovered-preview/')){
       if(request.method!=='GET'||url.search||url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev')return response(405,{error:'native_recovered_preview_only'});
