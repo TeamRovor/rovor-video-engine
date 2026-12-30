@@ -2199,9 +2199,24 @@ test('all four accepted service files automatically become one verified editable
 
  assert.equal((await maintainFailedArtifactRecovery(s.env,at+5,s.send)).saved,false,'never duplicate recovery');
  at+=10;
+
+ // Exhaust the one-off catalog. The existing objective path must produce a
+ // real private SVG reservation and retain its four revocable source proofs.
+ const {catalogAssignments}=await import('../integrations/hud-cloud/service-catalog-followthrough-policy.mjs');
+ for(const item of catalogAssignments.slice(1)){
+  s.db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,title,employee,kind,prompt,state,revision,source_commit,created_at,finished_at) VALUES(?,?,?,'Saul','plan',?,'failed','v2',?,?,?)").run(item.id,item.task,item.title,item.prompt,HEAD,at-5,at-4);
+ }
+ const resumed=await maintainObjectiveWork(s.env,at,24,s.send);
+ assert.equal(resumed.queued,true,JSON.stringify(resumed));
+ const sibling=s.db.prepare("SELECT id,task_id FROM hud_cloud_workforce_jobs WHERE state='queued'").get();
+ assert.match(sibling.task_id,/^service-catalog-post-/);
+ assert.equal(s.db.prepare("SELECT artifact_type FROM hud_native_python_requests WHERE job_id=?").get(sibling.id).artifact_type,'svg');
+ assert.equal((await maintainObjectiveWork(s.env,at+1,24,s.send)).queued,false);
+ assert.ok(await s.env.DB.prepare('SELECT 1 WHERE '+objectiveAdmissionSql("'"+sibling.id+"'",at,HEAD)).first());
  const sources=['branding','advertising','experience','renovation'].map(key=>{const html=servicePageRecoveryRecipe('service-coverage-'+key+'-v1',SERVICE_RECOVERY_VERSION).text;return {key,sha256:H(html),html};});
  assert.equal(renderServiceCatalog(sources),html);const unsafe=sources.map(e=>({...e}));unsafe[0].html=unsafe[0].html.replace('</body>','<script>bad()</script></body>');assert.equal(renderServiceCatalog(unsafe),null);
  s.db.prepare("UPDATE hud_cloud_workforce_jobs SET human_review='failed',reviewed_at=? WHERE id LIKE 'wr-service-recovery-%' AND task_id=(SELECT id FROM hud_project_failed_artifact_recoveries WHERE task_id='service-coverage-experience-v1')").run(at+2);
+ assert.equal(await s.env.DB.prepare('SELECT 1 WHERE '+objectiveAdmissionSql("'"+sibling.id+"'",at+3,HEAD)).first(),null);
  assert.equal(await serviceCatalog(s.env.DB,PROJECT,1,at+3),null,'withdrawn source approval invalidates old catalog reference');
  assert.equal(await s.env.DB.prepare('SELECT 1 WHERE '+objectiveAdmissionSql("'"+nextJob.id+"'",at+3,HEAD)).first(),null,'revoked review prevents dispatch of new task');
  assert.equal(await s.env.DB.prepare('SELECT 1 WHERE '+recoveryReviewScopeSql("'"+review.id+"'",at+3)).first(),null,'revoked source blocks recovery review admission');
