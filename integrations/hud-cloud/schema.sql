@@ -730,6 +730,20 @@ CREATE TABLE IF NOT EXISTS hud_hosted_openrouter_extra_routes (
 );
 INSERT OR IGNORE INTO hud_hosted_openrouter_extra_routes(route,connection_id,marker,verified_at,activated_at,key_id,ready_at) SELECT 'openrouter/z-ai/glm-5.3:free',connection_id,marker,verified_at,activated_at,key_id,ready_at FROM hud_hosted_openrouter_glm_route;
 
+-- V2 adds the exact separately verified Gemma 26B endpoint. Preserve every
+-- old proof, but never overwrite a newer or revoked V2 proof on re-deploy.
+CREATE TABLE IF NOT EXISTS hud_hosted_openrouter_extra_routes_v2 (
+ route TEXT PRIMARY KEY CHECK(route IN ('openrouter/z-ai/glm-5.3:free','openrouter/nvidia/nemotron-3.5-lightning:free','openrouter/nvidia/nemotron-3-ultra-550b-a55b:free','openrouter/prime-intellect/intellect-4:free','openrouter/google/gemma-4-26b-a4b-it:free')),
+ connection_id TEXT NOT NULL,
+ marker TEXT NOT NULL CHECK(length(marker)=64),
+ verified_at INTEGER NOT NULL,
+ activated_at INTEGER,
+ key_id TEXT,
+ ready_at INTEGER
+);
+INSERT OR IGNORE INTO hud_hosted_openrouter_extra_routes_v2 SELECT route,connection_id,marker,verified_at,activated_at,key_id,ready_at FROM hud_hosted_openrouter_extra_routes;
+
+
 
 -- Separate fixed Cloudflare account enrollment, with fresh Billing Read proof.
 CREATE TABLE IF NOT EXISTS hud_hosted_cf_bootstrap_route (
