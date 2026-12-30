@@ -1,4 +1,4 @@
-import {isPublicCampaignNativeJobId,publicCampaignNativeJobIdSql} from './public-campaign-scope.mjs';
+import {isPublicCampaignNativeJobId,publicCampaignNativeJobIdSql,publicRepositoryPatchJobId,publicRepositoryPatchJobIdSql} from './public-campaign-scope.mjs';
 // Exact account-bound Requesty route. This is intentionally not a general
 // Requesty adapter: managed model names, other models and private chat are
 // never admitted. Activation requires an account attestation covering terms,
@@ -23,7 +23,7 @@ const hash=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-25
 // Canonical objective IDs are issued only by the already public_repository
 // classified, approved objective planner. At claim/authorize, also retain
 // the existing objectiveAdmissionSql/standing-control/STOP checks.
-export const requestyPublicJob=id=>typeof id==='string'&&(JOB.test(id)||isPublicCampaignNativeJobId(id));
+export const requestyPublicJob=id=>typeof id==='string'&&(JOB.test(id)||isPublicCampaignNativeJobId(id)||publicRepositoryPatchJobId(id));
 // chat_demand is an always-on catalog/heartbeat signal, not a queued chat.
 // Only use a freshly confirmed empty interactive queue during the ordinary
 // dispatch window. Unknown queue state, STOP or reconciliation fail closed.
@@ -219,5 +219,6 @@ export async function requestyPolicy(env,now){
   CONNECTION.test(r.key_id||'')&&goodTime(r.activated_at)&&goodTime(r.verified_at)&&r.verified_at<=now&&now-r.verified_at<=REQUESTY_FRESH?
   [{...boundRoute(env,r.verified_at),key_id:r.key_id}]:[];
 }
-export const requestyAuthorizeSql=`AND (?=0 OR (((job_id GLOB 'gc-objective-*' AND length(job_id)=53) OR ${publicCampaignNativeJobIdSql('job_id')}) AND EXISTS(SELECT 1 FROM hud_hosted_requesty_binding b WHERE b.id=1 AND b.connection_id=? AND b.marker=? AND b.verified_at=? AND b.verified_at BETWEEN ? AND ? AND b.activated_at>0 AND b.key_id=?) AND NOT EXISTS(SELECT 1 FROM hud_hosted_requesty_pause WHERE provider='requesty')))`;
+export const requestyAuthorizeSqlFor=id=>`AND (?=0 OR (((${id} GLOB 'gc-objective-*' AND length(${id})=53) OR ${publicCampaignNativeJobIdSql(id)} OR ${publicRepositoryPatchJobIdSql(id)}) AND EXISTS(SELECT 1 FROM hud_hosted_requesty_binding b WHERE b.id=1 AND b.connection_id=? AND b.marker=? AND b.verified_at=? AND b.verified_at BETWEEN ? AND ? AND b.activated_at>0 AND b.key_id=?) AND NOT EXISTS(SELECT 1 FROM hud_hosted_requesty_pause WHERE provider='requesty')))`;
+export const requestyAuthorizeSql=requestyAuthorizeSqlFor('job_id');
 export const requestyAuthorizeArgs=(p,now)=>[p.route===REQUESTY_ROUTE?1:0,p.connection_id,p.connection_key_marker_sha256||'',p.verified_at||0,now-REQUESTY_FRESH,now,p.key_id||''];

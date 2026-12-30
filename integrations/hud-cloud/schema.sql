@@ -318,6 +318,19 @@ CREATE TABLE IF NOT EXISTS hud_github_native_releases (
  deployment_run_id INTEGER
 );
 
+-- When a newer exact protected VPS deployment includes a superseded merge,
+-- preserve both identities and the verified file blob instead of inventing an
+-- exact original deployment receipt.
+CREATE TABLE IF NOT EXISTS hud_github_release_descendant_proofs (
+ job_id TEXT PRIMARY KEY REFERENCES hud_github_native_releases(job_id),
+ merge_sha TEXT NOT NULL CHECK(length(merge_sha)=40),
+ live_sha TEXT NOT NULL CHECK(length(live_sha)=40),
+ deployment_run_id INTEGER NOT NULL,
+ path TEXT NOT NULL,
+ blob_sha TEXT NOT NULL CHECK(length(blob_sha)=40),
+ observed_at INTEGER NOT NULL
+);
+
 -- Read-only observation of a direct conversational patch independently
 -- merged through GitHub. Never records a worker merge claim or grants write
 -- authority; the exact protected deployment run is a separate receipt.
