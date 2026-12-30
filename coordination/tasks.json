@@ -9427,7 +9427,7 @@
     {
       "id": "walter-isolated-vps-wakes-20261230",
       "title": "Walter: isolate overdue scheduled work on the existing VPS clock",
-      "status": "active",
+      "status": "done",
       "priority": 1,
       "owner": "Amar / Codex Walter 20261230",
       "branch": "walter/isolated-vps-wakes-20261230",
@@ -9437,10 +9437,19 @@
         "tests/test_hud_cloud_scheduled_lanes.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2026-12-30T01:02:02.474Z",
-      "next_update": "After delayed-work and shutdown checks",
-      "next_action": "Keep unrelated scheduled work running when one external operation stalls. Avoid concurrent re-entry or replay.",
-      "acceptance": "Preserve single VPS timer, STOP, receipt ordering and shutdown drain. Verify blocked and resumed work in isolation."
+      "updated_at": "2026-12-30T01:03:15.256Z",
+      "next_update": "Protected VPS release",
+      "next_action": "Check exact VPS revision and fresh workforce contact following deployment.",
+      "acceptance": "Preserve single VPS timer, STOP, receipt ordering and shutdown drain. Verify blocked and resumed work in isolation.",
+      "evidence": [
+        {
+          "commit": "62deec379a3fb8d2c2ccfa52f3c7156e2a7a3546",
+          "platform": "macOS Node 24.22",
+          "check": "node --test tests/test_hud_cloud_scheduled_lanes.mjs and node --check integrations/hud-cloud/vps-runtime/container-entry.mjs",
+          "result": "10 passed including all eight delayed callbacks, rejected patch recovery, receipt order and shutdown wiring on branch after claim.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/tree/walter/isolated-vps-wakes-20261230"
+        }
+      ]
     },
     {
       "id": "walter-rolling-editorial-20261230",

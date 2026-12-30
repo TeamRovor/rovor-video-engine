@@ -13,6 +13,18 @@ const safeFailure={
  receipt:'scheduled_workforce_receipt_failed',
  patch:'scheduled_github_patch_failed'
 };
+// One authoritative Node process owns this set. Edge isolates and local
+// callers keep the original stateless behavior. Never time out and replay
+// an outstanding side effect. Release a lease only when its promise settles.
+let active=null;
+export function enableVpsLaneIsolation(){active??=new Set();}
+async function runLane(name,execute){
+ if(!active)return execute();
+ if(active.has(name))return 'scheduled_'+name+'_still_running';
+ active.add(name);
+ try{return await execute();}
+ finally{active.delete(name);}
+}
 export async function runCloudScheduledLanes({maintain,discover,workforce,record,refreshCatalogs,patch,artwork=null,terminal=null,clock=Date.now}={}){
  if([maintain,discover,workforce,record,refreshCatalogs,patch,clock].some(fn=>typeof fn!=='function'))
   throw Error('scheduled_lanes_not_configured');
@@ -28,16 +40,16 @@ export async function runCloudScheduledLanes({maintain,discover,workforce,record
  };
  const outcomes=await Promise.all([
   // Preserve completed terminal output before lower-value catalog refresh.
-  typeof terminal==='function'?fail(terminal,null):Promise.resolve(null),
-  fail(maintain,safeFailure.chat),
-  work(),
+  typeof terminal==='function'?runLane('terminal',()=>fail(terminal,null)):Promise.resolve(null),
+  runLane('maintenance',()=>fail(maintain,safeFailure.chat)),
+  runLane('workforce',work),
   // Provider catalogs are optional GET-only telemetry; failure must not
   // suppress inference or GitHub patch work, as in the prior implementation.
-  fail(refreshCatalogs,null),
-  fail(patch,safeFailure.patch),
+  runLane('catalog',()=>fail(refreshCatalogs,null)),
+  runLane('patch',()=>fail(patch,safeFailure.patch)),
   // Artwork owns its separate quota reservation; a slow visual model must
   // never delay the dispatch or GitHub patch branches.
-  typeof artwork==='function'?fail(artwork,null):Promise.resolve(null)
+  typeof artwork==='function'?runLane('artwork',()=>fail(artwork,null)):Promise.resolve(null)
  ]);
  const problem=outcomes.find(code=>code!==null);
  if(problem)throw Error(problem); // Fixed codes only: no secrets/error bodies.
