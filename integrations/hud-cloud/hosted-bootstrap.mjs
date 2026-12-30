@@ -24,6 +24,12 @@ export const OPENROUTER_EXTRA_SPECS=Object.freeze([
 export const openRouterExtraSpec=route=>OPENROUTER_EXTRA_SPECS.find(s=>s.route===route);
 export const isOpenRouterExtraRoute=route=>!!openRouterExtraSpec(route);
 export const OPENROUTER_EXTRA_SQL=OPENROUTER_EXTRA_SPECS.map(s=>"'"+s.route+"'").join(',');
+// Decart's hosted terms limit sharing generated output with third parties.
+// Use GLM 5.3 only for internal independent review, not client-ready copy.
+// https://cogito.decart.ai/legal/terms.pdf section 3.6(c)
+export const isOpenRouterExtraProducerRoute=route=>isOpenRouterExtraRoute(route)&&route!==OPENROUTER_GLM_ROUTE;
+export const OPENROUTER_EXTRA_PRODUCER_SQL=OPENROUTER_EXTRA_SPECS.filter(s=>isOpenRouterExtraProducerRoute(s.route)).map(s=>"'"+s.route+"'").join(',');
+
 const ENDPOINT='https://openrouter.ai/api/v1/models/google/gemma-4-31b-it:free/endpoints';
 const FRESH=300000, TOKEN=/^[a-f0-9]{64}$/, ID=/^[a-zA-Z0-9_-]{1,128}$/;
 const ret=(status,body)=>({status,body});

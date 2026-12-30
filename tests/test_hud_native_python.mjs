@@ -1,7 +1,7 @@
 import {KILO_ROUTE,KILO_MODEL,KILO_PROVIDER,validKiloResult} from '../integrations/hud-cloud/hosted-kilo-free.mjs';
 import {REQUESTY_ROUTE,REQUESTY_PROVIDER,REQUESTY_MODEL,validRequestyResult} from '../integrations/hud-cloud/hosted-requesty-free.mjs';
 import {CLOD_ROUTE,CLOD_PROVIDER,CLOD_MODEL} from '../integrations/hud-cloud/hosted-clod-free.mjs';
-import {OPENROUTER_GLM_ROUTE,OPENROUTER_GLM_MODEL,GROQ_EXTRA_ROUTES} from '../integrations/hud-cloud/hosted-bootstrap.mjs';
+import {OPENROUTER_GLM_ROUTE,OPENROUTER_GLM_MODEL,OPENROUTER_EXTRA_SPECS,GROQ_EXTRA_ROUTES} from '../integrations/hud-cloud/hosted-bootstrap.mjs';
 import {CF_EXTRA_ROUTES} from '../integrations/hud-cloud/hosted-cloudflare-proof.mjs';
 import {GEMINI_EXTRA_ROUTES} from '../integrations/hud-cloud/hosted-gemini-free.mjs';
 import {advanceWebsiteQuality,WEBSITE_QUALITY_REVIEW_IDS} from '../integrations/hud-cloud/website-copy-quality.mjs';
@@ -31,7 +31,7 @@ const hdr=new Headers({'X-OmniRoute-Provider':'groq','X-OmniRoute-Model':route.a
 test('expanded exact models can produce structured public campaign files, not arbitrary tools or private inputs',()=>{
  const job={id:'gc-native-python-6f41e9c4a503826e0b2a8d9c02000104',prompt:nativePythonPrompt('html','Walter: create a distinct HTML companion for ROVOR campaign coverage. Deliverable: landing page copy. Public ROVOR branding for small businesses.')};
  const output=JSON.stringify({headline:'Make your brand easier to recognize',sections:['Start with the actual business identity and clarify which customer problem the service addresses.','Use consistent visual and written signals across the existing business materials.','Confirm the service scope and the audience before preparing any new creative work.','Invite the customer to share existing materials and select a realistic first priority.'],next_action:'Prepare your current brand assets and request a discovery conversation.'});
- const routes=[CLOD_ROUTE,OPENROUTER_GLM_ROUTE,...CF_EXTRA_ROUTES,...GROQ_EXTRA_ROUTES,...GEMINI_EXTRA_ROUTES].map(route=>({route,provider:route.split('/')[0],actual_model:route.split('/').slice(1).join('/')}));
+ const routes=[CLOD_ROUTE,...OPENROUTER_EXTRA_SPECS.filter(s=>s.route!==OPENROUTER_GLM_ROUTE).map(s=>s.route),...CF_EXTRA_ROUTES,...GROQ_EXTRA_ROUTES,...GEMINI_EXTRA_ROUTES].map(route=>({route,provider:route.split('/')[0],actual_model:route.split('/').slice(1).join('/')}));
  const sql=new DatabaseSync(':memory:');const gate=sql.prepare('WITH j(id,prompt) AS (VALUES(?,?)),u(provider,requested_model,actual_model) AS (VALUES(?,?,?)) SELECT 1 FROM j,u WHERE '+nativePythonRouteSql('j','u'));
  for(const r of routes){
   const prepared=prepareNativePythonRequest(job,r);assert.equal(prepared?.mode.kind,'native_python_text');assert.equal(prepared?.request.tools,undefined);
@@ -42,6 +42,8 @@ test('expanded exact models can produce structured public campaign files, not ar
   assert.ok(gate.get(job.id,job.prompt,r.provider,r.route,r.actual_model));
   assert.equal(gate.get(job.id,job.prompt,r.provider,r.route,'paid-model'),undefined);
  }
+ assert.equal(nativePythonRouteAllowed(job,{provider:'openrouter',route:OPENROUTER_GLM_ROUTE,actual_model:OPENROUTER_GLM_MODEL}),false,'Decart hosted terms restrict output sharing; internal review only');
+ assert.equal(gate.get(job.id,job.prompt,'openrouter',OPENROUTER_GLM_ROUTE,OPENROUTER_GLM_MODEL),undefined);
  for(const r of routes.slice(0,2))assert.equal(nativePythonRouteAllowed({...job,id:'gc-native-python-'+'f'.repeat(32)},r),false);
  sql.close();
 });
@@ -2414,6 +2416,11 @@ test('all four accepted service files automatically become one verified editable
  assert.ok(await s.env.DB.prepare('SELECT 1 WHERE '+publicCampaignReviewScopeSql('?')).bind(campaignReview).first());
  assert.equal((await selectPreflightJob(s.env.DB,{active:0},retryAt+7,()=>true,2147483623,[clod],2147483647,true,true,true,true,HEAD)).next.id,campaignReview);
  const prepared=await employeeNativeRequest(reviewJob,clod);
+ const decart={provider:'openrouter',route:OPENROUTER_GLM_ROUTE,actual_model:OPENROUTER_GLM_MODEL,connection_id:'decart-fixture'};
+ assert.ok(await employeeNativeRequest(reviewJob,decart),'internal exact campaign QA remains permitted');
+ assert.equal(await employeeNativeRequest({id:'gc-objective-'+'a'.repeat(40),employee:'Saul',prompt:'Create a client handoff.'},decart),null);
+ assert.equal((await selectPreflightJob(s.env.DB,{active:0},retryAt+7,()=>true,2147483623,[decart],2147483647,true,true,true,true,HEAD)).next.id,campaignReview);
+
  assert.equal(prepared.mode,null);assert.equal(prepared.request.tools,undefined);
  assert.equal(prepared.request.messages[1].content,reviewJob.prompt);
  assert.equal(await employeeNativeRequest({...reviewJob,prompt:reviewJob.prompt.replace(H(campaignBytes),'0'.repeat(64))},clod),null);
