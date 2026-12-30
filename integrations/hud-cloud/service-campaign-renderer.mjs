@@ -7,12 +7,13 @@ const specs={
  handoff:['Delivery preparation guide',['What to prepare','Scope to confirm','Quality checks','Handoff']]
 };
 export const campaignKind=brief=>typeof brief==='string'&&brief.startsWith(prefix)?Object.keys(specs).find(k=>brief.includes('Deliverable: '+specs[k][0].toLowerCase()+'. '))||null:null;
+export const campaignClientBrief=brief=>campaignKind(brief)?brief.replace(prefix,"Write actual ROVOR client-facing business copy for this exact service and customer context. "):null;
 const escape=s=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
 const literal=(s,min,max)=>typeof s==='string'&&s.trim()===s&&s.length>=min&&s.length<=max&&!/[<>\x00-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/.test(s)&&!/(?:https?:\/\/|\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b|\b(?:password|credential|api key|private key|access token)\b)/i.test(s);
 // Explicit provider-independent JSON contract, with safe normalization for
 // equivalent response shapes and whitespace. Never strip unsafe markup or
 // silently truncate useful content. The sandbox performs independent checks.
-export const campaignInstruction=kind=>'Return exactly one JSON object like {"headline":"your actual headline","sections":["first actual paragraph","second actual paragraph","third actual paragraph","fourth actual paragraph"],"next_action":"your actual next action"}. Replace every example string with original useful copy. The four sections correspond, in order, to: '+specs[kind][1].join('; ')+'. Use one to three sentences for each section. Make the copy specific to the exact service and customer need. No Markdown, HTML, external links, invented clients, prices, guarantees, deadlines, private information or publication.';
+export const campaignInstruction=kind=>'Return exactly one JSON object like {"headline":"your actual headline","sections":["first actual paragraph","second actual paragraph","third actual paragraph","fourth actual paragraph"],"next_action":"your actual next action"}. Replace every example string with original useful copy. The four sections correspond, in order, to: '+specs[kind][1].join('; ')+'. Use one to three sentences for each section. Write the actual business words a prospective client can use, not instructions to produce the file. For delivery preparation describe what the customer supplies, the business scope to agree, practical quality criteria and handoff responsibilities. Never discuss building an HTML companion, code, markup, CSS, packaging files, internal storage or generating the document itself. Make the copy specific to the exact service and customer need. No Markdown, HTML, external links, invented clients, prices, guarantees, deadlines, private information or publication.';
 const normalized=s=>typeof s==='string'?s.trim().replace(/\r?\n[ \t]*/g,' ').replace(/\t/g,' '):s;
 function parseCampaign(raw){
  if(typeof raw!=='string'||raw.length>5000)return null;
