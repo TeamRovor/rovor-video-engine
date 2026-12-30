@@ -26,3 +26,34 @@ test('no perpetual paint animation and reduced motion is respected',()=>{
   assert.doesNotMatch(html,/@keyframes rovorWait/);
   assert.match(css,/@media\(prefers-reduced-motion:reduce\)/);
 });
+test('the actual conversation has one quiet welcome and distinct message surfaces',()=>{
+  assert.match(css,/\.ask-crown svg \{display:none\}/);
+  assert.match(css,/\.ask-insignia:after \{width:47px;height:36px\}/);
+  assert.match(css,/\.rvc-action-welcome \.ask-pills\s*\{[\s\S]*?grid-template-columns:repeat\(3,minmax\(0,1fr\)\)/);
+  assert.match(css,/\.rvc-action-welcome \.ask-pill\[aria-expanded=true\]/);
+  assert.match(css,/#rvc-log \.rvc-msg \{padding:0!important;border:0!important;box-shadow:none!important;background:transparent!important\}/);
+  assert.match(css,/\.rvc-user \.rvc-message-body \{width:fit-content;box-sizing:border-box;min-width:0;max-width:min\(88%,650px\)/);
+  assert.match(css,/\.rvc-bot \.rvc-message-body \{[\s\S]*?line-height:1\.66!important;max-width:100%/);
+});
+test('execution styling follows actual receipt states and preserves accessible actions',()=>{
+  assert.match(css,/\.ask-stage\[data-state=active\]/);
+  assert.match(css,/\.ask-stage\[data-state=done\] \{color:var\(--ask-success\)/);
+  assert.match(css,/\.ask-step:is\(\[data-phase=complete\],\[data-phase=inspected\]\)/);
+  assert.match(css,/\.ask-step\[data-phase=failed\]/);
+  assert.match(css,/\.rvc-sidebar \.rvc-sessions button\[aria-current=true\]/);
+  assert.match(css,/:is\(button,a,select,summary\):focus-visible/);
+  assert.match(css,/\.rvc-msg>\.rvc-copy:not\(\[hidden\]\)\s*\{[\s\S]*?min-height:44px!important/);
+  assert.doesNotMatch(css,/\.rvc-stop[^{]*\{[^}]*display:none/i);
+  assert.doesNotMatch(css,/\.rw-stop[^{]*\{/i,'Global STOP is not restyled or hidden');
+});
+test('the quiet palette maintains strong text contrast',()=>{
+  const luma=hex=>{
+    const v=hex.match(/../g).map(c=>parseInt(c,16)/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4);
+    return .2126*v[0]+.7152*v[1]+.0722*v[2];
+  };
+  const val=name=>css.match(new RegExp('--ask-'+name+':#([0-9a-f]{6})(?:;|\\b)'))[1];
+  for(const bg of ['canvas','surface','raised'])for(const fg of ['ink','subtle','accent']){
+    const a=luma(val(bg)),b=luma(val(fg));
+    assert.ok((Math.max(a,b)+.05)/(Math.min(a,b)+.05)>=4.5,fg+' on '+bg);
+  }
+});
