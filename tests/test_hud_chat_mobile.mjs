@@ -1257,6 +1257,18 @@ test('new live HUD release refreshes after a safe return, never during an unsent
  await new Promise(resolve=>setImmediate(resolve));assert.equal(reloads,0,'never interrupt an open preview or document draft');
  fileSafe=true;callbacks.visibilitychange();await new Promise(resolve=>setImmediate(resolve));assert.equal(reloads,1,'idle Files receives the new release on return');
  stopFiles();
+ // A desktop composer can stay focused even with no unsent text. A new
+ // release must reach that idle session without overwriting attachments,
+ // keyboard input or recent interaction.
+ stored.clear();reloads=0;safe=true;
+ doc.activeElement={tagName:'TEXTAREA',value:'',matches:x=>x==='#rvc form textarea'};
+ win.innerHeight=800;win.visualViewport={height:500};
+ const stopComposer=ctx.watch(doc,win,'a'.repeat(40),{getView:()=> 'ai'},{readRelease:async()=>({source:'private_hud_release',release_sha:'d'.repeat(40)}),chat:()=>({canReloadForUpdate:()=>safe}),clock:()=>now});
+ await new Promise(resolve=>setImmediate(resolve));assert.equal(reloads,0,'never reload while keyboard is visible');
+ win.visualViewport.height=800;safe=false;callbacks.focus();await new Promise(resolve=>setImmediate(resolve));assert.equal(reloads,0,'unsent attachment still blocks');
+ safe=true;callbacks.input();callbacks.focus();await new Promise(resolve=>setImmediate(resolve));assert.equal(reloads,0,'recent input stays uninterrupted');
+ now+=2100;callbacks.focus();await new Promise(resolve=>setImmediate(resolve));assert.equal(reloads,1,'empty idle focused composer receives the release');
+ stopComposer();
 });
 
 test('explicit natural artwork uses Cloudflare action rather than ordinary chat or a source-edit selector',()=>{

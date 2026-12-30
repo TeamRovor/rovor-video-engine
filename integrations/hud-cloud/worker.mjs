@@ -1316,7 +1316,20 @@ export function wakeNativeSupervisorReview(env,now,defer){
    AND EXISTS(SELECT 1 FROM hud_hosted_chat_presence p,json_each(CASE WHEN json_valid(p.models) THEN p.models ELSE '[]' END) m
     WHERE p.id=1 AND p.updated_at BETWEEN ? AND ? AND instr(m.value,'/')>1 AND substr(m.value,1,instr(m.value,'/')-1)<>u.provider)
    LIMIT 1`).bind(at-45000,at+5000).first();
-  if(candidate)await maintainSupervisorReviews(env,at);
+  if(candidate){await maintainSupervisorReviews(env,at);return;}
+  // A terminal receipt may arrive before fresh provider/tool admission.
+  // A newer authenticated catalogue wakes an empty queue after that exact
+  // transient obstruction. Reuse existing admission, correction and STOP.
+  const recovered=await env.DB.prepare(`SELECT 1 pending FROM hud_project_objective_clock c
+   JOIN hud_cloud_workforce_control g ON g.id=1 AND g.enabled=1
+   JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at<=? AND z.expires_at>?
+   JOIN hud_hosted_chat_presence p ON p.id=1 AND p.updated_at>c.observed_at AND p.updated_at BETWEEN ? AND ?
+   JOIN hud_hosted_worker_contact w ON w.id=1 AND w.observed_at BETWEEN ? AND ?
+   JOIN hud_native_python_contact n ON n.id=1 AND n.observed_at BETWEEN ? AND ?
+   WHERE c.id=1 AND c.result_state='artifact_tool_unavailable' AND c.observed_at BETWEEN ? AND ?
+   AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain'))`)
+   .bind(at,at,at-45000,at+5000,at-120000,at,at-120000,at,at-300000,at-1000).first();
+  if(recovered&&await bootstrapMode(env.DB))await maintainBusinessLanes(env,at,()=>Math.max(at,Date.now()));
  })().catch(()=>console.warn('native_supervisor_catalog_wake_unconfirmed')));}catch{}
 }
 function continueBusinessAfterReceipt(env,defer){
