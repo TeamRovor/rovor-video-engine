@@ -1,3 +1,7 @@
+import {isPublicCampaignNativeJobId} from './public-campaign-scope.mjs';
+export {isPublicCampaignNativeJobId} from './public-campaign-scope.mjs';
+import {KILO_ROUTE,KILO_PROVIDER,KILO_MODEL} from './hosted-kilo-free.mjs';
+import {REQUESTY_ROUTE,REQUESTY_PROVIDER,REQUESTY_MODEL} from './hosted-requesty-free.mjs';
 import {CLOD_ROUTE,CLOD_MODEL,CLOD_PROVIDER} from './hosted-clod-free.mjs';
 import {OPENROUTER_EXTRA_SQL,isOpenRouterExtraRoute,GROQ_EXTRA_ROUTES} from './hosted-bootstrap.mjs';
 import {GEMINI_EXTRA_ROUTES,GEMINI_ROUTE} from './hosted-gemini-free.mjs';
@@ -191,6 +195,17 @@ function nativePythonTextValidation(doc,kind,requestId,serviceLabel=null){
 }
 export const nativePythonTextReceipt=(doc,kind,requestId,serviceLabel=null)=>nativePythonTextValidation(doc,kind,requestId,serviceLabel).receipt;
 export const nativePythonTextReceiptProblem=(doc,kind,requestId,serviceLabel=null)=>nativePythonTextValidation(doc,kind,requestId,serviceLabel).problem;
+// After the provider adapter verifies the original upstream positive-token
+// $0 receipt, turn ONLY its literal public campaign copy into the existing
+// inert artifact envelope. Keep metering/request IDs and upstream evidence.
+export function publicCampaignCompletionArtifact(answer,mode){
+ if(answer?.state!=='complete'||mode?.kind!=='native_python_text'||mode.artifact_type!=='html'||
+    !['landing','discovery','handoff','edit','rig','scene','website','quality'].includes(mode.service_content)||
+    ![KILO_ROUTE,REQUESTY_ROUTE].includes(answer.requested_model))return null;
+ const call=nativePythonTextReceipt({choices:[{finish_reason:'stop',message:{role:'assistant',content:answer.output}}]},'html',answer.request_id,mode.service_content);
+ return call?{...answer,output:JSON.stringify(call)}:null;
+}
+
 // Static source-derived files need only a verified text response, not native
 // model code tools. The additional routes use their existing account-bound
 // free policies; this does not activate or admit a new provider.
@@ -208,10 +223,10 @@ const exactOpenRouter=(provider,route,model)=>provider==='openrouter'&&route===S
 // models. Native tool execution, private uploads and owner chat are unchanged.
 const STATIC_SIBLINGS=[...CF_EXTRA_ROUTES,...GROQ_EXTRA_ROUTES,GEMINI_ROUTE,...GEMINI_EXTRA_ROUTES];
 const exactSibling=(provider,route,model)=>STATIC_SIBLINGS.includes(route)&&route===provider+'/'+model;
-const exactPublicCampaign=(provider,route,model)=>provider===CLOD_PROVIDER&&route===CLOD_ROUTE&&model===CLOD_MODEL||provider==='openrouter'&&isOpenRouterExtraRoute(route)&&route===provider+'/'+model;
+const exactPublicCampaign=(provider,route,model)=>provider===CLOD_PROVIDER&&route===CLOD_ROUTE&&model===CLOD_MODEL||provider==='openrouter'&&isOpenRouterExtraRoute(route)&&route===provider+'/'+model||provider===KILO_PROVIDER&&route===KILO_ROUTE&&model===KILO_MODEL||provider===REQUESTY_PROVIDER&&route===REQUESTY_ROUTE&&model===REQUESTY_MODEL;
 const exactStaticAlternative=(provider,route,model)=>exactCloudflare(provider,route,model)||exactOpenRouter(provider,route,model)||exactSibling(provider,route,model);
 const staticAlternatives=[CF_ROUTE,STATIC_OPENROUTER_ROUTE,...STATIC_SIBLINGS].map(r=>"'"+r+"'").join(',');
-export const nativeStaticAlternativeRouteSql=(route,campaign='0',publicCampaign='0')=>`(${route} IN (${staticAlternatives}) OR (${campaign} AND ${route}='${BAZAAR_ROUTE}') OR (${publicCampaign} AND ${route} IN ('${CLOD_ROUTE}',${OPENROUTER_EXTRA_SQL})))`;
+export const nativeStaticAlternativeRouteSql=(route,campaign='0',publicCampaign='0')=>`(${route} IN (${staticAlternatives}) OR (${campaign} AND ${route}='${BAZAAR_ROUTE}') OR (${publicCampaign} AND ${route} IN ('${CLOD_ROUTE}','${KILO_ROUTE}','${REQUESTY_ROUTE}',${OPENROUTER_EXTRA_SQL})))`;
 export const nativeStaticJobSql=j=>`(${roleWorksheetNativeJobSql(j)} OR (${j}.id LIKE 'gc-native-python-%' AND json_extract(CASE WHEN json_valid(${j}.prompt) THEN ${j}.prompt ELSE '{}' END,'$.format')='${NATIVE_PYTHON_FORMAT}'
  AND ((json_extract(CASE WHEN json_valid(${j}.prompt) THEN ${j}.prompt ELSE '{}' END,'$.artifact_type')='html' AND json_extract(CASE WHEN json_valid(${j}.prompt) THEN ${j}.prompt ELSE '{}' END,'$.brief') LIKE 'Walter: create a distinct HTML companion for %')
  OR (json_extract(CASE WHEN json_valid(${j}.prompt) THEN ${j}.prompt ELSE '{}' END,'$.artifact_type')='svg' AND json_extract(CASE WHEN json_valid(${j}.prompt) THEN ${j}.prompt ELSE '{}' END,'$.brief') LIKE 'Walter: create a distinct SVG companion for %'))))`;
@@ -219,7 +234,6 @@ export const nativeStaticJobSql=j=>`(${roleWorksheetNativeJobSql(j)} OR (${j}.id
 // exact automatic public agency campaign identities, not private chats,
 // general Python, private source or arbitrary owner-created artifacts.
 const exactBazaar=(provider,route,model)=>provider===BAZAAR_PROVIDER&&route===BAZAAR_ROUTE&&model===BAZAAR_MODEL;
-export const isPublicCampaignNativeJobId=id=>/^gc-native-python-6f41e9c4a503826e0b2a8d9c0[23]0[0-3]0[0-5]0[0-7]$/.test(id||'');
 export const isCampaignNativePythonJob=job=>isPublicCampaignNativeJobId(job?.id)&&!!campaignKind(parseNativePythonPrompt(job.prompt)?.brief);
 export const campaignNativeJobSql=j=>`(${j}.id GLOB 'gc-native-python-6f41e9c4a503826e0b2a8d9c0[23]0[0-3]0[0-5]0[0-7]' AND json_extract(CASE WHEN json_valid(${j}.prompt) THEN ${j}.prompt ELSE '{}' END,'$.brief') LIKE 'Walter: create a distinct HTML companion for ROVOR campaign coverage. %')`;
 export const isBazaarNativePythonJob=job=>isCampaignNativePythonJob(job)||isRoleWorksheetNativeJob(job);

@@ -1,3 +1,4 @@
+import {isPublicCampaignNativeJobId} from './public-campaign-scope.mjs';
 // Kilo's anonymous API permits only free models. A native custom-json node
 // has no credentials, pins one exact request template and wraps the entire
 // upstream JSON because OmniRoute's custom JSON executor doesn't map usage.
@@ -8,7 +9,7 @@ export const KILO_EVIDENCE='kilo_anonymous_exact_free_public_objective_v1',KILO_
 const ID=/^[A-Za-z0-9_-]{1,128}$/,HASH=/^[a-f0-9]{64}$/,OBJECTIVE=/^gc-objective-[a-f0-9]{40}$/;
 const hash=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))),b=>b.toString(16).padStart(2,'0')).join('');
 const validTime=n=>Number.isSafeInteger(n)&&n>0;
-export const kiloPublicJob=id=>typeof id==='string'&&OBJECTIVE.test(id);
+export const kiloPublicJob=id=>typeof id==='string'&&(OBJECTIVE.test(id)||isPublicCampaignNativeJobId(id));
 export const kiloConfigured=env=>env?.ROVOR_KILO_FREE_ENABLED==='1'&&ID.test(env.ROVOR_KILO_CONNECTION_ID||'')&&HASH.test(env.ROVOR_KILO_BINDING_SHA256||'');
 const template={model:KILO_MODEL,messages:'{{messages}}',stream:false,max_tokens:1800};
 const zero=v=>(typeof v==='number'||typeof v==='string')&&/^0(?:\.0+)?$/.test(String(v));

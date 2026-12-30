@@ -1,3 +1,4 @@
+import {isPublicCampaignNativeJobId} from './public-campaign-scope.mjs';
 // Exact account-bound Requesty route. This is intentionally not a general
 // Requesty adapter: managed model names, other models and private chat are
 // never admitted. Activation requires an account attestation covering terms,
@@ -22,7 +23,7 @@ const hash=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-25
 // Canonical objective IDs are issued only by the already public_repository
 // classified, approved objective planner. At claim/authorize, also retain
 // the existing objectiveAdmissionSql/standing-control/STOP checks.
-export const requestyPublicJob=id=>typeof id==='string'&&JOB.test(id);
+export const requestyPublicJob=id=>typeof id==='string'&&(JOB.test(id)||isPublicCampaignNativeJobId(id));
 // chat_demand is an always-on catalog/heartbeat signal, not a queued chat.
 // Only use a freshly confirmed empty interactive queue during the ordinary
 // dispatch window. Unknown queue state, STOP or reconciliation fail closed.
