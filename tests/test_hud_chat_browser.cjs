@@ -2489,6 +2489,7 @@ async function main(){
   assert(await evaluate('return document.querySelector("#rvc form button[type=submit]").disabled&&document.querySelector("#rvc .ask-image-preview label").textContent.includes("Cloudflare image editing")'));
   await evaluate('const c=document.querySelector("#rvc .ask-image-preview input[type=checkbox]");c.checked=true;c.dispatchEvent(new Event("change",{bubbles:true}));return true');
   await memoryCommand('Make another ROVOR version of this photo');
+  await waitFor(()=>conceptSubmits===beforeConditionedArt+1,'new conditioned request actually reached the artwork endpoint');
   await waitFor(()=>evaluate('const n=[...document.querySelectorAll("#rvc-log .rvc-bot")].at(-1);return n?.querySelector("img[alt=\'Saved Cloudflare ROVOR artwork\']")?.complete'),'conditioned artwork returned in chat');
   assert.equal(submits,beforeConditionedChat,'direct photo reference does not consume a separate text vision request');
   assert.equal(conceptSubmits,beforeConditionedArt+1);
