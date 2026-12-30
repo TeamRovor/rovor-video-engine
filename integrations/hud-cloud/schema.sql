@@ -710,6 +710,20 @@ CREATE TABLE IF NOT EXISTS hud_hosted_openrouter_glm_route (
 );
 
 
+-- Preserve the original separately verified GLM row and extend only a fixed
+-- set of independently verified free endpoint/model pairs on the same account.
+CREATE TABLE IF NOT EXISTS hud_hosted_openrouter_extra_routes (
+ route TEXT PRIMARY KEY CHECK(route IN ('openrouter/z-ai/glm-5.3:free','openrouter/nvidia/nemotron-3.5-lightning:free','openrouter/nvidia/nemotron-3-ultra-550b-a55b:free','openrouter/prime-intellect/intellect-4:free')),
+ connection_id TEXT NOT NULL,
+ marker TEXT NOT NULL CHECK(length(marker)=64),
+ verified_at INTEGER NOT NULL,
+ activated_at INTEGER,
+ key_id TEXT,
+ ready_at INTEGER
+);
+INSERT OR IGNORE INTO hud_hosted_openrouter_extra_routes(route,connection_id,marker,verified_at,activated_at,key_id,ready_at) SELECT 'openrouter/z-ai/glm-5.3:free',connection_id,marker,verified_at,activated_at,key_id,ready_at FROM hud_hosted_openrouter_glm_route;
+
+
 -- Separate fixed Cloudflare account enrollment, with fresh Billing Read proof.
 CREATE TABLE IF NOT EXISTS hud_hosted_cf_bootstrap_route (
  id INTEGER PRIMARY KEY CHECK(id=1),

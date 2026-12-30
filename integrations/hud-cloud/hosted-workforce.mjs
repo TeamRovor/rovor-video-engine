@@ -14,7 +14,7 @@ import {normalizeHostedRateLimit} from './hosted-rate-limit.mjs';
 // Same private D1 workforce ledger; a separate transport, not a second queue.
 import {control,selectPreflightJob,activeDiscoverySeries,freshDiscovery,HOSTED_BACKGROUND_DAILY,HOSTED_PRIORITY_DAILY,hostedPriorityJobSql,hostedPriorityJob,initialBusinessProjectSql,clientOperationsDispatchSql} from './approved-workforce.mjs';
 import {prepareWalterReview,patchResolvedSql,RETIRED_MOBILE_MATRIX_OBJECTIVE} from './github-patch-gateway.mjs';
-import {groqConfigured,groqBinding,groqExtraBindings,GROQ_EXTRA_ROUTES,bootstrapPolicy,bootstrapMode,BOOTSTRAP_ROUTE,OPENROUTER_GLM_ROUTE} from './hosted-bootstrap.mjs';
+import {groqConfigured,groqBinding,groqExtraBindings,GROQ_EXTRA_ROUTES,bootstrapPolicy,bootstrapMode,BOOTSTRAP_ROUTE,OPENROUTER_GLM_ROUTE,isOpenRouterExtraRoute,openRouterExtraReadiness,recordOpenRouterExtraReadiness,openRouterReady} from './hosted-bootstrap.mjs';
 import {CF_ROUTE,CF_EVIDENCE,CF_EXTRA_ROUTES,cfAccountRoute} from './hosted-cloudflare-proof.mjs';
 import {cloudflareAuthorizeSql,cloudflareAuthorizeArgs} from './hosted-cloudflare-bootstrap.mjs';
 import {BAZAAR_ROUTE,BAZAAR_PROVIDER} from './hosted-bazaarlink-proof.mjs';
@@ -127,7 +127,7 @@ export function verifiedRoutes(env,proofs,now,rules=routePolicies(env)){
 // accounts, never letting a static row override its exact live price proof.
 async function effectivePolicies(env,now){
  const [dynamic,active]=await Promise.all([bootstrapPolicy(env.DB,now,env),bootstrapMode(env.DB)]);
- const other=routePolicies(env).filter(r=>!(active&&(r.route===BOOTSTRAP_ROUTE||r.route===OPENROUTER_GLM_ROUTE||cfAccountRoute(r.route)||r.route===GEMINI_ROUTE))&&!dynamic.some(x=>x.route===r.route));
+ const other=routePolicies(env).filter(r=>!(active&&(r.route===BOOTSTRAP_ROUTE||isOpenRouterExtraRoute(r.route)||cfAccountRoute(r.route)||r.route===GEMINI_ROUTE))&&!dynamic.some(x=>x.route===r.route));
  const [groq,gemini,bazaar,gemma,kilo,requesty]=await Promise.all([active&&!other.some(r=>r.provider==='groq')?groqBinding(env):null,active?geminiBinding(env,now):null,active?bazaarPolicy(env,now):[],active?geminiExtraBindings(env,now):[],active?kiloPolicy(env,now):[],active?requestyPolicy(env,now):[]]);
  return [...(groq?[groq,...groqExtraBindings(env,groq)]:[]),...(gemini?[gemini]:[]),...gemma,...dynamic,...bazaar,...kilo,...requesty,...other];
 }
@@ -146,6 +146,9 @@ const WORK_AFFINITY=Object.freeze({
  'cloudflare-ai/@cf/meta/llama-3.3-70b-instruct-fp8-fast':{code:1,review:2,research:2,creative:2,plan:2},
  [BOOTSTRAP_ROUTE]:{code:1,review:2,research:2,creative:3,plan:2},
  [OPENROUTER_GLM_ROUTE]:{code:3,review:3,research:3,creative:2,plan:3},
+ 'openrouter/nvidia/nemotron-3.5-lightning:free':{code:3,review:2,research:3,creative:3,plan:3},
+ 'openrouter/nvidia/nemotron-3-ultra-550b-a55b:free':{code:3,review:3,research:3,creative:2,plan:3},
+ 'openrouter/prime-intellect/intellect-4:free':{code:3,review:2,research:3,creative:2,plan:3},
  // The already account-bound, exact zero-cost Bazaar route is a legitimate
  // ordinary writing/planning candidate; it is not a benchmarked code or
  // independent-review route. Previously its absent affinity scored zero.
@@ -406,7 +409,7 @@ async function availableRoutes(db,env,proofs,now,jobId=null){
  // Read independent current evidence together; every actual claim and
  // authorization still rechecks control, holds and exact proof atomically.
  const [paused,policies,held]=await Promise.all([pausedProviders(db),effectivePolicies(env,now),db.prepare(`SELECT connection_id,route,job_id,provider FROM hud_hosted_workforce_rejections WHERE cooldown_until>? OR job_id=? UNION ALL SELECT connection_id,route,'' AS job_id,provider FROM hud_hosted_chat_holds WHERE cooldown_until>?`).bind(now,jobId||'',now).all()]);
- const eligible=verifiedRoutes(env,proofs,now,policies).filter(p=>!paused.has(p.provider)&&(p.provider!==KILO_PROVIDER||jobId===null||kiloPublicJob(jobId))&&(p.provider!==REQUESTY_PROVIDER||jobId===null||requestyPublicJob(jobId))&&(p.provider!==CLOD_PROVIDER&&p.route!==OPENROUTER_GLM_ROUTE||jobId===null||clodPublicJob(jobId)||isPublicCampaignNativeJobId(jobId))),rows=held.results||[];
+ const eligible=verifiedRoutes(env,proofs,now,policies).filter(p=>!paused.has(p.provider)&&(p.provider!==KILO_PROVIDER||jobId===null||kiloPublicJob(jobId))&&(p.provider!==REQUESTY_PROVIDER||jobId===null||requestyPublicJob(jobId))&&(p.provider!==CLOD_PROVIDER&&!isOpenRouterExtraRoute(p.route)||jobId===null||clodPublicJob(jobId)||isPublicCampaignNativeJobId(jobId))),rows=held.results||[];
  return eligible.filter(p=>!rows.some(r=>r.connection_id===p.connection_id||r.route===p.route||(r.job_id===jobId&&r.provider===p.provider)));
 }
 // Native source admission is a transport capability, not merely worker contact.
@@ -420,16 +423,16 @@ export async function hostedSourceModes(env,now){
   const catalogFresh=catalog.online&&n(catalog.last_seen_at)&&catalog.last_seen_at<=now&&now-catalog.last_seen_at<=45000;
   const clodLive=await db.prepare('SELECT connection_id,marker,observed_at FROM hud_hosted_clod_readiness WHERE id=1').first();
   const unheld=p=>!paused.has(p.provider)&&!(held.results||[]).some(r=>r.connection_id===p.connection_id||r.route===p.route);
-  const glmLive=await db.prepare('SELECT connection_id,marker,ready_at FROM hud_hosted_openrouter_glm_route WHERE id=1').first();
-  const publicReady=policies.some(p=>unheld(p)&&(p.route===OPENROUTER_GLM_ROUTE&&p.connection_id===glmLive?.connection_id&&p.connection_key_marker_sha256===glmLive?.marker&&n(glmLive?.ready_at)&&glmLive.ready_at<=now&&now-glmLive.ready_at<=90000||p.route===CLOD_ROUTE&&p.connection_id===clodLive?.connection_id&&p.connection_key_marker_sha256===clodLive?.marker&&n(clodLive?.observed_at)&&clodLive.observed_at<=now&&now-clodLive.observed_at<=90000));
+  const extraReady=await openRouterExtraReadiness(db,now);
+  const publicReady=policies.some(p=>unheld(p)&&(openRouterReady(extraReady,p)||p.route===CLOD_ROUTE&&p.connection_id===clodLive?.connection_id&&p.connection_key_marker_sha256===clodLive?.marker&&n(clodLive?.observed_at)&&clodLive.observed_at<=now&&now-clodLive.observed_at<=90000));
   if(!catalogFresh)return {native:false,ordinary:publicReady,alternative:publicReady};
-  const routes=policies.filter(p=>p.provider!==REQUESTY_PROVIDER&&p.provider!==CLOD_PROVIDER&&p.route!==OPENROUTER_GLM_ROUTE&&catalog.models.includes(p.route)&&!paused.has(p.provider)&&!(held.results||[]).some(r=>r.connection_id===p.connection_id||r.route===p.route));
+  const routes=policies.filter(p=>p.provider!==REQUESTY_PROVIDER&&p.provider!==CLOD_PROVIDER&&!isOpenRouterExtraRoute(p.route)&&catalog.models.includes(p.route)&&!paused.has(p.provider)&&!(held.results||[]).some(r=>r.connection_id===p.connection_id||r.route===p.route));
   return {native:routes.some(p=>p.route==='groq/openai/gpt-oss-20b'),ordinary:publicReady||routes.length>0,alternative:publicReady||routes.some(p=>p.route!=='groq/openai/gpt-oss-20b')};
  }catch{return {native:false,ordinary:false,alternative:false};}
 }
 export async function verifiedHostedChatRoutes(env,proofs,now){
  if(!await bootstrapMode(env.DB)||!await gate(env.DB))return [];
- const routes=await availableRoutes(env.DB,env,proofs,now);await recordClodReadiness(env.DB,routes,now);const glm=routes.find(p=>p.route===OPENROUTER_GLM_ROUTE);if(glm)await env.DB.prepare('UPDATE hud_hosted_openrouter_glm_route SET ready_at=? WHERE id=1 AND connection_id=? AND marker=? AND (ready_at IS NULL OR ready_at<=?)').bind(now,glm.connection_id,glm.connection_key_marker_sha256,now).run();return routes.filter(p=>p.provider!==KILO_PROVIDER&&p.provider!==REQUESTY_PROVIDER&&p.provider!==CLOD_PROVIDER&&p.route!==OPENROUTER_GLM_ROUTE);
+ const routes=await availableRoutes(env.DB,env,proofs,now);await recordClodReadiness(env.DB,routes,now);await recordOpenRouterExtraReadiness(env.DB,routes,now);return routes.filter(p=>p.provider!==KILO_PROVIDER&&p.provider!==REQUESTY_PROVIDER&&p.provider!==CLOD_PROVIDER&&!isOpenRouterExtraRoute(p.route));
 }
 // This hint is a read-only optimization, never proof of admission. Check the
 // canonical queue and the exact scoped retry/discovery selectors on each poll.
@@ -487,7 +490,7 @@ export async function policyResponse(env,now=Date.now()){
  // authorization still independently gate the actual claim.
  let interactiveFirst=false,chatWaiting=null,chatVisible=false,chatWaitingModel=null;
  if(chat){
-  const ready=routes.filter(r=>r.provider!==KILO_PROVIDER&&r.provider!==REQUESTY_PROVIDER&&r.provider!==CLOD_PROVIDER&&r.route!==OPENROUTER_GLM_ROUTE&&!paused.has(r.provider)&&!blocked.some(b=>b.connection_id===r.connection_id)).map(r=>r.route);
+  const ready=routes.filter(r=>r.provider!==KILO_PROVIDER&&r.provider!==REQUESTY_PROVIDER&&r.provider!==CLOD_PROVIDER&&!isOpenRouterExtraRoute(r.route)&&!paused.has(r.provider)&&!blocked.some(b=>b.connection_id===r.connection_id)).map(r=>r.route);
   try{
    const hint=await env.DB.prepare(`SELECT
     (SELECT j.model FROM hud_hosted_chat_jobs j WHERE j.state='queued' AND j.created_at BETWEEN ? AND ? AND j.model IN(SELECT value FROM json_each(?)) ORDER BY j.created_at,j.id LIMIT 1) AS waiting_model,
@@ -555,7 +558,7 @@ export async function hostedRouteAdmissionSummary(env,now=Date.now(),ownerModelU
    openrouter:previous(orHistory),'cloudflare-ai':previous(cfHistory)
   };
   const clodLive=await env.DB.prepare('SELECT connection_id,marker,observed_at FROM hud_hosted_clod_readiness WHERE id=1').first();
-  const glmLive=await env.DB.prepare('SELECT connection_id,marker,ready_at FROM hud_hosted_openrouter_glm_route WHERE id=1').first();
+  const extraReady=await openRouterExtraReadiness(env.DB,now);
   const providerList=[...ORIGINAL_PROVIDERS,...(bazaarConfigured(env)||paused.has(BAZAAR_PROVIDER)||completed.some(r=>r.provider===BAZAAR_PROVIDER)?[BAZAAR_PROVIDER]:[]),...(kiloConfigured(env)||paused.has(KILO_PROVIDER)||completed.some(r=>r.provider===KILO_PROVIDER)?[KILO_PROVIDER]:[]),...(requestyConfigured(env)||paused.has(REQUESTY_PROVIDER)||completed.some(r=>r.provider===REQUESTY_PROVIDER)?[REQUESTY_PROVIDER]:[]),...(routes.some(r=>r.provider===CLOD_PROVIDER)||paused.has(CLOD_PROVIDER)||completed.some(r=>r.provider===CLOD_PROVIDER)?[CLOD_PROVIDER]:[])];
   const providers=providerList.map(provider=>{
    const history=completed.filter(x=>x.provider===provider).reduce((a,r)=>({
@@ -566,7 +569,7 @@ export async function hostedRouteAdmissionSummary(env,now=Date.now(),ownerModelU
    const matched=policies.map(p=>({route:p.route,until:rows.filter(r=>r.connection_id===p.connection_id||r.route===p.route)
     .reduce((latest,r)=>n(r.cooldown_until)?Math.max(latest,r.cooldown_until):latest,0)}));
    const held=matched.filter(p=>p.until>now),available=matched.filter(p=>p.until<=now);
-   const pausedAt=paused.get(provider)??null,selectable=catalogAt===null?null:pausedAt!==null?0:available.filter(p=>p.route===OPENROUTER_GLM_ROUTE&&routes.some(r=>r.route===p.route&&r.connection_id===glmLive?.connection_id&&r.connection_key_marker_sha256===glmLive?.marker&&n(glmLive?.ready_at)&&glmLive.ready_at<=now&&now-glmLive.ready_at<=90000)||advertised.has(p.route)||provider===KILO_PROVIDER&&p.route===KILO_ROUTE||provider===REQUESTY_PROVIDER&&p.route===REQUESTY_ROUTE||provider===CLOD_PROVIDER&&p.route===CLOD_ROUTE&&routes.some(r=>r.route===CLOD_ROUTE&&r.connection_id===clodLive?.connection_id&&r.connection_key_marker_sha256===clodLive?.marker&&n(clodLive?.observed_at)&&clodLive.observed_at<=now&&now-clodLive.observed_at<=90000)).length;
+   const pausedAt=paused.get(provider)??null,selectable=catalogAt===null?null:pausedAt!==null?0:available.filter(p=>routes.some(r=>r.route===p.route&&openRouterReady(extraReady,r))||advertised.has(p.route)||provider===KILO_PROVIDER&&p.route===KILO_ROUTE||provider===REQUESTY_PROVIDER&&p.route===REQUESTY_ROUTE||provider===CLOD_PROVIDER&&p.route===CLOD_ROUTE&&routes.some(r=>r.route===CLOD_ROUTE&&r.connection_id===clodLive?.connection_id&&r.connection_key_marker_sha256===clodLive?.marker&&n(clodLive?.observed_at)&&clodLive.observed_at<=now&&now-clodLive.observed_at<=90000)).length;
    const retry=held.length?Math.min(...held.map(p=>p.until)):null;
    const state=!open?'stopped':pausedAt!==null?'owner_paused':!policies.length?'no_current_free_policy':available.length===0?'cooldown':
     selectable>0?'selectable':catalogAt===null?'awaiting_live_check':'not_advertised';
@@ -969,7 +972,7 @@ export async function retryScopedRejection(db,now,approvedAt,eligible,release=nu
   UNION ALL SELECT '' AS job_id,route,provider,connection_id FROM hud_hosted_chat_holds WHERE cooldown_until>?`)
   .bind(now,id,id,prior.route,now,now).all()).results||[];
  const nativeDirect=NATIVE_PYTHON_JOB.test(id)||NATIVE_TERMINAL_JOB.test(id)||DIRECT_NATIVE_JOB.test(id)||id.startsWith('gc-patch-src-')&&prior.prompt.includes('\"native_direct_source_v2\":true');
- const ready=eligible.find(p=>(!prior.parent_provider||p.provider!==prior.parent_provider)&&(p.provider!==KILO_PROVIDER||kiloPublicJob(id))&&(p.provider!==REQUESTY_PROVIDER||requestyPublicJob(id))&&(p.provider!==CLOD_PROVIDER&&p.route!==OPENROUTER_GLM_ROUTE||clodPublicJob(id)||isPublicCampaignNativeJobId(id))&&(!nativeDirect||p.route==='groq/openai/gpt-oss-20b'||isStaticNativePythonJob({id,prompt:prior.prompt})&&nativePythonRouteAllowed({id,prompt:prior.prompt},p))&&!rows.some(r=>r.connection_id===p.connection_id||r.route===p.route||(r.job_id===id&&r.provider===p.provider)));
+ const ready=eligible.find(p=>(!prior.parent_provider||p.provider!==prior.parent_provider)&&(p.provider!==KILO_PROVIDER||kiloPublicJob(id))&&(p.provider!==REQUESTY_PROVIDER||requestyPublicJob(id))&&(p.provider!==CLOD_PROVIDER&&!isOpenRouterExtraRoute(p.route)||clodPublicJob(id)||isPublicCampaignNativeJobId(id))&&(!nativeDirect||p.route==='groq/openai/gpt-oss-20b'||isStaticNativePythonJob({id,prompt:prior.prompt})&&nativePythonRouteAllowed({id,prompt:prior.prompt},p))&&!rows.some(r=>r.connection_id===p.connection_id||r.route===p.route||(r.job_id===id&&r.provider===p.provider)));
  if(!ready)return;
  const batchId=token(),predicates=scopedRetryPredicates(now,release);
  const gates=predicates.map((condition,index)=>db.prepare(`INSERT INTO hud_hosted_workforce_batch_checks(batch_id,gate_no)
