@@ -303,3 +303,93 @@
   & .rvc-msg>.rvc-copy:not([hidden]):not(:disabled):hover {border-color:var(--ask-accent)!important}
  }
 }
+
+/* Saved work is a first-class conversational deliverable. Keep the existing
+   verified file/media handlers and native playback controls; remove the
+   competing visual widths that made a result inside a progress card cramped. */
+#rovor-workspace-host .rw.rd-desktop[data-rw-view=ai] #rvc.rw-chat-focused {
+ & .rvc-owner-overview.rvc-owner-inline {
+  width:100%!important;max-width:100%!important;min-width:0;box-sizing:border-box;gap:10px!important;
+ }
+ & .rvc-autonomy-live .rvc-owner-inline {padding-top:10px;border-top:1px solid var(--ask-line);margin:2px 0 0!important}
+ & .rvc-inline-top {gap:8px!important;margin:0 0 2px!important}
+ & .rvc-inline-top strong {font:600 14px/1.3 system-ui!important;letter-spacing:.025em!important}
+ & .rvc-inline-top small {color:var(--ask-subtle)!important;font:400 12px/1.4 system-ui!important}
+ & .rvc-inline-files {gap:10px!important}
+ & .rvc-inline-card {
+  width:100%;box-sizing:border-box;gap:10px!important;padding:12px!important;
+  background:var(--ask-raised)!important;border-radius:16px!important;border-color:var(--ask-line)!important;
+  container-type:inline-size;
+ }
+ & .rvc-inline-card-head {gap:10px!important;align-items:center}
+ & .rvc-inline-card-head strong {font:620 15px/1.3 system-ui!important;color:var(--ask-ink)!important}
+ & .rvc-inline-card-head small {color:var(--ask-subtle)!important}
+ & .rvc-inline-card-head .rvc-overview-icon {
+  width:36px!important;height:36px!important;background:#b2d9f514!important;
+  border:1px solid #b2d9f52e;border-radius:10px!important;color:var(--ask-accent)!important;
+ }
+ /* Put the useful file actions ahead of long, non-interactive excerpts only.
+    Audio/video controls keep their original visual and keyboard order. */
+ & .rvc-inline-card:has(.rvc-inline-page-grid,.rvc-inline-checklist,.rvc-inline-table,.rvc-inline-package) {
+  & .rvc-inline-card-head {order:-2}
+  & .rvc-inline-actions {order:-1}
+ }
+ & .rvc-inline-actions {
+  display:grid!important;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:7px!important;align-items:stretch!important;
+ }
+ & .rvc-inline-actions .rvc-overview-action {
+  display:flex!important;justify-content:center!important;align-items:center!important;
+  min-width:0;min-height:44px!important;box-sizing:border-box;margin:0!important;padding:8px 10px!important;
+  border-radius:11px!important;gap:7px!important;
+  background:var(--ask-accent)!important;color:#11202d!important;border:1px solid transparent!important;
+  font:600 13px/1.35 system-ui!important;white-space:normal;overflow-wrap:anywhere;
+ }
+ & .rvc-inline-actions .rvc-overview-action[data-secondary=true] {
+  background:var(--ask-surface)!important;color:var(--ask-ink)!important;border-color:var(--ask-line)!important;
+ }
+ & .rvc-inline-actions .rvc-overview-action .rvc-overview-icon {
+  width:20px!important;height:20px!important;background:transparent!important;color:inherit!important;
+ }
+ & .rvc-inline-actions .rvc-overview-action span {min-width:0;overflow-wrap:anywhere}
+ & .rvc-inline-preview:not(.rvc-inline-media):not(.rvc-inline-package) {
+  background:#eef2f5!important;color:#203040!important;border:1px solid #c5d2dc!important;
+  padding:13px!important;border-radius:12px!important;
+ }
+ & .rvc-inline-preview:not(.rvc-inline-media):not(.rvc-inline-package)>small:first-child {
+  display:block;color:#526778!important;font:500 11px/1.4 system-ui!important;margin:0 0 7px!important;
+ }
+ & .rvc-inline-preview:not(.rvc-inline-media):not(.rvc-inline-package) strong {
+  color:#203040!important;font:650 14px/1.35 system-ui!important;overflow-wrap:anywhere;
+ }
+ & .rvc-inline-preview:not(.rvc-inline-media):not(.rvc-inline-package) :is(p,small) {
+  color:#344c5d;font:400 13px/1.5 system-ui;overflow-wrap:anywhere;
+ }
+ & .rvc-inline-page-grid {
+  grid-template-columns:minmax(0,1fr)!important;gap:8px!important;margin-top:10px!important;
+ }
+ & .rvc-inline-page-tile {
+  background:#fff!important;border:1px solid #ced9e0!important;border-radius:10px!important;padding:10px!important;
+ }
+ & .rvc-inline-table {font:500 12px/1.4 system-ui!important;table-layout:fixed}
+ & .rvc-inline-table :is(th,td) {overflow-wrap:anywhere;word-break:normal}
+ & .rvc-inline-media {background:#0b0e12!important;border-color:var(--ask-line)!important;border-radius:12px!important}
+ & .rvc-inline-media :is(img,video) {max-height:min(400px,49dvh)!important;width:100%;object-fit:contain}
+ & .rvc-inline-media audio {display:block;width:100%;min-height:44px;color-scheme:dark}
+ & .rvc-inline-package {background:var(--ask-surface)!important;color:var(--ask-ink)!important;border-color:var(--ask-line)!important}
+ & .rvc-inline-extras summary {min-height:44px;line-height:1.45;padding:9px 4px;color:var(--ask-subtle)}
+ & .rvc-inline-extras a {max-width:100%;overflow-wrap:anywhere}
+ @container(min-width:390px) {
+  & .rvc-inline-page-grid {grid-template-columns:repeat(2,minmax(0,1fr))!important}
+ }
+ @media(hover:hover) {
+  & .rvc-inline-actions .rvc-overview-action:hover {border-color:var(--ask-accent)!important}
+ }
+}
+@media(max-width:520px) {
+ #rovor-workspace-host .rw.rd-desktop[data-rw-view=ai] #rvc.rw-chat-focused {
+  & .rvc-inline-card {padding:9px!important;gap:8px!important}
+  & .rvc-inline-preview:not(.rvc-inline-media):not(.rvc-inline-package) {padding:10px!important}
+  & .rvc-inline-page-tile {padding:9px!important}
+  & .rvc-autonomy-live .rvc-inline-top {margin-top:0!important}
+ }
+}
