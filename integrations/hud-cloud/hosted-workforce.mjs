@@ -191,6 +191,23 @@ const CF_ROUTINE_NEURON_WEIGHT=Object.freeze({
  'cloudflare-ai/@cf/aisingapore/gemma-sea-lion-v4-27b-it':31876+50488,
  'cloudflare-ai/@cf/qwen/qwen3.8-27b':40909+290909
 });
+// Capacity preference, not admission or a quota guarantee. The owner's
+// observed active Free project showed substantially more daily allowance
+// for Gemma than Flash-Lite, and far less for the specialist Flash routes.
+// Conservative relative scores keep some ordinary work on capable siblings.
+// Only the bound free project, small ordinary prompts, and equal task fit
+// qualify. Large contexts need the higher input-throughput specialist.
+const GEMINI_ROUTINE_HEADROOM=Object.freeze({
+ 'gemini/gemma-4-26b-a4b-it':16,'gemini/gemma-4-31b-it':16,
+ 'gemini/gemini-3.5-flash-lite':4,'gemini/gemini-3.1-flash-lite':4,
+ 'gemini/gemini-3.6-flash':1,'gemini/gemini-3.8-flash':1,
+ 'gemini/gemini-helium':1,'gemini/gemini-3-flash-preview':1,
+ 'gemini/gemini-2.5-flash-lite':1
+});
+function geminiRoutineHeadroom(route,job){
+ return route.provider==='gemini'&&TOKEN.test(route.project_sha256||'')&&typeof job?.prompt==='string'&&
+   new TextEncoder().encode(job.prompt).length<=12000?GEMINI_ROUTINE_HEADROOM[route.route]??null:null;
+}
 export function chooseHostedTaskRoute(job,routes,priorProvider=null,verifiedReviewRoutes=null,recentInvalidReviewRoutes=null,dispatches=null,recentInvalidTextRoutes=null){
  if(!Array.isArray(routes)||!routes.length)return null;
  const reviewer=job?.employee==='Walter'&&job?.id?.startsWith('wr-');
@@ -253,7 +270,8 @@ export function chooseHostedTaskRoute(job,routes,priorProvider=null,verifiedRevi
    // Project the next attempt's relative capacity cost. More economical
    // equal-fit siblings get more real work, but costly siblings remain
    // eligible; a sole healthy route, independent review and code are intact.
-   if(wa&&wb?(a+1)*wa<(b+1)*wb:a<b)best=r;
+   const ga=routine?geminiRoutineHeadroom(r,job):null,gb=routine?geminiRoutineHeadroom(best,job):null;
+   if(wa&&wb?(a+1)*wa<(b+1)*wb:ga&&gb&&r.project_sha256===best.project_sha256?(a+1)*gb<(b+1)*ga:a<b)best=r;
   }
  }
  return best;
