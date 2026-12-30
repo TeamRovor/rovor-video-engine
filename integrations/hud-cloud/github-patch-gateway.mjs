@@ -451,12 +451,25 @@ async function bounded(response,max=500000){
 }
 function client(token,send){
  return async(path,method='GET',body=null)=>{
-  const r=await send(API+path,{method,redirect:'manual',signal:AbortSignal.timeout(12000),
-   headers:{Authorization:'Bearer '+token,Accept:'application/vnd.github+json',
-    'X-GitHub-Api-Version':'2022-11-28','User-Agent':'ROVOR-Cloud-Executor',
-    ...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});
-  if(r.status!==(method==='POST'?201:200)){await r.body?.cancel();throw Error('github_operation_denied');}
-  return bounded(r);
+  // An idempotent source read may briefly time out while the VPS's other
+  // scheduled lanes are active. Retry that read once, never a write, a quota
+  // refusal, invalid payload, oversized result, or authorization failure.
+  const attempts=method==='GET'?2:1;
+  for(let attempt=0;attempt<attempts;attempt++){
+   try{
+    const r=await send(API+path,{method,redirect:'manual',signal:AbortSignal.timeout(12000),
+     headers:{Authorization:'Bearer '+token,Accept:'application/vnd.github+json',
+      'X-GitHub-Api-Version':'2022-11-28','User-Agent':'ROVOR-Cloud-Executor',
+      ...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});
+    if(r.status!==(method==='POST'?201:200)){
+     const retry=attempt+1<attempts&&[502,503,504].includes(r.status)&&!r.headers.has('Retry-After');
+     await r.body?.cancel();if(retry)continue;throw Error('github_operation_denied');
+    }
+    return await bounded(r);
+   }catch(e){
+    if(attempt+1>=attempts||!['TimeoutError','AbortError'].includes(e?.name)&&!(e instanceof TypeError&&e.message==='fetch failed'))throw e;
+   }
+  }
  };
 }
 // An owner-selected source preview is read-only, fixed-repository and
@@ -466,8 +479,8 @@ const validRange=(start,end)=>Number.isSafeInteger(start)&&Number.isSafeInteger(
 // Heuristic defense only: the owner must explicitly classify the exact
 // excerpt and brief as public-safe before any external model receives it.
 const looksSensitive=value=>/(?:-----BEGIN [A-Z ]*PRIVATE KEY-----|AQ\.[A-Za-z0-9._-]{21,}|(?:gh[pousr]_|github_pat_|AIza|sk-|xox[baprs]-)[A-Za-z0-9_-]{16,}|(?:api[_-]?key|access[_-]?token|password|secret)\s*[:=]\s*['"][^'"\s]{12,})/i.test(value);
-async function readSourceSnapshot(env,now,send){
- const token=await mintGithubReadToken(env,now,send),api=client(token,send);
+async function readSourceSnapshot(env,now,send,existingRead=null){
+ const api=existingRead??client(await mintGithubReadToken(env,now,send),send);
  const ref=await api('/git/ref/heads/main'),baseCommit=ref.object?.sha;
  if(!SHA.test(baseCommit||''))throw Error('github_base_invalid');
  const base=await api('/git/commits/'+baseCommit);
@@ -2737,10 +2750,11 @@ export async function releaseNativeHudDraft(env,now=Date.now(),send=fetch){
  const active=async()=>await gate(db)&&!!await db.prepare('SELECT 1 ok FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND approved_at=? AND source_commit=? AND expires_at>?').bind(series.approved_at,series.source_commit,Math.max(now,Date.now())).first();
  // A previously merged exact change is observed through the protected push
  // workflow. No write, new model call or inferred live status is involved.
+ let sharedRead=null;
  const pendingRows=(await db.prepare("SELECT r.* FROM hud_github_native_releases r WHERE r.state='merged' AND r.deployed_at IS NULL AND NOT EXISTS(SELECT 1 FROM hud_repo_worktrees w WHERE w.job_id=r.job_id) ORDER BY r.finished_at LIMIT 6").all()).results||[];
  if(pendingRows.length){
   try{
-   const read=client(await mintGithubReadToken(env,now,send),send);
+   const read=sharedRead??=client(await mintGithubReadToken(env,now,send),send);
    for(const pending of pendingRows){if(!SHA.test(pending.merge_sha||''))continue;
     try{const run=nativeReleaseCheck(await read('/actions/runs?event=push&head_sha='+pending.merge_sha+'&per_page=25'),pending.merge_sha,'push');
      if(run){await db.prepare("UPDATE hud_github_native_releases SET deployed_at=?,deployment_run_id=? WHERE job_id=? AND state='merged' AND merge_sha=? AND deployed_at IS NULL").bind(now,run.id,pending.job_id,pending.merge_sha).run();continue;}
@@ -2783,7 +2797,7 @@ export async function releaseNativeHudDraft(env,now=Date.now(),send=fetch){
   const p=parsePatch(job.output,job.source_commit,env),c=p.change,packet=JSON.parse(row.prompt.slice(row.prompt.indexOf('\n')+1));
   if(packet.base_commit!==job.source_commit||!(row.direct_request_id?directPresentationReleaseChange(c,packet):row.chat_area?nativeVisualReleaseChange(c):matchesNativeStanding(packet,c)||matchesFunctionalStanding(packet,c))||!await requestActive()||row.branch!=='rovor/patch-'+(await digest(job.id)).slice(0,24))return {state:'exact_native_scope_required'};
   await verifyApprovedSourceScope(db,job.id,p);
-  const read=client(await mintGithubReadToken(env,now,send),send);
+  const read=sharedRead??=client(await mintGithubReadToken(env,now,send),send);
   const pr=await read('/pulls/'+row.pr_number);
   const originalHead=row.commit_sha,rebased=pr.head?.sha!==originalHead;
   // Only exact deterministic standing functional or native CSS patches may use a maintainer-rebase
@@ -2801,7 +2815,7 @@ export async function releaseNativeHudDraft(env,now=Date.now(),send=fetch){
   // Compare the ENTIRE candidate blob to a deterministic one-declaration
   // replacement of the current public main file. The PR file list must be
   // exactly one modified file, never an executable or alternate path.
-  const source=await readScopedSource(env,row.path,row.start_line,row.end_line,now,send,{includeContent:true});
+  const source=await readScopedSource(env,row.path,row.start_line,row.end_line,now,send,{includeContent:true,snapshot:await readSourceSnapshot(env,now,send,read)});
   if((row.direct_request_id?source.snippet!==packet.source_excerpt||source.snippet.split(c.before).length!==2:source.snippet!==c.before)||!await nativeBaseAncestor(read,pr.base.sha,source.base_commit))return {state:'source_changed'};
   if(source.blob_sha!==c.blob_sha&&(!matchesNativeStanding(packet,c)||
     await exactNativeReviewedContinuation(env,read,job,p,{currentMain:source.base_commit,currentBlob:source.blob_sha,currentContent:source.content},now)===null))return {state:'source_changed'};

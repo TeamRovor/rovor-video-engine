@@ -69,6 +69,26 @@ function upstream(s,calls,{stale=false,rebase=false,divergent=false,shiftBeforeW
  throw Error('unexpected route');
  };
 }
+test('a transient GitHub source GET retries once, while quota and authorization refusals do not',async()=>{
+ for(const failure of ['timeout','unavailable','rate','auth','retry-after']){
+  const s=setup(),calls=[];enable(s);
+  const upstreamRead=upstream(s,calls);let reads=0;
+  const send=async(url,init)=>{
+   if(url.endsWith('/git/ref/heads/main')&&++reads===1){
+    if(failure==='timeout')throw new DOMException('timed out','TimeoutError');
+    if(failure==='unavailable')return new Response('temporarily unavailable',{status:503});
+    if(failure==='retry-after')return new Response('retry later',{status:503,headers:{'Retry-After':'30'}});
+    return new Response('denied',{status:failure==='rate'?429:403});
+   }
+   return upstreamRead(url,init);
+  };
+  const reply=await previewGithubPatchSource(s.env,{path,start_line:1,end_line:1},NOW,send);
+  const recovered=['timeout','unavailable'].includes(failure);
+  assert.equal(reply.status,recovered?200:409,failure);assert.equal(reads,recovered?2:1,failure);
+  assert.equal(calls.filter(x=>x.method==='POST'&&!x.url.endsWith('/access_tokens')).length,0);
+ }
+});
+
 test('owner-reviewed exact output queues once; native tick opens one draft PR and records writes',async()=>{
  const s=setup(),calls=[];
  assert.equal((await queueGithubPatch(s.env,s.body,NOW)).status,409);
