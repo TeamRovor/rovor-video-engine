@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
-import {campaignOpportunities,campaignItem,campaignAdmissionSql,campaignRepairAdmissionSql,nextCampaignRepair,campaignReceiptHold} from '../integrations/hud-cloud/service-campaign-opportunities.mjs';
+import {campaignOpportunities,campaignRoleOpportunities,campaignEmployeeSql,campaignItem,campaignAdmissionSql,campaignRepairAdmissionSql,nextCampaignRepair,campaignReceiptHold} from '../integrations/hud-cloud/service-campaign-opportunities.mjs';
 import {campaignKind,renderCampaignResource} from '../integrations/hud-cloud/service-campaign-renderer.mjs';
 import {prepareNativePythonRequest,nativePythonTextReceipt,nativePythonReceiptRouteAllowed,parseNativePythonPrompt,nativePythonPrompt,isCampaignNativePythonJob,campaignNativeJobSql,nativePythonRouteSql,nativeStaticAlternativeRouteSql} from '../integrations/hud-cloud/native-python-tools.mjs';
 import {serviceHtmlQualityRule} from '../integrations/hud-cloud/supervisor-quality.mjs';
@@ -123,4 +123,25 @@ test('actual approved creative roster packets now select editable output for Jan
   const job=all.find(c=>c.job.task_id===id);
   assert.ok(job,id);assert.equal(job.job.employee,employee);assert.equal(job.artifact_type,'csv');assert.equal(job.revision,'v2');assert.ok(prepareNativePythonRequest(job.job,route));
  }
+});
+
+test('ongoing campaign discovery gives every production role distinct, exact public deliverables without relabeling historical receipts',()=>{
+ const roles=campaignRoleOpportunities();
+ assert.equal(roles.length,20);
+ assert.equal(new Set(roles.map(x=>x.id)).size,20);
+ assert.deepEqual(new Set(roles.slice(0,5).map(x=>x.employee)),new Set(['Jane','Jesse','Gale','Mike','Hank']));
+ const db=new DatabaseSync(':memory:');
+ const check=db.prepare('WITH j(task_id,id,title,prompt,employee) AS (VALUES(?,?,?,?,?)) SELECT 1 FROM j WHERE '+campaignAdmissionSql+' AND '+campaignEmployeeSql('j'));
+ const ok=(x,e)=>!!check.get(x.task,x.id,x.title,x.prompt,e);
+ for(const item of [...roles,...campaignOpportunities()]){
+  assert.ok(ok(item,item.employee));
+  const kind=campaignKind(parseNativePythonPrompt(item.prompt).brief);
+  assert.ok(prepareNativePythonRequest(item,route));
+  assert.match(renderCampaignResource(raw,kind),/<\/html>$/);
+  if(roles.includes(item)){assert.equal(ok(item,'Saul'),false);assert.equal(campaignItem(item.task.replace(/-v1$/,'-repair-v2')),null);}
+  else assert.ok(ok(item,'Saul'),'legacy exact Saul receipt remains admissible');
+  assert.equal(ok(item,'Walter'),false,'independent reviewer is not a producer role');
+ }
+ assert.equal(new Set(campaignOpportunities().map(x=>x.employee)).size,2);
+ db.close();
 });

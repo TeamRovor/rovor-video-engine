@@ -1,5 +1,5 @@
 import {editorialItem,editorialWindow} from './walter-editorial.mjs';
-import {campaignItem,campaignOpportunities,nextCampaignRepair,campaignReceiptHold} from './service-campaign-opportunities.mjs';
+import {campaignItem,campaignOpportunities,campaignRoleOpportunities,nextCampaignRepair,campaignReceiptHold} from './service-campaign-opportunities.mjs';
 // The completed service catalog is an intermediate business result, not the
 // end of the approved work. Use its actual four reviewed files to discover
 // distinct client resources. No extra planner call.
@@ -17,7 +17,7 @@ export const serviceCatalogFollowthroughChangedSql=`EXISTS(
  OR EXISTS(SELECT 1 FROM hud_hosted_worker_contact WHERE id=1 AND observed_at/1800000>c.last_check/1800000))`;
 
 export async function nextCatalogAssignment(db,now,holdCampaign=false){
- const choices=[...catalogAssignments,...catalogBusinessAssignments,...(holdCampaign?[]:campaignOpportunities()),...editorialWindow(now)];
+ const choices=[...catalogAssignments,...catalogBusinessAssignments,...(holdCampaign?[]:[...campaignRoleOpportunities(),...campaignOpportunities()]),...editorialWindow(now)];
  const {results}=await db.prepare(`SELECT j.id,j.task_id,j.title FROM hud_cloud_workforce_jobs j
  WHERE j.task_id IN (SELECT value FROM json_each(?)) OR j.id IN (SELECT value FROM json_each(?))
  OR EXISTS(SELECT 1 FROM hud_project_assignment_links l WHERE l.job_id=j.id AND l.project_id=?
@@ -43,11 +43,11 @@ export async function serviceCatalogFollowthroughCandidate(env,projects,series,c
   if(!r)return null;dependencies.push({kind:'reviewed_service',source:r.source,id:r.id,job_id:r.job_id,task_id,project:PROJECT,sha:sha256,catalog_sha:cat.sha256});
  }
  if(dependencies.length!==4)return null;
- return {job:{id:JOB,task_id:taskId,employee:'Saul',kind:'plan',title:TITLE,prompt,source_commit:commit},project:PROJECT,revision:'v2',canonical_job_id:JOB,objective:'win-qualified-clients',artifact_type:item.kind||'html',dependencies,serviceCatalogFollowthrough:cat.sha256};
+ return {job:{id:JOB,task_id:taskId,employee:item.employee||'Saul',kind:'plan',title:TITLE,prompt,source_commit:commit},project:PROJECT,revision:'v2',canonical_job_id:JOB,objective:'win-qualified-clients',artifact_type:item.kind||'html',dependencies,serviceCatalogFollowthrough:cat.sha256};
 }
 export function serviceCatalogFollowthroughQueueGuard(c,project,revision,series){
  const item=[...catalogAssignments,...catalogBusinessAssignments].find(a=>a.task===c.job.task_id)||campaignItem(c.job.task_id)||editorialItem(c.job.task_id);
- if(project!==PROJECT||!item||item.kind&&c.artifact_type!==item.kind||c.job.id!==item.id||c.job.title!==item.title||c.job.prompt!==item.prompt||!HASH.test(c.serviceCatalogFollowthrough||''))throw Error('service_catalog_scope_invalid');
+ if(project!==PROJECT||!item||(item.employee&&c.job.employee!==item.employee)||item.kind&&c.artifact_type!==item.kind||c.job.id!==item.id||c.job.title!==item.title||c.job.prompt!==item.prompt||!HASH.test(c.serviceCatalogFollowthrough||''))throw Error('service_catalog_scope_invalid');
  if(item.task.endsWith('-repair-v2')){const old=campaignItem(item.task.replace(/-repair-v2$/,'-v1'));return {sql:catalogGuard('?', '?','?','?')+" AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs r WHERE r.id=? AND r.task_id=? AND r.source_commit='619753354877b5bbae04cd94a2e65b8f5deb42c1' AND r.state='failed' AND r.error_code='invalid_receipt' AND r.output IS NULL AND r.output_sha256 IS NULL)",args:[project,revision,c.serviceCatalogFollowthrough,series.approved_at,old.id,old.task]};}
  return {sql:catalogGuard('?', '?','?','?'),args:[project,revision,c.serviceCatalogFollowthrough,series.approved_at]};
 }
