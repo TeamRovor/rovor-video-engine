@@ -13,7 +13,7 @@ const unusableLinkSql=(l='l')=>`(EXISTS(
  AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u WHERE u.job_id=failed.id))
  OR EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs failed
  WHERE failed.id=${l}.job_id AND failed.state='failed'
- AND failed.error_code IN ('chat_upstream_failed','invalid_receipt')
+ AND (failed.error_code IN ('chat_upstream_failed','invalid_receipt') OR failed.error_code='walter_closed_unknown_result' AND EXISTS(SELECT 1 FROM hud_hosted_uncertain_closures r WHERE r.job_id=failed.id AND r.original_state='uncertain' AND r.closed_at>=failed.finished_at))
  AND failed.output IS NULL AND failed.output_sha256 IS NULL
  AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u WHERE u.job_id=failed.id)
  AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_usage u WHERE u.job_id=failed.id)
@@ -54,5 +54,19 @@ export const settledObjectiveLinkSql=(l='l')=>`(${reviewedLinkSql(l,"j.human_rev
 // the rejected file needs one existing supervisor correction. Do not spend
 // another live slot on the already handled parent. The correction is a
 // separate current link and reserves a normal slot until its own decision.
+// Actual catalog artifacts with a definitive *failed* internal supervisor
+// attempt are not approved files. Keep their content and failed review
+// history, but do not let a settled invalid response take a live slot forever.
+const failedCatalogReviewSql=l=>`EXISTS(SELECT 1 FROM hud_supervisor_reviews sr
+ JOIN hud_cloud_workforce_jobs j ON j.id=sr.parent_job_id AND j.output_sha256=sr.parent_output_sha256
+ JOIN hud_cloud_workforce_jobs w ON w.id=sr.reviewer_id
+ JOIN hud_native_python_requests n ON n.job_id=j.id AND n.project_id=sr.project_id AND n.project_revision=sr.project_revision
+ JOIN hud_native_python_effective_attempts x ON x.id=n.id AND x.state='complete' AND x.artifact_sha256=sr.artifact_sha256
+ WHERE sr.project_id=${l}.project_id AND sr.parent_job_id=${l}.job_id AND j.state='needs_review'
+ AND w.state='failed' AND w.error_code IN ('invalid_receipt','chat_upstream_failed') AND w.output IS NULL AND w.output_sha256 IS NULL
+ AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u WHERE u.job_id=w.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_usage u WHERE u.job_id=w.id)
+ AND (EXISTS(SELECT 1 FROM hud_project_objective_assignments a WHERE a.job_id=j.id AND a.task_id LIKE 'service-catalog-%')
+  OR EXISTS(SELECT 1 FROM hud_supervisor_corrections sc JOIN hud_supervisor_reviews prior ON prior.reviewer_id=sc.reviewer_id JOIN hud_project_objective_assignments a ON a.job_id=prior.parent_job_id AND a.task_id LIKE 'service-catalog-%' WHERE sc.job_id=j.id)))`;
 export const projectCapacityLinksSql=`SELECT COUNT(*) FROM hud_project_assignment_links l WHERE l.project_id=? AND NOT ${unusableLinkSql('l')}
- AND NOT ${reviewedLinkSql('l','1')} AND NOT ${humanDecidedLinkSql('l')} AND NOT ${deployedSourceLinkSql('l')}`;
+ AND NOT ${failedCatalogReviewSql('l')} AND NOT ${reviewedLinkSql('l','1')} AND NOT ${humanDecidedLinkSql('l')} AND NOT ${deployedSourceLinkSql('l')}`;

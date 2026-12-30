@@ -40,3 +40,31 @@ test('missing, mismatched or late authorization, premature rejection and uncerta
  for(const id of ['no-receipt','no-claim','mismatch','late-authorization','premature-rejection','uncertain','pending'])assert.equal(s.flags(id).archived,0,id);
  s.add('approved',{review:'passed'});assert.equal(s.count(),7);assert.equal(s.flags('approved').accepted,1);
 });
+
+test('settled failed internal catalog review releases capacity but never approves or deletes its file',()=>{
+ const s=setup(),d=s.db,parent='gc-native-python-'+'1'.repeat(32),review='wr-'+parent,sha='c'.repeat(64);
+ d.prepare("INSERT INTO hud_project_revisions(id,revision,request_id,title,objective,next_action,priority,stage,milestones,updated_at) VALUES('p',1,'p','Catalog','Create assets','','high','active','[]',1)").run();
+ s.add(parent,{review:'not_recorded'});
+ d.prepare("INSERT INTO hud_project_objective_assignments VALUES(?, 'p',1,1,'win-qualified-clients','service-catalog-post-2027-01-03','v2',?,?,?,1)").run(parent,'a'.repeat(40),parent,'a'.repeat(40));
+ d.prepare("INSERT INTO hud_native_python_requests VALUES(?,?,'html','Mike',1,1,100,'p',1)").run('1'.repeat(32),parent);
+ d.prepare("INSERT INTO hud_native_python_attempts(id,code_sha256,lease_sha256,image,state,authorized_at,expires_at,finished_at,bytes,artifact_sha256,content_b64) VALUES(?,?,?,?,'complete',10,100,20,10,?,'content')").run('1'.repeat(32),H,H,'fixture',sha);
+ d.prepare("INSERT INTO hud_cloud_workforce_jobs (id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,error_code) VALUES(?,?,'Walter','checklist','Review','fixture','source','v2',21,22,25,'failed','invalid_receipt')").run(review,parent);
+ d.prepare("INSERT INTO hud_supervisor_reviews VALUES(?,?,?,?,?,'p',1,1,21)").run(review,parent,H,sha,'provider');
+ assert.equal(s.count(),0);assert.equal(s.flags(parent).accepted,0);assert.equal(s.flags(parent).archived,0);
+ d.prepare("UPDATE hud_cloud_workforce_jobs SET state='uncertain' WHERE id=?").run(review);assert.equal(s.count(),1,'unknown reviewer is not terminal');
+ d.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed' WHERE id=?").run(review);
+ d.exec("UPDATE hud_project_objective_assignments SET task_id='owner-direct-task'");assert.equal(s.count(),1,'owner assignments never silently released');
+ d.exec("UPDATE hud_project_objective_assignments SET task_id='service-catalog-post-2027-01-03'");
+ d.exec("UPDATE hud_supervisor_reviews SET artifact_sha256='wrong'");assert.equal(s.count(),1,'mismatched artifact proof');
+ d.prepare("UPDATE hud_supervisor_reviews SET artifact_sha256=?").run(sha);assert.equal(s.count(),0);
+ assert.equal(d.prepare("SELECT COUNT(*) n FROM hud_native_python_attempts WHERE state='complete'").get().n,1);
+});
+test('closed uncertain internal correction releases only a demonstrably audited no-output slot',()=>{
+ const s=setup(),d=s.db,id='gc-correction-unknown';
+ s.add(id,{review:'not_recorded',receipt:false,state:'failed'});
+ d.prepare("UPDATE hud_cloud_workforce_jobs SET output=NULL,output_sha256=NULL,actual_model=NULL,error_code='walter_closed_unknown_result' WHERE id=?").run(id);
+ assert.equal(s.count(),1,'unverified closure stays reserved');
+ d.prepare("INSERT INTO hud_hosted_uncertain_closures VALUES(?,100,'uncertain','chat_upstream_unavailable',20,10)").run(id);
+ assert.equal(s.count(),0);assert.equal(s.flags(id).accepted,0);assert.equal(s.flags(id).archived,1);
+ assert.equal(d.prepare("SELECT COUNT(*) n FROM hud_hosted_workforce_claims").get().n,1);
+});
