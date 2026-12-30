@@ -1,0 +1,120 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {readWorkforceLearning,summarizeWorkforceLearning,preferReceiptLearnedRoute} from '../integrations/hud-cloud/workforce-receipt-learning.mjs';
+import {readWorkerContinuity} from '../integrations/hud-cloud/hosted-runtime-evidence.mjs';
+const NOW=1798650000000,AT=NOW-60000;
+const hash=s=>createHash('sha256').update(s).digest('hex');
+const schema=readFileSync(new URL('../integrations/hud-cloud/schema.sql',import.meta.url),'utf8');
+function fixture(){
+ const sql=new DatabaseSync(':memory:');sql.exec(schema);
+ const db={prepare:query=>{const command=(args=[])=>({all:async()=>({results:sql.prepare(query).all(...args)}),first:async()=>sql.prepare(query).get(...args)||null});return {...command(),bind:(...args)=>command(args)};}};
+ sql.prepare("INSERT INTO hud_project_revisions(id,revision,request_id,title,objective,next_action,priority,stage,milestones,updated_at) VALUES('p',1,'req','Project','objective','next','normal','active','[]',?)").run(AT-1000);
+ function job(id,{employee='Gus',kind='plan',provider='groq',model='openai/gpt-oss-20b',owner='not_recorded',error=null,task=id,revision='v1',time=AT,input=100,output=50,lease=1000,claim=true,usage=true,usageModel=model,usageDigest,reviewedAt=time+1}={}){
+  const content='Private result '+id,h=hash(content),route=provider+'/'+model;
+  sql.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,actual_model,output,output_sha256,error_code,human_review,reviewed_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,'needs_review',?,?,?,?,?,?)`).run(id,task,employee,kind,'private title','private prompt',hash('commit').slice(0,40),revision,time-2000,time-lease,time,model,content,h,error,owner,owner==='not_recorded'?null:reviewedAt);
+  if(claim)sql.prepare('INSERT INTO hud_hosted_workforce_claims(job_id,lease_digest,expires_at,route,provider,actual_model,connection_id,authorized_at) VALUES(?,?,?,?,?,?,?,?)').run(id,hash('lease'+id),time+1000,route,provider,model,'private-connection',time-lease);
+  if(usage)sql.prepare('INSERT INTO hud_hosted_workforce_usage(job_id,output_sha256,provider,requested_model,actual_model,tokens_input,tokens_output,recorded_at,request_id,cost_usd) VALUES(?,?,?,?,?,?,?,?,?,0)').run(id,usageDigest||h,provider,route,usageModel,input,output,time,'receipt-'+id);
+  return {id,h,provider,time};
+ }
+ function review(p,{provider=p.provider==='groq'?'gemini':'groq',verdict='walter_accepted',artifact=null,veto=false,stale=false,parentDigest=p.h}={}){
+  const w=job('wr-'+p.id,{employee:'Walter',provider,model:'review-model',task:p.id,revision:p.h,time:p.time+3000,error:verdict});
+  sql.prepare('INSERT INTO hud_supervisor_reviews(reviewer_id,parent_job_id,parent_output_sha256,artifact_sha256,parent_provider,project_id,project_revision,series_approved_at,queued_at) VALUES(?,?,?,?,?,\'p\',1,?,?)').run(w.id,p.id,parentDigest,artifact,p.provider,AT-10000,stale?p.time-1:p.time+2000);
+  if(veto)sql.prepare("INSERT INTO hud_supervisor_quality_findings(reviewer_id,artifact_sha256,rule,observed_at) VALUES(?,?,'template_structure',?)").run(w.id,artifact||hash('unmatched'),w.time);
+ }
+ function native(id,p,artifact,completed=true){
+  const request=hash(id).slice(0,32);
+  sql.prepare("INSERT INTO hud_native_python_requests(id,job_id,artifact_type,employee,created_at,series_approved_at,expires_at,project_id,project_revision) VALUES(?,?,'csv','Gus',?,?,?,'p',1)").run(request,p.id,p.time-1000,AT-10000,NOW+1000);
+  sql.prepare('INSERT INTO hud_native_python_attempts(id,code_sha256,lease_sha256,image,state,authorized_at,expires_at,finished_at,bytes,artifact_sha256,content_b64,error_code) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)').run(request,hash('code'+id),hash('sandbox'+id),'private-image',completed?'complete':'failed',p.time+1,NOW,p.time+1000,completed?10:null,completed?artifact:null,completed?'YQ==':null,completed?null:'sandbox_artifact_invalid');
+ }
+ return {sql,db,job,review,native};
+}
+const route=(m,p='groq')=>p+'/'+m;
+const scores=(r,format='text')=>r.cohorts.find(c=>c.employee==='Gus'&&c.kind==='plan'&&c.format===format);
+test('actual existing schema: exact owner results learn quality first, then reviewed tokens and lease time',async()=>{
+ const f=fixture();
+ for(let i=0;i<5;i++){
+  f.job('efficient-'+i,{model:'fast-model',owner:'passed',input:40,output:20,lease:500});
+  f.job('costly-'+i,{model:'slow-model',owner:'passed',input:400,output:100,lease:4000});
+  f.job('low-quality-'+i,{model:'weak-model',owner:i===0?'passed':'failed',input:5,output:5});
+ }
+ // Pending model outputs, even tiny ones, are not accepted deliverables.
+ for(let i=0;i<5;i++)f.job('pending-'+i,{model:'unrated-model',input:1,output:1});
+ f.job('bad-digest',{model:'fast-model',owner:'passed',usageDigest:hash('wrong')});
+ f.job('no-claim',{model:'fast-model',owner:'passed',claim:false});
+ f.job('drift',{model:'fast-model',owner:'passed',usageModel:'other'});
+ const r=await readWorkforceLearning(f.db,NOW),c=scores(r);
+ assert.equal(r.valid_receipts,20);
+ assert.equal(c.recommended_historical_route,route('fast-model'));
+ assert.equal(c.models.find(m=>m.route===route('fast-model')).tokens_per_accepted,60);
+ assert.equal(c.models.find(m=>m.route===route('weak-model')).tokens_per_accepted,50);
+ assert.equal(c.models.find(m=>m.route===route('unrated-model')).acceptance_rate,null);
+ assert.equal(r.route_admission,false);
+ const serialized=JSON.stringify(r);for(const text of ['private prompt','private result','private-connection','receipt-efficient','efficient-0'])assert(!serialized.includes(text));
+});
+test('independent validation is exact and vetoes native artifact acceptance; review conflicts are not training signals',async()=>{
+ const f=fixture(),a=hash('csv');
+ let p=f.job('independent');f.review(p);
+ p=f.job('same-provider');f.review(p,{provider:p.provider});
+ p=f.job('stale-review');f.review(p,{stale:true});
+ p=f.job('wrong-parent');f.review(p,{parentDigest:hash('wrong')});
+ p=f.job('conflict',{owner:'passed'});f.review(p,{verdict:'walter_escalated'});
+ p=f.job('gc-native-python-good');f.native('good',p,a);f.review(p,{artifact:a});
+ p=f.job('gc-native-python-veto');f.native('veto',p,a);f.review(p,{artifact:a,veto:true});
+ p=f.job('gc-native-python-failed');f.native('failed',p,a,false);f.review(p,{artifact:a});
+ p=f.job('gc-native-python-wrong');f.native('wrong',p,a);f.review(p,{artifact:hash('wrong-file')});
+ const r=await readWorkforceLearning(f.db,NOW);
+ const text=scores(r).models[0],csv=scores(r,'csv').models[0];
+ assert.deepEqual([text.accepted,text.rejected,text.pending,text.conflicts],[1,0,3,1]);
+ assert.deepEqual([csv.accepted,csv.rejected,csv.pending,csv.conflicts],[1,1,2,0]);
+ assert.equal(text.independent_reviewed,1);assert.equal(csv.independent_reviewed,2);
+ assert.equal(scores(r).recommended_historical_route,null);
+});
+test('duplicate, invalid and insufficient evidence never becomes a preference; query failure is unknown',async()=>{
+ const row={id:'sample',employee:'Gus',kind:'plan',format:'text',provider:'groq',route:route('m'),actual_model:'m',tokens_input:1,tokens_output:1,recorded_at:AT,lease_ms:100,owner_verdict:'passed',independent_verdict:null};
+ const r=summarizeWorkforceLearning([row,row,{...row,id:'bad',tokens_input:0}],NOW);
+ assert.equal(r.valid_receipts,0);assert.deepEqual(r.cohorts,[]);
+ assert.equal(summarizeWorkforceLearning(Array(514).fill(row),NOW),null);
+ assert.equal(await readWorkforceLearning({prepare(){throw Error('unavailable')}},NOW),null);
+ const sample=Array.from({length:513},(_,i)=>({...row,id:'sample-'+i}));
+ const bounded=summarizeWorkforceLearning(sample,NOW);
+ assert.equal(bounded.sample_limited,true);assert.equal(bounded.valid_receipts,512);
+ assert.equal(scores(bounded).recommended_historical_route,null);
+});
+
+test('existing continuity read returns private learning without a new endpoint and remains available on learning failure',async()=>{
+ const f=fixture();f.sql.prepare('INSERT INTO hud_hosted_worker_heartbeat_minutes(minute,observed_at) VALUES(?,?)').run(Math.floor(AT/60000),AT);
+ f.sql.prepare('UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1').run();
+ f.job('sample',{owner:'passed'});
+ const r=await readWorkerContinuity(f.db,NOW);assert.equal(r.status,200);assert.equal(r.body.model_learning.valid_receipts,1);assert.equal(r.body.free_receipts,1);
+ const broken={prepare:q=>{if(q.includes('WITH recent AS'))throw Error('learning query unavailable');return f.db.prepare(q)}};
+ const fallback=await readWorkerContinuity(broken,NOW);assert.equal(fallback.status,200);assert.equal(fallback.body.model_learning,null);assert.equal(fallback.body.free_receipts,1);
+});
+
+test('historical model comparison requires two sufficient comparable samples and does not guess on ties',()=>{
+ const row={employee:'Gus',kind:'plan',format:'text',provider:'groq',tokens_input:100,tokens_output:50,recorded_at:AT,lease_ms:100,owner_verdict:'passed',independent_verdict:null};
+ const batch=(m,n,fields={})=>Array.from({length:n},(_,i)=>({...row,id:m+'-'+i,route:route(m),actual_model:m,...fields}));
+ const compare=rows=>scores(summarizeWorkforceLearning(rows,NOW));
+ assert.equal(compare([...batch('a',5),...batch('b',4,{tokens_input:1})]).recommended_historical_route,null);
+ assert.equal(compare([...batch('a',5),...batch('b',5)]).recommended_historical_route,null);
+ assert.equal(compare([...batch('a',5),...batch('b',5,{owner_verdict:'failed'})]).recommended_historical_route,route('a'));
+ assert.equal(compare([...batch('a',5),...batch('b',5,{format:'csv',tokens_input:1})]).recommended_historical_route,null);
+});
+
+test('routing adapter only prefers an already eligible exact comparable candidate; never admits a historical route',()=>{
+ const identity=m=>({route:route(m),provider:'groq',actual_model:m});
+ const current=identity('current'),better=identity('better'),blocked=identity('blocked');
+ const row={employee:'Gus',kind:'plan',format:'text',provider:'groq',tokens_input:100,tokens_output:50,recorded_at:AT,lease_ms:100,owner_verdict:'passed',independent_verdict:null};
+ const batch=(m,token)=>Array.from({length:5},(_,i)=>({...row,id:m+'-'+i,route:route(m),actual_model:m,tokens_input:token}));
+ const report=summarizeWorkforceLearning([...batch('current',500),...batch('better',100),...batch('blocked',1)],NOW);
+ const data={report,employee:'Gus',kind:'plan',format:'text',candidates:[current,better],current,now:NOW};
+ assert.equal(scores(report).recommended_historical_route,blocked.route);
+ assert.equal(preferReceiptLearnedRoute(data),better);
+ assert.equal(preferReceiptLearnedRoute({...data,candidates:[current]}),current);
+ assert.equal(preferReceiptLearnedRoute({...data,candidates:[current,{...better,actual_model:'mismatch'}]}),current);
+ assert.equal(preferReceiptLearnedRoute({...data,now:NOW+300001}),current);
+ assert.equal(preferReceiptLearnedRoute({...data,employee:'Jane'}),current);
+});
