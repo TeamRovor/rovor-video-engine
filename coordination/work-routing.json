@@ -1823,6 +1823,22 @@
         "github-write",
         "hosted-ci"
       ]
+    },
+    "ask-rovor-reading-stability-20261230": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "local-exec"
+      ]
+    },
+    "ask-rovor-tagteam-media-workload-latency-20261230": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "local-exec"
+      ]
     }
   }
 }
