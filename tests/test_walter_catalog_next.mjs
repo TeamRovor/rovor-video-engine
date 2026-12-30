@@ -47,13 +47,14 @@ test('Walter skips failed and equivalent work, binds each exact sibling and exha
  db.prepare("INSERT INTO hud_project_assignment_links VALUES('other',?)").run(project);
  assert.equal((await next()).task,catalogAssignments[1].task);
 });
-test('the exhausted 138-item catalog opens only eight new high-value role deliverables, never repeats old failures',async()=>{
+test('the exhausted 138-item catalog opens old prioritized then all missing website and acceptance coverage, never repeats old failures',async()=>{
  const db=fixture(),now=Date.parse('2026-12-30T12:50:00Z'),roles=campaignRoleOpportunities();
  const next=()=>nextCatalogAssignment({prepare:sql=>({bind:(...args)=>({all:()=>({results:db.prepare(sql).all(...args)})})})},now);
  const save=item=>db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,title,employee,kind,prompt,error_code,finished_at,created_at,state) VALUES(?,?,?,?,'plan',?,'invalid_receipt',42,1,'failed')").run(item.id,item.task,item.title,item.employee||'Saul',item.prompt);
  const exhausted=[...catalogAssignments,...catalogBusinessAssignments,...roles.slice(0,20),...campaignOpportunities(),...editorialWindow(now)];
  assert.equal(exhausted.length,138);
  exhausted.forEach(save);
+ assert.equal(roles.slice(20).length,40);
  for(const item of roles.slice(20)){assert.deepEqual(await next(),item);save(item);}
  assert.equal(await next(),null);
  db.close();
