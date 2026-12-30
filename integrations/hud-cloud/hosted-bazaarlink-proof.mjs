@@ -102,7 +102,10 @@ const BAZAAR_RECEIPT_DELAYS=[500,1200,2400,4000,6000,6000,...Array(7).fill(5000)
 // Production account's settled December 27 paid-free logs show the exact
 // same restricted key/model served in both US and Europe. No generic host
 // wildcard. The receipt ID, exact model, tokens, time and cost remain mandatory.
-const BAZAAR_RECEIPT_PROVIDERS=new Set([BAZAAR_PROVIDER,'Alibaba Cloud (United States)','Alibaba Cloud (Europe)']);
+// Dec 30: two completed requests under the same restricted key independently
+// settled at /v1/generation with the exact Qwen free model and cost=0 (319/182
+// Hong Kong; 1521/43 Singapore). Accept only these exact additional labels.
+const BAZAAR_RECEIPT_PROVIDERS=new Set([BAZAAR_PROVIDER,'Alibaba Cloud (United States)','Alibaba Cloud (Europe)','Alibaba Cloud (Hong Kong)','Alibaba Cloud (Singapore)']);
 export async function bazaarReceiptEvidence({key,receiptId,input,output,startedAt,clock=Date.now,send=fetch,wait=ms=>new Promise(r=>setTimeout(r,ms)),monotonic=()=>performance.now(),lookupMs=BAZAAR_RECEIPT_LOOKUP_MS,diagnostic=()=>{}}={}){
  const reject=reason=>{try{diagnostic(reason);}catch{}return null;};
  if(!keyShape(key))return reject('bazaar_receipt_key_invalid');
