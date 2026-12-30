@@ -2661,15 +2661,30 @@ test('a superseded native merge unblocks later edits only when the live protecte
 });
 
 test('standing workforce discovers the actual hidden Files Play button and assigns Jane once without owner action',async()=>{
- const {maintainRepositoryStandingVideoLibrary}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const {maintainRepositoryStandingProduct}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
  db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
  const srcPath='dashboard/command-center/native-v8-9/project-terminal-files.mjs',src='// public video library\n.rv-library-compact .rv-video-actions .rw-video-play{display:none}\n';
  const upstream0=upstream(s,calls,{source:src,sourcePath:srcPath});const send=(url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):upstream0(url,init);
- const created=await maintainRepositoryStandingVideoLibrary(s.env,NOW,send);assert.equal(created.status,202,JSON.stringify(created.body));assert.equal(created.body.employee,'Jane');
+ const created=await maintainRepositoryStandingProduct(s.env,NOW,send);assert.equal(created.status,202,JSON.stringify(created.body));assert.equal(created.body.employee,'Jane');
  const job=db.prepare('SELECT employee,state,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(created.body.job_id);assert.equal(job.employee,'Jane');assert.equal(job.state,'queued');assert.match(job.prompt,/display:none/);assert.match(job.prompt,/display:inline-flex/);
- assert.equal(await maintainRepositoryStandingVideoLibrary(s.env,NOW+1,send),null);assert.equal(db.prepare("SELECT count(*) n FROM hud_direct_source_requests WHERE target='repository_source_v1'").get().n,1);
+ assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,send),null);assert.equal(db.prepare("SELECT count(*) n FROM hud_direct_source_requests WHERE target='repository_source_v1'").get().n,1);
+});
+
+test('standing product discovery advances to the next real mobile attachment defect without repeating completed video work',async()=>{
+ const {maintainRepositoryStandingProduct}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
+ const srcPath='dashboard/command-center/native-v8-9/ask-interactions.css',rule='body.rw-active #rvc .ask-image-preview .ask-image-consent{grid-column:1/-1;grid-row:2;display:flex;align-items:center;gap:8px;min-height:32px}';
+ const response=source=>{const u=upstream(s,calls,{source,sourcePath:srcPath});return (url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):u(url,init);};
+ assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,response('// fixed\n'+rule.replace('32px','44px')+'\n')),null);
+ assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,response('// ambiguous\n'+rule+'\n'+rule+'\n')),null);
+ const created=await maintainRepositoryStandingProduct(s.env,NOW,response('// current public attachment styles\n'+rule+'\n'));assert.equal(created.status,202,JSON.stringify(created.body));assert.equal(created.body.employee,'Mike');
+ const job=db.prepare('SELECT state,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(created.body.job_id);assert.equal(job.state,'queued');assert.match(job.prompt,/min-height from 32px to 44px/);assert.match(job.prompt,/explicit confirmation/);
+ assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,response('// current public attachment styles\n'+rule+'\n')),null);
+ assert.equal(db.prepare("SELECT count(*) n FROM hud_direct_source_requests WHERE target='repository_source_v1'").get().n,1);
 });
 
 test('expired automatic public source timeout is quarantined without replay or STOP changes, with immutable unknown outcome',async()=>{
