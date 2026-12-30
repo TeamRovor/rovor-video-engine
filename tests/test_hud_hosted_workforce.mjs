@@ -2149,6 +2149,27 @@ test('static artifact routing learns from exact comparable failure and recovery 
 });
 
 
+test('high-headroom direct Gemma receives only genuine comparable public review work',async()=>{
+ const {preferGemmaPublicReview}=await import('../integrations/hud-cloud/hosted-workforce.mjs');
+ const gemma={...rule2,provider:'gemini',route:'gemini/gemma-4-31b-it',actual_model:'gemma-4-31b-it',connection_id:'bound-google',project_sha256:'a'.repeat(64)};
+ const job={id:'wr-gc-native-python-6f41e9c4a503826e0b2a8d9c02000000',employee:'Walter'};
+ const counts=new Map([[rule.route,90],[gemma.route,2]]);
+ const states={scope:{ok:1},direct:{ok:1},prior:null,comparable:{ok:1}};let calls=[];
+ const db={prepare(sql){return{bind(...args){calls.push({sql,args});return this;},async first(){if(sql.includes('pending.state'))return states.scope;if(sql.includes('j.employee<>'))return states.direct;if(sql.includes('AS proven'))return states.prior;if(sql.includes('clod/gemma'))return states.comparable;throw Error('unexpected query');}};}};
+ const choose=(j=job,rs=[rule,gemma],prior='cloudflare-ai',load=counts,bad=new Set())=>preferGemmaPublicReview(db,j,rs,rule,prior,load,bad,NOW);
+ assert.equal(await choose(),gemma);assert.equal(calls.length,4);assert.match(calls[0].sql,/lower\(u.actual_model\) NOT LIKE '%gemma%'/);assert.match(calls[0].sql,/pending.state='queued'/);assert.match(calls[1].sql,/u.cost_usd=0/);assert.match(calls[3].sql,/u.provider<>sr.parent_provider/);assert.match(calls[3].sql,/hud_supervisor_quality_findings/);
+ states.scope=null;assert.equal(await choose(),rule);states.scope={ok:1};
+ states.direct=null;assert.equal(await choose(),rule);states.direct={ok:1};
+ states.comparable=null;assert.equal(await choose(),rule);states.comparable={ok:1};
+ states.prior={id:'prior',proven:0};assert.equal(await choose(),rule,'unknown or malformed review is not retried for route promotion');
+ states.prior={id:'prior',proven:1};assert.equal(await choose(),gemma,'exact independent decision enables future distinct assignments');
+ assert.equal(await choose(job,[rule,gemma],'gemini'),rule,'provider independence is mandatory');
+ assert.equal(await choose(job,[rule,{...gemma,project_sha256:null}]),rule);
+ assert.equal(await choose(job,[rule,gemma],'cloudflare-ai',new Map()),rule);
+ assert.equal(await choose(job,[rule,gemma],'cloudflare-ai',counts,new Set([gemma.route])),rule);
+ assert.equal(await choose({...job,id:'wr-gc-patch-src-'+'a'.repeat(40)}),rule,'source approval never uses this preference');
+});
+
 test('only a less-used exact Groq sibling with accepted public file evidence may share already independent campaign reviews',async()=>{
  const {preferPublicReviewSibling}=await import('../integrations/hud-cloud/hosted-workforce.mjs');
  const preview={...rule,route:'groq/qwen/qwen3.8-27b',actual_model:'qwen/qwen3.8-27b'};

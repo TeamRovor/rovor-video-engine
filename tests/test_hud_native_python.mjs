@@ -2421,6 +2421,19 @@ test('all four accepted service files automatically become one verified editable
  assert.ok(await s.env.DB.prepare('SELECT 1 WHERE '+publicCampaignReviewScopeSql('?')).bind(campaignReview).first());
  assert.equal((await selectPreflightJob(s.env.DB,{active:0},retryAt+7,()=>true,2147483623,[clod],2147483647,true,true,true,true,HEAD)).next.id,campaignReview);
  const prepared=await employeeNativeRequest(reviewJob,clod);
+ const gemma={provider:'gemini',route:'gemini/gemma-4-31b-it',actual_model:'gemma-4-31b-it',connection_id:'gemma-fixture',project_sha256:'a'.repeat(64)};
+ const compact=await employeeNativeRequest(reviewJob,gemma);assert.equal(compact.request.max_tokens,300);assert.equal(compact.request.messages[1].content,reviewJob.prompt);assert.equal(compact.request.tools,undefined);
+ assert.equal(await employeeNativeRequest({...reviewJob,prompt:reviewJob.prompt.replace(H(campaignBytes),'0'.repeat(64))},gemma),null);
+ const {preferGemmaPublicReview}=await import('../integrations/hud-cloud/hosted-workforce.mjs');
+ assert.equal(await preferGemmaPublicReview(s.env.DB,reviewJob,[route,gemma],route,route.provider,new Map([[route.route,90],[gemma.route,2]]),new Set(),retryAt+7),route,'unproven direct Gemini review is not selected on a real exact scope without supporting receipts');
+ const directId='gc-gemma-review-proof-fixture',directOutput='Public completed model output.';
+ s.db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,actual_model,output,output_sha256,human_review) VALUES(?,?,'Gus','plan','Public assignment','Public plan',?,'v2',?,?,?,'needs_review',?,?,?,'not_recorded')").run(directId,directId,HEAD,retryAt+1,retryAt+2,retryAt+3,gemma.actual_model,directOutput,H(directOutput));
+ s.db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(directId,H(directId),retryAt+90000,gemma.route,gemma.provider,gemma.actual_model,gemma.connection_id,retryAt+2);
+ s.db.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,0)').run(directId,H(directOutput),gemma.provider,gemma.route,gemma.actual_model,20,8,retryAt+3,'fixture-direct-gemma');
+ assert.equal(await preferGemmaPublicReview(s.env.DB,reviewJob,[route,gemma],route,route.provider,new Map([[route.route,90],[gemma.route,2]]),new Set(),retryAt+7),route,'real direct output without same-model accepted public review proof must not promote the route');
+ s.db.prepare('DELETE FROM hud_hosted_workforce_usage WHERE job_id=?').run(directId);s.db.prepare('DELETE FROM hud_hosted_workforce_claims WHERE job_id=?').run(directId);s.db.prepare('DELETE FROM hud_cloud_workforce_jobs WHERE id=?').run(directId);
+
+
  const decart={provider:'openrouter',route:OPENROUTER_GLM_ROUTE,actual_model:OPENROUTER_GLM_MODEL,connection_id:'decart-fixture'};
  assert.ok(await employeeNativeRequest(reviewJob,decart),'internal exact campaign QA remains permitted');
  assert.equal(await employeeNativeRequest({id:'gc-objective-'+'a'.repeat(40),employee:'Saul',prompt:'Create a client handoff.'},decart),null);

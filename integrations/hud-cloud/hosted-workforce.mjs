@@ -504,6 +504,38 @@ export async function preferPublicReviewSibling(db,job,routes,selected,priorProv
  }catch{/* Retain the already eligible reviewer if any history is unavailable. */}
  return selected;
 }
+// Preserve scarce specialist capacity when a high-headroom same-model
+// alternative has real evidence. A first direct Gemma review is only for a
+// distinct, already-approved public campaign file, with exact direct $0
+// output and independent acceptance by the same model through CLōD. A prior
+// failed/unknown direct review is not replayed or treated as capability proof.
+export async function preferGemmaPublicReview(db,job,routes,selected,priorProvider,counts,recentInvalid,now){
+ if(!selected||selected.provider!=='groq'||!priorProvider||priorProvider==='gemini'||job?.employee!=='Walter'||!publicCampaignReviewId(job.id)||!(counts instanceof Map)||!n(now))return selected;
+ const route=routes.find(r=>r.provider==='gemini'&&r.route==='gemini/gemma-4-31b-it'&&r.actual_model==='gemma-4-31b-it'&&TOKEN.test(r.project_sha256||'')&&!(recentInvalid instanceof Set&&recentInvalid.has(r.route)));
+ if(!route||(counts.get(selected.route)??0)-(counts.get(route.route)??0)<8)return selected;
+ try{
+  // Do not substitute a Gemma reviewer for a Gemma-authored file even if
+  // the two providers are distinct. Existing exact scope/independence gates
+  // remain mandatory; this only ranks routes supplied by current admission.
+  const scope=await db.prepare(`SELECT 1 FROM hud_supervisor_reviews sr JOIN hud_hosted_workforce_usage u ON u.job_id=sr.parent_job_id AND u.output_sha256=sr.parent_output_sha256 AND u.provider=sr.parent_provider
+   WHERE sr.reviewer_id=? AND u.provider=? AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs pending WHERE pending.id=sr.reviewer_id AND pending.state='queued') AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0 AND lower(u.actual_model) NOT LIKE '%gemma%' AND ${publicCampaignReviewScopeSql('sr.reviewer_id')} LIMIT 1`).bind(job.id,priorProvider).first();
+  if(!scope)return selected;
+  const direct=await db.prepare(`SELECT 1 FROM hud_hosted_workforce_usage u JOIN hud_cloud_workforce_jobs j ON j.id=u.job_id AND j.output_sha256=u.output_sha256 AND j.actual_model=u.actual_model AND j.finished_at=u.recorded_at
+   JOIN hud_hosted_workforce_claims c ON c.job_id=j.id AND c.route=u.requested_model AND c.provider=u.provider AND c.actual_model=u.actual_model AND c.authorized_at BETWEEN 1 AND u.recorded_at
+   WHERE u.provider='gemini' AND u.requested_model=? AND u.actual_model=? AND c.connection_id=? AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0 AND j.state='needs_review' AND j.employee<>'Walter' AND u.recorded_at BETWEEN ? AND ? LIMIT 1`).bind(route.route,route.actual_model,route.connection_id,now-30*DAY,now).first();
+  if(!direct)return selected;
+  const prior=await db.prepare(`SELECT j.id,CASE WHEN EXISTS(SELECT 1 FROM hud_supervisor_reviews sr WHERE sr.reviewer_id=j.id AND ${publicCampaignReviewScopeSql('sr.reviewer_id')} AND ${supervisorReviewProofSql('sr')} AND (j.error_code='walter_escalated' OR NOT ${supervisorRequiresCorrectionSql('sr','j')})) THEN 1 ELSE 0 END AS proven
+   FROM hud_hosted_workforce_claims c JOIN hud_cloud_workforce_jobs j ON j.id=c.job_id
+   WHERE c.route=? AND c.provider='gemini' AND c.actual_model=? AND c.connection_id=? AND c.authorized_at BETWEEN 1 AND ? AND j.employee='Walter' AND j.id LIKE 'wr-%' ORDER BY c.authorized_at DESC LIMIT 1`).bind(route.route,route.actual_model,route.connection_id,now).first();
+  if(prior)return prior.proven===1?route:selected;
+  const comparable=await db.prepare(`SELECT 1 FROM hud_supervisor_reviews sr JOIN hud_cloud_workforce_jobs w ON w.id=sr.reviewer_id AND w.error_code='walter_accepted'
+   JOIN hud_hosted_workforce_usage u ON u.job_id=w.id AND u.output_sha256=w.output_sha256 AND u.actual_model=w.actual_model AND u.recorded_at=w.finished_at
+   WHERE u.requested_model=? AND u.provider=? AND u.actual_model='clod/gemma-4-31b-it' AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0 AND u.recorded_at BETWEEN ? AND ?
+   AND ${publicCampaignReviewScopeSql('sr.reviewer_id')} AND ${supervisorReviewProofSql('sr')} AND NOT ${supervisorRequiresCorrectionSql('sr','w')} LIMIT 1`).bind(CLOD_ROUTE,CLOD_PROVIDER,now-30*DAY,now).first();
+  if(comparable)return route;
+ }catch{/* Evidence unavailable: retain the proven admitted reviewer. */}
+ return selected;
+}
 async function chooseVerifiedJobRoute(db,id,routes,now){
  const job=await db.prepare('SELECT id,employee,kind,task_id,prompt FROM hud_cloud_workforce_jobs WHERE id=?').bind(id).first();
  if(isStaticNativePythonJob(job))return preferStaticNativePythonRoute(db,job,routes,now);
@@ -528,7 +560,8 @@ async function chooseVerifiedJobRoute(db,id,routes,now){
  const ordinary=job?.kind!=='code_review'&&job?.employee!=='Mike'&&!(job?.employee==='Walter'&&id.startsWith('wr-'));
  const [dispatches,invalidText]=routes.length>1?await Promise.all([hostedProviderDispatches(db,now,true),ordinary?recentInvalidTextReceiptRoutes(db,now):null]):[null,null];
  const selected=chooseHostedTaskRoute(job,routes,priorProvider,evidence?.proven,evidence?.recentInvalid,dispatches,invalidText);
- return preferPublicReviewSibling(db,job,routes,selected,priorProvider,dispatches,evidence?.recentInvalid,now);
+ const efficient=await preferGemmaPublicReview(db,job,routes,selected,priorProvider,dispatches,evidence?.recentInvalid,now);
+ return preferPublicReviewSibling(db,job,routes,efficient,priorProvider,dispatches,evidence?.recentInvalid,now);
 }
 async function availableRoutes(db,env,proofs,now,jobId=null){
  // Read independent current evidence together; every actual claim and
