@@ -9535,6 +9535,25 @@
           "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1237"
         }
       ]
+    },
+    {
+      "id": "walter-catalog-exact-recovery-20261230",
+      "title": "Recover distinct service-catalog deliverables after settled tool failures without new inference",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / ChatGPT Walter catalog recovery 20261230",
+      "branch": "fix/walter-catalog-exact-recovery",
+      "scopes": [
+        "integrations/hud-cloud/service-page-recovery.mjs",
+        "integrations/hud-cloud/service-catalog-followthrough-policy.mjs",
+        "integrations/hud-cloud/catalog-recovery-recipes.mjs",
+        "tests/test_walter_catalog_recovery.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-30T01:03:45.196Z",
+      "next_update": "After exact recovery fixtures and protected release",
+      "next_action": "Use the existing recovery and review path for the exact four catalog companions, bind each to current reviewed source lineage, reject unrelated rolling SVGs, and recover a settled unrepairable sandbox failure only with exact producer proof. No paid inference or replay.",
+      "acceptance": "Distinct private HTML resources for each exact eligible catalog task; verified original lineage and immutable recovery, separate Walter review, no false coverage of rolling SVG or unresolved native tool attempts."
     }
   ]
 }

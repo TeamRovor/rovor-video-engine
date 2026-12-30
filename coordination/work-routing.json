@@ -1763,6 +1763,14 @@
         "github-write",
         "local-exec"
       ]
+    },
+    "walter-catalog-exact-recovery-20261230": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "local-exec"
+      ]
     }
   }
 }
