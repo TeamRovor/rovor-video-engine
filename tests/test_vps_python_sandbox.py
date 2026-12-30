@@ -19,6 +19,19 @@ class SandboxTests(unittest.TestCase):
         self.assertFalse(runner.source_valid("import csv\nprint(csv.unknown)"))
         self.assertFalse(runner.source_valid("print('a'.__class__)"))
         self.assertFalse(runner.source_valid("open('/tmp/private')"))
+    def test_media_nonce_requires_exact_hashed_original_inputs(self):
+        import base64
+        v=b"\x00\x00\x00\x18ftyp"+b"x"*5000
+        a=b"RIFF"+b"\x00"*4+b"WAVE"+b"\x00"*(441044-12)
+        calls=[]
+        with tempfile.TemporaryDirectory() as d:
+            def execute(image,job,video,audio,runtime):
+                calls.append(job);self.assertEqual(video,v);self.assertEqual(audio,a);return v,None
+            bot=runner.Broker(pathlib.Path(d)/"runs.db",IMAGE,d,media_execute=execute,media_image=IMAGE)
+            body={"format":runner.MEDIA_FORMAT,"op":"mux","job_id":"8"*32,"video_sha256":runner.digest(v),"audio_sha256":runner.digest(a),"video_b64":base64.b64encode(v).decode(),"audio_b64":base64.b64encode(a).decode()}
+            self.assertEqual(bot.handle({**body,"video_sha256":"9"*64})["error"],"invalid_media_request")
+            output=bot.handle(body);self.assertEqual(output["state"],"complete");self.assertEqual(bot.handle(body),output);self.assertEqual(calls,["8"*32])
+            bot.db.close()
     def test_private_output_profiles(self):
         self.assertTrue(runner.output_valid(b"day,task\n1,Plan\n2,Review\n","csv"))
         self.assertFalse(runner.output_valid(b"day,task\n1,=1+2\n","csv"))

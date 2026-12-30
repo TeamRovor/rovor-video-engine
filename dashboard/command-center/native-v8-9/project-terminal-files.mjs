@@ -223,11 +223,11 @@ export function projectZipIntent(text){
   }
 
  // Verified same-origin video playback stays inside the employee workspace.
- const motionTitles=new Set(['Original Blender product motion clip','Portrait Blender product motion clip','ROVOR brand motion clip']);
+ const motionTitles=new Set(['Original Blender product motion clip','Portrait Blender product motion clip','ROVOR brand motion clip','Original product animation with soundtrack']);
  export function bindMotionPreview(link,title){
   if(!motionTitles.has(title))return;
   const href=link.getAttribute('href');
-  if(!/^\/api\/hud\/tools\/terminal-preview\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(href||''))return;
+  if(!/^\/api\/hud\/tools\/(?:terminal|media)-preview\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(href||''))return;
   link.textContent='Play video';link.removeAttribute('target');link.classList.add('rw-video-play');
   link.addEventListener('click',event=>{
    if(event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
@@ -237,11 +237,11 @@ export function projectZipIntent(text){
    const previous=doc.querySelector('dialog.rw-motion-dialog');if(previous?.open)previous.close();
    dialog.className='rw-motion-dialog';dialog.setAttribute('aria-label',title);
    const header=doc.createElement('header'),copy=doc.createElement('div'),eyebrow=doc.createElement('small'),heading=doc.createElement('h2'),close=doc.createElement('button');
-   eyebrow.textContent='ROVOR STUDIO · VIDEO';heading.textContent=title==='ROVOR brand motion clip'?'ROVOR logo animation':title==='Portrait Blender product motion clip'?'Portrait product animation · 9:16':'Product animation';copy.append(eyebrow,heading);
+   eyebrow.textContent='ROVOR STUDIO · VIDEO';heading.textContent=title==='Original product animation with soundtrack'?'Product animation with soundtrack':title==='ROVOR brand motion clip'?'ROVOR logo animation':title==='Portrait Blender product motion clip'?'Portrait product animation · 9:16':'Product animation';copy.append(eyebrow,heading);
    close.type='button';close.className='rw-motion-close';close.textContent='×';close.setAttribute('aria-label','Close video');close.onclick=()=>dialog.close();header.append(copy,close);
    const video=doc.createElement('video');video.controls=true;video.playsInline=true;video.preload='metadata';video.poster=href+'?poster=1';video.src=href;video.setAttribute('aria-label',title);
-   const footer=doc.createElement('footer'),status=doc.createElement('span'),save=doc.createElement('a');status.textContent='Original • MP4 • Silent';status.setAttribute('role','status');
-   save.textContent='Download MP4';save.href=href;save.download=title==='ROVOR brand motion clip'?'rovor-brand-motion-silent.mp4':title==='Portrait Blender product motion clip'?'rovor-product-motion-portrait.mp4':'rovor-product-motion-silent.mp4';save.className='rw-motion-save';footer.append(status,save);
+   const footer=doc.createElement('footer'),status=doc.createElement('span'),save=doc.createElement('a');status.textContent=title==='Original product animation with soundtrack'?'Original • MP4 • Soundtrack':'Original • MP4 • Silent';status.setAttribute('role','status');
+   save.textContent='Download MP4';save.href=href;save.download=title==='Original product animation with soundtrack'?'rovor-product-motion-with-sound.mp4':title==='ROVOR brand motion clip'?'rovor-brand-motion-silent.mp4':title==='Portrait Blender product motion clip'?'rovor-product-motion-portrait.mp4':'rovor-product-motion-silent.mp4';save.className='rw-motion-save';footer.append(status,save);
    video.addEventListener('error',()=>{status.textContent='Playback unavailable. Try downloading the original.'});
    const style=doc.createElement('style');style.textContent=motionViewerCSS;dialog.append(style,header,video,footer);doc.body.append(dialog);
    dialog.addEventListener('close',()=>{video.pause();video.removeAttribute('src');video.load();dialog.remove();if(link.isConnected)link.focus({preventScroll:true});},{once:true});
@@ -252,10 +252,10 @@ export function projectZipIntent(text){
 // The chat renders exact, validated private links; reuse the same native player.
 export function bindChatMotionLinks(panel){
  const log=panel?.querySelector('#rvc-log');if(!log)return ()=>{};
- const labels={'Play product animation':'Original Blender product motion clip','Play portrait product animation':'Portrait Blender product motion clip','Play ROVOR logo animation':'ROVOR brand motion clip'};
- const selector='a.rvc-copy[href^="/api/hud/tools/terminal-preview/"]';
+ const labels={'Play product animation':'Original Blender product motion clip','Play portrait product animation':'Portrait Blender product motion clip','Play ROVOR logo animation':'ROVOR brand motion clip','Play product animation with soundtrack':'Original product animation with soundtrack'};
+ const selector='a.rvc-copy[href^="/api/hud/tools/terminal-preview/"],a.rvc-copy[href^="/api/hud/tools/media-preview/"]';
  const bind=link=>{
-  const label=link.textContent,href=link.getAttribute('href');if(!Object.hasOwn(labels,label)||link.dataset.motionBound||!/^\/api\/hud\/tools\/terminal-preview\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(href||''))return;
+  const label=link.textContent,href=link.getAttribute('href');if(!Object.hasOwn(labels,label)||link.dataset.motionBound||!/^\/api\/hud\/tools\/(?:terminal|media)-preview\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(href||''))return;
   const inline=!!link.closest('.rvc-inline-card'),original=inline?[...link.childNodes]:null;
   link.dataset.motionBound='true';bindMotionPreview(link,labels[label]);
   if(inline){link.classList.remove('rw-video-play');link.replaceChildren(...original);}
@@ -292,7 +292,7 @@ export function mountMotionGallery(doc,{load}){
   const timer=doc.defaultView.setTimeout(()=>controller.abort(),10000);status.textContent='Loading videos…';retry.hidden=true;
   try{
    const model=await load(controller.signal);if(!model)throw Error('Video library unavailable');
-   const files=model.files.filter(f=>f.terminal&&motionTitles.has(f.title)&&/^\/api\/hud\/tools\/terminal-preview\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(f.previewHref));
+   const files=model.files.filter(f=>(f.terminal||f.media)&&motionTitles.has(f.title)&&/^\/api\/hud\/tools\/(?:terminal|media)-preview\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(f.previewHref));
    files.sort((a,b)=>b.at-a.at);
    // Preserve the focused control and loaded posters on unchanged reads.
    const key=JSON.stringify(files.map(f=>[f.previewHref,f.title,f.at]));
@@ -303,7 +303,7 @@ export function mountMotionGallery(doc,{load}){
     bindMotionPreview(cover,f.title);cover.setAttribute('aria-label','Play '+f.title);
     const img=el('img');img.src=f.previewHref+'?poster=1';img.alt='';img.loading=rows.length?'lazy':'eager';img.decoding='async';img.addEventListener('error',()=>{img.hidden=true});
     cover.replaceChildren(img,el('span','rv-play-symbol','▶'));
-    const details=el('div','rv-caption'),name=el('strong','',f.title==='ROVOR brand motion clip'?'ROVOR logo animation':f.title==='Portrait Blender product motion clip'?'Portrait product animation · 9:16':'Product animation'),meta=el('small','','Saved video · MP4'),play=el('a','rw-button rw-primary');play.href=f.previewHref;bindMotionPreview(play,f.title);
+    const details=el('div','rv-caption'),name=el('strong','',f.media?'Product animation with soundtrack':f.title==='ROVOR brand motion clip'?'ROVOR logo animation':f.title==='Portrait Blender product motion clip'?'Portrait product animation · 9:16':'Product animation'),meta=el('small','','Saved video · MP4'),play=el('a','rw-button rw-primary');play.href=f.previewHref;bindMotionPreview(play,f.title);
     if(Number.isSafeInteger(f.at)&&f.at>0&&f.at<=8640000000000000)meta.textContent=date.format(f.at)+' · MP4';
     play.setAttribute('aria-label','Play '+name.textContent+' · '+meta.textContent);
     details.append(name,meta,play);card.append(cover,details);rows.push(card);
@@ -354,7 +354,7 @@ export function mountOwnerReadyShelf(doc,{load,openFiles}){
   try{
    const result=await load(current.signal);if(!result)throw Error('latest_files_unavailable');
    const rows=result.files.slice(0,3).map(f=>{
-    const motion=f.terminal&&motionTitles.has(f.title),row=make('article','rh-ready-file'),mark=make('div','rh-ready-mark',motion?'▶':f.portfolio?'▣':'▤');mark.setAttribute('aria-hidden','true');
+    const motion=(f.terminal||f.media)&&motionTitles.has(f.title),row=make('article','rh-ready-file'),mark=make('div','rh-ready-mark',motion?'▶':f.portfolio?'▣':'▤');mark.setAttribute('aria-hidden','true');
     if(motion){const img=make('img');img.src=f.previewHref+'?poster=1';img.alt='';img.loading='lazy';mark.replaceChildren(img);}
     const title=f.title==='Original Blender product motion clip'?'Product animation':f.title==='Portrait Blender product motion clip'?'Portrait product animation · 9:16':f.title==='ROVOR brand motion clip'?'ROVOR logo animation':f.edition?'Studio motion portfolio':f.title;
     const text=make('div','rh-ready-name');text.append(make('strong','',title),make('small','',motion?'Video':f.portfolio?'Website preview':f.terminal?'Creative asset':'Saved document'));

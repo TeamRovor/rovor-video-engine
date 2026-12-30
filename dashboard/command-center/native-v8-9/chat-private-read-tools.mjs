@@ -440,24 +440,26 @@ export async function groundedFiles(data,intent={},now=Date.now(),fetcher=fetch,
  const handoffs={Jesse:'Draft a reusable 2D animation rig and timing handoff',Gale:'Draft a reusable Blender scene and asset delivery manifest'};
  if(intent.handoff&&(!employee||!Object.hasOwn(handoffs,employee)))throw Error('invalid_handoff');
  const safe=candidates.filter(f=>!ownerTechnicalRecord(f)&&f.human_review!=='failed');
- const motion=f=>f.artifact_type==='blender_archive'&&['Original Blender product motion clip','Portrait Blender product motion clip'].includes(f.title)||
+ const motion=f=>f.artifact_type==='media_mp4'&&f.title==='Original product animation with soundtrack'||f.artifact_type==='blender_archive'&&['Original Blender product motion clip','Portrait Blender product motion clip'].includes(f.title)||
   f.artifact_type==='terminal_archive'&&f.title==='ROVOR brand motion clip';
- const play=f=>({label:f.title==='ROVOR brand motion clip'?'Play ROVOR logo animation':f.title==='Portrait Blender product motion clip'?'Play portrait product animation':'Play product animation',href:'/api/hud/tools/terminal-preview/'+f.id+'/'+f.output_sha256});
- const rows=intent.videos?safe.filter(f=>motion(f)&&(intent.query==='motion clip'||(intent.query==='product motion clip'?f.title==='Original Blender product motion clip':f.title.toLowerCase().endsWith(intent.query)))):intent.handoff?safe.filter(f=>f.title===handoffs[employee]):safe;
+ const play=f=>({label:f.artifact_type==='media_mp4'?'Play product animation with soundtrack':f.title==='ROVOR brand motion clip'?'Play ROVOR logo animation':f.title==='Portrait Blender product motion clip'?'Play portrait product animation':'Play product animation',href:'/api/hud/tools/'+(f.artifact_type==='media_mp4'?'media':'terminal')+'-preview/'+f.id+'/'+f.output_sha256});
+ const rows=intent.videos?safe.filter(f=>motion(f)&&(intent.query==='motion clip'||(intent.query==='product motion clip'?['Original Blender product motion clip','Original product animation with soundtrack'].includes(f.title):f.title.toLowerCase().endsWith(intent.query)))):intent.handoff?safe.filter(f=>f.title===handoffs[employee]):safe;
  if(intent.ready&&!rows.length)return {text:'No finished deliverables found. Drafts are under Files → All saved work.',links:[]};
  if(intent.handoff&&!rows.length)return {text:'No matching handoff from '+employee+' was found in the latest saved files. No file was validated.',links:[],unavailable:true};
  if(!rows.length)return {text:intent.videos?'No saved videos were found.':intent.query?'No saved deliverable matching “'+fileText(intent.query,80)+'” was found.':employee?'No saved deliverables for '+employee+' were returned by the private file index.':'No saved workforce deliverables were returned by the private file index.',links:[]};
+ const mediaFile=f=>f.artifact_type==='media_mp4'&&f.title==='Original product animation with soundtrack'&&/^[a-f0-9]{32}$/.test(f.id)&&Number.isSafeInteger(f.bytes)&&f.bytes>=4096&&f.bytes<=1572864;
  const audioFile=f=>/^[a-f0-9]{32}$/.test(f.id)&&(f.artifact_type==='audio_wav'&&f.bytes===441044||f.artifact_type==='voice_wav'&&Number.isSafeInteger(f.bytes)&&f.bytes>=4844&&f.bytes<=576044);
  const recovered=f=>['recovered_csv','recovered_html'].includes(f.artifact_type)&&/^[a-f0-9]{32}$/.test(f.id)&&Number.isSafeInteger(f.bytes)&&f.bytes>=1&&f.bytes<=22000;
  const pythonFile=f=>['csv','html','svg'].includes(f.artifact_type)&&/^gc-native-python-[a-f0-9]{32}$/.test(f.id)&&f.bytes<=22000;
  const terminal=f=>['blender_archive','terminal_archive'].includes(f.artifact_type)&&/^[a-f0-9]{32}$/.test(f.id)&&Number.isSafeInteger(f.bytes)&&f.bytes>=22&&f.bytes<=(f.artifact_type==='blender_archive'?2097152:131072);
  const portfolio=f=>((f.artifact_type===undefined&&f.id==='gc-objective-2e6f5d222b6f0a7eb91a7dbb5f8b2a96d81c54d9')||(f.artifact_type==='portfolio_html'&&/^motion-edition-[a-f0-9]{32}$/.test(f.id)&&Number.isSafeInteger(f.bytes)&&f.bytes>=1000&&f.bytes<=6291456))&&f.portfolio_preview==='/api/hud/projects/website-preview/a8c81b20-2dd6-4cf6-a839-881339d22901/'+f.id+'/'+f.output_sha256;
- if(rows.some(f=>f.artifact_type!==undefined&&!pythonFile(f)&&!terminal(f)&&!recovered(f)&&!portfolio(f)&&!audioFile(f)||f.portfolio_preview!==undefined&&!portfolio(f)))throw Error('files_snapshot_invalid');
+ if(rows.some(f=>f.artifact_type!==undefined&&!pythonFile(f)&&!terminal(f)&&!recovered(f)&&!portfolio(f)&&!audioFile(f)&&!mediaFile(f)||f.portfolio_preview!==undefined&&!portfolio(f)))throw Error('files_snapshot_invalid');
  if(intent.latest&&intent.videos){
   if(rows.some(f=>!groundedTime(f.finished_at,now)||f.finished_at>data.observed_at))throw Error('files_snapshot_invalid');
   rows.sort((a,b)=>b.finished_at-a.finished_at);
  }
  const shown=rows.slice(0,intent.latest?1:5),reference={kind:'files',observed_at:data.observed_at,focused:intent.preview===true?0:null,items:shown.map(f=>({id:f.id,sha256:f.output_sha256,title:fileText(f.title),...(groundedTime(f.finished_at,now)&&f.finished_at<=data.observed_at?{finished_at:f.finished_at}:{})}))},links=shown.flatMap(f=>{
+  if(mediaFile(f))return [{label:'Download product animation with soundtrack',href:'/api/hud/tools/media-file/'+f.id+'/'+f.output_sha256},play(f)];
   if(audioFile(f)){const path=f.id+'/'+f.output_sha256,voice=f.artifact_type==='voice_wav',prefix='/api/hud/tools/'+(voice?'voice':'original-audio'),label=voice?'narration':'original soundtrack';return [{label:'Download '+label,href:prefix+'-file/'+path},{label:'Play '+label,href:prefix+'-preview/'+path}];}
   if(terminal(f)){if(motion(f))return [{label:ownerFileTitle(f)+' · Download',href:'/api/hud/tools/terminal-package/'+f.id+'/'+f.output_sha256},play(f)];const path=f.id+'/'+f.output_sha256;return [{label:ownerFileTitle(f)+' · Download',href:'/api/hud/tools/terminal-package/'+path},{label:'Open creative preview',href:'/api/hud/tools/terminal-preview/'+path}];}
   if(portfolio(f))return [{label:ownerFileTitle(f)+' · Download',href:f.portfolio_preview+'?download=1'},{label:'Open private portfolio',href:f.portfolio_preview}];

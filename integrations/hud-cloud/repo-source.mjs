@@ -25,7 +25,7 @@ const SHA=/^[a-f0-9]{40}$/;
 // Permit bounded growth of the fixed, reviewed source files; the exposed excerpt and bundle remain unchanged.
 const MAX_SOURCE_CHARS=270000;
 const MAX_CHAT_SOURCE_CHARS=297000;
-const MAX_WORKSPACE_SOURCE_CHARS=280000;
+const MAX_WORKSPACE_SOURCE_CHARS=282000;
 const MAX_EXCERPT=1800;
 const MAX_BUNDLE=32000;
 const DENIED=Object.freeze({status:400,body:{error:'repo_source_not_permitted'}});

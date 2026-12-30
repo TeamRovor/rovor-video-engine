@@ -1,0 +1,6 @@
+# Build on the existing exact locally verified Debian-based Node image.
+# A root administrator pins the resulting local image ID; the broker never pulls.
+FROM node:24-bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
+USER 65534:65534
+ENTRYPOINT ["/usr/bin/ffmpeg"]
