@@ -7,7 +7,7 @@ import {NATIVE_PYTHON_FORMAT,NATIVE_PYTHON_JOB,PYTHON_SANDBOX_FORMAT,PYTHON_IMAG
 import {sandboxRPC,sandboxCapabilities} from './python-sandbox-client.mjs';
 import {NATIVE_TERMINAL_FORMAT,NATIVE_TERMINAL_JOB,prepareNativeTerminalRequest,nativeTerminalReceipt} from './native-terminal-tools.mjs';
 import {DIRECT_NATIVE_FORMAT,DIRECT_NATIVE_JOB,prepareNativeDirectRequest,nativeDirectReceiptEnvelope} from './native-direct-source.mjs';
-import {GEMINI_ROUTE,GEMINI_MODEL,GEMINI_EVIDENCE,geminiKeyMarkerShape} from './hosted-gemini-free.mjs';
+import {GEMINI_ROUTE,GEMINI_MODEL,GEMINI_EVIDENCE,GEMINI_ALL_EXTRA_ROUTES,geminiKeyMarkerShape} from './hosted-gemini-free.mjs';
 import {makeRuntimeSampler} from './hosted-runtime-sample.mjs';
 import {CF_ROUTE,CF_MODEL,CF_EVIDENCE,cloudflareProof,cloudflareBinding,cfAccountRoute,CF_EXTRA_ROUTES,cloudflareCatalogListed} from './hosted-cloudflare-proof.mjs';
 import {BAZAAR_ROUTE,BAZAAR_PROVIDER,BAZAAR_MODEL,BAZAAR_RECEIPT_LOOKUP_MS,bazaarReceiptBudget,exactBazaarNativeBinding,bazaarReadOnlyProof,bazaarReceiptEvidence} from './hosted-bazaarlink-proof.mjs';
@@ -574,7 +574,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
    const key=await keyPolicy(current.routes);if(!key?.allowedModels.includes(KILO_ROUTE)||!key.allowedConnections.includes(p.connection_id))return null;
    return {route:p.route,connection_id:p.connection_id,connection_key_marker_sha256:p.connection_key_marker_sha256,observed_at:p.verified_at,evidence:KILO_EVIDENCE};
   }
-  if(route.route===GEMINI_ROUTE&&config.bootstrap){
+  if((route.route===GEMINI_ROUTE||GEMINI_ALL_EXTRA_ROUTES.includes(route.route))&&config.bootstrap){
    // Catalog publication may use a still-fresh policy proof. Immediately
    // before authorizing an actual call (no cached connection argument),
    // re-read Google billing, key/project identity and native gateway binding.
@@ -582,6 +582,10 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
       await boundConnection(route,connections))return {route:route.route,connection_id:route.connection_id,connection_key_marker_sha256:route.connection_key_marker_sha256,observed_at:route.verified_at,project_sha256:route.project_sha256,evidence:GEMINI_EVIDENCE};
    const p=await freshGemini(route.connection_id);
    if(!p||p.connection_key_marker_sha256!==route.connection_key_marker_sha256||p.project_sha256!==route.project_sha256)return null;
+   if(GEMINI_ALL_EXTRA_ROUTES.includes(route.route)){
+    const catalog=await management('/api/models/catalog?configuredOnly=1&prefix=canonical');
+    if(catalog?.catalog?.gemini?.models?.filter(m=>m?.id===route.route&&m.type==='chat').length!==1)return null;
+   }
    return {route:route.route,connection_id:route.connection_id,connection_key_marker_sha256:p.connection_key_marker_sha256,observed_at:p.verified_at,project_sha256:p.project_sha256,evidence:GEMINI_EVIDENCE};
   }
   if(cfAccountRoute(route.route)&&config.bootstrap){

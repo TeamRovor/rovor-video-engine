@@ -681,6 +681,13 @@ CREATE TABLE IF NOT EXISTS hud_hosted_gemma_bindings (
  project_sha256 TEXT NOT NULL CHECK(length(project_sha256)=64),
  verified_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS hud_hosted_gemini_more_bindings (
+ model TEXT PRIMARY KEY CHECK(model IN ('gemini-3.1-flash-lite','gemini-3.6-flash','gemini-3.8-flash','gemini-4-hydrogen','gemini-helium','gemini-3-flash-preview','gemini-2.5-flash-lite')),
+ connection_id TEXT NOT NULL,
+ marker TEXT NOT NULL CHECK(length(marker)=64),
+ project_sha256 TEXT NOT NULL CHECK(length(project_sha256)=64),
+ verified_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS hud_hosted_groq_binding (
  id INTEGER PRIMARY KEY CHECK(id=1),
  connection_id TEXT NOT NULL,

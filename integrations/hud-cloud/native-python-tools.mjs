@@ -1,6 +1,6 @@
 import {CLOD_ROUTE,CLOD_MODEL,CLOD_PROVIDER} from './hosted-clod-free.mjs';
 import {OPENROUTER_EXTRA_SQL,isOpenRouterExtraRoute,GROQ_EXTRA_ROUTES} from './hosted-bootstrap.mjs';
-import {GEMINI_EXTRA_ROUTES,GEMINI_ROUTE} from './hosted-gemini-free.mjs';
+import {GEMINI_ALL_EXTRA_ROUTES,GEMINI_ROUTE} from './hosted-gemini-free.mjs';
 import {BAZAAR_PROVIDER,BAZAAR_ROUTE,BAZAAR_MODEL} from './hosted-bazaarlink-proof.mjs';
 import {publicServiceLabel,renderPublicServiceContent,reflowPublicServiceHtml,SERVICE_FIT_LABEL} from './service-page-renderer.mjs';
 import {CF_ROUTE,CF_MODEL,CF_EXTRA_ROUTES} from './hosted-cloudflare-proof.mjs';
@@ -206,7 +206,7 @@ const STATIC_OPENROUTER_MODEL='google/gemma-4-31b-it:free';
 const exactOpenRouter=(provider,route,model)=>provider==='openrouter'&&route===STATIC_OPENROUTER_ROUTE&&model===STATIC_OPENROUTER_MODEL;
 // Only literal, validated public static artifacts may use these exact sibling
 // models. Native tool execution, private uploads and owner chat are unchanged.
-const STATIC_SIBLINGS=[...CF_EXTRA_ROUTES,...GROQ_EXTRA_ROUTES,GEMINI_ROUTE,...GEMINI_EXTRA_ROUTES];
+const STATIC_SIBLINGS=[...CF_EXTRA_ROUTES,...GROQ_EXTRA_ROUTES,GEMINI_ROUTE,...GEMINI_ALL_EXTRA_ROUTES];
 const exactSibling=(provider,route,model)=>STATIC_SIBLINGS.includes(route)&&route===provider+'/'+model;
 const exactPublicCampaign=(provider,route,model)=>provider===CLOD_PROVIDER&&route===CLOD_ROUTE&&model===CLOD_MODEL||provider==='openrouter'&&isOpenRouterExtraRoute(route)&&route===provider+'/'+model;
 const exactStaticAlternative=(provider,route,model)=>exactCloudflare(provider,route,model)||exactOpenRouter(provider,route,model)||exactSibling(provider,route,model);
