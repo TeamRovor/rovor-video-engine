@@ -1,3 +1,4 @@
+import {HOSTED_PRIORITY_DAILY,attemptCount} from './attempt-budget.mjs';
 import {projectCapacityLinksSql} from './project-link-capacity.mjs';
 import {WEBSITE_ROOT_PATH,websiteRepairTarget,websiteTargetById,websiteSourceExcerpt,safeWebsiteSourceChange,verifyWebsiteRootDelta} from './website-source-tools.mjs';
 import {REPO_WORKTREE_FORMAT,parseMultiPatch,verifyMultiScopes,worktreeExpected,sameWorktreeReceipt} from './repo-worktree.mjs';
@@ -13,6 +14,10 @@ import {validateJob} from '../ghost-cloud/runtime.mjs';
 const REPO='TeamRovor/rovor-video-engine',API='https://api.github.com/repos/'+REPO;
 const SHA=/^[a-f0-9]{40}$/,DIGEST=/^[a-f0-9]{64}$/,ID=/^[a-z0-9][a-z0-9-]{0,149}$/;
 const DAY=86400000,MAX_FILE=16384,PROJECT_UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+// Preserve the existing stage/continuation reserve at the shared provider-
+// governed wire bound. The historical 45/46/47 attempt caps must never
+// strand a real explicitly approved source request after ordinary work.
+const NATIVE_SOURCE_INITIAL_LIMIT=HOSTED_PRIORITY_DAILY-3,NATIVE_SOURCE_STAGE_LIMIT=HOSTED_PRIORITY_DAILY-2,NATIVE_SOURCE_CONTINUATION_LIMIT=HOSTED_PRIORITY_DAILY-1;
 const utf8=new TextEncoder();
 const MOBILE='dashboard/command-center/native-v8-9/hud-mobile.css';
 const NATIVE='dashboard/command-center/native-v8-9/operator-workspace.css';
@@ -729,7 +734,7 @@ async function queueNativeDirectStage(env,row,series,scope,attempt,now){
  AND NOT EXISTS(SELECT 1 FROM hud_native_direct_source_stages WHERE request_id=? AND attempt=?)
  AND NOT EXISTS(SELECT 1 FROM hud_native_direct_source_stages n JOIN hud_direct_source_requests a ON a.id=n.request_id AND a.job_id=n.stage_job_id WHERE a.state='queued' AND n.continuation_job_id IS NULL)
  AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE (id LIKE 'gc-patch-src-%' OR id LIKE 'gc-native-src-%') AND (state IN ('queued','running','uncertain') OR (state='needs_review' AND human_review='not_recorded' AND id LIKE 'gc-patch-src-%' AND NOT ${patchResolvedSql})))
- AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<46`)
+ AND ${attemptCount('1')}<${NATIVE_SOURCE_STAGE_LIMIT}`)
  .bind(id,'native-direct-'+id.slice(-40),prompt,scope.base_commit,now,series.source_commit,series.approved_at,now,now-120000,now,row.id,series.approved_at,now,row.id,attempt,now-DAY,now-DAY),
  db.prepare(`INSERT INTO hud_native_direct_source_stages(stage_job_id,request_id,attempt) SELECT ?,?,? WHERE changes()=1 AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE id=? AND state='queued' AND prompt=?)`).bind(id,row.id,attempt,id,prompt),
  db.prepare(`UPDATE hud_direct_source_requests SET state='queued',job_id=?,error_code=NULL WHERE id=? AND state='waiting' AND changes()=1 AND EXISTS(SELECT 1 FROM hud_native_direct_source_stages WHERE stage_job_id=? AND request_id=?)`).bind(id,row.id,id,row.id)]);
@@ -1873,14 +1878,14 @@ export async function maintainNativeCodePilot(env,now,send,series,{continuationO
  const contact=await db.prepare('SELECT observed_at FROM hud_hosted_native_tool_contact WHERE id=1').first();
  if(!Number.isSafeInteger(contact?.observed_at)||contact.observed_at>now||now-contact.observed_at>120000)return null;
  if(await db.prepare("SELECT 1 FROM hud_pending_typed_work WHERE state='waiting' LIMIT 1").first())return null;
- const budget=await db.prepare(`SELECT (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?) n`).bind(now-DAY,now-DAY).first();
- if(!Number.isSafeInteger(budget?.n)||budget.n>=47)return null;
+ const budget=await db.prepare(`SELECT ${attemptCount('1')} n`).bind(now-DAY,now-DAY).first();
+ if(!Number.isSafeInteger(budget?.n)||budget.n>=NATIVE_SOURCE_CONTINUATION_LIMIT)return null;
  const stage=await db.prepare(`SELECT j.id,j.state,j.output,j.output_sha256,j.created_at,j.finished_at,j.error_code,j.human_review,u.provider,u.requested_model,u.actual_model,u.tokens_input,u.tokens_output,u.cost_usd,u.recorded_at,u.request_id,c.authorized_at
  FROM hud_cloud_workforce_jobs j LEFT JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.actual_model=j.actual_model
  LEFT JOIN hud_hosted_workforce_claims c ON c.job_id=j.id AND c.route=u.requested_model AND c.provider=u.provider AND c.actual_model=u.actual_model
  WHERE j.id=?`).bind(NATIVE_TOOL_JOB_ID).first();
  if(!stage){
-  if(continuationOnly||budget.n>=45)return null;
+  if(continuationOnly||budget.n>=NATIVE_SOURCE_INITIAL_LIMIT)return null;
   // Detect the actual unresolved source before consuming inference. This read
   // is not the model tool result; the requested tool must independently read it.
   const current=await readScopedSource(env,NATIVE_TOOL_PATH,1,1,now,send,{includeContent:true});
@@ -1893,7 +1898,7 @@ export async function maintainNativeCodePilot(env,now,send,series,{continuationO
    AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain'))
    AND NOT EXISTS(SELECT 1 FROM hud_pending_typed_work WHERE state='waiting')
    AND NOT EXISTS(SELECT 1 FROM hud_github_patch_jobs WHERE state IN ('running','uncertain')) AND NOT EXISTS(SELECT 1 FROM hud_github_native_releases WHERE state IN ('claimed','uncertain'))
-   AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<45`)
+   AND ${attemptCount('1')}<${NATIVE_SOURCE_INITIAL_LIMIT}`)
    .bind(NATIVE_TOOL_JOB_ID,'rovor-native-code-tool-v1',NATIVE_CODE_INITIAL,current.base_commit,now,series.source_commit,series.approved_at,now,now-120000,now,now-DAY,now-DAY).run();
   return insert.meta?.changes===1?{state:'native_tool_queued'}:null;
  }
@@ -1902,7 +1907,7 @@ export async function maintainNativeCodePilot(env,now,send,series,{continuationO
  // Already requested a real source continuation? It stays immutable. Only
  // one exact corrective job after an independently recorded invalid proposal.
  const readPrior=()=>db.prepare(`SELECT j.id,j.state,r.reason,r.corrective_job_id FROM hud_cloud_workforce_jobs j LEFT JOIN hud_functional_repair_rejections r ON r.job_id=j.id AND r.output_sha256=j.output_sha256 WHERE j.id LIKE 'gc-patch-src-%' AND instr(j.prompt,'"native_tool_call":')>0 AND instr(j.prompt,'"native_direct_source_v2":true')=0 ORDER BY j.created_at LIMIT 1`).first();
- const mayContinue=prior=>!prior||prior.reason==='unsupported_proposal'&&!prior.corrective_job_id&&budget.n<46;
+ const mayContinue=prior=>!prior||prior.reason==='unsupported_proposal'&&!prior.corrective_job_id&&budget.n<NATIVE_SOURCE_STAGE_LIMIT;
  if(!mayContinue(await readPrior()))return null;
  // Cron and authenticated result completion share this fixed read lease.
  // A lost waitUntil is repaired by the existing cron after expiry; no
@@ -1916,7 +1921,7 @@ export async function maintainNativeCodePilot(env,now,send,series,{continuationO
  AND NOT EXISTS(SELECT 1 FROM hud_pending_typed_work WHERE state='waiting')
  AND NOT EXISTS(SELECT 1 FROM hud_github_patch_jobs WHERE state IN ('running','uncertain'))
  AND NOT EXISTS(SELECT 1 FROM hud_github_native_releases WHERE state IN ('claimed','uncertain'))
- AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<47
+ AND ${attemptCount('1')}<${NATIVE_SOURCE_CONTINUATION_LIMIT}
  ON CONFLICT(id) DO UPDATE SET lease_token=excluded.lease_token,expires_at=excluded.expires_at WHERE hud_native_tool_read_lease.expires_at<=?`)
  .bind(token,leaseAt+180000,series.source_commit,series.approved_at,leaseAt,leaseAt-120000,leaseAt,leaseAt-DAY,leaseAt-DAY,leaseAt).run();
  if(locked.meta?.changes!==1)return null;
