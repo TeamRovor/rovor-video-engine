@@ -121,7 +121,7 @@ async function main(){
    throw Error('standing_authorization_readback_mismatch');
   const status=await api('/api/hud/workforce/status');
   if(status.enabled!==true||status.recurring_execution_authorized!==true||
-     status.standing_plan?.active!==true||status.standing_plan.expires_at!==result.expires_at)
+     status.standing_plan?.active!==true||status.standing_plan.expires_at!==result.expires_at||(operation==='enable_continuous'&&status.standing_plan.continuous_until_stop!==true))
    throw Error('standing_authorization_readback_mismatch');
   if(operation==='enable_continuous'){reporter('Continuous free-only workforce jointly confirmed by the existing production ledger. STOP remains active. No new inference was sent by this control action.');return;}
    reporter('Cloudflare five-minute native cron armed for seven days of fresh evidence-backed GitHub triage. '+
