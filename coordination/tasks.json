@@ -9440,6 +9440,24 @@
       "next_update": "2026-12-29T19:56:27.375Z",
       "next_action": "Only reserve independently routable reviews, skip individual unreadable artifacts without blocking healthy candidates, and page past ineligible results using existing supervisor queue. Preserve atomic STOP, receipts, route independence and scope checks.",
       "acceptance": "Focused regression verifies alternative route paused/held/rejected, later candidates behind unusable ones, healthy exact review after an isolated artifact failure, and no blind replay or changes to authorization. Protected release and live readback."
+    },
+    {
+      "id": "walter-catalog-next-20261230",
+      "title": "Walter: select independent client deliverables from verified service coverage",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / Codex Walter 20261230",
+      "branch": "walter/catalog-next-20261230",
+      "scopes": [
+        "integrations/hud-cloud/service-catalog-followthrough.mjs",
+        "integrations/hud-cloud/service-catalog-followthrough-policy.mjs",
+        "tests/test_walter_catalog_next.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-30T00:07:27.546Z",
+      "next_update": "After admission, deduplication and wake checks",
+      "next_action": "Extend the current objective lane with independent catalog assignments and a bounded recheck for missed changes.",
+      "acceptance": "Exact four source receipts, atomic selection with no duplicate or replay, existing STOP and free routing unchanged. Verify protected release."
     }
   ]
 }

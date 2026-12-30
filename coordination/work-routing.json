@@ -1741,6 +1741,13 @@
         "github-read",
         "github-write"
       ]
+    },
+    "walter-catalog-next-20261230": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write"
+      ]
     }
   }
 }
