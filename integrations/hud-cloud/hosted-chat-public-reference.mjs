@@ -43,21 +43,28 @@ export async function withHostedPublicBusinessReference(env,request,result){
   const relevant=typeof anchor==='string'&&anchor.length<=2000&&!decline.test(anchor)&&!secret.test(anchor);
   const task=relevant?{kind:'plan',title:'Current ROVOR business reference request',prompt:anchor,task_id:'rovor-chat-public-reference'}:null;
   const template=!!task&&useReference.test(anchor)&&businessTemplatePaths(task).length>0;
-  let text='';
-  if(template){
-   const ref=await businessTemplateContext(env,request,task,env.ROVOR_HUD_RELEASE_SHA);
-   if(ref.state==='verified'&&ref.files.length)text=ref.text;
-  }else if(relevant&&progress.test(anchor)){
-   text=await readPublicProjectMemory(env,request)||'';
-  }else if(contract){
+  // Public release assets and explicitly owner-approved project notes use
+  // independent read-only sources. Start both after the existing scope,
+  // consent and exact contract checks instead of putting their latency in
+  // series on the claim path. Neither read is cached across requests.
+  const readReference=async()=>{
+   if(template){
+    const ref=await businessTemplateContext(env,request,task,env.ROVOR_HUD_RELEASE_SHA);
+    return ref.state==='verified'&&ref.files.length?ref.text:'';
+   }
+   if(relevant&&progress.test(anchor))return await readPublicProjectMemory(env,request)||'';
    // Normal fresh chats and vague follow-ups retain the public company
    // catalogue without relying on a named keyword or a separate model call.
-   text=await compactPublicMemory(env,request);
-  }
-  if(contract&&relevant&&env.DB&&!m.some(x=>x.role==='user'&&x.content.includes('[ROVOR project memory: explicitly approved by the owner for model use.'))){
+   return contract?await compactPublicMemory(env,request):'';
+  };
+  const shouldReadMemory=contract&&relevant&&env.DB&&!m.some(x=>x.role==='user'&&x.content.includes('[ROVOR project memory: explicitly approved by the owner for model use.'));
+  const [reference,memory]=await Promise.all([
+   readReference(),shouldReadMemory?readProjectModelMemory(env.DB,true).catch(()=>null):null
+  ]);
+  let text=reference;
+  if(shouldReadMemory){
    // Only exact owner-opted-in project notes, and only a relevant topic.
    // A different device or a browser timeout cannot silently drop them.
-   const memory=await readProjectModelMemory(env.DB,true).catch(()=>null);
    const notes=memory?.body?.notes||[];
    let noteText='';
    for(const note of notes){

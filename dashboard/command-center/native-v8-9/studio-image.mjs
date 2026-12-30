@@ -235,23 +235,111 @@ export async function editLocalChatMedia(file,intent){
  if(intent?.kind==='video')return videoEdit(file,intent);
  throw Error('media_instruction');
 }
+// One removal observer per document, rather than a full-document observer for
+// every card. A cached back/forward page must retain its media URLs.
+const chatMediaPreviews=new WeakMap();
+function trackChatMediaPreview(doc,card,release){
+ let state=chatMediaPreviews.get(doc);
+ if(!state){
+  const win=doc.defaultView,cards=new Map();
+  function clear(){
+   observer.disconnect();win.removeEventListener('pagehide',onHide);
+   chatMediaPreviews.delete(doc);
+  }
+  function onHide(event){
+   if(event.persisted)return;
+   for(const cleanup of cards.values())cleanup();
+   cards.clear();clear();
+  }
+  const observer=new win.MutationObserver(records=>{
+   if(!records.some(record=>record.removedNodes.length))return;
+   for(const [node,cleanup] of cards)if(!node.isConnected){cleanup();cards.delete(node);}
+   if(!cards.size)clear();
+  });
+  observer.observe(doc.body,{childList:true,subtree:true});
+  win.addEventListener('pagehide',onHide);
+  state={cards};chatMediaPreviews.set(doc,state);
+ }
+ state.cards.set(card,release);
+}
+function mediaCardAction(doc,tag,label){
+ const action=doc.createElement(tag);action.className='rvc-copy';action.textContent=label;
+ action.style.cssText='min-height:44px;display:inline-flex;align-items:center;justify-content:center;padding:0 12px;text-decoration:none;max-width:100%';
+ if(tag==='button')action.type='button';
+ return action;
+}
+function imageViewer(doc,card,url,actions){
+ const dialog=doc.createElement('dialog');
+ // A regular new-tab link remains available on older browsers without dialog.
+ const open=mediaCardAction(doc,'a','View full-size image');open.href=url;open.target='_blank';open.rel='noopener';
+ actions.append(open);
+ if(typeof dialog.showModal!=='function')return;
+ dialog.setAttribute('aria-label','Full-size edited image');
+ dialog.style.cssText='position:fixed;box-sizing:border-box;max-width:min(96vw,1200px);max-height:92vh;max-height:92dvh;width:max-content;padding:12px;border:1px solid #414b59;border-radius:16px;background:#090b0e;color:#f1f4f8;overflow:auto';
+ const close=mediaCardAction(doc,'button','Close image'),picture=doc.createElement('img');
+ close.style.marginBottom='12px';picture.alt='Full-size edited image';
+ picture.style.cssText='display:block;max-width:100%;max-height:calc(92vh - 80px);max-height:calc(92dvh - 80px);width:auto;height:auto;object-fit:contain;border-radius:8px';
+ close.addEventListener('click',()=>dialog.close());
+ dialog.addEventListener('close',()=>{if(open.isConnected)open.focus({preventScroll:true});});
+ open.addEventListener('click',event=>{
+  try{picture.src=url;dialog.showModal();event.preventDefault();close.focus({preventScroll:true});}catch{/* Follow the real file link instead. */}
+ });
+ dialog.append(close,picture);card.append(dialog);
+}
 export async function mountLocalChatMedia(host,meta){
  if(!mediaId.test(meta?.id||'')||!mediaTypes.has(meta.type))return;
- const card=document.createElement('div');card.className='rvc-local-media';card.style.cssText='display:grid;gap:8px;margin-top:10px;max-width:100%';
+ const doc=host.ownerDocument,win=doc.defaultView;
+ const card=doc.createElement('div');card.className='rvc-local-media';card.style.cssText='display:grid;gap:8px;margin-top:10px;max-width:100%';
+ card.setAttribute('role','group');card.setAttribute('aria-label',meta.type.startsWith('video/')?'Edited video':'Edited image');
  host.append(card);
+ let url;
  try{
   const record=await loadChatMedia(meta.id);
   if(!record||record.blob.type!==meta.type||!record.blob.size)throw Error('missing');
   if(!card.isConnected)return;
-  const url=URL.createObjectURL(record.blob),preview=document.createElement(meta.type.startsWith('video/')?'video':'img');
-  preview.src=url;preview.style.cssText='display:block;max-width:100%;max-height:420px;width:auto;height:auto;border-radius:12px;object-fit:contain;background:#000';preview.setAttribute('aria-label','Edited media');
-  if(preview.tagName==='VIDEO'){preview.controls=true;preview.playsInline=true;preview.preload='metadata';}else preview.alt='Edited photo or video frame';
-  const description=document.createElement('small');description.textContent=record.detail+(meta.sessionOnly?' · this session only':' · saved on this device');
-  const download=document.createElement('a');download.className='rvc-copy';download.href=url;download.download=record.name;download.textContent='Download '+(preview.tagName==='VIDEO'?'video':'image');
-  card.append(preview,description,download);
-  let observer;const cleanup=()=>{observer?.disconnect();URL.revokeObjectURL(url);window.removeEventListener('pagehide',cleanup);};
-  observer=new MutationObserver(()=>{if(!card.isConnected)cleanup();});observer.observe(document.body,{childList:true,subtree:true});window.addEventListener('pagehide',cleanup,{once:true});
- }catch{card.textContent='The local media file is unavailable on this device. The original was not changed.';}
+  url=win.URL.createObjectURL(record.blob);
+  const isVideo=meta.type.startsWith('video/'),preview=doc.createElement(isVideo?'video':'img');
+  preview.style.cssText='display:block;max-width:100%;max-height:420px;width:auto;height:auto;border-radius:12px;object-fit:contain;background:#000';
+  // Reserve the exact saved media aspect ratio before decoding. This prevents
+  // a restored chat's transcript from jumping as its lazy previews arrive.
+  if(Number.isSafeInteger(record.width)&&Number.isSafeInteger(record.height)&&record.width>0&&record.height>0){
+   const previewWidth=Math.min(record.width,Math.max(1,Math.round(420*record.width/record.height)));
+   preview.width=record.width;preview.height=record.height;
+   preview.style.width='min(100%,'+previewWidth+'px)';
+   preview.style.aspectRatio=record.width+' / '+record.height;
+  }
+  if(isVideo){preview.controls=true;preview.playsInline=true;preview.preload='metadata';preview.setAttribute('aria-label','Play edited video');}
+  else{preview.alt='Edited photo or video frame';preview.loading='lazy';preview.decoding='async';}
+  preview.src=url;
+  const description=doc.createElement('small');description.textContent=record.detail+(meta.sessionOnly?' · this session only':' · saved on this device');
+  const actions=doc.createElement('div');actions.style.cssText='display:flex;flex-wrap:wrap;gap:8px;align-items:center';
+  const download=mediaCardAction(doc,'a','Download '+(isVideo?'video':'image'));download.href=url;download.download=record.name;
+  actions.append(download);card.append(preview,description,actions);
+  if(!isVideo)imageViewer(doc,card,url,actions);
+  // Native sharing is offered only if the browser actually permits this file;
+  // downloading stays available in an embedded HUD or any unsupported browser.
+  let file,canShare=false;
+  try{
+   if(typeof win.navigator.share==='function'&&typeof win.navigator.canShare==='function'){
+    file=new win.File([record.blob],record.name,{type:record.blob.type});canShare=win.navigator.canShare({files:[file]});
+   }
+  }catch{/* No file sharing capability. */}
+  if(canShare){
+   const share=mediaCardAction(doc,'button','Share '+(isVideo?'video':'image')),status=doc.createElement('small');
+   status.setAttribute('role','status');
+   share.addEventListener('click',async()=>{
+    share.disabled=true;status.textContent='';
+    try{await win.navigator.share({files:[file]});}
+    catch(error){if(error?.name!=='AbortError')status.textContent='Sharing unavailable. Download the file instead.';}
+    finally{share.disabled=false;}
+   });
+   actions.append(share);card.append(status);
+  }
+  trackChatMediaPreview(doc,card,()=>win.URL.revokeObjectURL(url));
+ }catch{
+  if(url)win.URL.revokeObjectURL(url);
+  card.textContent='The local media file is unavailable on this device. The original was not changed.';
+ }
 }
 
 export const localMediaMessage=result=>result.type.startsWith('video/')?'Your edited video is ready to play and download.':'Your edited image is ready. Your original is unchanged.';
