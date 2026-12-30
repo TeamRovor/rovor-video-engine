@@ -480,13 +480,16 @@ const validRange=(start,end)=>Number.isSafeInteger(start)&&Number.isSafeInteger(
 // Heuristic defense only: the owner must explicitly classify the exact
 // excerpt and brief as public-safe before any external model receives it.
 const looksSensitive=value=>/(?:-----BEGIN [A-Z ]*PRIVATE KEY-----|AQ\.[A-Za-z0-9._-]{21,}|(?:gh[pousr]_|github_pat_|AIza|sk-|xox[baprs]-)[A-Za-z0-9_-]{16,}|(?:api[_-]?key|access[_-]?token|password|secret)\s*[:=]\s*['"][^'"\s]{12,})/i.test(value);
+const SNAPSHOT_STAGES=new Set(['github_read_token_unavailable','github_main_ref_unavailable','github_main_commit_unavailable','github_main_tree_unavailable']);
 async function readSourceSnapshot(env,now,send,existingRead=null){
- const api=existingRead??client(await mintGithubReadToken(env,now,send),send);
- const ref=await api('/git/ref/heads/main'),baseCommit=ref.object?.sha;
+ let api,ref,base,tree;
+ try{api=existingRead??client(await mintGithubReadToken(env,now,send),send);}catch{throw Error('github_read_token_unavailable');}
+ try{ref=await api('/git/ref/heads/main');}catch{throw Error('github_main_ref_unavailable');}
+ const baseCommit=ref.object?.sha;
  if(!SHA.test(baseCommit||''))throw Error('github_base_invalid');
- const base=await api('/git/commits/'+baseCommit);
+ try{base=await api('/git/commits/'+baseCommit);}catch{throw Error('github_main_commit_unavailable');}
  if(base.sha!==baseCommit||!SHA.test(base.tree?.sha))throw Error('github_base_invalid');
- const tree=await api('/git/trees/'+base.tree.sha+'?recursive=1');
+ try{tree=await api('/git/trees/'+base.tree.sha+'?recursive=1');}catch{throw Error('github_main_tree_unavailable');}
  if(tree.sha!==base.tree.sha||tree.truncated!==false||!Array.isArray(tree.tree))throw Error('github_tree_invalid');
  return {api,baseCommit,tree};
 }
@@ -1529,7 +1532,7 @@ export async function maintainRepositoryStandingProduct(env,now=Date.now(),send=
    // Do not create work without current public source evidence. The same
    // immutable snapshot can pin the request; intake still independently
    // re-reads current main and checks its commit, blob and excerpt hash.
-   if(!snapshot)try{snapshot=await readSourceSnapshot(env,now,send);}catch{observe('github_snapshot_unavailable');return null;}
+   if(!snapshot)try{snapshot=await readSourceSnapshot(env,now,send);}catch(e){observe(SNAPSHOT_STAGES.has(e?.message)?e.message:'github_snapshot_unavailable');return null;}
    const source=await readScopedSource(env,rule.path,1,1,now,send,{includeContent:true,snapshot}).catch(()=>null);
    if(!source){unread=true;continue;}
    const line=standingProductFinding(rule,source.content);

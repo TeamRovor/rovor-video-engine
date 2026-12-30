@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {generateKeyPairSync} from 'node:crypto';
-import {githubAppCredentialIssue} from '../integrations/hud-cloud/github-app.mjs';
+import {githubAppCredentialIssue,mintGithubReadToken,mintGithubPatchToken} from '../integrations/hud-cloud/github-app.mjs';
 import {verifyGithubCredentials,verifyGithubWorker,verifyGithubPatchPermissions,inspectGithubPatchCapability,resolveOptionalPatchDeployment,verifyGithubPatchWorker,verifyDeployedOwnerSession,verifyDeployedRepoCatchup,verifyDeployedRepoCatchupRefresh} from '../integrations/hud-cloud/verify-github-app.mjs';
 import {buildHudSecretPayload} from '../integrations/hud-cloud/private-worker-secret-payload.mjs';
 const NOW=Date.now(),pem=generateKeyPairSync('rsa',{modulusLength:2048}).privateKey.export({type:'pkcs1',format:'pem'});
@@ -328,4 +328,23 @@ test('patch release tolerates slower edge secret rollout but never accepts older
  assert.equal(authenticated,12);assert.equal(got.deployment_write_scope_readback_verified,true);
  await assert.rejects(()=>verifyGithubPatchWorker(config,async(_url,options)=>options.headers.Authorization?
   Response.json({source:'rovor_independent_github_patch',configured:true,readiness:'write_scope_verified_at_deployment',write_scope_verified_at:exact-1,allowed_paths:['architecture/roadmap.md'],items:[],mac_required:false,chatgpt_required:false,merges_allowed:false}):new Response(null,{status:401}),{attempts:1,pause:async()=>{}}),/configured=true proof=false allowlist=true readiness=write_scope_verified_at_deployment/);
+});
+
+
+test('VPS read authorization is coalesced, short-lived, and never reused for write access',async()=>{
+ const runtime={...env,ROVOR_VPS_PACKET_CAPACITY:true},calls=[];
+ const send=async(url,init)=>{
+  const permissions=JSON.parse(init.body).permissions;calls.push(permissions);
+  return Response.json({token:'mock-installation-token-'+calls.length+'-not-for-output',expires_at:new Date(NOW+3600000).toISOString(),permissions:{...permissions,metadata:'read'}},{status:201});
+ };
+ const [a,b,c]=await Promise.all([mintGithubReadToken(runtime,NOW,send),mintGithubReadToken(runtime,NOW,send),mintGithubReadToken(runtime,NOW+1,send)]);
+ assert.equal(a,b);assert.equal(b,c);assert.equal(calls.length,1);
+ assert.notEqual(await mintGithubPatchToken(runtime,NOW,send),a);
+ assert.notEqual(await mintGithubPatchToken(runtime,NOW,send),a);
+ assert.equal(calls.filter(x=>x.contents==='write').length,2);
+ assert.notEqual(await mintGithubReadToken(runtime,NOW+120000,send),a);
+ const denied={...runtime};let attempts=0;
+ const failing=async()=>{attempts++;throw new Error('unavailable');};
+ await assert.rejects(()=>Promise.all([mintGithubReadToken(denied,NOW,failing),mintGithubReadToken(denied,NOW,failing)]),/unavailable/);
+ assert.equal(attempts,1);await assert.rejects(()=>mintGithubReadToken(denied,NOW+120000,failing),/unavailable/);assert.equal(attempts,2);
 });

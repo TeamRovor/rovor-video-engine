@@ -76,17 +76,31 @@ async function mintInstallationToken(env,permissions,now,send){
     Object.entries(data.permissions).some(([k,v])=>k==='metadata'?v!=='read':permissions[k]!==v)||
     (data.repositories!==undefined&&(!Array.isArray(data.repositories)||data.repositories.length!==1||data.repositories[0]?.full_name!==REPO)))
   throw Error('github_installation_token_scope_invalid');
- return data.token;
+ return {token:data.token,expires_at:Date.parse(data.expires_at)};
 }
-export const mintGithubReadToken=(env,now=Date.now(),send=fetch)=>mintInstallationToken(env,
- {contents:'read',issues:'read',pull_requests:'read',actions:'read'},now,send);
-export const mintGithubPatchToken=(env,now=Date.now(),send=fetch)=>mintInstallationToken(env,
- {contents:'write',pull_requests:'write'},now,send);
+const readPermissions={contents:'read',issues:'read',pull_requests:'read',actions:'read'};
+// The existing single VPS process shares identical read-only authorization
+// across overlapping scheduler lanes. Never share any write token. No secret
+// persistence, no token-mint retries, no reuse across changed credentials,
+// environments, senders or a short two-minute freshness window.
+const readTokens=new WeakMap();
+export async function mintGithubReadToken(env,now=Date.now(),send=fetch){
+ if(env?.ROVOR_VPS_PACKET_CAPACITY!==true)return (await mintInstallationToken(env,readPermissions,now,send)).token;
+ const prior=readTokens.get(env),same=prior&&prior.send===send&&prior.id===env.ROVOR_GITHUB_APP_ID&&
+  prior.installation===env.ROVOR_GITHUB_INSTALLATION_ID&&prior.key===env.ROVOR_GITHUB_APP_PRIVATE_KEY;
+ if(same&&now>=prior.at&&now-prior.at<120000&&(prior.expires===null||prior.expires>now+30000))return (await prior.promise).token;
+ const entry={send,id:env.ROVOR_GITHUB_APP_ID,installation:env.ROVOR_GITHUB_INSTALLATION_ID,key:env.ROVOR_GITHUB_APP_PRIVATE_KEY,at:now,expires:null,promise:null};
+ entry.promise=mintInstallationToken(env,readPermissions,now,send).then(value=>{entry.expires=value.expires_at;return value;},error=>{if(readTokens.get(env)===entry)readTokens.delete(env);throw error;});
+ readTokens.set(env,entry);
+ return (await entry.promise).token;
+}
+export const mintGithubPatchToken=async(env,now=Date.now(),send=fetch)=>(await mintInstallationToken(env,
+ {contents:'write',pull_requests:'write'},now,send)).token;
 // A repository_dispatch needs only Contents write; it is not an Actions write grant.
-export const mintGithubPublicTerminalToken=(env,now=Date.now(),send=fetch)=>mintInstallationToken(env,
- {contents:'write'},now,send);
-export const mintGithubTerminalReadToken=(env,now=Date.now(),send=fetch)=>mintInstallationToken(env,
- {actions:'read'},now,send);
+export const mintGithubPublicTerminalToken=async(env,now=Date.now(),send=fetch)=>(await mintInstallationToken(env,
+ {contents:'write'},now,send)).token;
+export const mintGithubTerminalReadToken=async(env,now=Date.now(),send=fetch)=>(await mintInstallationToken(env,
+ {actions:'read'},now,send)).token;
 const routes=Object.freeze({runs:'/actions/runs?branch=main&status=failure&per_page=8',successes:'/actions/runs?branch=main&event=push&status=success&per_page=8',issues:'/issues?state=open&per_page=8',pulls:'/pulls?state=open&per_page=8'});
 export async function readGithubDiscovery(token,send=fetch){
  if(typeof token!=='string'||token.length<20)throw Error('github_installation_token_denied');
