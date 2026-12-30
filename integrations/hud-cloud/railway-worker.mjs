@@ -1,3 +1,4 @@
+import {VOICE_FORMAT,VOICE_NAMES} from './native-voice.mjs';
 import {VISION_ROUTE,parseVisionAttachment,visionPart} from './hosted-chat-vision.mjs';
 import {NATIVE_PYTHON_FORMAT,NATIVE_PYTHON_JOB,PYTHON_SANDBOX_FORMAT,PYTHON_IMAGE,PYTHON_KINDS,prepareNativePythonRequest,nativePythonReceipt,nativePythonReceiptProblem,nativePythonTextReceipt,nativePythonTextReceiptProblem,nativePythonCsvCellsReceipt,nativePythonCsvCellsValidation} from './native-python-tools.mjs';
 import {sandboxRPC,sandboxCapabilities} from './python-sandbox-client.mjs';
@@ -1038,7 +1039,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
     try{
      const sandboxCaps=config.pythonSandbox===true?await sandboxCapabilities(sandboxCall):{ready:false,repair:false};pythonAvailable=sandboxCaps.ready;pythonRepairAvailable=sandboxCaps.repair;repoWorktreeAvailable=sandboxCaps.worktree===true;
      const timestamp=clock(),runtime=runtimeRecordedAt===null||timestamp-runtimeRecordedAt>=60000?sampleRuntime():null;
-     policy=await rpc(PREFIX+'policy',{...(runtime?{runtime}:{}),...(config.consoleOrigin==='https://omni.rovordigital.com'?{native_tool_contract:NATIVE_CODE_FORMAT,native_direct_contract:DIRECT_NATIVE_FORMAT,native_terminal_contract:NATIVE_TERMINAL_FORMAT,...(pythonAvailable?{native_python_contract:NATIVE_PYTHON_FORMAT,native_python_image:PYTHON_IMAGE,...(pythonRepairAvailable?{native_python_correction:'csv_stdlib_v1'}:{}),...(repoWorktreeAvailable?{repo_worktree_contract:'rovor.repo_worktree.v1'}:{})}:{})}:{})});
+     policy=await rpc(PREFIX+'policy',{...(runtime?{runtime}:{}),...(config.consoleOrigin==='https://omni.rovordigital.com'?{native_tool_contract:NATIVE_CODE_FORMAT,native_direct_contract:DIRECT_NATIVE_FORMAT,native_terminal_contract:NATIVE_TERMINAL_FORMAT,...(pythonAvailable?{native_python_contract:NATIVE_PYTHON_FORMAT,native_python_image:PYTHON_IMAGE,...(pythonRepairAvailable?{native_python_correction:'csv_stdlib_v1'}:{}),...(repoWorktreeAvailable?{repo_worktree_contract:'rovor.repo_worktree.v1'}:{}),...(sandboxCaps.voice===true?{native_voice_contract:VOICE_FORMAT}:{})}:{})}:{})});
      if(runtime&&policy.runtime_recorded===true){runtimeRecordedAt=timestamp;log({event:'worker_runtime_receipt_verified',rss_bytes:runtime.rss_bytes,uptime_seconds:runtime.uptime_seconds,cpu_millicores:runtime.cpu_millicores,cgroup_memory_bytes:runtime.cgroup_memory_bytes,cgroup_limit_bytes:runtime.cgroup_limit_bytes});}
     }catch{}
     if(typeof policy?.enabled!=='boolean'||typeof policy?.stop_open!=='boolean'){
@@ -1065,7 +1066,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
     // Do not make the owner wait for unrelated account discovery or a new
     // sandbox run when the current exact chat route can be authorized now.
     // Defer maintenance at most once; the next turn services it.
-    const maintenanceDue=repoWorktreeAvailable&&policy.repo_worktree_demand===true&&clock()>=repoRetryAt||pythonAvailable&&policy.sandbox_demand===true||policy.bind_groq===true&&clock()>=nextGroqBind||policy.bind_gemini===true&&clock()>=nextGeminiBind;
+    const maintenanceDue=policy.voice_demand===true||repoWorktreeAvailable&&policy.repo_worktree_demand===true&&clock()>=repoRetryAt||pythonAvailable&&policy.sandbox_demand===true||policy.bind_groq===true&&clock()>=nextGroqBind||policy.bind_gemini===true&&clock()>=nextGeminiBind;
     if(workDemand==='idle'&&interactiveWaiting===true&&routes.size&&(!maintenanceDue||!maintenanceDeferred)){
      let eligible=routes;
      if(!lastRefresh||clock()-lastRefresh>=40000){
@@ -1093,6 +1094,20 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
      }
     }
     maintenanceDeferred=false;
+    if(policy.voice_demand===true&&interactiveWaiting!==true){
+     try{
+      const j=(await rpc(PRIVATE+'voice-claim',{format:VOICE_FORMAT}))?.job;
+      if(j){
+       if(!/^[a-f0-9]{32}$/.test(j.job_id||'')||!TOKEN.test(j.lease_token||'')||!TOKEN.test(j.text_sha256||'')||typeof j.text!=='string'||j.text.length>180||await sha(j.text)!==j.text_sha256||!VOICE_NAMES.includes(j.voice)||!Number.isFinite(j.speed)||j.speed<.8||j.speed>1.2||!count(j.expires_at)||j.expires_at-clock()<70000)throw Error('voice_claim_invalid');
+       const base={format:VOICE_FORMAT,job_id:j.job_id,text_sha256:j.text_sha256,voice:j.voice,speed:j.speed};
+       let result;try{result=await sandboxCall({...base,op:'execute',text:j.text},{timeout:75000});}catch{}
+       if(!result||result.format!==VOICE_FORMAT||result.job_id!==j.job_id||result.text_sha256!==j.text_sha256||result.voice!==j.voice||result.speed!==j.speed)result={...base,state:'failed',error:'voice_unconfirmed'};
+       const saved=await rpc(PRIVATE+'voice-result',{job_id:j.job_id,lease_token:j.lease_token,result});
+       if(saved.accepted!==true)throw Error('voice_result_unconfirmed');
+       safeLog(saved.state==='complete'?'voice_artifact_completed':saved.state==='queued'?'voice_waiting_memory':'voice_artifact_failed');return {state:'voice_'+saved.state};
+      }
+     }catch{safeLog('voice_handoff_unconfirmed');heldUntil=clock()+120000;return {state:'voice_result_unconfirmed'};}
+    }
     if(pythonAvailable&&policy.sandbox_demand===true){
      let pythonStage='claim';
      try{

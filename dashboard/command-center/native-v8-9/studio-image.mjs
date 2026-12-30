@@ -1,4 +1,4 @@
-import {mountLocalWavTool} from './studio-audio.mjs';
+import {mountLocalWavTool,mountVoiceStudio} from './studio-audio.mjs';
 import {mountLocalVideoTool} from './studio-video.mjs';
 // Local user-selected photo conversion. No upload, model, remote fetch, or source write.
 const MAX_BYTES=24*1024*1024;
@@ -113,6 +113,6 @@ export function mountLocalPhotoTool({doc,win,creative,group,make,button,linked,i
 }
 
 export function mountLocalMediaTools(options){
- const audio=mountLocalWavTool(options),photo=mountLocalPhotoTool(options),video=mountLocalVideoTool(options);
- return {clear(){audio.clear();photo.clear();video.clear();}};
+ const voice=mountVoiceStudio(options),audio=mountLocalWavTool(options),photo=mountLocalPhotoTool(options),video=mountLocalVideoTool(options);
+ return {clear(){voice.clear();audio.clear();photo.clear();video.clear();}};
 }

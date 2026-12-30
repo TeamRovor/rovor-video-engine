@@ -362,7 +362,7 @@ export function mountContext({el,input,form,repoOptions,getHost,limit,getThread,
 // Owner overview cards preserve exact prevalidated links and expose no technical ledger.
 // Read only the exact existing private artifact references already admitted by
 // the chat renderer. Never load arbitrary URLs or inject returned HTML.
-const inlinePath=/^\/api\/hud\/tools\/(recovered|python|terminal|original-audio)-(file|preview|package)\/([a-f0-9]{32})\/([a-f0-9]{64})$/;
+const inlinePath=/^\/api\/hud\/tools\/(recovered|python|terminal|original-audio|voice)-(file|preview|package)\/([a-f0-9]{32})\/([a-f0-9]{64})$/;
 const inlineArtifact=/^\/api\/hud\/workforce\/artifact\/([a-z0-9][a-z0-9-]{0,149})\/([a-f0-9]{64})$/;
 const inlineWebsite=/^\/api\/hud\/projects\/website-preview\/a8c81b20-2dd6-4cf6-a839-881339d22901\/([a-z0-9-]{1,90})\/([a-f0-9]{64})(?:\?download=1)?$/;
 const inlineMediaWorkbook=/^\/api\/hud\/projects\/client-media-workbook\?id=1cefd927-4346-4b7e-8fe0-0c84b77a51a1&revision=([1-9][0-9]{0,4})&sha256=([a-f0-9]{64})$/;
@@ -533,7 +533,7 @@ export function mountOwnerStatusCards(host,reading,unavailable,links,mode='overv
   copy.append(el('strong',{textContent:title}),el('small',{textContent:'Saved work · actual file'}));head.append(mark(r.kind==='terminal'?'play':'file'),copy);card.append(head,image,actions);
   const uri=preview?.href||primary.href;
   const playable=r.kind==='terminal'&&!!preview&&(items.some(l=>/^play\b/i.test(l.label))||mode==='terminal'&&/^(?:Gale · )?(?:ROVOR silent logo animation|Original Blender product motion clip|Portrait Blender product motion clip)$/.test(raw.split(':')[0]));
-  if(r.kind==='original-audio'&&preview){
+  if(['original-audio','voice'].includes(r.kind)&&preview){
    image.classList.add('rvc-inline-media');const audio=el('audio',{src:preview.href,controls:true,preload:'metadata'});audio.style.width='100%';image.append(audio);
   }else if(r.kind==='terminal'&&preview){
    image.classList.add('rvc-inline-media');

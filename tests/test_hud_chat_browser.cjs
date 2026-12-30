@@ -23,6 +23,7 @@ const submittedJobs=new Map(),fixtureProjects=new Map(),fixtureAssignmentLinks=n
 const fixtureJpeg=Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCABAAEADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDj6KKK9s8oKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA/9k=','base64'),fixtureJpegSha=createHash('sha256').update(fixtureJpeg).digest('hex');
 const artIndexId='11111111-1111-4111-8111-111111111111';
 let conceptEnabled=false,conceptSubmits=0;const manualConceptPending=new Map();
+let voiceSubmits=0,voiceJob=null;
 let hostedFileDecisionFixture=false;
 let inlineOverviewFixture=false;
 const inlineChecklistId='d'.repeat(32),inlineChecklist='check_id,deliverable_type,check,expected_from_approved_brief\nQC-01,Video,Play the complete export and confirm audio clarity,\nQC-02,Animation,Inspect motion and timing,\nQC-03,Website,Check every visible link,\n',inlineChecklistSha=createHash('sha256').update(inlineChecklist).digest('hex');
@@ -192,6 +193,11 @@ async function main(){
        connection_checks_excluded:true,observed_at:at,refresh:{source:'registered_vps_usage_refresh_lease',state:'last_refresh_confirmed',last_attempt_at:at-1000,next_eligible_at:at-1000+600000},connection_inventory:['openrouter','groq','gemini','nvidia','cloudflare-ai','mistral','cohere','sambanova','huggingface'].map(provider=>({provider,connection_count:provider==='groq'?2:provider==='gemini'?1:0,enabled_count:provider==='groq'?1:0})),providers:[{provider:'groq',calls:4,ok:3,tokens:21,limits:[{key:'requests_per_day',total:20,left:usageRemaining,used:20-usageRemaining,reset:at+3600000,currency:null}]}],
        ...(summary?{detail_mode:'summary'}:{}),model_details:summary?[]:[{at,provider:'groq',usage:{coverage:'complete',models:[{id:'model-a',calls:3,ok:2,input_tokens:5,output_tokens:7},{id:'model-a-high',calls:1,ok:1,input_tokens:3,output_tokens:6}]},
         catalog:{reported:2,complete:true,models:[{id:'gr/model-a',free_tag:true},{id:'gr/model-a-high',free_tag:false}]}}]});
+    }
+    if(route.startsWith('/api/hud/tools/voice-preview/')){const wav=Buffer.alloc(4844);wav.write('RIFF',0);wav.writeUInt32LE(4836,4);wav.write('WAVEfmt ',8);wav.writeUInt32LE(16,16);wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);wav.writeUInt32LE(24000,24);wav.writeUInt32LE(48000,28);wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeUInt32LE(4800,40);for(let i=0;i<2400;i++)wav.writeInt16LE(Math.round(Math.sin(i/20)*12000),44+2*i);res.writeHead(200,{'Content-Type':'audio/wav','Content-Length':wav.length});res.end(wav);return;}
+    if(route==='/api/hud/tools/voice'||route.startsWith('/api/hud/tools/voice/')){
+      if(req.method==='POST'){let raw="";for await(const part of req)raw+=part.toString();const body=JSON.parse(raw);voiceSubmits++;assert.equal(body.text,'A private test line.');assert.equal(body.voice,'Luna');voiceJob={id:body.client_id,state:'complete',voice:'Luna',speed:0.96,sha256:'b'.repeat(64)};return respond(res,{job:voiceJob});}
+      return respond(res,{ready:true,job:voiceJob});
     }
     if(route==='/api/hud/tools/artwork'){
       assert.equal(req.method,'GET');const at=Date.now(),href='/api/hud/tools/concept-image/'+artIndexId+'/'+fixtureJpegSha;
@@ -1659,6 +1665,14 @@ async function main(){
       assert.equal(conceptSubmits,beforeConcept+1);assert.equal(submits,0);
     }
     if(width===390){
+      const beforeVoice=voiceSubmits;
+      await evaluate('document.querySelector(".rw-voice-studio").open=true;return true');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-voice-studio").textContent.includes("Ready. Short lines")'),'VPS voice studio reports ready');
+      await evaluate('const f=document.querySelector(".rw-voice-studio textarea");f.value="A private test line.";f.dispatchEvent(new Event("input"));document.querySelector(".rw-voice-studio select").value="Luna";return true');assert.equal(voiceSubmits,beforeVoice,'typing narration never executes it');
+      await evaluate('[...document.querySelectorAll(".rw-voice-studio button")].find(b=>b.textContent==="Generate narration").click();return true');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-voice-studio").textContent.includes("Narration saved")&&!document.querySelector(".rw-voice-studio audio").hidden&&document.querySelector(".rw-voice-studio audio").readyState>=1&&document.querySelector(".rw-voice-studio a").href.includes("voice-file")'),'private narration playback and download visible');
+      assert.equal(voiceSubmits,beforeVoice+1);assert.equal(submits,0,'local VPS narration does not start model inference');
+      await evaluate('document.querySelector(".rw-voice-studio").open=false;return true');
       await evaluate('document.querySelector(".rw-audio-tool").open=true;const b=new Uint8Array(1644),v=new DataView(b.buffer),str=(a,s)=>{for(let i=0;i<s.length;i++)b[a+i]=s.charCodeAt(i)};str(0,"RIFF");v.setUint32(4,1636,true);str(8,"WAVE");str(12,"fmt ");v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,8000,true);v.setUint32(28,16000,true);v.setUint16(32,2,true);v.setUint16(34,16,true);str(36,"data");v.setUint32(40,1600,true);for(let i=0;i<800;i++)v.setInt16(44+i*2,Math.round(Math.sin(i/10)*16000),true);const dt=new DataTransfer();dt.items.add(new File([b],"local-audio.wav",{type:"audio/wav"}));const f=document.querySelector(".rw-audio-tool input[type=file]");f.files=dt.files;f.dispatchEvent(new Event("change"));return true');
       await waitFor(()=>evaluate('return document.querySelector(".rw-audio-tool").textContent.includes("0.100 s selected")'),'local WAV parsed and waveform displayed');
       await evaluate('const inputs=document.querySelectorAll(".rw-audio-tool input[type=number]");inputs[0].value="0.025";inputs[1].value="0.075";inputs[1].dispatchEvent(new Event("input"));[...document.querySelectorAll(".rw-audio-tool button")].find(b=>b.textContent==="Prepare WAV").click();return true');

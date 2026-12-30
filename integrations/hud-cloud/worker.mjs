@@ -14,6 +14,7 @@ import {advanceBusinessQuality} from './business-quality.mjs';
 import {queueNextBusinessProject} from './business-next.mjs';
 import {terminalPreviewFile,terminalPackageFile} from './terminal-preview.mjs';
 import {originalAudioFile} from './original-audio.mjs';
+import {VOICE_FORMAT,VOICE_MAX_BODY,readNativeVoice,queueNativeVoice,nativeVoiceDemand,claimNativeVoice,finishNativeVoice,nativeVoiceFile} from './native-voice.mjs';
 import {projectWebsitePreview} from './project-website-preview.mjs';
 import {motionEditionFile} from './project-portfolio-preview.mjs';
 import {requestBusinessWork,maintainBusinessLanes} from './business-autonomy.mjs';
@@ -1376,7 +1377,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
     try{
       if(!await authenticateConsoleWorker(request,env.DB))return response(401,{error:'private_worker_unauthorized'});
       const op=url.pathname.slice('/api/hud/hosted-worker/'.length);
-      let body;try{body=await boundedJSON(request);}catch{return response(400,{error:'invalid_hosted_worker_body'});}
+      let body;try{body=await boundedJSON(request,op==='voice-result'?VOICE_MAX_BODY:LIMIT);}catch{return response(400,{error:'invalid_hosted_worker_body'});}
       if(['requesty-bootstrap','requesty-activate','requesty-revoke'].includes(op)){
         if(!await bootstrapMode(env.DB))return response(409,{error:'bootstrap_not_active'});
         const result=op==='requesty-bootstrap'?await prepareRequesty(env,body,now,fetcher):op==='requesty-activate'?await activateRequesty(env,body,now):await revokeRequesty(env,body);
@@ -1429,6 +1430,11 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
         const result=op==='repo-worktree-claim'?await claimRepoWorktree(env,body,now,fetcher):await finishRepoWorktree(env,body,now);
         return response(result.status,result.body);
       }
+      if(op==='voice-claim'||op==='voice-result'){
+        if(request.headers.get('X-ROVOR-Console-Origin')!=='https://omni.rovordigital.com'||!await bootstrapMode(env.DB))return response(403,{error:'voice_vps_only'});
+        const result=op==='voice-claim'?await claimNativeVoice(env,body,now):await finishNativeVoice(env,body,now);
+        return response(result.status,result.body);
+      }
       if(op==='python-claim'||op==='python-result'){
         if(request.headers.get('X-ROVOR-Console-Origin')!=='https://omni.rovordigital.com'||!await bootstrapMode(env.DB))return response(403,{error:'python_vps_only'});
         const result=op==='python-claim'?await claimNativePython(env,body,now):await finishNativePython(env,body,now);
@@ -1456,8 +1462,13 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
          if(repair)await env.DB.prepare(`INSERT INTO hud_native_python_correction_contact(id,observed_at) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET observed_at=excluded.observed_at WHERE observed_at<=excluded.observed_at-30000`).bind(now).run();
          sandboxDemand=await pythonDemand(env.DB,now,repair);
         }catch{}
+        let voiceDemand=false;
+        if(body?.native_voice_contract===VOICE_FORMAT&&request.headers.get('X-ROVOR-Console-Origin')==='https://omni.rovordigital.com'&&env.ROVOR_VPS_PACKET_CAPACITY===true)try{
+          await env.DB.prepare(`INSERT INTO hud_native_voice_contact(id,observed_at) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET observed_at=excluded.observed_at WHERE observed_at<=excluded.observed_at-30000`).bind(now).run();
+          voiceDemand=await nativeVoiceDemand(env,now);
+        }catch{}
         const repoDemand=body?.repo_worktree_contract==='rovor.repo_worktree.v1'&&request.headers.get('X-ROVOR-Console-Origin')==='https://omni.rovordigital.com'?await repoWorktreeDemand(env.DB,now):false;
-        return response(200,{...await result.json(),contact_recorded:recorded,runtime_recorded:runtimeRecorded,...(body?.native_python_contract?{sandbox_demand:sandboxDemand}:{}),...(body?.repo_worktree_contract?{repo_worktree_demand:repoDemand}:{})});
+        return response(200,{...await result.json(),contact_recorded:recorded,runtime_recorded:runtimeRecorded,...(body?.native_python_contract?{sandbox_demand:sandboxDemand}:{}),...(body?.repo_worktree_contract?{repo_worktree_demand:repoDemand}:{}),...(body?.native_voice_contract?{voice_demand:voiceDemand}:{})});
       }
       return result;
     }catch{return response(503,{error:'private_worker_unavailable'});}
@@ -1876,6 +1887,19 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
     if(url.pathname==='/api/hud/search'){
       if(request.method!=='GET')return response(405,{error:'method_not_allowed'});
       const result=await findWorkspace(env.DB,url.searchParams,now,await ownerSession(request,env,now));return response(result.status,result.body);
+    }
+    if(url.pathname.startsWith('/api/hud/tools/voice-preview/')||url.pathname.startsWith('/api/hud/tools/voice-file/')){
+      if(request.method!=='GET'||url.search||url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev'||env.ROVOR_VPS_PACKET_CAPACITY!==true)return response(404,{error:'voice_unavailable'});
+      const m=/^\/api\/hud\/tools\/voice-(file|preview)\/([a-f0-9]{32})\/([a-f0-9]{64})$/.exec(url.pathname);
+      return m&&await nativeVoiceFile(env.DB,m[2],m[3],m[1]==='preview')||response(404,{error:'voice_unavailable'});
+    }
+    if(url.pathname==='/api/hud/tools/voice'||url.pathname.startsWith('/api/hud/tools/voice/')){
+      if(url.search||url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev'||env.ROVOR_VPS_PACKET_CAPACITY!==true)return response(404,{error:'voice_unavailable'});
+      if(request.method==='GET'){const r=await readNativeVoice(env,url.pathname.endsWith('/voice')?null:url.pathname.slice('/api/hud/tools/voice/'.length),now);return response(r.status,r.body);}
+      if(request.method!=='POST'||!url.pathname.endsWith('/voice'))return response(405,{error:'method_not_allowed'});
+      if(request.headers.get('Origin')!==url.origin||!await chatBrowser(request,env))return response(403,{error:'browser_session_required'});
+      let b;try{b=await boundedJSON(request);}catch{return response(400,{error:'voice_request_invalid'});}
+      const r=await queueNativeVoice(env,b,now);return response(r.status,r.body);
     }
     if(url.pathname.startsWith('/api/hud/tools/original-audio-preview/')||url.pathname.startsWith('/api/hud/tools/original-audio-file/')){
       if(request.method!=='GET'||url.search||url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev')return response(405,{error:'native_audio_file_only'});
