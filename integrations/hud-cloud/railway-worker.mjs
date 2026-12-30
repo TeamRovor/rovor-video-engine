@@ -181,6 +181,13 @@ export function validatedRequest(job){
 // output allowance reserves room for a final answer rather than returning
 // reasoning-only content; no model/connection/price authorization is changed.
 export function providerRequest(route,request,interactive=false,mode=undefined){
+ // The exact Cloudflare Qwen route defaults to xhigh reasoning and shares
+ // the same hard-free neuron allowance as all other Workers AI models.
+ // Request documented low effort for plain text only, with the existing
+ // output bound intact. Do not alter image or tool-enabled requests.
+ if(route?.provider==='cloudflare-ai'&&route.actual_model==='@cf/qwen/qwen3.8-27b'&&route.route==='cloudflare-ai/'+route.actual_model&&!request.tools&&Array.isArray(request.messages)&&request.messages.every(m=>typeof m?.content==='string'))
+  return {...request,reasoning_effort:'low'};
+
  // Ordinary exact Groq siblings use their own model quotas but retain the
  // same connection-level safety hold. No unbounded reasoning budget or
  // provider tools; existing native tool contracts stay on GPT-OSS 20B.

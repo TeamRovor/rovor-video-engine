@@ -59,6 +59,7 @@ test('exact extra Cloudflare models inherit only the same current free account p
  await prepareCloudflareBootstrap(f.env,p,NOW);assert.deepEqual(await bootstrapPolicy(f.DB,NOW,f.env),[]);
  await activateCloudflareBootstrap(f.env,{...p,key_id:id,restricted_key_verified:true},NOW);
  const routes=await bootstrapPolicy(f.DB,NOW,f.env);assert.deepEqual(routes.map(r=>r.route),[CF_ROUTE,...CF_EXTRA_ROUTES]);
+ for(const route of ['cloudflare-ai/@cf/aisingapore/gemma-sea-lion-v4-27b-it','cloudflare-ai/@cf/qwen/qwen3.8-27b'])assert(routes.some(r=>r.route===route));
  for(const r of routes){
   assert.equal(r.connection_id,p.connection_id);assert.equal(r.account_sha256,p.account_sha256);
   assert.equal(cloudflareAuthorizeArgs(r,NOW)[0],1);

@@ -149,6 +149,10 @@ const WORK_AFFINITY=Object.freeze({
  'cloudflare-ai/@cf/openai/gpt-oss-120b':{code:3,review:3,research:3,creative:3,plan:3},
  'cloudflare-ai/@cf/ibm-granite/granite-4.0-h-micro':{code:0,review:1,research:1,creative:1,plan:2},
  'cloudflare-ai/@cf/meta/llama-4-scout-17b-16e-instruct':{code:1,review:2,research:2,creative:3,plan:2},
+ 'cloudflare-ai/@cf/aisingapore/gemma-sea-lion-v4-27b-it':{code:1,review:2,research:2,creative:3,plan:2},
+ // Qwen costs substantially more shared Cloudflare output neurons; keep
+ // it competitive for specialist work, below economical routine routes.
+ 'cloudflare-ai/@cf/qwen/qwen3.8-27b':{code:3,review:3,research:1,creative:1,plan:1},
 
  [BOOTSTRAP_ROUTE]:{code:1,review:2,research:2,creative:3,plan:2},
  [OPENROUTER_GLM_ROUTE]:{code:3,review:3,research:3,creative:2,plan:3},
