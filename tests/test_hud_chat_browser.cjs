@@ -2165,9 +2165,11 @@ async function main(){
   await evaluate('const box=document.querySelector("#rvc textarea");box.value="Generate a post for Instagram";box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
   await waitFor(()=>evaluate('const n=[...document.querySelectorAll("#rvc-log .rvc-bot")].at(-1);return n?.querySelector("img[alt=\'Saved Cloudflare ROVOR artwork\']")?.naturalWidth===64'),'plain Instagram post command returns an actual image in the same chat');
   assert.equal(conceptSubmits,beforeImage+2);assert.equal(submits,beforeImageChat,'Instagram generation never routes into model/source actions');
-  await waitFor(()=>evaluate('return !document.querySelector("#rvc form button[type=submit]").disabled&&!document.querySelector("#rvc textarea").disabled'),'Instagram receipt settled before next explicit action');
+  await waitFor(()=>evaluate('return !document.querySelector("#rvc textarea").disabled'),'Instagram receipt settled before next explicit action');
   const beforeEvolution=submits,requestsBeforeEvolution=evolveRequests;
-  await evaluate('const box=document.querySelector("#rvc textarea");box.value="Keep improving the HUD and GitHub.";box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
+  await evaluate('const box=document.querySelector("#rvc textarea");box.value="Keep improving the HUD and GitHub.";box.dispatchEvent(new Event("input",{bubbles:true}));return true');
+  await waitFor(()=>evaluate('return !document.querySelector("#rvc form button[type=submit]").disabled'),'next explicit action ready');
+  await evaluate('document.querySelector("#rvc form button[type=submit]").click();return true');
   await waitFor(async()=>evolveRequests===requestsBeforeEvolution+1&&await evaluate('return document.querySelector("#rvc-log").textContent.includes("No duplicate assignment was created")&&!document.querySelector("#rvc .rvc-edit-dialog").open'),'broad continuation follows actual authorized worker without category or model prompt');
   assert.equal(submits,beforeEvolution);
   // A real browser must apply the typed display change, not give the owner
