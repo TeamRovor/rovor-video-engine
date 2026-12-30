@@ -74,7 +74,7 @@ export async function queueHostedOnce({before,tasks,routing,commit,taskId,revisi
 
 async function main(){
  await checkOperatorContext(process.env);
- if(!['status','pilot_once','hosted_once','enable_schedule','stop'].includes(operation))
+ if(!['status','pilot_once','hosted_once','enable_schedule','enable_continuous','stop'].includes(operation))
   throw Error('unknown_owner_operation');
  if(operation==='status'){
   const data=await api('/api/hud/workforce/status');
@@ -106,24 +106,25 @@ async function main(){
   reporter('Queued hosted assignment '+id+'. Check the private ledger for the outcome.');
   return;
  }
- if(operation==='enable_schedule'){
+ if(operation==='enable_schedule'||operation==='enable_continuous'){
   if(!confirm)throw Error('explicit_owner_approval_required');
-  if(!before.items.some(x=>x.human_review==='passed'&&x.actual_model===MODEL))
+  if(operation==='enable_schedule'&&!before.items.some(x=>x.human_review==='passed'&&x.actual_model===MODEL))
    throw Error('first_reviewed_pilot_pass_required');
-  if(before.items.some(x=>x.state==='uncertain'||x.state==='running'))
+  if(operation==='enable_schedule'&&before.items.some(x=>x.state==='uncertain'||x.state==='running'))
    throw Error('unresolved_provider_attempt_requires_review');
   if(!/^[a-f0-9]{40}$/.test(sha||''))throw Error('trusted_source_commit_required');
   const result=await api('/api/hud/workforce/control',{
-   method:'POST',write:true,body:{enabled:true,recurring_source_commit:sha}
+   method:'POST',write:true,body:{enabled:true,recurring_source_commit:sha,...(operation==='enable_continuous'?{continuous_until_stop:true}:{})}
   });
-  if(result.enabled!==true||result.recurring_authorized!==true||
+  if(result.enabled!==true||result.recurring_authorized!==true||(operation==='enable_continuous'&&result.continuous_until_stop!==true)||
      !Number.isSafeInteger(result.expires_at)||result.expires_at<=Date.now())
    throw Error('standing_authorization_readback_mismatch');
   const status=await api('/api/hud/workforce/status');
   if(status.enabled!==true||status.recurring_execution_authorized!==true||
      status.standing_plan?.active!==true||status.standing_plan.expires_at!==result.expires_at)
    throw Error('standing_authorization_readback_mismatch');
-  reporter('Cloudflare five-minute native cron armed for seven days of fresh evidence-backed GitHub triage. '+
+  if(operation==='enable_continuous'){reporter('Continuous free-only workforce jointly confirmed by the existing production ledger. STOP remains active. No new inference was sent by this control action.');return;}
+   reporter('Cloudflare five-minute native cron armed for seven days of fresh evidence-backed GitHub triage. '+
    'At most 3 inference attempts per rolling day and 3 pending owner reviews; STOP cancels standing approval. '+
    'Expires '+new Date(result.expires_at).toISOString()+'. No immediate inference implied.');
   return;
