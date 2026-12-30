@@ -9425,6 +9425,33 @@
       "evidence": []
     },
     {
+      "id": "walter-catalog-next-20261230",
+      "title": "Walter: select independent client deliverables from verified service coverage",
+      "priority": 1,
+      "status": "done",
+      "owner": "Amar / Codex Walter 20261230",
+      "branch": "walter/catalog-next-20261230",
+      "scopes": [
+        "integrations/hud-cloud/service-catalog-followthrough.mjs",
+        "integrations/hud-cloud/service-catalog-followthrough-policy.mjs",
+        "tests/test_walter_catalog_next.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-30T00:12:35.611Z",
+      "next_update": "PR #1235 protected release readback",
+      "next_action": "Observe the next eligible VPS tick and independent review. Receipt and sustained autonomous operation remain unverified.",
+      "acceptance": "Exact four source receipts, atomic selection with no duplicate or replay, existing STOP and free routing unchanged. Verify protected release.",
+      "evidence": [
+        {
+          "commit": "b8c5bb8b58a7daa7776cc74579309b2e040097cb",
+          "platform": "macOS / Node 24.22.0",
+          "check": "node --test tests/test_hud_native_python.mjs tests/test_walter_catalog_next.mjs and python3 tools/project_loop.py check",
+          "result": "89 passed. Expanded local integration verified next assignment and revocation. Production receipt pending.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1235"
+        }
+      ]
+    },
+    {
       "id": "walter-review-eligible-backfill-20261229",
       "title": "Walter: recover useful review and correction work when other candidates are unavailable",
       "priority": 1,

@@ -7,7 +7,26 @@ const PROJECT='a8c81b20-2dd6-4cf6-a839-881339d22901';
 export const TASK='service-catalog-fit-guide-v1',JOB='gc-native-python-c21ff655f06f6f9ca1d6d047e4b7f539',TITLE='Service fit and project discovery guide';
 const BRIEF='Walter: create a distinct HTML companion for ROVOR business operations and client-ready website services. The independent accepted service catalog contains Branding, Advertising & local presence, Customer experience, and Complete digital renovation. Produce a practical client-facing service fit guide with four distinct real-world problem signals, how to choose a primary service, when services should be combined, what information to bring to discovery, and a clear decision path for the next conversation. It must be a polished standalone private HTML page, not another catalog, intake form, project plan, or generic description. Use no invented customers, rates, fixed revision counts, delivery formats, deadlines, reporting commitments or guaranteed outcomes. Do not publish, contact anyone or use external resources.';
 export const prompt=nativePythonPrompt('html',BRIEF),esc=s=>"'"+s.replaceAll("'","''")+"'",HASH=/^[a-f0-9]{64}$/;
-export const isServiceCatalogFollowthrough=task=>task===TASK;
+// Sibling assignments depend on the four reviewed sources, never on another
+// sibling's output. Stable identities survive releases and failed attempts.
+const briefs=[
+ ['experience','Inquiry response message kit','Write four ready-to-adapt messages for a new inquiry, missing project details, a poor fit and a quiet prospect. Include subject lines, concise body copy and one appropriate next step per message.'],
+ ['branding','Brand direction comparison board','Contrast two original visual directions for an explicitly fictional neighborhood repair shop. Show color swatches with hex values, type hierarchy, sample storefront and mobile headline copy, tradeoffs and decision criteria.'],
+ ['advertising','Local campaign copy and landing page pair','Write two distinct search ads and corresponding landing page hero sections for a fictional neighborhood repair shop. Pair each headline, supporting text and call to action with the customer intent it addresses.'],
+ ['renovation','Website transition and rollback worksheet','Make a printable handover worksheet. Cover old-to-new page mapping, inquiry delivery, mobile navigation, accessibility, launch blockers and rollback decisions. Include specific checks and blank fields for results and responsible roles.']
+];
+export const catalogAssignments=[
+ {task:TASK,id:JOB,title:TITLE,prompt},
+ ...briefs.map(([key,title,detail])=>{
+  const label=serviceCoverageLabels.find(s=>s.key===key).label;
+  return {task:'service-catalog-'+key+'-v1',id:'gc-native-python-'+({
+   experience:'ab4717be4687411990517f01da20e596',branding:'bc490291555f485c9b92dd98ab2a88e1',
+   advertising:'fa23c6d04dd74d83ae501585fc7425af',renovation:'ad12838922ae40dc942196d1e54bf97d'
+  })[key],title,prompt:nativePythonPrompt('html','Walter: create a distinct HTML companion for the reviewed ROVOR service '+label+'. '+title+'. '+detail+' Produce the actual usable resource with a clear mobile layout and readable contrast. No generic service pitch, external assets, personal data, prices, promises, fabricated results, scripts, forms, sending or publishing.')};
+ })
+];
+export const isServiceCatalogFollowthrough=task=>catalogAssignments.some(item=>item.task===task);
+const choose=field=>'CASE j.task_id '+catalogAssignments.map(item=>'WHEN '+esc(item.task)+' THEN '+esc(item[field])).join(' ')+' END';
 const tasks=serviceCoverageLabels.map(({key})=>'service-coverage-'+key+'-v1');
 const taskList=tasks.map(esc).join(',');
 const field=(alias,name)=>`json_extract(CASE WHEN ${alias}.type='object' THEN ${alias}.value ELSE '{}' END,'$.${name}')`;
@@ -32,8 +51,8 @@ export function reviewedServiceDependencyProofSql(alias,project,revision,series)
     AND substr(w.prompt,1,${RECOVERED_SERVICE_REVIEW_PREFIX.length})=${esc(RECOVERED_SERVICE_REVIEW_PREFIX)} AND json_extract(${reviewInput('w')},'$.objective')=json_extract(j.prompt,'$.brief') AND json_extract(${reviewInput('w')},'$.artifact_sha256')=r.sha256 AND json_extract(${reviewInput('w')},'$.artifact')=r.content)))))`;
 }
 export const catalogGuard=(project,revision,series,hash)=>`EXISTS(SELECT 1 FROM hud_project_actions p WHERE p.project_id=${project} AND p.revision=${revision} AND p.action='service-catalog' AND p.state='verified' AND p.artifact_sha256=${hash}) AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series z WHERE z.id=1 AND z.active=1 AND z.approved_at=${series})`;
-export const serviceCatalogFollowthroughAdmissionSql=a=>`(${a}.task_id<>'${TASK}' OR (${a}.job_id='${JOB}' AND ${a}.canonical_job_id=${a}.job_id AND ${a}.project_id='${PROJECT}' AND ${a}.task_revision='v2' AND ${a}.objective='win-qualified-clients'
- AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j WHERE j.id=${a}.job_id AND j.task_id='${TASK}' AND j.employee='Saul' AND j.kind='plan' AND j.title=${esc(TITLE)} AND j.prompt=${esc(prompt)})
+export const serviceCatalogFollowthroughAdmissionSql=a=>`(${a}.task_id NOT LIKE 'service-catalog-%' OR ( ${a}.canonical_job_id=${a}.job_id AND ${a}.project_id='${PROJECT}' AND ${a}.task_revision='v2' AND ${a}.objective='win-qualified-clients'
+ AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j WHERE j.id=${a}.job_id AND j.task_id=${a}.task_id AND j.id=${choose('id')} AND j.employee='Saul' AND j.kind='plan' AND j.title=${choose('title')} AND j.prompt=${choose('prompt')})
  AND EXISTS(SELECT 1 FROM hud_project_objective_dependency_receipts r WHERE r.job_id=${a}.job_id AND json_array_length(r.evidence)=4 AND (SELECT COUNT(DISTINCT json_extract(value,'$.task_id')) FROM json_each(r.evidence) WHERE json_extract(value,'$.task_id') IN (${taskList}))=4 AND NOT EXISTS(SELECT 1 FROM json_each(r.evidence) dep WHERE json_extract(dep.value,'$.kind')<>'reviewed_service' OR json_extract(dep.value,'$.catalog_sha')<>json_extract(r.evidence,'$[0].catalog_sha'))
  AND length(json_extract(r.evidence,'$[0].catalog_sha'))=64)))`;
 // A definitively failed guide can be recovered without replaying inference.
