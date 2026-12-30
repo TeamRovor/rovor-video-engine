@@ -2772,3 +2772,38 @@ test('an expired repository improvement with unknown provider response is blocke
  assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_direct_source_attempt_outcomes WHERE job_id=?').get(id).n,1);
  await reconcileDirectSourceAttempts(s.env,NOW+32);assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_direct_source_attempt_outcomes WHERE job_id=?').get(id).n,1);
 });
+
+
+test('public-source discovery can recover a transient read-token outage without bypassing auth or quota',async()=>{
+ const {maintainRepositoryStandingProduct}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ for(const failure of ['transport','denied','rate','private']){
+  const s=setup(),db=s.sqlite,reads=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';s.env.ROVOR_VPS_PACKET_CAPACITY=true;
+  db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
+  const path='tools/video_version_delta_qa.py',source="#!/usr/bin/env python3\n            \"average_fps\":vs['avg_frame_rate'],\"frames\":int(vs['nb_frames']),\n";
+  const send=async(url,init)=>{
+   if(url.endsWith('/access_tokens')){
+    if(failure==='denied')return new Response(null,{status:403});
+    if(failure==='rate')return new Response(null,{status:429});
+    throw new DOMException('fixture transport timeout','TimeoutError');
+   }
+   assert.equal(init.method,'GET');assert.equal(init.headers.Authorization,undefined);reads.push(url);
+   const route=url.split('/rovor-video-engine')[1];
+   if(route==='')return Response.json({full_name:'TeamRovor/rovor-video-engine',private:failure==='private',visibility:failure==='private'?'private':'public'});
+   if(route==='/git/ref/heads/main')return Response.json({object:{sha:base}});
+   if(route==='/git/commits/'+base)return Response.json({sha:base,tree:{sha:tree}});
+   if(route==='/git/trees/'+tree+'?recursive=1')return Response.json({sha:tree,truncated:false,tree:[{path,mode:'100644',type:'blob',sha:blob}]});
+   if(route==='/git/blobs/'+blob)return Response.json({sha:blob,encoding:'base64',size:Buffer.byteLength(source),content:Buffer.from(source).toString('base64')});
+   throw Error('unexpected route');
+  };
+  const r=await maintainRepositoryStandingProduct(s.env,NOW,send);
+  if(failure==='transport'){
+   assert.equal(r?.status,202,JSON.stringify(r?.body));assert.equal(r.body.employee,'Hank');
+   assert.equal((await githubPatchStatus(s.env)).standing_product_discovery.state,'assignment_queued');
+  }else{
+   assert.equal(r,null);assert.equal(db.prepare("SELECT count(*) n FROM hud_direct_source_requests").get().n,0);
+   assert.equal(reads.length,failure==='private'?1:0);
+   assert.equal((await githubPatchStatus(s.env)).standing_product_discovery.state,failure==='private'?'github_public_read_unavailable':failure==='denied'?'github_read_token_auth_denied':'github_read_token_rate_limited');
+  }
+ }
+});

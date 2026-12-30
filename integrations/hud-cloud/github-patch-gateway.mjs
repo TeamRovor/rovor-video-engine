@@ -452,6 +452,7 @@ async function bounded(response,max=500000){
 }
 function client(token,send){
  return async(path,method='GET',body=null)=>{
+  if(!token&&method!=='GET')throw Error('github_operation_denied');
   // An idempotent source read may briefly time out while the VPS's other
   // scheduled lanes are active. Retry that read once, never a write, a quota
   // refusal, invalid payload, oversized result, or authorization failure.
@@ -459,7 +460,7 @@ function client(token,send){
   for(let attempt=0;attempt<attempts;attempt++){
    try{
     const r=await send(API+path,{method,redirect:'manual',signal:AbortSignal.timeout(12000),
-     headers:{Authorization:'Bearer '+token,Accept:'application/vnd.github+json',
+     headers:{...(token?{Authorization:'Bearer '+token}:{}),Accept:'application/vnd.github+json',
       'X-GitHub-Api-Version':'2022-11-28','User-Agent':'ROVOR-Cloud-Executor',
       ...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});
     if(r.status!==(method==='POST'?201:200)){
@@ -480,10 +481,31 @@ const validRange=(start,end)=>Number.isSafeInteger(start)&&Number.isSafeInteger(
 // Heuristic defense only: the owner must explicitly classify the exact
 // excerpt and brief as public-safe before any external model receives it.
 const looksSensitive=value=>/(?:-----BEGIN [A-Z ]*PRIVATE KEY-----|AQ\.[A-Za-z0-9._-]{21,}|(?:gh[pousr]_|github_pat_|AIza|sk-|xox[baprs]-)[A-Za-z0-9_-]{16,}|(?:api[_-]?key|access[_-]?token|password|secret)\s*[:=]\s*['"][^'"\s]{12,})/i.test(value);
-const SNAPSHOT_STAGES=new Set(['github_read_token_unavailable','github_main_ref_unavailable','github_main_commit_unavailable','github_main_tree_unavailable']);
+const SNAPSHOT_STAGES=new Set(['github_read_token_unavailable','github_read_token_auth_denied','github_read_token_rate_limited','github_read_token_scope_invalid','github_public_read_unavailable','github_main_ref_unavailable','github_main_commit_unavailable','github_main_tree_unavailable']);
+function readAuthorizationFailure(e){
+ if(e?.githubStatus==='authorization')return 'github_read_token_auth_denied';
+ if(e?.githubStatus==='rate_limited')return 'github_read_token_rate_limited';
+ if(e?.message==='github_installation_token_scope_invalid')return 'github_read_token_scope_invalid';
+ return 'github_read_token_unavailable';
+}
+function transientReadAuthorization(e){
+ return ['TimeoutError','AbortError'].includes(e?.name)||e instanceof TypeError&&e.message==='fetch failed'||e?.githubStatus==='service_unavailable';
+}
 async function readSourceSnapshot(env,now,send,existingRead=null){
  let api,ref,base,tree;
- try{api=existingRead??client(await mintGithubReadToken(env,now,send),send);}catch{throw Error('github_read_token_unavailable');}
+ try{api=existingRead??client(await mintGithubReadToken(env,now,send),send);}catch(e){
+  // This repository is deliberately public. If its read-only credential
+  // service is temporarily unreachable, a verified public metadata read
+  // is an independent legitimate source of exact public bytes. Never use
+  // this path for access denial, quota, scope errors or repository writes.
+  if(env?.ROVOR_VPS_PACKET_CAPACITY!==true||!repositoryWideEnabled(env)||!transientReadAuthorization(e))
+   throw Error(readAuthorizationFailure(e));
+  api=client(null,send);
+  try{
+   const repo=await api('');
+   if(repo.full_name!==REPO||repo.private!==false||repo.visibility!=='public')throw Error('not_public_source');
+  }catch{throw Error('github_public_read_unavailable');}
+ }
  try{ref=await api('/git/ref/heads/main');}catch{throw Error('github_main_ref_unavailable');}
  const baseCommit=ref.object?.sha;
  if(!SHA.test(baseCommit||''))throw Error('github_base_invalid');
