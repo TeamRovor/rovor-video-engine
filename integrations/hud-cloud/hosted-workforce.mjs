@@ -144,6 +144,12 @@ const WORK_AFFINITY=Object.freeze({
  'cloudflare-ai/@cf/google/gemma-4-26b-a4b-it':{code:2,review:3,research:3,creative:3,plan:3},
  'cloudflare-ai/@cf/qwen/qwen2.5-coder-32b-instruct':{code:3,review:2,research:1,creative:1,plan:1},
  'cloudflare-ai/@cf/meta/llama-3.3-70b-instruct-fp8-fast':{code:1,review:2,research:2,creative:2,plan:2},
+ 'cloudflare-ai/@cf/mistralai/mistral-small-3.1-24b-instruct':{code:2,review:2,research:2,creative:3,plan:3},
+ 'cloudflare-ai/@cf/openai/gpt-oss-20b':{code:3,review:2,research:2,creative:2,plan:3},
+ 'cloudflare-ai/@cf/openai/gpt-oss-120b':{code:3,review:3,research:3,creative:3,plan:3},
+ 'cloudflare-ai/@cf/ibm-granite/granite-4.0-h-micro':{code:0,review:1,research:1,creative:1,plan:2},
+ 'cloudflare-ai/@cf/meta/llama-4-scout-17b-16e-instruct':{code:1,review:2,research:2,creative:3,plan:2},
+
  [BOOTSTRAP_ROUTE]:{code:1,review:2,research:2,creative:3,plan:2},
  [OPENROUTER_GLM_ROUTE]:{code:3,review:3,research:3,creative:2,plan:3},
  'openrouter/prime-intellect/intellect-4:free':{code:3,review:2,research:3,creative:2,plan:3},
