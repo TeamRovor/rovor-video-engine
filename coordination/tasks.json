@@ -9693,6 +9693,24 @@
         "kind": "plan",
         "prompt": "Build the actual editable CSV staging matrix for ROVOR original studio concepts: orbital plinth with cyan rings, warm limestone product pedestal, and petrol editorial tunnel. Columns: concept, scene_element, proposed_composition, object_collection_role, material_direction, camera_intent, lighting_intent, actual_asset_reference, observed_result, approval_note. Include distinct product hero, supporting geometry, floor or backdrop, camera composition and lighting rows for each concept. Describe proposed visual choices, not verified renders or file paths. Actual assets, measured values, results and approval stay blank. No fake client, guessed Blender access, or external assets. Return the actual editable CSV file."
       }
+    },
+    {
+      "id": "rovor-efficient-employee-training-20261230",
+      "title": "Train every cloud employee with compact, actionable role-specific operating instructions",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / ChatGPT employee training 20261230",
+      "branch": "feat/employee-efficiency-training-20261230",
+      "scopes": [
+        "integrations/hud-cloud/model-operating-profile.mjs",
+        "tests/test_rovor_employee_training.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-30T07:14:40.329Z",
+      "next_update": "After profile regression checks and protected release readback.",
+      "next_action": "Improve the shared public-safe runtime profile and eight existing employee role prompts; reduce unnecessary prompt/output tokens while preserving exact requested formats, source and authority boundaries. Do not change routing admission, job queues, STOP or tool contracts.",
+      "acceptance": "All eight canonical cloud employee role prompts contain actionable role-specific execution and verification guidance; shared profile retains company context, hard-free, evidence and authority boundaries, gives explicit direct-output and no-repeat-work behavior, and the combined profile plus every role is no larger than a modest fixed budget. Ordinary runtime consumes the profile; focused offline Node checks pass; exact protected production deployment verified separately.",
+      "evidence": []
     }
   ]
 }

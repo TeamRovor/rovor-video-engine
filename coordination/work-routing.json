@@ -1815,6 +1815,14 @@
       "objective": "develop-content-engine",
       "project": "creative_delivery",
       "artifact_type": "csv"
+    },
+    "rovor-efficient-employee-training-20261230": {
+      "lane": "efficiency",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci"
+      ]
     }
   }
 }
