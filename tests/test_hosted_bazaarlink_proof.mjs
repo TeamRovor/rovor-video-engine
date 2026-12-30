@@ -81,3 +81,15 @@ test('unused existing execution time permits later settlement for actual Europe 
  for(const bad of [{...data,provider:'Alibaba Cloud (unknown)'},{...data,usage:{...data.usage,cost:0.0001}},{...data,id:'wrong-exact-generation'}])
   assert.equal(await bazaarReceiptEvidence({...args,lookupMs:60000,send:async()=>Response.json({data:bad})}),null);
 });
+
+
+test('independently settled APAC hosts accept only exact free Qwen receipts',async()=>{
+ for(const [provider,input,output] of [['Alibaba Cloud (Hong Kong)',319,182],['Alibaba Cloud (Singapore)',1521,43]]){
+  const id='fixture-apac-generation',data={id,provider,model:BAZAAR_MODEL,status:200,created_at:new Date(now).toISOString(),usage:{prompt_tokens:input,completion_tokens:output,cost:0},cost_breakdown:{total:0}};
+  const args={key,receiptId:id,input,output,startedAt:now,clock:()=>now,send:async()=>Response.json({data})};
+  const receipt=await bazaarReceiptEvidence(args);assert.equal(receipt?.cost_usd,0);assert.equal(receipt?.tokens_input,input);assert.equal(receipt?.tokens_output,output);
+  for(const bad of [{...data,provider:'Alibaba Cloud (unverified)'},{...data,provider:provider+' unknown'},{...data,model:'paid-alternate'},{...data,usage:{...data.usage,cost:0.01}},{...data,cost_breakdown:{total:0.01}},{...data,id:'different-id'},{...data,usage:{...data.usage,completion_tokens:output+1}}]){
+   assert.equal(await bazaarReceiptEvidence({...args,send:async()=>Response.json({data:bad})}),null);
+  }
+ }
+});
