@@ -1833,13 +1833,13 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
         const out=await workforceControl(env.DB,false,null,now);return response(out.status,out.body);
       }
       if(Object.keys(body).sort().join(',')!=='action,confirm'||body.action!=='start'||
-         body.confirm!=='authorize_7_day_discovery')return response(400,{error:'explicit_standing_authorization_required'});
+         !['authorize_7_day_discovery','authorize_continuous_until_stop'].includes(body.confirm))return response(400,{error:'explicit_standing_authorization_required'});
       // Derive the pinned commit from the reviewed deployed checkout, never
       // from a browser field or an AI response. Same D1 PASS/STOP/queue gate.
       const source=await getRepoSource(env,request,'coordination/TASK-INTAKE.md');
       if(source.status!==200||source.body?.source!=='reviewed_github_checkout'||
          !/^[a-f0-9]{40}$/.test(source.body?.commit||''))return response(503,{error:'reviewed_source_unavailable'});
-      const out=await workforceControl(env.DB,true,source.body.commit,now);
+      const out=await workforceControl(env.DB,true,source.body.commit,now,body.confirm==='authorize_continuous_until_stop');
       return response(out.status,out.body);
     }
     if(request.method==='GET'&&url.pathname==='/api/hud/workforce/github-patch')
@@ -2147,12 +2147,13 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
     }
     if (request.method === 'POST' && url.pathname === '/api/hud/workforce/control') {
       let body;try{body=await boundedJSON(request);}catch{return response(400,{error:'invalid_control'});}
-      if(!body||!['enabled','enabled,recurring_source_commit'].includes(Object.keys(body).sort().join(',')))
+      if(!body||!['enabled','enabled,recurring_source_commit','continuous_until_stop,enabled,recurring_source_commit'].includes(Object.keys(body).sort().join(',')))
         return response(400,{error:'invalid_control'});
       if(Object.hasOwn(body,'recurring_source_commit')&&
          (body.enabled!==true||typeof body.recurring_source_commit!=='string'||!/^[a-f0-9]{40}$/.test(body.recurring_source_commit)))
         return response(400,{error:'invalid_control'});
-      const result=await workforceControl(env.DB,body.enabled,body.recurring_source_commit??null,now);
+      if(Object.hasOwn(body,'continuous_until_stop')&&body.continuous_until_stop!==true)return response(400,{error:'explicit_continuous_authorization_required'});
+      const result=await workforceControl(env.DB,body.enabled,body.recurring_source_commit??null,now,body.continuous_until_stop===true);
       return response(result.status,result.body);
     }
     if (request.method === 'POST' && url.pathname === '/api/hud/workforce/review') {
