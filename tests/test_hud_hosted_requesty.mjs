@@ -4,7 +4,7 @@ import {
  REQUESTY_ROUTE,REQUESTY_PROVIDER,REQUESTY_MODEL,REQUESTY_EVIDENCE,
  exactRequestyPriceCatalog,exactRequestyNativeDiscovery,requestyConnectionBinding,
  requestyProofMatches,requestyStaticPolicyAllowed,requestyCompletionReceipt,
- validRequestyResult,requestyPublicJob,requestyPublicPriceVerified,requestyAdmissionWindow
+ validRequestyResult,requestyPublicJob,requestyPublicPriceVerified,requestyAdmissionWindow,requestyReadOnlyRetry
 } from '../integrations/hud-cloud/hosted-requesty-free.mjs';
 const ID='connection-a',NOW=1800000000000,JOB='gc-objective-'+'a'.repeat(40);
 const marker='rqsty-AB****CDE=',sha=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))),n=>n.toString(16).padStart(2,'0')).join('');
@@ -97,4 +97,16 @@ test('optional Requesty admission uses the actual queue, not persistent catalog 
  assert.equal(requestyAdmissionWindow(idle),true);
  assert.equal(requestyAdmissionWindow({...idle,work_demand:'pending'}),true);
  for(const blocked of [{chat_waiting:true},{chat_waiting:null},{chat_waiting:undefined},{stop_open:false},{enabled:false},{work_demand:'reconcile'},{work_demand:undefined}])assert.equal(requestyAdmissionWindow({...idle,...blocked}),false);
+});
+
+
+test('Requesty read-only metadata retries one transport interruption but never retries a refusal or invalid response',async()=>{
+ for(const error of [new DOMException('timeout','TimeoutError'),new DOMException('aborted','AbortError'),new TypeError('fetch failed')]){
+  let reads=0;assert.deepEqual(await requestyReadOnlyRetry(async()=>{if(++reads===1)throw error;return {ok:true};}),{ok:true});assert.equal(reads,2);
+  reads=0;await assert.rejects(requestyReadOnlyRetry(async()=>{reads++;throw error;}),e=>e===error);assert.equal(reads,2);
+ }
+ for(const error of [Error('native_read_429'),Error('native_read_403'),new SyntaxError('malformed'),new TypeError('not a transport error')]){
+  let reads=0;await assert.rejects(requestyReadOnlyRetry(async()=>{reads++;throw error;}),e=>e===error);assert.equal(reads,1);
+ }
+ let reads=0; const denied=new Response('',{status:429});assert.equal(await requestyReadOnlyRetry(async()=>{reads++;return denied;}),denied);assert.equal(reads,1);
 });

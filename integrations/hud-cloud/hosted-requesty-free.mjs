@@ -95,6 +95,16 @@ export function exactRequestyNativeDiscovery(doc,connectionId){
   m.visibility!=='hide'&&(m.source==null||m.source==='api'||m.source==='upstream')&&
   (!own(m,'pricing')||Array.isArray(m.pricing)&&m.pricing.length>0&&m.pricing.every(b=>priceFieldsZero(b,true)));
 }
+// Bounded recovery for read-only admission metadata. Only a transport
+// interruption can retry the same read once; HTTP refusal, malformed
+// response, price mismatch, mutation, and inference are never retried here.
+export async function requestyReadOnlyRetry(read){
+ try{return await read();}
+ catch(e){
+  if(!['TimeoutError','AbortError'].includes(e?.name)&&!(e?.name==='TypeError'&&e?.message==='fetch failed'))throw e;
+  return read();
+ }
+}
 export async function requestyPublicPriceVerified(send=fetch){
  try{
   const r=await send(REQUESTY_CATALOG,{method:'GET',redirect:'manual',cache:'no-store',headers:{Accept:'application/json'},signal:AbortSignal.timeout(10000)});
