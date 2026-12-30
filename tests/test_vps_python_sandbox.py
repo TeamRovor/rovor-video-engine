@@ -32,6 +32,16 @@ class SandboxTests(unittest.TestCase):
             self.assertEqual(bot.handle({**body,"video_sha256":"9"*64})["error"],"invalid_media_request")
             output=bot.handle(body);self.assertEqual(output["state"],"complete");self.assertEqual(bot.handle(body),output);self.assertEqual(calls,["8"*32])
             bot.db.close()
+    def test_graphics_exact_brand_recipe_and_durable_nonce(self):
+        calls=[]
+        with tempfile.TemporaryDirectory() as d:
+            def render(image,job):
+                calls.append(job);return {'bytes':5000},None
+            bot=runner.Broker(pathlib.Path(d)/"runs.db",IMAGE,d,graphics_image=IMAGE,graphics_execute=render)
+            req={"format":runner.GRAPHICS_FORMAT,"op":"render","job_id":"9"*32,"recipe":runner.GRAPHICS_RECIPE,"brand_sha256":runner.GRAPHICS_MARK_SHA}
+            self.assertEqual(bot.handle({**req,"brand_sha256":"0"*64})["error"],"invalid_graphics_request")
+            result=bot.handle(req);self.assertEqual(result["state"],"complete");self.assertEqual(bot.handle(req),result);self.assertEqual(calls,["9"*32])
+            bot.db.close()
     def test_private_output_profiles(self):
         self.assertTrue(runner.output_valid(b"day,task\n1,Plan\n2,Review\n","csv"))
         self.assertFalse(runner.output_valid(b"day,task\n1,=1+2\n","csv"))

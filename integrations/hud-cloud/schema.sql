@@ -1728,3 +1728,18 @@ CREATE TABLE IF NOT EXISTS hud_project_muxed_media(
 );
 CREATE TRIGGER IF NOT EXISTS hud_muxed_media_immutable BEFORE UPDATE ON hud_project_muxed_media WHEN OLD.state='complete' BEGIN SELECT RAISE(ABORT,'muxed_media_immutable'); END;
 CREATE TRIGGER IF NOT EXISTS hud_muxed_media_retain BEFORE DELETE ON hud_project_muxed_media BEGIN SELECT RAISE(ABORT,'muxed_media_immutable'); END;
+
+-- Original brand motion from the next verified local graphics tool, linked
+-- to the private verified FFmpeg source. Same scheduler and private index.
+CREATE TABLE IF NOT EXISTS hud_project_graphics_media(
+ id TEXT PRIMARY KEY CHECK(length(id)=32 AND id NOT GLOB '*[^a-f0-9]*'),
+ source_id TEXT NOT NULL REFERENCES hud_project_muxed_media(id),
+ project_id TEXT NOT NULL,project_revision INTEGER NOT NULL,series_approved_at INTEGER NOT NULL,
+ recipe_version TEXT NOT NULL CHECK(recipe_version='rovor-studio-motion-v1'),brand_sha256 TEXT NOT NULL CHECK(length(brand_sha256)=64),
+ state TEXT NOT NULL CHECK(state IN ('running','complete','failed')),lease_sha256 TEXT NOT NULL CHECK(length(lease_sha256)=64),expires_at INTEGER NOT NULL,created_at INTEGER NOT NULL,finished_at INTEGER,
+ sha256 TEXT,bytes INTEGER CHECK(bytes BETWEEN 4096 AND 1572864),content_b64 TEXT,poster_sha256 TEXT,poster_bytes INTEGER CHECK(poster_bytes BETWEEN 1024 AND 250000),poster_b64 TEXT,error_code TEXT,
+ UNIQUE(source_id,recipe_version),CHECK((state='complete' AND bytes IS NOT NULL AND length(sha256)=64 AND content_b64 IS NOT NULL AND poster_bytes IS NOT NULL AND length(poster_sha256)=64 AND poster_b64 IS NOT NULL) OR (state<>'complete' AND bytes IS NULL AND sha256 IS NULL AND content_b64 IS NULL AND poster_bytes IS NULL AND poster_sha256 IS NULL AND poster_b64 IS NULL)),
+ FOREIGN KEY(project_id,project_revision) REFERENCES hud_project_revisions(id,revision)
+);
+CREATE TRIGGER IF NOT EXISTS hud_graphics_media_immutable BEFORE UPDATE ON hud_project_graphics_media WHEN OLD.state='complete' BEGIN SELECT RAISE(ABORT,'graphics_media_immutable'); END;
+CREATE TRIGGER IF NOT EXISTS hud_graphics_media_retain BEFORE DELETE ON hud_project_graphics_media BEGIN SELECT RAISE(ABORT,'graphics_media_immutable'); END;

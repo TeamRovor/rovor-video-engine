@@ -105,9 +105,9 @@ export function bundleSitesWorker(core, adapter, html, quotaJS = '') {
   const terminalPreviewImport="import {terminalPreviewFile,terminalPackageFile} from './terminal-preview.mjs';";
   if(core.split(terminalPreviewImport).length!==2)throw Error('Unexpected terminal preview import');
   const terminalPreviewUnavailable='const terminalPreviewFile=__cloudflareOnlyWorkforce,terminalPackageFile=__cloudflareOnlyWorkforce;\n';
-  const nativeMediaImport="import {MEDIA_FORMAT,MEDIA_IMAGE,MEDIA_MAX_BODY,nativeMediaDemand,claimNativeMedia,finishNativeMedia,nativeMediaFile} from './native-media.mjs';";
+  const nativeMediaImport="import {MEDIA_FORMAT,MEDIA_IMAGE,MEDIA_MAX_BODY,GRAPHICS_FORMAT,GRAPHICS_IMAGE,GRAPHICS_MAX_BODY,nativeMediaDemand,claimNativeMedia,finishNativeMedia,nativeGraphicsDemand,claimNativeGraphics,finishNativeGraphics,nativeMediaFile} from './native-media.mjs';";
   if(core.split(nativeMediaImport).length!==2)throw Error('Unexpected native media import');
-  const nativeMediaUnavailable="const MEDIA_FORMAT='rovor.media_mux.v1',MEDIA_IMAGE='',MEDIA_MAX_BODY=2200000,nativeMediaDemand=async()=>false,claimNativeMedia=__cloudflareOnlyWorkforce,finishNativeMedia=__cloudflareOnlyWorkforce,nativeMediaFile=async()=>null;\n";
+  const nativeMediaUnavailable="const MEDIA_FORMAT='rovor.media_mux.v1',MEDIA_IMAGE='',MEDIA_MAX_BODY=2200000,GRAPHICS_FORMAT='rovor.graphics_motion.v1',GRAPHICS_IMAGE='',GRAPHICS_MAX_BODY=2600000,nativeGraphicsDemand=async()=>false,claimNativeGraphics=__cloudflareOnlyWorkforce,finishNativeGraphics=__cloudflareOnlyWorkforce,nativeMediaDemand=async()=>false,claimNativeMedia=__cloudflareOnlyWorkforce,finishNativeMedia=__cloudflareOnlyWorkforce,nativeMediaFile=async()=>null;\n";
   const originalAudioImport="import {originalAudioFile} from './original-audio.mjs';";
   if(core.split(originalAudioImport).length!==2)throw Error('Unexpected original audio import');
   const originalAudioUnavailable='const originalAudioFile=async()=>null;\n';

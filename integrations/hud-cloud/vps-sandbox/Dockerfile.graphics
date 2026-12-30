@@ -1,0 +1,7 @@
+# Build only after the first FFmpeg HUD output is verified.
+# Administrator confirms and pins the existing FFmpeg base and new image ID.
+FROM rovor-media-ffmpeg:v1
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends python3-pil python3-numpy && rm -rf /var/lib/apt/lists/*
+USER 65534:65534
+ENTRYPOINT ["/usr/bin/python3"]
