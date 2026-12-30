@@ -856,6 +856,28 @@ test('fresh approved objective traverses existing hosted claim, authorization, z
  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,1);
  assert.equal((await maintainObjectiveWork(f.env,NOW+3000,24,f.send)).state,'already_attempted');assert.equal(f.reads(),4,'immutable exhausted release cached');
 });
+test('negative objective cache keeps the real scan watermark and expires even during frequent VPS polls',async()=>{
+ const f=objectiveFixture(),d=f.sqlite,start=NOW+600000;
+ f.tasks.tasks=[];
+ const poll=async at=>{
+  d.prepare('UPDATE hud_hosted_worker_contact SET observed_at=?').run(at);
+  return maintainObjectiveWork(f.env,at,24,f.send);
+ };
+ const scanTime=()=>d.prepare('SELECT observed_at FROM hud_project_objective_clock WHERE id=1').get().observed_at;
+ assert.equal((await poll(start)).state,'no_fresh_approved_objective');
+ assert.equal(f.reads(),2);assert.equal(scanTime(),start);
+ for(const delta of [60000,120000,180000,240000,299999]){
+  assert.equal((await poll(start+delta)).state,'no_fresh_approved_objective');
+  assert.equal(f.reads(),2,'no repeated source scans inside the cache window');
+  assert.equal(scanTime(),start,'cache hits must not move the discovery watermark');
+ }
+ assert.equal((await poll(start+300000)).state,'no_fresh_approved_objective');
+ assert.equal(f.reads(),4,'a new full scan occurs even with continuous polling');
+ assert.equal(scanTime(),start+300000);
+ assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,0,'do not invent assignments');
+ await control(f.DB,false,null,start+300001);
+ assert.equal((await poll(start+300001)).state,'stopped');assert.equal(f.reads(),4);
+});
 test('objective selection fails closed for stale, unapproved, occupied, unsafe and unsupported packets',async()=>{
  const f=objectiveFixture(),p=f.packet;
  assert.equal((await objectiveCandidates(f.tasks,f.routing,objectiveCommit,NOW-1000,NOW)).length,1);
