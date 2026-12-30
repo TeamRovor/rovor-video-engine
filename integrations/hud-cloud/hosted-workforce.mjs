@@ -349,7 +349,8 @@ export async function recentInvalidTextReceiptRoutes(db,now){
 // outcomes, not merely an enabled catalog. Keep the existing Cloudflare
 // default, but choose the other independently admitted exact route when the
 // default's latest comparable receipt, final sandbox correction, or exact
-// independently reviewed deliverable failed. A valid file can still need
+// independently reviewed deliverable failed, or an authorized transport
+// timeout was durably quarantined without a receipt. A valid file can still need
 // revision; a verified Walter decision is evidence, not an extra model call.
 // Keep the last comparable outcome for one rolling day; a newer exact
 // file restores preference, and the last eligible route is never excluded.
@@ -371,9 +372,9 @@ export async function preferStaticNativePythonRoute(db,job,routes,now){
    LEFT JOIN hud_native_python_effective_attempts x ON x.id=n.id
    LEFT JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.actual_model=j.actual_model AND u.recorded_at=j.finished_at AND u.requested_model=c.route AND u.provider=c.provider AND u.actual_model=c.actual_model AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0
    WHERE n.artifact_type=? AND COALESCE(x.finished_at,j.finished_at) BETWEEN ? AND ?
-   AND ((j.state='failed' AND j.error_code='invalid_receipt' AND j.output IS NULL AND j.output_sha256 IS NULL AND x.id IS NULL AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage existing WHERE existing.job_id=j.id))
+   AND ((j.state='failed' AND (j.error_code='invalid_receipt' OR (j.error_code='walter_closed_unknown_result' AND j.actual_model IS NULL AND EXISTS(SELECT 1 FROM hud_hosted_uncertain_closures q WHERE q.job_id=j.id AND q.original_state='uncertain' AND q.original_error_code='chat_upstream_unavailable' AND q.original_finished_at=j.finished_at AND q.original_authorized_at=c.authorized_at AND q.closed_at BETWEEN j.finished_at AND ?))) AND j.output IS NULL AND j.output_sha256 IS NULL AND x.id IS NULL AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage existing WHERE existing.job_id=j.id))
     OR (j.state='needs_review' AND u.job_id IS NOT NULL AND (x.state='complete' OR x.state='failed' AND x.corrected=1 AND x.error_code IN ('sandbox_artifact_invalid','sandbox_source_rejected','sandbox_process_failed','sandbox_output_cap'))))
-   ORDER BY at DESC,failed DESC LIMIT 96`).bind(now,kind,now-DAY,now).all();
+   ORDER BY at DESC,failed DESC LIMIT 96`).bind(now,kind,now-DAY,now,now).all();
   const recent=r=>results.find(x=>x.route===r.route&&x.provider===r.provider&&x.actual_model===r.actual_model&&x.connection_id===r.connection_id);
   const healthyRoutes=eligible.filter(r=>recent(r)?.failed!==1),healthy=healthyRoutes[0];
   if(healthy&&isCampaignNativePythonJob(job)&&healthyRoutes.length>1){

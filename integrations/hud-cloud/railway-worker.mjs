@@ -13,7 +13,7 @@ import {CF_ROUTE,CF_MODEL,CF_EVIDENCE,cloudflareProof,cloudflareBinding,cfAccoun
 import {BAZAAR_ROUTE,BAZAAR_PROVIDER,BAZAAR_MODEL,BAZAAR_RECEIPT_LOOKUP_MS,bazaarReceiptBudget,exactBazaarNativeBinding,bazaarReadOnlyProof,bazaarReceiptEvidence} from './hosted-bazaarlink-proof.mjs';
 import {BAZAAR_EVIDENCE} from './hosted-bazaarlink-bootstrap.mjs';
 import {REQUESTY_ROUTE,REQUESTY_PROVIDER,REQUESTY_MODEL,REQUESTY_EVIDENCE,requestyConnectionBinding,exactRequestyNativeDiscovery,requestyPublicPriceVerified,requestyPublicJob,requestyAdmissionWindow,requestyCompletionReceipt} from './hosted-requesty-free.mjs';
-import {KILO_ROUTE,KILO_PROVIDER,KILO_MODEL,KILO_ENDPOINT,KILO_EVIDENCE,kiloConnectionBinding,kiloPublicJob,kiloCompletionReceipt} from './hosted-kilo-free.mjs';
+import {KILO_ROUTE,KILO_PROVIDER,KILO_MODEL,KILO_ENDPOINT,KILO_EVIDENCE,kiloConnectionBinding,kiloPublicJob,kiloCompletionReceipt,kiloCompletionReceiptProblem} from './hosted-kilo-free.mjs';
 /** ROVOR persistent private Railway worker. One replica. No public server.
  * bun integrations/hud-cloud/railway-worker.mjs
  * PRIVATE_HUD_ORIGIN, HUD_WRITER_TOKEN, OMNIROUTE_API_KEY (restricted),
@@ -886,7 +886,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
      r.headers.get('X-OmniRoute-Cache-Hit')==='true'||r.headers.get('X-OmniRoute-Cache')==='HIT'||Number(r.headers.get('X-OmniRoute-Fallback-Attempts')||'0')!==0)
      return failure('invalid_receipt');
     const receipt=await kiloCompletionReceipt(doc,clock());
-    if(!receipt)log({event:'receipt_contract_rejected',provider:KILO_PROVIDER,reason:'kilo_exact_upstream_receipt_invalid'});
+    if(!receipt)log({event:'receipt_contract_rejected',provider:KILO_PROVIDER,reason:'kilo_exact_upstream_receipt_invalid',receipt_problem:kiloCompletionReceiptProblem(doc)});
     return compactReceipt(receipt);
    }
    const answer=completionReceipt(doc,r.headers,route,mode);
