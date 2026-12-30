@@ -666,7 +666,10 @@ export async function hostedRouteAdmissionSummary(env,now=Date.now(),ownerModelU
       AND length(j.output_sha256)=64 AND j.output_sha256 NOT GLOB '*[^0-9a-f]*' AND length(u.actual_model)>0
       AND j.finished_at BETWEEN ? AND ? AND u.recorded_at=j.finished_at
     GROUP BY u.provider${ownerModelUsage?",u.actual_model":""}`).bind(now-30*86400000,now).all();
-  const [holdRows,outputRows,geminiSetup,dispatches]=await Promise.all([holds,history,geminiSetupSummary(env,now),hostedProviderDispatches(env.DB,now)]);
+  const [holdRows,outputRows,geminiSetup,exactDispatches]=await Promise.all([holds,history,geminiSetupSummary(env,now),hostedProviderDispatches(env.DB,now,ownerModelUsage)]);
+  // Owner model breakdown shares the same dispatch query and window. If its
+  // bounded detail cannot be read, preserve provider-only counts.
+  const dispatches=exactDispatches??(ownerModelUsage?await hostedProviderDispatches(env.DB,now):null);
   const rows=holdRows.results||[],completed=outputRows.results||[];
   // Historical proof is informational only. Idle expiry must not turn a
   // previously verified provider into an apparently never-connected one.
@@ -703,6 +706,7 @@ export async function hostedRouteAdmissionSummary(env,now=Date.now(),ownerModelU
    return {provider,...([KILO_PROVIDER,REQUESTY_PROVIDER,CLOD_PROVIDER].includes(provider)?{workforce_only:true}:{}),verified_policy_routes:policies.length,held_routes:held.length,selectable_routes:selectable,
     cooldown_retry_at:retry,state,owner_paused_at:pausedAt,...(dispatches?{dispatch_count_24h:dispatches.get(provider)??0}:{}),...(historicalChecks[provider]!=null?{last_free_check_at:historicalChecks[provider]}:{}),...(provider==='gemini'?{setup:geminiSetup}:{}),output_count_30d:history?.outputs??0,last_output_at:history?.last_output_at??null,tokens_input_30d:usage?history.input_tokens:null,tokens_output_30d:usage?history.output_tokens:null};
   });
+  const modelDispatches=ownerModelUsage&&exactDispatches?Array.from(exactDispatches.entries()).filter(([key])=>key.includes('/')&&providerList.includes(key.slice(0,key.indexOf('/')))).map(([route,attempts])=>({provider:route.slice(0,route.indexOf('/')),model:route.slice(route.indexOf('/')+1),attempts})):null;
   // Model rows are available only to the existing owner session and only
   // when the exact same receipt query produced a bounded valid breakdown.
   const modelReceipts=ownerModelUsage&&completed.length<=100&&completed.every(r=>
@@ -718,7 +722,8 @@ export async function hostedRouteAdmissionSummary(env,now=Date.now(),ownerModelU
    catalog_readiness:{service_maintained:true,independent_current:independent},
    ...(geminiExtrasEnabled(env)?{gemini_extra_models:GEMINI_EXTRA_ROUTES.map(route=>({route,policy_verified:routes.some(r=>r.route===route),selectable:catalogAt===null?null:open&&!paused.has('gemini')&&advertised.has(route)&&routes.some(p=>p.route===route&&!rows.some(h=>h.connection_id===p.connection_id||h.route===route))}))}:{}),
    ...(chatUsage?{chat_recorded_usage:chatUsage}:{}),
-   ...(modelReceipts!==null?{model_receipts_30d:modelReceipts}:{})});
+   ...(modelReceipts!==null?{model_receipts_30d:modelReceipts}:{}),
+   ...(modelDispatches!==null?{model_dispatches_24h:modelDispatches}:{})});
  }catch{return value(503,{error:'hosted_admission_unavailable'});}
 }
 async function gate(db){return (await db.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first())?.enabled===1;}
