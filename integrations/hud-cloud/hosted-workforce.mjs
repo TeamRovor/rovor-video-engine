@@ -1,5 +1,5 @@
 import {CLOD_PROVIDER,CLOD_ROUTE,clodPublicJob,exactClodPolicy,recordClodReadiness} from './hosted-clod-free.mjs';
-import {supervisorAdmissionSql,supervisorDispatchSql,supervisorIndependentSql,supervisorReviewJobSql,supervisorReviewProofSql,supervisorRequiresCorrectionSql} from './supervisor-policy.mjs';
+import {publicCampaignReviewId,publicCampaignReviewScopeSql,supervisorAdmissionSql,supervisorDispatchSql,supervisorIndependentSql,supervisorReviewJobSql,supervisorReviewProofSql,supervisorRequiresCorrectionSql} from './supervisor-policy.mjs';
 import {attemptCount} from './attempt-budget.mjs';
 import {objectiveAdmissionSql,objectiveDispatchSql} from './objective-work.mjs';
 import {WEBSITE_QUALITY_REVIEW_IDS,websiteQualityReviewIdsSql,websiteQualityIndependentSql} from './website-copy-quality.mjs';
@@ -416,7 +416,8 @@ async function availableRoutes(db,env,proofs,now,jobId=null){
  // Read independent current evidence together; every actual claim and
  // authorization still rechecks control, holds and exact proof atomically.
  const [paused,policies,held]=await Promise.all([pausedProviders(db),effectivePolicies(env,now),db.prepare(`SELECT connection_id,route,job_id,provider FROM hud_hosted_workforce_rejections WHERE cooldown_until>? OR job_id=? UNION ALL SELECT connection_id,route,'' AS job_id,provider FROM hud_hosted_chat_holds WHERE cooldown_until>?`).bind(now,jobId||'',now).all()]);
- const eligible=verifiedRoutes(env,proofs,now,policies).filter(p=>!paused.has(p.provider)&&(p.provider!==KILO_PROVIDER||jobId===null||kiloPublicJob(jobId))&&(p.provider!==REQUESTY_PROVIDER||jobId===null||requestyPublicJob(jobId))&&(p.provider!==CLOD_PROVIDER&&!isOpenRouterExtraRoute(p.route)||jobId===null||clodPublicJob(jobId)||isPublicCampaignNativeJobId(jobId))),rows=held.results||[];
+ const publicReview=publicCampaignReviewId(jobId)&&!!await db.prepare('SELECT 1 WHERE '+publicCampaignReviewScopeSql('?')).bind(jobId).first();
+ const eligible=verifiedRoutes(env,proofs,now,policies).filter(p=>!paused.has(p.provider)&&(p.provider!==KILO_PROVIDER||jobId===null||kiloPublicJob(jobId))&&(p.provider!==REQUESTY_PROVIDER||jobId===null||requestyPublicJob(jobId))&&(p.provider!==CLOD_PROVIDER&&!isOpenRouterExtraRoute(p.route)||jobId===null||clodPublicJob(jobId)||isPublicCampaignNativeJobId(jobId)||publicReview)),rows=held.results||[];
  return eligible.filter(p=>!rows.some(r=>r.connection_id===p.connection_id||r.route===p.route||(r.job_id===jobId&&r.provider===p.provider)));
 }
 // Native source admission is a transport capability, not merely worker contact.
@@ -659,6 +660,7 @@ export async function claimHosted(env,body,now=Date.now(),send=fetch){
   // batch permit the final compare-and-swap. Receipts are deleted before
   // commit; no durable preflight or second transaction conveys authority.
   const predicates=[
+   ...((p.provider===CLOD_PROVIDER||isOpenRouterExtraRoute(p.route))&&publicCampaignReviewId(id)?[publicCampaignReviewScopeSql('candidate_job.id')]:[]),
    nativeTerminalAdmissionSql('candidate_job.id',now),
    nativePythonAdmissionSql('candidate_job.id',now),
    pythonExecutionIdleSql(now),
@@ -737,6 +739,7 @@ export async function authorizeHosted(env,body,now=Date.now()){
   // digest, expiry, provider, STOP and exact per-provider proof conditions.
   const batchId=await hash(token());
   const predicates=[
+   ...((p.provider===CLOD_PROVIDER||isOpenRouterExtraRoute(p.route))&&publicCampaignReviewId(c.job_id)?[publicCampaignReviewScopeSql('candidate_claim.job_id')]:[]),
    initialBusinessProjectSql('candidate_claim.job_id'),
    objectiveAdmissionSql('candidate_claim.job_id',now,env.ROVOR_HUD_RELEASE_SHA||''),
    objectiveDispatchSql('candidate_claim.job_id',now),
@@ -979,7 +982,8 @@ export async function retryScopedRejection(db,now,approvedAt,eligible,release=nu
   UNION ALL SELECT '' AS job_id,route,provider,connection_id FROM hud_hosted_chat_holds WHERE cooldown_until>?`)
   .bind(now,id,id,prior.route,now,now).all()).results||[];
  const nativeDirect=NATIVE_PYTHON_JOB.test(id)||NATIVE_TERMINAL_JOB.test(id)||DIRECT_NATIVE_JOB.test(id)||id.startsWith('gc-patch-src-')&&prior.prompt.includes('\"native_direct_source_v2\":true');
- const ready=eligible.find(p=>(!prior.parent_provider||p.provider!==prior.parent_provider)&&(p.provider!==KILO_PROVIDER||kiloPublicJob(id))&&(p.provider!==REQUESTY_PROVIDER||requestyPublicJob(id))&&(p.provider!==CLOD_PROVIDER&&!isOpenRouterExtraRoute(p.route)||clodPublicJob(id)||isPublicCampaignNativeJobId(id))&&(!nativeDirect||p.route==='groq/openai/gpt-oss-20b'||isStaticNativePythonJob({id,prompt:prior.prompt})&&nativePythonRouteAllowed({id,prompt:prior.prompt},p))&&!rows.some(r=>r.connection_id===p.connection_id||r.route===p.route||(r.job_id===id&&r.provider===p.provider)));
+ const publicReview=publicCampaignReviewId(id)&&!!await db.prepare('SELECT 1 WHERE '+publicCampaignReviewScopeSql('?')).bind(id).first();
+ const ready=eligible.find(p=>(!prior.parent_provider||p.provider!==prior.parent_provider)&&(p.provider!==KILO_PROVIDER||kiloPublicJob(id))&&(p.provider!==REQUESTY_PROVIDER||requestyPublicJob(id))&&(p.provider!==CLOD_PROVIDER&&!isOpenRouterExtraRoute(p.route)||clodPublicJob(id)||isPublicCampaignNativeJobId(id)||publicReview)&&(!nativeDirect||p.route==='groq/openai/gpt-oss-20b'||isStaticNativePythonJob({id,prompt:prior.prompt})&&nativePythonRouteAllowed({id,prompt:prior.prompt},p))&&!rows.some(r=>r.connection_id===p.connection_id||r.route===p.route||(r.job_id===id&&r.provider===p.provider)));
  if(!ready)return;
  const batchId=token(),predicates=scopedRetryPredicates(now,release);
  const gates=predicates.map((condition,index)=>db.prepare(`INSERT INTO hud_hosted_workforce_batch_checks(batch_id,gate_no)

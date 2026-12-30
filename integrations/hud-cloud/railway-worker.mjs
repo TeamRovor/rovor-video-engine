@@ -32,7 +32,7 @@ import {OWNER_CHAT_PREFERENCE,actionGuidance,parseHostedAction,internalActionKin
 import {ROVOR_OPERATING_PROFILE,ROVOR_EMPLOYEE_ROLES,rovorEmployeeRole} from './model-operating-profile.mjs';
 import {readHostedRateLimit} from './hosted-rate-limit.mjs';
 import {employeeNativeRequest,nativeCodeReceiptEnvelope,NATIVE_CODE_FORMAT} from './native-code-tools.mjs';
-import {workforcePromptAllowed} from './supervisor-policy.mjs';
+import {publicCampaignReviewId,workforcePromptAllowed} from './supervisor-policy.mjs';
 const HUD='https://rovor-hud-telemetry.rovordigital.workers.dev';
 const OMNI='http://omniroute.railway.internal:20128';
 const PREFIX='/api/hud/workforce/hosted/';
@@ -953,7 +953,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
    // No provider request if the result reserve cannot be preserved.
    if(budget<1000)safeLog('employee_lease_budget_exhausted');
    let answer;
-   if(budget>=1000&&prepared&&(r.route!==KILO_ROUTE||kiloPublicJob(j.id)&&(prepared.mode===null||isCampaignNativePythonJob(j)&&prepared.mode?.kind==='native_python_text'&&prepared.mode.artifact_type==='html'))&&(r.route!==REQUESTY_ROUTE||requestyPublicJob(j.id)&&(prepared.mode===null||isCampaignNativePythonJob(j)&&prepared.mode?.kind==='native_python_text'&&prepared.mode.artifact_type==='html'))&&(r.route!==CLOD_ROUTE&&!isOpenRouterExtraRoute(r.route)||(clodPublicJob(j.id)&&prepared.mode===null||isCampaignNativePythonJob(j)&&prepared.mode?.kind==='native_python_text'&&prepared.mode.artifact_type==='html'))){
+   if(budget>=1000&&prepared&&(r.route!==KILO_ROUTE||kiloPublicJob(j.id)&&(prepared.mode===null||isCampaignNativePythonJob(j)&&prepared.mode?.kind==='native_python_text'&&prepared.mode.artifact_type==='html'))&&(r.route!==REQUESTY_ROUTE||requestyPublicJob(j.id)&&(prepared.mode===null||isCampaignNativePythonJob(j)&&prepared.mode?.kind==='native_python_text'&&prepared.mode.artifact_type==='html'))&&(r.route!==CLOD_ROUTE&&!isOpenRouterExtraRoute(r.route)||((clodPublicJob(j.id)||publicCampaignReviewId(j.id))&&prepared.mode===null||isCampaignNativePythonJob(j)&&prepared.mode?.kind==='native_python_text'&&prepared.mode.artifact_type==='html'))){
     activeEmployee=r;
     try{answer=await execute(r,prepared.request,budget,prepared.mode);}
     finally{activeEmployee=null;}

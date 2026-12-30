@@ -1,3 +1,5 @@
+import {isPublicCampaignNativeJobId} from './public-campaign-scope.mjs';
+import {campaignKind} from './service-campaign-renderer.mjs';
 import {supervisorReviewProofSql,supervisorQualityFindingSql} from './supervisor-receipt-proof.mjs';
 export {supervisorReviewProofSql,supervisorQualityFindingSql} from './supervisor-receipt-proof.mjs';
 import {recoveredServiceReviewJobSql,recoveryReviewPromptAllowed,recoveryReviewScopeSql} from './recovered-service-review-policy.mjs';
@@ -57,6 +59,29 @@ export function workforcePromptAllowed(job){
    raw===JSON.stringify({objective:x.objective,artifact_sha256:x.artifact_sha256,artifact:x.artifact});
  }catch{return false;}
 }
+// Limited provider expansion: only the original immutable public campaign
+// HTML, never owner chat, corrections, arbitrary files or private code.
+export const publicCampaignReviewId=id=>typeof id==='string'&&id.startsWith('wr-')&&isPublicCampaignNativeJobId(id.slice(3));
+const publicReviewSecret=/-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:gh[pousr]_|github_pat_|AIza|sk-|xox[baprs]-)[A-Za-z0-9_-]{12,}|(?:api[_ -]?key|password|access[_ -]?token|secret)\s*[:=]\s*[^\s]{8,}|\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b/i;
+export function publicCampaignReviewPrompt(job){
+ if(!publicCampaignReviewId(job?.id)||job.employee!=='Walter'||typeof job.prompt!=='string'||!job.prompt.startsWith(WALTER_REVIEW_PREFIX)||reviewBytes(job.prompt)>6500)return null;
+ try{
+  const raw=job.prompt.slice(WALTER_REVIEW_PREFIX.length),x=JSON.parse(raw);
+  if(!campaignKind(x?.objective)||reviewBytes(x.objective)>2800||typeof x.artifact!=='string'||!x.artifact.trim()||!(/^[a-f0-9]{64}$/.test(x.artifact_sha256||''))||publicReviewSecret.test(x.objective)||publicReviewSecret.test(x.artifact)||raw!==JSON.stringify({objective:x.objective,artifact_sha256:x.artifact_sha256,artifact:x.artifact}))return null;
+  return x;
+ }catch{return null;}
+}
+export const publicCampaignReviewScopeSql=id=>`EXISTS(SELECT 1 FROM hud_supervisor_reviews cr
+ JOIN hud_cloud_workforce_jobs cp ON cp.id=cr.parent_job_id
+ JOIN hud_cloud_workforce_jobs cw ON cw.id=cr.reviewer_id
+ JOIN hud_project_objective_assignments ca ON ca.job_id=cp.id AND ca.canonical_job_id=cp.id AND ca.task_id=cp.task_id AND ca.project_id=cr.project_id AND ca.project_revision=cr.project_revision AND ca.series_approved_at=cr.series_approved_at
+ JOIN hud_native_python_requests cn ON cn.job_id=cp.id AND cn.project_id=cr.project_id AND cn.project_revision=cr.project_revision AND cn.artifact_type='html'
+ JOIN hud_native_python_effective_attempts cx ON cx.id=cn.id AND cx.state='complete' AND cx.artifact_sha256=cr.artifact_sha256
+ WHERE cr.reviewer_id=${id} AND cr.reviewer_id='wr-'||cp.id AND cp.id GLOB 'gc-native-python-6f41e9c4a503826e0b2a8d9c0[23]0[0-3]0[0-5]0[0-7]'
+ AND ca.objective='win-qualified-clients' AND cp.output_sha256=cr.parent_output_sha256 AND cw.employee='Walter' AND cw.kind='checklist' AND cw.task_id=cp.id AND length(CAST(cw.prompt AS BLOB))<=6500
+ AND substr(cw.prompt,1,${WALTER_REVIEW_PREFIX.length})='${WALTER_REVIEW_PREFIX.replaceAll("'", "''")}'
+ AND json_extract(CASE WHEN json_valid(substr(cw.prompt,${WALTER_REVIEW_PREFIX.length+1})) THEN substr(cw.prompt,${WALTER_REVIEW_PREFIX.length+1}) ELSE '{}' END,'$.objective')=json_extract(CASE WHEN json_valid(cp.prompt) THEN cp.prompt ELSE '{}' END,'$.brief')
+ AND json_extract(CASE WHEN json_valid(substr(cw.prompt,${WALTER_REVIEW_PREFIX.length+1})) THEN substr(cw.prompt,${WALTER_REVIEW_PREFIX.length+1}) ELSE '{}' END,'$.artifact_sha256')=cr.artifact_sha256)`;
 const liveAt=n=>Number.isSafeInteger(n)&&n>0?n:0;
 export const supervisorReviewJobSql=id=>`EXISTS(SELECT 1 FROM hud_supervisor_reviews sr WHERE sr.reviewer_id=${id})`;
 export const supervisorCorrectionJobSql=id=>`EXISTS(SELECT 1 FROM hud_supervisor_corrections sc WHERE sc.job_id=${id})`;

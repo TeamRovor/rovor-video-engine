@@ -2377,11 +2377,33 @@ test('all four accepted service files automatically become one verified editable
  assert.equal(campaignFile.job_id,sibling.id.slice('gc-native-python-'.length));
  const campaignBytes=Buffer.from(meta);
  assert.equal((await finishNativePython(s.env,{job_id:campaignFile.job_id,lease_token:campaignFile.lease_token,result:{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,job_id:campaignFile.job_id,code_sha256:campaignFile.code_sha256,artifact_type:'html',state:'complete',bytes:campaignBytes.length,sha256:H(campaignBytes),content_b64:campaignBytes.toString('base64')}},retryAt+6)).status,200);
+ // A real public artifact can still receive an independent review when
+ // owner-chat catalog routes are all unavailable, with the exact private
+ // workforce-only connection and no generic owner prompt admitted.
+ const savedModels=s.db.prepare('SELECT models FROM hud_hosted_chat_presence WHERE id=1').get().models;
+ s.db.prepare("UPDATE hud_hosted_chat_presence SET models='[]',updated_at=?").run(retryAt+7);
+ const clod={provider:CLOD_PROVIDER,route:CLOD_ROUTE,actual_model:CLOD_MODEL,connection_id:'clod-fixture'};
+ s.db.prepare('INSERT INTO hud_hosted_clod_readiness VALUES(1,?,?,?)').run(clod.connection_id,'e'.repeat(64),retryAt+7);
  assert.equal((await maintainSupervisorReviews(s.env,retryAt+7)).state,'walter_review_queued');
  const campaignReview='wr-'+sibling.id;
+ const {publicCampaignReviewScopeSql,publicCampaignReviewPrompt}=await import('../integrations/hud-cloud/supervisor-policy.mjs');
+ const {employeeNativeRequest}=await import('../integrations/hud-cloud/native-code-tools.mjs');
+ const reviewJob=s.db.prepare('SELECT id,employee,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(campaignReview);
+ assert.ok(publicCampaignReviewPrompt(reviewJob));
+ assert.ok(await s.env.DB.prepare('SELECT 1 WHERE '+publicCampaignReviewScopeSql('?')).bind(campaignReview).first());
+ assert.equal((await selectPreflightJob(s.env.DB,{active:0},retryAt+7,()=>true,2147483623,[clod],2147483647,true,true,true,true,HEAD)).next.id,campaignReview);
+ const prepared=await employeeNativeRequest(reviewJob,clod);
+ assert.equal(prepared.mode,null);assert.equal(prepared.request.tools,undefined);
+ assert.equal(prepared.request.messages[1].content,reviewJob.prompt);
+ assert.equal(await employeeNativeRequest({...reviewJob,prompt:reviewJob.prompt.replace(H(campaignBytes),'0'.repeat(64))},clod),null);
+ assert.equal(publicCampaignReviewPrompt({...reviewJob,id:'wr-gc-native-python-'+'f'.repeat(32)}),null);
+ s.db.prepare('UPDATE hud_cloud_workforce_jobs SET prompt=? WHERE id=?').run(reviewJob.prompt.replace(H(campaignBytes),'0'.repeat(64)),campaignReview);
+ assert.equal(await s.env.DB.prepare('SELECT 1 WHERE '+publicCampaignReviewScopeSql('?')).bind(campaignReview).first(),null);
+ s.db.prepare('UPDATE hud_cloud_workforce_jobs SET prompt=? WHERE id=?').run(reviewJob.prompt,campaignReview);
+ s.db.prepare('UPDATE hud_hosted_chat_presence SET models=?').run(savedModels);
  s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='running',started_at=? WHERE id=?").run(retryAt+8,campaignReview);
- s.db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(campaignReview,H(token),retryAt+90000,qa.route,qa.provider,qa.actual_model,qa.connection_id,retryAt+8);
- assert.equal((await finishHosted(s.env,{job_id:campaignReview,lease_token:token,state:'complete',output:'ACCEPT\nThe document has all required sections.',provider:qa.provider,actual_model:qa.actual_model,requested_model:qa.route,tokens_input:150,tokens_output:15,cost_usd:0,request_id:'campaign-review'},retryAt+9)).status,200);
+ s.db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(campaignReview,H(token),retryAt+90000,clod.route,clod.provider,clod.actual_model,clod.connection_id,retryAt+8);
+ assert.equal((await finishHosted(s.env,{job_id:campaignReview,lease_token:token,state:'complete',output:'ACCEPT\nThe document has all required sections.',provider:clod.provider,actual_model:clod.actual_model,requested_model:clod.route,tokens_input:150,tokens_output:15,cost_usd:0,request_id:'campaign-review'},retryAt+9)).status,200);
  await maintainSupervisorReviews(s.env,retryAt+10);
  assert.equal(s.db.prepare('SELECT rule FROM hud_supervisor_quality_findings WHERE reviewer_id=? AND artifact_sha256=?').get(campaignReview,H(campaignBytes))?.rule,'template_structure');
 
