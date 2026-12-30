@@ -229,12 +229,13 @@ export async function maintainObjectiveWork(env,now=Date.now(),backgroundLimit=H
  AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_holds WHERE route=model.value AND cooldown_until>${at}))
  AND NOT EXISTS(SELECT 1 FROM hud_native_python_requests n JOIN hud_cloud_workforce_jobs j ON j.id=n.job_id LEFT JOIN hud_native_python_effective_attempts x ON x.id=n.id WHERE n.expires_at>${at} AND (j.state IN ('queued','running','uncertain') OR j.state='needs_review' AND x.id IS NULL OR x.state='running' AND x.expires_at>${at}))
  AND ${activeNativeRequestsSql(at)}<511`;
- // The canonical backlog always goes first. Only genuine exhaustion can
- // invoke the one-step evidence-based Walter continuation, and a real
- // correction/review/owner assignment is never displaced.
+ // Try the eligible canonical backlog first. A capacity- or tool-blocked
+ // canonical artifact must not starve independent evidence-based work in
+ // another project. Every generated candidate still passes its own exact
+ // project, route, tool, owner-priority and atomic admission checks.
  async function* ordered(){
   yield* candidates.filter(c=>!c.anchor_only);
-  if(!unavailable&&!await db.prepare("SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain') LIMIT 1").first()&&!await pythonDemand(db,at,true)){
+  if(!await db.prepare("SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain') LIMIT 1").first()&&!await pythonDemand(db,at,true)){
    const c=await walterContinuationCandidate(env,projects,candidates,verified,z,commit,at);
    if(c)yield c;
    const study=await visualStudyCandidate(env,projects,z,commit,at);if(study)yield study;
