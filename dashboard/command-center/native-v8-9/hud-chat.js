@@ -198,7 +198,7 @@
     if(/^\s*(?:please\s+)?(?:debug|implement|refactor|fix (?:the |my )?(?:code|bug|script)|write (?:a |some )?(?:code|script|function|program))\b/.test(text))scores.code+=5;
     if(/^\s*(?:please\s+)?(?:summari[sz]e|translate|extract|convert|format|list)\b/.test(text))scores.speed+=5;
     if(/^\s*(?:please\s+)?(?:analy[sz]e|compare|diagnose|audit|investigate|evaluate)\b/.test(text))scores.reason+=4;
-    // Short output is interactive; retain technical/analytical routing.
+    // Retain technical routing.
     if(!scores.code&&!scores.reason&&/\b(?:one|single|1)(?:[- ](?:short|brief|concise|friendly|clear|simple|professional|direct|punchy|plain|strong|polished|catchy|natural)){0,3}[- ](?:sentence|line|phrase)\b|\bin (?:one|a single) (?:sentence|line)\b|\b(?:a few words|brief reply|short answer)\b/.test(text))scores.speed+=6;
     const ranked=Object.entries(scores).sort((a,b)=>b[1]-a[1]);
     return ranked[0][1]>0?ranked[0][0]:'general';
@@ -266,12 +266,12 @@
       ['file_metadata',/\b(?:file metadata|saved file details?)\b/]
     ];
     const found=patterns.filter(([,pattern])=>pattern.test(text)).map(([id])=>id);
-    // Broad/multiple requests are not silently converted to one unrelated CSS rule.
+    // Never collapse unrelated CSS requests.
     return found.length===1&&Array.isArray(available)&&available.includes(found[0])?found[0]:null;
   }
   function naturalSourceIntent(text,previous=''){
     const q=String(text||'').trim();
-    // Only reuse a user-authored HUD objective. Never turn assistant code into a write.
+    // Only user-authored HUD objectives.
     if(/^(?:(?:please|just|can you|could you|would you|go ahead and)\s+)*(?:push|commit|put|apply|send|add|upload)\s+(?:it|this|that|(?:this|that|the|these|those) (?:hud )?(?:changes?|edits?|fix|patch|code))\s+(?:directly\s+)?(?:to|on|in|into)\s+(?:(?:my|our|the)\s+)?github(?: repo(?:sitory)?)?(?: (?:for me|yourself|now|please|directly))*[.!?]?$/i.test(q)){
       const prior=previous&&!/\b(?:do not|don't|don’t|never|example|hypothetical)\b/i.test(previous)&&naturalSourceIntent('Do it for me',previous);
       return prior?.[0]==='work-source'?prior:['work-detail','Send','github-target'];
@@ -364,8 +364,7 @@
     const typed=typedStatusIntent(text,history);if(typed)return ['typed-status','Read assignment',typed];
     const terminal=terminalStatusIntent(text,history);return terminal?['terminal','Read file',{task_id:terminal}]:null;
   }
-  // Explicit image commands use the existing Cloudflare artwork lane. No
-  // regular chat inference, model fan-out, payment or selection dialog.
+  // Explicit image commands use the free artwork lane.
   function naturalArtworkIntent(text){
     const q=String(text||'').trim();
     if(/\b(?:do not|don't|never)\s+(?:generate|create|make|draw|render|design)\b/i.test(q))return null;
@@ -647,8 +646,7 @@
         slots.forEach((at,i)=>{sorted[at]=ranked[i];});
       }
     }
-    // Preserve explicit/manual choice and specialist tasks. For ordinary
-    // Smart messages, only switch before submission to another currently
+    // Smart switching occurs before submission to another currently
     // selectable model explicitly suited to quick/general chat.
     if(hosted&&!manual&&!named.length&&['speed','general'].includes(category)&&
       Array.isArray(employeeBusyProviders)&&employeeBusyProviders.includes(providerOf(sorted[0]))){
@@ -667,8 +665,7 @@
     const comparison= /\b(?:compare|contrast|second opinion|double.check|cross.check|debate|two models|multiple models|different perspectives|independent review)\b/i.test(text);
     const substantial= /\b(?:audit|investigate|diagnose|architecture|root cause|security review|test plan|analyze thoroughly|complex implementation|refactor)\b/i.test(text)
       || (text.length>=220&&['code','reason'].includes(category));
-    // Task-aware extra inference is strictly opt-in. Two permitted requests
-    // are executed sequentially, not as uncontrolled fan-out or round robin.
+    // Two-model review is opt-in and sequential.
     if(named.length>1&&(hosted||!allowTeam))return {routes:[],reason:'Team confirmation required',
       error:hosted?'Smart uses one hosted model. Choose a single provider; nothing was sent.':'You named multiple providers. Enable two-model review to send to both; nothing was sent.'};
     const desired=!hosted&&allowTeam&&(comparison||substantial||named.length>1)?2:1;
@@ -722,7 +719,7 @@
       localStorage.setItem(STATS_KEY,JSON.stringify(Object.fromEntries(recent)));
     }catch{}
   }
-  // Small same-browser, verified short-reply samples only. No prompt,
+  // Verified same-browser reply samples only. No prompt,
   // upstream key, background employee output or synthetic timing.
   const SPEED_KEY='rovor_hosted_short_reply_latency_v1',speedStats=Object.create(null);
   const sampleOK=(v,at)=>v&&hostedJobId(v.id)&&Number.isSafeInteger(v.ms)&&v.ms>=0&&v.ms<=120000&&Number.isSafeInteger(v.at)&&v.at<=at&&at-v.at<STATS_MAX_AGE;
@@ -787,11 +784,9 @@
 
   let historyPersistenceFailed=false;
   const save=()=>{try{
-    // The portable archive and model request remain bounded independently.
-    // Do not drop older local messages or pending receipts when persisting.
+    // Keep all local messages and pending receipts.
     const active=sessions.find(s=>s.id===currentId);if(active)active.history=history.slice();
-    // A different tab can have created or updated another conversation.
-    // Preserve its most recently persisted copy without imposing a count cap.
+    // Preserve other tabs' conversations.
     const persisted=typeof localStorage.getItem==='function'?readSavedSessions():[];
     const byId=new Map(persisted.map(s=>[s.id,s]));
     for(const row of sessions)if(row.id===currentId||!byId.has(row.id))byId.set(row.id,row);
@@ -1117,7 +1112,7 @@
     const ideaSummary=el('summary',{textContent:reviewHost?'Saved ideas':'Cloud ideas & automatic findings · pending owner review'});
     const ideaInbox=el('details',{className:'rvc-idea-inbox'},ideaSummary,ideaToolbar,ideaList,ideaPager);
     // Discovery stays in Developer.
-    // Separate Cloudflare pilot ledger. It does not replace or sync the
+    // Separate Cloudflare ledger; not synced with the
     // original owner-private ChatGPT Site review queue.
     const workforceList=el('div',{className:'rvc-workforce-list'});
     const workforceDetails=el('details',{className:'rvc-workforce-review',hidden:reviewHost},
@@ -1147,9 +1142,7 @@
 `}));
 
     const stop=el('button',{type:'button',className:'rvc-stop',textContent:'Stop waiting',hidden:true});
-    // Owners may explicitly attach one curated source excerpt from their
-    // local origin/main Git mirror. Source is read only and never grants PR,
-    // push, repository-token or employee dispatch permissions to the model.
+    // Source excerpts are read-only; no repository or dispatch permissions.
     const repoSelect=el('select',{id:'rvc-repo-file',className:'rvc-repo-file'});
     repoSelect.setAttribute('aria-label','Attach a GitHub repository source file to this prompt');
     const repoOptions=[
@@ -1235,8 +1228,7 @@
     sideBackdrop.setAttribute('aria-label','Close conversation history');
     panel.append(sideBackdrop,modelSheet);
     let reviewHudResponse=null;
-    // Build action is separated from conversational Send. The exact private
-    // browser request goes through the existing public CSS workforce pipeline,
+    // Separate build action from conversational Send.
     // never asks a chat model to pretend it edited the product.
     if(reviewHost){
       const dialog=el('dialog',{className:'rvc-edit-dialog'});dialog.setAttribute('aria-labelledby','rvc-edit-title');
@@ -1657,7 +1649,7 @@
       }
       target.append(n);if(target===log)log.scrollTop=log.scrollHeight;return inner;
     };
-    // Use the existing in-memory session list. No secondary archive, network
+    // Existing sessions only; no secondary archive or network
     // search, or draft indexing. Keep the query out of local storage.
     const historySearch=el('input',{type:'search',placeholder:'Search conversations',autocomplete:'off',spellcheck:false});
     historySearch.setAttribute('aria-label','Search conversation titles and messages on this device');
@@ -1719,8 +1711,7 @@
           action.dataset.action=key;
           action.onclick=()=>{
             if(busy)return;
-            // Use the same existing owner tools as the typed commands. Opening
-            // a tool never submits inference, queues a job, or discards a draft.
+            // Opening a tool never submits work or discards a draft.
             if(key==='edit'||key==='github-edit')stageEditInstruction(key);
             else window.ROVOR_OPERATOR_WORKSPACE.chatAction(key);
           };
@@ -1908,7 +1899,7 @@
         if(!workspaceHost&&!window.matchMedia('(max-width:760px)').matches)input.focus({preventScroll:true});}
     };
 
-    // Recheck immediately when the owner returns to the open workspace.
+    // Recheck on return.
     const resumeVisibleChat=()=>{if(document.hidden){flushDraft();return;}if(reviewHost&&panel.dataset.open==='true'&&!busy){log.querySelector('.rvc-continuity-live')?.dispatchEvent(new Event('rovor-continuity-open'));receiptPass=0;load({background:true});void refreshReviewShortcut();resumePendingReplies();}};
     window.addEventListener('focus',resumeVisibleChat);
     window.addEventListener('pageshow',resumeVisibleChat);
@@ -2065,8 +2056,7 @@
     }
     let loadEpoch=0,readySource=null,activeCatalogTask=null,workspaceRouteIntent=null,lastHostedProof=null,retryDraft=null,choosingModel=false,warmSend=null;
     // A recent exact registered route list is only a UI shortcut. The
-    // existing enqueue endpoint still enforces STOP, admission and the
-    // current route list, and the worker still authorizes exact inference.
+    // Existing enqueue and worker enforce STOP, route and admission.
     function currentHostedProof(packet,target=null,at=Date.now(),maxAge=45000){
       const age=at-packet?.last_seen_at;
       return packet?.source==='registered_private_railway_chat'&&packet.transport==='hosted_omniroute'&&
@@ -2097,7 +2087,7 @@
     }
     async function load({background=false,force=false}={}){
       const active=activeCatalogTask;
-      // A deliberate refresh must supersede a pre-click catalog snapshot.
+      // Refresh supersedes the previous snapshot.
       if(active&&active.epoch===loadEpoch&&active.source===sourceSelect.value&&(!force||active.force))return background?undefined:active.promise;
       const task={epoch:loadEpoch+1,source:sourceSelect.value,force,promise:null};activeCatalogTask=task;
       task.promise=performCatalogLoad({background}).finally(()=>{if(activeCatalogTask===task)activeCatalogTask=null;});
@@ -2373,7 +2363,7 @@
     };
 
     // Independent explicit requests, separately receipted.
-    // Never claim both responded unless both receipts actually completed.
+    // Both exact receipts required.
     async function askBoth(text,plan){
       const routes=plan.routes.slice(0,2);
       const attachedSource=repoSelect.value;
@@ -2894,23 +2884,15 @@
       save();replaceRecordedMessage(pending);
     }
     async function submitLocalMedia(text,intent){
-      const file=projectContext?.localMediaFile();
-      if(!file)return;
-      setBusy(true,true);stop.hidden=true;
-      const pending=beginPrivateRead(text,'media-edit','Editing your file privately on this device…');
-      stateLabel.textContent='Editing media locally · no model call.';
+      const file=projectContext?.localMediaFile();if(!file)return;
+      setBusy(true,true);const pending=beginPrivateRead(text,'media-edit','Editing privately…');
+      const tool=await import('/studio-image.mjs').catch(()=>null);
       try{
-        const {editLocalChatMedia}=await import('/studio-image.mjs');
-        const result=await editLocalChatMedia(file,intent);
+        const result=await tool.editLocalChatMedia(file,intent);
         if(!history.includes(pending))return;
-        pending.local_media=result;
-        projectContext.clearImage();
-        finishPrivateRead(pending,{text:result.type.startsWith('video/')?'Your edited video is ready to play and download.':'Your edited image is ready. Your original is unchanged.'});
-        stateLabel.textContent='Media ready · no upload or inference.';
-      }catch(error){
-        const why=error?.message==='video_trim_unsupported'?'This browser cannot export the trimmed video. Try an updated Chromium browser, or extract a frame here.':error?.message==='video_range'?'Choose valid start and end times within the video, with a clip up to 30 seconds.':error?.message==='video_instruction'?'I can extract a video frame at a time or trim from one timestamp to another. Broader generative video editing is not connected yet.':error?.message==='media_instruction'?'Reference-based generative edits are not connected yet. I can crop, resize, rotate, convert or adjust this photo privately.':'The local edit could not be completed. Your original is unchanged.';
-        finishPrivateRead(pending,{text:why,unavailable:true});input.value=text;stateLabel.textContent=why;
-      }finally{setBusy(false);updatePlan();}
+        pending.local_media=result;projectContext.clearImage();finishPrivateRead(pending,{text:tool.localMediaMessage(result)});
+      }catch(error){finishPrivateRead(pending,{text:tool?.localMediaError(error)||'Local media tools unavailable.',unavailable:true});input.value=text;}
+      finally{setBusy(false);updatePlan();}
     }
     async function submitGroundedRead(text,intent){
       setBusy(true,true);stop.hidden=true;
@@ -3148,7 +3130,7 @@
         return;
       }
       const plan=currentPlan(text);if(plan.canWarm){void sendWhenReady(text);return;}if(!ready||readySource!==sourceSelect.value||plan.error||!plan.routes.length)return;input.value='';flushDraft();ask(text,plan);};
-    // Touch Return inserts newline; desktop Enter sends, Shift+Enter newline.
+    // Touch Return: newline; desktop Enter: send.
     const touchCompose=window.matchMedia('(pointer:coarse)').matches;
     input.placeholder=reviewHost?'Message ROVOR or describe a task…':touchCompose?'Message an available model…':'Message… Enter to send · Shift+Enter for newline';
     input.onkeydown=e=>{
@@ -3207,7 +3189,7 @@
     clear.onclick=()=>{if(busy)return;readingPositions.delete(currentId);history=[];save();redraw();};
     const reserveConversation=()=>{
       rememberReading();historySearch.value='';
-      // Opening a conversation never deletes, evicts or replaces another.
+      // Preserve other conversations.
       return true;
     };
     newChat.onclick=()=>{if(busy)return;warmSend=null;flushDraft();save();if(!reserveConversation())return;retryDraft=null;panel.dataset.sideOpen='false';currentId=crypto.randomUUID();history=[];input.value='';restoreDraft();
@@ -3246,7 +3228,7 @@
       workspaceHost=slot;panel.dataset.workspace='true';slot.append(panel);
       if(reviewHost){
         // The launcher has a second focus listener in the same click.
-        // Inert only during that dispatch, so a real tap still opens the keyboard.
+        // Inert during dispatch only.
         if(window.matchMedia('(max-width:880px), (any-pointer:coarse)').matches){
           input.inert=true;requestAnimationFrame(()=>{input.inert=false;});
         }
@@ -3256,7 +3238,7 @@
       advanced.append(editHud,teamRow,repoRow,ideaInbox);
       toggle(true);if(!busy){redraw();requestAnimationFrame(()=>{if(workspaceHost===slot&&!busy){if(readingPositions.has(currentId))restoreReading();else log.scrollTop=log.scrollHeight;}});}return true;
     };
-    // Stage public context only, without overwriting a draft or inference.
+    // Stage context only.
     window.ROVOR_HUD_CHAT.stagePublicContext=(text,kind='plan')=>{
       if(!reviewHost||!workspaceHost||busy||input.value.trim()){
         if(reviewHost&&workspaceHost)stateLabel.textContent='Existing conversation or draft preserved. Finish it before opening another public source.';

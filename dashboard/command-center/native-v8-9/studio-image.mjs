@@ -253,3 +253,8 @@ export async function mountLocalChatMedia(host,meta){
   observer=new MutationObserver(()=>{if(!card.isConnected)cleanup();});observer.observe(document.body,{childList:true,subtree:true});window.addEventListener('pagehide',cleanup,{once:true});
  }catch{card.textContent='The local media file is unavailable on this device. The original was not changed.';}
 }
+
+export const localMediaMessage=result=>result.type.startsWith('video/')?'Your edited video is ready to play and download.':'Your edited image is ready. Your original is unchanged.';
+export function localMediaError(error){
+ return error?.message==='video_trim_unsupported'?'This browser cannot export the trimmed video. Try an updated Chromium browser, or extract a frame here.':error?.message==='video_range'?'Choose valid start and end times within the video, with a clip up to 30 seconds.':error?.message==='video_instruction'?'I can extract a video frame at a time or trim from one timestamp to another. Broader generative video editing is not connected yet.':error?.message==='media_instruction'?'Reference-based generative edits are not connected yet. I can crop, resize, rotate, convert or adjust this photo privately.':'The local edit could not be completed. Your original is unchanged.';
+}
