@@ -9610,6 +9610,7 @@
       "branch": "fix/ask-rovor-polish-20261230",
       "scopes": [
         "dashboard/command-center/native-v8-9/index.html",
+        "dashboard/command-center/native-v8-9/ask-finish.css",
         "tests/test_ask_rovor_visual_finish.mjs"
       ],
       "depends_on": [],
