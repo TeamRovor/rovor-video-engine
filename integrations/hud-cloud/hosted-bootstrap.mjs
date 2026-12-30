@@ -28,8 +28,8 @@ async function checkPrice(send,extra=false){
  return ep?.model_id===model&&ep.tag===(extra?'decart/fp4':'google-ai-studio')&&ep.provider_name===(extra?'Decart':'Google AI Studio')&&ep.status===0&&
   p&&p.prompt==='0'&&p.completion==='0'&&Object.entries(p).every(([k,v])=>k==='discount'?v===0:(typeof v==='string'||typeof v==='number')&&/^0(?:\.0+)?$/.test(String(v)));
 }
-export async function bootstrapPolicy(db,now=Date.now()){
- const [r,cf,glm]=await Promise.all([db.prepare('SELECT * FROM hud_hosted_bootstrap_route WHERE id=1').first(),cloudflarePolicy(db,now),db.prepare('SELECT * FROM hud_hosted_openrouter_glm_route WHERE id=1').first().catch(()=>null)]);
+export async function bootstrapPolicy(db,now=Date.now(),env={}){
+ const [r,cf,glm]=await Promise.all([db.prepare('SELECT * FROM hud_hosted_bootstrap_route WHERE id=1').first(),cloudflarePolicy(db,now,env.ROVOR_HOSTED_CF_EXTRA_MODELS==='1'),db.prepare('SELECT * FROM hud_hosted_openrouter_glm_route WHERE id=1').first().catch(()=>null)]);
  const fresh=x=>x?.activated_at&&x.verified_at>0&&x.verified_at<=now&&now-x.verified_at<=FRESH;
  const primary=fresh(r)?[{route:BOOTSTRAP_ROUTE,provider:'openrouter',actual_model:MODEL,connection_id:r.connection_id,connection_key_marker_sha256:r.marker}]:[];
  const extra=fresh(glm)&&r?.activated_at&&glm.connection_id===r.connection_id&&glm.marker===r.marker?[{route:OPENROUTER_GLM_ROUTE,provider:'openrouter',actual_model:OPENROUTER_GLM_MODEL,connection_id:glm.connection_id,connection_key_marker_sha256:glm.marker,workforce_only:true}]:[];

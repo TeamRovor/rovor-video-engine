@@ -9,7 +9,7 @@ import {NATIVE_TERMINAL_FORMAT,NATIVE_TERMINAL_JOB,prepareNativeTerminalRequest,
 import {DIRECT_NATIVE_FORMAT,DIRECT_NATIVE_JOB,prepareNativeDirectRequest,nativeDirectReceiptEnvelope} from './native-direct-source.mjs';
 import {GEMINI_ROUTE,GEMINI_MODEL,GEMINI_EVIDENCE,geminiKeyMarkerShape} from './hosted-gemini-free.mjs';
 import {makeRuntimeSampler} from './hosted-runtime-sample.mjs';
-import {CF_ROUTE,CF_MODEL,CF_EVIDENCE,cloudflareProof,cloudflareBinding} from './hosted-cloudflare-proof.mjs';
+import {CF_ROUTE,CF_MODEL,CF_EVIDENCE,cloudflareProof,cloudflareBinding,cfAccountRoute,CF_EXTRA_ROUTES,cloudflareCatalogListed} from './hosted-cloudflare-proof.mjs';
 import {BAZAAR_ROUTE,BAZAAR_PROVIDER,BAZAAR_MODEL,BAZAAR_RECEIPT_LOOKUP_MS,bazaarReceiptBudget,exactBazaarNativeBinding,bazaarReadOnlyProof,bazaarReceiptEvidence} from './hosted-bazaarlink-proof.mjs';
 import {BAZAAR_EVIDENCE} from './hosted-bazaarlink-bootstrap.mjs';
 import {REQUESTY_ROUTE,REQUESTY_PROVIDER,REQUESTY_MODEL,REQUESTY_EVIDENCE,requestyConnectionBinding,exactRequestyNativeDiscovery,requestyPublicPriceVerified,requestyPublicJob,requestyAdmissionWindow,requestyCompletionReceipt} from './hosted-requesty-free.mjs';
@@ -584,7 +584,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
    if(!p||p.connection_key_marker_sha256!==route.connection_key_marker_sha256||p.project_sha256!==route.project_sha256)return null;
    return {route:route.route,connection_id:route.connection_id,connection_key_marker_sha256:p.connection_key_marker_sha256,observed_at:p.verified_at,project_sha256:p.project_sha256,evidence:GEMINI_EVIDENCE};
   }
-  if(route.route===CF_ROUTE&&config.bootstrap){
+  if(cfAccountRoute(route.route)&&config.bootstrap){
    // For catalog publication only, reuse our own recent exact proof if the
    // durable policy timestamp and the current native account binding match.
    // Every actual authorization (no cached connections) still re-reads billing,
@@ -598,6 +598,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
    }
    const p=await freshCloudflare(route.connection_id);
    if(!p||p.connection_key_marker_sha256!==route.connection_key_marker_sha256)return null;
+   if(CF_EXTRA_ROUTES.includes(route.route)&&!cloudflareCatalogListed(await management('/api/models/catalog?configuredOnly=1&prefix=canonical'),route.route))return null;
    return {route:route.route,connection_id:route.connection_id,connection_key_marker_sha256:route.connection_key_marker_sha256,observed_at:p.observed_at,account_sha256:p.account_sha256,evidence:CF_EVIDENCE};
   }
   if(route.route===BAZAAR_ROUTE){
@@ -680,7 +681,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
   try{
   // This private companion is public-task-only. For OpenRouter it may send
   // only the specific independently price-checked, upstream-pinned alias.
-  const proposed=[...(prepared?[prepared]:[]),...(preparedGlm?[preparedGlm]:[]),...(cfPrepared?[cfPrepared]:[]),...(bazaarPrepared?[bazaarPrepared]:[]),...(kiloPrepared?[kiloPrepared]:[]),...(policy.enabled===true?policy.routes.filter(r=>r?.provider!=='openrouter'&&r?.route!==CF_ROUTE&&r?.route!==BAZAAR_ROUTE&&r?.route!==KILO_ROUTE&&r?.provider!==REQUESTY_PROVIDER):[])];
+  const proposed=[...(prepared?[prepared]:[]),...(preparedGlm?[preparedGlm]:[]),...(cfPrepared?[cfPrepared]:[]),...(bazaarPrepared?[bazaarPrepared]:[]),...(kiloPrepared?[kiloPrepared]:[]),...(policy.enabled===true?policy.routes.filter(r=>r?.provider!=='openrouter'&&r?.route!==CF_ROUTE&&(!CF_EXTRA_ROUTES.includes(r?.route)||cfPrepared&&r.connection_id===cfPrepared.connection_id&&r.account_sha256===cfPrepared.account_sha256&&r.connection_key_marker_sha256===cfPrepared.connection_key_marker_sha256)&&r?.route!==BAZAAR_ROUTE&&r?.route!==KILO_ROUTE&&r?.provider!==REQUESTY_PROVIDER):[])];
   for(const r of proposed){
    if(!r||seen.has(r.route)||(!config.usePolicy&&!config.routes.has(r.route))||!PROVIDERS.has(r.provider)||!ID.test(r.route)||
       !CONNECTION.test(r.connection_id||'')||!TOKEN.test(r.connection_key_marker_sha256||'')||

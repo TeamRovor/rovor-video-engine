@@ -15,7 +15,7 @@ import {normalizeHostedRateLimit} from './hosted-rate-limit.mjs';
 import {control,selectPreflightJob,activeDiscoverySeries,freshDiscovery,HOSTED_BACKGROUND_DAILY,HOSTED_PRIORITY_DAILY,hostedPriorityJobSql,hostedPriorityJob,initialBusinessProjectSql,clientOperationsDispatchSql} from './approved-workforce.mjs';
 import {prepareWalterReview,patchResolvedSql,RETIRED_MOBILE_MATRIX_OBJECTIVE} from './github-patch-gateway.mjs';
 import {groqConfigured,groqBinding,groqExtraBindings,GROQ_EXTRA_ROUTES,bootstrapPolicy,bootstrapMode,BOOTSTRAP_ROUTE,OPENROUTER_GLM_ROUTE} from './hosted-bootstrap.mjs';
-import {CF_ROUTE,CF_EVIDENCE} from './hosted-cloudflare-proof.mjs';
+import {CF_ROUTE,CF_EVIDENCE,CF_EXTRA_ROUTES,cfAccountRoute} from './hosted-cloudflare-proof.mjs';
 import {cloudflareAuthorizeSql,cloudflareAuthorizeArgs} from './hosted-cloudflare-bootstrap.mjs';
 import {BAZAAR_ROUTE,BAZAAR_PROVIDER} from './hosted-bazaarlink-proof.mjs';
 import {KILO_PROVIDER,KILO_ROUTE,KILO_EVIDENCE,kiloConfigured,kiloPolicy,kiloPublicJob,kiloAuthorizeSql,kiloAuthorizeArgs,validKiloResult,kiloReceiptUnusedSql,kiloReceiptUnusedArgs} from './hosted-kilo-free.mjs';
@@ -114,6 +114,7 @@ function proofRoute(p,proof,now){
   (p.route!==GEMINI_ROUTE||!p.project_sha256||(proof.evidence===GEMINI_EVIDENCE&&proof.project_sha256===p.project_sha256&&proof.observed_at===p.verified_at))&&
   (!GEMINI_EXTRA_ROUTES.includes(p.route)||(p.evidence===GEMINI_EVIDENCE&&TOKEN.test(p.project_sha256||'')&&n(p.verified_at)&&p.verified_at<=now&&now-p.verified_at<=90000))&&
   (p.route!==CF_ROUTE||!p.account_sha256||(proof.evidence===CF_EVIDENCE&&proof.account_sha256===p.account_sha256&&proof.observed_at===p.verified_at))&&
+  (!CF_EXTRA_ROUTES.includes(p.route)||(TOKEN.test(p.account_sha256||'')&&proof.evidence===CF_EVIDENCE&&proof.account_sha256===p.account_sha256&&proof.observed_at===p.verified_at))&&
   (p.route!==BAZAAR_ROUTE||(p.evidence===BAZAAR_EVIDENCE&&proof.evidence===BAZAAR_EVIDENCE&&proof.observed_at===p.verified_at))&&
   (p.route!==KILO_ROUTE||(p.evidence===KILO_EVIDENCE&&proof.evidence===KILO_EVIDENCE&&proof.observed_at===p.verified_at))&&
   (p.route!==REQUESTY_ROUTE||(p.evidence===REQUESTY_EVIDENCE&&proof.observed_at===p.verified_at&&requestyProofMatches(p,proof,now)));
@@ -125,8 +126,8 @@ export function verifiedRoutes(env,proofs,now,rules=routePolicies(env)){
 // Keep the dynamically verified route alongside independently admitted static
 // accounts, never letting a static row override its exact live price proof.
 async function effectivePolicies(env,now){
- const [dynamic,active]=await Promise.all([bootstrapPolicy(env.DB,now),bootstrapMode(env.DB)]);
- const other=routePolicies(env).filter(r=>!(active&&(r.route===BOOTSTRAP_ROUTE||r.route===OPENROUTER_GLM_ROUTE||r.route===CF_ROUTE||r.route===GEMINI_ROUTE))&&!dynamic.some(x=>x.route===r.route));
+ const [dynamic,active]=await Promise.all([bootstrapPolicy(env.DB,now,env),bootstrapMode(env.DB)]);
+ const other=routePolicies(env).filter(r=>!(active&&(r.route===BOOTSTRAP_ROUTE||r.route===OPENROUTER_GLM_ROUTE||cfAccountRoute(r.route)||r.route===GEMINI_ROUTE))&&!dynamic.some(x=>x.route===r.route));
  const [groq,gemini,bazaar,gemma,kilo,requesty]=await Promise.all([active&&!other.some(r=>r.provider==='groq')?groqBinding(env):null,active?geminiBinding(env,now):null,active?bazaarPolicy(env,now):[],active?geminiExtraBindings(env,now):[],active?kiloPolicy(env,now):[],active?requestyPolicy(env,now):[]]);
  return [...(groq?[groq,...groqExtraBindings(env,groq)]:[]),...(gemini?[gemini]:[]),...gemma,...dynamic,...bazaar,...kilo,...requesty,...other];
 }
@@ -140,6 +141,9 @@ const WORK_AFFINITY=Object.freeze({
  'groq/qwen/qwen3.8-27b':{code:3,review:3,research:3,creative:3,plan:3},
  [GEMINI_ROUTE]:{code:2,review:3,research:3,creative:2,plan:3},
  [CF_ROUTE]:{code:3,review:3,research:2,creative:2,plan:2},
+ 'cloudflare-ai/@cf/google/gemma-4-26b-a4b-it':{code:2,review:3,research:3,creative:3,plan:3},
+ 'cloudflare-ai/@cf/qwen/qwen2.5-coder-32b-instruct':{code:3,review:2,research:1,creative:1,plan:1},
+ 'cloudflare-ai/@cf/meta/llama-3.3-70b-instruct-fp8-fast':{code:1,review:2,research:2,creative:2,plan:2},
  [BOOTSTRAP_ROUTE]:{code:1,review:2,research:2,creative:3,plan:2},
  [OPENROUTER_GLM_ROUTE]:{code:3,review:3,research:3,creative:2,plan:3},
  // The already account-bound, exact zero-cost Bazaar route is a legitimate
