@@ -1073,6 +1073,7 @@ export async function reconcileDirectSourceAttempts(env,now){
      typeof j.reviewer_output==='string'&&DIGEST.test(j.reviewer_hash||'')&&await digest(j.reviewer_output)===j.reviewer_hash&&walterVerdict(j.reviewer_output)==='walter_escalated')reason='independent_review_escalated';
   }
   if(!reason)continue;
+  const unknown=j.error_code==='walter_closed_unknown_result'||j.reviewer_error==='walter_closed_unknown_result';
   const results=await db.batch([
    db.prepare(`INSERT OR IGNORE INTO hud_direct_source_attempt_outcomes(job_id,request_id,output_sha256,observed_at,reason)
     SELECT ?,?,?,?,? WHERE (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
@@ -1080,8 +1081,8 @@ export async function reconcileDirectSourceAttempts(env,now){
     AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE id=? AND state=? AND human_review='not_recorded' AND output_sha256 IS ?)
     AND NOT EXISTS(SELECT 1 FROM hud_github_patch_jobs WHERE job_id=?)`).bind(j.job_id,j.request_id,j.output_sha256,now,reason,j.request_id,j.job_id,now,j.job_id,j.state,j.output_sha256,j.job_id),
    db.prepare(`UPDATE hud_direct_source_requests SET
-    state=CASE WHEN (SELECT COUNT(*) FROM hud_direct_source_attempt_outcomes WHERE request_id=?)<2 THEN 'waiting' ELSE 'blocked' END,
-    job_id=NULL,error_code=? WHERE id=? AND job_id=? AND state='queued' AND changes()=1`).bind(j.request_id,reason,j.request_id,j.job_id)
+    state=CASE WHEN ?=1 THEN 'blocked' WHEN (SELECT COUNT(*) FROM hud_direct_source_attempt_outcomes WHERE request_id=?)<2 THEN 'waiting' ELSE 'blocked' END,
+    job_id=CASE WHEN ?=1 THEN job_id ELSE NULL END,error_code=? WHERE id=? AND job_id=? AND state='queued' AND changes()=1`).bind(unknown?1:0,j.request_id,unknown?1:0,reason,j.request_id,j.job_id)
   ]);
   if(results.some(r=>r.meta?.changes!==1))continue;
  }

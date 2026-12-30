@@ -2671,3 +2671,40 @@ test('standing workforce discovers the actual hidden Files Play button and assig
  const job=db.prepare('SELECT employee,state,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(created.body.job_id);assert.equal(job.employee,'Jane');assert.equal(job.state,'queued');assert.match(job.prompt,/display:none/);assert.match(job.prompt,/display:inline-flex/);
  assert.equal(await maintainRepositoryStandingVideoLibrary(s.env,NOW+1,send),null);assert.equal(db.prepare("SELECT count(*) n FROM hud_direct_source_requests WHERE target='repository_source_v1'").get().n,1);
 });
+
+test('expired automatic public source timeout is quarantined without replay or STOP changes, with immutable unknown outcome',async()=>{
+ const {quarantineExpiredPublicSource}=await import('../integrations/hud-cloud/supervisor.mjs');
+ const s=setup(),db=s.sqlite;enable(s);const id='gc-patch-src-'+'8'.repeat(40),grant=NOW-1000,expired=NOW+30;
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,grant,NOW+3600000);
+ const packet=JSON.stringify({autonomous_native:true,source_excerpt:original,objective:'Improve readability',path,base_commit:base,blob_sha:blob});
+ db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,error_code) VALUES(?,?,'Jane','code_review','Improve readability',?,?,'v2',?,?,?,'uncertain','chat_upstream_unavailable')").run(id,'fixture-source',packet,base,NOW,NOW+1,NOW+10);
+ db.prepare('INSERT INTO hud_github_patch_task_sources VALUES(?,?,?,?,?,?,?,?,?)').run(id,path,base,blob,digest(original),original,1,1,NOW);
+ db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(id,'a'.repeat(64),expired,'gemini/model','gemini','model','fixture',NOW+2);
+ assert.equal(await quarantineExpiredPublicSource(s.env.DB,NOW+20),false,'active inference is retained');
+ db.exec('UPDATE hud_cloud_workforce_control SET enabled=0');assert.equal(await quarantineExpiredPublicSource(s.env.DB,NOW+40),false);enable(s);
+ db.exec('UPDATE hud_cloud_workforce_series SET active=0');assert.equal(await quarantineExpiredPublicSource(s.env.DB,NOW+40),false);db.exec('UPDATE hud_cloud_workforce_series SET active=1');
+ db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'gemini','gemini/model','model',4,5,?,?,0)").run(id,'b'.repeat(64),NOW+11,'receipt-blocks-closure');
+ assert.equal(await quarantineExpiredPublicSource(s.env.DB,NOW+40),false);db.prepare('DELETE FROM hud_hosted_workforce_usage WHERE job_id=?').run(id);
+ db.prepare("INSERT INTO hud_github_patch_jobs(job_id,output_sha256,base_commit,path,branch,authorized_at,expires_at,state) VALUES(?,?,?,?,?,?,?,'queued')").run(id,'c'.repeat(64),base,path,'rovor/fixture',NOW+11,NOW+1000);
+ assert.equal(await quarantineExpiredPublicSource(s.env.DB,NOW+40),false,'any potential GitHub write blocks quarantine');db.prepare('DELETE FROM hud_github_patch_jobs WHERE job_id=?').run(id);
+ assert.equal(await quarantineExpiredPublicSource(s.env.DB,NOW+40),true);
+ assert.deepEqual({...db.prepare('SELECT state,error_code,output,actual_model FROM hud_cloud_workforce_jobs WHERE id=?').get(id)},{state:'failed',error_code:'walter_closed_unknown_result',output:null,actual_model:null});
+ const audit=db.prepare('SELECT * FROM hud_hosted_uncertain_closures WHERE job_id=?').get(id);assert.equal(audit.original_state,'uncertain');assert.equal(audit.original_error_code,'chat_upstream_unavailable');assert.equal(audit.original_authorized_at,NOW+2);assert.equal(audit.original_finished_at,NOW+10);
+ assert.equal(await quarantineExpiredPublicSource(s.env.DB,NOW+41),false);assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_claims WHERE job_id=?').get(id).n,1);assert.equal(db.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').get().enabled,1);
+});
+
+test('an expired repository improvement with unknown provider response is blocked instead of requesting the same source again',async()=>{
+ const {quarantineExpiredPublicSource}=await import('../integrations/hud-cloud/supervisor.mjs');
+ const {queueDirectHudRepair,reconcileDirectSourceAttempts}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
+ const srcPath='tools/public-source.mjs',source='const spacing=8;\n';const baseSend=upstream(s,calls,{source,sourcePath:srcPath});const send=(url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):baseSend(url,init);
+ const q=await queueDirectHudRepair(s.env,{confirm:'assign_public_hud_source_v1',text:'Fix repository file '+srcPath+':1: Improve visual spacing.'},'a'.repeat(64),NOW,send);assert.equal(q.status,202,JSON.stringify(q.body));const id=q.body.job_id;
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='uncertain',error_code='chat_upstream_unavailable',started_at=?,finished_at=? WHERE id=?").run(NOW+1,NOW+10,id);
+ db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(id,'b'.repeat(64),NOW+20,'gemini/model','gemini','model','fixture',NOW+2);
+ assert.equal(await quarantineExpiredPublicSource(s.env.DB,NOW+30),true);
+ await reconcileDirectSourceAttempts(s.env,NOW+31);
+ const row=db.prepare('SELECT state,job_id FROM hud_direct_source_requests WHERE id=?').get(q.body.request_id);assert.deepEqual({...row},{state:'blocked',job_id:id});
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_direct_source_attempt_outcomes WHERE job_id=?').get(id).n,1);
+ await reconcileDirectSourceAttempts(s.env,NOW+32);assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_direct_source_attempt_outcomes WHERE job_id=?').get(id).n,1);
+});
