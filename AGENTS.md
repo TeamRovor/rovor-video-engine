@@ -1,3 +1,7 @@
+# Mandatory product experience standard
+
+Before selecting or implementing HUD, Ask ROVOR, workforce presentation or creative delivery work, read [ROVOR-PRODUCT-EXPERIENCE.md](ROVOR-PRODUCT-EXPERIENCE.md). This is durable owner direction, not optional inspiration. Prioritize actual implementation and deployed visible results; preserve existing coordination, free-only admission and STOP. Do not repeat brainstorming or claim documentation is implementation.
+
 # “Work” session entrypoint
 
 When the user says **work**, read latest main [ROVOR-AI-PLAN.md](ROVOR-AI-PLAN.md), [WORK.md](WORK.md), and the paired canonical coordination queue and routing. **ChatGPT-first collaboration plus the existing cloud ROVOR OS is the current strategy.** Local native media/GUI execution is a separate optional capability and must never be a dependency for the production HUD, Ask AI, or cloud employee queue. Video is one capability of the broader business OS.
