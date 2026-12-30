@@ -9425,6 +9425,36 @@
       "evidence": []
     },
     {
+      "id": "walter-rolling-editorial-20261230",
+      "title": "Walter: continuously replenish private service campaign coverage from reviewed evidence",
+      "priority": 1,
+      "status": "done",
+      "owner": "Amar / Codex Walter 20261230",
+      "branch": "walter/rolling-editorial-20261230",
+      "scopes": [
+        "integrations/hud-cloud/walter-editorial.mjs",
+        "tests/test_walter_editorial.mjs",
+        "integrations/hud-cloud/service-catalog-followthrough-policy.mjs",
+        "integrations/hud-cloud/service-catalog-followthrough.mjs",
+        "tests/test_hud_native_python.mjs",
+        "tests/test_walter_catalog_next.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-30T00:55:25.544Z",
+      "next_update": "Protected main release and next production tick",
+      "next_action": "Verify the deployed release, autonomous SVG reservation and actual receipt separately from review.",
+      "acceptance": "Renew without a release or owner prompt. No replay, publication, new worker or paid fallback. Confirm live dispatch.",
+      "evidence": [
+        {
+          "commit": "1ac56f9dcf3ab5a34b69fce4dc13a60763eb4342",
+          "platform": "macOS Node 24.22",
+          "check": "node --test tests/test_hud_native_python.mjs tests/test_walter_catalog_next.mjs tests/test_walter_editorial.mjs tests/test_project_link_capacity.mjs tests/test_walter_replenishment_wake.mjs",
+          "result": "97 passed on implementation after claim, including real SQLite objective admission, 370-day renewal and revocation.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/tree/walter/rolling-editorial-20261230"
+        }
+      ]
+    },
+    {
       "id": "walter-catalog-next-20261230",
       "title": "Walter: select independent client deliverables from verified service coverage",
       "priority": 1,
