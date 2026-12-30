@@ -51,16 +51,30 @@ test('additional exact OpenRouter models each require their own current zero pri
   assert.equal((await prepareBootstrap(f.env,candidate,NOW,exact())).status,200);
   assert.equal((await activateBootstrap(f.env,{...candidate,key_id:id,restricted_key_verified:true},NOW)).status,200);
  }
- const routes=await bootstrapPolicy(f.DB,NOW);assert.equal(routes.length,5);assert.equal(new Set(routes.map(r=>r.connection_id)).size,1);
+ const routes=await bootstrapPolicy(f.DB,NOW);assert.equal(routes.length,6);assert.equal(new Set(routes.map(r=>r.connection_id)).size,1);
  f.sqlite.exec('UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1');
  const extraProofs=routes.slice(1).map(r=>({...r,observed_at:NOW}));
  assert.deepEqual(await verifiedHostedChatRoutes(f.env,extraProofs,NOW),[]);
- assert.equal((await openRouterExtraReadiness(f.DB,NOW)).size,4);
+ assert.equal((await openRouterExtraReadiness(f.DB,NOW)).size,5);
  assert.equal((await openRouterExtraReadiness(f.DB,NOW+91000)).size,0);
  const failed=OPENROUTER_EXTRA_SPECS[1];
  assert.equal((await prepareBootstrap(f.env,{...proof,route:failed.route},NOW+1,async()=>Response.json({data:{id:failed.model,endpoints:[{model_id:failed.model,tag:failed.tag,provider_name:failed.provider,status:0,pricing:{prompt:'0',completion:'0.01'}}]}}))).status,409);
- assert.equal((await bootstrapPolicy(f.DB,NOW+1)).length,4);
+ assert.equal((await bootstrapPolicy(f.DB,NOW+1)).length,5);
  assert.equal((await bootstrapPolicy(f.DB,NOW+301000)).length,0);
+});
+test('Gemma 26B route migration preserves existing proofs without reviving a revoked route',()=>{
+ const f=setup(),d=f.sqlite,schema=fs.readFileSync(new URL('../integrations/hud-cloud/schema.sql',import.meta.url),'utf8');
+ const old='openrouter/nvidia/nemotron-3.5-lightning:free',added='openrouter/google/gemma-4-26b-a4b-it:free';
+ d.prepare('INSERT INTO hud_hosted_openrouter_extra_routes VALUES(?,?,?,?,?,?,?)').run(old,connection,marker,NOW,NOW,id,NOW);
+ d.exec(schema);
+ const get=d.prepare('SELECT * FROM hud_hosted_openrouter_extra_routes_v2 WHERE route=?');
+ assert.equal(get.get(old).ready_at,NOW);
+ d.prepare('UPDATE hud_hosted_openrouter_extra_routes_v2 SET verified_at=0 WHERE route=?').run(old);
+ d.prepare('INSERT INTO hud_hosted_openrouter_extra_routes_v2 VALUES(?,?,?,?,?,?,?)').run(added,connection,marker,NOW,NOW,id,NOW);
+ d.exec(schema);
+ assert.equal(get.get(old).verified_at,0);assert.equal(get.get(added).ready_at,NOW);
+ assert.throws(()=>d.prepare('INSERT INTO hud_hosted_openrouter_extra_routes_v2 VALUES(?,?,?,?,?,?,?)').run('openrouter/unapproved:free',connection,marker,NOW,NOW,id,NOW));
+ d.close();
 });
 test('dedicated Site status key can read only production route admission, never normal HUD or controls',async()=>{
  const f=setup(),origin='https://rovor-hud-telemetry.rovordigital.workers.dev',path='/api/hud/omniroute/route-admission',site='a'.repeat(96);

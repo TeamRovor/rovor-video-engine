@@ -7,18 +7,20 @@ import {CF_ROUTE,CF_FRESH_MS} from './hosted-cloudflare-proof.mjs';
 export const BOOTSTRAP_ROUTE='openrouter/google/gemma-4-31b-it:free';
 const MODEL='google/gemma-4-31b-it:free';
 export const OPENROUTER_GLM_MODEL='z-ai/glm-5.3:free',OPENROUTER_GLM_ROUTE='openrouter/'+OPENROUTER_GLM_MODEL;
-// Fixed exact model+endpoint pairs, not dynamic free aliases. All four
+// Fixed exact model+endpoint pairs, not dynamic free aliases. All five
 // share the existing OpenRouter account allowance and provider cooldown.
 // Model publishers explicitly permit commercial use:
 // https://huggingface.co/zai-org/GLM-5.3/blob/main/LICENSE
 // https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4
 // https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16
 // https://huggingface.co/PrimeIntellect/INTELLECT-4
+// https://ai.google.dev/gemma/docs/gemma_4_license
 export const OPENROUTER_EXTRA_SPECS=Object.freeze([
  [OPENROUTER_GLM_MODEL,'decart/fp4','Decart'],
  ['nvidia/nemotron-3.5-lightning:free','nvidia/nvfp4','Nvidia'],
  ['nvidia/nemotron-3-ultra-550b-a55b:free','nvidia','Nvidia'],
- ['prime-intellect/intellect-4:free','primeintellect/mxfp8','PrimeIntellect']
+ ['prime-intellect/intellect-4:free','primeintellect/mxfp8','PrimeIntellect'],
+ ['google/gemma-4-26b-a4b-it:free','google-ai-studio','Google AI Studio']
 ].map(([model,tag,provider])=>Object.freeze({route:'openrouter/'+model,model,tag,provider})));
 export const openRouterExtraSpec=route=>OPENROUTER_EXTRA_SPECS.find(s=>s.route===route);
 export const isOpenRouterExtraRoute=route=>!!openRouterExtraSpec(route);
@@ -42,7 +44,7 @@ async function checkPrice(send,spec=null){
   p&&p.prompt==='0'&&p.completion==='0'&&Object.entries(p).every(([k,v])=>k==='discount'?v===0:(typeof v==='string'||typeof v==='number')&&/^0(?:\.0+)?$/.test(String(v)));
 }
 export async function bootstrapPolicy(db,now=Date.now(),env={}){
- const [r,cf,extraRows]=await Promise.all([db.prepare('SELECT * FROM hud_hosted_bootstrap_route WHERE id=1').first(),cloudflarePolicy(db,now,env.ROVOR_HOSTED_CF_EXTRA_MODELS==='1'),db.prepare('SELECT * FROM hud_hosted_openrouter_extra_routes').all()]);
+ const [r,cf,extraRows]=await Promise.all([db.prepare('SELECT * FROM hud_hosted_bootstrap_route WHERE id=1').first(),cloudflarePolicy(db,now,env.ROVOR_HOSTED_CF_EXTRA_MODELS==='1'),db.prepare('SELECT * FROM hud_hosted_openrouter_extra_routes_v2').all()]);
  const fresh=x=>x?.activated_at&&x.verified_at>0&&x.verified_at<=now&&now-x.verified_at<=FRESH;
  const primary=fresh(r)?[{route:BOOTSTRAP_ROUTE,provider:'openrouter',actual_model:MODEL,connection_id:r.connection_id,connection_key_marker_sha256:r.marker}]:[];
  const extra=OPENROUTER_EXTRA_SPECS.flatMap(spec=>{
@@ -111,13 +113,13 @@ export async function prepareBootstrap(env,body,now=Date.now(),send=fetch){
    if(!previous?.activated_at||previous.connection_id!==body.connection_id||previous.marker!==body.connection_key_marker_sha256)return ret(409,{error:'bootstrap_connection_changed'});
   }
   let free;try{free=await checkPrice(send,spec);}catch{
-   if(extra)await env.DB.prepare('UPDATE hud_hosted_openrouter_extra_routes SET verified_at=0 WHERE route=? AND connection_id=? AND marker=?').bind(spec.route,body.connection_id,body.connection_key_marker_sha256).run();
+   if(extra)await env.DB.prepare('UPDATE hud_hosted_openrouter_extra_routes_v2 SET verified_at=0 WHERE route=? AND connection_id=? AND marker=?').bind(spec.route,body.connection_id,body.connection_key_marker_sha256).run();
    return ret(503,{error:'bootstrap_price_transport_unavailable'});
   }
-  if(!free){if(extra)await env.DB.prepare('UPDATE hud_hosted_openrouter_extra_routes SET verified_at=0 WHERE route=? AND connection_id=? AND marker=?').bind(spec.route,body.connection_id,body.connection_key_marker_sha256).run();return ret(409,{error:'exact_public_free_price_unavailable'});}
+  if(!free){if(extra)await env.DB.prepare('UPDATE hud_hosted_openrouter_extra_routes_v2 SET verified_at=0 WHERE route=? AND connection_id=? AND marker=?').bind(spec.route,body.connection_id,body.connection_key_marker_sha256).run();return ret(409,{error:'exact_public_free_price_unavailable'});}
   // Only one authorized, registered gateway account. A changed credential
   // cannot silently replace an established policy; owner must review.
-  const saved=extra?await env.DB.prepare(`INSERT INTO hud_hosted_openrouter_extra_routes(route,connection_id,marker,verified_at)
+  const saved=extra?await env.DB.prepare(`INSERT INTO hud_hosted_openrouter_extra_routes_v2(route,connection_id,marker,verified_at)
    VALUES(?,?,?,?) ON CONFLICT(route) DO UPDATE SET verified_at=excluded.verified_at
    WHERE connection_id=excluded.connection_id AND marker=excluded.marker`).bind(spec.route,body.connection_id,body.connection_key_marker_sha256,now).run():
    await env.DB.prepare(`INSERT INTO hud_hosted_bootstrap_route(id,connection_id,marker,verified_at)
@@ -133,7 +135,7 @@ export async function activateBootstrap(env,body,now=Date.now()){
   if((!extra&&body?.route!==BOOTSTRAP_ROUTE)||!ID.test(body.key_id||'')||body.restricted_key_verified!==true||!ID.test(body.connection_id||'')||!TOKEN.test(body.connection_key_marker_sha256||''))
    return ret(400,{error:'restricted_key_proof_required'});
   if(extra){const previous=await env.DB.prepare('SELECT connection_id,marker,activated_at FROM hud_hosted_bootstrap_route WHERE id=1').first();if(!previous?.activated_at||previous.connection_id!==body.connection_id||previous.marker!==body.connection_key_marker_sha256)return ret(409,{error:'bootstrap_connection_changed'});}
-  const result=extra?await env.DB.prepare(`UPDATE hud_hosted_openrouter_extra_routes SET activated_at=COALESCE(activated_at,?),key_id=?,ready_at=CASE WHEN key_id=? THEN ready_at ELSE NULL END
+  const result=extra?await env.DB.prepare(`UPDATE hud_hosted_openrouter_extra_routes_v2 SET activated_at=COALESCE(activated_at,?),key_id=?,ready_at=CASE WHEN key_id=? THEN ready_at ELSE NULL END
    WHERE route=? AND connection_id=? AND marker=? AND verified_at>=? AND verified_at<=?`)
    .bind(now,body.key_id,body.key_id,spec.route,body.connection_id,body.connection_key_marker_sha256,now-FRESH,now).run():
    await env.DB.prepare(`UPDATE hud_hosted_bootstrap_route SET activated_at=COALESCE(activated_at,?),key_id=?
@@ -146,11 +148,11 @@ export async function activateBootstrap(env,body,now=Date.now()){
 
 
 export async function openRouterExtraReadiness(db,now){
- const rows=(await db.prepare('SELECT route,connection_id,marker,ready_at FROM hud_hosted_openrouter_extra_routes').all()).results||[];
+ const rows=(await db.prepare('SELECT route,connection_id,marker,ready_at FROM hud_hosted_openrouter_extra_routes_v2').all()).results||[];
  return new Map(rows.filter(r=>isOpenRouterExtraRoute(r.route)&&Number.isSafeInteger(r.ready_at)&&r.ready_at>0&&r.ready_at<=now&&now-r.ready_at<=90000).map(r=>[r.route,r]));
 }
 export async function recordOpenRouterExtraReadiness(db,routes,now){
- for(const r of routes.filter(p=>isOpenRouterExtraRoute(p.route)))await db.prepare('UPDATE hud_hosted_openrouter_extra_routes SET ready_at=? WHERE route=? AND connection_id=? AND marker=? AND (ready_at IS NULL OR ready_at<=?)').bind(now,r.route,r.connection_id,r.connection_key_marker_sha256,now).run();
+ for(const r of routes.filter(p=>isOpenRouterExtraRoute(p.route)))await db.prepare('UPDATE hud_hosted_openrouter_extra_routes_v2 SET ready_at=? WHERE route=? AND connection_id=? AND marker=? AND (ready_at IS NULL OR ready_at<=?)').bind(now,r.route,r.connection_id,r.connection_key_marker_sha256,now).run();
 }
 export const openRouterReady=(ready,p)=>{const r=ready.get(p.route);return !!r&&r.connection_id===p.connection_id&&r.marker===p.connection_key_marker_sha256;};
 
