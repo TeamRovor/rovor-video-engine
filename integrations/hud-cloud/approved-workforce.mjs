@@ -9,7 +9,7 @@ import {attemptCount,backgroundEvents,HOSTED_PROVIDER_LIMITED,HOSTED_BACKGROUND_
 import {objectiveAdmissionSql,objectiveDispatchSql,objectiveWorkStatus} from './objective-work.mjs';
 import {websiteQualityScopeSql,websiteQualityIndependentSql} from './website-copy-quality.mjs';
 import {CLIENT_OPERATIONS_JOB_IDS} from './client-operations-next.mjs';
-import {nativePythonAdmissionSql,pythonExecutionIdleSql,BUSINESS_LANDING_JOB,nativeStaticJobSql,nativeBazaarJobSql,nativeStaticAlternativeRouteSql} from './native-python-tools.mjs';
+import {nativePythonAdmissionSql,pythonExecutionIdleSql,BUSINESS_LANDING_JOB,nativeStaticJobSql,nativeBazaarJobSql,nativeStaticAlternativeRouteSql,campaignNativeJobSql} from './native-python-tools.mjs';
 import {nativeTerminalAdmissionSql} from './native-terminal-tools.mjs';
 import {walterVerdict,walterReviewFormat} from './walter-review-format.mjs';
 import {readHostedRuntime} from './hosted-runtime-evidence.mjs';
@@ -926,8 +926,8 @@ export async function selectPreflightJob(db,plan,now,checkFreshness,daily=MAX_DA
     AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('running','uncertain'))
     AND ${routeJSON!==null&&priorityDaily-daily===24?attemptCount(hostedPriorityJobSql('j.id')):`((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))`}<${budgetLimit}`;
  const routeFilter=` AND EXISTS(SELECT 1 FROM json_each(?) AS candidate_route
-    WHERE (NOT ${requiresNative} OR json_extract(candidate_route.value,'$.route')='groq/openai/gpt-oss-20b' OR (${nativeStaticJobSql('j')} AND ${nativeStaticAlternativeRouteSql("json_extract(candidate_route.value,'$.route')",nativeBazaarJobSql("j"))}))
-    AND ((json_extract(candidate_route.value,'$.provider')<>'${CLOD_PROVIDER}' AND json_extract(candidate_route.value,'$.route')<>'${OPENROUTER_GLM_ROUTE}') OR ${clodPublicJobSql('j.id')})
+    WHERE (NOT ${requiresNative} OR json_extract(candidate_route.value,'$.route')='groq/openai/gpt-oss-20b' OR (${nativeStaticJobSql('j')} AND ${nativeStaticAlternativeRouteSql("json_extract(candidate_route.value,'$.route')",nativeBazaarJobSql("j"),campaignNativeJobSql("j"))}))
+    AND ((json_extract(candidate_route.value,'$.provider')<>'${CLOD_PROVIDER}' AND json_extract(candidate_route.value,'$.route')<>'${OPENROUTER_GLM_ROUTE}') OR ${clodPublicJobSql('j.id')} OR ${campaignNativeJobSql('j')})
     AND ${websiteQualityIndependentSql('j.id',"json_extract(candidate_route.value,'$.provider')")}
     AND ${supervisorIndependentSql('j.id',"json_extract(candidate_route.value,'$.provider')")}
     AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_rejections r

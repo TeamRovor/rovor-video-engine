@@ -1,3 +1,7 @@
+import {CLOD_ROUTE,CLOD_PROVIDER,CLOD_MODEL} from '../integrations/hud-cloud/hosted-clod-free.mjs';
+import {OPENROUTER_GLM_ROUTE,OPENROUTER_GLM_MODEL,GROQ_EXTRA_ROUTES} from '../integrations/hud-cloud/hosted-bootstrap.mjs';
+import {CF_EXTRA_ROUTES} from '../integrations/hud-cloud/hosted-cloudflare-proof.mjs';
+import {GEMINI_EXTRA_ROUTES} from '../integrations/hud-cloud/hosted-gemini-free.mjs';
 import {advanceWebsiteQuality,WEBSITE_QUALITY_REVIEW_IDS} from '../integrations/hud-cloud/website-copy-quality.mjs';
 import {chooseHostedTaskRoute} from '../integrations/hud-cloud/hosted-workforce.mjs';
 import {queueSocialContentCopy} from '../integrations/hud-cloud/business-research-next.mjs';
@@ -7,7 +11,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
-import {nativePythonPrompt,parseNativePythonPrompt,artifactDownloadName,nativePythonReceipt,nativePythonReceiptProblem,nativePythonTextReceiptProblem,NATIVE_PYTHON_FORMAT,PYTHON_IMAGE,PYTHON_SANDBOX_FORMAT,prepareNativePythonRequest,repairRejectedCsvSource,repairRejectedArtifactSource,BUSINESS_LANDING_ID,BUSINESS_LANDING_JOB} from '../integrations/hud-cloud/native-python-tools.mjs';
+import {nativePythonPrompt,parseNativePythonPrompt,artifactDownloadName,nativePythonReceipt,nativePythonReceiptProblem,nativePythonTextReceiptProblem,NATIVE_PYTHON_FORMAT,PYTHON_IMAGE,PYTHON_SANDBOX_FORMAT,prepareNativePythonRequest,nativePythonRouteAllowed,nativePythonReceiptRouteAllowed,nativePythonRouteSql,repairRejectedCsvSource,repairRejectedArtifactSource,BUSINESS_LANDING_ID,BUSINESS_LANDING_JOB} from '../integrations/hud-cloud/native-python-tools.mjs';
 import {queueNativePython,claimNativePython,finishNativePython,pythonDemand,readNativePython,nativePythonFile,projectPythonFiles,queueBusinessLandingDraft} from '../integrations/hud-cloud/native-python.mjs';
 import {finishHosted} from '../integrations/hud-cloud/hosted-workforce.mjs';
 import {selectPreflightJob,hostedPriorityJob} from '../integrations/hud-cloud/approved-workforce.mjs';
@@ -22,6 +26,23 @@ const code="import csv, io\nb=io.StringIO()\nw=csv.writer(b)\nw.writerow(['day',
 const files=Buffer.from('day,task\r\n1,Plan\r\n2,Plan\r\n'),route={route:'groq/openai/gpt-oss-20b',provider:'groq',actual_model:'openai/gpt-oss-20b',connection_id:'test'};
 const native=(source=code,kind='csv')=>({choices:[{finish_reason:'tool_calls',message:{role:'assistant',content:null,tool_calls:[{id:'call_python',type:'function',function:{name:'run_python_artifact',arguments:JSON.stringify({artifact_type:kind,code:source})}}]}}],model:route.actual_model,usage:{prompt_tokens:7,completion_tokens:10}});
 const hdr=new Headers({'X-OmniRoute-Provider':'groq','X-OmniRoute-Model':route.actual_model,'X-OmniRoute-Tokens-In':'7','X-OmniRoute-Tokens-Out':'10','X-OmniRoute-Response-Cost':'0.0000000000','X-OmniRoute-Cache':'MISS','X-OmniRoute-Request-Id':'req-python'});
+test('expanded exact models can produce structured public campaign files, not arbitrary tools or private inputs',()=>{
+ const job={id:'gc-native-python-6f41e9c4a503826e0b2a8d9c02000104',prompt:nativePythonPrompt('html','Walter: create a distinct HTML companion for ROVOR campaign coverage. Deliverable: landing page copy. Public ROVOR branding for small businesses.')};
+ const output=JSON.stringify({headline:'Make your brand easier to recognize',sections:['Start with the actual business identity and clarify which customer problem the service addresses.','Use consistent visual and written signals across the existing business materials.','Confirm the service scope and the audience before preparing any new creative work.','Invite the customer to share existing materials and select a realistic first priority.'],next_action:'Prepare your current brand assets and request a discovery conversation.'});
+ const routes=[CLOD_ROUTE,OPENROUTER_GLM_ROUTE,...CF_EXTRA_ROUTES,...GROQ_EXTRA_ROUTES,...GEMINI_EXTRA_ROUTES].map(route=>({route,provider:route.split('/')[0],actual_model:route.split('/').slice(1).join('/')}));
+ const sql=new DatabaseSync(':memory:');const gate=sql.prepare('WITH j(id,prompt) AS (VALUES(?,?)),u(provider,requested_model,actual_model) AS (VALUES(?,?,?)) SELECT 1 FROM j,u WHERE '+nativePythonRouteSql('j','u'));
+ for(const r of routes){
+  const prepared=prepareNativePythonRequest(job,r);assert.equal(prepared?.mode.kind,'native_python_text');assert.equal(prepared?.request.tools,undefined);
+  assert.equal(nativePythonRouteAllowed({...job,id:'gc-native-python-'+'f'.repeat(32),prompt:nativePythonPrompt('csv','Create a private owner spreadsheet.')},r),false);
+  const h=new Headers({'X-OmniRoute-Provider':r.provider,'X-OmniRoute-Model':r.actual_model,'X-OmniRoute-Tokens-In':'70','X-OmniRoute-Tokens-Out':'100','X-OmniRoute-Response-Cost':'0.0000000000','X-OmniRoute-Request-Id':'campaign-proof'});
+  const result=completionReceipt({model:r.actual_model,usage:{prompt_tokens:70,completion_tokens:100},choices:[{finish_reason:'stop',message:{content:output}}]},h,r,prepared.mode);
+  assert.equal(result.state,'complete',r.route);assert.equal(nativePythonReceiptRouteAllowed(job.prompt,JSON.parse(result.output),r.provider,r.route,r.actual_model,'campaign-proof'),true);
+  assert.ok(gate.get(job.id,job.prompt,r.provider,r.route,r.actual_model));
+  assert.equal(gate.get(job.id,job.prompt,r.provider,r.route,'paid-model'),undefined);
+ }
+ for(const r of routes.slice(0,2))assert.equal(nativePythonRouteAllowed({...job,id:'gc-native-python-'+'f'.repeat(32)},r),false);
+ sql.close();
+});
 function fixture(){
  const db=new DatabaseSync(':memory:');db.exec(readFileSync(new URL('../integrations/hud-cloud/schema.sql',import.meta.url),'utf8'));
  db.prepare('UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1').run();

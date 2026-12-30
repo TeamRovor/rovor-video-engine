@@ -1,6 +1,9 @@
+import {CLOD_ROUTE,CLOD_MODEL,CLOD_PROVIDER} from './hosted-clod-free.mjs';
+import {OPENROUTER_GLM_ROUTE,OPENROUTER_GLM_MODEL,GROQ_EXTRA_ROUTES} from './hosted-bootstrap.mjs';
+import {GEMINI_EXTRA_ROUTES,GEMINI_ROUTE} from './hosted-gemini-free.mjs';
 import {BAZAAR_PROVIDER,BAZAAR_ROUTE,BAZAAR_MODEL} from './hosted-bazaarlink-proof.mjs';
 import {publicServiceLabel,renderPublicServiceContent,reflowPublicServiceHtml,SERVICE_FIT_LABEL} from './service-page-renderer.mjs';
-import {CF_ROUTE,CF_MODEL} from './hosted-cloudflare-proof.mjs';
+import {CF_ROUTE,CF_MODEL,CF_EXTRA_ROUTES} from './hosted-cloudflare-proof.mjs';
 import {campaignKind,campaignClientBrief,campaignInstruction,renderCampaignResource} from './service-campaign-renderer.mjs';
 import {serviceCardSpec,serviceCardInstruction,renderServiceCard,renderServiceCardRecovery} from './service-card-renderer.mjs';
 // This module is identical in the VPS worker and private Cloudflare controller.
@@ -201,8 +204,14 @@ const exactCloudflare=(provider,route,model)=>provider==='cloudflare-ai'&&route=
 export const STATIC_OPENROUTER_ROUTE='openrouter/google/gemma-4-31b-it:free';
 const STATIC_OPENROUTER_MODEL='google/gemma-4-31b-it:free';
 const exactOpenRouter=(provider,route,model)=>provider==='openrouter'&&route===STATIC_OPENROUTER_ROUTE&&model===STATIC_OPENROUTER_MODEL;
-const exactStaticAlternative=(provider,route,model)=>exactCloudflare(provider,route,model)||exactOpenRouter(provider,route,model);
-export const nativeStaticAlternativeRouteSql=(route,campaign='0')=>`(${route} IN ('${CF_ROUTE}','${STATIC_OPENROUTER_ROUTE}') OR (${campaign} AND ${route}='${BAZAAR_ROUTE}'))`;
+// Only literal, validated public static artifacts may use these exact sibling
+// models. Native tool execution, private uploads and owner chat are unchanged.
+const STATIC_SIBLINGS=[...CF_EXTRA_ROUTES,...GROQ_EXTRA_ROUTES,GEMINI_ROUTE,...GEMINI_EXTRA_ROUTES];
+const exactSibling=(provider,route,model)=>STATIC_SIBLINGS.includes(route)&&route===provider+'/'+model;
+const exactPublicCampaign=(provider,route,model)=>provider===CLOD_PROVIDER&&route===CLOD_ROUTE&&model===CLOD_MODEL||provider==='openrouter'&&route===OPENROUTER_GLM_ROUTE&&model===OPENROUTER_GLM_MODEL;
+const exactStaticAlternative=(provider,route,model)=>exactCloudflare(provider,route,model)||exactOpenRouter(provider,route,model)||exactSibling(provider,route,model);
+const staticAlternatives=[CF_ROUTE,STATIC_OPENROUTER_ROUTE,...STATIC_SIBLINGS].map(r=>"'"+r+"'").join(',');
+export const nativeStaticAlternativeRouteSql=(route,campaign='0',publicCampaign='0')=>`(${route} IN (${staticAlternatives}) OR (${campaign} AND ${route}='${BAZAAR_ROUTE}') OR (${publicCampaign} AND ${route} IN ('${CLOD_ROUTE}','${OPENROUTER_GLM_ROUTE}')))`;
 export const nativeStaticJobSql=j=>`(${roleWorksheetNativeJobSql(j)} OR (${j}.id LIKE 'gc-native-python-%' AND json_extract(CASE WHEN json_valid(${j}.prompt) THEN ${j}.prompt ELSE '{}' END,'$.format')='${NATIVE_PYTHON_FORMAT}'
  AND ((json_extract(CASE WHEN json_valid(${j}.prompt) THEN ${j}.prompt ELSE '{}' END,'$.artifact_type')='html' AND json_extract(CASE WHEN json_valid(${j}.prompt) THEN ${j}.prompt ELSE '{}' END,'$.brief') LIKE 'Walter: create a distinct HTML companion for %')
  OR (json_extract(CASE WHEN json_valid(${j}.prompt) THEN ${j}.prompt ELSE '{}' END,'$.artifact_type')='svg' AND json_extract(CASE WHEN json_valid(${j}.prompt) THEN ${j}.prompt ELSE '{}' END,'$.brief') LIKE 'Walter: create a distinct SVG companion for %'))))`;
@@ -210,18 +219,19 @@ export const nativeStaticJobSql=j=>`(${roleWorksheetNativeJobSql(j)} OR (${j}.id
 // exact automatic public agency campaign identities, not private chats,
 // general Python, private source or arbitrary owner-created artifacts.
 const exactBazaar=(provider,route,model)=>provider===BAZAAR_PROVIDER&&route===BAZAAR_ROUTE&&model===BAZAAR_MODEL;
-export const isCampaignNativePythonJob=job=>/^gc-native-python-6f41e9c4a503826e0b2a8d9c0[23]0[0-3]0[0-5]0[0-7]$/.test(job?.id||'')&&!!campaignKind(parseNativePythonPrompt(job.prompt)?.brief);
+export const isPublicCampaignNativeJobId=id=>/^gc-native-python-6f41e9c4a503826e0b2a8d9c0[23]0[0-3]0[0-5]0[0-7]$/.test(id||'');
+export const isCampaignNativePythonJob=job=>isPublicCampaignNativeJobId(job?.id)&&!!campaignKind(parseNativePythonPrompt(job.prompt)?.brief);
 export const campaignNativeJobSql=j=>`(${j}.id GLOB 'gc-native-python-6f41e9c4a503826e0b2a8d9c0[23]0[0-3]0[0-5]0[0-7]' AND json_extract(CASE WHEN json_valid(${j}.prompt) THEN ${j}.prompt ELSE '{}' END,'$.brief') LIKE 'Walter: create a distinct HTML companion for ROVOR campaign coverage. %')`;
 export const isBazaarNativePythonJob=job=>isCampaignNativePythonJob(job)||isRoleWorksheetNativeJob(job);
 export const nativeBazaarJobSql=j=>`(${campaignNativeJobSql(j)} OR ${roleWorksheetNativeJobSql(j)})`;
-export const nativePythonRouteAllowed=(job,route)=>isBazaarNativePythonJob(job)&&exactBazaar(route?.provider,route?.route,route?.actual_model)||exactGroq(route?.provider,route?.route,route?.actual_model)||isStaticNativePythonJob(job)&&exactStaticAlternative(route?.provider,route?.route,route?.actual_model);
-export const nativePythonRouteSql=(j,u)=>`((${u}.provider='groq' AND ${u}.requested_model='groq/openai/gpt-oss-20b' AND ${u}.actual_model='openai/gpt-oss-20b') OR (${nativeStaticJobSql(j)} AND ((${u}.provider='cloudflare-ai' AND ${u}.requested_model='${CF_ROUTE}' AND ${u}.actual_model='${CF_MODEL}') OR (${u}.provider='openrouter' AND ${u}.requested_model='${STATIC_OPENROUTER_ROUTE}' AND ${u}.actual_model='${STATIC_OPENROUTER_MODEL}') OR (${nativeBazaarJobSql(j)} AND ${u}.provider='${BAZAAR_PROVIDER}' AND ${u}.requested_model='${BAZAAR_ROUTE}' AND ${u}.actual_model='${BAZAAR_MODEL}'))))`;
+export const nativePythonRouteAllowed=(job,route)=>isCampaignNativePythonJob(job)&&exactPublicCampaign(route?.provider,route?.route,route?.actual_model)||isBazaarNativePythonJob(job)&&exactBazaar(route?.provider,route?.route,route?.actual_model)||exactGroq(route?.provider,route?.route,route?.actual_model)||isStaticNativePythonJob(job)&&exactStaticAlternative(route?.provider,route?.route,route?.actual_model);
+export const nativePythonRouteSql=(j,u)=>`((${u}.provider='groq' AND ${u}.requested_model='groq/openai/gpt-oss-20b' AND ${u}.actual_model='openai/gpt-oss-20b') OR (${nativeStaticJobSql(j)} AND ${u}.requested_model=${u}.provider||'/'||${u}.actual_model AND ${nativeStaticAlternativeRouteSql(u+'.requested_model',nativeBazaarJobSql(j),campaignNativeJobSql(j))}))`;
 export function nativePythonReceiptRouteAllowed(prompt,call,provider,route,model,requestId){
  if(exactGroq(provider,route,model))return call?.format!==NATIVE_PYTHON_CSV_CELLS_FORMAT||
   csvCellsBrief(parseNativePythonPrompt(prompt))&&call.id===requestId&&call.arguments?.artifact_type==='csv'&&validCsvCellsCode(call.arguments.code);
  const p=parseNativePythonPrompt(prompt);
  if(roleWorksheetBrief(p))return (exactStaticAlternative(provider,route,model)||exactBazaar(provider,route,model))&&call?.format===NATIVE_PYTHON_CSV_CELLS_FORMAT&&call.id===requestId&&call.arguments?.artifact_type==='csv'&&validCsvCellsCode(call.arguments.code);
- if(!staticCompanion(p)||!(exactStaticAlternative(provider,route,model)||campaignKind(p.brief)&&exactBazaar(provider,route,model))||call?.format!==NATIVE_PYTHON_TEXT_FORMAT||call.id!==requestId||call.arguments?.artifact_type!==p.artifact_type)return false;
+ if(!staticCompanion(p)||!(exactStaticAlternative(provider,route,model)||campaignKind(p.brief)&&(exactBazaar(provider,route,model)||exactPublicCampaign(provider,route,model)))||call?.format!==NATIVE_PYTHON_TEXT_FORMAT||call.id!==requestId||call.arguments?.artifact_type!==p.artifact_type)return false;
  const m=/^print\(([\s\S]+), end=""\)$/.exec(call.arguments.code||'');if(!m)return false;
  try{const content=JSON.parse(m[1]);if(typeof content!=='string')return false;
   return JSON.stringify(nativePythonTextReceipt({choices:[{finish_reason:'stop',message:{role:'assistant',content}}]},p.artifact_type,requestId))===JSON.stringify(call);

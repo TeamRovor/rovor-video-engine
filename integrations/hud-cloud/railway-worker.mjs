@@ -3,7 +3,7 @@ import {CLOD_PROVIDER,CLOD_ROUTE,clodBoundConnection,clodPublicJob,clodRequestAl
 import {MEDIA_FORMAT,MEDIA_IMAGE,GRAPHICS_FORMAT,GRAPHICS_IMAGE,GRAPHICS_RECIPE,BRAND_SHA} from './native-media.mjs';
 import {VOICE_FORMAT,VOICE_NAMES} from './native-voice.mjs';
 import {VISION_ROUTE,parseVisionAttachment,visionPart} from './hosted-chat-vision.mjs';
-import {NATIVE_PYTHON_FORMAT,NATIVE_PYTHON_JOB,PYTHON_SANDBOX_FORMAT,PYTHON_IMAGE,PYTHON_KINDS,prepareNativePythonRequest,nativePythonReceipt,nativePythonReceiptProblem,nativePythonTextReceipt,nativePythonTextReceiptProblem,nativePythonCsvCellsReceipt,nativePythonCsvCellsValidation} from './native-python-tools.mjs';
+import {NATIVE_PYTHON_FORMAT,NATIVE_PYTHON_JOB,PYTHON_SANDBOX_FORMAT,PYTHON_IMAGE,PYTHON_KINDS,prepareNativePythonRequest,nativePythonReceipt,nativePythonReceiptProblem,nativePythonTextReceipt,nativePythonTextReceiptProblem,nativePythonCsvCellsReceipt,nativePythonCsvCellsValidation,isCampaignNativePythonJob} from './native-python-tools.mjs';
 import {sandboxRPC,sandboxCapabilities} from './python-sandbox-client.mjs';
 import {NATIVE_TERMINAL_FORMAT,NATIVE_TERMINAL_JOB,prepareNativeTerminalRequest,nativeTerminalReceipt} from './native-terminal-tools.mjs';
 import {DIRECT_NATIVE_FORMAT,DIRECT_NATIVE_JOB,prepareNativeDirectRequest,nativeDirectReceiptEnvelope} from './native-direct-source.mjs';
@@ -831,8 +831,9 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
    }else safeLog('admission_unavailable');}
  }
  async function execute(route,request,timeout=75000,mode=null,interactive=false,visionKey=null){
-  if(route.route===OPENROUTER_GLM_ROUTE&&(interactive||mode!==null||request.tools||request.tool_choice||!request.messages?.every(m=>typeof m.content==='string')))return failure('invalid_request');
-  if(route.route===CLOD_ROUTE){if(!clodRequestAllowed(request,mode,interactive))return failure('invalid_request');request=clodRequest(request);}
+  const compactPublicCampaign=mode?.kind==='native_python_text'&&mode.artifact_type==='html'&&['landing','discovery','handoff','edit','rig','scene','website','quality'].includes(mode.service_content);
+  if(route.route===OPENROUTER_GLM_ROUTE&&(interactive||mode!==null&&!compactPublicCampaign||request.tools||request.tool_choice||!request.messages?.every(m=>typeof m.content==='string')))return failure('invalid_request');
+  if(route.route===CLOD_ROUTE){if(!clodRequestAllowed(request,compactPublicCampaign?null:mode,interactive))return failure('invalid_request');request=clodRequest(request);}
   let r,phase='request_or_headers';const requestStarted=clock(),monotonicStarted=performance.now();
   try{
    if(mode?.kind==='vision'&&!visionKey)return failure('model_not_available');
@@ -930,7 +931,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
    // No provider request if the result reserve cannot be preserved.
    if(budget<1000)safeLog('employee_lease_budget_exhausted');
    let answer;
-   if(budget>=1000&&prepared&&(r.route!==KILO_ROUTE||kiloPublicJob(j.id)&&prepared.mode===null)&&(r.route!==REQUESTY_ROUTE||requestyPublicJob(j.id)&&prepared.mode===null)&&(r.route!==CLOD_ROUTE&&r.route!==OPENROUTER_GLM_ROUTE||clodPublicJob(j.id)&&prepared.mode===null)){
+   if(budget>=1000&&prepared&&(r.route!==KILO_ROUTE||kiloPublicJob(j.id)&&prepared.mode===null)&&(r.route!==REQUESTY_ROUTE||requestyPublicJob(j.id)&&prepared.mode===null)&&(r.route!==CLOD_ROUTE&&r.route!==OPENROUTER_GLM_ROUTE||(clodPublicJob(j.id)&&prepared.mode===null||isCampaignNativePythonJob(j)&&prepared.mode?.kind==='native_python_text'&&prepared.mode.artifact_type==='html'))){
     activeEmployee=r;
     try{answer=await execute(r,prepared.request,budget,prepared.mode);}
     finally{activeEmployee=null;}
