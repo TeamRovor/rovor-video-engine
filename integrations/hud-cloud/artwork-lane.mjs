@@ -1,5 +1,5 @@
 // Existing private Worker, D1 library and canonical STOP. No alternate worker,
-// credential, gateway, fallback, external publication or user data uploads.
+// credential, gateway, fallback or external publication. Public references require explicit consent.
 // Official CF API: https://developers.cloudflare.com/changelog/post/2026-01-15-flux-2-klein-4b-workers-ai/
 // Vision: https://developers.cloudflare.com/workers-ai/models/moondream3.1-9B-A2B/
 // Entitlement: https://developers.cloudflare.com/workers-ai/platform/pricing/
@@ -7,6 +7,7 @@
 // Free-plan hard cap is independently enforced by Cloudflare; this lane
 // conservatively reserves at most 2,000 neurons/day and leaves text priority.
 import {conceptImageHeader,privateConceptRecord} from './concept-image.mjs';
+import {verifyVisionAttachment} from './hosted-chat-vision.mjs';
 import {BRAND_REFERENCE_BASE64,BRAND_REFERENCE_SHA256,BRAND_SOURCE_BLOB} from './artwork-brand-reference.mjs';
 import {ART_REVIEWER_DECISION,decisionArtworkInput,parseDecisionArtworkReview} from './artwork-decision-review.mjs';
 export {ART_REVIEWER_DECISION};
@@ -17,7 +18,7 @@ export const ART_REVIEWER='@cf/moondream/moondream3.1-9B-A2B';
 // https://developers.cloudflare.com/changelog/post/2026-07-28-models-require-workers-paid/
 export const ART_REVIEWER_ALT='@cf/google/gemma-4-26b-a4b-it';
 export const ART_MAX_BYTES=512000;
-const DAY=86400000,SLOT=3*3600000,FRESH=90000,HOLD=60000,ART_CAP=2000,GEN=130,REVIEW=120;
+const DAY=86400000,SLOT=3*3600000,FRESH=90000,HOLD=60000,ART_CAP=2000,GEN=130,GEN_REFERENCE=162,REVIEW=120;
 const MANUAL_TTL=15*60000;
 const MANUAL_ASPECT=Object.freeze({square:[448,448],landscape:[512,384],portrait:[384,512]});
 const manualDueSql=`state='waiting' AND created_at<=? AND expires_at>? AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series z WHERE z.id=1 AND z.active=1 AND z.approved_at=hud_artwork_manual_requests.series_approved_at)`;
@@ -146,9 +147,10 @@ const allowedEnv=env=>env?.ROVOR_ARTWORK_ENABLED==='1'&&HASH.test(env.ROVOR_ARTW
 const dayOf=now=>Math.floor(now/DAY);
 const dayStart=d=>d*DAY;
 const dayBudgetSql=`COALESCE((SELECT SUM(generation_reserved) FROM hud_artwork_runs WHERE utc_day=?),0)
+ + COALESCE((SELECT SUM(r.extra_reserved) FROM hud_artwork_manual_references r JOIN hud_artwork_runs a ON a.concept_id=r.id WHERE a.utc_day=?),0)
  + COALESCE((SELECT SUM(review_reserved) FROM hud_artwork_runs a WHERE review_started_at>=? AND review_started_at<? AND NOT EXISTS(SELECT 1 FROM hud_artwork_review_attempts r WHERE r.concept_id=a.concept_id)),0)
  + COALESCE((SELECT SUM(reserved) FROM hud_artwork_review_attempts WHERE started_at>=? AND started_at<?),0)`;
-const budgetArgs=day=>[day,dayStart(day),dayStart(day+1),dayStart(day),dayStart(day+1)];
+const budgetArgs=day=>[day,day,dayStart(day),dayStart(day+1),dayStart(day),dayStart(day+1)];
 const activeClaimsSql=`NOT EXISTS(SELECT 1 FROM hud_artwork_runs a JOIN hud_concept_images i ON i.id=a.concept_id
  WHERE (i.state='running' AND i.started_at>?) OR (a.review_state='running' AND a.review_started_at>?))`;
 const claimFresh=120000;
@@ -276,7 +278,13 @@ export function scheduledArtworkPrompt(slot,category=null){
 async function generate(env,account,now,clock,manual=null){
  const db=env.DB,day=dayOf(now),slot=manual?-now:Math.floor(now/SLOT),id=manual?.id??crypto.randomUUID();
  const dimensions=manual&&MANUAL_ASPECT[manual.aspect],recipe=manual?{key:'manual-'+manual.aspect,aspect:manual.aspect,w:dimensions?.[0],h:dimensions?.[1],prompt:manual.prompt}:recipes[slot%recipes.length];
- const feedback=manual?null:await feedbackForNextArt(db,now),prompt=manual?brandedPrompt(recipe,null):scheduledArtworkPrompt(slot,feedback?.category??null);
+ const input=manual?await db.prepare('SELECT sha256,width,height,bytes,content FROM hud_artwork_manual_references WHERE id=?').bind(id).first():null;
+ const inputBytes=input?.content?new Uint8Array(input.content):null;
+ if(input&&(!inputBytes||inputBytes.length!==input.bytes||input.bytes>21504||!HASH.test(input.sha256)||await digest(inputBytes)!==input.sha256))return ret('reference_invalid');
+ const inputHeader=inputBytes&&artworkImageHeader(inputBytes);
+ if(input&&(!inputHeader||inputHeader.mime!=='image/jpeg'||inputHeader.width!==input.width||inputHeader.height!==input.height||input.width>=512||input.height>=512))return ret('reference_invalid');
+ const reserved=input?GEN_REFERENCE:GEN;
+ const feedback=manual?null:await feedbackForNextArt(db,now),prompt=input?brandedPrompt({...recipe,prompt:'Edit input image 1 as requested; create a distinct original ROVOR design. '+recipe.prompt},null):manual?brandedPrompt(recipe,null):scheduledArtworkPrompt(slot,feedback?.category??null);
  if(manual&&(!dimensions||!UUID.test(id)||typeof manual.prompt!=='string'))return ret('recipe_invalid');
  if(!prompt||prompt.length>480)return ret('recipe_invalid');
  const reference=fromBase64(BRAND_REFERENCE_BASE64);
@@ -292,11 +300,12 @@ async function generate(env,account,now,clock,manual=null){
  AND (SELECT COUNT(*) FROM hud_concept_images WHERE started_at>=?)<12
  AND (SELECT COUNT(*) FROM hud_concept_images WHERE state='saved')<100
  AND (${dayBudgetSql})+?<=?`)
- .bind(id,prompt,recipe.aspect,now,now+HOLD,...proofArgs(account,now),now-claimFresh,now-claimFresh,slot,manual?1:0,id,now,now,now,now-claimFresh,now-DAY,...budgetArgs(day),GEN,ART_CAP);
+ .bind(id,prompt,recipe.aspect,now,now+HOLD,...proofArgs(account,now),now-claimFresh,now-claimFresh,slot,manual?1:0,id,now,now,now,now-claimFresh,now-DAY,...budgetArgs(day),reserved,ART_CAP);
  const b=db.prepare(`INSERT INTO hud_artwork_runs(concept_id,slot,utc_day,recipe,source_blob,reference_sha256,generator,generation_reserved,review_model)
  SELECT ?,?,?,?,?,?,?,?,? WHERE changes()=1`).bind(id,slot,day,recipe.key,BRAND_SOURCE_BLOB,BRAND_REFERENCE_SHA256,ART_GENERATOR,GEN,env.ROVOR_ARTWORK_DECISION_REVIEW==='0'?ART_REVIEWER:ART_REVIEWER_DECISION);
  const claims=[a,b];
  if(manual)claims.push(db.prepare("UPDATE hud_artwork_manual_requests SET state='claimed' WHERE id=? AND state='waiting' AND changes()=1").bind(id));
+ if(input)claims.push(db.prepare('UPDATE hud_artwork_manual_references SET content=NULL,extra_reserved=32 WHERE id=? AND sha256=? AND content IS NOT NULL AND extra_reserved=0 AND changes()=1').bind(id,input.sha256));
  if(feedback)claims.push(db.prepare(`INSERT INTO hud_artwork_feedback(concept_id,prior_concept_id,prior_review_sha256,category,recorded_at)
   SELECT ?,?,?,?,? WHERE changes()=1 AND EXISTS(SELECT 1 FROM hud_artwork_runs WHERE concept_id=? AND review_sha256=? AND review_state='rejected')`)
   .bind(id,feedback.concept_id,feedback.review_sha256,feedback.category,now,feedback.concept_id,feedback.review_sha256));
@@ -306,6 +315,7 @@ async function generate(env,account,now,clock,manual=null){
  try{
   const form=new FormData();form.append('prompt',prompt);form.append('width',String(recipe.w));form.append('height',String(recipe.h));
   form.append('seed',String(Math.abs(slot)%2147483647));form.append('input_image_0',new Blob([reference],{type:'image/png'}),'rovor-mark.png');
+  if(inputBytes)form.append('input_image_1',new Blob([inputBytes],{type:'image/jpeg'}),'public-reference.jpg');
   const encoded=new Response(form);
   if(await gate(db,account,clock())){
    started=true;
@@ -455,6 +465,8 @@ export async function artworkTick(env,now=Date.now(),clock=Date.now){
  if(!allowedEnv(env)||!Number.isSafeInteger(now)||now<1)return ret('artwork_disabled_or_account_unbound');
  const account=env.ROVOR_ARTWORK_ACCOUNT_SHA256;
  try{
+  await env.DB.prepare(`UPDATE hud_artwork_manual_references SET content=NULL WHERE content IS NOT NULL AND EXISTS(
+   SELECT 1 FROM hud_artwork_manual_requests m WHERE m.id=hud_artwork_manual_references.id AND (m.expires_at<=? OR m.state<>'waiting'))`).bind(now).run();
   const recovered=await recoverArtworkReview(env,now);if(recovered)return recovered;
   if(!await gate(env.DB,account,now))return ret('artwork_entitlement_or_stop_hold');
   await backfillArtworkReviewAttempts(env.DB);
@@ -477,15 +489,19 @@ export async function manualArtworkStatus(env,id,now=Date.now()){
  }catch{return {status:503,body:{error:'artwork_request_unavailable'}};}
 }
 export async function queueManualArtwork(env,b,now=Date.now(),clock=Date.now,waitForProof=null){
- if(!b||Array.isArray(b)||Object.keys(b).sort().join(',')!=='aspect,confirm_public_prompt,id,prompt'||
-  !UUID.test(b.id||'')||!Object.hasOwn(MANUAL_ASPECT,b.aspect)||b.confirm_public_prompt!=='cloudflare_free_brand_artwork_v1'||!manualPromptOk(b.prompt))
+ const conditioned=b?.reference!==undefined,keys=conditioned?'aspect,confirm_public_prompt,id,prompt,reference':'aspect,confirm_public_prompt,id,prompt';
+ if(!b||Array.isArray(b)||Object.keys(b).sort().join(',')!==keys||
+  !UUID.test(b.id||'')||!Object.hasOwn(MANUAL_ASPECT,b.aspect)||b.confirm_public_prompt!==(conditioned?'cloudflare_free_public_reference_v1':'cloudflare_free_brand_artwork_v1')||!manualPromptOk(b.prompt)||conditioned&&b.prompt.length>210)
   return {status:400,body:{error:'invalid_or_sensitive_public_prompt'}};
+ const input=conditioned?await verifyVisionAttachment(b.reference):null;
+ if(conditioned&&(!input||input.bytes>21504||input.width>=512||input.height>=512||input.width<32||input.height<32))return {status:400,body:{error:'invalid_public_reference'}};
+ const reserved=input?GEN_REFERENCE:GEN;
  if(!allowedEnv(env))return {status:503,body:{error:'artwork_unavailable'}};
  const db=env.DB,account=env.ROVOR_ARTWORK_ACCOUNT_SHA256,day=dayOf(now);
  try{
-  const existing=await db.prepare('SELECT id,prompt,aspect FROM hud_artwork_manual_requests WHERE id=?').bind(b.id).first();
-  if(existing)return existing.prompt===b.prompt&&existing.aspect===b.aspect?manualArtworkStatus(env,b.id,now):{status:409,body:{error:'request_id_conflict'}};
-  const row=await db.prepare(`INSERT OR IGNORE INTO hud_artwork_manual_requests(id,prompt,aspect,created_at,expires_at,series_approved_at,state)
+  const existing=await db.prepare('SELECT m.id,m.prompt,m.aspect,r.sha256 AS input_sha FROM hud_artwork_manual_requests m LEFT JOIN hud_artwork_manual_references r ON r.id=m.id WHERE m.id=?').bind(b.id).first();
+  if(existing)return existing.prompt===b.prompt&&existing.aspect===b.aspect&&(existing.input_sha??null)===(input?.sha256??null)?manualArtworkStatus(env,b.id,now):{status:409,body:{error:'request_id_conflict'}};
+  const request=db.prepare(`INSERT OR IGNORE INTO hud_artwork_manual_requests(id,prompt,aspect,created_at,expires_at,series_approved_at,state)
    SELECT ?,?,?,?,?,z.approved_at,'waiting' FROM hud_cloud_workforce_series z WHERE z.id=1 AND z.active=1 AND z.approved_at<=? AND z.expires_at>?
    AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1 AND NOT EXISTS(SELECT 1 FROM hud_hosted_provider_pauses WHERE provider='cloudflare-ai')
    AND EXISTS(SELECT 1 FROM hud_hosted_cf_bootstrap_route WHERE id=1 AND activated_at>0 AND key_id IS NOT NULL AND account_sha256=?)
@@ -493,8 +509,11 @@ export async function queueManualArtwork(env,b,now=Date.now(),clock=Date.now,wai
    AND NOT EXISTS(SELECT 1 FROM hud_artwork_manual_requests WHERE created_at>=?)
    AND (SELECT COUNT(*) FROM hud_concept_images WHERE started_at>=?)<12
    AND (SELECT COUNT(*) FROM hud_concept_images WHERE state='saved')<100
-   AND (${dayBudgetSql})+?<=?`).bind(b.id,b.prompt,b.aspect,now,now+MANUAL_TTL,now,now,account,now,now-HOLD,now-DAY,...budgetArgs(day),GEN,ART_CAP).run();
-  if(row.meta?.changes!==1)return {status:409,body:{error:'concept_hold_or_limit'}};
+   AND (${dayBudgetSql})+?<=?`).bind(b.id,b.prompt,b.aspect,now,now+MANUAL_TTL,now,now,account,now,now-HOLD,now-DAY,...budgetArgs(day),reserved,ART_CAP);
+  const statements=[request];if(input)statements.push(db.prepare('INSERT INTO hud_artwork_manual_references(id,sha256,width,height,bytes,content) SELECT ?,?,?,?,?,? WHERE changes()=1').bind(b.id,input.sha256,input.width,input.height,input.bytes,fromBase64(input.base64,21504)));
+  const rows=await db.batch(statements);
+  if(rows[0]?.meta?.changes!==1)return {status:409,body:{error:'concept_hold_or_limit'}};
+  if(input&&rows[1]?.meta?.changes!==1)return {status:503,body:{error:'reference_unconfirmed'}};
   // An expired proof never authorizes inference. Once the request is
   // durable, existing hosted demand wakes its proof refresher. Give one
   // normal interactive poll interval a chance before returning the waiting

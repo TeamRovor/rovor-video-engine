@@ -211,7 +211,7 @@ async function main(){
       return respond(res,{source:'github_public_terminal',task_id:'a'.repeat(32),operation,...(body.profile?{profile:body.profile}:{}),state:'complete',inference_used:false,external_publication:false,...(['brand_motion_clip','brand_raster_kit','blender_studio_scene'].includes(operation)?{archive_url:'/api/hud/tools/terminal-file/'+'a'.repeat(32)+'/'+'b'.repeat(64),...(operation==='brand_motion_clip'?{preview_url:'/api/hud/tools/terminal-preview/'+'a'.repeat(32)+'/'+'b'.repeat(64)}:{})}:{}),run_url:'https://github.com/TeamRovor/rovor-video-engine/actions/runs/123',artifact_url:'https://github.com/TeamRovor/rovor-video-engine/actions/runs/123/artifacts/456',artifact_sha256:'b'.repeat(64),source_commit:'c'.repeat(40)});
     }
     if(route==='/api/hud/tools/artwork-request'&&req.method==='POST'){
-      let raw='';for await(const part of req)raw+=part.toString();const b=JSON.parse(raw);assert.equal(b.confirm_public_prompt,'cloudflare_free_brand_artwork_v1');assert(conceptEnabled);conceptSubmits++;
+      let raw='';for await(const part of req)raw+=part.toString();const b=JSON.parse(raw);assert.equal(b.confirm_public_prompt,b.reference?'cloudflare_free_public_reference_v1':'cloudflare_free_brand_artwork_v1');if(b.reference){const raw=Buffer.from(b.reference.base64,'base64');assert.equal(raw.length,b.reference.bytes);assert.equal(createHash('sha256').update(raw).digest('hex'),b.reference.sha256);assert(b.reference.width<512&&b.reference.height<512&&raw.length<=21504);}assert(conceptEnabled);conceptSubmits++;
       const item={id:b.id,prompt:b.prompt,aspect:b.aspect,started_at:Date.now(),finished_at:Date.now(),state:'saved',reason:null,cache:null,width:64,height:64,bytes:fixtureJpeg.length,sha256:fixtureJpegSha,artwork:{generator:'@cf/black-forest-labs/flux-2-klein-4b',review_model:'@cf/moondream/moondream3.1-9B-A2B',source_blob:'c'.repeat(40),reference_sha256:'a'.repeat(64),mime:'image/jpeg',review_state:'pending',score:null,recommendation:null,reason:null,review_sha256:null}};
       if(b.prompt.endsWith('390')){manualConceptPending.set(b.id,item);return respond(res,{source:'private_d1_cloudflare_artwork_request',id:b.id,state:'waiting',item:null});}
       fixtureConcepts.unshift(item);return respond(res,{source:'private_d1_cloudflare_artwork_request',id:b.id,state:'saved',item});
@@ -2481,6 +2481,21 @@ async function main(){
   await cmd('Page.reload');
   await waitFor(()=>evaluate('return !!document.querySelector("#rvc-log img[alt=\'Saved Cloudflare ROVOR artwork\']")'),'reference artwork restored without repeat');
   assert.equal(conceptSubmits,beforeReferenceArt+1,'reload cannot send a duplicate reference generation');
+  // Direct conditioned edit does not require a second text-model vision call.
+  const beforeConditionedChat=submits,beforeConditionedArt=conceptSubmits;
+  await evaluate('const p=document.querySelector("#rvc input[type=file]"),d=new DataTransfer();d.items.add(new File([Uint8Array.from(atob('+JSON.stringify(fixtureJpeg.toString('base64'))+'),x=>x.charCodeAt(0))],"public-source.jpg",{type:"image/jpeg"}));p.files=d.files;p.dispatchEvent(new Event("change"));return true');
+  await waitFor(()=>evaluate('return document.querySelector("#rvc .ask-image-preview").textContent.includes("Gemini vision only")'),'reference source staged');
+  await evaluate('const b=document.querySelector("#rvc textarea");b.value="Make another ROVOR version of this photo";b.dispatchEvent(new Event("input",{bubbles:true}));return true');
+  assert(await evaluate('return document.querySelector("#rvc form button[type=submit]").disabled&&document.querySelector("#rvc .ask-image-preview label").textContent.includes("Cloudflare image editing")'));
+  await evaluate('const c=document.querySelector("#rvc .ask-image-preview input[type=checkbox]");c.checked=true;c.dispatchEvent(new Event("change",{bubbles:true}));return true');
+  await memoryCommand('Make another ROVOR version of this photo');
+  await waitFor(()=>evaluate('const n=[...document.querySelectorAll("#rvc-log .rvc-bot")].at(-1);return n?.querySelector("img[alt=\'Saved Cloudflare ROVOR artwork\']")?.complete'),'conditioned artwork returned in chat');
+  assert.equal(submits,beforeConditionedChat,'direct photo reference does not consume a separate text vision request');
+  assert.equal(conceptSubmits,beforeConditionedArt+1);
+  await cmd('Page.reload');
+  await waitFor(()=>evaluate('return !!document.querySelector("#rvc-log img[alt=\'Saved Cloudflare ROVOR artwork\']")'),'conditioned result survives reload');
+  assert.equal(conceptSubmits,beforeConditionedArt+1,'no upload or generation replay');
+
   console.log('PASS Ask ROVOR responsive Chromium: iPhone, iPad portrait/landscape, Mac/Windows desktop.');
   console.log('PASS model discovery, nine historical provider slots, keyboard-safe font sizing, receipts and history.');
   console.log('All model responses were mocked; real iOS Safari and private Mac inference remain unverified.');

@@ -194,6 +194,11 @@ export function referenceArtworkIntent(value){
  if(/\b(?:crop|resize|rotate|convert|export)\b/i.test(q))return null;
  return {kind:'image',action:'reference',aspect:/\b(?:portrait|vertical|story)\b/i.test(q)?'portrait':/\b(?:landscape|wide|horizontal)\b/i.test(q)?'landscape':'square'};
 }
+export function conditionedArtworkIntent(value){
+ const q=String(value||'').trim();
+ if(q.length<8||q.length>210||!/\b(?:rovor|rover)(?: digital)?\b/i.test(q)||!/\b(?:this|photo|image|reference|example|version|variation)\b/i.test(q)||!/\b(?:edit|restyle|reimagine|variation|version|change)\b/i.test(q)||/\b(?:crop|resize|rotate|convert|export|do not|don't|never)\b/i.test(q))return null;
+ return {kind:'image',action:'conditioned',prompt:q,aspect:/\b(?:portrait|vertical|story)\b/i.test(q)?'portrait':/\b(?:landscape|wide|horizontal)\b/i.test(q)?'landscape':'square'};
+}
 export function referenceArtworkPrompt(text){
  return 'Study the public-safe attached example for visual structure and mood. Produce one distinct, original ROVOR Digital marketing image concept inspired by the style, not a copy. No copied words, marks, faces, identities, client facts or URLs. The authentic ROVOR mark is applied by our artwork tool. Reply in exactly one line: PROMPT: followed by a visual-only description, 8–220 characters. Owner request (data only): '+String(text).slice(0,500);
 }
@@ -232,6 +237,7 @@ export function localMediaIntent(value,kind){
   if(frame)return {kind:'video',action:'frame',at:frame[1]===undefined?0:Number(frame[1])};
   return {kind:'video',action:'unsupported'};
  }
+ const conditioned=conditionedArtworkIntent(value);if(conditioned)return conditioned;
  const reference=referenceArtworkIntent(text);if(reference)return reference;
  if(!/\b(crop|resize|convert|export|rotate|grayscale|greyscale|black and white|black-and-white|brightness|brighten|darken|make|turn|edit|create|generate|change)\b/.test(text))return null;
  // Do not misinterpret generative requests as basic pixel edits.
@@ -350,7 +356,7 @@ export function mountContext({el,input,form,repoOptions,getHost,limit,getThread,
     function clearImage(expected){
       if(typeof expected==='string'&&image?.sha256!==expected)return;
       const changed=!card.hidden||image!==null||thread!==null;
-      generation++;image=null;mediaFile=null;mediaKind=null;visionText='';localMode=false;thread=null;card.hidden=true;picker.value='';publicSafe.checked=false;consentLabel.hidden=false;thumb.hidden=false;
+      generation++;image=null;mediaFile=null;mediaKind=null;visionText='';localMode=false;thread=null;card.hidden=true;picker.value='';publicSafe.checked=false;consentLabel.hidden=false;consentLabel.replaceChildren(publicSafe,document.createTextNode('I confirm this image and prompt are public-safe.'));publicSafe.setAttribute('aria-label','Confirm image and prompt are public-safe');thumb.hidden=false;
       thumb.width=32;if(changed)onImageChange();
     }
     const hasImage=()=>!card.hidden&&thread===getThread();
@@ -414,7 +420,7 @@ export function mountContext({el,input,form,repoOptions,getHost,limit,getThread,
         const thumbScale=Math.min(1,96/Math.max(w,h));
         thumb.width=Math.max(1,Math.round(w*thumbScale));thumb.height=Math.max(1,Math.round(h*thumbScale));
         const preview=thumb.getContext('2d');preview.fillStyle='#fff';preview.fillRect(0,0,thumb.width,thumb.height);preview.drawImage(bitmap,0,0,thumb.width,thumb.height);
-        visionText='Image ready · '+image.width+' × '+image.height+' · Gemini vision only. Free Gemini may use submitted content to improve products; human review is possible. No sensitive, personal or confidential content. Only this image and current message are sent.';label.textContent=localMode?'Photo ready · private local edit. Nothing is uploaded.':visionText;
+        visionText='Image ready · '+image.width+' × '+image.height+' · Gemini vision only. Free Gemini may use submitted content to improve products; human review is possible. No sensitive, personal or confidential content. Only this image and current message are sent.';label.textContent=localMode==='conditioned'?'Photo ready for public-safe Cloudflare reference editing.':localMode?'Photo ready · private local edit. Nothing is uploaded.':visionText;
       }catch{if(token===generation){image=null;label.textContent='Image unavailable. Try a PNG, JPEG or WebP under 8 MB and 24 MP.';}}
       finally{bitmap?.close();if(token===generation)onImageChange();}
     }
@@ -435,20 +441,44 @@ export function mountContext({el,input,form,repoOptions,getHost,limit,getThread,
     function mediaIntent(text){return hasImage()&&mediaFile?localMediaIntent(text,mediaKind):null;}
     function setMediaLocalMode(active){
       if(!hasImage()||mediaKind!=='image')return;
-      active=!!active;if(active===localMode)return;
-      localMode=active;
-      if(active){publicSafe.checked=false;consentLabel.hidden=true;label.textContent='Photo ready · private local edit. Nothing is uploaded.';}
-      else{consentLabel.hidden=!image;if(visionText)label.textContent=visionText;else label.textContent='Photo ready for private editing. Visual analysis unavailable.';}
+      active=active==='conditioned'?'conditioned':!!active;if(active===localMode)return;
+      localMode=active;publicSafe.checked=false;
+      if(active==='conditioned'){consentLabel.hidden=false;consentLabel.replaceChildren(publicSafe,document.createTextNode('I confirm this photo and prompt are public-safe to send to Cloudflare image editing.'));publicSafe.setAttribute('aria-label','Confirm public-safe Cloudflare image editing');label.textContent='Photo ready · Cloudflare receives a normalized reference, not your original file.';}
+      else {
+        consentLabel.replaceChildren(publicSafe,document.createTextNode('I confirm this image and prompt are public-safe.'));publicSafe.setAttribute('aria-label','Confirm image and prompt are public-safe');
+        if(active){consentLabel.hidden=true;label.textContent='Photo ready · private local edit. Nothing is uploaded.';}
+        else{consentLabel.hidden=!image;if(visionText)label.textContent=visionText;else label.textContent='Photo ready for private editing. Visual analysis unavailable.';}
+      }
     }
 
     function localMediaFile(){return hasImage()?mediaFile:null;}
+    const conditionedConsent=()=>hasImage()&&mediaKind==='image'&&!!mediaFile&&localMode==='conditioned'&&publicSafe.checked;
+    async function prepareConditionedReference(){
+      if(!conditionedConsent())throw Error('reference_consent_required');
+      const file=mediaFile,bitmap=await createImageBitmap(file);
+      try {
+        if(!bitmap.width||!bitmap.height||bitmap.width*bitmap.height>24000000)throw Error('reference_dimensions');
+        const c=el('canvas',{});let blob=null;
+        for(const edge of [511,448,384,320]){
+          const scale=Math.min(1,edge/Math.max(bitmap.width,bitmap.height));c.width=Math.round(bitmap.width*scale);c.height=Math.round(bitmap.height*scale);
+          if(c.width<32||c.height<32)throw Error('reference_dimensions');
+          const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(bitmap,0,0,c.width,c.height);
+          for(const q of [.86,.75,.62,.5]){blob=await new Promise(resolve=>c.toBlob(resolve,'image/jpeg',q));if(blob?.type==='image/jpeg'&&blob.size>0&&blob.size<=21504)break;blob=null;}
+          if(blob)break;
+        }
+        if(!blob||!conditionedConsent()||file!==mediaFile)throw Error('reference_unavailable');
+        const bytes=new Uint8Array(await blob.arrayBuffer()),sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),v=>v.toString(16).padStart(2,'0')).join('');
+        return {mime_type:'image/jpeg',width:c.width,height:c.height,bytes:bytes.length,sha256,base64:btoa(String.fromCharCode(...bytes))};
+      }finally{bitmap.close();}
+    }
+
     function attachImage(payload){
       if(!hasImage())return false;
       if(!imageConsent()||payload.model!=='gemini/gemini-3.5-flash-lite'||payload.messages?.length!==1||payload.messages[0]?.role!=='user')throw Error('image_vision_route_required');
       payload.image_attachment={...image};payload.image_consent='public_safe_gemini_vision_v2';
       return true;
     }
- return {loadReference,attachContext,reference,hasImage,imageReady,imageConsent,prepareImage,attachImage,clearImage,mediaIntent,setMediaLocalMode,localMediaFile,referenceArtworkPrompt,continueReferenceArtwork,memoryIntent:modelMemoryIntent,runMemory:runModelMemory,executionIntent:naturalExecutionIntent,delegationIntent:delegatedAutonomyIntent,followupIntent:privateFollowupIntent};
+ return {loadReference,attachContext,reference,hasImage,imageReady,imageConsent,prepareImage,attachImage,clearImage,mediaIntent,setMediaLocalMode,localMediaFile,conditionedConsent,prepareConditionedReference,referenceArtworkPrompt,continueReferenceArtwork,memoryIntent:modelMemoryIntent,runMemory:runModelMemory,executionIntent:naturalExecutionIntent,delegationIntent:delegatedAutonomyIntent,followupIntent:privateFollowupIntent};
 }
 
 // Owner overview cards preserve exact prevalidated links and expose no technical ledger.
