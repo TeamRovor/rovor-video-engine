@@ -2319,6 +2319,32 @@ test('all four accepted service files automatically become one verified editable
  await retryScopedRejection(s.env.DB,retryAt,approvedAt,[qa],HEAD);
  assert.equal(s.db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(sibling.id).state,'queued');
  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_hosted_retry_history WHERE job_id=?').get(sibling.id).n,1);
+ // An actual independent ACCEPT of the malformed meta-guide is not enough.
+ // The exact campaign quality scan must create a finding on that artifact.
+ const {renderCampaignResource}=await import('../integrations/hud-cloud/service-campaign-renderer.mjs');
+ const meta=renderCampaignResource(JSON.stringify({headline:'An HTML companion preparation guide',sections:['Prepare the HTML file structure with semantic tags for the proposed campaign.','Confirm the current branding goals and identify the customer context before approval.','Review the supplied content and confirm the scope and acceptance criteria.','Package the completed resource after agreeing the deliverable and scope.'],next_action:'Archive the validated HTML file before proceeding.'}),'landing');
+ const parentToken='c'.repeat(64),campaignHeaders=new Headers(hdr);campaignHeaders.set('X-OmniRoute-Request-Id','campaign-retry-result');
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='running',started_at=? WHERE id=?").run(retryAt+1,sibling.id);
+ s.db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(sibling.id,H(parentToken),retryAt+90000,route.route,route.provider,route.actual_model,route.connection_id,retryAt+2);
+ const campaignReceipt=completionReceipt(native('print('+JSON.stringify(meta)+', end="")','html'),campaignHeaders,route,{kind:'native_python',artifact_type:'html'});
+ assert.equal(campaignReceipt.state,'complete');
+ const savedCampaign=await finishHosted(s.env,{job_id:sibling.id,lease_token:parentToken,...campaignReceipt},retryAt+3);
+ assert.equal(savedCampaign.status,200,JSON.stringify(savedCampaign.body));
+ s.db.prepare('UPDATE hud_native_python_contact SET observed_at=?').run(retryAt+5);
+ s.db.prepare('UPDATE hud_hosted_worker_contact SET observed_at=?').run(retryAt+5);
+ s.db.prepare('UPDATE hud_hosted_chat_presence SET updated_at=?').run(retryAt+5);
+ const campaignFile=(await claimNativePython(s.env,{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE},retryAt+5)).body.job;
+ assert.equal(campaignFile.job_id,sibling.id.slice('gc-native-python-'.length));
+ const campaignBytes=Buffer.from(meta);
+ assert.equal((await finishNativePython(s.env,{job_id:campaignFile.job_id,lease_token:campaignFile.lease_token,result:{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,job_id:campaignFile.job_id,code_sha256:campaignFile.code_sha256,artifact_type:'html',state:'complete',bytes:campaignBytes.length,sha256:H(campaignBytes),content_b64:campaignBytes.toString('base64')}},retryAt+6)).status,200);
+ assert.equal((await maintainSupervisorReviews(s.env,retryAt+7)).state,'walter_review_queued');
+ const campaignReview='wr-'+sibling.id;
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='running',started_at=? WHERE id=?").run(retryAt+8,campaignReview);
+ s.db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(campaignReview,H(token),retryAt+90000,qa.route,qa.provider,qa.actual_model,qa.connection_id,retryAt+8);
+ assert.equal((await finishHosted(s.env,{job_id:campaignReview,lease_token:token,state:'complete',output:'ACCEPT\nThe document has all required sections.',provider:qa.provider,actual_model:qa.actual_model,requested_model:qa.route,tokens_input:150,tokens_output:15,cost_usd:0,request_id:'campaign-review'},retryAt+9)).status,200);
+ await maintainSupervisorReviews(s.env,retryAt+10);
+ assert.equal(s.db.prepare('SELECT rule FROM hud_supervisor_quality_findings WHERE reviewer_id=? AND artifact_sha256=?').get(campaignReview,H(campaignBytes))?.rule,'template_structure');
+
 
  const sources=['branding','advertising','experience','renovation'].map(key=>{const html=servicePageRecoveryRecipe('service-coverage-'+key+'-v1',SERVICE_RECOVERY_VERSION).text;return {key,sha256:H(html),html};});
  assert.equal(renderServiceCatalog(sources),html);const unsafe=sources.map(e=>({...e}));unsafe[0].html=unsafe[0].html.replace('</body>','<script>bad()</script></body>');assert.equal(renderServiceCatalog(unsafe),null);

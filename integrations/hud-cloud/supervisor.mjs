@@ -1,3 +1,4 @@
+import {campaignNativeJobSql} from './native-python-tools.mjs';
 import {recoveredServiceSourceSql,recoveryReviewId,recoveryReviewPrompt,recoveryReviewPromptAllowed,recoveredServiceReviewJobSql} from './recovered-service-review-policy.mjs';
 import {servicePageRecoveryRecipe} from './service-page-recovery.mjs';
 import {attemptCount,HOSTED_BACKGROUND_DAILY} from './attempt-budget.mjs';
@@ -129,8 +130,25 @@ async function checkReviewedTemplates(env,now){
  WHERE p.task_id IN ('service-coverage-branding-v1','service-coverage-advertising-v1','service-coverage-experience-v1','service-coverage-renovation-v1','service-catalog-fit-guide-v1') AND p.human_review='not_recorded'
  AND pr.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=pr.id) AND z.expires_at>? AND ${supervisorReviewProofSql('sr')} AND NOT ${supervisorQualityFindingSql('sr')}
  ORDER BY sr.queued_at,sr.reviewer_id LIMIT 5`).bind(now).all()).results||[];
+ // Campaign resources have their own exact public source lineage. Do not
+ // let the five fixed service pages monopolize the quality scan or accept
+ // a meta-document just because a model returned ACCEPT.
+ const campaigns=(await db.prepare(`SELECT sr.reviewer_id,sr.artifact_sha256,p.id,p.task_id,p.output,p.output_sha256,n.id AS native_id,
+ COALESCE(original.task_id,p.task_id) AS canonical_task,COALESCE(original.prompt,p.prompt) AS canonical_prompt,n.artifact_type
+ FROM hud_supervisor_reviews sr JOIN hud_cloud_workforce_jobs p ON p.id=sr.parent_job_id
+ JOIN hud_cloud_workforce_jobs w ON w.id=sr.reviewer_id AND w.error_code='walter_accepted'
+ JOIN hud_native_python_requests n ON n.job_id=p.id AND n.project_id=sr.project_id AND n.project_revision=sr.project_revision AND n.series_approved_at=sr.series_approved_at AND n.artifact_type='html'
+ LEFT JOIN hud_supervisor_corrections sc ON sc.job_id=p.id
+ LEFT JOIN hud_supervisor_reviews old ON old.reviewer_id=sc.reviewer_id
+ LEFT JOIN hud_cloud_workforce_jobs original ON original.id=old.parent_job_id
+ JOIN hud_project_objective_assignments a ON a.job_id=COALESCE(original.id,p.id) AND a.task_id=COALESCE(original.task_id,p.task_id) AND a.project_id=sr.project_id AND a.project_revision=sr.project_revision AND a.series_approved_at=sr.series_approved_at
+ JOIN hud_project_revisions pr ON pr.id=a.project_id AND pr.revision=a.project_revision AND pr.stage='active'
+ JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at=a.series_approved_at
+ WHERE (${campaignNativeJobSql('p')} OR ${campaignNativeJobSql('original')}) AND p.human_review='not_recorded'
+ AND pr.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=pr.id) AND z.expires_at>? AND ${supervisorReviewProofSql('sr')} AND NOT ${supervisorQualityFindingSql('sr')}
+ ORDER BY w.finished_at DESC,sr.reviewer_id LIMIT 16`).bind(now).all()).results||[];
  let unconfirmed=false;
- for(const row of [...(results||[]),...services]){
+ for(const row of [...(results||[]),...services,...campaigns]){
   let data;
   try{data=await parentContent(env,row,now);}catch{unconfirmed=true;continue;}
   const rule=row.artifact_type==='html'?(serviceHtmlQualityRule(row.canonical_task,parseNativePythonPrompt(row.canonical_prompt)?.brief,data)||clientHtmlQualityRule(row.canonical_task,parseNativePythonPrompt(row.canonical_prompt)?.brief,data)):supervisorQualityRule(row.canonical_task,data,parseNativePythonPrompt(row.canonical_prompt)?.brief);
