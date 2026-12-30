@@ -9613,9 +9613,9 @@
         "tests/test_ask_rovor_visual_finish.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2026-12-30T18:49:00.728Z",
-      "next_update": "After saved deliverable card layout and action styling are committed, then protected release and live readback.",
-      "next_action": "PR #1280 merged; exact stylesheet is present in successful trusted VPS release 2a1a564a and live computed style was verified. Continue with compact inline asset cards, visible primary file actions, readable static page summaries and responsive media previews; no changes to execution or source data.",
+      "updated_at": "2026-12-30T18:51:20.099Z",
+      "next_update": "After PR #1311 passes protected CI and a live VPS release contains the exact deliverable styling.",
+      "next_action": "PR #1280 is live (authenticated computed-style readback). PR #1311 implements full-width saved-work cards, obvious primary open/download controls, content-sized static previews and existing media playback. Merge only after required checks; exact VPS deployment then verify actual card. Rapid main merges can supersede a release; never treat superseded as successful.",
       "acceptance": "The existing authenticated chat remains the sole composer/status surface; readable compact chrome, safe wide and narrow messages, unobscured progress controls, consistent touch targets, reduced decorative motion. Verify existing protected release; no inference or STOP changes.",
       "evidence": [
         {
@@ -9624,6 +9624,13 @@
           "check": "Seven local focused assertions, responsive/safety CI, exact deployed stylesheet blob d6a4d888, computed canvas/bubble/composer",
           "result": "PASS; live canvas rgb(11,14,18), message radius 19px, composer radius 22px; physical iPhone Safari not directly checked.",
           "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52769965077"
+        },
+        {
+          "commit": "ae84e4635755dabd482f5960111dfaf7d925f761",
+          "platform": "Linux Node 24 and live desktop baseline",
+          "check": "node --test tests/test_ask_rovor_visual_finish.mjs; coordination validator",
+          "result": "8/8 pass, coordination valid; source pushed, not yet deployed.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1311"
         }
       ]
     },
