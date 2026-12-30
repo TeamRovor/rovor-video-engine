@@ -1735,6 +1735,13 @@
         "local-exec"
       ]
     },
+    "walter-rolling-editorial-20261230": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write"
+      ]
+    },
     "walter-catalog-next-20261230": {
       "lane": "integration",
       "requires": [

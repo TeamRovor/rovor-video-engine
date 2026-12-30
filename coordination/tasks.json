@@ -9425,6 +9425,25 @@
       "evidence": []
     },
     {
+      "id": "walter-rolling-editorial-20261230",
+      "title": "Walter: continuously replenish private service campaign coverage from reviewed evidence",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / Codex Walter 20261230",
+      "branch": "walter/rolling-editorial-20261230",
+      "scopes": [
+        "integrations/hud-cloud/walter-editorial.mjs",
+        "tests/test_walter_editorial.mjs",
+        "integrations/hud-cloud/service-catalog-followthrough-policy.mjs",
+        "integrations/hud-cloud/service-catalog-followthrough.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-30T00:52:12.340Z",
+      "next_update": "After rollover, uniqueness, source and admission checks",
+      "next_action": "Select missing editorial dates on the existing objective tick and preserve independent review.",
+      "acceptance": "Renew without a release or owner prompt. No replay, publication, new worker or paid fallback. Confirm live dispatch."
+    },
+    {
       "id": "walter-catalog-next-20261230",
       "title": "Walter: select independent client deliverables from verified service coverage",
       "priority": 1,
