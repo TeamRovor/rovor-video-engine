@@ -1332,6 +1332,8 @@ test('lost work acknowledgement normalization uses the same validated receipt sh
  assert.equal(workSubmissionReceipt(patch,true).source_request,id);
  const group={source:'private_hud_source_batch',receipts:[patch,{...patch,request_id:'c'.repeat(64)}]};
  assert.deepEqual(workSubmissionReceipt(group,true).source_requests,[id,'c'.repeat(64)]);
+ assert.equal(workSubmissionReceipt(group,true).content,'Saved 2 HUD changes for Mike.');
+ assert.equal(workSubmissionReceipt({...group,receipts:[patch,{...patch,employee:'Jane',request_id:'c'.repeat(64)}]},true).content,'Saved 2 HUD changes for the workforce.');
  assert.equal(workSubmissionReceipt({...group,receipts:[patch,patch]},true),null);
  assert.equal(workSubmissionReceipt({...patch,github_written:true},true),null);
  assert.equal(workSubmissionReceipt({...patch,state:'queued',job_id:job},true),null);

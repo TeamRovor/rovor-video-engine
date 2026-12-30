@@ -932,7 +932,8 @@ export function workSubmissionReceipt(r,source){
   if(!Array.isArray(r.receipts)||r.receipts.length<2||r.receipts.length>3)return null;
   const rows=r.receipts.map(x=>x?.source==='private_hud_source_batch'?null:workSubmissionReceipt(x,true));
   if(rows.some(x=>!x?.source_request)||new Set(rows.map(x=>x.source_request)).size!==rows.length)return null;
-  return {content:'Saved '+rows.length+' HUD changes for the workforce.',outcome:'work_notice',source_requests:rows.map(x=>x.source_request)};
+  const authors=new Set(r.receipts.map(x=>x.employee));
+  return {content:'Saved '+rows.length+' HUD changes for '+(authors.size===1?[...authors][0]:'the workforce')+'.',outcome:'work_notice',source_requests:rows.map(x=>x.source_request)};
  }
  const out=(content,job=null,request=null)=>({content,outcome:job?'work_queued':'work_notice',...(job?{work_id:job}:{}),...(request?{[source?'source_request':'typed_request']:request}:{})});
  const request=/^[a-f0-9]{64}$/.test(r.request_id||'')?r.request_id:null;
