@@ -2,7 +2,8 @@
 // public source reader. Cloudflare, not this process, executes the read and
 // admits the separately leased continuation. No model-selected filesystem,
 // network, terminal, credential or arbitrary tool access is granted here.
-import {workforcePromptAllowed} from './supervisor-policy.mjs';
+import {workforcePromptAllowed,WALTER_REVIEW_PREFIX} from './supervisor-policy.mjs';
+import {serviceCardSpec} from './service-card-renderer.mjs';
 import {ROVOR_OPERATING_PROFILE,rovorEmployeeProfile} from './model-operating-profile.mjs';
 export const NATIVE_CODE_JOB='gc-agent-code-tool-v1';
 export const NATIVE_CODE_PATH='dashboard/command-center/native-v8-9/hud-chat.js';
@@ -48,7 +49,15 @@ const ordinarySystem='Produce the requested bounded employee deliverable as a dr
 const packetKeys=new Set(['path','base_commit','blob_sha','snippet_sha256','source_excerpt','objective','autonomous_functional','native_tool_call','functional_corrective','expected_exact_after','corrective_attempt']);
 export async function employeeNativeRequest(job,route){
  if(!workforcePromptAllowed(job))return null;
- const request={model:route.route,stream:false,max_tokens:2048,messages:[{role:'system',content:[ROVOR_OPERATING_PROFILE,rovorEmployeeProfile(job.employee),ordinarySystem].join('\n')},{role:'user',content:job.prompt}]};
+ // The four-service catalog is background, not a four-panel requirement
+ // for each individual service card. Keep the immutable review envelope
+ // and artifact bytes verbatim; clarify the exact scoped review in system.
+ let visualScope='';
+ if(job.employee==='Walter'&&/^wr-gc-native-python-[a-f0-9]{32}$/.test(job.id||'')&&job.prompt.startsWith(WALTER_REVIEW_PREFIX))try{
+  const spec=serviceCardSpec(JSON.parse(job.prompt.slice(WALTER_REVIEW_PREFIX.length)).objective);
+  if(spec)visualScope=spec[0]==='agency-intro'?'Review this single agency introduction card: it must represent the four services and provide a visible reserved authentic-mark area.':'Review exactly one '+spec[3]+' service card. The four-service catalog is background; other three service categories are not required in this card. Assess the specific requested visual, truthful text, clear composition and reserved authentic-mark space. Never reject solely because unrelated services are absent.';
+ }catch{}
+ const request={model:route.route,stream:false,max_tokens:2048,messages:[{role:'system',content:[ROVOR_OPERATING_PROFILE,rovorEmployeeProfile(job.employee),ordinarySystem,visualScope].filter(Boolean).join('\n')},{role:'user',content:job.prompt}]};
  if(job.id===NATIVE_CODE_JOB){
   // This fixed pilot has the exact prior message used by a continuation.
   // Additional server prompt is an approved objective, not extra authority.

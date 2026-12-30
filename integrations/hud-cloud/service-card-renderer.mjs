@@ -13,16 +13,26 @@ const palette={blue:['#0e1725','#18293e','#7bd7ff','#edf5fc'],clay:['#241d1b','#
 const esc=s=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
 export const serviceCardSpec=brief=>typeof brief==='string'&&brief.startsWith(prefix)?cards.find(c=>brief.slice(prefix.length).startsWith(c[1]))||null:null;
 const cardFor=key=>cards.find(c=>c[0]===key);
+const labelSets={
+ 'agency-intro':[['BRANDING',375,576],['ADVERTISING',705,576],['EXPERIENCE',375,836],['RENOVATION',705,836]],
+ 'branding-service':[['PRINT',325,850],['DIGITAL',755,850]],
+ 'local-campaign':[['AD',240,790],['PAGE',540,790],['INQUIRY',840,790]],
+ 'experience-flow':[['INQUIRY',220,775],['DETAILS',540,775],['BOOKING',860,775]],
+ 'renovation-service':[['BEFORE',325,850],['AFTER',755,850]]
+};
+const headerFor=(spec,version)=>version===2&&spec[0]==='local-campaign'?'LOCAL ADVERTISING':spec[3];
+const headlineWordLimit=spec=>Math.min(7,spec[4]-words(headerFor(spec,2))-2-labelSets[spec[0]].length-1);
+
 export const serviceCardTask=task=>typeof task==='string'?cards.find(c=>task==='service-catalog-business-'+c[0]+'-card-v1')||null:null;
 const words=s=>s.trim().split(/\s+/).length;
 const safeHeadline=s=>typeof s==='string'&&s.trim()===s&&s.length>=9&&s.length<=48&&!/[<>\x00-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/.test(s)&&!/https?:|@|password|credential|guarantee|\d+%|\$|free trial/i.test(s);
 const lines=s=>{const out=[];let line='';for(const word of s.split(/\s+/)){if(word.length>19)return null;if((line+' '+word).trim().length>22){out.push(line);line=word;}else line=(line+' '+word).trim();}if(line)out.push(line);return out.length<=2?out:null;};
-export const serviceCardInstruction=spec=>'Return ONLY JSON ["headline","palette"]. Headline is a truthful, concise, original advertising thought for '+spec[3]+', 3–7 words, 9–48 characters, preferably under 35. Do not claim results, customers, rates or guarantees. Palette is exactly one of blue, clay, moss, violet. No code, SVG markup, logo or external links. The trusted studio renderer supplies the distinct geometry, layout and signature area.';
-export function renderServiceCard(raw,key){
+export const serviceCardInstruction=spec=>'Return ONLY JSON ["headline","palette"]. Headline is a truthful, concise, original advertising thought for '+spec[3]+', 3–'+headlineWordLimit(spec)+' words, 9–48 characters, preferably under 35. Do not claim results, customers, rates or guarantees. Palette is exactly one of blue, clay, moss, violet. No code, SVG markup, logo or external links. The trusted studio renderer supplies the distinct geometry, layout and signature area.';
+export function renderServiceCard(raw,key,version=2){
  const spec=cardFor(key);if(!spec||typeof raw!=='string'||raw.length>400)return null;
  const v=raw.trim(),f=/^\x60{3}(?:json)?\s*\n([\s\S]+?)\n\x60{3}$/i.exec(v);let data;
  try{data=JSON.parse(f?f[1]:v);}catch{return null;}
- if(!Array.isArray(data)||data.length!==2||!safeHeadline(data[0])||!Object.hasOwn(palette,data[1])||words(data[0])<3||words(data[0])+words(spec[3])+2>spec[4])return null;
+ if(!Array.isArray(data)||data.length!==2||!safeHeadline(data[0])||!Object.hasOwn(palette,data[1])||words(data[0])<3||(version===1?words(data[0])+words(spec[3])+2>spec[4]:words(data[0])>headlineWordLimit(spec)))return null;
  const l=lines(data[0]);if(!l)return null;
  const [bg,panel,accent,white]=palette[data[1]],r=(x,y,w,h,fill,radius=0,extra='')=>'<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="'+radius+'" fill="'+fill+'"'+extra+'/>',
   circle=(x,y,rad,fill,extra='')=>'<circle cx="'+x+'" cy="'+y+'" r="'+rad+'" fill="'+fill+'"'+extra+'/>',
@@ -51,6 +61,8 @@ export function renderServiceCard(raw,key){
   r(625,473,260,113,accent,10)+r(625,610,260,20,white,8)+r(625,652,200,12,white,6)+r(625,700,130,45,accent,20)+line(505,615,575,615,accent,8);
  }
  const text=(x,y,size,value,color=white,weight=700)=>'<text x="'+x+'" y="'+y+'" fill="'+color+'" font-family="Inter,Arial,sans-serif" font-size="'+size+'" font-weight="'+weight+'">'+esc(value)+'</text>';
- return '<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1080" viewBox="0 0 1080 1080">'+r(0,0,1080,1080,bg)+r(0,0,1080,12,accent)+text(78,91,30,spec[3],accent)+l.map((v,i)=>text(78,177+i*82,68,v)).join('')+art+line(78,948,1002,948,accent,2)+text(78,1017,25,'ROVOR DIGITAL',white)+ '</svg>';
+ const labels=version===2?labelSets[key].map(([label,x,y])=>'<text x="'+x+'" y="'+y+'" text-anchor="middle" fill="'+white+'" font-family="Inter,Arial,sans-serif" font-size="26" font-weight="700">'+esc(label)+'</text>').join(''):'';
+ const mark=version===2?r(862,972,140,62,'none',12,thin)+'<text x="932" y="1012" text-anchor="middle" fill="'+accent+'" font-family="Inter,Arial,sans-serif" font-size="20" font-weight="700">MARK</text>':'';
+ return '<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1080" viewBox="0 0 1080 1080">'+r(0,0,1080,1080,bg)+r(0,0,1080,12,accent)+text(78,91,30,headerFor(spec,version),accent)+l.map((v,i)=>text(78,177+i*82,68,v)).join('')+art+labels+line(78,948,1002,948,accent,2)+text(78,1017,25,'ROVOR DIGITAL',white)+mark+'</svg>';
 }
-export const renderServiceCardRecovery=task=>{const spec=serviceCardTask(task);return spec?renderServiceCard(JSON.stringify([spec[2],({'agency-intro':'blue','branding-service':'violet','local-campaign':'clay','experience-flow':'moss','renovation-service':'blue'})[spec[0]]]),spec[0]):null;};
+export const renderServiceCardRecovery=task=>{const spec=serviceCardTask(task);return spec?renderServiceCard(JSON.stringify([spec[2],({'agency-intro':'blue','branding-service':'violet','local-campaign':'clay','experience-flow':'moss','renovation-service':'blue'})[spec[0]]]),spec[0],1):null;};
