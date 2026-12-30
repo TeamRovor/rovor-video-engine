@@ -62,6 +62,27 @@ test('Kilo and Requesty retain their genuine upstream receipt tuple through the 
   assert.equal(publicCampaignCompletionArtifact({...receipt,output:'not a useful campaign'},prepared.mode),null);
  }
 });
+test('Kilo and Requesty authorize the exact public campaign ID, not private work, and retain binding and pause guards',async()=>{
+ const {kiloAuthorizeSql,kiloAuthorizeArgs,kiloPublicJob}=await import('../integrations/hud-cloud/hosted-kilo-free.mjs');
+ const {requestyAuthorizeSql,requestyAuthorizeArgs,requestyPublicJob}=await import('../integrations/hud-cloud/hosted-requesty-free.mjs');
+ const {db}=fixture(),campaign='gc-native-python-6f41e9c4a503826e0b2a8d9c02030404',privateId='gc-native-python-'+'f'.repeat(32);
+ for(const [provider,route,sql,args,allowed] of [[KILO_PROVIDER,KILO_ROUTE,kiloAuthorizeSql,kiloAuthorizeArgs,kiloPublicJob],[REQUESTY_PROVIDER,REQUESTY_ROUTE,requestyAuthorizeSql,requestyAuthorizeArgs,requestyPublicJob]]){
+  const p={route,connection_id:'fixture',connection_key_marker_sha256:'b'.repeat(64),verified_at:NOW,key_id:'singleton'};
+  db.prepare('INSERT INTO hud_hosted_'+provider+'_binding VALUES(1,?,?,?,?,?)').run(p.connection_id,p.connection_key_marker_sha256,NOW,NOW,p.key_id);
+  const gate=db.prepare('WITH candidate_claim(job_id) AS (VALUES(?)) SELECT 1 FROM candidate_claim WHERE 1 '+sql);
+  const claim=db.prepare('WITH candidate_job(id) AS (VALUES(?)) SELECT 1 FROM candidate_job WHERE 1 '+sql.replaceAll('job_id','candidate_job.id'));
+  assert.ok(allowed(campaign));assert.ok(gate.get(campaign,...args(p,NOW)),provider);assert.ok(claim.get(campaign,...args(p,NOW)),provider);
+  assert.ok(gate.get('gc-objective-'+'a'.repeat(40),...args(p,NOW)));
+  for(const bad of [privateId,'wr-'+campaign,campaign+'0',campaign.replace(/0404$/,'0499'),'gc-chat-task-1']){
+   assert.equal(allowed(bad),false);assert.equal(gate.get(bad,...args(p,NOW)),undefined);assert.equal(claim.get(bad,...args(p,NOW)),undefined);
+  }
+  assert.equal(gate.get(campaign,...args({...p,connection_key_marker_sha256:'c'.repeat(64)},NOW)),undefined);
+  assert.equal(gate.get(campaign,...args(p,NOW+91000)),undefined);
+  db.prepare('INSERT INTO hud_hosted_'+provider+'_pause VALUES(?,?)').run(provider,NOW);
+  assert.equal(gate.get(campaign,...args(p,NOW)),undefined);
+ }
+ db.close();
+});
 function fixture(){
  const db=new DatabaseSync(':memory:');db.exec(readFileSync(new URL('../integrations/hud-cloud/schema.sql',import.meta.url),'utf8'));
  db.prepare('UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1').run();

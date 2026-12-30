@@ -1,4 +1,4 @@
-import {isPublicCampaignNativeJobId} from './public-campaign-scope.mjs';
+import {isPublicCampaignNativeJobId,publicCampaignNativeJobIdSql} from './public-campaign-scope.mjs';
 // Exact account-bound Requesty route. This is intentionally not a general
 // Requesty adapter: managed model names, other models and private chat are
 // never admitted. Activation requires an account attestation covering terms,
@@ -209,5 +209,5 @@ export async function requestyPolicy(env,now){
   CONNECTION.test(r.key_id||'')&&goodTime(r.activated_at)&&goodTime(r.verified_at)&&r.verified_at<=now&&now-r.verified_at<=REQUESTY_FRESH?
   [{...boundRoute(env,r.verified_at),key_id:r.key_id}]:[];
 }
-export const requestyAuthorizeSql="AND (?=0 OR (job_id GLOB 'gc-objective-*' AND length(job_id)=53 AND EXISTS(SELECT 1 FROM hud_hosted_requesty_binding b WHERE b.id=1 AND b.connection_id=? AND b.marker=? AND b.verified_at=? AND b.verified_at BETWEEN ? AND ? AND b.activated_at>0 AND b.key_id=?) AND NOT EXISTS(SELECT 1 FROM hud_hosted_requesty_pause WHERE provider='requesty')))";
+export const requestyAuthorizeSql=`AND (?=0 OR (((job_id GLOB 'gc-objective-*' AND length(job_id)=53) OR ${publicCampaignNativeJobIdSql('job_id')}) AND EXISTS(SELECT 1 FROM hud_hosted_requesty_binding b WHERE b.id=1 AND b.connection_id=? AND b.marker=? AND b.verified_at=? AND b.verified_at BETWEEN ? AND ? AND b.activated_at>0 AND b.key_id=?) AND NOT EXISTS(SELECT 1 FROM hud_hosted_requesty_pause WHERE provider='requesty')))`;
 export const requestyAuthorizeArgs=(p,now)=>[p.route===REQUESTY_ROUTE?1:0,p.connection_id,p.connection_key_marker_sha256||'',p.verified_at||0,now-REQUESTY_FRESH,now,p.key_id||''];
