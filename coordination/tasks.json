@@ -9723,10 +9723,30 @@
         "tests/test_ask_rovor_viewport_stability.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2026-12-30T07:17:50.757Z",
-      "next_update": "After focused viewport checks and reviewed private release.",
-      "next_action": "Preserve the reader's scroll across viewport/composer changes, keep a pinned transcript at latest and prevent repeated welcome resets. Independent of the active visual CSS and draft-store lanes.",
-      "acceptance": "Phone and desktop composer reflow keeps a latest-following user at the latest message, preserves an older reading position, and avoids jumping the welcome content back to the top for each keystroke; no auth, STOP, model or duplicate composer changes."
+      "updated_at": "2026-12-30T07:25:18.429Z",
+      "next_update": "After the protected exact main VPS release including PR #1279; then physical iPhone Safari acceptance.",
+      "next_action": "PR #1279 merged on ef300d91eb4d83cb966ce185cec229423c8b2b24. Preserve the tested behavior and verify the latest protected main release includes this commit; Safari hardware keyboard, home-screen mode and owner visual approval are still unverified. CSS detail pass PR #1280 is independent.",
+      "acceptance": "Phone and desktop composer reflow keeps a latest-following user at the latest message, preserves an older reading position, and avoids jumping the welcome content back to the top for each keystroke; no auth, STOP, model or duplicate composer changes.",
+      "links": [
+        "https://github.com/TeamRovor/rovor-video-engine/pull/1279",
+        "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52702165066"
+      ],
+      "evidence": [
+        {
+          "commit": "76f02615541d61293358872f559a941a26ee4caa",
+          "platform": "Linux, Node 24",
+          "check": "node --test tests/test_chat_continuity.mjs tests/test_ask_rovor_viewport_stability.mjs; node --check chat-viewport.mjs",
+          "result": "8/8 passed, baseline fails 3 of 4 new checks",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1279"
+        },
+        {
+          "commit": "76f02615541d61293358872f559a941a26ee4caa",
+          "platform": "GitHub Actions Ubuntu / Chromium",
+          "check": "Private HUD safety-tests; interactive phone/tablet/desktop Chromium viewports",
+          "result": "passed",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52702165066"
+        }
+      ]
     },
     {
       "id": "ask-rovor-tagteam-media-workload-latency-20261230",
