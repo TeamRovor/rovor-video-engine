@@ -33,6 +33,25 @@ class TestReleaseAncestry(unittest.TestCase):
                 with self.assertRaises(release.Fail):release.eligible_release(chosen)
         finally:release.ROOT,release.head,release.api=original
 
+class TestHealthRetry(unittest.TestCase):
+    def test_transient_timeout_does_not_skip_remaining_exact_checks(self):
+        original_command,original_sleep=release.command,release.time.sleep
+        calls=[]
+        def command(args,timeout,check):
+            calls.append(args)
+            self.assertEqual(timeout,15);self.assertFalse(check)
+            # The same exact local release marker and public domain readback
+            # are required every attempt; a timeout never returns success.
+            self.assertIn('data-rovor-release',args[-1]);self.assertIn('employees.rovordigital.com/api/hud/workforce/status',args[-1])
+            if len(calls)==1:raise release.Fail('command_unavailable')
+            return len(calls)==3
+        try:
+            release.command=command;release.time.sleep=lambda _:None
+            self.assertTrue(release.health('a'*40));self.assertEqual(len(calls),3)
+            release.command=lambda *args,**kwargs: (_ for _ in ()).throw(release.Fail('command_unavailable'))
+            self.assertFalse(release.health('a'*40))
+        finally:release.command=original_command;release.time.sleep=original_sleep
+
 class TestReleaseReceiver(unittest.TestCase):
     def test_pending_retry_cannot_be_confused_with_old_terminal_status(self):
         receiver=SCRIPT.with_name('release-receiver.py').read_text()
