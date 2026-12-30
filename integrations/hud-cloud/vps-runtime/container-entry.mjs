@@ -4,6 +4,7 @@
 import {createServer} from 'node:http';
 import {Readable} from 'node:stream';
 import {readFileSync,existsSync} from 'node:fs';
+import {enableVpsLaneIsolation} from '../scheduled-lanes.mjs';
 import app from '../worker.mjs';
 import {createVpsHudRuntime} from './runtime.mjs';
 import {createLocalAssets} from './local-assets.mjs';
@@ -24,11 +25,22 @@ function listener(port,origin,handler){
  server.listen(port,'0.0.0.0');return server;
 }
 const servers=[listener(18331,'https://employees.rovordigital.com',rt.fetchEmployee),listener(18332,'https://rovor-hud-telemetry.rovordigital.workers.dev',rt.fetchInternal),listener(18333,'https://omni.rovordigital.com',rt.fetch)];
-let timer=null,runningCron=null,closing=false;
-const cron=()=>{if(runningCron||closing)return;const work=Promise.resolve(rt.scheduled({scheduledTime:Date.now()})).catch(()=>console.warn('hud_maintenance_unconfirmed'));runningCron=work;void work.finally(()=>{if(runningCron===work)runningCron=null;});};
+let timer=null,closing=false;
+const outstanding=new Set();
+const cron=()=>{
+ if(closing)return;
+ // Each overlapping wake can retain at least one previously idle lane.
+ // A fully occupied wake settles immediately. Drain every outstanding
+ // callback before closing the shared database.
+ const work=Promise.resolve().then(()=>rt.scheduled({scheduledTime:Date.now()}))
+  .catch(()=>console.warn('hud_maintenance_unconfirmed'));
+ outstanding.add(work);
+ void work.finally(()=>outstanding.delete(work));
+};
 if(process.env.ROVOR_HUD_ACTIVE==='1'){
  if(process.env.ROVOR_HUD_D1_FENCE_VERIFIED!=='1')throw Error('d1_fence_required');
+ enableVpsLaneIsolation();
  timer=setInterval(cron,300000);cron();
 }
-const close=async()=>{if(closing)return;closing=true;if(timer)clearInterval(timer);await Promise.all(servers.map(s=>new Promise(resolve=>s.close(resolve))));if(runningCron)await runningCron;await rt.close();process.exit(0);};process.on('SIGTERM',close);process.on('SIGINT',close);
+const close=async()=>{if(closing)return;closing=true;if(timer)clearInterval(timer);await Promise.all(servers.map(s=>new Promise(resolve=>s.close(resolve))));await Promise.allSettled([...outstanding]);await rt.close();process.exit(0);};process.on('SIGTERM',close);process.on('SIGINT',close);
 console.log('private HUD runtime listening; authoritative scheduling '+(timer?'enabled':'disabled'));

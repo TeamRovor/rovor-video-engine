@@ -96,3 +96,47 @@ test('all required handlers must be explicit to avoid quietly skipping a safety 
  const f=defaultFns();delete f.record;
  await assert.rejects(runCloudScheduledLanes(f),/scheduled_lanes_not_configured/);
 });
+
+test('VPS keeps the single existing timer and drains all outstanding wakes on shutdown',()=>{
+ const entry=readFileSync(new URL('../integrations/hud-cloud/vps-runtime/container-entry.mjs',import.meta.url),'utf8');
+ assert.equal(entry.match(/setInterval\(/g)?.length,1);
+ assert.match(entry,/d1_fence_required[\s\S]*enableVpsLaneIsolation\(\);\s*timer=setInterval\(cron,300000\)/);
+ assert.match(entry,/clearInterval\(timer\)[\s\S]*await Promise.allSettled\(\[\.\.\.outstanding\]\);await rt.close\(\)/);
+});
+
+test('VPS lets independent work advance across blocked wakes without retrying in-flight effects',async()=>{
+ const {enableVpsLaneIsolation,runCloudScheduledLanes:run}=await import('../integrations/hud-cloud/scheduled-lanes.mjs?vps');
+ enableVpsLaneIsolation();
+ for(const blocked of ['terminal','maintain','discover','workforce','record','refreshCatalogs','patch','artwork']){
+  const gate=Promise.withResolvers(),entered=Promise.withResolvers();
+  const calls={};
+  const f={...defaultFns(),terminal:async()=>{},artwork:async()=>{}};
+  for(const name of Object.keys(f).filter(n=>n!=='clock')){
+   const original=f[name];
+   f[name]=async(...args)=>{
+    calls[name]=(calls[name]||0)+1;
+    if(name===blocked&&calls[name]===1){entered.resolve();await gate.promise;}
+    return original(...args);
+   };
+  }
+  const first=run(f);
+  await entered.promise;
+  await new Promise(resolve=>setImmediate(resolve));
+  enableVpsLaneIsolation(); // Re-initialization cannot clear outstanding work.
+  for(let i=0;i<3;i++)await assert.rejects(run(f),/still_running/);
+  assert.equal(calls[blocked],1);
+  assert.equal(calls[blocked==='maintain'?'patch':'maintain'],4);
+  if(['discover','workforce','record'].includes(blocked))assert.equal(calls.discover,1);
+  else assert.equal(calls.record,4);
+  gate.resolve();await first;
+  await run(f);
+  assert.equal(calls[blocked],2);
+  assert.equal(calls.discover,calls.record);
+ }
+});
+test('a failed VPS operation releases only its own lock',async()=>{
+ const {enableVpsLaneIsolation,runCloudScheduledLanes:run}=await import('../integrations/hud-cloud/scheduled-lanes.mjs?recovery');
+ enableVpsLaneIsolation();
+ await assert.rejects(run({...defaultFns(),patch(){throw Error('private')}}),/scheduled_github_patch_failed/);
+ assert.equal((await run(defaultFns())).status,'completed');
+});
