@@ -1460,6 +1460,25 @@ async function observeNativeRelease(db,now,result){
   ON CONFLICT(lane) DO UPDATE SET observed_at=excluded.observed_at,state=excluded.state
   WHERE hud_autonomous_lane_observations.observed_at<=excluded.observed_at`).bind(now,state).run();
 }
+// A real user-reported problem remains in the current video shelf: compact
+// Files mode hides the explicit Play button. Let the existing standing worker
+// discover the exact rule and assign its specialist; no owner click, new
+// scheduler, synthetic task, or repeated proposal when the rule disappears.
+export async function maintainRepositoryStandingVideoLibrary(env,now=Date.now(),send=fetch){
+ if(!repositoryWideEnabled(env)||!ready(env)||!await gate(env.DB))return null;
+ const db=env.DB,series=await db.prepare('SELECT active,source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1').first();
+ if(!validDirectRequestSeries(series,now))return null;
+ if(await db.prepare("SELECT id FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain') LIMIT 1").first())return null;
+ if(await db.prepare(`SELECT a.id FROM hud_direct_source_requests a LEFT JOIN hud_cloud_workforce_jobs ON hud_cloud_workforce_jobs.id=a.job_id WHERE a.expires_at>? AND (a.state='waiting' OR (a.state='queued' AND hud_cloud_workforce_jobs.state='needs_review' AND hud_cloud_workforce_jobs.human_review='not_recorded' AND NOT ${patchResolvedSql})) LIMIT 1`).bind(now).first())return null;
+ const name='dashboard/command-center/native-v8-9/project-terminal-files.mjs',hidden='.rv-library-compact .rv-video-actions .rw-video-play{display:none}';
+ const session=await digest('standing-public-repository-video-library-v1');
+ if(await db.prepare('SELECT id FROM hud_direct_source_requests WHERE session_sha256=? LIMIT 1').bind(session).first())return null;
+ const source=await readScopedSource(env,name,1,1,now,send,{includeContent:true});
+ const lines=source.content.split('\n'),matches=lines.flatMap((line,i)=>line.includes(hidden)?[i+1]:[]);
+ if(matches.length!==1||source.content.split(hidden).length!==2)return null;
+ const line=matches[0];
+ return queueDirectHudRepair(env,{confirm:'assign_public_hud_source_v1',text:'Fix repository file '+name+':'+line+': Make the saved video Play button visible in compact Files mode. Change only .rv-library-compact .rv-video-actions .rw-video-play{display:none} to display:inline-flex. Preserve the existing playback controls and downloadable original.'},session,now,send);
+}
 export async function githubPatchTick(env,now=Date.now(),send=fetch){
  if(!ready(env))return {state:'not_configured'};
  const db=env.DB;
@@ -1469,6 +1488,7 @@ export async function githubPatchTick(env,now=Date.now(),send=fetch){
   // queue. Each lane is still serialized and has its original STOP checks.
   try{await maintainDirectHudRequests(env,now,send);}catch{console.warn('direct_source_request_maintenance_failed');}
   try{await maintainDirectCodeDrafts(env,now);}catch{console.warn('direct_code_draft_maintenance_failed');}
+  try{await maintainRepositoryStandingVideoLibrary(env,now,send);}catch{console.warn('repository_standing_video_maintenance_failed');}
   try{await maintainMultiPatchDrafts(env,now);}catch{console.warn('repo_worktree_draft_maintenance_failed');}
   try{await maintainFunctionalDraft(env,now,send);}catch{console.warn('functional_draft_maintenance_failed');}
   try{await observeDirectCodeReleases(env,now,send);}catch{console.warn('direct_release_observation_failed');}
@@ -1493,10 +1513,11 @@ export async function githubPatchTick(env,now=Date.now(),send=fetch){
  // Only trusted server-created exact source continuation packets qualify.
  const pilotLane=alias=>nativePilotDraftLane(alias);
  const directCodeLane=alias=>`(EXISTS(SELECT 1 FROM hud_direct_source_requests a WHERE a.job_id=${alias}.job_id AND a.state='queued' AND (${alias}.path IN ('${CHAT_CODE}','${WORKSPACE_CODE}','${JOB_CODE}','${WEBSITE_ROOT_PATH}') OR a.target='repository_source_v1')))`;
+ const repositoryLane=alias=>`(EXISTS(SELECT 1 FROM hud_direct_source_requests a WHERE a.job_id=${alias}.job_id AND a.state='queued' AND a.target='repository_source_v1'))`;
  const genericLane=alias=>`(NOT ${nativeLane(alias)} AND NOT ${functionalLane(alias)} AND NOT ${pilotLane(alias)} AND NOT ${directCodeLane(alias)})`;
  const claim=await db.prepare(`UPDATE hud_github_patch_jobs SET state='running',started_at=?
   WHERE job_id=(SELECT p.job_id FROM hud_github_patch_jobs p WHERE p.state='queued' AND p.expires_at>?
-    AND ((${directCodeLane('p')} AND (SELECT COUNT(*) FROM hud_github_patch_jobs n WHERE n.started_at>? AND ${directCodeLane('n')})<3)
+    AND ((${repositoryLane('p')}) OR (${directCodeLane('p')} AND NOT ${repositoryLane('p')} AND (SELECT COUNT(*) FROM hud_github_patch_jobs n WHERE n.started_at>? AND ${directCodeLane('n')} AND NOT ${repositoryLane('n')})<3)
       OR (${pilotLane('p')} AND NOT EXISTS(SELECT 1 FROM hud_github_patch_jobs n WHERE n.started_at IS NOT NULL AND ${pilotLane('n')})
         AND NOT EXISTS(SELECT 1 FROM hud_github_native_releases WHERE state IN ('claimed','uncertain')))
       OR (${functionalLane('p')} AND (SELECT COUNT(*) FROM hud_github_patch_jobs n WHERE n.started_at>? AND ${functionalLane('n')})<2)
