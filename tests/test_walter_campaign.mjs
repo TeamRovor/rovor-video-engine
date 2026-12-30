@@ -27,6 +27,8 @@ test('72 private service-resource opportunities use unique exact scope, identity
   const kind=campaignKind(brief);
   const prepared=prepareNativePythonRequest(item,route);
   assert.equal(prepared.mode.service_content,kind);
+  assert.match(prepared.request.messages.at(-1).content,/^Write actual ROVOR client-facing/);
+  assert.doesNotMatch(prepared.request.messages.at(-1).content,/create a distinct HTML companion/);
   const html=renderCampaignResource(raw,kind);
   assert.match(html,/<\/html>$/);
   const [headline,sections,next_action]=JSON.parse(raw);
@@ -38,6 +40,7 @@ test('72 private service-resource opportunities use unique exact scope, identity
   assert.match(renderCampaignResource(longer,kind),/<\/html>$/);
   assert.equal(renderCampaignResource(JSON.stringify({headline,sections,next_action,extra:'unexpected'}),kind),null);
   assert.equal(serviceHtmlQualityRule(item.task,brief,html),null);
+  assert.equal(serviceHtmlQualityRule(item.task,brief,html.replace('Connect the visual identity','Prepare the HTML file structure with semantic tags and connect the visual identity')),'template_structure');
   assert.equal(serviceHtmlQualityRule(item.task,brief,html.replace('Agree which pieces','We include two rounds of revisions. Agree which pieces')),'template_structure');
   assert.equal(renderCampaignResource(raw.replace('Connect the','<script>Connect the'),kind),null);
   const receipt=nativePythonTextReceipt({choices:[{finish_reason:'stop',message:{role:'assistant',content:raw}}]},'html','request-123',kind);

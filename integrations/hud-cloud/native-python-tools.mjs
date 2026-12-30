@@ -1,7 +1,7 @@
 import {BAZAAR_PROVIDER,BAZAAR_ROUTE,BAZAAR_MODEL} from './hosted-bazaarlink-proof.mjs';
 import {publicServiceLabel,renderPublicServiceContent,reflowPublicServiceHtml,SERVICE_FIT_LABEL} from './service-page-renderer.mjs';
 import {CF_ROUTE,CF_MODEL} from './hosted-cloudflare-proof.mjs';
-import {campaignKind,campaignInstruction,renderCampaignResource} from './service-campaign-renderer.mjs';
+import {campaignKind,campaignClientBrief,campaignInstruction,renderCampaignResource} from './service-campaign-renderer.mjs';
 import {serviceCardSpec,serviceCardInstruction,renderServiceCard,renderServiceCardRecovery} from './service-card-renderer.mjs';
 // This module is identical in the VPS worker and private Cloudflare controller.
 // The only model-selected executable content is bounded Python for a fixed
@@ -222,7 +222,7 @@ export function prepareNativePythonRequest(job,route){
  const p=parseNativePythonPrompt(job.prompt);if(!p)return null;
  if(staticCompanion(p)){
   const campaign=p.artifact_type==='html'?campaignKind(p.brief):null;
-  if(campaign)return {mode:{kind:'native_python_text',artifact_type:'html',service_content:campaign},request:{model:route.route,stream:false,max_tokens:4096,messages:[{role:'system',content:campaignInstruction(campaign)},{role:'user',content:p.brief}]}};
+  if(campaign)return {mode:{kind:'native_python_text',artifact_type:'html',service_content:campaign},request:{model:route.route,stream:false,max_tokens:4096,messages:[{role:'system',content:campaignInstruction(campaign)},{role:'user',content:campaignClientBrief(p.brief)}]}};
   const card=p.artifact_type==='svg'?serviceCardSpec(p.brief):null;
   if(card)return {mode:{kind:'native_python_text',artifact_type:'svg',service_content:card[0]},request:{model:route.route,stream:false,max_tokens:4096,messages:[{role:'system',content:serviceCardInstruction(card)},{role:'user',content:p.brief}]}};
   const serviceLabel=publicServiceLabel(p.brief);
