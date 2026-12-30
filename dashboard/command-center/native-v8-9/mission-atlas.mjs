@@ -557,13 +557,13 @@ export function hostedAdmissionEvidence(doc,now=Date.now()){
   const priorCheck=Object.hasOwn(r||{},'last_free_check_at')?r.last_free_check_at:null;
   if(Object.hasOwn(r||{},'last_free_check_at')&&(!['gemini','openrouter','cloudflare-ai'].includes(r.provider)||!Number.isSafeInteger(priorCheck)||priorCheck<1||priorCheck>doc.observed_at))return null;
   const dispatchCount=r?.dispatch_count_24h;
-  if(Object.hasOwn(r||{},'dispatch_count_24h')&&(!validCount(dispatchCount)||dispatchCount>1000))return null;
+  if(Object.hasOwn(r||{},'dispatch_count_24h')&&!validCount(dispatchCount))return null;
   const keys=Object.keys(r||{}).filter(k=>k!=='setup'&&k!=='last_free_check_at'&&k!=='dispatch_count_24h'&&k!=='workforce_only').sort().join(','),receiptTokens=Object.hasOwn(r||{},'tokens_input_30d')||Object.hasOwn(r||{},'tokens_output_30d');
   if(![...ADMISSION_PROVIDERS,'bazaarlink','kilo','requesty','clodfree'].includes(r?.provider)||(['kilo','requesty','clodfree'].includes(r.provider)?r.workforce_only!==true:Object.hasOwn(r,'workforce_only'))||keys!==(receiptTokens?'cooldown_retry_at,held_routes,last_output_at,output_count_30d,owner_paused_at,provider,selectable_routes,state,tokens_input_30d,tokens_output_30d,verified_policy_routes':'cooldown_retry_at,held_routes,last_output_at,output_count_30d,owner_paused_at,provider,selectable_routes,state,verified_policy_routes')||seen.has(r.provider)||!validCount(n)||n>100||!validCount(h)||h>n||
    (at===null?q!==null:!validCount(q)||q>n-h||(pausedAt!==null&&q!==0))||
    (pausedAt!==null&&(!Number.isSafeInteger(pausedAt)||pausedAt<1||pausedAt>doc.observed_at))||
    (h===0?retry!==null:!Number.isSafeInteger(retry)||retry<=doc.observed_at||retry<=now)||
-   !validCount(r.output_count_30d)||r.output_count_30d>100000||(r.output_count_30d===0?r.last_output_at!==null:!Number.isSafeInteger(r.last_output_at)||r.last_output_at<doc.observed_at-30*86400000||r.last_output_at>doc.observed_at))return null;
+   !validCount(r.output_count_30d)||(r.output_count_30d===0?r.last_output_at!==null:!Number.isSafeInteger(r.last_output_at)||r.last_output_at<doc.observed_at-30*86400000||r.last_output_at>doc.observed_at))return null;
   if(receiptTokens&&!((r.tokens_input_30d===null&&r.tokens_output_30d===null)||(r.output_count_30d>0&&validCount(r.tokens_input_30d)&&r.tokens_input_30d>0&&validCount(r.tokens_output_30d)&&r.tokens_output_30d>0)))return null;
   const expected=!doc.stop_open?'stopped':pausedAt!==null?'owner_paused':n===0?'no_current_free_policy':h===n?'cooldown':
    q>0?'selectable':at===null?'awaiting_live_check':'not_advertised';

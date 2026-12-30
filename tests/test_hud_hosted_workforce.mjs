@@ -685,6 +685,19 @@ test('live Gemini setup metadata preserves strict provider admission across UI a
  assert.equal(hostedAdmissionEvidence(actual,NOW).rows.find(p=>p.provider==='groq').dispatchCount24h,0);
  const badCount=structuredClone(actual);badCount.providers[0].dispatch_count_24h=-1;
  assert.equal(hostedAdmissionEvidence(badCount,NOW),null);
+ const high=structuredClone(actual),busy=high.providers.find(p=>p.provider==='gemini');
+ busy.dispatch_count_24h=1500;busy.output_count_30d=100001;busy.last_output_at=NOW;
+ const scale=hostedAdmissionEvidence(high,NOW);assert(scale);
+ assert.equal(scale.rows.find(p=>p.provider==='gemini').dispatchCount24h,1500);
+ assert.equal(scale.rows.find(p=>p.provider==='gemini').outputCount,100001);
+ for(const count of [1.5,-1,1000000001]){
+  for(const key of ['dispatch_count_24h','output_count_30d']){
+   const invalid=structuredClone(high);invalid.providers.find(p=>p.provider==='gemini')[key]=count;
+   assert.equal(hostedAdmissionEvidence(invalid,NOW),null);
+  }
+ }
+ const missingTimestamp=structuredClone(high);missingTimestamp.providers.find(p=>p.provider==='gemini').last_output_at=null;
+ assert.equal(hostedAdmissionEvidence(missingTimestamp,NOW),null);
  const changed=structuredClone(actual);changed.providers.find(p=>p.provider==='gemini').setup.configuration='unknown-secret';
  assert.equal(hostedAdmissionEvidence(changed,NOW),null);
  const other=structuredClone(actual);other.providers.find(p=>p.provider==='groq').setup=gemini.setup;
