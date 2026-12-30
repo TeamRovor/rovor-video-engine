@@ -146,8 +146,15 @@ test('actual approved creative roster packets now select editable output for Jan
 
 test('ongoing campaign discovery gives every production role distinct, exact public deliverables without relabeling historical receipts',()=>{
  const roles=campaignRoleOpportunities();
- assert.equal(roles.length,20);
- assert.equal(new Set(roles.map(x=>x.id)).size,20);
+ assert.equal(roles.length,28);
+ assert.equal(new Set(roles.map(x=>x.id)).size,28);
+ assert.deepEqual(roles.slice(20).map(x=>x.task),[
+  "service-catalog-campaign-branding__retail__website-v1","service-catalog-campaign-branding__specialty__quality-v1",
+  "service-catalog-campaign-advertising__home-service__website-v1","service-catalog-campaign-advertising__retail__quality-v1",
+  "service-catalog-campaign-experience__appointment__website-v1","service-catalog-campaign-experience__appointment__quality-v1",
+  "service-catalog-campaign-renovation__professional__website-v1","service-catalog-campaign-renovation__hospitality__quality-v1"
+ ]);
+ assert.equal(campaignItem("service-catalog-campaign-branding__home-service__website-v1"),null,"do not admit arbitrary unreviewed coverage");
  assert.deepEqual(new Set(roles.slice(0,5).map(x=>x.employee)),new Set(['Jane','Jesse','Gale','Mike','Hank']));
  const db=new DatabaseSync(':memory:');
  const check=db.prepare('WITH j(task_id,id,title,prompt,employee) AS (VALUES(?,?,?,?,?)) SELECT 1 FROM j WHERE '+campaignAdmissionSql+' AND '+campaignEmployeeSql('j'));
