@@ -826,6 +826,7 @@ export async function status(db,now=Date.now(),hosted=false){
       observed_constraints:observed,provider_admission_verified_by_this_read:false},
     standing_plan:{active:plan?.active===1&&plan.expires_at>now,
       expires_at:plan?.active===1?plan.expires_at:null,
+      continuous_until_stop:plan?.active===1&&plan.expires_at===CONTINUOUS_SERIES_UNTIL,
       source:'fresh_github_discovery',...(hosted?{provider_limited:HOSTED_PROVIDER_LIMITED}:{}),max_attempts_per_rolling_day:daily,
       max_pending_reviews:MAX_PENDING_REVIEWS},items:(rows.results||[]).map(row=>projectAuthorizedAttempt(row,now)),
     native_schedule:{source:'cloudflare_scheduled_event',recent_ticks:ticks.results||[],
