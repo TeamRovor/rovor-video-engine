@@ -604,6 +604,7 @@ export function providerCards(usage,admission,at,{historical=false}={}){
  });
  return {rows,enabled:inventory?.enabledUnknown?null:inventory?.enabled??null,
   selectable:!valid||admission.stopOpen&&admission.catalogAt===null?null:rows.filter(r=>r.state==='selectable').length,
+  selectableModels:!valid||admission.stopOpen&&admission.catalogAt===null?null:!admission.stopOpen?0:rows.every(r=>validCount(r.selectable))?rows.reduce((sum,r)=>sum+r.selectable,0):null,
   outputs:valid||historical&&admission?rows.reduce((sum,r)=>sum+(r.outputCount??0),0):null,
   measured:new Set(limits.map(q=>q.provider)).size||null,valid:!!valid};
 }

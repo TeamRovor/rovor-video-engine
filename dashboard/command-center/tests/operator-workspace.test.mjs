@@ -273,7 +273,8 @@ test('optional BazaarLink appears only as exact admitted candidate and preserves
  const candidate={...rows[0],provider:'bazaarlink',verified_policy_routes:1,selectable_routes:1,state:'selectable'};
  const extended={...base,providers:[...rows,candidate]},valid=hostedAdmissionEvidence(extended,at);
  assert.equal(valid.rows.length,10);const cards=providerCards(null,valid,at);
- assert.equal(cards.rows.length,10);assert.equal(cards.rows.at(-1).provider,'bazaarlink');assert.equal(cards.selectable,1);
+ assert.equal(cards.rows.length,10);assert.equal(cards.rows.at(-1).provider,'bazaarlink');assert.equal(cards.selectable,1);assert.equal(cards.selectableModels,1);
+ const multi={...extended,providers:extended.providers.map(r=>r.provider==='groq'?{...r,verified_policy_routes:3,selectable_routes:3,state:'selectable'}:r)};const current=providerCards(null,hostedAdmissionEvidence(multi,at),at);assert.equal(current.selectable,2);assert.equal(current.selectableModels,4);assert.equal(providerCards(null,hostedAdmissionEvidence(multi,at),at+46000).selectableModels,null);
  assert.equal(hostedAdmissionEvidence({...base,providers:[...rows.slice(1),candidate]},at),null);
  assert.equal(hostedAdmissionEvidence({...base,providers:[...rows,{...candidate,provider:'unknown'}]},at),null);
  const route={state:'selectable',observedAt:at,models:['bazaarlink/qwen/qwen3.7-flash:free']};
