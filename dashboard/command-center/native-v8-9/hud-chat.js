@@ -364,16 +364,16 @@
     const typed=typedStatusIntent(text,history);if(typed)return ['typed-status','Read assignment',typed];
     const terminal=terminalStatusIntent(text,history);return terminal?['terminal','Read file',{task_id:terminal}]:null;
   }
-  // Explicit image commands use the free artwork lane.
+  // Explicit image commands use the artwork lane.
   function naturalArtworkIntent(text){
     const q=String(text||'').trim();
     if(/\b(?:do not|don't|never)\s+(?:generate|create|make|draw|render|design)\b/i.test(q))return null;
-    const m=/^(?:(?:please\s+|(?:can|could|would) you\s+|i (?:want|need) you to\s+)+)?(?:generate|create|make|draw|render|design)\s+(?:(?:me|us)\s+)?(?:(?:a|an|one|some)\s+)?((?:(?:square|portrait|landscape|vertical|horizontal|wide)\s+)?(?:ROVOR(?: Digital)?\s+)?(?:image|picture|photo|artwork|poster|graphic|visual concept|concept art|logo concept))\b(.*)$/i.exec(q);
+    const m=/^(?:(?:please\s+|(?:can|could|would) you\s+|i (?:want|need) you to\s+)+)?(?:generate|create|make|draw|render|design|produce|i (?:want|need))\s+(?:(?:me|us)\s+)?(?:(?:a|an|one|some|another)\s+)?((?:(?:square|portrait|landscape|vertical|horizontal|wide)\s+)?(?:(?:ROVOR|Rover)(?: Digital)?\s+)?(?:(?:instagram|social(?: media)?|IG)\s+(?:post|story|graphic|ad|image|poster)|(?:post|story|graphic|ad|image|poster)\s+for\s+(?:instagram|IG|social media)|image|picture|photo|artwork|poster|graphic|visual concept|concept art|logo concept))\b(.*)$/i.exec(q);
     if(!m)return null;
-    const subject=m[2].trim().replace(/[.!?]+$/,'').trim();
-    if(subject.length<8||/^(?:generator|generation|tool|workflow|api|integration|pipeline|button|feature)\b/i.test(subject))return null;
-    const prompt=(m[1]+' '+subject).trim();
-    const aspect=/\b(?:portrait|vertical)\b/i.test(m[1])?'portrait':/\b(?:landscape|horizontal|wide)\b/i.test(m[1])?'landscape':'square';
+    const social=/\b(?:instagram|social|IG)\b/i.test(m[1]),subject=m[2].trim().replace(/[.!?]+$/,'').trim();
+    if(/^(?:generator|generation|tool|workflow|api|integration|pipeline|button|feature)\b/i.test(subject)||social&&/\b(?:caption|text only|copy only|script|video|reel|carousel|template|generator|schedule|publish|upload|send|account)\b/i.test(subject) )return null;
+    const prompt=social?'Original ROVOR Digital social ad. '+(subject||'Premium editorial design, sculptural layered website and branding panels, dark slate and electric-blue accents, distinct visual hierarchy.'):subject?(m[1]+' '+subject).trim():'Original ROVOR Digital editorial artwork, premium layered design and clear hierarchy.';
+    const aspect=/\b(?:portrait|vertical|story)\b/i.test(m[1])?'portrait':/\b(?:landscape|horizontal|wide)\b/i.test(m[1])?'landscape':'square';
     return {prompt,aspect};
   }
   const artworkRequestId=id=>typeof id==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id);
@@ -2255,7 +2255,6 @@
       const control=naturalHudControl(text,history);if(control)return ['hud-control','Send',control];
       const usage=naturalUsageRefresh(text);if(usage)return ['usage-refresh','Send',usage];
       const web=naturalWebsiteToolIntent(text);if(web)return ['web-tool','Send',web];
-      const artwork=naturalArtworkIntent(text);if(artwork)return ['work-artwork','Send',artwork];
       const terminal=naturalTerminalIntent(text);if(terminal)return terminal;
       const zip=window.ROVOR_OPERATOR_WORKSPACE.projectZipIntent?.(text);if(zip)return ['work-evolve','Build',zip];
       const project=naturalProjectAction(text);if(project)return project;
@@ -2277,6 +2276,7 @@
     }
     function resolvedIntent(text){
       if(reviewHost&&workspaceHost){
+      const artwork=naturalArtworkIntent(text);if(artwork&&typeof window.ROVOR_OPERATOR_WORKSPACE?.chatAction==='function')return ['work-artwork','Send',artwork];
       if(projectContext?.delegationIntent(text,history))return ['work-evolve','Send'];
       const memory=projectContext?.memoryIntent(text);if(memory)return ['memory','Send',memory];
       if(!projectContext&&/^\s*(?:remember (?:this|that|for rovor)|show rovor memory|forget rovor memory)/i.test(text))return ['memory-wait','Send'];
@@ -2486,9 +2486,7 @@
         if(plan.vision&&!projectContext?.attachImage(payload))throw Error('image_vision_route_required');
         if(attachedSource && platform==='omniroute')payload.repo_file=attachedSource;
         if(attachedSource && platform!=='omniroute'){
-          // Explicit opt-in: the browser alone attaches a deployment-pinned
-          // excerpt to this one cloud prompt, never supplies git credentials.
-          // Model context is bounded and never persisted in local history.
+          // Pinned opt-in excerpt; no credentials or stored context.
           const sourceResponse=await fetch('/api/hud/github/source?path='+encodeURIComponent(attachedSource),{
             credentials:'same-origin',cache:'no-store',signal});
           if(!sourceResponse.ok)throw Error('repo_source_unavailable');
@@ -2552,8 +2550,7 @@
           responsePhase('queued');stop.textContent='Cancel queued request';
           renderText(bubble,reviewHost?'Request received · waiting for pickup':'HUD received request · queued, not yet executed');
           for(let i=0;i<(reviewHost?170:100);i++){
-            // A foregrounded tab should reconcile its existing receipt now.
-            // Never send another prompt to recover from a suspended timer.
+            // Reconcile, never replay.
             await new Promise(done=>{
               const resume=()=>{if(!document.hidden)finish();};
               const finish=()=>{
@@ -3046,8 +3043,7 @@
       setBusy(true);stop.hidden=true;
       const confirm=sourceRepair?'assign_public_hud_source_v1':'assign_public_typed_work_v1',lookup={confirm,text:trimmed,submitted_at:Date.now(),...(project?{project}:{})};
       recordWorkExchange(text,'Sending your request…',null,null,null,null,null,lookup);
-      // Remember the exact user-authored source objective on this turn.
-      // An amended instruction must not fall back to an earlier edit.
+      // Pin the latest explicit source objective.
       if(sourceRepair){history.at(-2).source_objective=trimmed;save();}
       const pending=history.at(-1);
       try{
