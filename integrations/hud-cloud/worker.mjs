@@ -1316,7 +1316,7 @@ export function wakeNativeSupervisorReview(env,now,defer){
    AND EXISTS(SELECT 1 FROM hud_hosted_chat_presence p,json_each(CASE WHEN json_valid(p.models) THEN p.models ELSE '[]' END) m
     WHERE p.id=1 AND p.updated_at BETWEEN ? AND ? AND instr(m.value,'/')>1 AND substr(m.value,1,instr(m.value,'/')-1)<>u.provider)
    LIMIT 1`).bind(at-45000,at+5000).first();
-  if(candidate){await maintainSupervisorReviews(env,at);return;}
+  if(candidate){const review=await maintainSupervisorReviews(env,at);if(review?.queued===true)return;}
   // A terminal receipt may arrive before fresh provider/tool admission.
   // A newer authenticated catalogue wakes an empty queue after that exact
   // transient obstruction. Reuse existing admission, correction and STOP.

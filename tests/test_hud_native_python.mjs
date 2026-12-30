@@ -2423,3 +2423,28 @@ test('Walter preserves an expired unknown internal catalog correction without re
  assert.equal(d.prepare("SELECT COUNT(*) n FROM hud_hosted_workforce_usage WHERE job_id=?").get(id).n,0);
  assert.equal(await quarantineExpiredCatalogCorrection(s.env.DB,at+1),false,'never replay/remove original receipt');
 });
+
+test('catalog marketing vector companion uses trusted distinct editable layouts and a safe local recovery',async()=>{
+ const {catalogBusinessAssignments}=await import('../integrations/hud-cloud/service-catalog-followthrough-policy.mjs');
+ const {serviceCardSpec,renderServiceCard,renderServiceCardRecovery}=await import('../integrations/hud-cloud/service-card-renderer.mjs');
+ const {nativeCorrectionLabel,nativePythonReceiptRouteAllowed}=await import('../integrations/hud-cloud/native-python-tools.mjs');
+ const originals=new Set();
+ for(const item of catalogBusinessAssignments.filter(a=>a.kind==='svg')){
+  const p=parseNativePythonPrompt(item.prompt),spec=serviceCardSpec(p.brief);assert(spec);
+  const prepared=prepareNativePythonRequest({id:item.id,prompt:item.prompt},route);assert.equal(prepared.mode.service_content,spec[0]);
+  const reply={model:route.actual_model,usage:{prompt_tokens:7,completion_tokens:10},choices:[{finish_reason:'stop',message:{role:'assistant',content:JSON.stringify([spec[2],'blue'])}}]};
+  const r=completionReceipt(reply,hdr,route,prepared.mode);assert.equal(r.state,'complete',item.task);
+  const card=renderServiceCardRecovery(item.task);assert(card&&card.includes('<svg')&&card.includes('1080')); originals.add(card);
+  assert(!/<filter|<pattern|<style|stroke-dasharray|font-style|href=|<script/i.test(card));
+  const call=JSON.parse(r.output);assert.equal(nativePythonReceiptRouteAllowed(item.prompt,call,route.provider,route.route,route.actual_model,r.request_id),true);
+  const bad='print('+JSON.stringify('<svg xmlns="http://www.w3.org/2000/svg"><filter/></svg>')+', end="")';
+  const repaired=repairRejectedArtifactSource(bad,'svg',item.task);
+  assert.equal(repaired,'print('+JSON.stringify(card)+', end="")');
+  assert.equal(nativeCorrectionLabel('svg',bad,item.task),'svg_catalog_safe_layout_v1');
+  assert.equal(repairRejectedArtifactSource(repaired,'svg',item.task),null);
+  assert.equal(renderServiceCard(JSON.stringify(['Guaranteed 100% growth','blue']),spec[0]),null);
+  assert.equal(renderServiceCard(JSON.stringify([spec[2],'url(https://bad)']),spec[0]),null);
+ }
+ assert.equal(originals.size,5);
+ assert.equal(renderServiceCardRecovery('owner-request'),null);
+});
