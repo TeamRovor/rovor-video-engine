@@ -14,7 +14,7 @@ import {normalizeHostedRateLimit} from './hosted-rate-limit.mjs';
 // Same private D1 workforce ledger; a separate transport, not a second queue.
 import {control,selectPreflightJob,activeDiscoverySeries,freshDiscovery,HOSTED_BACKGROUND_DAILY,HOSTED_PRIORITY_DAILY,hostedPriorityJobSql,hostedPriorityJob,initialBusinessProjectSql,clientOperationsDispatchSql} from './approved-workforce.mjs';
 import {prepareWalterReview,patchResolvedSql,RETIRED_MOBILE_MATRIX_OBJECTIVE} from './github-patch-gateway.mjs';
-import {groqConfigured,groqBinding,groqExtraBindings,GROQ_EXTRA_ROUTES,bootstrapPolicy,bootstrapMode,BOOTSTRAP_ROUTE,OPENROUTER_GLM_ROUTE,OPENROUTER_TRIAL_ONLY_ROUTES,isOpenRouterExtraRoute,openRouterExtraReadiness,recordOpenRouterExtraReadiness,openRouterReady} from './hosted-bootstrap.mjs';
+import {groqConfigured,groqBinding,groqExtraBindings,GROQ_EXTRA_ROUTES,GROQ_PREVIEW_ONLY_ROUTES,bootstrapPolicy,bootstrapMode,BOOTSTRAP_ROUTE,OPENROUTER_GLM_ROUTE,OPENROUTER_TRIAL_ONLY_ROUTES,isOpenRouterExtraRoute,openRouterExtraReadiness,recordOpenRouterExtraReadiness,openRouterReady} from './hosted-bootstrap.mjs';
 import {CF_ROUTE,CF_EVIDENCE,CF_EXTRA_ROUTES,cfAccountRoute} from './hosted-cloudflare-proof.mjs';
 import {cloudflareAuthorizeSql,cloudflareAuthorizeArgs} from './hosted-cloudflare-bootstrap.mjs';
 import {BAZAAR_ROUTE,BAZAAR_PROVIDER} from './hosted-bazaarlink-proof.mjs';
@@ -98,7 +98,7 @@ export function routePolicies(env){
  const out=[],seen=new Set();
  for(const r of rows){
   // Exact Gemma models can only be admitted by the live project proof.
-  if(GEMINI_ALL_EXTRA_ROUTES.includes(r?.route)||GROQ_EXTRA_ROUTES.includes(r?.route)||OPENROUTER_TRIAL_ONLY_ROUTES.includes(r?.route))continue;
+  if(GEMINI_ALL_EXTRA_ROUTES.includes(r?.route)||GROQ_EXTRA_ROUTES.includes(r?.route)||GROQ_PREVIEW_ONLY_ROUTES.includes(r?.route)||OPENROUTER_TRIAL_ONLY_ROUTES.includes(r?.route))continue;
   if(!r||!MODEL.test(r.route||'')||typeof r.provider!=='string'||!r.route.startsWith(r.provider+'/')||
     /(?:^|\/)auto(?:\/|$)/i.test(r.route)||!/^[A-Za-z0-9@][A-Za-z0-9._:/+@-]{0,199}$/.test(r.actual_model||'')||!CONNECTION.test(r.connection_id||'')||!TOKEN.test(r.connection_key_marker_sha256||'')||
     !PROVIDERS.has(r.provider)||[BAZAAR_PROVIDER,KILO_PROVIDER,REQUESTY_PROVIDER].includes(r.provider)||r.route!==r.provider+'/'+r.actual_model||(r.provider==='openrouter'&&!r.route.endsWith(':free'))||
@@ -138,7 +138,6 @@ async function effectivePolicies(env,now){
 const WORK_AFFINITY=Object.freeze({
  'groq/openai/gpt-oss-20b':{code:3,review:2,research:2,creative:2,plan:3},
  'groq/openai/gpt-oss-120b':{code:3,review:3,research:3,creative:3,plan:3},
- 'groq/qwen/qwen3.8-27b':{code:3,review:3,research:3,creative:3,plan:3},
  [GEMINI_ROUTE]:{code:2,review:3,research:3,creative:2,plan:3},
  [CF_ROUTE]:{code:3,review:3,research:2,creative:2,plan:2},
  'cloudflare-ai/@cf/google/gemma-4-26b-a4b-it':{code:2,review:3,research:3,creative:3,plan:3},
