@@ -350,6 +350,33 @@ test('long gateway 429 holds survive refresh and D1 readback without storing ups
  f.setNow(NOW+3600000);f.setFault(null);await f.enqueue(2);
  await f.worker.runOnce();assert.equal(f.posts.length,2);
 });
+test('repeated unclassified short gateway hints back off only the failing exact connection until a real receipt resets the streak',async()=>{
+ const f=setup(),db=f.sqlite; await control(f.DB,true,null,NOW);
+ const past=NOW-3600000;
+ for(let i=0;i<5;i++){
+  const id=await f.enqueue(100+i);
+  db.prepare('INSERT INTO hud_hosted_workforce_rejections VALUES(?,?,?,?,?,?,1)').run(id,rule.route,rule.provider,rule.connection_id,past+i*180000,past+i*180000+120000);
+  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed',error_code='chat_rate_limited',finished_at=? WHERE id=?").run(past+i*180000,id);
+ }
+ const reject=async(i,at,hint)=>{
+  f.setNow(at);const id=await f.enqueue(i);
+  const c=(await(await f.request(path+'claim',{proofs:[proof(rule,at)]})).json()).job;assert.equal(c.id,id);
+  const lease={job_id:id,lease_token:c.lease_token};
+  assert.equal((await(await f.request(path+'authorize',{...lease,proof:proof(rule,at)})).json()).authorized,true);
+  const r=await(await f.request(path+'retry',{...lease,http_status:429,error:'chat_rate_limited',rate_limit:{limit_source:'unknown',retry_not_before:at+hint,hint_kind:'gateway_retry_after'},proofs:[proof(rule,at),proof(rule2,at)]})).json();
+  assert.equal(r.job.route.route,rule2.route,'other eligible provider still rotates');
+  assert.equal((await(await f.request(path+'authorize',{job_id:id,lease_token:r.job.lease_token,proof:proof(rule2,at)})).json()).authorized,true);
+  assert.equal((await f.request(path+'result',{job_id:id,lease_token:r.job.lease_token,state:'complete',provider:rule2.provider,requested_model:rule2.route,actual_model:rule2.actual_model,tokens_input:7,tokens_output:5,cost_usd:0,request_id:'alternate-'+i,output:'Bounded alternate result'})).status,200);
+  return db.prepare('SELECT cooldown_until FROM hud_hosted_workforce_rejections WHERE job_id=? AND route=?').get(id,rule.route).cooldown_until;
+ };
+ assert.equal(await reject(200,NOW,1000),NOW+1800000);
+ const recoveredAt=NOW+1800001;f.setNow(recoveredAt);const id=await f.enqueue(201);
+ const c=(await(await f.request(path+'claim',{proofs:[proof(rule,recoveredAt)]})).json()).job;assert.equal(c.id,id);
+ const lease={job_id:id,lease_token:c.lease_token};assert.equal((await(await f.request(path+'authorize',{...lease,proof:proof(rule,recoveredAt)})).json()).authorized,true);
+ assert.equal((await f.request(path+'result',{...lease,state:'complete',provider:rule.provider,requested_model:rule.route,actual_model:rule.actual_model,tokens_input:7,tokens_output:5,cost_usd:0,request_id:'real-recovery',output:'Bounded recovered result'})).status,200);
+ assert.equal(await reject(202,recoveredAt+1,1000),recoveredAt+1+120000);
+});
+
 test('only explicit structured OpenRouter source and valid reset times survive projection',async()=>{
  const reset=NOW+300000;
  const body={error:{metadata:{limit_source:'openrouter_free_tier_per_minute',headers:{'X-RateLimit-Reset':String(reset)},raw:'sensitive!'}}};

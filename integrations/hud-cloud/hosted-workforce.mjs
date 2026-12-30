@@ -821,7 +821,23 @@ export async function retryHosted(env,body,now=Date.now()){
   const recent=await db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_rejections WHERE provider=? AND connection_id=? AND rejected_at BETWEEN ? AND ?').bind(c.provider,c.connection_id,now-6*3600000,now).first();
   const consecutive=Number.isSafeInteger(recent?.n)&&recent.n>=0?Math.min(recent.n,4):0;
   const fallback=[COOLDOWN_MS,10*60000,30*60000,60*60000,120*60000][consecutive];
-  const cooldownUntil=Math.max(now+(evidence.retry_not_before?COOLDOWN_MS:fallback),evidence.retry_not_before||0);
+  let minimum=evidence.retry_not_before?COOLDOWN_MS:fallback;
+  // The gateway can repeat a very short, unclassified Retry-After even
+  // when the same account has refused many distinct jobs without producing
+  // a single valid receipt. Only lengthen that ambiguous short hint after
+  // repeated genuine refusals since the latest successful exact connection.
+  // Never override a longer or documented provider reset; no new attempt
+  // ceiling, route ban, model fallback, or replay is introduced.
+  if(evidence.limit_source==='unknown'&&evidence.hint_kind==='gateway_retry_after'&&evidence.retry_not_before<=now+COOLDOWN_MS&&consecutive>=3){
+   const streak=await db.prepare(`SELECT COUNT(*) n FROM hud_hosted_workforce_rejections r
+    WHERE r.provider=? AND r.connection_id=? AND r.rejected_at BETWEEN ? AND ?
+      AND r.rejected_at>COALESCE((SELECT MAX(u.recorded_at) FROM hud_hosted_workforce_usage u
+       JOIN hud_hosted_workforce_claims prior ON prior.job_id=u.job_id
+       WHERE u.provider=? AND prior.connection_id=? AND u.recorded_at<=?),0)`)
+    .bind(c.provider,c.connection_id,now-6*3600000,now,c.provider,c.connection_id,now).first();
+   if(Number.isSafeInteger(streak?.n)&&streak.n>=3)minimum=streak.n>=5?30*60000:10*60000;
+  }
+  const cooldownUntil=Math.max(now+minimum,evidence.retry_not_before||0);
   const reject=db.prepare(`INSERT INTO hud_hosted_workforce_rejections(job_id,route,provider,connection_id,rejected_at,cooldown_until,rerouted)
     SELECT job_id,route,provider,connection_id,?,?,0 FROM hud_hosted_workforce_claims
     WHERE job_id=? AND lease_digest=? AND authorized_at IS NOT NULL AND expires_at>?
