@@ -9480,13 +9480,14 @@
         "tests/test_project_link_capacity.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2026-12-30T00:14:11.195Z",
-      "next_update": "After protected checks complete and authenticated production release readback",
-      "next_action": "PR #1237 implements verified terminal owner rejection slot release. Check protected HUD PR workflow and merge/release through authorized workflow after all required checks; read current production queue afterward. Existing production exhaustion is separate from this verified capacity defect.",
+      "updated_at": "2026-12-30T00:18:57.472Z",
+      "next_update": "When protected release finishes; confirm exact deployment and continuing queue.",
+      "next_action": "Merged PR #1237, commit 667e42f18828a03fef34a4fb518ee5f85e4c0ce1. Protected post-merge deployment running at 52644291234. Verify exact deployed SHA and fresh authenticated production result. Production 2026-12-30 00:18Z had 0 queued/running, already_attempted, and 6 selectable free routes; this fix is separate from exhausted discovery.",
       "acceptance": "An exactly receipted and dated owner rejection does not occupy an active project slot or present as accepted. Pending, unauthenticated, stale or ambiguous jobs continue occupying slots; no job/receipt mutation or inference.",
       "links": [
         "https://github.com/TeamRovor/rovor-video-engine/pull/1237",
-        "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52643838283"
+        "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52643838283",
+        "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52644291234"
       ],
       "evidence": [
         {
@@ -9494,6 +9495,13 @@
           "platform": "macOS Node v24.22.0",
           "check": "node --test tests/test_project_link_capacity.mjs",
           "result": "2/2 local SQLite regression checks passed; production deployment not verified.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1237"
+        },
+        {
+          "commit": "667e42f18828a03fef34a4fb518ee5f85e4c0ce1",
+          "platform": "GitHub Actions",
+          "check": "Protected PR workflows and merge",
+          "result": "Both PR workflows passed; merged successfully. Post-merge deployment running.",
           "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1237"
         }
       ]
