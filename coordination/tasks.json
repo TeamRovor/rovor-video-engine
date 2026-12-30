@@ -9440,6 +9440,23 @@
       "next_update": "2026-12-29T19:56:27.375Z",
       "next_action": "Only reserve independently routable reviews, skip individual unreadable artifacts without blocking healthy candidates, and page past ineligible results using existing supervisor queue. Preserve atomic STOP, receipts, route independence and scope checks.",
       "acceptance": "Focused regression verifies alternative route paused/held/rejected, later candidates behind unusable ones, healthy exact review after an isolated artifact failure, and no blind replay or changes to authorization. Protected release and live readback."
+    },
+    {
+      "id": "walter-rejected-project-slot-release-20261229",
+      "title": "Release project capacity occupied by exactly owner-rejected deliverables",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / ChatGPT Walter capacity engineering 20261229",
+      "branch": "fix/walter-rejected-project-capacity",
+      "scopes": [
+        "integrations/hud-cloud/project-link-capacity.mjs",
+        "tests/test_project_link_capacity.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-30T00:11:53.220Z",
+      "next_update": "After focused SQLite regression and protected HUD PR",
+      "next_action": "Preserve exact owner rejection as history while excluding confirmed terminal decisions from active project capacity; retain all receipt, STOP, admission and unresolved job protections.",
+      "acceptance": "An exactly receipted and dated owner rejection does not occupy an active project slot or present as accepted. Pending, unauthenticated, stale or ambiguous jobs continue occupying slots; no job/receipt mutation or inference."
     }
   ]
 }
