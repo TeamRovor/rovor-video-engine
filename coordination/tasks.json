@@ -9842,6 +9842,25 @@
       "acceptance": "Saved videos can be played and downloaded directly from the current gallery with accessible labels; player cleanup/focus and portrait display improve without new navigation or API. Focused behavior checks and protected production release.",
       "updated_at": "2026-12-30T18:49:31.234Z",
       "next_update": "At exact feature PR and release evidence."
+    },
+    {
+      "id": "rovor-receipt-learning-scorecard-20261230",
+      "title": "Learn model efficiency from verified employee deliverable and review receipts",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / ChatGPT workforce receipt learning 20261230",
+      "branch": "feat/workforce-receipt-learning-20261230",
+      "scopes": [
+        "integrations/hud-cloud/workforce-receipt-learning.mjs",
+        "integrations/hud-cloud/hosted-runtime-evidence.mjs",
+        "tests/test_workforce_receipt_learning.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-30T18:51:08.680Z",
+      "next_update": "After exact SQL receipt validation, protected checks and source handoff.",
+      "next_action": "Implement comparable per-employee/task/artifact-type/exact-model quality and token-efficiency readback from the existing private workforce ledger, minimum reviewed sample and no inference. Expose bounded recommendations on the existing authenticated continuity read path; coordinate the separate live routing integration with Dot's active ownership.",
+      "acceptance": "Only exact positive-token $0 hosted receipts tied to authorized leases, immutable outputs and current valid independent or owner reviews contribute to quality. Pending/conflicting reviews do not score. Separate ordinary and native artifact types, show sample size and tokens per accepted deliverable; recommendations need at least five reviewed comparable results and never admit routes. Read-only bounded existing continuity projection remains usable on learning failure. Local SQLite/Node checks cover malformed receipt, pending, quality veto, owner conflicts and exact identity; protected release tracked separately.",
+      "evidence": []
     }
   ]
 }

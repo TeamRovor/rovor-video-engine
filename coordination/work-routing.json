@@ -1855,6 +1855,14 @@
         "github-write",
         "local-exec"
       ]
+    },
+    "rovor-receipt-learning-scorecard-20261230": {
+      "lane": "efficiency",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci"
+      ]
     }
   }
 }
