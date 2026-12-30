@@ -223,6 +223,46 @@ async function queueIntakeCorrection(env,series,now){
  const writes=await db.batch([put,correction,link]);if(writes[0]?.meta?.changes!==1)return false;
  if(writes.slice(1).some(r=>r?.meta?.changes!==1))throw Error('supervisor_intake_correction_unconfirmed');return true;
 }
+// The owner authorized continuous internal work. A lost, expired model
+// response on an autonomous service-catalog artifact correction cannot launch
+// its sandbox without a verified receipt. Preserve the unknown outcome and
+// consumed lease, never retry that job; let unrelated approved work proceed.
+// The owner-only closure route, owner requests and source writes are unchanged.
+export async function quarantineExpiredCatalogCorrection(db,now){
+ if(!nowOk(now))return false;
+ const match=`FROM hud_cloud_workforce_jobs j
+ JOIN hud_hosted_workforce_claims c ON c.job_id=j.id
+ JOIN hud_supervisor_corrections sc ON sc.job_id=j.id
+ JOIN hud_supervisor_reviews sr ON sr.reviewer_id=sc.reviewer_id
+ JOIN hud_project_objective_assignments a ON a.job_id=sr.parent_job_id
+ JOIN hud_native_python_requests n ON n.job_id=j.id
+ JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at=sc.series_approved_at
+ JOIN hud_cloud_workforce_control g ON g.id=1 AND g.enabled=1
+ WHERE j.state='uncertain' AND j.error_code IN ('chat_upstream_unavailable','hosted_claim_expired')
+ AND a.task_id LIKE 'service-catalog-%' AND a.series_approved_at=z.approved_at
+ AND sr.series_approved_at=z.approved_at AND n.series_approved_at=z.approved_at
+ AND n.project_id=sc.project_id AND n.project_revision=sc.project_revision
+ AND a.project_id=sc.project_id AND a.project_revision=sc.project_revision
+ AND j.human_review='not_recorded' AND j.output IS NULL AND j.output_sha256 IS NULL AND j.actual_model IS NULL
+ AND c.authorized_at>0 AND j.finished_at>=c.authorized_at AND j.finished_at<=?
+ AND c.expires_at<=? AND z.approved_at<=? AND z.expires_at>?
+ AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u WHERE u.job_id=j.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_usage u WHERE u.job_id=j.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_native_python_effective_attempts x WHERE x.id=n.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_hosted_uncertain_closures r WHERE r.job_id=j.id)`;
+ const candidate=await db.prepare('SELECT j.id '+match+' ORDER BY j.finished_at LIMIT 1').bind(now,now,now,now).first();
+ if(!candidate)return false;
+ const audit=db.prepare(`INSERT INTO hud_hosted_uncertain_closures
+ (job_id,closed_at,original_state,original_error_code,original_finished_at,original_authorized_at)
+ SELECT j.id,?,j.state,j.error_code,j.finished_at,c.authorized_at ${match} AND j.id=?`).bind(now,now,now,now,now,candidate.id);
+ const settle=db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='failed',error_code='walter_closed_unknown_result'
+ WHERE id=? AND state='uncertain' AND changes()=1
+ AND EXISTS(SELECT 1 FROM hud_hosted_uncertain_closures WHERE job_id=? AND closed_at=?)`).bind(candidate.id,candidate.id,now);
+ const result=await db.batch([audit,settle]);
+ if(result[0]?.meta?.changes===0)return false;
+ if(result[0]?.meta?.changes!==1||result[1]?.meta?.changes!==1)throw Error('catalog_correction_quarantine_unconfirmed');
+ return true;
+}
 export async function maintainSupervisorReviews(env,now=Date.now()){
  if(!nowOk(now))return {state:'invalid'};
  const db=env.DB;
@@ -232,6 +272,7 @@ export async function maintainSupervisorReviews(env,now=Date.now()){
  AND NOT ${supervisorAdmissionSql('hud_cloud_workforce_jobs.id',now)}`).bind(now).run();
  const series=await db.prepare('SELECT source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND approved_at<=? AND expires_at>?').bind(now,now).first();
  if(!series||!await db.prepare('SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1').first())return {state:'stopped'};
+ await quarantineExpiredCatalogCorrection(db,now);
  if(await db.prepare("SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain') LIMIT 1").first())return {state:'queue_busy'};
  const qualityUnconfirmed=await checkReviewedTemplates(env,now);
  if(await queueCorrection(env,series,now)||await queueIntakeCorrection(env,series,now))return {state:'correction_queued',queued:true};
