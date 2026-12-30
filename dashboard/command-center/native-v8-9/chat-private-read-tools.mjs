@@ -924,21 +924,23 @@ export async function findPrivateProject(title,fetcher=fetch){
  if(matches.length!==1||!projectUuid.test(matches[0].id||'')||!Number.isSafeInteger(matches[0].revision)||matches[0].revision<1)throw Error('project_unavailable');
  return {id:matches[0].id,revision:matches[0].revision};
 }
+const SOURCE_PATCH_AUTHORS=new Set(['Mike','Jane','Jesse','Gale','Gus','Saul','Hank']);
+const sourceWriteReceiptValid=r=>r?.github_written===false||(r?.github_written===true&&r.worktree_state==='complete'&&r.state==='queued'&&r.draft_exists===true&&r.patch_state==='opened'&&Number.isSafeInteger(r.pr_number)&&r.pr_number>0);
 export function workSubmissionReceipt(r,source){
  if(!r)return null;
  if(source&&r.source==='private_hud_source_batch'){
   if(!Array.isArray(r.receipts)||r.receipts.length<2||r.receipts.length>3)return null;
   const rows=r.receipts.map(x=>x?.source==='private_hud_source_batch'?null:workSubmissionReceipt(x,true));
   if(rows.some(x=>!x?.source_request)||new Set(rows.map(x=>x.source_request)).size!==rows.length)return null;
-  return {content:'Saved '+rows.length+' HUD changes for Mike.',outcome:'work_notice',source_requests:rows.map(x=>x.source_request)};
+  return {content:'Saved '+rows.length+' HUD changes for the workforce.',outcome:'work_notice',source_requests:rows.map(x=>x.source_request)};
  }
  const out=(content,job=null,request=null)=>({content,outcome:job?'work_queued':'work_notice',...(job?{work_id:job}:{}),...(request?{[source?'source_request':'typed_request']:request}:{})});
  const request=/^[a-f0-9]{64}$/.test(r.request_id||'')?r.request_id:null;
  if(source){
-  if(r.employee!=='Mike'||r.deliverable!=='source_patch'||!request||r.github_written!==false)return null;
+  if(!SOURCE_PATCH_AUTHORS.has(r.employee)||r.deliverable!=='source_patch'||!request||!sourceWriteReceiptValid(r))return null;
   if(r.state==='queued'&&/^gc-(?:patch-src|native-src)-[a-f0-9]{40}$/.test(r.job_id||'')){
    const draft=r.draft_exists===true&&r.patch_state==='opened'&&Number.isSafeInteger(r.pr_number)&&r.pr_number>0;
-   return out(draft?(sourceStatusReceipt(r,request)?.live?'This exact change is already deployed. Open the updated HUD.':'This request already has a saved change. The workforce will handle publication and report its status.'):r.reused_existing_request===true?'This exact request is already assigned. Follow the same cloud work here; no duplicate task was created.':r.job_id.startsWith('gc-native-src-')?'Assigned to Mike. He’ll handle the code change.':'Assigned to Mike. He’ll handle the code change.',r.job_id,request);
+   return out(draft?(sourceStatusReceipt(r,request)?.live?'This exact change is already deployed. Open the updated HUD.':'This request already has a saved change. The workforce will handle publication and report its status.'):r.reused_existing_request===true?'This exact request is already assigned. Follow the same cloud work here; no duplicate task was created.':r.employee==='Mike'?'Assigned to Mike. He’ll handle the code change.':'Assigned to '+r.employee+'. The workforce will handle the scoped source change.',r.job_id,request);
   }
   if(r.state==='waiting'&&r.job_id===null)return out(r.reused_existing_request===true?'This identical request is already waiting in the cloud queue. Follow its progress here.':'Your instruction is saved in the cloud. Mike will pick it up automatically.',null,request);
   if(['blocked','expired'].includes(r.state)&&(r.job_id===null||/^gc-(?:patch-src|native-src)-[a-f0-9]{40}$/.test(r.job_id||''))){
@@ -974,14 +976,14 @@ export function watchUnconfirmedWork(lookup,container,line,visible,confirmed,fet
 }
 
 export function sourceStatusReceipt(r,id){
-    if(!/^[a-f0-9]{64}$/.test(id||'')||r?.request_id!==id||r.employee!=='Mike'||r.deliverable!=='source_patch'||r.github_written!==false||
+    if(!/^[a-f0-9]{64}$/.test(id||'')||r?.request_id!==id||!SOURCE_PATCH_AUTHORS.has(r.employee)||r.deliverable!=='source_patch'||!sourceWriteReceiptValid(r)||
       !['queued','waiting','blocked','expired'].includes(r.state))return null;
     const job=/^gc-(?:patch-src|native-src)-[a-f0-9]{40}$/.test(r.job_id||'')?r.job_id:null;
     if(r.state==='queued'&&!job)return null;
     const pr=r.draft_exists===true&&r.patch_state==='opened'&&Number.isSafeInteger(r.pr_number)&&r.pr_number>0?r.pr_number:null;
     const live=r.state==='queued'&&r.deployment_verified===true&&(r.release_state==='merged'||r.main_applied===true);
     let text,terminal=false;
-    if(live){text='HUD change deployed · production verified';terminal=true;}
+    if(live){text=(r.deployment_target==='public_website'?'Website':'HUD')+' change deployed · production verified';terminal=true;}
     else if(r.state==='blocked'||r.state==='expired'){
       text=r.error_code==='matching_source_already_attempted'?'An identical pinned source attempt already exists; no duplicate was started.':r.state==='blocked'&&['source_proposal_invalid','source_review_preflight_failed','worker_attempt_failed','review_attempt_failed','independent_review_escalated'].includes(r.error_code)?'The preserved attempts did not yield a publishable change.':'The saved request is blocked or its work authorization expired.';terminal=true;
     }else if(r.state==='waiting')text=r.error_code?'Corrective attempt waiting · previous result preserved':'Saved in cloud queue · starts when source lane is free';
@@ -992,10 +994,10 @@ export function sourceStatusReceipt(r,id){
     else if(job?.startsWith('gc-native-src-')&&r.job_state==='running')text='Mike is requesting the authorized repository source';
     else if(job?.startsWith('gc-native-src-')&&r.job_state==='needs_review')text='Native source request recorded · continuing to the edit';
     else if(job?.startsWith('gc-native-src-'))text='Assigned to Mike · native repository read queued';
-    else if(r.job_state==='running')text='Mike is editing the pinned source';
+    else if(r.job_state==='running')text=r.employee+' is editing the pinned source';
     else if(r.job_state==='needs_review')text='Source proposal saved · independent review/release';
     else if(r.job_state==='succeeded')text='Source task finished · release not verified';
-    else text='Assigned to Mike · exact source pinned';
+    else text='Assigned to '+r.employee+' · exact source pinned';
     return {text,job:r.state==='waiting'?null:job,pr,live,terminal};
   }
 
