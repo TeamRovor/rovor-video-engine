@@ -33,6 +33,14 @@ const followthroughRoles=[[0,0,6],[0,5,7],[1,1,6],[1,0,7],[2,2,6],[2,2,7],[3,3,6
 const roleAudienceAllowed=(s,a,f)=>a===(s+f-3)%audiences.length||followthroughRoles.some(([ss,aa,ff])=>s===ss&&a===aa&&f===ff);
 const PREFIX='service-catalog-campaign-',JOB='gc-native-python-6f41e9c4a503826e0b2a8d9c02';
 const REPAIR_JOB=JOB.slice(0,-1)+'3',FAILED_RELEASE='619753354877b5bbae04cd94a2e65b8f5deb42c1';
+// A single new, actually authorized Groq 120B campaign output failed
+// service_content_shape at stop, with no receipt or file. The subsequent
+// release requests documented strict JSON from both production GPT-OSS
+// routes. Recover this exact missing approved resource once, not the
+// broader legacy failure ledger or another arbitrary role/audience.
+const STRUCTURED_FAILURE_TASK=PREFIX+'renovation__hospitality__quality-v1';
+export const STRUCTURED_CAMPAIGN_REPAIR_ID=REPAIR_JOB+'030407';
+const STRUCTURED_FAILURE_ID=JOB+'030407',STRUCTURED_FAILURE_RELEASE='15f1fdae1ff2fe63bab238a0fda5c6a527532867';
 const id=(s,a,f,repair=false)=>(repair?REPAIR_JOB:JOB)+s.toString(16).padStart(2,'0')+a.toString(16).padStart(2,'0')+f.toString(16).padStart(2,'0');
 const template='Walter: create a distinct HTML companion for ROVOR campaign coverage. Service: SERVICE. Problem: PROBLEM. Customer context: AUDIENCE; practical need: NEED. Deliverable: FORMAT. DETAIL Use the reviewed ROVOR service scope only. Write an actual private reusable asset, not a plan or commissioned client result. No invented customer, contact, price, deadline, guarantee, publication, private data or account information.';
 const promptTemplate=nativePythonPrompt('html',template);
@@ -40,7 +48,7 @@ export function campaignItem(task){
  const m=/^service-catalog-campaign-([a-z-]+)__(retail|home-service|appointment|professional|hospitality|specialty)__(landing|discovery|handoff|edit|rig|scene|website|quality)-(v1|repair-v2)$/.exec(task||'');if(!m)return null;
  const s=services.findIndex(x=>x[0]===m[1]),a=audiences.findIndex(x=>x[0]===m[2]),f=formats.findIndex(x=>x[0]===m[3]);if(s<0||a<0||f<0)return null;
  const sv=services[s],au=audiences[a],fo=formats[f],repair=m[4]==='repair-v2';
- if(f>=3&&(repair||!roleAudienceAllowed(s,a,f)))return null;
+ if(f>=3&&(!roleAudienceAllowed(s,a,f)||repair&&task!==STRUCTURED_FAILURE_TASK.replace(/-v1$/,'-repair-v2')))return null;
  return {task,id:id(s,a,f,repair),kind:'html',employee:fo[3],title:(repair?'Correct ':'')+sv[1]+' · '+au[1]+' '+fo[1],prompt:promptTemplate.replace('SERVICE',sv[1]).replace('PROBLEM',sv[2]).replace('AUDIENCE',au[1]).replace('NEED',au[2]).replace('FORMAT',fo[1]).replace('DETAIL',fo[2])};
 }
 export function campaignOpportunities(){
@@ -58,7 +66,7 @@ export const campaignEmployeeSql=j=>`((${j}.employee='Saul' AND (${j}.task_id GL
  OR (${j}.employee='Jesse' AND ${j}.task_id GLOB '*__rig-v1')
  OR (${j}.employee='Gale' AND ${j}.task_id GLOB '*__scene-v1')
  OR (${j}.employee='Mike' AND ${j}.task_id GLOB '*__website-v1')
- OR (${j}.employee='Hank' AND ${j}.task_id GLOB '*__quality-v1'))`;
+ OR (${j}.employee='Hank' AND (${j}.task_id GLOB '*__quality-v1' OR ${j}.task_id='${STRUCTURED_FAILURE_TASK.replace(/-v1$/,'-repair-v2')}')))`;
 const q=s=>"'"+s.replaceAll("'","''")+"'";
 const pick=(alias,i)=>'json_extract('+alias+'.value,\'$['+i+']\')';
 const expectedPrompt=promptTemplate.split(/(SERVICE|PROBLEM|AUDIENCE|NEED|FORMAT|DETAIL)/).map(x=>({SERVICE:pick('s',1),PROBLEM:pick('s',2),AUDIENCE:pick('a',1),NEED:pick('a',2),FORMAT:pick('f',1),DETAIL:pick('f',2)})[x]||q(x)).join('||');
@@ -72,10 +80,12 @@ export const campaignAdmissionSql=`EXISTS(SELECT 1 FROM json_each(${q(JSON.strin
 // Only the exact first release's definitive format failures may receive one
 // corrected attempt. Unknown outcomes, successful files, subsequent release
 // failures, and duplicate repair identities are never eligible.
-const oldProof=p=>`${p}.source_commit='${FAILED_RELEASE}' AND ${p}.state='failed' AND ${p}.error_code='invalid_receipt' AND ${p}.output IS NULL AND ${p}.output_sha256 IS NULL`;
+export const campaignFailedFormatProofSql=p=>`(${p}.source_commit='${FAILED_RELEASE}' OR (${p}.id='${STRUCTURED_FAILURE_ID}' AND ${p}.task_id='${STRUCTURED_FAILURE_TASK}' AND ${p}.source_commit='${STRUCTURED_FAILURE_RELEASE}'
+ AND ${p}.finished_at=1798637159098 AND EXISTS(SELECT 1 FROM hud_hosted_workforce_claims c WHERE c.job_id=${p}.id AND c.provider='groq' AND c.route='groq/openai/gpt-oss-120b' AND c.actual_model='openai/gpt-oss-120b' AND c.authorized_at=1798637157221)
+ AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u WHERE u.job_id=${p}.id))) AND ${p}.state='failed' AND ${p}.error_code='invalid_receipt' AND ${p}.output IS NULL AND ${p}.output_sha256 IS NULL`;
 export const campaignRepairAdmissionSql=`EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs old
  WHERE old.id='${JOB}'||substr(j.id,length('${REPAIR_JOB}')+1)
- AND old.task_id=replace(j.task_id,'-repair-v2','-v1') AND ${oldProof('old')}
+ AND old.task_id=replace(j.task_id,'-repair-v2','-v1') AND ${campaignFailedFormatProofSql('old')}
  AND EXISTS(SELECT 1 FROM (SELECT old.task_id,old.id,old.title,old.prompt) j WHERE ${campaignAdmissionSql})
  AND j.task_id=replace(old.task_id,'-v1','-repair-v2') AND j.id='${REPAIR_JOB}'||substr(old.id,length('${JOB}')+1)
  AND j.title='Correct '||old.title AND j.prompt=old.prompt)`;
@@ -89,7 +99,7 @@ export async function campaignReceiptHold(db,commit){
 }
 export async function nextCampaignRepair(db){
  const {results}=await db.prepare(`SELECT old.task_id,old.id,old.title,old.prompt FROM hud_cloud_workforce_jobs old
- WHERE old.task_id LIKE 'service-catalog-campaign-%-v1' AND ${oldProof('old')}
+ WHERE old.task_id LIKE 'service-catalog-campaign-%-v1' AND ${campaignFailedFormatProofSql('old')}
  AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs n WHERE n.task_id=replace(old.task_id,'-v1','-repair-v2') OR n.id='${REPAIR_JOB}'||substr(old.id,length('${JOB}')+1))
  ORDER BY old.created_at,old.id`).all();
  for(const old of results){
