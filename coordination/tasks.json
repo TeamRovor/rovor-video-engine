@@ -9710,6 +9710,23 @@
       "next_action": "Improve the shared public-safe runtime profile and eight existing employee role prompts; reduce unnecessary prompt/output tokens while preserving exact requested formats, source and authority boundaries. Do not change routing admission, job queues, STOP or tool contracts.",
       "acceptance": "All eight canonical cloud employee role prompts contain actionable role-specific execution and verification guidance; shared profile retains company context, hard-free, evidence and authority boundaries, gives explicit direct-output and no-repeat-work behavior, and the combined profile plus every role is no larger than a modest fixed budget. Ordinary runtime consumes the profile; focused offline Node checks pass; exact protected production deployment verified separately.",
       "evidence": []
+    },
+    {
+      "id": "ask-rovor-reading-stability-20261230",
+      "title": "Keep Ask ROVOR reading position stable during typing, keyboard and resize",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / Codex Ask interaction stability 20261230",
+      "branch": "fix/ask-reading-stability-20261230",
+      "scopes": [
+        "dashboard/command-center/native-v8-9/chat-viewport.mjs",
+        "tests/test_ask_rovor_viewport_stability.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-30T07:17:50.757Z",
+      "next_update": "After focused viewport checks and reviewed private release.",
+      "next_action": "Preserve the reader's scroll across viewport/composer changes, keep a pinned transcript at latest and prevent repeated welcome resets. Independent of the active visual CSS and draft-store lanes.",
+      "acceptance": "Phone and desktop composer reflow keeps a latest-following user at the latest message, preserves an older reading position, and avoids jumping the welcome content back to the top for each keystroke; no auth, STOP, model or duplicate composer changes."
     }
   ]
 }
