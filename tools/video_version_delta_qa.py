@@ -78,6 +78,14 @@ def compare(a: list[bytes], b: list[bytes], *, threshold=0.1) -> dict:
 
 
 def decoded_audio_hash(path:Path) -> dict:
+    # Absence is a valid media condition, unlike a failed/corrupt decode.
+    probe=json.loads(_execute(["ffprobe","-v","error","-select_streams","a:0",
+        "-show_entries","stream=index","-of","json",str(path)],limit=1_000_000))
+    streams=probe.get('streams') if isinstance(probe,dict) else None
+    if not isinstance(streams,list):
+        raise ValueError("invalid audio stream metadata")
+    if not streams:
+        return {"pcm_sha256":None,"pcm_sample_count":0}
     pcm=_execute(["ffmpeg","-nostdin","-v","error","-i",str(path),
                   "-map","0:a:0","-ac","1","-ar","16000",
                   "-f","s16le","pipe:1"],limit=100_000_000)

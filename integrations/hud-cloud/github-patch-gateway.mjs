@@ -1526,7 +1526,13 @@ const STANDING_PRODUCT_RULES=Object.freeze([
  // missing audio stream is distinct from an unreadable/corrupted audio stream.
  {id:'standing-product-silent-video-qa-v1',path:'tools/video_version_delta_qa.py',
   find:'    pcm=_execute(["ffmpeg","-nostdin","-v","error","-i",str(path),',
-  objective:"Prevent default video QA from crashing on silent clips. Before existing PCM decode, use existing _execute and ffprobe -select_streams a:0 -show_entries stream=index -of json; return {'pcm_sha256':None,'pcm_sample_count':0} only for an empty streams list. Preserve decoder failures and PCM hashes."}
+  objective:"Prevent default video QA from crashing on silent clips. Before existing PCM decode, use existing _execute and ffprobe -select_streams a:0 -show_entries stream=index -of json; return {'pcm_sha256':None,'pcm_sample_count':0} only for an empty streams list. Preserve decoder failures and PCM hashes."},
+ // Actual admission fixture: valid 1000 dispatches parse, 1500 causes the
+ // entire provider dashboard to disappear even though the server validates
+ // safe counts and can now record higher work volume.
+ {id:'standing-product-high-provider-utilization-visibility-v1',path:'dashboard/command-center/native-v8-9/mission-atlas.mjs',
+  find:"if(Object.hasOwn(r||{},'dispatch_count_24h')&&(!validCount(dispatchCount)||dispatchCount>1000))return null;",
+  objective:'Keep provider utilization visible when daily authorized attempts exceed 1000. Remove only ||dispatchCount>1000 from the existing dispatch_count_24h validation; preserve validCount (safe nonnegative bounded integer), all other admission validation and displayed count.'}
 ]);
 export function standingProductFinding(rule,source){
  if(typeof source!=='string'||source.split(rule.find).length!==2)return null;
