@@ -31,7 +31,7 @@ const inlinePageId='c'.repeat(32),inlinePage='<html><head><title>Creative delive
 let draftRejectSeen=false,pythonDirectCalls=0,pythonDirectBody=null,pythonDirectReady=false,pythonDirectReads=0;
  let routeCatalogStale=false,privateReadFailure=false,usageRefreshes=0,usageRefreshAt=0,providerPauseAt=null,providerPauseWrites=0,ownerSessionValid=true,ownerSessionDelay=0,ownerSessionReads=0,workforceStatusReads=0,runtimeRss=41943040,hostedUsageReads=0,usageRemaining=16;
 let canonicalEnabled=false,canonicalSubmissions=0,projectCanonicalSubmissions=0,projectTaskMode=false,batchFixtureMode=false,batchSubmissions=0,controlReady=false,reserveFixture=false,sourceWaitFixture=false,controlWrites=[],nativeReviewVerdict='not_recorded',nativeReviewApplied=false,nativeReviewWrites=0,cancelFixture=null,cancelWrites=0,uncertainFixture=null;
-const controlExpiry=Date.now()+7*86400000;
+const controlExpiry=253402214399999;
 const canonicalItem={job_id:'gc-'+'b'.repeat(48),task_id:'fixture-canonical-review',employee:'Mike',kind:'code_review',title:'Review public HUD source',prompt:'Review only the supplied public source. Return a concrete useful proposal.',source_commit:'c'.repeat(40),revision:'v2'};
 canonicalItem.packet_sha256=createHash('sha256').update(JSON.stringify([canonicalItem.job_id,canonicalItem.task_id,canonicalItem.employee,canonicalItem.kind,canonicalItem.title,canonicalItem.prompt,canonicalItem.source_commit])).digest('hex');
 const projectCanonicalItem={...canonicalItem,job_id:'gc-'+'d'.repeat(48),task_id:'fixture-project-canonical-review',title:'Review public project source'};
@@ -360,13 +360,13 @@ async function main(){
         return respond(res,{job_id:value.job_id,state:'failed',error_code:'owner_cancelled_before_claim',cancelled_at:finished,no_new_claim:true,replayed:false});
       }
       controlWrites.push(value);
-      if(value.action==='start'){assert(controlReady&&!canonicalEnabled);assert.deepEqual(value,{action:'start',confirm:'authorize_7_day_discovery'});canonicalEnabled=true;
-       return respond(res,{enabled:true,recurring_authorized:true,expires_at:controlExpiry});}
+      if(value.action==='start'){assert(controlReady&&!canonicalEnabled);assert.deepEqual(value,{action:'start',confirm:'authorize_continuous_until_stop'});canonicalEnabled=true;
+       return respond(res,{enabled:true,recurring_authorized:true,continuous_until_stop:true,expires_at:controlExpiry});}
       assert.deepEqual(value,{action:'stop'});assert(canonicalEnabled);canonicalEnabled=false;return respond(res,{enabled:false});
     }
     if(route==='/api/hud/workforce/status'){workforceStatusReads++;if(privateReadFailure)return respond(res,{error:'fixture_unavailable'},503);const observed=Date.now();return respond(res,{source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,
       enabled:canonicalEnabled,execution_transport:'hosted_omniroute',recurring_execution_authorized:canonicalEnabled,
-      standing_plan:{expires_at:canonicalEnabled?controlExpiry:null},
+      standing_plan:{expires_at:canonicalEnabled?controlExpiry:null,continuous_until_stop:canonicalEnabled},
       start_readiness:{source:'read_only_private_D1',observed_at:observed,prior_owner_pass:true,stopped:!canonicalEnabled,standing_inactive:!canonicalEnabled,queue_clear:!uncertainFixture,review_slot_available:controlReady||canonicalEnabled,attempt_slot_available:true},
       hosted_presence:{source:'authenticated_private_hosted_policy',last_contact_at:Date.now()-1000,contact_fresh:true,inference_proven:false},
       hosted_runtime:{source:'registered_railway_worker_process',version:1,observed_at:Date.now()-1000,rss_bytes:runtimeRss,heap_used_bytes:10485760,uptime_seconds:600,cpu_millicores:20,cpu_interval_ms:60000,cgroup_memory_bytes:62914560,cgroup_limit_bytes:268435456},
@@ -651,9 +651,9 @@ async function main(){
       await waitFor(()=>evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return !document.querySelector(".rw-home-controls .rw-start-workforce").disabled'),'native START readiness');
       await evaluate('document.querySelector(".rw-home-controls .rw-start-workforce").click();return true');
       assert.equal(controlWrites.length,0,'arming Start does not write');
-      assert.equal(await evaluate('return document.querySelector(".rw-home-controls .rw-start-workforce").textContent'),'Confirm seven-day authorization');
+      assert.equal(await evaluate('return document.querySelector(".rw-home-controls .rw-start-workforce").textContent'),'Confirm continuous operation');
       await evaluate('document.querySelector(".rw-home-controls .rw-start-workforce").click();return true');
-      await waitFor(()=>evaluate('return document.querySelector(".rw-home-controls .rw-control-note").textContent.includes("Authorized through")'),'native confirmed START');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-home-controls .rw-control-note").textContent.includes("Continuous operation authorized until STOP")'),'native confirmed START');
       assert.equal(controlWrites.length,1);assert(canonicalEnabled);
       reserveFixture=true;await evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
       await waitFor(()=>evaluate('return document.querySelector(".rw-attention h2").textContent==="Routine work waiting for its next slot"&&document.querySelector(".rw-attention a").textContent==="Open Ask ROVOR →"'),'current background reserve explains the actual next routine slot');
