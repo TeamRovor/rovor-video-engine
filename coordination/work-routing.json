@@ -1778,6 +1778,14 @@
         "github-write",
         "local-exec"
       ]
+    },
+    "walter-month-ahead-campaign-20261230": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "local-exec"
+      ]
     }
   }
 }
