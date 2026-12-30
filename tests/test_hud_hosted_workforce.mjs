@@ -1765,7 +1765,11 @@ test('Walter uses independently accepted public canonical copy for a distinct bu
  const r3=(await claimObjective(f.env,{proofs:[proof(rule2,at+26)]},at+26)).body.job;assert.equal(r3.id,'wr-'+fixed.id);
  assert.equal((await authorizeObjective(f.env,{job_id:r3.id,lease_token:r3.lease_token,proof:proof(rule2,at+26)},at+27)).body.authorized,true);
  assert.equal((await finishObjective(f.env,{job_id:r3.id,lease_token:r3.lease_token,state:'complete',provider:rule2.provider,requested_model:rule2.route,actual_model:rule2.actual_model,tokens_input:15,tokens_output:8,cost_usd:0,request_id:'corrected-guide-review',output:'ACCEPT\nClear customer onboarding resource.'},at+28)).body.accepted,true);
- assert.equal((await maintainObjectiveWork(f.env,at+29,24,f.send)).state,'objective_queued');
+ // Production accounts for real SQLite/GitHub elapsed time during selection.
+ // Anchor the next simulated timestamp to the earlier durable queue time so
+ // slower CI cannot make the later objective appear older than its parent.
+ const priorQueuedAt=d.prepare('SELECT queued_at FROM hud_project_objective_assignments WHERE job_id=?').get(next.job_id).queued_at;
+ assert.equal((await maintainObjectiveWork(f.env,Math.max(at+29,priorQueuedAt+1),24,f.send)).state,'objective_queued');
  const follow=d.prepare('SELECT wc.*,j.title,j.prompt FROM hud_walter_continuations wc JOIN hud_cloud_workforce_jobs j ON j.id=wc.job_id WHERE wc.anchor_job_id=?').get(fixed.id);
  assert(follow);assert.equal(follow.artifact_sha256,fixedDigest);assert.equal(follow.reviewer_id,r3.id);assert.match(follow.title,/Website content preparation pack/);
  assert(!d.prepare('SELECT 1 FROM hud_walter_continuations WHERE anchor_job_id=?').get(native.id),'deterministically rejected original never anchors next work');

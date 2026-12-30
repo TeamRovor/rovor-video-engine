@@ -512,3 +512,37 @@ test('independent visual rubric rejects generic art and fake text despite a fait
  const t=parseDecisionArtworkReview(invented);assert.equal(t.verdict,'reject');assert.equal(t.score,62);assert.equal(artworkFeedbackCategory(t.reason),'unwanted_text');
 });
 
+
+test('explicit public user reference edits reserve extra free budget, send exact image 1 and purge temporary pixels',async()=>{
+ const s=setup(),photo=readFileSync(new URL('./fixtures/ask-reference-photo.jpg',import.meta.url)),reference={mime_type:'image/jpeg',sha256:sha(photo),width:64,height:64,bytes:photo.length,base64:photo.toString('base64')};
+ const body={id:crypto.randomUUID(),prompt:'Create a bold ROVOR variation of this design with blue and ivory.',aspect:'square',confirm_public_prompt:'cloudflare_free_public_reference_v1',reference};
+ const calls=[];s.env.AI={run:async(model,input)=>{
+  calls.push(model);assert.equal(model,ART_GENERATOR);
+  const f=await new Response(input.multipart.body,{headers:{'Content-Type':input.multipart.contentType}}).formData();
+  assert.deepEqual([...f.keys()].sort(),['height','input_image_0','input_image_1','prompt','seed','width']);
+  assert.equal(sha(Buffer.from(await f.get('input_image_0').arrayBuffer())),BRAND_REFERENCE_SHA256);
+  assert.equal(sha(Buffer.from(await f.get('input_image_1').arrayBuffer())),reference.sha256);
+  assert.match(f.get('prompt'),/Edit input image 1/);
+  assert.equal(s.sqlite.prepare('SELECT content FROM hud_artwork_manual_references WHERE id=?').get(body.id).content,null,'temporary upload purged before inference');
+  return {image:png(+f.get('width'),+f.get('height')).toString('base64')};
+ }};
+ assert.equal((await queueManualArtwork(s.env,{...body,confirm_public_prompt:'cloudflare_free_brand_artwork_v1'},NOW)).status,400);
+ assert.equal((await queueManualArtwork(s.env,{...body,reference:{...reference,sha256:'f'.repeat(64)}},NOW)).status,400);
+ assert.equal(calls.length,0);
+ const result=await queueManualArtwork(s.env,body,NOW,()=>NOW);assert.equal(result.body.state,'saved',JSON.stringify(result));assert.equal(calls.length,1);
+ assert.equal(s.sqlite.prepare('SELECT generation_reserved FROM hud_artwork_runs WHERE concept_id=?').get(body.id).generation_reserved,130);
+ assert.equal(s.sqlite.prepare('SELECT extra_reserved FROM hud_artwork_manual_references WHERE id=?').get(body.id).extra_reserved,32);
+ assert.equal((await artworkIndex(s.DB,NOW)).body.reserved_neuron_estimate_today,162);
+ assert.equal(s.sqlite.prepare('SELECT sha256 FROM hud_artwork_manual_references WHERE id=?').get(body.id).sha256,reference.sha256);
+ assert.equal((await queueManualArtwork(s.env,body,NOW+1,()=>NOW+1)).body.state,'saved');assert.equal(calls.length,1);
+ const plain={id:body.id,prompt:body.prompt,aspect:body.aspect,confirm_public_prompt:'cloudflare_free_brand_artwork_v1'};
+ assert.equal((await queueManualArtwork(s.env,plain,NOW+1)).status,409,'request id may not change the approved reference');
+ const w=setup(),wait={...body,id:crypto.randomUUID()};
+ w.sqlite.prepare('UPDATE hud_hosted_cf_bootstrap_route SET verified_at=?').run(NOW-100000);
+ assert.equal((await queueManualArtwork(w.env,wait,NOW,()=>NOW)).body.state,'waiting');
+ assert(w.sqlite.prepare('SELECT content FROM hud_artwork_manual_references').get().content);
+ await control(w.DB,false,null,NOW+1);
+ await artworkTick(w.env,NOW+1,()=>NOW+1);
+ assert.equal(w.sqlite.prepare('SELECT content FROM hud_artwork_manual_references').get().content,null,'STOP purges waiting reference pixels');
+ assert.equal(w.calls.length,0);
+});

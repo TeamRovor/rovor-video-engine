@@ -107,3 +107,8 @@ CREATE TABLE IF NOT EXISTS hud_artwork_manual_requests (
  state TEXT NOT NULL CHECK(state IN ('waiting','claimed','cancelled','expired'))
 );
 CREATE INDEX IF NOT EXISTS hud_artwork_manual_wait ON hud_artwork_manual_requests(state,created_at);
+-- Explicit public-safe normalized reference: transient pixels, immutable digest.
+CREATE TABLE IF NOT EXISTS hud_artwork_manual_references (
+ id TEXT PRIMARY KEY,sha256 TEXT NOT NULL,width INTEGER NOT NULL,height INTEGER NOT NULL,
+ bytes INTEGER NOT NULL,content BLOB,extra_reserved INTEGER NOT NULL DEFAULT 0 CHECK(extra_reserved IN (0,32))
+);

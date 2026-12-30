@@ -2290,10 +2290,10 @@
       rememberDraft();
       if(planFrame!==null){cancelAnimationFrame(planFrame);planFrame=null;}
       const media=reviewHost?projectContext?.mediaIntent(input.value):null,local=media&&media.action!=='reference',action=local?['local-media','Send',media]:projectContext?.hasImage()?null:resolvedIntent(input.value),put=(node,value)=>{if(node.textContent!==value)node.textContent=value;};
-      projectContext?.setMediaLocalMode(!!local);
+      projectContext?.setMediaLocalMode(media?.action==='conditioned'?'conditioned':!!local);
       put(send,reviewHost?'Send':action?.[1]||'Send');
       const note=panel.querySelector('.rvc-context-note');
-      if(reviewHost&&note)put(note,media?.action==='reference'?'Public-safe reference: Gemini studies the image, then Cloudflare creates a distinct original graphic.':local?'Private local media edit · no upload or model call.':projectContext?.hasImage()?'Free Gemini may use inputs for improvement or human review. Public-safe image and current prompt only.':action?.[0]==='worksheet'?'Create a private CSV on this device. No model call.':action?.[0]==='hud-control'?(action[2]?.kind==='model-choice'?'Select an eligible model for this conversation. No inference.':'This instruction uses your signed-in HUD control, not a model. Current state will be independently checked.'):action?.[0]==='usage-refresh'?'Refresh the existing hosted usage reading and verify the saved result. No model call.':action?.[0]==='web-tool'?'Run the existing bounded public website check; no model call.':action?.[0]==='work-artwork'?'Generate uses the existing Cloudflare Free artwork account and approved ROVOR mark. Public-safe prompts only.':action?.[0]==='memory'?'Private memory action · no model call.':action?.[0]==='project-create'?'Save a private project directly, without inference.':action?.[0]==='work-project'?'Assign only the public-safe task text and link its result to the private project.':action?.[0]==='work-evolve'?'Continue authorized business work or explicit HUD source improvements. No duplicate assignment.':action?.[0]==='source-status'?'Read the current saved source request. No model or new work.':action?.[0]==='typed-status'?'Read the original employee assignment. No model or new work.':action?.[0]==='grounded-read'?'Read workspace uses existing private HUD records. No model or external data transfer.':action?.[0]==='work-source'?'Repair queues a reviewed change to bounded public HUD source. It does not send a regular model chat.':action?.[0]==='work-edit'?'Send saves your requested visual change in the persistent source queue. The current exact HUD rule is pinned when ready.':action?.[0]==='work-text'?'Assign sends only your public-safe task text to the free workforce. No files or private data.':'Send shares the typed conversation and enabled project context with the selected model.');
+      if(reviewHost&&note)put(note,media?.action==='conditioned'?'Public-safe Cloudflare reference edit · one free artwork call.':media?.action==='reference'?'Public-safe reference: Gemini studies the image, then Cloudflare creates a distinct original graphic.':local?'Private local media edit · no upload or model call.':projectContext?.hasImage()?'Free Gemini may use inputs for improvement or human review. Public-safe image and current prompt only.':action?.[0]==='worksheet'?'Create a private CSV on this device. No model call.':action?.[0]==='hud-control'?(action[2]?.kind==='model-choice'?'Select an eligible model for this conversation. No inference.':'This instruction uses your signed-in HUD control, not a model. Current state will be independently checked.'):action?.[0]==='usage-refresh'?'Refresh the existing hosted usage reading and verify the saved result. No model call.':action?.[0]==='web-tool'?'Run the existing bounded public website check; no model call.':action?.[0]==='work-artwork'?'Generate uses the existing Cloudflare Free artwork account and approved ROVOR mark. Public-safe prompts only.':action?.[0]==='memory'?'Private memory action · no model call.':action?.[0]==='project-create'?'Save a private project directly, without inference.':action?.[0]==='work-project'?'Assign only the public-safe task text and link its result to the private project.':action?.[0]==='work-evolve'?'Continue authorized business work or explicit HUD source improvements. No duplicate assignment.':action?.[0]==='source-status'?'Read the current saved source request. No model or new work.':action?.[0]==='typed-status'?'Read the original employee assignment. No model or new work.':action?.[0]==='grounded-read'?'Read workspace uses existing private HUD records. No model or external data transfer.':action?.[0]==='work-source'?'Repair queues a reviewed change to bounded public HUD source. It does not send a regular model chat.':action?.[0]==='work-edit'?'Send saves your requested visual change in the persistent source queue. The current exact HUD rule is pinned when ready.':action?.[0]==='work-text'?'Assign sends only your public-safe task text to the free workforce. No files or private data.':'Send shares the typed conversation and enabled project context with the selected model.');
       const plan=action?{routes:[]}:currentPlan();
       if(reviewHost){
         const auto=Array.from(select.options).find(o=>o.value===AUTO_ROUTE);
@@ -2313,7 +2313,7 @@
         :plan.routes.length
           ?(reviewHost&&select.value===AUTO_ROUTE&&!input.value.trim()?'Smart · automatic model selection':(plan.routes.length===2?'Two-model review: ':'Selected route: ')+plan.routes.join(' + ')+' · '+plan.reason+(plan.smartAlternate?' · on confirmed 429, try '+plan.smartAlternate+' once':''))
           :sourceSelect.value==='gemini'?'Choose an exact Gemini model or switch to Cloudflare AI.':'No available route. Check model availability.');
-      if(!busy)send.disabled=!!warmSend||!action&&!plan.canWarm&&(!ready||!!plan.error||!plan.routes.length);
+      if(!busy)send.disabled=!!warmSend||media?.action==='conditioned'&&!projectContext.conditionedConsent()||!action&&!plan.canWarm&&(!ready||!!plan.error||!plan.routes.length);
       panel.dispatchEvent(new Event('rvc-composer-layout'));return plan;
     }
     input.addEventListener('input',event=>{
@@ -2962,6 +2962,7 @@
       const id=crypto.randomUUID(),body={id,prompt:intent.prompt,aspect:intent.aspect,confirm_public_prompt:'cloudflare_free_brand_artwork_v1'};
       setBusy(true);stop.hidden=true;stateLabel.textContent='Sending your public-safe artwork request to Cloudflare Free…';
       try{
+        if(intent.action==='conditioned'){try{body.reference=await projectContext.prepareConditionedReference();body.confirm_public_prompt='cloudflare_free_public_reference_v1';}catch{stateLabel.textContent='No reference sent. Choose a suitable public-safe photo and confirm Cloudflare editing.';return;}}
         const response=await fetch('/api/hud/tools/artwork-request',{method:'POST',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(65000),headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
         if(!response.ok){
           if([401,403,409,400].includes(response.status)){
@@ -2970,8 +2971,10 @@
           throw Error('artwork_unconfirmed');
         }
         const receipt=artworkRequestReceipt(await response.json(),id);if(!receipt)throw Error('artwork_unconfirmed');
+        if(body.reference)projectContext.clearImage();
         recordWorkExchange(text,receipt.state==='saved'?'Your Cloudflare artwork is saved in the private image library.':['waiting','claimed','running'].includes(receipt.state)?'Your artwork request is saved. The Free account will generate it when ready, even if you close the HUD.':'No confirmed image was saved. The original request receipt is below.',null,null,id);
       }catch{
+        if(body.reference)projectContext.clearImage();
         recordWorkExchange(text,'The request outcome is not yet confirmed. Checking its original receipt without sending a second generation.',null,null,id);
       }finally{setBusy(false);updatePlan();}
     }
@@ -3078,6 +3081,7 @@
         if(plan.error||!plan.routes.length||!plan.vision){stateLabel.textContent='Reference vision unavailable. Attachment preserved.';return;}
         input.value='';flushDraft();void ask(text,{...plan,referenceArtwork:{id:crypto.randomUUID(),aspect:media.aspect}});return;
       }
+      if(media?.action==='conditioned'){if(projectContext.conditionedConsent())void submitArtwork(text,media);return;}
       if(media){void submitLocalMedia(text,media);return;}
       const intent=projectContext?.hasImage()?null:resolvedIntent(text);
       if(projectContext&&!projectContext.prepareImage(intent))return;
