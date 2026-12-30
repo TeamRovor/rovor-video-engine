@@ -2726,7 +2726,7 @@ test('standing discovery gives Hank the reproduced WebM metadata problem while a
  const actual="#!/usr/bin/env python3\n"+'"""Read-only video QA fixture."""\n'+"def inspect(path):\n    return {\n"+rule+"\n    }\n";
  const upstream0=upstream(s,calls,{source:actual,sourcePath:path});const send=(url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):upstream0(url,init);
  const failed=await maintainRepositoryStandingProduct(s.env,NOW,async()=>{throw Error('fixture source unavailable');});assert.equal(failed,null);
- assert.equal((await githubPatchStatus(s.env)).standing_product_discovery.state,'github_snapshot_unavailable');
+ assert.equal((await githubPatchStatus(s.env)).standing_product_discovery.state,'github_read_token_unavailable');
  const created=await maintainRepositoryStandingProduct(s.env,NOW,send);assert.equal(created.status,202,JSON.stringify(created.body));assert.equal(created.body.employee,'Hank');
  assert.equal((await githubPatchStatus(s.env)).standing_product_discovery.state,'assignment_queued');
  assert.equal(calls.filter(x=>x.url?.endsWith('/git/ref/heads/main')).length,2);
