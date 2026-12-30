@@ -1,23 +1,24 @@
 /* Ask ROVOR visual finish — one focused conversation, existing controls.
    Opaque tinted surfaces give depth without compositing a blurred scroll layer. */
 #rovor-workspace-host .rw.rd-desktop[data-rw-view=ai] {
- --ask-canvas:#080d15;--ask-surface:#121d2a;--ask-raised:#192838;
- --ask-line:#aac9e329;--ask-ink:#edf4fc;--ask-subtle:#a9bed2;--ask-accent:#b3e4fb;
+ --ask-canvas:#0b0e12;--ask-surface:#171c23;--ask-raised:#202832;
+ --ask-line:#b2c2d329;--ask-ink:#f1f4f8;--ask-subtle:#aab7c6;--ask-accent:#b2d9f5;
+ --ask-success:#a1dfc5;--ask-warning:#edc28e;--ask-danger:#ffb7b0;
 }
 #rovor-workspace-host .rw.rd-desktop[data-rw-view=ai] :is(.rw-toolbar,.rw-nav) {
- background:#101923!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;
+ background:var(--ask-surface)!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;
  box-shadow:none!important;
 }
 #rovor-workspace-host .rw.rd-desktop[data-rw-view=ai] .rw-toolbar {
  border-bottom:1px solid #aac9e318!important;
 }
 #rovor-workspace-host .rw.rd-desktop[data-rw-view=ai] .rw-nav .rw-nav-button.selected {
- background:#203b4f!important;color:#edf8ff!important;box-shadow:inset 0 0 0 1px #a4defa24!important;
+ background:#273745!important;color:var(--ask-ink)!important;box-shadow:inset 0 0 0 1px #a4defa24!important;
 }
 #rovor-workspace-host .rw.rd-desktop[data-rw-view=ai] #rvc.rw-chat-focused {
  & :is(.rvc-main,.rvc-log-shell,#rvc-log,footer){background:var(--ask-canvas)!important;box-shadow:none!important}
  & .rvc-main>header {
-  background:#101923!important;border-bottom:1px solid var(--ask-line)!important;
+  background:var(--ask-surface)!important;border-bottom:1px solid var(--ask-line)!important;
   align-items:center!important;gap:8px!important;padding:3px clamp(10px,2vw,20px)!important;
   min-height:52px!important;flex-wrap:nowrap!important;box-shadow:none!important;
  }
@@ -30,7 +31,7 @@
  & .rvc-main>header>strong>span {filter:none!important;margin-right:3px}
  & .rvc-main>header :is(.rvc-mobile-menu,.rvc-quick-new):not([hidden]){
   flex:0 0 44px!important;width:44px!important;min-width:44px!important;min-height:44px!important;
-  border-radius:12px!important;background:#192635!important;border:1px solid #aac9e31c!important;
+  border-radius:12px!important;background:transparent!important;border:1px solid transparent!important;
   color:var(--ask-accent)!important;box-shadow:none!important;
  }
  & .rvc-main>header .rvc-model-slot {
@@ -38,19 +39,19 @@
  }
  & .rvc-main>header .rvc-model-slot select {
   min-width:0!important;width:100%!important;min-height:44px!important;height:44px!important;
-  padding-inline:10px 4px!important;border-radius:12px!important;background:#172433!important;
+  padding-inline:12px 6px!important;border-radius:12px!important;background:var(--ask-raised)!important;
   border:1px solid var(--ask-line)!important;color:var(--ask-ink)!important;font:500 16px/1.2 system-ui!important;
   text-overflow:ellipsis;
  }
  & #rvc-log {
-  gap:22px!important;padding:clamp(16px,3vw,28px) clamp(18px,4.4vw,64px)!important;
+  gap:26px!important;padding:clamp(18px,3vw,36px) clamp(18px,4.4vw,64px)!important;
   scroll-padding-block:20px 58px;
  }
  & .rvc-msg {line-height:1.6!important;overflow-wrap:anywhere;font-size:16px!important;max-width:760px!important}
  & .rvc-message-body {min-width:0;font-size:16px;line-height:1.58;color:var(--ask-ink)}
  & .rvc-msg.rvc-user .rvc-message-body {
-  border:1px solid #8bc0e126!important;border-radius:20px 20px 5px 20px!important;
-  background:#1b3044!important;color:#f3f8ff!important;line-height:1.46!important;
+  border:1px solid #8bc0e126!important;border-radius:19px!important;
+  background:#253542!important;color:var(--ask-ink)!important;line-height:1.46!important;
   max-width:min(86%,650px)!important;padding:11px 14px!important;box-shadow:none!important;
  }
  & .rvc-msg.rvc-bot .rvc-message-body {line-height:1.62!important;font-weight:400}
@@ -68,7 +69,7 @@
  & .rvc-jump-latest:not([hidden]) {
   left:auto!important;right:clamp(12px,3vw,28px)!important;bottom:8px!important;transform:none!important;
   width:44px!important;min-width:44px!important;height:44px!important;min-height:44px!important;
-  background:#20364a!important;color:var(--ask-accent)!important;border:1px solid #add9f358!important;box-shadow:none!important;
+  background:var(--ask-raised)!important;color:var(--ask-accent)!important;border:1px solid #add9f358!important;box-shadow:none!important;
  }
  & footer {border-top:1px solid #aac9e31a!important}
  & .rvc-main footer form {
@@ -80,12 +81,12 @@
  & .rvc-main footer form textarea {
   font-size:16px!important;line-height:1.45!important;background:transparent!important;color:var(--ask-ink)!important;
  }
- & form textarea::placeholder {color:#a9bed2!important}
+ & form textarea::placeholder {color:var(--ask-subtle)!important}
  & form button {min-width:44px;min-height:44px}
  & .rw-composer-tray .ask-image {color:var(--ask-accent)!important}
  & .rw-composer-tray button[type=submit]:not(:disabled),
  & form[data-response-phase=running] .rw-composer-tray .rvc-stop:not([hidden]) {
-  background:#bde8fa!important;color:#112437!important;border:0!important;box-shadow:none!important;
+  background:var(--ask-accent)!important;color:#11202d!important;border:0!important;box-shadow:none!important;
  }
  & .rw-composer-tray button[type=submit]:disabled {opacity:.38!important}
  /* A static, truthful state border replaces two perpetual paint animations. */
@@ -105,7 +106,7 @@
   & .rvc-main>header>strong {flex:0 0 auto!important;font-size:12px!important}
   & .rvc-main>header>strong>span {display:none!important}
   & .rvc-main>header .rvc-model-slot {min-width:0!important;max-width:260px!important}
-  & #rvc-log {gap:18px!important;padding-inline:clamp(14px,4.3vw,22px)!important}
+  & #rvc-log {gap:22px!important;padding-inline:clamp(14px,4.3vw,22px)!important}
   & .rvc-msg.rvc-user .rvc-message-body {max-width:88%!important}
  }
 }
@@ -118,4 +119,187 @@
 }
 @media(prefers-reduced-motion:reduce){
  #rovor-workspace-host .rw.rd-desktop[data-rw-view=ai] #rvc.rw-chat-focused .rvc-main footer form{transition:none!important}
+}
+
+/* Conversation detail pass — actual existing controls, not a second shell.
+   No new markup or viewport ownership. A single material palette differentiates
+   conversation, interaction and verified execution without a decorative HUD. */
+#rovor-workspace-host .rw.rd-desktop[data-rw-view=ai] {
+ & :is(.rw-main,.rw-content,.rw-sidebar) {background:var(--ask-canvas)!important}
+ & .rw-mark {filter:none!important}
+ & .rw-nav-button:not(.selected) {color:var(--ask-subtle)!important}
+ & .rw-nav-button:not(.selected) svg {color:var(--ask-subtle)!important}
+ & .rw-nav-button.selected svg {color:var(--ask-accent)!important}
+ & #rvc.rw-chat-focused {
+  & .rvc-main>header>strong {font:600 15px/1.2 system-ui!important;letter-spacing:-.025em!important}
+  & .rvc-main>header .rvc-model-slot select {box-shadow:inset 0 1px #ffffff0b!important}
+  & .rvc-main>header .rvc-model-slot {max-width:260px!important}
+  & #rvc-log:has(.rvc-welcome) {background:var(--ask-canvas)!important}
+  & .rvc-action-welcome {width:min(100%,460px)!important;padding:12px 0!important}
+  & .rvc-action-welcome .ask-crown {height:80px}
+  & .ask-crown svg {display:none}
+  & .ask-insignia {
+   width:72px;height:72px;border-radius:24px;
+   background:var(--ask-surface);border:1px solid #b2d9f537;
+   box-shadow:inset 0 1px #ffffff14,0 8px 26px #0004;
+  }
+  & .ask-insignia:after {width:47px;height:36px}
+  & .rvc-action-welcome h2 {
+   margin:18px 0 22px!important;font:620 clamp(26px,4.8vw,36px)/1.14 system-ui!important;
+   text-wrap:balance;letter-spacing:-.048em!important;color:var(--ask-ink)!important;
+  }
+  /* The three native intent buttons become consistently aligned, useful
+     entry points, with visible selections and space for scaled text. */
+  & .rvc-action-welcome .ask-pills {
+   display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px!important;
+  }
+  & .rvc-action-welcome .ask-pill {
+   min-width:0;min-height:64px!important;flex-direction:column;gap:5px!important;
+   padding:8px 4px!important;border-radius:15px!important;
+   background:var(--ask-surface)!important;color:var(--ask-ink)!important;
+   font:550 13px/1.25 system-ui!important;box-shadow:inset 0 1px #ffffff0d;
+   overflow-wrap:anywhere;
+  }
+  & .rvc-action-welcome .ask-pill svg {width:20px;height:20px;color:var(--ask-accent)}
+  & .rvc-action-welcome .ask-pill[aria-expanded=true] {
+   border-color:var(--ask-accent)!important;background:#263b4c!important;
+  }
+  & .ask-palette:not([hidden]):not(:empty) {width:100%;gap:7px;margin-top:9px}
+  & .ask-command {background:var(--ask-surface)!important;color:var(--ask-ink)!important;border-color:var(--ask-line)!important}
+  & .ask-resume:not([hidden]) .ask-file:first-child {
+   background:var(--ask-surface);border-color:var(--ask-line);border-radius:14px;margin-top:12px;
+  }
+  /* Open replies and a truly separate user bubble; keep the outer message
+     group transparent so it cannot create the former U-shaped frame. */
+  & #rvc-log .rvc-msg {padding:0!important;border:0!important;box-shadow:none!important;background:transparent!important}
+  & #rvc-log .rvc-msg.rvc-user {display:flex!important;flex-direction:column;align-items:flex-end}
+  & #rvc-log .rvc-msg.rvc-user .rvc-message-body {width:fit-content;box-sizing:border-box;min-width:0;max-width:min(88%,650px)!important}
+  & #rvc-log .rvc-bot .rvc-message-body {
+   padding:0!important;background:transparent!important;border:0!important;box-shadow:none!important;
+   color:var(--ask-ink)!important;font-size:16px;line-height:1.66!important;max-width:100%;
+  }
+  & .rvc-message-body :is(p,ul,ol) {margin:0 0 .85em}
+  & .rvc-message-body :is(ul,ol) {padding-inline-start:1.35em}
+  & .rvc-message-body li+li {margin-block-start:.25em}
+  & .rvc-message-body :is(h1,h2,h3,h4) {margin:1.15em 0 .55em;color:var(--ask-ink);line-height:1.3;letter-spacing:-.025em}
+  & .rvc-message-body :is(h1,h2,h3,h4):first-child {margin-top:0}
+  & .rvc-message-body :is(h1,h2) {font-size:1.3em}
+  & .rvc-message-body h3 {font-size:1.13em}
+  & .rvc-message-body>:last-child {margin-bottom:0}
+  & .rvc-message-body :is(img,video) {display:block;max-width:100%;height:auto;border-radius:12px}
+  & .rvc-message-body pre {
+   background:#11151b!important;padding:13px!important;line-height:1.5;max-width:100%;tab-size:2;
+  }
+  & .rvc-message-body table {max-width:100%;overflow-x:auto}
+  & .rvc-msg.rvc-err .rvc-message-body {color:var(--ask-danger);border-inline-start:2px solid var(--ask-danger);padding-inline-start:12px}
+  & .rvc-msg>.rvc-copy:not([hidden]) {
+   max-width:100%;white-space:normal;overflow-wrap:anywhere;vertical-align:middle;min-height:44px!important;
+  }
+  /* Real phase/status attributes drive the entire presentation; no simulated
+     progress or decorative counters. */
+  & .ask-step {
+   padding:14px!important;margin:2px 0 15px!important;gap:12px!important;
+   background:var(--ask-surface)!important;color:var(--ask-ink)!important;
+  }
+  & .ask-step-head {gap:10px!important}
+  & .ask-step-head>svg {
+   width:36px!important;height:36px!important;box-sizing:border-box;padding:8px;
+   background:#b2d9f514;border:1px solid #b2d9f52a;color:var(--ask-accent);
+  }
+  & .ask-step-copy strong {font:620 16px/1.25 system-ui!important}
+  & .ask-step-copy small {font-size:10px;letter-spacing:.06em;color:var(--ask-subtle)}
+  & .ask-stage-grid {gap:6px!important}
+  & .ask-stage {min-width:0;box-sizing:border-box;gap:8px!important;padding:9px!important;border:1px solid transparent;background:#ffffff06!important}
+  & .ask-stage strong {font:600 12px/1.3 system-ui;color:var(--ask-ink)}
+  & .ask-stage small {font:400 11px/1.3 system-ui;color:var(--ask-subtle)}
+  & .ask-stage[data-state=active] {background:#253747!important;border-color:#b2d9f552;outline:none!important;color:var(--ask-accent)}
+  & .ask-stage[data-state=done] {color:var(--ask-success)}
+  & .ask-step:is([data-phase=complete],[data-phase=inspected]) .ask-step-head>svg {color:var(--ask-success);background:#a1dfc514;border-color:#a1dfc540}
+  & .ask-step:is([data-phase=uncertain],[data-phase=expired]) .ask-step-head>svg {color:var(--ask-warning);background:#edc28e14;border-color:#edc28e40}
+  & .ask-step[data-phase=failed] .ask-step-head>svg {color:var(--ask-danger);background:#ffb7b014;border-color:#ffb7b040}
+  & .rvc-overview-action {background:var(--ask-raised)!important;border-color:var(--ask-line)!important}
+  & .rvc-private-reading {border-color:var(--ask-line)!important;color:var(--ask-subtle)}
+  & .rvc-main footer form {max-width:760px;border-radius:22px!important;padding:6px!important;box-shadow:inset 0 1px #ffffff12!important}
+  & form .rw-composer-tray .ask-image {background:#ffffff08!important;border-radius:50%!important}
+  & form .rw-composer-tray button[type=submit]:not(:disabled) {box-shadow:inset 0 1px #ffffff55!important}
+  & form textarea::placeholder {opacity:1!important}
+  & .rvc-sidebar {background:var(--ask-surface)!important;border-inline-end:1px solid var(--ask-line);box-shadow:12px 0 40px #0006!important}
+  & .rvc-sidebar .rvc-new {background:var(--ask-accent)!important;border-color:transparent!important;color:#11202d!important;border-radius:12px!important}
+  & .rvc-sidebar .rvc-sessions button {text-align:left;border-radius:10px!important;color:var(--ask-subtle)!important;background:transparent!important;border-color:transparent!important}
+  & .rvc-sidebar .rvc-sessions button[aria-current=true] {background:var(--ask-raised)!important;color:var(--ask-ink)!important;box-shadow:inset 2px 0 var(--ask-accent)}
+  & .rvc-model-sheet-card {border-color:var(--ask-line)!important}
+  & :is(button,a,select,summary):focus-visible {outline:2px solid var(--ask-accent)!important;outline-offset:-2px}
+  @media(hover:hover) {
+   & :is(.ask-pill,.ask-command,.rvc-mobile-menu,.rvc-quick-new,.ask-image):not(:disabled):hover {background:var(--ask-raised)!important;border-color:var(--ask-line)!important}
+  }
+ }
+}
+/* Keep the genuine keyboard-owned viewport rules; only adapt the content. */
+@media(max-width:880px) {
+ #rovor-workspace-host .rw.rd-desktop[data-rw-view=ai] #rvc.rw-chat-focused {
+  & .rvc-main>header>strong {font-size:13px!important;flex:0 1 auto!important;min-width:0}
+  & .rvc-main>header .rvc-model-slot {max-width:210px!important}
+  & .rvc-action-welcome h2 {margin:13px 0 17px!important}
+  & .rvc-action-welcome .ask-pill {min-height:60px!important}
+  & .ask-step {padding:11px!important}
+  & .ask-stage {padding:8px 6px!important}
+ }
+}
+@media(max-width:375px) {
+ #rovor-workspace-host .rw.rd-desktop[data-rw-view=ai] #rvc.rw-chat-focused {
+  & .rvc-main>header>strong {font-size:12px!important}
+  & .rvc-main>header .rvc-model-slot select {padding-inline:5px 2px!important}
+  & .rvc-action-welcome .ask-pill {font-size:12px!important}
+  & .ask-stage strong {font-size:11px}
+ }
+}
+@media(max-height:540px) {
+ #rovor-workspace-host .rw.rd-desktop[data-rw-view=ai] #rvc.rw-chat-focused .rvc-action-welcome h2 {margin:8px 0 12px!important}
+}
+@media(prefers-reduced-motion:no-preference) {
+ #rovor-workspace-host .rw.rd-desktop[data-rw-view=ai] #rvc.rw-chat-focused :is(.ask-pill,.ask-command,.rvc-mobile-menu,.rvc-quick-new,.ask-image,.rw-composer-tray button[type=submit]){
+  transition:background-color 150ms ease,border-color 150ms ease,transform 100ms ease;
+ }
+ #rovor-workspace-host .rw.rd-desktop[data-rw-view=ai] #rvc.rw-chat-focused :is(.ask-pill,.ask-command,.rvc-mobile-menu,.rvc-quick-new,.ask-image,.rw-composer-tray button[type=submit]):not(:disabled):active {transform:scale(.96)}
+}
+
+/* Live assignment receipts use different markup than local file execution.
+   The state attributes are set by the existing observer, including failures. */
+#rovor-workspace-host .rw.rd-desktop[data-rw-view=ai] #rvc.rw-chat-focused {
+ & .rvc-receipt[data-stage] {
+  background:var(--ask-surface)!important;border:1px solid var(--ask-line)!important;
+  color:var(--ask-ink)!important;border-radius:16px!important;padding:13px!important;
+  gap:10px!important;margin:10px 0 6px!important;
+ }
+ & .rvc-receipt[data-stage]>div:first-child {gap:9px!important}
+ & .rvc-receipt[data-stage]>div:first-child>svg {
+  box-sizing:border-box;width:30px;height:30px;padding:6px;
+  border:1px solid var(--ask-line);border-radius:9px;background:#ffffff08;
+ }
+ & .rvc-receipt[data-stage]>div:first-child>span {font:600 14px/1.4 system-ui!important;letter-spacing:-.01em}
+ & .rvc-receipt[data-stage] ol[aria-label="Verified assignment stages"]:not([hidden]) {gap:6px!important}
+ & .rvc-receipt[data-stage] li[data-state] {
+  background:#ffffff05!important;border:1px solid var(--ask-line)!important;
+  color:var(--ask-subtle)!important;min-width:0;font:500 12px/1.35 system-ui!important;
+ }
+ & .rvc-receipt[data-stage] li[data-state] span {min-width:0;overflow-wrap:anywhere}
+ & .rvc-receipt[data-stage] li[data-state=complete] {
+  color:var(--ask-success)!important;background:#a1dfc509!important;border-color:#a1dfc52b!important;
+ }
+ & .rvc-receipt[data-stage] li[data-state=current] {
+  color:var(--ask-ink)!important;background:#273a49!important;border-color:#b2d9f552!important;
+ }
+ & .rvc-receipt[data-stage=ready] {border-color:#a1dfc540!important}
+ & .rvc-receipt[data-stage=attention] {border-color:#edc28e60!important}
+ & .rvc-msg>.rvc-copy:not([hidden]):not(.rvc-save-text):not([aria-label="Copy this model response"]) {
+  margin:7px 6px 0 0!important;padding:9px 13px!important;border-radius:12px!important;
+  background:var(--ask-surface)!important;border:1px solid var(--ask-line)!important;
+  color:var(--ask-ink)!important;font:550 13px/1.3 system-ui!important;
+ }
+ & .rvc-msg>a.rvc-copy[href^="/api/hud/"]:not([hidden]) {
+  background:var(--ask-accent)!important;border-color:transparent!important;color:#11202d!important;
+ }
+ @media(hover:hover) {
+  & .rvc-msg>.rvc-copy:not([hidden]):not(:disabled):hover {border-color:var(--ask-accent)!important}
+ }
 }
