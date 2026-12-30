@@ -25,12 +25,13 @@ const formats=[
  ['website','website implementation content deck','Create actual customer journey and copy hierarchy, interaction behavior and acceptance checks tailored to this service and customer need. No claim of code, deployment or actual client site.','Mike'],
  ['quality','acceptance verification card','Create concrete evidence to collect, observable acceptance criteria, failure and correction conditions, and handoff decision. Leave observed results and approvals unrecorded.','Hank']
 ];
-// Actual website decks and acceptance cards have independently accepted
-// production examples. Complete the next specific, unserved buyer journeys
-// for the same reviewed services, instead of replaying failed campaign work.
-// [service, audience, format]: website = 6, quality = 7.
+// Website and acceptance resources have independently accepted production
+// examples. Discover all missing exact service/customer pairs for just
+// these two proven formats, not arbitrary briefs or other creative roles.
+// Keep the eight previously prioritized tuples in their original order.
+const coverageFormats=Object.freeze([6,7]);
 const followthroughRoles=[[0,0,6],[0,5,7],[1,1,6],[1,0,7],[2,2,6],[2,2,7],[3,3,6],[3,4,7]];
-const roleAudienceAllowed=(s,a,f)=>a===(s+f-3)%audiences.length||followthroughRoles.some(([ss,aa,ff])=>s===ss&&a===aa&&f===ff);
+const roleAudienceAllowed=(s,a,f)=>coverageFormats.includes(f)||a===(s+f-3)%audiences.length;
 const PREFIX='service-catalog-campaign-',JOB='gc-native-python-6f41e9c4a503826e0b2a8d9c02';
 const REPAIR_JOB=JOB.slice(0,-1)+'3',FAILED_RELEASE='619753354877b5bbae04cd94a2e65b8f5deb42c1';
 // A single new, actually authorized Groq 120B campaign output failed
@@ -58,7 +59,14 @@ export function campaignOpportunities(){
 // service/role. Interleave roles before extending ordinary marketing copy.
 export function campaignRoleOpportunities(){
  const initial=services.flatMap((s,si)=>formats.slice(3).map((f,fi)=>campaignItem(PREFIX+s[0]+'__'+audiences[(si+fi)%audiences.length][0]+'__'+f[0]+'-v1')));
- return [...initial,...followthroughRoles.map(([s,a,f])=>campaignItem(PREFIX+services[s][0]+'__'+audiences[a][0]+'__'+formats[f][0]+'-v1'))];
+ const item=([s,a,f])=>campaignItem(PREFIX+services[s][0]+'__'+audiences[a][0]+'__'+formats[f][0]+'-v1');
+ const historical=[...initial,...followthroughRoles.map(item)];
+ const seen=new Set(historical.map(x=>x.id));
+ // Round-robin by audience across services and the two proven formats.
+ // nextCatalogAssignment matches durable task/id/title and will never
+ // dispatch an already-attempted member of this coverage matrix.
+ const missing=audiences.flatMap((a,ai)=>services.flatMap((s,si)=>coverageFormats.map(f=>item([si,ai,f])))).filter(x=>!seen.has(x.id));
+ return [...historical,...missing];
 }
 export const campaignEmployeeSql=j=>`((${j}.employee='Saul' AND (${j}.task_id GLOB '*__landing-v1' OR ${j}.task_id GLOB '*__landing-repair-v2' OR ${j}.task_id GLOB '*__discovery-v1' OR ${j}.task_id GLOB '*__discovery-repair-v2' OR ${j}.task_id GLOB '*__handoff-v1' OR ${j}.task_id GLOB '*__handoff-repair-v2'))
  OR (${j}.employee='Gus' AND (${j}.task_id GLOB '*__discovery-v1' OR ${j}.task_id GLOB '*__discovery-repair-v2' OR ${j}.task_id GLOB '*__handoff-v1' OR ${j}.task_id GLOB '*__handoff-repair-v2'))
@@ -73,7 +81,7 @@ const expectedPrompt=promptTemplate.split(/(SERVICE|PROBLEM|AUDIENCE|NEED|FORMAT
 // Exact same immutable identity and public prompt at admission. Compact
 // dimensions rather than embedding seventy-two complete prompts in SQL.
 export const campaignAdmissionSql=`EXISTS(SELECT 1 FROM json_each(${q(JSON.stringify(services))}) s,json_each(${q(JSON.stringify(audiences))}) a,json_each(${q(JSON.stringify(formats))}) f
- WHERE (f.key<3 OR a.key=(s.key+f.key-3)%6 OR EXISTS(SELECT 1 FROM json_each(${q(JSON.stringify(followthroughRoles))}) extra WHERE json_extract(extra.value,'$[0]')=s.key AND json_extract(extra.value,'$[1]')=a.key AND json_extract(extra.value,'$[2]')=f.key)) AND j.task_id=${q(PREFIX)}||${pick('s',0)}||'__'||${pick('a',0)}||'__'||${pick('f',0)}||'-v1'
+ WHERE (f.key<3 OR a.key=(s.key+f.key-3)%6 OR f.key IN (${coverageFormats.join(',')})) AND j.task_id=${q(PREFIX)}||${pick('s',0)}||'__'||${pick('a',0)}||'__'||${pick('f',0)}||'-v1'
  AND j.id=${q(JOB)}||printf('%02x%02x%02x',s.key,a.key,f.key)
  AND j.title=${pick('s',1)}||' · '||${pick('a',1)}||' '||${pick('f',1)} AND j.prompt=${expectedPrompt})`;
 

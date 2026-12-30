@@ -53,13 +53,15 @@ test('72 private service-resource opportunities use unique exact scope, identity
 
 test('only the exact first-release definitive no-output failures can receive one distinct corrected job',async()=>{
  const db=new DatabaseSync(':memory:');
- db.exec('CREATE TABLE hud_cloud_workforce_jobs(id,task_id,title,prompt,source_commit,state,error_code,output,output_sha256,created_at)');
+ db.exec(`CREATE TABLE hud_cloud_workforce_jobs(id,task_id,title,prompt,source_commit,state,error_code,output,output_sha256,created_at,finished_at);
+ CREATE TABLE hud_hosted_workforce_claims(job_id,provider,route,actual_model,authorized_at);
+ CREATE TABLE hud_hosted_workforce_usage(job_id);`);
  const original=campaignOpportunities()[0], repair=campaignItem(original.task.replace(/-v1$/,'-repair-v2'));
  const query=db.prepare('WITH j(task_id,id,title,prompt) AS (VALUES(?,?,?,?)) SELECT 1 FROM j WHERE '+campaignRepairAdmissionSql);
  const allowed=x=>!!query.get(x.task,x.id,x.title,x.prompt);
  const next=()=>nextCampaignRepair({prepare:sql=>({all:()=>({results:db.prepare(sql).all()})})});
  assert.equal(await next(),null);assert.equal(allowed(repair),false);
- const insert=db.prepare('INSERT INTO hud_cloud_workforce_jobs VALUES(?,?,?,?,?,?,?,?,?,?)');
+ const insert=db.prepare('INSERT INTO hud_cloud_workforce_jobs(id,task_id,title,prompt,source_commit,state,error_code,output,output_sha256,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)');
  insert.run(original.id,original.task,original.title,original.prompt,'619753354877b5bbae04cd94a2e65b8f5deb42c1','failed','invalid_receipt',null,null,1);
  assert.deepEqual(await next(),repair);assert.ok(allowed(repair));
  for(const key of ['id','task','title','prompt'])assert.equal(allowed({...repair,[key]:repair[key]+'bad'}),false);
@@ -146,15 +148,20 @@ test('actual approved creative roster packets now select editable output for Jan
 
 test('ongoing campaign discovery gives every production role distinct, exact public deliverables without relabeling historical receipts',()=>{
  const roles=campaignRoleOpportunities();
- assert.equal(roles.length,28);
- assert.equal(new Set(roles.map(x=>x.id)).size,28);
- assert.deepEqual(roles.slice(20).map(x=>x.task),[
+ assert.equal(roles.length,60);
+ assert.equal(new Set(roles.map(x=>x.id)).size,60);
+ assert.deepEqual(roles.slice(20,28).map(x=>x.task),[
   "service-catalog-campaign-branding__retail__website-v1","service-catalog-campaign-branding__specialty__quality-v1",
   "service-catalog-campaign-advertising__home-service__website-v1","service-catalog-campaign-advertising__retail__quality-v1",
   "service-catalog-campaign-experience__appointment__website-v1","service-catalog-campaign-experience__appointment__quality-v1",
   "service-catalog-campaign-renovation__professional__website-v1","service-catalog-campaign-renovation__hospitality__quality-v1"
  ]);
- assert.equal(campaignItem("service-catalog-campaign-branding__home-service__website-v1"),null,"do not admit arbitrary unreviewed coverage");
+ for(const service of ['branding','advertising','experience','renovation'])for(const audience of ['retail','home-service','appointment','professional','hospitality','specialty'])for(const format of ['website','quality']){
+  const task=`service-catalog-campaign-${service}__${audience}__${format}-v1`;
+  assert.ok(roles.some(x=>x.task===task),task);
+  assert.deepEqual(campaignItem(task),roles.find(x=>x.task===task));
+ }
+ assert.equal(campaignItem("service-catalog-campaign-branding__home-service__edit-v1"),null,"do not admit arbitrary unproven creative coverage");
  assert.deepEqual(new Set(roles.slice(0,5).map(x=>x.employee)),new Set(['Jane','Jesse','Gale','Mike','Hank']));
  const db=new DatabaseSync(':memory:');
  const check=db.prepare('WITH j(task_id,id,title,prompt,employee) AS (VALUES(?,?,?,?,?)) SELECT 1 FROM j WHERE '+campaignAdmissionSql+' AND '+campaignEmployeeSql('j'));
@@ -164,7 +171,12 @@ test('ongoing campaign discovery gives every production role distinct, exact pub
   const kind=campaignKind(parseNativePythonPrompt(item.prompt).brief);
   assert.ok(prepareNativePythonRequest(item,route));
   assert.match(renderCampaignResource(raw,kind),/<\/html>$/);
-  if(roles.includes(item)){assert.equal(ok(item,'Saul'),false);assert.equal(campaignItem(item.task.replace(/-v1$/,'-repair-v2')),null);}
+  if(roles.includes(item)){
+   assert.equal(ok(item,'Saul'),false);
+   const repair=campaignItem(item.task.replace(/-v1$/,'-repair-v2'));
+   assert.equal(!!repair,item.task==='service-catalog-campaign-renovation__hospitality__quality-v1');
+   for(const key of ['task','id','title','prompt'])assert.equal(ok({...item,[key]:item[key]+'x'},item.employee),false);
+  }
   else assert.ok(ok(item,'Saul'),'legacy exact Saul receipt remains admissible');
   assert.equal(ok(item,'Walter'),false,'independent reviewer is not a producer role');
  }
