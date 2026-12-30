@@ -1,4 +1,4 @@
-import {campaignOpportunities} from '../integrations/hud-cloud/service-campaign-opportunities.mjs';
+import {campaignOpportunities,campaignRoleOpportunities} from '../integrations/hud-cloud/service-campaign-opportunities.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
@@ -24,14 +24,14 @@ test('Walter skips failed and equivalent work, binds each exact sibling and exha
  const evidence=['branding','experience','advertising','renovation'].map(k=>({task_id:'service-coverage-'+k+'-v1',catalog_sha:sha,kind:'reviewed_service'}));
  assert.equal(catalogAssignments.length,5);
  assert.equal(catalogBusinessAssignments.length,11);
- for(const item of [...catalogAssignments,...catalogBusinessAssignments,...campaignOpportunities()]){
+ for(const item of [...catalogAssignments,...catalogBusinessAssignments,...campaignRoleOpportunities(),...campaignOpportunities()]){
   assert.deepEqual(await next(),item);
   const {task,id,title,prompt}=item;
   assert.ok(isStaticNativePythonJob({id,prompt}));
-  const c={job:{id,task_id:task,title,prompt},serviceCatalogFollowthrough:sha,artifact_type:item.kind||'html'};
+  const c={job:{id,task_id:task,title,prompt,employee:item.employee||'Saul'},serviceCatalogFollowthrough:sha,artifact_type:item.kind||'html'};
   guard(c,project,1,{approved_at:1});
   assert.throws(()=>guard({...c,job:{...c.job,prompt:'changed'}},project,1,{approved_at:1}));
-  db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,title,employee,kind,prompt,error_code,finished_at,created_at) VALUES(?,?,?,'Saul','plan',?,'invalid_receipt',42,1)").run(id,task,title,prompt);
+  db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,title,employee,kind,prompt,error_code,finished_at,created_at) VALUES(?,?,?,?,'plan',?,'invalid_receipt',42,1)").run(id,task,title,item.employee||'Saul',prompt);
   const check=()=>allowed.get(task,id,id,project);
   assert.equal(check(),undefined);
   db.prepare('INSERT INTO hud_project_objective_dependency_receipts VALUES(?,?)').run(id,JSON.stringify(evidence));

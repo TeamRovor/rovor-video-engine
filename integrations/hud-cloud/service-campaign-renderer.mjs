@@ -4,7 +4,12 @@ const prefix='Walter: create a distinct HTML companion for ROVOR campaign covera
 const specs={
  landing:['Landing page copy',['Headline and hero','Supporting copy','Customer problem and service fit','Call to action']],
  discovery:['Client discovery guide',['Recognize the symptoms','Questions to ask','Evidence to request','Fit or next step']],
- handoff:['Delivery preparation guide',['What to prepare','Scope to confirm','Quality checks','Handoff']]
+ handoff:['Delivery preparation guide',['What to prepare','Scope to confirm','Quality checks','Handoff']],
+ edit:['Video edit assembly map',['Opening and hook','Story or demonstration beat','Edit continuity','Closing action']],
+ rig:['2D animation production board',['Visual beat and pose','Layer and rig structure','Timing and transitions','Handoff checks']],
+ scene:['3D studio scene board',['Scene composition','Geometry and materials','Camera and lighting','Render handoff']],
+ website:['Website implementation content deck',['Primary user journey','Content and hierarchy','Interaction behavior','Acceptance checks']],
+ quality:['Acceptance verification card',['Evidence to collect','Success criteria','Failure and correction','Handoff decision']]
 };
 export const campaignKind=brief=>typeof brief==='string'&&brief.startsWith(prefix)?Object.keys(specs).find(k=>brief.includes('Deliverable: '+specs[k][0].toLowerCase()+'. '))||null:null;
 export const campaignClientBrief=brief=>campaignKind(brief)?brief.replace(prefix,"Write actual ROVOR client-facing business copy for this exact service and customer context. "):null;
