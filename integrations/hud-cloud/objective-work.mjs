@@ -209,7 +209,12 @@ export async function maintainObjectiveWork(env,now=Date.now(),backgroundLimit=H
  if([...projects.values()].every(x=>x.links.n>=12))return done('project_link_capacity');
  if(!SHA.test(commit||''))return done('source_unavailable');
  const last=await db.prepare('SELECT result_state,observed_at FROM hud_project_objective_clock WHERE id=1 AND source_commit=? AND series_approved_at=?').bind(commit,z.approved_at).first();
- if(['no_fresh_approved_objective','already_attempted'].includes(last?.result_state)&&!await db.prepare(`SELECT 1 WHERE EXISTS(SELECT 1 FROM hud_native_python_effective_attempts x JOIN hud_native_python_requests n ON n.id=x.id JOIN hud_project_objective_assignments a ON a.job_id=n.job_id WHERE x.state='complete' AND x.finished_at>=?) OR EXISTS(SELECT 1 FROM hud_project_recovered_templates r WHERE r.saved_at>=?) OR ${walterContinuationChangedSql} OR ${visualStudyChangedSql} OR ${serviceCoverageChangedSql} OR ${serviceCatalogFollowthroughChangedSql}`).bind(last.observed_at,last.observed_at,last.observed_at,last.observed_at,last.observed_at,last.observed_at,last.observed_at,last.observed_at).first())return record(db,now,last.result_state,false,commit,z.approved_at);
+ // Cache only the last actual discovery scan, not the last poll. Advancing
+ // this watermark on cache hits can hide later evidence and makes the negative
+ // result look freshly inspected. A full scan at least every five minutes
+ // also covers mutable eligibility not represented by the event predicates.
+ const freshNegativeScan=safeTime(last?.observed_at)&&last.observed_at<=now&&now-last.observed_at<300000;
+ if(freshNegativeScan&&['no_fresh_approved_objective','already_attempted'].includes(last?.result_state)&&!await db.prepare(`SELECT 1 WHERE EXISTS(SELECT 1 FROM hud_native_python_effective_attempts x JOIN hud_native_python_requests n ON n.id=x.id JOIN hud_project_objective_assignments a ON a.job_id=n.job_id WHERE x.state='complete' AND x.finished_at>=?) OR EXISTS(SELECT 1 FROM hud_project_recovered_templates r WHERE r.saved_at>=?) OR ${walterContinuationChangedSql} OR ${visualStudyChangedSql} OR ${serviceCoverageChangedSql} OR ${serviceCatalogFollowthroughChangedSql}`).bind(last.observed_at,last.observed_at,last.observed_at,last.observed_at,last.observed_at,last.observed_at,last.observed_at,last.observed_at).first())return {state:last.result_state,queued:false};
  let candidates,verified;
  const started=Date.now();
  try{const {tasks,routing}=await fetchCanonicalQueue(commit,send);verified=await verifiedNativeObjectives(env,tasks,routing,commit,now);candidates=await objectiveCandidates(tasks,routing,commit,z.approved_at,now,verified,z.expires_at);}catch{return done('source_unavailable');}
