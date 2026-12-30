@@ -1,3 +1,4 @@
+import {CLOD_PROVIDER,CLOD_ROUTE} from './hosted-clod-free.mjs';
 import {campaignNativeJobSql} from './native-python-tools.mjs';
 import {recoveredServiceSourceSql,recoveryReviewId,recoveryReviewPrompt,recoveryReviewPromptAllowed,recoveredServiceReviewJobSql} from './recovered-service-review-policy.mjs';
 import {servicePageRecoveryRecipe} from './service-page-recovery.mjs';
@@ -5,7 +6,7 @@ import {attemptCount,HOSTED_BACKGROUND_DAILY} from './attempt-budget.mjs';
 import {nativePythonPrompt,parseNativePythonPrompt,pythonBrief,activeNativeRequestsSql,isStaticNativePythonJob,nativeStaticAlternativeRouteSql,CROSSWALK_TASK} from './native-python-tools.mjs';
 import {nativePythonFile,readNativePython} from './native-python.mjs';
 import {walterVerdict,walterReviewFormat,walterReviewReason} from './walter-review-format.mjs';
-import {publicBusinessReviewParent,publicBusinessReviewProjects,PUBLIC_INTAKE_JOB,PUBLIC_INTAKE_PROJECT,PUBLIC_INTAKE_CORRECTION,PUBLIC_INTAKE_CORRECTION_TASK,INTAKE_CORRECTION_PREFIX,parseIntakeCorrectionPrompt,intakeCorrectionParentSql,supervisorAdmissionSql,supervisorReviewProofSql,supervisorCorrectionJobSql,supervisorQualityFindingSql,supervisorRequiresCorrectionSql,NATIVE_REVIEW_ARTIFACT_BYTES,NATIVE_REVIEW_PROMPT_BYTES,PUBLIC_OBJECTIVE_REVIEW_ARTIFACT_BYTES,PUBLIC_OBJECTIVE_REVIEW_PROMPT_BYTES,WALTER_REVIEW_PREFIX} from './supervisor-policy.mjs';
+import {publicCampaignReviewPrompt,publicBusinessReviewParent,publicBusinessReviewProjects,PUBLIC_INTAKE_JOB,PUBLIC_INTAKE_PROJECT,PUBLIC_INTAKE_CORRECTION,PUBLIC_INTAKE_CORRECTION_TASK,INTAKE_CORRECTION_PREFIX,parseIntakeCorrectionPrompt,intakeCorrectionParentSql,supervisorAdmissionSql,supervisorReviewProofSql,supervisorCorrectionJobSql,supervisorQualityFindingSql,supervisorRequiresCorrectionSql,NATIVE_REVIEW_ARTIFACT_BYTES,NATIVE_REVIEW_PROMPT_BYTES,PUBLIC_OBJECTIVE_REVIEW_ARTIFACT_BYTES,PUBLIC_OBJECTIVE_REVIEW_PROMPT_BYTES,WALTER_REVIEW_PREFIX} from './supervisor-policy.mjs';
 import {supervisorQualityRule,clientHtmlQualityRule,serviceHtmlQualityRule,supervisorQualityReason,SUPERVISOR_QUALITY_REASONS} from './supervisor-quality.mjs';
 import {isWalterContinuation,continuationRepairBrief} from './walter-continuation.mjs';
 import {projectCapacityLinksSql} from './project-link-capacity.mjs';
@@ -26,6 +27,13 @@ const independentRoute=(provider,now)=>`EXISTS(SELECT 1 FROM hud_hosted_chat_pre
  AND NOT EXISTS(SELECT 1 FROM hud_hosted_provider_pause_state WHERE provider=substr(model.value,1,instr(model.value,'/')-1))
  AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_rejections WHERE route=model.value AND cooldown_until>${now})
  AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_holds WHERE route=model.value AND cooldown_until>${now}))`;
+// This workforce-only provider is deliberately absent from owner chat
+// presence. Only a fresh actual exact binding can unlock a public review.
+const publicClodReviewRoute=(provider,now)=>`(${provider}<>'${CLOD_PROVIDER}' AND EXISTS(SELECT 1 FROM hud_hosted_clod_readiness c
+ WHERE c.id=1 AND c.observed_at BETWEEN ${now-90000} AND ${now}
+ AND NOT EXISTS(SELECT 1 FROM hud_hosted_provider_pause_state WHERE provider='${CLOD_PROVIDER}')
+ AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_rejections WHERE (route='${CLOD_ROUTE}' OR connection_id=c.connection_id) AND cooldown_until>${now})
+ AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_holds WHERE (route='${CLOD_ROUTE}' OR connection_id=c.connection_id) AND cooldown_until>${now})))`;
 const REVIEW_PAGE=16;
 const parentJobs=now=>`SELECT j.id,j.task_id,j.employee,j.title,j.kind,j.prompt,j.source_commit,j.output,j.output_sha256,u.provider,
  l.project_id,p.revision AS project_revision,a.job_id AS objective_id,n.id AS native_id,n.artifact_type,x.artifact_sha256
@@ -39,7 +47,7 @@ const parentJobs=now=>`SELECT j.id,j.task_id,j.employee,j.title,j.kind,j.prompt,
  ((a.job_id IS NOT NULL AND j.id LIKE 'gc-objective-%') OR (n.id IS NOT NULL AND x.id IS NOT NULL) OR (j.id LIKE 'gc-chat-task-%' AND EXISTS(SELECT 1 FROM hud_chat_work_assignments owner_job WHERE owner_job.job_id=j.id)) OR j.id IN ('gc-biz-client-operations-intake-v1','gc-biz-client-operations-delivery-v1','gc-biz-inquiry-response-kit-v1','gc-biz-local-website-seo-kit-v1') OR (j.id='${PUBLIC_INTAKE_CORRECTION}' AND ${supervisorCorrectionJobSql('j.id')}))
  AND NOT EXISTS(SELECT 1 FROM hud_supervisor_reviews sr WHERE sr.parent_job_id=j.id)
  AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs w WHERE w.id='wr-'||j.id)
- AND ${independentRoute('u.provider',now)}
+ AND (${independentRoute('u.provider',now)} OR (${campaignNativeJobSql('j')} AND a.canonical_job_id=j.id AND a.objective='win-qualified-clients' AND n.artifact_type='html' AND ${publicClodReviewRoute('u.provider',now)}))
  ORDER BY CASE WHEN n.id IS NOT NULL THEN 0 ELSE 1 END,j.finished_at DESC,j.id,l.project_id LIMIT ${REVIEW_PAGE} OFFSET ?`;
 const guard=(now)=>`EXISTS(SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1)
  AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND approved_at=? AND source_commit=? AND expires_at>?)
@@ -72,13 +80,13 @@ function reviewPrompt(p,content){
 async function queueReview(env,p,series,now,content){
  const db=env.DB,prompt=reviewPrompt(p,content);
  if(!prompt)return false;
- const id=reviewerId(p.id);
+ const id=reviewerId(p.id),publicReview=!!publicCampaignReviewPrompt({id,employee:'Walter',prompt})&&p.objective_id===p.id&&p.provider!==CLOD_PROVIDER;
  const put=db.prepare(`INSERT OR IGNORE INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review)
   SELECT ?,?,'Walter','checklist',?,?,?,?,?,'queued','not_recorded' WHERE ${guard(now)}
   AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs p JOIN hud_project_assignment_links l ON l.job_id=p.id AND l.project_id=? JOIN hud_project_revisions pr ON pr.id=l.project_id AND pr.revision=? AND pr.stage='active' WHERE p.id=? AND p.state='needs_review' AND p.human_review='not_recorded' AND p.output_sha256=? AND pr.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=pr.id))
   AND NOT EXISTS(SELECT 1 FROM hud_supervisor_reviews WHERE parent_job_id=?)
-  AND ${independentRoute('?',now)}`)
-  .bind(id,p.id,'Walter: review '+p.title.slice(0,155),prompt,series.source_commit,p.output_sha256,now,series.approved_at,series.source_commit,now,now-120000,now,now-DAY,now-DAY,p.project_id,p.project_revision,p.id,p.output_sha256,p.id,p.provider);
+  AND (${independentRoute('?',now)}${publicReview?` OR ${publicClodReviewRoute('?',now)} AND EXISTS(SELECT 1 FROM hud_project_objective_assignments a JOIN hud_cloud_workforce_jobs j ON j.id=a.job_id WHERE a.job_id=? AND a.canonical_job_id=j.id AND a.objective='win-qualified-clients' AND ${campaignNativeJobSql('j')})`:''})`)
+  .bind(id,p.id,'Walter: review '+p.title.slice(0,155),prompt,series.source_commit,p.output_sha256,now,series.approved_at,series.source_commit,now,now-120000,now,now-DAY,now-DAY,p.project_id,p.project_revision,p.id,p.output_sha256,p.id,p.provider,...(publicReview?[p.provider,p.id]:[]));
  const receipt=db.prepare(`INSERT INTO hud_supervisor_reviews(reviewer_id,parent_job_id,parent_output_sha256,artifact_sha256,parent_provider,project_id,project_revision,series_approved_at,queued_at)
   SELECT ?,?,?,?,?,?,?,?,? WHERE changes()=1`).bind(id,p.id,p.output_sha256,p.artifact_sha256??null,p.provider,p.project_id,p.project_revision,series.approved_at,now);
  const rows=await db.batch([put,receipt]);
