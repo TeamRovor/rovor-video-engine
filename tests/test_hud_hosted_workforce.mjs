@@ -2171,6 +2171,19 @@ test('a specialist source timeout with immutable closure briefly favors another 
  assert.deepEqual(await preferPatchRoute(f.DB,[g,alt],NOW+900001),[g,alt]);
 });
 
+test('a real zero-cost malformed proposal does not earn routing credit or repeat on the same route',async()=>{
+ const f=setup(),d=f.sqlite,fast={route:'groq/openai/gpt-oss-120b',connection_id:'fast'},alt={route:'groq/openai/gpt-oss-20b',connection_id:'alt'},id='gc-patch-src-'+'f'.repeat(40),at=NOW-1000,auth=at-1200,hash='c'.repeat(64),rid='d'.repeat(64);
+ d.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,actual_model,output,output_sha256,human_review) VALUES(?,?,'Jane','code_review','Source improvement','Public source',?,'v2',?,?,?,'needs_review',?,?,?,'not_recorded')").run(id,id,'a'.repeat(40),auth-10,auth,at,'openai/gpt-oss-120b','invalid JSON',hash);
+ d.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(id,'b'.repeat(64),at+1,fast.route,'groq','openai/gpt-oss-120b',fast.connection_id,auth);
+ d.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,?)').run(id,hash,'groq',fast.route,'openai/gpt-oss-120b',10,20,at,'actual-receipt',0);
+ d.prepare("INSERT INTO hud_direct_source_requests VALUES(?,?,?,'repository_source_v1',?,?,?,'waiting',NULL,NULL)").run(rid,'e'.repeat(64),'Public source',NOW-10000,NOW-5000,NOW+86400000);
+ assert.deepEqual(await preferPatchRoute(f.DB,[fast,alt],NOW),[fast],'before verification the receipt is only a candidate');
+ d.prepare('INSERT INTO hud_direct_source_attempt_outcomes VALUES(?,?,?,?,?)').run(id,rid,hash,NOW,'source_proposal_invalid');
+ assert.deepEqual(await preferPatchRoute(f.DB,[fast,alt],NOW),[alt]);
+ assert.deepEqual(await preferPatchRoute(f.DB,[fast],NOW),[fast]);
+ assert.deepEqual(await preferPatchRoute(f.DB,[fast,alt],NOW+3600001),[fast,alt],'old bad receipt is not credited as a completed proposal');
+});
+
 test('source routing favors exact successful fast applied models over unused eligible peers',async()=>{
  const f=setup(),d=f.sqlite,fast={route:'groq/openai/gpt-oss-120b',connection_id:'fast'},slow={route:'cloudflare-ai/@cf/zai-org/glm-4.7-flash',connection_id:'slow'},unused={route:'gemini/gemini-3.8-flash',connection_id:'unused'};
  function add(letter,r,ms,applied){

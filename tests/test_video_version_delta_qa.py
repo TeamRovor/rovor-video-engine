@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import tempfile
 import hashlib
+from unittest.mock import patch
 p=Path(__file__).resolve().parents[1]/'tools'/'video_version_delta_qa.py'
 spec=importlib.util.spec_from_file_location('video_delta_qa',p)
 video=importlib.util.module_from_spec(spec)
@@ -43,6 +44,29 @@ class DeltaQaTests(unittest.TestCase):
             self.assertEqual(result['frame_delta']['samples_at_1fps'],2)
             self.assertEqual(result['frame_delta']['changed_seconds'],[0,1])
             self.assertEqual(hashes,[hashlib.sha256(p.read_bytes()).hexdigest() for p in (original,revised)])
+    @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'FFmpeg required')
+    def test_default_silent_and_mixed_media_comparison(self):
+        with tempfile.TemporaryDirectory() as folder:
+            silent=Path(folder)/'silent.webm'
+            audio=Path(folder)/'tone.webm'
+            subprocess.run(['ffmpeg','-nostdin','-v','error','-f','lavfi','-i','color=red:s=64x64:r=12:d=2','-c:v','libvpx-vp9','-an','-threads','1',str(silent)],check=True,timeout=30)
+            subprocess.run(['ffmpeg','-nostdin','-v','error','-i',str(silent),'-f','lavfi','-i','sine=frequency=440:sample_rate=16000:duration=2','-c:v','copy','-c:a','libopus','-shortest',str(audio)],check=True,timeout=30)
+            hashes=[hashlib.sha256(p.read_bytes()).hexdigest() for p in (silent,audio)]
+            none=video.run(silent,silent)['audio']
+            self.assertEqual(none['first'],{'pcm_sha256':None,'pcm_sample_count':0})
+            self.assertTrue(none['exact_decoded_pcm_match'])
+            mixed=video.run(silent,audio)['audio']
+            self.assertFalse(mixed['exact_decoded_pcm_match'])
+            self.assertIsNone(mixed['first']['pcm_sha256'])
+            self.assertGreater(mixed['second']['pcm_sample_count'],0)
+            self.assertEqual(len(mixed['second']['pcm_sha256']),64)
+            self.assertTrue(video.run(audio,audio)['audio']['exact_decoded_pcm_match'])
+            self.assertEqual(hashes,[hashlib.sha256(p.read_bytes()).hexdigest() for p in (silent,audio)])
+    def test_invalid_audio_metadata_or_decoder_failure_not_silence(self):
+        with patch.object(video,'_execute',return_value=b'{}'),self.assertRaises(ValueError):
+            video.decoded_audio_hash(Path('fixture.webm'))
+        with patch.object(video,'_execute',side_effect=[b'{"streams":[{"index":1}]}',RuntimeError('decoder unavailable')]),self.assertRaises(RuntimeError):
+            video.decoded_audio_hash(Path('fixture.webm'))
     def test_no_false_assertions(self):
         self.assertEqual(round(video.frame_mae(b'\0\0',b'\x01\0'),3),0.5)
 
