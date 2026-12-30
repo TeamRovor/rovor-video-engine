@@ -53,10 +53,6 @@ const businessResolvedSql=`(hud_cloud_workforce_jobs.id='gc-biz-client-website-p
 const MAX_OUTPUT=12000;
 const DAY=86400000;
 const SERIES_DAYS=7;
-// Explicit owner authorization until STOP. Keep a safe integer timestamp for
-// all existing lease, receipt and dependency guards; no silent renewal of a
-// bounded grant and no bypass of any free-route or STOP checks.
-
 const MAX_PENDING_REVIEWS=3;
 // An explicit canonical owner packet is still queued atomically. Match the
 // actual hosted bootstrap predicate inside that write, not a browser hint.
