@@ -111,7 +111,12 @@ def prepare(sha,rid):
 def health(sha):
     code="""import {readFileSync} from 'node:fs';const c=JSON.parse(readFileSync('/private/runtime-config.json','utf8'));const h={Cookie:'rovor_hud_reader='+c.HUD_READER_TOKEN,Accept:'text/html'};const a=await fetch('http://127.0.0.1:18331/',{headers:h});if(a.status!==200||!(await a.text()).includes('data-rovor-release="'+process.env.ROVOR_HUD_RELEASE_SHA+'"'))process.exit(1);const b=await fetch('https://employees.rovordigital.com/api/hud/workforce/status',{headers:{Cookie:h.Cookie,Accept:'application/json'}});if(b.status!==200)process.exit(2);"""
     for _ in range(8):
-        if command(['docker','exec',HUD,'node','--input-type=module','-e',code],timeout=15,check=False): return True
+        try:
+            if command(['docker','exec',HUD,'node','--input-type=module','-e',code],timeout=15,check=False): return True
+        except Fail as e:
+            # A timed-out external readback during startup is not a passed
+            # check, but it must not discard the remaining bounded attempts.
+            if str(e)!='command_unavailable':raise
         time.sleep(2)
     return False
 def graph_digest(root,entry):
@@ -159,7 +164,7 @@ def activate(release,sha,rid):
     changed_worker=graph_digest(mount_source(WORKER),'railway-worker.mjs')!=graph_digest(new_modules,'railway-worker.mjs')
     changed_door=graph_digest(mount_source('rovor-owner-owner-console-1'),'omniroute-door.mjs')!=graph_digest(new_modules,'omniroute-door.mjs')
     paused=stopped=renamed=new=worker_stopped=False; compose_backups={}
-    backup=ROOT/'hud-releases'/('pre-'+sha+'.sqlite')
+    backup=ROOT/'hud-releases'/('pre-'+sha+'-'+str(rid)+'-'+str(time.time_ns())+'.sqlite')
     try:
         command(['docker','pause',WORKER]);paused=True
         if int(tool(release,'active',DB))!=0: raise Wait('active_work_preserved')
