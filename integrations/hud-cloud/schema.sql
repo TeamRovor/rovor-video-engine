@@ -1301,7 +1301,7 @@ CREATE TABLE IF NOT EXISTS hud_native_python_requests (
  id TEXT PRIMARY KEY CHECK(length(id)=32 AND id NOT GLOB '*[^a-f0-9]*'),
  job_id TEXT NOT NULL UNIQUE REFERENCES hud_cloud_workforce_jobs(id),
  artifact_type TEXT NOT NULL CHECK(artifact_type IN ('csv','html','svg')),
- employee TEXT NOT NULL CHECK(employee IN ('Mike','Gus','Hank','Saul','Walter')),
+ employee TEXT NOT NULL CHECK(employee IN ('Mike','Gus','Hank','Saul','Walter','Jane','Jesse','Gale')),
  created_at INTEGER NOT NULL,series_approved_at INTEGER NOT NULL,expires_at INTEGER NOT NULL,
  project_id TEXT,project_revision INTEGER,
  CHECK((project_id IS NULL AND project_revision IS NULL) OR (project_id IS NOT NULL AND project_revision IS NOT NULL))

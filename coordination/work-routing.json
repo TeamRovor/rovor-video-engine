@@ -1794,6 +1794,27 @@
         "github-write",
         "local-exec"
       ]
+    },
+    "rovor-jane-social-cut-variant-map-20261230": {
+      "lane": "delivery",
+      "requires": [],
+      "objective": "develop-content-engine",
+      "project": "creative_delivery",
+      "artifact_type": "csv"
+    },
+    "rovor-jesse-mouth-shape-coverage-matrix-20261230": {
+      "lane": "delivery",
+      "requires": [],
+      "objective": "develop-content-engine",
+      "project": "creative_delivery",
+      "artifact_type": "csv"
+    },
+    "rovor-gale-product-scene-layout-matrix-20261230": {
+      "lane": "delivery",
+      "requires": [],
+      "objective": "develop-content-engine",
+      "project": "creative_delivery",
+      "artifact_type": "csv"
     }
   }
 }

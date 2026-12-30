@@ -9618,6 +9618,81 @@
       "next_update": "After the exact visual patch and focused layout/static checks; then protected deployment readback.",
       "next_action": "Improve only the existing Ask ROVOR presentation block in index.html; align chrome and controls, improve safe mobile reading and composer feel, and stop paint-heavy decorative animation without touching active chat handlers or workforce logic.",
       "acceptance": "The existing authenticated chat remains the sole composer/status surface; readable compact chrome, safe wide and narrow messages, unobscured progress controls, consistent touch targets, reduced decorative motion. Verify existing protected release; no inference or STOP changes."
+    },
+    {
+      "id": "rovor-jane-social-cut-variant-map-20261230",
+      "title": "Create the reusable social video variant and continuity map",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Jane",
+      "branch": "fix/all-employee-artifact-capability",
+      "scopes": [
+        "subsystem:rovor-jane-social-cut-variant-map-20261230"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-30T06:33:52.090Z",
+      "next_update": "After independently verified editable artifact or definitive refusal.",
+      "next_action": "Create the actual private editable worksheet in Creative Production; do not publish.",
+      "acceptance": "Actual editable CSV with role-specific usable rows and open evidence fields, exact zero-cost receipt, linked private project and independent review.",
+      "evidence": [],
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Jane",
+        "kind": "plan",
+        "prompt": "Build the actual editable CSV adaptation worksheet for a ROVOR agency video master. Columns: variant, placement, source_reference, crop_reframe, overlay_layout, subtitle_placement, ending_action, audio_check, observed_result, change_notes. Include separate square feed, vertical story/reel, landscape site and silent captioned variants; proposed adaptation criteria must be specific to each composition. Actual source filenames, approved dimensions, observed results and decisions stay blank or Pending. Do not claim footage exists, a platform specification is verified, edits occurred, or a customer approved. Return the actual spreadsheet-readable CSV file."
+      }
+    },
+    {
+      "id": "rovor-jesse-mouth-shape-coverage-matrix-20261230",
+      "title": "Create the editable 2D expression and mouth-shape coverage matrix",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Jesse",
+      "branch": "fix/all-employee-artifact-capability",
+      "scopes": [
+        "subsystem:rovor-jesse-mouth-shape-coverage-matrix-20261230"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-30T06:33:52.090Z",
+      "next_update": "After independently verified editable artifact or definitive refusal.",
+      "next_action": "Create the actual private editable worksheet in Creative Production; do not publish.",
+      "acceptance": "Actual editable CSV with role-specific usable rows and open evidence fields, exact zero-cost receipt, linked private project and independent review.",
+      "evidence": [],
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Jesse",
+        "kind": "plan",
+        "prompt": "Build the actual editable CSV matrix for preparing ROVOR 2D rigs before Moho access is available. Columns: shape_or_expression, intended_visual, required_layer_or_drawing, transition_check, audio_marker_reference, source_art_reference, observed_result, correction_note. Include distinct closed, relaxed neutral, open, rounded, wide and teeth-visible mouth shapes, blink and brow change. Explain the observable shape and transition checks; all actual audio positions, source paths, evidence and results blank. This is a rig asset and expression coverage file, not phoneme alignment or a claim Moho was used. Return an actual editable CSV, not a plan."
+      }
+    },
+    {
+      "id": "rovor-gale-product-scene-layout-matrix-20261230",
+      "title": "Create the editable 3D product scene layout matrix",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Gale",
+      "branch": "fix/all-employee-artifact-capability",
+      "scopes": [
+        "subsystem:rovor-gale-product-scene-layout-matrix-20261230"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-30T06:33:52.090Z",
+      "next_update": "After independently verified editable artifact or definitive refusal.",
+      "next_action": "Create the actual private editable worksheet in Creative Production; do not publish.",
+      "acceptance": "Actual editable CSV with role-specific usable rows and open evidence fields, exact zero-cost receipt, linked private project and independent review.",
+      "evidence": [],
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Gale",
+        "kind": "plan",
+        "prompt": "Build the actual editable CSV staging matrix for ROVOR original studio concepts: orbital plinth with cyan rings, warm limestone product pedestal, and petrol editorial tunnel. Columns: concept, scene_element, proposed_composition, object_collection_role, material_direction, camera_intent, lighting_intent, actual_asset_reference, observed_result, approval_note. Include distinct product hero, supporting geometry, floor or backdrop, camera composition and lighting rows for each concept. Describe proposed visual choices, not verified renders or file paths. Actual assets, measured values, results and approval stay blank. No fake client, guessed Blender access, or external assets. Return the actual editable CSV file."
+      }
     }
   ]
 }

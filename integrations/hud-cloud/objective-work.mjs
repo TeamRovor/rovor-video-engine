@@ -23,7 +23,7 @@ const PROJECT='a8c81b20-2dd6-4cf6-a839-881339d22901',CLIENT_PROJECT='1cefd927-43
 const projectOf=route=>route.project===undefined||route.project==='business'?PROJECT:route.project==='client_delivery'?CLIENT_PROJECT:route.project==='creative_delivery'?CREATIVE_PROJECT:null;
 const taskIdentity=(task,revision,artifact,project,dependencies=[])=>JSON.stringify([task,revision,...(artifact?[artifact]:[]),...(project===PROJECT?[]:[project]),...(dependencies.length?[dependencies]:[])]);
 const DAY=86400000, SHA=/^[a-f0-9]{40}$/, REV=/^v(?:[2-9]|[1-9][0-9]+)$/;
-const ARTIFACT_EMPLOYEES=new Set(['Mike','Gus','Hank','Saul','Walter']);
+const ARTIFACT_EMPLOYEES=new Set(['Mike','Gus','Hank','Saul','Walter','Jane','Jesse','Gale']);
 const GOALS=new Set(['deliver-promised-work','win-qualified-clients','reduce-repeat-work','develop-content-engine']);
 const safeTime=n=>Number.isSafeInteger(n)&&n>0;
 const secret=/-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:gh[pousr]_|github_pat_|AIza|sk-|xox[baprs]-)[A-Za-z0-9_-]{16,}|(?:api[_-]?key|access[_-]?token|password|secret)\s*[:=]\s*[^\s]{8,}/i;
