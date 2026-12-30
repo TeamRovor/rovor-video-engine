@@ -9607,16 +9607,25 @@
       "priority": 1,
       "status": "active",
       "owner": "Amar / Codex Ask visual finish 20261230",
-      "branch": "fix/ask-rovor-detail-pass-20261230",
+      "branch": "fix/ask-rovor-deliverable-cards-20261230",
       "scopes": [
         "dashboard/command-center/native-v8-9/ask-finish.css",
         "tests/test_ask_rovor_visual_finish.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2026-12-30T07:14:42.793Z",
-      "next_update": "After scoped finish CSS and Chromium desktop/phone render/checks; then release verification.",
-      "next_action": "Continue merged PR #1250 at owner request. Refine existing ask-finish.css only: conversation rhythm, surfaces, welcome, composer, inline progress and action controls; preserve DOM and existing behavior. Verify real browser layout and release.",
-      "acceptance": "The existing authenticated chat remains the sole composer/status surface; readable compact chrome, safe wide and narrow messages, unobscured progress controls, consistent touch targets, reduced decorative motion. Verify existing protected release; no inference or STOP changes."
+      "updated_at": "2026-12-30T18:49:00.728Z",
+      "next_update": "After saved deliverable card layout and action styling are committed, then protected release and live readback.",
+      "next_action": "PR #1280 merged; exact stylesheet is present in successful trusted VPS release 2a1a564a and live computed style was verified. Continue with compact inline asset cards, visible primary file actions, readable static page summaries and responsive media previews; no changes to execution or source data.",
+      "acceptance": "The existing authenticated chat remains the sole composer/status surface; readable compact chrome, safe wide and narrow messages, unobscured progress controls, consistent touch targets, reduced decorative motion. Verify existing protected release; no inference or STOP changes.",
+      "evidence": [
+        {
+          "commit": "2a1a564a4bc1ffcfc71a45b111eed61275264adb",
+          "platform": "Protected VPS release and authenticated desktop browser",
+          "check": "Seven local focused assertions, responsive/safety CI, exact deployed stylesheet blob d6a4d888, computed canvas/bubble/composer",
+          "result": "PASS; live canvas rgb(11,14,18), message radius 19px, composer radius 22px; physical iPhone Safari not directly checked.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52769965077"
+        }
+      ]
     },
     {
       "id": "rovor-jane-social-cut-variant-map-20261230",
