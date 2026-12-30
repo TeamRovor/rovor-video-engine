@@ -1562,30 +1562,7 @@
             void import('/chat-private-read-tools.mjs').then(tools=>tools.watchSourceRequest(id,row,line,()=>panel.dataset.open==='true'&&!document.hidden,ids.length===1?meta.work_id:null,prefix)).catch(()=>{});
           });
         }else if(artworkRequestId(meta.artwork_request)){
-          const statusLine=el('div',{className:'rvc-receipt',textContent:'Checking saved Cloudflare artwork request…'});n.append(statusLine);
-          let attempts=0;
-          const read=async()=>{
-            if(!n.isConnected&&attempts>0)return;
-            if(attempts>0&&(panel.dataset.open!=='true'||document.hidden)){setTimeout(read,30000);return;}
-            attempts++;
-            try{
-              const response=await fetch('/api/hud/tools/artwork-request/'+meta.artwork_request,{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
-              if(!response.ok)throw Error('artwork_status_unavailable');
-              const receipt=artworkRequestReceipt(await response.json(),meta.artwork_request);if(!receipt)throw Error('artwork_receipt_unverified');
-              if(receipt.state==='saved'){
-                statusLine.textContent='Cloudflare artwork saved · '+receipt.width+' × '+receipt.height+' · original private';
-                const preview=el('img',{alt:'Saved Cloudflare ROVOR artwork',loading:'lazy',src:receipt.href});
-                preview.style.cssText='display:block;max-width:100%;max-height:320px;object-fit:contain;border-radius:12px;margin-top:8px';
-                const link=el('a',{className:'rvc-copy',href:receipt.href,textContent:'Open original artwork',target:'_blank',rel:'noopener noreferrer'});
-                n.append(preview,link,el('a',{className:'rvc-copy',href:'/#workspace=creative',textContent:'See independent review in Creative Studio'}));return;
-              }
-              if(['cancelled','expired','failed','uncertain'].includes(receipt.state)){
-                statusLine.textContent=receipt.state==='cancelled'?'STOP cancelled the queued artwork request.':receipt.state==='expired'?'Artwork request expired before confirmed generation.':'No confirmed image. No automatic generation retry.';return;
-              }
-              statusLine.textContent='Saved in Cloudflare Free artwork queue · awaiting actual image';
-            }catch{statusLine.textContent='Saved request · current artwork status unavailable';}
-            if(n.isConnected&&attempts<42)setTimeout(read,attempts<12?5000:30000);
-          };void read();
+          void import('/ask-context.mjs').then(m=>m.mountArtworkReceipt(n,meta,artworkRequestReceipt,()=>panel.dataset.open==='true'&&!document.hidden,el)).catch(()=>{});
         }else if(/^gc-(?:patch-src|native-src|chat-task)-[a-f0-9]{40}$/.test(meta.work_id||'')){
           const workLink=el('a',{className:'rvc-copy',href:'/#workspace=work',textContent:'Open workforce'});workLink.dataset.jobId=meta.work_id;n.append(workLink);
         }
@@ -1793,6 +1770,7 @@
       if(!items.length){receiptPass=0;return;}
       if(!receiptTimer&&receiptPass<12)receiptTimer=setTimeout(()=>{receiptTimer=null;receiptPass++;resumePendingReplies();},receiptPass<4?2500:30000);
     }
+    function referenceArtworkDone(item){if(item.reference_artwork)void projectContext?.continueReferenceArtwork(item,()=>{save();replaceRecordedMessage(item);});}
     async function acknowledgeSavedReply(item,hash){if(reviewHost&&!historyPersistenceFailed)try{await (await import('/chat-private-read-tools.mjs')).acknowledgePrivateReply(item,hash);}catch{}}
     async function checkStoredReply(item,button){
       if(busy||button?.disabled||receiptChecks.has(item.receipt)||!history.includes(item)||item.outcome!=='pending'||
@@ -1828,7 +1806,7 @@
       }finally{
         if(same()&&updated){
           const changed=item.content!==updated.content||item.outcome!==updated.outcome;Object.assign(item,updated);if(changed){save();replaceRecordedMessage(item);}
-          if(updated.outcome==='complete'&&verifiedHash){recordHostedTiming(item.model,item.hosted_receipt,item.receipt);void acknowledgeSavedReply(item,verifiedHash);}
+          if(updated.outcome==='complete'&&verifiedHash){recordHostedTiming(item.model,item.hosted_receipt,item.receipt);void acknowledgeSavedReply({...item},verifiedHash);referenceArtworkDone(item);}
           stateLabel.textContent=updated.outcome==='complete'?'Recovered verified reply · '+item.model+' · $0 inference':updated.outcome==='failed'?'Existing request ended · no verified reply':'Existing request still pending · no new inference submitted';
         }
         receiptChecks.delete(checkedId);if(button?.isConnected){button.disabled=false;button.textContent='Check response';}
@@ -2311,11 +2289,11 @@
     function updatePlan(){
       rememberDraft();
       if(planFrame!==null){cancelAnimationFrame(planFrame);planFrame=null;}
-      const media=reviewHost?projectContext?.mediaIntent(input.value):null,action=media?['local-media','Send',media]:projectContext?.hasImage()?null:resolvedIntent(input.value),put=(node,value)=>{if(node.textContent!==value)node.textContent=value;};
-      projectContext?.setMediaLocalMode(!!media);
+      const media=reviewHost?projectContext?.mediaIntent(input.value):null,local=media&&media.action!=='reference',action=local?['local-media','Send',media]:projectContext?.hasImage()?null:resolvedIntent(input.value),put=(node,value)=>{if(node.textContent!==value)node.textContent=value;};
+      projectContext?.setMediaLocalMode(!!local);
       put(send,reviewHost?'Send':action?.[1]||'Send');
       const note=panel.querySelector('.rvc-context-note');
-      if(reviewHost&&note)put(note,media?'Private local media edit · your original stays on this device. No model call.':projectContext?.hasImage()?'Free Gemini may use inputs for improvement or human review. Public-safe image and current prompt only.':action?.[0]==='worksheet'?'Create a private CSV on this device. No model call.':action?.[0]==='hud-control'?(action[2]?.kind==='model-choice'?'Select an eligible model for this conversation. No inference.':'This instruction uses your signed-in HUD control, not a model. Current state will be independently checked.'):action?.[0]==='usage-refresh'?'Refresh the existing hosted usage reading and verify the saved result. No model call.':action?.[0]==='web-tool'?'Run the existing bounded public website check; no model call.':action?.[0]==='work-artwork'?'Generate uses the existing Cloudflare Free artwork account and approved ROVOR mark. Public-safe prompts only.':action?.[0]==='memory'?'Private memory action · no model call.':action?.[0]==='project-create'?'Save a private project directly, without inference.':action?.[0]==='work-project'?'Assign only the public-safe task text and link its result to the private project.':action?.[0]==='work-evolve'?'Continue authorized business work or explicit HUD source improvements. No duplicate assignment.':action?.[0]==='source-status'?'Read the current saved source request. No model or new work.':action?.[0]==='typed-status'?'Read the original employee assignment. No model or new work.':action?.[0]==='grounded-read'?'Read workspace uses existing private HUD records. No model or external data transfer.':action?.[0]==='work-source'?'Repair queues a reviewed change to bounded public HUD source. It does not send a regular model chat.':action?.[0]==='work-edit'?'Send saves your requested visual change in the persistent source queue. The current exact HUD rule is pinned when ready.':action?.[0]==='work-text'?'Assign sends only your public-safe task text to the free workforce. No files or private data.':'Send shares the typed conversation and enabled project context with the selected model.');
+      if(reviewHost&&note)put(note,media?.action==='reference'?'Public-safe reference: Gemini studies the image, then Cloudflare creates a distinct original graphic.':local?'Private local media edit · no upload or model call.':projectContext?.hasImage()?'Free Gemini may use inputs for improvement or human review. Public-safe image and current prompt only.':action?.[0]==='worksheet'?'Create a private CSV on this device. No model call.':action?.[0]==='hud-control'?(action[2]?.kind==='model-choice'?'Select an eligible model for this conversation. No inference.':'This instruction uses your signed-in HUD control, not a model. Current state will be independently checked.'):action?.[0]==='usage-refresh'?'Refresh the existing hosted usage reading and verify the saved result. No model call.':action?.[0]==='web-tool'?'Run the existing bounded public website check; no model call.':action?.[0]==='work-artwork'?'Generate uses the existing Cloudflare Free artwork account and approved ROVOR mark. Public-safe prompts only.':action?.[0]==='memory'?'Private memory action · no model call.':action?.[0]==='project-create'?'Save a private project directly, without inference.':action?.[0]==='work-project'?'Assign only the public-safe task text and link its result to the private project.':action?.[0]==='work-evolve'?'Continue authorized business work or explicit HUD source improvements. No duplicate assignment.':action?.[0]==='source-status'?'Read the current saved source request. No model or new work.':action?.[0]==='typed-status'?'Read the original employee assignment. No model or new work.':action?.[0]==='grounded-read'?'Read workspace uses existing private HUD records. No model or external data transfer.':action?.[0]==='work-source'?'Repair queues a reviewed change to bounded public HUD source. It does not send a regular model chat.':action?.[0]==='work-edit'?'Send saves your requested visual change in the persistent source queue. The current exact HUD rule is pinned when ready.':action?.[0]==='work-text'?'Assign sends only your public-safe task text to the free workforce. No files or private data.':'Send shares the typed conversation and enabled project context with the selected model.');
       const plan=action?{routes:[]}:currentPlan();
       if(reviewHost){
         const auto=Array.from(select.options).find(o=>o.value===AUTO_ROUTE);
@@ -2559,7 +2537,7 @@
           }
           if(reviewHost){
             payload.client_request_id=crypto.randomUUID();payload.resume_reply=true;if(plan.smartAlternate)payload.smart_alternate=plan.smartAlternate;receiptPass=0;
-            savedPending={role:'assistant',platform:'omniroute',model:target,receipt:payload.client_request_id,resume_reply:true,smart_alternate:plan.smartAlternate||null,...(payload.image_attachment?{vision_sha256:payload.image_attachment.sha256}:{}),outcome:'pending',
+            savedPending={role:'assistant',platform:'omniroute',model:target,receipt:payload.client_request_id,resume_reply:true,smart_alternate:plan.smartAlternate||null,...(payload.image_attachment?{vision_sha256:payload.image_attachment.sha256}:{}),...(plan.referenceArtwork?{reference_artwork:plan.referenceArtwork}:{}),outcome:'pending',
               content:'Sending request · awaiting confirmation. The original receipt will be checked automatically.',submittedAt:Date.now(),recordedAt:Date.now()};
             history.push(savedPending);save();
           }
@@ -2642,9 +2620,9 @@
         responsePhase('idle');painter.finish(reply);
         const completed={role:'assistant',content:reply,platform,model:resolvedModel,repo_file:contextSource?.path||attachedSource||null,repo_snapshot_commit:sourceCommit,receipt:pendingJob?.id||null,...(hostedReceipt?{hosted_receipt:hostedReceipt}:{}),outcome:'complete',recordedAt:Date.now()};
         if(savedPending)Object.assign(savedPending,completed);else history.push(completed);save();
-        if(savedPending&&hostedOutputHash)void acknowledgeSavedReply(savedPending,hostedOutputHash);
+        if(savedPending&&hostedOutputHash)void acknowledgeSavedReply({...savedPending},hostedOutputHash);
         const finalMessage=savedPending||completed;
-        messageNodes.set(finalMessage,bubble.parentElement);replaceRecordedMessage(finalMessage);
+        messageNodes.set(finalMessage,bubble.parentElement);replaceRecordedMessage(finalMessage);referenceArtworkDone(finalMessage);
         stateLabel.textContent=platform==='omniroute'?
           (hostedReceipt?'Verified reply · '+target+' · $0 inference':'RESPONSE CONFIRMED · requested route '+target+' · actual upstream identity not separately attested'):
           platform==='gemini'?'GOOGLE GEMINI CLOUD REPLY · '+resolvedModel+' · no Mac · per-model receipt recorded':'CLOUD MODEL RESPONSE RECEIVED · not an employee or Mac action';
@@ -3094,6 +3072,12 @@
     }
     form.onsubmit=e=>{e.preventDefault();const text=reviewHost?input.value:input.value.trim();if(!text.trim()||busy||choosingModel||warmSend)return;
       const media=reviewHost?projectContext?.mediaIntent(text):null;
+      if(media?.action==='reference'){
+        if(!projectContext.prepareImage(null))return;
+        const plan=currentPlan(projectContext.referenceArtworkPrompt(text));
+        if(plan.error||!plan.routes.length||!plan.vision){stateLabel.textContent='Reference vision unavailable. Attachment preserved.';return;}
+        input.value='';flushDraft();void ask(text,{...plan,referenceArtwork:{id:crypto.randomUUID(),aspect:media.aspect}});return;
+      }
       if(media){void submitLocalMedia(text,media);return;}
       const intent=projectContext?.hasImage()?null:resolvedIntent(text);
       if(projectContext&&!projectContext.prepareImage(intent))return;

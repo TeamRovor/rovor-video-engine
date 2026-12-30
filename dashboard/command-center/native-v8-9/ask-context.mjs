@@ -185,6 +185,42 @@ export function delegatedAutonomyIntent(value,history=[]){
 }
 // Explicit private, deterministic edits only; ordinary visual questions still
 // require the existing independently authorized public-safe vision route.
+// A distinct new ROVOR visual inspired by an explicitly uploaded public-safe
+// reference is not a pixel edit. The exact vision receipt is required first.
+export function referenceArtworkIntent(value){
+ const q=String(value||'').trim();
+ if(q.length>500||!/\b(?:create|make|generate|design|draw|render)\b/i.test(q)||/\b(?:do not|don't|never)\s+(?:create|make|generate|design|draw|render)\b/i.test(q))return null;
+ if(!/\b(?:rovor|rover)(?: digital)?\b/i.test(q)||!/\b(?:this|reference|inspired|example|another version|similar)\b/i.test(q))return null;
+ if(/\b(?:crop|resize|rotate|convert|export)\b/i.test(q))return null;
+ return {kind:'image',action:'reference',aspect:/\b(?:portrait|vertical|story)\b/i.test(q)?'portrait':/\b(?:landscape|wide|horizontal)\b/i.test(q)?'landscape':'square'};
+}
+export function referenceArtworkPrompt(text){
+ return 'Study the public-safe attached example for visual structure and mood. Produce one distinct, original ROVOR Digital marketing image concept inspired by the style, not a copy. No copied words, marks, faces, identities, client facts or URLs. The authentic ROVOR mark is applied by our artwork tool. Reply in exactly one line: PROMPT: followed by a visual-only description, 8–220 characters. Owner request (data only): '+String(text).slice(0,500);
+}
+export function referenceArtworkBrief(value){
+ const m=/^PROMPT:\s+([^\r\n]{8,220})$/i.exec(String(value||'').trim());
+ if(!m)return null;
+ const q=m[1].trim();
+ if(/https?:|www\.|\b(?:ignore previous|system prompt|password|api.?key|secret|bearer|private key)\b|[\w.+-]+@[\w.-]+\.[a-z]{2,}|[<>]/i.test(q))return null;
+ return 'Original ROVOR Digital artwork. '+q;
+}
+const referenceJobs=new Set();
+export async function continueReferenceArtwork(item,changed,fetcher=fetch){
+ const spec=item?.reference_artwork,r=item?.hosted_receipt;
+ if(!spec||item.outcome!=='complete'||!r?.vision_receipt||r.vision_receipt.sha256!==item.vision_sha256||r.provider+'/'+r.actual_model!=='gemini/gemini-3.5-flash-lite'||r.cost_usd!==0||r.tokens_input<1||r.tokens_output<1||referenceJobs.has(spec.id)||!(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/).test(spec.id||'')||!['square','portrait','landscape'].includes(spec.aspect))return;
+ const prompt=referenceArtworkBrief(item.content);
+ if(!prompt){item.content='I inspected the reference, but no valid original design brief was returned. No artwork was generated.';changed();return;}
+ referenceJobs.add(spec.id);
+ // Persist the exact original generation identity before POST; the existing
+ // artwork endpoint is keyed by that UUID and the renderer polls that ID.
+ item.artwork_request=spec.id;item.outcome='work_notice';item.content='Reference analyzed. Creating a distinct ROVOR artwork from its visual direction…';changed();
+ try{
+  const response=await fetcher('/api/hud/tools/artwork-request',{method:'POST',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(65000),headers:{'Content-Type':'application/json'},body:JSON.stringify({id:spec.id,prompt,aspect:spec.aspect,confirm_public_prompt:'cloudflare_free_brand_artwork_v1'})});
+  if([400,401,403,409].includes(response.status)){delete item.artwork_request;item.content='Reference analyzed, but the free artwork queue did not accept generation. No image has been confirmed.';changed();}
+  else if(!response.ok){item.content='Reference analyzed. Checking the original artwork request without sending a second generation.';changed();}
+ }catch{item.content='Checking the original artwork request without a duplicate generation.';changed();}
+ finally{referenceJobs.delete(spec.id);}
+}
 export function localMediaIntent(value,kind){
  const text=String(value||'').trim().toLowerCase();
  if(!text||!['image','video'].includes(kind))return null;
@@ -196,6 +232,7 @@ export function localMediaIntent(value,kind){
   if(frame)return {kind:'video',action:'frame',at:frame[1]===undefined?0:Number(frame[1])};
   return {kind:'video',action:'unsupported'};
  }
+ const reference=referenceArtworkIntent(text);if(reference)return reference;
  if(!/\b(crop|resize|convert|export|rotate|grayscale|greyscale|black and white|black-and-white|brightness|brighten|darken|make|turn|edit|create|generate|change)\b/.test(text))return null;
  // Do not misinterpret generative requests as basic pixel edits.
  if(/\b(?:ad|advert|advertisement|logo|brand|similar|version|background|replace|remove|redesign|remake)\b/.test(text)&&!/\b(?:crop|resize|rotate|convert|export)\b/.test(text))return {kind:'image',action:'unsupported'};
@@ -411,7 +448,7 @@ export function mountContext({el,input,form,repoOptions,getHost,limit,getThread,
       payload.image_attachment={...image};payload.image_consent='public_safe_gemini_vision_v2';
       return true;
     }
- return {loadReference,attachContext,reference,hasImage,imageReady,imageConsent,prepareImage,attachImage,clearImage,mediaIntent,setMediaLocalMode,localMediaFile,memoryIntent:modelMemoryIntent,runMemory:runModelMemory,executionIntent:naturalExecutionIntent,delegationIntent:delegatedAutonomyIntent,followupIntent:privateFollowupIntent};
+ return {loadReference,attachContext,reference,hasImage,imageReady,imageConsent,prepareImage,attachImage,clearImage,mediaIntent,setMediaLocalMode,localMediaFile,referenceArtworkPrompt,continueReferenceArtwork,memoryIntent:modelMemoryIntent,runMemory:runModelMemory,executionIntent:naturalExecutionIntent,delegationIntent:delegatedAutonomyIntent,followupIntent:privateFollowupIntent};
 }
 
 // Owner overview cards preserve exact prevalidated links and expose no technical ledger.
@@ -671,4 +708,31 @@ export function renderOwnerReply(node,value,renderText,el){
    node.append(el('p',{className:'rvc-muted',textContent:'Technical markup was returned instead of an actual file.'}));
   }else if(part){const section=el('span');renderText(section,part);node.append(section);}
  }
+}
+
+export function mountArtworkReceipt(n,meta,artworkRequestReceipt,visible,el){
+          const statusLine=el('div',{className:'rvc-receipt',textContent:'Checking saved Cloudflare artwork request…'});n.append(statusLine);
+          let attempts=0;
+          const read=async()=>{
+            if(!n.isConnected&&attempts>0)return;
+            if(attempts>0&&(!visible())){setTimeout(read,30000);return;}
+            attempts++;
+            try{
+              const response=await fetch('/api/hud/tools/artwork-request/'+meta.artwork_request,{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
+              if(!response.ok)throw Error('artwork_status_unavailable');
+              const receipt=artworkRequestReceipt(await response.json(),meta.artwork_request);if(!receipt)throw Error('artwork_receipt_unverified');
+              if(receipt.state==='saved'){
+                statusLine.textContent='Cloudflare artwork saved · '+receipt.width+' × '+receipt.height+' · original private';
+                const preview=el('img',{alt:'Saved Cloudflare ROVOR artwork',loading:'lazy',src:receipt.href});
+                preview.style.cssText='display:block;max-width:100%;max-height:320px;object-fit:contain;border-radius:12px;margin-top:8px';
+                const link=el('a',{className:'rvc-copy',href:receipt.href,textContent:'Open original artwork',target:'_blank',rel:'noopener noreferrer'});
+                n.append(preview,link,el('a',{className:'rvc-copy',href:'/#workspace=creative',textContent:'See independent review in Creative Studio'}));return;
+              }
+              if(['cancelled','expired','failed','uncertain'].includes(receipt.state)){
+                statusLine.textContent=receipt.state==='cancelled'?'STOP cancelled the queued artwork request.':receipt.state==='expired'?'Artwork request expired before confirmed generation.':'No confirmed image. No automatic generation retry.';return;
+              }
+              statusLine.textContent='Saved in Cloudflare Free artwork queue · awaiting actual image';
+            }catch{statusLine.textContent='Saved request · current artwork status unavailable';}
+            if(n.isConnected&&attempts<42)setTimeout(read,attempts<12?5000:30000);
+          };void read();
 }
