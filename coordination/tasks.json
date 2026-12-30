@@ -9453,10 +9453,23 @@
         "tests/test_project_link_capacity.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2026-12-30T00:11:53.220Z",
-      "next_update": "After focused SQLite regression and protected HUD PR",
-      "next_action": "Preserve exact owner rejection as history while excluding confirmed terminal decisions from active project capacity; retain all receipt, STOP, admission and unresolved job protections.",
-      "acceptance": "An exactly receipted and dated owner rejection does not occupy an active project slot or present as accepted. Pending, unauthenticated, stale or ambiguous jobs continue occupying slots; no job/receipt mutation or inference."
+      "updated_at": "2026-12-30T00:14:11.195Z",
+      "next_update": "After protected checks complete and authenticated production release readback",
+      "next_action": "PR #1237 implements verified terminal owner rejection slot release. Check protected HUD PR workflow and merge/release through authorized workflow after all required checks; read current production queue afterward. Existing production exhaustion is separate from this verified capacity defect.",
+      "acceptance": "An exactly receipted and dated owner rejection does not occupy an active project slot or present as accepted. Pending, unauthenticated, stale or ambiguous jobs continue occupying slots; no job/receipt mutation or inference.",
+      "links": [
+        "https://github.com/TeamRovor/rovor-video-engine/pull/1237",
+        "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52643838283"
+      ],
+      "evidence": [
+        {
+          "commit": "2d62c077932192dd893759aee5da9f1aa86758bb",
+          "platform": "macOS Node v24.22.0",
+          "check": "node --test tests/test_project_link_capacity.mjs",
+          "result": "2/2 local SQLite regression checks passed; production deployment not verified.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1237"
+        }
+      ]
     }
   ]
 }
