@@ -4,7 +4,7 @@ import {editorialItem,editorialWindow} from './walter-editorial.mjs';
 // distinct client resources. No extra planner call.
 import {serviceCatalogReference,SERVICE_CATALOG_PROJECT as PROJECT} from './project-service-catalog.mjs';
 import {serviceCoverageLabels} from './service-coverage-opportunities.mjs';
-import {TASK,catalogAssignments,HASH,catalogGuard,serviceCatalogFollowthroughAdmissionSql} from './service-catalog-followthrough-policy.mjs';
+import {TASK,catalogAssignments,catalogBusinessAssignments,HASH,catalogGuard,serviceCatalogFollowthroughAdmissionSql} from './service-catalog-followthrough-policy.mjs';
 export {isServiceCatalogFollowthrough,serviceCatalogFollowthroughAdmissionSql,reviewedServiceDependencyProofSql} from './service-catalog-followthrough-policy.mjs';
 // A verified catalog can materialize after the last review, while the
 // objective clock keeps sliding on cache hits. Revisit on a half-hour VPS
@@ -16,7 +16,7 @@ export const serviceCatalogFollowthroughChangedSql=`EXISTS(
  OR EXISTS(SELECT 1 FROM hud_hosted_worker_contact WHERE id=1 AND observed_at/1800000>c.last_check/1800000))`;
 
 export async function nextCatalogAssignment(db,now){
- const choices=[...catalogAssignments,...editorialWindow(now)];
+ const choices=[...catalogAssignments,...catalogBusinessAssignments,...editorialWindow(now)];
  const {results}=await db.prepare(`SELECT j.id,j.task_id,j.title FROM hud_cloud_workforce_jobs j
  WHERE j.task_id IN (SELECT value FROM json_each(?)) OR j.id IN (SELECT value FROM json_each(?))
  OR EXISTS(SELECT 1 FROM hud_project_assignment_links l WHERE l.job_id=j.id AND l.project_id=?
@@ -44,7 +44,7 @@ export async function serviceCatalogFollowthroughCandidate(env,projects,series,c
  return {job:{id:JOB,task_id:taskId,employee:'Saul',kind:'plan',title:TITLE,prompt,source_commit:commit},project:PROJECT,revision:'v2',canonical_job_id:JOB,objective:'win-qualified-clients',artifact_type:item.kind||'html',dependencies,serviceCatalogFollowthrough:cat.sha256};
 }
 export function serviceCatalogFollowthroughQueueGuard(c,project,revision,series){
- const item=catalogAssignments.find(a=>a.task===c.job.task_id)||editorialItem(c.job.task_id);
+ const item=[...catalogAssignments,...catalogBusinessAssignments].find(a=>a.task===c.job.task_id)||editorialItem(c.job.task_id);
  if(project!==PROJECT||!item||item.kind&&c.artifact_type!==item.kind||c.job.id!==item.id||c.job.title!==item.title||c.job.prompt!==item.prompt||!HASH.test(c.serviceCatalogFollowthrough||''))throw Error('service_catalog_scope_invalid');
  return {sql:catalogGuard('?', '?','?','?'),args:[project,revision,c.serviceCatalogFollowthrough,series.approved_at]};
 }

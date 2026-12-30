@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {editorialWindow,editorialItem,editorialAdmissionSql,editorialHorizon} from '../integrations/hud-cloud/walter-editorial.mjs';
 import {nextCatalogAssignment,serviceCatalogFollowthroughQueueGuard as guard} from '../integrations/hud-cloud/service-catalog-followthrough.mjs';
-import {catalogAssignments,isServiceCatalogFollowthrough} from '../integrations/hud-cloud/service-catalog-followthrough-policy.mjs';
+import {catalogAssignments,catalogBusinessAssignments,isServiceCatalogFollowthrough} from '../integrations/hud-cloud/service-catalog-followthrough-policy.mjs';
 import {isStaticNativePythonJob,parseNativePythonPrompt} from '../integrations/hud-cloud/native-python-tools.mjs';
 const now=Date.UTC(2026,11,30,23,58),DAY=86400000;
 test('an exhausted catalog renews across year boundaries without requeuing a single date',async()=>{
@@ -11,7 +11,7 @@ test('an exhausted catalog renews across year boundaries without requeuing a sin
  db.exec('CREATE TABLE hud_cloud_workforce_jobs(id PRIMARY KEY,task_id UNIQUE,title);CREATE TABLE hud_project_assignment_links(job_id,project_id)');
  const next=at=>nextCatalogAssignment({prepare:sql=>({bind:(...args)=>({all:()=>({results:db.prepare(sql).all(...args)})})})},at);
  const save=item=>db.prepare('INSERT INTO hud_cloud_workforce_jobs VALUES(?,?,?)').run(item.id,item.task,item.title);
- for(const item of catalogAssignments)save(item);
+ for(const item of [...catalogAssignments,...catalogBusinessAssignments])save(item);
  const week=editorialWindow(now);
  assert.equal(week.length,30);
  save(week[2]);
@@ -56,7 +56,7 @@ test('the existing exhausted seven-day production backlog opens 23 new distinct 
  const at=Date.UTC(2026,11,30,2,33);
  const next=()=>nextCatalogAssignment({prepare:sql=>({bind:(...args)=>({all:()=>({results:db.prepare(sql).all(...args)})})})},at);
  const save=item=>db.prepare('INSERT INTO hud_cloud_workforce_jobs VALUES(?,?,?)').run(item.id,item.task,item.title);
- for(const item of catalogAssignments)save(item);
+ for(const item of [...catalogAssignments,...catalogBusinessAssignments])save(item);
  for(let day=1;day<=7;day++){
   const date=new Date(at+day*DAY).toISOString().slice(0,10);
   save(editorialItem('service-catalog-post-'+date));
