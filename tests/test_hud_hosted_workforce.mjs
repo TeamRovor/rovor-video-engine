@@ -487,6 +487,23 @@ test('receipt accepts canonical Cloudflare alias and exact requested-model echo 
  assert.equal(completionReceiptProblem(doc,new Headers({...header,'X-OmniRoute-Cache-Hit':'true'}),rule2),'cached_result');
 });
 
+test('Cloudflare Qwen remains a specialist and SEA-LION handles routine creative work',()=>{
+ const cf=id=>({provider:'cloudflare-ai',route:'cloudflare-ai/'+id,actual_model:id});
+ const qwen=cf('@cf/qwen/qwen3.8-27b'),sea=cf('@cf/aisingapore/gemma-sea-lion-v4-27b-it');
+ const creative={employee:'Jane',kind:'creative'};
+ assert.equal(chooseHostedTaskRoute(creative,[qwen,sea]),sea);
+ assert.equal(chooseHostedTaskRoute({employee:'Mike',kind:'code_review'},[sea,qwen]),qwen);
+ assert.equal(chooseHostedTaskRoute(creative,[qwen]),qwen,'retain the only verified available route');
+});
+test('exact Cloudflare Qwen text uses low reasoning without expanding its output allowance',()=>{
+ const actual_model='@cf/qwen/qwen3.8-27b',route={provider:'cloudflare-ai',route:'cloudflare-ai/'+actual_model,actual_model};
+ const request={model:route.route,max_tokens:2048,messages:[{role:'user',content:'Write the approved public copy.'}]};
+ assert.deepEqual(providerRequest(route,request,false),{...request,reasoning_effort:'low'});
+ assert.equal(providerRequest({...route,actual_model:'@cf/other'},request,false),request);
+ assert.equal(providerRequest({...route,route:'cloudflare-ai/@cf/other'},request,false),request);
+ const tool={...request,tools:[{type:'function'}]};assert.equal(providerRequest(route,tool,false),tool);
+ const vision={...request,messages:[{role:'user',content:[{type:'text',text:'image'}]}]};assert.equal(providerRequest(route,vision,true),vision);
+});
 test('only the exact admitted Cloudflare GLM route receives bounded low reasoning and answer allowance',()=>{
  const actual_model='@cf/zai-org/glm-4.7-flash',route={provider:'cloudflare-ai',route:'cloudflare-ai/'+actual_model,actual_model};
  const input={model:route.route,stream:false,max_tokens:1024,messages:[{role:'user',content:'Produce a real result.'}]};
