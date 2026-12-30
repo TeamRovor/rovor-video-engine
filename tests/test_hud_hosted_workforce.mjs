@@ -1102,8 +1102,8 @@ test('a definitive terminal rate refusal without quota headers deprioritizes the
  assert.equal(chooseHostedTaskRoute(job,[kilo],null,null,null,new Map(),low),kilo);
 });
 test('Gemma routes reuse exact unbilled Gemini project and restricted native key proof, with no paid or stale fallback',async()=>{
- const {GEMINI_ROUTE,GEMINI_MODEL,GEMINI_EXTRA_MODELS,GEMINI_EXTRA_ROUTES,GEMINI_MORE_MODELS,GEMINI_MORE_ROUTES,GEMINI_ALL_EXTRA_ROUTES,GEMINI_EVIDENCE,geminiExtraBindings,geminiBinding,prepareGeminiBinding}=await import('../integrations/hud-cloud/hosted-gemini-free.mjs');
- const {policyResponse,claimHosted,authorizeHosted,finishHosted,verifiedHostedChatRoutes}=await import('../integrations/hud-cloud/hosted-workforce.mjs');
+ const {GEMINI_ROUTE,GEMINI_MODEL,GEMINI_EXTRA_MODELS,GEMINI_EXTRA_ROUTES,GEMINI_MORE_MODELS,GEMINI_MORE_ROUTES,GEMINI_ALL_EXTRA_ROUTES,GEMINI_UNATTESTED_ROUTES,GEMINI_EVIDENCE,geminiExtraBindings,geminiBinding,prepareGeminiBinding}=await import('../integrations/hud-cloud/hosted-gemini-free.mjs');
+ const {policyResponse,claimHosted,authorizeHosted,finishHosted,verifiedHostedChatRoutes,routePolicies}=await import('../integrations/hud-cloud/hosted-workforce.mjs');
  const f=setup(),project='example-free-project',key='AIza'+'x'.repeat(35),number='123456789012',token='oauth-fixture-read-only',connection='gemini-fixture';
  Object.assign(f.env,{GEMINI_MONITOR_PROJECT:project,GEMINI_MONITOR_SERVICE_ACCOUNT_EMAIL:'monitor@'+project+'.iam.gserviceaccount.com',GEMINI_MONITOR_SERVICE_ACCOUNT_KEY:'-----BEGIN PRIVATE KEY-----fixture',GEMINI_API_KEY:key,ROVOR_HOSTED_GEMINI_MODEL:GEMINI_MODEL,ROVOR_HOSTED_GEMMA_FREE_MODELS:'1',ROVOR_HOSTED_GEMINI_MORE_FREE_MODELS:'1'});
  await control(f.DB,true,null,NOW);
@@ -1125,12 +1125,13 @@ test('Gemma routes reuse exact unbilled Gemini project and restricted native key
  assert.equal((await prepareGeminiBinding(f.env,body,NOW,send,tokenProvider)).status,200);
  const extras=await geminiExtraBindings(f.env,NOW);assert.deepEqual(extras.map(r=>r.route),GEMINI_ALL_EXTRA_ROUTES);
  const primary=await geminiBinding(f.env,NOW);assert(extras.every(r=>r.connection_id===primary.connection_id&&r.project_sha256===primary.project_sha256&&r.connection_key_marker_sha256===marker));
- assert.equal(reads.filter(x=>x.includes('generativelanguage.googleapis.com')).length,10);assert(!reads.some(x=>x.includes('generateContent')));
+ assert.equal(reads.filter(x=>x.includes('generativelanguage.googleapis.com')).length,1+GEMINI_EXTRA_MODELS.length+GEMINI_MORE_MODELS.length);assert(!GEMINI_ALL_EXTRA_ROUTES.includes(GEMINI_UNATTESTED_ROUTES[0]));assert.equal(routePolicies({...f.env,ROVOR_HOSTED_ROUTE_POLICY:JSON.stringify([{route:GEMINI_UNATTESTED_ROUTES[0],provider:'gemini',actual_model:'gemini-4-hydrogen',connection_id:connection,connection_key_marker_sha256:marker,hard_zero_cost:true,production_terms_verified:true,restricted_connection:true,no_fallback:true}])}).length,0);assert(!reads.some(x=>x.includes('generateContent')));
  assert.deepEqual(await geminiExtraBindings({...f.env,ROVOR_HOSTED_GEMMA_FREE_MODELS:'0'},NOW).then(rows=>rows.map(r=>r.route)),GEMINI_MORE_ROUTES);
  assert.deepEqual(await geminiExtraBindings({...f.env,ROVOR_HOSTED_GEMINI_MORE_FREE_MODELS:'0'},NOW).then(rows=>rows.map(r=>r.route)),GEMINI_EXTRA_ROUTES);
  const generic={route:extras[0].route,connection_id:connection,connection_key_marker_sha256:marker,observed_at:NOW,project_sha256:primary.project_sha256,evidence:GEMINI_EVIDENCE};
  assert.equal((await verifiedHostedChatRoutes(f.env,[{...generic,evidence:undefined}],NOW)).length,0);
  assert.equal((await verifiedHostedChatRoutes(f.env,[{...generic,route:GEMINI_MORE_ROUTES[0]}],NOW)).length,1);
+ assert.equal((await verifiedHostedChatRoutes(f.env,[{...generic,route:GEMINI_UNATTESTED_ROUTES[0]}],NOW)).length,0);
  assert.equal((await verifiedHostedChatRoutes(f.env,[{...generic,route:GEMINI_MORE_ROUTES[0],project_sha256:'0'.repeat(64)}],NOW)).length,0);
  assert.equal((await verifiedHostedChatRoutes(f.env,[generic],NOW)).length,1,'existing worker can advertise exact restricted model with its fresh native marker');
  assert.equal((await verifiedHostedChatRoutes(f.env,[{...generic,connection_key_marker_sha256:'0'.repeat(64)}],NOW)).length,0);

@@ -11,11 +11,15 @@ export const GEMINI_EXTRA_MODELS=Object.freeze(['gemma-4-26b-a4b-it','gemma-4-31
 export const GEMINI_EXTRA_ROUTES=Object.freeze(GEMINI_EXTRA_MODELS.map(m=>'gemini/'+m));
 export const geminiExtrasEnabled=env=>env?.ROVOR_HOSTED_GEMMA_FREE_MODELS==='1'&&geminiConfigured(env);
 // Account-specific AI Studio Free tier, verified on 2026-12-30 for the
-// existing unbilled ROVOR project. 3.1 Flash Lite 500 RPD, the six other
+// existing unbilled ROVOR project. 3.1 Flash Lite 500 RPD, the five other
 // text models 20 RPD each. Do not count aliases, paid-only Neon/Carbon,
 // audio or image models as text routes. Exact catalog and fresh billing
 // proofs still apply; these are not guaranteed remaining allowances.
-export const GEMINI_MORE_MODELS=Object.freeze(['gemini-3.1-flash-lite','gemini-3.6-flash','gemini-3.8-flash','gemini-4-hydrogen','gemini-helium','gemini-3-flash-preview','gemini-2.5-flash-lite']);
+// Hydrogen returned positive tokens without a verified zero-cost receipt;
+// OmniRoute recorded a nonzero nominal price, not a confirmed provider bill.
+// Keep only this model held until exact free receipt evidence is established.
+export const GEMINI_UNATTESTED_ROUTES=Object.freeze(['gemini/gemini-4-hydrogen']);
+export const GEMINI_MORE_MODELS=Object.freeze(['gemini-3.1-flash-lite','gemini-3.6-flash','gemini-3.8-flash','gemini-helium','gemini-3-flash-preview','gemini-2.5-flash-lite']);
 export const GEMINI_MORE_ROUTES=Object.freeze(GEMINI_MORE_MODELS.map(m=>'gemini/'+m));
 export const GEMINI_ALL_EXTRA_ROUTES=Object.freeze([...GEMINI_EXTRA_ROUTES,...GEMINI_MORE_ROUTES]);
 export const geminiMoreEnabled=env=>env?.ROVOR_HOSTED_GEMINI_MORE_FREE_MODELS==='1'&&geminiConfigured(env);

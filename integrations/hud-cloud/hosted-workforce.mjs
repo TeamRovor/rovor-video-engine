@@ -10,7 +10,7 @@ import {DIRECT_NATIVE_JOB,parseNativeDirectInitial,parseNativeDirectReceipt} fro
 import {NATIVE_TOOL_JOB_ID,parseNativeToolCall} from './native-code-tools.mjs';
 import {artworkProofDemand} from './artwork-lane.mjs';
 import {walterVerdict,walterReviewFormat} from './walter-review-format.mjs';
-import {GEMINI_ROUTE,GEMINI_EVIDENCE,GEMINI_EXTRA_ROUTES,GEMINI_ALL_EXTRA_ROUTES,geminiExtrasEnabled,geminiExtraBindings,geminiConfigured,geminiBinding,geminiSetupSummary,geminiAuthorizeSql,geminiAuthorizeArgs} from './hosted-gemini-free.mjs';
+import {GEMINI_ROUTE,GEMINI_EVIDENCE,GEMINI_EXTRA_ROUTES,GEMINI_ALL_EXTRA_ROUTES,GEMINI_UNATTESTED_ROUTES,geminiExtrasEnabled,geminiExtraBindings,geminiConfigured,geminiBinding,geminiSetupSummary,geminiAuthorizeSql,geminiAuthorizeArgs} from './hosted-gemini-free.mjs';
 import {normalizeHostedRateLimit} from './hosted-rate-limit.mjs';
 // Same private D1 workforce ledger; a separate transport, not a second queue.
 import {control,selectPreflightJob,activeDiscoverySeries,freshDiscovery,HOSTED_BACKGROUND_DAILY,HOSTED_PRIORITY_DAILY,hostedPriorityJobSql,hostedPriorityJob,initialBusinessProjectSql,clientOperationsDispatchSql} from './approved-workforce.mjs';
@@ -99,7 +99,7 @@ export function routePolicies(env){
  const out=[],seen=new Set();
  for(const r of rows){
   // Exact Gemma models can only be admitted by the live project proof.
-  if(GEMINI_ALL_EXTRA_ROUTES.includes(r?.route)||GROQ_EXTRA_ROUTES.includes(r?.route)||GROQ_PREVIEW_ONLY_ROUTES.includes(r?.route)||OPENROUTER_TRIAL_ONLY_ROUTES.includes(r?.route))continue;
+  if(GEMINI_UNATTESTED_ROUTES.includes(r?.route)||GEMINI_ALL_EXTRA_ROUTES.includes(r?.route)||GROQ_EXTRA_ROUTES.includes(r?.route)||GROQ_PREVIEW_ONLY_ROUTES.includes(r?.route)||OPENROUTER_TRIAL_ONLY_ROUTES.includes(r?.route))continue;
   if(!r||!MODEL.test(r.route||'')||typeof r.provider!=='string'||!r.route.startsWith(r.provider+'/')||
     /(?:^|\/)auto(?:\/|$)/i.test(r.route)||!/^[A-Za-z0-9@][A-Za-z0-9._:/+@-]{0,199}$/.test(r.actual_model||'')||!CONNECTION.test(r.connection_id||'')||!TOKEN.test(r.connection_key_marker_sha256||'')||
     !PROVIDERS.has(r.provider)||[BAZAAR_PROVIDER,KILO_PROVIDER,REQUESTY_PROVIDER].includes(r.provider)||r.route!==r.provider+'/'+r.actual_model||(r.provider==='openrouter'&&!r.route.endsWith(':free'))||
@@ -169,7 +169,6 @@ const WORK_AFFINITY=Object.freeze({
  'gemini/gemini-3.1-flash-lite':{code:1,review:2,research:3,creative:3,plan:3},
  'gemini/gemini-3.6-flash':{code:3,review:3,research:2,creative:2,plan:2},
  'gemini/gemini-3.8-flash':{code:3,review:3,research:2,creative:2,plan:2},
- 'gemini/gemini-4-hydrogen':{code:3,review:3,research:2,creative:2,plan:2},
  'gemini/gemini-helium':{code:3,review:3,research:2,creative:2,plan:2},
  'gemini/gemini-3-flash-preview':{code:2,review:2,research:2,creative:2,plan:2},
  'gemini/gemini-2.5-flash-lite':{code:1,review:1,research:2,creative:2,plan:2}
