@@ -459,8 +459,8 @@ async function review(env,account,now,clock){
  ]);
  return saved.every(x=>x.meta?.changes===1)?ret(terminal,{concept_id:row.concept_id,review_sha256:reviewSha,provider_call_started:started,attempt}):ret('review_result_unconfirmed');
 }
-// Call once from the existing scheduled Worker. Review always precedes a new
-// generation, and each invocation attempts at most ONE AI call. Duplicate cron
+// Owner-requested artwork gets priority over autonomous review/generation.
+// Each invocation attempts at most ONE AI call. Duplicate cron
 // events, failed/unknown responses and the same time slot never replay.
 export async function artworkTick(env,now=Date.now(),clock=Date.now){
  if(!allowedEnv(env)||!Number.isSafeInteger(now)||now<1)return ret('artwork_disabled_or_account_unbound');
@@ -472,13 +472,35 @@ export async function artworkTick(env,now=Date.now(),clock=Date.now){
   if(!await gate(env.DB,account,now))return ret('artwork_entitlement_or_stop_hold');
   await backfillArtworkReviewAttempts(env.DB);
   await expireUncertain(env.DB,now);
+  const owner=await manualDue(env.DB,now);
+  if(owner)return await generate(env,account,now,clock,owner);
   const prior=await review(env,account,now,clock);
   if(prior)return prior;
-  return await generate(env,account,now,clock,await manualDue(env.DB,now));
+  return await generate(env,account,now,clock);
  }catch{return ret('artwork_storage_or_preflight_unavailable');}
 }
 const manualPromptOk=value=>typeof value==='string'&&value===value.trim()&&value.length>=8&&value.length<=260&&
  !/[\x00-\x1f\x7f]/.test(value)&&!/(?:\b(?:api.?key|password|bearer|secret|private key)\s*[:=]|\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b|\bsk-[A-Za-z0-9_-]{20,})/i.test(value);
+// Continue only the already accepted foreground request on the existing VPS
+// request lifetime. No new scheduler; the five-minute tick recovers a restart.
+const pendingForeground=new Set();
+export function continueManualArtwork(env,id,defer,clock=Date.now,wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))){
+ if(!env.ROVOR_VPS_ARTWORK_BRIDGE||typeof defer!=='function'||!UUID.test(id||'')||pendingForeground.has(id))return;
+ pendingForeground.add(id);
+ try{defer((async()=>{
+  for(let i=0;i<20;i++){
+   const now=clock(),row=await env.DB.prepare('SELECT state,expires_at FROM hud_artwork_manual_requests WHERE id=?').bind(id).first();
+   if(row?.state!=='waiting'||row.expires_at<=now||!allowedEnv(env))return;
+   const item=await manualDue(env.DB,now);
+   if(item?.id===id&&await gate(env.DB,env.ROVOR_ARTWORK_ACCOUNT_SHA256,now)){
+    const r=await generate(env,env.ROVOR_ARTWORK_ACCOUNT_SHA256,now,clock,item);
+    if(r.state!=='idle_or_safety_limited')return;
+   }
+   if(i<19)await wait(5000);
+  }
+ })().catch(()=>{}).finally(()=>pendingForeground.delete(id)));}
+ catch{pendingForeground.delete(id);}
+}
 export async function manualArtworkStatus(env,id,now=Date.now()){
  if(!UUID.test(id||''))return {status:400,body:{error:'invalid_artwork_request'}};
  try{

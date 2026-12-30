@@ -581,3 +581,22 @@ test('VPS uses the existing exact Cloudflare AI binding through signed one-use a
  const stopped=await queueManualArtwork(s.env,{id:'41111111-1111-4111-8111-111111111111',prompt:'Another original poster',aspect:'square',confirm_public_prompt:'cloudflare_free_brand_artwork_v1'},now,()=>now);
  assert.equal(stopped.status,409);assert.equal(s.calls.length,2);
 });
+
+test('already accepted owner image takes precedence over unattended review and wakes after the existing cooldown',async()=>{
+ const {continueManualArtwork}=await import('../integrations/hud-cloud/artwork-lane.mjs');
+ const s=setup();await s.run();
+ s.env.ROVOR_VPS_ARTWORK_BRIDGE=true;s.env.AI.ready=true;
+ let now=NOW+30000,waits=0,work;
+ const id=crypto.randomUUID(),body={id,prompt:'Owner Instagram poster',aspect:'square',confirm_public_prompt:'cloudflare_free_brand_artwork_v1'};
+ assert.equal((await queueManualArtwork(s.env,body,now,()=>now)).body.state,'waiting');
+ continueManualArtwork(s.env,id,p=>{work=p;},()=>now,async ms=>{now+=ms;waits++;});
+ await work;
+ assert.equal((await manualArtworkStatus(s.env,id,now)).body.state,'saved');assert.equal(waits,6);
+ assert.deepEqual(s.calls,[ART_GENERATOR,ART_GENERATOR],'manual image not delayed by review model');
+ assert.equal(s.sqlite.prepare("SELECT COUNT(*) n FROM hud_artwork_manual_requests WHERE id=?").get(id).n,1);
+});
+test('scheduled owner artwork is chosen before older autonomous review once ready',async()=>{
+ const s=setup();await s.run();const at=NOW+30000,id=crypto.randomUUID();
+ assert.equal((await queueManualArtwork(s.env,{id,prompt:'Owner first Instagram poster',aspect:'square',confirm_public_prompt:'cloudflare_free_brand_artwork_v1'},at,()=>at)).body.state,'waiting');
+ const next=await s.run(NOW+61000);assert.equal(next.state,'artwork_generated');assert.equal(next.concept_id,id);assert.deepEqual(s.calls,[ART_GENERATOR,ART_GENERATOR]);
+});

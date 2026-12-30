@@ -56,9 +56,9 @@ export function bundleSitesWorker(core, adapter, html, quotaJS = '') {
   if(core.split(searchImport).length!==2)throw Error('Unexpected workspace search import');
   const searchUnavailable='const findWorkspace=__cloudflareOnlyWorkforce;\n';
   const conceptImport="import {conceptIndex,generateConcept,conceptFile} from './concept-image.mjs';";
-  const artworkImport="import {observeArtworkTick,artworkIndex,queueManualArtwork,manualArtworkStatus} from './artwork-lane.mjs';";
+  const artworkImport="import {observeArtworkTick,artworkIndex,queueManualArtwork,manualArtworkStatus,continueManualArtwork} from './artwork-lane.mjs';";
   if(core.split(artworkImport).length!==2)throw Error('Unexpected artwork import');
-  const artworkUnavailable='const observeArtworkTick=()=>({state:"cloudflare_only"}),artworkIndex=__cloudflareOnlyWorkforce,queueManualArtwork=__cloudflareOnlyWorkforce,manualArtworkStatus=__cloudflareOnlyWorkforce;\n';
+  const artworkUnavailable='const observeArtworkTick=()=>({state:"cloudflare_only"}),artworkIndex=__cloudflareOnlyWorkforce,queueManualArtwork=__cloudflareOnlyWorkforce,manualArtworkStatus=__cloudflareOnlyWorkforce,continueManualArtwork=()=>{};\n';
 
   if(core.split(conceptImport).length!==2)throw Error('Unexpected concept image import');
   const conceptUnavailable='const conceptIndex=__cloudflareOnlyWorkforce,generateConcept=__cloudflareOnlyWorkforce,conceptFile=__cloudflareOnlyWorkforce;\n';

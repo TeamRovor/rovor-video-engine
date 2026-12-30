@@ -22,7 +22,7 @@ import {queueWebsiteCopyRepair} from './website-copy-repair.mjs';
 import {queueBusinessResearchNext} from './business-research-next.mjs';
 import {findWorkspace} from './workspace-search.mjs';
 import {conceptIndex,generateConcept,conceptFile} from './concept-image.mjs';
-import {observeArtworkTick,artworkIndex,queueManualArtwork,manualArtworkStatus} from './artwork-lane.mjs';
+import {observeArtworkTick,artworkIndex,queueManualArtwork,manualArtworkStatus,continueManualArtwork} from './artwork-lane.mjs';
 import {readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,projectHandoff,projectReportQuery,readProjectRevision,ensureRovorProjectFromVerifiedWork,ensureClientOperationsFromVerifiedWork,creativeWorksheetFile} from './project-library.mjs';
 import {projectDeliveryPacket} from './project-delivery-packet.mjs';
 import {clientQuoteTemplateFile,CLIENT_QUOTE_PROJECT} from './client-quote-workbook.mjs';
@@ -2008,7 +2008,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
       if(request.method!=='POST'||url.search||url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev')return response(405,{error:'method_not_allowed'});
       if(request.headers.get('Origin')!==url.origin||!await chatBrowser(request,env))return response(403,{error:'browser_session_required'});
       let body;try{body=await boundedJSON(request);}catch{return response(400,{error:'invalid_public_prompt'});}
-      const result=await queueManualArtwork(env,body,now,Date.now,artworkWait);return response(result.status,result.body);
+      const result=await queueManualArtwork(env,body,now,Date.now,artworkWait);if(result.status===200&&result.body?.state==='waiting')continueManualArtwork(env,result.body.id,defer);return response(result.status,result.body);
     }
     if(url.pathname.startsWith('/api/hud/tools/artwork-request/')){
       if(request.method!=='GET'||url.search||url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev')return response(405,{error:'method_not_allowed'});
