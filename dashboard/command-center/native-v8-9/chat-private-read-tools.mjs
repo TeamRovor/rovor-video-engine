@@ -65,9 +65,9 @@ const defaultProviderNames=quotaAtlas.PROVIDERS.map(p=>[p.id==='cloudflare'?'clo
         lines.push('Last saved connection inventory: '+known.filter(p=>p.connection_count>0).length+' configured providers, '+known.filter(p=>p.enabled_count>0).length+' enabled providers (as of '+new Date(usage.observed_at).toLocaleString()+').');
       }
     }
-    const display=live&&!live.stopped?[...PROVIDERS,...(live.counts.has('bazaarlink')||rows.some(p=>p.provider==='bazaarlink')?[['bazaarlink','BazaarLink']]:[]),...([['kilo','Kilo Gateway'],['requesty','Requesty']].filter(([provider])=>rows.some(p=>p.provider===provider&&p.workforce_only===true)))].map(([provider])=>rows.find(p=>p.provider===provider)||{provider,selectable_routes:null}):rows;
+    const display=live&&!live.stopped?[...PROVIDERS,...(live.counts.has('bazaarlink')||rows.some(p=>p.provider==='bazaarlink')?[['bazaarlink','BazaarLink']]:[]),...([['kilo','Kilo Gateway'],['requesty','Requesty'],['clodfree','CLōD']].filter(([provider])=>rows.some(p=>p.provider===provider&&p.workforce_only===true)))].map(([provider])=>rows.find(p=>p.provider===provider)||{provider,selectable_routes:null}):rows;
     for(const p of display){
-      const name=p.provider==='requesty'?'Requesty':p.provider==='kilo'?'Kilo Gateway':p.provider==='bazaarlink'?'BazaarLink':PROVIDERS.find(x=>x[0]===p.provider)?.[1]||groundedText(p.provider);
+      const name=p.provider==='clodfree'?'CLōD':p.provider==='requesty'?'Requesty':p.provider==='kilo'?'Kilo Gateway':p.provider==='bazaarlink'?'BazaarLink':PROVIDERS.find(x=>x[0]===p.provider)?.[1]||groundedText(p.provider);
       const n=p.workforce_only?p.selectable_routes:live&&!live.stopped?live.counts.get(p.provider)||0:p.selectable_routes;
       const state=live?.stopped?'dispatch stopped':p.state==='owner_paused'?'paused':p.state==='cooldown'?'in cooldown':p.state==='stopped'?'dispatch stopped':
         n>0?p.workforce_only?'public workforce only · '+(p.output_count_30d||0)+' verified $0 outputs':n+' selectable route'+(n===1?'':'s'):live?'not in current chat catalog':p.state==='awaiting_live_check'&&p.verified_policy_routes>0?'Free route configured; live connection check pending':p.state==='no_current_free_policy'?'No current verified free route':n===null?'selectability unverified':'no verified selectable route';

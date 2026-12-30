@@ -1,3 +1,4 @@
+import {CLOD_PROVIDER,CLOD_ROUTE,clodBoundConnection,clodPublicJob,clodRequestAllowed,clodRequest} from './hosted-clod-free.mjs';
 import {MEDIA_FORMAT,MEDIA_IMAGE,GRAPHICS_FORMAT,GRAPHICS_IMAGE,GRAPHICS_RECIPE,BRAND_SHA} from './native-media.mjs';
 import {VOICE_FORMAT,VOICE_NAMES} from './native-voice.mjs';
 import {VISION_ROUTE,parseVisionAttachment,visionPart} from './hosted-chat-vision.mjs';
@@ -41,7 +42,7 @@ const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const JOB=/^[a-z0-9][a-z0-9-]{0,149}$/;
 const CONNECTION=/^[A-Za-z0-9_-]{1,128}$/;
 const TOKEN=/^[a-f0-9]{64}$/;
-const PROVIDERS=new Set(['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface',BAZAAR_PROVIDER,KILO_PROVIDER,REQUESTY_PROVIDER]);
+const PROVIDERS=new Set(['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface',BAZAAR_PROVIDER,KILO_PROVIDER,REQUESTY_PROVIDER,CLOD_PROVIDER]);
 const count=x=>Number.isSafeInteger(x)&&x>=0;
 const secret=s=>typeof s==='string'&&s.length>=32&&s.length<=2048&&/^[!-~]+$/.test(s);
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -238,13 +239,14 @@ const numericHeader=(h,name)=>{const s=h.get(name);return /^[1-9][0-9]{0,10}$/.t
 // fallback and raw token equality check; emit only fixed rejection reasons.
 export function completionReceiptProblem(doc,headers,route,mode=null){
  const provider=headers.get('X-OmniRoute-Provider');
- if(provider!==route.provider&&!(route.provider==='cloudflare-ai'&&provider==='cf')&&!(route.provider===BAZAAR_PROVIDER&&provider==='bzl'))return 'provider_identity_mismatch';
+ if(provider!==route.provider&&!(route.route===CLOD_ROUTE&&provider===route.native_provider)&&!(route.provider==='cloudflare-ai'&&provider==='cf')&&!(route.provider===BAZAAR_PROVIDER&&provider==='bzl'))return 'provider_identity_mismatch';
  if(headers.get('X-OmniRoute-Model')!==route.actual_model)return 'resolved_model_mismatch';
  if(doc?.model!==route.actual_model&&doc?.model!==route.route)return 'body_model_mismatch';
  const input=numericHeader(headers,'X-OmniRoute-Tokens-In'),output=numericHeader(headers,'X-OmniRoute-Tokens-Out');
  if(!input||!output)return 'positive_tokens_missing';
  if(doc.usage?.prompt_tokens!==input||doc.usage?.completion_tokens!==output)return 'usage_token_mismatch';
  if(headers.get('X-OmniRoute-Response-Cost')!=='0.0000000000')return 'zero_cost_not_attested';
+ if(route.route===CLOD_ROUTE&&(headers.get('x-clod-fallback')||doc.usage?.cost!==undefined&&!/^0(?:\.0+)?$/.test(String(doc.usage.cost))))return 'zero_cost_not_attested';
  if(headers.get('X-OmniRoute-Cache-Hit')==='true'||headers.get('X-OmniRoute-Cache')==='HIT')return 'cached_result';
  if(Number(headers.get('X-OmniRoute-Fallback-Attempts')||'0')!==0)return 'fallback_detected';
  const requestId=headers.get('X-OmniRoute-Request-Id'),text=doc?.choices?.[0]?.message?.content;
@@ -346,6 +348,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
  const sha=async text=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text))),b=>b.toString(16).padStart(2,'0')).join('');
  async function boundConnection(route,connections=null){
   const rows=connections??(await management('/api/providers')).connections;
+  if(route.route===CLOD_ROUTE){const proxy=await management('/api/settings/proxy?resolve='+encodeURIComponent(route.connection_id));return proxy?.level==='direct'&&proxy.proxy===null&&await clodBoundConnection(rows,route,proxy);}
   if(route.route===KILO_ROUTE){const b=await kiloConnectionBinding(rows,route.connection_id);return b?.connection_key_marker_sha256===route.connection_key_marker_sha256;}
   const c=rows?.find(c=>c.id===route.connection_id&&c.provider===route.provider&&c.isActive!==false);
   // Masked marker only, refuse raw credential disclosure. A changed key must be
@@ -493,7 +496,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
     log({event:'requesty_optional_admission_unconfirmed',reason});return null;
    }
  }
- const nativeModelMatch=(m,r,connections)=>m?.id===r.route&&(!m.type||m.type==='chat')&&(m.owned_by===r.provider||r.route===KILO_ROUTE&&m.owned_by===connections.find(c=>c.id===r.connection_id)?.provider);
+ const nativeModelMatch=(m,r,connections)=>m?.id===r.route&&(!m.type||m.type==='chat')&&(m.owned_by===r.provider||r.route===CLOD_ROUTE&&m.owned_by===r.native_provider||r.route===KILO_ROUTE&&m.owned_by===connections.find(c=>c.id===r.connection_id)?.provider);
  async function nativeGeminiCandidate(connectionId=null){
   const blocked=reason=>{log({event:'gemini_candidate_blocked',reason});return null;};
   const rows=(await management('/api/providers')).connections;
@@ -810,6 +813,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
    }else safeLog('admission_unavailable');}
  }
  async function execute(route,request,timeout=75000,mode=null,interactive=false,visionKey=null){
+  if(route.route===CLOD_ROUTE){if(!clodRequestAllowed(request,mode,interactive))return failure('invalid_request');request=clodRequest(request);}
   let r,phase='request_or_headers';const requestStarted=clock(),monotonicStarted=performance.now();
   try{
    if(mode?.kind==='vision'&&!visionKey)return failure('model_not_available');
@@ -907,7 +911,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
    // No provider request if the result reserve cannot be preserved.
    if(budget<1000)safeLog('employee_lease_budget_exhausted');
    let answer;
-   if(budget>=1000&&prepared&&(r.route!==KILO_ROUTE||kiloPublicJob(j.id)&&prepared.mode===null)&&(r.route!==REQUESTY_ROUTE||requestyPublicJob(j.id)&&prepared.mode===null)){
+   if(budget>=1000&&prepared&&(r.route!==KILO_ROUTE||kiloPublicJob(j.id)&&prepared.mode===null)&&(r.route!==REQUESTY_ROUTE||requestyPublicJob(j.id)&&prepared.mode===null)&&(r.route!==CLOD_ROUTE||clodPublicJob(j.id)&&prepared.mode===null)){
     activeEmployee=r;
     try{answer=await execute(r,prepared.request,budget,prepared.mode);}
     finally{activeEmployee=null;}
@@ -943,10 +947,10 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
  }
  async function hostedChat(eligible=routes){
   if(!chatDemand||!eligible.size)return 'idle';
-  let result;try{result=await rpc(PRIVATE+'chat-claim',{proofs:[...eligible.values()].filter(r=>r.provider!==REQUESTY_PROVIDER&&r.provider!==KILO_PROVIDER).map(r=>r.proof)});}catch{heldUntil=clock()+120000;return 'chat_claim_unconfirmed';}
+  let result;try{result=await rpc(PRIVATE+'chat-claim',{proofs:[...eligible.values()].filter(r=>r.provider!==REQUESTY_PROVIDER&&r.provider!==KILO_PROVIDER&&r.provider!==CLOD_PROVIDER).map(r=>r.proof)});}catch{heldUntil=clock()+120000;return 'chat_claim_unconfirmed';}
   if(result?.job===null)return 'idle';
   const j=result?.job,r=eligible.get(j?.model);
-  if(!UUID.test(j?.id||'')||!TOKEN.test(j?.lease_token||'')||!r||(r.provider===KILO_PROVIDER||r.provider===REQUESTY_PROVIDER)||j.route?.connection_id!==r.connection_id){heldUntil=clock()+120000;return 'chat_claim_unconfirmed';}
+  if(!UUID.test(j?.id||'')||!TOKEN.test(j?.lease_token||'')||!r||(r.provider===KILO_PROVIDER||r.provider===REQUESTY_PROVIDER||r.provider===CLOD_PROVIDER)||j.route?.connection_id!==r.connection_id){heldUntil=clock()+120000;return 'chat_claim_unconfirmed';}
   const lease={job_id:j.id,lease_token:j.lease_token},req=validatedRequest(j);
   const vision=j.request?.image_attachment,mode=vision&&req&&!req.error?{kind:'vision',sha256:vision.sha256}:workspaceMode(j,req);
   let proof=null,visionKey=null;
