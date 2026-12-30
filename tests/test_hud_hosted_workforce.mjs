@@ -857,6 +857,18 @@ test('routine Cloudflare balancing preserves the shared free allowance and does 
  assert.equal(actual.get('groq'),1500);assert.equal(actual.get(rule.route),1500);assert.equal(actual.get('cloudflare-ai'),1300);
 });
 
+test('Gemma uses the generous bound free capacity for small equally capable jobs',()=>{
+ const project_sha256='b'.repeat(64),gemma={provider:'gemini',route:'gemini/gemma-4-26b-a4b-it',project_sha256},flash={provider:'gemini',route:'gemini/gemini-3.5-flash-lite',project_sha256};
+ const job={employee:'Gus',kind:'plan',prompt:'Write a concise public client handoff checklist.'},counts=new Map([['gemini',5],[gemma.route,5],[flash.route,1]]);
+ assert.equal(chooseHostedTaskRoute(job,[flash,gemma],null,null,null,counts),gemma,'higher-headroom matched model instead of repeatedly consuming smaller allowance');
+ assert.equal(chooseHostedTaskRoute({...job,prompt:'x'.repeat(12001)},[gemma,flash],null,null,null,counts),flash,'large prompt preserves ordinary selection');
+ assert.equal(chooseHostedTaskRoute(job,[gemma,flash],null,null,null,counts,new Set([gemma.route])),flash,'real failures override preference');
+ assert.equal(chooseHostedTaskRoute(job,[{...gemma,project_sha256:null},flash],null,null,null,counts),flash,'no claim for an unbound route');
+ assert.equal(chooseHostedTaskRoute(job,[{...gemma,project_sha256:'c'.repeat(64)},flash],null,null,null,counts),flash,'no relative capacity assumption between different projects');
+ assert.equal(chooseHostedTaskRoute({employee:'Mike',kind:'code_review',prompt:job.prompt},[gemma,flash],null,null,null,counts),flash,'code affinity unchanged');
+ assert.equal(chooseHostedTaskRoute(job,[flash],null,null,null,counts),flash,'sole eligible route remains');
+});
+
 test('routine equal-fit siblings share exact-model work without multiplying provider capacity',()=>{
  const flash={provider:'gemini',route:'gemini/gemini-3.5-flash-lite'};
  const gemma26={provider:'gemini',route:'gemini/gemma-4-26b-a4b-it'};
