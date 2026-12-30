@@ -77,7 +77,25 @@ export async function employeeNativeRequest(job,route){
  let p;try{p=JSON.parse(last);}catch{
   return job.prompt.includes('"native_tool_call"')?null:{mode:null,request};
  }
- if(!p||!Object.hasOwn(p,'native_tool_call'))return {mode:null,request};
+ if(!p||!Object.hasOwn(p,'native_tool_call')){
+  // Groq's production GPT-OSS models support strict structured output.
+  // A real paid-zero public source reply contained trailing non-JSON text;
+  // require its exact existing single-file proposal envelope at generation.
+  // This is only a transport constraint: the immutable source/digest,
+  // policy, independent Walter and protected release checks still decide.
+  // https://console.groq.com/docs/structured-outputs
+  if(p?.repository_source_v1===true&&p.author===job.employee&&['Mike','Jane','Jesse','Gale','Saul','Gus','Hank'].includes(job.employee)&&
+     route.provider==='groq'&&['openai/gpt-oss-20b','openai/gpt-oss-120b'].includes(route.actual_model)&&route.route==='groq/'+route.actual_model&&
+     typeof p.path==='string'&&/^[A-Za-z0-9][A-Za-z0-9_./-]{0,179}$/.test(p.path)&&SHA.test(p.base_commit||'')&&SHA.test(p.blob_sha||'')&&HASH.test(p.snippet_sha256||'')&&
+     typeof p.source_excerpt==='string'&&p.source_excerpt.trim()&&p.source_excerpt.length<=2000&&await sha256(p.source_excerpt)===p.snippet_sha256&&typeof p.objective==='string'&&p.objective.startsWith('Fix repository file '+p.path+':')){
+   const response_format={type:'json_schema',json_schema:{name:'rovor_public_source_patch',strict:true,schema:{type:'object',properties:{
+    version:{type:'integer',enum:[1]},base_commit:{type:'string',enum:[p.base_commit]},title:{type:'string'},summary:{type:'string'},
+    change:{type:'object',properties:{path:{type:'string',enum:[p.path]},blob_sha:{type:'string',enum:[p.blob_sha]},before:{type:'string'},after:{type:'string'}},required:['path','blob_sha','before','after'],additionalProperties:false}
+   },required:['version','base_commit','title','summary','change'],additionalProperties:false}}};
+   return {mode:null,request:{...request,response_format}};
+  }
+  return {mode:null,request};
+ }
  if(!Object.keys(p).every(k=>packetKeys.has(k))||p.autonomous_functional!==true||p.path!==NATIVE_CODE_PATH||
   !SHA.test(p.base_commit||'')||!SHA.test(p.blob_sha||'')||!HASH.test(p.snippet_sha256||'')||
   typeof p.source_excerpt!=='string'||!p.source_excerpt.trim()||p.source_excerpt.length>1800||

@@ -10,6 +10,19 @@ const header={'X-OmniRoute-Provider':route.provider,'X-OmniRoute-Model':route.ac
 const source='        recordWorkExchange(text,messages[d.state],d.job_id||null);',sha=s=>createHash('sha256').update(s).digest('hex');
 const packet={path:NATIVE_TOOL_PATH,base_commit:'a'.repeat(40),blob_sha:'b'.repeat(40),snippet_sha256:sha(source),source_excerpt:source,objective:'Keep exact approved source scope',autonomous_functional:true,native_tool_call:envelope};
 const continuation=p=>({id:'gc-patch-src-'+'c'.repeat(40),prompt:'Return one exact scoped patch, no fences.\n'+JSON.stringify(p)});
+test('exact public source packet asks only supported Groq models for a closed pinned JSON proposal',async()=>{
+ const path='tools/video_version_delta_qa.py',source='    pcm=_execute(["ffmpeg","-nostdin","-v","error","-i",str(path),';
+ const p={path,base_commit:'a'.repeat(40),blob_sha:'b'.repeat(40),snippet_sha256:sha(source),source_excerpt:source,objective:'Fix repository file '+path+':82: Prevent silent clips crashing.',repository_source_v1:true,author:'Jane'};
+ const job={...continuation(p),employee:'Jane'};
+ for(const actual_model of ['openai/gpt-oss-20b','openai/gpt-oss-120b']){
+  const selected={...route,actual_model,route:'groq/'+actual_model},r=await employeeNativeRequest(job,selected);
+  assert.equal(r.mode,null);assert.equal(r.request.tools,undefined);assert.equal(r.request.model,selected.route);
+  const schema=r.request.response_format.json_schema;assert.equal(schema.strict,true);assert.deepEqual(schema.schema.properties.base_commit.enum,[p.base_commit]);assert.deepEqual(schema.schema.properties.change.properties.path.enum,[path]);assert.deepEqual(schema.schema.properties.change.properties.blob_sha.enum,[p.blob_sha]);assert.equal(schema.schema.properties.change.additionalProperties,false);
+ }
+ for(const [j,r] of [[{...job,employee:'Walter'},route],[{...job,prompt:continuation({...p,snippet_sha256:'0'.repeat(64)}).prompt},route],[{...job,prompt:continuation({...p,repository_source_v1:false}).prompt},route],[job,{...route,provider:'other'}],[job,{...route,actual_model:'other'}],[{...job,id:'gc-normal-job'},route]])assert.equal((await employeeNativeRequest(j,r)).request.response_format,undefined);
+ const d={...doc(),choices:[{finish_reason:'stop',message:{content:JSON.stringify({version:1,base_commit:p.base_commit,title:'Guard missing stream',summary:'Keep decoder errors',change:{path,blob_sha:p.blob_sha,before:source,after:source}})}}]};
+ const sent=await wire(job,d);assert.equal(sent.state,'employee_complete');assert.equal(sent.requests.length,1);assert.equal(sent.requests[0].response_format.json_schema.strict,true);assert.deepEqual(JSON.parse(sent.results[0].output).change.path,path);
+});
 test('validated native call is the only canonical receipt and every provider/usage/cost/cache/fallback check remains',()=>{
  assert.deepEqual(nativeCodeReceiptEnvelope(doc()),envelope);
  assert.deepEqual(parseNativeToolCall(JSON.stringify(envelope)),envelope);assert.deepEqual(parseNativeToolCall(envelope),envelope);
