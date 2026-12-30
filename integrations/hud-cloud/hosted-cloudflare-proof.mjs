@@ -16,7 +16,11 @@ export const CF_ROUTE='cloudflare-ai/'+CF_MODEL;
 // listed in the actual native Cloudflare catalog; its output uses 50,488
 // neurons/M vs Llama70B 204,805. Keep shared provider cooldown intact.
 // https://developers.cloudflare.com/workers-ai/models/mistral-small-3.1-24b-instruct/
-export const CF_EXTRA_MODELS=Object.freeze(['@cf/google/gemma-4-26b-a4b-it','@cf/qwen/qwen2.5-coder-32b-instruct','@cf/meta/llama-3.3-70b-instruct-fp8-fast','@cf/mistralai/mistral-small-3.1-24b-instruct']);
+// Current Cloudflare-hosted production models, manually imported as exact
+// native catalog IDs: GPT-OSS 20B/120B and Granite Micro (Apache-2.0),
+// Llama 4 Scout (community license). None requires Workers Paid.
+// Granite uses 10,158 output neurons/M, useful for concise routine work.
+export const CF_EXTRA_MODELS=Object.freeze(['@cf/google/gemma-4-26b-a4b-it','@cf/qwen/qwen2.5-coder-32b-instruct','@cf/meta/llama-3.3-70b-instruct-fp8-fast','@cf/mistralai/mistral-small-3.1-24b-instruct','@cf/openai/gpt-oss-20b','@cf/openai/gpt-oss-120b','@cf/ibm-granite/granite-4.0-h-micro','@cf/meta/llama-4-scout-17b-16e-instruct']);
 export const CF_EXTRA_ROUTES=Object.freeze(CF_EXTRA_MODELS.map(m=>'cloudflare-ai/'+m));
 export const cfAccountRoute=r=>r===CF_ROUTE||CF_EXTRA_ROUTES.includes(r);
 export const CF_EVIDENCE='cloudflare_default_free_no_subscriptions_v1';
