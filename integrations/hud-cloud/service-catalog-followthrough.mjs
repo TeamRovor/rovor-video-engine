@@ -1,5 +1,5 @@
 import {editorialItem,editorialWindow} from './walter-editorial.mjs';
-import {campaignItem,campaignOpportunities} from './service-campaign-opportunities.mjs';
+import {campaignItem,campaignOpportunities,nextCampaignRepair,campaignReceiptHold} from './service-campaign-opportunities.mjs';
 // The completed service catalog is an intermediate business result, not the
 // end of the approved work. Use its actual four reviewed files to discover
 // distinct client resources. No extra planner call.
@@ -16,8 +16,8 @@ export const serviceCatalogFollowthroughChangedSql=`EXISTS(
  EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE id LIKE 'wr-service-recovery-%' AND error_code='walter_accepted' AND finished_at>=c.last_check)
  OR EXISTS(SELECT 1 FROM hud_hosted_worker_contact WHERE id=1 AND observed_at/1800000>c.last_check/1800000))`;
 
-export async function nextCatalogAssignment(db,now){
- const choices=[...catalogAssignments,...catalogBusinessAssignments,...campaignOpportunities(),...editorialWindow(now)];
+export async function nextCatalogAssignment(db,now,holdCampaign=false){
+ const choices=[...catalogAssignments,...catalogBusinessAssignments,...(holdCampaign?[]:campaignOpportunities()),...editorialWindow(now)];
  const {results}=await db.prepare(`SELECT j.id,j.task_id,j.title FROM hud_cloud_workforce_jobs j
  WHERE j.task_id IN (SELECT value FROM json_each(?)) OR j.id IN (SELECT value FROM json_each(?))
  OR EXISTS(SELECT 1 FROM hud_project_assignment_links l WHERE l.job_id=j.id AND l.project_id=?
@@ -28,7 +28,8 @@ export async function nextCatalogAssignment(db,now){
 }
 export async function serviceCatalogFollowthroughCandidate(env,projects,series,commit,now){
  const p=projects.get(PROJECT),db=env.DB;if(!p||p.links.n>=11||p.p.stage!=='active'||p.p.open_milestone!==1)return null;
- const item=await nextCatalogAssignment(db,now);if(!item)return null;
+ const hold=await campaignReceiptHold(db,commit);
+ const item=await nextCatalogAssignment(db,now,hold)||(!hold&&await nextCampaignRepair(db));if(!item)return null;
  const {id:JOB,task:taskId,title:TITLE,prompt}=item;
  // The materialized catalog must independently revalidate exact bytes, not
  // solely a cached project checkpoint or a previously produced digest.
@@ -47,6 +48,7 @@ export async function serviceCatalogFollowthroughCandidate(env,projects,series,c
 export function serviceCatalogFollowthroughQueueGuard(c,project,revision,series){
  const item=[...catalogAssignments,...catalogBusinessAssignments].find(a=>a.task===c.job.task_id)||campaignItem(c.job.task_id)||editorialItem(c.job.task_id);
  if(project!==PROJECT||!item||item.kind&&c.artifact_type!==item.kind||c.job.id!==item.id||c.job.title!==item.title||c.job.prompt!==item.prompt||!HASH.test(c.serviceCatalogFollowthrough||''))throw Error('service_catalog_scope_invalid');
+ if(item.task.endsWith('-repair-v2')){const old=campaignItem(item.task.replace(/-repair-v2$/,'-v1'));return {sql:catalogGuard('?', '?','?','?')+" AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs r WHERE r.id=? AND r.task_id=? AND r.source_commit='619753354877b5bbae04cd94a2e65b8f5deb42c1' AND r.state='failed' AND r.error_code='invalid_receipt' AND r.output IS NULL AND r.output_sha256 IS NULL)",args:[project,revision,c.serviceCatalogFollowthrough,series.approved_at,old.id,old.task]};}
  return {sql:catalogGuard('?', '?','?','?'),args:[project,revision,c.serviceCatalogFollowthrough,series.approved_at]};
 }
 export async function revalidateServiceCatalogFollowthrough(db,pending,now=Date.now()){const a=await db.prepare("SELECT a.project_id,a.project_revision,json_extract(r.evidence,'$[0].catalog_sha') sha FROM hud_project_objective_assignments a JOIN hud_project_objective_dependency_receipts r ON r.job_id=a.job_id WHERE a.job_id=? AND "+serviceCatalogFollowthroughAdmissionSql('a')).bind(pending.job_id).first();if(!a)return false;const cat=await serviceCatalogReference(db,a.project_id,a.project_revision,now);return cat?.sha256===a.sha;}
