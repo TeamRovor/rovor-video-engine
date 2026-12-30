@@ -1735,6 +1735,13 @@
         "local-exec"
       ]
     },
+    "walter-isolated-vps-wakes-20261230": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write"
+      ]
+    },
     "walter-rolling-editorial-20261230": {
       "lane": "integration",
       "requires": [

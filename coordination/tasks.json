@@ -9425,6 +9425,24 @@
       "evidence": []
     },
     {
+      "id": "walter-isolated-vps-wakes-20261230",
+      "title": "Walter: isolate overdue scheduled work on the existing VPS clock",
+      "status": "active",
+      "priority": 1,
+      "owner": "Amar / Codex Walter 20261230",
+      "branch": "walter/isolated-vps-wakes-20261230",
+      "scopes": [
+        "integrations/hud-cloud/vps-runtime/container-entry.mjs",
+        "integrations/hud-cloud/scheduled-lanes.mjs",
+        "tests/test_hud_cloud_scheduled_lanes.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-30T01:02:02.474Z",
+      "next_update": "After delayed-work and shutdown checks",
+      "next_action": "Keep unrelated scheduled work running when one external operation stalls. Avoid concurrent re-entry or replay.",
+      "acceptance": "Preserve single VPS timer, STOP, receipt ordering and shutdown drain. Verify blocked and resumed work in isolation."
+    },
+    {
       "id": "walter-rolling-editorial-20261230",
       "title": "Walter: continuously replenish private service campaign coverage from reviewed evidence",
       "priority": 1,
