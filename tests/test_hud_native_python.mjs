@@ -2305,6 +2305,21 @@ test('all four accepted service files automatically become one verified editable
  assert.equal(s.db.prepare("SELECT artifact_type FROM hud_native_python_requests WHERE job_id=?").get(sibling.id).artifact_type,'html');
  assert.equal((await maintainObjectiveWork(s.env,at+1,24,s.send)).queued,false);
  assert.ok(await s.env.DB.prepare('SELECT 1 WHERE '+objectiveAdmissionSql("'"+sibling.id+"'",at,HEAD)).first());
+ // A real terminal 429 on this exact public campaign job must resume the
+ // same identity after its cooldown rather than consuming a slot forever.
+ const {findDueScopedRejection,retryScopedRejection}=await import('../integrations/hud-cloud/hosted-workforce.mjs');
+ const failedAt=at+5, retryAt=failedAt+950000,lease=H('b'.repeat(64));
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed',started_at=?,finished_at=?,error_code='chat_rate_limited' WHERE id=?").run(at+2,failedAt,sibling.id);
+ s.db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(sibling.id,lease,at+120000,route.route,route.provider,route.actual_model,route.connection_id,at+2);
+ s.db.prepare('INSERT INTO hud_hosted_workforce_rejections VALUES(?,?,?,?,?,?,0)').run(sibling.id,route.route,route.provider,route.connection_id,failedAt,failedAt+120000);
+ assert.equal(await findDueScopedRejection(s.env.DB,retryAt,NOW,HEAD),null,'no definitive 429 evidence');
+ s.db.prepare("INSERT INTO hud_hosted_rate_limit_evidence VALUES(?,?,?,'unknown',NULL,NULL)").run(sibling.id,lease,failedAt);
+ const approvedAt=s.db.prepare('SELECT approved_at FROM hud_cloud_workforce_series WHERE id=1').get().approved_at;
+ assert.equal((await findDueScopedRejection(s.env.DB,retryAt,approvedAt,HEAD))?.id,sibling.id);
+ await retryScopedRejection(s.env.DB,retryAt,approvedAt,[qa],HEAD);
+ assert.equal(s.db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(sibling.id).state,'queued');
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_hosted_retry_history WHERE job_id=?').get(sibling.id).n,1);
+
  const sources=['branding','advertising','experience','renovation'].map(key=>{const html=servicePageRecoveryRecipe('service-coverage-'+key+'-v1',SERVICE_RECOVERY_VERSION).text;return {key,sha256:H(html),html};});
  assert.equal(renderServiceCatalog(sources),html);const unsafe=sources.map(e=>({...e}));unsafe[0].html=unsafe[0].html.replace('</body>','<script>bad()</script></body>');assert.equal(renderServiceCatalog(unsafe),null);
  s.db.prepare("UPDATE hud_cloud_workforce_jobs SET human_review='failed',reviewed_at=? WHERE id LIKE 'wr-service-recovery-%' AND task_id=(SELECT id FROM hud_project_failed_artifact_recoveries WHERE task_id='service-coverage-experience-v1')").run(at+2);

@@ -191,6 +191,25 @@ export async function maintainObjectiveWork(env,now=Date.now(),backgroundLimit=H
   await db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='failed',finished_at=?,error_code='objective_source_revoked' WHERE id=? AND state='queued' AND started_at IS NULL`).bind(now,pending.job_id).run();
   return done('admission_changed');
  }
+ // A generated campaign 429 is not a new assignment and must retain the
+ // original receipt. Revalidate the exact public packet on a new release
+ // only after a definitive authorized upstream rejection with no output.
+ if(SHA.test(commit||'')){
+  const {results:limited}=await db.prepare(`SELECT a.job_id,a.task_id,a.validated_release_sha
+   FROM hud_project_objective_assignments a JOIN hud_cloud_workforce_jobs j ON j.id=a.job_id
+   JOIN hud_hosted_workforce_claims cl ON cl.job_id=j.id
+   JOIN hud_hosted_workforce_rejections r ON r.job_id=j.id AND r.route=cl.route AND r.rerouted=0
+   JOIN hud_hosted_rate_limit_evidence e ON e.job_id=j.id AND e.lease_digest=cl.lease_digest AND e.rejected_at=r.rejected_at
+   WHERE a.task_id LIKE 'service-catalog-campaign-%' AND a.series_approved_at=? AND a.validated_release_sha<>?
+   AND j.state='failed' AND j.error_code='chat_rate_limited' AND j.output IS NULL AND j.output_sha256 IS NULL AND cl.authorized_at IS NOT NULL
+   AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u WHERE u.job_id=j.id)
+   ORDER BY j.finished_at LIMIT 8`).bind(z.approved_at,commit).all();
+  for(const row of limited)if(isServiceCatalogFollowthrough(row.task_id)&&await revalidateServiceCatalogFollowthrough(db,row,now)){
+   await db.prepare(`UPDATE hud_project_objective_assignments SET validated_release_sha=? WHERE job_id=? AND validated_release_sha=? AND series_approved_at=?
+    AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j JOIN hud_hosted_workforce_claims c ON c.job_id=j.id JOIN hud_hosted_workforce_rejections r ON r.job_id=j.id AND r.route=c.route AND r.rerouted=0 JOIN hud_hosted_rate_limit_evidence e ON e.job_id=j.id AND e.lease_digest=c.lease_digest AND e.rejected_at=r.rejected_at
+     WHERE j.id=hud_project_objective_assignments.job_id AND j.state='failed' AND j.error_code='chat_rate_limited' AND j.output IS NULL AND j.output_sha256 IS NULL AND c.authorized_at IS NOT NULL AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u WHERE u.job_id=j.id))`).bind(commit,row.job_id,row.validated_release_sha,z.approved_at).run();
+  }
+ }
  if(await db.prepare(`SELECT 1 FROM hud_cloud_workforce_jobs j WHERE state IN ('running','uncertain') OR (state='queued' AND NOT ${supervisorReviewJobSql('j.id')} AND NOT ${supervisorCorrectionJobSql('j.id')}) LIMIT 1`).first())return done('queue_busy');
  if(await db.prepare('SELECT 1 WHERE '+ownerWaiting(now)).first())return done('owner_request_waiting');
  // A model tool call is not a delivered file. Give the existing sandbox the
