@@ -1,0 +1,34 @@
+"""Apply Rhubarb's actual Moho-compatible mouth cues to an original Grease Pencil rig."""
+import bpy, sys, math, json
+from pathlib import Path
+out=Path(sys.argv[sys.argv.index('--')+1]); scene=bpy.context.scene
+root=bpy.data.objects['SCOUT / animated character root']; old=bpy.data.objects['08 / smile']; bpy.data.objects.remove(old,do_unlink=True)
+controls={'A':(.25,.035),'B':(.31,.095),'C':(.29,.18),'D':(.32,.28),'E':(.18,.20),'F':(.12,.135),'G':(.29,.07),'H':(.27,.16),'X':(.19,.027)}
+colors={'cyan':(0.15,.75,.66,1),'deep':(.006,.013,.029,1),'white':(.91,.86,.76,1),'rose':(.73,.25,.15,1)}
+materials={}
+for name,color in colors.items():
+ m=bpy.data.materials.new('Scout phoneme / '+name); bpy.data.materials.create_gpencil_data(m); m.grease_pencil.show_fill=True;m.grease_pencil.show_stroke=False;m.grease_pencil.fill_color=color;materials[name]=m
+mouth=bpy.data.grease_pencils_v3.new('Scout | editable mouth drawings A-H, X'); obj=bpy.data.objects.new('08 / automatic lip sync (editable shapes)',mouth);scene.collection.objects.link(obj);obj.parent=root;obj.location=(0,1.37,.15)
+for m in materials.values():mouth.materials.append(m)
+layer=mouth.layers.new('Rhubarb switch frames',set_active=True);layer.use_lights=False
+
+def oval(cx,cy,rx,ry,n=40):return [(cx+rx*math.cos(i*2*math.pi/n),cy+ry*math.sin(i*2*math.pi/n)) for i in range(n)]
+def draw(frame,shape):
+ rx,ry=controls[shape]; paths=[(oval(0,0,rx+.025,ry+.025),'cyan'),(oval(0,0,rx,ry),'deep')]
+ if shape in 'BCDG':paths.append((oval(0,ry*.49,rx*.79,max(.025,ry*.18)),'white'))
+ if shape in 'CDH':paths.append((oval(0,-ry*.50,rx*.56,ry*.26),'rose'))
+ if shape=='H':paths.append((oval(0,-ry*.05,rx*.48,ry*.42),'rose'))
+ d=layer.frames.new(frame).drawing;d.add_strokes([len(p) for p,_ in paths]);
+ for st,(points,name) in zip(d.strokes,paths):
+  st.material_index=list(materials).index(name);st.cyclic=True;st.fill_opacity=1
+  for pt,(x,y) in zip(st.points,points):pt.position=(x,y,0);pt.radius=.01;pt.opacity=1
+ d.tag_positions_changed()
+lines=(out/'moho-switch.dat').read_text().splitlines(); assert lines[0]=='MohoSwitch1'; pairs={int(k):s for k,s in (line.split() for line in lines[1:] if line.strip())}; assert pairs and set(pairs.values())<=set(controls)
+for frame,shape in sorted(pairs.items()):draw(frame,shape)
+data=json.loads((out/'mouth-cues.json').read_text()); scene.frame_end=math.ceil(data['metadata']['duration']*24);scene.frame_start=1;scene.render.fps=24;scene.render.resolution_x=480;scene.render.resolution_y=480;scene.render.resolution_percentage=100
+scene['Lip Sync']='Original Scout rig with Rhubarb 1.13.0 offline mouth cue timing and editable switch drawings. 24 FPS.';scene['Mouth frames']=len(pairs)
+# Keep exact voice waveform embedded in the editable project so timing remains portable.
+sound=bpy.data.sounds.load(str(out/'speech.wav'),check_existing=True);sound.pack()
+seq=scene.sequence_editor_create();strip=seq.sequences.new_sound(name='Scout original synthetic dialogue',filepath=str(out/'speech.wav'),channel=1,frame_start=1);strip.sound.pack();scene.render.use_sequencer=False
+scene.frame_set(1);scene.render.filepath=str(out/'frames'/'scout_');bpy.ops.wm.save_as_mainfile(filepath=str(out/'ROVOR-Scout-Lip-Sync.blend'))
+print('LIPSYNC_PROOF:',len(pairs),'editable mouth switch frames;',scene.frame_end,'video frames',flush=True)
