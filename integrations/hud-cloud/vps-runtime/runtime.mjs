@@ -4,6 +4,7 @@ import {createEdgeVerifier} from './edge-envelope.mjs';
 import {openHudDatabase} from './sqlite-d1.mjs';
 import {EMPLOYEE_GATEWAY} from '../employee-portal-gateway.mjs';
 import {githubAppConfigured} from '../github-app.mjs';
+import {createVpsArtworkBridge,admitArtworkBridge,ART_ADMIT} from './artwork-bridge.mjs';
 const canonical='https://rovor-hud-telemetry.rovordigital.workers.dev';
 const employee='https://employees.rovordigital.com';
 export function createVpsHudRuntime({application,environment,filename,edgeSecret,clock=Date.now}){
@@ -13,10 +14,12 @@ export function createVpsHudRuntime({application,environment,filename,edgeSecret
  // this single scheduler if configuration is present; explicit false wins.
  const discovery=environment?.ROVOR_NATIVE_DISCOVERY_ENABLED===undefined&&githubAppConfigured(environment)?{ROVOR_NATIVE_DISCOVERY_ENABLED:'true'}:{};
  const verify=createEdgeVerifier(edgeSecret,{clock}),DB=openHudDatabase(filename),env={...environment,...discovery,DB,ROVOR_VPS_PACKET_CAPACITY:true};
+ const bridge=environment?.ROVOR_ARTWORK_ENABLED==='1'?createVpsArtworkBridge({account:environment.ROVOR_ARTWORK_ACCOUNT_SHA256,secret:edgeSecret,clock}):null;
+ if(bridge){env.AI=bridge;env.ROVOR_VPS_ARTWORK_BRIDGE=true;}
  let closed=false;const pending=new Set();
  async function dispatch(original){
   if(closed)return new Response('Unavailable',{status:503});
-  try{return await application.fetch(original,env,{waitUntil(promise){const p=Promise.resolve(promise);pending.add(p);p.finally(()=>pending.delete(p)).catch(()=>{});}});}
+  try{if(bridge&&new URL(original.url).pathname.includes('/api/hud/tools/artwork-request'))await bridge.refresh();return await application.fetch(original,env,{waitUntil(promise){const p=Promise.resolve(promise);pending.add(p);p.finally(()=>pending.delete(p)).catch(()=>{});}});}
   catch{return new Response('Unavailable',{status:503,headers:{'Cache-Control':'no-store'}});}
  }
  const deny=()=>new Response('Not found',{status:404,headers:{'Cache-Control':'no-store'}});
@@ -24,6 +27,7 @@ export function createVpsHudRuntime({application,environment,filename,edgeSecret
   async fetch(request){
    if(closed)return new Response('Unavailable',{status:503});
    let original;try{original=await verify(request);}catch{return deny();}if(!original)return deny();
+   if(new URL(original.url).pathname===ART_ADMIT)return admitArtworkBridge(env,original,clock());
    return dispatch(original);
   },
   // Direct owner-facing DNS route to the VPS. Reuse the SAME browser-cookie
@@ -39,7 +43,7 @@ export function createVpsHudRuntime({application,environment,filename,edgeSecret
   async fetchInternal(request){const u=new URL(request.url);if(u.origin!==canonical||u.pathname.startsWith(EMPLOYEE_GATEWAY))return deny();return dispatch(request);},
   // Invoked by the single VPS service only AFTER the edge scheduler was
   // disabled during the planned cutover; not an independently active timer.
-  async scheduled(event){if(closed)throw Error('hud_runtime_closed');return application.scheduled(event,env);},
+  async scheduled(event){if(closed)throw Error('hud_runtime_closed');if(bridge)await bridge.refresh();return application.scheduled(event,env);},
   async close(){closed=true;await Promise.allSettled([...pending]);DB.close();}
  });
 }

@@ -1702,3 +1702,12 @@ CREATE TABLE IF NOT EXISTS hud_native_voice_jobs(
  script_text TEXT,script_sha256 TEXT NOT NULL,voice TEXT NOT NULL,speed REAL NOT NULL,created_at INTEGER NOT NULL,
  lease_sha256 TEXT,expires_at INTEGER,not_before INTEGER,finished_at INTEGER,sha256 TEXT,bytes INTEGER,content_b64 TEXT,error_code TEXT);
 CREATE UNIQUE INDEX IF NOT EXISTS hud_native_voice_single_active ON hud_native_voice_jobs((1)) WHERE state IN ('queued','running');
+
+-- One-use, account-bound dispatch audit for the existing VPS artwork lane.
+CREATE TABLE IF NOT EXISTS hud_artwork_bridge_dispatches (
+ concept_id TEXT NOT NULL REFERENCES hud_artwork_runs(concept_id),
+ stage TEXT NOT NULL CHECK(stage IN ('generate','review')),
+ attempt INTEGER NOT NULL CHECK(attempt BETWEEN 0 AND 2),
+ model TEXT NOT NULL, payload_sha256 TEXT NOT NULL CHECK(length(payload_sha256)=64),
+ authorized_at INTEGER NOT NULL, PRIMARY KEY(concept_id,stage,attempt)
+);
