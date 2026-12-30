@@ -1313,7 +1313,7 @@ export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch,{c
   }
   if(!safeText(prompt,4000))return result(400,{error:'patch_source_packet_too_large'});
   const job=validateJob({id,task_id:'patch-'+id.slice('gc-patch-src-'.length),employee:author,kind:'code_review',
-   title:functionalCandidate?functionalCandidate.label:nativeCandidate?nativeCandidate.label:chatArea!==null?'HUD visual change: '+HUD_EDIT_AREAS[chatArea].label:body.brief.trim()===mobileLabelObjective?'Improve narrow-phone workload control readability':body.brief.trim()===headerSafeAreaObjective?'Make mobile panel close control notch-safe':body.brief.trim()===drawerSafeAreaObjective?'Keep mobile detail panel content inside phone cutouts':body.brief.trim()===footnoteSafeAreaObjective?'Keep mobile status footer readable around phone cutouts':'Owner-scoped patch: '+scope.path.split('/').at(-1).slice(0,100),prompt,
+   title:repositoryStanding?body.brief.slice(body.brief.indexOf(': ')+2).split(/\.\s/)[0].slice(0,110):functionalCandidate?functionalCandidate.label:nativeCandidate?nativeCandidate.label:chatArea!==null?'HUD visual change: '+HUD_EDIT_AREAS[chatArea].label:body.brief.trim()===mobileLabelObjective?'Improve narrow-phone workload control readability':body.brief.trim()===headerSafeAreaObjective?'Make mobile panel close control notch-safe':body.brief.trim()===drawerSafeAreaObjective?'Keep mobile detail panel content inside phone cutouts':body.brief.trim()===footnoteSafeAreaObjective?'Keep mobile status footer readable around phone cutouts':'Owner-scoped patch: '+scope.path.split('/').at(-1).slice(0,100),prompt,
    source_commit:scope.base_commit,data_class:'public_repository'});
   // Owner has explicitly classified this exact excerpt/brief as suitable
   // for public-model processing. No raw private-repository auto-disclosure.
@@ -1718,7 +1718,7 @@ export async function prepareWalterReview(env,id,output,hash,now){
   AND NOT EXISTS(SELECT 1 FROM hud_github_all_superseded_sources r WHERE r.job_id=hud_cloud_workforce_jobs.id)
   AND NOT EXISTS(SELECT 1 FROM hud_functional_repair_rejections r WHERE r.job_id=hud_cloud_workforce_jobs.id AND r.output_sha256=hud_cloud_workforce_jobs.output_sha256)
   AND NOT EXISTS(SELECT 1 FROM hud_native_source_attempt_outcomes r WHERE r.job_id=hud_cloud_workforce_jobs.id AND r.output_sha256=hud_cloud_workforce_jobs.output_sha256)`)
-  .bind('wr-'+id,id,cssPath(row.path)?'Review '+row.employee+'’s HUD CSS proposal':packet.repository_source_v1===true?'Review '+row.employee+'’s repository source proposal':HUD_CODE_PATHS.has(row.path)?'Review Mike’s HUD interface code':'Review Mike’s documentation proposal',prompt,hash,now,id,hash);
+  .bind('wr-'+id,id,cssPath(row.path)?'Review '+row.employee+'’s HUD CSS proposal':packet.repository_source_v1===true?'Verify '+row.employee+'’s improvement before publishing':HUD_CODE_PATHS.has(row.path)?'Review Mike’s HUD interface code':'Review Mike’s documentation proposal',prompt,hash,now,id,hash);
 }
 
 export const RETIRED_MOBILE_MATRIX_OBJECTIVE='Fix the mobile workload matrix blocking vertical drawer swipes. Change only the touch-action declaration to allow native vertical scrolling, horizontal panning and pinch zoom. Use just the declaration for before and after, no indentation.';
