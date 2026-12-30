@@ -1521,7 +1521,12 @@ const STANDING_PRODUCT_RULES=Object.freeze([
  // while 2-second source files decode successfully. Do not invent a count.
  {id:'standing-product-webm-qa-frame-metadata-v1',path:'tools/video_version_delta_qa.py',
   find:"\"average_fps\":vs['avg_frame_rate'],\"frames\":int(vs['nb_frames'])",
-  objective:"Keep quality assurance working for WebM files with unknown frame counts. Replace only int(vs['nb_frames']) with (int(vs['nb_frames']) if str(vs.get('nb_frames','')).isdigit() else None). Preserve exact known counts, original files, duration and decoded comparison."}
+  objective:"Keep quality assurance working for WebM files with unknown frame counts. Replace only int(vs['nb_frames']) with (int(vs['nb_frames']) if str(vs.get('nb_frames','')).isdigit() else None). Preserve exact known counts, original files, duration and decoded comparison."},
+ // Reproduced decoder failure with two valid silent 2-second WebMs. A truly
+ // missing audio stream is distinct from an unreadable/corrupted audio stream.
+ {id:'standing-product-silent-video-qa-v1',path:'tools/video_version_delta_qa.py',
+  find:'    pcm=_execute(["ffmpeg","-nostdin","-v","error","-i",str(path),',
+  objective:"Prevent default video QA from crashing on silent clips. Before existing PCM decode, use existing _execute and ffprobe -select_streams a:0 -show_entries stream=index -of json; return {'pcm_sha256':None,'pcm_sample_count':0} only for an empty streams list. Preserve decoder failures and PCM hashes."}
 ]);
 export function standingProductFinding(rule,source){
  if(typeof source!=='string'||source.split(rule.find).length!==2)return null;

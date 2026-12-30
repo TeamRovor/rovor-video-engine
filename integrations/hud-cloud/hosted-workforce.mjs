@@ -173,6 +173,24 @@ const WORK_AFFINITY=Object.freeze({
  'gemini/gemini-3-flash-preview':{code:2,review:2,research:2,creative:2,plan:2},
  'gemini/gemini-2.5-flash-lite':{code:1,review:1,research:2,creative:2,plan:2}
 });
+// Relative consumption for comparable routine text, not a quota or price
+// attestation. Cloudflare Workers Free has ONE shared 10,000-neuron daily
+// allowance. Use the published Dec 23 input+output rates as a workload
+// weight; actual per-request token mix varies. Never change admission.
+// https://developers.cloudflare.com/workers-ai/platform/pricing/
+const CF_ROUTINE_NEURON_WEIGHT=Object.freeze({
+ 'cloudflare-ai/@cf/zai-org/glm-4.7-flash':5500+36400,
+ 'cloudflare-ai/@cf/google/gemma-4-26b-a4b-it':9091+27273,
+ 'cloudflare-ai/@cf/qwen/qwen2.5-coder-32b-instruct':60000+90909,
+ 'cloudflare-ai/@cf/meta/llama-3.3-70b-instruct-fp8-fast':26668+204805,
+ 'cloudflare-ai/@cf/mistralai/mistral-small-3.1-24b-instruct':31876+50488,
+ 'cloudflare-ai/@cf/openai/gpt-oss-20b':18182+27273,
+ 'cloudflare-ai/@cf/openai/gpt-oss-120b':31818+68182,
+ 'cloudflare-ai/@cf/ibm-granite/granite-4.0-h-micro':1542+10158,
+ 'cloudflare-ai/@cf/meta/llama-4-scout-17b-16e-instruct':24545+77273,
+ 'cloudflare-ai/@cf/aisingapore/gemma-sea-lion-v4-27b-it':31876+50488,
+ 'cloudflare-ai/@cf/qwen/qwen3.8-27b':40909+290909
+});
 export function chooseHostedTaskRoute(job,routes,priorProvider=null,verifiedReviewRoutes=null,recentInvalidReviewRoutes=null,dispatches=null,recentInvalidTextRoutes=null){
  if(!Array.isArray(routes)||!routes.length)return null;
  const reviewer=job?.employee==='Walter'&&job?.id?.startsWith('wr-');
@@ -229,8 +247,13 @@ export function chooseHostedTaskRoute(job,routes,priorProvider=null,verifiedRevi
  if(!reviewer&&dispatches instanceof Map){
   const fit=affinity(best);
   for(const r of candidates){
-   if(r.provider===best.provider&&affinity(r)===fit&&
-      (dispatches.get(r.route)??0)<(dispatches.get(best.route)??0))best=r;
+   if(r.provider!==best.provider||affinity(r)!==fit)continue;
+   const a=dispatches.get(r.route)??0,b=dispatches.get(best.route)??0;
+   const wa=routine?CF_ROUTINE_NEURON_WEIGHT[r.route]:null,wb=routine?CF_ROUTINE_NEURON_WEIGHT[best.route]:null;
+   // Project the next attempt's relative capacity cost. More economical
+   // equal-fit siblings get more real work, but costly siblings remain
+   // eligible; a sole healthy route, independent review and code are intact.
+   if(wa&&wb?(a+1)*wa<(b+1)*wb:a<b)best=r;
   }
  }
  return best;
@@ -280,12 +303,12 @@ export async function hostedProviderDispatches(db,now,includeRoutes=false){
     UNION ALL SELECT provider,route FROM hud_hosted_workforce_rejections WHERE rerouted=1 AND rejected_at BETWEEN ? AND ?
     UNION ALL SELECT provider,route FROM hud_hosted_retry_history WHERE authorized_at BETWEEN ? AND ?
    ) GROUP BY provider${includeRoutes?',route':''}`).bind(now-DAY,now,now-DAY,now,now-DAY,now).all()).results;
-  if(!Array.isArray(rows)||rows.length>(includeRoutes?100:PROVIDERS.size)||rows.some(r=>!PROVIDERS.has(r.provider)||!n(r.count)||r.count<1||r.count>1000||
+  if(!Array.isArray(rows)||rows.length>(includeRoutes?100:PROVIDERS.size)||rows.some(r=>!PROVIDERS.has(r.provider)||!n(r.count)||r.count<1||
    includeRoutes&&(!MODEL.test(r.route||'')||!r.route.startsWith(r.provider+'/'))))return null;
   const counts=new Map();
   for(const r of rows){
    const total=(counts.get(r.provider)??0)+r.count;
-   if(total>1000)return null;
+   if(!Number.isSafeInteger(total))return null;
    counts.set(r.provider,total);
    if(includeRoutes)counts.set(r.route,r.count);
   }

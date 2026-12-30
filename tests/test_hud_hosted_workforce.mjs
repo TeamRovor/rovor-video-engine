@@ -844,6 +844,19 @@ test('workforce balancing reads each authorized attempt once, never unclaimed or
  assert.equal(await hostedProviderDispatches({prepare(){throw Error('unavailable');}},NOW),null);
 });
 
+test('routine Cloudflare balancing preserves the shared free allowance and does not drop large real histories',async()=>{
+ const gemma={provider:'cloudflare-ai',route:'cloudflare-ai/@cf/google/gemma-4-26b-a4b-it'},mistral={provider:'cloudflare-ai',route:'cloudflare-ai/@cf/mistralai/mistral-small-3.1-24b-instruct'},job={employee:'Gus',kind:'plan'};
+ const counts=new Map([[gemma.route,2],[mistral.route,1]]);
+ assert.equal(chooseHostedTaskRoute(job,[mistral,gemma],null,null,null,counts),gemma,'less capacity consumed for equal-fit work');
+ counts.set(gemma.route,10);
+ assert.equal(chooseHostedTaskRoute(job,[gemma,mistral],null,null,null,counts),mistral,'other capable model still gets work');
+ assert.equal(chooseHostedTaskRoute(job,[gemma,mistral],null,null,null,counts,new Set([mistral.route])),gemma,'recent invalid route is not favored');
+ assert.equal(chooseHostedTaskRoute(job,[mistral],null,null,null,counts),mistral,'no artificial cap or new hold');
+ const db={prepare(){return {bind(){return {async all(){return {results:[{provider:'groq',route:rule.route,count:1500},{provider:'cloudflare-ai',route:rule2.route,count:1300}]}}}}}}};
+ const actual=await hostedProviderDispatches(db,NOW,true);
+ assert.equal(actual.get('groq'),1500);assert.equal(actual.get(rule.route),1500);assert.equal(actual.get('cloudflare-ai'),1300);
+});
+
 test('routine equal-fit siblings share exact-model work without multiplying provider capacity',()=>{
  const flash={provider:'gemini',route:'gemini/gemini-3.5-flash-lite'};
  const gemma26={provider:'gemini',route:'gemini/gemma-4-26b-a4b-it'};

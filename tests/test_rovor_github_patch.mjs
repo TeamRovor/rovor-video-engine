@@ -2716,6 +2716,18 @@ test('standing product discovery advances to the next real mobile attachment def
  assert.equal(db.prepare("SELECT count(*) n FROM hud_direct_source_requests WHERE target='repository_source_v1'").get().n,1);
 });
 
+test('standing discovery assigns Jane the actual silent-video QA crash once',async()=>{
+ const {maintainRepositoryStandingProduct}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
+ const path='tools/video_version_delta_qa.py',source='def decoded_audio_hash(path:Path) -> dict:\n    pcm=_execute(["ffmpeg","-nostdin","-v","error","-i",str(path),\n    "-map","0:a:0","-ac","1","-ar","16000","-f","s16le","pipe:1"])\n';
+ const upstream0=upstream(s,calls,{source,sourcePath:path});const send=(url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):upstream0(url,init);
+ const created=await maintainRepositoryStandingProduct(s.env,NOW,send);assert.equal(created.status,202,JSON.stringify(created.body));assert.equal(created.body.employee,'Jane');
+ const job=db.prepare('SELECT state,employee,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(created.body.job_id);assert.equal(job.state,'queued');assert.match(job.prompt,/silent clips/);assert.match(job.prompt,/Preserve decoder failures/);
+ assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,send),null);
+});
+
 test('standing discovery gives Hank the reproduced WebM metadata problem while another role is working',async()=>{
  const {maintainRepositoryStandingProduct}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
