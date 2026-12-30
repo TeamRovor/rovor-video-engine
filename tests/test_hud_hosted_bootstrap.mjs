@@ -503,7 +503,10 @@ test('protected Groq connection binds once while idle and survives OpenRouter ex
  // connection, and never a fabricated provider or broad alias.
  env.ROVOR_HOSTED_GROQ_EXTRA_MODELS='1';
  const expanded=(await policyResponse(env,now)).body.routes;
- assert.deepEqual(expanded.map(r=>r.route),[route,'groq/openai/gpt-oss-120b','groq/qwen/qwen3.8-27b']);
+ assert.deepEqual(expanded.map(r=>r.route),[route,'groq/openai/gpt-oss-120b']);
+ const {routePolicies}=await import('../integrations/hud-cloud/hosted-workforce.mjs');
+ const preview='groq/qwen/qwen3.8-27b';
+ assert.deepEqual(routePolicies({...env,ROVOR_HOSTED_WORKFORCE:'1',ROVOR_HOSTED_ROUTE_POLICY:JSON.stringify([{...expanded[0],route:preview,actual_model:'qwen/qwen3.8-27b',hard_zero_cost:true,production_terms_verified:true,restricted_connection:true,no_fallback:true}])}),[]);
  assert.ok(expanded.every(r=>r.provider==='groq'&&r.connection_id===candidate.connection_id&&r.connection_key_marker_sha256===candidate.connection_key_marker_sha256));
  env.ROVOR_HOSTED_GROQ_EXTRA_MODELS='0';assert.deepEqual((await policyResponse(env,now)).body.routes.map(r=>r.route),[route]);env.ROVOR_HOSTED_GROQ_EXTRA_MODELS='1';
 

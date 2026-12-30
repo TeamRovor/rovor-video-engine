@@ -67,7 +67,12 @@ const GROQ_MODEL='openai/gpt-oss-20b', GROQ_ROUTE='groq/'+GROQ_MODEL;
 // allowed with distinct model-level 100 RPD / 200k TPD entries. Retain the
 // primary key binding and all account cooldowns; native gateway catalog and
 // restricted connection/model key proof are still required before inference.
-export const GROQ_EXTRA_MODELS=Object.freeze(['openai/gpt-oss-120b','qwen/qwen3.8-27b']);
+// Groq currently lists Qwen 3.8 27B as evaluation-only Preview, not
+// production. Retain its connection, native catalog and past receipts,
+// but do not admit new production calls until provider classification changes.
+// https://console.groq.com/docs/models#preview-models
+export const GROQ_PREVIEW_ONLY_ROUTES=Object.freeze(['groq/qwen/qwen3.8-27b']);
+export const GROQ_EXTRA_MODELS=Object.freeze(['openai/gpt-oss-120b']);
 export const GROQ_EXTRA_ROUTES=Object.freeze(GROQ_EXTRA_MODELS.map(m=>'groq/'+m));
 export const groqExtraBindings=(env,primary)=>env.ROVOR_HOSTED_GROQ_EXTRA_MODELS==='1'&&primary?.route===GROQ_ROUTE&&primary.provider==='groq'
  ?GROQ_EXTRA_MODELS.map(actual_model=>({...primary,route:'groq/'+actual_model,actual_model})):[];
