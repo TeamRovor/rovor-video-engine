@@ -9778,7 +9778,8 @@
       "branch": "fix/walter-service-coverage-matrix-20261230",
       "scopes": [
         "integrations/hud-cloud/service-campaign-opportunities.mjs",
-        "tests/test_walter_campaign.mjs"
+        "tests/test_walter_campaign.mjs",
+        "tests/test_walter_catalog_next.mjs"
       ],
       "depends_on": [],
       "updated_at": "2026-12-30T18:40:39Z",
