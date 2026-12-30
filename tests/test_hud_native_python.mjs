@@ -15,7 +15,7 @@ import {createWorker,completionReceipt} from '../integrations/hud-cloud/railway-
 import {listArtifacts} from '../integrations/hud-cloud/artifact-library.mjs';
 import {projectDeliveryPacket} from '../integrations/hud-cloud/project-delivery-packet.mjs';
 import {verifyProjectPacket} from '../tools/rovor-private-live-readback.mjs';
-import {handle} from '../integrations/hud-cloud/worker.mjs';
+import {handle,wakeBusinessAfterPythonReceipt} from '../integrations/hud-cloud/worker.mjs';
 import {artifactPage} from '../dashboard/command-center/native-v8-9/operator-workspace.mjs';
 const NOW=1798161000000,HEAD='a'.repeat(40),PROJECT='a8c81b20-2dd6-4cf6-a839-881339d22901',H= s=>createHash('sha256').update(s).digest('hex');
 const code="import csv, io\nb=io.StringIO()\nw=csv.writer(b)\nw.writerow(['day','task'])\nfor day in range(1,3): w.writerow([day,'Plan'])\nprint(b.getvalue(),end='')";
@@ -139,6 +139,36 @@ test('same singleton performs one already authorized native Python execution sta
  s.db.prepare("UPDATE hud_native_python_attempts SET content_b64='dGFtcGVyZWQ=' WHERE id=?").run(q.body.task_id);
  assert.equal(await nativePythonFile(s.env.DB,q.body.task_id,H(files)),null);
  assert.equal((await readNativePython(s.env,q.body.task_id,NOW+10)).body.state,'uncertain');
+});
+test('a durable native artifact failure wakes the same business lanes immediately; a replay or uncertain outcome does not',async()=>{
+ const s=fixture(),q=await queueNativePython(s.env,body,NOW);assert.equal(q.status,202);
+ await actualModelReceipt(s,q.body);
+ const claim=(await claimNativePython(s.env,{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE},NOW+5)).body.job;
+ assert(claim);
+ const result={format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,job_id:claim.job_id,code_sha256:claim.code_sha256,artifact_type:'csv',state:'failed',error:'sandbox_artifact_invalid'};
+ const receipt={job_id:claim.job_id,lease_token:claim.lease_token,result};
+ const accepted=await finishNativePython(s.env,receipt,NOW+6);
+ assert.equal(accepted.status,200);
+ assert.equal(s.db.prepare('SELECT state FROM hud_native_python_attempts WHERE id=?').get(q.body.task_id).state,'failed');
+ const replay=await finishNativePython(s.env,receipt,NOW+7);assert.equal(replay.status,409);
+ const deferred=[],defer=p=>deferred.push(p);
+ // No live VPS contact is present, so real maintenance must stop safely at
+ // the existing freshness check rather than attempt external work.
+ s.db.prepare("INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)").run('test','b'.repeat(64),NOW,NOW,'key-id');
+ s.db.prepare('UPDATE hud_cloud_workforce_series SET expires_at=? WHERE id=1').run(Date.now()+86400000);
+ wakeBusinessAfterPythonReceipt(s.env,'python-result',accepted,receipt,defer);
+ assert.equal(deferred.length,1);await deferred.shift();
+ assert.equal(s.db.prepare('SELECT result_state FROM hud_project_objective_clock WHERE id=1').get().result_state,'worker_contact_stale');
+ // Prove the same wake respects STOP, with no newly authorized model/job.
+ s.db.prepare('UPDATE hud_cloud_workforce_control SET enabled=0').run();
+ wakeBusinessAfterPythonReceipt(s.env,'python-result',replay,receipt,defer);
+ wakeBusinessAfterPythonReceipt(s.env,'python-result',accepted,{result:{state:'uncertain'}},defer);
+ wakeBusinessAfterPythonReceipt(s.env,'python-claim',accepted,receipt,defer);
+ assert.equal(deferred.length,0);
+ wakeBusinessAfterPythonReceipt(s.env,'python-result',accepted,receipt,defer);
+ assert.equal(deferred.length,1);await deferred[0];
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,1);
+ assert.equal(s.db.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').get().enabled,0);
 });
 test('STOP and expired execution lease consume no new execution and cannot be replayed; stale project is denied',async()=>{
  const s=fixture();
