@@ -1041,10 +1041,10 @@ test('a definitive terminal rate refusal without quota headers deprioritizes the
  assert.equal(chooseHostedTaskRoute(job,[kilo],null,null,null,new Map(),low),kilo);
 });
 test('Gemma routes reuse exact unbilled Gemini project and restricted native key proof, with no paid or stale fallback',async()=>{
- const {GEMINI_ROUTE,GEMINI_MODEL,GEMINI_EXTRA_MODELS,GEMINI_EXTRA_ROUTES,geminiExtraBindings,geminiBinding,prepareGeminiBinding}=await import('../integrations/hud-cloud/hosted-gemini-free.mjs');
+ const {GEMINI_ROUTE,GEMINI_MODEL,GEMINI_EXTRA_MODELS,GEMINI_EXTRA_ROUTES,GEMINI_MORE_MODELS,GEMINI_MORE_ROUTES,GEMINI_ALL_EXTRA_ROUTES,GEMINI_EVIDENCE,geminiExtraBindings,geminiBinding,prepareGeminiBinding}=await import('../integrations/hud-cloud/hosted-gemini-free.mjs');
  const {policyResponse,claimHosted,authorizeHosted,finishHosted,verifiedHostedChatRoutes}=await import('../integrations/hud-cloud/hosted-workforce.mjs');
  const f=setup(),project='example-free-project',key='AIza'+'x'.repeat(35),number='123456789012',token='oauth-fixture-read-only',connection='gemini-fixture';
- Object.assign(f.env,{GEMINI_MONITOR_PROJECT:project,GEMINI_MONITOR_SERVICE_ACCOUNT_EMAIL:'monitor@'+project+'.iam.gserviceaccount.com',GEMINI_MONITOR_SERVICE_ACCOUNT_KEY:'-----BEGIN PRIVATE KEY-----fixture',GEMINI_API_KEY:key,ROVOR_HOSTED_GEMINI_MODEL:GEMINI_MODEL,ROVOR_HOSTED_GEMMA_FREE_MODELS:'1'});
+ Object.assign(f.env,{GEMINI_MONITOR_PROJECT:project,GEMINI_MONITOR_SERVICE_ACCOUNT_EMAIL:'monitor@'+project+'.iam.gserviceaccount.com',GEMINI_MONITOR_SERVICE_ACCOUNT_KEY:'-----BEGIN PRIVATE KEY-----fixture',GEMINI_API_KEY:key,ROVOR_HOSTED_GEMINI_MODEL:GEMINI_MODEL,ROVOR_HOSTED_GEMMA_FREE_MODELS:'1',ROVOR_HOSTED_GEMINI_MORE_FREE_MODELS:'1'});
  await control(f.DB,true,null,NOW);
  f.sqlite.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('bootstrap-connection','b'.repeat(64),NOW,NOW,'key-id');
  const marker=createHash('sha256').update(key.slice(0,8)+'****'+key.slice(-4)).digest('hex');
@@ -1056,17 +1056,21 @@ test('Gemma routes reuse exact unbilled Gemini project and restricted native key
   if(u.origin==='https://cloudresourcemanager.googleapis.com')return Response.json({name:'projects/'+number,projectId:project,state:'ACTIVE'});
   if(u.origin==='https://cloudbilling.googleapis.com')return Response.json({name:'projects/'+project+'/billingInfo',projectId:project,billingEnabled:paid});
   if(u.origin==='https://generativelanguage.googleapis.com'){assert.equal(opt.headers['x-goog-api-key'],key);const model=u.pathname.split('/').at(-1);
-   assert([GEMINI_MODEL,...GEMINI_EXTRA_MODELS].includes(model));if(model===missingModel)return new Response('',{status:404});
+   assert([GEMINI_MODEL,...GEMINI_EXTRA_MODELS,...GEMINI_MORE_MODELS].includes(model));if(model===missingModel)return new Response('',{status:404});
    return Response.json({name:'models/'+model,supportedGenerationMethods:['generateContent']});
   }throw Error('unknown destination');
  };
  const tokenProvider=async()=>token;
  assert.equal((await prepareGeminiBinding(f.env,body,NOW,send,tokenProvider)).status,200);
- const extras=await geminiExtraBindings(f.env,NOW);assert.deepEqual(extras.map(r=>r.route),GEMINI_EXTRA_ROUTES);
+ const extras=await geminiExtraBindings(f.env,NOW);assert.deepEqual(extras.map(r=>r.route),GEMINI_ALL_EXTRA_ROUTES);
  const primary=await geminiBinding(f.env,NOW);assert(extras.every(r=>r.connection_id===primary.connection_id&&r.project_sha256===primary.project_sha256&&r.connection_key_marker_sha256===marker));
- assert.equal(reads.filter(x=>x.includes('generativelanguage.googleapis.com')).length,3);assert(!reads.some(x=>x.includes('generateContent')));
- assert.deepEqual(await geminiExtraBindings({...f.env,ROVOR_HOSTED_GEMMA_FREE_MODELS:'0'},NOW),[]);
- const generic={route:extras[0].route,connection_id:connection,connection_key_marker_sha256:marker,observed_at:NOW};
+ assert.equal(reads.filter(x=>x.includes('generativelanguage.googleapis.com')).length,10);assert(!reads.some(x=>x.includes('generateContent')));
+ assert.deepEqual(await geminiExtraBindings({...f.env,ROVOR_HOSTED_GEMMA_FREE_MODELS:'0'},NOW).then(rows=>rows.map(r=>r.route)),GEMINI_MORE_ROUTES);
+ assert.deepEqual(await geminiExtraBindings({...f.env,ROVOR_HOSTED_GEMINI_MORE_FREE_MODELS:'0'},NOW).then(rows=>rows.map(r=>r.route)),GEMINI_EXTRA_ROUTES);
+ const generic={route:extras[0].route,connection_id:connection,connection_key_marker_sha256:marker,observed_at:NOW,project_sha256:primary.project_sha256,evidence:GEMINI_EVIDENCE};
+ assert.equal((await verifiedHostedChatRoutes(f.env,[{...generic,evidence:undefined}],NOW)).length,0);
+ assert.equal((await verifiedHostedChatRoutes(f.env,[{...generic,route:GEMINI_MORE_ROUTES[0]}],NOW)).length,1);
+ assert.equal((await verifiedHostedChatRoutes(f.env,[{...generic,route:GEMINI_MORE_ROUTES[0],project_sha256:'0'.repeat(64)}],NOW)).length,0);
  assert.equal((await verifiedHostedChatRoutes(f.env,[generic],NOW)).length,1,'existing worker can advertise exact restricted model with its fresh native marker');
  assert.equal((await verifiedHostedChatRoutes(f.env,[{...generic,connection_key_marker_sha256:'0'.repeat(64)}],NOW)).length,0);
  const job=await f.enqueue(91),claim=(await claimHosted(f.env,{proofs:[generic]},NOW)).body.job;assert.equal(claim.id,job);
@@ -1075,7 +1079,7 @@ test('Gemma routes reuse exact unbilled Gemini project and restricted native key
  assert.equal((await finishHosted(f.env,{job_id:job,lease_token:claim.lease_token,state:'complete',provider:'gemini',requested_model:generic.route,actual_model:actual,tokens_input:7,tokens_output:11,cost_usd:0,request_id:'gemma-fixture',output:'Actual public deliverable.'},NOW+2)).body.accepted,true);
  assert.equal(f.sqlite.prepare('SELECT actual_model FROM hud_hosted_workforce_usage WHERE job_id=?').get(job).actual_model,actual);
  missingModel=GEMINI_EXTRA_MODELS[1];assert.equal((await prepareGeminiBinding(f.env,body,NOW+10,send,tokenProvider)).status,200);
- assert.deepEqual((await geminiExtraBindings(f.env,NOW+10)).map(r=>r.route),[GEMINI_EXTRA_ROUTES[0]]);
+ assert.deepEqual((await geminiExtraBindings(f.env,NOW+10)).map(r=>r.route),[GEMINI_EXTRA_ROUTES[0],...GEMINI_MORE_ROUTES]);
  assert(await geminiBinding(f.env,NOW+10),'a missing optional model never interrupts Flash Lite');
  const second=await f.enqueue(92),next=(await claimHosted(f.env,{proofs:[{...generic,observed_at:NOW+10}]},NOW+10)).body.job;
  assert.equal(next.id,second);
@@ -1084,7 +1088,7 @@ test('Gemma routes reuse exact unbilled Gemini project and restricted native key
  assert.equal(f.sqlite.prepare('SELECT authorized_at FROM hud_hosted_workforce_claims WHERE job_id=?').get(second).authorized_at,null);
  paid=true;assert.equal((await prepareGeminiBinding(f.env,body,NOW+12,send,tokenProvider)).status,409);
  assert.deepEqual(await geminiExtraBindings(f.env,NOW+12),[]);
- assert.equal((await policyResponse(f.env,NOW+12)).body.routes.some(r=>GEMINI_EXTRA_ROUTES.includes(r.route)),false);
+ assert.equal((await policyResponse(f.env,NOW+12)).body.routes.some(r=>GEMINI_ALL_EXTRA_ROUTES.includes(r.route)),false);
 });
 
 test('terminal objective 429 resumes the identical approved task on a revalidated release, not a new job',async()=>{
