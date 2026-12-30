@@ -2448,3 +2448,39 @@ test('catalog marketing vector companion uses trusted distinct editable layouts 
  assert.equal(originals.size,5);
  assert.equal(renderServiceCardRecovery('owner-request'),null);
 });
+
+test('an expired autonomous catalog producer cannot globally block other work; owner and live lease stay untouched',async()=>{
+ const {quarantineExpiredCatalogCorrection}=await import('../integrations/hud-cloud/supervisor.mjs');
+ const s=fixture(),d=s.db,id='gc-native-python-'+'3'.repeat(32),approve=NOW-1000;
+ d.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,error_code) VALUES(?,?,'Saul','plan','Catalog visual','fixture',?,'v2',?,?,?,'uncertain','chat_upstream_unavailable')").run(id,'service-catalog-business-experience-flow-card-v1',HEAD,NOW,NOW+1,NOW+2);
+ d.prepare("INSERT INTO hud_project_objective_assignments VALUES(?, ?,1,?,'win-qualified-clients',?,'v2',?,?,?,?)").run(id,PROJECT,approve,'service-catalog-business-experience-flow-card-v1',HEAD,id,HEAD,NOW);
+ d.prepare("INSERT INTO hud_native_python_requests VALUES(?,?, 'svg','Saul',?,?,?, ?,1)").run('3'.repeat(32),id,NOW,approve,NOW+86400000,PROJECT);
+ d.prepare("INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)").run(id,'e'.repeat(64),NOW+120001,route.route,route.provider,route.actual_model,route.connection_id,NOW+1);
+ assert.equal(await quarantineExpiredCatalogCorrection(s.env.DB,NOW+10),false);
+ d.exec("UPDATE hud_project_objective_assignments SET objective='deliver-promised-work'");
+ assert.equal(await quarantineExpiredCatalogCorrection(s.env.DB,NOW+120002),false);
+ d.exec("UPDATE hud_project_objective_assignments SET objective='win-qualified-clients'");
+ assert.equal(await quarantineExpiredCatalogCorrection(s.env.DB,NOW+120002),true);
+ assert.equal(d.prepare('SELECT error_code FROM hud_cloud_workforce_jobs WHERE id=?').get(id).error_code,'walter_closed_unknown_result');
+ assert.equal(d.prepare('SELECT original_error_code FROM hud_hosted_uncertain_closures WHERE job_id=?').get(id).original_error_code,'chat_upstream_unavailable');
+ assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_claims WHERE job_id=?').get(id).n,1);
+});
+
+test('expired internal catalog reviewer preserves unknown outcome rather than approving the parent',async()=>{
+ const {quarantineExpiredCatalogCorrection}=await import('../integrations/hud-cloud/supervisor.mjs');
+ const s=fixture(),d=s.db,parent='gc-native-python-'+'4'.repeat(32),review='wr-'+parent,approve=NOW-1000,output='exact artifact call',sha=H(output),artifact=H('actual saved SVG');
+ d.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,error_code,output,output_sha256,actual_model) VALUES(?,?,'Saul','plan','Catalog visual','fixture',?,'v2',?,?,?,'needs_review','native_tool_call_recorded',?,?,?)").run(parent,'service-catalog-business-local-campaign-card-v1',HEAD,NOW,NOW+1,NOW+2,output,sha,route.actual_model);
+ d.prepare("INSERT INTO hud_project_objective_assignments VALUES(?, ?,1,?,'win-qualified-clients',?,'v2',?,?,?,?)").run(parent,PROJECT,approve,'service-catalog-business-local-campaign-card-v1',HEAD,parent,HEAD,NOW);
+ d.prepare("INSERT INTO hud_native_python_requests VALUES(?,?, 'svg','Saul',?,?,?, ?,1)").run('4'.repeat(32),parent,NOW,approve,NOW+86400000,PROJECT);
+ d.prepare("INSERT INTO hud_native_python_attempts(id,code_sha256,lease_sha256,image,state,authorized_at,expires_at,finished_at,bytes,artifact_sha256,content_b64) VALUES(?,?,?,?,'complete',?,?,?,?,?,?)").run('4'.repeat(32),H('source'),H('lease'),PYTHON_IMAGE,NOW+3,NOW+10000,NOW+4,16,artifact,Buffer.from('actual saved SVG').toString('base64'));
+ d.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,error_code) VALUES(?,?,'Walter','checklist','Review','fixture',?,'v2',?,?,?,'uncertain','chat_upstream_unavailable')").run(review,parent,HEAD,NOW+5,NOW+6,NOW+7);
+ d.prepare("INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)").run(review,'d'.repeat(64),NOW+120006,route.route,route.provider,route.actual_model,route.connection_id,NOW+6);
+ d.prepare("INSERT INTO hud_supervisor_reviews VALUES(?,?,?,?,?,?,1,?,?)").run(review,parent,sha,H('wrong'),route.provider,PROJECT,approve,NOW+5);
+ const at=NOW+120007;
+ assert.equal(await quarantineExpiredCatalogCorrection(s.env.DB,at),false,'mismatched parent artifact is not released');
+ d.prepare('UPDATE hud_supervisor_reviews SET artifact_sha256=? WHERE reviewer_id=?').run(artifact,review);
+ assert.equal(await quarantineExpiredCatalogCorrection(s.env.DB,at),true);
+ assert.equal(d.prepare('SELECT error_code FROM hud_cloud_workforce_jobs WHERE id=?').get(review).error_code,'walter_closed_unknown_result');
+ assert.equal(d.prepare('SELECT human_review FROM hud_cloud_workforce_jobs WHERE id=?').get(parent).human_review,'not_recorded');
+ assert.equal(d.prepare('SELECT state FROM hud_native_python_attempts WHERE id=?').get('4'.repeat(32)).state,'complete');
+});

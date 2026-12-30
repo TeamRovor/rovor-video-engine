@@ -223,32 +223,37 @@ async function queueIntakeCorrection(env,series,now){
  const writes=await db.batch([put,correction,link]);if(writes[0]?.meta?.changes!==1)return false;
  if(writes.slice(1).some(r=>r?.meta?.changes!==1))throw Error('supervisor_intake_correction_unconfirmed');return true;
 }
-// The owner authorized continuous internal work. A lost, expired model
-// response on an autonomous service-catalog artifact correction cannot launch
-// its sandbox without a verified receipt. Preserve the unknown outcome and
-// consumed lease, never retry that job; let unrelated approved work proceed.
-// The owner-only closure route, owner requests and source writes are unchanged.
+// An expired unknown internal catalog inference can never launch a tool or
+// pass a review without its exact receipt. Retain the original attempt and
+// never replay it. Scope all three phases (production, review, correction)
+// to the same approved automatic catalog lineage; owner/source jobs stay held.
 export async function quarantineExpiredCatalogCorrection(db,now){
  if(!nowOk(now))return false;
+ const scope=`a.task_id LIKE 'service-catalog-%' AND a.canonical_job_id=a.job_id AND a.objective='win-qualified-clients' AND a.series_approved_at=z.approved_at`;
  const match=`FROM hud_cloud_workforce_jobs j
  JOIN hud_hosted_workforce_claims c ON c.job_id=j.id
- JOIN hud_supervisor_corrections sc ON sc.job_id=j.id
- JOIN hud_supervisor_reviews sr ON sr.reviewer_id=sc.reviewer_id
- JOIN hud_project_objective_assignments a ON a.job_id=sr.parent_job_id
- JOIN hud_native_python_requests n ON n.job_id=j.id
- JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at=sc.series_approved_at
+ JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1
  JOIN hud_cloud_workforce_control g ON g.id=1 AND g.enabled=1
  WHERE j.state='uncertain' AND j.error_code IN ('chat_upstream_unavailable','hosted_claim_expired')
- AND a.task_id LIKE 'service-catalog-%' AND a.series_approved_at=z.approved_at
- AND sr.series_approved_at=z.approved_at AND n.series_approved_at=z.approved_at
- AND n.project_id=sc.project_id AND n.project_revision=sc.project_revision
- AND a.project_id=sc.project_id AND a.project_revision=sc.project_revision
+ AND (
+ EXISTS(SELECT 1 FROM hud_project_objective_assignments a JOIN hud_native_python_requests n ON n.job_id=a.job_id AND n.project_id=a.project_id AND n.project_revision=a.project_revision AND n.series_approved_at=a.series_approved_at WHERE a.job_id=j.id AND ${scope})
+ OR EXISTS(SELECT 1 FROM hud_supervisor_corrections sc JOIN hud_supervisor_reviews sr ON sr.reviewer_id=sc.reviewer_id
+  JOIN hud_project_objective_assignments a ON a.job_id=sr.parent_job_id JOIN hud_native_python_requests n ON n.job_id=sc.job_id
+  WHERE sc.job_id=j.id AND ${scope} AND sc.series_approved_at=z.approved_at AND sr.series_approved_at=z.approved_at AND n.series_approved_at=z.approved_at
+  AND n.project_id=sc.project_id AND n.project_revision=sc.project_revision AND a.project_id=sc.project_id AND a.project_revision=sc.project_revision)
+ OR EXISTS(SELECT 1 FROM hud_supervisor_reviews sr
+  JOIN hud_cloud_workforce_jobs p ON p.id=sr.parent_job_id AND p.output_sha256=sr.parent_output_sha256
+  JOIN hud_native_python_requests n ON n.job_id=p.id AND n.project_id=sr.project_id AND n.project_revision=sr.project_revision AND n.series_approved_at=sr.series_approved_at
+  JOIN hud_native_python_effective_attempts x ON x.id=n.id AND x.state='complete' AND x.artifact_sha256=sr.artifact_sha256
+  JOIN hud_project_objective_assignments a ON a.project_id=sr.project_id AND a.project_revision=sr.project_revision AND
+   (a.job_id=p.id OR EXISTS(SELECT 1 FROM hud_supervisor_corrections sc JOIN hud_supervisor_reviews prior ON prior.reviewer_id=sc.reviewer_id WHERE sc.job_id=p.id AND prior.parent_job_id=a.job_id AND sc.series_approved_at=z.approved_at))
+  WHERE sr.reviewer_id=j.id AND j.employee='Walter' AND j.kind='checklist' AND sr.series_approved_at=z.approved_at AND ${scope}))
  AND j.human_review='not_recorded' AND j.output IS NULL AND j.output_sha256 IS NULL AND j.actual_model IS NULL
  AND c.authorized_at>0 AND j.finished_at>=c.authorized_at AND j.finished_at<=?
  AND c.expires_at<=? AND z.approved_at<=? AND z.expires_at>?
  AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u WHERE u.job_id=j.id)
  AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_usage u WHERE u.job_id=j.id)
- AND NOT EXISTS(SELECT 1 FROM hud_native_python_effective_attempts x WHERE x.id=n.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_native_python_requests n JOIN hud_native_python_effective_attempts x ON x.id=n.id WHERE n.job_id=j.id)
  AND NOT EXISTS(SELECT 1 FROM hud_hosted_uncertain_closures r WHERE r.job_id=j.id)`;
  const candidate=await db.prepare('SELECT j.id '+match+' ORDER BY j.finished_at LIMIT 1').bind(now,now,now,now).first();
  if(!candidate)return false;
