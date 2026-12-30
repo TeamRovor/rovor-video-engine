@@ -495,7 +495,7 @@
       if((!name.includes(' ')||['google gemini','open router','cloudflare workers ai','cloudflare ai','samba nova','hugging face','bazaar link'].includes(name))&&
        exactRoute(id)&&(PROVIDERS.some(([p])=>p===id.split('/')[0])||id.split('/')[0]==='bazaarlink'))return {kind:'model-choice',model:id};
     }
-    const wf=/^(stop|start|resume) (?:the |my |our )?(?:rovor )?workforce(?: (continuously|until stop))?(?: now| please)?$/.exec(q);
+    const wf=/^(stop|start|resume) (?:the |my |our )?(?:rovor )?workforce(?: (24\/7|continuously|until stop))?(?: now| please)?$/.exec(q);
     if(wf&&!(wf[1]==='stop'&&wf[2]))return {kind:'workforce',action:wf[1]==='stop'?'stop':'start',...(wf[2]?{continuous:true}:{})};
     const p=/^(pause|resume|stop using) (?:the |my |our )?(google gemini|gemini|groq|openrouter|open router|cloudflare(?: workers ai| ai)?|nvidia|mistral|cohere|sambanova|samba nova|hugging face|huggingface|bazaarlink|bazaar link)(?: provider)?(?: for (?:hosted |future )?(?:jobs|workforce|chat))?(?: now| please)?$/.exec(q);
     if(!p)return null;
