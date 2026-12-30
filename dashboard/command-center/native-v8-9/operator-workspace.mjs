@@ -609,7 +609,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  actionPanel.append(head,evidence);attention.append(actionPanel);
  const homeControls=addWorkforceControls();homeControls.classList.add('rw-home-controls');homeControls.setAttribute('role','group');homeControls.setAttribute('aria-label','Workforce controls');overview.append(homeControls,command,attention);
  const readout=make(doc,'section','rw-readout');readout.setAttribute('aria-label','At a glance');
- const readContact=metric(doc,'Cloud worker'),readAI=metric(doc,'Selectable models'),readSuccess=metric(doc,'Hosted employee outputs');
+ const readContact=metric(doc,'Cloud worker'),readAI=metric(doc,'Ask ROVOR chat models'),readSuccess=metric(doc,'Hosted employee outputs');
  const readContactSub=make(doc,'small','rw-readout-note','Checking…'),readAISub=make(doc,'small','rw-readout-note','Checking…'),readSuccessSub=make(doc,'small','rw-readout-note','Checking…');
  readContact.root.append(readContactSub);readAI.root.append(readAISub);readSuccess.root.append(readSuccessSub);
  let homeRouteLastDemandAt=null;
@@ -713,7 +713,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   admissionCtl?.abort();admissionCtl=null;win.clearTimeout(admissionTimer);admissionTimer=null;admissionRows.replaceChildren();admissionSummary.textContent='Provider availability';admissionMeta.textContent='';admissionView=null;providerPauseArmed=null;providerPauseStatus.hidden=true;
  }
  const providerNames=providerLabels;
- const fleetTotals=make(doc,'div','rw-fleet'),fleetStats=['Enabled','Selectable now','With limits','Employee outputs · 30d'].map(label=>metric(doc,label));
+ const fleetTotals=make(doc,'div','rw-fleet'),fleetStats=['Enabled','Selectable providers','With limits','Employee outputs · 30d'].map(label=>metric(doc,label));
  fleetTotals.append(...fleetStats.map(s=>s.root));connectionHub.insertBefore(fleetTotals,connectionMeta);
  admissionDetails.open=true;
  const fleetFilters=make(doc,'div','rw-filters');
@@ -730,8 +730,8 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   [cards.enabled,cards.selectable,cards.measured,cards.outputs].forEach((n,i)=>fleetStats[i].value.textContent=n==null?'—':String(n));
   filterButtons.forEach((b,i)=>b.setAttribute('aria-pressed',String(choices[i]===fleetFilter)));
   const focused=doc.activeElement?.dataset?.providerPause;
-  const expanded=new Set([...admissionRows.querySelectorAll(".rw-employee-model-usage[open]")].map(x=>x.dataset.provider));admissionView=model;admissionRows.replaceChildren();admissionSummary.textContent=!model?'Provider availability · not verified':!model.stopOpen?'Provider availability · paused':model.catalogAt===null?'Provider availability · live check pending':'Provider availability · '+model.rows.filter(r=>r.state==='selectable').length+' selectable now';
-  admissionMeta.textContent=model?'Routes checked '+time(model.observedAt)+' · Only verified free models can run.':lastAdmissionView?'Current route check unavailable · last checked '+time(lastAdmissionView.observedAt)+' · '+(lastAdmissionView.catalogAt===null?'readiness was unknown':lastAdmissionView.rows.filter(r=>r.state==='selectable').length+' providers were selectable')+' · historical only; refresh to use controls.':'Route status unavailable. Saved connections are shown separately.';
+  const expanded=new Set([...admissionRows.querySelectorAll(".rw-employee-model-usage[open]")].map(x=>x.dataset.provider));admissionView=model;admissionRows.replaceChildren();admissionSummary.textContent=!model?'Provider availability · not verified':!model.stopOpen?'Provider availability · paused':model.catalogAt===null?'Provider availability · live check pending':'Provider availability · '+cards.selectable+' selectable now · '+(cards.selectableModels===null?'workforce model count unknown':cards.selectableModels+' free workforce model'+(cards.selectableModels===1?'':'s'));
+  admissionMeta.textContent=model?'Routes checked '+time(model.observedAt)+' · Workforce models include public-task-only routes; Ask ROVOR chat availability is separate.':lastAdmissionView?'Current route check unavailable · last checked '+time(lastAdmissionView.observedAt)+' · '+(lastAdmissionView.catalogAt===null?'readiness was unknown':lastAdmissionView.rows.filter(r=>r.state==='selectable').length+' providers were selectable')+' · historical only; refresh to use controls.':'Route status unavailable. Saved connections are shown separately.';
   const labels={unknown:'Route check unavailable',stopped:'Paused by STOP',owner_paused:'Paused by you',no_current_free_policy:'No current verified $0 route',cooldown:'Temporarily on cooldown',
    selectable:'Selectable hosted route',awaiting_live_check:'Waiting for a fresh gateway check',not_advertised:'Approved route not currently advertised'};
   for(const r of cards.rows){
