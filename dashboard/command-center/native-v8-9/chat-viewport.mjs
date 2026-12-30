@@ -31,8 +31,37 @@ export function installChatViewport(host,panel,win=host.ownerDocument.defaultVie
  if(!root||!input||!log||!footer)return ()=>{};
  const query=win.matchMedia(mobileQuery),viewport=win.visualViewport;
  let frame=null,active=false,lastHeight=0,lastWidth=0,lastTop=null,fieldWidth=0,closedHeight=0,keyboard=false,parentKeyboard=null,pinned=true,lastComposerHeight=44,overflowing=false,lastValue=null;
+ let tracking=false,logHeight=0,logTop=0,lastWelcome=false,lastFocused=false,lastKeyboard=false;
  const nearBottom=()=>log.scrollHeight-log.clientHeight-log.scrollTop<=48;
- function keepPosition(){pinned=nearBottom();}
+ function rememberLog(){logHeight=log.clientHeight;logTop=log.scrollTop;}
+ function syncReading(){
+  if(!tracking){tracking=true;pinned=nearBottom();rememberLog();return;}
+  const clampedTop=Math.min(logTop,Math.max(0,log.scrollHeight-log.clientHeight));
+  // Browser clamping when a keyboard closes or composer shrinks is not
+  // deliberate scrolling. A changed position beyond that clamp is.
+  if(Math.abs(log.scrollTop-clampedTop)>1)pinned=nearBottom();
+ }
+ function keepPosition(){
+  if(!tracking)return;
+  const resized=log.clientHeight!==logHeight;
+  syncReading();
+  if(resized){schedule();return;}
+  pinned=nearBottom();rememberLog();
+ }
+ function settleReading(focused,keyboardOpen,mobile){
+  const welcome=Boolean(log.querySelector?.('.rvc-action-welcome'));
+  if(welcome){
+   // Reset the welcome only on entry or when mobile typing begins; allow
+   // the user to scroll its actions even while typing and resizing.
+   if((!lastWelcome||mobile&&(focused&&!lastFocused||keyboardOpen&&!lastKeyboard))&&log.scrollTop!==0)log.scrollTop=0;
+   pinned=nearBottom();
+  }else if(pinned){
+   if(log.scrollHeight-log.clientHeight-log.scrollTop>1)log.scrollTop=log.scrollHeight;
+  }else pinned=nearBottom();
+  lastWelcome=welcome;lastFocused=focused;lastKeyboard=keyboardOpen;
+  rememberLog();
+ }
+ function resetReading(){tracking=false;lastWelcome=false;lastFocused=false;lastKeyboard=false;}
  function fitComposer(height,changed){
   const width=input.clientWidth;
   if(!changed&&fieldWidth===width&&lastValue===input.value)return;
@@ -59,19 +88,20 @@ export function installChatViewport(host,panel,win=host.ownerDocument.defaultVie
  }
  function render(){
   frame=null;
-  const enabled=query.matches&&root.dataset.rwView==='ai'&&panel.dataset.workspace==='true'&&panel.dataset.open==='true';
+  const chatOpen=root.dataset.rwView==='ai'&&panel.dataset.open==='true';
+  const enabled=query.matches&&chatOpen&&panel.dataset.workspace==='true';
+  if(!chatOpen){clear();resetReading();return;}
+  const focused=doc.activeElement===input;
+  syncReading();
   if(!enabled){
    clear();
-   // Desktop still gets intrinsic text growth, without controlling its viewport.
-   if(root.dataset.rwView==='ai'&&panel.dataset.open==='true'){
-    fitComposer(win.innerHeight,lastHeight!==win.innerHeight);lastHeight=win.innerHeight;
-   }
+   // Desktop has the same reading-position guarantee during composer growth.
+   fitComposer(win.innerHeight,lastHeight!==win.innerHeight);lastHeight=win.innerHeight;
+   settleReading(focused,false,false);
    return;
   }
   const geometry=viewportGeometry(win,parentKeyboard!==null&&win.parent!==win);if(!geometry)return;
-  const focused=doc.activeElement===input;
-  const wasPinned=active?pinned:nearBottom();
-  if(!active){pinned=wasPinned;active=true;root.dataset.chatViewport='true';doc.documentElement.classList.add('rvc-viewport-active');}
+  if(!active){active=true;root.dataset.chatViewport='true';doc.documentElement.classList.add('rvc-viewport-active');}
   if(lastWidth!==win.innerWidth){lastWidth=win.innerWidth;closedHeight=Math.max(geometry.height,geometry.layoutHeight||0);keyboard=false;}
   // A physical iframe resize or interactive-widget resize can make
   // innerHeight equal the keyboard-reduced viewport. Retain a closed height.
@@ -85,16 +115,7 @@ export function installChatViewport(host,panel,win=host.ownerDocument.defaultVie
   if(lastTop!==geometry.top){lastTop=geometry.top;root.style.setProperty('--rw-chat-top',geometry.top+'px');}
   if(geometryChanged){lastHeight=geometry.height;root.style.setProperty('--rw-chat-height',geometry.height+'px');}
   fitComposer(geometry.height,geometryChanged);
-  // A welcome screen is not a transcript. Following its bottom on keyboard
-  // resize cuts off its heading/actions, especially inside the iOS iframe.
-  const welcome=log.querySelector?.('.rvc-action-welcome');
-  if(welcome&&(focused||geometryChanged)){
-   if(log.scrollTop!==0)log.scrollTop=0;
-   pinned=true;
-  }else if(wasPinned){
-   if(log.scrollHeight-log.clientHeight-log.scrollTop>1)log.scrollTop=log.scrollHeight;
-   pinned=true;
-  }
+  settleReading(focused,keyboard,true);
  }
  const schedule=()=>{if(frame===null)frame=win.requestAnimationFrame(render);};
  const receive=event=>{const value=trustedKeyboardMessage(event,win);if(value===null)return;parentKeyboard=value;schedule();};
@@ -111,7 +132,7 @@ export function installChatViewport(host,panel,win=host.ownerDocument.defaultVie
  observer.observe(root,{attributes:true,attributeFilter:['data-rw-view']});
  observer.observe(panel,{attributes:true,attributeFilter:['data-open','data-workspace']});
  const resize=win.ResizeObserver?new win.ResizeObserver(schedule):null;
- resize?.observe(footer);resize?.observe(input);
+ resize?.observe(footer);resize?.observe(input);resize?.observe(log);
  input.addEventListener('focus',schedule);input.addEventListener('blur',schedule);input.addEventListener('input',schedule);
  panel.addEventListener('rvc-composer-layout',schedule);log.addEventListener('scroll',keepPosition,{passive:true});
  win.addEventListener('pageshow',resume);doc.addEventListener('visibilitychange',resume);
@@ -120,7 +141,7 @@ export function installChatViewport(host,panel,win=host.ownerDocument.defaultVie
  // Parent may have resized before the HUD loaded. This carries no private/chat data.
  if(win.parent!==win)win.parent.postMessage({type:MESSAGE,request:true},PARENT);
  schedule();
- return ()=>{if(frame!==null)win.cancelAnimationFrame(frame);observer.disconnect();resize?.disconnect();clear();
+ return ()=>{if(frame!==null)win.cancelAnimationFrame(frame);observer.disconnect();resize?.disconnect();clear();resetReading();input.style.removeProperty('--rvc-composer-height');
   input.removeEventListener('focus',schedule);input.removeEventListener('blur',schedule);input.removeEventListener('input',schedule);
   panel.removeEventListener('rvc-composer-layout',schedule);log.removeEventListener('scroll',keepPosition);
   win.removeEventListener('pageshow',resume);doc.removeEventListener('visibilitychange',resume);
@@ -128,3 +149,4 @@ export function installChatViewport(host,panel,win=host.ownerDocument.defaultVie
   win.removeEventListener('message',receive);viewport?.removeEventListener('resize',schedule);viewport?.removeEventListener('scroll',schedule);
  };
 }
+
