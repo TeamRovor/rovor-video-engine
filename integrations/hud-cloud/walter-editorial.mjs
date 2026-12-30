@@ -3,7 +3,10 @@
 // Rotate independent, coprime design dimensions, not a dated copy of a job.
 import {nativePythonPrompt} from './native-python-tools.mjs';
 const DAY=86400000, PREFIX='service-catalog-post-', JOB='gc-native-python-5a91d12f33ab74c5e6099fac';
-export const editorialHorizon=7;
+// Prepare a full rolling month of private campaign assets. This is a
+// planning lead time, not an inference or lifetime task cap; each day adds
+// one new exact identity, and prior seven-day admissions remain valid.
+export const editorialHorizon=30;
 const topics=[
  'Recognizable branding at thumbnail size','A local ad and its matching landing page',
  'One clear next step after an inquiry','A website migration without lost inquiries',

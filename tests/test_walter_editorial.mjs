@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
-import {editorialWindow,editorialItem,editorialAdmissionSql} from '../integrations/hud-cloud/walter-editorial.mjs';
+import {editorialWindow,editorialItem,editorialAdmissionSql,editorialHorizon} from '../integrations/hud-cloud/walter-editorial.mjs';
 import {nextCatalogAssignment,serviceCatalogFollowthroughQueueGuard as guard} from '../integrations/hud-cloud/service-catalog-followthrough.mjs';
 import {catalogAssignments,isServiceCatalogFollowthrough} from '../integrations/hud-cloud/service-catalog-followthrough-policy.mjs';
 import {isStaticNativePythonJob,parseNativePythonPrompt} from '../integrations/hud-cloud/native-python-tools.mjs';
@@ -13,7 +13,7 @@ test('an exhausted catalog renews across year boundaries without requeuing a sin
  const save=item=>db.prepare('INSERT INTO hud_cloud_workforce_jobs VALUES(?,?,?)').run(item.id,item.task,item.title);
  for(const item of catalogAssignments)save(item);
  const week=editorialWindow(now);
- assert.equal(week.length,7);
+ assert.equal(week.length,30);
  save(week[2]);
  for(const item of week.filter((_,i)=>i!==2)){assert.deepEqual(await next(now),item);save(item);}
  assert.equal(await next(now),null);
@@ -38,8 +38,9 @@ test('dispatch binds intended window, immutable identity, art direction and exac
   assert.ok(!prompts.has(item.prompt));prompts.add(item.prompt);
  }
  const item=editorialWindow(now)[0];
- assert.ok(ok(item,now-6*DAY));
- assert.ok(!ok(item,now-7*DAY));
+ assert.ok(ok(item,now-6*DAY),'previously admitted seven-day packet remains valid');
+ assert.ok(ok(item,now-(editorialHorizon-1)*DAY));
+ assert.ok(!ok(item,now-editorialHorizon*DAY));
  assert.ok(!ok(item,now+DAY));
  for(const field of ['id','task','title','prompt'])assert.ok(!ok({...item,[field]:item[field]+'x'},now));
  assert.equal(editorialItem('service-catalog-post-2027-02-29'),null);
@@ -47,4 +48,27 @@ test('dispatch binds intended window, immutable identity, art direction and exac
  const args=['a8c81b20-2dd6-4cf6-a839-881339d22901',1,{approved_at:1}];
  guard(candidate,...args);
  assert.throws(()=>guard({...candidate,artifact_type:'html'},...args));
+});
+
+test('the existing exhausted seven-day production backlog opens 23 new distinct campaign issues',async()=>{
+ const db=new DatabaseSync(':memory:');
+ db.exec('CREATE TABLE hud_cloud_workforce_jobs(id PRIMARY KEY,task_id UNIQUE,title);CREATE TABLE hud_project_assignment_links(job_id,project_id)');
+ const at=Date.UTC(2026,11,30,2,33);
+ const next=()=>nextCatalogAssignment({prepare:sql=>({bind:(...args)=>({all:()=>({results:db.prepare(sql).all(...args)})})})},at);
+ const save=item=>db.prepare('INSERT INTO hud_cloud_workforce_jobs VALUES(?,?,?)').run(item.id,item.task,item.title);
+ for(const item of catalogAssignments)save(item);
+ for(let day=1;day<=7;day++){
+  const date=new Date(at+day*DAY).toISOString().slice(0,10);
+  save(editorialItem('service-catalog-post-'+date));
+ }
+ const ids=new Set(),prompts=new Set();
+ for(let i=0;i<23;i++){
+  const item=await next();
+  assert.ok(item,'additional campaign opportunity exists');
+  assert.ok(!ids.has(item.id)&&!prompts.has(item.prompt));
+  if(i===0)assert.equal(item.task,'service-catalog-post-2027-01-07');
+  ids.add(item.id);prompts.add(item.prompt);save(item);
+ }
+ assert.equal(await next(),null,'no duplicate or out-of-window jobs');
+ db.close();
 });
