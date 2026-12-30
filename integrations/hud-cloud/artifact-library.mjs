@@ -109,10 +109,10 @@ export async function listArtifacts(db,params,now=Date.now()){
    UNION ALL SELECT g.id,'${GRAPHICS_TITLE}','ROVOR Creative Studio',g.finished_at,g.sha256,'not_recorded',g.bytes,'media_mp4',NULL
    FROM hud_project_graphics_media g WHERE g.state='complete' AND g.finished_at>0 AND g.finished_at<=? AND g.bytes BETWEEN 4096 AND ${MEDIA_MAX_BYTES}
     AND length(g.sha256)=64 AND g.sha256 NOT GLOB '*[^0-9a-f]*')
-   SELECT * FROM originals WHERE (?='' OR instr(lower(title),lower(?))>0 OR instr(lower(employee),lower(?))>0 OR instr(id,lower(?))>0)
+   SELECT * FROM originals WHERE (?='' OR instr(lower(title),lower(?))>0 OR instr(lower(employee),lower(?))>0 OR instr(id,lower(?))>0 OR (lower(?)='motion clip' AND artifact_type='media_mp4'))
    AND (? IS NULL OR ?='all' OR (artifact_type IS NOT NULL AND COALESCE(review_state,'accepted')='accepted') OR human_review='passed' OR review_state='accepted' OR id||':'||output_sha256=?)
    AND (? IS NULL OR finished_at<? OR (finished_at=? AND id<?))
-   ORDER BY finished_at DESC,id DESC LIMIT ?`).bind(JSON.stringify(legacyAccepted),now,now,now,now,now,now,now,now,now,now,now,q,q,q,q,view,view,readyPortfolio?.job_id+':'+readyPortfolio?.sha256,at===null?null:+at,+at,+at,id,ARTIFACT_PAGE_SIZE+1).all()).results;
+   ORDER BY finished_at DESC,id DESC LIMIT ?`).bind(JSON.stringify(legacyAccepted),now,now,now,now,now,now,now,now,now,now,now,q,q,q,q,q,view,view,readyPortfolio?.job_id+':'+readyPortfolio?.sha256,at===null?null:+at,+at,+at,id,ARTIFACT_PAGE_SIZE+1).all()).results;
   if(!Array.isArray(rows)||rows.length>ARTIFACT_PAGE_SIZE+1||rows.some(r=>typeof r.id!=='string'||!ID.test(r.id)||typeof r.output_sha256!=='string'||!HASH.test(r.output_sha256)||
    typeof r.title!=='string'||!r.title.trim()||r.title.length>180||typeof r.employee!=='string'||!r.employee.trim()||r.employee.length>50||
    !Number.isSafeInteger(r.finished_at)||r.finished_at<=0||r.finished_at>now||!Number.isSafeInteger(r.bytes)||r.bytes<1||r.bytes>(r.artifact_type==='blender_archive'?2097152:r.artifact_type==='terminal_archive'?131072:r.artifact_type==='portfolio_html'?MOTION_EDITION_LIMIT:r.artifact_type==='audio_wav'?ORIGINAL_AUDIO_BYTES:r.artifact_type==='voice_wav'?576044:r.artifact_type==='media_mp4'?MEDIA_MAX_BYTES:120000)||

@@ -50,5 +50,15 @@ test('next graphics recipe is gated on the real saved FFmpeg source and saves a 
  assert.equal(await nativeGraphicsDemand(f.env,NOW+7),false);
  const thumb=await nativeMediaFile(f.env.DB,claim.job_id,H(data),true,null,true);assert.equal(thumb.headers.get('Content-Type'),'image/png');assert.deepEqual(Buffer.from(await thumb.arrayBuffer()),poster);
  const index=await listArtifacts(f.env.DB,new URLSearchParams({q:'studio motion ident',view:'ready'}),NOW+7);assert.equal(index.status,200);assert.equal(index.body.items[0].title,GRAPHICS_TITLE);assert.ok(artifactPage(index.body,'studio motion ident',NOW+7,'ready').files[0].media);
+ // Files → Videos and Ask "show my saved videos" use this exact shared
+ // gallery search; neither verified MP4 happens to contain "motion clip".
+ const gallery=await listArtifacts(f.env.DB,new URLSearchParams({q:'motion clip',view:'ready'}),NOW+7);
+ assert.equal(gallery.status,200);
+ const cards=artifactPage(gallery.body,'motion clip',NOW+7,'ready').files;
+ assert.deepEqual(cards.map(x=>x.id),[claim.job_id,ID]);
+ assert.ok(cards.every(x=>x.media&&x.previewHref.startsWith('/api/hud/tools/media-preview/')));
+ const unrelated=await listArtifacts(f.env.DB,new URLSearchParams({q:'unrelated clip',view:'ready'}),NOW+7);
+ assert.equal(unrelated.body.items.length,0);
+
  f.db.close();
 });
