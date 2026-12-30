@@ -9727,6 +9727,27 @@
       "next_update": "After focused viewport checks and reviewed private release.",
       "next_action": "Preserve the reader's scroll across viewport/composer changes, keep a pinned transcript at latest and prevent repeated welcome resets. Independent of the active visual CSS and draft-store lanes.",
       "acceptance": "Phone and desktop composer reflow keeps a latest-following user at the latest message, preserves an older reading position, and avoids jumping the welcome content back to the top for each keystroke; no auth, STOP, model or duplicate composer changes."
+    },
+    {
+      "id": "ask-rovor-tagteam-media-workload-latency-20261230",
+      "title": "Tag-team Ask ROVOR: accessible media delivery, workload display and context latency",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / ChatGPT coordinated design, interaction and efficiency team 2026-12-30",
+      "branch": "fix/ask-rovor-tagteam-20261230",
+      "scopes": [
+        "dashboard/command-center/native-v8-9/workload-popup.css",
+        "dashboard/command-center/native-v8-9/index.html",
+        "dashboard/command-center/native-v8-9/studio-image.mjs",
+        "tests/test_ask_rovor_media_cards.mjs",
+        "integrations/hud-cloud/hosted-chat-public-reference.mjs",
+        "tests/test_ask_rovor_reference_latency.mjs"
+      ],
+      "depends_on": [],
+      "next_action": "Independently optimize the loaded workload popup visual hierarchy and touch/focus experience, make existing inline media deliverables easier to preview and share, and parallelize exact independent context reads. Preserve all active Ask chat/composer/viewport, relay, auth, routing, and STOP claims.",
+      "acceptance": "Canonical workload popup inline/source CSS parity with readable mobile layout; actual media cards expose accessible preview and clear file actions with fallback; deterministic fixture proves independent reference lookups overlap without widening private/public scope. Focused checks and a single reversible PR; deploy only existing protected release path.",
+      "updated_at": "2026-12-30T07:20:51.017Z",
+      "next_update": "When all three independent patches have been reviewed; publish exact checks and PR/release evidence."
     }
   ]
 }
