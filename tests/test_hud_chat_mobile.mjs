@@ -1174,6 +1174,15 @@ test('consecutive natural repair follow-ups retain the last substantive instruct
  assert.equal(privateReadTools.sourceStatusReceipt({...base,deployment_verified:true,release_state:'merged'},id).live,true);
  assert.equal(privateReadTools.sourceStatusReceipt({...base,request_id:'f'.repeat(64)},id),null);
  assert.equal(privateReadTools.sourceStatusReceipt({...base,job_id:'other'},id),null);
+ const specialist={...base,employee:'Jane',job_state:'running'};
+ assert.equal(privateReadTools.sourceStatusReceipt(specialist,id).text,'Jane is editing the pinned source');
+ assert.equal(privateReadTools.sourceStatusReceipt({...specialist,employee:'Walter'},id),null);
+ assert.equal(privateReadTools.sourceStatusReceipt({...specialist,github_written:true},id),null);
+ const written={...specialist,github_written:true,worktree_state:'complete',draft_exists:true,patch_state:'opened',pr_number:899};
+ assert.equal(privateReadTools.sourceStatusReceipt(written,id).pr,899);
+ assert.equal(privateReadTools.sourceStatusReceipt(written,id).live,false);
+ assert.equal(privateReadTools.sourceStatusReceipt({...written,release_state:'merged',deployment_verified:true,deployment_target:'public_website'},id).text,'Website change deployed · production verified');
+
 });
 test('lazy source receipt read checks all exact IDs in parallel without mutation or partial success',async()=>{
  const ids=['a'.repeat(64),'b'.repeat(64)],calls=[];
@@ -1323,9 +1332,17 @@ test('lost work acknowledgement normalization uses the same validated receipt sh
  assert.equal(workSubmissionReceipt(patch,true).source_request,id);
  const group={source:'private_hud_source_batch',receipts:[patch,{...patch,request_id:'c'.repeat(64)}]};
  assert.deepEqual(workSubmissionReceipt(group,true).source_requests,[id,'c'.repeat(64)]);
+ assert.equal(workSubmissionReceipt(group,true).content,'Saved 2 HUD changes for Mike.');
+ assert.equal(workSubmissionReceipt({...group,receipts:[patch,{...patch,employee:'Jane',request_id:'c'.repeat(64)}]},true).content,'Saved 2 HUD changes for the workforce.');
  assert.equal(workSubmissionReceipt({...group,receipts:[patch,patch]},true),null);
  assert.equal(workSubmissionReceipt({...patch,github_written:true},true),null);
  assert.equal(workSubmissionReceipt({...patch,state:'queued',job_id:job},true),null);
+ const specialist={...patch,employee:'Saul',state:'queued',job_id:'gc-patch-src-'+'b'.repeat(40)};
+ assert.match(workSubmissionReceipt(specialist,true).content,/Assigned to Saul/);
+ assert.equal(workSubmissionReceipt({...specialist,employee:'Walter'},true),null);
+ assert.equal(workSubmissionReceipt({...specialist,github_written:true},true),null);
+ assert.equal(workSubmissionReceipt({...specialist,github_written:true,worktree_state:'complete',patch_state:'opened',draft_exists:true,pr_number:42},true).work_id,specialist.job_id);
+
 });
 
 test('Smart favors fast verified routes for ordinary conversation and bounded one-sentence outputs',()=>{
