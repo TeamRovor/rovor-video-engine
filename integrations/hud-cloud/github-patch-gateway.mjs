@@ -1490,7 +1490,12 @@ const STANDING_PRODUCT_RULES=Object.freeze([
   objective:'Make the saved video Play button visible in compact Files mode. Change only .rv-library-compact .rv-video-actions .rw-video-play{display:none} to display:inline-flex. Preserve the existing playback controls and downloadable original.'},
  {id:'standing-product-attachment-touch-target-v1',path:'dashboard/command-center/native-v8-9/ask-interactions.css',
   find:'body.rw-active #rvc .ask-image-preview .ask-image-consent{grid-column:1/-1;grid-row:2;display:flex;align-items:center;gap:8px;min-height:32px}',
-  objective:'Improve the photo attachment confirmation touch target for iPhone. Change only the existing label min-height from 32px to 44px. Keep the checkbox, explicit confirmation, text, and image privacy behavior unchanged.'}
+  objective:'Improve the photo attachment confirmation touch target for iPhone. Change only the existing label min-height from 32px to 44px. Keep the checkbox, explicit confirmation, text, and image privacy behavior unchanged.'},
+ // Actual ffprobe WebM reproduction: stream metadata omits nb_frames,
+ // while 2-second source files decode successfully. Do not invent a count.
+ {id:'standing-product-webm-qa-frame-metadata-v1',path:'tools/video_version_delta_qa.py',
+  find:"\"average_fps\":vs['avg_frame_rate'],\"frames\":int(vs['nb_frames'])",
+  objective:"Keep quality assurance working for WebM files with unknown frame counts. Replace only int(vs['nb_frames']) with (int(vs['nb_frames']) if str(vs.get('nb_frames','')).isdigit() else None). Preserve exact known counts, original files, duration and decoded comparison."}
 ]);
 export function standingProductFinding(rule,source){
  if(typeof source!=='string'||source.split(rule.find).length!==2)return null;
@@ -1501,7 +1506,10 @@ export async function maintainRepositoryStandingProduct(env,now=Date.now(),send=
  if(!repositoryWideEnabled(env)||!ready(env)||!await gate(env.DB))return null;
  const db=env.DB,series=await db.prepare('SELECT active,source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1').first();
  if(!validDirectRequestSeries(series,now))return null;
- if(await db.prepare("SELECT id FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain') LIMIT 1").first())return null;
+ // A real next improvement may wait behind current useful work. The
+ // existing request and source gates still permit one waiting request and
+ // serialize repository changes; do not idle discovery behind other roles.
+ if(await db.prepare("SELECT id FROM hud_cloud_workforce_jobs WHERE state='uncertain' LIMIT 1").first())return null;
  if(await db.prepare(`SELECT a.id FROM hud_direct_source_requests a LEFT JOIN hud_cloud_workforce_jobs ON hud_cloud_workforce_jobs.id=a.job_id WHERE a.expires_at>? AND (a.state='waiting' OR (a.state='queued' AND hud_cloud_workforce_jobs.state='needs_review' AND hud_cloud_workforce_jobs.human_review='not_recorded' AND NOT ${patchResolvedSql})) LIMIT 1`).bind(now).first())return null;
  let snapshot=null;
  for(const rule of STANDING_PRODUCT_RULES){

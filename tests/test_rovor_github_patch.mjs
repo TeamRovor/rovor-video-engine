@@ -2716,6 +2716,21 @@ test('standing product discovery advances to the next real mobile attachment def
  assert.equal(db.prepare("SELECT count(*) n FROM hud_direct_source_requests WHERE target='repository_source_v1'").get().n,1);
 });
 
+test('standing discovery gives Hank the reproduced WebM metadata problem while another role is working',async()=>{
+ const {maintainRepositoryStandingProduct}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='running' WHERE id=?").run(s.body.job_id);
+ const path='tools/video_version_delta_qa.py',rule="            \"average_fps\":vs['avg_frame_rate'],\"frames\":int(vs['nb_frames']),";
+ const upstream0=upstream(s,calls,{source:'# public frame comparison\n'+rule+'\n',sourcePath:path});const send=(url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):upstream0(url,init);
+ const created=await maintainRepositoryStandingProduct(s.env,NOW,send);assert.equal(created.status,202,JSON.stringify(created.body));assert.equal(created.body.employee,'Hank');
+ const job=db.prepare('SELECT state,employee,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(created.body.job_id);assert.equal(job.state,'queued');assert.equal(job.employee,'Hank');assert.match(job.prompt,/unknown frame counts/);
+ assert.equal(db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(s.body.job_id).state,'running');
+ assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,send),null);
+ assert.equal(db.prepare("SELECT count(*) n FROM hud_direct_source_requests WHERE target='repository_source_v1'").get().n,1);
+});
+
 test('expired automatic public source timeout is quarantined without replay or STOP changes, with immutable unknown outcome',async()=>{
  const {quarantineExpiredPublicSource}=await import('../integrations/hud-cloud/supervisor.mjs');
  const s=setup(),db=s.sqlite;enable(s);const id='gc-patch-src-'+'8'.repeat(40),grant=NOW-1000,expired=NOW+30;
