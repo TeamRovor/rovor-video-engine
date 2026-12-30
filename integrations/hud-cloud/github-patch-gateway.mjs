@@ -431,7 +431,7 @@ export async function githubPatchStatus(env){
    native_writer_budget:await nativeWriterBudget(env.DB,Date.now()).catch(()=>null),
    native_code_agent:await nativeCodeAgentStatus(env.DB,Date.now()).catch(()=>null),
    functional_writer_window:await functionalWriterWindow(env.DB,Date.now()).catch(()=>null),
-   standing_product_discovery:standingProductObservation,
+   standing_product_discovery:standingProductObservations.get(env.DB)??null,
    native_releases:(await env.DB.prepare('SELECT job_id,pr_number,state,merge_sha,finished_at,deployed_at,deployment_run_id,error_code FROM hud_github_native_releases ORDER BY started_at DESC LIMIT 12').all()).results||[],native_release_observation:await env.DB.prepare("SELECT observed_at,state FROM hud_autonomous_lane_observations WHERE lane='native_release'").first(),
    functional_outcomes:(await env.DB.prepare(`SELECT j.title,j.state AS source_state,p.state AS draft_state,p.error_code,p.pr_number,p.started_at,
     r.reason AS source_rejection,CASE WHEN r.corrective_job_id IS NOT NULL THEN 1 ELSE 0 END AS correction_queued
@@ -1506,13 +1506,14 @@ export function standingProductFinding(rule,source){
 // A process-local, fixed-code observation describes the actual last scan,
 // not a guessed completion. The VPS owns one process; a restart honestly
 // returns null until the next scheduler scan. No prompts or GitHub errors.
-let standingProductObservation=null;
-function standingProductState(now,state){
- if(!standingProductObservation||standingProductObservation.observed_at<=now)
-  standingProductObservation={observed_at:now,state};
+const standingProductObservations=new WeakMap();
+function standingProductState(db,now,state){
+ if(!db||typeof db!=='object')return;
+ const previous=standingProductObservations.get(db);
+ if(!previous||previous.observed_at<=now)standingProductObservations.set(db,{observed_at:now,state});
 }
 export async function maintainRepositoryStandingProduct(env,now=Date.now(),send=fetch){
- const observe=state=>standingProductState(now,state);
+ const observe=state=>standingProductState(env?.DB,now,state);
  try{
   if(!repositoryWideEnabled(env)||!ready(env)||!await gate(env.DB)){observe('disabled_or_stopped');return null;}
   const db=env.DB,series=await db.prepare('SELECT active,source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1').first();
