@@ -546,3 +546,38 @@ test('explicit public user reference edits reserve extra free budget, send exact
  assert.equal(w.sqlite.prepare('SELECT content FROM hud_artwork_manual_references').get().content,null,'STOP purges waiting reference pixels');
  assert.equal(w.calls.length,0);
 });
+
+test('VPS uses the existing exact Cloudflare AI binding through signed one-use artwork reservations',async()=>{
+ const {createVpsArtworkBridge,edgeArtwork,admitArtworkBridge,ART_RUN,ART_ADMIT,ART_READY}=await import('../integrations/hud-cloud/vps-runtime/artwork-bridge.mjs');
+ const {createEdgeVerifier}=await import('../integrations/hud-cloud/vps-runtime/edge-envelope.mjs');
+ const s=setup(),secret='bridge-test-only-'.repeat(5),origin='https://rovor-hud-telemetry.rovordigital.workers.dev';
+ const edge={ROVOR_VPS_HUD_EDGE_SECRET:secret,ROVOR_ARTWORK_ACCOUNT_SHA256:account,AI:s.env.AI};
+ let now=NOW,wire=null;const verify=createEdgeVerifier(secret,{clock:()=>now});
+ const send=async(url,opts)=>{
+  const request=new Request(url,opts);
+  if(new URL(url).hostname==='omni.rovordigital.com'){
+   const original=await verify(request);assert(original);assert.equal(new URL(original.url).pathname,ART_ADMIT);
+   return admitArtworkBridge(s.env,original,now);
+  }
+  if(new URL(url).pathname===ART_RUN)wire=request.clone();
+  return edgeArtwork(request,edge,send,()=>now);
+ };
+ const bridge=createVpsArtworkBridge({account,secret,send,clock:()=>now});
+ s.env.AI=bridge;s.env.ROVOR_VPS_ARTWORK_BRIDGE=true;
+ assert.equal(await artworkReadiness(s.env,now),'disabled_or_binding_missing');
+ assert.equal((await edgeArtwork(new Request(origin+ART_READY+'?account='+account),edge,send,()=>now)).status,403);
+ assert.equal((await edgeArtwork(new Request(origin+ART_ADMIT,{method:'POST',body:'{}'}),edge,send,()=>now)).status,404);
+ assert.equal(await bridge.refresh(),true);assert.equal(s.calls.length,0,'readiness is not inference');
+ const id='31111111-1111-4111-8111-111111111111';
+ const result=await queueManualArtwork(s.env,{id,prompt:'Original ROVOR Instagram poster',aspect:'square',confirm_public_prompt:'cloudflare_free_brand_artwork_v1'},now,()=>now);
+ assert.equal(result.status,200);assert.equal(result.body.state,'saved',JSON.stringify(result.body));
+ assert.deepEqual(s.calls,[ART_GENERATOR]);
+ assert.equal(s.sqlite.prepare('SELECT COUNT(*) n FROM hud_artwork_bridge_dispatches').get().n,1);
+ assert.equal((await edgeArtwork(wire.clone(),edge,send,()=>now)).status,409,'replay cannot dispatch twice');
+ assert.deepEqual(s.calls,[ART_GENERATOR]);
+ now+=1000;const reviewed=await s.run(now,()=>now);assert.equal(reviewed.state,'shortlisted');
+ assert.deepEqual(s.calls,[ART_GENERATOR,ART_REVIEWER]);assert.equal(s.sqlite.prepare('SELECT COUNT(*) n FROM hud_artwork_bridge_dispatches').get().n,2);
+ s.sqlite.exec('UPDATE hud_cloud_workforce_control SET enabled=0');
+ const stopped=await queueManualArtwork(s.env,{id:'41111111-1111-4111-8111-111111111111',prompt:'Another original poster',aspect:'square',confirm_public_prompt:'cloudflare_free_brand_artwork_v1'},now,()=>now);
+ assert.equal(stopped.status,409);assert.equal(s.calls.length,2);
+});

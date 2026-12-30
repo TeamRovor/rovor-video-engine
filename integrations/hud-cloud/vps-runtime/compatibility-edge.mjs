@@ -1,6 +1,7 @@
 // Compatibility entrypoint only. The original application and database are
 // local to the existing VPS. This Worker has no D1 binding or scheduler.
 import {signEdgeRequest} from './edge-envelope.mjs';
+import {edgeArtwork,ART_RUN,ART_READY,ART_ADMIT} from './artwork-bridge.mjs';
 const target='https://omni.rovordigital.com/__rovor-hud-edge-v1';
 export async function forward(request,env,send=fetch){
  try{
@@ -17,4 +18,4 @@ export async function forward(request,env,send=fetch){
   return new Response(upstream.body,{status:upstream.status,statusText:upstream.statusText,headers:out});
  }catch{return new Response('Private workspace temporarily unavailable',{status:503,headers:{'Cache-Control':'no-store'}});}
 }
-export default {fetch(request,env){return forward(request,env);}};
+export default {fetch(request,env){const path=new URL(request.url).pathname;return [ART_RUN,ART_READY,ART_ADMIT].includes(path)?edgeArtwork(request,env):forward(request,env);}};

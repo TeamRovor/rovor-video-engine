@@ -1,0 +1,63 @@
+name: Restore the existing VPS artwork binding
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  edge-artwork:
+    if: github.repository == 'TeamRovor/rovor-video-engine' && github.ref == 'refs/heads/main' && vars.ROVOR_HUD_VPS_AUTHORITY == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    environment: rovor-hud-production
+    concurrency:
+      group: rovor-hud-private-deployment
+      cancel-in-progress: false
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      ROVOR_VPS_HUD_EDGE_SECRET: ${{ secrets.ROVOR_VPS_HUD_EDGE_SECRET }}
+      HUD_READER_TOKEN: ${{ secrets.ROVOR_HUD_READER_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify the existing authorized VPS origin without inference
+        run: |
+          node --input-type=module - <<'JS'
+          import {forward} from './integrations/hud-cloud/vps-runtime/compatibility-edge.mjs';
+          const url='https://rovor-hud-telemetry.rovordigital.workers.dev/api/hud/workforce/status';
+          const r=await forward(new Request(url,{headers:{Accept:'application/json',Cookie:'rovor_hud_reader='+process.env.HUD_READER_TOKEN}}),process.env);
+          if(r.status!==200||typeof (await r.json()).enabled!=='boolean')throw Error('private_vps_status_unavailable');
+          JS
+      - name: Install pinned Cloudflare deployment CLI
+        run: npm install --global wrangler@4.177.0
+      - name: Update only the existing compatibility Worker with its former AI binding
+        shell: bash
+        run: |
+          set -eu
+          umask 077
+          payload="$(mktemp "$RUNNER_TEMP/rovor-edge-secrets.XXXXXX")"
+          trap 'rm -f "$payload" rovor-vps-edge-artwork.github.jsonc' EXIT
+          node --input-type=module -e 'import {createHash} from "node:crypto";const v=process.env.ROVOR_VPS_HUD_EDGE_SECRET,a=process.env.CLOUDFLARE_ACCOUNT_ID;if(typeof v!=="string"||v.length<43||!/^[a-f0-9]{32}$/i.test(a||""))process.exit(1);process.stdout.write(JSON.stringify({ROVOR_VPS_HUD_EDGE_SECRET:v,ROVOR_ARTWORK_ACCOUNT_SHA256:createHash("sha256").update("rovor-cf-account-v1:"+a.toLowerCase()).digest("hex")}));' > "$payload"
+          cat > rovor-vps-edge-artwork.github.jsonc <<'JSON'
+          {"name":"rovor-hud-telemetry","main":"integrations/hud-cloud/vps-runtime/compatibility-edge.mjs","compatibility_date":"2026-12-27","workers_dev":true,"triggers":{"crons":[]},"ai":{"binding":"AI"}}
+          JSON
+          wrangler deploy --config rovor-vps-edge-artwork.github.jsonc --secrets-file "$payload"
+      - name: Verify signed binding readiness and anonymous denial, no inference
+        run: |
+          node --input-type=module - <<'JS'
+          import {createHash} from 'node:crypto';
+          import {signEdgeRequest} from './integrations/hud-cloud/vps-runtime/edge-envelope.mjs';
+          const origin='https://rovor-hud-telemetry.rovordigital.workers.dev',account=createHash('sha256').update('rovor-cf-account-v1:'+process.env.CLOUDFLARE_ACCOUNT_ID.toLowerCase()).digest('hex');
+          const url=origin+'/__rovor-artwork-ready-v1?account='+account;
+          const e=await signEdgeRequest(new Request(url,{headers:{Accept:'*/*'}}),process.env.ROVOR_VPS_HUD_EDGE_SECRET);
+          const r=await fetch(url,{headers:e.headers,redirect:'manual'});if(r.status!==200||(await r.json()).ready!==true)throw Error('artwork_binding_not_ready');
+          if((await fetch(url,{redirect:'manual'})).status!==403)throw Error('anonymous_artwork_access');
+          if((await fetch(origin+'/__rovor-artwork-admit-v1',{method:'POST',redirect:'manual'})).status!==404)throw Error('public_admission_access');
+          const status=await fetch(origin+'/api/hud/workforce/status',{headers:{Cookie:'rovor_hud_reader='+process.env.HUD_READER_TOKEN,Accept:'application/json'},redirect:'manual'});
+          if(status.status!==200||typeof (await status.json()).enabled!=='boolean')throw Error('existing_vps_origin_unavailable');
+          console.log('Existing edge forwards the same private VPS, signed artwork binding ready, anonymous dispatch and admission denied. No inference or STOP change.');
+          JS
