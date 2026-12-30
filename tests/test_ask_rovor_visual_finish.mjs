@@ -65,3 +65,12 @@ test('live assignment receipts and verified file links receive equivalent treatm
   assert.match(css,/\.rvc-receipt\[data-stage=attention\]/);
   assert.match(css,/a\.rvc-copy\[href\^="\/api\/hud\/"\]:not\(\[hidden\]\)/);
 });
+test('saved deliverable cards keep original media controls and make verified actions easy to find',()=>{
+  assert.match(css,/\.rvc-owner-overview\.rvc-owner-inline\s*\{[\s\S]*?width:100%!important;max-width:100%!important/);
+  assert.match(css,/\.rvc-inline-card:has\(\.rvc-inline-page-grid,\.rvc-inline-checklist,\.rvc-inline-table,\.rvc-inline-package\)/);
+  assert.match(css,/\.rvc-inline-actions \.rvc-overview-action\s*\{[\s\S]*?min-height:44px!important/);
+  assert.match(css,/\.rvc-inline-actions \.rvc-overview-action\[data-secondary=true\]/);
+  assert.match(css,/@container\(min-width:390px\)/);
+  assert.match(css,/\.rvc-inline-media audio \{display:block;width:100%;min-height:44px/);
+  assert.doesNotMatch(css,/\.rvc-inline-media[^{}]*\{[^{}]*display:none/);
+});
