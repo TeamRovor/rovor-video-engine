@@ -3,7 +3,7 @@ import {supervisorAdmissionSql,supervisorDispatchSql,supervisorIndependentSql,su
 import {attemptCount} from './attempt-budget.mjs';
 import {objectiveAdmissionSql,objectiveDispatchSql} from './objective-work.mjs';
 import {WEBSITE_QUALITY_REVIEW_IDS,websiteQualityReviewIdsSql,websiteQualityIndependentSql} from './website-copy-quality.mjs';
-import {NATIVE_PYTHON_JOB,NATIVE_PYTHON_FORMAT,PYTHON_IMAGE,parseNativePythonPrompt,parseNativePythonReceipt,nativePythonAdmissionSql,pythonExecutionIdleSql,isStaticNativePythonJob,nativeStaticJobSql,nativeBazaarJobSql,nativePythonRouteAllowed,nativePythonReceiptRouteAllowed} from './native-python-tools.mjs';
+import {NATIVE_PYTHON_JOB,NATIVE_PYTHON_FORMAT,PYTHON_IMAGE,parseNativePythonPrompt,parseNativePythonReceipt,nativePythonAdmissionSql,pythonExecutionIdleSql,isStaticNativePythonJob,isCampaignNativePythonJob,isPublicCampaignNativeJobId,nativeStaticJobSql,nativeBazaarJobSql,nativePythonRouteAllowed,nativePythonReceiptRouteAllowed} from './native-python-tools.mjs';
 import {NATIVE_TERMINAL_JOB,NATIVE_TERMINAL_FORMAT,parseNativeTerminalPrompt,parseNativeTerminalReceipt,nativeTerminalAdmissionSql} from './native-terminal-tools.mjs';
 import {DIRECT_NATIVE_JOB,parseNativeDirectInitial,parseNativeDirectReceipt} from './native-direct-source.mjs';
 import {NATIVE_TOOL_JOB_ID,parseNativeToolCall} from './native-code-tools.mjs';
@@ -209,7 +209,7 @@ export function chooseHostedTaskRoute(job,routes,priorProvider=null,verifiedRevi
  // provider, equal-fit routine models use their own exact attempt counts.
  // An otherwise eligible model must not starve behind its sibling's
  // position in the policy/catalog. This is not independent quota capacity.
- if(routine&&dispatches instanceof Map){
+ if(!reviewer&&dispatches instanceof Map){
   const fit=affinity(best);
   for(const r of candidates){
    if(r.provider===best.provider&&affinity(r)===fit&&
@@ -365,7 +365,11 @@ export async function preferStaticNativePythonRoute(db,job,routes,now){
     OR (j.state='needs_review' AND u.job_id IS NOT NULL AND (x.state='complete' OR x.state='failed' AND x.corrected=1 AND x.error_code IN ('sandbox_artifact_invalid','sandbox_source_rejected','sandbox_process_failed','sandbox_output_cap'))))
    ORDER BY at DESC,failed DESC LIMIT 96`).bind(now,kind,now-DAY,now).all();
   const recent=r=>results.find(x=>x.route===r.route&&x.provider===r.provider&&x.actual_model===r.actual_model&&x.connection_id===r.connection_id);
-  const healthy=eligible.find(r=>recent(r)?.failed!==1);
+  const healthyRoutes=eligible.filter(r=>recent(r)?.failed!==1),healthy=healthyRoutes[0];
+  if(healthy&&isCampaignNativePythonJob(job)&&healthyRoutes.length>1){
+   const counts=await hostedProviderDispatches(db,now,true);
+   if(counts instanceof Map)return healthyRoutes.reduce((best,r)=>((counts.get(r.provider)??0)<(counts.get(best.provider)??0)||(counts.get(r.provider)??0)===(counts.get(best.provider)??0)&&(counts.get(r.route)??0)<(counts.get(best.route)??0))?r:best);
+  }
   if(healthy)return healthy;
   // Every admitted route has a comparable recent failure. Prefer the least
   // recently failed one for NEW work rather than repeatedly selecting the
@@ -395,14 +399,14 @@ async function chooseVerifiedJobRoute(db,id,routes,now){
   if(alternatives.length)routes=alternatives;
  }
  const ordinary=job?.kind!=='code_review'&&job?.employee!=='Mike'&&!(job?.employee==='Walter'&&id.startsWith('wr-'));
- const [dispatches,invalidText]=routes.length>1?await Promise.all([hostedProviderDispatches(db,now,ordinary),ordinary?recentInvalidTextReceiptRoutes(db,now):null]):[null,null];
+ const [dispatches,invalidText]=routes.length>1?await Promise.all([hostedProviderDispatches(db,now,true),ordinary?recentInvalidTextReceiptRoutes(db,now):null]):[null,null];
  return chooseHostedTaskRoute(job,routes,priorProvider,evidence?.proven,evidence?.recentInvalid,dispatches,invalidText);
 }
 async function availableRoutes(db,env,proofs,now,jobId=null){
  // Read independent current evidence together; every actual claim and
  // authorization still rechecks control, holds and exact proof atomically.
  const [paused,policies,held]=await Promise.all([pausedProviders(db),effectivePolicies(env,now),db.prepare(`SELECT connection_id,route,job_id,provider FROM hud_hosted_workforce_rejections WHERE cooldown_until>? OR job_id=? UNION ALL SELECT connection_id,route,'' AS job_id,provider FROM hud_hosted_chat_holds WHERE cooldown_until>?`).bind(now,jobId||'',now).all()]);
- const eligible=verifiedRoutes(env,proofs,now,policies).filter(p=>!paused.has(p.provider)&&(p.provider!==KILO_PROVIDER||jobId===null||kiloPublicJob(jobId))&&(p.provider!==REQUESTY_PROVIDER||jobId===null||requestyPublicJob(jobId))&&(p.provider!==CLOD_PROVIDER&&p.route!==OPENROUTER_GLM_ROUTE||jobId===null||clodPublicJob(jobId))),rows=held.results||[];
+ const eligible=verifiedRoutes(env,proofs,now,policies).filter(p=>!paused.has(p.provider)&&(p.provider!==KILO_PROVIDER||jobId===null||kiloPublicJob(jobId))&&(p.provider!==REQUESTY_PROVIDER||jobId===null||requestyPublicJob(jobId))&&(p.provider!==CLOD_PROVIDER&&p.route!==OPENROUTER_GLM_ROUTE||jobId===null||clodPublicJob(jobId)||isPublicCampaignNativeJobId(jobId))),rows=held.results||[];
  return eligible.filter(p=>!rows.some(r=>r.connection_id===p.connection_id||r.route===p.route||(r.job_id===jobId&&r.provider===p.provider)));
 }
 // Native source admission is a transport capability, not merely worker contact.
@@ -965,7 +969,7 @@ export async function retryScopedRejection(db,now,approvedAt,eligible,release=nu
   UNION ALL SELECT '' AS job_id,route,provider,connection_id FROM hud_hosted_chat_holds WHERE cooldown_until>?`)
   .bind(now,id,id,prior.route,now,now).all()).results||[];
  const nativeDirect=NATIVE_PYTHON_JOB.test(id)||NATIVE_TERMINAL_JOB.test(id)||DIRECT_NATIVE_JOB.test(id)||id.startsWith('gc-patch-src-')&&prior.prompt.includes('\"native_direct_source_v2\":true');
- const ready=eligible.find(p=>(!prior.parent_provider||p.provider!==prior.parent_provider)&&(p.provider!==KILO_PROVIDER||kiloPublicJob(id))&&(p.provider!==REQUESTY_PROVIDER||requestyPublicJob(id))&&(p.provider!==CLOD_PROVIDER&&p.route!==OPENROUTER_GLM_ROUTE||clodPublicJob(id))&&(!nativeDirect||p.route==='groq/openai/gpt-oss-20b'||isStaticNativePythonJob({id,prompt:prior.prompt})&&nativePythonRouteAllowed({id,prompt:prior.prompt},p))&&!rows.some(r=>r.connection_id===p.connection_id||r.route===p.route||(r.job_id===id&&r.provider===p.provider)));
+ const ready=eligible.find(p=>(!prior.parent_provider||p.provider!==prior.parent_provider)&&(p.provider!==KILO_PROVIDER||kiloPublicJob(id))&&(p.provider!==REQUESTY_PROVIDER||requestyPublicJob(id))&&(p.provider!==CLOD_PROVIDER&&p.route!==OPENROUTER_GLM_ROUTE||clodPublicJob(id)||isPublicCampaignNativeJobId(id))&&(!nativeDirect||p.route==='groq/openai/gpt-oss-20b'||isStaticNativePythonJob({id,prompt:prior.prompt})&&nativePythonRouteAllowed({id,prompt:prior.prompt},p))&&!rows.some(r=>r.connection_id===p.connection_id||r.route===p.route||(r.job_id===id&&r.provider===p.provider)));
  if(!ready)return;
  const batchId=token(),predicates=scopedRetryPredicates(now,release);
  const gates=predicates.map((condition,index)=>db.prepare(`INSERT INTO hud_hosted_workforce_batch_checks(batch_id,gate_no)
