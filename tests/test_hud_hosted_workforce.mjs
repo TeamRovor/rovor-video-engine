@@ -2145,6 +2145,20 @@ test('static artifact routing learns from exact comparable failure and recovery 
  const laterFile=add(12,'html',cf,'needs_review',NOW+700);review(laterFile,'walter_accepted');
  assert.equal((await pick([groq,cf],later)).route,cf.route,'new verified accepted file restores preference');
  assert.equal(d.prepare('SELECT state,error_code FROM hud_cloud_workforce_jobs WHERE id=?').get(timeoutJob).error_code,'walter_closed_unknown_result','original outcome remains immutable');
+ const gemma={...rule2,provider:'gemini',route:'gemini/gemma-4-26b-a4b-it',actual_model:'gemma-4-26b-a4b-it',connection_id:'gemma-html',project_sha256:'d'.repeat(64)};
+ const g=add(13,'html',gemma,'needs_review',NOW+800),gr=review(g,'walter_accepted');
+ d.prepare('UPDATE hud_supervisor_reviews SET parent_provider=? WHERE reviewer_id=?').run('gemini',gr);
+ assert.equal((await pick([cf,gemma],later)).route,gemma.route,'exact independently accepted HTML earns high-headroom preference');
+ assert.equal((await pick([cf,{...gemma,connection_id:'different'}],later)).route,cf.route,'another connection cannot inherit receipt evidence');
+ assert.equal((await pick([cf,{...gemma,project_sha256:null}],later)).route,cf.route,'no exact project capacity proof');
+ d.prepare("INSERT INTO hud_supervisor_quality_findings VALUES(?,?,'template_structure',?)").run(gr,H('x'),NOW+810);
+ assert.equal((await pick([cf,gemma],later)).route,cf.route,'a deterministic quality finding defeats high capacity');
+ const g2=add(14,'html',gemma,'needs_review',NOW+900),gr2=review(g2,'walter_accepted');
+ d.prepare('UPDATE hud_supervisor_reviews SET parent_provider=? WHERE reviewer_id=?').run('gemini',gr2);
+ assert.equal((await pick([cf,gemma],later)).route,gemma.route,'new exact accepted HTML restores preference');
+ add(15,'svg',cf,'needs_review',NOW+950);
+ assert.equal((await preferStaticNativePythonRoute(f.DB,{...job,prompt:mkPrompt('svg')},[cf,gemma],later)).route,cf.route,'HTML proof never extends to different artifacts');
+
 
 });
 

@@ -453,7 +453,13 @@ export async function preferStaticNativePythonRoute(db,job,routes,now){
     WHERE sr.parent_job_id=j.id AND sr.parent_output_sha256=j.output_sha256 AND sr.artifact_sha256=x.artifact_sha256
     AND sr.parent_provider=c.provider AND sr.project_id=n.project_id AND sr.project_revision=n.project_revision
     AND sr.series_approved_at=n.series_approved_at AND sr.queued_at>=x.finished_at AND qa.finished_at BETWEEN sr.queued_at AND ?
-    AND ${supervisorReviewProofSql('sr')} AND ${supervisorRequiresCorrectionSql('sr','qa')})) THEN 1 ELSE 0 END failed
+    AND ${supervisorReviewProofSql('sr')} AND ${supervisorRequiresCorrectionSql('sr','qa')})) THEN 1 ELSE 0 END failed,
+   CASE WHEN c.provider='gemini' AND x.state='complete' AND EXISTS(
+    SELECT 1 FROM hud_supervisor_reviews sr JOIN hud_cloud_workforce_jobs qa ON qa.id=sr.reviewer_id AND qa.error_code='walter_accepted'
+    WHERE sr.parent_job_id=j.id AND sr.parent_output_sha256=j.output_sha256 AND sr.artifact_sha256=x.artifact_sha256
+    AND sr.parent_provider=c.provider AND sr.project_id=n.project_id AND sr.project_revision=n.project_revision
+    AND sr.series_approved_at=n.series_approved_at AND sr.queued_at>=x.finished_at AND qa.finished_at BETWEEN sr.queued_at AND ?
+    AND ${supervisorReviewProofSql('sr')} AND NOT ${supervisorRequiresCorrectionSql('sr','qa')}) THEN 1 ELSE 0 END accepted
    FROM hud_native_python_requests n JOIN hud_cloud_workforce_jobs j ON j.id=n.job_id AND ${nativeStaticJobSql('j')}
    JOIN hud_hosted_workforce_claims c ON c.job_id=j.id AND c.authorized_at>0 AND c.authorized_at<=j.finished_at
    LEFT JOIN hud_native_python_effective_attempts x ON x.id=n.id
@@ -461,12 +467,23 @@ export async function preferStaticNativePythonRoute(db,job,routes,now){
    WHERE n.artifact_type=? AND COALESCE(x.finished_at,j.finished_at) BETWEEN ? AND ?
    AND ((j.state='failed' AND (j.error_code='invalid_receipt' OR (j.error_code='walter_closed_unknown_result' AND j.actual_model IS NULL AND EXISTS(SELECT 1 FROM hud_hosted_uncertain_closures q WHERE q.job_id=j.id AND q.original_state='uncertain' AND q.original_error_code='chat_upstream_unavailable' AND q.original_finished_at=j.finished_at AND q.original_authorized_at=c.authorized_at AND q.closed_at BETWEEN j.finished_at AND ?))) AND j.output IS NULL AND j.output_sha256 IS NULL AND x.id IS NULL AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage existing WHERE existing.job_id=j.id))
     OR (j.state='needs_review' AND u.job_id IS NOT NULL AND (x.state='complete' OR x.state='failed' AND x.corrected=1 AND x.error_code IN ('sandbox_artifact_invalid','sandbox_source_rejected','sandbox_process_failed','sandbox_output_cap'))))
-   ORDER BY at DESC,failed DESC LIMIT 96`).bind(now,kind,now-DAY,now,now).all();
+   ORDER BY at DESC,failed DESC LIMIT 96`).bind(now,now,kind,now-DAY,now,now).all();
   const recent=r=>results.find(x=>x.route===r.route&&x.provider===r.provider&&x.actual_model===r.actual_model&&x.connection_id===r.connection_id);
   const healthyRoutes=eligible.filter(r=>recent(r)?.failed!==1),healthy=healthyRoutes[0];
-  if(healthy&&isCampaignNativePythonJob(job)&&healthyRoutes.length>1){
+  // The direct high-headroom Gemma routes have produced independently
+  // accepted HTML, not merely catalog listings. Favor exact comparable
+  // successful models for SMALL new HTML briefs when rolling activity
+  // warrants it, while preserving current account proof, recent failures,
+  // campaign scope, stronger structured corrections and the sole route.
+  const spacious=kind==='html'?healthyRoutes.filter(r=>['gemini/gemma-4-26b-a4b-it','gemini/gemma-4-31b-it'].includes(r.route)&&r.route==='gemini/'+r.actual_model&&geminiRoutineHeadroom(r,job)===16&&recent(r)?.accepted===1):[];
+  if(healthy&&(spacious.length||isCampaignNativePythonJob(job))&&healthyRoutes.length>1){
    const counts=await hostedProviderDispatches(db,now,true);
-   if(counts instanceof Map)return healthyRoutes.reduce((best,r)=>((counts.get(r.provider)??0)<(counts.get(best.provider)??0)||(counts.get(r.provider)??0)===(counts.get(best.provider)??0)&&(counts.get(r.route)??0)<(counts.get(best.route)??0))?r:best);
+   if(counts instanceof Map){
+    let best=isCampaignNativePythonJob(job)?healthyRoutes.reduce((best,r)=>((counts.get(r.provider)??0)<(counts.get(best.provider)??0)||(counts.get(r.provider)??0)===(counts.get(best.provider)??0)&&(counts.get(r.route)??0)<(counts.get(best.route)??0))?r:best):healthy;
+    const pressure=r=>spacious.includes(r)?((counts.get(r.route)??0)+1)/16:(counts.get(r.provider)??0)+1;
+    for(const r of spacious)if(pressure(r)<pressure(best))best=r;
+    return best;
+   }
   }
   if(healthy)return healthy;
   // Every admitted route has a comparable recent failure. Prefer the least
