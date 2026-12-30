@@ -2576,7 +2576,7 @@ test('repository-wide standing edit pins a public tracked file, assigns its spec
  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
  const srcPath='tools/creative/animation_scene.py',src='frames = 12\n',after='frames = 24\n';
  const req={confirm:'assign_public_hud_source_v1',text:'Fix repository file '+srcPath+':1: Improve the Blender 3D animation frame count.'};
- const session='a'.repeat(64),send0=upstream(s,calls,{source:src,expectedSource:after,sourcePath:srcPath});
+ const session='a'.repeat(64),send0=upstream(s,calls,{source:src,expectedSource:after,sourcePath:srcPath,failPr:true});
  let visibility='public';const send=(url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:visibility!=='public',visibility})):send0(url,init);
  assert.equal(repositorySourcePath(srcPath),true);for(const bad of ['.github/workflows/ci.yml','a/../bad.js','private/token.json','integrations/hud-cloud/github-patch-gateway.mjs','integrations/hud-cloud/vps-runtime/runtime.mjs','secret/key.json','image.mp4'])assert.equal(repositorySourcePath(bad),false,bad);
  assert.equal(repositorySourceTarget(req.text).path,srcPath);assert.equal(repositorySourceTarget('Fix repository file '+srcPath+':1-100: Extend frames.'),null);
@@ -2597,11 +2597,12 @@ test('repository-wide standing edit pins a public tracked file, assigns its spec
  assert.equal((await queueGithubPatch(s.env,{job_id:id,output_sha256:hash},NOW+5)).status,409,'same provider cannot independently review');
  db.prepare("UPDATE hud_hosted_workforce_usage SET provider='gemini' WHERE job_id=?").run('wr-'+id);
  assert.equal((await queueGithubPatch(s.env,{job_id:id,output_sha256:hash},NOW+5)).status,202);
- assert.equal((await githubPatchTick(s.env,NOW+6,send)).state,'opened');
- assert.equal(db.prepare('SELECT pr_number FROM hud_github_patch_jobs WHERE job_id=?').get(id).pr_number,99);
+ assert.equal((await githubPatchTick(s.env,NOW+6,send)).state,'uncertain');
+ assert.equal(db.prepare('SELECT pr_number FROM hud_github_patch_jobs WHERE job_id=?').get(id).pr_number,null);
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_github_patch_events WHERE job_id=?').get(id).n,3);
  assert.equal(db.prepare('SELECT human_review FROM hud_cloud_workforce_jobs WHERE id=?').get(id).human_review,'not_recorded');
  const {directHudRequestStatus,directPresentationReleaseChange}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
- assert.equal((await directHudRequestStatus(s.env,q.body.request_id,session)).body.github_written,true);
+ assert.equal((await directHudRequestStatus(s.env,q.body.request_id,session)).body.github_written,false);
  assert.equal(directPresentationReleaseChange({path:srcPath,blob_sha:blob,before:'frames = 12',after:'subprocess("curl")'},packet),false);
  const row=db.prepare('SELECT * FROM hud_github_patch_jobs WHERE job_id=?').get(id),finalSha='9'.repeat(40),headBlob='7'.repeat(40),finalTree='8'.repeat(40),protectedId=398705089;
  let green=false,tampered=false,merged=false,draftFlag=true;const writes=[];
@@ -2610,7 +2611,9 @@ test('repository-wide standing edit pins a public tracked file, assigns its spec
   if(url==='https://api.github.com/graphql'){writes.push('ready');assert(green&&!tampered);draftFlag=false;return Response.json({data:{markPullRequestReadyForReview:{pullRequest:{id:'PR_fixture123',number:99,isDraft:false,headRefOid:commit,baseRefName:'main'}}}});}
   const route=url.split('/rovor-video-engine')[1],doc=v=>Response.json(v);
   if(route==='')return doc({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'});
-  if(route==='/pulls/99')return doc({node_id:'PR_fixture123',number:99,state:'open',merged:false,draft:draftFlag,mergeable:true,changed_files:1,commits:1,head:{sha:commit,ref:row.branch,repo:{full_name:'TeamRovor/rovor-video-engine'}},base:{sha:base,ref:'main',repo:{full_name:'TeamRovor/rovor-video-engine'}}});
+  if(route.startsWith('/pulls?state=open&head='))return doc([{number:99}]);
+  if(route==='/git/ref/heads/'+row.branch)return doc({ref:'refs/heads/'+row.branch,object:{sha:commit}});
+  if(route==='/pulls/99')return doc({user:{login:'rovor-cloud-workforce[bot]'},node_id:'PR_fixture123',number:99,state:'open',merged:false,draft:draftFlag,mergeable:true,changed_files:1,commits:1,head:{sha:commit,ref:row.branch,repo:{full_name:'TeamRovor/rovor-video-engine'}},base:{sha:base,ref:'main',repo:{full_name:'TeamRovor/rovor-video-engine'}}});
   if(route==='/actions/runs?event=pull_request&head_sha='+commit+'&per_page=25')return doc({total_count:1,workflow_runs:[{id:1001,workflow_id:protectedId,head_sha:commit,head_branch:row.branch,event:'pull_request',status:green?'completed':'in_progress',conclusion:green?'success':null}]});
   if(route==='/actions/runs?event=push&head_sha='+finalSha+'&per_page=25')return doc({total_count:1,workflow_runs:[{id:1002,workflow_id:protectedId,head_sha:finalSha,head_branch:'main',event:'push',status:'completed',conclusion:'success'}]});
   if(route==='/pulls/99/files?per_page=2')return doc([{filename:srcPath,status:'modified',sha:headBlob}]);
@@ -2624,6 +2627,12 @@ test('repository-wide standing edit pins a public tracked file, assigns its spec
   if(route==='/pulls/99/merge'){writes.push('merge');assert.equal(init.method,'PUT');assert(!draftFlag);merged=true;return doc({merged:true,sha:finalSha});}
   throw Error('unexpected repository release route '+route);
  };
+ const {recoverOpenedRepositoryDraft}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ tampered=true;assert.equal(await recoverOpenedRepositoryDraft(s.env,NOW+7,releaseSend),false);assert.equal(db.prepare('SELECT state FROM hud_github_patch_jobs WHERE job_id=?').get(id).state,'uncertain');
+ tampered=false;db.exec('UPDATE hud_cloud_workforce_control SET enabled=0');assert.equal(await recoverOpenedRepositoryDraft(s.env,NOW+7,releaseSend),false);enable(s);
+ assert.equal(await recoverOpenedRepositoryDraft(s.env,NOW+7,releaseSend),true);assert.equal(await recoverOpenedRepositoryDraft(s.env,NOW+8,releaseSend),false);
+ assert.equal(db.prepare('SELECT pr_number FROM hud_github_patch_jobs WHERE job_id=?').get(id).pr_number,99);assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_github_patch_events WHERE job_id=?').get(id).n,4);assert.deepEqual(writes,[]);
+ assert.equal((await directHudRequestStatus(s.env,q.body.request_id,session)).body.github_written,true);
  assert.equal((await releaseNativeHudDraft(s.env,NOW+7,releaseSend)).state,'exact_ci_not_green');assert.deepEqual(writes,[]);
  green=true;tampered=true;assert.equal((await releaseNativeHudDraft(s.env,NOW+8,releaseSend)).state,'pr_blob_mismatch');assert.deepEqual(writes,[]);
  tampered=false;const published=await releaseNativeHudDraft(s.env,NOW+9,releaseSend);assert.equal(published.state,'merged_pending_protected_deploy',JSON.stringify(published));assert.equal(published.merge_sha,finalSha);assert.deepEqual(writes,['ready','merge']);
