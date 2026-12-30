@@ -342,7 +342,7 @@ export async function objectiveWorkStatus(db,now=Date.now()){
  FROM hud_project_objective_assignments a JOIN hud_cloud_workforce_jobs j ON j.id=a.job_id
  JOIN hud_project_assignment_links l ON l.job_id=a.job_id AND l.project_id=a.project_id ORDER BY a.queued_at DESC LIMIT 1`).first();
  const native=row&&/^gc-native-python-[a-f0-9]{32}$/.test(row.job_id);
- const valid=row&&GOALS.has(row.objective)&&(/^gc-objective-[a-f0-9]{40}$/.test(row.job_id)||native)&&/^[a-z0-9][a-z0-9-]{0,149}$/.test(row.task_id)&&REV.test(row.task_revision)&&safeTime(row.queued_at)&&['queued','running','uncertain','failed','needs_review'].includes(row.state)&&['not_recorded','passed','failed'].includes(row.human_review);
+ const valid=row&&GOALS.has(row.objective)&&(/^gc-objective-[a-f0-9]{40}$/.test(row.job_id)||native)&&(/^[a-z0-9][a-z0-9-]{0,149}$/.test(row.task_id)||isServiceCatalogFollowthrough(row.task_id))&&REV.test(row.task_revision)&&safeTime(row.queued_at)&&['queued','running','uncertain','failed','needs_review'].includes(row.state)&&['not_recorded','passed','failed'].includes(row.human_review);
  const display=valid&&native&&ARTIFACT_EMPLOYEES.has(row.employee)&&typeof row.title==='string'&&row.title.trim()===row.title&&row.title.length>2&&row.title.length<=180&&!secret.test(row.title)&&!/[{}<>\x00-\x1f\x7f]|[a-f0-9]{24,}|\b(?:password|credential|api key|private key|secret)\b/i.test(row.title)?{display_employee:row.employee,display_title:row.title}:{};
  let artifact=null;
  if(valid&&native){

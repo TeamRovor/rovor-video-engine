@@ -21,14 +21,15 @@ const formats=[
  ['handoff','delivery preparation guide','Write actual project-preparation instructions, what scope to confirm, quality checks and handoff steps.']
 ];
 const PREFIX='service-catalog-campaign-',JOB='gc-native-python-6f41e9c4a503826e0b2a8d9c02';
-const id=(s,a,f)=>JOB+s.toString(16).padStart(2,'0')+a.toString(16).padStart(2,'0')+f.toString(16).padStart(2,'0');
+const REPAIR_JOB=JOB.slice(0,-1)+'3',FAILED_RELEASE='619753354877b5bbae04cd94a2e65b8f5deb42c1';
+const id=(s,a,f,repair=false)=>(repair?REPAIR_JOB:JOB)+s.toString(16).padStart(2,'0')+a.toString(16).padStart(2,'0')+f.toString(16).padStart(2,'0');
 const template='Walter: create a distinct HTML companion for ROVOR campaign coverage. Service: SERVICE. Problem: PROBLEM. Customer context: AUDIENCE; practical need: NEED. Deliverable: FORMAT. DETAIL Use the reviewed ROVOR service scope only. Write an actual private reusable asset, not a plan or commissioned client result. No invented customer, contact, price, deadline, guarantee, publication, private data or account information.';
 const promptTemplate=nativePythonPrompt('html',template);
 export function campaignItem(task){
- const m=/^service-catalog-campaign-([a-z-]+)__(retail|home-service|appointment|professional|hospitality|specialty)__(landing|discovery|handoff)-v1$/.exec(task||'');if(!m)return null;
+ const m=/^service-catalog-campaign-([a-z-]+)__(retail|home-service|appointment|professional|hospitality|specialty)__(landing|discovery|handoff)-(v1|repair-v2)$/.exec(task||'');if(!m)return null;
  const s=services.findIndex(x=>x[0]===m[1]),a=audiences.findIndex(x=>x[0]===m[2]),f=formats.findIndex(x=>x[0]===m[3]);if(s<0||a<0||f<0)return null;
- const sv=services[s],au=audiences[a],fo=formats[f];
- return {task,id:id(s,a,f),kind:'html',title:sv[1]+' · '+au[1]+' '+fo[1],prompt:promptTemplate.replace('SERVICE',sv[1]).replace('PROBLEM',sv[2]).replace('AUDIENCE',au[1]).replace('NEED',au[2]).replace('FORMAT',fo[1]).replace('DETAIL',fo[2])};
+ const sv=services[s],au=audiences[a],fo=formats[f],repair=m[4]==='repair-v2';
+ return {task,id:id(s,a,f,repair),kind:'html',title:(repair?'Correct ':'')+sv[1]+' · '+au[1]+' '+fo[1],prompt:promptTemplate.replace('SERVICE',sv[1]).replace('PROBLEM',sv[2]).replace('AUDIENCE',au[1]).replace('NEED',au[2]).replace('FORMAT',fo[1]).replace('DETAIL',fo[2])};
 }
 export function campaignOpportunities(){
  return services.flatMap(s=>audiences.flatMap(a=>formats.map(f=>campaignItem(PREFIX+s[0]+'__'+a[0]+'__'+f[0]+'-v1'))));
@@ -42,3 +43,33 @@ export const campaignAdmissionSql=`EXISTS(SELECT 1 FROM json_each(${q(JSON.strin
  WHERE j.task_id=${q(PREFIX)}||${pick('s',0)}||'__'||${pick('a',0)}||'__'||${pick('f',0)}||'-v1'
  AND j.id=${q(JOB)}||printf('%02x%02x%02x',s.key,a.key,f.key)
  AND j.title=${pick('s',1)}||' · '||${pick('a',1)}||' '||${pick('f',1)} AND j.prompt=${expectedPrompt})`;
+
+// Only the exact first release's definitive format failures may receive one
+// corrected attempt. Unknown outcomes, successful files, subsequent release
+// failures, and duplicate repair identities are never eligible.
+const oldProof=p=>`${p}.source_commit='${FAILED_RELEASE}' AND ${p}.state='failed' AND ${p}.error_code='invalid_receipt' AND ${p}.output IS NULL AND ${p}.output_sha256 IS NULL`;
+export const campaignRepairAdmissionSql=`EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs old
+ WHERE old.id='${JOB}'||substr(j.id,length('${REPAIR_JOB}')+1)
+ AND old.task_id=replace(j.task_id,'-repair-v2','-v1') AND ${oldProof('old')}
+ AND EXISTS(SELECT 1 FROM (SELECT old.task_id,old.id,old.title,old.prompt) j WHERE ${campaignAdmissionSql})
+ AND j.task_id=replace(old.task_id,'-v1','-repair-v2') AND j.id='${REPAIR_JOB}'||substr(old.id,length('${JOB}')+1)
+ AND j.title='Correct '||old.title AND j.prompt=old.prompt)`;
+// A repeated receipt-contract failure is a defect, not useful work.
+// Hold this exact campaign lane on the failing release only; other existing
+// objectives and owner requests still run. A new release wakes it.
+export async function campaignReceiptHold(db,commit){
+ if(!commit)return false;
+ const {results}=await db.prepare("SELECT state,error_code FROM hud_cloud_workforce_jobs WHERE task_id LIKE 'service-catalog-campaign-%' AND source_commit=? ORDER BY created_at DESC LIMIT 3").bind(commit).all();
+ return results.length===3&&results.every(r=>r.state==='failed'&&r.error_code==='invalid_receipt');
+}
+export async function nextCampaignRepair(db){
+ const {results}=await db.prepare(`SELECT old.task_id,old.id,old.title,old.prompt FROM hud_cloud_workforce_jobs old
+ WHERE old.task_id LIKE 'service-catalog-campaign-%-v1' AND ${oldProof('old')}
+ AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs n WHERE n.task_id=replace(old.task_id,'-v1','-repair-v2') OR n.id='${REPAIR_JOB}'||substr(old.id,length('${JOB}')+1))
+ ORDER BY old.created_at,old.id`).all();
+ for(const old of results){
+  const item=campaignItem(old.task_id);
+  if(item&&item.id===old.id&&item.title===old.title&&item.prompt===old.prompt)return campaignItem(old.task_id.replace(/-v1$/,'-repair-v2'));
+ }
+ return null;
+}

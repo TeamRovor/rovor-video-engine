@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
-import {campaignOpportunities,campaignItem,campaignAdmissionSql} from '../integrations/hud-cloud/service-campaign-opportunities.mjs';
+import {campaignOpportunities,campaignItem,campaignAdmissionSql,campaignRepairAdmissionSql,nextCampaignRepair,campaignReceiptHold} from '../integrations/hud-cloud/service-campaign-opportunities.mjs';
 import {campaignKind,renderCampaignResource} from '../integrations/hud-cloud/service-campaign-renderer.mjs';
 import {prepareNativePythonRequest,nativePythonTextReceipt,nativePythonReceiptRouteAllowed,parseNativePythonPrompt} from '../integrations/hud-cloud/native-python-tools.mjs';
 import {serviceHtmlQualityRule} from '../integrations/hud-cloud/supervisor-quality.mjs';
@@ -45,5 +45,41 @@ test('72 private service-resource opportunities use unique exact scope, identity
   assert.ok(nativePythonReceiptRouteAllowed(item.prompt,receipt,route.provider,route.route,route.actual_model,'request-123'));
  }
  assert.equal(campaignItem('service-catalog-campaign-arbitrary__retail__landing-v1'),null);
+ db.close();
+});
+
+test('only the exact first-release definitive no-output failures can receive one distinct corrected job',async()=>{
+ const db=new DatabaseSync(':memory:');
+ db.exec('CREATE TABLE hud_cloud_workforce_jobs(id,task_id,title,prompt,source_commit,state,error_code,output,output_sha256,created_at)');
+ const original=campaignOpportunities()[0], repair=campaignItem(original.task.replace(/-v1$/,'-repair-v2'));
+ const query=db.prepare('WITH j(task_id,id,title,prompt) AS (VALUES(?,?,?,?)) SELECT 1 FROM j WHERE '+campaignRepairAdmissionSql);
+ const allowed=x=>!!query.get(x.task,x.id,x.title,x.prompt);
+ const next=()=>nextCampaignRepair({prepare:sql=>({all:()=>({results:db.prepare(sql).all()})})});
+ assert.equal(await next(),null);assert.equal(allowed(repair),false);
+ const insert=db.prepare('INSERT INTO hud_cloud_workforce_jobs VALUES(?,?,?,?,?,?,?,?,?,?)');
+ insert.run(original.id,original.task,original.title,original.prompt,'619753354877b5bbae04cd94a2e65b8f5deb42c1','failed','invalid_receipt',null,null,1);
+ assert.deepEqual(await next(),repair);assert.ok(allowed(repair));
+ for(const key of ['id','task','title','prompt'])assert.equal(allowed({...repair,[key]:repair[key]+'bad'}),false);
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='uncertain'").run();
+ assert.equal(await next(),null);assert.equal(allowed(repair),false);
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed',output_sha256='saved'").run();
+ assert.equal(await next(),null);assert.equal(allowed(repair),false);
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET output_sha256=NULL,source_commit='other'").run();
+ assert.equal(await next(),null);assert.equal(allowed(repair),false);
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET source_commit='619753354877b5bbae04cd94a2e65b8f5deb42c1'").run();
+ insert.run(repair.id,repair.task,repair.title,repair.prompt,'next','queued',null,null,null,2);
+ assert.equal(await next(),null);assert.ok(allowed(repair));
+ db.close();
+});
+
+test('receipt-contract breaker holds only campaign generation on the release that failed repeatedly',async()=>{
+ const db=new DatabaseSync(':memory:');
+ db.exec('CREATE TABLE hud_cloud_workforce_jobs(task_id,source_commit,state,error_code,created_at)');
+ const adapter={prepare:sql=>({bind:(...args)=>({all:()=>({results:db.prepare(sql).all(...args)})})})};
+ for(let i=0;i<3;i++)db.prepare("INSERT INTO hud_cloud_workforce_jobs VALUES(?,?,'failed','invalid_receipt',?)").run('service-catalog-campaign-'+i,'badrelease',i);
+ assert.ok(await campaignReceiptHold(adapter,'badrelease'));
+ assert.equal(await campaignReceiptHold(adapter,'newrelease'),false);
+ db.prepare("INSERT INTO hud_cloud_workforce_jobs VALUES(?,?,'needs_review','native_tool_call_recorded',4)").run('service-catalog-campaign-4','badrelease');
+ assert.equal(await campaignReceiptHold(adapter,'badrelease'),false);
  db.close();
 });

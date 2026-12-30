@@ -1,5 +1,5 @@
 import {editorialItem,editorialAdmissionSql} from './walter-editorial.mjs';
-import {campaignItem,campaignAdmissionSql} from './service-campaign-opportunities.mjs';
+import {campaignItem,campaignAdmissionSql,campaignRepairAdmissionSql} from './service-campaign-opportunities.mjs';
 // Leaf policy shared by scheduling and independent review; no runtime imports.
 import {serviceCoverageLabels} from './service-coverage-opportunities.mjs';
 import {supervisorReviewProofSql,supervisorQualityFindingSql} from './supervisor-receipt-proof.mjs';
@@ -65,7 +65,7 @@ export function reviewedServiceDependencyProofSql(alias,project,revision,series)
 }
 export const catalogGuard=(project,revision,series,hash)=>`EXISTS(SELECT 1 FROM hud_project_actions p WHERE p.project_id=${project} AND p.revision=${revision} AND p.action='service-catalog' AND p.state='verified' AND p.artifact_sha256=${hash}) AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series z WHERE z.id=1 AND z.active=1 AND z.approved_at=${series})`;
 export const serviceCatalogFollowthroughAdmissionSql=a=>`(${a}.task_id NOT LIKE 'service-catalog-%' OR ( ${a}.canonical_job_id=${a}.job_id AND ${a}.project_id='${PROJECT}' AND ${a}.task_revision='v2' AND ${a}.objective='win-qualified-clients'
- AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j WHERE j.id=${a}.job_id AND j.task_id=${a}.task_id AND j.employee='Saul' AND j.kind='plan' AND ((j.id=${choose('id')} AND j.title=${choose('title')} AND j.prompt=${choose('prompt')}) OR ${businessAdmissionSql} OR ${campaignAdmissionSql} OR ${editorialAdmissionSql}))
+ AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j WHERE j.id=${a}.job_id AND j.task_id=${a}.task_id AND j.employee='Saul' AND j.kind='plan' AND ((j.id=${choose('id')} AND j.title=${choose('title')} AND j.prompt=${choose('prompt')}) OR ${businessAdmissionSql} OR ${campaignAdmissionSql} OR ${campaignRepairAdmissionSql} OR ${editorialAdmissionSql}))
  AND EXISTS(SELECT 1 FROM hud_project_objective_dependency_receipts r WHERE r.job_id=${a}.job_id AND json_array_length(r.evidence)=4 AND (SELECT COUNT(DISTINCT json_extract(value,'$.task_id')) FROM json_each(r.evidence) WHERE json_extract(value,'$.task_id') IN (${taskList}))=4 AND NOT EXISTS(SELECT 1 FROM json_each(r.evidence) dep WHERE json_extract(dep.value,'$.kind')<>'reviewed_service' OR json_extract(dep.value,'$.catalog_sha')<>json_extract(r.evidence,'$[0].catalog_sha'))
  AND length(json_extract(r.evidence,'$[0].catalog_sha'))=64)))`;
 // A definitively failed guide can be recovered without replaying inference.
