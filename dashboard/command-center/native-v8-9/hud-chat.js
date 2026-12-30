@@ -1547,6 +1547,7 @@
           else if(link?.label==='Web Studio'&&link.href==='/#workspace=website')openLink(link,'Open Web Studio',false);
         }
         if(ownerView)void import('/ask-context.mjs').then(m=>m.mountOwnerStatusCards(inner,brief||text,meta.local_unavailable,ownerView,meta.local_kind)).catch(()=>{inner.textContent='Preview unavailable.'});
+        if(meta.local_kind==='media-edit'&&meta.local_media)void import('/studio-image.mjs').then(m=>m.mountLocalChatMedia(n,meta.local_media)).catch(()=>n.append(' Local media preview unavailable.'));
         if(meta.local_kind==='worksheet')void import('/chat-autonomy.mjs').then(m=>m.mountWorksheet(n,meta.worksheet)).catch(()=>n.append(' File tools unavailable. Reopen this chat when connected.'));
         if(meta.local_kind==='projects'&&meta.project_packet)void import('/chat-autonomy.mjs').then(m=>m.zipButton(n,el,meta.project_packet)).catch(()=>{});
         if(meta.local_kind==='terminal'&&terminalTaskId(meta.terminal_task)&&(meta.terminal_pending===true||meta.terminal_unconfirmed===true)){
@@ -2320,10 +2321,11 @@
     function updatePlan(){
       rememberDraft();
       if(planFrame!==null){cancelAnimationFrame(planFrame);planFrame=null;}
-      const action=projectContext?.hasImage()?null:resolvedIntent(input.value),put=(node,value)=>{if(node.textContent!==value)node.textContent=value;};
+      const media=reviewHost?projectContext?.mediaIntent(input.value):null,action=media?['local-media','Send',media]:projectContext?.hasImage()?null:resolvedIntent(input.value),put=(node,value)=>{if(node.textContent!==value)node.textContent=value;};
+      projectContext?.setMediaLocalMode(!!media);
       put(send,reviewHost?'Send':action?.[1]||'Send');
       const note=panel.querySelector('.rvc-context-note');
-      if(reviewHost&&note)put(note,projectContext?.hasImage()?'Free Gemini may use inputs for improvement or human review. Public-safe image and current prompt only.':action?.[0]==='worksheet'?'Create a private CSV on this device. No model call.':action?.[0]==='hud-control'?(action[2]?.kind==='model-choice'?'Select an eligible model for this conversation. No inference.':'This instruction uses your signed-in HUD control, not a model. Current state will be independently checked.'):action?.[0]==='usage-refresh'?'Refresh the existing hosted usage reading and verify the saved result. No model call.':action?.[0]==='web-tool'?'Run the existing bounded public website check; no model call.':action?.[0]==='work-artwork'?'Generate uses the existing Cloudflare Free artwork account and approved ROVOR mark. Public-safe prompts only.':action?.[0]==='memory'?'Private memory action · no model call.':action?.[0]==='project-create'?'Save a private project directly, without inference.':action?.[0]==='work-project'?'Assign only the public-safe task text and link its result to the private project.':action?.[0]==='work-evolve'?'Continue authorized business work or explicit HUD source improvements. No duplicate assignment.':action?.[0]==='source-status'?'Read the current saved source request. No model or new work.':action?.[0]==='typed-status'?'Read the original employee assignment. No model or new work.':action?.[0]==='grounded-read'?'Read workspace uses existing private HUD records. No model or external data transfer.':action?.[0]==='work-source'?'Repair queues a reviewed change to bounded public HUD source. It does not send a regular model chat.':action?.[0]==='work-edit'?'Send saves your requested visual change in the persistent source queue. The current exact HUD rule is pinned when ready.':action?.[0]==='work-text'?'Assign sends only your public-safe task text to the free workforce. No files or private data.':'Send shares the typed conversation and enabled project context with the selected model.');
+      if(reviewHost&&note)put(note,media?'Private local media edit · your original stays on this device. No model call.':projectContext?.hasImage()?'Free Gemini may use inputs for improvement or human review. Public-safe image and current prompt only.':action?.[0]==='worksheet'?'Create a private CSV on this device. No model call.':action?.[0]==='hud-control'?(action[2]?.kind==='model-choice'?'Select an eligible model for this conversation. No inference.':'This instruction uses your signed-in HUD control, not a model. Current state will be independently checked.'):action?.[0]==='usage-refresh'?'Refresh the existing hosted usage reading and verify the saved result. No model call.':action?.[0]==='web-tool'?'Run the existing bounded public website check; no model call.':action?.[0]==='work-artwork'?'Generate uses the existing Cloudflare Free artwork account and approved ROVOR mark. Public-safe prompts only.':action?.[0]==='memory'?'Private memory action · no model call.':action?.[0]==='project-create'?'Save a private project directly, without inference.':action?.[0]==='work-project'?'Assign only the public-safe task text and link its result to the private project.':action?.[0]==='work-evolve'?'Continue authorized business work or explicit HUD source improvements. No duplicate assignment.':action?.[0]==='source-status'?'Read the current saved source request. No model or new work.':action?.[0]==='typed-status'?'Read the original employee assignment. No model or new work.':action?.[0]==='grounded-read'?'Read workspace uses existing private HUD records. No model or external data transfer.':action?.[0]==='work-source'?'Repair queues a reviewed change to bounded public HUD source. It does not send a regular model chat.':action?.[0]==='work-edit'?'Send saves your requested visual change in the persistent source queue. The current exact HUD rule is pinned when ready.':action?.[0]==='work-text'?'Assign sends only your public-safe task text to the free workforce. No files or private data.':'Send shares the typed conversation and enabled project context with the selected model.');
       const plan=action?{routes:[]}:currentPlan();
       if(reviewHost){
         const auto=Array.from(select.options).find(o=>o.value===AUTO_ROUTE);
@@ -2891,6 +2893,25 @@
       Object.assign(pending,{content:result.text,local_unavailable:!!result.unavailable,local_links:result.links,local_brief:result.brief,local_reference:result.reference});
       save();replaceRecordedMessage(pending);
     }
+    async function submitLocalMedia(text,intent){
+      const file=projectContext?.localMediaFile();
+      if(!file)return;
+      setBusy(true,true);stop.hidden=true;
+      const pending=beginPrivateRead(text,'media-edit','Editing your file privately on this device…');
+      stateLabel.textContent='Editing media locally · no model call.';
+      try{
+        const {editLocalChatMedia}=await import('/studio-image.mjs');
+        const result=await editLocalChatMedia(file,intent);
+        if(!history.includes(pending))return;
+        pending.local_media=result;
+        projectContext.clearImage();
+        finishPrivateRead(pending,{text:result.type.startsWith('video/')?'Your edited video is ready to play and download.':'Your edited image is ready. Your original is unchanged.'});
+        stateLabel.textContent='Media ready · no upload or inference.';
+      }catch(error){
+        const why=error?.message==='video_trim_unsupported'?'This browser cannot export the trimmed video. Try an updated Chromium browser, or extract a frame here.':error?.message==='video_range'?'Choose valid start and end times within the video, with a clip up to 30 seconds.':error?.message==='video_instruction'?'I can extract a video frame at a time or trim from one timestamp to another. Broader generative video editing is not connected yet.':error?.message==='media_instruction'?'Reference-based generative edits are not connected yet. I can crop, resize, rotate, convert or adjust this photo privately.':'The local edit could not be completed. Your original is unchanged.';
+        finishPrivateRead(pending,{text:why,unavailable:true});input.value=text;stateLabel.textContent=why;
+      }finally{setBusy(false);updatePlan();}
+    }
     async function submitGroundedRead(text,intent){
       setBusy(true,true);stop.hidden=true;
       stateLabel.textContent='Reading the private workspace…';
@@ -3090,6 +3111,8 @@
       }finally{if(warmSend===token){warmSend=null;updatePlan();}}
     }
     form.onsubmit=e=>{e.preventDefault();const text=reviewHost?input.value:input.value.trim();if(!text.trim()||busy||choosingModel||warmSend)return;
+      const media=reviewHost?projectContext?.mediaIntent(text):null;
+      if(media){void submitLocalMedia(text,media);return;}
       const intent=projectContext?.hasImage()?null:resolvedIntent(text);
       if(projectContext&&!projectContext.prepareImage(intent))return;
       if(intent){

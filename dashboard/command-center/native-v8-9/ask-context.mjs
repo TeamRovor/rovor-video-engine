@@ -183,6 +183,34 @@ export function delegatedAutonomyIntent(value,history=[]){
  if(/^\s*\?+\s*$/.test(String(value||''))&&prior?.role==='user'&&broad(normalize(prior.content)))return true;
  return /^(?:get (?:fucking )?to it|figure it out|keep working|(?:excuse me[? ]+)?(?:it's|its|it is) not my job to (?:figure out what you (?:have to(?: do)?|should(?: do| work on)|need to do)|do that|find that for you)(?:[.! ]+it is your job to (?:know and )?decide (?:that )?for yourself)?|don.t ask me what (?:to work on|you should (?:do|work on))|(?:that.s|that is|it.s|it is) not my job(?:[.! ]+i (?:already )?told you (?:the work|what to do|what to work on))?)$/.test(q);
 }
+// Explicit private, deterministic edits only; ordinary visual questions still
+// require the existing independently authorized public-safe vision route.
+export function localMediaIntent(value,kind){
+ const text=String(value||'').trim().toLowerCase();
+ if(!text||!['image','video'].includes(kind))return null;
+ if(kind==='video'){
+  const sec='(\\d{1,4}(?:\\.\\d{1,3})?)';
+  const trim=new RegExp('\\b(?:trim|cut)\\b.*?\\bfrom\\s+'+sec+'\\s*(?:s|sec(?:onds?)?)?\\s+to\\s+'+sec+'\\s*(?:s|sec(?:onds?)?)?\\b').exec(text);
+  if(trim)return {kind:'video',action:'trim',start:Number(trim[1]),end:Number(trim[2])};
+  const frame=new RegExp('\\b(?:extract|capture|export|take|save)\\b.*?\\b(?:frame|still|screenshot)\\b(?:.*?\\bat\\s+'+sec+'\\s*(?:s|sec(?:onds?)?)?)?').exec(text);
+  if(frame)return {kind:'video',action:'frame',at:frame[1]===undefined?0:Number(frame[1])};
+  return {kind:'video',action:'unsupported'};
+ }
+ if(!/\b(crop|resize|convert|export|rotate|grayscale|greyscale|black and white|black-and-white|brightness|brighten|darken|make|turn|edit|create|generate|change)\b/.test(text))return null;
+ // Do not misinterpret generative requests as basic pixel edits.
+ if(/\b(?:ad|advert|advertisement|logo|brand|similar|version|background|replace|remove|redesign|remake)\b/.test(text)&&!/\b(?:crop|resize|rotate|convert|export)\b/.test(text))return {kind:'image',action:'unsupported'};
+ let preset=null;
+ if(/\b(?:square|1\s*:\s*1|1080\s*[x×]\s*1080)\b/.test(text))preset='square';
+ else if(/\b(?:story|portrait|vertical|9\s*:\s*16|1080\s*[x×]\s*1920)\b/.test(text))preset='story';
+ else if(/\b(?:landscape|wide|16\s*:\s*9|1920\s*[x×]\s*1080)\b/.test(text))preset='wide';
+ const rotate=/\brotate\b.*?\b(90|180|270)\b/.exec(text);
+ const gray=/\b(?:grayscale|greyscale|black and white|black-and-white)\b/.test(text);
+ const bright=/\b(?:brightness|brighten|darken)\b[^\d]{0,25}(\d{1,3})\s*%/.exec(text);
+ const format=/\bpng\b/.test(text)?'image/png':/\b(?:jpg|jpeg)\b/.test(text)?'image/jpeg':null;
+ if(!preset&&!rotate&&!gray&&!bright&&!format)return /\b(?:edit|change|make|create|generate|turn)\b/.test(text)&&/\b(?:photo|image|this|it|picture)\b/.test(text)?{kind:'image',action:'unsupported'}:null;
+ const brightness=bright?Math.min(2,Math.max(.25,/\bdarken\b/.test(text)?1-Number(bright[1])/100:/\bbrighten\b/.test(text)?1+Number(bright[1])/100:Number(bright[1])/100)):1;
+ return {kind:'image',action:'edit',preset,mode:/\b(?:fit|keep entire|no crop)\b/.test(text)?'fit':'crop',rotation:rotate?Number(rotate[1]):0,gray,brightness,format:format||'image/png'};
+}
 export function mountContext({el,input,form,repoOptions,getHost,limit,getThread,onImageChange=()=>{}}){
  const reviewHost=true;
     // Keep the original user turn and reply receipt intact. References are
@@ -266,9 +294,9 @@ export function mountContext({el,input,form,repoOptions,getHost,limit,getThread,
     // Images are normalized locally before the exact approved Gemini vision route.
     // Never forward source files, EXIF, filenames, or hidden alpha data.
     const choose=el('button',{type:'button',className:'ask-image',textContent:'＋'});
-    choose.setAttribute('aria-label','Attach image for visual analysis');
-    choose.title='Attach public-safe inspiration for free Gemini visual analysis';
-    const picker=el('input',{type:'file',accept:'image/png,image/jpeg,image/webp',hidden:true});
+    choose.setAttribute('aria-label','Attach photo or video');
+    choose.title='Attach photo or video for private local editing or approved visual analysis';
+    const picker=el('input',{type:'file',accept:'image/png,image/jpeg,image/webp,video/mp4,video/webm,video/quicktime',hidden:true});
     const card=el('div',{className:'ask-image-preview',hidden:true});
     const thumb=el('canvas',{width:32,height:32});
     const label=el('span',{}),remove=el('button',{type:'button',textContent:'Remove'});
@@ -281,11 +309,11 @@ export function mountContext({el,input,form,repoOptions,getHost,limit,getThread,
     // Compress only the explicitly attached image in this browser, stripping
     // its source filename/metadata. No image bytes enter drafts or chat history.
     const MAX_IMAGE_BYTES=192*1024,MAX_IMAGE_EDGE=1280;
-    let image=null,thread=null,generation=0;
+    let image=null,mediaFile=null,mediaKind=null,visionText='',localMode=false,thread=null,generation=0;
     function clearImage(expected){
       if(typeof expected==='string'&&image?.sha256!==expected)return;
       const changed=!card.hidden||image!==null||thread!==null;
-      generation++;image=null;thread=null;card.hidden=true;picker.value='';publicSafe.checked=false;
+      generation++;image=null;mediaFile=null;mediaKind=null;visionText='';localMode=false;thread=null;card.hidden=true;picker.value='';publicSafe.checked=false;consentLabel.hidden=false;thumb.hidden=false;
       thumb.width=32;if(changed)onImageChange();
     }
     const hasImage=()=>!card.hidden&&thread===getThread();
@@ -296,10 +324,27 @@ export function mountContext({el,input,form,repoOptions,getHost,limit,getThread,
     async function stage(file){
       if(!file||reference.disabled)return;
       clearImage();thread=getThread();const token=generation;
-      card.hidden=false;label.textContent='Preparing image locally…';onImageChange();
+      card.hidden=false;label.textContent='Preparing media locally…';onImageChange();
+      const video=['video/mp4','video/webm','video/quicktime'].includes(file.type);
+      const photo=['image/png','image/jpeg','image/webp'].includes(file.type);
+      if(!file.size||(!video&&!photo)||file.size>(video?64:24)*1024*1024){label.textContent='Choose a supported photo under 24 MB or video under 64 MB.';return;}
+      mediaFile=file;mediaKind=video?'video':'image';
+      if(video){
+        thumb.hidden=true;consentLabel.hidden=true;label.textContent='Video ready for local editing. Try “trim from 2s to 8s” or “extract a frame at 3s”. Nothing is uploaded.';onImageChange();
+        // A small local first-frame thumbnail, never an uploaded reference.
+        const v=el('video',{preload:'metadata',muted:true,playsInline:true}),url=URL.createObjectURL(file);
+        const cleanup=()=>{v.removeAttribute('src');v.load();URL.revokeObjectURL(url);};
+        const timer=setTimeout(cleanup,7000);
+        v.addEventListener('loadeddata',()=>{clearTimeout(timer);try{
+          if(token===generation&&thread===getThread()&&v.videoWidth>0&&v.videoHeight>0){
+            const scale=Math.min(1,96/Math.max(v.videoWidth,v.videoHeight));thumb.width=Math.max(1,Math.round(v.videoWidth*scale));thumb.height=Math.max(1,Math.round(v.videoHeight*scale));thumb.getContext('2d').drawImage(v,0,0,thumb.width,thumb.height);thumb.hidden=false;
+          }
+        }catch{}finally{cleanup();}},{once:true});
+        v.addEventListener('error',()=>{clearTimeout(timer);cleanup();},{once:true});v.src=url;return;
+      }
+      if(file.size>8*1024*1024){consentLabel.hidden=true;label.textContent='Photo ready for private editing. Smaller files can also use approved visual analysis.';onImageChange();return;}
       let bitmap;
       try{
-        if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>8*1024*1024)throw Error();
         bitmap=await createImageBitmap(file);
         if(generation!==token||thread!==getThread())return;
         const w=bitmap.width,h=bitmap.height;
@@ -332,14 +377,14 @@ export function mountContext({el,input,form,repoOptions,getHost,limit,getThread,
         const thumbScale=Math.min(1,96/Math.max(w,h));
         thumb.width=Math.max(1,Math.round(w*thumbScale));thumb.height=Math.max(1,Math.round(h*thumbScale));
         const preview=thumb.getContext('2d');preview.fillStyle='#fff';preview.fillRect(0,0,thumb.width,thumb.height);preview.drawImage(bitmap,0,0,thumb.width,thumb.height);
-        label.textContent='Image ready · '+image.width+' × '+image.height+' · Gemini vision only. Free Gemini may use submitted content to improve products; human review is possible. No sensitive, personal or confidential content. Only this image and current message are sent.';
+        visionText='Image ready · '+image.width+' × '+image.height+' · Gemini vision only. Free Gemini may use submitted content to improve products; human review is possible. No sensitive, personal or confidential content. Only this image and current message are sent.';label.textContent=localMode?'Photo ready · private local edit. Nothing is uploaded.':visionText;
       }catch{if(token===generation){image=null;label.textContent='Image unavailable. Try a PNG, JPEG or WebP under 8 MB and 24 MP.';}}
       finally{bitmap?.close();if(token===generation)onImageChange();}
     }
     picker.onchange=()=>stage(picker.files?.[0]);
     input.addEventListener('paste',e=>{
       const file=e.clipboardData?.files?.[0];
-      if(file?.type.startsWith('image/')){e.preventDefault();void stage(file);}
+      if(file?.type.startsWith('image/')||file?.type.startsWith('video/')){e.preventDefault();void stage(file);}
     });
     function prepareImage(intent){
       if(thread!==null&&thread!==getThread())clearImage();
@@ -350,13 +395,23 @@ export function mountContext({el,input,form,repoOptions,getHost,limit,getThread,
       }
       return true;
     }
+    function mediaIntent(text){return hasImage()&&mediaFile?localMediaIntent(text,mediaKind):null;}
+    function setMediaLocalMode(active){
+      if(!hasImage()||mediaKind!=='image')return;
+      active=!!active;if(active===localMode)return;
+      localMode=active;
+      if(active){publicSafe.checked=false;consentLabel.hidden=true;label.textContent='Photo ready · private local edit. Nothing is uploaded.';}
+      else{consentLabel.hidden=!image;if(visionText)label.textContent=visionText;else label.textContent='Photo ready for private editing. Visual analysis unavailable.';}
+    }
+
+    function localMediaFile(){return hasImage()?mediaFile:null;}
     function attachImage(payload){
       if(!hasImage())return false;
       if(!imageConsent()||payload.model!=='gemini/gemini-3.5-flash-lite'||payload.messages?.length!==1||payload.messages[0]?.role!=='user')throw Error('image_vision_route_required');
       payload.image_attachment={...image};payload.image_consent='public_safe_gemini_vision_v2';
       return true;
     }
- return {loadReference,attachContext,reference,hasImage,imageReady,imageConsent,prepareImage,attachImage,clearImage,memoryIntent:modelMemoryIntent,runMemory:runModelMemory,executionIntent:naturalExecutionIntent,delegationIntent:delegatedAutonomyIntent,followupIntent:privateFollowupIntent};
+ return {loadReference,attachContext,reference,hasImage,imageReady,imageConsent,prepareImage,attachImage,clearImage,mediaIntent,setMediaLocalMode,localMediaFile,memoryIntent:modelMemoryIntent,runMemory:runModelMemory,executionIntent:naturalExecutionIntent,delegationIntent:delegatedAutonomyIntent,followupIntent:privateFollowupIntent};
 }
 
 // Owner overview cards preserve exact prevalidated links and expose no technical ledger.

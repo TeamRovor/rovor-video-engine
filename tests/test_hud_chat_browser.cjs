@@ -2441,6 +2441,27 @@ async function main(){
   await memoryCommand('What do we got');
   await waitFor(()=>evaluate('const n=[...document.querySelectorAll("#rvc-log .rvc-bot")].at(-1),p=n?.querySelector(".rvc-inline-checklist"),c=n?.querySelectorAll(".rvc-inline-checkpoint");return p?.textContent.includes("Play the complete export and confirm audio clarity")&&!p.textContent.includes("QC-01")&&c?.length===3&&n.querySelectorAll(".rvc-inline-checkpoint[data-state=ready]").length===2&&n.querySelector(".rvc-inline-checkpoint[data-state=attention]").textContent.includes("Delivery checklist")'),'verified project checkpoints and actual checklist are human-readable inside chat');
   assert.equal(submits,beforeInlineStatus,'visual project checkpoints and saved checklist do not consume inference');
+  // Real private upload → natural edit → actual PNG and saved in-chat result.
+  // No remote model or artifact request may be used for the local file.
+  const beforeLocalMedia=submits;
+  await evaluate('const p=document.querySelector("#rvc input[type=file]"),d=new DataTransfer(),c=document.createElement("canvas");c.width=120;c.height=80;const x=c.getContext("2d");x.fillStyle="#a02040";x.fillRect(0,0,120,80);return new Promise(resolve=>c.toBlob(b=>{d.items.add(new File([b],"private-photo.png",{type:"image/png"}));p.files=d.files;p.dispatchEvent(new Event("change"));resolve(true);},"image/png"))');
+  await waitFor(()=>evaluate('const c=document.querySelector("#rvc .ask-image-preview");return !c.hidden&&c.textContent.includes("120 × 80")&&!c.querySelector("input[type=checkbox]").checked'),'private attached image ready without external consent');
+  await memoryCommand('Crop this photo square');
+  await waitFor(()=>evaluate('const n=[...document.querySelectorAll("#rvc-log .rvc-bot")].at(-1),i=n?.querySelector(".rvc-local-media img");return i?.complete&&i.naturalWidth===80&&i.naturalHeight===80&&n.querySelector(".rvc-local-media a")?.download==="rovor-edited-photo.png"'),'actual square edited PNG inline');
+  assert.equal(submits,beforeLocalMedia,'local photo edit must not call an inference provider');
+  await cmd('Page.reload');
+  await waitFor(()=>evaluate('const i=document.querySelector("#rvc-log .rvc-local-media img");return i?.complete&&i.naturalWidth===80&&i.naturalHeight===80'),'edited media restored from device storage after reload');
+  // A short local fixture exercises actual frame extraction and video trim.
+  // Original 2-second blue-frame and test-tone fixture, generated locally.
+  const clip=fs.readFileSync(path.join(__dirname,'fixtures','ask-local-video.webm')).toString('base64');
+  const attachClip=()=>evaluate('const p=document.querySelector("#rvc input[type=file]"),d=new DataTransfer();d.items.add(new File([Uint8Array.from(atob('+JSON.stringify(clip)+'),x=>x.charCodeAt(0))],"private-video.webm",{type:"video/webm"}));p.files=d.files;p.dispatchEvent(new Event("change"));return true');
+  await attachClip();await waitFor(()=>evaluate('return document.querySelector("#rvc .ask-image-preview").textContent.includes("Video ready for local editing")'),'private video accepted');
+  await memoryCommand('Extract a frame at 0.5s');
+  await waitFor(()=>evaluate('const n=[...document.querySelectorAll("#rvc-log .rvc-bot")].at(-1),i=n?.querySelector(".rvc-local-media img");return i?.complete&&i.naturalWidth===160&&i.naturalHeight===90&&n.textContent.includes("Frame at 0.5s")'),'actual frame from uploaded video inline');
+  await attachClip();await memoryCommand('Trim from 0.2s to 0.8s');
+  await waitFor(()=>evaluate('const n=[...document.querySelectorAll("#rvc-log .rvc-bot")].at(-1),v=n?.querySelector(".rvc-local-media video");return v?.readyState>=1&&v.controls&&n.querySelector(".rvc-local-media a")?.download.startsWith("rovor-trimmed-video")'),'actual trimmed video inline and downloadable');
+  assert.equal(await evaluate('const v=[...document.querySelectorAll("#rvc-log .rvc-local-media video")].at(-1);return v.captureStream().getAudioTracks().length'),1,'trimmed video preserves the fixture audio track');
+  assert.equal(submits,beforeLocalMedia,'private image/video edits never consume inference');
   console.log('PASS Ask ROVOR responsive Chromium: iPhone, iPad portrait/landscape, Mac/Windows desktop.');
   console.log('PASS model discovery, nine historical provider slots, keyboard-safe font sizing, receipts and history.');
   console.log('All model responses were mocked; real iOS Safari and private Mac inference remain unverified.');

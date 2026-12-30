@@ -116,3 +116,140 @@ export function mountLocalMediaTools(options){
  const voice=mountVoiceStudio(options),audio=mountLocalWavTool(options),photo=mountLocalPhotoTool(options),video=mountLocalVideoTool(options);
  return {clear(){voice.clear();audio.clear();photo.clear();video.clear();}};
 }
+
+// Owner-selected local chat edits reuse the studio geometry and browser codecs.
+// Neither the original file nor the result is sent to a provider or server.
+const CHAT_MEDIA_DB='rovor-ask-media-v1', CHAT_MEDIA_STORE='results';
+const ephemeralMedia=new Map();
+const mediaId=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+const mediaTypes=new Set(['image/jpeg','image/png','video/webm','video/mp4']);
+function mediaDatabase(){
+ return new Promise((resolve,reject)=>{
+  if(!globalThis.indexedDB){reject(Error('local_storage'));return;}
+  const req=indexedDB.open(CHAT_MEDIA_DB,1);
+  req.onupgradeneeded=()=>req.result.createObjectStore(CHAT_MEDIA_STORE,{keyPath:'id'});
+  req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error||Error('local_storage'));
+ });
+}
+async function storeChatMedia(blob,name,width,height,detail){
+ if(!blob||!mediaTypes.has(blob.type)||!blob.size||blob.size>64*1024*1024)throw Error('media_export');
+ const id=crypto.randomUUID(),record={id,blob,name,width,height,detail},meta={id,name,type:blob.type,width,height,detail};
+ try{
+  const db=await mediaDatabase();
+  try{await new Promise((resolve,reject)=>{const tx=db.transaction(CHAT_MEDIA_STORE,'readwrite');tx.objectStore(CHAT_MEDIA_STORE).put(record);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);});}
+  finally{db.close();}
+ }catch{ephemeralMedia.set(id,record);meta.sessionOnly=true;}
+ return meta;
+}
+async function loadChatMedia(id){
+ if(!mediaId.test(id||''))return null;
+ if(ephemeralMedia.has(id))return ephemeralMedia.get(id);
+ const db=await mediaDatabase();
+ try{return await new Promise((resolve,reject)=>{const q=db.transaction(CHAT_MEDIA_STORE,'readonly').objectStore(CHAT_MEDIA_STORE).get(id);q.onsuccess=()=>resolve(q.result||null);q.onerror=()=>reject(q.error);});}
+ finally{db.close();}
+}
+function canvasBlob(canvas,type){
+ return new Promise((resolve,reject)=>{try{canvas.toBlob(blob=>blob&&blob.type===type&&blob.size?resolve(blob):reject(Error('media_export')),type,.9);}catch(e){reject(e);}});
+}
+async function photoEdit(file,intent){
+ if(!file||file.size>MAX_BYTES||!['image/png','image/jpeg','image/webp'].includes(file.type))throw Error('photo_input');
+ // Header-check static formats before allocating decoded pixels.
+ if(file.type!=='image/webp'&&!photoHeader(new Uint8Array(await file.arrayBuffer())))throw Error('photo_input');
+ const bitmap=await createImageBitmap(file);
+ try{
+  const w=bitmap.width,h=bitmap.height;
+  if(!photoGeometry(w,h,'wide','fit'))throw Error('photo_dimensions');
+  const g=intent.preset?photoGeometry(w,h,intent.preset,intent.mode):{sx:0,sy:0,sw:w,sh:h,width:w,height:h};
+  if(!g)throw Error('photo_dimensions');
+  const rotated=intent.rotation===90||intent.rotation===270,canvas=document.createElement('canvas');
+  canvas.width=rotated?g.height:g.width;canvas.height=rotated?g.width:g.height;
+  const ctx=canvas.getContext('2d');if(!ctx)throw Error('media_export');
+  if(intent.format==='image/jpeg'){ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);}
+  ctx.translate(canvas.width/2,canvas.height/2);ctx.rotate((intent.rotation||0)*Math.PI/180);
+  ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';
+  if(intent.gray||intent.brightness!==1){if(!('filter' in ctx))throw Error('media_filter_unsupported');ctx.filter=(intent.gray?'grayscale(1) ':'')+'brightness('+intent.brightness+')';}
+  ctx.drawImage(bitmap,g.sx,g.sy,g.sw,g.sh,-g.width/2,-g.height/2,g.width,g.height);
+  const out=await canvasBlob(canvas,intent.format),name='rovor-edited-photo.'+(out.type==='image/png'?'png':'jpg');
+  return storeChatMedia(out,name,canvas.width,canvas.height,'Edited locally · original unchanged');
+ }finally{bitmap.close();}
+}
+function mediaEvent(media,event,timeout=12000){
+ return new Promise((resolve,reject)=>{
+  const done=()=>{clearTimeout(timer);media.removeEventListener(event,ok);media.removeEventListener('error',bad);};
+  const ok=()=>{done();resolve();},bad=()=>{done();reject(Error('video_input'));},timer=setTimeout(bad,timeout);
+  media.addEventListener(event,ok,{once:true});media.addEventListener('error',bad,{once:true});
+ });
+}
+async function seekVideo(video,seconds){
+ if(!Number.isFinite(seconds)||seconds<0||seconds>=video.duration)throw Error('video_range');
+ if(Math.abs(video.currentTime-seconds)<.005&&video.readyState>=2)return;
+ const ready=mediaEvent(video,'seeked');video.currentTime=seconds;await ready;
+}
+async function videoEdit(file,intent){
+ if(!file||file.size>64*1024*1024||!['video/mp4','video/webm','video/quicktime'].includes(file.type))throw Error('video_input');
+ if(intent.action==='unsupported')throw Error('video_instruction');
+ const video=document.createElement('video'),url=URL.createObjectURL(file);
+ video.preload='auto';video.playsInline=true;video.volume=0;
+ try{
+  const loaded=mediaEvent(video,'loadeddata');video.src=url;await loaded;
+  const w=video.videoWidth,h=video.videoHeight;
+  if(!w||!h||w*h>8294400||!Number.isFinite(video.duration)||video.duration<=0)throw Error('video_input');
+  if(intent.action==='frame'){
+   await seekVideo(video,intent.at);
+   const g=videoFrameSize(w,h),canvas=document.createElement('canvas');
+   canvas.width=g.width;canvas.height=g.height;const ctx=canvas.getContext('2d');if(!ctx)throw Error('media_export');
+   ctx.drawImage(video,0,0,g.width,g.height);
+   return storeChatMedia(await canvasBlob(canvas,'image/png'),'rovor-video-frame.png',g.width,g.height,'Frame at '+intent.at+'s · source unchanged');
+  }
+  if(intent.action!=='trim'||!Number.isFinite(intent.start)||!Number.isFinite(intent.end)||intent.start<0||intent.end<=intent.start||intent.end>video.duration||intent.end-intent.start>30)throw Error('video_range');
+  const capture=video.captureStream||video.mozCaptureStream;
+  if(!capture||!globalThis.MediaRecorder)throw Error('video_trim_unsupported');
+  await seekVideo(video,intent.start);
+  const stream=capture.call(video);
+  if(!stream.getVideoTracks().length){stream.getTracks().forEach(t=>t.stop());throw Error('video_trim_unsupported');}
+  const type=['video/webm;codecs=vp8,opus','video/webm;codecs=vp9,opus','video/webm','video/mp4'].find(t=>MediaRecorder.isTypeSupported(t));
+  if(!type){stream.getTracks().forEach(t=>t.stop());throw Error('video_trim_unsupported');}
+  let recorder;try{recorder=new MediaRecorder(stream,{mimeType:type,videoBitsPerSecond:4000000});}catch(e){stream.getTracks().forEach(t=>t.stop());throw Error('video_trim_unsupported');}
+  const chunks=[];
+  try{
+   const captured=new Promise((resolve,reject)=>{
+    let timer,interval,settled=false;
+    const clear=()=>{clearTimeout(timer);clearInterval(interval);video.removeEventListener('ended',stop);};
+    const bad=()=>{if(settled)return;settled=true;clear();try{if(recorder.state!=='inactive')recorder.stop();}catch{}reject(Error('video_trim_unsupported'));};
+    const stop=()=>{if(settled||recorder.state==='inactive')return;video.pause();recorder.stop();};
+    recorder.ondataavailable=e=>{if(e.data?.size)chunks.push(e.data);};
+    recorder.onerror=bad;
+    recorder.onstop=()=>{if(settled)return;settled=true;clear();if(!chunks.length){reject(Error('media_export'));return;}resolve(new Blob(chunks,{type:type.startsWith('video/mp4')?'video/mp4':'video/webm'}));};
+    video.addEventListener('ended',stop,{once:true});
+    timer=setTimeout(bad,(intent.end-intent.start+10)*1000);
+    try{recorder.start(250);Promise.resolve(video.play()).catch(bad);interval=setInterval(()=>{if(video.currentTime>=intent.end)stop();},25);}catch{bad();}
+   });
+   const blob=await captured;
+   return storeChatMedia(blob,'rovor-trimmed-video.'+(blob.type==='video/mp4'?'mp4':'webm'),w,h,'Trimmed '+intent.start+'s–'+intent.end+'s · browser codec; approximate edit boundaries');
+  }finally{if(recorder?.state!=='inactive')try{recorder.stop();}catch{}stream.getTracks().forEach(t=>t.stop());}
+ }finally{video.pause();video.removeAttribute('src');video.load();URL.revokeObjectURL(url);}
+}
+function videoFrameSize(w,h){const scale=Math.min(1,1920/w,1080/h);return {width:Math.max(1,Math.floor(w*scale)),height:Math.max(1,Math.floor(h*scale))};}
+export async function editLocalChatMedia(file,intent){
+ if(intent?.kind==='image'&&intent.action==='edit')return photoEdit(file,intent);
+ if(intent?.kind==='video')return videoEdit(file,intent);
+ throw Error('media_instruction');
+}
+export async function mountLocalChatMedia(host,meta){
+ if(!mediaId.test(meta?.id||'')||!mediaTypes.has(meta.type))return;
+ const card=document.createElement('div');card.className='rvc-local-media';card.style.cssText='display:grid;gap:8px;margin-top:10px;max-width:100%';
+ host.append(card);
+ try{
+  const record=await loadChatMedia(meta.id);
+  if(!record||record.blob.type!==meta.type||!record.blob.size)throw Error('missing');
+  if(!card.isConnected)return;
+  const url=URL.createObjectURL(record.blob),preview=document.createElement(meta.type.startsWith('video/')?'video':'img');
+  preview.src=url;preview.style.cssText='display:block;max-width:100%;max-height:420px;width:auto;height:auto;border-radius:12px;object-fit:contain;background:#000';preview.setAttribute('aria-label','Edited media');
+  if(preview.tagName==='VIDEO'){preview.controls=true;preview.playsInline=true;preview.preload='metadata';}else preview.alt='Edited photo or video frame';
+  const description=document.createElement('small');description.textContent=record.detail+(meta.sessionOnly?' · this session only':' · saved on this device');
+  const download=document.createElement('a');download.className='rvc-copy';download.href=url;download.download=record.name;download.textContent='Download '+(preview.tagName==='VIDEO'?'video':'image');
+  card.append(preview,description,download);
+  let observer;const cleanup=()=>{observer?.disconnect();URL.revokeObjectURL(url);window.removeEventListener('pagehide',cleanup);};
+  observer=new MutationObserver(()=>{if(!card.isConnected)cleanup();});observer.observe(document.body,{childList:true,subtree:true});window.addEventListener('pagehide',cleanup,{once:true});
+ }catch{card.textContent='The local media file is unavailable on this device. The original was not changed.';}
+}
