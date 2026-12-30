@@ -31,6 +31,15 @@ elif op.startswith("status "):
     target=root/"status"/(sha+".json")
     try: doc=json.loads(target.read_text())
     except FileNotFoundError: doc={"sha":sha,"state":"pending"}
+    # The same protected workflow run can be retried with the same run_id.
+    # A pending atomic request outranks an old terminal status until root
+    # completes and removes the request. No client needs to edit VPS state.
+    try: queued=json.loads((root/"pending"/(sha+".json")).read_text())
+    except FileNotFoundError: queued=None
+    if queued is not None:
+        if queued.get("sha")!=sha or type(queued.get("run_id")) is not int or queued["run_id"]<=0:fail()
+        if doc.get("run_id")!=queued["run_id"] or doc.get("state") in ("complete","failed","superseded"):
+            doc={"sha":sha,"state":"pending","run_id":queued["run_id"]}
     if doc.get("sha")!=sha or doc.get("state") not in ("pending","staging","waiting_idle","complete","failed","superseded"): fail()
     emit({k:doc[k] for k in ("sha","state","reason","run_id") if k in doc})
 else: fail()

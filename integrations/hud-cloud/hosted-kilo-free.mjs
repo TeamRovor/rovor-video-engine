@@ -1,4 +1,4 @@
-import {isPublicCampaignNativeJobId,publicCampaignNativeJobIdSql} from './public-campaign-scope.mjs';
+import {isPublicCampaignNativeJobId,publicCampaignNativeJobIdSql,publicRepositoryPatchJobId,publicRepositoryPatchJobIdSql} from './public-campaign-scope.mjs';
 // Kilo's anonymous API permits only free models. A native custom-json node
 // has no credentials, pins one exact request template and wraps the entire
 // upstream JSON because OmniRoute's custom JSON executor doesn't map usage.
@@ -9,7 +9,7 @@ export const KILO_EVIDENCE='kilo_anonymous_exact_free_public_objective_v1',KILO_
 const ID=/^[A-Za-z0-9_-]{1,128}$/,HASH=/^[a-f0-9]{64}$/,OBJECTIVE=/^gc-objective-[a-f0-9]{40}$/;
 const hash=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))),b=>b.toString(16).padStart(2,'0')).join('');
 const validTime=n=>Number.isSafeInteger(n)&&n>0;
-export const kiloPublicJob=id=>typeof id==='string'&&(OBJECTIVE.test(id)||isPublicCampaignNativeJobId(id));
+export const kiloPublicJob=id=>typeof id==='string'&&(OBJECTIVE.test(id)||isPublicCampaignNativeJobId(id)||publicRepositoryPatchJobId(id));
 export const kiloConfigured=env=>env?.ROVOR_KILO_FREE_ENABLED==='1'&&ID.test(env.ROVOR_KILO_CONNECTION_ID||'')&&HASH.test(env.ROVOR_KILO_BINDING_SHA256||'');
 const template={model:KILO_MODEL,messages:'{{messages}}',stream:false,max_tokens:1800};
 const zero=v=>(typeof v==='number'||typeof v==='string')&&/^0(?:\.0+)?$/.test(String(v));
@@ -67,9 +67,10 @@ export async function kiloPolicy(env,now){
  const r=await env.DB.prepare('SELECT * FROM hud_hosted_kilo_binding WHERE id=1').first();
  return r?.connection_id===env.ROVOR_KILO_CONNECTION_ID&&r.marker===env.ROVOR_KILO_BINDING_SHA256&&ID.test(r.key_id||'')&&validTime(r.activated_at)&&validTime(r.verified_at)&&r.verified_at<=now&&now-r.verified_at<=KILO_FRESH?[route(r)]:[];
 }
-export const kiloAuthorizeSql=`AND (?=0 OR ((job_id LIKE 'gc-objective-%' OR ${publicCampaignNativeJobIdSql('job_id')}) AND EXISTS(SELECT 1 FROM hud_hosted_kilo_binding b
+export const kiloAuthorizeSqlFor=id=>`AND (?=0 OR ((${id} LIKE 'gc-objective-%' OR ${publicCampaignNativeJobIdSql(id)} OR ${publicRepositoryPatchJobIdSql(id)}) AND EXISTS(SELECT 1 FROM hud_hosted_kilo_binding b
  WHERE b.id=1 AND b.connection_id=? AND b.marker=? AND b.verified_at=? AND b.verified_at BETWEEN ? AND ? AND b.activated_at>0 AND b.key_id IS NOT NULL)
  AND NOT EXISTS(SELECT 1 FROM hud_hosted_kilo_pause WHERE provider='kilo')))`;
+export const kiloAuthorizeSql=kiloAuthorizeSqlFor('job_id');
 export const kiloAuthorizeArgs=(p,now)=>[p.route===KILO_ROUTE?1:0,p.connection_id,p.connection_key_marker_sha256||'',p.verified_at||0,now-KILO_FRESH,now];
 // Diagnostic codes only: no content, provider-supplied identifiers, usage
 // amounts or credentials enter logs. Admission is unchanged.

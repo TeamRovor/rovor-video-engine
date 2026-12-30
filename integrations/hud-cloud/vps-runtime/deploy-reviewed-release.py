@@ -48,8 +48,27 @@ def request(path):
     finally: os.close(fd)
     if not isinstance(value,dict) or set(value)!={'sha','run_id'} or value['sha']+'.json'!=path.name or not SHA.fullmatch(value['sha']) or type(value['run_id']) is not int or value['run_id']<=0: raise Fail('invalid_request')
     return value['sha'],value['run_id']
+def ancestor(older,newer):
+    if older==newer:return True
+    if not SHA.fullmatch(older) or not SHA.fullmatch(newer):return False
+    proof=api('/compare/'+older+'...'+newer+'?per_page=1')
+    return proof.get('status')=='ahead' and proof.get('base_commit',{}).get('sha')==older and proof.get('merge_base_commit',{}).get('sha')==older
+
+def eligible_release(sha):
+    # A tested main ancestor can advance the live revision while newer main
+    # changes wait for their own checks; no branch or untested head is deployed.
+    # The release lock serializes activation, and both ancestry checks run
+    # again at the point of activation to forbid a downgrade or divergence.
+    tip=head()
+    if not ancestor(sha,tip):raise Fail('superseded_by_main')
+    marker=ROOT/'current-hud-release'
+    if marker.is_file():
+        live=marker.read_text().strip()
+        if not SHA.fullmatch(live) or not ancestor(live,sha):raise Fail('superseded_by_main')
+    elif sha!=tip:raise Fail('superseded_by_main')
+
 def verify(sha,rid):
-    if head()!=sha: raise Fail('superseded_by_main')
+    eligible_release(sha)
     run=api(f'/actions/runs/{rid}')
     if run.get('id')!=rid or run.get('workflow_id')!=398705089 or run.get('head_sha')!=sha or run.get('head_branch')!='main' or run.get('event') not in ('push','workflow_dispatch') or run.get('path','').split('@')[0]!='.github/workflows/deploy-private-hud-cloudflare.yml': raise Fail('unapproved_workflow')
     jobs=api(f'/actions/runs/{rid}/jobs?per_page=100').get('jobs',[])
@@ -61,9 +80,18 @@ def prepare(sha,rid):
     release=ROOT/'hud-releases'/sha
     marker=release/'.vps-prepared'
     if marker.is_file() and marker.read_text()==sha: return release
-    if release.exists(): raise Fail('incomplete_candidate_requires_review')
+    if release.exists():
+        # Preserve the incomplete candidate and retry from a new verified
+        # checkout. This is never a live directory or a prepared release.
+        if release.is_symlink() or not release.is_dir() or marker.exists() or (ROOT/'current-hud-release').is_file() and (ROOT/'current-hud-release').read_text().strip()==sha:
+            raise Fail('incomplete_candidate_requires_review')
+        failed=release.with_name(sha+'.incomplete-'+str(time.time_ns()))
+        release.rename(failed)
     release.parent.mkdir(mode=0o700,exist_ok=True)
     command(['git','clone','--quiet','--depth','1','--filter=blob:none','--sparse',REPO,str(release)],timeout=150)
+    if command(['git','-C',str(release),'rev-parse','HEAD'])!=sha:
+        command(['git','-C',str(release),'fetch','--quiet','--depth','1','origin',sha],timeout=150)
+        command(['git','-C',str(release),'checkout','--quiet','--detach',sha],timeout=60)
     if command(['git','-C',str(release),'rev-parse','HEAD'])!=sha: raise Fail('candidate_head_mismatch')
     command(['git','-C',str(release),'sparse-checkout','set','integrations','dashboard','business','architecture','coordination','tools','tests'],timeout=150)
     command([NODE,str(release/'integrations/hud-cloud/build-repo-snapshot.mjs')],timeout=60)
@@ -125,7 +153,7 @@ def restore_compose(service,original):
     command(['docker','compose','-f',str(ROOT/(project+'-compose.yaml')),'-f',str(override),'up','-d','--no-deps',service],timeout=90,check=False)
 def activate(release,sha,rid):
     if int(tool(release,'active',DB))!=0: raise Wait('active_work_preserved')
-    if head()!=sha: raise Fail('superseded_by_main')
+    eligible_release(sha)
     old='rovor-hud-rollback-'+str(rid)
     new_modules=release/'integrations/hud-cloud'
     changed_worker=graph_digest(mount_source(WORKER),'railway-worker.mjs')!=graph_digest(new_modules,'railway-worker.mjs')

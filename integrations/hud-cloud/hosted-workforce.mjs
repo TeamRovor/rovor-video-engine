@@ -20,7 +20,7 @@ import {CF_ROUTE,CF_EVIDENCE,CF_EXTRA_ROUTES,cfAccountRoute} from './hosted-clou
 import {cloudflareAuthorizeSql,cloudflareAuthorizeArgs} from './hosted-cloudflare-bootstrap.mjs';
 import {BAZAAR_ROUTE,BAZAAR_PROVIDER} from './hosted-bazaarlink-proof.mjs';
 import {KILO_PROVIDER,KILO_ROUTE,KILO_EVIDENCE,kiloConfigured,kiloPolicy,kiloPublicJob,kiloAuthorizeSql,kiloAuthorizeArgs,validKiloResult,kiloReceiptUnusedSql,kiloReceiptUnusedArgs} from './hosted-kilo-free.mjs';
-import {REQUESTY_PROVIDER,REQUESTY_ROUTE,REQUESTY_EVIDENCE,requestyConfigured,requestyCandidate,requestyPolicy,requestyPublicJob,requestyProofMatches,requestyAuthorizeSql,requestyAuthorizeArgs,validRequestyResult,requestyReceiptUnusedSql,requestyReceiptUnusedArgs} from './hosted-requesty-free.mjs';
+import {REQUESTY_PROVIDER,REQUESTY_ROUTE,REQUESTY_EVIDENCE,requestyConfigured,requestyCandidate,requestyPolicy,requestyPublicJob,requestyProofMatches,requestyAuthorizeSql,requestyAuthorizeSqlFor,requestyAuthorizeArgs,validRequestyResult,requestyReceiptUnusedSql,requestyReceiptUnusedArgs} from './hosted-requesty-free.mjs';
 import {BAZAAR_EVIDENCE,bazaarConfigured,bazaarPolicy,bazaarAuthorizeSql,bazaarAuthorizeArgs,validBazaarResult,bazaarReceiptUnusedSql,bazaarReceiptUnusedArgs} from './hosted-bazaarlink-bootstrap.mjs';
 import {hostedChatCatalog,hostedChatUsageSummary} from './hosted-chat-relay.mjs';
 import {verifyDiscoveryJobFreshness} from './discovery-preflight.mjs';
@@ -720,7 +720,7 @@ export async function claimHosted(env,body,now=Date.now(),send=fetch){
   const checks=predicates.map((condition,index)=>db.prepare(`INSERT INTO hud_hosted_workforce_batch_checks(batch_id,gate_no)
    SELECT ?,? FROM hud_cloud_workforce_jobs candidate_job WHERE candidate_job.id=? AND (${condition})`).bind(digest,index,id));
   if(p.provider===REQUESTY_PROVIDER)checks.push(db.prepare(`INSERT INTO hud_hosted_workforce_batch_checks(batch_id,gate_no)
-   SELECT ?,? FROM hud_cloud_workforce_jobs candidate_job WHERE candidate_job.id=? ${requestyAuthorizeSql.replaceAll('job_id','candidate_job.id')}`)
+   SELECT ?,? FROM hud_cloud_workforce_jobs candidate_job WHERE candidate_job.id=? ${requestyAuthorizeSqlFor('candidate_job.id')}`)
    .bind(digest,checks.length,id,...requestyAuthorizeArgs(p,now)));
   const a=db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='running',started_at=?
     WHERE id=? AND state='queued'
