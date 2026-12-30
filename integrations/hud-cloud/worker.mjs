@@ -1,4 +1,4 @@
-import {MEDIA_FORMAT,MEDIA_IMAGE,MEDIA_MAX_BODY,nativeMediaDemand,claimNativeMedia,finishNativeMedia,nativeMediaFile} from './native-media.mjs';
+import {MEDIA_FORMAT,MEDIA_IMAGE,MEDIA_MAX_BODY,GRAPHICS_FORMAT,GRAPHICS_IMAGE,GRAPHICS_MAX_BODY,nativeMediaDemand,claimNativeMedia,finishNativeMedia,nativeGraphicsDemand,claimNativeGraphics,finishNativeGraphics,nativeMediaFile} from './native-media.mjs';
 import {serviceCatalogFile} from './project-service-catalog.mjs';
 import {serviceCoverageLabels} from './service-coverage-opportunities.mjs';
 import {clientMediaWorkbookFile} from './client-media-workbook.mjs';
@@ -1402,7 +1402,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
     try{
       if(!await authenticateConsoleWorker(request,env.DB))return response(401,{error:'private_worker_unauthorized'});
       const op=url.pathname.slice('/api/hud/hosted-worker/'.length);
-      let body;try{body=await boundedJSON(request,op==='media-result'?MEDIA_MAX_BODY:op==='voice-result'?VOICE_MAX_BODY:LIMIT);}catch{return response(400,{error:'invalid_hosted_worker_body'});}
+      let body;try{body=await boundedJSON(request,op==='graphics-result'?GRAPHICS_MAX_BODY:op==='media-result'?MEDIA_MAX_BODY:op==='voice-result'?VOICE_MAX_BODY:LIMIT);}catch{return response(400,{error:'invalid_hosted_worker_body'});}
       if(['requesty-bootstrap','requesty-activate','requesty-revoke'].includes(op)){
         if(!await bootstrapMode(env.DB))return response(409,{error:'bootstrap_not_active'});
         const result=op==='requesty-bootstrap'?await prepareRequesty(env,body,now,fetcher):op==='requesty-activate'?await activateRequesty(env,body,now):await revokeRequesty(env,body);
@@ -1455,6 +1455,11 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
         const result=op==='repo-worktree-claim'?await claimRepoWorktree(env,body,now,fetcher):await finishRepoWorktree(env,body,now);
         return response(result.status,result.body);
       }
+      if(op==='graphics-claim'||op==='graphics-result'){
+        if(request.headers.get('X-ROVOR-Console-Origin')!=='https://omni.rovordigital.com'||!await bootstrapMode(env.DB))return response(403,{error:'graphics_vps_only'});
+        const result=op==='graphics-claim'?await claimNativeGraphics(env,body,now):await finishNativeGraphics(env,body,now);
+        return response(result.status,result.body);
+      }
       if(op==='media-claim'||op==='media-result'){
         if(request.headers.get('X-ROVOR-Console-Origin')!=='https://omni.rovordigital.com'||!await bootstrapMode(env.DB))return response(403,{error:'media_vps_only'});
         const result=op==='media-claim'?await claimNativeMedia(env,body,now):await finishNativeMedia(env,body,now);
@@ -1498,8 +1503,9 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
           voiceDemand=await nativeVoiceDemand(env,now);
         }catch{}
         const mediaDemand=body?.native_media_contract===MEDIA_FORMAT&&body?.native_media_image===MEDIA_IMAGE&&request.headers.get('X-ROVOR-Console-Origin')==='https://omni.rovordigital.com'?await nativeMediaDemand(env,now):false;
+        const graphicsDemand=body?.native_graphics_contract===GRAPHICS_FORMAT&&body?.native_graphics_image===GRAPHICS_IMAGE&&request.headers.get('X-ROVOR-Console-Origin')==='https://omni.rovordigital.com'?await nativeGraphicsDemand(env,now):false;
         const repoDemand=body?.repo_worktree_contract==='rovor.repo_worktree.v1'&&request.headers.get('X-ROVOR-Console-Origin')==='https://omni.rovordigital.com'?await repoWorktreeDemand(env.DB,now):false;
-        return response(200,{...await result.json(),contact_recorded:recorded,runtime_recorded:runtimeRecorded,...(body?.native_python_contract?{sandbox_demand:sandboxDemand}:{}),...(body?.repo_worktree_contract?{repo_worktree_demand:repoDemand}:{}),...(body?.native_voice_contract?{voice_demand:voiceDemand}:{}),...(body?.native_media_contract?{media_demand:mediaDemand}:{})});
+        return response(200,{...await result.json(),contact_recorded:recorded,runtime_recorded:runtimeRecorded,...(body?.native_python_contract?{sandbox_demand:sandboxDemand}:{}),...(body?.repo_worktree_contract?{repo_worktree_demand:repoDemand}:{}),...(body?.native_voice_contract?{voice_demand:voiceDemand}:{}),...(body?.native_media_contract?{media_demand:mediaDemand}:{}),...(body?.native_graphics_contract?{graphics_demand:graphicsDemand}:{})});
       }
       return result;
     }catch{return response(503,{error:'private_worker_unavailable'});}
