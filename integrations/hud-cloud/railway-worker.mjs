@@ -224,7 +224,15 @@ export function providerRequest(route,request,interactive=false,mode=undefined){
   return {...request,reasoning_effort:'low',max_tokens:4096};
  // Exact catalog vector copy is short structured text; reserve final-answer room.
  if(interactive===false&&mode?.kind==='native_python_text'&&mode.artifact_type==='svg'&&['agency-intro','branding-service','local-campaign','experience-flow','renovation-service'].includes(mode.service_content)&&route?.provider==='groq'&&route.route==='groq/openai/gpt-oss-20b'&&route.actual_model==='openai/gpt-oss-20b'&&!request.tools)return {...request,reasoning_effort:'low',max_tokens:4096};
- if(interactive===false&&mode?.kind==='native_python_text'&&mode.artifact_type==='html'&&['landing','discovery','handoff','edit','rig','scene','website','quality'].includes(mode.service_content)&&route?.provider==='groq'&&route.route==='groq/openai/gpt-oss-20b'&&route.actual_model==='openai/gpt-oss-20b'&&!request.tools)return {...request,reasoning_effort:'low',max_tokens:4096};
+ // Groq's two production GPT-OSS models support strict structured outputs.
+ // Actual campaign receipts failed after a stop with service_content_shape,
+ // despite the existing decoding budget. Request a closed JSON shape from
+ // those exact models, without changing the literal content/sandbox checks.
+ // https://console.groq.com/docs/structured-outputs
+ if(interactive===false&&mode?.kind==='native_python_text'&&mode.artifact_type==='html'&&['landing','discovery','handoff','edit','rig','scene','website','quality'].includes(mode.service_content)&&route?.provider==='groq'&&['openai/gpt-oss-20b','openai/gpt-oss-120b'].includes(route.actual_model)&&route.route==='groq/'+route.actual_model&&request.model===route.route&&request.stream===false&&!request.tools&&!request.tool_choice&&Array.isArray(request.messages)&&request.messages.every(m=>typeof m?.content==='string')){
+  const response_format={type:'json_schema',json_schema:{name:'rovor_campaign_copy',strict:true,schema:{type:'object',properties:{headline:{type:'string'},sections:{type:'array',items:{type:'string'}},next_action:{type:'string'}},required:['headline','sections','next_action'],additionalProperties:false}}};
+  return {...request,...(route.actual_model==='openai/gpt-oss-20b'?{reasoning_effort:'low',max_tokens:4096}:{}),response_format};
+ }
  // A static companion on the existing exact public OpenRouter route
  // must remain pinned to its verified zero-price upstream even when the
  // worker is not in bootstrap mode. No arbitrary model or native tools.
