@@ -96,7 +96,7 @@ export const supervisorAdmissionSql=(id,now)=>`((NOT ${supervisorReviewJobSql(id
  AND ${correctionAdmissionSql(id,now)} AND ${recoveryReviewScopeSql(id,now)})`;
 // Native jobs create artifacts; a supervisor decision must never enter the execution lane.
 export const nativeSupervisorAdmissionSql=(id,now)=>`(NOT ${supervisorReviewJobSql(id)} AND NOT ${recoveredServiceReviewJobSql(id)} AND ${correctionAdmissionSql(id,now)})`;
-export const supervisorIndependentSql=(id,provider)=>`(NOT ${supervisorReviewJobSql(id)} OR EXISTS(SELECT 1 FROM hud_supervisor_reviews sr WHERE sr.reviewer_id=${id} AND sr.parent_provider<>${provider}))`;
+export const supervisorIndependentSql=(id,provider)=>`((NOT ${supervisorReviewJobSql(id)} OR EXISTS(SELECT 1 FROM hud_supervisor_reviews sr WHERE sr.reviewer_id=${id} AND sr.parent_provider<>${provider})) AND (${id} NOT LIKE 'wr-gc-patch-src-%' OR EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs p JOIN hud_hosted_workforce_usage u ON u.job_id=p.id AND u.output_sha256=p.output_sha256 AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0 WHERE 'wr-'||p.id=${id} AND u.provider<>${provider})))`;
 export const supervisorDecisionSql=id=>`(SELECT CASE WHEN ${supervisorReviewProofSql('sr')} THEN CASE WHEN ${supervisorQualityFindingSql('sr')} THEN 'quality_gate_rejected' ELSE (SELECT error_code FROM hud_cloud_workforce_jobs WHERE id=sr.reviewer_id) END ELSE 'walter_pending' END FROM hud_supervisor_reviews sr WHERE sr.parent_job_id=${id})`;
 // New explicit owner tasks go first; review and correction remain durable.
 export const supervisorDispatchSql=(id,now)=>`((NOT ${supervisorReviewJobSql(id)} AND NOT ${supervisorCorrectionJobSql(id)} AND NOT ${recoveredServiceReviewJobSql(id)}) OR (
