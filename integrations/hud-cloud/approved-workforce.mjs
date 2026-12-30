@@ -52,6 +52,10 @@ const businessResolvedSql=`(hud_cloud_workforce_jobs.id='gc-biz-client-website-p
 const MAX_OUTPUT=12000;
 const DAY=86400000;
 const SERIES_DAYS=7;
+// Explicit owner authorization until STOP. Keep a safe integer timestamp for
+// all existing lease, receipt and dependency guards; no silent renewal of a
+// bounded grant and no bypass of any free-route or STOP checks.
+const CONTINUOUS_SERIES_UNTIL=253402214399999;
 const MAX_PENDING_REVIEWS=3;
 // An explicit canonical owner packet is still queued atomically. Match the
 // actual hosted bootstrap predicate inside that write, not a browser hint.
@@ -464,8 +468,8 @@ export async function intakeOwnerBatch(db,packets,now=Date.now(),project=null){
 // Standing approval is independent from the transient one-shot pilot gate.
 // A protected owner workflow must supply its exact checked-out main SHA, and
 // D1 itself requires a previously human-PASS'd direct or exact hosted draft.
-export async function control(db,enabled,seriesCommit=null,now=Date.now()){
- if(typeof enabled!=='boolean'||(seriesCommit!==null&&
+export async function control(db,enabled,seriesCommit=null,now=Date.now(),continuous=false){
+ if(typeof enabled!=='boolean'||typeof continuous!=='boolean'||(continuous&&(!enabled||seriesCommit===null))||(seriesCommit!==null&&
     (!enabled||typeof seriesCommit!=='string'||!/^[a-f0-9]{40}$/.test(seriesCommit)||
      !Number.isSafeInteger(now)||now<1)))
   return {status:400,body:{error:'invalid_control'}};
@@ -499,7 +503,20 @@ export async function control(db,enabled,seriesCommit=null,now=Date.now()){
    return {status:200,body:{enabled:false,recurring_authorized:false}};
   }
   if(seriesCommit!==null){
-   const until=now+SERIES_DAYS*DAY;
+   const until=continuous?CONTINUOUS_SERIES_UNTIL:now+SERIES_DAYS*DAY;
+   if(continuous){
+    // Upgrade an active, unexpired grant without STOP, a new series identity,
+    // clearing a queue, or invalidating its immutable approved output links.
+    // Never silently revive a stopped/expired series. Waiting typed work is
+    // bound to the old expiry; wait for it to settle before upgrading.
+    const refreshed=await db.prepare(`UPDATE hud_cloud_workforce_series SET expires_at=?
+     WHERE id=1 AND active=1 AND expires_at>? AND expires_at<=?
+     AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
+     AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j WHERE ${priorOwnerPassSql})
+     AND NOT EXISTS(SELECT 1 FROM hud_pending_typed_work WHERE state='waiting')`)
+     .bind(until,now,until,MODEL).run();
+    if(refreshed.meta?.changes===1)return {status:200,body:{enabled:true,recurring_authorized:true,expires_at:until,continuous_until_stop:true}};
+   }
    const results=await db.batch([
     db.prepare(`UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,
      approved_at=?,expires_at=?
@@ -516,7 +533,7 @@ export async function control(db,enabled,seriesCommit=null,now=Date.now()){
    ]);
    if(results.some(r=>r.meta?.changes!==1))
     return {status:409,body:{error:'owner_pass_and_stopped_empty_queue_required'}};
-   return {status:200,body:{enabled:true,recurring_authorized:true,expires_at:until}};
+   return {status:200,body:{enabled:true,recurring_authorized:true,expires_at:until,...(continuous?{continuous_until_stop:true}:{})}};
   }
   // Ordinary pilot gate is not permission to replenish recurring work.
   const result=await db.prepare('UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1').bind().run();
@@ -809,6 +826,7 @@ export async function status(db,now=Date.now(),hosted=false){
       observed_constraints:observed,provider_admission_verified_by_this_read:false},
     standing_plan:{active:plan?.active===1&&plan.expires_at>now,
       expires_at:plan?.active===1?plan.expires_at:null,
+      continuous_until_stop:plan?.active===1&&plan.expires_at===CONTINUOUS_SERIES_UNTIL,
       source:'fresh_github_discovery',...(hosted?{provider_limited:HOSTED_PROVIDER_LIMITED}:{}),max_attempts_per_rolling_day:daily,
       max_pending_reviews:MAX_PENDING_REVIEWS},items:(rows.results||[]).map(row=>projectAuthorizedAttempt(row,now)),
     native_schedule:{source:'cloudflare_scheduled_event',recent_ticks:ticks.results||[],

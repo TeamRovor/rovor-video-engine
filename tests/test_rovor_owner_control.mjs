@@ -197,3 +197,32 @@ test('one-use access link restores a currently signed-in browser without another
  assert.equal((await check.json()).owner_authenticated,true);
  assert.equal((await send()).status,410);
 });
+
+test('explicit continuous owner authorization extends current series in place; STOP still revokes',async()=>{
+ const s=setup(),browser=await login(s,R);passed(s);
+ const act=(body,at=now)=>handle(s.req('/api/hud/owner/workforce',{method:'POST',cookie:browser.cookie,body}),s.env,at);
+ const finite={action:'start',confirm:'authorize_7_day_discovery'};
+ const ongoing={action:'start',confirm:'authorize_continuous_until_stop'};
+ assert.equal((await act(finite)).status,200);
+ const before=s.sql.prepare('SELECT * FROM hud_cloud_workforce_series WHERE id=1').get();
+ s.sql.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review)
+  VALUES('gc-test-queued','test','Gus','research','Existing work','public scope',?,'v2',?,'queued','not_recorded')`).run(SHA,now);
+ assert.equal((await act({action:'start',confirm:'auto_renew'})).status,400);
+ const r=await act(ongoing,now+1000);assert.equal(r.status,200);const result=await r.json();
+ assert.equal(result.continuous_until_stop,true);
+ const after=s.sql.prepare('SELECT * FROM hud_cloud_workforce_series WHERE id=1').get();
+ assert.equal(after.approved_at,before.approved_at);assert.equal(after.source_commit,before.source_commit);
+ assert(after.expires_at>before.expires_at+365*86400000);
+ assert.equal(s.sql.prepare("SELECT state FROM hud_cloud_workforce_jobs WHERE id='gc-test-queued'").get().state,'queued');
+ assert.equal((await act({action:'stop'},now+2000)).status,200);
+ assert.equal(s.sql.prepare('SELECT active FROM hud_cloud_workforce_series WHERE id=1').get().active,0);
+ assert.equal(s.sql.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').get().enabled,0);
+});
+test('continuous owner grant requires an explicit recognized confirmation and exact prior PASS',async()=>{
+ const s=setup(),browser=await login(s,R);
+ const ongoing={action:'start',confirm:'authorize_continuous_until_stop'};
+ const act=body=>handle(s.req('/api/hud/owner/workforce',{method:'POST',cookie:browser.cookie,body}),s.env,now);
+ assert.equal((await act(ongoing)).status,409);
+ passed(s);
+ const r=await act(ongoing);assert.equal(r.status,200);assert.equal((await r.json()).continuous_until_stop,true);
+});
