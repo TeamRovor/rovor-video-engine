@@ -30,7 +30,7 @@ import {listArtifacts} from './artifact-library.mjs';
 import {recoveredTemplateFile} from './recovered-templates.mjs';
 import {failedArtifactRecoveryFile} from './failed-artifact-recovery.mjs';
 import {artifactDocx} from './artifact-docx.mjs';
-import {reviewedBusinessDocument,maintainSupervisorReviews} from './supervisor.mjs';
+import {reviewedBusinessDocument,maintainSupervisorReviews,quarantineExpiredCatalogCorrection} from './supervisor.mjs';
 import {ownerDocumentIndex,saveOwnerDocument,removeOwnerDocument,ownerDocumentFile,readProjectDocuments,changeProjectDocument} from './owner-documents.mjs';
 import {recordHostedRuntime,readWorkerContinuity} from './hosted-runtime-evidence.mjs';
 import {usageScreen,hostedUsageSnapshot,requestCounts,scheduledHostedUsage,launch as launchConsole,channel as consoleChannel,authenticateConsoleWorker} from './omniroute-access.mjs';
@@ -1307,6 +1307,7 @@ export function wakeNativeSupervisorReview(env,now,defer){
  const started=Date.now();
  try{defer((async()=>{
   const at=now+Math.max(0,Date.now()-started);
+  if(await env.DB.prepare("SELECT 1 FROM hud_cloud_workforce_jobs WHERE state='uncertain' LIMIT 1").first()&&await bootstrapMode(env.DB)&&await quarantineExpiredCatalogCorrection(env.DB,at)){await maintainBusinessLanes(env,at,()=>Math.max(at,Date.now()));return;}
   const candidate=await env.DB.prepare(`SELECT 1 pending FROM hud_native_python_requests n
    JOIN hud_native_python_effective_attempts x ON x.id=n.id AND x.state='complete'
    JOIN hud_cloud_workforce_jobs j ON j.id=n.job_id AND j.state='needs_review' AND j.human_review='not_recorded'
@@ -1316,7 +1317,7 @@ export function wakeNativeSupervisorReview(env,now,defer){
    AND EXISTS(SELECT 1 FROM hud_hosted_chat_presence p,json_each(CASE WHEN json_valid(p.models) THEN p.models ELSE '[]' END) m
     WHERE p.id=1 AND p.updated_at BETWEEN ? AND ? AND instr(m.value,'/')>1 AND substr(m.value,1,instr(m.value,'/')-1)<>u.provider)
    LIMIT 1`).bind(at-45000,at+5000).first();
-  if(candidate){await maintainSupervisorReviews(env,at);return;}
+  if(candidate){const review=await maintainSupervisorReviews(env,at);if(review?.queued===true)return;}
   // A terminal receipt may arrive before fresh provider/tool admission.
   // A newer authenticated catalogue wakes an empty queue after that exact
   // transient obstruction. Reuse existing admission, correction and STOP.

@@ -63,7 +63,7 @@ const failedCatalogReviewSql=l=>`EXISTS(SELECT 1 FROM hud_supervisor_reviews sr
  JOIN hud_native_python_requests n ON n.job_id=j.id AND n.project_id=sr.project_id AND n.project_revision=sr.project_revision
  JOIN hud_native_python_effective_attempts x ON x.id=n.id AND x.state='complete' AND x.artifact_sha256=sr.artifact_sha256
  WHERE sr.project_id=${l}.project_id AND sr.parent_job_id=${l}.job_id AND j.state='needs_review'
- AND w.state='failed' AND w.error_code IN ('invalid_receipt','chat_upstream_failed') AND w.output IS NULL AND w.output_sha256 IS NULL
+ AND w.state='failed' AND (w.error_code IN ('invalid_receipt','chat_upstream_failed') OR w.error_code='walter_closed_unknown_result' AND EXISTS(SELECT 1 FROM hud_hosted_uncertain_closures r WHERE r.job_id=w.id AND r.original_state='uncertain' AND r.closed_at>=w.finished_at)) AND w.output IS NULL AND w.output_sha256 IS NULL
  AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u WHERE u.job_id=w.id)
  AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_usage u WHERE u.job_id=w.id)
  AND (EXISTS(SELECT 1 FROM hud_project_objective_assignments a WHERE a.job_id=j.id AND a.task_id LIKE 'service-catalog-%')

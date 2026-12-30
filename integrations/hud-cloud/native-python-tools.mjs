@@ -1,5 +1,6 @@
 import {publicServiceLabel,renderPublicServiceContent,reflowPublicServiceHtml,SERVICE_FIT_LABEL} from './service-page-renderer.mjs';
 import {CF_ROUTE,CF_MODEL} from './hosted-cloudflare-proof.mjs';
+import {serviceCardSpec,serviceCardInstruction,renderServiceCard,renderServiceCardRecovery} from './service-card-renderer.mjs';
 // This module is identical in the VPS worker and private Cloudflare controller.
 // The only model-selected executable content is bounded Python for a fixed
 // artifact type in a separate networkless, nonroot sandbox.
@@ -161,7 +162,7 @@ function nativePythonTextValidation(doc,kind,requestId,serviceLabel=null){
  // existing networkless sandbox still independently validates its bytes.
  if(kind==='html'||kind==='svg'){
   const fence=/^\x60\x60\x60(?:html|svg|xml)?\s*\n([\s\S]+?)\n\x60\x60\x60$/i.exec(raw);
-  const markup=serviceLabel?kind==='html'?renderPublicServiceContent(raw,serviceLabel):null:fence?fence[1]:raw;
+  const markup=serviceLabel?kind==='html'?renderPublicServiceContent(raw,serviceLabel):kind==='svg'?renderServiceCard(raw,serviceLabel):null:fence?fence[1]:raw;
   if(serviceLabel&&!markup)return reject('service_content_shape');
   if(!clean(markup,6000)||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(markup)||markup.includes('\x60\x60\x60'))return reject('static_markup_bounds');
   const complete=kind==='html'?/^\s*(?:<!doctype html>\s*)?<html(?:\s[^<>]*)?>[\s\S]+<\/html>\s*$/i:/^\s*(?:<\?xml[^<>]*\?>\s*)?<svg(?:\s[^<>]*)?>[\s\S]+<\/svg>\s*$/i;
@@ -212,6 +213,8 @@ export function prepareNativePythonRequest(job,route){
  if(!NATIVE_PYTHON_JOB.test(job?.id||'')||!nativePythonRouteAllowed(job,route))return null;
  const p=parseNativePythonPrompt(job.prompt);if(!p)return null;
  if(staticCompanion(p)){
+  const card=p.artifact_type==='svg'?serviceCardSpec(p.brief):null;
+  if(card)return {mode:{kind:'native_python_text',artifact_type:'svg',service_content:card[0]},request:{model:route.route,stream:false,max_tokens:1200,messages:[{role:'system',content:serviceCardInstruction(card)},{role:'user',content:p.brief}]}};
   const serviceLabel=publicServiceLabel(p.brief);
   if(p.artifact_type==='html'&&serviceLabel===SERVICE_FIT_LABEL)return {mode:{kind:'native_python_text',artifact_type:'html',service_content:serviceLabel},request:{model:route.route,stream:false,max_tokens:1800,messages:[
    {role:'system',content:'Create a practical client-facing decision guide strictly from the four public service scopes. Return only a JSON array [headline (8–100 chars), introduction (40–350), exactly four [heading, paragraph (45–450)] pairs in this exact order and spelling: Branding; Advertising & local presence; Customer experience; Complete digital renovation; closing inquiry (20–220)]. The introduction must tell readers how to select a primary need. Each paragraph must name a specific signal or problem, when this service is appropriate, and when to combine with another service. Closing covers what information to bring to discovery. No HTML, links, invented customers, commitments, rates, fixed revision counts, formats, cadence or deadlines. No generic repeated service descriptions.'},
@@ -539,6 +542,7 @@ export function repairRejectedArtifactSource(code,kind,taskId){
   return repairInertHtml(code);
  }
  if(kind!=='svg'||!codeValid(code))return null;
+ const card=renderServiceCardRecovery(taskId);if(card){const corrected='print('+JSON.stringify(card)+', end="")';if(codeValid(corrected)&&corrected!==code)return corrected;}
  const staticPresentation=repairStaticSvgPresentation(code);if(staticPresentation)return staticPresentation;
  if(code.includes('\\'))return null;
  const staticClasses=repairSvgLocalClasses(code);if(staticClasses)return staticClasses;
@@ -558,4 +562,4 @@ export function repairRejectedArtifactSource(code,kind,taskId){
  const corrected=code.replace(literal[1]+literal[2]+literal[1],()=>literal[1]+normalized+literal[1]);
  return corrected!==code&&codeValid(corrected)?corrected:null;
 }
-export const nativeCorrectionLabel=(kind,source,taskId)=>kind==='csv'&&taskId===CROSSWALK_TASK&&repairCrosswalkBlankCell(source)?'csv_crosswalk_blank_cell_v1':kind==='svg'?(typeof source==='string'&&repairStaticSvgPresentation(source)?'svg_static_presentation_v1':typeof source==='string'&&repairSvgLocalClasses(source)?'svg_local_class_presentation_v1':typeof source==='string'&&source.includes('preserveAspectRatio=')&&!source.startsWith("print('''\n<?xml")?'svg_default_aspect_ratio_v1':'svg_xml_prefix_v1'):kind==='html'?'html_inert_markup_v1':'csv_stdlib_v1';
+export const nativeCorrectionLabel=(kind,source,taskId)=>kind==='csv'&&taskId===CROSSWALK_TASK&&repairCrosswalkBlankCell(source)?'csv_crosswalk_blank_cell_v1':kind==='svg'?(renderServiceCardRecovery(taskId)?'svg_catalog_safe_layout_v1':typeof source==='string'&&repairStaticSvgPresentation(source)?'svg_static_presentation_v1':typeof source==='string'&&repairSvgLocalClasses(source)?'svg_local_class_presentation_v1':typeof source==='string'&&source.includes('preserveAspectRatio=')&&!source.startsWith("print('''\n<?xml")?'svg_default_aspect_ratio_v1':'svg_xml_prefix_v1'):kind==='html'?'html_inert_markup_v1':'csv_stdlib_v1';
