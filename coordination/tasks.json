@@ -9425,6 +9425,33 @@
       "evidence": []
     },
     {
+      "id": "walter-catalog-next-20261230",
+      "title": "Walter: select independent client deliverables from verified service coverage",
+      "priority": 1,
+      "status": "done",
+      "owner": "Amar / Codex Walter 20261230",
+      "branch": "walter/catalog-next-20261230",
+      "scopes": [
+        "integrations/hud-cloud/service-catalog-followthrough.mjs",
+        "integrations/hud-cloud/service-catalog-followthrough-policy.mjs",
+        "tests/test_walter_catalog_next.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-30T00:12:35.611Z",
+      "next_update": "PR #1235 protected release readback",
+      "next_action": "Observe the next eligible VPS tick and independent review. Receipt and sustained autonomous operation remain unverified.",
+      "acceptance": "Exact four source receipts, atomic selection with no duplicate or replay, existing STOP and free routing unchanged. Verify protected release.",
+      "evidence": [
+        {
+          "commit": "b8c5bb8b58a7daa7776cc74579309b2e040097cb",
+          "platform": "macOS / Node 24.22.0",
+          "check": "node --test tests/test_hud_native_python.mjs tests/test_walter_catalog_next.mjs and python3 tools/project_loop.py check",
+          "result": "89 passed. Expanded local integration verified next assignment and revocation. Production receipt pending.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1235"
+        }
+      ]
+    },
+    {
       "id": "walter-review-eligible-backfill-20261229",
       "title": "Walter: recover useful review and correction work when other candidates are unavailable",
       "priority": 1,
@@ -9440,6 +9467,44 @@
       "next_update": "2026-12-29T19:56:27.375Z",
       "next_action": "Only reserve independently routable reviews, skip individual unreadable artifacts without blocking healthy candidates, and page past ineligible results using existing supervisor queue. Preserve atomic STOP, receipts, route independence and scope checks.",
       "acceptance": "Focused regression verifies alternative route paused/held/rejected, later candidates behind unusable ones, healthy exact review after an isolated artifact failure, and no blind replay or changes to authorization. Protected release and live readback."
+    },
+    {
+      "id": "walter-rejected-project-slot-release-20261229",
+      "title": "Release project capacity occupied by exactly owner-rejected deliverables",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / ChatGPT Walter capacity engineering 20261229",
+      "branch": "fix/walter-rejected-project-capacity",
+      "scopes": [
+        "integrations/hud-cloud/project-link-capacity.mjs",
+        "tests/test_project_link_capacity.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-30T00:18:57.472Z",
+      "next_update": "When protected release finishes; confirm exact deployment and continuing queue.",
+      "next_action": "Merged PR #1237, commit 667e42f18828a03fef34a4fb518ee5f85e4c0ce1. Protected post-merge deployment running at 52644291234. Verify exact deployed SHA and fresh authenticated production result. Production 2026-12-30 00:18Z had 0 queued/running, already_attempted, and 6 selectable free routes; this fix is separate from exhausted discovery.",
+      "acceptance": "An exactly receipted and dated owner rejection does not occupy an active project slot or present as accepted. Pending, unauthenticated, stale or ambiguous jobs continue occupying slots; no job/receipt mutation or inference.",
+      "links": [
+        "https://github.com/TeamRovor/rovor-video-engine/pull/1237",
+        "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52643838283",
+        "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52644291234"
+      ],
+      "evidence": [
+        {
+          "commit": "2d62c077932192dd893759aee5da9f1aa86758bb",
+          "platform": "macOS Node v24.22.0",
+          "check": "node --test tests/test_project_link_capacity.mjs",
+          "result": "2/2 local SQLite regression checks passed; production deployment not verified.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1237"
+        },
+        {
+          "commit": "667e42f18828a03fef34a4fb518ee5f85e4c0ce1",
+          "platform": "GitHub Actions",
+          "check": "Protected PR workflows and merge",
+          "result": "Both PR workflows passed; merged successfully. Post-merge deployment running.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1237"
+        }
+      ]
     }
   ]
 }
