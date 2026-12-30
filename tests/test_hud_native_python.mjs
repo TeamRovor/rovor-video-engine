@@ -15,7 +15,7 @@ import {createWorker,completionReceipt} from '../integrations/hud-cloud/railway-
 import {listArtifacts} from '../integrations/hud-cloud/artifact-library.mjs';
 import {projectDeliveryPacket} from '../integrations/hud-cloud/project-delivery-packet.mjs';
 import {verifyProjectPacket} from '../tools/rovor-private-live-readback.mjs';
-import {handle,wakeBusinessAfterPythonReceipt} from '../integrations/hud-cloud/worker.mjs';
+import {handle,wakeBusinessAfterPythonReceipt,wakeBusinessAfterHostedFailure} from '../integrations/hud-cloud/worker.mjs';
 import {artifactPage} from '../dashboard/command-center/native-v8-9/operator-workspace.mjs';
 const NOW=1798161000000,HEAD='a'.repeat(40),PROJECT='a8c81b20-2dd6-4cf6-a839-881339d22901',H= s=>createHash('sha256').update(s).digest('hex');
 const code="import csv, io\nb=io.StringIO()\nw=csv.writer(b)\nw.writerow(['day','task'])\nfor day in range(1,3): w.writerow([day,'Plan'])\nprint(b.getvalue(),end='')";
@@ -169,6 +169,26 @@ test('a durable native artifact failure wakes the same business lanes immediatel
  assert.equal(deferred.length,1);await deferred[0];
  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,1);
  assert.equal(s.db.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').get().enabled,0);
+});
+test('a terminal hosted model failure immediately wakes Walter without a fake usage receipt or uncertain replay',async()=>{
+ const s=fixture(),q=await queueNativePython(s.env,body,NOW);assert.equal(q.status,202);
+ const token='a'.repeat(64);
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='running',started_at=? WHERE id=?").run(NOW+1,q.body.job_id);
+ s.db.prepare("INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)").run(q.body.job_id,H(token),NOW+90000,route.route,route.provider,route.actual_model,route.connection_id,NOW+2);
+ const failure={job_id:q.body.job_id,lease_token:token,state:'failed',error:'invalid_receipt'};
+ const accepted=await finishHosted(s.env,failure,NOW+3);assert.equal(accepted.status,200);
+ const replay=await finishHosted(s.env,failure,NOW+4);assert.equal(replay.status,409);
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage').get().n,0);
+ s.db.prepare("INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)").run('test','b'.repeat(64),NOW,NOW,'key-id');
+ s.db.prepare('UPDATE hud_cloud_workforce_series SET expires_at=? WHERE id=1').run(Date.now()+86400000);
+ const deferred=[],defer=p=>deferred.push(p);
+ wakeBusinessAfterHostedFailure(s.env,replay,failure,defer);
+ wakeBusinessAfterHostedFailure(s.env,accepted,{...failure,state:'uncertain'},defer);
+ assert.equal(deferred.length,0);
+ wakeBusinessAfterHostedFailure(s.env,accepted,failure,defer);assert.equal(deferred.length,1);
+ await deferred[0];
+ assert.equal(s.db.prepare('SELECT result_state FROM hud_project_objective_clock WHERE id=1').get().result_state,'worker_contact_stale');
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,1);
 });
 test('STOP and expired execution lease consume no new execution and cannot be replayed; stale project is denied',async()=>{
  const s=fixture();

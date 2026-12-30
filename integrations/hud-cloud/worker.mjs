@@ -1335,6 +1335,9 @@ function continueBusinessAfterReceipt(env,defer){
 export function wakeBusinessAfterPythonReceipt(env,op,result,body,defer){
  if(op==='python-result'&&result.status===200&&result.body?.accepted===true&&['complete','failed'].includes(body.result?.state))continueBusinessAfterReceipt(env,defer);
 }
+export function wakeBusinessAfterHostedFailure(env,result,body,defer){
+ if(result.status===200&&result.body?.accepted===true&&body.state==='failed')continueBusinessAfterReceipt(env,defer);
+}
 export async function handle(request, env, now = Date.now(), fetcher = fetch, artworkWait = ms => new Promise(resolve => setTimeout(resolve,ms)), defer = null) {
   const url = new URL(request.url);
   if(url.pathname===EMPLOYEE_GATEWAY.slice(0,-1)||url.pathname.startsWith(EMPLOYEE_GATEWAY))return employeeGateway(request,inner=>handle(inner,env,now,fetcher,artworkWait,defer));
@@ -2190,6 +2193,9 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
       else if(operation==='retry')result=await retryHosted(env,body,now);
       else if(operation==='result'){
         result=await finishHosted(env,body,now);
+        // A terminal model failure also releases the queue without replaying
+        // the failed job or treating the failure as a positive usage receipt.
+        wakeBusinessAfterHostedFailure(env,result,body,defer);
         if(typeof defer==='function'&&result.status===200&&result.body?.accepted===true&&body.state==='complete'){
           // Tool result accepted durably: let the same authoritative queue
           // read the pinned source now, rather than waiting for another cron.
