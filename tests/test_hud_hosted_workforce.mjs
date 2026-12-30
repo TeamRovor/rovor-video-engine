@@ -2016,6 +2016,20 @@ test('Walter fits a long business guide correction without dropping shared direc
  assert(corrected);assert(pythonBrief(corrected));assert(corrected.includes(note));assert(corrected.includes(reason));assert.match(corrected,/Produce the customer onboarding guide/);assert.match(corrected,/No FAQ/);
 });
 
+test('only the observed approved campaign correction prefers the new structured Groq format among admitted routes',async()=>{
+ const {preferStaticNativePythonRoute}=await import('../integrations/hud-cloud/hosted-workforce.mjs');
+ const {campaignItem,STRUCTURED_CAMPAIGN_REPAIR_ID}=await import('../integrations/hud-cloud/service-campaign-opportunities.mjs');
+ const {CF_ROUTE,CF_MODEL}=await import('../integrations/hud-cloud/hosted-cloudflare-proof.mjs');
+ const repair=campaignItem('service-catalog-campaign-renovation__hospitality__quality-repair-v2');
+ const cf={...rule2,route:CF_ROUTE,actual_model:CF_MODEL,connection_id:'exact-cf'},groq120={...rule,route:'groq/openai/gpt-oss-120b',actual_model:'openai/gpt-oss-120b'};
+ assert.equal(repair.id,STRUCTURED_CAMPAIGN_REPAIR_ID);
+ assert.equal(await preferStaticNativePythonRoute(null,repair,[cf,rule,groq120],NOW),groq120);
+ assert.equal(await preferStaticNativePythonRoute(null,repair,[cf,rule],NOW),rule);
+ assert.equal(await preferStaticNativePythonRoute(null,repair,[cf],NOW),cf);
+ assert.equal(await preferStaticNativePythonRoute(null,repair,[],NOW),null);
+ const ordinary=campaignItem('service-catalog-campaign-renovation__hospitality__quality-v1');
+ assert.equal(await preferStaticNativePythonRoute(null,ordinary,[cf,groq120],NOW),cf);
+});
 test('static artifact routing learns from exact comparable failure and recovery without banning a free provider',async()=>{
  const {preferStaticNativePythonRoute}=await import('../integrations/hud-cloud/hosted-workforce.mjs');
  const {nativePythonPrompt}=await import('../integrations/hud-cloud/native-python-tools.mjs');

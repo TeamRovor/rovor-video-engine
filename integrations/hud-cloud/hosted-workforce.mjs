@@ -1,3 +1,4 @@
+import {STRUCTURED_CAMPAIGN_REPAIR_ID} from './service-campaign-opportunities.mjs';
 import {CLOD_PROVIDER,CLOD_ROUTE,clodPublicJob,exactClodPolicy,recordClodReadiness} from './hosted-clod-free.mjs';
 import {publicCampaignReviewId,publicCampaignReviewScopeSql,supervisorAdmissionSql,supervisorDispatchSql,supervisorIndependentSql,supervisorReviewJobSql,supervisorReviewProofSql,supervisorRequiresCorrectionSql} from './supervisor-policy.mjs';
 import {attemptCount} from './attempt-budget.mjs';
@@ -364,6 +365,13 @@ export async function recentInvalidTextReceiptRoutes(db,now){
 // No replay, cooldown, hard ban, provider activation or inference here.
 export async function preferStaticNativePythonRoute(db,job,routes,now){
  const eligible=routes.filter(r=>nativePythonRouteAllowed(job,r)).sort((a,b)=>Number(b.route===CF_ROUTE)-Number(a.route===CF_ROUTE));
+ // That one approved correction has a new strict structured-output path
+ // on exact GPT-OSS models. Prefer it only when already admitted and unheld;
+ // no re-enablement, new credential, or second inference attempt.
+ if(job?.id===STRUCTURED_CAMPAIGN_REPAIR_ID&&isCampaignNativePythonJob(job)){
+  const structured=eligible.find(r=>r.provider==='groq'&&r.route==='groq/openai/gpt-oss-120b'&&r.actual_model==='openai/gpt-oss-120b')||eligible.find(r=>r.provider==='groq'&&r.route==='groq/openai/gpt-oss-20b'&&r.actual_model==='openai/gpt-oss-20b');
+  if(structured)return structured;
+ }
  if(eligible.length<2||!Number.isSafeInteger(now))return eligible[0]??null;
  const kind=parseNativePythonPrompt(job.prompt)?.artifact_type;if(!['html','svg'].includes(kind))return eligible[0];
  try{

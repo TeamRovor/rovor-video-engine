@@ -1,5 +1,5 @@
 import {editorialItem,editorialWindow} from './walter-editorial.mjs';
-import {campaignItem,campaignOpportunities,campaignRoleOpportunities,nextCampaignRepair,campaignReceiptHold} from './service-campaign-opportunities.mjs';
+import {campaignItem,campaignOpportunities,campaignRoleOpportunities,nextCampaignRepair,campaignReceiptHold,campaignFailedFormatProofSql} from './service-campaign-opportunities.mjs';
 // The completed service catalog is an intermediate business result, not the
 // end of the approved work. Use its actual four reviewed files to discover
 // distinct client resources. No extra planner call.
@@ -48,7 +48,7 @@ export async function serviceCatalogFollowthroughCandidate(env,projects,series,c
 export function serviceCatalogFollowthroughQueueGuard(c,project,revision,series){
  const item=[...catalogAssignments,...catalogBusinessAssignments].find(a=>a.task===c.job.task_id)||campaignItem(c.job.task_id)||editorialItem(c.job.task_id);
  if(project!==PROJECT||!item||(item.employee&&c.job.employee!==item.employee)||item.kind&&c.artifact_type!==item.kind||c.job.id!==item.id||c.job.title!==item.title||c.job.prompt!==item.prompt||!HASH.test(c.serviceCatalogFollowthrough||''))throw Error('service_catalog_scope_invalid');
- if(item.task.endsWith('-repair-v2')){const old=campaignItem(item.task.replace(/-repair-v2$/,'-v1'));return {sql:catalogGuard('?', '?','?','?')+" AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs r WHERE r.id=? AND r.task_id=? AND r.source_commit='619753354877b5bbae04cd94a2e65b8f5deb42c1' AND r.state='failed' AND r.error_code='invalid_receipt' AND r.output IS NULL AND r.output_sha256 IS NULL)",args:[project,revision,c.serviceCatalogFollowthrough,series.approved_at,old.id,old.task]};}
+ if(item.task.endsWith('-repair-v2')){const old=campaignItem(item.task.replace(/-repair-v2$/,'-v1'));return {sql:catalogGuard('?', '?','?','?')+" AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs r WHERE r.id=? AND r.task_id=? AND "+campaignFailedFormatProofSql('r')+")",args:[project,revision,c.serviceCatalogFollowthrough,series.approved_at,old.id,old.task]};}
  return {sql:catalogGuard('?', '?','?','?'),args:[project,revision,c.serviceCatalogFollowthrough,series.approved_at]};
 }
 export async function revalidateServiceCatalogFollowthrough(db,pending,now=Date.now()){const a=await db.prepare("SELECT a.project_id,a.project_revision,json_extract(r.evidence,'$[0].catalog_sha') sha FROM hud_project_objective_assignments a JOIN hud_project_objective_dependency_receipts r ON r.job_id=a.job_id WHERE a.job_id=? AND "+serviceCatalogFollowthroughAdmissionSql('a')).bind(pending.job_id).first();if(!a)return false;const cat=await serviceCatalogReference(db,a.project_id,a.project_revision,now);return cat?.sha256===a.sha;}
