@@ -504,17 +504,37 @@ export function employeeModelUsage(detail,rows,observedAt){
  }
  return groups;
 }
+// Optional owner-only dispatch detail uses the identical rolling 24h window.
+// Missing or mismatched detail is unknown, never fabricated as zero.
+export function employeeModelDispatches(detail,rows){
+ if(!Array.isArray(detail)||detail.length>100||rows.some(r=>!validCount(r.dispatchCount24h)))return null;
+ const groups=new Map(rows.map(r=>[r.provider,[]])),seen=new Set();
+ for(const m of detail){
+  const group=groups.get(m?.provider),key=m?.provider+':'+m?.model;
+  if(!group||Object.keys(m).sort().join(',')!=='attempts,model,provider'||
+     !/^[A-Za-z0-9@][A-Za-z0-9._:/+@-]{0,199}$/.test(m.model||'')||seen.has(key)||!validCount(m.attempts)||m.attempts<1)return null;
+  seen.add(key);group.push(m);
+ }
+ for(const r of rows)if(groups.get(r.provider).reduce((n,m)=>n+m.attempts,0)!==r.dispatchCount24h)return null;
+ return groups;
+}
+export function employeeModelActivity(r){
+ const receipts=new Map((r.receiptModels||[]).map(m=>[m.model,m])),attempts=new Map((r.dispatchModels||[]).map(m=>[m.model,m.attempts]));
+ return Array.from(new Set([...receipts.keys(),...attempts.keys()])).map(model=>({model,attempts:r.dispatchModels?attempts.get(model)??0:null,receipt:receipts.get(model)??null,receiptsKnown:Array.isArray(r.receiptModels)})).sort((a,b)=>(b.attempts??0)-(a.attempts??0)||(b.receipt?.outputs??0)-(a.receipt?.outputs??0)||a.model.localeCompare(b.model));
+}
 export function appendEmployeeUsage(doc,make,row,r,time,expanded){
  if(r.chatUsage)row.append(make(doc,'small','rw-provider-output rw-provider-chat-usage',r.chatUsage.replies+' recorded $0 Ask AI '+(r.chatUsage.replies===1?'reply':'replies')+' · '+r.chatUsage.input_tokens.toLocaleString()+' input / '+r.chatUsage.output_tokens.toLocaleString()+' output tokens · Since '+time(r.chatUsage.first_at)+' · Not remaining quota'));
  if(Number.isSafeInteger(r.dispatchCount24h))row.append(make(doc,'small','rw-provider-output',r.dispatchCount24h+' authorized workforce '+(r.dispatchCount24h===1?'attempt':'attempts')+' in 24h · Not account quota'));
- if(!r.outputCount)return;
- row.append(make(doc,'small','rw-provider-output',r.outputCount+' verified $0 employee '+(r.outputCount===1?'output':'outputs')+' in 30d · Last '+time(r.lastOutputAt)+(r.receiptInput!==undefined?' · '+r.receiptInput.toLocaleString()+' input / '+r.receiptOutput.toLocaleString()+' output tokens':'')));
- if(!r.receiptModels?.length)return;
+ if(r.outputCount)row.append(make(doc,'small','rw-provider-output',r.outputCount+' verified $0 employee '+(r.outputCount===1?'output':'outputs')+' in 30d · Last '+time(r.lastOutputAt)+(r.receiptInput!==undefined?' · '+r.receiptInput.toLocaleString()+' input / '+r.receiptOutput.toLocaleString()+' output tokens':'')));
+ const activity=employeeModelActivity(r);if(!activity.length)return;
  const details=make(doc,'details','rw-employee-model-usage');details.dataset.provider=r.provider;details.open=expanded;details.style.cssText='grid-column:1/-1;min-width:0';
  details.append(make(doc,'summary','','Models used for employee work'));
  const list=make(doc,'div','rw-tool-list');
- for(const m of r.receiptModels){
-  const item=make(doc,'div','rw-employee-model-row'),name=make(doc,'strong','',m.model),usage=make(doc,'small','',m.outputs+' completed · '+m.input_tokens.toLocaleString()+' input / '+m.output_tokens.toLocaleString()+' output tokens');
+ for(const m of activity){
+  const stats=[];if(m.attempts!==null)stats.push(m.attempts.toLocaleString()+' authorized attempts in 24h');
+  if(m.receipt)stats.push(m.receipt.outputs.toLocaleString()+' verified $0 outputs in 30d',m.receipt.input_tokens.toLocaleString()+' input / '+m.receipt.output_tokens.toLocaleString()+' output tokens');
+  else if(m.receiptsKnown)stats.push('0 verified $0 outputs in 30d');
+  const item=make(doc,'div','rw-employee-model-row'),name=make(doc,'strong','',m.model),usage=make(doc,'small','',stats.join(' · '));
   item.style.cssText='display:grid;grid-template-columns:minmax(0,1fr);gap:4px;padding:8px 0;border-top:1px solid var(--rw-border,#2d4052)';name.style.overflowWrap='anywhere';usage.style.cssText='grid-column:1;grid-row:auto;justify-self:start';item.append(name,usage);list.append(item);
  }
  details.append(list);row.append(details);
@@ -544,7 +564,7 @@ export function recordedChatUsage(data,now=Date.now()){
  return rows;
 }
 export function hostedAdmissionEvidence(doc,now=Date.now()){
- if(doc?.source!=='private_hosted_route_admission'||Object.keys(doc).filter(k=>!['model_receipts_30d','chat_recorded_usage','catalog_readiness','gemini_extra_models'].includes(k)).sort().join(',')!=='catalog_observed_at,mac_required,observed_at,providers,source,stop_open'||doc.mac_required!==false||typeof doc.stop_open!=='boolean'||
+ if(doc?.source!=='private_hosted_route_admission'||Object.keys(doc).filter(k=>!['model_receipts_30d','model_dispatches_24h','chat_recorded_usage','catalog_readiness','gemini_extra_models'].includes(k)).sort().join(',')!=='catalog_observed_at,mac_required,observed_at,providers,source,stop_open'||doc.mac_required!==false||typeof doc.stop_open!=='boolean'||
   !Number.isSafeInteger(doc.observed_at)||doc.observed_at>now+5000||now-doc.observed_at>120000||
   !Array.isArray(doc.providers)||![ADMISSION_PROVIDERS.length,ADMISSION_PROVIDERS.length+1,ADMISSION_PROVIDERS.length+2,ADMISSION_PROVIDERS.length+3,ADMISSION_PROVIDERS.length+4].includes(doc.providers.length))return null;
  const at=doc.catalog_observed_at;
@@ -581,6 +601,7 @@ export function hostedAdmissionEvidence(doc,now=Date.now()){
  // A live catalog cannot remain advertised after the underlying proof expires.
  if(at!==null&&now-at>45000)return null;
  const usage=employeeModelUsage(doc.model_receipts_30d,rows,doc.observed_at);if(usage)for(const r of rows)r.receiptModels=usage.get(r.provider);
+ const dispatch=employeeModelDispatches(doc.model_dispatches_24h,rows);if(dispatch)for(const r of rows)r.dispatchModels=dispatch.get(r.provider);
  const chat=recordedChatUsage(doc.chat_recorded_usage,now);if(chat)for(const r of rows)r.chatUsage=chat.get(r.provider);
  return {observedAt:doc.observed_at,catalogAt:at,rows,stopOpen:doc.stop_open,independentCatalog:readiness?.independent_current??null};
 }

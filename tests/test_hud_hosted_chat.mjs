@@ -498,7 +498,24 @@ test('native provider admission summary is read-only, exact-policy scoped and ne
  const ownerLogin=await loginCookie(f,owner,NOW+1),other='fixture/second:free';
  add.run('gc-second','task-3','a'.repeat(40),NOW-4000,NOW-3000,NOW-2000,other,'c'.repeat(64));
  usage.run('gc-second','c'.repeat(64),'openrouter','openrouter/'+other,other,5,6,NOW-2000,'second-fixture');
+ const attempts=f.sqlite.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)');
+ attempts.run('gc-proof','d'.repeat(64),NOW-500,BOOTSTRAP_ROUTE,'openrouter',model,conn,NOW-2000);
+ // A different attempted model with no exact output must still be visible.
+ const attemptedOnly='fixture/attempted-only:free';
+ attempts.run('gc-mismatch','e'.repeat(64),NOW-500,'openrouter/'+attemptedOnly,'openrouter',attemptedOnly,conn,NOW-2000);
  const ownerDoc=await(await req(null,ownerLogin,NOW+1)).json();
+ assert.deepEqual(ownerDoc.model_dispatches_24h.sort((a,b)=>a.model.localeCompare(b.model)),[
+  {provider:'openrouter',model,attempts:1},{provider:'openrouter',model:attemptedOnly,attempts:1}
+ ].sort((a,b)=>a.model.localeCompare(b.model)));
+ const {hostedAdmissionEvidence,employeeModelActivity}=await import('../dashboard/command-center/native-v8-9/mission-atlas.mjs');
+ const ui=hostedAdmissionEvidence(ownerDoc,NOW+1);assert(ui);
+ const activity=employeeModelActivity(ui.rows.find(x=>x.provider==='openrouter'));
+ assert.deepEqual(activity.map(x=>[x.model,x.attempts,x.receipt?.outputs??0]),[[model,1,1],[attemptedOnly,1,0],[other,0,1]]);
+ const missing=structuredClone(ownerDoc);delete missing.model_dispatches_24h;
+ assert(employeeModelActivity(hostedAdmissionEvidence(missing,NOW+1).rows.find(x=>x.provider==='openrouter')).every(x=>x.attempts===null));
+ const inconsistent=structuredClone(ownerDoc);inconsistent.model_dispatches_24h[0].attempts=2;
+ const stillVisible=hostedAdmissionEvidence(inconsistent,NOW+1);assert(stillVisible);
+ assert.equal(stillVisible.rows.find(x=>x.provider==='openrouter').dispatchModels,undefined);
  assert.deepEqual(ownerDoc.model_receipts_30d.sort((a,b)=>a.model.localeCompare(b.model)),[
   {provider:'openrouter',model:other,outputs:1,input_tokens:5,output_tokens:6,last_output_at:NOW-2000},
   {provider:'openrouter',model,outputs:1,input_tokens:3,output_tokens:4,last_output_at:NOW-1000}
@@ -508,6 +525,7 @@ test('native provider admission summary is read-only, exact-policy scoped and ne
  assert(!JSON.stringify(ownerDoc).includes('gc-second'));assert(!JSON.stringify(ownerDoc).includes('Private prompt'));
  const readerDoc=await(await req(reader,'',NOW+1)).json();
  assert(!Object.hasOwn(readerDoc,'model_receipts_30d'));assert.equal(readerDoc.providers.find(x=>x.provider==='openrouter').output_count_30d,2);
+ assert(!Object.hasOwn(readerDoc,'model_dispatches_24h'));assert.equal(readerDoc.providers.find(x=>x.provider==='openrouter').dispatch_count_24h,2);
 });
 
 test('public canonical preview caches only resolved matching commit for a bounded interval; writes remain uncached',async()=>{
