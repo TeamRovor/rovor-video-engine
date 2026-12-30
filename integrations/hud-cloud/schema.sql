@@ -1711,3 +1711,20 @@ CREATE TABLE IF NOT EXISTS hud_artwork_bridge_dispatches (
  model TEXT NOT NULL, payload_sha256 TEXT NOT NULL CHECK(length(payload_sha256)=64),
  authorized_at INTEGER NOT NULL, PRIMARY KEY(concept_id,stage,attempt)
 );
+
+-- Private fixed FFmpeg output, paired to the immutable authorized original
+-- audio and its verified Blender source. No model call or new scheduler.
+CREATE TABLE IF NOT EXISTS hud_project_muxed_media(
+ id TEXT PRIMARY KEY CHECK(length(id)=32 AND id NOT GLOB '*[^a-f0-9]*'),
+ audio_id TEXT NOT NULL UNIQUE REFERENCES hud_project_original_audio(id),
+ project_id TEXT NOT NULL,project_revision INTEGER NOT NULL,series_approved_at INTEGER NOT NULL,
+ video_sha256 TEXT NOT NULL CHECK(length(video_sha256)=64),
+ audio_sha256 TEXT NOT NULL CHECK(length(audio_sha256)=64),
+ state TEXT NOT NULL CHECK(state IN ('running','complete','failed')),
+ lease_sha256 TEXT NOT NULL CHECK(length(lease_sha256)=64),expires_at INTEGER NOT NULL,created_at INTEGER NOT NULL,finished_at INTEGER,
+ sha256 TEXT,bytes INTEGER CHECK(bytes BETWEEN 4096 AND 1572864),content_b64 TEXT,error_code TEXT,
+ CHECK((state='complete' AND bytes IS NOT NULL AND length(sha256)=64 AND content_b64 IS NOT NULL) OR (state<>'complete' AND bytes IS NULL AND sha256 IS NULL AND content_b64 IS NULL)),
+ FOREIGN KEY(project_id,project_revision) REFERENCES hud_project_revisions(id,revision)
+);
+CREATE TRIGGER IF NOT EXISTS hud_muxed_media_immutable BEFORE UPDATE ON hud_project_muxed_media WHEN OLD.state='complete' BEGIN SELECT RAISE(ABORT,'muxed_media_immutable'); END;
+CREATE TRIGGER IF NOT EXISTS hud_muxed_media_retain BEFORE DELETE ON hud_project_muxed_media BEGIN SELECT RAISE(ABORT,'muxed_media_immutable'); END;

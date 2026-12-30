@@ -1,3 +1,4 @@
+import {MEDIA_FORMAT,MEDIA_IMAGE,MEDIA_MAX_BODY,nativeMediaDemand,claimNativeMedia,finishNativeMedia,nativeMediaFile} from './native-media.mjs';
 import {serviceCatalogFile} from './project-service-catalog.mjs';
 import {serviceCoverageLabels} from './service-coverage-opportunities.mjs';
 import {clientMediaWorkbookFile} from './client-media-workbook.mjs';
@@ -1401,7 +1402,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
     try{
       if(!await authenticateConsoleWorker(request,env.DB))return response(401,{error:'private_worker_unauthorized'});
       const op=url.pathname.slice('/api/hud/hosted-worker/'.length);
-      let body;try{body=await boundedJSON(request,op==='voice-result'?VOICE_MAX_BODY:LIMIT);}catch{return response(400,{error:'invalid_hosted_worker_body'});}
+      let body;try{body=await boundedJSON(request,op==='media-result'?MEDIA_MAX_BODY:op==='voice-result'?VOICE_MAX_BODY:LIMIT);}catch{return response(400,{error:'invalid_hosted_worker_body'});}
       if(['requesty-bootstrap','requesty-activate','requesty-revoke'].includes(op)){
         if(!await bootstrapMode(env.DB))return response(409,{error:'bootstrap_not_active'});
         const result=op==='requesty-bootstrap'?await prepareRequesty(env,body,now,fetcher):op==='requesty-activate'?await activateRequesty(env,body,now):await revokeRequesty(env,body);
@@ -1454,6 +1455,11 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
         const result=op==='repo-worktree-claim'?await claimRepoWorktree(env,body,now,fetcher):await finishRepoWorktree(env,body,now);
         return response(result.status,result.body);
       }
+      if(op==='media-claim'||op==='media-result'){
+        if(request.headers.get('X-ROVOR-Console-Origin')!=='https://omni.rovordigital.com'||!await bootstrapMode(env.DB))return response(403,{error:'media_vps_only'});
+        const result=op==='media-claim'?await claimNativeMedia(env,body,now):await finishNativeMedia(env,body,now);
+        return response(result.status,result.body);
+      }
       if(op==='voice-claim'||op==='voice-result'){
         if(request.headers.get('X-ROVOR-Console-Origin')!=='https://omni.rovordigital.com'||!await bootstrapMode(env.DB))return response(403,{error:'voice_vps_only'});
         const result=op==='voice-claim'?await claimNativeVoice(env,body,now):await finishNativeVoice(env,body,now);
@@ -1491,8 +1497,9 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
           await env.DB.prepare(`INSERT INTO hud_native_voice_contact(id,observed_at) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET observed_at=excluded.observed_at WHERE observed_at<=excluded.observed_at-30000`).bind(now).run();
           voiceDemand=await nativeVoiceDemand(env,now);
         }catch{}
+        const mediaDemand=body?.native_media_contract===MEDIA_FORMAT&&body?.native_media_image===MEDIA_IMAGE&&request.headers.get('X-ROVOR-Console-Origin')==='https://omni.rovordigital.com'?await nativeMediaDemand(env,now):false;
         const repoDemand=body?.repo_worktree_contract==='rovor.repo_worktree.v1'&&request.headers.get('X-ROVOR-Console-Origin')==='https://omni.rovordigital.com'?await repoWorktreeDemand(env.DB,now):false;
-        return response(200,{...await result.json(),contact_recorded:recorded,runtime_recorded:runtimeRecorded,...(body?.native_python_contract?{sandbox_demand:sandboxDemand}:{}),...(body?.repo_worktree_contract?{repo_worktree_demand:repoDemand}:{}),...(body?.native_voice_contract?{voice_demand:voiceDemand}:{})});
+        return response(200,{...await result.json(),contact_recorded:recorded,runtime_recorded:runtimeRecorded,...(body?.native_python_contract?{sandbox_demand:sandboxDemand}:{}),...(body?.repo_worktree_contract?{repo_worktree_demand:repoDemand}:{}),...(body?.native_voice_contract?{voice_demand:voiceDemand}:{}),...(body?.native_media_contract?{media_demand:mediaDemand}:{})});
       }
       return result;
     }catch{return response(503,{error:'private_worker_unavailable'});}
@@ -1924,6 +1931,11 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
       if(request.headers.get('Origin')!==url.origin||!await chatBrowser(request,env))return response(403,{error:'browser_session_required'});
       let b;try{b=await boundedJSON(request);}catch{return response(400,{error:'voice_request_invalid'});}
       const r=await queueNativeVoice(env,b,now);return response(r.status,r.body);
+    }
+    if(url.pathname.startsWith('/api/hud/tools/media-preview/')||url.pathname.startsWith('/api/hud/tools/media-file/')){
+      if(request.method!=='GET'||url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev'||env.ROVOR_VPS_PACKET_CAPACITY!==true||(url.search&&url.search!=='?poster=1'))return response(404,{error:'media_unavailable'});
+      const m=/^\/api\/hud\/tools\/media-(file|preview)\/([a-f0-9]{32})\/([a-f0-9]{64})$/.exec(url.pathname);
+      return m&&await nativeMediaFile(env.DB,m[2],m[3],m[1]==='preview',request.headers.get('Range'),url.search==='?poster=1')||response(404,{error:'media_unavailable'});
     }
     if(url.pathname.startsWith('/api/hud/tools/original-audio-preview/')||url.pathname.startsWith('/api/hud/tools/original-audio-file/')){
       if(request.method!=='GET'||url.search||url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev')return response(405,{error:'native_audio_file_only'});

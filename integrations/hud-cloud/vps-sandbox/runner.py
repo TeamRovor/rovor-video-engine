@@ -29,7 +29,11 @@ DIGEST = re.compile(r"^[a-f0-9]{64}$")
 IMAGE = re.compile(r"^sha256:[a-f0-9]{64}$")
 MAX_SOURCE = 8192
 MAX_OUTPUT = 22000
-MAX_REQUEST = 910000
+MAX_REQUEST = 2100000
+MEDIA_FORMAT = 'rovor.media_mux.v1'
+MEDIA_REPLY = 2200000
+MEDIA_MAX = 1572864
+MEDIA_SOURCE = Path(__file__).with_name('media-ffmpeg-job.mjs')
 REPO_FORMAT = 'rovor.repo_worktree.v1'
 VOICE_FORMAT = 'rovor.voice.v1'
 VOICE_ROOT = Path('/opt/rovor/voice-runtime-v1')
@@ -341,11 +345,40 @@ def run_voice(job,payload):
     except subprocess.TimeoutExpired:return None,'voice_unconfirmed'
     except (OSError,ValueError,StopIteration,TypeError):return None,'voice_generation_failed'
 
+def media_image_ready(image):
+    if not IMAGE.fullmatch(image or '') or not MEDIA_SOURCE.is_file():return False
+    try:
+        r=subprocess.run([DOCKER,'image','inspect','--format','{{.Id}}',image],capture_output=True,text=True,timeout=5,env=docker_env(),check=False)
+        return r.returncode==0 and r.stdout.strip()==image
+    except (OSError,subprocess.TimeoutExpired):return False
+
+def run_media(image,job,video,audio,runtime):
+    if not IMAGE.fullmatch(image or '') or not ID.fullmatch(job) or not MEDIA_SOURCE.is_file():return None,'media_unavailable'
+    proc=None
+    with tempfile.TemporaryDirectory(prefix='mux-',dir=runtime) as directory:
+        try:
+            path=Path(directory); v=path/'video.mp4'; a=path/'audio.wav'
+            v.write_bytes(video); a.write_bytes(audio); v.chmod(0o444); a.chmod(0o444)
+            mounts=[(v,'/video.mp4'),(a,'/audio.wav'),(MEDIA_SOURCE,'/job.mjs')]
+            if any(',' in str(p) for p,_ in mounts):return None,'media_unavailable'
+            argv=[DOCKER,'run','--rm','--pull=never','--name','rovor-media-'+job,'--network=none','--ipc=none','--read-only','--user=65534:65534','--cap-drop=ALL','--security-opt=no-new-privileges=true','--memory=256m','--memory-swap=256m','--cpus=0.35','--pids-limit=32','--ulimit=nofile=64:64','--ulimit=core=0:0','--ulimit=fsize=2097152:2097152','--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=8m,mode=1777','--log-driver=none']
+            for source,target in mounts:argv+=['--mount','type=bind,source='+str(source)+',target='+target+',readonly']
+            argv+=['--entrypoint=/usr/local/bin/node',image,'/job.mjs']
+            proc=subprocess.run(argv,stdin=subprocess.DEVNULL,capture_output=True,timeout=55,env=docker_env(),check=False)
+            out=proc.stdout
+            if proc.returncode or len(out)<4096 or len(out)>MEDIA_MAX or out[4:8]!=b'ftyp':return None,'media_failed'
+            return out,None
+        except (OSError,subprocess.TimeoutExpired):return None,'media_unconfirmed'
+        finally:
+            try:subprocess.run([DOCKER,'rm','-f','rovor-media-'+job],stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=4,env=docker_env(),check=False)
+            except (OSError,subprocess.TimeoutExpired):pass
+
 class Broker:
-    def __init__(self, ledger, image, runtime, execute=run_docker, repo_execute=run_repo_docker, voice_execute=run_voice):
+    def __init__(self, ledger, image, runtime, execute=run_docker, repo_execute=run_repo_docker, voice_execute=run_voice, media_execute=run_media, media_image=None):
         if not IMAGE.fullmatch(image): raise ValueError("unpinned_image")
         self.image, self.runtime, self.execute, self.repo_execute = image, runtime, execute, repo_execute
         self.voice_execute=voice_execute
+        self.media_execute=media_execute;self.media_image=media_image
         self.ledger_dir = Path(ledger).resolve().parent
         self.db = sqlite3.connect(ledger, isolation_level=None)
         self.db.execute("PRAGMA synchronous=FULL")
@@ -404,12 +437,32 @@ class Broker:
         result={**base,'state':'failed','error':error or 'voice_generation_failed'} if error or not data else {**base,'state':'complete',**data}
         self.db.execute('UPDATE runs SET result=? WHERE id=? AND result IS NULL',(json.dumps(result,separators=(',',':')),job))
         return result
+    def media(self,request):
+        if not self.media_image or not isinstance(request,dict) or set(request)!={'format','op','job_id','video_sha256','audio_sha256','video_b64','audio_b64'} or request['format']!=MEDIA_FORMAT or request['op']!='mux':return {'format':MEDIA_FORMAT,'error':'media_unavailable'}
+        job,vs,aus=request['job_id'],request['video_sha256'],request['audio_sha256']
+        if not isinstance(job,str) or not ID.fullmatch(job) or not isinstance(vs,str) or not DIGEST.fullmatch(vs) or not isinstance(aus,str) or not DIGEST.fullmatch(aus):return {'format':MEDIA_FORMAT,'error':'invalid_media_request'}
+        base={'format':MEDIA_FORMAT,'job_id':job,'video_sha256':vs,'audio_sha256':aus,'image':self.media_image}
+        try:v=base64.b64decode(request['video_b64'],validate=True);a=base64.b64decode(request['audio_b64'],validate=True)
+        except (ValueError,TypeError):return {'format':MEDIA_FORMAT,'error':'invalid_media_request'}
+        if not 4096<=len(v)<=1048576 or v[4:8]!=b'ftyp' or len(a)!=441044 or a[:4]!=b'RIFF' or a[8:12]!=b'WAVE' or digest(v)!=vs or digest(a)!=aus:return {'format':MEDIA_FORMAT,'error':'invalid_media_request'}
+        fp=digest((vs+aus).encode());old=self.db.execute('SELECT code_sha,kind,result FROM runs WHERE id=?',(job,)).fetchone()
+        if old:
+            if old[:2]!=(fp,'media_mux'):return {**base,'state':'failed','error':'nonce_conflict'}
+            return json.loads(old[2]) if old[2] else {**base,'state':'uncertain','error':'media_unconfirmed'}
+        if not self.storage_available():return {**base,'state':'failed','error':'media_storage_cap'}
+        self.db.execute('INSERT INTO runs(id,code_sha,kind,result) VALUES(?,?,?,NULL)',(job,fp,'media_mux'))
+        data,error=self.media_execute(self.media_image,job,v,a,self.runtime)
+        result={**base,'state':'failed','error':error or 'media_failed'} if error or not data else {**base,'state':'complete','bytes':len(data),'sha256':digest(data),'content_b64':base64.b64encode(data).decode('ascii')}
+        self.db.execute('UPDATE runs SET result=? WHERE id=? AND result IS NULL',(json.dumps(result,separators=(',',':')),job))
+        return result
+
     def handle(self, request):
+        if isinstance(request,dict) and request.get("format") == MEDIA_FORMAT:return self.media(request)
         if isinstance(request,dict) and request.get("format") == VOICE_FORMAT:return self.voice(request)
         if isinstance(request,dict) and request.get("format") == REPO_FORMAT:
             return self.repo(request)
         if request == {"format": FORMAT, "op": "hello"}:
-            return {"format":FORMAT,"ready":True,"image":self.image,"csv_stdlib_v1":True,**({"repo_worktree_v1":True} if REPO_SOURCE.is_file() else {}),**({"voice_v1":True} if voice_ready() and voice_headroom() else {})}
+            return {"format":FORMAT,"ready":True,"image":self.image,"csv_stdlib_v1":True,**({"repo_worktree_v1":True} if REPO_SOURCE.is_file() else {}),**({"voice_v1":True} if voice_ready() and voice_headroom() else {}),**({"media_mux_v1":True,"media_image":self.media_image} if self.media_image else {})}
         if not isinstance(request,dict) or set(request)!={"format","op","job_id","code","code_sha256","artifact_type"} or request["format"]!=FORMAT or request["op"]!="execute":
             return {"format":FORMAT,"error":"invalid_request"}
         job, code, code_sha, kind = (request[k] for k in ("job_id","code","code_sha256","artifact_type"))
@@ -439,7 +492,8 @@ def serve():
     check=subprocess.run([DOCKER,"image","inspect","--format","{{.Id}}",image],capture_output=True,text=True,timeout=5,env=docker_env(),check=False)
     if check.returncode or check.stdout.strip()!=image: raise SystemExit("pinned local image unavailable")
     if os.environ.get("LISTEN_PID")!=str(os.getpid()) or os.environ.get("LISTEN_FDS")!="1": raise SystemExit("systemd socket required")
-    broker=Broker("/var/lib/rovor-python-sandbox/attempts.sqlite",image,"/run/rovor-python-sandbox")
+    media_image=os.environ.get("ROVOR_MEDIA_IMAGE","")
+    broker=Broker("/var/lib/rovor-python-sandbox/attempts.sqlite",image,"/run/rovor-python-sandbox",media_image=media_image if media_image_ready(media_image) else None)
     listener=socket.socket(fileno=3)
     while True:
         conn,_=listener.accept()
@@ -455,10 +509,10 @@ def serve():
                     raw.extend(part)
                     if len(raw)>MAX_REQUEST: raise ValueError("request_cap")
                 request=strict_json(bytes(raw))
-                if len(raw)>20000 and (not isinstance(request,dict) or request.get('format')!=REPO_FORMAT):raise ValueError('request_cap')
+                if len(raw)>20000 and (not isinstance(request,dict) or request.get('format') not in (REPO_FORMAT,MEDIA_FORMAT)):raise ValueError('request_cap')
                 result=broker.handle(request)
                 output=json.dumps(result,separators=(",",":")).encode()
-                if len(output)>(VOICE_REPLY if isinstance(request,dict) and request.get("format")==VOICE_FORMAT else MAX_REPLY): raise ValueError("response_cap")
+                if len(output)>(MEDIA_REPLY if isinstance(request,dict) and request.get("format")==MEDIA_FORMAT else VOICE_REPLY if isinstance(request,dict) and request.get("format")==VOICE_FORMAT else MAX_REPLY): raise ValueError("response_cap")
                 conn.settimeout(3);conn.sendall(output)
             except Exception:
                 # Never log model source/output or private environment.
