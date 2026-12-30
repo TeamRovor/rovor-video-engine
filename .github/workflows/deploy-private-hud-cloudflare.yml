@@ -61,6 +61,8 @@ on:
       - 'tools/hud_chat.mjs'
       - 'tools/manage_hud_telemetry_agent.sh'
       - '.github/workflows/deploy-private-hud-cloudflare.yml'
+      # Repository-wide employee source changes need the same protected check.
+      - '**'
   push:
     branches: [main]
     paths:
@@ -117,6 +119,8 @@ on:
       - 'tools/hud_chat.mjs'
       - 'tools/manage_hud_telemetry_agent.sh'
       - '.github/workflows/deploy-private-hud-cloudflare.yml'
+      # Repository-wide employee source changes need the same protected check.
+      - '**'
   workflow_dispatch:
 
 permissions:
@@ -216,6 +220,7 @@ jobs:
       - name: Verify persistent VPS runtime and protected release scripts
         run: |
           node --test tests/test_vps_hud_sqlite.mjs tests/test_vps_hud_edge.mjs tests/test_vps_hud_runtime.mjs tests/test_vps_hud_import.mjs
+          python3 tests/test_vps_release_ancestry.py
           node --check integrations/hud-cloud/vps-runtime/container-entry.mjs
           node --check integrations/hud-cloud/vps-runtime/release-tools.mjs
           python3 -c 'from pathlib import Path; [compile(Path(p).read_text(),p,"exec") for p in ("integrations/hud-cloud/vps-runtime/release-receiver.py","integrations/hud-cloud/vps-runtime/deploy-reviewed-release.py")]'
