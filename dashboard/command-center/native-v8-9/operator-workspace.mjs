@@ -166,7 +166,7 @@ export function workforceTimeline(doc,now=Date.now()){
   const disposition=/^(?:archived_plan|walter_pending|walter_accepted|walter_escalated|quality_gate_rejected)$/.test(x.supervisor_disposition||'')?x.supervisor_disposition:null;
   const needsDecision=saved&&!disposition&&!toolStage&&!sourceApplied&&!sourceSuperseded&&!functionalRejected&&!nativeResolved&&!sourceWrite&&x.human_review==='not_recorded'&&x.walter_verdict!=='walter_accepted'&&!['queued','running'].includes(x.walter_state);
   const ownerVerdict=saved&&observedTime(x.reviewed_at,now)&&['passed','failed'].includes(x.human_review);
-  const unavailable=x.state==='uncertain'||x.error_code==='owner_closed_unknown_result';
+  const unavailable=x.state==='uncertain'||['owner_closed_unknown_result','walter_closed_unknown_result'].includes(x.error_code);
   let category='problem',label='Not completed';
   if(unavailable)label=x.state==='uncertain'?'Outcome unknown':'Closed · outcome unknown';
   else if(x.state==='queued'){category='active';label='Queued';}

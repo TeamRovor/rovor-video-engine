@@ -97,7 +97,7 @@ function projectAuthorizedAttempt(row,now){
   safe.source_continuation_state=continuationState;safe.source_continuation_at=continuationAt;
   if(['same_blob','retained'].includes(continuationState)&&/^[a-f0-9]{40}$/.test(continuationBlob||''))safe.source_continuation_blob=continuationBlob;
  }
- const unknown= safe.state==='uncertain'||safe.state==='running'||safe.error_code==='owner_closed_unknown_result';
+ const unknown= safe.state==='uncertain'||safe.state==='running'||['owner_closed_unknown_result','walter_closed_unknown_result'].includes(safe.error_code);
  if(unknown&&safe.output_sha256==null&&ATTEMPT_PROVIDERS.has(provider)&&typeof route==='string'&&route.startsWith(provider+'/')&&
     /^[A-Za-z0-9@][A-Za-z0-9._:/+@-]{0,199}$/.test(route.slice(provider.length+1))&&
     Number.isSafeInteger(authorizedAt)&&authorizedAt>0&&authorizedAt<=now+5000&&
