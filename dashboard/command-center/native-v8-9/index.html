@@ -2367,126 +2367,14 @@ html.private-workspace,html.private-workspace body{background:#040c18!important}
  @media(hover:hover){& .rw-command .rw-actions .rw-quick:nth-child(n):hover,& .rd-counter:hover {background:#9ddfff12!important}}
  @media(max-height:540px){& .rd-stage {--planet:84px} & .studio-stamp {display:none}}
 }
-/* Ask ROVOR visual finish — one focused conversation, existing controls.
-   Opaque tinted surfaces give depth without compositing a blurred scroll layer. */
-#rovor-workspace-host .rw.rd-desktop[data-rw-view=ai] {
- --ask-canvas:#080d15;--ask-surface:#121d2a;--ask-raised:#192838;
- --ask-line:#aac9e329;--ask-ink:#edf4fc;--ask-subtle:#a9bed2;--ask-accent:#b3e4fb;
-}
-#rovor-workspace-host .rw.rd-desktop[data-rw-view=ai] :is(.rw-toolbar,.rw-nav) {
- background:#101923!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;
- box-shadow:none!important;
-}
-#rovor-workspace-host .rw.rd-desktop[data-rw-view=ai] .rw-toolbar {
- border-bottom:1px solid #aac9e318!important;
-}
-#rovor-workspace-host .rw.rd-desktop[data-rw-view=ai] .rw-nav .rw-nav-button.selected {
- background:#203b4f!important;color:#edf8ff!important;box-shadow:inset 0 0 0 1px #a4defa24!important;
-}
 #rovor-workspace-host .rw.rd-desktop[data-rw-view=ai] #rvc.rw-chat-focused {
- & :is(.rvc-main,.rvc-log-shell,#rvc-log,footer){background:var(--ask-canvas)!important;box-shadow:none!important}
- & .rvc-main>header {
-  background:#101923!important;border-bottom:1px solid var(--ask-line)!important;
-  align-items:center!important;gap:8px!important;padding:3px clamp(10px,2vw,20px)!important;
-  min-height:52px!important;flex-wrap:nowrap!important;box-shadow:none!important;
- }
- & .rvc-main>header>strong {
-  display:block!important;flex:0 1 auto!important;min-width:0;max-width:none!important;
-  font:650 13px/1.2 system-ui!important;letter-spacing:.035em!important;color:var(--ask-ink)!important;
-  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
- }
- /* The authentic brand remains in the global toolbar; do not repeat it in the same phone header. */
- & .rvc-main>header>strong>span {filter:none!important;margin-right:3px}
- & .rvc-main>header :is(.rvc-mobile-menu,.rvc-quick-new):not([hidden]){
-  flex:0 0 44px!important;width:44px!important;min-width:44px!important;min-height:44px!important;
-  border-radius:12px!important;background:#192635!important;border:1px solid #aac9e31c!important;
-  color:var(--ask-accent)!important;box-shadow:none!important;
- }
- & .rvc-main>header .rvc-model-slot {
-  flex:1 1 170px!important;min-width:0!important;max-width:310px!important;gap:0!important;margin-left:auto!important;
- }
- & .rvc-main>header .rvc-model-slot select {
-  min-width:0!important;width:100%!important;min-height:44px!important;height:44px!important;
-  padding-inline:10px 4px!important;border-radius:12px!important;background:#172433!important;
-  border:1px solid var(--ask-line)!important;color:var(--ask-ink)!important;font:500 16px/1.2 system-ui!important;
-  text-overflow:ellipsis;
- }
- & #rvc-log {
-  gap:22px!important;padding:clamp(16px,3vw,28px) clamp(18px,4.4vw,64px)!important;
-  scroll-padding-block:20px 58px;
- }
- & .rvc-msg {line-height:1.6!important;overflow-wrap:anywhere;font-size:16px!important;max-width:760px!important}
- & .rvc-message-body {min-width:0;font-size:16px;line-height:1.58;color:var(--ask-ink)}
- & .rvc-msg.rvc-user .rvc-message-body {
-  border:1px solid #8bc0e126!important;border-radius:20px 20px 5px 20px!important;
-  background:#1b3044!important;color:#f3f8ff!important;line-height:1.46!important;
-  max-width:min(86%,650px)!important;padding:11px 14px!important;box-shadow:none!important;
- }
- & .rvc-msg.rvc-bot .rvc-message-body {line-height:1.62!important;font-weight:400}
- & .rvc-message-body :is(pre,table) {border-color:var(--ask-line)!important;border-radius:12px!important}
- & .rvc-message-body a {color:var(--ask-accent)!important;text-underline-offset:.2em}
- & .rvc-receipt {color:var(--ask-subtle)!important}
- & :is(.ask-step,.rvc-inline-card,.rvc-overview-status,.rvc-autonomy-live) {
-  border:1px solid var(--ask-line)!important;border-radius:16px!important;
-  background:var(--ask-surface)!important;box-shadow:none!important;
- }
- & :is(.ask-stage,.rvc-inline-checkpoint) {border-radius:10px;background:#ffffff06}
- & .ask-stage[data-state=active] {background:#8cd9ff1a}
- & :is(.ask-step-copy,.ask-stage-copy) {line-height:1.4}
- & .ask-step-copy strong {font-size:15px;letter-spacing:-.015em}
- & .rvc-jump-latest:not([hidden]) {
-  left:auto!important;right:clamp(12px,3vw,28px)!important;bottom:8px!important;transform:none!important;
-  width:44px!important;min-width:44px!important;height:44px!important;min-height:44px!important;
-  background:#20364a!important;color:var(--ask-accent)!important;border:1px solid #add9f358!important;box-shadow:none!important;
- }
- & footer {border-top:1px solid #aac9e31a!important}
- & .rvc-main footer form {
-  border:1px solid #a5c7e343!important;border-radius:23px!important;background:var(--ask-surface)!important;
-  box-shadow:inset 0 1px #ffffff0b!important;
-  transition:border-color 130ms ease!important;
- }
- & .rvc-main footer form:focus-within {border-color:#a0def8a6!important;box-shadow:inset 0 0 0 1px #a0def81c!important}
- & .rvc-main footer form textarea {
-  font-size:16px!important;line-height:1.45!important;background:transparent!important;color:var(--ask-ink)!important;
- }
- & form textarea::placeholder {color:#a9bed2!important}
+ & .rvc-msg {line-height:1.55;overflow-wrap:anywhere}
+ & .rvc-msg.rvc-user .rvc-message-body {border-radius:21px 21px 6px 21px!important;background:#1b3852!important;color:#f0f8ff!important}
+ & .rvc-message-body {min-width:0;font-size:16px}
+ & form {border:1px solid #a1d7ff40!important;border-radius:25px!important;background:#152334!important;box-shadow:inset 0 1px #ffffff0d!important}
+ & form:focus-within {border-color:#82d4ff99!important}
+ & form textarea {font-size:16px!important;line-height:1.4;background:transparent!important}
  & form button {min-width:44px;min-height:44px}
- & .rw-composer-tray .ask-image {color:var(--ask-accent)!important}
- & .rw-composer-tray button[type=submit]:not(:disabled),
- & form[data-response-phase=running] .rw-composer-tray .rvc-stop:not([hidden]) {
-  background:#bde8fa!important;color:#112437!important;border:0!important;box-shadow:none!important;
- }
- & .rw-composer-tray button[type=submit]:disabled {opacity:.38!important}
- /* A static, truthful state border replaces two perpetual paint animations. */
- & .rvc-main footer form[data-waiting=true] {background-image:none!important;animation:none!important}
- & .rvc-main footer form[data-waiting=true][data-response-phase=queued] {border-color:#eac68199!important}
- & .rvc-main footer form[data-waiting=true][data-response-phase=running] {border-color:#6fe4c199!important}
- & footer form[data-response-phase=running]::before {animation:none!important;background:#8de3c9!important}
- & :is(.rvc-sidebar,.rvc-model-sheet) {backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
- & .rvc-model-sheet-card {background:var(--ask-surface)!important;box-shadow:0 12px 30px #0006!important}
- & .rvc-action-welcome h2 {font-weight:620!important;letter-spacing:-.045em!important}
- & .ask-pills .ask-pill {border-color:var(--ask-line)!important;border-radius:14px!important}
-}
-@media(max-width:880px){
- #rovor-workspace-host .rw.rd-desktop[data-rw-view=ai] .rw-nav{margin-block:3px max(3px,env(safe-area-inset-bottom))!important}
- #rovor-workspace-host .rw.rd-desktop[data-rw-view=ai] #rvc.rw-chat-focused {
-  & .rvc-main>header {gap:5px!important;min-height:50px!important;padding-inline:8px!important}
-  & .rvc-main>header>strong {flex:0 0 auto!important;font-size:12px!important}
-  & .rvc-main>header>strong>span {display:none!important}
-  & .rvc-main>header .rvc-model-slot {min-width:0!important;max-width:260px!important}
-  & #rvc-log {gap:18px!important;padding-inline:clamp(14px,4.3vw,22px)!important}
-  & .rvc-msg.rvc-user .rvc-message-body {max-width:88%!important}
- }
-}
-@media(max-width:360px){
- #rovor-workspace-host .rw.rd-desktop[data-rw-view=ai] #rvc.rw-chat-focused {
-  & .rvc-main>header {gap:4px!important;padding-inline:5px!important}
-  & .rvc-main>header>strong {font-size:11px!important;letter-spacing:0!important}
-  & .rvc-main>header .rvc-model-slot select {padding-inline:5px 2px!important}
- }
-}
-@media(prefers-reduced-motion:reduce){
- #rovor-workspace-host .rw.rd-desktop[data-rw-view=ai] #rvc.rw-chat-focused .rvc-main footer form{transition:none!important}
 }
 /* Native conversation feedback */
 #rovor-workspace-host .rw.rd-desktop #rvc.rw-chat-focused{
@@ -2505,8 +2393,8 @@ html.private-workspace,html.private-workspace body{background:#040c18!important}
  &[data-response-phase=running]{border-color:#6fe4c199!important}
  }
 }
-/* Wait state remains visible through the verified phase border; no looping shimmer. */
-</style></head>
+
+</style><link rel="stylesheet" href="./ask-finish.css"></head>
 <body>
 <div id="workspace-start" role="status"><span class="launch-name">ROVOR DIGITAL</span><span class="launch-wait">Opening workspace…</span><a hidden id="workspace-reload" href="">Reload workspace</a></div>
 

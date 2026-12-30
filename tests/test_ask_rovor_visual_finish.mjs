@@ -2,11 +2,10 @@ import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 const html=readFileSync(new URL('../dashboard/command-center/native-v8-9/index.html',import.meta.url),'utf8');
-const start=html.indexOf('/* Ask ROVOR visual finish');
-const end=html.indexOf('/* Native conversation feedback */',start);
-const css=html.slice(start,end);
+const css=readFileSync(new URL('../dashboard/command-center/native-v8-9/ask-finish.css',import.meta.url),'utf8');
 test('finish is isolated to the existing AI workspace',()=>{
-  assert.ok(start>0&&end>start);
+  assert.match(html, /<link rel="stylesheet" href="\.\/ask-finish\.css">/);
+  assert.ok(Buffer.byteLength(html,'utf8')<450000,'Preserve existing initial HUD payload limit');
   assert.match(css,/#rovor-workspace-host \.rw\.rd-desktop\[data-rw-view=ai\] #rvc\.rw-chat-focused/);
   assert.match(css,/\.rvc-main>header \.rvc-model-slot select\s*\{[\s\S]*?min-height:44px!important/);
   assert.match(css,/form textarea\s*\{[\s\S]*?font-size:16px!important/);
