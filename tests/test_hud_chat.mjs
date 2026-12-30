@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import vm from 'node:vm';
 import {parseChatRequest, buildStatusContext, createChat, CHAT_LIMITS} from '../tools/hud_chat.mjs';
 import {createBridge, normalize} from '../tools/hud_omniroute_bridge.mjs';
 
@@ -136,4 +138,36 @@ test('OmniRoute chat sends installed local CLI token without confusing it with p
     fetchImpl:fakeFetch(deniedCalls)});
   await denied.models();
   assert.equal(deniedCalls[0].options.headers['Injected\r\nHeader'],undefined);
+});
+
+test('explicit conversational until-STOP control upgrades or restarts, ordinary bounded start and STOP stay exact',async()=>{
+ const whole=readFileSync(new URL('../dashboard/command-center/native-v8-9/hud-chat.js',import.meta.url),'utf8');
+ const start=whole.indexOf('  function naturalHudControl('),end=whole.indexOf('  function groundedIntent(',start);
+ assert(start>=0&&end>start);
+ const context={naturalLayoutIntent:()=>null,Response,AbortSignal,Date};
+ vm.runInNewContext(whole.slice(start,end)+'\nthis.parse=naturalHudControl;this.execute=executeHudControl;',context);
+ const now=1798597000000,until=253402214399999,writes=[];
+ const intent=text=>JSON.parse(JSON.stringify(context.parse(text)));
+ assert.deepEqual(intent('start workforce until STOP'),{kind:'workforce',action:'start',continuous:true});
+ assert.deepEqual(intent('resume the ROVOR workforce continuously'),{kind:'workforce',action:'start',continuous:true});
+ assert.deepEqual(intent('start workforce'),{kind:'workforce',action:'start'});
+ assert.deepEqual(intent('stop workforce'),{kind:'workforce',action:'stop'});
+ assert.equal(context.parse('Should I start workforce until STOP?'),null);
+ let active=true,continuous=false,missingReadback=false;
+ const status=()=>({source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,enabled:active,recurring_execution_authorized:active,
+  admission:{source:'read_only_private_D1',observed_at:now}, standing_plan:{active,expires_at:active?(continuous?until:now+60000):null,continuous_until_stop:active&&continuous&&!missingReadback},
+  start_readiness:{source:'read_only_private_D1',prior_owner_pass:true,standing_inactive:!active,queue_clear:true,attempt_slot_available:true,review_slot_available:true}});
+ const fetcher=async(path,opts)=>{
+  if(opts.method==='GET')return Response.json(status());
+  assert.equal(path,'/api/hud/owner/workforce');const b=JSON.parse(opts.body);writes.push(b);
+  if(b.action==='stop'){active=false;continuous=false;return Response.json({enabled:false});}
+  active=true;continuous=b.confirm==='authorize_continuous_until_stop';return Response.json({enabled:true,recurring_authorized:true,continuous_until_stop:continuous,expires_at:continuous?until:now+60000});
+ };
+ const execute=text=>context.execute(context.parse(text),fetcher,()=>now);
+ assert.match(await execute('start workforce until STOP'),/until STOP/);assert.deepEqual(writes.at(-1),{action:'start',confirm:'authorize_continuous_until_stop'});
+ const n=writes.length;assert.match(await execute('start workforce until STOP'),/continuously until STOP/);assert.equal(writes.length,n);
+ assert.match(await execute('stop workforce'),/STOP confirmed/);assert.deepEqual(writes.at(-1),{action:'stop'});
+ assert.match(await execute('start workforce'),/enabled through/);assert.deepEqual(writes.at(-1),{action:'start',confirm:'authorize_7_day_discovery'});
+ await execute('stop workforce');missingReadback=true;
+ await assert.rejects(()=>execute('start workforce continuously'),/workforce_state_unconfirmed/);
 });
