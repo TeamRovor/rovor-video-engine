@@ -1505,6 +1505,50 @@ export async function maintainRepositoryStandingProduct(env,now=Date.now(),send=
  }
  return null;
 }
+// GitHub can create a draft but lose the POST response. Reconcile only the
+// exact already-written standing repository edit, using read-only GitHub
+// evidence and the immutable tree/commit/branch events. Never resend a POST.
+export async function recoverOpenedRepositoryDraft(env,now=Date.now(),send=fetch){
+ if(!repositoryWideEnabled(env)||!ready(env)||!await gate(env.DB))return false;
+ const db=env.DB;
+ const row=await db.prepare(`SELECT p.*,a.id request_id,a.series_approved_at FROM hud_github_patch_jobs p
+  JOIN hud_direct_source_requests a ON a.job_id=p.job_id AND a.state='queued' AND a.target='repository_source_v1'
+  JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at=a.series_approved_at AND z.expires_at>?
+  WHERE p.state='uncertain' AND p.error_code='patch_execution_unconfirmed' AND p.commit_sha IS NOT NULL AND p.pr_number IS NULL
+  AND a.expires_at>? AND p.expires_at>? ORDER BY p.started_at LIMIT 1`).bind(now,now,now).first();
+ if(!row||!SHA.test(row.commit_sha)||row.branch!=='rovor/patch-'+(await digest(row.job_id)).slice(0,24))return false;
+ const receipts=(await db.prepare('SELECT step,reference FROM hud_github_patch_events WHERE job_id=?').bind(row.job_id).all()).results||[];
+ const events=Object.fromEntries(receipts.map(x=>[x.step,x.reference]));
+ if(receipts.length!==3||!SHA.test(events.tree||'')||events.commit!==row.commit_sha||events.branch!==row.branch)return false;
+ const job=await reviewedJob(db,row.job_id,row.output_sha256,env,now),proposal=parsePatch(job.output,row.base_commit,env),c=proposal.change;
+ if(c.path!==row.path||!await acceptedDirectCodeDraft(env,job,now))return false;
+ await verifyApprovedSourceScope(db,job.id,proposal);
+ const read=client(await mintGithubReadToken(env,now,send),send),repo=await read('');
+ if(repo.full_name!==REPO||repo.private!==false||repo.visibility!=='public')return false;
+ const list=await read('/pulls?state=open&head='+encodeURIComponent('TeamRovor:'+row.branch)+'&base=main&per_page=2');
+ if(!Array.isArray(list)||list.length!==1||!Number.isSafeInteger(list[0]?.number)||list[0].number<1)return false;
+ const pr=await read('/pulls/'+list[0].number);
+ if(pr.number!==list[0].number||pr.user?.login!=='rovor-cloud-workforce[bot]'||pr.state!=='open'||pr.draft!==true||pr.merged!==false||pr.changed_files!==1||pr.commits!==1||
+  pr.head?.sha!==row.commit_sha||pr.head?.ref!==row.branch||pr.head?.repo?.full_name!==REPO||pr.base?.ref!=='main'||pr.base?.repo?.full_name!==REPO)return false;
+ const actualRef=await read('/git/ref/heads/'+row.branch),head=await read('/git/commits/'+row.commit_sha);
+ if(actualRef.ref!=='refs/heads/'+row.branch||actualRef.object?.sha!==row.commit_sha||head.sha!==row.commit_sha||head.tree?.sha!==events.tree||head.parents?.length!==1||!SHA.test(head.parents[0].sha||''))return false;
+ const parent=head.parents[0].sha;
+ if(!await nativeBaseAncestor(read,row.base_commit,parent)||!await exactGithubSourceBlob(read,row.base_commit,c.path,c.blob_sha)||!await exactGithubSourceBlob(read,parent,c.path,c.blob_sha))return false;
+ const files=await read('/pulls/'+pr.number+'/files?per_page=2');
+ if(!Array.isArray(files)||files.length!==1||files[0].filename!==c.path||files[0].status!=='modified'||files[0].previous_filename||!SHA.test(files[0].sha||'')||!await exactGithubSourceBlob(read,row.commit_sha,c.path,files[0].sha))return false;
+ const original=await exactGithubText(read,c.blob_sha,c.path),changed=await exactGithubText(read,files[0].sha,c.path);
+ if(changed!==replaceExact(original,c.before,c.after,c.path))return false;
+ const at=Math.max(now,Date.now());
+ // Atomic acknowledgement, not a new GitHub mutation. Retain all prior
+ // evidence, and do not let an expired grant or STOP enable a release.
+ const guard=`EXISTS(SELECT 1 FROM hud_github_patch_jobs p JOIN hud_direct_source_requests a ON a.job_id=p.job_id JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at=a.series_approved_at WHERE p.job_id=? AND p.state='uncertain' AND p.error_code='patch_execution_unconfirmed' AND p.commit_sha=? AND p.pr_number IS NULL AND p.expires_at>? AND a.id=? AND a.state='queued' AND a.expires_at>? AND z.expires_at>?) AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1`;
+ const args=[row.job_id,row.commit_sha,at,row.request_id,at,at];
+ const results=await db.batch([
+  db.prepare(`INSERT OR IGNORE INTO hud_github_patch_events(job_id,step,reference,recorded_at) SELECT ?,'draft_pr',?,? WHERE ${guard}`).bind(row.job_id,String(pr.number),at,...args),
+  db.prepare(`UPDATE hud_github_patch_jobs SET state='opened',pr_number=?,error_code=NULL WHERE job_id=? AND ${guard} AND EXISTS(SELECT 1 FROM hud_github_patch_events WHERE job_id=? AND step='draft_pr' AND reference=? AND recorded_at=?)`).bind(pr.number,row.job_id,...args,row.job_id,String(pr.number),at)
+ ]);
+ return results.every(x=>x.meta?.changes===1);
+}
 export async function githubPatchTick(env,now=Date.now(),send=fetch){
  if(!ready(env))return {state:'not_configured'};
  const db=env.DB;
@@ -1512,6 +1556,7 @@ export async function githubPatchTick(env,now=Date.now(),send=fetch){
  if(await bootstrapMode(db)){
   // One failed request cannot starve the independently reviewed functional
   // queue. Each lane is still serialized and has its original STOP checks.
+  try{await recoverOpenedRepositoryDraft(env,now,send);}catch{console.warn('repository_draft_receipt_reconciliation_failed');}
   try{await maintainDirectHudRequests(env,now,send);}catch{console.warn('direct_source_request_maintenance_failed');}
   try{await maintainDirectCodeDrafts(env,now);}catch{console.warn('direct_code_draft_maintenance_failed');}
   try{await maintainRepositoryStandingProduct(env,now,send);}catch{console.warn('repository_standing_product_maintenance_failed');}
