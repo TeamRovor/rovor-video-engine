@@ -22,6 +22,19 @@ const recoveredReviewState=`CASE WHEN r.recipe_version='${SERVICE_RECOVERY_VERSI
  JOIN hud_hosted_workforce_claims c ON c.job_id=w.id AND c.provider=u.provider AND c.route=u.requested_model AND c.actual_model=u.actual_model AND c.authorized_at BETWEEN 1 AND u.recorded_at
  WHERE w.id='wr-service-recovery-'||r.id AND w.task_id=r.id AND w.revision=r.sha256 AND w.employee='Walter' AND w.kind='checklist' AND w.state='needs_review' AND w.error_code='walter_accepted' AND w.human_review<>'failed' AND length(w.output_sha256)=64)
  THEN 'accepted' ELSE 'pending' END ELSE NULL END`;
+// Shared native file visibility proof for both Files and global Find.
+// This metadata query does not retrieve or expose the native file bytes.
+const nativeVisibleSql=`a.state='complete' AND j.state='needs_review' AND j.error_code='native_tool_call_recorded' AND j.human_review<>'failed' AND NOT ${ownerArtifactRejectedSql('j','a.artifact_sha256')} AND a.image='sha256:8f4d8ec8d5b2dfa4e337d6d8daf296a1f71203635ba2a1986873e3f617ec8391' AND a.finished_at<=? AND a.bytes BETWEEN 1 AND 22000`;
+export async function nativeSearchFileMetadata(db,ids,now=Date.now()){
+ if(!Array.isArray(ids)||ids.length>9||ids.some(id=>!/^gc-native-python-[a-f0-9]{32}$/.test(id)))return new Map();
+ if(!ids.length)return new Map();
+ try{
+  const {results=[]}=await db.prepare(`SELECT n.job_id,a.artifact_sha256,a.bytes,n.artifact_type
+   FROM hud_native_python_requests n JOIN hud_native_python_effective_attempts a ON a.id=n.id JOIN hud_cloud_workforce_jobs j ON j.id=n.job_id
+   WHERE ${nativeVisibleSql} AND n.job_id IN (SELECT value FROM json_each(?))`).bind(now,JSON.stringify(ids)).all();
+  return new Map(results.filter(r=>ids.includes(r.job_id)&&HASH.test(r.artifact_sha256||'')&&Number.isSafeInteger(r.bytes)&&r.bytes>0&&r.bytes<=22000&&['csv','html','svg'].includes(r.artifact_type)).map(r=>[r.job_id,{file_sha:r.artifact_sha256,file_bytes:r.bytes}]));
+ }catch{return new Map();}
+}
 export async function listArtifacts(db,params,now=Date.now()){
  const keys=[...params.keys()],query=params.get('q')||'',at=params.get('before_at'),id=params.get('before_id'),view=params.get('view');
  if(keys.some(k=>!['q','before_at','before_id','view'].includes(k))||new Set(keys).size!==keys.length||
@@ -56,7 +69,7 @@ export async function listArtifacts(db,params,now=Date.now()){
    UNION ALL
    SELECT n.job_id,${nativeOwnerTitleSql('j','n')},n.employee,a.finished_at,a.artifact_sha256,j.human_review,a.bytes,n.artifact_type,NULL
    FROM hud_native_python_requests n JOIN hud_native_python_effective_attempts a ON a.id=n.id JOIN hud_cloud_workforce_jobs j ON j.id=n.job_id
-   WHERE a.state='complete' AND j.state='needs_review' AND j.error_code='native_tool_call_recorded' AND j.human_review<>'failed' AND NOT ${ownerArtifactRejectedSql('j','a.artifact_sha256')} AND a.image='sha256:8f4d8ec8d5b2dfa4e337d6d8daf296a1f71203635ba2a1986873e3f617ec8391' AND a.finished_at<=? AND a.bytes BETWEEN 1 AND 22000
+   WHERE ${nativeVisibleSql}
    UNION ALL
    SELECT t.id,CASE WHEN pp.id IS NOT NULL THEN 'Portrait Blender product motion clip' WHEN mp.id IS NOT NULL THEN 'Original Blender product motion clip' WHEN cp.id IS NOT NULL THEN 'Blender-to-2D compositing handoff' ELSE CASE s.profile WHEN 'product_pedestal' THEN 'Editable Blender product pedestal'
      WHEN 'editorial_tunnel' THEN 'Editable Blender editorial tunnel' ELSE 'Editable Blender orbital studio' END END,

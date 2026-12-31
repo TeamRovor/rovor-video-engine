@@ -2927,3 +2927,15 @@ test('standing discovery assigns native search metadata defect without replaying
  assert.equal(job.state,'queued');assert.match(job.prompt,/unsaved native artwork/);assert.match(job.prompt,/matching exact saved artifact metadata/);
  assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,response(rule+'\n')),null);
 });
+
+test('standing discovery targets one-tap verified artwork preview after the File search repair',async()=>{
+ const {maintainRepositoryStandingProduct}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
+ const path='dashboard/command-center/native-v8-9/operator-workspace.mjs',rule="if(fileController===controller&&!destroyed&&current==='files')paintFiles(artifactPage(data,query,now(),view));";
+ const response=source=>{const u=upstream(s,calls,{source,sourcePath:path});return (url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):u(url,init);};
+ const created=await maintainRepositoryStandingProduct(s.env,NOW,response('// verified public artwork preview source\n'+rule+'\n'));assert.equal(created.status,202,JSON.stringify(created.body));
+ const job=db.prepare('SELECT state,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(created.body.job_id);
+ assert.equal(job.state,'queued');assert.match(job.prompt,/single Find File click/);assert.match(job.prompt,/exact id===query/);assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,response(rule+'\n')),null);
+});

@@ -651,6 +651,25 @@ export async function preferRecentlyResponsiveRoutes(db,routes,now){
   return healthy.length?healthy:routes;
  }catch{return routes;}
 }
+// An independently rejected, positively metered source proposal is a
+// different signal from a transport outage. Prefer a different eligible
+// provider for its already-authorized correction; do not create retries.
+export async function preferDirectCorrectiveAuthor(db,id,routes,now){
+ if(routes.length<2||!/^gc-patch-src-[a-f0-9]{40}$/.test(id)||!n(now))return routes;
+ try{
+  const {results=[]}=await db.prepare(`SELECT DISTINCT u.provider,c.route,c.connection_id
+   FROM hud_direct_source_requests a JOIN hud_direct_source_attempt_outcomes o ON o.request_id=a.id AND o.job_id<>a.job_id
+   JOIN hud_cloud_workforce_jobs j ON j.id=o.job_id AND j.state='needs_review' AND j.output_sha256=o.output_sha256
+   JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.actual_model=j.actual_model AND u.recorded_at=j.finished_at
+   JOIN hud_hosted_workforce_claims c ON c.job_id=j.id AND c.provider=u.provider AND c.route=u.requested_model AND c.actual_model=u.actual_model AND c.authorized_at BETWEEN 1 AND u.recorded_at
+   WHERE a.job_id=? AND a.state='queued' AND a.expires_at>? AND o.observed_at<=?
+    AND o.reason IN ('source_proposal_invalid','independent_review_escalated') AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0 AND length(u.request_id)>0`).bind(id,now,now).all();
+  if(!results.length)return routes;
+  const distinct=routes.filter(r=>!results.some(x=>x.provider===r.provider));
+  const sibling=routes.filter(r=>!results.some(x=>x.provider===r.provider&&x.route===r.route&&x.connection_id===r.connection_id));
+  return distinct.length?distinct:sibling.length?sibling:routes;
+ }catch{return routes;}
+}
 async function chooseVerifiedJobRoute(db,id,routes,now){
  const job=await db.prepare('SELECT id,employee,kind,task_id,prompt FROM hud_cloud_workforce_jobs WHERE id=?').bind(id).first();
  if(isStaticNativePythonJob(job))return preferStaticNativePythonRoute(db,job,routes,now);
@@ -666,7 +685,10 @@ async function chooseVerifiedJobRoute(db,id,routes,now){
   routes=routes.filter(r=>r.provider!==priorProvider);if(!routes.length)return null;
  }
  routes=await preferRecentlyResponsiveRoutes(db,routes,now);
- if(job?.kind==='code_review'&&id.startsWith('gc-patch-src-'))routes=await preferPatchRoute(db,routes,now);
+ if(job?.kind==='code_review'&&id.startsWith('gc-patch-src-')){
+  routes=await preferDirectCorrectiveAuthor(db,id,routes,now);
+  routes=await preferPatchRoute(db,routes,now);
+ }
  const evidence=job?.employee==='Walter'&&job.id.startsWith('wr-')&&routes.length>1?await verifiedReviewRouteEvidence(db,now):null;
  if(routes.length>1&&['gc-biz-client-operations-intake-v1','gc-biz-client-operations-delivery-v1'].includes(id)){
   const previous=(await db.prepare('SELECT DISTINCT provider FROM hud_hosted_retry_history WHERE job_id=?').bind(id).all()).results||[];
