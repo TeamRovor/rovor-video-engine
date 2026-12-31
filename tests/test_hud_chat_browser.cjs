@@ -1727,9 +1727,8 @@ async function main(){
     await waitFor(()=>evaluate('return document.querySelector(".rw-spot-results").textContent.includes("Brand study")'),'Spotlight native saved artwork');
     await evaluate('[...document.querySelectorAll(".rw-spot-row button")].find(x=>x.textContent==="File").click();return true');
     await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="files"&&document.querySelector(".rw-file-row[data-file-id]")?.textContent.includes("Brand study")'),'Spotlight opens exact native artwork row, not model receipt');
+    await waitFor(()=>evaluate('const i=document.querySelector(".rw-file-artwork");return !i.hidden&&i.naturalWidth===1080&&i.src.startsWith("blob:")'),'One Find File click opens exact verified SVG preview');
     assert(await evaluate('return document.querySelector("[data-view-section=files] .rw-file-preview").hidden||!document.querySelector("[data-view-section=files] .rw-file-preview").textContent'),'no text receipt is displayed for native file');
-    await evaluate('document.querySelector(".rw-file-row [data-file-action=preview]").click();return true');
-    await waitFor(()=>evaluate('const i=document.querySelector(".rw-file-artwork");return !i.hidden&&i.naturalWidth===1080&&i.src.startsWith("blob:")'),'Spotlight exact verified SVG preview');
     await evaluate('[...document.querySelectorAll("[data-view-section=files] button")].find(b=>b.textContent==="Close preview").click();return true');
 
     await evaluate('document.querySelector("[aria-label=\'Find in ROVOR\']").click();const f=document.querySelector("[aria-label=\'Search ROVOR records\']");f.value="model-a";f.dispatchEvent(new Event("input",{bubbles:true}));return true');

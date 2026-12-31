@@ -835,6 +835,20 @@ CREATE TABLE IF NOT EXISTS hud_hosted_retry_history (
 );
 CREATE INDEX IF NOT EXISTS hosted_retry_time ON hud_hosted_retry_history(rejected_at);
 
+-- An invalid independent review has no usable decision. Preserve its exact
+-- closed lease before assigning the same public source to another reviewer.
+-- This is not HTTP 429 evidence and cannot authorize repeating an unknown result.
+CREATE TABLE IF NOT EXISTS hud_source_review_recoveries (
+ reviewer_id TEXT PRIMARY KEY REFERENCES hud_cloud_workforce_jobs(id),
+ parent_job_id TEXT NOT NULL REFERENCES hud_cloud_workforce_jobs(id),
+ parent_output_sha256 TEXT NOT NULL,
+ prior_lease_digest TEXT NOT NULL,
+ prior_finished_at INTEGER NOT NULL,
+ prior_error_code TEXT NOT NULL CHECK(prior_error_code='invalid_receipt'),
+ recovered_at INTEGER NOT NULL
+);
+
+
 -- Private deterministic tool receipts. Keep these separate from model attempts.
 CREATE TABLE IF NOT EXISTS hud_website_tool_receipts(
  id TEXT PRIMARY KEY,

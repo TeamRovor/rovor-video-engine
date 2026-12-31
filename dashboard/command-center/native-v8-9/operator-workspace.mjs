@@ -1729,7 +1729,11 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   const cursor=fileStack.at(-1);if(cursor){params.set('before_at',String(cursor.before_at));params.set('before_id',cursor.before_id);}
   try{
    const data=await readFiles(params,controller.signal);
-   if(fileController===controller&&!destroyed&&current==='files')paintFiles(artifactPage(data,query,now(),view));
+   if(fileController===controller&&!destroyed&&current==='files'){
+    const model=artifactPage(data,query,now(),view);paintFiles(model);
+    const artwork=query.startsWith('gc-native-python-')&&model?.files.find(f=>f.id===query&&f.image===true);
+    if(artwork)void openPreview(artwork,null);
+   }
   }catch{if(fileController===controller&&!destroyed&&current==='files')paintFiles(null);}
   finally{win.clearTimeout(timer);if(fileController===controller)fileController=null;}
  }
