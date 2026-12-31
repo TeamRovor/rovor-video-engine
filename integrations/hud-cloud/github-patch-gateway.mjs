@@ -1554,7 +1554,11 @@ const STANDING_PRODUCT_RULES=Object.freeze([
  // the actual Files index contained no saved native artifact for that job.
  {id:'standing-product-native-search-file-evidence-v1',path:'integrations/hud-cloud/workspace-search.mjs',
   find:".map(x=>typeof x.file_sha==='string'&&SHA.test(x.file_sha)&&Number.isSafeInteger(x.file_bytes)&&x.file_bytes>0&&x.file_bytes<=120000?x:{...x,file_sha:null,file_bytes:null});",
-  objective:"Do not advertise a File on unsaved native artwork. After this map, for native Python jobs only, replace generic receipt SHA and bytes with matching exact saved artifact metadata from existing listArtifacts in artifact-library.mjs (query by exact job ID, no view). Clear both if absent/unavailable. Preserve ordinary jobs and metadata-only search."}
+  objective:"Do not advertise a File on unsaved native artwork. After this map, for native Python jobs only, replace generic receipt SHA and bytes with matching exact saved artifact metadata from existing listArtifacts in artifact-library.mjs (query by exact job ID, no view). Clear both if absent/unavailable. Preserve ordinary jobs and metadata-only search."},
+ // Live Find File reached the verified SVG row but required another click.
+ {id:'standing-product-native-artwork-one-tap-v1',path:'dashboard/command-center/native-v8-9/operator-workspace.mjs',
+  find:"if(fileController===controller&&!destroyed&&current==='files')paintFiles(artifactPage(data,query,now(),view));",
+  objective:"Open actual artwork on a single Find File click. Within the guard compute model=artifactPage(data,query,now(),view); paintFiles(model); only if query starts gc-native-python- and a model.files row has exact id===query and image===true, call void openPreview(row,null). Keep guards, ordinary results and exact saved bytes."}
 ]);
 export function standingProductFinding(rule,source){
  if(typeof source!=='string'||source.split(rule.find).length!==2)return null;

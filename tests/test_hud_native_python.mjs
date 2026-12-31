@@ -175,6 +175,10 @@ test('same singleton performs one already authorized native Python execution sta
  assert.equal((await selectPreflightJob(...args,false)).next,null);
  assert.equal((await selectPreflightJob(...args,true)).next.id,q.body.job_id);
  const initial=await actualModelReceipt(s,q.body);
+ const {findWorkspace}=await import('../integrations/hud-cloud/workspace-search.mjs');
+ const searchQuery=new URLSearchParams({q:q.body.job_id});
+ const beforeSearch=await findWorkspace(s.env.DB,searchQuery,NOW+4);assert.equal(beforeSearch.status,200);
+ assert.equal(beforeSearch.body.jobs.items.find(j=>j.id===q.body.job_id)?.file_sha,null,'native model tool receipt never advertises a File');
  assert.equal(await pythonDemand(s.env.DB,NOW+4),true);
  let executed=0,claims=0,results=0;
  const worker=createWorker({bootstrap:true,consoleOrigin:'https://omni.rovordigital.com',hud:'https://rovor-hud-telemetry.rovordigital.workers.dev',writer:'w'.repeat(64),pythonSandbox:true},{clock:()=>NOW+5,log:()=>{},sampleRuntime:()=>null,
@@ -202,6 +206,11 @@ test('same singleton performs one already authorized native Python execution sta
  assert.equal(verified.python_files,1);assert.equal(verified.employee_files,0);assert(!zip.includes(Buffer.from(code)));
  const list=await listArtifacts(s.env.DB,new URLSearchParams(),NOW+9);assert.equal(list.status,200);assert.equal(list.body.items[0].artifact_type,'csv');assert.equal(list.body.items[0].title,'Create a public ROVOR two-day content calendar');
  assert.equal(artifactPage(list.body,'',NOW+9).files[0].href,r.body.artifact_url);
+ const afterSearch=await findWorkspace(s.env.DB,searchQuery,NOW+9);assert.equal(afterSearch.status,200);
+ const hit=afterSearch.body.jobs.items.find(j=>j.id===q.body.job_id);
+ assert.equal(hit.file_sha,H(files));assert.equal(hit.file_bytes,files.length);
+ assert.notEqual(hit.file_sha,H(initial),'only original saved artifact digest, not the model receipt');
+
  assert.equal(s.db.prepare('SELECT output FROM hud_cloud_workforce_jobs WHERE id=?').get(q.body.job_id).output,initial);
  assert.equal(s.db.prepare('SELECT count(*) n FROM hud_hosted_workforce_usage').get().n,1);
  s.db.prepare("UPDATE hud_native_python_attempts SET content_b64='dGFtcGVyZWQ=' WHERE id=?").run(q.body.task_id);

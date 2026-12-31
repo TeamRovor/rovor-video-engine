@@ -3,6 +3,7 @@
 // remote gateway refresh. The full retained records stay behind their own APIs.
 import {hostedUsageSnapshot} from './omniroute-access.mjs';
 import {enrichArtworkProvenance} from './concept-image.mjs';
+import {nativeSearchFileMetadata} from './artifact-library.mjs';
 const LIMIT=8,ID=/^[a-z0-9][a-z0-9-]{0,149}$/,UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/,SHA=/^[a-f0-9]{64}$/;
 const providers=new Set(['gemini','groq','nvidia','mistral','cloudflare-ai','openrouter','cohere','sambanova','huggingface','bazaarlink']);
 const valid=(v,n)=>typeof v==='string'&&v.trim()&&v.length<=n;
@@ -31,6 +32,11 @@ export async function findWorkspace(db,params,now=Date.now(),owner=false){
  FROM hud_cloud_workforce_jobs WHERE instr(lower(title),lower(?))>0 OR instr(lower(employee),lower(?))>0 OR instr(lower(id),lower(?))>0
  ORDER BY at DESC,id LIMIT 9`).bind(q,q,q).all()).results.filter(x=>ID.test(x.id)&&valid(x.title,180)&&valid(x.employee,50))
  .map(x=>typeof x.file_sha==='string'&&SHA.test(x.file_sha)&&Number.isSafeInteger(x.file_bytes)&&x.file_bytes>0&&x.file_bytes<=120000?x:{...x,file_sha:null,file_bytes:null});
+ // A native source/tool receipt is not an actual saved file. Return
+ // the exact metadata from the same visibility proof used by Files.
+ const nativeJobs=jobs.filter(x=>x.id.startsWith('gc-native-python-'));
+ const nativeFiles=await nativeSearchFileMetadata(db,nativeJobs.map(x=>x.id),now);
+ for(const x of nativeJobs)Object.assign(x,nativeFiles.get(x.id)||{file_sha:null,file_bytes:null});
  const employees=(await db.prepare(`SELECT employee AS name,COUNT(*) AS recorded_jobs FROM hud_cloud_workforce_jobs
  WHERE instr(lower(employee),lower(?))>0 GROUP BY employee ORDER BY employee LIMIT 9`).bind(q).all()).results.filter(x=>valid(x.name,50));
  // Concept prompts here are the explicitly public prompts the owner approved,

@@ -1,7 +1,7 @@
 import {WALTER_REVIEW_PREFIX} from '../integrations/hud-cloud/supervisor-policy.mjs';
 import './test_hud_hosted_requesty.mjs';
 import './test_hud_native_code_tools.mjs';
-import {preferPatchRoute,chooseHostedTaskRoute,verifiedReviewRouteEvidence,hostedProviderDispatches,preferVerifiedReviewYield,preferRecentlyResponsiveRoutes} from '../integrations/hud-cloud/hosted-workforce.mjs';
+import {preferPatchRoute,chooseHostedTaskRoute,verifiedReviewRouteEvidence,hostedProviderDispatches,preferVerifiedReviewYield,preferRecentlyResponsiveRoutes,preferDirectCorrectiveAuthor} from '../integrations/hud-cloud/hosted-workforce.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
@@ -2343,4 +2343,20 @@ test('closed unknown on a distinct discovery job deprioritizes the exact route f
  assert.deepEqual(await preferRecentlyResponsiveRoutes(f.DB,[gem,alt],closed2+3000),[gem,alt],'exact newer positive receipt restores a repeatedly failed route');
 
  assert.equal(d.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(id).state,'failed','old unknown result is never replayed');
+});
+
+test('real direct source correction prefers a different verified provider after independent rejection',async()=>{
+ const f=setup(),d=f.sqlite,groq={provider:'groq',route:'groq/openai/gpt-oss-120b',actual_model:'openai/gpt-oss-120b',connection_id:'groq-1'},sibling={...groq,route:'groq/openai/gpt-oss-20b',actual_model:'openai/gpt-oss-20b'},cf={provider:'cloudflare-ai',route:'cloudflare-ai/@cf/zai-org/glm-4.7-flash',actual_model:'@cf/zai-org/glm-4.7-flash',connection_id:'cf-1'};
+ const first='gc-patch-src-'+'a'.repeat(40),next='gc-patch-src-'+'b'.repeat(40),request='c'.repeat(64),at=NOW-10000,auth=at-2000,hash='d'.repeat(64);
+ d.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,actual_model,output,output_sha256,human_review) VALUES(?,?,'Mike','code_review','Native search','Public source',?,'v2',?,?,?,'needs_review',?,?,?,'not_recorded')").run(first,first,'a'.repeat(40),auth-10,auth,at,groq.actual_model,'proposal',hash);
+ d.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(first,'e'.repeat(64),at+1,groq.route,groq.provider,groq.actual_model,groq.connection_id,auth);
+ d.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,?)').run(first,hash,groq.provider,groq.route,groq.actual_model,10,20,at,'verified-receipt',0);
+ d.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review) VALUES(?,?,'Mike','code_review','Correct native search','Public source',?,'v2',?,'queued','not_recorded')").run(next,next,'a'.repeat(40),NOW-100);
+ d.prepare("INSERT INTO hud_direct_source_requests VALUES(?,?,?,'repository_source_v1',?,?,?,'queued',?,NULL)").run(request,'f'.repeat(64),'Public source',NOW-20000,NOW-15000,NOW+86400000,next);
+ assert.deepEqual(await preferDirectCorrectiveAuthor(f.DB,next,[groq,sibling,cf],NOW),[groq,sibling,cf],'no rejection yet');
+ d.prepare('INSERT INTO hud_direct_source_attempt_outcomes VALUES(?,?,?,?,?)').run(first,request,hash,at+1,'independent_review_escalated');
+ assert.deepEqual(await preferDirectCorrectiveAuthor(f.DB,next,[groq,sibling,cf],NOW),[cf]);
+ assert.deepEqual(await preferDirectCorrectiveAuthor(f.DB,next,[groq,sibling],NOW),[sibling]);
+ assert.deepEqual(await preferDirectCorrectiveAuthor(f.DB,next,[groq],NOW),[groq]);
+ assert.deepEqual(await preferDirectCorrectiveAuthor(f.DB,first,[groq,cf],NOW),[groq,cf],'not a replay or broad provider block');
 });
