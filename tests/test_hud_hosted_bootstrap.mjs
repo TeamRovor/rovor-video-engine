@@ -207,7 +207,19 @@ test('failed private policy read is not misreported as confirmed STOP or contact
  const worker=createWorker(conf,{clock:()=>NOW,log:x=>logs.push(x),send:async(url)=>{calls++;assert(url.endsWith('/api/hud/hosted-worker/policy'));return new Response('{}',{status:503});}});
  assert.equal((await worker.runOnce()).state,'policy_unavailable');
  assert.equal((await worker.runOnce()).state,'policy_unavailable');
- assert.equal(calls,2);assert.deepEqual(logs,[{event:'worker_policy_unavailable'}]);
+ assert.equal(calls,6);assert.deepEqual(logs,[{event:'worker_policy_unavailable',category:'http_503'}]);
+});
+test('transient policy read retries without clearing a later verified STOP',async()=>{
+ const conf=readConfig({ROVOR_AUTO_BOOTSTRAP:'1',WORKER_CONSOLE_SECRET:'c'.repeat(64),WORKER_CONSOLE_ORIGIN:'https://fixture.up.railway.app',OMNIROUTE_MANAGEMENT_PASSWORD:'p'.repeat(64),ALLOWED_ROUTES:'policy',RAILWAY_SERVICE_ID:'fixture-service-123'});
+ let logs=[],calls=0;
+ const worker=createWorker(conf,{clock:()=>NOW,log:x=>logs.push(x),send:async(url)=>{
+  calls++;assert(url.endsWith('/api/hud/hosted-worker/policy'));
+  if(calls===1)return new Response('{}',{status:503});
+  return Response.json({enabled:false,stop_open:false,contact_recorded:true});
+ }});
+ assert.equal((await worker.runOnce()).state,'stopped_or_disabled');
+ assert.equal(calls,2);assert.equal(logs.some(x=>x.event==='worker_policy_unavailable'),false);
+ assert.equal(logs.some(x=>x.event==='worker_idle_stop'),true);
 });
 test('fresh dynamic route uses canonical employee claims and exact D1 results when owner has enabled work',async()=>{
  const f=setup();
@@ -537,10 +549,10 @@ test('a lost claim response holds all dispatch but keeps authenticated policy co
  assert.equal((await worker.runOnce()).state,'stopped_or_disabled');
  now+=10000;open=true;
  assert.equal((await worker.runOnce()).state,'reconciling_previous_claim','reopening STOP cannot clear the hold');
- assert.deepEqual(calls,['policy','claim','policy','policy','policy','policy']);
+ assert.deepEqual(calls,['policy','claim','policy','policy','policy','policy','policy','policy']);
  now+=31000;heldHints=false;
  assert.equal((await worker.runOnce()).state,'employee_claim_unconfirmed','after the full hold, only ordinary reconciliation can resume');
- assert.deepEqual(calls,['policy','claim','policy','policy','policy','policy','policy','claim']);
+ assert.deepEqual(calls,['policy','claim','policy','policy','policy','policy','policy','policy','policy','claim']);
 });
 
 // The VPS is one exact owner-approved hostname; no arbitrary host or fake Railway metadata.
