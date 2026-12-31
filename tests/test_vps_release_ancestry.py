@@ -131,12 +131,37 @@ class TestReleaseQueue(unittest.TestCase):
                 release.health=lambda sha: True
                 statuses=[]
                 release.status=lambda sha,rid,state,reason=None: statuses.append((sha,state,reason))
-                release.main()
+                from unittest.mock import patch
+                with patch.object(release,'ancestor',return_value=False):
+                    release.main()
                 self.assertEqual(calls,[])
                 self.assertEqual(statuses,[(newer,'waiting_idle','deploy_interval')])
                 self.assertTrue((pending/(newer+'.json')).is_file())
         finally:
             release.SPOOL,release.ROOT,release.verify,release.prepare,release.activate,release.health,release.status,release.time.time=original
+
+    def test_healthy_descendant_coalesces_only_independently_verified_older_request(self):
+        from unittest.mock import patch
+        old,live,newer,unknown=('a'*40,'b'*40,'c'*40,'d'*40)
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)/'root';root.mkdir()
+            (root/'current-hud-release').write_text(live)
+            (root/release.LAST_ACTIVATION).write_text('1000')
+            spool=Path(tmp)/'spool';pending=spool/'pending';pending.mkdir(parents=True)
+            for sha,rid in [(old,1),(newer,2),(unknown,3)]:
+                (pending/(sha+'.json')).write_text(json.dumps({'sha':sha,'run_id':rid}))
+            statuses=[]
+            def verify(sha,rid):
+                if sha==unknown: raise release.Wait('github_verification_unavailable')
+            with patch.object(release,'ROOT',root),patch.object(release,'SPOOL',spool),patch.object(release,'retain'),patch.object(release,'refresh_installed_deployer'),patch.object(release.time,'time',return_value=1001),patch.object(release,'health',return_value=True),patch.object(release,'ancestor',side_effect=lambda sha,tip:sha in (old,unknown) and tip==live),patch.object(release,'verify_protected_run',side_effect=verify),patch.object(release,'status',side_effect=lambda sha,rid,state,reason=None:statuses.append((sha,state,reason))),patch.object(release,'activate') as activate:
+                release.main()
+                activate.assert_not_called()
+            self.assertIn((old,'superseded','included_in_live_descendant'),statuses)
+            self.assertIn((newer,'waiting_idle','deploy_interval'),statuses)
+            self.assertIn((unknown,'waiting_idle','deploy_interval'),statuses)
+            self.assertFalse((pending/(old+'.json')).exists())
+            self.assertTrue((pending/(newer+'.json')).exists())
+            self.assertTrue((pending/(unknown+'.json')).exists())
 
 class TestReleaseRetention(unittest.TestCase):
     def test_retain_keeps_live_mounted_and_newest_rollbacks_only(self):
