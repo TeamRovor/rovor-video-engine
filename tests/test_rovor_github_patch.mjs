@@ -3220,6 +3220,22 @@ test('standing product discovery queues the actual service catalog inline digest
  assert.equal(db.prepare("SELECT count(*) n FROM hud_direct_source_requests WHERE target='repository_source_v1'").get().n,1);
 });
 
+test('the bounded live workforce status includes recent applied changes ahead of old archived planning and respects active work',async()=>{
+ const s=setup(),db=s.sqlite;enable(s);
+ const add=db.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,actual_model,output,output_sha256,human_review)
+ VALUES(?,?,'Mike','code_review',?,'Public source',?,'v2',?,?,?,'needs_review','openai/gpt-oss-20b','saved',?,'not_recorded')`);
+ for(let i=0;i<60;i++){const id='gc-rec-'+String(i).padStart(48,'0');add.run(id,id,'Investigate verified GitHub discovery run-'+i,base,NOW-120000-i,NOW-119999-i,NOW-119998-i,digest(id));}
+ const applied='gc-patch-src-'+'a'.repeat(40),hash=digest(applied);
+ add.run(applied,applied,'Make simple status queries read-only',base,NOW-10000,NOW-9000,NOW-8000,hash);
+ db.prepare('INSERT INTO hud_github_patch_applied_sources VALUES(?,?,?,?,?)').run(applied,hash,commit,blob,NOW-5000);
+ db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'groq','groq/openai/gpt-oss-20b','openai/gpt-oss-20b',8,20,?,?,0)").run(applied,hash,NOW-8000,'fixture-applied');
+ const queued='gc-current-source';db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review) VALUES(?,?,'Mike','code_review','Current actual task','Public source',?,'v2',?,'queued','not_recorded')").run(queued,queued,base,NOW-2000);
+ const read=(await workforceStatus(s.env.DB,NOW,true)).body;
+ assert.equal(read.status_items_truncated,true);
+ assert.equal(read.items[0].id,queued);
+ assert.equal(read.items[1].id,applied);assert.equal(read.items[1].applied_commit,commit);
+ assert.equal(read.admission.queued_jobs,1);
+});
 test('an exact closed unmerged app draft reaches a durable blocked result without retrying or holding later publications',async()=>{
  const {settleClosedRepositoryDraft,queueDirectHudRepair,directHudRequestStatus}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  const s=setup(),db=s.sqlite;enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';

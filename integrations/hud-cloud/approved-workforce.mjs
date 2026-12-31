@@ -851,10 +851,12 @@ export async function status(db,now=Date.now(),hosted=false,focusEnv={}){
     WHERE (j.id NOT LIKE 'wr-%' OR j.state IN ('running','uncertain') OR r.job_id IS NOT NULL)
       AND (${catalogFocusAdmissionSql(focusEnv,'j.id')} OR j.state IN ('queued','running','uncertain')) ORDER BY CASE
       WHEN j.state IN ('queued','running','uncertain') THEN 0
-      WHEN j.state='needs_review' AND j.human_review='not_recorded' AND ap.job_id IS NULL AND sp.job_id IS NULL AND fr.job_id IS NULL AND ns.job_id IS NULL AND ds.job_id IS NULL
+      WHEN ap.job_id IS NOT NULL AND ap.observed_at BETWEEN ? AND ? THEN 1
+      WHEN j.state='needs_review' AND j.human_review='not_recorded' AND j.id NOT LIKE 'gc-rec-%'
+       AND COALESCE(j.error_code,'')<>'native_tool_call_recorded' AND ap.job_id IS NULL AND sp.job_id IS NULL AND fr.job_id IS NULL AND ns.job_id IS NULL AND ds.job_id IS NULL
        AND (w.id IS NULL OR w.state NOT IN ('queued','running'))
-       AND (w.error_code IS NULL OR w.error_code<>'walter_accepted') THEN 1 ELSE 2 END,
-      j.created_at DESC LIMIT 50`).bind(now).all();
+       AND (w.error_code IS NULL OR w.error_code<>'walter_accepted') THEN 2 ELSE 3 END,
+      COALESCE(ap.observed_at,j.created_at) DESC LIMIT 50`).bind(now,now-DAY,now).all();
   const body={source:'existing_cloudflare_hud_gemini_workforce',
     mac_required:false,enabled:gate.enabled===1,configured_model:MODEL,
     execution_transport:hosted?'hosted_omniroute':'direct_gemini',
