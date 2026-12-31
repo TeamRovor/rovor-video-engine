@@ -280,10 +280,18 @@ function repositorySourceRestrictedCallsChanged(c){
  const after=signature(c.after);
  return !!after&&c.after!==c.before&&after!==signature(c.before);
 }
+// A Python single-line substring can be replaced literally, but expanding it
+// to multiple lines must retain the full original line and baseline indent.
+function pythonMultilineIndentationInvalid(c,excerpt){
+ if(!c?.path?.endsWith('.py')||!c.after.includes('\n')||typeof excerpt!=='string')return false;
+ const at=excerpt.indexOf(c.before);
+ return at>=0&&(at>0&&excerpt[at-1]!=='\n'||c.before.match(/^[ \t]*/)[0]!==c.after.match(/^[ \t]*/)[0]);
+}
 function repositorySourceChange(c,p){
  const target=repositorySourceTarget(p?.objective);
  return p?.repository_source_v1===true&&!!target&&!!c&&target.path===c.path&&p.path===c.path&&p.blob_sha===c.blob_sha&&
  typeof p.source_excerpt==='string'&&p.source_excerpt.split(c.before).length===2&&!looksSensitive(c.after)&&
+ !pythonMultilineIndentationInvalid(c,p.source_excerpt)&&
  // Do not permit a source proposal to introduce external calls, dynamic code,
  // access-control mutations or a credential/security bypass into the branch.
  !/(?:\beval\s*\(|\bnew\s+Function\s*\(|\bchild_process\b|\bprocess\.env\b|\b(?:curl|wget)\s+https?:|\b(?:disable|bypass)\s+(?:STOP|auth|security|review|quota)|-----BEGIN)/i.test(c.after)&&
@@ -1407,9 +1415,10 @@ export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch,{c
      WHERE o.request_id=? AND o.reason='source_review_preflight_failed' AND j.state='needs_review' ORDER BY o.observed_at DESC LIMIT 1`).bind(scope.path,scope.blob_sha,scope.snippet_sha256,directRequest).first();
     if(failed&&DIGEST.test(failed.output_sha256||'')&&typeof failed.output==='string'&&await digest(failed.output)===failed.output_sha256){
      try{const prior=parsePatch(failed.output,failed.source_commit,env);
-      if(prior.change.path===scope.path&&prior.change.blob_sha===scope.blob_sha&&repositorySourceRestrictedCallsChanged(prior.change)){
-       correctionFeedback='The exact prior proposal changed the restricted call signature. Keep existing calls unchanged; use .test() instead of a new regex .exec() for boolean predicates. Preserve original behavior and complete the stated objective without new restricted calls.';
-       sourcePreflightFeedback=true;
+      if(prior.change.path===scope.path&&prior.change.blob_sha===scope.blob_sha){
+       if(pythonMultilineIndentationInvalid(prior.change,scope.snippet))correctionFeedback='The saved Python replacement expanded a partial line into multiple lines. Copy the full original return or statement including its leading spaces into change.before; start every new statement at that same baseline indentation and indent nested bodies. Preserve untouched context.';
+       else if(repositorySourceRestrictedCallsChanged(prior.change))correctionFeedback='The exact prior proposal changed the restricted call signature. Keep existing calls unchanged; use .test() instead of a new regex .exec() for boolean predicates. Preserve original behavior and complete the stated objective without new restricted calls.';
+       sourcePreflightFeedback=!!correctionFeedback;
       }
      }catch{}
     }
