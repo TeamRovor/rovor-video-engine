@@ -1,3 +1,4 @@
+import {mountNativeAppLibrary} from './native-app-preview.mjs';
 import {renderOwnerExecutionStep,mountPremiumChatStyle} from './chat-autonomy.mjs';
 import {mountProjectTerminalFiles,projectZipIntent,bindMotionPreview,projectProgress,projectListLabel,mountProjectLayout,focusProjectHeading,markProjectSelection} from './project-terminal-files.mjs';
 /** Native private operator workspace. No secondary scheduler, inference trigger,
@@ -1530,6 +1531,8 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  storage.append(button(doc,'Open saved image library',()=>navigate('creative')));files.append(filePanel,storage);
  const toolFiles=mountToolReportLibrary({doc,win,group,make,button,linked,icon,time,readToolReports,readToolReport,isActive:()=>current==='files',isDestroyed:()=>destroyed,openWebsite:()=>navigate('website')});
  files.insertBefore(toolFiles.root,storage);
+ const appFilePanel=group(doc,'APPS','Saved apps','Open a working private app or download its standalone HTML. App entries remain on this device.'),appFiles=mountNativeAppLibrary({host:appFilePanel,isActive:()=>!destroyed&&current==='files'});
+ files.insertBefore(appFilePanel,toolFiles.root);
  const ownerFiles=group(doc,'OWNER DOCUMENTS','Private text files','Save small UTF-8 text documents to this existing private cloud workspace. Only the owner can create, read, upload or remove them. No model receives them.');ownerFiles.classList.add('rw-owner-documents');
  const ownerMeta=make(doc,'p','rw-source'),ownerNotice=make(doc,'p','rw-source'),ownerRows=make(doc,'div','rw-file-list');
  let ownerArchiveMode=false;
@@ -2667,7 +2670,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   if(current==='projects'&&id!=='projects'&&sourceCtl)resetSource();
   if(current==='website'&&id!=='website')websiteLink.clear();
   if(current==='creative'&&id!=='creative'){conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();selectedConcept=null;mediaTools.clear();}
-  if(current==='files'&&id!=='files'){ownerArchiveMode=false;ownerDocumentIntent=null;ownerCtl?.abort();ownerCtl=null;ownerRows.replaceChildren();ownerReady=false;closeOwnerPreview();ownerFormState();toolFiles.clear();fileController?.abort();fileController=null;win.clearTimeout(fileTimer);closePreview();}
+  if(current==='files'&&id!=='files'){ownerArchiveMode=false;ownerDocumentIntent=null;ownerCtl?.abort();ownerCtl=null;ownerRows.replaceChildren();ownerReady=false;closeOwnerPreview();ownerFormState();toolFiles.clear();appFiles.clear();fileController?.abort();fileController=null;win.clearTimeout(fileTimer);closePreview();}
   current=id;root.dataset.rwView=id;for(const [name,section] of views)section.hidden=name!==id;
   if(leavingChat){renderLedger(overviewLedger,latestLedger||lastVerifiedLedger,!latestLedger&&!!lastVerifiedLedger);renderLedger(workLedger,latestLedger||lastVerifiedLedger,!latestLedger&&!!lastVerifiedLedger);renderRuntime(latestRuntime);updateTimeline();if(deferredUsage!==undefined)updateUsage(deferredUsage.report,deferredUsage.retained);renderEngineering();}
   for(const [name,b] of navButtons){b.setAttribute('aria-current',name===id?'page':'false');b.classList.toggle('selected',name===id);}paintDock();
@@ -2695,7 +2698,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
     void Promise.resolve().then(()=>current==='creative'&&!doc.hidden?requestChatRoutes(warm.signal):null).catch(()=>{}).finally(()=>win.clearTimeout(timer));
    }
   }
-  if(id==='files'){fileStack=[null];void loadFiles();void toolFiles.load();void loadOwnerFiles();}
+  if(id==='files'){fileStack=[null];void loadFiles();void toolFiles.load();void appFiles.load();void loadOwnerFiles();}
  }
  function renderLedger(box,model,historical=false){
   box.replaceChildren();const compact=box===workLedger;
@@ -2878,6 +2881,6 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  }
  const showStep=renderOwnerExecutionStep;
  return {navigate,chatAction,showStep,conversationStart,projectZipIntent,setAppearance,readAppearance,runPublicWebsiteTool,refresh,updateUsage,getView:()=>current,canReloadForUpdate:()=>current==='files'&&!projectDirty&&!ownerMutation&&!pendingOwnerFile&&!ownerTitle.value&&!ownerText.value&&!ownerPreviewId&&preview.hidden,destroy(){
-   destroyed=true;homeModels.clear();closeActions();revisions.clear();docLinks.clear();jobInspector.clear();resultCtrl?.abort();controlCtl?.abort();assignCtrl?.abort();assignCtrl=null;clearLiveRoutes();clearAdmission();clearDirectAllowance();providerPauseCtl?.abort();usageRefreshCtl?.abort();ownerCtl?.abort();ownerMutation?.abort();closeOwnerPreview();pendingOwnerFile=null;pendingOwnerText=null;reportCtl?.abort();toolFiles.clear();discoveryCtl?.abort();sourceCtl?.abort();leaveFocusedChat();pending?.abort();websiteController?.abort();websiteLink.clear();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);win.clearTimeout(conceptRequestTimer);clearConceptPreview();mediaTools.clear();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);win.removeEventListener('focus',visible);win.removeEventListener('popstate',followWorkspaceLocation);win.removeEventListener('hashchange',followWorkspaceLocation);win.removeEventListener('rovor:open-model-directory',openModelDirectory);root.remove();
+   destroyed=true;homeModels.clear();closeActions();revisions.clear();docLinks.clear();jobInspector.clear();resultCtrl?.abort();controlCtl?.abort();assignCtrl?.abort();assignCtrl=null;clearLiveRoutes();clearAdmission();clearDirectAllowance();providerPauseCtl?.abort();usageRefreshCtl?.abort();ownerCtl?.abort();ownerMutation?.abort();closeOwnerPreview();pendingOwnerFile=null;pendingOwnerText=null;reportCtl?.abort();toolFiles.clear();appFiles.clear();discoveryCtl?.abort();sourceCtl?.abort();leaveFocusedChat();pending?.abort();websiteController?.abort();websiteLink.clear();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);win.clearTimeout(conceptRequestTimer);clearConceptPreview();mediaTools.clear();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);win.removeEventListener('focus',visible);win.removeEventListener('popstate',followWorkspaceLocation);win.removeEventListener('hashchange',followWorkspaceLocation);win.removeEventListener('rovor:open-model-directory',openModelDirectory);root.remove();
  }};
 }
