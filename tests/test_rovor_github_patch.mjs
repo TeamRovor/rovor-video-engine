@@ -3190,12 +3190,14 @@ test('standing product discovery assigns Mike the actual applied-result ordering
  db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
  const path='dashboard/command-center/native-v8-9/workforce-job-detail.mjs';
- const full=readFileSync(new URL('../'+path,import.meta.url),'utf8');
- const lines=full.split('\n'),index=lines.findIndex(l=>l.includes("const rank=j=>j.category==='active'?0:!j.ownerTechnical&&"));
- assert(index>0);const source=lines.slice(index-2,index+4).join('\n');
- const upstream0=upstream(s,calls,{source,sourcePath:path});
- const send=(url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):upstream0(url,init);
- const job=await maintainRepositoryStandingProduct(s.env,NOW,send);assert.equal(job.status,202,JSON.stringify(job.body));
+ // Pin the reproduced defect rather than assuming it is still present in
+ // main. A successful employee fix must make this finding disappear.
+ const before="const rank=j=>j.category==='active'?0:!j.ownerTechnical&&/^(Walter accepted|Walter reviewed|Accepted result)$/.test(j.label)?1:!j.ownerTechnical&&j.saved?2:!j.ownerTechnical?3:4;";
+ const after="const rank=j=>j.category==='active'?0:j.label==='Applied on main'?1:!j.ownerTechnical&&/^(Walter accepted|Walter reviewed|Accepted result)$/.test(j.label)?2:!j.ownerTechnical&&j.saved?3:!j.ownerTechnical?4:5;";
+ const source=rank=>'export function ownerJobOrder(a,b){\n '+rank+'\n return rank(a)-rank(b)||b.at-a.at;\n}\n';
+ const reply=rank=>{const u=upstream(s,calls,{source:source(rank),sourcePath:path});return (url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):u(url,init);};
+ assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,reply(after)),null,'the actual corrected line must not be rediscovered');
+ const send=reply(before),job=await maintainRepositoryStandingProduct(s.env,NOW,send);assert.equal(job.status,202,JSON.stringify(job.body));
  const row=db.prepare('SELECT employee,state,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(job.body.job_id);
  assert.equal(row.employee,'Mike');assert.equal(row.state,'queued');assert.match(row.prompt,/prioritize actual source improvements/);
  assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,send),null);
