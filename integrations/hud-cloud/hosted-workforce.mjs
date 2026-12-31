@@ -705,8 +705,9 @@ export async function preferRecentlyRateResponsiveRoutes(db,routes,now){
   return healthy.length?healthy:routes;
  }catch{return routes;}
 }
-// A definitively failed upstream call differs from a model's bad output,
-// a quota refusal, or an uncertain execution. Prefer another already
+// A definitive upstream failure or invalid receipt with no usable result
+// differs from a model's bad output, a quota refusal, or an uncertain
+// execution. Prefer another already
 // admitted route for one hour after two distinct exact failures, or for
 // the rolling day after three unresolved exact failures. A newer exact
 // positive free receipt restores preference. Do not alter admission,
@@ -716,7 +717,7 @@ export async function preferRecentlyDefinitiveResponsiveRoutes(db,routes,now){
  try{
   const {results=[]}=await db.prepare(`SELECT c.route,c.provider,c.connection_id,c.actual_model,COUNT(DISTINCT j.id) AS failures,MAX(j.finished_at) AS last_failure
    FROM hud_hosted_workforce_claims c JOIN hud_cloud_workforce_jobs j ON j.id=c.job_id
-   WHERE j.state='failed' AND j.error_code='chat_upstream_failed' AND j.output IS NULL AND j.output_sha256 IS NULL AND j.actual_model IS NULL
+   WHERE j.state='failed' AND j.error_code IN ('chat_upstream_failed','invalid_receipt') AND j.output IS NULL AND j.output_sha256 IS NULL AND j.actual_model IS NULL
     AND j.finished_at BETWEEN ? AND ? AND c.authorized_at BETWEEN j.started_at AND j.finished_at AND c.authorized_at>0
     AND NOT EXISTS(SELECT 1 FROM hud_hosted_uncertain_closures q WHERE q.job_id=j.id)
     AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u WHERE u.job_id=j.id)

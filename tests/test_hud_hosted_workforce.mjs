@@ -2428,7 +2428,7 @@ test('repeated exact upstream rate refusals across native and source jobs stop w
 });
 
 
-test('repeated exact definitive upstream failures prefer productive alternatives for a bounded time without removing admission',async()=>{
+test('repeated exact upstream failures and invalid receipts prefer productive alternatives without removing admission',async()=>{
  const f=setup(),d=f.sqlite,route={provider:'orcafree',route:'orcafree/z-ai/glm-5.3-flash-free',actual_model:'z-ai/glm-5.3-flash-free',connection_id:'orca-1'},alt={provider:'groq',route:'groq/openai/gpt-oss-120b',actual_model:'openai/gpt-oss-120b',connection_id:'groq-1'},other={...route,connection_id:'orca-2'},sibling={...route,route:'orcafree/deepseek/deepseek-v4.1-flash-1214-free',actual_model:'deepseek/deepseek-v4.1-flash-1214-free'};
  const at=NOW-120000;
  function failed(id,stamp,error='chat_upstream_failed',account=route.connection_id){
@@ -2438,7 +2438,7 @@ test('repeated exact definitive upstream failures prefer productive alternatives
  const a='wr-gc-patch-src-'+'a'.repeat(40),b='wr-gc-patch-src-'+'b'.repeat(40),unrelated='wr-gc-patch-src-'+'c'.repeat(40);
  failed(a,at);failed(unrelated,at+500,'chat_upstream_failed',other.connection_id);
  assert.deepEqual(await preferRecentlyDefinitiveResponsiveRoutes(f.DB,[route,alt,other],NOW),[route,alt,other],'one per exact account not repeated failure');
- failed(b,at+1000);
+ failed(b,at+1000,'invalid_receipt');
  assert.deepEqual(await preferRecentlyDefinitiveResponsiveRoutes(f.DB,[route,alt,other,sibling],NOW),[alt,other,sibling],'avoid only repeated exact unproductive route');
  assert.deepEqual(await preferRecentlyDefinitiveResponsiveRoutes(f.DB,[route],NOW),[route],'never block last admitted route');
  assert.deepEqual(await preferRecentlyDefinitiveResponsiveRoutes(f.DB,[route,alt],at+1000+3600001),[route,alt],'preference expires after one hour');
@@ -2453,4 +2453,9 @@ test('repeated exact definitive upstream failures prefer productive alternatives
  assert.deepEqual(await preferRecentlyDefinitiveResponsiveRoutes(f.DB,[route,alt],NOW),[alt],'other-account success does not clear repeated failure');
  d.prepare('UPDATE hud_hosted_workforce_claims SET connection_id=? WHERE job_id=?').run(route.connection_id,success);
  assert.deepEqual(await preferRecentlyDefinitiveResponsiveRoutes(f.DB,[route,alt],NOW),[route,alt],'actual newer matching positive receipt restores preference');
+ failed('wr-gc-patch-src-'+'1'.repeat(40),NOW+1000,'invalid_receipt');
+ assert.deepEqual(await preferRecentlyDefinitiveResponsiveRoutes(f.DB,[route,alt],NOW+1000),[route,alt],'one invalid receipt alone does not defer the route');
+ failed('wr-gc-patch-src-'+'2'.repeat(40),NOW+2000,'invalid_receipt');
+ assert.deepEqual(await preferRecentlyDefinitiveResponsiveRoutes(f.DB,[route,alt,other],NOW+2000),[alt,other],'two invalid receipts without a usable result defer only the exact account');
+ assert.deepEqual(await preferRecentlyDefinitiveResponsiveRoutes(f.DB,[route],NOW+2000),[route],'last admitted route remains available even after invalid receipts');
 });
