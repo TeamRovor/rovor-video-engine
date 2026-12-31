@@ -124,7 +124,7 @@ const candidateFor=(terminal=false,written=false,upstream=false)=>`SELECT oa.tas
  AND ${terminal?`j.state='needs_review' AND j.error_code='native_tool_call_recorded' AND length(j.output_sha256)=64 AND EXISTS(
   SELECT 1 FROM hud_native_python_effective_attempts x JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.actual_model=j.actual_model AND u.recorded_at=j.finished_at AND u.tokens_input>0 AND u.tokens_output>0 AND u.cost_usd=0
   JOIN hud_hosted_workforce_claims c ON c.job_id=j.id AND c.route=u.requested_model AND c.provider=u.provider AND c.actual_model=u.actual_model AND c.authorized_at BETWEEN 1 AND u.recorded_at
-  WHERE x.id=n.id AND x.state='failed' AND x.corrected=1 AND x.error_code='sandbox_artifact_invalid' AND x.artifact_sha256 IS NULL AND x.content_b64 IS NULL AND x.finished_at>=j.finished_at)`:`j.state='failed' AND j.error_code='${upstream?'chat_upstream_failed':'invalid_receipt'}' AND j.output IS NULL AND j.output_sha256 IS NULL`}
+  WHERE x.id=n.id AND x.state='failed' AND x.corrected IN (1,2) AND x.error_code='sandbox_artifact_invalid' AND x.artifact_sha256 IS NULL AND x.content_b64 IS NULL AND x.finished_at>=j.finished_at)`:`j.state='failed' AND j.error_code='${upstream?'chat_upstream_failed':'invalid_receipt'}' AND j.output IS NULL AND j.output_sha256 IS NULL`}
  AND j.finished_at BETWEEN ${written?'j.created_at':'n.created_at'} AND ?
  AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id)
  AND z.approved_at<=? AND z.expires_at>?

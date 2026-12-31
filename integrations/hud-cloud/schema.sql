@@ -1417,10 +1417,31 @@ CREATE TABLE IF NOT EXISTS hud_native_python_corrections (
  bytes INTEGER CHECK(bytes BETWEEN 1 AND 22000),artifact_sha256 TEXT,content_b64 TEXT,error_code TEXT,
  CHECK((state='complete' AND bytes IS NOT NULL AND length(artifact_sha256)=64 AND content_b64 IS NOT NULL) OR (state<>'complete' AND bytes IS NULL AND artifact_sha256 IS NULL AND content_b64 IS NULL))
 );
+-- One distinct deterministic static hatch recovery after an exact failed
+-- SVG attempt. Preserve both original and any previous correction receipt;
+-- never replay provider inference or a lost/uncertain execution lease.
+CREATE TABLE IF NOT EXISTS hud_native_python_hatch_repairs (
+ id TEXT PRIMARY KEY REFERENCES hud_native_python_attempts(id),
+ runner_id TEXT NOT NULL UNIQUE CHECK(length(runner_id)=32 AND runner_id NOT GLOB '*[^a-f0-9]*' AND runner_id<>id),
+ prior_code_sha256 TEXT NOT NULL CHECK(length(prior_code_sha256)=64),
+ prior_attempt_code_sha256 TEXT NOT NULL CHECK(length(prior_attempt_code_sha256)=64),
+ code_sha256 TEXT NOT NULL CHECK(length(code_sha256)=64 AND code_sha256<>prior_code_sha256 AND code_sha256<>prior_attempt_code_sha256),
+ lease_sha256 TEXT NOT NULL CHECK(length(lease_sha256)=64), image TEXT NOT NULL,
+ state TEXT NOT NULL CHECK(state IN ('running','complete','failed','uncertain')),
+ authorized_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, finished_at INTEGER,
+ bytes INTEGER CHECK(bytes BETWEEN 1 AND 22000), artifact_sha256 TEXT, content_b64 TEXT, error_code TEXT,
+ CHECK((state='complete' AND bytes IS NOT NULL AND length(artifact_sha256)=64 AND content_b64 IS NOT NULL) OR (state<>'complete' AND bytes IS NULL AND artifact_sha256 IS NULL AND content_b64 IS NULL))
+);
+CREATE TRIGGER IF NOT EXISTS hud_native_hatch_completed_immutable BEFORE UPDATE ON hud_native_python_hatch_repairs WHEN OLD.state<>'running' BEGIN SELECT RAISE(ABORT,'native_hatch_receipt_immutable'); END;
+CREATE TRIGGER IF NOT EXISTS hud_native_hatch_receipt_retain BEFORE DELETE ON hud_native_python_hatch_repairs BEGIN SELECT RAISE(ABORT,'native_hatch_receipt_immutable'); END;
+DROP VIEW IF EXISTS hud_native_python_effective_attempts;
 CREATE VIEW IF NOT EXISTS hud_native_python_effective_attempts AS
  SELECT a.id,a.id AS runner_id,0 AS corrected,NULL AS prior_code_sha256,a.code_sha256,a.lease_sha256,a.image,a.state,a.authorized_at,a.expires_at,a.finished_at,a.bytes,a.artifact_sha256,a.content_b64,a.error_code
  FROM hud_native_python_attempts a WHERE NOT EXISTS(SELECT 1 FROM hud_native_python_corrections c WHERE c.id=a.id)
- UNION ALL SELECT c.id,c.runner_id,1,c.prior_code_sha256,c.code_sha256,c.lease_sha256,c.image,c.state,c.authorized_at,c.expires_at,c.finished_at,c.bytes,c.artifact_sha256,c.content_b64,c.error_code FROM hud_native_python_corrections c;
+ AND NOT EXISTS(SELECT 1 FROM hud_native_python_hatch_repairs h WHERE h.id=a.id)
+ UNION ALL SELECT c.id,c.runner_id,1,c.prior_code_sha256,c.code_sha256,c.lease_sha256,c.image,c.state,c.authorized_at,c.expires_at,c.finished_at,c.bytes,c.artifact_sha256,c.content_b64,c.error_code FROM hud_native_python_corrections c
+ WHERE NOT EXISTS(SELECT 1 FROM hud_native_python_hatch_repairs h WHERE h.id=c.id)
+ UNION ALL SELECT h.id,h.runner_id,2,h.prior_code_sha256,h.code_sha256,h.lease_sha256,h.image,h.state,h.authorized_at,h.expires_at,h.finished_at,h.bytes,h.artifact_sha256,h.content_b64,h.error_code FROM hud_native_python_hatch_repairs h;
 
 -- Repair capability is independently attested by the live restricted broker.
 CREATE TABLE IF NOT EXISTS hud_native_python_correction_contact(id INTEGER PRIMARY KEY CHECK(id=1),observed_at INTEGER NOT NULL CHECK(observed_at>0));

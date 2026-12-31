@@ -17,7 +17,7 @@ const gate=now=>`EXISTS(SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND
  AND EXISTS(SELECT 1 FROM hud_project_revisions p WHERE p.id=o.project_id AND p.revision=o.project_revision AND p.stage='active' AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id))
  AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_jobs WHERE state IN ('queued','running','uncertain'))
  AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('running','uncertain'))
- AND NOT EXISTS(SELECT 1 FROM hud_native_python_attempts WHERE state='running')
+ AND NOT EXISTS(SELECT 1 FROM hud_native_python_effective_attempts WHERE state='running')
  AND NOT EXISTS(SELECT 1 FROM hud_native_voice_jobs WHERE state='running')
  AND NOT EXISTS(SELECT 1 FROM hud_pending_typed_work WHERE state='waiting' AND expires_at>${now})
  AND NOT EXISTS(SELECT 1 FROM hud_direct_source_requests WHERE state='waiting' AND expires_at>${now})`;
