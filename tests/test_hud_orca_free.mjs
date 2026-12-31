@@ -75,6 +75,18 @@ test('Orca protected admission requires current price proof and can never enter 
  assert.equal(sqlite.prepare('SELECT observed_at FROM hud_hosted_orca_readiness WHERE route=?').get(rule.route).observed_at,NOW-1000);
  assert.deepEqual(await verifiedHostedChatRoutes(env,[{...proof,connection_key_marker_sha256:'a'.repeat(64)}],NOW+1000),[]);
  assert.equal(sqlite.prepare('SELECT observed_at FROM hud_hosted_orca_readiness WHERE route=?').get(rule.route).observed_at,NOW-1000);
- const summary=await hostedRouteAdmissionSummary(env,NOW);assert.equal(summary.status,200);const o=summary.body.providers.find(r=>r.provider===ORCA_PROVIDER);assert.equal(o.workforce_only,true);assert.equal(o.verified_policy_routes,1);
+ // The owner-facing admission summary projects cooldown rows without a
+ // connection id. It must recover the exact admitted policy binding before
+ // matching the workforce-only price proof, not mistake the projection for it.
+ sqlite.prepare('INSERT INTO hud_hosted_chat_presence(id,demand_until,updated_at,models) VALUES(1,?,?,?)').run(NOW+30000,NOW,'[]');
+ const summary=await hostedRouteAdmissionSummary(env,NOW);assert.equal(summary.status,200);const o=summary.body.providers.find(r=>r.provider===ORCA_PROVIDER);assert.equal(o.workforce_only,true);assert.equal(o.verified_policy_routes,1);assert.equal(o.selectable_routes,1);assert.equal(o.state,'selectable');
+ // A mismatched connection or stale proof is not current capacity.
+ sqlite.prepare('UPDATE hud_hosted_orca_readiness SET marker=? WHERE route=?').run('f'.repeat(64),rule.route);
+ assert.equal((await hostedRouteAdmissionSummary(env,NOW)).body.providers.find(r=>r.provider===ORCA_PROVIDER).selectable_routes,0);
+ sqlite.prepare('UPDATE hud_hosted_orca_readiness SET marker=?,observed_at=? WHERE route=?').run(marker,NOW-91000,rule.route);
+ assert.equal((await hostedRouteAdmissionSummary(env,NOW)).body.providers.find(r=>r.provider===ORCA_PROVIDER).selectable_routes,0);
+ sqlite.prepare('UPDATE hud_hosted_orca_readiness SET observed_at=? WHERE route=?').run(NOW-1000,rule.route);
+ sqlite.prepare('INSERT INTO hud_hosted_orca_pause(provider,paused_at) VALUES(?,?)').run(ORCA_PROVIDER,NOW);
+ assert.equal((await hostedRouteAdmissionSummary(env,NOW)).body.providers.find(r=>r.provider===ORCA_PROVIDER).selectable_routes,0);
  sqlite.close();
 });
