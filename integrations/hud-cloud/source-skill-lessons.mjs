@@ -39,6 +39,7 @@ const LESSONS={
  noop:[ANY,1,'after must actually differ from before and implement the requested change.'],
  anchor_escape:[ANY,1,'Escape each backslash and newline exactly once in JSON so the decoded before matches source_excerpt byte for byte.'],
  anchor_space:[ANY,1,'Copy before from source_excerpt with its exact spacing and indentation; do not reformat it.'],
+ anchor_quote:[CODE,1,'Copy before byte for byte. Retain the original single or double quote delimiters inside the JSON string; never switch quote style.'],
  anchor_missing:[ANY,1,'Choose a short before string copied verbatim from source_excerpt; never paraphrase or abbreviate it.'],
  anchor_ambiguous:[ANY,1,'Extend before with neighboring text from the same line until it occurs exactly once in source_excerpt.'],
  oversized:[ANY,1,'Replace the smallest unique fragment possible; long before and after strings exceed the review limit.'],
@@ -80,6 +81,10 @@ export function diagnoseInvalidProposal(raw,scope){
  if(at<0){
   const once=unescape(c.before);
   if(once!==c.before&&once.trim()&&scope.snippet.includes(once))return 'anchor_escape';
+  // Diagnostic only: an equivalent-looking quote conversion is still not
+  // an exact source anchor. Never rewrite the model's before/after here.
+  const quoteFlat=v=>v.replace(/['"]/g,"'");
+  if(/['"]/.test(c.before)&&quoteFlat(scope.snippet).includes(quoteFlat(c.before)))return 'anchor_quote';
   const flat=squash(c.before);
   return flat&&squash(scope.snippet).includes(flat)?'anchor_space':'anchor_missing';
  }

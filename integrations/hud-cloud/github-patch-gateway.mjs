@@ -1665,6 +1665,11 @@ async function observeNativeRelease(db,now,result){
 // defect gets its own durable request and the existing independent publisher.
 const RETIRED_PRIVATE_READ_RULES=Object.freeze(['standing-product-files-transient-read-v1','standing-product-find-transient-read-v1']);
 const STANDING_PRODUCT_RULES=Object.freeze([
+ // After exact commercial registry recovery, everyday playback questions
+ // still miss the existing read-only intent and may go to inference.
+ {id:'standing-product-natural-saved-commercial-playback-v1',path:'dashboard/command-center/native-v8-9/chat-read-intents.mjs',
+  find:"if(naturalVideo&&(naturalVideo[1]||naturalVideo[2]))return {kind:'files',query:'motion clip',videos:true,latest:true};",
+  objective:"Route Play the ROVOR commercial and Show me the saved commercial to private retrieval. Before this line add if(/^(?:play|watch|show(?: me)?|open|view|find) (?:the |our |my )?(?:saved )?(?:rovor(?: digital)? )?commercial(?: video)?$/.test(q))return {kind:'files',query:'rovor digital connected presence commercial',videos:true,latest:true};"},
  // Actual completed commercial is present in the ready artifact index but
  // excluded from the chat media allowlist: saved videos incorrectly return
  // no results and direct retrieval rejects the full file list.
