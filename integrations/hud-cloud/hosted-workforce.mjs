@@ -622,11 +622,38 @@ export async function preferVerifiedReviewYield(db,job,routes,selected,priorProv
   return healthy.length?chooseHostedTaskRoute(job,healthy,priorProvider,null,recentInvalid,dispatches):selected;
  }catch{return selected;}
 }
+// A closed unknown transport outcome is route health evidence even when a
+// different employee/job type encountered it. It is not a usage receipt,
+// evidence of billing, a retry authorization, or a provider-wide exclusion.
+// Keep the only admitted route and recover automatically on a newer receipt
+// or after fifteen minutes. Exact connection identity isolates sibling keys.
+export async function preferRecentlyResponsiveRoutes(db,routes,now){
+ if(routes.length<2||!n(now))return routes;
+ try{
+  const {results=[]}=await db.prepare(`SELECT c.route,c.connection_id,c.provider,c.actual_model,MAX(q.closed_at) AS closed_at
+   FROM hud_hosted_uncertain_closures q JOIN hud_cloud_workforce_jobs j ON j.id=q.job_id
+   JOIN hud_hosted_workforce_claims c ON c.job_id=j.id
+   WHERE q.original_state='uncertain' AND q.original_error_code='chat_upstream_unavailable'
+    AND q.original_finished_at=j.finished_at AND q.original_authorized_at=c.authorized_at
+    AND c.authorized_at>0 AND c.authorized_at<=j.finished_at AND c.expires_at<=q.closed_at
+    AND j.state='failed' AND j.error_code='walter_closed_unknown_result'
+    AND j.actual_model IS NULL AND j.output IS NULL AND j.output_sha256 IS NULL
+    AND q.closed_at BETWEEN ? AND ? AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u WHERE u.job_id=j.id)
+    AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u JOIN hud_hosted_workforce_claims next ON next.job_id=u.job_id
+     JOIN hud_cloud_workforce_jobs completed ON completed.id=u.job_id AND completed.output_sha256=u.output_sha256 AND completed.actual_model=u.actual_model AND completed.finished_at=u.recorded_at
+     WHERE next.route=c.route AND next.connection_id=c.connection_id AND next.provider=c.provider AND next.actual_model=c.actual_model
+      AND u.provider=c.provider AND u.requested_model=c.route AND u.actual_model=c.actual_model
+      AND next.authorized_at BETWEEN q.closed_at AND u.recorded_at AND u.recorded_at<=?
+      AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0 AND length(u.request_id)>0)
+   GROUP BY c.route,c.connection_id,c.provider,c.actual_model LIMIT 100`).bind(now-900000,now,now).all();
+  const healthy=routes.filter(r=>!results.some(x=>x.route===r.route&&x.connection_id===r.connection_id&&x.provider===r.provider&&x.actual_model===r.actual_model));
+  return healthy.length?healthy:routes;
+ }catch{return routes;}
+}
 async function chooseVerifiedJobRoute(db,id,routes,now){
  const job=await db.prepare('SELECT id,employee,kind,task_id,prompt FROM hud_cloud_workforce_jobs WHERE id=?').bind(id).first();
  if(isStaticNativePythonJob(job))return preferStaticNativePythonRoute(db,job,routes,now);
  if(NATIVE_PYTHON_JOB.test(job?.id||'')||NATIVE_TERMINAL_JOB.test(job?.id||'')||DIRECT_NATIVE_JOB.test(job?.id||'')||job?.id===NATIVE_TOOL_JOB_ID||job?.id?.startsWith('gc-patch-src-')&&job.prompt.includes('\"native_tool_call\":'))return routes.find(r=>r.route==='groq/openai/gpt-oss-20b')??null;
- if(job?.kind==='code_review'&&id.startsWith('gc-patch-src-'))routes=await preferPatchRoute(db,routes,now);
  let priorProvider=null;
  if(job?.employee==='Walter'&&job.id.startsWith('wr-')){
   const parent=await db.prepare(`SELECT u.provider FROM hud_hosted_workforce_usage u JOIN hud_cloud_workforce_jobs j ON j.id=u.job_id
@@ -637,6 +664,8 @@ async function chooseVerifiedJobRoute(db,id,routes,now){
   if(!priorProvider)return null;
   routes=routes.filter(r=>r.provider!==priorProvider);if(!routes.length)return null;
  }
+ routes=await preferRecentlyResponsiveRoutes(db,routes,now);
+ if(job?.kind==='code_review'&&id.startsWith('gc-patch-src-'))routes=await preferPatchRoute(db,routes,now);
  const evidence=job?.employee==='Walter'&&job.id.startsWith('wr-')&&routes.length>1?await verifiedReviewRouteEvidence(db,now):null;
  if(routes.length>1&&['gc-biz-client-operations-intake-v1','gc-biz-client-operations-delivery-v1'].includes(id)){
   const previous=(await db.prepare('SELECT DISTINCT provider FROM hud_hosted_retry_history WHERE job_id=?').bind(id).all()).results||[];

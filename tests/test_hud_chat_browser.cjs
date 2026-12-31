@@ -235,7 +235,8 @@ async function main(){
       const projects=[...fixtureProjects.values()].map(rows=>rows[0]).filter(x=>match(x.title)).map(({id,title,stage,updated_at})=>({id,title,stage,updated_at}));
       const knowledge=[...fixtureKnowledge.entries()].flatMap(([project_id,notes])=>notes.filter(n=>match(n.title)||match(n.body)||match(n.kind)).map(n=>({id:n.id,project_id,kind:n.kind,title:n.title,updated_at:n.updated_at,project_title:fixtureProjects.get(project_id)[0].title})));
       const job={id:'gc-timeline-draft',title:'Review a scoped change',employee:'Mike',state:'needs_review',human_review:'not_recorded',at:fileStamp,file_sha:fileDigest,file_bytes:Buffer.byteLength(fixtureFile)};
-      const jobs=[job].filter(x=>match(x.title)||match(x.employee)||match(x.id));
+      const nativeJob={id:'gc-native-python-'+fixtureSvgId,title:'Brand study',employee:'Saul',state:'needs_review',human_review:'not_recorded',at:fileStamp,file_sha:fileDigest,file_bytes:Buffer.byteLength(fixtureFile)};
+      const jobs=[job,nativeJob].filter(x=>match(x.title)||match(x.employee)||match(x.id));
       optionalModelSearchFixture=query.toLowerCase()==='requesty';
       const models=[{provider:'groq',model:'gr/model-a',source:'catalog'},{provider:'groq',model:'gr/model-a-high',source:'catalog'},{provider:'requesty',model:'google/gemma-4-31b-it',source:'logged'}].filter(x=>match(x.model)||match(x.provider));
       return respond(res,{source:'private_d1_workspace_search',observed_at:at,query,projects:group(projects),knowledge:group(knowledge),jobs:group(jobs),employees:group(match('Mike')?[{name:'Mike',recorded_jobs:1}]:[]),images:group(fixtureConcepts.filter(x=>match(x.prompt))),models:group(models),model_observed_at:at,...(ownerSessionValid?{documents:group([...fixtureOwnerDocs.values()].filter(x=>match(x.name)).map(({original,...x})=>x))}:{})});
@@ -308,7 +309,7 @@ async function main(){
     }
     if(route==='/api/hud/workforce/artifacts'){
       const params=new URL(req.url,'http://127.0.0.1').searchParams,q=(params.get('q')||'').trim(),cursor=params.get('before_id'),view=params.get('view');
-      if(q==='Brand study')return respond(res,{source:'private_d1_artifact_index',observed_at:Date.now(),query:q,view,items:[{id:'gc-native-python-'+fixtureSvgId,title:'Brand study',employee:'Saul',human_review:'not_recorded',finished_at:fileStamp,output_sha256:fixtureSvgSha,bytes:Buffer.byteLength(fixtureSvg),artifact_type:'svg'}],next:null});
+      if(q==='Brand study'||q==='gc-native-python-'+fixtureSvgId)return respond(res,{source:'private_d1_artifact_index',observed_at:Date.now(),query:q,view,items:[{id:'gc-native-python-'+fixtureSvgId,title:'Brand study',employee:'Saul',human_review:'not_recorded',finished_at:fileStamp,output_sha256:fixtureSvgSha,bytes:Buffer.byteLength(fixtureSvg),artifact_type:'svg'}],next:null});
       if(q==='motion clip'&&view==='ready')return respond(res,{source:'private_d1_artifact_index',observed_at:Date.now(),query:q,view,items:[{id:'a'.repeat(32),title:'Original Blender product motion clip',employee:'Creative Studio',human_review:'not_recorded',finished_at:fileStamp,output_sha256:'b'.repeat(64),bytes:85000,artifact_type:'blender_archive'}],next:null});
       if(inlineOverviewFixture==='checklist'&&view==='ready'&&!q)return respond(res,{source:'private_d1_artifact_index',observed_at:Date.now(),query:q,view,items:[{id:inlineChecklistId,title:'Creative delivery acceptance checklist',employee:'Creative Studio',human_review:'not_recorded',finished_at:Date.now()-500,output_sha256:inlineChecklistSha,bytes:Buffer.byteLength(inlineChecklist),artifact_type:'recovered_csv'}],next:null});
       if(inlineOverviewFixture&&view==='ready'&&!q)return respond(res,{source:'private_d1_artifact_index',observed_at:Date.now(),query:q,view,items:[{id:inlinePageId,title:'Creative delivery status page',employee:'Creative Studio',human_review:'not_recorded',finished_at:Date.now()-500,output_sha256:inlinePageSha,bytes:Buffer.byteLength(inlinePage),artifact_type:'recovered_html'}],next:null});
@@ -1722,6 +1723,15 @@ async function main(){
     assert(await evaluate('const d=document.querySelector(".rw-spotlight").getBoundingClientRect();return d.left>=0&&d.right<=innerWidth+2'));
     await evaluate('[...document.querySelectorAll(".rw-spot-row button")].find(x=>x.textContent==="File").click();return true');
     await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="files" && document.querySelector("[data-view-section=files] .rw-file-preview").textContent==='+JSON.stringify(fixtureFile)),'Spotlight deep-link original file');
+    await evaluate('document.querySelector("[aria-label=\'Find in ROVOR\']").click();const f=document.querySelector("[aria-label=\'Search ROVOR records\']");f.value="Brand study";f.dispatchEvent(new Event("input",{bubbles:true}));return true');
+    await waitFor(()=>evaluate('return document.querySelector(".rw-spot-results").textContent.includes("Brand study")'),'Spotlight native saved artwork');
+    await evaluate('[...document.querySelectorAll(".rw-spot-row button")].find(x=>x.textContent==="File").click();return true');
+    await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="files"&&document.querySelector(".rw-file-row[data-file-id]")?.textContent.includes("Brand study")'),'Spotlight opens exact native artwork row, not model receipt');
+    assert(await evaluate('return document.querySelector("[data-view-section=files] .rw-file-preview").hidden||!document.querySelector("[data-view-section=files] .rw-file-preview").textContent'),'no text receipt is displayed for native file');
+    await evaluate('document.querySelector(".rw-file-row [data-file-action=preview]").click();return true');
+    await waitFor(()=>evaluate('const i=document.querySelector(".rw-file-artwork");return !i.hidden&&i.naturalWidth===1080&&i.src.startsWith("blob:")'),'Spotlight exact verified SVG preview');
+    await evaluate('[...document.querySelectorAll("[data-view-section=files] button")].find(b=>b.textContent==="Close preview").click();return true');
+
     await evaluate('document.querySelector("[aria-label=\'Find in ROVOR\']").click();const f=document.querySelector("[aria-label=\'Search ROVOR records\']");f.value="model-a";f.dispatchEvent(new Event("input",{bubbles:true}));return true');
     await waitFor(()=>evaluate('return document.querySelector(".rw-spot-results").textContent.includes("gr/model-a")'),'Spotlight saved model catalog');
     await evaluate('[...document.querySelectorAll(".rw-spot-result")].find(x=>x.textContent.includes("gr/model-a")&&!x.textContent.includes("high")).click();return true');
