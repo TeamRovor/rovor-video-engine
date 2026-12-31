@@ -22,7 +22,7 @@ const proof=(r=rule,now=NOW)=>({route:r.route,connection_id:r.connection_id,conn
 function setup(){
  const sqlite=new DatabaseSync(':memory:');sqlite.exec(fs.readFileSync(new URL('../integrations/hud-cloud/schema.sql',import.meta.url),'utf8'));
  const DB={prepare(q){const stmt=sqlite.prepare(q);let args=[];const b={bind(...a){args=a;return b;},async first(){return stmt.get(...args)??null;},async all(){return{results:stmt.all(...args)};},async run(){return{meta:{changes:Number(stmt.run(...args).changes)}};}};return b;},async batch(stmts){sqlite.exec('BEGIN');try{const out=[];for(const stmt of stmts)out.push(await stmt.run());sqlite.exec('COMMIT');return out;}catch(e){sqlite.exec('ROLLBACK');throw e;}}};
- const env={DB,HUD_WRITER_TOKEN:writer,HUD_READER_TOKEN:reader,ROVOR_HOSTED_WORKFORCE:'1',ROVOR_HOSTED_ROUTE_POLICY:JSON.stringify([rule,rule2])};
+ const env={DB,ROVOR_AUTONOMOUS_CATALOG_ENABLED:'true',HUD_WRITER_TOKEN:writer,HUD_READER_TOKEN:reader,ROVOR_HOSTED_WORKFORCE:'1',ROVOR_HOSTED_ROUTE_POLICY:JSON.stringify([rule,rule2])};
  let now=NOW,remaining=200,secondRemaining=1000,posts=[],fault=null,catalogReads=0,logs=[];
  const request=(path,body={},auth=writer)=>handle(new Request(HUD+path,{method:'POST',headers:{Authorization:'Bearer '+auth,'Content-Type':'application/json'},body:JSON.stringify(body)}),env,now);
  const enqueue=async(i)=>{const id='gc-hosted-test-'+i;const r=await intake(DB,{approval:'trusted_canonical_owner_approval_v1',revision:'v2',job:{id,task_id:'hosted-test-'+i,employee:'Hank',kind:'research',title:'Bounded test job',prompt,source_commit:'a'.repeat(40),data_class:'public_repository'}},now);assert.equal(r.status,201);return id;};

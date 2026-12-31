@@ -5,7 +5,7 @@ import {campaignItem,campaignOpportunities,campaignRoleOpportunities,nextCampaig
 // distinct client resources. No extra planner call.
 import {serviceCatalogReference,SERVICE_CATALOG_PROJECT as PROJECT} from './project-service-catalog.mjs';
 import {serviceCoverageLabels} from './service-coverage-opportunities.mjs';
-import {TASK,catalogAssignments,catalogBusinessAssignments,HASH,catalogGuard,serviceCatalogFollowthroughAdmissionSql} from './service-catalog-followthrough-policy.mjs';
+import {TASK,catalogAssignments,catalogBusinessAssignments,HASH,catalogGuard,serviceCatalogFollowthroughAdmissionSql,catalogAutonomyEnabled} from './service-catalog-followthrough-policy.mjs';
 export {isServiceCatalogFollowthrough,serviceCatalogFollowthroughAdmissionSql,reviewedServiceDependencyProofSql} from './service-catalog-followthrough-policy.mjs';
 // A verified catalog can materialize after the last review, while the
 // objective clock keeps sliding on cache hits. Revisit on a half-hour VPS
@@ -27,6 +27,7 @@ export async function nextCatalogAssignment(db,now,holdCampaign=false){
   j.title.toLowerCase()===a.title.toLowerCase()||a.task===TASK&&/service (fit|comparison).*guide/i.test(j.title)))??null;
 }
 export async function serviceCatalogFollowthroughCandidate(env,projects,series,commit,now){
+ if(!catalogAutonomyEnabled(env))return null;
  const p=projects.get(PROJECT),db=env.DB;if(!p||p.links.n>=11||p.p.stage!=='active'||p.p.open_milestone!==1)return null;
  const hold=await campaignReceiptHold(db,commit);
  const item=await nextCatalogAssignment(db,now,hold)||(!hold&&await nextCampaignRepair(db));if(!item)return null;

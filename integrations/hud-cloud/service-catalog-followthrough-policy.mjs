@@ -76,3 +76,20 @@ export function serviceCatalogRecoveryAdmissionSql(a){
  AND EXISTS(SELECT 1 FROM hud_project_objective_dependency_receipts r WHERE r.job_id=${a}.job_id
  AND NOT EXISTS(SELECT 1 FROM json_each(r.evidence) dep WHERE NOT ${reviewedServiceDependencyProofSql('dep',a+'.project_id',a+'.project_revision',a+'.series_approved_at')})))`;
 }
+
+// Owner-mandated HUD/skills focus: autonomous catalog collateral is not work
+// authorization. Preserve old evidence, but default to no further inference.
+export const catalogAutonomyEnabled=env=>env?.ROVOR_AUTONOMOUS_CATALOG_ENABLED==='true';
+export const catalogWorkLineageSql=id=>`(
+ EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs cj WHERE cj.id=${id} AND cj.task_id LIKE 'service-catalog-%') OR
+ EXISTS(SELECT 1 FROM hud_supervisor_reviews cr JOIN hud_cloud_workforce_jobs cp ON cp.id=cr.parent_job_id
+  WHERE cr.reviewer_id=${id} AND (cp.task_id LIKE 'service-catalog-%' OR EXISTS(SELECT 1 FROM hud_supervisor_corrections cc JOIN hud_supervisor_reviews prior ON prior.reviewer_id=cc.reviewer_id JOIN hud_cloud_workforce_jobs orig ON orig.id=prior.parent_job_id WHERE cc.job_id=cp.id AND orig.task_id LIKE 'service-catalog-%'))) OR
+ EXISTS(SELECT 1 FROM hud_supervisor_corrections cc JOIN hud_supervisor_reviews cr ON cr.reviewer_id=cc.reviewer_id JOIN hud_cloud_workforce_jobs cp ON cp.id=cr.parent_job_id WHERE cc.job_id=${id} AND cp.task_id LIKE 'service-catalog-%'))`;
+export const catalogFocusAdmissionSql=(env,id)=>catalogAutonomyEnabled(env)?'1':'NOT '+catalogWorkLineageSql(id);
+export async function retireQueuedCatalogWork(env,now){
+ if(catalogAutonomyEnabled(env))return;
+ return env.DB.prepare(`UPDATE hud_cloud_workforce_jobs SET state='failed',finished_at=?,error_code='owner_focus_paused'
+  WHERE state='queued' AND started_at IS NULL AND ${catalogWorkLineageSql('hud_cloud_workforce_jobs.id')}
+  AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_claims c WHERE c.job_id=hud_cloud_workforce_jobs.id AND c.authorized_at IS NOT NULL)
+  AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u WHERE u.job_id=hud_cloud_workforce_jobs.id)`).bind(now).run();
+}
