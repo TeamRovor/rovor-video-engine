@@ -1933,3 +1933,12 @@ CREATE TABLE IF NOT EXISTS hud_commercial_requests(
 CREATE TRIGGER IF NOT EXISTS hud_commercial_immutable BEFORE UPDATE ON hud_commercial_requests WHEN OLD.state IN ('complete','failed') BEGIN SELECT RAISE(ABORT,'commercial_immutable'); END;
 CREATE TRIGGER IF NOT EXISTS hud_commercial_retain BEFORE DELETE ON hud_commercial_requests BEGIN SELECT RAISE(ABORT,'commercial_immutable'); END;
 
+
+-- Fixed, bounded private application descriptors (not user records or code).
+CREATE TABLE IF NOT EXISTS hud_native_app_previews(
+ id TEXT PRIMARY KEY CHECK(length(id)=36 AND id NOT GLOB '*[^a-f0-9-]*'),
+ kind TEXT NOT NULL CHECK(kind IN ('tasks','leads','inventory','quote')),
+ created_at INTEGER NOT NULL CHECK(created_at>0)
+);
+CREATE TRIGGER IF NOT EXISTS hud_native_app_previews_immutable BEFORE UPDATE ON hud_native_app_previews BEGIN SELECT RAISE(ABORT,'app_descriptor_immutable'); END;
+CREATE TRIGGER IF NOT EXISTS hud_native_app_previews_retain BEFORE DELETE ON hud_native_app_previews BEGIN SELECT RAISE(ABORT,'app_descriptor_immutable'); END;
