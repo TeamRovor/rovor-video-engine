@@ -3098,6 +3098,7 @@
         if(plan.error||!plan.routes.length||!plan.vision){stateLabel.textContent='Reference vision unavailable. Attachment preserved.';return;}
         input.value='';flushDraft();void ask(text,{...plan,referenceArtwork:{id:crypto.randomUUID(),aspect:media.aspect}});return;
       }
+      if(media?.action==='declined'){recordPrivateRead(text,{text:'No changes made. Your original and attachment are unchanged.'},'media-edit');updatePlan();return;}
       if(media?.action==='conditioned'){if(projectContext.conditionedConsent())void submitArtwork(text,media);return;}
       if(media){void submitLocalMedia(text,media);return;}
       const intent=projectContext?.hasImage()?null:resolvedIntent(text);
