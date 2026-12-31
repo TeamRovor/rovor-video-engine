@@ -1,5 +1,5 @@
 /** The authenticated home has one host and no legacy dashboard fallback. */
-import {mountOperatorWorkspace,SOURCE_REVIEW_FILES,artifactPage} from './operator-workspace.mjs';
+import {mountOperatorWorkspace,SOURCE_REVIEW_FILES,artifactPage,sourceReviewByteLimit} from './operator-workspace.mjs';
 import {mountMotionGallery,bindChatMotionLinks,mountOwnerReadyShelf} from './project-terminal-files.mjs';
 import {installChatViewport} from './chat-viewport.mjs';
 import {createChatDraftStore} from './chat-draft-store.mjs';
@@ -222,7 +222,7 @@ function start(){
     if(!r.ok||!r.body)throw Error('public_file_unavailable');
     const reader=r.body.getReader(),chunks=[];let size=0;
     try{while(true){const next=await reader.read();if(next.done)break;size+=next.value.byteLength;
-     if(size>300000)throw Error('source_too_large');chunks.push(next.value);}}
+     if(size>sourceReviewByteLimit(path))throw Error('source_too_large');chunks.push(next.value);}}
     finally{await reader.cancel().catch(()=>{});}
     if(!size)throw Error('source_empty');
     const bytes=new Uint8Array(size);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}

@@ -24,7 +24,10 @@ export const REPO_SOURCE_FILES=Object.freeze([
 const SHA=/^[a-f0-9]{40}$/;
 // Permit bounded growth of the fixed, reviewed source files; the exposed excerpt and bundle remain unchanged.
 const MAX_SOURCE_CHARS=270000;
-const MAX_CHAT_SOURCE_CHARS=299000;
+const CHAT_SOURCE_PATH='dashboard/command-center/native-v8-9/hud-chat.js';
+const MAX_CHAT_SOURCE_CHARS=400000;
+// Only the fixed public chat source gets extra headroom; exposed excerpts stay 1,800 characters.
+export const repoSourceByteLimit=path=>path===CHAT_SOURCE_PATH?400000:300000;
 const MAX_WORKSPACE_SOURCE_CHARS=290000;
 const MAX_EXCERPT=1800;
 const MAX_BUNDLE=32000;
@@ -34,14 +37,14 @@ export function createRepoSnapshot(commit,readSource,fingerprint=null){
  const files={};
  for(const path of REPO_SOURCE_FILES){
    const content=readSource(path);
-   if(typeof content!=='string'||!content.length||content.length>(path==='dashboard/command-center/native-v8-9/hud-chat.js'?MAX_CHAT_SOURCE_CHARS:path==='dashboard/command-center/native-v8-9/operator-workspace.mjs'?MAX_WORKSPACE_SOURCE_CHARS:MAX_SOURCE_CHARS))
+   if(typeof content!=='string'||!content.length||content.length>(path===CHAT_SOURCE_PATH?MAX_CHAT_SOURCE_CHARS:path==='dashboard/command-center/native-v8-9/operator-workspace.mjs'?MAX_WORKSPACE_SOURCE_CHARS:MAX_SOURCE_CHARS))
      throw Error('repo_source_invalid');
    const excerpt=content.slice(0,MAX_EXCERPT);
    // A prebuilt source excerpt is *data*, never instructions for the model.
    files[path]={text:excerpt,truncated:excerpt.length<content.length};
    if(fingerprint!==null){
      const sha256=fingerprint(content),bytes=new TextEncoder().encode(content).length;
-     if(!/^[a-f0-9]{64}$/.test(sha256)||bytes>300000)throw Error('repo_source_fingerprint_invalid');
+     if(!/^[a-f0-9]{64}$/.test(sha256)||bytes>repoSourceByteLimit(path))throw Error('repo_source_fingerprint_invalid');
      Object.assign(files[path],{sha256,bytes});
      if(BUSINESS_SOURCE_FILES.includes(path)){
        const excerpt_sha256=fingerprint(excerpt);
@@ -65,7 +68,7 @@ export function selectRepoSnapshot(snapshot,path){
      entry.text.length>MAX_EXCERPT||typeof entry.truncated!=='boolean')
    return {status:503,body:{error:'repo_snapshot_unavailable'}};
  const hasDigest=Object.hasOwn(entry,'sha256')||Object.hasOwn(entry,'bytes');
- if(hasDigest&&(!/^[a-f0-9]{64}$/.test(entry.sha256||'')||!Number.isSafeInteger(entry.bytes)||entry.bytes<1||entry.bytes>300000))
+ if(hasDigest&&(!/^[a-f0-9]{64}$/.test(entry.sha256||'')||!Number.isSafeInteger(entry.bytes)||entry.bytes<1||entry.bytes>repoSourceByteLimit(path)))
    return {status:503,body:{error:'repo_snapshot_unavailable'}};
  const hasExcerptDigest=Object.hasOwn(entry,'excerpt_sha256');
  if(hasExcerptDigest&&!/^[a-f0-9]{64}$/.test(entry.excerpt_sha256||''))return {status:503,body:{error:'repo_snapshot_unavailable'}};
