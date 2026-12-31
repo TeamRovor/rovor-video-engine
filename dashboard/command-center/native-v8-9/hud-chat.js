@@ -2861,13 +2861,21 @@
     async function submitLocalMedia(text,intent){
       const file=projectContext?.localMediaFile();if(!file)return;
       setBusy(true,true);const pending=beginPrivateRead(text,'media-edit','Editing privately…');
+      const localController=new AbortController();controller=localController;
+      // A local video edit is really running on this device, so this action
+      // stops that recording, not polling or a remote model request.
+      if(intent.kind==='video'){stop.textContent='Cancel edit';responsePhase('running');}
       const tool=await import('/studio-image.mjs').catch(()=>null);
       try{
-        const result=await tool.editLocalChatMedia(file,intent);
+        localController.signal.throwIfAborted();
+        const result=await tool.editLocalChatMedia(file,intent,localController.signal);
         if(!history.includes(pending))return;
         pending.local_media=result;projectContext.clearImage();finishPrivateRead(pending,{text:tool.localMediaMessage(result)});
-      }catch(error){finishPrivateRead(pending,{text:tool?.localMediaError(error)||'Local media tools unavailable.',unavailable:true});input.value=text;}
-      finally{setBusy(false);updatePlan();}
+      }catch(error){
+        const cancelled=localController.signal.aborted||error?.name==='AbortError';
+        finishPrivateRead(pending,{text:cancelled?'Video edit cancelled. Your original and attachment are unchanged.':tool?.localMediaError(error)||'Local media tools unavailable.',unavailable:!cancelled});
+        input.value=text;flushDraft();
+      }finally{if(controller===localController)controller=null;setBusy(false);updatePlan();}
     }
     async function submitGroundedRead(text,intent){
       setBusy(true,true);stop.hidden=true;
