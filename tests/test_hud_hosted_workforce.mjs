@@ -992,6 +992,10 @@ test('retired campaign history is retained but never projected as current object
  d.prepare("UPDATE hud_cloud_workforce_jobs SET task_id='service-catalog-post-2027-01-30',title='2027-01-30 | Recognizable branding at thumbnail size for a bakery',state='needs_review',finished_at=? WHERE id=?").run(NOW,job_id);
  assert.equal((await objectiveWorkStatus(f.DB,NOW+1)).last_assignment,null);
  assert.equal(d.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(job_id).state,'needs_review','historical receipt remains unchanged');
+ d.prepare("UPDATE hud_project_objective_assignments SET task_id='service-catalog-campaign-renovation__specialty__quality-v1' WHERE job_id=?").run(job_id);
+ d.prepare("UPDATE hud_cloud_workforce_jobs SET task_id='service-catalog-campaign-renovation__specialty__quality-v1',title='Complete digital renovation · Specialty makers and studios acceptance verification card' WHERE id=?").run(job_id);
+ assert.equal((await objectiveWorkStatus(f.DB,NOW+1)).last_assignment,null);
+
  // Do not conceal a genuinely active violation of the retired-work policy.
  d.prepare("UPDATE hud_cloud_workforce_jobs SET state='running' WHERE id=?").run(job_id);
  assert.equal((await objectiveWorkStatus(f.DB,NOW+2)).last_assignment.job_id,job_id);
