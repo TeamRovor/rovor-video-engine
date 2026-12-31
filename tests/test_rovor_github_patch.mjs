@@ -1734,6 +1734,29 @@ test('exact independently accepted 24/7 alias may be written without allowing ot
  assert.equal(db.prepare('SELECT human_review FROM hud_cloud_workforce_jobs WHERE id=?').get(id).human_review,'not_recorded');
 });
 
+test('durable source completion signals recovery only when the independent review was not queued',async()=>{
+ const {queueDirectHudRepair}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const {finishHosted}=await import('../integrations/hud-cloud/hosted-workforce.mjs');
+ const path='dashboard/command-center/native-v8-9/hud-chat.js',before='button.hidden=log.scrollHeight-log.clientHeight-log.scrollTop<=80;',after=before.replace('80','120');
+ const source='function unrelated(){}\n  function bindLatestControl(log,button){\n    const update=()=>{'+before+'};\n  }\n';
+ for(const invalid of [false,true]){
+  const s=setup(),db=s.sqlite;enable(s);s.env.ROVOR_GITHUB_PATCH_PATHS=JSON.stringify([path]);
+  db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
+  const q=await queueDirectHudRepair(s.env,{confirm:'assign_public_hud_source_v1',text:'Improve the scroll jump button threshold'},'a'.repeat(64),NOW,upstream(s,[],{source,sourcePath:path,expectedSource:source.replace(before,after)}));
+  assert.equal(q.status,202);const id=q.body.job_id,lease='d'.repeat(64),route='groq/openai/gpt-oss-20b',model='openai/gpt-oss-20b';
+  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='running',started_at=? WHERE id=?").run(NOW,id);
+  db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(id,digest(lease),NOW+120000,route,'groq',model,'fixture',NOW);
+  const output=JSON.stringify({...proposal,change:{path,blob_sha:blob,before,after}})+(invalid?'\n}':'');
+  const body={job_id:id,lease_token:lease,state:'complete',provider:'groq',actual_model:model,requested_model:route,tokens_input:7,tokens_output:11,cost_usd:0,request_id:'source-receipt-fixture',output};
+  const finished=await finishHosted(s.env,body,NOW+1);assert.equal(finished.status,200);assert.equal(finished.body.accepted,true);assert.equal(finished.body.source_repair_pending,invalid?true:undefined);
+  const saved=db.prepare('SELECT output,output_sha256,state FROM hud_cloud_workforce_jobs WHERE id=?').get(id);assert.equal(saved.output,output);assert.equal(saved.output_sha256,digest(output));assert.equal(saved.state,'needs_review');
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage WHERE job_id=? AND cost_usd=0').get(id).n,1);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE id=?').get('wr-'+id).n,invalid?0:1);
+  assert.equal((await finishHosted(s.env,body,NOW+2)).status,409);assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage WHERE job_id=?').get(id).n,1);
+ }
+});
+
 test('explicit local-code change gets a real draft after independent receipts without human approval, unsafe code never qualifies',async()=>{
  const {safeDirectHudCodeDraft,queueDirectHudRepair,directHudRequestStatus,observeDirectCodeReleases}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  const path='dashboard/command-center/native-v8-9/hud-chat.js',before='button.hidden=log.scrollHeight-log.clientHeight-log.scrollTop<=80;',after=before.replace('80','120');

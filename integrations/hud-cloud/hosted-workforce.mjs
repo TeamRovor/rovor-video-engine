@@ -1377,7 +1377,11 @@ export async function finishHosted(env,body,now=Date.now()){
    .bind(body.kilo_receipt.receipt_sha256,body.kilo_receipt.observed_at,now,c.job_id,digest,now):null;
   const writes=[a,b,...(bazaarWrite?[bazaarWrite]:[]),...(kiloWrite?[kiloWrite]:[])],r=await db.batch([...writes,...(review?[review]:[])]);
   if(r[0].meta?.changes===0)return value(409,{accepted:false,error:'lease_changed_before_result'});
-  return value(r.slice(0,writes.length).every(x=>x.meta?.changes===1)?200:503,{accepted:r.slice(0,writes.length).every(x=>x.meta?.changes===1)});
+  const accepted=r.slice(0,writes.length).every(x=>x.meta?.changes===1);
+  // A saved source author result without an independent review row needs
+  // the existing patch lane to verify/recover it now, not at the next cron.
+  const sourceRepairPending=accepted&&/^gc-patch-src-[a-f0-9]{40}$/.test(c.job_id)&&(!review||r[writes.length]?.meta?.changes!==1);
+  return value(accepted?200:503,{accepted,...(sourceRepairPending?{source_repair_pending:true}:{})});
  }catch{return value(503,{error:'result_unconfirmed'});}
 }
 

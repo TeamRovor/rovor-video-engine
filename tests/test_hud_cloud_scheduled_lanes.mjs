@@ -186,7 +186,11 @@ test('a failed VPS operation releases only its own lock',async()=>{
  assert.equal(jobs.length,0);
  wakeGithubAfterHostedSourceReceipt({},accepted,{job_id:review,state:'complete'},defer);
  wakeGithubAfterHostedSourceReceipt({},accepted,{job_id:source,state:'failed'},defer);
- assert.equal(jobs.length,2);
+ const pending={status:200,body:{accepted:true,source_repair_pending:true}};
+ wakeGithubAfterHostedSourceReceipt({},pending,{job_id:source,state:'complete'},defer);
+ wakeGithubAfterHostedSourceReceipt({},pending,{job_id:source,state:'uncertain'},defer);
+ wakeGithubAfterHostedSourceReceipt({},pending,{job_id:'other',state:'complete'},defer);
+ assert.equal(jobs.length,3);
  await Promise.all(jobs);
  assert.match(worker,/wakeGithubAfterHostedSourceReceipt\(env,result,body,defer,fetcher\)/);
 });
