@@ -1967,6 +1967,27 @@
         "github-write",
         "local-exec"
       ]
+    },
+    "native-workforce-continuous-replenishment-20261231": {
+      "lane": "operations",
+      "requires": [
+        "hosted-ci"
+      ],
+      "objective": "reduce-repeat-work"
+    },
+    "ask-rovor-app-preview-finish-20261231": {
+      "lane": "integration",
+      "requires": [
+        "hosted-ci"
+      ],
+      "objective": "reduce-repeat-work"
+    },
+    "ask-rovor-execution-icon-language-20261231": {
+      "lane": "integration",
+      "requires": [
+        "hosted-ci"
+      ],
+      "objective": "reduce-repeat-work"
     }
   }
 }

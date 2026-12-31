@@ -7901,7 +7901,7 @@
       "id": "discovery-current-failure-20261223",
       "title": "Prevent superseded automatic checks from consuming employee discovery capacity",
       "priority": 1,
-      "status": "active",
+      "status": "done",
       "owner": "ROVOR / Codex production intake 20261223",
       "branch": "fix/verify-discovery-before-intake-20261223",
       "scopes": [
@@ -7912,10 +7912,19 @@
         "tests/test_rovor_native_discovery.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2026-12-23T09:31:45Z",
+      "updated_at": "2026-12-31T19:09:00Z",
       "next_update": "After both production intake suites and protected release",
-      "next_action": "Check latest workflow result before recording a push failure in D1",
-      "acceptance": "No stale push submission, preserve manual cases, STOP, daily cap and immutable IDs."
+      "next_action": "Original superseded-push intake repair merged in PR #600 on Dec 23. Release verification was not independently repeated for this historical task; ownership scope closes on merged source evidence.",
+      "acceptance": "No stale push submission, preserve manual cases, STOP, daily cap and immutable IDs.",
+      "evidence": [
+        {
+          "commit": "45e1a5e702de019b14aef74cc9e269975d218b3e",
+          "platform": "GitHub",
+          "check": "PR #600 merged; PR reports discovery and workforce checks",
+          "result": "Merged source verified; historical runtime release not rechecked",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/600"
+        }
+      ]
     },
     {
       "id": "hud-provider-directory-interaction-20261224",
@@ -10387,6 +10396,23 @@
           "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1481"
         }
       ]
+    },
+    {
+      "id": "native-workforce-continuous-replenishment-20261231",
+      "title": "Prevent idle workforce starvation by filling verified discovery pipeline",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / ChatGPT production workforce repair 20261231",
+      "branch": "fix/native-workforce-continuous-replenishment-20261231",
+      "scopes": [
+        "integrations/hud-cloud/native-github-discovery.mjs",
+        "tests/test_rovor_native_discovery.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-31T19:09:00Z",
+      "next_update": "After native discovery regression, protected release and authenticated readback",
+      "next_action": "Implement bounded multiple-candidate hosted evidence admissions and prompt idle rediscovery using existing clock; preserve STOP, explicit work priority, dedup and free-only policy.",
+      "acceptance": "One hosted scan buffers verified distinct objectives within existing cap and admits one real queued job; idle scheduler checks each five-minute tick with fresh worker contact, no provider spend or paid fallback; deploy and read production status. Issue #1486."
     }
   ]
 }
