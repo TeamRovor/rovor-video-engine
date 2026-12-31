@@ -3011,3 +3011,19 @@ for(const [name,rule] of [
  assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,response(rule+'\n')),null);
  assert.equal(db.prepare("SELECT count(*) n FROM hud_direct_source_requests WHERE target='repository_source_v1'").get().n,1);
 });
+
+
+test('retired internal raw-network read instructions settle waiting without any source or inference demand',async()=>{
+ const {maintainDirectHudRequests}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const s=setup(),db=s.sqlite;enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
+ const id='a'.repeat(64),session=digest('standing-product-find-transient-read-v1'),path='dashboard/command-center/native-v8-9/operator-workspace-start.mjs';
+ db.prepare("INSERT INTO hud_direct_source_requests VALUES(?,?,?,'repository_source_v1',?,?,?,'waiting',NULL,NULL)").run(id,session,'Fix repository file '+path+':189: Recover Find by adding a direct fetch retry.',NOW-1000,NOW-20,NOW+100000);
+ let network=0;const existing=db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n;
+ await maintainDirectHudRequests(s.env,NOW,async()=>{network++;throw Error('retired rule must not read source');});
+ assert.equal(network,0);
+ const after=db.prepare('SELECT state,error_code,job_id FROM hud_direct_source_requests WHERE id=?').get(id);
+ assert.equal(after.state,'blocked');assert.equal(after.error_code,'patch_source_scope_invalid');assert.equal(after.job_id,null);
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,existing);
+});

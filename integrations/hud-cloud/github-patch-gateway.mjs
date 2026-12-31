@@ -879,6 +879,10 @@ async function processDirectHudRequest(env,row,series,now,send,standingSnapshot=
  if(row.target.startsWith('website_root:'))return processWebsiteSourceRequest(env,row,series,now,send);
  const target=directHudRepairTarget(row.request_text,{visual:row.target.startsWith('visual_')});
  if(!target||target.id!==row.target||!targetAllowed(env,target))return result(409,{error:'hud_repair_target_unclear'});
+ // Old standing v1 objectives required a new raw network call, which the
+ // public source guard intentionally cannot publish. Retire only an exact
+ // saved, waiting internal rule before reading source or spending inference.
+ if(target.id==='repository_source_v1'&&await Promise.all(RETIRED_PRIVATE_READ_RULES.map(id=>digest(id))).then(ids=>ids.includes(row.session_sha256)))return result(409,{error:'patch_source_scope_invalid'});
  try{
   // The same one-outstanding-source gate is repeated atomically at intake.
   // While it is visibly occupied, the saved request can wait without paying
@@ -1557,6 +1561,7 @@ async function observeNativeRelease(db,now,result){
 // Product requirements are checked against the actual current public source,
 // not a list of assignments to keep employees artificially busy. Each proven
 // defect gets its own durable request and the existing independent publisher.
+const RETIRED_PRIVATE_READ_RULES=Object.freeze(['standing-product-files-transient-read-v1','standing-product-find-transient-read-v1']);
 const STANDING_PRODUCT_RULES=Object.freeze([
  {id:'standing-public-repository-video-library-v1',path:'dashboard/command-center/native-v8-9/project-terminal-files.mjs',
   find:'.rv-library-compact .rv-video-actions .rw-video-play{display:none}',
@@ -1621,7 +1626,7 @@ const STANDING_PRODUCT_RULES=Object.freeze([
   objective:"Recover Files after temporary upstream failure. Make readFiles async; call only the existing read(path,signal) helper using the same path. In catch, retry read once only if error.status is 502, 503 or 504 and signal is not aborted; otherwise rethrow. Never retry 401/403. No direct fetch, new URL or inference; preserve validation."},
  // After a successful prism Find query, a later identical search returned
  // Private search unavailable while the signed-in workspace still worked.
- {id:'standing-product-find-transient-read-v1',path:'dashboard/command-center/native-v8-9/operator-workspace-start.mjs',
+ {id:'standing-product-find-transient-read-v2',path:'dashboard/command-center/native-v8-9/operator-workspace-start.mjs',
   find:"readSearch:(query,signal)=>read('/api/hud/search?'+new URLSearchParams({q:query}),signal),",
   objective:"Recover Find after temporary upstream failure. Make readSearch async; call only the existing read(path,signal) helper using the same path. In catch, retry read once only if error.status is 502, 503 or 504 and signal is not aborted; otherwise rethrow. Never retry 401/403. No direct fetch, new URL or inference; preserve validation."}
 ]);
