@@ -107,3 +107,10 @@ test('adaptive polling backs off and never polls paused work',()=>{
  assert.equal(autonomyRefreshDelay('idle',20),30000);assert.equal(autonomyRefreshDelay('paused',20),null);
  assert.equal(autonomyRefreshDelay('attention',0,20),60000);
 });
+
+test('the text status remains usable when an embedded DOM cannot create inline SVG',async()=>{
+ const h=setup({withObserver:false});delete h.doc.createElementNS;h.setResponse(fixture('paused'));
+ h.mount();await h.flush();
+ const card=h.message.children[0];assert.equal(card.dataset.state,'paused');assert.match(card.textContent,/STOP is active/);
+ assert.equal(card.querySelector('svg'),null);assert.equal(card.querySelector('button').hidden,false);assert.equal(h.timers.size,0);
+});
