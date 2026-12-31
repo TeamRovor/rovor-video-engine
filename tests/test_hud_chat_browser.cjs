@@ -1729,6 +1729,16 @@ async function main(){
     await waitFor(()=>evaluate('const i=document.querySelector(".rw-file-artwork");return !i.hidden&&i.naturalWidth===1080&&i.src.startsWith("blob:")'),'One Find File click opens exact verified SVG preview');
     assert(await evaluate('return document.querySelector("[data-view-section=files] .rw-file-preview").hidden||!document.querySelector("[data-view-section=files] .rw-file-preview").textContent'),'no text receipt is displayed for native file');
     await evaluate('[...document.querySelectorAll("[data-view-section=files] button")].find(b=>b.textContent==="Close preview").click();return true');
+    // Ordinary navigation should restore the complete library, not retain
+    // the machine-generated exact ID belonging to the previous Find result.
+    await evaluate('document.querySelector("[data-nav=work]").click();document.querySelector("[data-nav=files]").click();return true');
+    await waitFor(()=>evaluate('const f=document.querySelector("[aria-label=\'Search saved deliverables\']");return f.value===""&&document.querySelector(".rw-file-row[data-file-id]")?.textContent.includes("Older project")'),'Files returns to full ready library after Find');
+    await evaluate('const f=document.querySelector("[aria-label=\'Search saved deliverables\']");f.value="Older project 1";f.dispatchEvent(new Event("input",{bubbles:true}));return true');
+    await waitFor(()=>evaluate('return document.querySelector(".rw-file-row[data-file-id]")?.textContent.includes("Older project 1")'),'Typed Files search loads actual matching records');
+    await evaluate('document.querySelector("[data-nav=work]").click();document.querySelector("[data-nav=files]").click();return true');
+    await waitFor(()=>evaluate('return document.querySelector("[aria-label=\'Search saved deliverables\']").value==="Older project 1"&&document.querySelector(".rw-file-row[data-file-id]")?.textContent.includes("Older project 1")'),'Ordinary typed Files filters persist');
+    await evaluate('const f=document.querySelector("[aria-label=\'Search saved deliverables\']");f.value="";f.dispatchEvent(new Event("input",{bubbles:true}));return true');
+
 
     await evaluate('document.querySelector("[aria-label=\'Find in ROVOR\']").click();const f=document.querySelector("[aria-label=\'Search ROVOR records\']");f.value="model-a";f.dispatchEvent(new Event("input",{bubbles:true}));return true');
     await waitFor(()=>evaluate('return document.querySelector(".rw-spot-results").textContent.includes("gr/model-a")'),'Spotlight saved model catalog');
