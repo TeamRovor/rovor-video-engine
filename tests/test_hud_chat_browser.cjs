@@ -2556,6 +2556,7 @@ async function main(){
   const beforeReferenceVision=submits,beforeReferenceArt=conceptSubmits;
   await cmd('Page.reload');
   await waitFor(()=>evaluate('return [...document.querySelectorAll("#rvc select option")].some(o=>o.value==="gemini/gemini-3.5-flash-lite")'), 'exact eligible vision route in existing model list');
+  await waitFor(()=>evaluate('return !!document.querySelector("#rvc input[type=file]")'),'attachment picker mounted after reload');
   await evaluate('const p=document.querySelector("#rvc input[type=file]"),d=new DataTransfer();d.items.add(new File([Uint8Array.from(atob('+JSON.stringify(fixtureJpeg.toString('base64'))+'),x=>x.charCodeAt(0))],"public-reference.jpg",{type:"image/jpeg"}));p.files=d.files;p.dispatchEvent(new Event("change"));return true');
   await waitFor(()=>evaluate('return document.querySelector("#rvc .ask-image-preview").textContent.includes("Gemini vision only")'),'approved reference prepared locally');
   await evaluate('const b=document.querySelector("#rvc textarea");b.value="Make a distinct ROVOR ad inspired by this example";b.dispatchEvent(new Event("input",{bubbles:true}));return true');
