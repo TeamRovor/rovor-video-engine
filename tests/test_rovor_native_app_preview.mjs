@@ -116,6 +116,8 @@ test('standalone app includes the actual trusted offline runtime and a deny-all 
  const html=standaloneNativeAppHtml('quote',id);assert.match(html,/ROVOR Quote Calculator/);
  assert.match(html,/connect-src 'none'/);assert.match(html,/form-action 'none'/);assert.match(html,/appStateReducer/);assert.match(html,/Export entries/);
  assert.doesNotMatch(html,/<script[^>]+src=|<iframe|eval\(/);
+ assert.match(html,/min-height:44px/);assert.match(html,/input\{[^}]*font-size:16px/);
+ assert.match(html,/prefers-reduced-motion:reduce/);assert.match(html,/overflow-wrap:anywhere/);
  const script=html.match(/<script>([\s\S]+)<\/script>/)[1];
  // Compile only: no browser globals are invoked here.
  assert.doesNotThrow(()=>new Function(script));
@@ -124,14 +126,14 @@ test('standalone app includes the actual trusted offline runtime and a deny-all 
 
 test('interactive preview actually mounts a working task UI and restores its local entries',async()=>{
  class Element{
-  constructor(tag,doc){this.tagName=tag;this.ownerDocument=doc;this.children=[];this.handlers={};this.style={};this.value='';this.isConnected=true;}
+  constructor(tag,doc){this.tagName=tag;this.ownerDocument=doc;this.children=[];this.handlers={};this.style={};this.attrs={};this.value='';this.isConnected=true;}
   append(...nodes){this.children.push(...nodes);for(const n of nodes)n.parent=this;}
   after(node){this.parent.append(node);}
   attachShadow(){return this.shadowRoot=new Element('shadow',this.ownerDocument);}
   replaceChildren(...nodes){this.children=[];this.append(...nodes);}
-  setAttribute(){}
+  setAttribute(name,value){this.attrs[name]=String(value);}
   addEventListener(type,fn){(this.handlers[type]??=[]).push(fn);}
-  focus(){}
+  focus(){let n=this;while(n.parent)n=n.parent;n.activeElement=this;}
   click(){return Promise.all((this.handlers.click||[]).map(fn=>fn({preventDefault(){}})));}
   get valueAsNumber(){return Number(this.value);}
  }
@@ -145,7 +147,14 @@ test('interactive preview actually mounts a working task UI and restores its loc
  const title=scan(host,n=>n.tagName==='input');title.value='Finish live project';
  scan(host,n=>n.tagName==='button'&&n.textContent==='Add task').click();
  assert.ok(scan(host,n=>n.textContent==='Finish live project'));
- scan(host,n=>n.tagName==='button'&&n.textContent==='To do').click();
+ const oldStatus=scan(host,n=>n.tagName==='button'&&n.textContent==='To do');
+ assert.equal(oldStatus.attrs['aria-label'],'Change status (To do) — Finish live project');
+ oldStatus.focus();await oldStatus.click();
+ const updatedStatus=scan(host,n=>n.tagName==='button'&&n.textContent==='Done');
+ assert.equal(updatedStatus.attrs['aria-label'],'Change status (Done) — Finish live project');
+ assert.match(updatedStatus.className,/complete/);
+ assert.equal(scan(host,n=>n.tagName==='shadow').activeElement,updatedStatus);
+ const meter=scan(host,n=>n.tagName==='progress');assert.equal(meter.hidden,false);assert.equal(meter.max,1);assert.equal(meter.value,1);
  assert.ok(scan(host,n=>n.textContent==='1 completed / 1 tasks'));
  await scan(host,n=>n.tagName==='button'&&n.textContent==='Save this app in Files').click();
  assert.equal(sql.prepare('SELECT count(*) AS n FROM hud_native_app_previews').get().n,1);
@@ -157,6 +166,7 @@ test('interactive preview actually mounts a working task UI and restores its loc
  await library.load();assert.ok(scan(files,n=>n.textContent==='1 saved private app designs · app entries remain device-local.'));
  await scan(files,n=>n.tagName==='button'&&n.textContent==='Open app').click();
  assert.ok(scan(files,n=>n.textContent==='1 completed / 1 tasks'));
- scan(again,n=>n.tagName==='button'&&n.textContent==='Remove').click();
+ const remove=scan(again,n=>n.tagName==='button'&&n.textContent==='Remove');assert.equal(remove.attrs['aria-label'],'Remove — Finish live project');remove.focus();await remove.click();
+ assert.equal(scan(again,n=>n.tagName==='progress').hidden,true);assert.equal(scan(again,n=>n.tagName==='shadow').activeElement,scan(again,n=>n.tagName==='input'));
  assert.ok(scan(again,n=>n.textContent==='0 completed / 0 tasks'));
 });
