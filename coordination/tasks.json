@@ -9938,6 +9938,23 @@
       "next_update": "After exact current source validation and protected release.",
       "next_action": "Expand the existing public website target resolver to actual experience, proof, approach and five service-card headings/copy. Select exactly one known section or data-service identity; preserve the original markup, button attributes, links, form, scripts and existing independent authorization.",
       "acceptance": "Real current root resolves all 24 unique approved targets. A natural-language request for one service-card title or copy maps to the exact selected button's visible h3/p only; ambiguous, duplicate source, mixed scope and interactive attribute modifications fail closed. No change to inference admissions, GitHub app, STOP or protected release."
+    },
+    {
+      "id": "ask-rovor-natural-media-retrieval-20261230",
+      "title": "Open finished videos from natural Ask ROVOR requests",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / Codex Ask media access",
+      "branch": "fix/ask-natural-media-access-20261230",
+      "scopes": [
+        "dashboard/command-center/native-v8-9/chat-read-intents.mjs",
+        "tests/test_ask_rovor_natural_media_retrieval.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-31T02:17:55.949Z",
+      "next_update": "After narrow direct-read classification and protected release checks.",
+      "next_action": "Route explicit conversational requests for the last/latest finished video to the existing private media player, without calling inference. Preserve create, edit, ambiguous reference and general question routing.",
+      "acceptance": "Natural requests such as 'show me the video you just made' resolve directly to the latest verified saved video; hypothetical requests and new creative actions do not become private reads. No new model, storage, integration or auth."
     }
   ]
 }
