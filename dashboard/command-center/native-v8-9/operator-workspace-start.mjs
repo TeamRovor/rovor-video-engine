@@ -330,7 +330,16 @@ function organizeWorkspace(host){
    return artifactPage(data,query,Date.now(),'ready');
   }});
   files.prepend(gallery.root);
-  const displayGallery=compact=>{gallery.root.classList.toggle('rv-library-compact',compact);if(!files.hidden)void gallery.refresh()};
+  let deviceShelf=null,deviceShelfLoading=null,deviceVideosOnly=false;
+  const refreshDeviceShelf=()=>{
+   if(files.hidden)return;
+   if(deviceShelf){void deviceShelf.refresh(deviceVideosOnly);return;}
+   if(!deviceShelfLoading)deviceShelfLoading=import('./studio-image.mjs').then(module=>{
+    if(!gallery.root.isConnected)return;
+    deviceShelf=module.mountDeviceMediaShelf(gallery.root);if(!files.hidden)return deviceShelf.refresh(deviceVideosOnly);
+   }).catch(()=>{}).finally(()=>{deviceShelfLoading=null;});
+  };
+  const displayGallery=compact=>{gallery.root.classList.toggle('rv-library-compact',compact);deviceVideosOnly=!compact;if(!files.hidden){void gallery.refresh();refreshDeviceShelf()}};
   const choose=sections(files,[['Library',[gallery.root,outputs],()=>displayGallery(true)],['Videos',[gallery.root],()=>displayGallery(false)],['Reports',[reports]],['Notes',[notes]],['Storage',[storage]]],'Files sections',0);
   if(choose){
    const projectsButton=root.querySelector('[data-nav="files"]');
@@ -363,7 +372,7 @@ function organizeWorkspace(host){
    const archive=[...notes.querySelectorAll('button')].find(b=>b.textContent==='Show only saved chats');
    if(archive)new MutationObserver(()=>{if(!files.hidden&&archive.textContent==='Show all private documents')choose(3)}).observe(archive,{childList:true});
    root.addEventListener('click',e=>{if(e.target.closest('button')?.textContent==='Open saved website reports')choose(2)});
-   new MutationObserver(()=>{if(files.hidden)choose(0);else if(draft?.open&&draft.querySelector('input')?.value)choose(3);else void gallery.refresh()}).observe(files,{attributes:true,attributeFilter:['hidden']});
+   new MutationObserver(()=>{if(files.hidden)choose(0);else if(draft?.open&&draft.querySelector('input')?.value)choose(3);else{void gallery.refresh();refreshDeviceShelf()}}).observe(files,{attributes:true,attributeFilter:['hidden']});
   }
  }
  // Home is a launchpad, not a diagnostic report. Show actual completed files
