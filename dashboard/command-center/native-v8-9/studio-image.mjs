@@ -286,19 +286,20 @@ async function localCanvasVideoStream(video,file,intent,w,h,signal,audioContext)
    }catch(error){signal?.throwIfAborted();if(!silent)throw Error('video_audio_unsupported');}
   }else if(!silent)throw Error('video_audio_unsupported');
   video.muted=true;ctx.drawImage(video,0,0,canvas.width,canvas.height);
-  stream=canvas.captureStream(30);if(!stream.getVideoTracks().length)throw Error('video_trim_unsupported');
+  stream=canvas.captureStream(30);const videoTrack=stream.getVideoTracks()[0];if(!videoTrack)throw Error('video_trim_unsupported');
+  const draw=()=>{ctx.drawImage(video,0,0,canvas.width,canvas.height);videoTrack.requestFrame?.();};
   if(audio){
    dest=audioContext.createMediaStreamDestination();source=audioContext.createBufferSource();source.buffer=audio;source.connect(dest);
    for(const track of dest.stream.getAudioTracks())stream.addTrack(track);
    if(!stream.getAudioTracks().length)throw Error('video_audio_unsupported');
   }
-  return {stream,width:canvas.width,height:canvas.height,dispose,start(onFailure){
+  return {stream,width:canvas.width,height:canvas.height,dispose,prime:draw,start(onFailure){
    if(document.hidden){onFailure(Error('video_canvas_limits'));return;}
    visibility=()=>{if(document.hidden)onFailure(Error('video_canvas_limits'));};document.addEventListener('visibilitychange',visibility);
    try{
     if(source&&intent.start<audio.duration){source.start(0,intent.start,Math.min(intent.end-intent.start,audio.duration-intent.start));started=true;}
    }catch{onFailure(Error('video_audio_unsupported'));return;}
-   const paint=()=>{try{ctx.drawImage(video,0,0,canvas.width,canvas.height);frame=requestAnimationFrame(paint);}catch{onFailure(Error('video_trim_unsupported'));}};paint();
+   const paint=()=>{try{draw();frame=requestAnimationFrame(paint);}catch{onFailure(Error('video_trim_unsupported'));}};paint();
   }};
  }catch(error){dispose();throw error;}
 }
@@ -328,7 +329,7 @@ async function videoEdit(file,intent,signal,audioContext){
   const release=()=>{alternative?.dispose();stream.getTracks().forEach(t=>t.stop());};
   if(!stream.getVideoTracks().length){release();throw Error('video_trim_unsupported');}
   const mime=['video/webm;codecs=vp8,opus','video/webm;codecs=vp9,opus','video/webm','video/mp4'];
-  if(alternative)mime.unshift('video/mp4;codecs=avc1.42001E,mp4a.40.2');
+  if(alternative)mime.splice(3,0,'video/mp4;codecs=avc1.42001E,mp4a.40.2');
   const type=mime.find(t=>MediaRecorder.isTypeSupported(t));
   if(!type){release();throw Error('video_trim_unsupported');}
   let recorder;try{recorder=new MediaRecorder(stream,{mimeType:type,videoBitsPerSecond:4000000});}catch(e){release();throw Error('video_trim_unsupported');}
@@ -346,7 +347,7 @@ async function videoEdit(file,intent,signal,audioContext){
     video.addEventListener('ended',stop,{once:true});
     timer=setTimeout(bad,(intent.end-intent.start+10)*1000);
     if(signal?.aborted){abort();return;}signal?.addEventListener('abort',abort,{once:true});
-    try{recorder.start(250);Promise.resolve(video.play()).then(()=>{if(!settled&&!signal?.aborted)alternative?.start(fail);}).catch(bad);interval=setInterval(()=>{if(video.currentTime>=intent.end)stop();},25);}catch{bad();}
+    try{recorder.start(250);alternative?.prime();Promise.resolve(video.play()).then(()=>{if(!settled&&!signal?.aborted)alternative?.start(fail);}).catch(bad);interval=setInterval(()=>{if(video.currentTime>=intent.end)stop();},25);}catch{bad();}
    });
    const blob=await captured;
    return storeChatMedia(blob,'rovor-trimmed-video.'+(blob.type==='video/mp4'?'mp4':'webm'),alternative?.width||w,alternative?.height||h,'Trimmed '+intent.start+'s–'+intent.end+'s · browser codec; approximate edit boundaries',signal);
