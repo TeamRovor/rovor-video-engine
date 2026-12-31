@@ -7,8 +7,23 @@ from rovor_marketing_studio import MARK, MARK_SHA, txt, sha
 SHA=re.compile(r"^[0-9a-f]{64}$")
 def ffprobe(path):
  return json.loads(subprocess.check_output(["ffprobe","-v","error","-show_streams","-show_format","-of","json",str(path)]))
+def headline_size(headline):
+ # Both lines use one size. Measure the actual rendered typeface when the
+ # existing optional imaging package is available; keep a safe conservative
+ # fallback for dependency-free editable SVGs and non-Latin fallback fonts.
+ longest=max(1,*(len(line) for line in headline))
+ fallback=min(87,max(1,int(800/(1.2*longest))))
+ try:
+  from PIL import ImageFont
+  face=ImageFont.truetype("DejaVuSans-Bold.ttf",87)
+  widths=[max(face.getlength(line),face.getbbox(line)[2]-min(0,face.getbbox(line)[0])) for line in headline]
+  size=min(87,max(1,int(87*820/max(1,*widths))))
+  return min(size,fallback) if any(ord(c)>127 for line in headline for c in line) else size
+ except (ImportError,OSError,AttributeError,ValueError):
+  return fallback
 def layout(headline):
  a,b=headline
+ size=headline_size(headline)
  # The warm editorial framing is intentionally distinct from the digital
  # signal campaign, and uses the authentic original wheeled mark.
  return f'''<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1920" viewBox="0 0 1080 1920">
@@ -20,8 +35,8 @@ def layout(headline):
  {txt(207,171,"ROVOR DIGITAL",30,"#f5ebdd",700,3)}
  <path d="M96 231H984" stroke="#536676" stroke-width="2"/>
  {txt(96,309,"ORIGINAL 2D + 3D CREATIVE",24,"#f8c36b",700,3)}
- {txt(96,413,a,87,"#f5ebdd",700,-2)}
- {txt(96,510,b,87,"#f5ebdd",700,-2)}
+ {txt(96,413,a,size,"#f5ebdd",700,-2)}
+ {txt(96,510,b,size,"#f5ebdd",700,-2)}
  <rect x="87" y="557" width="906" height="906" rx="22" fill="#f8c36b" opacity=".95"/>
  <rect x="100" y="570" width="880" height="880" rx="12" fill="#14263d"/>
  {txt(100,1516,"Editable characters. Original sound. Real motion.",32,"#cbd2d9",400)}
