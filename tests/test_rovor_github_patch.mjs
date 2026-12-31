@@ -2735,6 +2735,16 @@ test('standing product discovery advances to the next real mobile attachment def
  assert.equal(db.prepare("SELECT count(*) n FROM hud_direct_source_requests WHERE target='repository_source_v1'").get().n,1);
 });
 
+test('workforce freshness contract rejects the accepted-but-stale badge and neighboring edits before independent review',async()=>{
+ const {workforceFreshnessContractInvalid}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const path='dashboard/command-center/native-v8-9/operator-workspace.mjs',before="reviewBadge.textContent=!ledger||ledgerAuthLost?'Workforce status unknown':ledger.enabled===false?'STOP active':ledger.running>0?'Workforce working':ledger.queued>0?'Workforce queued':'Workforce idle';",after="reviewBadge.textContent=ledger?.enabled===false?'STOP active':!ledger||ledgerAuthLost||ledger.contact!=='fresh'?'Workforce status unknown':ledger.running>0?'Workforce working':ledger.queued>0?'Workforce queued':'Workforce idle';",source_excerpt='reviewBadge.hidden=false;'+before+'latestLedger=ledger;paintControls();',p={objective:'Make workforce status freshness truthful',source_excerpt};
+ assert.equal(workforceFreshnessContractInvalid({path,before,after},p),false);
+ assert.equal(workforceFreshnessContractInvalid({path,before,after:before.replace('ledger.running>0','ledger.running>=0')},p),true);
+ assert.equal(workforceFreshnessContractInvalid({path,before,after:after+'paintControls();'},p),true);
+ assert.equal(workforceFreshnessContractInvalid({path,before,after:after.replace("||ledger.contact!=='fresh'","")},p),true);
+ assert.equal(workforceFreshnessContractInvalid({path,before,after}, {...p,objective:'Different scope'}),false);
+});
+
 test('standing discovery assigns the actual commercial video label defect once',async()=>{
  const {maintainRepositoryStandingProduct}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
