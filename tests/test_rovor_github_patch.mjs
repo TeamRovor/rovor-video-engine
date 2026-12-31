@@ -2742,7 +2742,7 @@ test('standing discovery assigns only the exact residual freshness defect after 
  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
  const path='dashboard/command-center/native-v8-9/operator-workspace.mjs',rule="reviewBadge.textContent=!ledger||ledgerAuthLost?'Workforce status unknown':ledger.enabled===false?'STOP active':ledger.running>0?'Workforce working':ledger.queued>0?'Workforce queued':'Workforce idle';";
  const response=source=>{const u=upstream(s,calls,{source,sourcePath:path});return (url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):u(url,init);};
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,response('// fixed\n'+rule.replace('ledgerAuthLost','ledgerAuthLost||ledger.contact!==\\'fresh\\'')+'\n')),null);
+ assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,response('// fixed\n'+rule.replace('ledgerAuthLost',"ledgerAuthLost||ledger.contact!=='fresh'")+'\n')),null);
  const created=await maintainRepositoryStandingProduct(s.env,NOW,response('// actual merged source\n'+rule+'\n'));assert.equal(created.status,202,JSON.stringify(created.body));assert.equal(created.body.employee,'Mike');
  const job=db.prepare('SELECT state,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(created.body.job_id);assert.equal(job.state,'queued');assert.match(job.prompt,/Make workforce status freshness truthful/);assert.match(job.prompt,/ledger.contact!=='fresh'/);
  assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,response('// actual merged source\n'+rule+'\n')),null);
