@@ -177,7 +177,7 @@ export async function readSourceEditLearning(db,now=Date.now()){
   return summarizeSourceEditLearning(results,now);
  }catch{return null;}
 }
-const yieldRate=(n,d)=>d?n/d:0;
+const smoothed=(n,d)=>(n+1)/(d+2);
 export function preferSourceEditLearnedRoutes(routes,report){
  if(!Array.isArray(routes)||routes.length<2||report?.source!=='private_source_edit_receipt_learning'||
   report.route_admission!==false||!Array.isArray(report.models))return routes;
@@ -188,20 +188,12 @@ export function preferSourceEditLearnedRoutes(routes,report){
  if(withCompletions.length&&proven.length)pool=withCompletions;
  const healthy=pool.filter(r=>{const s=score(r);return !(s&&s.invalid_receipts>=3&&s.invalid_receipts>=Math.max(1,s.completions));});
  if(healthy.length)pool=healthy;
- const ranked=[...pool].sort((a,b)=>{
-  const A=score(a)||{},B=score(b)||{};
-  return (B.merged||0)-(A.merged||0)||(B.opened||0)-(A.opened||0)||
-   yieldRate(B.merged,B.claims)-yieldRate(A.merged,A.claims)||
-   yieldRate(B.opened,B.claims)-yieldRate(A.opened,A.claims)||
-   (B.completions||0)-(A.completions||0);
- });
- const best=ranked[0],bestScore=score(best)||{};
- const kept=ranked.filter(r=>{
-  if(!String(r.actual_model||r.route||'').endsWith('gpt-oss-120b'))return true;
-  const s=score(r);if(!s||s.claims<3)return true;
-  return !((bestScore.merged||0)>(s.merged||0)||(bestScore.opened||0)>(s.opened||0)||
-   ((bestScore.completions||0)>(s.completions||0)&&s.claims>=3));
- });
- const next=kept.length?kept:ranked;
- return next.length===routes.length&&next.every((r,i)=>r===routes[i])?routes:next;
+ const measured=pool.filter(r=>(score(r)?.claims||0)>=3);
+ if(measured.length>=2){
+  const rate=r=>{const s=score(r)||{};return smoothed(s.merged||0,s.claims||0)*2+smoothed(s.opened||0,s.claims||0);};
+  const best=Math.max(...measured.map(rate));
+  const winners=pool.filter(r=>(score(r)?.claims||0)<3||rate(r)>=best-0.05);
+  if(winners.length)pool=winners;
+ }
+ return pool.length===routes.length&&pool.every((r,i)=>r===routes[i])?routes:pool;
 }

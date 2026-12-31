@@ -22,7 +22,7 @@ async function idleHostedSeries(db,now){
 }
 async function promoteHostedDiscovery(db,now){
  const series=await idleHostedSeries(db,now);
- if(!series||!await freshDiscovery(db,now,true))return false;
+ if(!series||!await freshDiscovery(db,now))return false;
  return (await refillDiscovery(db,series,now,HOSTED_BACKGROUND_DAILY)).queued;
 }
 const stopped=async(db,now)=>!(await db.prepare(`SELECT 1 AS ready FROM hud_cloud_workforce_control c

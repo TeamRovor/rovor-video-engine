@@ -358,6 +358,8 @@ export async function preferPatchRoute(db,routes,now){
   // for 15 minutes only, and never remove the last usable free route.
   const fresh=routes.filter(r=>{const last=rows.find(x=>x.route===r.route&&x.connection_id===r.connection_id);return !(last?.error_code==='walter_closed_unknown_result'&&last.finished_at>=now-900000);});
   if(fresh.length&&fresh.length<routes.length)routes=fresh;
+  routes=preferSourceEditLearnedRoutes(routes,await readSourceEditLearning(db,now));
+  if(routes.length<2)return routes;
   const best=Math.max(...routes.map(score)),peers=routes.filter(r=>score(r)===best);
   if(!best||peers.length<2)return routes;
   const clean=peers.filter(r=>{const last=rows.find(x=>x.route===r.route&&x.connection_id===r.connection_id);return last?.source_outcome!=='source_proposal_invalid'&&(last?.state!=='failed'||last.error_code!=='invalid_receipt');});
@@ -914,7 +916,7 @@ export async function hostedDemand(db,now,release=null){
   let priority=!!await db.prepare(`SELECT j.id FROM hud_cloud_workforce_jobs j WHERE j.state='queued' AND ${hostedPriorityJobSql('j.id')} LIMIT 1`).first();
   if(!pending&&plan?.active===1&&plan.expires_at>now){
    const retry=await findDueScopedRejection(db,now,plan.approved_at,release);
-   pending=!!retry||activeDiscoverySeries(plan,now)&&!!await freshDiscovery(db,now,true);
+   pending=!!retry||activeDiscoverySeries(plan,now)&&!!await freshDiscovery(db,now);
    if(retry)priority=await hostedPriorityJob(db,retry.id);
   }
   if(!pending)return 'idle';

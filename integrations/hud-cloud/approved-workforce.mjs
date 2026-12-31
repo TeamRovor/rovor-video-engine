@@ -67,7 +67,7 @@ const providerGovernedOwnerReviewSql=HOSTED_PROVIDER_LIMITED?`(EXISTS(SELECT 1 F
 
 const MAX_DISCOVERY_PREFLIGHTS_PER_TICK=3;
 const DISCOVERY_KEY=/^(run|issue|pr)-[1-9][0-9]{0,11}$/;
-const DISCOVERY_MAX_AGE=36*3600000,DISCOVERY_IDLE_AGE=7*86400000;
+const DISCOVERY_MAX_AGE=36*3600000;
 const REPO='https://github.com/TeamRovor/rovor-video-engine';
 const json=(value,status=200)=>Response.json(value,{status,headers:{'Cache-Control':'no-store'}});
 const validId=id=>typeof id==='string'&&/^[a-z0-9][a-z0-9-]{0,149}$/.test(id);
@@ -626,21 +626,19 @@ export async function quarantineExpiredDiscoveryReport(db,now){
  }
  return false;
 }
-export async function freshDiscovery(db,now,idle=false){
- const age=idle?DISCOVERY_IDLE_AGE:DISCOVERY_MAX_AGE;
+export async function freshDiscovery(db,now){
  return db.prepare(`SELECT discovery_key,priority FROM hud_auto_discovery_inbox d
    WHERE created_at>=? AND created_at<=?
    AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j
      WHERE j.task_id='cloud-discovery-'||d.discovery_key)
    ORDER BY CASE WHEN discovery_key LIKE 'run-%' OR discovery_key LIKE 'issue-%' THEN 0 ELSE 1 END,
      priority DESC,created_at DESC,discovery_key LIMIT 1`)
-  .bind(now-age,now).first();
+  .bind(now-DISCOVERY_MAX_AGE,now).first();
 }
 export async function refillDiscovery(db,series,now,daily=MAX_DAILY){
  if(!activeDiscoverySeries(series,now))
   return {queued:false,reason:'standing_approval_inactive'};
- const idle=!await db.prepare("SELECT id FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain') LIMIT 1").first();
- const row=await freshDiscovery(db,now,idle);
+ const row=await freshDiscovery(db,now);
  if(!row)return {queued:false,reason:'no_fresh_unattempted_discovery'};
  if(!DISCOVERY_KEY.test(row.discovery_key||'')||!Number.isInteger(row.priority)||
     row.priority<1||row.priority>100)

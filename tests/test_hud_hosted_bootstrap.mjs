@@ -564,12 +564,11 @@ test('idle discovery deduplication uses the task index instead of rescanning imm
  assert.doesNotMatch(indexed,/SCAN j/);
  entry.run('fresh','issue-13',2,NOW,'{}',4);
  assert.deepEqual({...await freshDiscovery(capture,NOW)},{discovery_key:'issue-13',priority:4});
- entry.run('stale-pr','pr-99',2,NOW-3*86400000,'{}',90);
- assert.equal((await freshDiscovery(capture,NOW)).discovery_key,'issue-13','fresh window still prefers recent defect evidence');
- assert.equal((await freshDiscovery(capture,NOW,true)).discovery_key,'issue-13','idle refill still prefers defect issues over older cosmetic PRs');
- db.prepare("DELETE FROM hud_auto_discovery_inbox WHERE discovery_key='issue-13'").run();
+ entry.run('fresh-pr','pr-99',2,NOW,'{}',99);
+ assert.equal((await freshDiscovery(capture,NOW)).discovery_key,'issue-13','fresh defect issues rank ahead of higher-priority stale-PR reviews');
+ entry.run('stale-pr','pr-100',2,NOW-3*86400000,'{}',100);
+ db.prepare("DELETE FROM hud_auto_discovery_inbox WHERE discovery_key IN ('issue-13','pr-99')").run();
  assert.equal(await freshDiscovery(capture,NOW),null,'items older than 36 hours stay out of the fresh window');
- assert.equal((await freshDiscovery(capture,NOW,true)).discovery_key,'pr-99','idle employees can still take a pending inbox item');
  assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,200,'read only');
 });
 

@@ -4,7 +4,7 @@ import {WEBSITE_ROOT_PATH,websiteRepairTarget,websiteTargetById,websiteSourceExc
 import {REPO_WORKTREE_FORMAT,parseMultiPatch,verifyMultiScopes,worktreeExpected,sameWorktreeReceipt} from './repo-worktree.mjs';
 import {nativeDirectInitialPrompt,parseNativeDirectInitial,parseNativeDirectReceipt} from './native-direct-source.mjs';
 import {walterVerdict} from './walter-review-format.mjs';
-import {sourceCorrectionLesson,learnedSourceLessons,withSourceLessons,withoutSourceLessons,sourceCoachingFits,learnedMergedSourceExample} from './source-skill-lessons.mjs';
+import {sourceCorrectionLesson,learnedSourceLessons,withSourceLessons,withoutSourceLessons,sourceCoachingFits,learnedMergedSourceExample,withMergedSourceExample} from './source-skill-lessons.mjs';
 import {NATIVE_TOOL_JOB_ID,NATIVE_TOOL_PATH,NATIVE_CODE_INITIAL,parseNativeToolCall} from './native-code-tools.mjs';
 // ROVOR's first real independent write tool. A model may propose an exact
 // one-file text replacement; only separately authorized, human-PASS'd output
@@ -944,7 +944,7 @@ async function processDirectHudRequest(env,row,series,now,send,standingSnapshot=
   const {path,base_commit,blob_sha,start_line,end_line,snippet_sha256}=scope;
   const attempts=await env.DB.prepare('SELECT COUNT(*) n FROM hud_direct_source_attempt_outcomes WHERE request_id=?').bind(row.id).first();
   if(!Number.isSafeInteger(attempts?.n)||attempts.n<0||attempts.n>1)return result(409,{error:'source_retry_budget_exhausted'});
-  if(await repeatedSameCauseFailure(env.DB,row,now))return result(409,{error:'source_retry_budget_exhausted'});
+  if(await repeatedSameCauseFailure(env.DB,row,now,blob_sha))return result(409,{error:'source_retry_budget_exhausted'});
   const contact=await env.DB.prepare('SELECT observed_at FROM hud_native_direct_source_contact WHERE id=1').first();
   // A withdrawn native stage is never recreated for this exact attempt even
   // if Groq returns between withdrawal and this pin/readback.
@@ -1097,7 +1097,6 @@ export async function queueDirectHudRepair(env,body,session,now=Date.now(),send=
   const existing=await directSourceRequest(db,id,session);
   if(existing)return result(200,directRequestReceipt(existing));
   const row={id,request_text,target:target.id,session_sha256:session};
-  if(await repeatedSameCauseFailure(db,row,now))return result(409,{error:'source_retry_budget_exhausted'});
   const inserted=await db.prepare(`INSERT OR IGNORE INTO hud_direct_source_requests(id,session_sha256,request_text,target,series_approved_at,created_at,expires_at,state)
    SELECT ?,?,?,?,?,?,?,'waiting' WHERE (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
    AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND approved_at=? AND expires_at>?)
@@ -1490,13 +1489,8 @@ export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch,{c
   // into the first attempt so the same mistake is not paid for again.
   if(repositoryStanding&&!directAttempt)
    prompt=withSourceLessons(prompt,await learnedSourceLessons(db,{requestId:directRequest,path:scope.path,employee:author,now},sourcePreflightLesson(env)));
-  if(repositoryStanding&&!directAttempt){
-   const example=await learnedMergedSourceExample(db,{path:scope.path,now});
-   if(example){
-    const boundary=prompt.indexOf('\n'),enriched=prompt.slice(0,boundary)+' ['+example+']'+prompt.slice(boundary);
-    if(safeText(enriched,4000)&&sourceCoachingFits(prompt,enriched))prompt=enriched;
-   }
-  }
+  if(repositoryStanding&&!directAttempt)
+   prompt=withMergedSourceExample(prompt,await learnedMergedSourceExample(db,{path:scope.path,now}));
   if(!safeText(prompt,4000))return result(400,{error:'patch_source_packet_too_large'});
   const job=validateJob({id,task_id:'patch-'+id.slice('gc-patch-src-'.length),employee:author,kind:'code_review',
    title:repositoryStanding?body.brief.slice(body.brief.indexOf(': ')+2).split(/\.\s/)[0].slice(0,110):functionalCandidate?functionalCandidate.label:nativeCandidate?nativeCandidate.label:chatArea!==null?'HUD visual change: '+HUD_EDIT_AREAS[chatArea].label:body.brief.trim()===mobileLabelObjective?'Improve narrow-phone workload control readability':body.brief.trim()===headerSafeAreaObjective?'Make mobile panel close control notch-safe':body.brief.trim()===drawerSafeAreaObjective?'Keep mobile detail panel content inside phone cutouts':body.brief.trim()===footnoteSafeAreaObjective?'Keep mobile status footer readable around phone cutouts':'Owner-scoped patch: '+scope.path.split('/').at(-1).slice(0,100),prompt,
@@ -1753,62 +1747,40 @@ function standingRuleCosmetic(rule){
 function rankedStandingProductRules(){
  return [...STANDING_PRODUCT_RULES].sort((a,b)=>Number(standingRuleCosmetic(a))-Number(standingRuleCosmetic(b)));
 }
-async function repeatedSameCauseFailure(db,row,now){
+const DEFINITIVE_SOURCE_FAILURES=new Set(['source_proposal_invalid','source_review_preflight_failed','independent_review_escalated']);
+async function repeatedSameCauseFailure(db,row,now,blobSha=null){
  try{
   if(!row?.request_text||!Number.isSafeInteger(now))return false;
-  const prior=await db.prepare(`SELECT a.id,COUNT(*) n,MIN(o.reason) reason,MAX(o.reason) other
+  const prior=await db.prepare(`SELECT a.id,COUNT(*) n,MIN(o.reason) reason,MAX(o.reason) other,MAX(s.blob_sha) blob_sha
    FROM hud_direct_source_requests a JOIN hud_direct_source_attempt_outcomes o ON o.request_id=a.id
+   LEFT JOIN hud_github_patch_task_sources s ON s.job_id=o.job_id
    WHERE a.request_text=? AND a.id<>? AND o.observed_at BETWEEN ? AND ?
+    AND o.reason IN ('source_proposal_invalid','source_review_preflight_failed','independent_review_escalated')
    GROUP BY a.id HAVING COUNT(*)>=2`).bind(row.request_text,row.id||'',now-7*DAY,now).all();
-  return (prior.results||[]).some(x=>x.n>=2&&x.reason&&x.reason===x.other);
+  return (prior.results||[]).some(x=>x.n>=2&&DEFINITIVE_SOURCE_FAILURES.has(x.reason)&&x.reason===x.other&&(!blobSha||!x.blob_sha||x.blob_sha===blobSha));
  }catch{return false;}
 }
-const squashPatch=s=>typeof s==='string'?s.replace(/\s+/g,''):'';
-async function duplicateOrSupersededPatch(db,api,change,jobId,now=Date.now()){
- if(!change?.path||typeof change.after!=='string')return false;
- const intent=squashPatch(change.after);
- if(!intent)return false;
+const normalizePatch=s=>typeof s==='string'?s.replace(/['"]/g,'"').replace(/\s+/g,''):'';
+function samePatchChange(prior,change){
+ return prior?.path===change.path&&typeof prior.before==='string'&&typeof prior.after==='string'&&
+  normalizePatch(prior.before)===normalizePatch(change.before)&&normalizePatch(prior.after)===normalizePatch(change.after);
+}
+function parseSavedPatch(raw){
+ try{return JSON.parse(String(raw||'').replace(/^```(?:json)?\s*|\s*```$/g,''))?.change||null;}catch{return null;}
+}
+async function duplicateOrSupersededPatch(db,_api,change,jobId,now=Date.now()){
+ if(!change?.path||typeof change.before!=='string'||typeof change.after!=='string')return false;
  try{
-  const local=(await db.prepare(`SELECT j.id,j.output,j.source_commit,p.state,p.pr_number
-   FROM hud_github_patch_jobs p JOIN hud_cloud_workforce_jobs j ON j.id=p.job_id
-   WHERE p.path=? AND p.job_id<>? AND p.state IN ('opened','queued','running')
-   ORDER BY p.authorized_at DESC LIMIT 12`).bind(change.path,jobId).all()).results||[];
-  for(const row of local){
-   try{const prior=JSON.parse(String(row.output||'').replace(/^```(?:json)?\s*|\s*```$/g,''));
-    if(prior?.change?.path===change.path&&squashPatch(prior.change.after)===intent)return true;
-   }catch{}
-  }
+  const local=(await db.prepare(`SELECT j.output FROM hud_github_patch_jobs p JOIN hud_cloud_workforce_jobs j ON j.id=p.job_id
+   WHERE p.path=? AND p.job_id<>? AND p.authorized_at>=? AND (
+    p.state IN ('queued','running') OR (p.state='opened' AND p.finished_at>=?))
+   ORDER BY p.authorized_at DESC LIMIT 12`).bind(change.path,jobId,now-7*DAY,now-2*DAY).all()).results||[];
+  for(const row of local)if(samePatchChange(parseSavedPatch(row.output),change))return true;
   const applied=(await db.prepare(`SELECT j.output FROM hud_github_patch_applied_sources a
    JOIN hud_cloud_workforce_jobs j ON j.id=a.job_id AND j.output_sha256=a.output_sha256
    JOIN hud_github_patch_task_sources s ON s.job_id=j.id AND s.path=?
    WHERE a.observed_at>=? ORDER BY a.observed_at DESC LIMIT 8`).bind(change.path,now-7*DAY).all()).results||[];
-  for(const row of applied){
-   try{const prior=JSON.parse(String(row.output||''));
-    if(prior?.change?.path===change.path&&squashPatch(prior.change.after)===intent)return true;
-   }catch{}
-  }
- }catch{}
- try{
-  const open=await api('/pulls?state=open&base=main&per_page=20');
-  if(Array.isArray(open)){
-   for(const pr of open.slice(0,12)){
-    if(!Number.isSafeInteger(pr?.number)||typeof pr?.head?.ref!=='string'||!pr.head.ref.startsWith('rovor/patch-'))continue;
-    const files=await api('/pulls/'+pr.number+'/files?per_page=5');
-    if(!Array.isArray(files)||files.length!==1||files[0]?.filename!==change.path)continue;
-    const patch=typeof files[0].patch==='string'?files[0].patch:'';
-    if(patch&&squashPatch(change.after)&&patch.replace(/\s+/g,'').includes(squashPatch(change.after).slice(0,80)))return true;
-   }
-  }
-  const closed=await api('/pulls?state=closed&base=main&per_page=15');
-  if(Array.isArray(closed)){
-   for(const pr of closed.slice(0,10)){
-    if(pr?.merged_at==null||!Number.isSafeInteger(pr?.number))continue;
-    const files=await api('/pulls/'+pr.number+'/files?per_page=5');
-    if(!Array.isArray(files)||!files.some(f=>f?.filename===change.path))continue;
-    const patch=files.find(f=>f.filename===change.path)?.patch||'';
-    if(patch&&squashPatch(change.after)&&patch.replace(/\s+/g,'').includes(squashPatch(change.after).slice(0,80)))return true;
-   }
-  }
+  for(const row of applied)if(samePatchChange(parseSavedPatch(row.output),change))return true;
  }catch{}
  return false;
 }
@@ -1849,6 +1821,7 @@ export async function maintainRepositoryStandingProduct(env,now=Date.now(),send=
    const line=standingProductFinding(rule,source.content);
    if(line===null)continue;
    const outcome=await queueDirectHudRepair(env,{confirm:'assign_public_hud_source_v1',text:'Fix repository file '+rule.path+':'+line+': '+rule.objective},session,now,send,snapshot);
+   if(outcome.status!==202&&outcome.body?.error==='source_retry_budget_exhausted')continue;
    observe(outcome.status===202?(outcome.body?.job_id?'assignment_queued':outcome.body?.state==='blocked'?'request_blocked':'request_waiting'):'request_not_admitted');
    return outcome;
   }

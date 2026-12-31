@@ -173,13 +173,24 @@ export function withSourceLessons(prompt,ids){
  }
  return chosen.length?build(chosen):prompt;
 }
+const EXAMPLE_OPEN=' [Merged example: ',EXAMPLE_CLOSE=']';
+export function withMergedSourceExample(prompt,example){
+ const at=typeof prompt==='string'?prompt.indexOf('\n'):-1;
+ if(at<0||typeof example!=='string'||!example)return prompt;
+ const enriched=prompt.slice(0,at)+EXAMPLE_OPEN+example+EXAMPLE_CLOSE+prompt.slice(at);
+ return fits(prompt,enriched)?enriched:prompt;
+}
 // Duplicate detection compares the task itself, not time-varying coaching.
 export function withoutSourceLessons(prompt){
  if(typeof prompt!=='string')return prompt;
  const at=prompt.indexOf('\n');
  if(at<0)return prompt;
- const head=prompt.slice(0,at),open=head.lastIndexOf(OPEN);
- return open>=0&&head.endsWith(CLOSE)?head.slice(0,open)+prompt.slice(at):prompt;
+ let head=prompt.slice(0,at);
+ const example=head.lastIndexOf(EXAMPLE_OPEN);
+ if(example>=0&&head.endsWith(EXAMPLE_CLOSE))head=head.slice(0,example);
+ const open=head.lastIndexOf(OPEN);
+ if(open>=0&&head.endsWith(CLOSE))head=head.slice(0,open);
+ return head+prompt.slice(at);
 }
 export const sourceCoachingFits=(before,after)=>wire(after)<=WIRE_BOUND;
 

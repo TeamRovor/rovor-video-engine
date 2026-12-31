@@ -167,7 +167,9 @@ test('source-edit learning ranks measured PR yield and skips empty or receipt-fa
  assert.equal(ranked[0],qwen);
  assert.equal(ranked.includes(empty),false);
  assert.equal(ranked.includes(bad),false);
- assert.equal(ranked.includes(slow),false,'gpt-oss-120b is demoted when another route has better measured yield');
+ assert.equal(ranked.includes(slow),false,'a lower smoothed merge rate is narrowed out of the pool');
  assert.deepEqual(preferSourceEditLearnedRoutes([slow],report),[slow],'the last admitted route stays available');
+ const unknown={route:'gemini/gemini-helium',provider:'gemini',actual_model:'gemini-helium'};
+ assert.equal(preferSourceEditLearnedRoutes([slow,unknown],report).includes(slow),true,'an unmeasured sibling is not banned by a model-name rule');
  assert.equal(await readSourceEditLearning({prepare(){throw Error('down');}},now),null);
 });
