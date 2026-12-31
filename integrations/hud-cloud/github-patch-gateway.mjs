@@ -1665,6 +1665,11 @@ async function observeNativeRelease(db,now,result){
 // defect gets its own durable request and the existing independent publisher.
 const RETIRED_PRIVATE_READ_RULES=Object.freeze(['standing-product-files-transient-read-v1','standing-product-find-transient-read-v1']);
 const STANDING_PRODUCT_RULES=Object.freeze([
+ // Reproduced: the actual status guard misses common questions that then
+ // match delegatedAutonomyIntent and incorrectly start workforce work.
+ {id:'standing-product-read-only-status-followups-v1',path:"dashboard/command-center/native-v8-9/hud-chat.js",
+  find:"if(/^\\s*(?:are you (?:still |actually |currently )?working|what are you working on|is the workforce working)[.!? ]*$/i.test(text))return ['grounded-read','Read workspace',{kind:'workforce',employee:null}];",
+  objective:"Keep ordinary workforce status questions read-only. Expand guard for Are you actually working right now?, Are you busy?, Is Walter working?, What are the employees doing?, existing phrases and now/right now. Use groundedIntent(text) if kind workforce, else current workforce read. Preserve Get to work and Assign every employee a job."},
  // Actual named employee list ranks their verified applied engineering
  // improvements below unrelated older plans because they are technical.
  {id:'standing-product-applied-job-order-v1',path:'dashboard/command-center/native-v8-9/workforce-job-detail.mjs',

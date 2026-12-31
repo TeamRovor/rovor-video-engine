@@ -2797,6 +2797,21 @@ test('standing discovery queues read-only workforce status routing once from the
  assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,response('// current public chat intent\n'+rule+'\n')),null);
 });
 
+test('standing discovery queues the actual missed status questions before delegation once',async()=>{
+ const {maintainRepositoryStandingProduct}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
+ const path="dashboard/command-center/native-v8-9/hud-chat.js",before="if(/^\\s*(?:are you (?:still |actually |currently )?working|what are you working on|is the workforce working)[.!? ]*$/i.test(text))return ['grounded-read','Read workspace',{kind:'workforce',employee:null}];";
+ const after="if(/^\\s*(?:are you (?:still |actually |currently )?(?:working|busy)|what are you working on|is (?:the workforce|walter) working|what are the employees doing)(?: (?:right )?now)?[.!? ]*$/i.test(text)){const read=groundedIntent(text);return ['grounded-read','Read workspace',read?.kind==='workforce'?read:{kind:'workforce',employee:null}];}";
+ const reply=source=>{const u=upstream(s,calls,{source,sourcePath:path});return (url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):u(url,init);};
+ assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,reply(after)),null);
+ assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,reply(before+'\n'+before)),null);
+ const created=await maintainRepositoryStandingProduct(s.env,NOW,reply(before));assert.equal(created.status,202,JSON.stringify(created.body));assert.equal(created.body.employee,'Mike');
+ const job=db.prepare('SELECT state,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(created.body.job_id);assert.equal(job.state,'queued');assert.match(job.prompt,/Keep ordinary workforce status questions read-only/);assert.match(job.prompt,/Are you actually working right now/);
+ assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,reply(before)),null);
+});
+
 test('standing product discovery advances to the next real mobile attachment defect without repeating completed video work',async()=>{
  const {maintainRepositoryStandingProduct}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
