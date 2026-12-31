@@ -335,6 +335,13 @@ export function exactVisionKeyPolicy(k,key,connectionId,now,exactRoute=VISION_RO
  k.noLog===true&&Array.isArray(k.scopes)&&k.scopes.includes('inference')&&k.scopes.every(x=>x==='inference'||x==='self:usage')&&new Set(k.scopes).size===k.scopes.length&&
  typeof k.expiresAt==='string'&&Number.isFinite(Date.parse(k.expiresAt))&&Date.parse(k.expiresAt)>now&&Date.parse(k.expiresAt)<=now+600000;
 }
+// Both existing remote price attestation lanes may perform a bounded
+// independent public read before the controller can confirm their receipt.
+// No inference or mutation is retried; ordinary RPC deadlines stay unchanged.
+export function hostedRpcTimeout(target,body){
+ return target.endsWith('/repo-worktree-claim')||target.endsWith('/bootstrap')&&body?.route===GEMINI_ROUTE||
+   target.endsWith('/requesty-bootstrap')&&body?.route===REQUESTY_ROUTE?35000:15000;
+}
 export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sampleRuntime=makeRuntimeSampler(),sandboxCall=sandboxRPC}={}){
  let pythonAvailable=false,pythonRepairAvailable=false,repoWorktreeAvailable=false,repoRetryAt=0,cfBootstrapVerified=false,cfProofCache=null,chatDemand=false,workDemand=null,preferChat=false;
  let routes=new Map(),lastRefresh=0,cookie='',cookieAt=0,rotation=0,busy=false,heldUntil=0,bootstrapAt=0,keyExpires=0,lastBootstrapAttempt=0,stopIdle=null,contactState=null,demandIdle=false;
@@ -355,7 +362,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
  }
  const hud=(path,body)=>{
   const target=config.bootstrap&&path.startsWith(PREFIX)?PRIVATE+path.slice(PREFIX.length):path;
-  return send(config.hud+target,{method:'POST',redirect:'error',signal:AbortSignal.timeout(target.endsWith('/repo-worktree-claim')||target.endsWith('/bootstrap')&&body?.route===GEMINI_ROUTE?35000:15000),headers:{Authorization:'Bearer '+config.writer,'Content-Type':'application/json',Accept:'application/json',...(config.bootstrap?{'X-ROVOR-Console-Origin':config.consoleOrigin}:{})},body:JSON.stringify(body)});
+  return send(config.hud+target,{method:'POST',redirect:'error',signal:AbortSignal.timeout(hostedRpcTimeout(target,body)),headers:{Authorization:'Bearer '+config.writer,'Content-Type':'application/json',Accept:'application/json',...(config.bootstrap?{'X-ROVOR-Console-Origin':config.consoleOrigin}:{})},body:JSON.stringify(body)});
  };
  async function rpc(path,body){const r=await hud(path,body);if(!r.ok){const op=path.split('/').at(-1);if(config.bootstrap&&op==='bootstrap'){let code;try{code=(await json(r,4096))?.error;}catch{};if(['bootstrap_price_transport_unavailable','bootstrap_store_unavailable','private_worker_unavailable','exact_public_free_price_unavailable','bootstrap_connection_changed','bootstrap_candidate_invalid'].includes(code))throw Error(code);}else await r.body?.cancel();throw Error('hud_'+(['bootstrap','activate','policy','claim','authorize','retry','result','bridge','python-claim','python-result'].includes(op)?op:'request')+'_'+r.status);}return json(r,path.endsWith('/media-claim')?2100000:path.endsWith('/repo-worktree-claim')?910000:512*1024);}
  const policyReadCategory=error=>{
@@ -541,7 +548,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
   }catch(e){
     requestySuppressedUntil=clock()+300000;await clearRequesty(candidate);
     // Only closed diagnostic labels are emitted, never upstream response text.
-    const reason=typeof e?.message==='string'&&/^(?:binding|price|account_catalog|proof|key_creation|key_policy|key_catalog|activation|native_(?:login|keys|providers|read)_[45][0-9]{2}|hud_request_[45][0-9]{2})$/.test(e.message)?e.message:'transport_or_unexpected_response';
+    const reason=['TimeoutError','AbortError'].includes(e?.name)?'timeout':typeof e?.message==='string'&&/^(?:binding|price|account_catalog|proof|key_creation|key_policy|key_catalog|activation|native_(?:login|keys|providers|read)_[45][0-9]{2}|hud_request_[45][0-9]{2})$/.test(e.message)?e.message:'transport_or_unexpected_response';
     log({event:'requesty_optional_admission_unconfirmed',reason,stage});return null;
    }
  }

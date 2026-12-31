@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
+import {hostedRpcTimeout} from '../integrations/hud-cloud/railway-worker.mjs';
 import {publicRepositoryPatchJobId,publicRepositoryPatchJobIdSql} from '../integrations/hud-cloud/public-campaign-scope.mjs';
 import {KILO_ROUTE,kiloAuthorizeSqlFor,kiloAuthorizeArgs} from '../integrations/hud-cloud/hosted-kilo-free.mjs';
 import {
@@ -9,6 +10,13 @@ import {
  requestyProofMatches,requestyStaticPolicyAllowed,requestyCompletionReceipt,
  validRequestyResult,requestyPublicJob,requestyPublicPriceVerified,requestyAdmissionWindow,requestyReadOnlyRetry,requestyAuthorizeSqlFor,requestyAuthorizeArgs
 } from '../integrations/hud-cloud/hosted-requesty-free.mjs';
+test('exact Requesty controller zero-price proof has its own bounded deadline, not an inference retry',()=>{
+ assert.equal(hostedRpcTimeout('/api/hud/private/requesty-bootstrap',{route:REQUESTY_ROUTE}),35000);
+ assert.equal(hostedRpcTimeout('/api/hud/private/requesty-bootstrap',{route:'requesty/other'}),15000);
+ assert.equal(hostedRpcTimeout('/api/hud/private/requesty-activate',{route:REQUESTY_ROUTE}),15000);
+ assert.equal(hostedRpcTimeout('/api/hud/private/authorize',{route:REQUESTY_ROUTE}),15000);
+ assert.equal(hostedRpcTimeout('/api/hud/private/result',{route:REQUESTY_ROUTE}),15000);
+});
 const ID='connection-a',NOW=1800000000000,JOB='gc-objective-'+'a'.repeat(40);
 const marker='rqsty-AB****CDE=',sha=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))),n=>n.toString(16).padStart(2,'0')).join('');
 const price={id:REQUESTY_MODEL,api:'chat',input_price:0,output_price:0,pricing:[{prompt_tokens_threshold:0,input_price:0,cached_price:0,output_price:0}]};
