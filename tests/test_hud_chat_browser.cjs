@@ -2202,6 +2202,7 @@ async function main(){
   assert.equal(conceptSubmits,beforeImage+1);assert.equal(submits,beforeImageChat);
   await evaluate('const box=document.querySelector("#rvc textarea");box.value="generate a instagram posy";box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
   await waitFor(()=>evaluate('const n=[...document.querySelectorAll("#rvc-log .rvc-bot")].at(-1);return n?.querySelector("img[alt=\'Saved Cloudflare ROVOR artwork\']")?.naturalWidth===64'),'typed Instagram post typo returns an actual image in the same chat');
+  await waitFor(()=>evaluate('const n=[...document.querySelectorAll("#rvc-log .rvc-bot")].at(-1);const img=n?.querySelector("img[alt=\'Saved Cloudflare ROVOR artwork\']");const a=img?.closest("a");return !!a&&a.getAttribute("aria-label")==="Open full-size artwork"&&a.href===img.src&&a.target==="_blank"&&a.rel.includes("noopener")'),'saved actual artwork is directly openable from its image');
   assert.equal(conceptSubmits,beforeImage+2);assert.equal(submits,beforeImageChat,'Instagram generation never routes into model/source actions');
   await waitFor(()=>evaluate('return !document.querySelector("#rvc textarea").disabled'),'Instagram receipt settled before next explicit action');
   const beforeEvolution=submits,requestsBeforeEvolution=evolveRequests;
