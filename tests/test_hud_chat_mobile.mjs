@@ -925,6 +925,23 @@ test('private workspace reads use only existing same-origin read routes, truthfu
  const denied=await api.readGroundedWorkspace({kind:'workforce'},async()=>({ok:false}),now);
  assert.equal(denied.unavailable,true);assert.doesNotMatch(denied.text,/0 queued/);
 });
+test('revisions for what reads live worker status without resurrecting rejected campaign or inference',async()=>{
+ const now=Date.now(),doc={source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,enabled:true,
+  hosted_presence:{source:'authenticated_private_hosted_policy',contact_fresh:true,last_contact_at:now},
+  admission:{source:'read_only_private_D1',observed_at:now,queued_jobs:0,running_or_uncertain:0,pending_reviews:1,rolling_day_attempts:6,rolling_day_limit:48},
+  items:[{employee:'Saul',title:'2027-01-30 | Recognizable branding at thumbnail size for a bakery',state:'needs_review'}]};
+ const calls=[],fetcher=async(path,opts)=>{calls.push([path,opts]);return Response.json(doc);};
+ for(const q of ['Revisions for what','What revisions?','What is Walter revising?']){
+  const intent=groundedIntent(q);assert.deepEqual(intent,{kind:'workforce',revisionStatus:true});
+  const answer=await privateReadTools.readGroundedWorkspace(intent,fetcher,now);
+  assert.match(answer.text,/No employee revision or assignment is currently running or queued/);
+  assert.doesNotMatch(answer.text,/bakery|handling revisions/);
+ }
+ assert.equal(calls.length,3);assert(calls.every(([path,o])=>path==='/api/hud/workforce/status'&&o.method==='GET'&&!o.body));
+ const working={...doc,admission:{...doc.admission,running_or_uncertain:1},items:[{employee:'Hank',title:'Correct real chat intent',state:'running'},...doc.items]};
+ assert.match(privateReadTools.groundedWork(working,{revisionStatus:true},now),/Hank · Correct real chat intent — Running/);
+ assert.doesNotMatch(privateReadTools.groundedWork(working,{revisionStatus:true},now),/bakery/);
+});
 test('natural workforce inactivity diagnosis reuses actual writer, attempt reserve, and STOP evidence',async()=>{
  const now=Date.now(),next=now+3600000,doc={source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,enabled:true,execution_transport:'hosted_omniroute',recurring_execution_authorized:true,
   hosted_presence:{source:'authenticated_private_hosted_policy',contact_fresh:true,last_contact_at:now-1000,inference_proven:false},
@@ -1600,7 +1617,7 @@ test('a workspace action renews only a definitely missing chat session, never re
   return Response.json({source:'authorized_business_autonomy',state:'waiting',project_present:null,active_jobs:0,active_terminal:null,saved_project_results:null,inference_started:false,mac_required:false,work_counts:{executing:0,queued:0,uncertain:0},background_requested:true});
  });
  assert.deepEqual(calls.map(x=>x[0]),['/api/hud/chat/evolve','/api/hud/chat/ready','/api/hud/chat/evolve']);
- assert.deepEqual(calls[1][1],{workspace_action:true});assert.match(result.ownerText,/Walter is checking existing projects/);
+ assert.deepEqual(calls[1][1],{workspace_action:true});assert.match(result.ownerText,/No new assignment is confirmed/);
  let count=0;const denied=await runAutonomyCommand('Work',async()=>{count++;return Response.json({error:'origin_denied'},{status:403});});assert(denied.error);assert.equal(count,1);
 });
 
@@ -1782,6 +1799,10 @@ test('autonomy live status never claims unconfirmed work and shows the real queu
  assert.equal(liveAutonomyReading(pending,now).state,'review');assert.equal(liveAutonomyReading(pending,now).result,undefined);
  const rejected={...complete,objective_replenishment:{last_assignment:{...complete.objective_replenishment.last_assignment,artifact_review_state:'changes_requested'}}};
  assert.equal(liveAutonomyReading(rejected,now).state,'attention');assert.equal(liveAutonomyReading(rejected,now).result,undefined);
+ assert.equal(liveAutonomyReading(rejected,now).title,'No revision currently running');
+ const retired={...rejected,items:[{id:job_id,employee:'Saul',title:'2027-01-30 | Recognizable branding at thumbnail size for a bakery',state:'needs_review'}],objective_replenishment:{...data.objective_replenishment,last_assignment:{...rejected.objective_replenishment.last_assignment,task_id:'service-catalog-post-2027-01-30'}}};
+ const retiredReading=liveAutonomyReading(retired,now);assert.equal(retiredReading.state,'idle');assert.doesNotMatch(JSON.stringify(retiredReading),/bakery|handling revisions/);
+
  const missingReview={...complete,objective_replenishment:{last_assignment:{...complete.objective_replenishment.last_assignment,artifact_review_state:undefined}}};
  assert.equal(liveAutonomyReading(missingReview,now).state,'review');assert.equal(liveAutonomyReading(missingReview,now).result,undefined);
  const correctedId='e'.repeat(32),correctedSha='d'.repeat(64),correctedResult={...complete,objective_replenishment:{last_assignment:{...complete.objective_replenishment.last_assignment,artifact_delivery_job_id:'gc-native-python-'+correctedId,artifact_sha256:correctedSha}}};
