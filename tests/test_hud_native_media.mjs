@@ -85,3 +85,41 @@ test('next graphics recipe is gated on the real saved FFmpeg source and saves a 
 
  f.db.close();
 });
+
+test('explicit commercial is not an ident, can be requested once and saved as playable private MP4',async()=>{
+ const {COMMERCIAL_RECIPE,COMMERCIAL_TITLE,recordCommercialCapability,queueCommercial,readCommercial}=await import('../integrations/hud-cloud/native-commercial.mjs');
+ const f=fixture(),id='d'.repeat(32),data=document();
+ const request={client_id:id,recipe:COMMERCIAL_RECIPE};
+ assert.equal((await queueCommercial(f.env,request,NOW)).status,409,'no fake capability');
+ await recordCommercialCapability(f.env,NOW);
+ f.db.exec('UPDATE hud_cloud_workforce_control SET enabled=0');assert.equal((await queueCommercial(f.env,request,NOW)).status,409);
+ f.db.exec('UPDATE hud_cloud_workforce_control SET enabled=1');f.db.exec("UPDATE hud_project_muxed_media SET state='failed' WHERE state='running'");
+ assert.equal((await queueCommercial(f.env,request,NOW)).status,202);
+ assert.equal((await queueCommercial(f.env,request,NOW+1)).status,200);
+ assert.equal((await queueCommercial(f.env,{client_id:'e'.repeat(32),recipe:COMMERCIAL_RECIPE},NOW+1)).status,409);
+ assert.equal(await nativeGraphicsDemand(f.env,NOW+1),false,'old broker cannot request new recipe');
+ assert.equal(await nativeGraphicsDemand(f.env,NOW+1,true),true);
+ const old=(await claimNativeGraphics(f.env,{format:GRAPHICS_FORMAT,image:GRAPHICS_IMAGE},NOW+1)).body.job;
+ assert.equal(old,null);
+ const claim=(await claimNativeGraphics(f.env,{format:GRAPHICS_FORMAT,image:GRAPHICS_IMAGE,commercial_recipe:COMMERCIAL_RECIPE},NOW+2)).body.job;
+ assert.equal(claim.job_id,id);assert.equal(claim.recipe,COMMERCIAL_RECIPE);
+ assert.equal(await nativeGraphicsDemand(f.env,NOW+3,true),false);
+ const poster=Buffer.alloc(2048);Buffer.from([137,80,78,71,13,10,26,10]).copy(poster);poster.writeUInt32BE(400,16);poster.writeUInt32BE(400,20);
+ const result={format:GRAPHICS_FORMAT,job_id:id,image:GRAPHICS_IMAGE,recipe:COMMERCIAL_RECIPE,brand_sha256:BRAND_SHA,state:'complete',bytes:data.length,sha256:H(data),content_b64:data.toString('base64'),poster_bytes:poster.length,poster_sha256:H(poster),poster_b64:poster.toString('base64')};
+ assert.equal((await finishNativeGraphics(f.env,{job_id:id,lease_token:claim.lease_token,result:{...result,sha256:'a'.repeat(64)}},NOW+3)).status,400);
+ assert.equal((await finishNativeGraphics(f.env,{job_id:id,lease_token:claim.lease_token,result},NOW+4)).body.state,'complete');
+ assert.equal((await finishNativeGraphics(f.env,{job_id:id,lease_token:claim.lease_token,result},NOW+5)).body.state,'complete');
+ const r=(await readCommercial(f.env,id,NOW+5)).body.job;
+ assert.equal(r.title,COMMERCIAL_TITLE);assert.equal(r.preview,'/api/hud/tools/media-preview/'+id+'/'+H(data));
+ const {handle}=await import('../integrations/hud-cloud/worker.mjs'),origin='https://rovor-hud-telemetry.rovordigital.workers.dev',token='r'.repeat(40),authEnv={...f.env,HUD_READER_TOKEN:token};
+ assert.equal((await handle(new Request(origin+r.preview),authEnv,NOW+5)).status,401);
+ const authRead=await handle(new Request(origin+'/api/hud/tools/commercial/'+id,{headers:{Authorization:'Bearer '+token}}),authEnv,NOW+5);
+ assert.equal(authRead.status,200);assert.equal((await authRead.json()).job.preview,r.preview);
+ const resumed=await handle(new Request(origin+'/api/hud/tools/commercial',{method:'POST',headers:{Cookie:'rovor_hud_reader='+token,Origin:origin,'Content-Type':'application/json','Sec-Fetch-Site':'same-origin'},body:JSON.stringify(request)}),authEnv,NOW+5);
+ assert.equal(resumed.status,200);assert.equal((await resumed.json()).job.sha256,r.sha256);
+
+ const file=await nativeMediaFile(f.env.DB,id,H(data),true,'bytes=0-31');assert.equal(file.status,206);assert.equal(file.headers.get('Content-Type'),'video/mp4');assert.deepEqual(Buffer.from(await file.arrayBuffer()),data.subarray(0,32));
+ const index=await listArtifacts(f.env.DB,new URLSearchParams({q:'commercial',view:'ready'}),NOW+6);assert.equal(index.status,200);assert.equal(index.body.items[0].title,COMMERCIAL_TITLE);
+ assert.equal(artifactPage(index.body,'commercial',NOW+6,'ready').files[0].media,true);
+ f.db.close();
+});

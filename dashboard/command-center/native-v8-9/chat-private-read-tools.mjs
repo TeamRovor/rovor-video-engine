@@ -1,3 +1,4 @@
+import {isCommercialTask,requestCommercial,readCommercial} from './commercial-chat.mjs';
 import {clientMediaWorkbookLink} from './chat-autonomy.mjs';
 // Existing authenticated workspace data only. No model route selection,
 // provider credentials, new authority or arbitrary destinations. Isolated
@@ -459,7 +460,7 @@ export async function groundedFiles(data,intent={},now=Date.now(),fetcher=fetch,
  if(intent.handoff&&!rows.length)return {text:'No matching handoff from '+employee+' was found in the latest saved files. No file was validated.',links:[],unavailable:true};
  if(!rows.length)return {text:intent.videos?'No saved videos were found.':intent.query?'No saved deliverable matching “'+fileText(intent.query,80)+'” was found.':employee?'No saved deliverables for '+employee+' were returned by the private file index.':'No saved workforce deliverables were returned by the private file index.',links:[]};
  const mediaFile=f=>f.artifact_type==='media_mp4'&&['Original product animation with soundtrack','Original ROVOR studio motion ident','Revised ROVOR studio motion ident'].includes(f.title)&&/^[a-f0-9]{32}$/.test(f.id)&&Number.isSafeInteger(f.bytes)&&f.bytes>=4096&&f.bytes<=1572864;
- const audioFile=f=>/^[a-f0-9]{32}$/.test(f.id)&&(f.artifact_type==='audio_wav'&&f.bytes===441044||f.artifact_type==='voice_wav'&&Number.isSafeInteger(f.bytes)&&f.bytes>=4844&&f.bytes<=576044);
+ const audioFile=f=>/^[a-f0-9]{32}$/.test(f.id)&&(f.artifact_type==='audio_wav'&&(f.title==='Original background music'?[384044,768044,1152044].includes(f.bytes):f.title==='Original soundtrack for Blender product motion'&&f.bytes===441044)||f.artifact_type==='voice_wav'&&Number.isSafeInteger(f.bytes)&&f.bytes>=4844&&f.bytes<=576044);
  const recovered=f=>['recovered_csv','recovered_html'].includes(f.artifact_type)&&/^[a-f0-9]{32}$/.test(f.id)&&Number.isSafeInteger(f.bytes)&&f.bytes>=1&&f.bytes<=22000;
  const pythonFile=f=>['csv','html','svg'].includes(f.artifact_type)&&/^gc-native-python-[a-f0-9]{32}$/.test(f.id)&&f.bytes<=22000;
  const terminal=f=>['blender_archive','terminal_archive'].includes(f.artifact_type)&&/^[a-f0-9]{32}$/.test(f.id)&&Number.isSafeInteger(f.bytes)&&f.bytes>=22&&f.bytes<=(f.artifact_type==='blender_archive'?2097152:131072);
@@ -471,7 +472,7 @@ export async function groundedFiles(data,intent={},now=Date.now(),fetcher=fetch,
  }
  const shown=rows.slice(0,intent.latest?1:5),reference={kind:'files',observed_at:data.observed_at,focused:intent.preview===true?0:null,items:shown.map(f=>({id:f.id,sha256:f.output_sha256,title:fileText(f.title),...(groundedTime(f.finished_at,now)&&f.finished_at<=data.observed_at?{finished_at:f.finished_at}:{})}))},links=shown.flatMap(f=>{
   if(mediaFile(f))return [{label:f.title==='Revised ROVOR studio motion ident'?'Download ROVOR studio motion revision':f.title==='Original ROVOR studio motion ident'?'Download ROVOR studio motion ident':'Download product animation with soundtrack',href:'/api/hud/tools/media-file/'+f.id+'/'+f.output_sha256},play(f)];
-  if(audioFile(f)){const path=f.id+'/'+f.output_sha256,voice=f.artifact_type==='voice_wav',prefix='/api/hud/tools/'+(voice?'voice':'original-audio'),label=voice?'narration':'original soundtrack';return [{label:'Download '+label,href:prefix+'-file/'+path},{label:'Play '+label,href:prefix+'-preview/'+path}];}
+  if(audioFile(f)){const path=f.id+'/'+f.output_sha256,voice=f.artifact_type==='voice_wav',prefix='/api/hud/tools/'+(voice?'voice':'original-audio'),label=voice?'narration':f.title==='Original background music'?'original background music':'original soundtrack';return [{label:'Download '+label,href:prefix+'-file/'+path},{label:'Play '+label,href:prefix+'-preview/'+path}];}
   if(terminal(f)){if(motion(f))return [{label:ownerFileTitle(f)+' · Download',href:'/api/hud/tools/terminal-package/'+f.id+'/'+f.output_sha256},play(f)];const path=f.id+'/'+f.output_sha256;return [{label:ownerFileTitle(f)+' · Download',href:'/api/hud/tools/terminal-package/'+path},{label:'Open creative preview',href:'/api/hud/tools/terminal-preview/'+path}];}
   if(portfolio(f))return [{label:ownerFileTitle(f)+' · Download',href:f.portfolio_preview+'?download=1'},{label:'Open private portfolio',href:f.portfolio_preview}];
   const href=recovered(f)?'/api/hud/tools/recovered-file/'+f.id+'/'+f.output_sha256:pythonFile(f)?'/api/hud/tools/python-file/'+f.id.slice(17)+'/'+f.output_sha256:'/api/hud/workforce/artifact/'+f.id+'/'+f.output_sha256;
@@ -1054,7 +1055,7 @@ export function watchSourceRequest(id,container,statusLine,visible,job=null,pref
 const terminalId=/^[a-f0-9]{32}$/;
 const terminalName=op=>op==='website_starter_kit'?'Website starter kit':op==='brand_asset_kit'?'ROVOR brand asset kit':op==='brand_motion_clip'?'ROVOR silent logo animation':op==='brand_raster_kit'?'ROVOR logo PNG and icon kit':op==='blender_studio_scene'?'Blender studio scene and rendered preview':null;
 function terminalReceipt(r){
- const preset=r?.operation==='blender_studio_scene'?({product_pedestal:'Blender product pedestal scene',editorial_tunnel:'Blender editorial tunnel scene',product_motion:'Original Blender product motion clip',product_motion_portrait:'Portrait Blender product motion clip'})[r.profile]:null;
+ const preset=r?.operation==='blender_studio_scene'?({character:'Original 3D character · Blender and GLB',product_pedestal:'Blender product pedestal scene',editorial_tunnel:'Blender editorial tunnel scene',product_motion:'Original Blender product motion clip',product_motion_portrait:'Portrait Blender product motion clip'})[r.profile]:null;
  if(r?.profile&&!preset)throw Error('terminal_profile_invalid');
  const name=preset||terminalName(r?.operation),base='https://github.com/TeamRovor/rovor-video-engine/actions/runs/';
  const employee=r?.source==='github_employee_terminal';
@@ -1104,6 +1105,7 @@ async function requestPython(op,fetcher){
 }
 
 export async function readPublicTerminal(id,fetcher=fetch){
+ if(isCommercialTask(id))return readCommercial(id,fetcher);
  const python=/^py-[a-f0-9]{32}$/.test(id||'');if(!python&&!terminalId.test(id||''))throw Error('terminal_id_invalid');
  const r=await fetcher(python?'/api/hud/tools/python/'+id.slice(3):'/api/hud/tools/terminal/'+id,{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(25000)});
  if(!r.ok)throw Error('terminal_status_unconfirmed');
@@ -1111,7 +1113,33 @@ export async function readPublicTerminal(id,fetcher=fetch){
  if(receipt.task_id!==id)throw Error('terminal_receipt_mismatch');
  return receipt;
 }
+
+export async function requestBackgroundMusic(spec,fetcher=fetch,id=crypto.randomUUID().replaceAll('-','')){
+ const invalid={text:'The original background music request could not be confirmed. No duplicate generation was sent; check Files for its saved audio.',links:[],unavailable:true,terminal:true};
+ if(!/^[a-f0-9]{32}$/.test(id)||!['studio','ambient','cinematic','upbeat'].includes(spec?.style)||![4,8,12].includes(spec?.seconds))return invalid;
+ const path='/api/hud/tools/background-music',body={client_id:id,style:spec.style,seconds:spec.seconds};
+ const check=async response=>{
+  const data=await response.json(),j=data?.job;
+  if(response.ok&&data.inference_used===false&&j?.id===id&&j.state==='complete'&&j.style===body.style&&j.seconds===body.seconds&&j.title==='Original background music'&&j.bytes===44+96000*spec.seconds&&/^[a-f0-9]{64}$/.test(j.sha256||'')){
+   const suffix=id+'/'+j.sha256,preview='/api/hud/tools/original-audio-preview/'+suffix,download='/api/hud/tools/original-audio-file/'+suffix;
+   if(j.preview===preview&&j.download===download)return {text:'Original background music: '+spec.seconds+' seconds, '+spec.style+' style. Saved in Files. No model inference used.',links:[{label:'Download original background music',href:download},{label:'Play original background music',href:preview}],terminal:true};
+  }
+  if(response.status===409&&data?.error==='workforce_stopped')return {text:'STOP is active. No new background music was created.',links:[],unavailable:true,terminal:true};
+  return null;
+ };
+ // One durable request ID; if transport is lost, read the same receipt only.
+ try{
+  const confirmed=await check(await fetcher(path,{method:'POST',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(25000),headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}));
+  if(confirmed)return confirmed;
+ }catch{}
+ try{
+  return await check(await fetcher(path+'/'+id,{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(15000)}))||invalid;
+ }catch{return invalid;}
+}
 export async function runPublicTerminal(operation,fetcher=fetch){
+ if(operation?.commercial)return requestCommercial(operation,fetcher);
+ if(operation?.appPreview)return (await import('./native-app-preview.mjs')).runPublicAppPreview(operation.appPreview,fetcher);
+ if(operation?.background_music)return requestBackgroundMusic(operation.background_music,fetcher);
  if(operation?.task_id)return readPublicTerminal(operation.task_id,fetcher);
  if(operation?.python)return requestPython(operation,fetcher);
  if(!operation){
@@ -1130,7 +1158,7 @@ export async function runPublicTerminal(operation,fetcher=fetch){
  return {text:errors[d?.error]||'The terminal request was not confirmed. Show terminal tasks to recover its original receipt; no retry was sent.',links:[],unavailable:true,terminal:true};
 }
 export async function pollPublicTerminal(id,visible,confirmed,fetcher=fetch,delay=ms=>new Promise(r=>setTimeout(r,ms))){
- const python=/^py-[a-f0-9]{32}$/.test(id||'');if(!python&&!terminalId.test(id||''))return;
+ const python=/^py-[a-f0-9]{32}$/.test(id||'');if(!python&&!isCommercialTask(id)&&!terminalId.test(id||''))return;
  let previous='';
  // Bound reads and preserve the long-job window. A visibility change never
  // authorizes a second POST or a different task.

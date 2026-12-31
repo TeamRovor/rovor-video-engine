@@ -42,7 +42,7 @@ function github(s,options={}){
   if(url.endsWith('/repos/'+repo))return Response.json({full_name:repo,private:options.privateRepo??false,default_branch:'main',disabled:false,archived:false});
   if(url.endsWith('/dispatches')){
    const p=JSON.parse(req.body);dispatches.push(p);assert.equal(p.event_type,'rovor-public-terminal-v1');
-   assert.deepEqual(Object.keys(p.client_payload).sort(),p.client_payload.profile?['operation','profile','request_id']:['operation','request_id']);if(p.client_payload.profile)assert(['product_pedestal','editorial_tunnel','product_composite_handoff','product_motion','product_motion_portrait'].includes(p.client_payload.profile));assert.match(p.client_payload.request_id,/^[a-f0-9]{32}$/);
+   assert.deepEqual(Object.keys(p.client_payload).sort(),p.client_payload.profile?['operation','profile','request_id']:['operation','request_id']);if(p.client_payload.profile)assert(['product_pedestal','editorial_tunnel','product_composite_handoff','product_motion','product_motion_portrait','character'].includes(p.client_payload.profile));assert.match(p.client_payload.request_id,/^[a-f0-9]{32}$/);
    if(options.uncertain)throw Error('lost network response');
    return new Response(null,{status:204});
   }
@@ -576,4 +576,19 @@ test('creative project automatically fills one distinct scene gap from two exact
  assert.equal(portrait.s.db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage').get().n,0);
  portrait.s.db.prepare("UPDATE hud_public_terminal_tasks_v4 SET state='failed' WHERE id=?").run(portraitId);
  await maintainPublicTerminalTasks(portrait.s.env,time+86400000+1,portrait.gh.send);assert.equal(portrait.gh.dispatches.length,1);
+});
+
+
+test('original character uses the same bounded fixed public Blender lane and immutable profile',async()=>{
+ const s=fixture(),gh=github(s);
+ try{
+  assert.equal((await startPublicTerminalTask(s.env,{operation:'brand_asset_kit',profile:'character'},time,gh.send)).status,400);
+  const first=await startPublicTerminalTask(s.env,{operation:'blender_studio_scene',profile:'character'},time,gh.send);
+  assert.equal(first.status,202);assert.equal(first.body.profile,'character');
+  assert.deepEqual(gh.dispatches[0].client_payload,{operation:'blender_studio_scene',profile:'character',request_id:first.body.task_id});
+  assert.equal((await startPublicTerminalTask(s.env,{operation:'blender_studio_scene',profile:'character'},time+10,gh.send)).body.task_id,first.body.task_id);
+  assert.equal(gh.dispatches.length,1);
+  assert.throws(()=>s.db.prepare('DELETE FROM hud_blender_character_profiles WHERE id=?').run(first.body.task_id));
+  assert.throws(()=>s.db.prepare("INSERT INTO hud_blender_scene_profiles VALUES(?,'product_pedestal')").run(first.body.task_id));
+ }finally{s.db.close();}
 });
