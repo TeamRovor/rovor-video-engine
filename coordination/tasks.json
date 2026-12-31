@@ -10206,10 +10206,31 @@
         "tests/test_hud_native_code_tools.mjs"
       ],
       "depends_on": [],
-      "next_action": "Condition exact immutable artifact review envelopes with a concise independent verdict system prompt; preserve artifact, objective, route admission, original review evidence, visual scope, and ordinary employee author profiles.",
+      "next_action": "PR #1388 published with exact pinned source and all 13 local worker transport checks passing. Complete protected private HUD CI, merge only after required checks pass, then observe exact authenticated production release and subsequent reviewed receipt quality.",
       "acceptance": "Focused checks prove verified canonical Walter review uses a specialized shorter system prompt and exact original user content, malformed/non-review inputs retain their existing path, source/native tool contracts and free-only/STOP guards are unchanged. Publish actual commit and test evidence; do not claim live quality gain without receipt.",
-      "updated_at": "2026-12-31T07:32:59Z",
-      "next_update": "After focused Node checks and PR publication"
+      "updated_at": "2026-12-31T07:39:57Z",
+      "next_update": "After protected PR 1388 workflow 52924733569 finishes and verified release readback is available.",
+      "links": [
+        "https://github.com/TeamRovor/rovor-video-engine/pull/1388",
+        "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52924733482",
+        "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52924733569"
+      ],
+      "evidence": [
+        {
+          "commit": "1fc8baf4738324eecc26b82bf17114308be95bb0",
+          "platform": "macOS Node v24.22.0",
+          "check": "node --check integrations/hud-cloud/native-code-tools.mjs; node --test tests/test_hud_native_code_tools.mjs",
+          "result": "13/13 passed on exact pinned dependencies; remote code and regression test blobs matched local tested bytes. For exact fixture, reviewer system text 1962 -> 727 UTF-8 bytes (63% smaller), not measured inference tokens or quality.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1388"
+        },
+        {
+          "commit": "1fc8baf4738324eecc26b82bf17114308be95bb0",
+          "platform": "GitHub Actions",
+          "check": "HUD persistent telemetry",
+          "result": "success; protected private HUD safety workflow still in progress at checkpoint; no production release claimed.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52924733482"
+        }
+      ]
     },
     {
       "id": "rovor-vps-independent-discovery-workforce-20261231",
