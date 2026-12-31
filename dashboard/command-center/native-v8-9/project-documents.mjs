@@ -65,7 +65,7 @@ export async function readPrivateDocumentPreview(file,fetcher=fetch,crypt=global
 }
 export function mountArchiveDraft({doc,make,button,field,submit,description,summary,onDiscard}){
  const box=make(doc,'div','rw-tool-list'),note=make(doc,'p','rw-source'),preview=make(doc,'details','rw-owner-archive-preview');
- const transcript=make(doc,'div','rw-archive-transcript');transcript.style.cssText='display:grid;gap:10px;min-width:0;overflow-wrap:anywhere;padding-block:10px';
+ const transcript=make(doc,'pre','rw-archive-transcript');transcript.style.cssText='margin:0;min-width:0;max-width:100%;max-height:none;overflow:visible;white-space:pre-wrap;overflow-wrap:anywhere;font:400 16px/1.6 system-ui;padding-block:10px';
  const previewLabel=make(doc,'summary','','Read saved conversation');previewLabel.style.minHeight='44px';
  preview.append(previewLabel,transcript);
  const discard=button(doc,'Discard unsaved archive',onDiscard);box.append(note,preview,discard);box.hidden=true;let rendered=null;
@@ -74,7 +74,7 @@ export function mountArchiveDraft({doc,make,button,field,submit,description,summ
   box.hidden=!show;field.hidden=show;description.hidden=show;discard.disabled=busy;
   submit.textContent=show?'Save conversation':'Save private text';summary.textContent=show?'Save conversation archive':'Create a text document';
   if(show){note.textContent='Private conversation snapshot · resume it from Files on another device with your existing access. No model request is sent.';
-   if(rendered!==field.value){paintPrivateDocumentPreview(doc,make,transcript,field.value);rendered=field.value;}
+   if(rendered!==field.value){transcript.textContent=conversationArchiveTranscript(field.value);rendered=field.value;}
   }else{preview.open=false;transcript.replaceChildren();rendered=null;}
  }
  return {box,paint};
