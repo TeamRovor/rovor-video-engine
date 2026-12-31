@@ -9925,7 +9925,7 @@
       "id": "rovor-website-specialist-edit-coverage-20261230",
       "title": "Give workforce direct protected editing coverage across actual ROVOR website service and experience sections",
       "priority": 1,
-      "status": "active",
+      "status": "done",
       "owner": "Amar / ChatGPT provider-independent GitHub execution 20261230",
       "branch": "fix/website-specialist-edit-coverage-20261230",
       "scopes": [
@@ -9933,9 +9933,8 @@
         "tests/test_rovor_website_source.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2026-12-31T02:20:26.325Z",
-      "next_update": "After protected PR checks and live VPS release.",
-      "next_action": "Implemented #1348, actual website root resolves 24 unique targets (up from 10), focused and hosted website source checks passed. Await protected HUD safety check, merge and exact release; preserve scope and verify regardless of concurrent releases.",
+      "updated_at": "2026-12-31T02:27:45.709Z",
+      "next_action": "Completed: merged #1348; verified both exact source blobs in protected VPS release d901df9. Continue broader gateway scope through separately claimed work.",
       "acceptance": "Real current root resolves all 24 unique approved targets. A natural-language request for one service-card title or copy maps to the exact selected button's visible h3/p only; ambiguous, duplicate source, mixed scope and interactive attribute modifications fail closed. No change to inference admissions, GitHub app, STOP or protected release.",
       "evidence": [
         {
@@ -9944,6 +9943,13 @@
           "check": "3 focused actual root tests and hosted website source workflow",
           "result": "Passed; implementation PR open, not deployed",
           "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1348"
+        },
+        {
+          "commit": "d901df9c613b2b83013233ddbbe6097406375877",
+          "platform": "Protected VPS release",
+          "check": "Safety checks and exact employee-domain release readback",
+          "result": "Passed; exact merged website source files verified live 2026-12-31T02:27:22Z",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52885819649"
         }
       ]
     },
