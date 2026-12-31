@@ -167,7 +167,7 @@ const WORK_AFFINITY=Object.freeze({
  [KILO_ROUTE]:{code:0,review:0,research:3,creative:3,plan:3},
  [REQUESTY_ROUTE]:{code:0,review:0,research:3,creative:3,plan:3},
  [CLOD_ROUTE]:{code:2,review:3,research:3,creative:3,plan:3},
- ...Object.fromEntries(ORCA_ROUTES.map(r=>[r,{code:2,review:3,research:0,creative:0,plan:0}])),
+ ...Object.fromEntries(ORCA_ROUTES.map(r=>[r,{code:3,review:3,research:0,creative:0,plan:0}])),
  'gemini/gemma-4-26b-a4b-it':{code:0,review:0,research:2,creative:3,plan:3},
  'gemini/gemma-4-31b-it':{code:0,review:0,research:2,creative:3,plan:3},
  'gemini/gemini-3.1-flash-lite':{code:1,review:2,research:3,creative:3,plan:3},
@@ -738,6 +738,29 @@ export async function preferLearnedOrdinaryTextRoute(db,job,routes,current,dispa
  const report=await readWorkforceLearning(db,now);
  return preferReceiptLearnedRoute({report,employee:job.employee,kind:job.kind,format:'text',candidates,current,now});
 }
+// An independently admitted but never-used exact Orca route gets its first
+// opportunity only on a genuine small pinned source job, not a test request.
+// Once any authorized attempt exists, normal evidence-based ranking resumes.
+// The caller already enforced current provider/account proof, scope, holds,
+// independence and recovered-review restrictions. No extra inference occurs.
+export async function preferUnusedOrcaPublicSource(db,job,routes,now){
+ if(!n(now)||!job||job.kind!=='code_review'||!orcaPublicJob(job.id)||!Array.isArray(routes)||routes.length<2||
+  typeof job.prompt!=='string'||new TextEncoder().encode(job.prompt).length>2800||job.prompt.includes('"native_tool_call":')||
+  (!job.id.startsWith('wr-')&&(!job.prompt.includes('"repository_source_v1":true')||job.prompt.includes('"corrective_attempt":1'))))return null;
+ const candidates=ORCA_ROUTES.flatMap(route=>routes.filter(r=>r.provider===ORCA_PROVIDER&&r.route===route&&r.route===r.provider+'/'+r.actual_model&&r.workforce_only===true&&CONNECTION.test(r.connection_id||'')));
+ if(!candidates.length)return null;
+ try{
+  for(const r of candidates){
+   const prior=await db.prepare(`SELECT 1 FROM (
+    SELECT 1 FROM hud_hosted_workforce_claims WHERE provider=? AND route=? AND connection_id=? AND authorized_at>0
+    UNION ALL SELECT 1 FROM hud_hosted_retry_history WHERE provider=? AND route=? AND connection_id=? AND authorized_at>0
+    UNION ALL SELECT 1 FROM hud_hosted_workforce_rejections WHERE provider=? AND route=? AND connection_id=?
+   ) LIMIT 1`).bind(r.provider,r.route,r.connection_id,r.provider,r.route,r.connection_id,r.provider,r.route,r.connection_id).first();
+   if(!prior)return r;
+  }
+ }catch{/* Unknown history is not absence of prior use. Preserve existing ranking. */}
+ return null;
+}
 async function chooseVerifiedJobRoute(db,id,routes,now){
  const job=await db.prepare('SELECT id,employee,kind,task_id,prompt FROM hud_cloud_workforce_jobs WHERE id=?').bind(id).first();
  if(isStaticNativePythonJob(job))return preferStaticNativePythonRoute(db,job,routes,now);
@@ -755,6 +778,7 @@ async function chooseVerifiedJobRoute(db,id,routes,now){
  routes=await preferRecentlyResponsiveRoutes(db,routes,now);
  routes=await preferRecentlyRateResponsiveRoutes(db,routes,now);
  routes=await preferRecoveredSourceReviewer(db,job,routes);
+ const unusedOrca=await preferUnusedOrcaPublicSource(db,job,routes,now);if(unusedOrca)return unusedOrca;
  if(job?.kind==='code_review'&&id.startsWith('gc-patch-src-')){
   routes=await preferDirectCorrectiveAuthor(db,id,routes,now);
   routes=await preferPatchRoute(db,routes,now);

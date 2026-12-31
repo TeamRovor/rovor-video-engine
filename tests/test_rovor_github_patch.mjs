@@ -3027,3 +3027,24 @@ test('retired internal raw-network read instructions settle waiting without any 
  assert.equal(after.state,'blocked');assert.equal(after.error_code,'patch_source_scope_invalid');assert.equal(after.job_id,null);
  assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,existing);
 });
+
+
+test('standing product discovery queues the actual service catalog inline digest mismatch exactly once',async()=>{
+ const {maintainRepositoryStandingProduct,prepareWalterReview}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
+ const path='dashboard/command-center/native-v8-9/ask-context.mjs',rule="  if(reference.kind==='website'){";
+ const reply=source=>{const u=upstream(s,calls,{source,sourcePath:path});return (url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):u(url,init);};
+ assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,reply('// fixed source\n')),null);
+ assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,reply(rule+'\n'+rule+'\n')),null);
+ const created=await maintainRepositoryStandingProduct(s.env,NOW,reply('// actual saved-preview source\n'+rule+'\n'));assert.equal(created.status,202,JSON.stringify(created.body));
+ const job=db.prepare('SELECT prompt,state FROM hud_cloud_workforce_jobs WHERE id=?').get(created.body.job_id);
+ assert.equal(job.state,'queued');assert.match(job.prompt,/Show the verified saved service catalog inside Ask ROVOR/);assert.match(job.prompt,/existing byte SHA-256 validation branch/);
+ const pin=db.prepare('SELECT blob_sha,snippet FROM hud_github_patch_task_sources WHERE job_id=?').get(created.body.job_id);
+ const after="  if(reference.kind==='website'&&ordinary.key!=='service-catalog-v1-'+reference.sha.slice(0,32)+reference.sha){";
+ const proposal=JSON.stringify({version:1,base_commit:base,title:'Show verified service catalog inline',summary:'Verify exact catalog bytes while preserving ordinary website headers.',change:{path,blob_sha:pin.blob_sha,before:rule,after}});
+ assert(await prepareWalterReview(s.env,created.body.job_id,proposal,digest(proposal),NOW),'specific byte digest recovery can reach independent verification');
+ assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,reply(rule+'\n')),null);
+ assert.equal(db.prepare("SELECT count(*) n FROM hud_direct_source_requests WHERE target='repository_source_v1'").get().n,1);
+});
