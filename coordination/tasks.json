@@ -7943,6 +7943,14 @@
         "updated_at": "2026-12-31T20:52:36.648Z",
         "acceptance": "A verified exact direct HUD script proposal is compiled only, never executed, before independent review. Syntax-invalid work is recovered without Walter usage, unavailable source stays pending, other paths and legacy unchanged; STOP and immutable raw receipt preserved.",
         "next_update": "After compile-only fixture and protected live rollout"
+      },
+      "saved_commercial_label_claim": {
+        "participant": "ROVOR / Dot production followthrough 20261231",
+        "branch": "fix/rovor-saved-commercial-label-20261231",
+        "scope": "dashboard/command-center/native-v8-9/project-terminal-files.mjs exact saved commercial gallery title only and a focused separate regression",
+        "updated_at": "2026-12-31T20:59:57.387Z",
+        "acceptance": "Actual Files commercial has the same accurate label as its existing player; all other titles, private playback and download identities remain unchanged. Existing video access branch content is verified on main; no changes to its remaining work.",
+        "next_update": "After exact regression and protected live UI verification"
       }
     },
     {
