@@ -10096,7 +10096,7 @@
       "id": "rovor-model-neutral-source-review-20261230",
       "title": "Give every admitted source-review model an exact independent GitHub decision transport",
       "priority": 1,
-      "status": "active",
+      "status": "done",
       "owner": "Amar / ChatGPT provider-independent GitHub execution 20261230",
       "branch": "fix/model-neutral-source-review-20261230",
       "scopes": [
@@ -10106,10 +10106,25 @@
       "depends_on": [
         "rovor-live-source-packet-author-20261230"
       ],
-      "updated_at": "2026-12-31T02:49:01.904Z",
-      "next_update": "After actual producer-shaped review transport regression and protected VPS release.",
-      "next_action": "Recognize exact server-issued source review packets for both single textual changes and coordinated worktree edits. Replace generic deliverable draft system text with a compact independent verdict contract; preserve existing immutable user packet, provider-specific admission, metering and publishing gates.",
-      "acceptance": "Valid actual single-file and coordinated worktree source-review packets receive identical independent plain-text verdict instructions on every admitted text route; other requests retain current behavior. No author tool calls, JSON verdict coercion, new model access or scope expansion; malformed source envelopes cannot enter dedicated transport. Verify worker receipt path and protected release."
+      "updated_at": "2026-12-31T07:20:10.688Z",
+      "next_action": "Merged #1353, exact source review transport verified live. Subsequent source review changes belong to current production engineering; no individual provider attribution inferred from bot PRs.",
+      "acceptance": "Valid actual single-file and coordinated worktree source-review packets receive identical independent plain-text verdict instructions on every admitted text route; other requests retain current behavior. No author tool calls, JSON verdict coercion, new model access or scope expansion; malformed source envelopes cannot enter dedicated transport. Verify worker receipt path and protected release.",
+      "evidence": [
+        {
+          "commit": "04d29efef2086425ba4161e307a320b679217b70",
+          "platform": "Node 24 / protected PR",
+          "check": "12 focused checks and protected PR safety",
+          "result": "Passed; exact producer-shaped single and coordinated review packets, mocked positive/negative metered receipt integration. No live inference.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1353"
+        },
+        {
+          "commit": "c2c57d1c1460cdb08a9e613c2d4b5ed8b9789e4a",
+          "platform": "VPS",
+          "check": "Exact source blobs and protected live release",
+          "result": "Passed; live employee domain exact readback 2026-12-31T03:11:49Z",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52891382037"
+        }
+      ]
     },
     {
       "id": "ask-rovor-readable-web-report-previews-20261230",
@@ -10144,6 +10159,25 @@
       "next_update": "After image viewer interaction checks and protected production release.",
       "next_action": "Make local edited image previews tap to open; add fit, zoom, panning and accessible close in a viewport-safe native dialog, retaining original file links and downloads.",
       "acceptance": "User can tap an in-chat local image, zoom to inspect details, pan within the image, fit/reset, close and return to the initiating focus without disturbing chat scroll; no new data transfer, no global viewport zoom override, no retained observer after close."
+    },
+    {
+      "id": "rovor-pinned-source-admission-index-20261231",
+      "title": "Keep approved source author and reviewer admission index-bound as the autonomous GitHub ledger grows",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / ChatGPT provider-independent GitHub execution 20261230",
+      "branch": "fix/indexed-source-route-admission-20261231",
+      "scopes": [
+        "integrations/hud-cloud/public-campaign-scope.mjs",
+        "tests/test_hud_hosted_requesty.mjs"
+      ],
+      "depends_on": [
+        "rovor-model-neutral-source-review-20261230"
+      ],
+      "updated_at": "2026-12-31T07:20:10.688Z",
+      "next_update": "After SQLite exact SQL/JS parity and query-plan verification, then protected release.",
+      "next_action": "Shared Requesty/Kilo source authorization currently scans all pinned source rows for 'wr-'||job_id membership. Normalize only the candidate ID to its exact author ID, then use indexed primary-key IN; retain exact lowercase hex IDs, immutable source pin requirement and all route, cost, STOP/review/publisher checks.",
+      "acceptance": "Run actual SQLite planner against the existing job_id primary key; no source ledger scan/list subquery for reviewer admission. Match the JS ID classifier and pinned source row in qualified and unqualified contexts; reject missing or malformed IDs, never bypass existing provider gates. Focused hosted Requesty tests and protected release."
     }
   ]
 }

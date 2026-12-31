@@ -1935,6 +1935,14 @@
         "github-write",
         "local-exec"
       ]
+    },
+    "rovor-pinned-source-admission-index-20261231": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "local-exec"
+      ]
     }
   }
 }
