@@ -1073,11 +1073,56 @@ export async function queueDirectHudRepair(env,body,session,now=Date.now(),send=
 // Recover the canonical queue when an actual employee/reviewer definitively
 // failed or a receipt contains an invalid patch. Never replay an uncertain
 // call, overwrite its output, create a human decision, or merge rejected code.
+// A definitive, unusable reviewer receipt is not a failed source proposal.
+// Before consuming the author's existing correction budget, archive that
+// reviewer lease and permit exactly one separate independent review of the
+// same saved public proposal. Never recover unknown outcomes or any result
+// with actual usage. STOP, active standing approval and exact source remain.
+export async function recoverInvalidDirectSourceReview(db,j,now,alternateVerified){
+ if(!alternateVerified||!Number.isSafeInteger(now)||!DIGEST.test(j?.output_sha256||'')||j.reviewer_id!=='wr-'+j.job_id||!ID.test(j.job_id||'')||!DIGEST.test(j.request_id||''))return false;
+ const reviewer=j.reviewer_id,parent=j.job_id,hash=j.output_sha256;
+ const results=await db.batch([
+  db.prepare(`INSERT OR IGNORE INTO hud_source_review_recoveries(reviewer_id,parent_job_id,parent_output_sha256,prior_lease_digest,prior_finished_at,prior_error_code,recovered_at)
+   SELECT w.id,p.id,p.output_sha256,c.lease_digest,w.finished_at,w.error_code,?
+   FROM hud_cloud_workforce_jobs w JOIN hud_cloud_workforce_jobs p ON p.id=w.task_id AND w.revision=p.output_sha256
+   JOIN hud_hosted_workforce_claims c ON c.job_id=w.id
+   JOIN hud_hosted_workforce_usage u ON u.job_id=p.id AND u.output_sha256=p.output_sha256 AND u.actual_model=p.actual_model AND u.recorded_at=p.finished_at
+   JOIN hud_hosted_workforce_claims pc ON pc.job_id=p.id AND pc.provider=u.provider AND pc.route=u.requested_model AND pc.actual_model=u.actual_model AND pc.authorized_at BETWEEN 1 AND u.recorded_at
+   JOIN hud_direct_source_requests a ON a.id=? AND a.job_id=p.id AND a.state='queued'
+   JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at=a.series_approved_at AND z.approved_at<=? AND z.expires_at>?
+   WHERE w.id=? AND p.id=? AND p.output_sha256=? AND a.expires_at>? AND p.state='needs_review' AND p.human_review='not_recorded'
+    AND w.employee='Walter' AND w.kind='code_review' AND w.state='failed' AND w.error_code='invalid_receipt' AND w.human_review='not_recorded'
+    AND w.output IS NULL AND w.output_sha256 IS NULL AND w.actual_model IS NULL AND w.finished_at BETWEEN c.authorized_at AND ?
+    AND c.authorized_at>0 AND c.provider<>u.provider AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0 AND length(u.request_id)>0
+    AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
+    AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain'))
+    AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage WHERE job_id=w.id)
+    AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_usage WHERE job_id=w.id)
+    AND NOT EXISTS(SELECT 1 FROM hud_hosted_retry_history WHERE job_id=w.id)
+    AND NOT EXISTS(SELECT 1 FROM hud_hosted_uncertain_closures WHERE job_id=w.id)
+    AND NOT EXISTS(SELECT 1 FROM hud_github_patch_jobs WHERE job_id=p.id)
+    AND NOT EXISTS(SELECT 1 FROM hud_github_patch_applied_sources WHERE job_id=p.id)
+    AND NOT EXISTS(SELECT 1 FROM hud_github_all_superseded_sources WHERE job_id=p.id)
+    AND NOT EXISTS(SELECT 1 FROM hud_direct_source_attempt_outcomes WHERE job_id=p.id)
+    AND NOT EXISTS(SELECT 1 FROM hud_github_patch_chat_edits e WHERE e.job_id=p.id AND e.cancelled_at IS NOT NULL)`)
+   .bind(now,j.request_id,now,now,reviewer,parent,hash,now,now),
+  db.prepare(`INSERT INTO hud_hosted_retry_history
+   SELECT c.job_id,c.lease_digest,c.route,c.provider,c.connection_id,c.actual_model,c.authorized_at,c.expires_at,e.prior_finished_at,e.prior_finished_at,?
+   FROM hud_hosted_workforce_claims c JOIN hud_source_review_recoveries e ON c.job_id=e.reviewer_id AND c.lease_digest=e.prior_lease_digest
+   WHERE c.job_id=? AND e.recovered_at=? AND changes()=1`).bind(now,reviewer,now),
+  db.prepare(`DELETE FROM hud_hosted_workforce_claims WHERE job_id=? AND lease_digest=(SELECT prior_lease_digest FROM hud_source_review_recoveries WHERE reviewer_id=? AND recovered_at=?) AND changes()=1`).bind(reviewer,reviewer,now),
+  db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='queued',started_at=NULL,finished_at=NULL,error_code=NULL WHERE id=? AND state='failed' AND error_code='invalid_receipt' AND changes()=1`).bind(reviewer)
+ ]);
+ if(!results[0]?.meta?.changes)return false;
+ if(results.some(r=>r.meta?.changes!==1))throw Error('source_review_recovery_unconfirmed');
+ return true;
+}
 export async function reconcileDirectSourceAttempts(env,now){
  const db=env.DB;
  if(!ready(env)||!await gate(db))return;
  const rows=await db.prepare(`SELECT a.id AS request_id,a.job_id,j.state,j.error_code,j.output,j.output_sha256,j.source_commit,j.human_review,
   w.id AS reviewer_id,w.state AS reviewer_state,w.output AS reviewer_output,w.output_sha256 AS reviewer_hash,w.error_code AS reviewer_error,
+  (SELECT c.provider FROM hud_hosted_workforce_claims c WHERE c.job_id=w.id) AS failed_review_provider,
   u.tokens_input AS mi,u.tokens_output AS mo,v.tokens_input AS wi,v.tokens_output AS wo,u.provider AS mike_provider,v.provider AS review_provider
   FROM hud_direct_source_requests a JOIN hud_cloud_workforce_jobs j ON j.id=a.job_id
   LEFT JOIN hud_cloud_workforce_jobs w ON w.id='wr-'||j.id AND w.revision=j.output_sha256
@@ -1114,7 +1159,9 @@ export async function reconcileDirectSourceAttempts(env,now){
     const review=await prepareWalterReview(env,j.job_id,j.output,j.output_sha256,now);
     if(review){await review.run();continue;}
     reason='source_review_preflight_failed';
-   }else if(!reason&&(j.reviewer_state==='failed'||j.reviewer_state==='needs_review'&&j.reviewer_error==='walter_accepted'&&j.mike_provider&&j.mike_provider===j.review_provider&&j.wi>0&&j.wo>0))reason='review_attempt_failed';
+   }else if(!reason&&j.reviewer_state==='failed'&&j.reviewer_error==='invalid_receipt'&&
+    await recoverInvalidDirectSourceReview(db,j,now,await (await import('./hosted-workforce.mjs')).hasSourceReviewAlternate(env,now,j.mike_provider,j.failed_review_provider)))continue;
+   else if(!reason&&(j.reviewer_state==='failed'||j.reviewer_state==='needs_review'&&j.reviewer_error==='walter_accepted'&&j.mike_provider&&j.mike_provider===j.review_provider&&j.wi>0&&j.wo>0))reason='review_attempt_failed';
    else if(!reason&&j.reviewer_state==='needs_review'&&j.reviewer_error==='walter_escalated'&&j.wi>0&&j.wo>0&&
      typeof j.reviewer_output==='string'&&DIGEST.test(j.reviewer_hash||'')&&await digest(j.reviewer_output)===j.reviewer_hash&&walterVerdict(j.reviewer_output)==='walter_escalated')reason='independent_review_escalated';
   }
@@ -1558,7 +1605,12 @@ const STANDING_PRODUCT_RULES=Object.freeze([
  // Live Find File reached the verified SVG row but required another click.
  {id:'standing-product-native-artwork-one-tap-v1',path:'dashboard/command-center/native-v8-9/operator-workspace.mjs',
   find:"if(fileController===controller&&!destroyed&&current==='files')paintFiles(artifactPage(data,query,now(),view));",
-  objective:"Open actual artwork on a single Find File click. Within the guard compute model=artifactPage(data,query,now(),view); paintFiles(model); only if query starts gc-native-python- and a model.files row has exact id===query and image===true, call void openPreview(row,null). Keep guards, ordinary results and exact saved bytes."}
+  objective:"Open actual artwork on a single Find File click. Within the guard compute model=artifactPage(data,query,now(),view); paintFiles(model); only if query starts gc-native-python- and a model.files row has exact id===query and image===true, call void openPreview(row,null). Keep guards, ordinary results and exact saved bytes."},
+ // Actual live Find prism -> File -> Workforce -> Files retained the
+ // machine-generated native job ID and hid the rest of the Files library.
+ {id:'standing-product-restore-full-files-library-v1',path:'dashboard/command-center/native-v8-9/operator-workspace.mjs',
+  find:"const b=button(doc,label,()=>navigate(id),'rw-nav-button');b.dataset.nav=id;b.setAttribute('aria-label',label);",
+  objective:"Restore the full Files library when opened normally after Find content. In this sidebar button callback only, if id==='files' and fileSearch.value matches an exact gc-native-python- 32 hex ID, clear it and setFileView('ready',false) before navigate(id). Preserve other typed filters, Find deep links and all app navigation."}
 ]);
 export function standingProductFinding(rule,source){
  if(typeof source!=='string'||source.split(rule.find).length!==2)return null;

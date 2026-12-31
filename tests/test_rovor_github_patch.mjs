@@ -2939,3 +2939,47 @@ test('standing discovery targets one-tap verified artwork preview after the File
  const job=db.prepare('SELECT state,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(created.body.job_id);
  assert.equal(job.state,'queued');assert.match(job.prompt,/single Find File click/);assert.match(job.prompt,/exact id===query/);assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,response(rule+'\n')),null);
 });
+
+test('definitive invalid independent source review preserves author output and archives one exact reviewer lease',async()=>{
+ const {recoverInvalidDirectSourceReview}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const {preferRecoveredSourceReviewer}=await import('../integrations/hud-cloud/hosted-workforce.mjs');
+ const s=setup(),db=s.sqlite;enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
+ const approved=NOW-100000,expiry=NOW+86400000,parent='gc-patch-src-'+'a'.repeat(40),reviewer='wr-'+parent,request='b'.repeat(64),hash='c'.repeat(64),authorAt=NOW-20000,reviewAt=NOW-10000,finished=NOW-1000;
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,approved,expiry);
+ db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,actual_model,output,output_sha256,human_review) VALUES(?,?,'Mike','code_review','Real source','Public source',?,'v2',?,?,?,'needs_review',?,?,?,'not_recorded')").run(parent,parent,base,authorAt-1,authorAt,reviewAt-1,'openai/gpt-oss-20b','verified source output',hash);
+ db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,error_code,human_review) VALUES(?,?,'Walter','code_review','Exact review','Public source',?,?,?, ?,?,'failed','invalid_receipt','not_recorded')").run(reviewer,parent,base,hash,reviewAt-1,reviewAt,finished);
+ db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(parent,'d'.repeat(64),NOW+1000,'groq/openai/gpt-oss-20b','groq','openai/gpt-oss-20b','author',authorAt);
+ db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(reviewer,'e'.repeat(64),NOW+1000,'gemini/gemini-3.5-flash-lite','gemini','gemini-3.5-flash-lite','failed',reviewAt);
+ db.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,?)').run(parent,hash,'groq','groq/openai/gpt-oss-20b','openai/gpt-oss-20b',123,45,reviewAt-1,'real-receipt',0);
+ db.prepare("INSERT INTO hud_direct_source_requests VALUES(?,?,?,'repository_source_v1',?,?,?,'queued',?,NULL)").run(request,'f'.repeat(64),'Public source',approved,authorAt-2,expiry,parent);
+ const j={request_id:request,job_id:parent,output_sha256:hash,reviewer_id:reviewer};
+ assert.equal(await recoverInvalidDirectSourceReview(s.env.DB,j,NOW,false),false,'no confirmed alternate route');
+ db.exec('UPDATE hud_cloud_workforce_control SET enabled=0');assert.equal(await recoverInvalidDirectSourceReview(s.env.DB,j,NOW,true),false,'STOP remains authoritative');enable(s);
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='uncertain',error_code='chat_upstream_unavailable' WHERE id=?").run(reviewer);
+ assert.equal(await recoverInvalidDirectSourceReview(s.env.DB,j,NOW,true),false,'unknown review never replayed');
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed',error_code='invalid_receipt' WHERE id=?").run(reviewer);
+ assert.equal(await recoverInvalidDirectSourceReview(s.env.DB,j,NOW,true),true);
+ assert.deepEqual({...db.prepare('SELECT state,error_code,started_at,finished_at FROM hud_cloud_workforce_jobs WHERE id=?').get(reviewer)},{state:'queued',error_code:null,started_at:null,finished_at:null});
+ assert.equal(db.prepare('SELECT output_sha256 FROM hud_cloud_workforce_jobs WHERE id=?').get(parent).output_sha256,hash);
+ assert.equal(db.prepare('SELECT count(*) n FROM hud_hosted_workforce_claims WHERE job_id=?').get(reviewer).n,0);
+ assert.equal(db.prepare('SELECT prior_error_code FROM hud_source_review_recoveries WHERE reviewer_id=?').get(reviewer).prior_error_code,'invalid_receipt');
+ assert.equal(db.prepare('SELECT lease_digest FROM hud_hosted_retry_history WHERE job_id=?').get(reviewer).lease_digest,'e'.repeat(64));
+ assert.equal(db.prepare('SELECT count(*) n FROM hud_hosted_rate_limit_evidence').get().n,0,'not fabricated rate-limit evidence');
+ assert.equal(db.prepare('SELECT count(*) n FROM hud_direct_source_attempt_outcomes WHERE job_id=?').get(parent).n,0,'author budget preserved');
+ assert.equal(await recoverInvalidDirectSourceReview(s.env.DB,j,NOW+1,true),false,'one bounded reviewer recovery');
+ const g={route:'gemini/gemini-3.5-flash-lite',provider:'gemini',connection_id:'failed'},c={route:'cloudflare-ai/@cf/zai-org/glm-4.7-flash',provider:'cloudflare-ai',connection_id:'cf'};
+ assert.deepEqual(await preferRecoveredSourceReviewer(s.env.DB,{id:reviewer,task_id:parent,employee:'Walter'},[g,c]),[c]);
+ assert.deepEqual(await preferRecoveredSourceReviewer(s.env.DB,{id:reviewer,task_id:parent,employee:'Walter'},[g]),[g],'no broad provider ban');
+});
+
+test('standing product discovery restores Files after exact native search navigation',async()=>{
+ const {maintainRepositoryStandingProduct}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
+ const path='dashboard/command-center/native-v8-9/operator-workspace.mjs',rule="const b=button(doc,label,()=>navigate(id),'rw-nav-button');b.dataset.nav=id;b.setAttribute('aria-label',label);";
+ const response=source=>{const u=upstream(s,calls,{source,sourcePath:path});return (url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):u(url,init);};
+ const created=await maintainRepositoryStandingProduct(s.env,NOW,response('// verified source\n'+rule+'\n'));assert.equal(created.status,202,JSON.stringify(created.body));
+ const job=db.prepare('SELECT state,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(created.body.job_id);assert.equal(job.state,'queued');assert.match(job.prompt,/Restore the full Files library/);assert.match(job.prompt,/Preserve other typed filters/);
+ assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,response(rule+'\n')),null);
+});

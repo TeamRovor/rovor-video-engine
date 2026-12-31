@@ -2359,4 +2359,14 @@ test('real direct source correction prefers a different verified provider after 
  assert.deepEqual(await preferDirectCorrectiveAuthor(f.DB,next,[groq,sibling],NOW),[sibling]);
  assert.deepEqual(await preferDirectCorrectiveAuthor(f.DB,next,[groq],NOW),[groq]);
  assert.deepEqual(await preferDirectCorrectiveAuthor(f.DB,first,[groq,cf],NOW),[groq,cf],'not a replay or broad provider block');
+ const failed='gc-patch-src-'+'1'.repeat(40),newJob='gc-patch-src-'+'2'.repeat(40),request2='3'.repeat(64);
+ d.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,error_code,human_review) VALUES(?,?,'Mike','code_review','Failed source','Public source',?,'v2',?,?,?,'failed','chat_upstream_failed','not_recorded')").run(failed,failed,'a'.repeat(40),auth-10,auth,at);
+ d.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(failed,'4'.repeat(64),at+1,groq.route,groq.provider,groq.actual_model,groq.connection_id,auth);
+ d.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review) VALUES(?,?,'Mike','code_review','Distinct correction','Public source',?,'v2',?,'queued','not_recorded')").run(newJob,newJob,'a'.repeat(40),NOW-100);
+ d.prepare("INSERT INTO hud_direct_source_requests VALUES(?,?,?,'repository_source_v1',?,?,?,'queued',?,NULL)").run(request2,'5'.repeat(64),'Another public source',NOW-20000,NOW-15000,NOW+86400000,newJob);
+ d.prepare('INSERT INTO hud_direct_source_attempt_outcomes VALUES(?,?,?,?,?)').run(failed,request2,null,at+1,'worker_attempt_failed');
+ assert.deepEqual(await preferDirectCorrectiveAuthor(f.DB,newJob,[groq,cf],NOW),[cf],'definitive failed attempt prefers a different provider for distinct correction');
+ d.prepare("UPDATE hud_cloud_workforce_jobs SET error_code='walter_closed_unknown_result' WHERE id=?").run(failed);
+ assert.deepEqual(await preferDirectCorrectiveAuthor(f.DB,newJob,[groq,cf],NOW),[groq,cf],'no new retry permission from unknown result');
+
 });
