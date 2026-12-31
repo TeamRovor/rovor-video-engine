@@ -556,9 +556,7 @@
       && /^(?:what|which|why|how|where|give|tell|quote|repeat|explain|summarize|according)\b/i.test(text.trim()))return null;
     return groundedParser(text,previous);
   }
-  // Chat catalog accounts for STOP, owner pauses and durable 429s.
-  // Do not report "zero providers" from an idle admission snapshot when the
-  // signed-in browser has current exact registered routes.
+  // Prefer current signed-in routes to an idle admission snapshot.
   async function readGroundedWorkspace(intent,fetcher=fetch,now=null,loadTools=()=>import('/chat-private-read-tools.mjs'),recoverCatalog=null){
     try{return await (await loadTools()).readGroundedWorkspace(intent,fetcher,now,typeof PROVIDERS==='undefined'?undefined:PROVIDERS,recoverCatalog);}
     catch{return {text:'Private workspace read unverified. No model call.',links:[],unavailable:true};}
@@ -693,9 +691,7 @@
         :hosted?'Automatic · '+({code:'coding',reason:'reasoning & analysis',creative:'writing & design',speed:'quick task',general:'general assistance'}[category])+' · checked on Send':'Task-aware route hint · '+category+' · unbenchmarked; no quota guarantee'};
   }
   window.ROVOR_ROUTE_PLANNER={plan:planRoutes};
-  // Keep only local receipts, not prompt text
-  // or provider secrets. These observations measure chat reliability, not
-  // intelligence, quality, provider quota or isolated inference latency.
+  // Local receipt reliability only; no prompt text or credentials.
   const STATS_KEY='rovor_chat_route_receipts_v1',STATS_MAX_AGE=7*86400000;
   const routeStats=Object.create(null);
   try{
@@ -1054,8 +1050,7 @@
 @media(max-width:760px){#rvc .rvc-connection-bar .rvc-refresh{margin-right:10px;font-size:12px;min-width:72px}}
 `}));
 
-    // Separate Mac telemetry from model availability. Historical provider
-    // connections are not proof of running inference or fresh quotas.
+    // Historical Mac connections do not prove live routes or quotas.
     const providerDetails=el('details',{className:'rvc-provider-inspect'});
     const providerSummary=el('summary',{textContent:'OMNIROUTE PROVIDERS · CHECKING TELEMETRY'});
     const providerList=el('div',{className:'rvc-provider-list'});
@@ -2876,8 +2871,7 @@
       if(intent.action==='trim'&&!HTMLMediaElement.prototype.captureStream&&!HTMLMediaElement.prototype.mozCaptureStream)try{
         const Audio=window.AudioContext||window.webkitAudioContext;audioContext=new Audio();void audioContext.resume().catch(()=>{});
       }catch{}
-      // A local video edit is really running on this device, so this action
-      // stops that recording, not polling or a remote model request.
+      // Cancel recording on this device, not a remote request.
       if(intent.kind==='video'){stop.textContent='Cancel edit';responsePhase('running');}
       const tool=await import('/studio-image.mjs').catch(()=>null);
       try{
