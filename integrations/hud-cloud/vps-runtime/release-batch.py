@@ -1,11 +1,6 @@
 #!/usr/bin/python3
-"""Batch protected VPS HUD deploys. Skip a SHA that is no longer main tip,
-and wait out a minimum interval after the last successful activation."""
-MIN_INTERVAL=900
+"""Skip a stale GitHub release; the VPS alone enforces activation spacing."""
+MIN_INTERVAL=900  # Included in the runner's readback deadline, not a runner-side wait.
 
-def decide(sha, tip, last_success, now, event, min_interval=MIN_INTERVAL):
-    if sha!=tip: return 'skip', 0
-    if event=='workflow_dispatch' or not last_success: return 'deploy', 0
-    wait=int(min_interval-(now-last_success))
-    if wait>0: return 'wait', wait
-    return 'deploy', 0
+def decide(sha, tip):
+    return 'deploy' if sha==tip else 'skip'
