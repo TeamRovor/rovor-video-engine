@@ -10252,7 +10252,7 @@
       "id": "rovor-vps-independent-discovery-workforce-20261231",
       "title": "Keep workforce maintenance and receipts progressing when native GitHub discovery stalls",
       "priority": 1,
-      "status": "active",
+      "status": "done",
       "owner": "Amar / ChatGPT provider-independent GitHub execution 20261230",
       "branch": "fix/vps-independent-discovery-workforce-20261231",
       "scopes": [
@@ -10260,10 +10260,26 @@
         "tests/test_hud_cloud_scheduled_lanes.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2026-12-31T07:33:55.171Z",
-      "next_update": "2026-12-31T08:00:00Z",
-      "next_action": "Separate the VPS discovery lease from the workforce tick and receipt lease without adding timers or changing STOP, admission or stateless edge behavior. Checked old draft #562: only different test assertion modified, no active shared claim; do not touch draft or its assertion.",
-      "acceptance": "A held GitHub discovery cannot delay an independent scheduled workforce tick or receipt; held workforce and receipt cannot delay discovery. No overlapping same-lane effects, new clocks, or dropped failed receipts. Preserve stateless discovery-first sequence and existing protection."
+      "updated_at": "2026-12-31T07:44:05.712Z",
+      "next_update": "Next authenticated production workforce observation",
+      "next_action": "Exact VPS release deployed. Observe continuing actual production provider/job/receipt evidence; direct production status is unavailable, so continuous uptime and all-model writes remain unverified. Continue independent real queue and source execution improvements, preserve one clock, free-only and STOP.",
+      "acceptance": "A held GitHub discovery cannot delay an independent scheduled workforce tick or receipt; held workforce and receipt cannot delay discovery. No overlapping same-lane effects, new clocks, or dropped failed receipts. Preserve stateless discovery-first sequence and existing protection.",
+      "evidence": [
+        {
+          "commit": "f08bd9a35aefe02fb513d9897bb8af60d8f4e17c",
+          "platform": "Node 24 Linux and GitHub protected pull request",
+          "check": "12 focused scheduler/receipt lane regressions passed; full worker dynamic import unavailable locally due partial connector workspace, full protected safety and telemetry checks passed.",
+          "result": "Passed. Held discovery, held workforce and held receipt proceed independently with single-flight effects; stateless order, no duplicate inference, single timer and shutdown preserved.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1387"
+        },
+        {
+          "commit": "440353a7e00a0ada6956701c077434920fd66109",
+          "platform": "Protected VPS release",
+          "check": "Exact reviewed source/test blobs verified on merged and current main; main safety and telemetry checks, actual trusted VPS release readback",
+          "result": "Passed. Exact protected release verified on live employee domain 2026-12-31T07:43:22Z. No new inference for verification; live uninterrupted workforce activity remains unverified.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52925030733"
+        }
+      ]
     }
   ]
 }
