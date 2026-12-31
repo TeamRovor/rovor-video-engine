@@ -1,7 +1,7 @@
 import {WALTER_REVIEW_PREFIX} from '../integrations/hud-cloud/supervisor-policy.mjs';
 import './test_hud_hosted_requesty.mjs';
 import './test_hud_native_code_tools.mjs';
-import {preferPatchRoute,chooseHostedTaskRoute,verifiedReviewRouteEvidence,hostedProviderDispatches,preferVerifiedReviewYield,preferRecentlyResponsiveRoutes,preferRecentlyRateResponsiveRoutes,preferDirectCorrectiveAuthor} from '../integrations/hud-cloud/hosted-workforce.mjs';
+import {preferPatchRoute,chooseHostedTaskRoute,verifiedReviewRouteEvidence,hostedProviderDispatches,preferVerifiedReviewYield,preferRecentlyResponsiveRoutes,preferRecentlyRateResponsiveRoutes,preferRecentlyDefinitiveResponsiveRoutes,preferDirectCorrectiveAuthor} from '../integrations/hud-cloud/hosted-workforce.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
@@ -2390,4 +2390,28 @@ test('repeated exact upstream rate refusals across native and source jobs stop w
  assert.deepEqual(await preferRecentlyRateResponsiveRoutes(f.DB,[route,alt],NOW),[alt],'other account success does not clear refusal history');
  d.prepare('UPDATE hud_hosted_workforce_claims SET connection_id=? WHERE job_id=?').run(route.connection_id,success);
  assert.deepEqual(await preferRecentlyRateResponsiveRoutes(f.DB,[route,alt],NOW),[route,alt],'newer matching positive receipt restores preference');
+});
+
+
+test('repeated exact definitive upstream failures prefer productive alternatives for a bounded time without removing admission',async()=>{
+ const f=setup(),d=f.sqlite,route={provider:'orcafree',route:'orcafree/z-ai/glm-5.3-flash-free',actual_model:'z-ai/glm-5.3-flash-free',connection_id:'orca-1'},alt={provider:'groq',route:'groq/openai/gpt-oss-120b',actual_model:'openai/gpt-oss-120b',connection_id:'groq-1'},other={...route,connection_id:'orca-2'},sibling={...route,route:'orcafree/deepseek/deepseek-v4.1-flash-1214-free',actual_model:'deepseek/deepseek-v4.1-flash-1214-free'};
+ const at=NOW-120000;
+ function failed(id,stamp,error='chat_upstream_failed',account=route.connection_id){
+  d.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,error_code,human_review) VALUES(?,?,'Walter','code_review','Actual source decision','Public source',?,'v2',?,?,?,'failed',?,'not_recorded')").run(id,id,'a'.repeat(40),stamp-2000,stamp-1000,stamp,error);
+  d.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(id,createHash('sha256').update(id).digest('hex'),stamp+60000,route.route,route.provider,route.actual_model,account,stamp-1000);
+ }
+ const a='wr-gc-patch-src-'+'a'.repeat(40),b='wr-gc-patch-src-'+'b'.repeat(40),unrelated='wr-gc-patch-src-'+'c'.repeat(40);
+ failed(a,at);failed(unrelated,at+500,'chat_upstream_failed',other.connection_id);
+ assert.deepEqual(await preferRecentlyDefinitiveResponsiveRoutes(f.DB,[route,alt,other],NOW),[route,alt,other],'one per exact account not repeated failure');
+ failed(b,at+1000);
+ assert.deepEqual(await preferRecentlyDefinitiveResponsiveRoutes(f.DB,[route,alt,other,sibling],NOW),[alt,other,sibling],'avoid only repeated exact unproductive route');
+ assert.deepEqual(await preferRecentlyDefinitiveResponsiveRoutes(f.DB,[route],NOW),[route],'never block last admitted route');
+ assert.deepEqual(await preferRecentlyDefinitiveResponsiveRoutes(f.DB,[route,alt],at+1000+3600001),[route,alt],'preference expires after one hour');
+ const success='wr-gc-patch-src-'+'d'.repeat(40),stamp=NOW-5,sha='e'.repeat(64);failed(success,stamp);
+ d.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',error_code=NULL,actual_model=?,output='ACCEPT\nVerified independent result.',output_sha256=? WHERE id=?").run(route.actual_model,sha,success);
+ d.prepare('UPDATE hud_hosted_workforce_claims SET connection_id=? WHERE job_id=?').run(other.connection_id,success);
+ d.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,?)').run(success,sha,route.provider,route.route,route.actual_model,10,20,stamp,'actual-success',0);
+ assert.deepEqual(await preferRecentlyDefinitiveResponsiveRoutes(f.DB,[route,alt],NOW),[alt],'other-account success does not clear repeated failure');
+ d.prepare('UPDATE hud_hosted_workforce_claims SET connection_id=? WHERE job_id=?').run(route.connection_id,success);
+ assert.deepEqual(await preferRecentlyDefinitiveResponsiveRoutes(f.DB,[route,alt],NOW),[route,alt],'actual newer matching positive receipt restores preference');
 });
