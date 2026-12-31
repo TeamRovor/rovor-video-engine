@@ -1125,6 +1125,10 @@ test('natural source repair and local follow-up recognize complaints but not ord
  const start=src.indexOf('  function naturalSourceIntent('),end=src.indexOf('  function naturalWorkIntent(',start);
  const c={TextEncoder};vm.runInNewContext(src.slice(start,end)+'\nthis.repair=naturalSourceIntent;',c);
  assert.equal(c.repair('Fix the iPhone keyboard covering the composer')[0],'work-source');
+ const exactPython="Fix repository file tools/video_version_delta_qa.py:96-99: Improve video QA PCM analysis speed. Preserve sample count; no new imports, I/O or changes to hashes.";
+ assert.equal(c.repair(exactPython)[2],exactPython);
+ assert.equal(c.repair('Do not '+exactPython),null);
+ assert.equal(c.repair('Explain this example: '+exactPython),null);
  assert.equal(c.repair('The chat keyboard is broken')[0],'work-source');
  assert.equal(c.repair('fix it','The chat keyboard is broken')[2],'The chat keyboard is broken');
  assert.equal(c.repair('Fix it then','It just said please use the HUD edit selector')[0],'work-source');

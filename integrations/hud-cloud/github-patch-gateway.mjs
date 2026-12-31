@@ -968,7 +968,7 @@ async function canAuthorSource(db,path,parallel){
 }
 async function exactAutomaticStandingRule(row,target){
  if(target?.id!=='repository_source_v1')return false;
- for(const rule of STANDING_PRODUCT_RULES)if(rule.path===target.path&&row.session_sha256===await digest(rule.id)&&row.request_text==='Fix repository file '+rule.path+':'+target.start_line+': '+rule.objective)return true;
+ for(const rule of STANDING_PRODUCT_RULES)if(rule.path===target.path&&row.session_sha256===await digest(rule.id)&&row.request_text===standingProductRequest(rule,target.start_line,target.end_line))return true;
  return false;
 }
 async function processDirectHudRequest(env,row,series,now,send,standingSnapshot=null){
@@ -989,7 +989,8 @@ async function processDirectHudRequest(env,row,series,now,send,standingSnapshot=
   // Never spend inference on a different line after a concurrent merge.
   if(target.id==='repository_source_v1'){
    for(const rule of STANDING_PRODUCT_RULES)if(row.session_sha256===await digest(rule.id)){
-    if(scope.path!==rule.path||scope.snippet.split(rule.find).length!==2)return result(409,{error:'patch_source_scope_invalid'});
+    const found=standingProductRange(rule,scope.snippet);
+    if(scope.path!==rule.path||!found||found.start!==1||found.end!==scope.snippet.split('\n').length)return result(409,{error:'patch_source_scope_invalid'});
    }
   }
   const {path,base_commit,blob_sha,start_line,end_line,snippet_sha256}=scope;
@@ -1752,6 +1753,19 @@ async function observeNativeRelease(db,now,result){
 // defect gets its own durable request and the existing independent publisher.
 const RETIRED_PRIVATE_READ_RULES=Object.freeze(['standing-product-files-transient-read-v1','standing-product-find-transient-read-v1']);
 const STANDING_PRODUCT_RULES=Object.freeze([
+ // Real public-source evidence: sample-by-sample slicing and conversion
+ // doubled the time of the exact same signed PCM peak/sum-of-squares check.
+ {id:'standing-product-video-pcm-qa-efficiency-v1',path:'tools/video_version_delta_qa.py',
+  find:'for i in range(0, len(pcm), 2):',endFind:'sum_sq += sample * sample',
+  objective:"Improve video QA PCM analysis speed. Use memoryview(pcm).cast('h') only when memoryview(bytes([1,0])).cast('h')[0]==1; otherwise iterate the original little-endian int.from_bytes generator. Preserve peak and sum_sq exactly; no new imports, I/O or changes to hashes, sample count or output."},
+ // A valid saved app list is cleared before fetching the next verified index.
+ {id:'standing-product-saved-app-refresh-resilience-v1',path:'dashboard/command-center/native-v8-9/native-app-preview.mjs',
+  find:'let generation=0;',endFind:"notice.textContent=refs.length?refs.length+' saved private app designs",
+  objective:"Retain verified app cards and the open preview while index refresh is pending or fails. Add visibleGeneration=-1; current accepts generation or visibleGeneration with existing guards. Remove both clearing calls at load start; clear only after validation and g===generation, set visibleGeneration=g then. Preserve stale guards."},
+ // The ordinary Files view still clears verified results before a same-filter read.
+ {id:'standing-product-files-same-filter-refresh-v1',path:'dashboard/command-center/native-v8-9/operator-workspace.mjs',
+  find:'async function loadFiles(){',endFind:"}catch{if(fileController===controller&&!destroyed&&current==='files')paintFiles(null);}",
+  objective:"Keep previously verified Files rows during same query/view/page refresh and on failure. Store a last successful key from params.toString(); clear only if key differs or no verified filePage. Preserve invalid-response checks, controller stale guards and search/page separation; show concise unavailable status if old rows retained."},
  // Reproduced: the actual status guard misses common questions that then
  // match delegatedAutonomyIntent and incorrectly start workforce work.
  {id:'standing-product-read-only-status-followups-v1',path:"dashboard/command-center/native-v8-9/hud-chat.js",
@@ -1921,6 +1935,21 @@ export function standingProductFinding(rule,source){
  const lines=source.split('\n'),matches=lines.flatMap((line,i)=>line.includes(rule.find)?[i+1]:[]);
  return matches.length===1&&validRange(matches[0],matches[0])&&safeText(lines[matches[0]-1],2000)?matches[0]:null;
 }
+// Some genuine improvements require a small atomic multi-line replacement.
+// Both fixed public anchors must be unique, ordered and wholly within the
+// same existing byte and line limits; no additional source authority.
+export function standingProductRange(rule,source){
+ const start=standingProductFinding(rule,source);
+ if(start===null)return null;
+ if(!rule.endFind)return {start,end:start};
+ const end=standingProductFinding({find:rule.endFind},source);
+ if(end===null||end<=start||!validRange(start,end))return null;
+ const snippet=source.split('\n').slice(start-1,end).join('\n');
+ return safeText(snippet,1800)&&!looksSensitive(snippet)?{start,end}:null;
+}
+function standingProductRequest(rule,start,end){
+ return 'Fix repository file '+rule.path+':'+start+(start===end?'':'-'+end)+': '+rule.objective;
+}
 // A process-local, fixed-code observation describes the actual last scan,
 // not a guessed completion. The VPS owns one process; a restart honestly
 // returns null until the next scheduler scan. No prompts or GitHub errors.
@@ -1951,9 +1980,9 @@ export async function maintainRepositoryStandingProduct(env,now=Date.now(),send=
    if(!snapshot)try{snapshot=await readSourceSnapshot(env,now,send);}catch(e){observe(SNAPSHOT_STAGES.has(e?.message)?e.message:'github_snapshot_unavailable');return null;}
    const source=await readScopedSource(env,rule.path,1,1,now,send,{includeContent:true,snapshot}).catch(()=>null);
    if(!source){unread=true;continue;}
-   const line=standingProductFinding(rule,source.content);
-   if(line===null)continue;
-   const outcome=await queueDirectHudRepair(env,{confirm:'assign_public_hud_source_v1',text:'Fix repository file '+rule.path+':'+line+': '+rule.objective},session,now,send,snapshot);
+   const range=standingProductRange(rule,source.content);
+   if(!range)continue;
+   const outcome=await queueDirectHudRepair(env,{confirm:'assign_public_hud_source_v1',text:standingProductRequest(rule,range.start,range.end)},session,now,send,snapshot);
    if(outcome.status!==202&&outcome.body?.error==='source_retry_budget_exhausted')continue;
    observe(outcome.status===202?(outcome.body?.job_id?'assignment_queued':outcome.body?.state==='blocked'?'request_blocked':'request_waiting'):'request_not_admitted');
    return outcome;
