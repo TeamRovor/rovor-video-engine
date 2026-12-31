@@ -104,6 +104,8 @@ test('VPS keeps the single existing timer and drains all outstanding wakes on sh
  assert.match(entry,/startup=setTimeout\(cron,STARTUP_MAINTENANCE_DELAY_MS\)/);
  assert.doesNotMatch(entry,/setInterval\(cron,300000\);cron\(\)/);
  assert.match(entry,/hud_slow_request/);
+ assert.match(entry,/if\(port===18331\)server\.keepAliveTimeout=125000;/);
+ assert.doesNotMatch(entry,/server\.(?:headersTimeout|requestTimeout)\s*=/);
  assert.match(entry,/clearInterval\(timer\)[\s\S]*clearTimeout\(startup\)[\s\S]*Promise\.allSettled\(\[\.\.\.outstanding\]\)[\s\S]*await rt\.close\(\)/);
  assert.match(entry,/setTimeout\(resolve,8000\)/);
 });
