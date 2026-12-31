@@ -1590,6 +1590,12 @@ async function observeNativeRelease(db,now,result){
 // defect gets its own durable request and the existing independent publisher.
 const RETIRED_PRIVATE_READ_RULES=Object.freeze(['standing-product-files-transient-read-v1','standing-product-find-transient-read-v1']);
 const STANDING_PRODUCT_RULES=Object.freeze([
+ // Reproduced with the actual localMediaIntent: "Keep the first 5 seconds"
+ // and "Trim to 5 seconds" return unsupported, although the existing
+ // timestamp trim works. A real owner video edit must not go to inference.
+ {id:'standing-product-natural-first-video-trim-v1',path:'dashboard/command-center/native-v8-9/ask-context.mjs',
+  find:"if(trim)return {kind:'video',action:'trim',start:Number(trim[1]),end:Number(trim[2])};",
+  objective:"Support exact private video requests 'keep the first 5 seconds' and 'trim to 5 seconds'. Replace the existing if(trim) return with a text.match anchored first-duration regex and if(trim||keep) return the same fields, start=trim?Number(trim[1]):0, end=trim?Number(trim[2]):Number(keep[1]). Preserve from/to, frame and unsupported removal."},
  {id:'standing-public-repository-video-library-v1',path:'dashboard/command-center/native-v8-9/project-terminal-files.mjs',
   find:'.rv-library-compact .rv-video-actions .rw-video-play{display:none}',
   objective:'Make the saved video Play button visible in compact Files mode. Change only .rv-library-compact .rv-video-actions .rw-video-play{display:none} to display:inline-flex. Preserve the existing playback controls and downloadable original.'},
