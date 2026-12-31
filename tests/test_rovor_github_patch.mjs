@@ -3425,6 +3425,14 @@ test('the actual failed Instagram artwork proposal is rejected before another fr
  assert.equal(directPresentationReleaseChange({...proposal,after:after.replace('exact logo reference','logo')},packet),false);
 });
 
+test('the actual rejected status regex is blocked before another free-model review',async()=>{
+ const {directPresentationReleaseChange}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const path='dashboard/command-center/native-v8-9/hud-chat.js',before="      if(/^\\s*(?:are you (?:still |actually |currently )?working|what are you working on|is the workforce working)[.!? ]*$/i.test(text))return ['grounded-read','Read workspace',{kind:'workforce',employee:null}];",bad="      if(/^\\\\s*(?:are you (?:still |actually |currently )?working|what are you working on|what are the employees doing|are you busy|are you actually working right now|are you actually working now|is [^\\\\s]+ working)[.!? ]*$/i.test(text))return ['grounded-read','Read workspace',{kind:'workforce',employee:null}];",correct="      if(/^\\s*(?:are you (?:still |actually |currently )?working|what are you working on|are you busy|is the workforce working)[.!? ]*$/i.test(text))return ['grounded-read','Read workspace',{kind:'workforce',employee:null}];";
+ const packet={repository_source_v1:true,path,blob_sha:blob,source_excerpt:before,objective:'Fix repository file '+path+':2285: Keep ordinary workforce status questions read-only.'};
+ assert.equal(directPresentationReleaseChange({path,blob_sha:blob,before,after:bad},packet),false);
+ assert.equal(directPresentationReleaseChange({path,blob_sha:blob,before,after:correct},packet),true);
+});
+
 async function sourceLessonFixture(srcPath,before){
  const api=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  const s=setup(),db=s.sqlite;enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';

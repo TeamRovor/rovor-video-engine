@@ -11,6 +11,21 @@ import {groundedIntent,naturalUsageRefresh} from '../dashboard/command-center/na
 
 const src=readFileSync(new URL('../dashboard/command-center/native-v8-9/hud-chat.js',import.meta.url),'utf8');
 
+test('actual chat intent reads ordinary workforce questions before delegation and retains employee identity',async()=>{
+ const {workforceStatusQuestion,delegatedAutonomyIntent}=await import('../dashboard/command-center/native-v8-9/ask-context.mjs');
+ const start=src.indexOf('    function resolvedIntent(text)'),end=src.indexOf('    let planFrame=',start);
+ assert(start>=0&&end>start);
+ const context={reviewHost:true,workspaceHost:true,history:[],naturalArtworkIntent:()=>null,window:{ROVOR_OPERATOR_WORKSPACE:{}},groundedIntent,localIntent:()=>null,projectContext:{workforceStatusQuestion,delegationIntent:delegatedAutonomyIntent,memoryIntent:()=>null,followupIntent:()=>null,executionIntent:()=>null}};
+ const decide=vm.runInNewContext(src.slice(start,end)+'\nresolvedIntent',context);
+ for(const query of ['Are you working?','Are you actually working right now?','Are you busy?','What are the employees doing?','Are my employees actually working?','Is the workforce busy?','Are they doing anything right now?','What are you working on?']){
+  const actual=decide(query);assert.equal(actual[0],'grounded-read',query);assert.equal(actual[2].kind,'workforce',query);
+ }
+ const walter=decide('Is Walter working?');assert.equal(walter[0],'grounded-read');assert.equal(walter[2].employee,'Walter');
+ for(const q of ['Get to work','Assign every employee a job','Make yourself useful'])assert.equal(decide(q)[0],'work-evolve',q);
+ for(const q of ['Are you working on a new illustration for my client?','Write a dialogue where someone asks are you working?','Stop work','Do not assign jobs'])assert.equal(decide(q),null,q);
+});
+
+
 test('unchanged exact public GitHub head reuses the validated coordination pair; symbolic or changed heads do not',async()=>{
  const html=readFileSync(new URL('../dashboard/command-center/native-v8-9/index.html',import.meta.url),'utf8');
  const start=html.indexOf('let pinnedCoordination=null;'),end=html.indexOf('async function refresh(){if(state.busy||document.hidden)',start);
