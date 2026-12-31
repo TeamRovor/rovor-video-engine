@@ -89,7 +89,16 @@ def decoded_audio_hash(path:Path) -> dict:
     pcm=_execute(["ffmpeg","-nostdin","-v","error","-i",str(path),
                   "-map","0:a:0","-ac","1","-ar","16000",
                   "-f","s16le","pipe:1"],limit=100_000_000)
-    return {"pcm_sha256":hashlib.sha256(pcm).hexdigest(),"pcm_sample_count":len(pcm)//2}
+    if not pcm or len(pcm) % 2:
+        raise ValueError("invalid decoded PCM samples")
+    sample_count = len(pcm) // 2
+    peak = sum_sq = 0
+    for i in range(0, len(pcm), 2):
+        sample = int.from_bytes(pcm[i:i+2], byteorder='little', signed=True)
+        peak = max(peak, abs(sample))
+        sum_sq += sample * sample
+    return {"pcm_sha256":hashlib.sha256(pcm).hexdigest(),"pcm_sample_count":sample_count,
+            "pcm_peak_abs":peak,"pcm_rms":(sum_sq / sample_count) ** 0.5}
 
 
 def run(before:Path, after:Path, *, threshold=0.1, audio=True) -> dict:
