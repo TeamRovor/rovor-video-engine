@@ -2442,6 +2442,10 @@ test('repeated exact definitive upstream failures prefer productive alternatives
  assert.deepEqual(await preferRecentlyDefinitiveResponsiveRoutes(f.DB,[route,alt,other,sibling],NOW),[alt,other,sibling],'avoid only repeated exact unproductive route');
  assert.deepEqual(await preferRecentlyDefinitiveResponsiveRoutes(f.DB,[route],NOW),[route],'never block last admitted route');
  assert.deepEqual(await preferRecentlyDefinitiveResponsiveRoutes(f.DB,[route,alt],at+1000+3600001),[route,alt],'preference expires after one hour');
+ failed('wr-gc-patch-src-'+'f'.repeat(40),at+2000);
+ assert.deepEqual(await preferRecentlyDefinitiveResponsiveRoutes(f.DB,[route,alt,other,sibling],at+2000+3600001),[alt,other,sibling],'three unresolved exact failures defer the route for the rolling day');
+ assert.deepEqual(await preferRecentlyDefinitiveResponsiveRoutes(f.DB,[route],at+2000+3600001),[route],'still retain the only eligible route');
+ assert.deepEqual(await preferRecentlyDefinitiveResponsiveRoutes(f.DB,[route,alt],at+2000+86400001),[route,alt],'older failures expire without a permanent exclusion');
  const success='wr-gc-patch-src-'+'d'.repeat(40),stamp=NOW-5,sha='e'.repeat(64);failed(success,stamp);
  d.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',error_code=NULL,actual_model=?,output='ACCEPT\nVerified independent result.',output_sha256=? WHERE id=?").run(route.actual_model,sha,success);
  d.prepare('UPDATE hud_hosted_workforce_claims SET connection_id=? WHERE job_id=?').run(other.connection_id,success);
