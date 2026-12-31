@@ -206,6 +206,14 @@ test('same singleton performs one already authorized native Python execution sta
  assert.equal(verified.python_files,1);assert.equal(verified.employee_files,0);assert(!zip.includes(Buffer.from(code)));
  const list=await listArtifacts(s.env.DB,new URLSearchParams(),NOW+9);assert.equal(list.status,200);assert.equal(list.body.items[0].artifact_type,'csv');assert.equal(list.body.items[0].title,'Create a public ROVOR two-day content calendar');
  assert.equal(artifactPage(list.body,'',NOW+9).files[0].href,r.body.artifact_url);
+ const originalTask=s.db.prepare('SELECT task_id FROM hud_cloud_workforce_jobs WHERE id=?').get(q.body.job_id).task_id;
+ s.db.prepare('UPDATE hud_cloud_workforce_jobs SET task_id=? WHERE id=?').run('service-catalog-campaign-renovation__specialty__quality-v1',q.body.job_id);
+ const readyArchived=await listArtifacts(s.env.DB,new URLSearchParams({view:'ready'}),NOW+9);
+ const allArchived=await listArtifacts(s.env.DB,new URLSearchParams({view:'all'}),NOW+9);
+ assert.equal(readyArchived.status,200);assert(!readyArchived.body.items.some(x=>x.id===q.body.job_id));
+ assert.equal(allArchived.status,200);assert(allArchived.body.items.some(x=>x.id===q.body.job_id));
+ const archivedOriginal=await nativePythonFile(s.env.DB,q.body.task_id,H(files));assert.deepEqual(Buffer.from(await archivedOriginal.arrayBuffer()),files);
+ s.db.prepare('UPDATE hud_cloud_workforce_jobs SET task_id=? WHERE id=?').run(originalTask,q.body.job_id);
  const afterSearch=await findWorkspace(s.env.DB,searchQuery,NOW+9);assert.equal(afterSearch.status,200);
  const hit=afterSearch.body.jobs.items.find(j=>j.id===q.body.job_id);
  assert.equal(hit.file_sha,H(files));assert.equal(hit.file_bytes,files.length);

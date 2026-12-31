@@ -79,10 +79,15 @@ const serverPatchPrefix='Propose ONE minimal text replacement for the approved o
  // It is never an authorized replacement or a new tool capability.
 export const GROUNDED_WORK_READ_CONTEXT='export function groundedWork(data,intent,now,view=false){\n    const a=data?.admission;';
 export const GROUNDED_WORK_PATH='dashboard/command-center/native-v8-9/chat-private-read-tools.mjs';
+export const ARTIFACT_LIBRARY_PATH='integrations/hud-cloud/artifact-library.mjs';
+export const ARTIFACT_LIBRARY_VIEW_CONTEXT="export async function listArtifacts(db,params,now=Date.now()){\n const keys=[...params.keys()],query=params.get('q')||'',at=params.get('before_at'),id=params.get('before_id'),view=params.get('view');";
+export const ARTIFACT_LIBRARY_SQL_CONTEXT='  const rows=(await db.prepare(`WITH originals AS (';
+export const ARTIFACT_LIBRARY_READ_CONTEXT=ARTIFACT_LIBRARY_VIEW_CONTEXT+'\n[Separate exact SQL template opening in the same function]\n'+ARTIFACT_LIBRARY_SQL_CONTEXT;
+export const validSourceReadContext=(path,context)=>path===GROUNDED_WORK_PATH&&context===GROUNDED_WORK_READ_CONTEXT||path===ARTIFACT_LIBRARY_PATH&&context===ARTIFACT_LIBRARY_READ_CONTEXT;
 const singlePacketKeys=new Set(['path','base_commit','blob_sha','source_excerpt','objective','snippet_sha256','author','repository_source_v1','autonomous_native','autonomous_functional','functional_corrective','expected_exact_after','corrective_attempt','read_only_context']);
 async function singlePublicPatchContract(job,p){
  if(!Object.keys(p).every(k=>singlePacketKeys.has(k))||!boundedSource(p,p.source_excerpt))return null;
- if(Object.hasOwn(p,'read_only_context')&&(p.repository_source_v1!==true||p.path!==GROUNDED_WORK_PATH||p.read_only_context!==GROUNDED_WORK_READ_CONTEXT))return null;
+ if(Object.hasOwn(p,'read_only_context')&&(p.repository_source_v1!==true||!validSourceReadContext(p.path,p.read_only_context)))return null;
  const producerPacket=job.prompt.startsWith(serverPatchPrefix)&&job.prompt.endsWith('\n'+JSON.stringify(p));
  if(Object.hasOwn(p,'snippet_sha256')?!await exactSource(p,p.source_excerpt):!producerPacket)return null;
  if(p.corrective_attempt!==undefined&&p.corrective_attempt!==1)return null;
@@ -156,7 +161,7 @@ function sourceReviewContract(job){
   if(keys(p,'after,before,objective'))return [sourceReviewPrefix('public repository source'),singleReviewPrefix('public repository source',true)].includes(prefix);
   if(!reviewText(p.source,2000)||p.source.split(p.before).length!==2)return false;
   const contextual=Object.hasOwn(p,'read_only_context');
-  if(contextual&&(!projectedReviewPrefixes.includes(prefix)||p.read_only_context!==GROUNDED_WORK_READ_CONTEXT||!p.objective.startsWith('Fix repository file '+GROUNDED_WORK_PATH+':')))return false;
+  if(contextual&&(!projectedReviewPrefixes.includes(prefix)||![GROUNDED_WORK_PATH,ARTIFACT_LIBRARY_PATH].some(path=>validSourceReadContext(path,p.read_only_context)&&p.objective.startsWith('Fix repository file '+path+':'))))return false;
   if(keys(p,contextual?'after,before,objective,read_only_context,source':'after,before,objective,source'))return true;
   return projectedReviewPrefixes.includes(prefix)&&keys(p,contextual?'after,before,objective,projected_source,read_only_context,source':'after,before,objective,projected_source,source')&&reviewText(p.projected_source,4000)&&p.projected_source===p.source.replace(p.before,()=>p.after);
  }
