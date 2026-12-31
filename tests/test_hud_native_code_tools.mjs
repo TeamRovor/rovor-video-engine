@@ -93,6 +93,7 @@ test('actual source reviewer envelopes receive the same independent verdict cont
   const expected=await employeeNativeRequest(j,route);
   assert.match(expected.request.messages[0].content,/independent ROVOR Digital source-change reviewer/);
   assert.match(expected.request.messages[0].content,/assess coordinated edits together/);
+  assert.match(expected.request.messages[0].content,/Only before is replaced; do not infer that untouched neighboring code was removed/);assert.match(expected.request.messages[0].content,/newly introduced identifier is declared or supported by source/);
   assert.match(expected.request.messages[0].content,/STOP, free-only, review and deployment gates/);
   assert.match(expected.request.messages[0].content,/two plain-text lines: ACCEPT or ESCALATE/);
   assert.match(expected.request.messages[0].content,/ACCEPT: <reason> or ESCALATE: <reason>; the colon is mandatory/);

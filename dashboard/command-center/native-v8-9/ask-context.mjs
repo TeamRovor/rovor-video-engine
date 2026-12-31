@@ -232,7 +232,8 @@ export function localMediaIntent(value,kind){
  if(kind==='video'){
   const sec='(\\d{1,4}(?:\\.\\d{1,3})?)';
   const trim=new RegExp('\\b(?:trim|cut)\\b.*?\\bfrom\\s+'+sec+'\\s*(?:s|sec(?:onds?)?)?\\s+to\\s+'+sec+'\\s*(?:s|sec(?:onds?)?)?\\b').exec(text);
-  if(trim)return {kind:'video',action:'trim',start:Number(trim[1]),end:Number(trim[2])};
+  const keep=text.match(/^(?:please\s+)?(?:keep\s+(?:the\s+)?first|trim\s+to(?:\s+the\s+first)?)\s+(\d{1,4}(?:\.\d{1,3})?)\s*(?:s|sec(?:onds?)?)?(?:,?\s+please)?[.!]?$/);
+  if(trim||keep)return {kind:'video',action:'trim',start:trim?Number(trim[1]):0,end:trim?Number(trim[2]):Number(keep[1])};
   const frame=new RegExp('\\b(?:extract|capture|export|take|save)\\b.*?\\b(?:frame|still|screenshot)\\b(?:.*?\\bat\\s+'+sec+'\\s*(?:s|sec(?:onds?)?)?)?').exec(text);
   if(frame)return {kind:'video',action:'frame',at:frame[1]===undefined?0:Number(frame[1])};
   return {kind:'video',action:'unsupported'};
