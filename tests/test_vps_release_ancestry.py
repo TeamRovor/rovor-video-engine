@@ -112,6 +112,32 @@ class TestReleaseQueue(unittest.TestCase):
         finally:
             release.SPOOL,release.ROOT,release.verify,release.prepare,release.activate,release.health,release.status=original
 
+    def test_minimum_interval_holds_a_healthy_live_release(self):
+        live, newer = ('a'*40, 'b'*40)
+        calls=[]
+        original=(release.SPOOL,release.ROOT,release.verify,release.prepare,release.activate,release.health,release.status,release.time.time)
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                spool=Path(tmp)/'spool'; pending=spool/'pending'; pending.mkdir(parents=True)
+                (pending/(newer+'.json')).write_text(json.dumps({'sha':newer,'run_id':21}))
+                root=Path(tmp)/'root'; root.mkdir()
+                (root/'current-hud-release').write_text(live)
+                (root/release.LAST_ACTIVATION).write_text('1000')
+                release.SPOOL=spool; release.ROOT=root
+                release.time.time=lambda: 1000+release.MIN_DEPLOY_INTERVAL-1
+                release.verify=lambda sha,rid: calls.append(('verify',sha,rid))
+                release.prepare=lambda sha,rid: calls.append(('prepare',sha,rid)) or Path(tmp)/'release'
+                release.activate=lambda rel,sha,rid: calls.append(('activate',sha,rid))
+                release.health=lambda sha: True
+                statuses=[]
+                release.status=lambda sha,rid,state,reason=None: statuses.append((sha,state,reason))
+                release.main()
+                self.assertEqual(calls,[])
+                self.assertEqual(statuses,[(newer,'waiting_idle','deploy_interval')])
+                self.assertTrue((pending/(newer+'.json')).is_file())
+        finally:
+            release.SPOOL,release.ROOT,release.verify,release.prepare,release.activate,release.health,release.status,release.time.time=original
+
 class TestReleaseRetention(unittest.TestCase):
     def test_retain_keeps_live_mounted_and_newest_rollbacks_only(self):
         original=(release.ROOT, release.command)
