@@ -186,7 +186,7 @@ function start(){
     if(actual!==digest)throw Error('image fingerprint mismatch');
     return new Blob([bytes],{type:mime});
    },
-   readSearch:(query,signal)=>read('/api/hud/search?'+new URLSearchParams({q:query}),signal),
+   readSearch:async(query,signal)=>{const path='/api/hud/search?'+new URLSearchParams({q:query});try{return await read(path,signal)}catch(e){if((e.status===502||e.status===503||e.status===504)&&!signal?.aborted)return read(path,signal);throw e}},
    readToolReports:(signal,cursor=null)=>read('/api/hud/tools/reports'+(cursor?'?'+new URLSearchParams({before_at:String(cursor.at),before_id:cursor.id,before_kind:cursor.kind}):''),signal),
    readToolReport:(path,digest,signal)=>{
     if(!/^\/api\/hud\/tools\/report\/(website|search-discovery)\/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\/[a-f0-9]{64}$/.test(path)||!path.endsWith('/'+digest))throw Error('invalid report reference');
