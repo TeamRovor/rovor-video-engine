@@ -229,6 +229,7 @@ export async function continueReferenceArtwork(item,changed,fetcher=fetch){
 export function localMediaIntent(value,kind){
  const text=String(value||'').trim().toLowerCase();
  if(!text||!['image','video'].includes(kind))return null;
+ if(/^(?:do\s+not|don['’]t|never)\s+(?:trim|cut|extract|capture|export|take|save|crop|resize|rotate|edit)\b/.test(text))return null;
  if(kind==='video'){
   const sec='(\\d{1,4}(?:\\.\\d{1,3})?)';
   const trim=new RegExp('\\b(?:trim|cut)\\b.*?\\bfrom\\s+'+sec+'\\s*(?:s|sec(?:onds?)?)?\\s+to\\s+'+sec+'\\s*(?:s|sec(?:onds?)?)?\\b').exec(text);
