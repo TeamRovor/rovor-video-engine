@@ -23,11 +23,40 @@ def command(args,timeout=90,check=True):
     except (OSError,subprocess.TimeoutExpired): raise Fail('command_unavailable')
     if check and r.returncode: raise Fail('command_failed')
     return r.stdout.decode('utf8',errors='replace').strip() if check else r.returncode==0
-def api(path):
+# Reuse the already-installed repository-scoped GitHub App's read-only
+# token. Anonymous VPS quota is shared across releases and can exhaust while
+# exact protected checks are green. No privileged write token or API bypass.
+_READ_TOKEN=None
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self,req,fp,code,msg,headers,newurl):return None
+
+def read_token():
+    global _READ_TOKEN
+    if _READ_TOKEN is not None:return _READ_TOKEN
+    # Preserve the existing public verification on an initial bootstrap only.
+    if not (ROOT/'current-hud-release').is_file():return None
     try:
-        req=urllib.request.Request(GITHUB+path,headers={'Accept':'application/vnd.github+json','User-Agent':'ROVOR-VPS-protected-release'})
-        with urllib.request.urlopen(req,timeout=15) as response: return json.load(response)
-    except Exception: raise Wait('github_verification_unavailable')
+        live=(ROOT/'current-hud-release').read_text().strip()
+        if not SHA.fullmatch(live):raise ValueError()
+        module=ROOT/'hud-releases'/live/'integrations/hud-cloud/github-app.mjs'
+        code='''import {readFileSync} from "node:fs";import {pathToFileURL} from "node:url";const m=await import(pathToFileURL(process.argv[1]).href);const env=JSON.parse(readFileSync(process.argv[2],"utf8"));env.ROVOR_VPS_PACKET_CAPACITY=true;process.stdout.write(await m.mintGithubReadToken(env));'''
+        value=command([NODE,'--input-type=module','-e',code,str(module),str(CONFIG)],timeout=35)
+        if not re.fullmatch(r'[!-~]{20,1024}',value):raise ValueError()
+        _READ_TOKEN=value
+        return value
+    except Exception:raise Wait('github_read_authorization_unavailable')
+
+def api(path):
+    if not re.fullmatch(r'/compare/[a-f0-9]{40}\.\.\.[a-f0-9]{40}\?per_page=1|/actions/runs/[1-9][0-9]*(?:/jobs\?per_page=100)?',path):
+        raise Fail('github_verification_path_invalid')
+    try:
+        headers={'Accept':'application/vnd.github+json','User-Agent':'ROVOR-VPS-protected-release','X-GitHub-Api-Version':'2022-11-28'}
+        token=read_token()
+        if token:headers['Authorization']='Bearer '+token
+        req=urllib.request.Request(GITHUB+path,headers=headers)
+        with urllib.request.build_opener(NoRedirect()).open(req,timeout=15) as response:return json.load(response)
+    except Wait:raise
+    except Exception:raise Wait('github_verification_unavailable')
 def head():
     parts=command(['git','ls-remote',REPO,'refs/heads/main'],timeout=20).split()
     if len(parts)!=2 or not SHA.fullmatch(parts[0]): raise Fail('main_unverified')

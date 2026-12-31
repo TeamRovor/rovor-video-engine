@@ -33,6 +33,36 @@ class TestReleaseAncestry(unittest.TestCase):
                 with self.assertRaises(release.Fail):release.eligible_release(chosen)
         finally:release.ROOT,release.head,release.api=original
 
+class TestReleaseApi(unittest.TestCase):
+    def test_existing_read_only_token_is_reused_and_path_is_fixed(self):
+        from unittest.mock import patch
+        class Reply:
+            def __enter__(self):return self
+            def __exit__(self,*args):return False
+            def read(self):return b'{"id":123}'
+        calls=[]
+        class Opener:
+            def open(self,req,timeout):
+                calls.append((req,timeout))
+                return Reply()
+        original=release._READ_TOKEN
+        try:
+            release._READ_TOKEN=None
+            with tempfile.TemporaryDirectory() as tmp,patch.object(release,'ROOT',Path(tmp)),patch.object(release,'command',return_value='fixture_read_token_123456789') as mint,patch.object(release.urllib.request,'build_opener',return_value=Opener()) as opener:
+                (Path(tmp)/'current-hud-release').write_text('a'*40)
+                self.assertEqual(release.api('/actions/runs/123'),{'id':123})
+                self.assertEqual(release.api('/actions/runs/123/jobs?per_page=100'),{'id':123})
+                self.assertEqual(mint.call_count,1)
+                self.assertIn('mintGithubReadToken',mint.call_args.args[0][3])
+                for req,timeout in calls:
+                    self.assertEqual(req.get_header('Authorization'),'Bearer fixture_read_token_123456789')
+                    self.assertTrue(req.full_url.startswith(release.GITHUB+'/actions/runs/'))
+                    self.assertEqual(req.get_method(),'GET')
+                self.assertIsInstance(opener.call_args.args[0],release.NoRedirect)
+                with self.assertRaises(release.Fail):release.api('//attacker.invalid')
+                self.assertEqual(len(calls),2)
+        finally:release._READ_TOKEN=original
+
 class TestHealthRetry(unittest.TestCase):
     def test_transient_timeout_does_not_skip_remaining_exact_checks(self):
         original_command,original_sleep=release.command,release.time.sleep
