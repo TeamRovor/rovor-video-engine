@@ -465,7 +465,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  let lastGroup='';
  for(const [id,label,path,category] of navItems){
   if(category!==lastGroup){nav.append(make(doc,'p','rw-nav-group',category));lastGroup=category;}
-  const b=button(doc,label,()=>navigate(id),'rw-nav-button');b.dataset.nav=id;b.setAttribute('aria-label',label);
+  const b=button(doc,label,()=>{if(id==='files'&&/^gc-native-python-[a-f0-9]{32}$/.test(fileSearch.value)){fileSearch.value='';setFileView('ready',false);}navigate(id);},'rw-nav-button');b.dataset.nav=id;b.setAttribute('aria-label',label);
   b.replaceChildren(icon(doc,path),make(doc,'span','rw-nav-desktop-label',label),make(doc,'span','rw-nav-mobile-label',mobileTabLabels[id]));nav.append(b);navButtons.set(id,b);
   const view=make(doc,'section','rw-view');view.dataset.viewSection=id;view.hidden=id!=='overview';views.set(id,view);content.append(view);
  }
