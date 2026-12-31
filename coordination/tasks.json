@@ -9866,7 +9866,7 @@
       "id": "ask-rovor-compact-execution-feedback-20261230",
       "title": "Make Ask ROVOR live execution progress compact, accessible and recoverable",
       "priority": 1,
-      "status": "active",
+      "status": "done",
       "owner": "Amar / Codex Ask execution feedback",
       "branch": "fix/ask-compact-execution-feedback-20261230",
       "scopes": [
@@ -9874,10 +9874,40 @@
         "tests/test_ask_rovor_execution_feedback.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2026-12-31T02:01:51.014Z",
-      "next_update": "After focused execution disclosure and visibility-aware polling checks; merge through existing private HUD release.",
-      "next_action": "Implement the product-design expandable execution milestones, honest status with retained exact saved-file links on transient connection loss, and adaptive refresh only while the current chat card is visible.",
-      "acceptance": "Real receipt states only; compact collapsed details retain open state across refreshes; clear refresh and transient recovery; no hidden-tab/offscreen polling, no duplicate calls, no inference, authorization, STOP or scheduler changes."
+      "updated_at": "2026-12-31T02:28:11.239Z",
+      "next_update": "Physical iPhone Safari and owner visual acceptance remain separate follow-up.",
+      "next_action": "Collapsed accessible execution milestones retain expansion across live updates. Visible-only polling continues beyond the old one-minute limit, backs off, pauses on STOP, and preserves exact verified download links during transient failures. PR #1345 merged; exact protected VPS deployment verified, and exact source retained in combined live release d901df9c613b2b83013233ddbbe6097406375877. Physical iPhone Safari and owner visual acceptance remain unverified. No change to STOP, owner auth or paid inference policy.",
+      "acceptance": "Real receipt states only; compact collapsed details retain open state across refreshes; clear refresh and transient recovery; no hidden-tab/offscreen polling, no duplicate calls, no inference, authorization, STOP or scheduler changes.",
+      "evidence": [
+        {
+          "commit": "d986a12be7e1f51e34357a5cec68c832a0fa7f47",
+          "platform": "Linux / Node 24",
+          "check": "Focused source and regression checks",
+          "result": "8/8 focused execution/continuity checks passed",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1345"
+        },
+        {
+          "commit": "d986a12be7e1f51e34357a5cec68c832a0fa7f47",
+          "platform": "GitHub Actions Ubuntu / Chromium",
+          "check": "Protected private HUD safety-tests and browser checks",
+          "result": "passed",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52883850751"
+        },
+        {
+          "commit": "51232f90d9b03ef736f2fa31dca83b01c948f536",
+          "platform": "Existing protected VPS / private employee domain",
+          "check": "Exact protected release readback, source blob verified",
+          "result": "VPS release complete; physical Safari not verified",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52884595349"
+        },
+        {
+          "commit": "d901df9c613b2b83013233ddbbe6097406375877",
+          "platform": "Existing protected VPS / private employee domain",
+          "check": "Combined release exact source blobs and live readback",
+          "result": "VPS release complete at 2026-12-31T02:27:22Z",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52885819649"
+        }
+      ]
     },
     {
       "id": "rovor-provider-neutral-source-authoring-20261230",
@@ -9908,7 +9938,7 @@
       "id": "ask-rovor-readable-conversation-documents-20261230",
       "title": "Make archived conversations and project-attached private documents readable in place",
       "priority": 1,
-      "status": "active",
+      "status": "done",
       "owner": "Amar / Codex Ask document experience",
       "branch": "fix/ask-readable-private-documents-20261230",
       "scopes": [
@@ -9916,10 +9946,40 @@
         "tests/test_ask_rovor_private_document_preview.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2026-12-31T02:09:52.674Z",
-      "next_update": "After digest-bound preview and accessible saved-conversation rendering; existing private release checks.",
-      "next_action": "Add on-demand exact private document previews to existing project references, and human-readable conversation archive layouts without raw JSON or nested scroll panes. Preserve byte identity, download, owner auth, and original documents.",
-      "acceptance": "Owner can inspect a saved chat and attached text document in place; exact SHA/byte checks reject changed responses; no automatic file read, model, external upload, edit to original, or extra workspace."
+      "updated_at": "2026-12-31T02:28:11.239Z",
+      "next_update": "Physical iPhone Safari and owner visual acceptance remain separate follow-up.",
+      "next_action": "Readable, single-scroll archive draft, role-labeled attached conversation preview, and on-demand private text preview with exact bounded byte/digest checks, safe literal rendering, close/cancel/retry and unchanged download/restore. PR #1347 merged; exact protected VPS deployment verified, and exact source retained in combined live release d901df9c613b2b83013233ddbbe6097406375877. Physical iPhone Safari and owner visual acceptance remain unverified. No change to STOP, owner auth or paid inference policy.",
+      "acceptance": "Owner can inspect a saved chat and attached text document in place; exact SHA/byte checks reject changed responses; no automatic file read, model, external upload, edit to original, or extra workspace.",
+      "evidence": [
+        {
+          "commit": "2813c8c142f0caa9e278f7c1b240d35d63bccbca",
+          "platform": "Linux / Node 24",
+          "check": "Focused source and regression checks",
+          "result": "4/4 focused private-document tests passed; original archive browser contract preserved",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1347"
+        },
+        {
+          "commit": "2813c8c142f0caa9e278f7c1b240d35d63bccbca",
+          "platform": "GitHub Actions Ubuntu / Chromium",
+          "check": "Protected private HUD safety-tests and browser checks",
+          "result": "passed",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52885143419"
+        },
+        {
+          "commit": "5e3a78dbd634ab54937b76093b884942f9e4d98b",
+          "platform": "Existing protected VPS / private employee domain",
+          "check": "Exact protected release readback, source blob verified",
+          "result": "VPS release complete; physical Safari not verified",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52885653255"
+        },
+        {
+          "commit": "d901df9c613b2b83013233ddbbe6097406375877",
+          "platform": "Existing protected VPS / private employee domain",
+          "check": "Combined release exact source blobs and live readback",
+          "result": "VPS release complete at 2026-12-31T02:27:22Z",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52885819649"
+        }
+      ]
     },
     {
       "id": "rovor-website-specialist-edit-coverage-20261230",
@@ -9957,7 +10017,7 @@
       "id": "ask-rovor-natural-media-retrieval-20261230",
       "title": "Open finished videos from natural Ask ROVOR requests",
       "priority": 1,
-      "status": "active",
+      "status": "done",
       "owner": "Amar / Codex Ask media access",
       "branch": "fix/ask-natural-media-access-20261230",
       "scopes": [
@@ -9965,10 +10025,40 @@
         "tests/test_ask_rovor_natural_media_retrieval.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2026-12-31T02:17:55.949Z",
-      "next_update": "After narrow direct-read classification and protected release checks.",
-      "next_action": "Route explicit conversational requests for the last/latest finished video to the existing private media player, without calling inference. Preserve create, edit, ambiguous reference and general question routing.",
-      "acceptance": "Natural requests such as 'show me the video you just made' resolve directly to the latest verified saved video; hypothetical requests and new creative actions do not become private reads. No new model, storage, integration or auth."
+      "updated_at": "2026-12-31T02:28:11.239Z",
+      "next_update": "Physical iPhone Safari and owner visual acceptance remain separate follow-up.",
+      "next_action": "Explicit natural requests for latest/just-created saved video reach the existing verified media library; new creative actions, named/ambiguous references and hypothetical requests remain normal chat/action routes. PR #1349 merged; exact protected VPS deployment verified, and exact source retained in combined live release d901df9c613b2b83013233ddbbe6097406375877. Physical iPhone Safari and owner visual acceptance remain unverified. No change to STOP, owner auth or paid inference policy.",
+      "acceptance": "Natural requests such as 'show me the video you just made' resolve directly to the latest verified saved video; hypothetical requests and new creative actions do not become private reads. No new model, storage, integration or auth.",
+      "evidence": [
+        {
+          "commit": "9865a4aaa0c6da3d5e67cc28cc61028b458c7518",
+          "platform": "Linux / Node 24",
+          "check": "Focused source and regression checks",
+          "result": "2/2 retrieval suites passed, including positive and negative phrase cases",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1349"
+        },
+        {
+          "commit": "9865a4aaa0c6da3d5e67cc28cc61028b458c7518",
+          "platform": "GitHub Actions Ubuntu / Chromium",
+          "check": "Protected private HUD safety-tests and browser checks",
+          "result": "passed",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52885349682"
+        },
+        {
+          "commit": "d901df9c613b2b83013233ddbbe6097406375877",
+          "platform": "Existing protected VPS / private employee domain",
+          "check": "Exact protected release readback, source blob verified",
+          "result": "VPS release complete; physical Safari not verified",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52885819649"
+        },
+        {
+          "commit": "d901df9c613b2b83013233ddbbe6097406375877",
+          "platform": "Existing protected VPS / private employee domain",
+          "check": "Combined release exact source blobs and live readback",
+          "result": "VPS release complete at 2026-12-31T02:27:22Z",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52885819649"
+        }
+      ]
     }
   ]
 }
