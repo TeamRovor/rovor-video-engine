@@ -24,6 +24,36 @@ export async function readProjectModelMemory(db,shared=false){
  const notes=await rows(db,shared);
  return ret(200,{source:SOURCE,notes:shared?notes.slice(0,8):notes});
 }
+// Server-side selection pool: every explicitly approved note, so an older
+// relevant fact is not hidden behind eight newer ones. Callers still bound
+// how much is forwarded.
+export async function readApprovedModelMemory(db){return (await rows(db,true)).filter(n=>n.shared===true);}
+const STOP=new Set('about after again also always and any are been before being but can could did does doing done each for from get give has have how into its just keep let make more must need never not now only our out over please rovor rovordigital same should some tell than that the their them then there these they this those too use using very want was were what when where which who why will with without work would you your'.split(' '));
+const GROUPS={site:'web',website:'web',webpage:'web',homepage:'web',landing:'web',customer:'client',buyer:'client',prospect:'client',pricing:'price',cost:'price',quote:'price',proposal:'price',offer:'price',branding:'brand',logo:'brand',colour:'color',palette:'color',film:'video',animation:'video',motion:'video',footage:'video',employee:'staff',worker:'staff',workforce:'staff',agent:'staff',staff:'staff',team:'staff',onboarding:'intake',handoff:'delivery',deliver:'delivery',delivered:'delivery',tone:'voice',writing:'voice',wording:'voice',copy:'voice',style:'voice',server:'vps',uptime:'vps',outage:'vps',route:'provider',model:'provider',inference:'provider',marketing:'market',advertising:'market',campaign:'market',social:'market'};
+function terms(value){
+ const out=new Set();
+ for(const raw of String(value||'').toLowerCase().match(/[a-z0-9]{3,}/g)||[]){
+  if(STOP.has(raw))continue;
+  const word=raw.length>4&&raw.endsWith('ies')?raw.slice(0,-3)+'y':raw.length>3&&raw.endsWith('s')&&!raw.endsWith('ss')?raw.slice(0,-1):raw;
+  if(STOP.has(word))continue;
+  out.add(word);
+  const group=Object.hasOwn(GROUPS,word)?GROUPS[word]:null;
+  if(group)out.add('~'+group);
+ }
+ return out;
+}
+export function modelMemoryScore(note,topic){
+ const wanted=topic instanceof Set?topic:terms(topic);let score=0;
+ for(const t of terms(note))if(wanted.has(t))score+=t[0]==='~'?1:2;
+ return score;
+}
+// Stable: equally relevant notes keep their newest-first order.
+export function rankModelMemory(notes,topic){
+ if(!Array.isArray(notes))return [];
+ const wanted=terms(topic);
+ if(!wanted.size)return notes.slice();
+ return notes.map((note,i)=>({note,i,score:modelMemoryScore(note?.text,wanted)})).sort((a,b)=>b.score-a.score||a.i-b.i).map(x=>x.note);
+}
 export async function changeProjectModelMemory(db,b,now){
  if(!Number.isSafeInteger(now)||now<=0||b?.confirm!==CONFIRM)return ret(400,{error:'invalid_model_memory'});
  const p=await project(db);if(!p||p.stage==='closed')return ret(409,{error:'memory_project_unavailable'});

@@ -56,7 +56,7 @@ function fitFiles(items,commit,budget){
  for(const {text,...file} of sources)files.push(file);
  return {state:'verified',commit,files,omitted,text:render()};
 }
-export async function businessTemplateContext(env,request,job,expectedCommit){
+export async function businessTemplateContext(env,request,job,expectedCommit,reserve=0){
  const paths=businessTemplatePaths(job);
  if(!paths.length)return notApplicable();
  if(!SHA.test(expectedCommit||''))return unavailable('release_commit_unconfirmed');
@@ -73,7 +73,7 @@ export async function businessTemplateContext(env,request,job,expectedCommit){
   if([INTAKE,DELIVERY,OPPORTUNITY].includes(path)&&f.truncated)return unavailable('template_incomplete');
   items.push(f);
  }
- const budget=4000-job.prompt.length-2;
+ const budget=4000-job.prompt.length-2-(Number.isSafeInteger(reserve)&&reserve>0?Math.min(reserve,1500):0);
  const fitted=fitFiles(items,expectedCommit,budget);
  if(fitted)return fitted;
  const failure=unavailable('prompt_context_capacity');

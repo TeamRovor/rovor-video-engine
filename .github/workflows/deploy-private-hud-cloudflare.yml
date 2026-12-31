@@ -179,7 +179,7 @@ jobs:
           node --check integrations/hud-cloud/cloud-gemini-chat.mjs
           node --check integrations/hud-cloud/verify-cloud-gemini.mjs
           node --check integrations/hud-cloud/verify-cloudflare-free-account.mjs
-          node --test tests/test_hud_cloudflare_free_account.mjs tests/test_hud_hosted_bazaarlink.mjs tests/test_hosted_bazaarlink_proof.mjs tests/test_hud_hosted_cloudflare.mjs tests/test_hud_hosted_chat.mjs tests/test_hud_hosted_bootstrap.mjs tests/test_hud_hosted_workforce.mjs tests/test_hud_orca_free.mjs
+          node --test tests/test_ask_rovor_reference_latency.mjs tests/test_hud_cloudflare_free_account.mjs tests/test_hud_hosted_bazaarlink.mjs tests/test_hosted_bazaarlink_proof.mjs tests/test_hud_hosted_cloudflare.mjs tests/test_hud_hosted_chat.mjs tests/test_hud_hosted_bootstrap.mjs tests/test_hud_hosted_workforce.mjs tests/test_hud_orca_free.mjs
           node --check integrations/hud-cloud/verify-live-gemini-catalog.mjs
           node --check integrations/hud-cloud/private-worker-secret-payload.mjs
           node --check integrations/hud-cloud/prepare-github-deploy.mjs
