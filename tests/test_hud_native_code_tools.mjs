@@ -66,6 +66,9 @@ test('current queueGithubPatchTask packets without a wire digest still receive t
   const job=gatewayJob(p,employee),g=await employeeNativeRequest(job,route),peer=await employeeNativeRequest(job,gemini);
   assert.match(g.request.messages[0].content,new RegExp(employee+', ROVOR Digital source author'));
   const system=g.request.messages[0].content;
+  assert.match(system,/Title at most 90 characters, summary at most 700/);
+  assert.match(system,/before must be copied literally from source_excerpt/);
+  assert.match(system,/each original backslash must still be one backslash, not two/);
   if(p.functional_corrective)assert.match(system,/copy source_excerpt into change.before and expected_exact_after into change.after verbatim/);
   else if(p.corrective_attempt)assert.match(system,/apply the supplied feedback/);
   else assert.doesNotMatch(system,/Exact correction:|Correction:/);
