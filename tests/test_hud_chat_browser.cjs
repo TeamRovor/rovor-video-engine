@@ -941,8 +941,7 @@ async function main(){
       await runAction('It’s not my job to tell you what you have to do. You are supposed to actively always look for work.');
       await waitFor(async()=>evolveRequests===priorEvolution+4&&await evaluate('return !!document.querySelector("#rvc-log .rvc-msg:last-child .rvc-autonomy-live")'),'natural correction continues independent work without asking the owner for jobs');
       await runAction('Everybody must be working');
-      await waitFor(async()=>evolveRequests===priorEvolution+5&&await evaluate('return !!document.querySelector("#rvc-log .rvc-msg:last-child .rvc-autonomy-live")'),'team duty statement bypasses hosted model and uses workflow status');
-      assert(await evaluate('const card=document.querySelector("#rvc-log .rvc-msg:last-child .rvc-autonomy-live");return getComputedStyle(card).display==="grid"&&getComputedStyle(card).gridTemplateColumns.split(" ").length===1&&card.scrollWidth<=card.clientWidth+2'),'live execution card stacks current status, progress and saved artifact without collapsing text');
+      await waitFor(async()=>evolveRequests===priorEvolution+5&&await evaluate('const card=document.querySelector("#rvc-log .rvc-msg:last-child .rvc-autonomy-live");if(!card?.isConnected)return false;const style=getComputedStyle(card);return style.display==="grid"&&style.gridTemplateColumns.split(" ").length===1&&card.scrollWidth<=card.clientWidth+2'),'team duty uses live workflow status and renders a single-column card without collapsing text');
       assert.equal(submits,0,'status and broad delegation do not spend conversational inference');
       assert.equal(await evaluate('return document.querySelector("#rvc-log .rvc-msg:last-child").textContent.includes("PRIVATE HUD READ")'),false);
       assert.equal(submits,0);assert.equal(canonicalSubmissions,before);
