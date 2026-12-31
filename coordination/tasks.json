@@ -7923,6 +7923,14 @@
         "updated_at": "2026-12-31T20:33:55.571Z",
         "acceptance": "A definitively saved source proposal lacking independent review wakes existing patch lane promptly for verified correction; normal accepted review, uncertain results, STOP, immutable receipt, no duplicate and no paid inference unchanged.",
         "next_update": "After focused and broader regressions and monitored automatic publishing"
+      },
+      "welcome_card_title_claim": {
+        "participant": "ROVOR / Dot hosted worker integration 20261231",
+        "branch": "fix/rovor-conversation-card-title-20261231",
+        "scope": "dashboard/command-center/native-v8-9/hud-chat.js shared display label and tests/test_hud_chat.mjs; no layout or other chat state changes",
+        "updated_at": "2026-12-31T20:40:55.221Z",
+        "acceptance": "Welcome Continue chat cards and history drawer use the same readable objective label for source repairs; ordinary titles, search, saved history and open callbacks unchanged. Preserve failed employee receipts; deterministic change avoids another model call.",
+        "next_update": "After syntax and actual protected browser verification"
       }
     },
     {
