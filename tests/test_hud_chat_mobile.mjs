@@ -1916,3 +1916,18 @@ test('an uploaded reference creates one distinct ROVOR artwork request only afte
  assert.deepEqual(posts,[{url:'/api/hud/tools/artwork-request',body:{id,aspect:'square',prompt:'Original ROVOR Digital artwork. Warm cream field and a distinct folded paper sculpture.',confirm_public_prompt:'cloudflare_free_brand_artwork_v1'}}]);
  await continueReferenceArtwork(item,()=>changes.push(item.artwork_request),fetcher);assert.equal(posts.length,1,'already-started generation is never replayed');
 });
+
+
+test('private workspace read exposes only HTTP status for transient failure while preserving auth and fetch options',async()=>{
+ const source=readFileSync(new URL('../dashboard/command-center/native-v8-9/operator-workspace-start.mjs',import.meta.url),'utf8');
+ const a=source.indexOf('async function read(path,signal)'),b=source.indexOf('// Both existing owner files',a);
+ assert(a>=0&&b>a);
+ const signal=new AbortController().signal;let status=503,calls=[];
+ const read=vm.runInNewContext(source.slice(a,b)+'\nread',{fetch:async(path,options)=>{calls.push({path,options});return {status,ok:status===200,json:async()=>({ok:true})};}});
+ await assert.rejects(()=>read('/api/hud/search?q=prism',signal),e=>e.message==='private read unavailable'&&e.status===503);
+ status=401;await assert.rejects(()=>read('/api/hud/search?q=prism',signal),e=>e.message==='browser_access_required'&&e.status===undefined);
+ status=403;await assert.rejects(()=>read('/api/hud/search?q=prism',signal),e=>e.message==='private read unavailable'&&e.status===403);
+ status=200;assert.equal((await read('/api/hud/search?q=prism',signal)).ok,true);
+ assert.equal(calls.length,4);
+ for(const c of calls){assert.equal(c.path,'/api/hud/search?q=prism');assert.equal(c.options.credentials,'same-origin');assert.equal(c.options.cache,'no-store');assert.equal(c.options.signal,signal);}
+});
