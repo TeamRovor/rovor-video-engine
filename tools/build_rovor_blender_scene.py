@@ -196,6 +196,7 @@ scene["purpose"]="Editable original product-motion stage. Unbranded; no customer
 scene["render_policy"]="CPU, fixed scene, no audio, no external publication."
 scene["public_scene_profile"]=profile
 bpy.ops.wm.save_as_mainfile(filepath=str(out/f"rovor-{slug}.blend"),compress=False)
-scene.render.filepath=str(out/preview)
-bpy.ops.render.render(write_still=True)
+if globals().get("ROVOR_SKIP_STILL") is not True:
+    scene.render.filepath=str(out/preview)
+    bpy.ops.render.render(write_still=True)
 print("ROVOR_BLENDER_SCENE_COMPLETE")
