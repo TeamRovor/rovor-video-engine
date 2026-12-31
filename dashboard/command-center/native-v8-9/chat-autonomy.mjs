@@ -1,4 +1,4 @@
-export function mountPremiumChatStyle(doc){if(!doc?.head||doc.getElementById('rovor-premium-execution-style'))return;const style=doc.createElement('style');style.id='rovor-premium-execution-style';style.textContent="\n/* Ask ROVOR: unified glass chat, real execution stages, no decorative telemetry. */\nbody.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] #rvc-log{background:radial-gradient(ellipse at 48% 0,#1b33452c,transparent 62%),#090e17!important}\nbody.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] header{background:linear-gradient(110deg,#162432,#101925)!important;border-bottom:1px solid #a5d8fa25!important}\nbody.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] form{background:linear-gradient(130deg,#1b2a3b,#111d2b)!important;border:1px solid #afd8fc38!important;box-shadow:0 5px 26px #0005,inset 0 1px #fff0ff0c!important}\nbody.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] .rvc-user .rvc-message-body{background:linear-gradient(145deg,#29445d,#1b3045)!important}\n@media(min-width:881px){body.rw-active .rw[data-rw-view=ai] #rvc.rw-chat-focused[data-workspace=true]{border:1px solid #93c5ed25!important;border-radius:22px!important;overflow:hidden;box-shadow:0 22px 60px #0004!important}}\n#rvc .ask-step{display:grid;gap:12px;padding:15px;margin:6px 0 12px;border:1px solid #a5d8fa32;border-radius:18px;background:linear-gradient(135deg,#182d40,#101b2a);color:#eff7ff}\n#rvc .ask-step-head{display:flex;align-items:center;gap:12px}\n#rvc .ask-step-head>svg{width:34px;height:34px;flex:none;padding:7px;border:1px solid #9cd8ff48;border-radius:11px;background:#a4d7ff12;color:#b3dfff}\n#rvc .ask-step-copy,#rvc .ask-stage-copy{display:grid;gap:3px;min-width:0}\n#rvc .ask-step-copy small{font-size:10px;letter-spacing:.12em;color:#a8c4d8}\n#rvc .ask-stage-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;list-style:none;padding:0;margin:0}\n#rvc .ask-stage{display:flex;align-items:center;gap:6px;padding:8px;border-radius:11px;background:#ffffff08;color:#c1cdd8;min-width:0}\n#rvc .ask-stage>svg{width:19px;height:19px;flex:none}\n#rvc .ask-stage strong{font-size:12px;overflow-wrap:anywhere}#rvc .ask-stage small{font-size:10px;color:#b6c8d8}\n#rvc .ask-stage[data-state=done]{color:#9ae6cc}#rvc .ask-stage[data-state=active]{background:#70b9ee24;color:#d6efff;outline:1px solid #a5d8fa44}\n@media(max-width:560px){#rvc .ask-stage-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}\n";doc.head.append(style);}
+export function mountPremiumChatStyle(doc){if(!doc?.head||doc.getElementById('rovor-premium-execution-style'))return;const style=doc.createElement('style');style.id='rovor-premium-execution-style';style.textContent="\n/* Ask ROVOR: unified glass chat, real execution stages, no decorative telemetry. */\nbody.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] #rvc-log{background:radial-gradient(ellipse at 48% 0,#1b33452c,transparent 62%),#090e17!important}\nbody.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] header{background:linear-gradient(110deg,#162432,#101925)!important;border-bottom:1px solid #a5d8fa25!important}\nbody.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] form{background:linear-gradient(130deg,#1b2a3b,#111d2b)!important;border:1px solid #afd8fc38!important;box-shadow:0 5px 26px #0005,inset 0 1px #fff0ff0c!important}\nbody.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] .rvc-user .rvc-message-body{background:linear-gradient(145deg,#29445d,#1b3045)!important}\n@media(min-width:881px){body.rw-active .rw[data-rw-view=ai] #rvc.rw-chat-focused[data-workspace=true]{border:1px solid #93c5ed25!important;border-radius:22px!important;overflow:hidden;box-shadow:0 22px 60px #0004!important}}\n#rvc .ask-step{display:grid;gap:12px;padding:15px;margin:6px 0 12px;border:1px solid #a5d8fa32;border-radius:18px;background:linear-gradient(135deg,#182d40,#101b2a);color:#eff7ff}\n#rvc .ask-step-head{display:flex;align-items:center;gap:12px}\n#rvc .ask-step-head>svg{width:34px;height:34px;flex:none;padding:7px;border:1px solid #9cd8ff48;border-radius:11px;background:#a4d7ff12;color:#b3dfff}\n#rvc .ask-step-copy,#rvc .ask-stage-copy{display:grid;gap:3px;min-width:0}\n#rvc .ask-step-copy small{font-size:10px;letter-spacing:.12em;color:#a8c4d8}\n#rvc .ask-stage-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;list-style:none;padding:0;margin:0}\n#rvc .ask-stage{display:flex;align-items:center;gap:6px;padding:8px;border-radius:11px;background:#ffffff08;color:#c1cdd8;min-width:0}\n#rvc .ask-stage>svg{width:19px;height:19px;flex:none}\n#rvc .ask-stage strong{font-size:12px;overflow-wrap:anywhere}#rvc .ask-stage small{font-size:10px;color:#b6c8d8}\n#rvc .ask-stage[data-state=done]{color:#9ae6cc}#rvc .ask-stage[data-state=active]{background:#70b9ee24;color:#d6efff;outline:1px solid #a5d8fa44}\n@media(max-width:560px){#rvc .ask-stage-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}\n#rvc .ask-execution-details{min-width:0;width:100%;border-top:1px solid #b2d9f529}\n#rvc .ask-execution-details[hidden]{display:none!important}\n#rvc .ask-execution-details>summary{box-sizing:border-box;min-height:44px;padding:12px 8px;color:#b2d9f5;font:550 14px/20px system-ui;cursor:pointer;touch-action:manipulation;border-radius:10px}\n#rvc .ask-execution-details>summary:focus-visible{outline:2px solid #b2d9f5;outline-offset:-2px}\n#rvc .ask-execution-details[open]>summary{margin-bottom:7px}\n#rvc .ask-live-file-link{display:flex;align-items:center;min-height:44px;overflow-wrap:anywhere}\n";doc.head.append(style);}
 function stageEl(doc,tag,cls,text){const e=doc.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e;}
 function stageIcon(doc,path){const svg=doc.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');svg.setAttribute('fill','none');svg.setAttribute('stroke','currentColor');svg.setAttribute('stroke-width','1.8');svg.setAttribute('stroke-linecap','round');svg.setAttribute('stroke-linejoin','round');const p=doc.createElementNS(svg.namespaceURI,'path');p.setAttribute('d',path);svg.append(p);return svg;}
 // Status stages are derived from real dispatch/execution receipts, not timers.
@@ -12,6 +12,18 @@ export function mountExecutionStages(doc,phase){
  const grid=stageEl(doc,'ol','ask-stage-grid');grid.style.cssText='display:grid!important;grid-template-columns:repeat(auto-fit,minmax(min(100%,126px),1fr));min-width:0;width:100%;max-width:100%;align-items:stretch';const paths=['M4 4h16v12H9l-5 4z','M12 3v6m-7 4h14M5 13v6h4m10-6v6h-4M12 9v10','M4 20l4-1L21 6l-3-3L5 16z M14 7l3 3','M5 12l5 5L20 7'];
  stages.forEach(({title,state},n)=>{const li=stageEl(doc,'li','ask-stage'),caption=stageEl(doc,'span','ask-stage-copy');li.dataset.state=state;if(state==='active')li.setAttribute('aria-current','step');caption.append(stageEl(doc,'strong','',title),stageEl(doc,'small','',state==='done'?'Complete':state==='active'?'In progress':'Waiting'));li.append(stageIcon(doc,state==='done'?'M5 12l5 5L20 7':paths[n]),caption);grid.append(li);});return grid;
 }
+// Keep the disclosure itself mounted so phase changes do not close it or
+// remove keyboard focus from its summary. Native details is accessible and
+// requires no custom gesture, animation or simulated percentage.
+function executionDisclosure(doc){
+ const element=stageEl(doc,'details','ask-execution-details'),summary=stageEl(doc,'summary','','Execution steps'),body=stageEl(doc,'div','ask-execution-details-body');
+ element.append(summary,body);element.hidden=true;let current=null;
+ return {element,update(phase){
+  if(phase===current)return;current=phase;
+  const grid=mountExecutionStages(doc,phase);body.replaceChildren();element.hidden=!grid;
+  if(grid)body.append(grid);
+ }};
+}
 export function renderOwnerExecutionStep(node,phase,kind){
   const doc=node.ownerDocument;
   const title={html:'Website',csv:'Spreadsheet',svg:'Artwork'}[kind]||'File';
@@ -19,6 +31,7 @@ export function renderOwnerExecutionStep(node,phase,kind){
    dispatching:['Sending request','M3 11L21 3l-7 18-3-8z M11 13L21 3'],
    submitted:[title+' queued','M5 3h14M5 21h14M7 3v5l10 8v5M17 3v5L7 16v5'],
    running:['Creating '+title.toLowerCase(),'M4 20l4-1L21 6l-3-3L5 16z M14 7l3 3'],
+   verifying:['Verifying '+title.toLowerCase(),'M12 2l8 3v7q0 6-8 10-8-4-8-10V5z M8 11l3 3 5-5'],
    complete:[title+' ready','M3 12l6 6L21 6'],
    inspected:['Website check complete','M12 2l8 3v7q0 6-8 10-8-4-8-10V5z M8 11l3 3 5-5'],
    uncertain:['Awaiting confirmation','M3 5v6h6 M3 11a9 9 0 1 1 2 7'],
@@ -27,9 +40,9 @@ export function renderOwnerExecutionStep(node,phase,kind){
   };
   if(!Object.hasOwn(steps,phase))return;
   const [label,path]=steps[phase],step=stageEl(doc,'div','ask-step'),head=stageEl(doc,'div','ask-step-head'),copy=stageEl(doc,'div','ask-step-copy');step.style.cssText='display:grid!important;grid-template-columns:minmax(0,1fr);align-items:stretch;width:100%;box-sizing:border-box';
-  step.dataset.phase=phase;step.setAttribute('role','status');
-  copy.append(stageEl(doc,'small','','ROVOR EXECUTION'),stageEl(doc,'strong','',label));head.append(stageIcon(doc,path),copy);step.append(head);
-  const grid=kind&&mountExecutionStages(doc,phase);if(grid)step.append(grid);node.prepend(step);
+  step.dataset.phase=phase;copy.setAttribute('role','status');copy.setAttribute('aria-atomic','true');
+  copy.append(stageEl(doc,'strong','',label));head.append(stageIcon(doc,path),copy);step.append(head);
+  if(kind){const disclosure=executionDisclosure(doc);disclosure.update(phase);if(!disclosure.element.hidden)step.append(disclosure.element);}node.prepend(step);
  }
 // A broad command is real project work, not a cosmetic HUD-only scan.
 // Explicit engineering repair prompts retain the existing source workflow.
@@ -198,39 +211,101 @@ export function liveAutonomyReading(data,now=Date.now()){
 }
 // A low-cost read-only companion to the existing scheduler. Old answers remain
 // saved as originally received; this card labels its current live read.
-export function mountAutonomyProgress(message,fetcher=fetch){
+// Keep foreground polling modest. Initial active work updates promptly; a
+// long-running job continues at a slower cadence instead of freezing at 60s.
+// Idle/completed work and connection recovery use a still slower read cadence.
+export function autonomyRefreshDelay(state,attempts,failures=0){
+ if(failures)return Math.min(60000,4000*2**Math.min(failures-1,4));
+ if(state==='paused')return null;
+ if(state==='running'||state==='queued'||state==='review')return attempts<5?4000:12000;
+ return 30000;
+}
+export function mountAutonomyProgress(message,fetcher=fetch,{setTimer=setTimeout,clearTimer=clearTimeout,loadCards=()=>import('/ask-context.mjs')}={}){
  const doc=message?.ownerDocument,log=message?.closest('#rvc-log');if(!doc||!log||log.lastElementChild!==message||message.querySelector('.rvc-autonomy-live'))return;
  const make=(tag,text='')=>{const x=doc.createElement(tag);x.textContent=text;return x};
- const card=make('section'),head=make('div'),mark=make('span','◉'),copy=make('div'),title=make('strong','Checking work'),detail=make('small','Refreshing current assignments.'),check=make('button','Refresh status'),resultHost=make('div'),stagesHost=make('div');
- card.className='rvc-autonomy-live ask-step';card.setAttribute('role','status');card.style.cssText='display:grid!important;grid-template-columns:minmax(0,1fr);align-items:stretch;width:100%;max-width:100%;min-width:0;box-sizing:border-box;font:14px/1.45 system-ui';
- head.className='ask-step-head';copy.className='ask-step-copy';head.style.cssText='display:flex;align-items:center;gap:10px;min-width:0';mark.style.cssText='font-size:22px;color:#a6dbff;display:grid;place-items:center;width:38px;height:38px;flex:none;border-radius:12px;background:#a4d7ff12;border:1px solid #9cd8ff48';copy.style.cssText='display:grid;gap:3px;min-width:0';detail.style.cssText='color:#bdd2e4;overflow-wrap:anywhere;font-size:13px;letter-spacing:normal;text-transform:none';
- check.type='button';check.className='rvc-copy';check.hidden=true;check.style.minHeight='44px';copy.append(make('small','ROVOR · LIVE WORK'),title,detail);head.append(mark,copy);resultHost.hidden=true;stagesHost.hidden=true;card.append(head,stagesHost,resultHost,check);message.append(card);
- let timer,attempts=0,busy=false,lastSaved='',lastPhase='';
- const visible=()=>message.isConnected&&log.lastElementChild===message&&!doc.hidden;
- async function read(){
-  if(busy||!visible())return;busy=true;check.hidden=true;
-  try{const r=await fetcher('/api/hud/workforce/status',{method:'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(6000)}),v=r.ok?liveAutonomyReading(await r.json()):null;
-   if(!v)throw Error('workforce_read_unconfirmed');if(!visible())return;
-   card.dataset.state=v.state;title.textContent=v.title;detail.textContent=v.detail;mark.textContent=v.state==='running'?'▶':v.state==='queued'?'◷':v.state==='paused'?'■':v.state==='attention'?'!':v.state==='complete'?'✓':'◉';mark.style.color=v.state==='running'||v.state==='complete'?'#82e3c5':v.state==='attention'?'#ffd095':'#a6dbff';
-   const phase=v.state==='complete'?'complete':v.state==='queued'?'submitted':v.state==='review'?'verifying':v.state==='running'?(v.title==='Finishing the file'?'verifying':'running'):'';
-   if(phase!==lastPhase){lastPhase=phase;stagesHost.replaceChildren();stagesHost.hidden=true;if(phase){const grid=mountExecutionStages(doc,phase);if(grid){stagesHost.append(grid);stagesHost.hidden=false;}}}
-   if(!v.result&&lastSaved){lastSaved='';resultHost.hidden=true;resultHost.replaceChildren();}
-   if(v.result&&lastSaved!==v.result.key){lastSaved=v.result.key;resultHost.hidden=false;resultHost.replaceChildren();const saved=v.result;void import('/ask-context.mjs').then(m=>{if(visible()&&lastSaved===saved.key){m.mountOwnerStatusCards(resultHost,'Latest private deliverable',false,saved.links,'files');
-     // The actual rights register is ready before the larger compiled
-     // workbook check. Fetch the verified project pointer once, not on polls.
-     if(saved.offerMediaWorkbook)void fetcher('/api/hud/projects?id='+mediaProjectId,{method:'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(6000)}).then(r=>r.ok?r.json():null).then(data=>{
-      const link=clientMediaWorkbookLink(data);if(!link||!visible()||lastSaved!==saved.key)return;
-      const a=make('a','Download combined Excel workbook');a.className='rvc-copy rvc-overview-action';a.href=link.href;a.download='';a.rel='noreferrer';resultHost.append(a);
-     }).catch(()=>{});
-    }}).catch(()=>{if(visible()&&lastSaved===saved.key){const link=make('a','Download verified file');link.href=saved.links[0].href;link.download='';resultHost.replaceChildren(link);}});}
-   if(v.state==='paused'){check.hidden=false;return;}
-  }catch{if(visible()){title.textContent='Live status unconfirmed';detail.textContent='The original request is preserved.';lastSaved='';resultHost.hidden=true;resultHost.replaceChildren();lastPhase='';stagesHost.hidden=true;stagesHost.replaceChildren();}}
-  finally{busy=false;}
-  attempts++;if(visible()&&attempts<15)timer=setTimeout(read,4000);else if(message.isConnected)check.hidden=false;
+ const setText=(node,text)=>{if(node.textContent!==text)node.textContent=text;};
+ const card=make('section'),head=make('div'),mark=make('span','◉'),copy=make('div'),source=make('small','Workforce · live status'),title=make('strong','Checking work'),detail=make('small','Refreshing current assignments.'),check=make('button','Refresh status'),resultHost=make('div'),disclosure=executionDisclosure(doc);
+ card.className='rvc-autonomy-live ask-step';card.style.cssText='display:grid!important;grid-template-columns:minmax(0,1fr);align-items:stretch;width:100%;max-width:100%;min-width:0;box-sizing:border-box;font:14px/1.45 system-ui';
+ head.className='ask-step-head';copy.className='ask-step-copy';copy.setAttribute('role','status');copy.setAttribute('aria-atomic','true');mark.setAttribute('aria-hidden','true');
+ head.style.cssText='display:flex;align-items:center;gap:10px;min-width:0';mark.style.cssText='font-size:22px;color:#a6dbff;display:grid;place-items:center;width:38px;height:38px;flex:none;border-radius:12px;background:#a4d7ff12;border:1px solid #9cd8ff48';copy.style.cssText='display:grid;gap:3px;min-width:0';detail.style.cssText='color:#bdd2e4;overflow-wrap:anywhere;font-size:13px;letter-spacing:normal;text-transform:none';
+ check.type='button';check.className='rvc-copy';check.hidden=true;check.style.minHeight='44px';copy.append(source,title,detail);head.append(mark,copy);resultHost.hidden=true;card.append(head,disclosure.element,resultHost,check);message.append(card);
+ const IO=doc.defaultView?.IntersectionObserver;
+ let timer=null,attempts=0,failures=0,busy=false,disposed=false,intersecting=!IO,lastSaved='',enhancing='',enhanced='',observer=null,mutation=null;
+ const current=()=>!disposed&&message.isConnected&&log.lastElementChild===message;
+ const visible=()=>current()&&!doc.hidden&&intersecting&&(!log.getClientRects||log.getClientRects().length>0);
+ function cancel(){if(timer!==null){clearTimer(timer);timer=null;}}
+ function suspend(){cancel();setText(source,'Workforce · last observed');}
+ function dispose(){
+  if(disposed)return;disposed=true;suspend();check.hidden=true;observer?.disconnect();mutation?.disconnect();
+  doc.removeEventListener('visibilitychange',resume);doc.defaultView?.removeEventListener('pageshow',resume);
  }
-  const resume=()=>{if(!message.isConnected||log.lastElementChild!==message){doc.removeEventListener('visibilitychange',resume);doc.defaultView?.removeEventListener('pageshow',resume);clearTimeout(timer);return;}if(!doc.hidden){clearTimeout(timer);attempts=0;void read();}};
+ function clearSaved(){lastSaved=enhancing=enhanced='';resultHost.hidden=true;resultHost.replaceChildren();}
+ function showSaved(saved){
+  if(lastSaved!==saved.key){
+   lastSaved=saved.key;enhancing=enhanced='';resultHost.hidden=false;resultHost.replaceChildren();
+   // A verified exact download is usable immediately, even while the richer
+   // preview module loads or if its rendering is interrupted.
+   const link=make('a',saved.links[0].label);link.className='rvc-copy rvc-overview-action ask-live-file-link';link.href=saved.links[0].href;link.download='';resultHost.append(link);
+  }
+  if(enhancing===saved.key||enhanced===saved.key||!visible())return;
+  enhancing=saved.key;
+  void Promise.resolve().then(loadCards).then(m=>{
+   if(!visible()||lastSaved!==saved.key)return;
+   const rich=make('div');resultHost.append(rich);
+   try{m.mountOwnerStatusCards(rich,'Last verified private deliverable',false,saved.links,'files');}
+   catch{rich.remove?.();enhanced=saved.key;return;}
+   resultHost.replaceChildren(rich);enhanced=saved.key;
+   // The actual rights register is ready before the larger compiled
+   // workbook check. Fetch the verified project pointer once, not on polls.
+   if(saved.offerMediaWorkbook)void fetcher('/api/hud/projects?id='+mediaProjectId,{method:'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(6000)}).then(r=>r.ok?r.json():null).then(data=>{
+    const link=clientMediaWorkbookLink(data);if(!link||!visible()||lastSaved!==saved.key)return;
+    const a=make('a','Download combined Excel workbook');a.className='rvc-copy rvc-overview-action';a.href=link.href;a.download='';a.rel='noreferrer';resultHost.append(a);
+   }).catch(()=>{});
+  }).catch(()=>{if(lastSaved===saved.key)enhanced=saved.key;}).finally(()=>{if(enhancing===saved.key)enhancing='';});
+ }
+ function schedule(state){
+  if(!current()){dispose();return;}
+  if(!visible())return;
+  const delay=autonomyRefreshDelay(state,attempts,failures);
+  if(delay===null)return;
+  cancel();timer=setTimer(()=>{timer=null;void read();},delay);
+ }
+ async function read(){
+  if(!current()){dispose();return;}
+  if(busy||!visible())return;busy=true;check.disabled=true;let state='attention',authDenied=false;
+  try{
+   const r=await fetcher('/api/hud/workforce/status',{method:'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(6000)});
+   authDenied=r.status===401||r.status===403;const v=r.ok?liveAutonomyReading(await r.json()):null;
+   if(!visible())return;
+   if(!v)throw Error('workforce_read_unconfirmed');
+   state=v.state;failures=0;attempts++;
+   card.dataset.state=state;setText(source,'Workforce · live status');setText(title,v.title);setText(detail,v.detail);
+   setText(mark,state==='running'?'▶':state==='queued'?'◷':state==='paused'?'■':state==='attention'?'!':state==='complete'?'✓':'◉');mark.style.color=state==='running'||state==='complete'?'#82e3c5':state==='attention'?'#ffd095':'#a6dbff';
+   const phase=state==='complete'?'complete':state==='queued'?'submitted':state==='review'?'verifying':state==='running'?(v.title==='Finishing the file'?'verifying':'running'):'';
+   disclosure.update(phase);if(phase)card.dataset.phase=phase;else delete card.dataset.phase;
+   if(v.result)showSaved(v.result);else if(lastSaved&&state!=='paused'&&v.title!=='Connection not confirmed')clearSaved();
+   check.hidden=['running','queued','review'].includes(state);setText(check,'Refresh status');
+  }catch{
+   if(!visible())return;
+   failures++;attempts=0;card.dataset.state='attention';delete card.dataset.phase;disclosure.update('');
+   if(authDenied)clearSaved();
+   setText(source,'Workforce · last observed');setText(mark,'!');mark.style.color='#ffd095';setText(title,'Live status unavailable');
+   setText(detail,authDenied?'Access could not be confirmed. Your original request is preserved.':lastSaved?'Connection interrupted. The last verified file is still available.':'Connection interrupted. Your original request is preserved.');
+   check.hidden=false;setText(check,'Try again');
+  }finally{busy=false;check.disabled=false;}
+  schedule(state);
+ }
+ function resume(){
+  if(!current()){dispose();return;}
+  if(!visible()){suspend();return;}
+  cancel();attempts=0;void read();
+ }
  doc.addEventListener('visibilitychange',resume);doc.defaultView?.addEventListener('pageshow',resume);
- check.onclick=()=>{clearTimeout(timer);attempts=0;void read();};void read();
+ if(IO){observer=new IO(entries=>{const e=entries.find(x=>x.target===card);if(!e)return;const was=intersecting;intersecting=e.isIntersecting;if(!current()){dispose();return;}if(!intersecting)suspend();else if(!was)resume();},{root:log,threshold:0});observer.observe(card);}
+ const MO=doc.defaultView?.MutationObserver;
+ if(MO){mutation=new MO(()=>{if(!current())dispose();});mutation.observe(log,{childList:true});}
+ check.onclick=()=>{failures=0;resume();};void read();
+ return {refresh:resume,dispose};
 }
 // Private exports reuse the authenticated project packet builder. Never cache bytes
 // in a conversation or silently substitute a newer file for an earlier receipt.
@@ -352,3 +427,4 @@ export function mountWorksheet(node,key){
  };
  node.append(preview,download);
 }
+
