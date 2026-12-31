@@ -182,3 +182,25 @@ export function withoutSourceLessons(prompt){
  return open>=0&&head.endsWith(CLOSE)?head.slice(0,open)+prompt.slice(at):prompt;
 }
 export const sourceCoachingFits=(before,after)=>wire(after)<=WIRE_BOUND;
+
+// Reuse one recently merged, independently applied source title as a
+// positive example. Prior model output is never copied into the prompt.
+export async function learnedMergedSourceExample(db,{path,now}={}){
+ try{
+  if(typeof path!=='string'||!integerNow(now))return null;
+  const family=sourceFamily(path);
+  const row=await db.prepare(`SELECT j.title,s.path FROM hud_github_patch_applied_sources a
+   JOIN hud_cloud_workforce_jobs j ON j.id=a.job_id AND j.output_sha256=a.output_sha256
+   JOIN hud_github_patch_task_sources s ON s.job_id=j.id
+   WHERE a.observed_at BETWEEN ? AND ? AND j.title IS NOT NULL
+   ORDER BY CASE WHEN s.path=? THEN 0 ELSE 1 END,a.observed_at DESC LIMIT 8`).bind(now-WINDOW,now,path).all();
+  for(const item of row.results||[]){
+   if(sourceFamily(item.path)!==family||typeof item.title!=='string')continue;
+   const title=item.title.replace(/\s+/g,' ').trim().slice(0,80);
+   if(title.length<8||/[\x00-\x1f]/.test(title))continue;
+   return 'A recently merged edit succeeded with a complete scoped change titled: '+title+'. Match that completeness; do not submit a cosmetic rename or restyle.';
+  }
+  return null;
+ }catch{return null;}
+}
+const integerNow=n=>Number.isSafeInteger(n)&&n>0;

@@ -133,3 +133,75 @@ export function preferReceiptLearnedRoute({report,employee,kind,format,candidate
  }
  return preferred;
 }
+
+// Source-edit proposals are excluded from ordinary receipt learning because
+// their useful outcome is an opened or merged PR, not a reviewed text draft.
+// This read-only summary never admits a route or changes a receipt.
+const SOURCE_WINDOW=7*DAY, SOURCE_LIMIT=256;
+const sourceEditQuery=`SELECT c.route,c.provider,c.actual_model,c.connection_id,j.id,j.state,j.error_code,j.finished_at,
+ CASE WHEN u.job_id IS NOT NULL THEN 1 ELSE 0 END AS completed,
+ CASE WHEN p.pr_number IS NOT NULL AND p.pr_number>0 THEN 1 ELSE 0 END AS opened,
+ CASE WHEN a.job_id IS NOT NULL THEN 1 ELSE 0 END AS merged
+ FROM hud_hosted_workforce_claims c
+ JOIN hud_cloud_workforce_jobs j ON j.id=c.job_id
+ LEFT JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256
+  AND u.actual_model=j.actual_model AND u.recorded_at=j.finished_at AND u.cost_usd=0
+  AND u.tokens_input>0 AND u.tokens_output>0
+ LEFT JOIN hud_github_patch_jobs p ON p.job_id=j.id
+ LEFT JOIN hud_github_patch_applied_sources a ON a.job_id=j.id AND a.output_sha256=j.output_sha256
+ WHERE j.id LIKE 'gc-patch-src-%' AND c.authorized_at>0 AND c.authorized_at<=j.finished_at
+  AND j.finished_at BETWEEN ? AND ?
+ ORDER BY j.finished_at DESC,j.id DESC LIMIT ${SOURCE_LIMIT}`;
+
+export function summarizeSourceEditLearning(rows,now){
+ if(!integer(now,1,Number.MAX_SAFE_INTEGER)||!Array.isArray(rows)||rows.length>SOURCE_LIMIT)return null;
+ const models=new Map();
+ for(const r of rows){
+  if(!r||!model.test(r.route||'')||!PROVIDERS.has(r.provider)||r.route!==r.provider+'/'+r.actual_model||
+   !integer(r.finished_at,Math.max(1,now-SOURCE_WINDOW),now))continue;
+  const s=models.get(r.route)||{route:r.route,provider:r.provider,actual_model:r.actual_model,claims:0,completions:0,opened:0,merged:0,invalid_receipts:0};
+  s.claims++;
+  s.completions+=r.completed===1?1:0;
+  s.opened+=r.opened===1?1:0;
+  s.merged+=r.merged===1?1:0;
+  if(r.state==='failed'&&r.error_code==='invalid_receipt')s.invalid_receipts++;
+  models.set(r.route,s);
+ }
+ return {source:'private_source_edit_receipt_learning',observed_at:now,window_started_at:Math.max(1,now-SOURCE_WINDOW),
+  route_admission:false,models:[...models.values()].sort((a,b)=>a.route.localeCompare(b.route))};
+}
+export async function readSourceEditLearning(db,now=Date.now()){
+ if(!integer(now,1,Number.MAX_SAFE_INTEGER))return null;
+ try{
+  const {results}=await db.prepare(sourceEditQuery).bind(Math.max(1,now-SOURCE_WINDOW),now).all();
+  return summarizeSourceEditLearning(results,now);
+ }catch{return null;}
+}
+const yieldRate=(n,d)=>d?n/d:0;
+export function preferSourceEditLearnedRoutes(routes,report){
+ if(!Array.isArray(routes)||routes.length<2||report?.source!=='private_source_edit_receipt_learning'||
+  report.route_admission!==false||!Array.isArray(report.models))return routes;
+ const score=r=>report.models.find(s=>s.route===r.route&&s.provider===r.provider&&s.actual_model===r.actual_model);
+ const proven=routes.filter(r=>(score(r)?.completions||0)>0);
+ let pool=routes;
+ const withCompletions=pool.filter(r=>{const s=score(r);return !(s&&s.claims>=2&&s.completions===0);});
+ if(withCompletions.length&&proven.length)pool=withCompletions;
+ const healthy=pool.filter(r=>{const s=score(r);return !(s&&s.invalid_receipts>=3&&s.invalid_receipts>=Math.max(1,s.completions));});
+ if(healthy.length)pool=healthy;
+ const ranked=[...pool].sort((a,b)=>{
+  const A=score(a)||{},B=score(b)||{};
+  return (B.merged||0)-(A.merged||0)||(B.opened||0)-(A.opened||0)||
+   yieldRate(B.merged,B.claims)-yieldRate(A.merged,A.claims)||
+   yieldRate(B.opened,B.claims)-yieldRate(A.opened,A.claims)||
+   (B.completions||0)-(A.completions||0);
+ });
+ const best=ranked[0],bestScore=score(best)||{};
+ const kept=ranked.filter(r=>{
+  if(!String(r.actual_model||r.route||'').endsWith('gpt-oss-120b'))return true;
+  const s=score(r);if(!s||s.claims<3)return true;
+  return !((bestScore.merged||0)>(s.merged||0)||(bestScore.opened||0)>(s.opened||0)||
+   ((bestScore.completions||0)>(s.completions||0)&&s.claims>=3));
+ });
+ const next=kept.length?kept:ranked;
+ return next.length===routes.length&&next.every((r,i)=>r===routes[i])?routes:next;
+}

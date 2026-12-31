@@ -66,6 +66,7 @@ function upstream(s,calls,{stale=false,rebase=false,divergent=false,shiftBeforeW
  }
  if(route==='/git/refs'){const doc=JSON.parse(init.body);branch=doc.ref.slice('refs/heads/'.length);if(stopOnBranch)s.sqlite.exec('UPDATE hud_cloud_workforce_control SET enabled=0');return Response.json({ref:doc.ref,object:{sha:commit}},{status:201});}
  if(route==='/pulls'){const doc=JSON.parse(init.body);assert.equal(doc.draft,true);assert.equal(doc.base,'main');assert.equal(doc.head,branch);if(failPr)throw Error('transport interrupted');return Response.json({number:99,draft:true,head:{sha:commit,ref:branch},base:{ref:'main',repo:{full_name:'TeamRovor/rovor-video-engine'}}},{status:201});}
+ if(route.startsWith('/pulls?state=open&base=main')||route.startsWith('/pulls?state=closed&base=main'))return Response.json([]);
  throw Error('unexpected route');
  };
 }
@@ -1539,7 +1540,7 @@ test('natural keyboard complaint pins real source, checks standing and STOP, and
  assert.equal((await aliasStatus()).body.state,'blocked');
  assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_direct_source_attempt_outcomes WHERE request_id=?').get(sameFromPhone.body.request_id).n,0);
  const repeatAfterFailure=await queueDirectHudRepair(s.env,req,'d'.repeat(64),NOW+3,send);
- assert.equal(repeatAfterFailure.status,200);assert.equal(repeatAfterFailure.body.reused_existing_request,true);assert.equal(repeatAfterFailure.body.state,'blocked');
+ assert.equal(repeatAfterFailure.status,409);assert.equal(repeatAfterFailure.body.error,'source_retry_budget_exhausted');
 
  assert.equal(db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(queued.body.job_id).state,'failed');
  const stopped=await control(s.env.DB,false,null,NOW+4);assert.equal(stopped.body.enabled,false);
@@ -1551,7 +1552,7 @@ test('natural keyboard complaint pins real source, checks standing and STOP, and
  // (or consume FIFO indefinitely), but a distinct public objective can run.
  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW+6,NOW+3600000);
  const sameNewWindow=await queueDirectHudRepair(s.env,req,session,NOW+7,send);
- assert.equal(sameNewWindow.status,202);assert.equal(sameNewWindow.body.state,'blocked');assert.equal(sameNewWindow.body.error_code,'matching_source_already_attempted');
+ assert.equal(sameNewWindow.status,409);assert.equal(sameNewWindow.body.error,'source_retry_budget_exhausted');
  const useful=await queueDirectHudRepair(s.env,{...req,text:'Fix the keyboard focusing the message input.'},session,NOW+8,send);
  assert.equal(useful.status,202,JSON.stringify(useful.body));assert.equal(useful.body.state,'queued');assert.notEqual(useful.body.job_id,queued.body.job_id);
 });
@@ -3318,7 +3319,7 @@ test('an invalid source proposal gets its exact cause on correction and teaches 
  await control(f.s.env.DB,false,null,NOW+6);await control(f.s.env.DB,true,null,NOW+7);await f.tick(NOW+7);
  f.db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW+8,253402214399999);
  const again=await f.ask('Allow four playback items.',NOW+9);
- assert.equal(again.body.error_code,'matching_source_already_attempted',JSON.stringify(again.body));
+ assert.equal(again.status,409,JSON.stringify(again.body));assert.equal(again.body.error,'source_retry_budget_exhausted');
  f.db.exec('UPDATE hud_direct_source_attempt_outcomes SET observed_at=observed_at-1728000000');
  const later=await f.ask('Rename the playback limit constant.',NOW+10);
  assert.equal(later.body.error_code,'matching_source_already_attempted',JSON.stringify(later.body));
@@ -3340,4 +3341,34 @@ test('an oversized replacement is diagnosed and an overlong escalation maps to a
  g.finish('wr-'+a,'ESCALATE\nThe identifier keep is undeclared. '+'Use a declared value instead. '.repeat(14).trim(),NOW+2,'walter_escalated');
  const r=await g.tick(NOW+3);assert.equal(r.status,202,JSON.stringify(r?.body));
  assert.match(g.job(r.body.job_id).prompt,/Declare every new variable/);g.db.close();
+});
+
+test('a source request that already failed twice with the same cause is not queued again',async()=>{
+ const f=await sourceLessonFixture('tools/playback_rules.mjs','const limit=3;\nexport const allowed=n=>n<limit;');
+ const first=await f.ask('Allow four playback items.');assert.equal(first.status,202,JSON.stringify(first.body));
+ f.finish(first.body.job_id,'not-json',NOW+1);
+ const retry=await f.tick(NOW+2);assert.equal(retry.status,202,JSON.stringify(retry?.body));
+ f.finish(retry.body.job_id,'still-not-json',NOW+3);await f.tick(NOW+4);
+ assert.equal(f.db.prepare("SELECT state,error_code FROM hud_direct_source_requests WHERE request_text LIKE '%Allow four playback items.%'").get().state,'blocked');
+ const again=await f.api.queueDirectHudRepair(f.s.env,{confirm:'assign_public_hud_source_v1',text:'Fix repository file tools/playback_rules.mjs:1-2: Allow four playback items.'},'b'.repeat(64),NOW+5,async()=>{throw Error('no github');});
+ assert.equal(again.status,409,JSON.stringify(again.body));assert.equal(again.body.error,'source_retry_budget_exhausted');
+ f.db.close();
+});
+
+test('an opened patch is not rewritten when the same file change is already proposed',async()=>{
+ const s=setup(),db=s.sqlite;enable(s);
+ const first=await queueGithubPatch(s.env,s.body,NOW);
+ assert.equal(first.status,202,JSON.stringify(first.body));
+ db.prepare("UPDATE hud_github_patch_jobs SET state='opened',pr_number=11,commit_sha=?,started_at=?,finished_at=? WHERE job_id=?").run(commit,NOW-86400001,NOW-86400001,s.body.job_id);
+ const dupId='gc-patch-dup',dupBranch='rovor/patch-'+digest(dupId).slice(0,24);
+ db.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,actual_model,output,output_sha256,human_review,reviewed_at)
+  VALUES(?,?,?,?,?,?,?,?,?,'needs_review','gemini-3.5-flash-lite',?,?,'passed',?)`)
+  .run(dupId,'patch-dup','Mike','code_review','Fix UI','reviewed public packet',base,'v2',NOW+1,JSON.stringify(proposal),digest(JSON.stringify(proposal)),NOW+1);
+ db.prepare(`INSERT INTO hud_github_patch_jobs(job_id,output_sha256,base_commit,path,branch,authorized_at,expires_at,state)
+  VALUES(?,?,?,?,?,?,?,'queued')`).run(dupId,digest(JSON.stringify(proposal)),base,path,dupBranch,NOW+1,NOW+60000);
+ const calls=[];
+ const tick=await githubPatchTick(s.env,NOW+2,upstream(s,calls));
+ assert.equal(db.prepare("SELECT error_code FROM hud_github_patch_jobs WHERE job_id=?").get(dupId).error_code,'patch_duplicate_or_superseded');
+ assert.equal(calls.some(c=>c.method==='POST'&&c.url.endsWith('/pulls')),false);
+ assert.equal(tick.state,'failed');
 });

@@ -149,3 +149,25 @@ test('automatic dispatch consumes real receipt learning only for eligible tied s
  assert.equal(queried,0);
  assert.equal(await preferLearnedOrdinaryTextRoute({prepare(){throw Error('unavailable')}},job,admitted,current,counts,invalid,NOW),current);
 });
+
+test('source-edit learning ranks measured PR yield and skips empty or receipt-failing models',async()=>{
+ const {summarizeSourceEditLearning,preferSourceEditLearnedRoutes,readSourceEditLearning}=await import('../integrations/hud-cloud/workforce-receipt-learning.mjs');
+ const now=NOW,qwen={route:'cloudflare-ai/@cf/qwen/qwen3.8-27b',provider:'cloudflare-ai',actual_model:'@cf/qwen/qwen3.8-27b'};
+ const slow={route:'groq/openai/gpt-oss-120b',provider:'groq',actual_model:'openai/gpt-oss-120b'};
+ const empty={route:'gemini/gemini-3.8-flash',provider:'gemini',actual_model:'gemini-3.8-flash'};
+ const bad={route:'groq/openai/gpt-oss-20b',provider:'groq',actual_model:'openai/gpt-oss-20b'};
+ const rows=[];
+ for(let i=0;i<4;i++)rows.push({...qwen,finished_at:now-1000-i,completed:1,opened:1,merged:i<2?1:0,state:'needs_review',error_code:null});
+ for(let i=0;i<6;i++)rows.push({...slow,finished_at:now-2000-i,completed:1,opened:i===0?1:0,merged:0,state:'needs_review',error_code:null});
+ for(let i=0;i<3;i++)rows.push({...empty,finished_at:now-3000-i,completed:0,opened:0,merged:0,state:'failed',error_code:'chat_upstream_failed'});
+ for(let i=0;i<4;i++)rows.push({...bad,finished_at:now-4000-i,completed:0,opened:0,merged:0,state:'failed',error_code:'invalid_receipt'});
+ const report=summarizeSourceEditLearning(rows,now);
+ assert.equal(report.route_admission,false);
+ const ranked=preferSourceEditLearnedRoutes([slow,empty,bad,qwen],report);
+ assert.equal(ranked[0],qwen);
+ assert.equal(ranked.includes(empty),false);
+ assert.equal(ranked.includes(bad),false);
+ assert.equal(ranked.includes(slow),false,'gpt-oss-120b is demoted when another route has better measured yield');
+ assert.deepEqual(preferSourceEditLearnedRoutes([slow],report),[slow],'the last admitted route stays available');
+ assert.equal(await readSourceEditLearning({prepare(){throw Error('down');}},now),null);
+});
