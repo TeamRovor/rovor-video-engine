@@ -984,6 +984,18 @@ test('fresh approved objective traverses existing hosted claim, authorization, z
  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,1);
  assert.equal((await maintainObjectiveWork(f.env,NOW+3000,24,f.send)).state,'already_attempted');assert.equal(f.reads(),4,'immutable exhausted release cached');
 });
+test('retired campaign history is retained but never projected as current objective work',async()=>{
+ const f=objectiveFixture(),d=f.sqlite;
+ assert.equal((await maintainObjectiveWork(f.env,NOW,24,f.send)).state,'objective_queued');
+ const {job_id}=d.prepare('SELECT job_id FROM hud_project_objective_assignments').get();
+ d.prepare("UPDATE hud_project_objective_assignments SET task_id='service-catalog-post-2027-01-30' WHERE job_id=?").run(job_id);
+ d.prepare("UPDATE hud_cloud_workforce_jobs SET task_id='service-catalog-post-2027-01-30',title='2027-01-30 | Recognizable branding at thumbnail size for a bakery',state='needs_review',finished_at=? WHERE id=?").run(NOW,job_id);
+ assert.equal((await objectiveWorkStatus(f.DB,NOW+1)).last_assignment,null);
+ assert.equal(d.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(job_id).state,'needs_review','historical receipt remains unchanged');
+ // Do not conceal a genuinely active violation of the retired-work policy.
+ d.prepare("UPDATE hud_cloud_workforce_jobs SET state='running' WHERE id=?").run(job_id);
+ assert.equal((await objectiveWorkStatus(f.DB,NOW+2)).last_assignment.job_id,job_id);
+});
 test('negative objective cache keeps the real scan watermark and expires even during frequent VPS polls',async()=>{
  const f=objectiveFixture(),d=f.sqlite,start=NOW+600000;
  f.tasks.tasks=[];
