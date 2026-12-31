@@ -73,7 +73,7 @@ export function ownerRoleMark(doc,make,icon,name){
  const glyph=icon(doc,roleSymbols[name]||'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8 12h8');glyph.style.width=glyph.style.height='19px';mark.append(glyph);return mark;
 }
 export function ownerJobOrder(a,b){
- const rank=j=>j.category==='active'?0:!j.ownerTechnical&&/^(Walter accepted|Walter reviewed|Accepted result)$/.test(j.label)?1:!j.ownerTechnical&&j.saved?2:!j.ownerTechnical?3:4;
+ const rank=j=>j.category==='active'?0:j.label==='Applied on main'?1:!j.ownerTechnical&&/^(Walter accepted|Walter reviewed|Accepted result)$/.test(j.label)?2:!j.ownerTechnical&&j.saved?3:!j.ownerTechnical?4:5;
  return rank(a)-rank(b)||b.at-a.at;
 }
 export function mountWorkforceJobInspector({doc,win,root,make,button,linked,readWorkforce,now,validateTimeline,isDestroyed,openResult}){
