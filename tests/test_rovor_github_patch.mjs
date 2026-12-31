@@ -3077,3 +3077,23 @@ test('a stale independently reviewed repository draft frees the original request
  assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_github_native_releases').get().n,0);
  db.close();
 });
+
+test('a long complete public source replacement reaches Walter without duplicating the pinned excerpt',async()=>{
+ const {queueDirectHudRepair,prepareWalterReview}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const s=setup(),db=s.sqlite,calls=[];enable(s);
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
+ s.env.ROVOR_GITHUB_REPO_WIDE='true';
+ const path='tools/creative/animation_scene.py',before=Array.from({length:19},(_,i)=>'frame_'+i+' = '+JSON.stringify('measured visible motion '.repeat(2))).join('\n'),after=before.replace('frame_0 =','opening_frame =');
+ const source=before+'\n',sender=upstream(s,calls,{source,sourcePath:path});
+ const send=(url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):sender(url,init);
+ const q=await queueDirectHudRepair(s.env,{confirm:'assign_public_hud_source_v1',text:'Fix repository file '+path+':1-19: Improve the actual video motion control.'},'c'.repeat(64),NOW,send);assert.equal(q.status,202,JSON.stringify(q.body));
+ const id=q.body.job_id;assert.ok(id);
+ const src=db.prepare('SELECT blob_sha,snippet FROM hud_github_patch_task_sources WHERE job_id=?').get(id);assert.equal(src.snippet,before);
+ const proposal=JSON.stringify({version:1,base_commit:base,title:'Improve motion control',summary:'Give the opening frame its explicit name.',change:{path,blob_sha:src.blob_sha,before,after}}),hash=digest(proposal);
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=? WHERE id=?").run(proposal,hash,id);
+ const review=await prepareWalterReview(s.env,id,proposal,hash,NOW+1);assert.ok(review,'exact current source may be reviewed without a duplicated field');await review.run();
+ const w=db.prepare('SELECT prompt FROM hud_cloud_workforce_jobs WHERE id=?').get('wr-'+id).prompt,packet=JSON.parse(w.slice(w.indexOf('{')));
+ assert.equal(packet.before,before);assert.equal(packet.after,after);assert.equal(Object.hasOwn(packet,'source'),false);assert(w.length<=4000);
+ db.close();
+});
