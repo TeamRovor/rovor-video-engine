@@ -97,7 +97,7 @@ function fixture(){
  db.prepare('INSERT INTO hud_native_python_contact VALUES(1,?)').run(NOW);
  db.prepare("INSERT INTO hud_project_revisions(id,revision,request_id,title,objective,next_action,priority,stage,milestones,updated_at) VALUES(?,1,?,'Public calendar','Create assets','','high','active','[]',?)").run(PROJECT,PROJECT,NOW);
  const DB={prepare(sql){let args=[];const stmt=db.prepare(sql),x={read:/^\s*(?:SELECT|WITH)\b/i.test(sql),bind(...a){args=a;return x;},async first(){return stmt.get(...args)??null;},async all(){return {results:stmt.all(...args)};},async run(){return {meta:{changes:Number(stmt.run(...args).changes)}};}};return x;},async batch(stmts){db.exec('BEGIN');try{const out=[];for(const s of stmts)out.push(await (s.read?s.all():s.run()));db.exec('COMMIT');return out;}catch(e){db.exec('ROLLBACK');throw e;}}};
- return {db,env:{DB}};
+ return {db,env:{DB,ROVOR_AUTONOMOUS_CATALOG_ENABLED:'true'}};
 }
 const body={artifact_type:'csv',brief:'Create a public ROVOR two-day content calendar.',employee:'Mike',confirm:'public_safe_python_v1',project:{id:PROJECT,revision:1}};
 async function actualModelReceipt(s,q,source=code,kind='csv',clock=NOW){

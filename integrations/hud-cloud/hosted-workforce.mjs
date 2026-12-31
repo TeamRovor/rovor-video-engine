@@ -1,3 +1,4 @@
+import {catalogFocusAdmissionSql,retireQueuedCatalogWork} from './service-catalog-followthrough-policy.mjs';
 import {ORCA_PROVIDER,ORCA_ROUTES,orcaRoute,orcaPublicJob,orcaPinnedSourceJobSql,exactOrcaPolicy,orcaReadinessProof,recordOrcaReadiness,orcaReady,validOrcaResult,orcaReceiptUnusedSql,orcaReceiptUnusedArgs} from './hosted-orca-free.mjs';
 import {STRUCTURED_CAMPAIGN_REPAIR_ID} from './service-campaign-opportunities.mjs';
 import {CLOD_PROVIDER,CLOD_ROUTE,clodPublicJob,exactClodPolicy,recordClodReadiness} from './hosted-clod-free.mjs';
@@ -1032,6 +1033,7 @@ export async function claimHosted(env,body,now=Date.now(),send=fetch){
    db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='uncertain',finished_at=?,error_code='hosted_claim_expired'
     WHERE state='running' AND id IN (SELECT job_id FROM hud_hosted_workforce_claims WHERE expires_at<=? AND authorized_at IS NOT NULL)`).bind(now,now)
   ]);
+  await retireQueuedCatalogWork(env,now);
   phase='standing';
   const plan=await db.prepare('SELECT active,source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1').first();
   if(plan?.active===1&&plan.expires_at<=now){await control(db,false,null,now);return value(200,{job:null,state:'standing_approval_expired'});}
@@ -1047,6 +1049,7 @@ export async function claimHosted(env,body,now=Date.now(),send=fetch){
   // admission query ahead of a real already-queued assignment.
   if(plan?.active===1&&await bootstrapMode(db)&&!await db.prepare("SELECT id FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain') LIMIT 1").first())
    await retryScopedRejection(db,now,plan.approved_at,eligible,env.ROVOR_HUD_RELEASE_SHA||null);
+  await retireQueuedCatalogWork(env,now);
   phase='select';
   const picked=await selectPreflightJob(db,plan,now,taskId=>verifyDiscoveryJobFreshness(env,taskId,now,send),MAX_DAILY,eligible,PRIORITY_DAILY,body?.native_tool_contract==='rovor.native_tool_call.v1',body?.native_direct_contract==='rovor.native_direct_source.v2',body?.native_terminal_contract===NATIVE_TERMINAL_FORMAT,body?.native_python_contract===NATIVE_PYTHON_FORMAT&&body?.native_python_image===PYTHON_IMAGE,env.ROVOR_HUD_RELEASE_SHA||'');
   if(picked.blocked)return value(200,{job:null,state:picked.blocked.state});
@@ -1066,6 +1069,7 @@ export async function claimHosted(env,body,now=Date.now(),send=fetch){
   // commit; no durable preflight or second transaction conveys authority.
   const predicates=[
    ...((p.provider===CLOD_PROVIDER||isOpenRouterExtraRoute(p.route))&&publicCampaignReviewId(id)?[publicCampaignReviewScopeSql('candidate_job.id')]:[]),
+   catalogFocusAdmissionSql(env,'candidate_job.id'),
    nativeTerminalAdmissionSql('candidate_job.id',now),
    nativePythonAdmissionSql('candidate_job.id',now),
    pythonExecutionIdleSql(now),
@@ -1145,6 +1149,7 @@ export async function authorizeHosted(env,body,now=Date.now()){
   const batchId=await hash(token());
   const predicates=[
    ...((p.provider===CLOD_PROVIDER||isOpenRouterExtraRoute(p.route))&&publicCampaignReviewId(c.job_id)?[publicCampaignReviewScopeSql('candidate_claim.job_id')]:[]),
+   catalogFocusAdmissionSql(env,'candidate_claim.job_id'),
    initialBusinessProjectSql('candidate_claim.job_id'),
    objectiveAdmissionSql('candidate_claim.job_id',now,env.ROVOR_HUD_RELEASE_SHA||''),
    objectiveDispatchSql('candidate_claim.job_id',now),

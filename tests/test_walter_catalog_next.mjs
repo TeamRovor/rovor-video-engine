@@ -94,3 +94,39 @@ test('the exact observed Groq format failure receives one bounded structured-out
  assert.equal(await next(),null,'a queued or attempted repair must never be duplicated');
  db.close();
 });
+
+test('owner HUD focus defaults to zero speculative catalog dispatch, including queued reviews and corrections',async()=>{
+ const {catalogAutonomyEnabled,catalogFocusAdmissionSql,retireQueuedCatalogWork}=await import('../integrations/hud-cloud/service-catalog-followthrough-policy.mjs');
+ const {serviceCatalogFollowthroughCandidate}=await import('../integrations/hud-cloud/service-catalog-followthrough.mjs');
+ assert.equal(catalogAutonomyEnabled({}),false);
+ assert.equal(await serviceCatalogFollowthroughCandidate({},new Map(),{},'a'.repeat(40),1),null);
+ const db=new DatabaseSync(':memory:');
+ db.exec(`CREATE TABLE hud_cloud_workforce_jobs(id,task_id,state,started_at,finished_at,error_code);
+ CREATE TABLE hud_supervisor_reviews(reviewer_id,parent_job_id);
+ CREATE TABLE hud_supervisor_corrections(job_id,reviewer_id);
+ CREATE TABLE hud_hosted_workforce_claims(job_id,authorized_at);
+ CREATE TABLE hud_hosted_workforce_usage(job_id);
+ INSERT INTO hud_cloud_workforce_jobs VALUES
+ ('bakery','service-catalog-post-2027-01-30','needs_review',1,2,NULL),
+ ('review','bakery','queued',NULL,NULL,NULL),
+ ('correction','supervisor-correction-1','queued',NULL,NULL,NULL),
+ ('second-review','correction','queued',NULL,NULL,NULL),
+ ('new-campaign','service-catalog-campaign-branding__retail__website-v1','queued',NULL,NULL,NULL),
+ ('running','service-catalog-post-2027-02-01','running',1,NULL,NULL),
+ ('hud','patch-source','queued',NULL,NULL,NULL),
+ ('owner','owner-request','queued',NULL,NULL,NULL);
+ INSERT INTO hud_supervisor_reviews VALUES('review','bakery'),('second-review','correction');
+ INSERT INTO hud_supervisor_corrections VALUES('correction','review');
+ INSERT INTO hud_hosted_workforce_claims VALUES('running',1);`);
+ const D={prepare(sql){let args=[];const s=db.prepare(sql);const a={bind(...v){args=v;return a;},run(){return {meta:{changes:Number(s.run(...args).changes)}}}};return a;}};
+ const env={DB:D};
+ for(const id of ['bakery','review','correction','second-review','new-campaign','running'])assert.equal(db.prepare('SELECT 1 FROM hud_cloud_workforce_jobs j WHERE j.id=? AND '+catalogFocusAdmissionSql(env,'j.id')).get(id),undefined,id);
+ for(const id of ['hud','owner'])assert.ok(db.prepare('SELECT 1 FROM hud_cloud_workforce_jobs j WHERE j.id=? AND '+catalogFocusAdmissionSql(env,'j.id')).get(id),id);
+ assert.equal((await retireQueuedCatalogWork(env,3)).meta.changes,4);
+ for(const id of ['review','correction','second-review','new-campaign'])assert.equal(db.prepare('SELECT error_code FROM hud_cloud_workforce_jobs WHERE id=?').get(id).error_code,'owner_focus_paused');
+ assert.equal(db.prepare("SELECT state FROM hud_cloud_workforce_jobs WHERE id='bakery'").get().state,'needs_review');
+ assert.equal(db.prepare("SELECT state FROM hud_cloud_workforce_jobs WHERE id='running'").get().state,'running');
+ assert.equal(db.prepare("SELECT state FROM hud_cloud_workforce_jobs WHERE id='hud'").get().state,'queued');
+ assert.equal((await retireQueuedCatalogWork(env,4)).meta.changes,0);
+ db.close();
+});

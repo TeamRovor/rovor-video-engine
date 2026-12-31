@@ -1,3 +1,4 @@
+import {catalogFocusAdmissionSql,retireQueuedCatalogWork} from './service-catalog-followthrough-policy.mjs';
 import {CLOD_PROVIDER,CLOD_ROUTE} from './hosted-clod-free.mjs';
 import {campaignNativeJobSql} from './native-python-tools.mjs';
 import {recoveredServiceSourceSql,recoveryReviewId,recoveryReviewPrompt,recoveryReviewPromptAllowed,recoveredServiceReviewJobSql} from './recovered-service-review-policy.mjs';
@@ -35,7 +36,7 @@ const publicClodReviewRoute=(provider,now)=>`(${provider}<>'${CLOD_PROVIDER}' AN
  AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_rejections WHERE (route='${CLOD_ROUTE}' OR connection_id=c.connection_id) AND cooldown_until>${now})
  AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_holds WHERE (route='${CLOD_ROUTE}' OR connection_id=c.connection_id) AND cooldown_until>${now})))`;
 const REVIEW_PAGE=16;
-const parentJobs=now=>`SELECT j.id,j.task_id,j.employee,j.title,j.kind,j.prompt,j.source_commit,j.output,j.output_sha256,u.provider,
+const parentJobs=(now,env)=>`SELECT j.id,j.task_id,j.employee,j.title,j.kind,j.prompt,j.source_commit,j.output,j.output_sha256,u.provider,
  l.project_id,p.revision AS project_revision,a.job_id AS objective_id,n.id AS native_id,n.artifact_type,x.artifact_sha256
  FROM hud_cloud_workforce_jobs j JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.actual_model=j.actual_model AND u.recorded_at=j.finished_at AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0
  JOIN hud_hosted_workforce_claims c ON c.job_id=j.id AND c.provider=u.provider AND c.route=u.requested_model AND c.actual_model=u.actual_model AND c.authorized_at BETWEEN 1 AND u.recorded_at
@@ -43,7 +44,7 @@ const parentJobs=now=>`SELECT j.id,j.task_id,j.employee,j.title,j.kind,j.prompt,
  LEFT JOIN hud_project_objective_assignments a ON a.job_id=j.id
  LEFT JOIN hud_native_python_requests n ON n.job_id=j.id AND n.project_id=p.id AND n.project_revision=p.revision
  LEFT JOIN hud_native_python_effective_attempts x ON x.id=n.id AND x.state='complete'
- WHERE j.state='needs_review' AND j.human_review='not_recorded' AND
+ WHERE j.state='needs_review' AND j.human_review='not_recorded' AND ${catalogFocusAdmissionSql(env,'j.id')} AND
  ((a.job_id IS NOT NULL AND j.id LIKE 'gc-objective-%') OR (n.id IS NOT NULL AND x.id IS NOT NULL) OR (j.id LIKE 'gc-chat-task-%' AND EXISTS(SELECT 1 FROM hud_chat_work_assignments owner_job WHERE owner_job.job_id=j.id)) OR j.id IN ('gc-biz-client-operations-intake-v1','gc-biz-client-operations-delivery-v1','gc-biz-inquiry-response-kit-v1','gc-biz-local-website-seo-kit-v1') OR (j.id='${PUBLIC_INTAKE_CORRECTION}' AND ${supervisorCorrectionJobSql('j.id')}))
  AND NOT EXISTS(SELECT 1 FROM hud_supervisor_reviews sr WHERE sr.parent_job_id=j.id)
  AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs w WHERE w.id='wr-'||j.id)
@@ -174,7 +175,7 @@ async function queueCorrection(env,series,now){
   LEFT JOIN hud_supervisor_quality_findings q ON q.reviewer_id=sr.reviewer_id AND q.artifact_sha256=sr.artifact_sha256
   JOIN hud_cloud_workforce_jobs p ON p.id=sr.parent_job_id JOIN hud_native_python_requests n ON n.job_id=p.id
   JOIN hud_project_revisions pr ON pr.id=sr.project_id AND pr.revision=sr.project_revision AND pr.stage='active'
-  WHERE sr.series_approved_at=? AND sr.artifact_sha256 IS NOT NULL AND ${supervisorRequiresCorrectionSql('sr','w')} AND pr.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=pr.id)
+  WHERE sr.series_approved_at=? AND sr.artifact_sha256 IS NOT NULL AND ${catalogFocusAdmissionSql(env,'p.id')} AND ${supervisorRequiresCorrectionSql('sr','w')} AND pr.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=pr.id)
   AND ${supervisorReviewProofSql('sr')}
   AND NOT EXISTS(SELECT 1 FROM hud_supervisor_corrections sc WHERE sc.reviewer_id=sr.reviewer_id OR sc.job_id=sr.parent_job_id)
   AND NOT (w.error_code='walter_accepted' AND q.rule='template_structure' AND p.task_id IN ('service-coverage-branding-v1','service-coverage-advertising-v1','service-coverage-experience-v1','service-coverage-renovation-v1'))
@@ -335,6 +336,7 @@ export async function quarantineExpiredPublicSource(db,now){
 export async function maintainSupervisorReviews(env,now=Date.now()){
  if(!nowOk(now))return {state:'invalid'};
  const db=env.DB;
+ await retireQueuedCatalogWork(env,now);
  // No revived, ambiguous, or authorized call may be discarded or repeated.
  await db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='failed',finished_at=?,error_code='supervisor_scope_changed' WHERE state='queued' AND started_at IS NULL
  AND (EXISTS(SELECT 1 FROM hud_supervisor_reviews r WHERE r.reviewer_id=hud_cloud_workforce_jobs.id) OR ${supervisorCorrectionJobSql('hud_cloud_workforce_jobs.id')} OR id='${PUBLIC_INTAKE_CORRECTION}' OR ${recoveredServiceReviewJobSql('hud_cloud_workforce_jobs.id')})
@@ -352,7 +354,7 @@ export async function maintainSupervisorReviews(env,now=Date.now()){
  // Page size bounds each read, not the lifetime number of useful reviews.
  let readUnconfirmed=qualityUnconfirmed;
  for(let offset=0;;offset+=REVIEW_PAGE){
-  const {results=[]}=await db.prepare(parentJobs(now)).bind(offset).all();
+  const {results=[]}=await db.prepare(parentJobs(now,env)).bind(offset).all();
   for(const p of results){
    let content;try{content=await parentContent(env,p,now);}catch{readUnconfirmed=true;continue;}
    if(await queueReview(env,p,series,now,content))return {state:'walter_review_queued',queued:true};
