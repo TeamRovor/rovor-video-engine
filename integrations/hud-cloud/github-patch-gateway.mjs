@@ -1746,7 +1746,7 @@ export async function githubPatchTick(env,now=Date.now(),send=fetch){
   try{if(pathPolicy(env).includes(MOBILE)){await maintainStandingHeaderApplied(env,now,send);await maintainStandingDrawerApplied(env,now,send);await maintainStandingFootnoteApplied(env,now,send);await maintainMobileDraft(env,now,send);}}catch{console.warn('mobile_draft_maintenance_failed');}
   try{if(pathPolicy(env).includes(NATIVE))await maintainNativeDraft(env,now,send);}catch{console.warn('native_draft_maintenance_failed');}
   try{await maintainHudChatReview(env,now,send);await maintainHudChatDraft(env,now);}catch{console.warn('hud_chat_draft_maintenance_failed');}
-  try{if(pathPolicy(env).some(cssPath)||pathPolicy(env).includes(CHAT_CODE)){const release=await releaseNativeHudDraft(env,now,send);await observeNativeRelease(db,now,release);}}catch{console.warn('native_release_maintenance_failed');try{await observeNativeRelease(db,now,null);}catch{}}
+  try{if(pathPolicy(env).some(cssPath)||pathPolicy(env).includes(CHAT_CODE)){const release=await releaseNativeHudDraft(env,now,send);await observeNativeRelease(db,now,release);if(release.state==='source_repin_queued')await maintainDirectHudRequests(env,Math.max(now,Date.now()),send);}}catch{console.warn('native_release_maintenance_failed');try{await observeNativeRelease(db,now,null);}catch{}}
  }
  // Interrupted claims never replay; unresolved external effects block new
  // writes until reconciled. Keep one generic draft per day, three exact

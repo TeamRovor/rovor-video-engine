@@ -44,7 +44,7 @@ import {submitDiscovery,discoveryStatus} from './discovery-inbox.mjs';
 import {getRepoSource} from './repo-source.mjs';
 import {listOwnerCanonicalAssignments,queueOwnerCanonicalAssignment} from './owner-canonical-assignment.mjs';
 import {nativeDiscoveryTick,nativeDiscoveryStatus} from './native-github-discovery.mjs';
-import {runCloudScheduledLanes} from './scheduled-lanes.mjs';
+import {runCloudScheduledLanes,runGithubPatchLane} from './scheduled-lanes.mjs';
 import {repoCatchupStatus,refreshRepoCatchup} from './repo-catchup.mjs';
 import {reviewEvidence} from './review-evidence.mjs';
 import {queueGithubPatch,githubPatchStatus,githubPatchTick,previewGithubPatchSource,queueGithubPatchTask,queueMultiFilePatchTask,repoWorktreeDemand,claimRepoWorktree,finishRepoWorktree,queueDirectHudRepair,directHudBatchParts,recoverDirectHudBatch,directHudRequestStatus,requestAutonomousHudWork,continueNativeCodePilotAfterResult,maintainDirectHudRequests,queueOwnerPassedHostedPatch,hudChatEditOptions,previewHudChatEdit,queueHudChatEdit,hudChatEditStatus,hudChatEditHistory,browserPatchPath} from './github-patch-gateway.mjs';
@@ -1353,6 +1353,14 @@ export function wakeBusinessAfterPythonReceipt(env,op,result,body,defer){
 export function wakeBusinessAfterHostedFailure(env,result,body,defer){
  if(result.status===200&&result.body?.accepted===true&&body.state==='failed')continueBusinessAfterReceipt(env,defer);
 }
+// A settled source decision can publish or requeue immediately rather than
+// leaving useful work idle until the existing five-minute cron.
+export function wakeGithubAfterHostedSourceReceipt(env,result,body,defer,send=fetch){
+ if(typeof defer!=='function'||result.status!==200||result.body?.accepted!==true||
+  !/^(?:wr-)?gc-patch-src-[a-f0-9]{40}$/.test(body?.job_id||'')||
+  !(body.state==='failed'||body.state==='complete'&&body.job_id.startsWith('wr-')))return;
+ try{defer(runGithubPatchLane(()=>githubPatchTick(env,Date.now(),send)).catch(()=>{}));}catch{}
+}
 export async function handle(request, env, now = Date.now(), fetcher = fetch, artworkWait = ms => new Promise(resolve => setTimeout(resolve,ms)), defer = null) {
   const url = new URL(request.url);
   if(url.pathname===EMPLOYEE_GATEWAY.slice(0,-1)||url.pathname.startsWith(EMPLOYEE_GATEWAY))return employeeGateway(request,inner=>handle(inner,env,now,fetcher,artworkWait,defer));
@@ -2234,6 +2242,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
         // A terminal model failure also releases the queue without replaying
         // the failed job or treating the failure as a positive usage receipt.
         wakeBusinessAfterHostedFailure(env,result,body,defer);
+        wakeGithubAfterHostedSourceReceipt(env,result,body,defer,fetcher);
         if(typeof defer==='function'&&result.status===200&&result.body?.accepted===true&&body.state==='complete'){
           // Tool result accepted durably: let the same authoritative queue
           // read the pinned source now, rather than waiting for another cron.
