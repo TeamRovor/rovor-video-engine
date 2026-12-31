@@ -1664,6 +1664,11 @@ async function observeNativeRelease(db,now,result){
 // defect gets its own durable request and the existing independent publisher.
 const RETIRED_PRIVATE_READ_RULES=Object.freeze(['standing-product-files-transient-read-v1','standing-product-find-transient-read-v1']);
 const STANDING_PRODUCT_RULES=Object.freeze([
+ // A status question was routed to the POST /api/hud/chat/evolve lane.
+ // Reading activity should not create work or consume the owner's free usage.
+ {id:'standing-product-read-only-work-status-v1',path:'dashboard/command-center/native-v8-9/hud-chat.js',
+  find:"if(projectContext?.delegationIntent(text,history))return ['work-evolve','Send'];",
+  objective:"Make simple workforce status questions read-only. Precede delegation with if(/^\\s*(?:are you (?:still |actually |currently )?working|what are you working on|is the workforce working)[.!? ]*$/i.test(text))return ['grounded-read','Read workspace',{kind:'workforce',employee:null}]; Brace the existing delegation return. Preserve STOP."},
  {id:'standing-product-workforce-freshness-v2',path:'dashboard/command-center/native-v8-9/operator-workspace.mjs',find:WORKFORCE_BADGE_STALE,objective:workforceFreshnessHint},
  // Actual saved ROVOR commercial had correct file identity but the video library mislabeled its visible card.
  {id:'standing-product-commercial-video-label-v1',path:'dashboard/command-center/native-v8-9/project-terminal-files.mjs',
