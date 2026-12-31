@@ -1,3 +1,4 @@
+import {catalogFocusAdmissionSql} from './service-catalog-followthrough-policy.mjs';
 import {ORCA_PROVIDER,orcaPinnedSourceJobSql} from './hosted-orca-free.mjs';
 import {OPENROUTER_EXTRA_SQL,OPENROUTER_GLM_ROUTE} from './hosted-bootstrap.mjs';
 import {CLOD_PROVIDER,clodPublicJobSql} from './hosted-clod-free.mjs';
@@ -726,7 +727,7 @@ export async function recordNativeTick(db,scheduledAt,startedAt,finishedAt,resul
  if(row.meta?.changes!==1)throw Error('native_tick_receipt_unconfirmed');
 }
 
-export async function status(db,now=Date.now(),hosted=false){
+export async function status(db,now=Date.now(),hosted=false,focusEnv={}){
  const daily=hosted?MAX_HOSTED_DAILY:MAX_DAILY;
  try{
   const gate=await db.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first();
@@ -739,7 +740,7 @@ export async function status(db,now=Date.now(),hosted=false){
     COALESCE(SUM(CASE WHEN state='queued' THEN 1 ELSE 0 END),0) queued,
     COALESCE(SUM(CASE WHEN state='queued' AND ${hostedPriorityJobSql('hud_cloud_workforce_jobs.id')} THEN 1 ELSE 0 END),0) priority_queued,
     COALESCE(SUM(CASE WHEN state IN ('running','uncertain') THEN 1 ELSE 0 END),0) in_flight,
-    COALESCE(SUM(CASE WHEN state='needs_review' AND human_review='not_recorded' AND id NOT LIKE 'wr-%' ${hosted?"AND id NOT LIKE 'gc-rec-%' AND NOT "+supervisorManagedSql('hud_cloud_workforce_jobs.id'):''} AND NOT ${patchResolvedSql} AND NOT ${businessResolvedSql} AND NOT ((id='gc-agent-code-tool-v1' OR id LIKE 'gc-native-src-%' OR id LIKE 'gc-native-terminal-%' OR id LIKE 'gc-native-python-%') AND error_code='native_tool_call_recorded') THEN 1 ELSE 0 END),0) pending_review,
+    COALESCE(SUM(CASE WHEN state='needs_review' AND human_review='not_recorded' AND id NOT LIKE 'wr-%' ${hosted?"AND id NOT LIKE 'gc-rec-%' AND NOT "+supervisorManagedSql('hud_cloud_workforce_jobs.id'):''} AND NOT ${patchResolvedSql} AND NOT ${businessResolvedSql} AND ${catalogFocusAdmissionSql(focusEnv,'hud_cloud_workforce_jobs.id')} AND NOT ((id='gc-agent-code-tool-v1' OR id LIKE 'gc-native-src-%' OR id LIKE 'gc-native-terminal-%' OR id LIKE 'gc-native-python-%') AND error_code='native_tool_call_recorded') THEN 1 ELSE 0 END),0) pending_review,
     COALESCE(SUM(CASE WHEN started_at>=? THEN 1 ELSE 0 END),0) rolling_attempts,
     MIN(CASE WHEN started_at>=? THEN started_at ELSE NULL END) oldest_attempt
     FROM hud_cloud_workforce_jobs`).bind(now-DAY,now-DAY).first();
@@ -839,7 +840,8 @@ export async function status(db,now=Date.now(),hosted=false){
     LEFT JOIN hud_hosted_uncertain_closures r ON r.job_id=j.id
     LEFT JOIN hud_hosted_rate_limit_evidence lim ON lim.rowid=(SELECT e.rowid FROM hud_hosted_rate_limit_evidence e
       WHERE e.job_id=j.id AND j.error_code='chat_rate_limited' ORDER BY e.rejected_at DESC LIMIT 1)
-    WHERE (j.id NOT LIKE 'wr-%' OR j.state IN ('running','uncertain') OR r.job_id IS NOT NULL) ORDER BY CASE
+    WHERE (j.id NOT LIKE 'wr-%' OR j.state IN ('running','uncertain') OR r.job_id IS NOT NULL)
+      AND (${catalogFocusAdmissionSql(focusEnv,'j.id')} OR j.state IN ('queued','running','uncertain')) ORDER BY CASE
       WHEN j.state IN ('queued','running','uncertain') THEN 0
       WHEN j.state='needs_review' AND j.human_review='not_recorded' AND ap.job_id IS NULL AND sp.job_id IS NULL AND fr.job_id IS NULL AND ns.job_id IS NULL
        AND (w.id IS NULL OR w.state NOT IN ('queued','running'))
@@ -852,7 +854,7 @@ export async function status(db,now=Date.now(),hosted=false){
     hosted_runtime:hosted?await readHostedRuntime(db,now).catch(()=>null):null,
     native_writer_budget:hosted?await nativeWriterBudget(db,now).catch(()=>null):null,
     objective_replenishment:hosted?await objectiveWorkStatus(db,now).catch(()=>null):null,
-    supervisor:hosted?await supervisorStatus(db).catch(()=>null):null,
+    supervisor:hosted?await supervisorStatus(db,focusEnv).catch(()=>null):null,
     roster:Object.entries(ROVOR_EMPLOYEE_ROLES).map(([name,role])=>({name,role})),
     recurring_execution_authorized:recurring,
     start_readiness:{source:'read_only_private_D1',observed_at:now,

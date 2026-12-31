@@ -366,13 +366,14 @@ export async function maintainSupervisorReviews(env,now=Date.now()){
  if(readUnconfirmed)throw Error('supervisor_artifact_read_unconfirmed');
  return {state:'no_new_supervisor_work'};
 }
-export async function supervisorStatus(db){
+export async function supervisorStatus(db,focusEnv={}){
  const {results}=await db.prepare(`SELECT sr.parent_job_id,p.title,p.employee,w.state,w.error_code,w.output,w.output_sha256,n.artifact_type,
   CASE WHEN ${supervisorReviewProofSql('sr')} THEN 1 ELSE 0 END AS verified,sc.job_id AS correction_job_id,q.rule AS quality_rule
   FROM hud_supervisor_reviews sr JOIN hud_cloud_workforce_jobs p ON p.id=sr.parent_job_id JOIN hud_cloud_workforce_jobs w ON w.id=sr.reviewer_id
   LEFT JOIN hud_native_python_requests n ON n.job_id=p.id
   LEFT JOIN hud_supervisor_corrections sc ON sc.reviewer_id=sr.reviewer_id
-  LEFT JOIN hud_supervisor_quality_findings q ON q.reviewer_id=sr.reviewer_id AND q.artifact_sha256=sr.artifact_sha256 ORDER BY sr.queued_at DESC LIMIT 50`).all();
+  LEFT JOIN hud_supervisor_quality_findings q ON q.reviewer_id=sr.reviewer_id AND q.artifact_sha256=sr.artifact_sha256
+  WHERE (${catalogFocusAdmissionSql(focusEnv,'p.id')} OR w.state IN ('queued','running','uncertain')) ORDER BY sr.queued_at DESC LIMIT 50`).all();
  const out={source:'walter_internal_supervisor',accepted:0,needs_revision:0,reviewing:0,unconfirmed:0,resolved_earlier_reviews:0,last_decision:null};
  const verified=new Set();
  for(const row of results||[])if(row.verified===1&&HASH.test(row.output_sha256||'')&&await hash(row.output)===row.output_sha256&&safe(row.output)&&walterVerdict(row.output)===row.error_code&&(row.error_code==='walter_accepted'||walterReviewFormat(row.output)==='explicit_escalation'))verified.add(row.parent_job_id);

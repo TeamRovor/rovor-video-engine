@@ -992,6 +992,11 @@ test('retired campaign history is retained but never projected as current object
  d.prepare("UPDATE hud_cloud_workforce_jobs SET task_id='service-catalog-post-2027-01-30',title='2027-01-30 | Recognizable branding at thumbnail size for a bakery',state='needs_review',finished_at=? WHERE id=?").run(NOW,job_id);
  assert.equal((await objectiveWorkStatus(f.DB,NOW+1)).last_assignment,null);
  assert.equal(d.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(job_id).state,'needs_review','historical receipt remains unchanged');
+ const {status}=await import('../integrations/hud-cloud/approved-workforce.mjs');
+ const activeView=await status(f.DB,NOW+2,true,{...f.env,ROVOR_AUTONOMOUS_CATALOG_ENABLED:'false'});assert.equal(activeView.status,200);
+ assert(!activeView.body.items.some(x=>x.id===job_id),'retired work is not a live workforce row');
+ assert.equal((await status(f.DB,NOW+2,true,{ROVOR_AUTONOMOUS_CATALOG_ENABLED:'true'})).body.items.some(x=>x.id===job_id),true);
+
  d.prepare("UPDATE hud_project_objective_assignments SET task_id='service-catalog-campaign-renovation__specialty__quality-v1' WHERE job_id=?").run(job_id);
  d.prepare("UPDATE hud_cloud_workforce_jobs SET task_id='service-catalog-campaign-renovation__specialty__quality-v1',title='Complete digital renovation · Specialty makers and studios acceptance verification card' WHERE id=?").run(job_id);
  assert.equal((await objectiveWorkStatus(f.DB,NOW+1)).last_assignment,null);
