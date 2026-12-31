@@ -348,3 +348,20 @@ test('VPS read authorization is coalesced, short-lived, and never reused for wri
  await assert.rejects(()=>Promise.all([mintGithubReadToken(denied,NOW,failing),mintGithubReadToken(denied,NOW,failing)]),/unavailable/);
  assert.equal(attempts,1);await assert.rejects(()=>mintGithubReadToken(denied,NOW+120000,failing),/unavailable/);assert.equal(attempts,2);
 });
+
+test('only the VPS read-only installation exchange gets the longer bounded deadline',async t=>{
+ const deadlines=[],original=AbortSignal.timeout;
+ t.mock.method(AbortSignal,'timeout',ms=>{deadlines.push(ms);return original.call(AbortSignal,ms);});
+ const send=async(url,init)=>{
+  const permissions=JSON.parse(init.body).permissions;
+  return Response.json({token:'fixture-token-not-for-output',expires_at:new Date(NOW+3600000).toISOString(),permissions:{...permissions,metadata:'read'}},{status:201});
+ };
+ const runtime={...env,ROVOR_VPS_PACKET_CAPACITY:true};
+ await mintGithubReadToken(runtime,NOW,send);
+ await mintGithubPatchToken(runtime,NOW,send);
+ await mintGithubReadToken(env,NOW,send);
+ assert.deepEqual(deadlines,[25000,10000,10000]);
+ const failure={...runtime};let attempts=0;
+ await assert.rejects(()=>mintGithubReadToken(failure,NOW,async()=>{attempts++;throw new DOMException('fixture','TimeoutError');}),{name:'TimeoutError'});
+ assert.equal(attempts,1);
+});

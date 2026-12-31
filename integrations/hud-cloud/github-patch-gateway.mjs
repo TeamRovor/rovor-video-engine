@@ -2829,9 +2829,17 @@ export async function releaseNativeHudDraft(env,now=Date.now(),send=fetch){
    }
   }catch{}
  }
- // Any lost release claim blocks new automatic mutations. Read-only
- // deployment observation above may continue, but no blind retry.
- if(await db.prepare("SELECT job_id FROM hud_github_native_releases WHERE state IN ('claimed','uncertain') LIMIT 1").first())return {state:'release_reconciliation_required'};
+ // One interrupted single-file publication may resume ONLY after a
+ // five-minute quiet period and fresh proof that the original exact app PR
+ // is still open, ready, mergeable and independently approved. All original
+ // source/current-main/whole-file/CI checks still apply below. A claimed,
+ // changed, already retried or ambiguous external effect remains fenced.
+ const blocking=(await db.prepare("SELECT * FROM hud_github_native_releases WHERE state IN ('claimed','uncertain') LIMIT 2").all()).results||[];
+ const recovery=blocking.length===1&&blocking[0].state==='uncertain'&&blocking[0].error_code==='release_unconfirmed'&&
+  blocking[0].merge_sha===null&&Number.isSafeInteger(blocking[0].finished_at)&&blocking[0].finished_at<=now-300000&&
+  !await db.prepare('SELECT 1 FROM hud_github_native_release_recoveries WHERE job_id=?').bind(blocking[0].job_id).first()?blocking[0]:null;
+ if(blocking.length&&!recovery)return {state:'release_reconciliation_required'};
+ const recoveryId=recovery?.job_id??null;
  if(await db.prepare("SELECT r.job_id FROM hud_github_native_releases r JOIN hud_repo_worktrees w ON w.job_id=r.job_id WHERE r.state='merged' AND r.deployed_at IS NULL LIMIT 1").first())return {state:'scoped_release_pending_publication'};
  const candidates=await db.prepare(`SELECT p.*,j.prompt,j.created_at,s.start_line,s.end_line,a.area AS chat_area,a.authorized_at AS chat_authorized,d.id AS direct_request_id
   FROM hud_github_patch_jobs p JOIN hud_cloud_workforce_jobs j ON j.id=p.job_id
@@ -2842,9 +2850,11 @@ export async function releaseNativeHudDraft(env,now=Date.now(),send=fetch){
     OR (p.path IN (?,?) AND a.cancelled_at IS NULL AND a.authorized_at>=? AND a.job_id IS NOT NULL)
     OR (p.path=? AND instr(j.prompt,'"autonomous_functional":true')>0 AND NOT ${nativePilotDraftLane('p')})
     OR (d.id IS NOT NULL AND d.state='queued' AND d.series_approved_at=? AND d.expires_at>?))
-  AND j.created_at>=? AND p.expires_at>? AND NOT EXISTS(SELECT 1 FROM hud_github_native_releases r WHERE r.job_id=p.job_id)
+  AND j.created_at>=? AND p.expires_at>?
+  AND (? IS NULL OR (p.job_id=? AND d.target='repository_source_v1'))
+  AND (p.job_id=? OR NOT EXISTS(SELECT 1 FROM hud_github_native_releases r WHERE r.job_id=p.job_id))
   AND NOT EXISTS(SELECT 1 FROM hud_direct_source_requests q WHERE q.job_id=p.job_id AND (q.state<>'queued' OR q.series_approved_at<>? OR q.expires_at<=?))
-  ORDER BY p.authorized_at LIMIT 12`).bind(CHAT_CODE,NATIVE,NATIVE,MOBILE,series.approved_at,CHAT_CODE,series.approved_at,now,series.approved_at,now,series.approved_at,now).all();
+  ORDER BY p.authorized_at LIMIT 12`).bind(CHAT_CODE,NATIVE,NATIVE,MOBILE,series.approved_at,CHAT_CODE,series.approved_at,now,series.approved_at,now,recoveryId,recoveryId,recoveryId,series.approved_at,now).all();
  let row=null;
  for(const candidate of candidates.results||[]){
   if(!SHA.test(candidate.commit_sha||'')||!Number.isSafeInteger(candidate.pr_number)||candidate.pr_number<1)continue;
@@ -2853,7 +2863,7 @@ export async function releaseNativeHudDraft(env,now=Date.now(),send=fetch){
    const packet=JSON.parse(candidate.prompt.slice(candidate.prompt.indexOf('\n')+1));
    if(candidate.direct_request_id?directPresentationReleaseChange(proposal.change,packet)&&await acceptedDirectCodeDraft(env,job,now):nativeVisualReleaseChange(proposal.change)){row=candidate;break;}}catch{}
  }
- if(!row)return {state:'no_eligible_draft'};
+ if(!row)return {state:recovery?'release_reconciliation_required':'no_eligible_draft'};
  const requestActive=()=>row.direct_request_id?db.prepare("SELECT id FROM hud_direct_source_requests WHERE id=? AND job_id=? AND state='queued' AND series_approved_at=? AND expires_at>?").bind(row.direct_request_id,row.job_id,series.approved_at,Math.max(now,Date.now())).first():
   row.chat_area?db.prepare("SELECT a.job_id FROM hud_github_patch_chat_edits a WHERE a.job_id=? AND a.area=? AND a.authorized_at=? AND a.cancelled_at IS NULL AND NOT EXISTS(SELECT 1 FROM hud_direct_source_requests q WHERE q.job_id=a.job_id AND (q.state<>'queued' OR q.series_approved_at<>? OR q.expires_at<=?))").bind(row.job_id,row.chat_area,row.chat_authorized,series.approved_at,Math.max(now,Date.now())).first():Promise.resolve(true);
  let claimed=false,wrote=false,mergeSha=null;
@@ -2866,6 +2876,8 @@ export async function releaseNativeHudDraft(env,now=Date.now(),send=fetch){
   const read=sharedRead??=client(await mintGithubReadToken(env,now,send),send);
   const pr=await read('/pulls/'+row.pr_number);
   const originalHead=row.commit_sha,rebased=pr.head?.sha!==originalHead;
+  if(recovery&&(row.job_id!==recovery.job_id||row.commit_sha!==recovery.head_sha||row.pr_number!==recovery.pr_number||
+    !row.direct_request_id||rebased||pr.draft!==false||!exactNativePr(pr,row)))return {state:'release_reconciliation_required'};
   // Only exact deterministic standing functional or native CSS patches may use a maintainer-rebase
   // of the same draft. Preserve the original immutable writer receipt; the
   // release claim below records the actual new head. Before any mutation
@@ -2905,16 +2917,38 @@ export async function releaseNativeHudDraft(env,now=Date.now(),send=fetch){
   if(tree.sha!==head.tree.sha||tree.truncated!==false||!Array.isArray(tree.tree)||!tree.tree.some(x=>x.path===row.path&&x.mode==='100644'&&x.type==='blob'&&x.sha===files[0].sha))return {state:'pr_tree_invalid'};
   if(!await active()||!await requestActive())return {state:'stopped_or_expired'};
   const writeToken=await mintGithubPatchToken(env,now,send),write=client(writeToken,send);
-  const inserted=await db.prepare(`INSERT OR IGNORE INTO hud_github_native_releases(job_id,head_sha,pr_number,started_at,state)
-   SELECT ?,?,?,?,'claimed' WHERE (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
-   AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND approved_at=? AND source_commit=? AND expires_at>?)
-   AND NOT EXISTS(SELECT 1 FROM hud_github_native_releases WHERE state IN ('claimed','uncertain'))`)
-   .bind(row.job_id,row.commit_sha,row.pr_number,now,series.approved_at,series.source_commit,now).run();
-  if(inserted.meta?.changes!==1)return {state:'release_already_claimed'};
+  if(recovery){
+   // Archive the original uncertain receipt and reclaim the same exact job
+   // in one DB transaction. No second ready mutation, new PR, or inference.
+   const persisted=await db.batch([
+    db.prepare(`INSERT OR IGNORE INTO hud_github_native_release_recoveries(job_id,head_sha,pr_number,prior_started_at,prior_finished_at,prior_error_code,observed_at,base_sha)
+      SELECT job_id,head_sha,pr_number,started_at,finished_at,error_code,?,? FROM hud_github_native_releases
+      WHERE job_id=? AND head_sha=? AND pr_number=? AND state='uncertain' AND merge_sha IS NULL
+       AND started_at=? AND finished_at=? AND error_code='release_unconfirmed'
+       AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
+       AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND approved_at=? AND source_commit=? AND expires_at>?)
+       AND NOT EXISTS(SELECT 1 FROM hud_github_native_releases WHERE job_id<>? AND state IN ('claimed','uncertain'))`)
+      .bind(now,source.base_commit,row.job_id,row.commit_sha,row.pr_number,recovery.started_at,recovery.finished_at,series.approved_at,series.source_commit,now,row.job_id),
+    db.prepare(`UPDATE hud_github_native_releases SET state='claimed',started_at=?,finished_at=NULL,error_code=NULL
+      WHERE job_id=? AND head_sha=? AND pr_number=? AND state='uncertain' AND merge_sha IS NULL AND started_at=? AND finished_at=?
+       AND EXISTS(SELECT 1 FROM hud_github_native_release_recoveries a WHERE a.job_id=? AND a.head_sha=? AND a.pr_number=? AND a.observed_at=? AND a.base_sha=?)
+       AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
+       AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND approved_at=? AND source_commit=? AND expires_at>?)`)
+      .bind(now,row.job_id,row.commit_sha,row.pr_number,recovery.started_at,recovery.finished_at,row.job_id,row.commit_sha,row.pr_number,now,source.base_commit,series.approved_at,series.source_commit,now)
+   ]);
+   if(persisted[0]?.meta?.changes!==1||persisted[1]?.meta?.changes!==1)return {state:'release_already_claimed'};
+  }else{
+   const inserted=await db.prepare(`INSERT OR IGNORE INTO hud_github_native_releases(job_id,head_sha,pr_number,started_at,state)
+    SELECT ?,?,?,?,'claimed' WHERE (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
+    AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND approved_at=? AND source_commit=? AND expires_at>?)
+    AND NOT EXISTS(SELECT 1 FROM hud_github_native_releases WHERE state IN ('claimed','uncertain'))`)
+    .bind(row.job_id,row.commit_sha,row.pr_number,now,series.approved_at,series.source_commit,now).run();
+   if(inserted.meta?.changes!==1)return {state:'release_already_claimed'};
+  }
   claimed=true;
   if(!await active()||!await requestActive())throw Error('native_release_stopped');
   const latest=await read('/pulls/'+row.pr_number);
-  if(!exactNativePr(latest,row)||!baseStillCompatible(latest))throw Error('native_release_pr_changed');
+  if(!exactNativePr(latest,row)||!baseStillCompatible(latest)||recovery&&latest.draft!==false)throw Error('native_release_pr_changed');
   if(latest.draft){wrote=true;await markNativeReady(writeToken,latest,send);}
   if(!await active()||!await requestActive())throw Error('native_release_stopped');
   const final=await read('/pulls/'+row.pr_number),main=await read('/git/ref/heads/main');

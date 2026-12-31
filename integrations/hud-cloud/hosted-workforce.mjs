@@ -362,21 +362,33 @@ export async function preferPatchRoute(db,routes,now){
   // Catalog affinity and historical dispatch load alone can otherwise favor
   // a model that has never successfully produced a source change.
   const evidence=(await db.prepare(`SELECT c.route,c.connection_id,
-    COUNT(*) AS valid_results,COUNT(a.job_id) AS applied_results,
-    AVG(j.finished_at-c.authorized_at) AS avg_ms
+    COUNT(CASE WHEN bad.job_id IS NULL THEN 1 END) AS valid_results,
+    COUNT(CASE WHEN bad.job_id IS NULL THEN a.job_id END) AS applied_results,
+    COUNT(bad.job_id) AS invalid_results,
+    AVG(CASE WHEN bad.job_id IS NULL THEN j.finished_at-c.authorized_at END) AS avg_ms
     FROM hud_hosted_workforce_claims c JOIN hud_cloud_workforce_jobs j ON j.id=c.job_id
     JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.provider=c.provider AND u.requested_model=c.route
      AND u.actual_model=c.actual_model AND u.actual_model=j.actual_model
      AND u.output_sha256=j.output_sha256 AND u.recorded_at=j.finished_at AND u.cost_usd=0
      AND u.tokens_input>0 AND u.tokens_output>0
-    LEFT JOIN hud_github_patch_applied_sources a ON a.job_id=j.id AND a.output_sha256=j.output_sha256
+    LEFT JOIN hud_github_patch_applied_sources a ON a.job_id=j.id AND a.output_sha256=j.output_sha256 AND a.observed_at<=?
+    LEFT JOIN hud_direct_source_attempt_outcomes bad ON bad.job_id=j.id AND bad.output_sha256=j.output_sha256
+      AND bad.reason='source_proposal_invalid' AND bad.observed_at<=?
     WHERE j.id LIKE 'gc-patch-src-%' AND j.state='needs_review' AND c.authorized_at>0
       AND j.finished_at>=c.authorized_at AND j.finished_at BETWEEN ? AND ?
-      AND NOT EXISTS(SELECT 1 FROM hud_direct_source_attempt_outcomes o WHERE o.job_id=j.id AND o.output_sha256=j.output_sha256 AND o.reason='source_proposal_invalid' AND o.observed_at<=?)
-    GROUP BY c.route,c.connection_id`).bind(now-DAY,now,now).all()).results;
+    GROUP BY c.route,c.connection_id`).bind(now,now,now-DAY,now).all()).results;
   const proven=preferred.map(r=>({r,e:evidence.find(x=>x.route===r.route&&x.connection_id===r.connection_id)})).filter(x=>x.e?.valid_results>0&&Number.isFinite(x.e.avg_ms)&&x.e.avg_ms>=0);
   if(proven.length){
-   const applied=proven.filter(x=>x.e.applied_results>0),pool=applied.length?applied:proven;
+   const applied=proven.filter(x=>x.e.applied_results>0);
+   // Fast replies are not useful if the exact source proposal repeatedly
+   // fails validation. Count only immutable rejected receipts and actually
+   // applied results; pending proposals and unknown timeouts do not vote.
+   // For equal-fit applied peers, prefer a route without repeated majority
+   // rejection during this rolling day. Never exclude the sole option.
+   const repeatedRejection=x=>x.e.invalid_results>=2&&
+    x.e.invalid_results+x.e.applied_results>=3&&x.e.invalid_results>=x.e.applied_results;
+   const reliable=applied.filter(x=>!repeatedRejection(x));
+   const pool=reliable.length?reliable:applied.length?applied:proven;
    // Keep comparably fast proven routes, permitting the existing load
    // balancer to rotate them. Do not impose an inference or daily budget.
    const fastest=Math.min(...pool.map(x=>x.e.avg_ms));
@@ -707,7 +719,7 @@ export async function hostedRouteAdmissionSummary(env,now=Date.now(),ownerModelU
   // Durable successful employee receipts stay useful even when idle
   // route proof expires. Count exact recorded outputs, not catalog entries,
   // history imported from another gateway, or human acceptance.
-  const history=env.DB.prepare(`SELECT u.provider,${ownerModelUsage?"u.actual_model,":""}COUNT(*) AS outputs,MAX(j.finished_at) AS last_output_at,SUM(u.tokens_input) AS input_tokens,SUM(u.tokens_output) AS output_tokens
+  const history=env.DB.prepare(`SELECT u.provider,${ownerModelUsage?"u.actual_model,":""}COUNT(*) AS outputs,SUM(CASE WHEN j.finished_at>=? THEN 1 ELSE 0 END) AS outputs_24h,MAX(j.finished_at) AS last_output_at,SUM(u.tokens_input) AS input_tokens,SUM(u.tokens_output) AS output_tokens
     FROM hud_hosted_workforce_usage u JOIN hud_cloud_workforce_jobs j ON j.id=u.job_id
       AND j.output_sha256=u.output_sha256 AND j.actual_model=u.actual_model
     WHERE j.state='needs_review' AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0
@@ -715,7 +727,7 @@ export async function hostedRouteAdmissionSummary(env,now=Date.now(),ownerModelU
       AND j.created_at>0 AND j.started_at>=j.created_at AND j.finished_at>=j.started_at
       AND length(j.output_sha256)=64 AND j.output_sha256 NOT GLOB '*[^0-9a-f]*' AND length(u.actual_model)>0
       AND j.finished_at BETWEEN ? AND ? AND u.recorded_at=j.finished_at
-    GROUP BY u.provider${ownerModelUsage?",u.actual_model":""}`).bind(now-30*86400000,now).all();
+    GROUP BY u.provider${ownerModelUsage?",u.actual_model":""}`).bind(now-86400000,now-30*86400000,now).all();
   const [holdRows,outputRows,geminiSetup,exactDispatches]=await Promise.all([holds,history,geminiSetupSummary(env,now),hostedProviderDispatches(env.DB,now,ownerModelUsage)]);
   // Authenticated workspace model breakdown shares the same dispatch query and window. If its
   // bounded detail cannot be read, preserve provider-only counts.
@@ -741,7 +753,7 @@ export async function hostedRouteAdmissionSummary(env,now=Date.now(),ownerModelU
   const providerList=[...ORIGINAL_PROVIDERS,...(bazaarConfigured(env)||paused.has(BAZAAR_PROVIDER)||completed.some(r=>r.provider===BAZAAR_PROVIDER)?[BAZAAR_PROVIDER]:[]),...(kiloConfigured(env)||paused.has(KILO_PROVIDER)||completed.some(r=>r.provider===KILO_PROVIDER)?[KILO_PROVIDER]:[]),...(requestyConfigured(env)||paused.has(REQUESTY_PROVIDER)||completed.some(r=>r.provider===REQUESTY_PROVIDER)?[REQUESTY_PROVIDER]:[]),...(routes.some(r=>r.provider===CLOD_PROVIDER)||paused.has(CLOD_PROVIDER)||completed.some(r=>r.provider===CLOD_PROVIDER)?[CLOD_PROVIDER]:[])];
   const providers=providerList.map(provider=>{
    const history=completed.filter(x=>x.provider===provider).reduce((a,r)=>({
-    outputs:(a?.outputs??0)+r.outputs,last_output_at:Math.max(a?.last_output_at??0,r.last_output_at),
+    outputs:(a?.outputs??0)+r.outputs,outputs_24h:(a?.outputs_24h??0)+r.outputs_24h,last_output_at:Math.max(a?.last_output_at??0,r.last_output_at),
     input_tokens:(a?.input_tokens??0)+r.input_tokens,output_tokens:(a?.output_tokens??0)+r.output_tokens
    }),null);
    const policies=routes.filter(p=>p.provider===provider);
@@ -754,15 +766,15 @@ export async function hostedRouteAdmissionSummary(env,now=Date.now(),ownerModelU
     selectable>0?'selectable':catalogAt===null?'awaiting_live_check':'not_advertised';
    const usage=history&&n(history.input_tokens)&&history.input_tokens>0&&history.input_tokens<=1e9&&n(history.output_tokens)&&history.output_tokens>0&&history.output_tokens<=1e9;
    return {provider,...([KILO_PROVIDER,REQUESTY_PROVIDER,CLOD_PROVIDER].includes(provider)?{workforce_only:true}:{}),verified_policy_routes:policies.length,held_routes:held.length,selectable_routes:selectable,
-    cooldown_retry_at:retry,state,owner_paused_at:pausedAt,...(dispatches?{dispatch_count_24h:dispatches.get(provider)??0}:{}),...(historicalChecks[provider]!=null?{last_free_check_at:historicalChecks[provider]}:{}),...(provider==='gemini'?{setup:geminiSetup}:{}),output_count_30d:history?.outputs??0,last_output_at:history?.last_output_at??null,tokens_input_30d:usage?history.input_tokens:null,tokens_output_30d:usage?history.output_tokens:null};
+    cooldown_retry_at:retry,state,owner_paused_at:pausedAt,...(dispatches?{dispatch_count_24h:dispatches.get(provider)??0}:{}),...(historicalChecks[provider]!=null?{last_free_check_at:historicalChecks[provider]}:{}),...(provider==='gemini'?{setup:geminiSetup}:{}),output_count_30d:history?.outputs??0,output_count_24h:history?.outputs_24h??0,last_output_at:history?.last_output_at??null,tokens_input_30d:usage?history.input_tokens:null,tokens_output_30d:usage?history.output_tokens:null};
   });
   const modelDispatches=ownerModelUsage&&exactDispatches?Array.from(exactDispatches.entries()).filter(([key])=>key.includes('/')&&providerList.includes(key.slice(0,key.indexOf('/')))).map(([route,attempts])=>({provider:route.slice(0,route.indexOf('/')),model:route.slice(route.indexOf('/')+1),attempts})):null;
   // Model rows are available only to the authenticated private workspace and only
   // when the exact same receipt query produced a bounded valid breakdown.
   const modelReceipts=ownerModelUsage&&completed.length<=100&&completed.every(r=>
    PROVIDERS.has(r.provider)&&/^[A-Za-z0-9@][A-Za-z0-9._:/+@-]{0,199}$/.test(r.actual_model||'')&&
-   [r.outputs,r.input_tokens,r.output_tokens].every(x=>n(x)&&x>0&&x<=1e9)&&n(r.last_output_at)&&r.last_output_at>=now-30*86400000&&r.last_output_at<=now)
-   ?completed.map(r=>({provider:r.provider,model:r.actual_model,outputs:r.outputs,input_tokens:r.input_tokens,output_tokens:r.output_tokens,last_output_at:r.last_output_at})):null;
+   [r.outputs,r.input_tokens,r.output_tokens].every(x=>n(x)&&x>0&&x<=1e9)&&n(r.outputs_24h)&&r.outputs_24h>=0&&r.outputs_24h<=r.outputs&&n(r.last_output_at)&&r.last_output_at>=now-30*86400000&&r.last_output_at<=now)
+   ?completed.map(r=>({provider:r.provider,model:r.actual_model,outputs:r.outputs,outputs_24h:r.outputs_24h,input_tokens:r.input_tokens,output_tokens:r.output_tokens,last_output_at:r.last_output_at})):null;
   // An observation after the last interactive lease expired demonstrates
   // that the registered VPS refreshed independently, not a browser probe.
   const interactive=!!pendingChat;
