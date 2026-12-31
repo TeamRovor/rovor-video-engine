@@ -1711,6 +1711,23 @@ test('saved video requests use the ready index and exact native playback links w
  await assert.rejects(()=>privateReadTools.groundedFiles({source:'private_d1_artifact_index',query:'motion clip',view:'all',observed_at:now,items:rows},intent,now),/files_snapshot_unavailable/);
 });
 
+test('explicit latest and revised studio video retrieval chooses the real newest saved revision, never an edit request',async()=>{
+ const latest=groundedIntent('Play latest ROVOR logo video'),revised=groundedIntent('Show revised ROVOR studio motion ident');
+ assert.deepEqual(latest,{kind:'files',query:'studio motion ident',videos:true,latest:true});
+ assert.deepEqual(revised,{kind:'files',query:'revised rovor studio motion ident',videos:true,latest:true});
+ assert.deepEqual(groundedIntent('Watch the latest ROVOR logo animation'),latest);
+ assert.deepEqual(groundedIntent('Play the original ROVOR logo video'),{kind:'files',query:'brand motion clip',videos:true});
+ for(const input of ['Edit latest ROVOR logo video','Create revised ROVOR studio motion ident','Make a new ROVOR logo animation'])assert.equal(groundedIntent(input),null);
+ const now=Date.now(),original={title:'Original ROVOR studio motion ident',id:'a'.repeat(32),output_sha256:'b'.repeat(64),artifact_type:'media_mp4',bytes:145605,employee:'ROVOR Creative Studio',human_review:'not_recorded',finished_at:now-3000};
+ const edit={...original,title:'Revised ROVOR studio motion ident',id:'c'.repeat(32),output_sha256:'d'.repeat(64),bytes:195943,finished_at:now-1000};
+ for(const intent of [latest,revised]){
+  const data={source:'private_d1_artifact_index',query:intent.query,view:'ready',observed_at:now,items:[original,edit]};
+  const answer=await privateReadTools.groundedFiles(data,intent,now,()=>{throw Error('no new inference or file fetching');});
+  assert.equal(answer.reference.items[0].id,edit.id);assert.equal(answer.links.length,1);
+  assert.deepEqual(answer.links[0],{label:'Play ROVOR studio motion revision',href:'/api/hud/tools/media-preview/'+edit.id+'/'+edit.output_sha256});
+ }
+});
+
 test('recovered delivery page opens the exact private preview rather than leaking its markup into ordinary Ask responses',async()=>{
  const now=Date.now(),id='1'.repeat(32),sha='a'.repeat(64),href='/api/hud/tools/recovered-file/'+id+'/'+sha,preview=href.replace('/recovered-file/','/recovered-preview/');
  const item={id,title:'Creative delivery status page',employee:'ROVOR Recovery',artifact_type:'recovered_html',bytes:6251,human_review:'not_recorded',finished_at:now-1,output_sha256:sha};

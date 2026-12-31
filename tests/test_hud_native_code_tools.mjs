@@ -42,7 +42,7 @@ test('every admitted text transport gets the same pinned compact author contract
   assert.equal(r.request.tools,undefined);assert.equal(r.request.tool_choice,undefined);
   assert.deepEqual(r.request.messages[1],{role:'user',content:job.prompt});
   const s=r.request.messages[0].content;system??=s;assert.equal(s,system);
-  assert.match(s,/Hank, ROVOR Digital source author/);assert.match(s,/exactly one valid JSON object/);assert.match(s,/No markdown fences/);
+  assert.match(s,/Hank, ROVOR Digital source author/);assert.match(s,/exactly one valid JSON object/);assert.match(s,/No markdown fences/);assert.match(s,/boolean regex predicates use \.test\(\), not \.exec\(\)/);assert.match(s,/helper arity, argument units and variable meaning/);
   assert(s.length<ordinary.request.messages[0].content.length);
   if(model.provider!=='groq')assert.equal(r.request.response_format,undefined);
  }

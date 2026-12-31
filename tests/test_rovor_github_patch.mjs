@@ -3097,3 +3097,30 @@ test('a long complete public source replacement reaches Walter without duplicati
  assert.equal(packet.before,before);assert.equal(packet.after,after);assert.equal(Object.hasOwn(packet,'source'),false);assert(w.length<=4000);
  db.close();
 });
+
+
+test('real restricted-call preflight failure preserves security and supplies exact grounded correction feedback',async()=>{
+ const {queueDirectHudRepair,prepareWalterReview,maintainDirectHudRequests}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
+ const srcPath='dashboard/command-center/native-v8-9/chat-read-intents.mjs',before='const prior=/^play logo$/.exec(q);\nif(prior)return {kind:"files"};',source=before+'\n';
+ const sender=upstream(s,calls,{source,sourcePath:srcPath});
+ const send=(url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):sender(url,init);
+ const req={confirm:'assign_public_hud_source_v1',text:'Fix repository file '+srcPath+':1-2: Play the latest ROVOR logo video from saved files.'};
+ const first=await queueDirectHudRepair(s.env,req,'a'.repeat(64),NOW,send);assert.equal(first.status,202,JSON.stringify(first.body));const id=first.body.job_id;
+ const src=db.prepare('SELECT blob_sha,snippet FROM hud_github_patch_task_sources WHERE job_id=?').get(id);assert.equal(src.snippet,before);
+ const prior=JSON.stringify({version:1,base_commit:base,title:'Latest logo video',summary:'Recognize exact saved playback query.',change:{path:srcPath,blob_sha:src.blob_sha,before,after:before+'\nif(/^play latest rovor logo video$/.exec(q))return {kind:"files",latest:true};'}}),hash=digest(prior);
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,finished_at=?,actual_model='model' WHERE id=?").run(prior,hash,NOW+1,id);
+ db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'groq','groq/model','model',4,5,?,?,0)").run(id,hash,NOW+1,'actual-source-receipt');
+ assert.equal(await prepareWalterReview(s.env,id,prior,hash,NOW+1),null,'new exec call remains prohibited');
+ const retry=await maintainDirectHudRequests(s.env,NOW+2,send);assert.equal(retry.status,202,JSON.stringify(retry.body));assert.notEqual(retry.body.job_id,id);
+ assert.equal(db.prepare('SELECT reason FROM hud_direct_source_attempt_outcomes WHERE job_id=?').get(id).reason,'source_review_preflight_failed');
+ const prompt=db.prepare('SELECT prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(retry.body.job_id).prompt;
+ assert.match(prompt,/Prior source preflight diagnosis/);assert.match(prompt,/restricted call signature/);assert.match(prompt,/use \.test\(\) instead of a new regex \.exec\(\)/);
+ const packet=JSON.parse(prompt.slice(prompt.indexOf('\n')+1));assert.equal(packet.objective,req.text);assert.equal(packet.source_excerpt,before);assert.equal(packet.corrective_attempt,1);
+ const fix=JSON.stringify({...JSON.parse(prior),change:{path:srcPath,blob_sha:src.blob_sha,before,after:before+'\nif(/^play latest rovor logo video$/.test(q))return {kind:"files",latest:true};'}}),fhash=digest(fix);
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=? WHERE id=?").run(fix,fhash,retry.body.job_id);
+ const review=await prepareWalterReview(s.env,retry.body.job_id,fix,fhash,NOW+3);assert.ok(review,'corrected boolean predicate reaches independent review');await review.run();
+ assert.equal(db.prepare("SELECT state FROM hud_cloud_workforce_jobs WHERE id=?").get('wr-'+retry.body.job_id).state,'queued');db.close();
+});
