@@ -37,6 +37,14 @@ export function schemaUpdate(file,schema){const db=new DatabaseSync(file);try{
 export function activeCount(file){const db=new DatabaseSync(file,{readOnly:true});try{
  const terminalTable=db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name='hud_public_terminal_tasks_v4'").get()?'hud_public_terminal_tasks_v4':'hud_public_terminal_tasks_v3';
  const queries=["SELECT count(*) n FROM hud_cloud_workforce_jobs WHERE state='running'","SELECT count(*) n FROM hud_hosted_chat_jobs WHERE state IN ('running','queued')","SELECT count(*) n FROM hud_native_python_effective_attempts WHERE state='running'","SELECT count(*) n FROM hud_github_patch_jobs WHERE state='running'","SELECT count(*) n FROM "+terminalTable+" WHERE state IN ('dispatching','submitted','running')","SELECT count(*) n FROM hud_artwork_runs WHERE review_state='running'"];
+ // The same worker can be rendering a private audio/video job. Do not
+ // stop it during a protected release while its exact lease is still valid.
+ // Tables may not yet exist when this check runs before an additive migration.
+ const now=Date.now();
+ for(const table of ['hud_native_voice_jobs','hud_project_muxed_media','hud_project_graphics_media','hud_commercial_requests']){
+  if(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(table))
+   queries.push("SELECT count(*) n FROM "+table+" WHERE state='running' AND expires_at>"+now);
+ }
  return queries.reduce((n,q)=>n+scalar(db,q),0);
  }finally{db.close();}}
 export async function preflight(root,file,configFile,release){
