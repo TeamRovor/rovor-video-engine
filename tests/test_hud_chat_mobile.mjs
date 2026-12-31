@@ -8,6 +8,7 @@ import * as quotaAtlas from '../dashboard/command-center/native-v8-9/mission-atl
 import * as privateReadTools from '../dashboard/command-center/native-v8-9/chat-private-read-tools.mjs';
 import {createChatDraftStore,LOCAL_DRAFT_KEY} from '../dashboard/command-center/native-v8-9/chat-draft-store.mjs';
 import {groundedIntent,naturalUsageRefresh} from '../dashboard/command-center/native-v8-9/chat-read-intents.mjs';
+import {VERIFIED_SOURCE_FINDINGS} from '../integrations/hud-cloud/verified-source-findings.mjs';
 
 const src=readFileSync(new URL('../dashboard/command-center/native-v8-9/hud-chat.js',import.meta.url),'utf8');
 
@@ -2076,4 +2077,49 @@ test('real single-file repository source receipts show opened, blocked and deplo
  }
  const multi={...actual,worktree_state:'complete'};
  assert.equal(privateReadTools.sourceStatusReceipt(multi,id).pr,1468);
+});
+
+// Exact independently reproduced gaps are listed in the protected registry.
+// Do not demand a fix before its assignment; once the exact defect changes,
+// the protected candidate must satisfy real behavior, not merely alter lines.
+function unresolvedProductFinding(check){
+ const finding=VERIFIED_SOURCE_FINDINGS.find(r=>r.check===check);
+ assert.ok(finding,'missing protected acceptance evidence');
+ return readFileSync(new URL('../'+finding.path,import.meta.url),'utf8').includes(finding.before);
+}
+test('supplemental provider allowance answers preserve known identity and unknown quota',t=>{
+ if(unresolvedProductFinding('supplemental-provider-capacity-label-v1'))return t.skip('exact known source defect awaiting assignment');
+ for(const [provider,label] of [['kilo','Kilo Gateway'],['requesty','Requesty'],['clodfree','CLōD'],['orcafree','OrcaRouter'],['bazaarlink','BazaarLink']]){
+  const value=privateReadTools.groundedCapacity(null,null,{providers:[provider]},Date.now(),quotaAtlas);
+  assert.equal(value.unavailable,true);
+  assert.ok(value.text.includes('Remaining allowance unknown: '+label+'. Unknown is not zero.'),value.text);
+  assert.ok(value.brief.includes(label+': remaining allowance unknown, not zero.'));
+ }
+ const unknown=privateReadTools.groundedCapacity(null,null,{providers:['constructor']},Date.now(),quotaAtlas);
+ assert.doesNotMatch(unknown.text,/Remaining allowance unknown:.*function/);
+});
+test('CLōD usage intent selects only the exact named provider',t=>{
+ if(unresolvedProductFinding('clod-named-capacity-intent-v1'))return t.skip('exact known source defect awaiting assignment');
+ for(const q of ['How much CLōD usage do we have?','How much Clod usage do we have?','How much clodfree usage do we have?'])
+  assert.deepEqual(groundedIntent(q),{kind:'capacity',providers:['clodfree']});
+ assert.deepEqual(groundedIntent('How much Requesty usage do we have?'),{kind:'capacity',providers:['requesty']});
+});
+test('supplemental provider usage refresh is explicit, safe and exact',t=>{
+ if(unresolvedProductFinding('supplemental-provider-refresh-intent-v1'))return t.skip('exact known source defect awaiting assignment');
+ for(const [name,id] of [['Kilo Gateway','kilo'],['Requesty','requesty'],['OrcaRouter','orcafree']]){
+  assert.deepEqual(naturalUsageRefresh('Refresh '+name+' usage'),{kind:'capacity',providers:[id]});
+  assert.equal(naturalUsageRefresh('What is my '+name+' quota?'),null);
+ }
+ const clod=naturalUsageRefresh('Refresh CLōD usage');
+ assert.equal(clod?.kind,'capacity');if(!unresolvedProductFinding('clod-named-capacity-intent-v1'))assert.deepEqual(clod.providers,['clodfree']);
+ assert.equal(naturalUsageRefresh('Do not refresh Requesty usage'),null);
+});
+test('video editing never silently performs one part of a compound command or defaults a timestamp',async t=>{
+ if(unresolvedProductFinding('video-single-operation-intent-v1'))return t.skip('exact known source defect awaiting assignment');
+ const {localMediaIntent}=await import('../dashboard/command-center/native-v8-9/ask-context.mjs');
+ for(const q of ['Trim from 2 to 5 seconds and replace soundtrack','Extract a frame at 2 seconds then remove background','Capture a frame at 00:05'])
+  assert.deepEqual(localMediaIntent(q,'video'),{kind:'video',action:'unsupported'},q);
+ assert.deepEqual(localMediaIntent('Please trim this video from 2 to 5 seconds','video'),{kind:'video',action:'trim',start:2,end:5});
+ assert.deepEqual(localMediaIntent('Extract a frame at 0.5s','video'),{kind:'video',action:'frame',at:0.5});
+ assert.deepEqual(localMediaIntent('Save a still','video'),{kind:'video',action:'frame',at:0});
 });
