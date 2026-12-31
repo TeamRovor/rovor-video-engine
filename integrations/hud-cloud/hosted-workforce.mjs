@@ -707,7 +707,7 @@ export async function hostedRouteAdmissionSummary(env,now=Date.now(),ownerModelU
   // Durable successful employee receipts stay useful even when idle
   // route proof expires. Count exact recorded outputs, not catalog entries,
   // history imported from another gateway, or human acceptance.
-  const history=env.DB.prepare(`SELECT u.provider,${ownerModelUsage?"u.actual_model,":""}COUNT(*) AS outputs,MAX(j.finished_at) AS last_output_at,SUM(u.tokens_input) AS input_tokens,SUM(u.tokens_output) AS output_tokens
+  const history=env.DB.prepare(`SELECT u.provider,${ownerModelUsage?"u.actual_model,":""}COUNT(*) AS outputs,SUM(CASE WHEN j.finished_at>=? THEN 1 ELSE 0 END) AS outputs_24h,MAX(j.finished_at) AS last_output_at,SUM(u.tokens_input) AS input_tokens,SUM(u.tokens_output) AS output_tokens
     FROM hud_hosted_workforce_usage u JOIN hud_cloud_workforce_jobs j ON j.id=u.job_id
       AND j.output_sha256=u.output_sha256 AND j.actual_model=u.actual_model
     WHERE j.state='needs_review' AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0
@@ -715,7 +715,7 @@ export async function hostedRouteAdmissionSummary(env,now=Date.now(),ownerModelU
       AND j.created_at>0 AND j.started_at>=j.created_at AND j.finished_at>=j.started_at
       AND length(j.output_sha256)=64 AND j.output_sha256 NOT GLOB '*[^0-9a-f]*' AND length(u.actual_model)>0
       AND j.finished_at BETWEEN ? AND ? AND u.recorded_at=j.finished_at
-    GROUP BY u.provider${ownerModelUsage?",u.actual_model":""}`).bind(now-30*86400000,now).all();
+    GROUP BY u.provider${ownerModelUsage?",u.actual_model":""}`).bind(now-86400000,now-30*86400000,now).all();
   const [holdRows,outputRows,geminiSetup,exactDispatches]=await Promise.all([holds,history,geminiSetupSummary(env,now),hostedProviderDispatches(env.DB,now,ownerModelUsage)]);
   // Authenticated workspace model breakdown shares the same dispatch query and window. If its
   // bounded detail cannot be read, preserve provider-only counts.
@@ -741,7 +741,7 @@ export async function hostedRouteAdmissionSummary(env,now=Date.now(),ownerModelU
   const providerList=[...ORIGINAL_PROVIDERS,...(bazaarConfigured(env)||paused.has(BAZAAR_PROVIDER)||completed.some(r=>r.provider===BAZAAR_PROVIDER)?[BAZAAR_PROVIDER]:[]),...(kiloConfigured(env)||paused.has(KILO_PROVIDER)||completed.some(r=>r.provider===KILO_PROVIDER)?[KILO_PROVIDER]:[]),...(requestyConfigured(env)||paused.has(REQUESTY_PROVIDER)||completed.some(r=>r.provider===REQUESTY_PROVIDER)?[REQUESTY_PROVIDER]:[]),...(routes.some(r=>r.provider===CLOD_PROVIDER)||paused.has(CLOD_PROVIDER)||completed.some(r=>r.provider===CLOD_PROVIDER)?[CLOD_PROVIDER]:[])];
   const providers=providerList.map(provider=>{
    const history=completed.filter(x=>x.provider===provider).reduce((a,r)=>({
-    outputs:(a?.outputs??0)+r.outputs,last_output_at:Math.max(a?.last_output_at??0,r.last_output_at),
+    outputs:(a?.outputs??0)+r.outputs,outputs_24h:(a?.outputs_24h??0)+r.outputs_24h,last_output_at:Math.max(a?.last_output_at??0,r.last_output_at),
     input_tokens:(a?.input_tokens??0)+r.input_tokens,output_tokens:(a?.output_tokens??0)+r.output_tokens
    }),null);
    const policies=routes.filter(p=>p.provider===provider);
@@ -754,15 +754,15 @@ export async function hostedRouteAdmissionSummary(env,now=Date.now(),ownerModelU
     selectable>0?'selectable':catalogAt===null?'awaiting_live_check':'not_advertised';
    const usage=history&&n(history.input_tokens)&&history.input_tokens>0&&history.input_tokens<=1e9&&n(history.output_tokens)&&history.output_tokens>0&&history.output_tokens<=1e9;
    return {provider,...([KILO_PROVIDER,REQUESTY_PROVIDER,CLOD_PROVIDER].includes(provider)?{workforce_only:true}:{}),verified_policy_routes:policies.length,held_routes:held.length,selectable_routes:selectable,
-    cooldown_retry_at:retry,state,owner_paused_at:pausedAt,...(dispatches?{dispatch_count_24h:dispatches.get(provider)??0}:{}),...(historicalChecks[provider]!=null?{last_free_check_at:historicalChecks[provider]}:{}),...(provider==='gemini'?{setup:geminiSetup}:{}),output_count_30d:history?.outputs??0,last_output_at:history?.last_output_at??null,tokens_input_30d:usage?history.input_tokens:null,tokens_output_30d:usage?history.output_tokens:null};
+    cooldown_retry_at:retry,state,owner_paused_at:pausedAt,...(dispatches?{dispatch_count_24h:dispatches.get(provider)??0}:{}),...(historicalChecks[provider]!=null?{last_free_check_at:historicalChecks[provider]}:{}),...(provider==='gemini'?{setup:geminiSetup}:{}),output_count_30d:history?.outputs??0,output_count_24h:history?.outputs_24h??0,last_output_at:history?.last_output_at??null,tokens_input_30d:usage?history.input_tokens:null,tokens_output_30d:usage?history.output_tokens:null};
   });
   const modelDispatches=ownerModelUsage&&exactDispatches?Array.from(exactDispatches.entries()).filter(([key])=>key.includes('/')&&providerList.includes(key.slice(0,key.indexOf('/')))).map(([route,attempts])=>({provider:route.slice(0,route.indexOf('/')),model:route.slice(route.indexOf('/')+1),attempts})):null;
   // Model rows are available only to the authenticated private workspace and only
   // when the exact same receipt query produced a bounded valid breakdown.
   const modelReceipts=ownerModelUsage&&completed.length<=100&&completed.every(r=>
    PROVIDERS.has(r.provider)&&/^[A-Za-z0-9@][A-Za-z0-9._:/+@-]{0,199}$/.test(r.actual_model||'')&&
-   [r.outputs,r.input_tokens,r.output_tokens].every(x=>n(x)&&x>0&&x<=1e9)&&n(r.last_output_at)&&r.last_output_at>=now-30*86400000&&r.last_output_at<=now)
-   ?completed.map(r=>({provider:r.provider,model:r.actual_model,outputs:r.outputs,input_tokens:r.input_tokens,output_tokens:r.output_tokens,last_output_at:r.last_output_at})):null;
+   [r.outputs,r.input_tokens,r.output_tokens].every(x=>n(x)&&x>0&&x<=1e9)&&n(r.outputs_24h)&&r.outputs_24h>=0&&r.outputs_24h<=r.outputs&&n(r.last_output_at)&&r.last_output_at>=now-30*86400000&&r.last_output_at<=now)
+   ?completed.map(r=>({provider:r.provider,model:r.actual_model,outputs:r.outputs,outputs_24h:r.outputs_24h,input_tokens:r.input_tokens,output_tokens:r.output_tokens,last_output_at:r.last_output_at})):null;
   // An observation after the last interactive lease expired demonstrates
   // that the registered VPS refreshed independently, not a browser probe.
   const interactive=!!pendingChat;

@@ -61,12 +61,12 @@ function headers(token){
  return {Authorization:'Bearer '+token,Accept:'application/vnd.github+json',
   'X-GitHub-Api-Version':'2022-11-28','User-Agent':'ROVOR-Cloud-Executor'};
 }
-async function mintInstallationToken(env,permissions,now,send){
+async function mintInstallationToken(env,permissions,now,send,timeoutMs=10000){
  const jwt=await appJwt(env,now);
  const res=await send(API+'/app/installations/'+env.ROVOR_GITHUB_INSTALLATION_ID.trim()+'/access_tokens',{
   method:'POST',redirect:'manual',headers:{...headers(jwt),'Content-Type':'application/json'},
   body:JSON.stringify({repositories:['rovor-video-engine'],permissions}),
-  signal:AbortSignal.timeout(10000)});
+  signal:AbortSignal.timeout(timeoutMs)});
  if(res.status!==201){
   const failure=Error('github_installation_token_denied');
   // A fixed, nonsecret category lets the source scanner distinguish network
@@ -97,7 +97,11 @@ export async function mintGithubReadToken(env,now=Date.now(),send=fetch){
   prior.installation===env.ROVOR_GITHUB_INSTALLATION_ID&&prior.key===env.ROVOR_GITHUB_APP_PRIVATE_KEY;
  if(same&&now>=prior.at&&now-prior.at<120000&&(prior.expires===null||prior.expires>now+30000))return (await prior.promise).token;
  const entry={send,id:env.ROVOR_GITHUB_APP_ID,installation:env.ROVOR_GITHUB_INSTALLATION_ID,key:env.ROVOR_GITHUB_APP_PRIVATE_KEY,at:now,expires:null,promise:null};
- entry.promise=mintInstallationToken(env,readPermissions,now,send).then(value=>{entry.expires=value.expires_at;return value;},error=>{if(readTokens.get(env)===entry)readTokens.delete(env);throw error;});
+ // On the single-CPU VPS, scheduled SQLite and network lanes can delay the
+ // initial authorization exchange even when direct GitHub connectivity is
+ // healthy. Permit one bounded read-only exchange more time; never replay
+ // the POST, extend write deadlines, or change the token's permissions.
+ entry.promise=mintInstallationToken(env,readPermissions,now,send,25000).then(value=>{entry.expires=value.expires_at;return value;},error=>{if(readTokens.get(env)===entry)readTokens.delete(env);throw error;});
  readTokens.set(env,entry);
  return (await entry.promise).token;
 }

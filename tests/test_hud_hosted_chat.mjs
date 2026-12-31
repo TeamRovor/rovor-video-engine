@@ -492,12 +492,12 @@ test('native provider admission summary is read-only, exact-policy scoped and ne
  const usage=f.sqlite.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?, ?,?,0)');
  add.run('gc-proof','task-1','a'.repeat(40),NOW-3000,NOW-2000,NOW-1000,model,'a'.repeat(64));usage.run('gc-proof','a'.repeat(64),'openrouter',BOOTSTRAP_ROUTE,model,3,4,NOW-1000,'actual-fixture');
  add.run('gc-mismatch','task-2','a'.repeat(40),NOW-3000,NOW-2000,NOW-1000,model,'a'.repeat(64));usage.run('gc-mismatch','b'.repeat(64),'openrouter',BOOTSTRAP_ROUTE,model,3,4,NOW-1000,'mismatch-fixture');
- doc=await(await req(null,login,NOW+1)).json();assert.equal(by('openrouter').output_count_30d,1);assert.equal(by('openrouter').last_output_at,NOW-1000);assert.equal(by('openrouter').tokens_input_30d,3);assert.equal(by('openrouter').tokens_output_30d,4);
- assert.equal(by('mistral').output_count_30d,0);assert.equal(by('mistral').last_output_at,null);assert.equal(by('mistral').tokens_input_30d,null);assert.equal(by('mistral').tokens_output_30d,null);assert(!JSON.stringify(doc).includes('gc-proof'));assert(!JSON.stringify(doc).includes('Private prompt'));
+ doc=await(await req(null,login,NOW+1)).json();assert.equal(by('openrouter').output_count_30d,1);assert.equal(by('openrouter').output_count_24h,1);assert.equal(by('openrouter').last_output_at,NOW-1000);assert.equal(by('openrouter').tokens_input_30d,3);assert.equal(by('openrouter').tokens_output_30d,4);
+ assert.equal(by('mistral').output_count_30d,0);assert.equal(by('mistral').output_count_24h,0);assert.equal(by('mistral').last_output_at,null);assert.equal(by('mistral').tokens_input_30d,null);assert.equal(by('mistral').tokens_output_30d,null);assert(!JSON.stringify(doc).includes('gc-proof'));assert(!JSON.stringify(doc).includes('Private prompt'));
  assert(!Object.hasOwn(doc,'model_receipts_30d'));
  const ownerLogin=await loginCookie(f,owner,NOW+1),other='fixture/second:free';
- add.run('gc-second','task-3','a'.repeat(40),NOW-4000,NOW-3000,NOW-2000,other,'c'.repeat(64));
- usage.run('gc-second','c'.repeat(64),'openrouter','openrouter/'+other,other,5,6,NOW-2000,'second-fixture');
+ add.run('gc-second','task-3','a'.repeat(40),NOW-86404000,NOW-86403000,NOW-86402000,other,'c'.repeat(64));
+ usage.run('gc-second','c'.repeat(64),'openrouter','openrouter/'+other,other,5,6,NOW-86402000,'second-fixture');
  const attempts=f.sqlite.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)');
  attempts.run('gc-proof','d'.repeat(64),NOW-500,BOOTSTRAP_ROUTE,'openrouter',model,conn,NOW-2000);
  // A different attempted model with no exact output must still be visible.
@@ -510,18 +510,22 @@ test('native provider admission summary is read-only, exact-policy scoped and ne
  const {hostedAdmissionEvidence,employeeModelActivity}=await import('../dashboard/command-center/native-v8-9/mission-atlas.mjs');
  const ui=hostedAdmissionEvidence(ownerDoc,NOW+1);assert(ui);
  const activity=employeeModelActivity(ui.rows.find(x=>x.provider==='openrouter'));
- assert.deepEqual(activity.map(x=>[x.model,x.attempts,x.receipt?.outputs??0]),[[model,1,1],[attemptedOnly,1,0],[other,0,1]]);
+ assert.deepEqual(activity.map(x=>[x.model,x.attempts,x.outputs24h,x.receipt?.outputs??0]),[[model,1,1,1],[attemptedOnly,1,0,0],[other,0,0,1]]);
+ const invalidOutput=structuredClone(ownerDoc);invalidOutput.model_receipts_30d.find(x=>x.model===other).outputs_24h=1;
+ assert.equal(hostedAdmissionEvidence(invalidOutput,NOW+1).rows.find(x=>x.provider==='openrouter').receiptModels,undefined);
+ const oldSchema=structuredClone(ownerDoc);for(const p of oldSchema.providers)delete p.output_count_24h;for(const m of oldSchema.model_receipts_30d)delete m.outputs_24h;
+ assert(employeeModelActivity(hostedAdmissionEvidence(oldSchema,NOW+1).rows.find(x=>x.provider==='openrouter')).every(x=>x.outputs24h===null));
  const missing=structuredClone(ownerDoc);delete missing.model_dispatches_24h;
  assert(employeeModelActivity(hostedAdmissionEvidence(missing,NOW+1).rows.find(x=>x.provider==='openrouter')).every(x=>x.attempts===null));
  const inconsistent=structuredClone(ownerDoc);inconsistent.model_dispatches_24h[0].attempts=2;
  const stillVisible=hostedAdmissionEvidence(inconsistent,NOW+1);assert(stillVisible);
  assert.equal(stillVisible.rows.find(x=>x.provider==='openrouter').dispatchModels,undefined);
  assert.deepEqual(ownerDoc.model_receipts_30d.sort((a,b)=>a.model.localeCompare(b.model)),[
-  {provider:'openrouter',model:other,outputs:1,input_tokens:5,output_tokens:6,last_output_at:NOW-2000},
-  {provider:'openrouter',model,outputs:1,input_tokens:3,output_tokens:4,last_output_at:NOW-1000}
+  {provider:'openrouter',model:other,outputs:1,outputs_24h:0,input_tokens:5,output_tokens:6,last_output_at:NOW-86402000},
+  {provider:'openrouter',model,outputs:1,outputs_24h:1,input_tokens:3,output_tokens:4,last_output_at:NOW-1000}
  ].sort((a,b)=>a.model.localeCompare(b.model)));
  const parent=ownerDoc.providers.find(x=>x.provider==='openrouter');
- assert.equal(parent.output_count_30d,2);assert.equal(parent.tokens_input_30d,8);assert.equal(parent.tokens_output_30d,10);
+ assert.equal(parent.output_count_30d,2);assert.equal(parent.output_count_24h,1);assert.equal(parent.tokens_input_30d,8);assert.equal(parent.tokens_output_30d,10);
  assert(!JSON.stringify(ownerDoc).includes('gc-second'));assert(!JSON.stringify(ownerDoc).includes('Private prompt'));
  const readerDoc=await(await req(reader,'',NOW+1)).json();
  assert(!Object.hasOwn(readerDoc,'model_receipts_30d'));assert.equal(readerDoc.providers.find(x=>x.provider==='openrouter').output_count_30d,2);

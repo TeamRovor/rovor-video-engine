@@ -686,12 +686,13 @@ test('live Gemini setup metadata preserves strict provider admission across UI a
  const badCount=structuredClone(actual);badCount.providers[0].dispatch_count_24h=-1;
  assert.equal(hostedAdmissionEvidence(badCount,NOW),null);
  const high=structuredClone(actual),busy=high.providers.find(p=>p.provider==='gemini');
- busy.dispatch_count_24h=1500;busy.output_count_30d=100001;busy.last_output_at=NOW;
+ busy.dispatch_count_24h=1500;busy.output_count_30d=100001;busy.output_count_24h=1300;busy.last_output_at=NOW;
  const scale=hostedAdmissionEvidence(high,NOW);assert(scale);
  assert.equal(scale.rows.find(p=>p.provider==='gemini').dispatchCount24h,1500);
  assert.equal(scale.rows.find(p=>p.provider==='gemini').outputCount,100001);
+ assert.equal(scale.rows.find(p=>p.provider==='gemini').outputCount24h,1300);
  for(const count of [1.5,-1,1000000001]){
-  for(const key of ['dispatch_count_24h','output_count_30d']){
+  for(const key of ['dispatch_count_24h','output_count_30d','output_count_24h']){
    const invalid=structuredClone(high);invalid.providers.find(p=>p.provider==='gemini')[key]=count;
    assert.equal(hostedAdmissionEvidence(invalid,NOW),null);
   }
