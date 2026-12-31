@@ -9861,6 +9861,23 @@
       "next_action": "Implement comparable per-employee/task/artifact-type/exact-model quality and token-efficiency readback from the existing private workforce ledger, minimum reviewed sample and no inference. Expose bounded recommendations on the existing authenticated continuity read path; coordinate the separate live routing integration with Dot's active ownership.",
       "acceptance": "Only exact positive-token $0 hosted receipts tied to authorized leases, immutable outputs and current valid independent or owner reviews contribute to quality. Pending/conflicting reviews do not score. Separate ordinary and native artifact types, show sample size and tokens per accepted deliverable; recommendations need at least five reviewed comparable results and never admit routes. Read-only bounded existing continuity projection remains usable on learning failure. Local SQLite/Node checks cover malformed receipt, pending, quality veto, owner conflicts and exact identity; protected release tracked separately.",
       "evidence": []
+    },
+    {
+      "id": "ask-rovor-compact-execution-feedback-20261230",
+      "title": "Make Ask ROVOR live execution progress compact, accessible and recoverable",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / Codex Ask execution feedback",
+      "branch": "fix/ask-compact-execution-feedback-20261230",
+      "scopes": [
+        "dashboard/command-center/native-v8-9/chat-autonomy.mjs",
+        "tests/test_ask_rovor_execution_feedback.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-31T02:01:51.014Z",
+      "next_update": "After focused execution disclosure and visibility-aware polling checks; merge through existing private HUD release.",
+      "next_action": "Implement the product-design expandable execution milestones, honest status with retained exact saved-file links on transient connection loss, and adaptive refresh only while the current chat card is visible.",
+      "acceptance": "Real receipt states only; compact collapsed details retain open state across refreshes; clear refresh and transient recovery; no hidden-tab/offscreen polling, no duplicate calls, no inference, authorization, STOP or scheduler changes."
     }
   ]
 }
