@@ -7895,6 +7895,14 @@
         "updated_at": "2026-12-24T00:25:11.366Z",
         "acceptance": "Private HTML excludes classic dashboard, stable mark on phone and desktop, drawers work",
         "next_update": "After release and live load"
+      },
+      "live_release_proof_claim": {
+        "participant": "ROVOR / Dot hosted worker integration 20261231",
+        "branch": "fix/rovor-live-release-proof-20261231",
+        "scope": "integrations/hud-cloud/github-patch-gateway.mjs and tests/test_rovor_github_patch.mjs: exact live deployed receipt verification only",
+        "updated_at": "2026-12-31T19:52:27.301399Z",
+        "acceptance": "A skipped batched push never proves production; verified mounted exact or byte-identical descendant release records the actual protected run. Preserve website proof, STOP, independent review and immutable receipts.",
+        "next_update": "After focused direct/native release regressions and exact protected production rollout"
       }
     },
     {

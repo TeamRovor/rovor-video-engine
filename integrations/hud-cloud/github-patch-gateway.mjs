@@ -3179,7 +3179,7 @@ export async function observeDirectCodeReleases(env,now=Date.now(),send=fetch){
 
     count++;continue;
    }
-   const run=nativeReleaseCheck(await read('/actions/runs?event=push&head_sha='+merged+'&per_page=25'),merged,'push','main');
+   const run=await verifiedMountedHudRelease(env,read,merged,pr);
    if(run)await db.batch([
     db.prepare(`UPDATE hud_github_direct_release_observations SET deployed_at=?,deployment_run_id=?
      WHERE job_id=? AND head_sha=? AND pr_number=? AND merge_sha=? AND deployed_at IS NULL`).bind(now,run.id,row.job_id,row.commit_sha,row.pr_number,merged),
@@ -3276,6 +3276,27 @@ export async function repinStaleRepositoryDraft(db,row,job,packet,source,series,
 // independent review and protected CI.
 // It cannot execute arbitrary model code, touch other files, widen GitHub
 // permissions, bypass branch rules or deploy without the protected workflow.
+// A successful push may intentionally skip activation when newer main exists.
+// The running runtime's release marker, not workflow success alone, proves
+// the deployed commit. For a descendant, require every exact PR file to
+// be byte-identical in both merge and live trees before recording its run.
+async function verifiedMountedHudRelease(env,read,merged,pr){
+ const live=env.ROVOR_HUD_RELEASE_SHA;
+ if(!SHA.test(live||'')||!SHA.test(merged||''))return null;
+ if(live!==merged){
+  if(!await nativeBaseAncestor(read,merged,live))return null;
+  if(!Number.isSafeInteger(pr?.number)||!Number.isSafeInteger(pr.changed_files)||pr.changed_files<1||pr.changed_files>2)return null;
+  const files=await read('/pulls/'+pr.number+'/files?per_page=2');
+  if(!Array.isArray(files)||files.length!==pr.changed_files||new Set(files.map(f=>f.filename)).size!==files.length)return null;
+  for(const f of files){
+   if(f.status!=='modified'||f.previous_filename||!sourcePathAllowed(env,f.filename)||!SHA.test(f.sha||'')||
+    !await exactGithubSourceBlob(read,merged,f.filename,f.sha)||!await exactGithubSourceBlob(read,live,f.filename,f.sha))return null;
+  }
+ }
+ let run=nativeReleaseCheck(await read('/actions/runs?event=push&head_sha='+live+'&per_page=25'),live,'push','main');
+ if(!run)run=nativeReleaseCheck(await read('/actions/runs?event=workflow_dispatch&head_sha='+live+'&per_page=25'),live,'workflow_dispatch','main');
+ return run||null;
+}
 // A protected newer deployment can include a previously superseded merge.
 // Trust only the actual VPS release marker, exact successful protected run,
 // Git ancestry and byte-identical regular PR file in both commit trees.
@@ -3357,7 +3378,7 @@ export async function releaseNativeHudDraft(env,now=Date.now(),send=fetch){
   try{
    const read=sharedRead??=client(await mintGithubReadToken(env,now,send),send);
    for(const pending of pendingRows){if(!SHA.test(pending.merge_sha||''))continue;
-    try{const run=nativeReleaseCheck(await read('/actions/runs?event=push&head_sha='+pending.merge_sha+'&per_page=25'),pending.merge_sha,'push');
+    try{const run=env.ROVOR_HUD_RELEASE_SHA===pending.merge_sha?await verifiedMountedHudRelease(env,read,pending.merge_sha,null):null;
      if(run){await db.prepare("UPDATE hud_github_native_releases SET deployed_at=?,deployment_run_id=? WHERE job_id=? AND state='merged' AND merge_sha=? AND deployed_at IS NULL").bind(now,run.id,pending.job_id,pending.merge_sha).run();continue;}
     }catch{}
     try{await observeNativeDescendantDeployment(env,pending,read,now);}catch{}
