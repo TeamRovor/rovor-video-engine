@@ -111,6 +111,13 @@ test('explicit commercial is not an ident, can be requested once and saved as pl
  assert.equal((await finishNativeGraphics(f.env,{job_id:id,lease_token:claim.lease_token,result},NOW+5)).body.state,'complete');
  const r=(await readCommercial(f.env,id,NOW+5)).body.job;
  assert.equal(r.title,COMMERCIAL_TITLE);assert.equal(r.preview,'/api/hud/tools/media-preview/'+id+'/'+H(data));
+ const {handle}=await import('../integrations/hud-cloud/worker.mjs'),origin='https://rovor-hud-telemetry.rovordigital.workers.dev',token='r'.repeat(40),authEnv={...f.env,HUD_READER_TOKEN:token};
+ assert.equal((await handle(new Request(origin+r.preview),authEnv,NOW+5)).status,401);
+ const authRead=await handle(new Request(origin+'/api/hud/tools/commercial/'+id,{headers:{Authorization:'Bearer '+token}}),authEnv,NOW+5);
+ assert.equal(authRead.status,200);assert.equal((await authRead.json()).job.preview,r.preview);
+ const resumed=await handle(new Request(origin+'/api/hud/tools/commercial',{method:'POST',headers:{Cookie:'rovor_hud_reader='+token,Origin:origin,'Content-Type':'application/json','Sec-Fetch-Site':'same-origin'},body:JSON.stringify(request)}),authEnv,NOW+5);
+ assert.equal(resumed.status,200);assert.equal((await resumed.json()).job.sha256,r.sha256);
+
  const file=await nativeMediaFile(f.env.DB,id,H(data),true,'bytes=0-31');assert.equal(file.status,206);assert.equal(file.headers.get('Content-Type'),'video/mp4');assert.deepEqual(Buffer.from(await file.arrayBuffer()),data.subarray(0,32));
  const index=await listArtifacts(f.env.DB,new URLSearchParams({q:'commercial',view:'ready'}),NOW+6);assert.equal(index.status,200);assert.equal(index.body.items[0].title,COMMERCIAL_TITLE);
  assert.equal(artifactPage(index.body,'commercial',NOW+6,'ready').files[0].media,true);

@@ -1222,7 +1222,14 @@ test('ordinary logo, website design and website improvement requests choose real
  assert.deepEqual(naturalExecutionIntent('Generate background music'),['terminal','Build',{background_music:{style:'studio',seconds:12},explicitFile:true}]);
  assert.deepEqual(naturalExecutionIntent('Generate cinematic background music for 8 seconds'),['terminal','Build',{background_music:{style:'cinematic',seconds:8},explicitFile:true}]);
  assert.deepEqual(naturalExecutionIntent('Build an app'),['terminal','Build',{appPreview:{kind:'tasks'},explicitFile:true}]);
- assert.deepEqual(naturalExecutionIntent('Create a 3D character'),['terminal','Build',{operation:'blender_studio_scene',profile:'character',explicitFile:true}]);
+ assert.deepEqual(naturalExecutionIntent('Create a 3D character'),['terminal','Build',{operation:'blender_studio_scene',profile:'character'}]);
+ const {runPublicTerminal}=await import('../dashboard/command-center/native-v8-9/chat-private-read-tools.mjs');
+ let posted=0;await runPublicTerminal(naturalExecutionIntent('Create a 3D character')[2],async(path,opt)=>{
+  assert.equal(path,'/api/hud/tools/terminal');assert.equal(opt.method,'POST');
+  assert.deepEqual(JSON.parse(opt.body),{operation:'blender_studio_scene',profile:'character'});
+  posted++;return Response.json({error:'terminal_stopped'},{status:409});
+ });assert.equal(posted,1);
+
 
  for(const q of ["Don't animate our logo",'How do I animate our logo?','Animate our logo and publish it','Do not improve our website'])assert.equal(naturalExecutionIntent(q),null,q);
 });

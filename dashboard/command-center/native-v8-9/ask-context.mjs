@@ -133,7 +133,7 @@ export function naturalExecutionIntent(value){
  const music=/^(?:generate|create|make|compose|produce)\s+(?:(?:me|us|an?|some|original|sample-free)\s+)*(?:(ambient|cinematic|upbeat|studio)\s+)?(?:background music|instrumental music|music bed|soundtrack)(?:\s+(?:for\s+)?(4|8|12)\s*(?:seconds?|secs?|s))?[.!]?$/i.exec(q);
  if(music)return ['terminal','Build',{background_music:{style:(music[1]||'studio').toLowerCase(),seconds:Number(music[2]||12)},explicitFile:true}];
  if(/^(?:build|create|make|render|generate)\s+(?:(?:me|us|an?|the|original|editable|rovor)\s+){0,6}3d character[.!]?$/i.test(q))
-  return ['terminal','Build',{operation:'blender_studio_scene',profile:'character',explicitFile:true}];
+  return ['terminal','Build',{operation:'blender_studio_scene',profile:'character'}];
  if(/^(?:animate|make animated)\s+(?:(?:our|my|the|rovor)\s+){0,3}logo[.!]?$/i.test(q))
   return ['terminal','Build','brand_motion_clip'];
  // The workspace already identifies the company for a bare website request.
