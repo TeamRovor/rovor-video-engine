@@ -4,7 +4,7 @@ import {createHash} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {hostedAdmissionEvidence,providerCards} from '../dashboard/command-center/native-v8-9/mission-atlas.mjs';
-import {routePolicies,verifiedRoutes,verifiedHostedChatRoutes,hostedRouteAdmissionSummary} from '../integrations/hud-cloud/hosted-workforce.mjs';
+import {routePolicies,verifiedRoutes,verifiedHostedChatRoutes,hostedRouteAdmissionSummary,preferUnusedOrcaPublicSource} from '../integrations/hud-cloud/hosted-workforce.mjs';
 import {ORCA_PROVIDER,ORCA_MODELS,ORCA_ROUTES,ORCA_EVIDENCE,exactOrcaPolicy,orcaPublicPriceProof,orcaReadinessProof,orcaBoundConnection,orcaPublicJob,orcaPublicJobSql,orcaRequest,orcaInlineReceiptCompatible,orcaInlineReceiptValid,orcaSettledReceiptValid,validOrcaResult} from '../integrations/hud-cloud/hosted-orca-free.mjs';
 const NOW=1798691700000,mask='abcdefgh****wxyz',marker=createHash('sha256').update(mask).digest('hex');
 const native='openai-compatible-chat-11111111-1111-1111-1111-111111111111';
@@ -101,5 +101,25 @@ test('Orca protected admission requires current price proof and can never enter 
  sqlite.prepare('UPDATE hud_hosted_orca_readiness SET observed_at=? WHERE route=?').run(NOW-1000,rule.route);
  sqlite.prepare('INSERT INTO hud_hosted_orca_pause(provider,paused_at) VALUES(?,?)').run(ORCA_PROVIDER,NOW);
  assert.equal((await hostedRouteAdmissionSummary(env,NOW)).body.providers.find(r=>r.provider===ORCA_PROVIDER).selectable_routes,0);
+ sqlite.close();
+});
+
+
+test('only a real small pinned source task can route first work to a never-used exact free model',async()=>{
+ const sqlite=new DatabaseSync(':memory:');sqlite.exec(readFileSync(new URL('../integrations/hud-cloud/schema.sql',import.meta.url),'utf8'));
+ const db={prepare(q){const st=sqlite.prepare(q);return {bind(...args){return {async first(){return st.get(...args)??null}}}}}};
+ const other={provider:'groq',route:'groq/openai/gpt-oss-20b',actual_model:'openai/gpt-oss-20b',connection_id:'other'};
+ const sibling={...rule,route:ORCA_ROUTES[1],actual_model:ORCA_MODELS[1]};
+ const job={id:'gc-patch-src-'+'a'.repeat(40),employee:'Mike',kind:'code_review',prompt:'Pinned public source objective.\n'+JSON.stringify({repository_source_v1:true})};
+ assert.equal(await preferUnusedOrcaPublicSource(db,job,[other,rule,sibling],NOW),rule);
+ assert.equal(await preferUnusedOrcaPublicSource(db,{...job,id:'gc-chat-task-owner'},[other,rule],NOW),null);
+ assert.equal(await preferUnusedOrcaPublicSource(db,{...job,prompt:'x'.repeat(3000)},[other,rule],NOW),null);
+ assert.equal(await preferUnusedOrcaPublicSource(db,{...job,prompt:'prior {"repository_source_v1":true,"corrective_attempt":1}'},[other,rule],NOW),null);
+ assert.equal(await preferUnusedOrcaPublicSource(db,job,[other],NOW),null);
+ const ID='gc-old-orca';sqlite.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,human_review) VALUES(?,?,'Mike','code_review','Existing real work','public source',?,'v1',?,?,?,'failed','not_recorded')`).run(ID,ID,'a'.repeat(40),NOW-20000,NOW-19000,NOW-10000);
+ sqlite.prepare('INSERT INTO hud_hosted_workforce_claims(job_id,lease_digest,expires_at,route,provider,actual_model,connection_id,authorized_at) VALUES(?,?,?,?,?,?,?,?)').run(ID,'a'.repeat(64),NOW,rule.route,rule.provider,rule.actual_model,rule.connection_id,NOW-19000);
+ assert.equal(await preferUnusedOrcaPublicSource(db,job,[other,rule,sibling],NOW),sibling);
+ assert.equal(await preferUnusedOrcaPublicSource(db,job,[other,rule],NOW),null);
+ assert.equal(await preferUnusedOrcaPublicSource({prepare(){throw Error('unknown')}},job,[other,sibling],NOW),null);
  sqlite.close();
 });

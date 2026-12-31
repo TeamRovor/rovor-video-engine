@@ -1628,7 +1628,14 @@ const STANDING_PRODUCT_RULES=Object.freeze([
  // Private search unavailable while the signed-in workspace still worked.
  {id:'standing-product-find-transient-read-v2',path:'dashboard/command-center/native-v8-9/operator-workspace-start.mjs',
   find:"readSearch:(query,signal)=>read('/api/hud/search?'+new URLSearchParams({q:query}),signal),",
-  objective:"Recover Find after temporary upstream failure. Make readSearch async; call only the existing read(path,signal) helper using the same path. In catch, retry read once only if error.status is 502, 503 or 504 and signal is not aborted; otherwise rethrow. Never retry 401/403. No direct fetch, new URL or inference; preserve validation."}
+  objective:"Recover Find after temporary upstream failure. Make readSearch async; call only the existing read(path,signal) helper using the same path. In catch, retry read once only if error.status is 502, 503 or 504 and signal is not aborted; otherwise rethrow. Never retry 401/403. No direct fetch, new URL or inference; preserve validation."},
+ // Actual live Ask ROVOR catalog card could not render its inline preview.
+ // The exact 8,236-byte saved catalog verifies against its existing
+ // Artifact-SHA256 header, not the different website Output-SHA256 header.
+ // Use existing independent byte-digest validation for that exact identity.
+ {id:'standing-product-service-catalog-inline-v1',path:'dashboard/command-center/native-v8-9/ask-context.mjs',
+  find:"  if(reference.kind==='website'){",
+  objective:"Show the verified saved service catalog inside Ask ROVOR. In the existing website if, add &&ordinary.key!=='service-catalog-v1-'+reference.sha.slice(0,32)+reference.sha so only the exact catalog uses the existing byte SHA-256 validation branch. Preserve the ordinary website header check, HTML sanitization, auth and all other behavior."}
 ]);
 export function standingProductFinding(rule,source){
  if(typeof source!=='string'||source.split(rule.find).length!==2)return null;
