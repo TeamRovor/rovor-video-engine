@@ -3703,8 +3703,15 @@ test('Python multiline source proposal preserves the full original indentation a
 test('standing source discovery pins bounded exact multi-line real product findings and admits distinct employee work without another owner prompt',async()=>{
  const {maintainRepositoryStandingProduct,standingProductRange}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  const rule={find:'for i in range(0, len(pcm), 2):',endFind:'sum_sq += sample * sample'};
- const source=readFileSync(new URL('../tools/video_version_delta_qa.py',import.meta.url),'utf8');
- assert.deepEqual(standingProductRange(rule,source),{start:96,end:99});
+ // Pin the reproduced *old* defect as a fixture; a worker fixing the real
+ // file must not cause its own protected discovery regression to fail.
+ const source=`    peak = sum_sq = 0
+    for i in range(0, len(pcm), 2):
+        sample = int.from_bytes(pcm[i:i+2], byteorder='little', signed=True)
+        peak = max(peak, abs(sample))
+        sum_sq += sample * sample`;
+ assert.deepEqual(standingProductRange(rule,source),{start:2,end:5});
+ assert.equal(standingProductRange(rule,source.replace(rule.find,'for sample in samples:')),null);
  assert.equal(standingProductRange(rule,source.replace(rule.endFind,'total += sample * sample')),null);
  assert.equal(standingProductRange(rule,source+'\n'+rule.endFind),null);
  assert.equal(standingProductRange(rule,rule.endFind+'\n'+rule.find),null);
@@ -3716,8 +3723,20 @@ test('standing source discovery pins bounded exact multi-line real product findi
  const videoPath='tools/video_version_delta_qa.py',appPath='dashboard/command-center/native-v8-9/native-app-preview.mjs';
  const video=await maintainRepositoryStandingProduct(s.env,NOW,response(source,videoPath));assert.equal(video.status,202,JSON.stringify(video.body));assert.equal(video.body.employee,'Jane');
  const first=db.prepare('SELECT snippet FROM hud_github_patch_task_sources WHERE job_id=?').get(video.body.job_id);
- assert.equal(first.snippet,source.split('\n').slice(95,99).join('\n'));assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,response(source,videoPath)),null,'no identical replay');
- const appSource=readFileSync(new URL('../dashboard/command-center/native-v8-9/native-app-preview.mjs',import.meta.url),'utf8');
+ assert.equal(first.snippet,source.split('\n').slice(1,5).join('\n'));assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,response(source,videoPath)),null,'no identical replay');
+ const appSource=` let generation=0;
+ const current=g=>g===generation&&isActive()&&host.isConnected;
+ async function load(){
+  const g=++generation;rows.replaceChildren();preview.replaceChildren();notice.textContent='Reading saved apps…';
+  try{
+   const response=await fetcher('/api/hud/tools/app-preview',{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(10000)});
+   if(!response.ok)throw Error('app_index_unverified');
+   const data=await response.json();
+   if(data?.source!=='private_native_app_previews'||data.limit!==100||data.inference_used!==false||data.external_publication!==false||!Array.isArray(data.items)||data.items.length>100)throw Error('app_index_unverified');
+   const refs=data.items.map(nativeAppReceiptFromIndex);
+   if(refs.some(x=>!x)||new Set(refs.map(x=>x.id)).size!==refs.length)throw Error('app_index_unverified');
+   if(!current(g))return;
+   notice.textContent=refs.length?refs.length+' saved private app designs · app entries remain device-local.':'No saved app designs yet. Build an app in Ask ROVOR.';`;
  const app=await maintainRepositoryStandingProduct(s.env,NOW+2,response(appSource,appPath));assert.equal(app.status,202,JSON.stringify(app.body));assert.equal(app.body.employee,'Mike');
  assert.equal(db.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE state='queued' AND id IN (?,?)").get(video.body.job_id,app.body.job_id).n,2);
  assert.equal(db.prepare("SELECT COUNT(*) n FROM hud_direct_source_requests WHERE target='repository_source_v1'").get().n,2);
