@@ -95,6 +95,8 @@ test('actual source reviewer envelopes receive the same independent verdict cont
   assert.match(expected.request.messages[0].content,/assess coordinated edits together/);
   assert.match(expected.request.messages[0].content,/STOP, free-only, review and deployment gates/);
   assert.match(expected.request.messages[0].content,/two plain-text lines: ACCEPT or ESCALATE/);
+  assert.match(expected.request.messages[0].content,/ACCEPT: <reason> or ESCALATE: <reason>; the colon is mandatory/);
+  const orca=await employeeNativeRequest(j,{provider:'orcafree',route:'orcafree/z-ai/glm-5.3-flash-free',actual_model:'z-ai/glm-5.3-flash-free'});assert.equal(orca.request.max_tokens,1200);assert.deepEqual(orca.request.messages,expected.request.messages);assert.equal(orca.request.tools,undefined);
   assert(expected.request.messages[0].content.length<ordinary.request.messages[0].content.length);
   for(const model of peers){const r=await employeeNativeRequest(j,model);assert.equal(r.mode,null);assert.equal(r.request.model,model.route);assert.equal(r.request.max_tokens,2048);assert.deepEqual(r.request.messages,expected.request.messages);assert.equal(r.request.messages[1].content,j.prompt);assert.equal(r.request.tools,undefined);assert.equal(r.request.response_format,undefined);}
  }
