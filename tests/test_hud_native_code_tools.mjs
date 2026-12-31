@@ -65,6 +65,10 @@ test('current queueGithubPatchTask packets without a wire digest still receive t
  for(const [p,employee] of variants){
   const job=gatewayJob(p,employee),g=await employeeNativeRequest(job,route),peer=await employeeNativeRequest(job,gemini);
   assert.match(g.request.messages[0].content,new RegExp(employee+', ROVOR Digital source author'));
+  const system=g.request.messages[0].content;
+  if(p.functional_corrective)assert.match(system,/copy source_excerpt into change.before and expected_exact_after into change.after verbatim/);
+  else if(p.corrective_attempt)assert.match(system,/apply the supplied feedback/);
+  else assert.doesNotMatch(system,/Exact correction:|Correction:/);
   assert.equal(g.request.response_format.json_schema.schema.properties.change.properties.path.enum[0],p.path);
   assert.equal(g.request.response_format.json_schema.schema.properties.change.properties.blob_sha.enum[0],blob);
   assert.equal(g.request.tools,undefined);assert.equal(peer.request.response_format,undefined);
@@ -303,19 +307,21 @@ test('verified Walter artifact reviews use compact independent conditioning, not
   assert.equal(result.request.tools,undefined);
   assert.equal(result.request.response_format,undefined);
  }
- // A producer, wrong job family, noncanonical or tampered envelope must not
- // acquire reviewer conditioning. Existing admission/fallback is unchanged.
+ // Only the reserved review envelope is rejected. An ordinary job retains its role.
+ const ordinary=await employeeNativeRequest({...job,id:'gc-normal-job'},route);
+ assert(ordinary.request.messages[0].content.includes(ROVOR_OPERATING_PROFILE));
  for(const j of [
   {...job,employee:'Mike'},
-  {...job,id:'gc-normal-job'},
+  {...job,prompt:WALTER_REVIEW_PREFIX+'{'},
   {...job,prompt:envelope({...payload,artifact_sha256:'0'.repeat(64)})},
   {...job,prompt:envelope({...payload,extra:'unexpected'})},
   {...job,prompt:WALTER_REVIEW_PREFIX+JSON.stringify(payload,null,1)}
  ]){
-  const result=await employeeNativeRequest(j,route);
-  assert(result.request.messages[0].content.includes(ROVOR_OPERATING_PROFILE));
-  assert.doesNotMatch(result.request.messages[0].content,/independent ROVOR Digital artifact reviewer/);
-  assert.deepEqual(result.request.messages[1],{role:'user',content:j.prompt});
+  assert.equal(await employeeNativeRequest(j,route),null);
+  const rejected=await wire(j);
+  assert.equal(rejected.state,'employee_failed');
+  assert.equal(rejected.requests.length,0);
+  assert.equal(rejected.results.length,1);
  }
  // Existing single-service visual criteria stay attached to the reviewer.
  const visualObjective='Walter: create a distinct SVG companion for the reviewed ROVOR service catalog covering Branding, Advertising & local presence, Customer experience, and Complete digital renovation. Make a square editorial service card for ROVOR Digital branding';
