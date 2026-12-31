@@ -1802,6 +1802,9 @@ test('autonomy live status never claims unconfirmed work and shows the real queu
  assert.equal(liveAutonomyReading(rejected,now).title,'No revision currently running');
  const retired={...rejected,items:[{id:job_id,employee:'Saul',title:'2027-01-30 | Recognizable branding at thumbnail size for a bakery',state:'needs_review'}],objective_replenishment:{...data.objective_replenishment,last_assignment:{...rejected.objective_replenishment.last_assignment,task_id:'service-catalog-post-2027-01-30'}}};
  const retiredReading=liveAutonomyReading(retired,now);assert.equal(retiredReading.state,'idle');assert.doesNotMatch(JSON.stringify(retiredReading),/bakery|handling revisions/);
+ const retiredAccepted={...retired,objective_replenishment:{...retired.objective_replenishment,last_assignment:{...retired.objective_replenishment.last_assignment,task_id:'service-catalog-campaign-renovation__specialty__quality-v1',display_title:'Complete digital renovation · Specialty makers and studios acceptance verification card',artifact_review_state:'accepted'}}};
+ assert.equal(liveAutonomyReading(retiredAccepted,now).state,'idle');
+
 
  const missingReview={...complete,objective_replenishment:{last_assignment:{...complete.objective_replenishment.last_assignment,artifact_review_state:undefined}}};
  assert.equal(liveAutonomyReading(missingReview,now).state,'review');assert.equal(liveAutonomyReading(missingReview,now).result,undefined);

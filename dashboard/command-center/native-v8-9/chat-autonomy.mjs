@@ -144,7 +144,7 @@ function liveWorkTitle(value){
  return t&&!/\b(?:password|api key|credential|secret|source commit|run id)\b|[{}<>]|[a-f0-9]{24,}/i.test(t)?t.slice(0,120):'Project assignment';
 }
 function recoveredAutonomyArtifact(record,now){
- if(/^service-catalog-post-/.test(record?.task_id||''))return null;
+ if(/^service-catalog-/.test(record?.task_id||''))return null;
  // A separately verified deterministic recovery is a saved file, even
  // when the original employee model response failed. Do not relabel the
  // original attempt as accepted, and never display source IDs as copy.
@@ -168,7 +168,7 @@ export function clientMediaWorkbookLink(data,now=Date.now()){
 }
 function autonomyArtifact(data,now){
  const record=data.objective_replenishment?.last_assignment||data.admission?.objective_replenishment?.last_assignment;
- if(/^service-catalog-post-/.test(record?.task_id||''))return null;
+ if(/^service-catalog-/.test(record?.task_id||''))return null;
  const recovery=recoveredAutonomyArtifact(record,now);if(recovery)return recovery;
  const id=/^gc-native-python-([a-f0-9]{32})$/.exec(record?.job_id||'');
  if(!id||record.state!=='needs_review'||record.positive_zero_cost_receipt!==true||!Number.isSafeInteger(record.queued_at)||record.queued_at<now-86400000||record.queued_at>now+5000)return null;
