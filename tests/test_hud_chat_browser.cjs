@@ -25,6 +25,7 @@ const artIndexId='11111111-1111-4111-8111-111111111111';
 let conceptEnabled=false,conceptSubmits=0,referenceVisionEnabled=false;const manualConceptPending=new Map();
 let voiceSubmits=0,voiceJob=null;
 let hostedFileDecisionFixture=false;
+let optionalModelSearchFixture=false;
 let inlineOverviewFixture=false;
 const inlineChecklistId='d'.repeat(32),inlineChecklist='check_id,deliverable_type,check,expected_from_approved_brief\nQC-01,Video,Play the complete export and confirm audio clarity,\nQC-02,Animation,Inspect motion and timing,\nQC-03,Website,Check every visible link,\n',inlineChecklistSha=createHash('sha256').update(inlineChecklist).digest('hex');
 const inlinePageId='c'.repeat(32),inlinePage='<html><head><title>Creative delivery status</title></head><body><main><h1>Creative delivery status</h1><p>Actual saved project fields.</p><section><h2>Project scope</h2><div contenteditable="true" aria-label="Approved scope">Pending</div></section><section><h2>Next milestones</h2><div contenteditable="true" aria-label="Next milestone">Pending</div></section></main></body></html>',inlinePageSha=createHash('sha256').update(inlinePage).digest('hex');
@@ -177,7 +178,8 @@ async function main(){
         if(provider==='groq')return {provider,verified_policy_routes:1,held_routes:1,selectable_routes:0,cooldown_retry_at:at+120000,state:'cooldown',output_count_30d:1,last_output_at:at-1000,owner_paused_at:null,tokens_input_30d:30,tokens_output_30d:12};
         return {provider,verified_policy_routes:0,held_routes:0,selectable_routes:0,cooldown_retry_at:null,state:'no_current_free_policy',output_count_30d:0,last_output_at:null,owner_paused_at:null,...(provider==='gemini'?{last_free_check_at:at-120000}:{})};
       });
-      return respond(res,{source:'private_hosted_route_admission',mac_required:false,observed_at:at,stop_open:true,catalog_observed_at:at-1000,providers,chat_recorded_usage:{source:'private_hosted_chat_recorded_usage',observed_at:at,window_start:(Math.floor(at/86400000)-29)*86400000,rows:[{provider:'groq',replies:2,input_tokens:90,output_tokens:120,first_at:at-1000,last_at:at}]},model_receipts_30d:[{provider:'groq',model:'openai/gpt-oss-20b',outputs:1,input_tokens:30,output_tokens:12,last_output_at:at-1000}]});
+      if(optionalModelSearchFixture)providers.push({provider:'requesty',workforce_only:true,verified_policy_routes:1,held_routes:0,selectable_routes:1,cooldown_retry_at:null,state:'selectable',output_count_30d:1,last_output_at:at-1000,owner_paused_at:null,tokens_input_30d:10,tokens_output_30d:8});
+      return respond(res,{source:'private_hosted_route_admission',mac_required:false,observed_at:at,stop_open:true,catalog_observed_at:at-1000,providers,chat_recorded_usage:{source:'private_hosted_chat_recorded_usage',observed_at:at,window_start:(Math.floor(at/86400000)-29)*86400000,rows:[{provider:'groq',replies:2,input_tokens:90,output_tokens:120,first_at:at-1000,last_at:at}]},model_receipts_30d:[{provider:'groq',model:'openai/gpt-oss-20b',outputs:1,input_tokens:30,output_tokens:12,last_output_at:at-1000},...(optionalModelSearchFixture?[{provider:'requesty',model:'google/gemma-4-31b-it',outputs:1,input_tokens:10,output_tokens:8,last_output_at:at-1000}]:[])]});
     }
     if(route==='/api/hud/owner/omniroute-usage'){
       assert.equal(req.method,'POST');assert.equal(req.headers.accept,'application/json');usageRefreshes++;usageRefreshAt=Date.now();
@@ -234,7 +236,8 @@ async function main(){
       const knowledge=[...fixtureKnowledge.entries()].flatMap(([project_id,notes])=>notes.filter(n=>match(n.title)||match(n.body)||match(n.kind)).map(n=>({id:n.id,project_id,kind:n.kind,title:n.title,updated_at:n.updated_at,project_title:fixtureProjects.get(project_id)[0].title})));
       const job={id:'gc-timeline-draft',title:'Review a scoped change',employee:'Mike',state:'needs_review',human_review:'not_recorded',at:fileStamp,file_sha:fileDigest,file_bytes:Buffer.byteLength(fixtureFile)};
       const jobs=[job].filter(x=>match(x.title)||match(x.employee)||match(x.id));
-      const models=[{provider:'groq',model:'gr/model-a',source:'catalog'},{provider:'groq',model:'gr/model-a-high',source:'catalog'}].filter(x=>match(x.model)||match(x.provider));
+      optionalModelSearchFixture=query.toLowerCase()==='requesty';
+      const models=[{provider:'groq',model:'gr/model-a',source:'catalog'},{provider:'groq',model:'gr/model-a-high',source:'catalog'},{provider:'requesty',model:'google/gemma-4-31b-it',source:'logged'}].filter(x=>match(x.model)||match(x.provider));
       return respond(res,{source:'private_d1_workspace_search',observed_at:at,query,projects:group(projects),knowledge:group(knowledge),jobs:group(jobs),employees:group(match('Mike')?[{name:'Mike',recorded_jobs:1}]:[]),images:group(fixtureConcepts.filter(x=>match(x.prompt))),models:group(models),model_observed_at:at,...(ownerSessionValid?{documents:group([...fixtureOwnerDocs.values()].filter(x=>match(x.name)).map(({original,...x})=>x))}:{})});
     }
     if(route==='/api/hud/projects/documents'){
@@ -1723,6 +1726,10 @@ async function main(){
     await waitFor(()=>evaluate('return document.querySelector(".rw-spot-results").textContent.includes("gr/model-a")'),'Spotlight saved model catalog');
     await evaluate('[...document.querySelectorAll(".rw-spot-result")].find(x=>x.textContent.includes("gr/model-a")&&!x.textContent.includes("high")).click();return true');
     await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="network" && document.querySelector("[aria-label=\'Search selected provider models\']").value==="gr/model-a"'),'Spotlight deep-link exact model');
+    await evaluate('document.querySelector("[aria-label=\'Find in ROVOR\']").click();const f=document.querySelector("[aria-label=\'Search ROVOR records\']");f.value="Requesty";f.dispatchEvent(new Event("input",{bubbles:true}));return true');
+    await waitFor(()=>evaluate('return document.querySelector(".rw-spot-results").textContent.includes("google/gemma-4-31b-it")&&document.querySelector(".rw-spot-results").textContent.includes("Recorded usage")'),'Spotlight actual workforce-only model');
+    await evaluate('[...document.querySelectorAll(".rw-spot-result")].find(x=>x.textContent.includes("google/gemma-4-31b-it")).click();return true');
+    await waitFor(()=>evaluate('const r=document.querySelector("[data-provider-id=requesty]");return document.querySelector(".rw").dataset.rwView==="network"&&r?.querySelector(".rw-employee-model-usage")?.open&&r.textContent.includes("google/gemma-4-31b-it")'),'Spotlight opens matching workforce provider usage');
     await evaluate('document.querySelector("[aria-label=\'Find in ROVOR\']").click();const f=document.querySelector("[aria-label=\'Search ROVOR records\']");f.value='+JSON.stringify(fixtureTitle)+';f.dispatchEvent(new Event("input",{bubbles:true}));return true');
     await waitFor(()=>evaluate('return document.querySelector(".rw-spot-results").textContent.includes('+JSON.stringify(fixtureTitle)+')'),'Spotlight project record');
     await evaluate('[...document.querySelectorAll(".rw-spot-result")].find(x=>x.textContent.includes('+JSON.stringify(fixtureTitle)+')).click();return true');

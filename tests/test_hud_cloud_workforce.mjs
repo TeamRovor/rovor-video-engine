@@ -1004,6 +1004,27 @@ test('Spotlight searches actual historical metadata beyond recent activity, late
  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,63);
 });
 
+test('Spotlight finds newly connected workforce-only models from their actual free receipts without claiming eligibility',async()=>{
+ const s=setup(),stamp=Date.now(),source='a'.repeat(40),out='private employee output',sha=createHash('sha256').update(out).digest('hex');
+ const save=(id,provider,model,{at=stamp-1000,cost=0,claim=true,tokens=5,digest=sha}={})=>{
+  s.db.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,actual_model,output,output_sha256,human_review)
+   VALUES(?,?,'Walter','checklist','Private decision','private prompt',?,'v2',?,?,?,'needs_review',?,?,?,'not_recorded')`).run(id,'parent-'+id,source,at-2000,at-1000,at,model,out,digest);
+  s.db.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,?)').run(id,digest,provider,provider+'/'+model,model,tokens,4,at,'req-'+id,cost);
+  if(claim)s.db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(id,'c'.repeat(64),at+1000,provider+'/'+model,provider,model,'fixture-connection-'+provider,at-500);
+ };
+ save('wr-requesty-good','requesty','google/gemma-4-31b-it');
+ save('wr-clod-good','clodfree','clod/gemma-4-31b-it');
+ assert.throws(()=>save('wr-requesty-paid','requesty','model/paid',{cost:1}),/CHECK constraint failed/);
+ save('wr-requesty-unclaimed','requesty','model/unclaimed',{claim:false});
+ save('wr-requesty-old','requesty','model/old',{at:stamp-31*86400000});
+ assert.throws(()=>save('wr-requesty-zero','requesty','model/zero',{tokens:0}),/CHECK constraint failed/);
+ const read=async q=>(await handle(jsonRequest('/api/hud/search?q='+encodeURIComponent(q),reader),s.env,stamp,()=>{throw Error('search must be read-only')})).json();
+ const {workspaceSearch}=await import('../dashboard/command-center/native-v8-9/operator-workspace.mjs');
+ const requesty=await read('Requesty');assert(workspaceSearch(requesty,'Requesty',stamp));
+ assert.deepEqual(requesty.models.items,[{provider:'requesty',model:'google/gemma-4-31b-it',source:'logged'}]);assert.equal(requesty.model_observed_at,stamp);
+ const clod=await read('clodfree');assert(workspaceSearch(clod,'clodfree',stamp));assert.deepEqual(clod.models.items,[{provider:'clodfree',model:'clod/gemma-4-31b-it',source:'logged'}]);
+ const match=await read('gemma-4-31b');assert.equal(match.models.items.length,2);assert(!JSON.stringify(match.models).includes(out));assert(!JSON.stringify(match.models).includes('fixture-connection'));
+});
 test('Spotlight indexes only owner document names and exact references, never reader metadata or content',async()=>{
  const s=setup(),owner='o'.repeat(40),stamp=Date.now(),route='/api/hud/search';s.env.HUD_OWNER_TOKEN=owner;
  const send=()=>{throw Error('search must not call a provider')};

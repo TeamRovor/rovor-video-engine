@@ -43,12 +43,28 @@ export async function findWorkspace(db,params,now=Date.now(),owner=false){
  // Unknown-origin null-cache rows must not invalidate independent search results.
  const visibleImages=images.filter(x=>['MISS','HIT'].includes(x.cache)||x.artwork);
  let models=[],model_observed_at=null;
+ // New workforce-only providers may not exist in OmniRoute's retained
+ // nine-provider catalog. Surface their actual recent zero-cost employee
+ // model identities as recorded usage, never as current eligibility.
+ try{
+  const {results=[]}=await db.prepare(`SELECT u.provider,u.actual_model AS model,MAX(u.recorded_at) AS observed
+   FROM hud_hosted_workforce_usage u JOIN hud_cloud_workforce_jobs j ON j.id=u.job_id
+    AND j.output_sha256=u.output_sha256 AND j.actual_model=u.actual_model AND j.finished_at=u.recorded_at
+   JOIN hud_hosted_workforce_claims c ON c.job_id=u.job_id AND c.route=u.requested_model AND c.provider=u.provider AND c.actual_model=u.actual_model AND c.authorized_at BETWEEN 1 AND u.recorded_at
+   WHERE u.provider IN ('bazaarlink','kilo','requesty','clodfree') AND j.state='needs_review' AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0
+    AND u.requested_model=u.provider||'/'||u.actual_model AND length(j.output_sha256)=64 AND j.output_sha256 NOT GLOB '*[^0-9a-f]*'
+    AND u.recorded_at BETWEEN ? AND ? AND (instr(lower(u.actual_model),lower(?))>0 OR instr(lower(u.provider),lower(?))>0)
+   GROUP BY u.provider,u.actual_model ORDER BY observed DESC,u.provider,u.actual_model LIMIT 9`).bind(now-30*86400000,now,q,q).all();
+  models=results.filter(r=>typeof r.model==='string'&&/^[A-Za-z0-9@._:/+~-]{1,180}$/.test(r.model)).map(r=>({provider:r.provider,model:r.model,source:'logged'}));
+  if(models.length)model_observed_at=now;
+ }catch{/* Preserve ordinary metadata results if the optional history cannot be read. */}
  // The model catalog is an optional retained data source. A failed read
  // must not take down independent project, document or workforce search.
  const hosted=await hostedUsageSnapshot(db,now).catch(()=>null);
  if(Number.isSafeInteger(hosted?.observed_at)&&hosted.observed_at>0&&hosted.model_details.length>0){
-  model_observed_at=hosted.observed_at;const query=q.toLowerCase(),seen=new Set();
+  model_observed_at=model_observed_at??hosted.observed_at;const query=q.toLowerCase(),seen=new Set(models.map(x=>x.provider+'/'+x.model));
   for(const detail of hosted.model_details){
+   if(models.length>LIMIT)break;
    if(!providers.has(detail.provider))continue;
    for(const [source,list] of [['catalog',detail.catalog?.models],['logged',detail.usage?.models]]){
     for(const m of list||[]){
