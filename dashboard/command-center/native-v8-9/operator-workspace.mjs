@@ -163,7 +163,7 @@ export function workforceTimeline(doc,now=Date.now()){
   if(verifiedHosted){hostedCount++;if(sourceApplied)hostedApplied++;}
   const functionalRejected=verifiedHosted&&saved&&['unsupported_proposal','unsafe_metadata'].includes(x.functional_rejection)&&observedTime(x.functional_rejected_at,now)&&x.functional_rejected_at>=x.finished_at&&!sourceApplied&&!sourceSuperseded;
   const correction=functionalRejected&&/^gc-patch-src-[a-f0-9]{40}$/.test(x.functional_corrective_job_id||'')?x.functional_corrective_job_id:null;
-  const nativeResolved=verifiedHosted&&saved&&['proposal_invalid','review_preflight_failed','review_attempt_failed','independent_review_escalated'].includes(x.native_source_resolution)&&observedTime(x.native_source_resolved_at,now)&&x.native_source_resolved_at>=x.finished_at&&!sourceApplied&&!sourceSuperseded;
+  const nativeResolved=verifiedHosted&&saved&&['proposal_invalid','review_preflight_failed','review_attempt_failed','independent_review_escalated','protected_ci_failed','closed_unmerged'].includes(x.native_source_resolution)&&observedTime(x.native_source_resolved_at,now)&&x.native_source_resolved_at>=x.finished_at&&!sourceApplied&&!sourceSuperseded;
   const sourceWrite=saved&&verifiedHosted&&!sourceApplied&&!sourceSuperseded&&!functionalRejected&&!nativeResolved?sourceWriteEvidence(x,now):null;
   const disposition=/^(?:archived_plan|walter_pending|walter_accepted|walter_escalated|quality_gate_rejected)$/.test(x.supervisor_disposition||'')?x.supervisor_disposition:null;
   const needsDecision=saved&&!disposition&&!toolStage&&!sourceApplied&&!sourceSuperseded&&!functionalRejected&&!nativeResolved&&!sourceWrite&&x.human_review==='not_recorded'&&x.walter_verdict!=='walter_accepted'&&!['queued','running'].includes(x.walter_state);
@@ -2501,7 +2501,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
     const d=await verifiedResult(job,ctl.signal);
     if(destroyed||resultCtrl!==ctl||!resultDialog.open)return;
     resultBody.textContent=d.output;resultLoaded=true;
-    if(d.human_review!=='not_recorded'||d.applied_commit||d.superseded_commit||['unsupported_proposal','unsafe_metadata'].includes(d.functional_rejection)||['proposal_invalid','review_preflight_failed','review_attempt_failed','independent_review_escalated'].includes(d.native_source_resolution)||sourceWriteEvidence(d,now()))resultJob={...job,category:'result'};
+    if(d.human_review!=='not_recorded'||d.applied_commit||d.superseded_commit||['unsupported_proposal','unsafe_metadata'].includes(d.functional_rejection)||['proposal_invalid','review_preflight_failed','review_attempt_failed','independent_review_escalated','protected_ci_failed','closed_unmerged'].includes(d.native_source_resolution)||sourceWriteEvidence(d,now()))resultJob={...job,category:'result'};
     const proof=savedResultProof(d,job,now());
     if(proof?.usage){const u=proof.usage;resultUsage.textContent=u.label+' · '+u.input.toLocaleString()+' input / '+u.output.toLocaleString()+' output tokens · recorded hosted receipt';resultUsage.hidden=false;}
     if(proof?.source){resultSource.href=proof.source.href;resultSource.textContent=proof.source.label;resultSource.hidden=false;}

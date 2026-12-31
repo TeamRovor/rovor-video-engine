@@ -22,7 +22,8 @@ export function ownerFacingTitle(value,fallback='Saved deliverable'){
  return title;
 }
 const ownerFileTitle=f=>ownerFacingTitle(f?.title,f?.artifact_type==='csv'||f?.artifact_type==='recovered_csv'?'Saved worksheet':'Saved deliverable');
-const ownerWorkTitle=r=>ownerFacingTitle(r?.title,ownerTechnicalRecord(r)?'Internal engineering work':'Recorded assignment');
+const ownerWorkTitle=r=>/^[a-f0-9]{40}$/.test(r?.applied_commit||'')&&groundedText(r.source_result_title)?ownerFacingTitle(r.source_result_title,ownerFacingTitle(r?.title,'Internal engineering work')):
+ ownerFacingTitle(r?.title,ownerTechnicalRecord(r)?'Internal engineering work':'Recorded assignment');
 const groundedCount=v=>Number.isSafeInteger(v)&&v>=0?v:null;
 const groundedStamp=v=>new Date(v).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'});
 const defaultProviderNames=quotaAtlas.PROVIDERS.map(p=>[p.id==='cloudflare'?'cloudflare-ai':p.id,p.label]);
@@ -102,6 +103,7 @@ function workReference(row,at){
  const job=row&&groundedText(row.employee)&&groundedText(row.title)?{
   id:typeof row.id==='string'&&/^[a-z0-9][a-z0-9-]{0,149}$/.test(row.id)?row.id:null,
   employee:groundedText(row.employee),title:groundedText(row.title),state:groundedText(row.state),
+  ...(/^[a-f0-9]{40}$/.test(row.applied_commit||'')&&eventTime(row.applied_at,at)?{applied_commit:row.applied_commit,applied_at:row.applied_at,source_result_title:groundedText(row.source_result_title)}:{}),
   created_at:eventTime(row.created_at,at),started_at:eventTime(row.started_at,at),finished_at:eventTime(row.finished_at,at)}:null;
  return {kind:'workforce',observed_at:at,job};
 }
@@ -118,7 +120,7 @@ function describedTime(reference){
 }
 function explainReference(ref,prefix='I was referring to'){
  const j=ref.job;
- return j?prefix+' '+j.employee+'’s assignment: '+ownerFacingTitle(j.title,'Recorded assignment')+'. State in that reading: '+j.state.replaceAll('_',' ')+'.\n'+
+ return j?prefix+' '+j.employee+'’s assignment: '+ownerWorkTitle(j)+'. State in that reading: '+(j.applied_commit?'applied on main':j.state.replaceAll('_',' '))+'.\n'+
   [j.created_at?'Queued: '+fullStamp(j.created_at)+'.':null,j.started_at?'Started: '+fullStamp(j.started_at)+'.':null,j.finished_at?'Finished: '+fullStamp(j.finished_at)+'.':null].filter(Boolean).join('\n')+
   (!j.created_at&&!j.started_at&&!j.finished_at?'The assignment event time was not recorded.':'')+'\nLedger checked: '+fullStamp(ref.observed_at)+'.':
   'I was referring to the workforce status checked at '+fullStamp(ref.observed_at)+'. No specific assignment was shown.';
@@ -1031,7 +1033,7 @@ export function sourceStatusReceipt(r,id){
     let text,terminal=false;
     if(live){text=(r.deployment_target==='public_website'?'Website':'HUD')+' change deployed · production verified';terminal=true;}
     else if(r.state==='blocked'||r.state==='expired'){
-      text=r.error_code==='matching_source_already_attempted'?'An identical pinned source attempt already exists; no duplicate was started.':r.state==='blocked'&&r.error_code==='source_pr_closed_unmerged'?'The proposed change was closed without being deployed.':r.state==='blocked'&&['source_proposal_invalid','source_review_preflight_failed','worker_attempt_failed','review_attempt_failed','independent_review_escalated'].includes(r.error_code)?'The preserved attempts did not yield a publishable change.':'The saved request is blocked or its work authorization expired.';terminal=true;
+      text=r.error_code==='matching_source_already_attempted'?'An identical pinned source attempt already exists; no duplicate was started.':r.state==='blocked'&&r.error_code==='source_pr_closed_unmerged'?'The proposed change was closed without being deployed.':r.state==='blocked'&&r.error_code==='source_pr_protected_ci_failed'?'The proposed change failed its required checks and was not deployed. Other work can continue.':r.state==='blocked'&&['source_proposal_invalid','source_review_preflight_failed','worker_attempt_failed','review_attempt_failed','independent_review_escalated'].includes(r.error_code)?'The preserved attempts did not yield a publishable change.':'The saved request is blocked or its work authorization expired.';terminal=true;
     }else if(r.state==='waiting')text=r.error_code?'Corrective attempt waiting · previous result preserved':'Saved in cloud queue · starts when source lane is free';
     else if(r.release_state==='merged'||r.main_applied===true)text='Merged · waiting for production verification';
     else if(r.patch_state==='opened')text='GitHub change saved · release not yet verified';

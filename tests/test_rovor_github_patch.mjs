@@ -3348,6 +3348,77 @@ test('repository-wide observer closes an exact rejected draft even when a newer 
  assert.equal(f.db.prepare('SELECT output_sha256 FROM hud_github_patch_jobs WHERE job_id=?').get(f.id).output_sha256,f.hash);
  assert.equal(await observeDirectCodeReleases(f.s.env,NOW+4,observe),0);assert.deepEqual(writes,[]);
 });
+test('the actual terminal protected safety failure settles the exact app draft and releases the lane without a GitHub write',async()=>{
+ const {observeDirectCodeReleases,directHudRequestStatus,releaseNativeHudDraft}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const {sourceStatusReceipt}=await import('../dashboard/command-center/native-v8-9/chat-private-read-tools.mjs');
+ const f=await repoObserverFixture('dashboard/command-center/native-v8-9/ask-context.mjs',' if(!referentialFollowup(value))return null;',' if(!referentialFollowup(value))return null;\n if(!/^what did (he|she|they) (improve|change|upgrade)[?.]?$/i.test(value))return null;');
+ const at=NOW+600000,updated=new Date(NOW+1000).toISOString();
+ f.db.prepare('UPDATE hud_cloud_workforce_jobs SET finished_at=? WHERE id=?').run(NOW,f.id);
+ const pr={...f.pr,state:'open',closed_at:null,mergeable:true};
+ const run={id:53004184824,workflow_id:398705089,head_sha:commit,head_branch:f.branch,event:'pull_request',status:'completed',conclusion:'failure',run_attempt:1,updated_at:updated};
+ const green=[393717671,393727147].map((workflow_id,i)=>({...run,id:100+i,workflow_id,conclusion:'success'}));
+ const safety={id:164117648640,run_id:run.id,run_attempt:1,head_sha:commit,name:'safety-tests',status:'completed',conclusion:'failure',completed_at:updated,steps:[{name:'Test private auth, nine-provider meters and GitHub release preflight',conclusion:'failure'}]};
+ let mode='pending',reads=0,writes=[];
+ const observe=async(url,init)=>{
+  if(url.endsWith('/access_tokens'))return f.send0(url,init);
+  if(init.method!=='GET')writes.push(url);
+  if(url.endsWith('/pulls/99'))return Response.json(mode==='wrong-pr'?{...pr,head:{...pr.head,sha:'f'.repeat(40)}}:pr);
+  if(url.includes('/actions/runs?event=pull_request')){
+   reads++;
+   const items=mode==='pending'||mode==='rerun'&&reads>1?[run,...green,{...run,id:run.id+1,status:'in_progress',conclusion:null}]:
+    mode==='missing'?green:mode==='cancelled'?[{...run,conclusion:'cancelled'},...green]:mode==='cancelled-peer'?[run,{...green[0],conclusion:'cancelled'},green[1]]:[run,...green];
+   return Response.json({total_count:items.length,workflow_runs:items});
+  }
+  if(url.endsWith('/actions/runs/'+run.id+'/attempts/1/jobs?per_page=100')){
+   const job=mode==='setup'?{...safety,steps:[{name:'Set up job',conclusion:'failure'}]}:
+    mode==='wrong-attempt'?{...safety,run_attempt:2}:safety;
+   return Response.json({total_count:1,jobs:[job]});
+  }
+  throw Error('unexpected read');
+ };
+ for(const invalid of ['pending','missing','cancelled','cancelled-peer','wrong-pr','setup','wrong-attempt','rerun']){
+  mode=invalid;reads=0;assert.equal(await observeDirectCodeReleases(f.s.env,at,observe),0,invalid);
+  assert.equal(f.db.prepare('SELECT COUNT(*) n FROM hud_github_native_releases').get().n,0);
+ }
+ mode='valid';reads=0;assert.equal(await observeDirectCodeReleases(f.s.env,NOW+200000,observe),0,'do not settle a recent or unfinished check');
+ f.db.exec('UPDATE hud_cloud_workforce_control SET enabled=0');assert.equal(await observeDirectCodeReleases(f.s.env,at,observe),0);enable(f.s);
+ assert.equal(await observeDirectCodeReleases(f.s.env,at,observe),1);
+ const proof=f.db.prepare('SELECT * FROM hud_github_native_ci_failures WHERE job_id=?').get(f.id);
+ assert.deepEqual({...proof},{job_id:f.id,workflow_run_id:run.id,run_attempt:1,safety_job_id:safety.id,failed_at:NOW+1000,observed_at:at});
+ const status=(await directHudRequestStatus(f.s.env,f.q.body.request_id,f.session)).body;
+ assert.equal(status.state,'blocked');assert.equal(status.error_code,'source_pr_protected_ci_failed');assert.equal(status.deployment_verified,false);
+ assert.match(sourceStatusReceipt(status,f.q.body.request_id).text,/failed its required checks.*Other work can continue/);
+ const details=(await workforceStatus(f.s.env.DB,at,true)).body.items.find(j=>j.id===f.id);
+ assert.equal(details.native_source_resolution,'protected_ci_failed');
+ assert.equal(details.native_source_resolved_at,at);
+ assert.equal(details.source_write_state,'opened','preserve the actual original draft receipt');
+ assert.equal(f.db.prepare('SELECT output_sha256 FROM hud_github_patch_jobs WHERE job_id=?').get(f.id).output_sha256,f.hash);
+ assert.equal(await observeDirectCodeReleases(f.s.env,at+1,observe),0);assert.deepEqual(writes,[]);
+ assert.equal((await releaseNativeHudDraft(f.s.env,at+2,observe)).state,'no_eligible_draft');
+});
+test('the actual applied source proposal title survives owner status and contextual follow-up without exposing code',async()=>{
+ const {groundedWork,readGroundedWorkspace}=await import('../dashboard/command-center/native-v8-9/chat-private-read-tools.mjs');
+ const {privateFollowupIntent}=await import('../dashboard/command-center/native-v8-9/ask-context.mjs');
+ const f=await repoObserverFixture('dashboard/command-center/native-v8-9/chat-private-read-tools.mjs','const label="old";','const label="new";');
+ const now=NOW+10000,raw='When sourceStatusReceipt gets state blocked and error_code source_pr_closed_unmerged, show The proposed change';
+ const prior=JSON.parse(f.db.prepare('SELECT output FROM hud_cloud_workforce_jobs WHERE id=?').get(f.id).output);
+ const output=JSON.stringify({...prior,title:'Show specific message for source_pr_closed_unmerged blocked state'}),hash=digest(output);
+ f.db.prepare('UPDATE hud_cloud_workforce_jobs SET title=?,output=?,output_sha256=?,finished_at=? WHERE id=?').run(raw,output,hash,NOW,f.id);
+ f.db.prepare('UPDATE hud_github_patch_jobs SET output_sha256=? WHERE job_id=?').run(hash,f.id);
+ f.db.prepare('INSERT INTO hud_github_patch_applied_sources VALUES(?,?,?,?,?)').run(f.id,hash,commit,blob,NOW+1000);
+ const response=await workforceStatus(f.s.env.DB,now,true),row=response.body.items.find(r=>r.id===f.id);
+ const label='Show specific message for closed changes that were not deployed';
+ assert.equal(row.source_result_title,label);assert.equal(row.applied_source_output,undefined);assert.equal(row.output,undefined);
+ const result=groundedWork(response.body,{kind:'workforce',employee:row.employee},now,true);
+ assert.match(result.brief,new RegExp(label));
+ const h=[{role:'assistant',outcome:'local_read',local_kind:'workforce',content:result.text,local_brief:result.brief,local_reference:result.reference}];
+ const intent=privateFollowupIntent('What did he improve?',h);
+ const follow=await readGroundedWorkspace(intent[2],()=>{throw Error('no network for exact saved reference');},now);
+ assert.match(follow.text,new RegExp(label));assert.match(follow.text,/applied on main/);assert.doesNotMatch(follow.text,/Recorded assignment|needs review|source_pr_closed_unmerged/);
+ f.db.prepare('UPDATE hud_cloud_workforce_jobs SET output=? WHERE id=?').run('{}',f.id);
+ const tampered=(await workforceStatus(f.s.env.DB,now,true)).body.items.find(r=>r.id===f.id);
+ assert.equal(tampered.source_result_title,undefined);
+});
 test('repository-wide observer proves a merged non-HUD path on its exact reviewed blob and protected checks',async()=>{
  const {observeDirectCodeReleases,directHudRequestStatus}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  const path='integrations/hud-cloud/workforce-receipt-learning.mjs',before=' CASE WHEN p.pr_number IS NOT NULL AND p.pr_number>0 THEN 1 ELSE 0 END AS opened,',after=" CASE WHEN p.pr_number IS NOT NULL AND p.pr_number>0 AND NOT EXISTS(SELECT 1 FROM hud_github_native_releases f WHERE f.job_id=j.id AND f.state='failed') THEN 1 ELSE 0 END AS opened,";

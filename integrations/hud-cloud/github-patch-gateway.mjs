@@ -2901,7 +2901,7 @@ export async function maintainNativeDraft(env,now=Date.now(),send=fetch){
 const PRIVATE_HUD_CHECK_ID=398705089;
 const NATIVE_REQUIRED_PR_CHECKS=[PRIVATE_HUD_CHECK_ID,393717671,393727147];
 const PUBLIC_WEBSITE_CHECK_ID=471142205;
-function nativeReleaseCheck(runs,head,event,branch=null,required=NATIVE_REQUIRED_PR_CHECKS,protectedId=PRIVATE_HUD_CHECK_ID){
+function latestNativeReleaseRuns(runs,head,event,branch=null){
  if(!runs||!Number.isSafeInteger(runs.total_count)||runs.total_count<1||runs.total_count>25||
     !Array.isArray(runs.workflow_runs)||runs.workflow_runs.length!==runs.total_count)return null;
  const rows=runs.workflow_runs;
@@ -2913,11 +2913,42 @@ function nativeReleaseCheck(runs,head,event,branch=null,required=NATIVE_REQUIRED
  // newer run blocks approval even if an older run was green.
  const latest=new Map();
  for(const r of rows){const prev=latest.get(r.workflow_id);if(!prev||r.id>prev.id)latest.set(r.workflow_id,r);}
- const current=[...latest.values()];
- if(current.some(r=>r.status!=='completed'||r.conclusion!=='success'))return null;
+ return latest;
+}
+function nativeReleaseCheck(runs,head,event,branch=null,required=NATIVE_REQUIRED_PR_CHECKS,protectedId=PRIVATE_HUD_CHECK_ID){
+ const latest=latestNativeReleaseRuns(runs,head,event,branch);
+ if(!latest||[...latest.values()].some(r=>r.status!=='completed'||r.conclusion!=='success'))return null;
  if(event==='pull_request'&&required.some(id=>!latest.has(id)))return null;
  const protectedRun=latest.get(protectedId);
  return protectedRun||null;
+}
+// Confirm a specific finished safety-test failure, never an incomplete or
+// cancelled run, setup error, old attempt, or a newer pending workflow.
+const SOURCE_SAFETY_STEPS=new Set(['Test private auth, nine-provider meters and GitHub release preflight','Verify fixed creative recipe admission and portrait playback contract','Verify interactive Ask ROVOR on phone, tablet and desktop Chromium viewports','Verify decision-first owner review on phone, tablet and desktop Chromium','Verify persistent VPS runtime and protected release scripts']);
+async function exactProtectedCiFailure(read,row,now){
+ if(!Number.isSafeInteger(row.authorized_at)||row.authorized_at>now-300000)return null;
+ const runPath='/actions/runs?event=pull_request&head_sha='+row.commit_sha+'&per_page=25';
+ const required=HUD_BROWSER_PATHS.has(row.path)?NATIVE_REQUIRED_PR_CHECKS:[PRIVATE_HUD_CHECK_ID];
+ const select=items=>{
+  const latest=latestNativeReleaseRuns(items,row.commit_sha,'pull_request',row.branch);
+  if(!latest||required.some(id=>!latest.has(id))||[...latest.values()].some(r=>r.status!=='completed'||!['success','failure'].includes(r.conclusion)))return null;
+  const run=latest.get(PRIVATE_HUD_CHECK_ID),at=Date.parse(run?.updated_at||'');
+  return run?.conclusion==='failure'&&Number.isSafeInteger(run.run_attempt)&&run.run_attempt>0&&Number.isSafeInteger(at)&&at>=row.authorized_at&&at<=now-300000?run:null;
+ };
+ const run=select(await read(runPath));
+ if(!run)return null;
+ const jobs=await read('/actions/runs/'+run.id+'/attempts/'+run.run_attempt+'/jobs?per_page=100');
+ if(!Number.isSafeInteger(jobs?.total_count)||jobs.total_count<1||jobs.total_count>100||!Array.isArray(jobs.jobs)||jobs.jobs.length!==jobs.total_count)return null;
+ const matched=jobs.jobs.filter(j=>j.name==='safety-tests');
+ if(matched.length!==1)return null;
+ const job=matched[0],at=Date.parse(job.completed_at||'');
+ if(!Number.isSafeInteger(job.id)||job.id<1||job.run_id!==run.id||job.head_sha!==row.commit_sha||job.run_attempt!==run.run_attempt||
+   job.status!=='completed'||job.conclusion!=='failure'||!Number.isSafeInteger(at)||at<row.authorized_at||at>now-300000||
+   !Array.isArray(job.steps)||!job.steps.some(s=>s.conclusion==='failure'&&SOURCE_SAFETY_STEPS.has(s.name)))return null;
+ // Re-read the latest workflow list after the attempt-specific job. A new
+ // run or rerun must not be marked failed from the superseded response.
+ const again=select(await read(runPath));
+ return again?.id===run.id&&again.run_attempt===run.run_attempt&&again.updated_at===run.updated_at?{run_id:run.id,run_attempt:run.run_attempt,job_id:job.id,failed_at:at}:null;
 }
 // Observe a genuine independent GitHub release of a user-requested public
 // HUD patch. No GitHub mutation, no new model call and no owner PASS.
@@ -3079,6 +3110,17 @@ export async function observeDirectCodeReleases(env,now=Date.now(),send=fetch){
      if(series&&await settleClosedRepositoryDraft(db,row,packet,pr,series,now))count++;
      continue;
     }
+    if(pr.state==='open'&&pr.draft===true&&exactNativePr({...pr,mergeable:true},row)&&row.authorized_at<=now-300000){
+     const evidence=await exactProtectedCiFailure(read,row,now);
+     if(evidence){
+      const fresh=await read('/pulls/'+row.pr_number);
+      if(fresh.draft===true&&fresh.user?.login==='rovor-cloud-workforce[bot]'&&exactNativePr({...fresh,mergeable:true},row)){
+       const series=await db.prepare('SELECT approved_at FROM hud_cloud_workforce_series WHERE id=1').first();
+       if(series&&await recordRejectedRepositoryDraft(db,row,packet,series,now,'source_pr_protected_ci_failed',evidence))count++;
+      }
+     }
+     continue;
+    }
    }
    const proof=row.worktree_state?JSON.parse(row.worktree_result||'null'):null,website=proof?.changes?.length===1&&proof.changes[0]?.path===WEBSITE_ROOT_PATH;
    if(row.worktree_state&&(!proof||!(website||Array.isArray(proof.changes)&&proof.changes.length===2&&proof.changes.every(c=>c.path!==WEBSITE_ROOT_PATH))))continue;
@@ -3157,7 +3199,10 @@ export async function settleClosedRepositoryDraft(db,row,packet,pr,series,now){
  if(!row.direct_request_id||packet?.repository_source_v1!==true||pr?.state!=='closed'||pr.merged!==false||pr.merged_at!==null||
   pr.user?.login!=='rovor-cloud-workforce[bot]'||!exactNativePr({...pr,state:'open',mergeable:true},row)||
   !Number.isSafeInteger(closed)||closed<row.authorized_at||closed>now)return null;
- const results=await db.batch([
+ return recordRejectedRepositoryDraft(db,row,packet,series,now,reason);
+}
+async function recordRejectedRepositoryDraft(db,row,packet,series,now,reason,evidence=null){
+ const changes=[
   db.prepare(`INSERT OR IGNORE INTO hud_github_native_releases(job_id,head_sha,pr_number,started_at,state,finished_at,error_code)
    SELECT ?,?,?,?,'failed',?,? WHERE (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
    AND EXISTS(SELECT 1 FROM hud_github_patch_jobs p JOIN hud_direct_source_requests a ON a.job_id=p.job_id
@@ -3168,9 +3213,12 @@ export async function settleClosedRepositoryDraft(db,row,packet,pr,series,now){
    .bind(row.job_id,row.commit_sha,row.pr_number,now,now,reason,row.job_id,row.commit_sha,row.pr_number,row.output_sha256,now,row.direct_request_id,packet.objective,series.approved_at,now,now,row.job_id),
   db.prepare(`UPDATE hud_direct_source_requests SET state='blocked',error_code=? WHERE id=? AND job_id=? AND state='queued' AND changes()=1`)
    .bind(reason,row.direct_request_id,row.job_id)
- ]);
+ ];
+ if(evidence)changes.push(db.prepare(`INSERT INTO hud_github_native_ci_failures(job_id,workflow_run_id,run_attempt,safety_job_id,failed_at,observed_at)
+  SELECT ?,?,?,?,?,? WHERE changes()=1`).bind(row.job_id,evidence.run_id,evidence.run_attempt,evidence.job_id,evidence.failed_at,now));
+ const results=await db.batch(changes);
  if(results[0]?.meta?.changes!==1)return null;
- if(results[1]?.meta?.changes!==1)throw Error('closed_source_receipt_unconfirmed');
+ if(results.slice(1).some(r=>r?.meta?.changes!==1))throw Error('closed_source_receipt_unconfirmed');
  return {state:reason,job_id:row.job_id,pr_number:row.pr_number};
 }
 // A different approved improvement may update the same file while an
