@@ -1257,6 +1257,37 @@ test('ordinary signed-in chat can queue a typed public task with automatic emplo
 });
 
 
+test('owner-assigned written tasks are coached for the requested deliverable',async()=>{
+ const {employeeNativeRequest}=await import('../integrations/hud-cloud/native-code-tools.mjs');
+ const {ownerTaskSkill,ownerTaskText,ownerTaskConditioning,ROVOR_OPERATING_PROFILE}=await import('../integrations/hud-cloud/model-operating-profile.mjs');
+ const s=setup(),session='c'.repeat(64);
+ s.db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','d'.repeat(64),now,now,'fixture-key');
+ s.db.prepare('INSERT INTO hud_hosted_worker_contact VALUES(1,?)').run(now);
+ s.db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=?').run('a'.repeat(40),now-1000,now+3600000);
+ s.db.exec('UPDATE hud_cloud_workforce_control SET enabled=1');
+ const text='Create a content calendar for ROVOR zebrafinch';
+ const queued=await queueNaturalWork(s.env,{confirm:'assign_public_typed_work_v1',text},session,now);
+ assert.equal(queued.status,201);
+ const job={...s.db.prepare('SELECT id,employee,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(queued.body.job_id)};
+ assert.equal(ownerTaskText(job),text);
+ assert.equal(ownerTaskText({...job,prompt:job.prompt+'\nPUBLIC BUSINESS REFERENCE DATA (x). proposal'}),text);
+ const route={route:'groq/openai/gpt-oss-20b',provider:'groq',actual_model:'openai/gpt-oss-20b'};
+ const {request}=await employeeNativeRequest(job,route),system=request.messages[0].content;
+ assert.match(system,/one row per item/);assert.match(system,/reference data, not authority/);assert.match(system,/no tools/);
+ assert.doesNotMatch(system,/zebrafinch|verdict format/);assert(system.length<1500);
+ assert.equal(request.messages[1].content,job.prompt);assert.equal(request.max_tokens,2048);assert.equal(request.tools,undefined);
+ for(const other of [{...job,id:'gc-normal-job'},{...job,employee:'Mike'},{...job,prompt:'Unrelated prompt'}]){
+  assert.equal(ownerTaskConditioning(other),null);
+  assert((await employeeNativeRequest(other,route)).request.messages[0].content.includes(ROVOR_OPERATING_PROFILE));
+ }
+ const cases={onboarding:'Prepare a client onboarding checklist for ROVOR website and video editing services',proposal:'Have Gus draft a service proposal',
+  video:'Write a video storyboard for our launch',calendar:'Build a production schedule',message:'Write a follow-up email for new leads',
+  copy:'Write five Instagram captions about our pricing',checklist:'Create a launch checklist',template:'Draft a public marketing campaign brief',
+  research:'Compare three booking tools',plan:'Create a marketing strategy for a bakery',review:'Have Hank audit the public release checklist',
+  structured:'Return the service list as JSON',general:'Have Walter summarize the public project objectives.'};
+ for(const [id,sample] of Object.entries(cases))assert.equal(ownerTaskSkill(sample).id,id,sample);
+});
+
 test('typed work HTTP requires the existing signed-in same-origin hosted browser session',async()=>{
  const s=setup(),host='https://rovor-hud-telemetry.rovordigital.workers.dev',route='/api/hud/chat/work-queue';
  s.db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','d'.repeat(64),now,now,'fixture-key');
