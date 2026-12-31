@@ -19,6 +19,6 @@ export function sandboxRPC(body,{connect=createConnection,timeout=22000}={}){
  });
 }
 export async function sandboxCapabilities(call=sandboxRPC){
- try{const r=await call({op:'hello'},{timeout:5000}),ready=r?.format===PYTHON_SANDBOX_FORMAT&&r.ready===true&&r.image===PYTHON_IMAGE;return {ready,repair:ready&&r.csv_stdlib_v1===true,...(ready&&r.repo_worktree_v1===true?{worktree:true}:{}),...(ready&&r.voice_v1===true?{voice:true}:{}),...(ready&&r.media_mux_v1===true&&/^sha256:[a-f0-9]{64}$/.test(r.media_image||'')?{media:r.media_image}:{}),...(ready&&r.graphics_motion_v1===true&&/^sha256:[a-f0-9]{64}$/.test(r.graphics_image||'')?{graphics:r.graphics_image}:{})};}catch{return {ready:false,repair:false};}
+ try{const r=await call({op:'hello'},{timeout:5000}),ready=r?.format===PYTHON_SANDBOX_FORMAT&&r.ready===true&&r.image===PYTHON_IMAGE;return {ready,repair:ready&&r.csv_stdlib_v1===true,...(ready&&r.repo_worktree_v1===true?{worktree:true}:{}),...(ready&&r.voice_v1===true?{voice:true}:{}),...(ready&&r.media_mux_v1===true&&/^sha256:[a-f0-9]{64}$/.test(r.media_image||'')?{media:r.media_image}:{}),...(ready&&r.graphics_motion_v1===true&&/^sha256:[a-f0-9]{64}$/.test(r.graphics_image||'')?{graphics:r.graphics_image,...(r.commercial_graphics_v1===true?{commercial:true}:{})}:{})};}catch{return {ready:false,repair:false};}
 }
 export async function sandboxReady(call=sandboxRPC){return (await sandboxCapabilities(call)).ready;}
