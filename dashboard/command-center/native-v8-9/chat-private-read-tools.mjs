@@ -220,6 +220,14 @@ async function previousPrivateReply(previous,get,now){
       const verdict=r.applied_commit?'Applied on main':r.superseded_commit?'Independently superseded':r.native_source_resolution?'Not applied; other work can continue':r.state==='needs_review'&&r.human_review==='passed'?'Accepted result':r.state==='needs_review'&&r.human_review==='failed'?'Not accepted':r.state==='needs_review'&&r.walter_verdict==='walter_accepted'?'Walter reviewed':labels[r.state]||'State unverified';
       return groundedText(r.employee)+': '+(owner?ownerWorkTitle(r):groundedText(r.title))+' — '+verdict+'.';
     };
+    const check=data.supervisor?.latest_source_check;
+    const latestCheck=intent.employee==='Walter'&&!rows.some(r=>['running','queued','uncertain'].includes(r.state))&&
+      check?.source==='verified_independent_source_check'&&['Mike','Jane','Saul','Gus','Hank','Gale','Jesse'].includes(check.employee)&&
+      groundedText(check.title)&&groundedTime(check.checked_at,now)&&['accepted','needs_revision'].includes(check.decision)&&
+      ['blocked','deployed','merged','not_confirmed'].includes(check.publication)&&check.checked_at>Math.max(0,...rows.map(r=>Number(r.finished_at||r.created_at)||0));
+    const checkBrief=latestCheck?'No current Walter assignment in this reading. Latest recorded check: Walter checked '+check.employee+'’s “'+ownerFacingTitle(check.title,'engineering improvement')+'”. '+
+      (check.publication==='blocked'?'Release blocked; not deployed.':check.publication==='deployed'?'Improvement deployed.':check.publication==='merged'?'Merged; deployment unconfirmed.':check.decision==='needs_revision'?'Needs improvement.':'Publishing not confirmed.')+' Finished: '+new Date(check.checked_at).toLocaleString()+'.':null;
+    if(checkBrief)summary.push(checkBrief);
     for(const r of shown)summary.push('• '+rowSummary(r));
     summary.push('Read from the private workforce ledger at '+groundedStamp(a.observed_at)+'.');
     const text=summary.join('\n');if(!view)return text;
@@ -241,12 +249,12 @@ async function previousPrivateReply(previous,get,now){
     const picked=active||latest;
     let brief;
     if(intent.employee){
-      brief=[diagnosis||(!picked?'No recent recorded assignment for '+intent.employee+' in this ledger.':(active?'Current recorded assignment: ':'Latest recorded assignment: ')+rowSummary(picked,true)),diagnosis&&picked?rowSummary(picked,true):null,(!online||!data.enabled)?header:null].filter(Boolean);
+      brief=[diagnosis||checkBrief||(!picked?'No recent recorded assignment for '+intent.employee+' in this ledger.':(active?'Current recorded assignment: ':'Latest recorded assignment: ')+rowSummary(picked,true)),diagnosis&&picked?rowSummary(picked,true):null,(!online||!data.enabled)?header:null].filter(Boolean);
       const latestApplied=ordered.filter(r=>/^[a-f0-9]{40}$/.test(r.applied_commit||'')&&groundedTime(r.applied_at,now)).sort((a,b)=>b.applied_at-a.applied_at)[0];
       if(latestApplied&&latestApplied!==picked)brief.push('Latest change on main: '+rowSummary(latestApplied,true));
     }else brief=[intent.kind==='overview'?overviewHeader:header,diagnosis|| (waiting.length?waiting.join(' and ')+' waiting for pickup.':picked?(active?'Current: ':'Latest recorded: ')+rowSummary(picked,true):null)].filter(Boolean);
-    const result=ordered.filter(r=>r.state==='needs_review'&&eligible(r)&&!/^investigate verified github discovery run-/i.test(r.title)&&r.error_code!=='native_tool_call_recorded'&&/^[a-z0-9][a-z0-9-]{0,149}$/.test(r.id||'')&&/^[a-f0-9]{64}$/.test(r.output_sha256||'')).sort((a,b)=>Number(accepted(b))-Number(accepted(a))||(Number(b.finished_at)||0)-(Number(a.finished_at)||0))[0];
-    const reference=workReference(picked&&brief.some(line=>line.includes(rowSummary(picked,true)))?picked:null,a.observed_at);
+    const result=latestCheck?null:ordered.filter(r=>r.state==='needs_review'&&eligible(r)&&!/^investigate verified github discovery run-/i.test(r.title)&&r.error_code!=='native_tool_call_recorded'&&/^[a-z0-9][a-z0-9-]{0,149}$/.test(r.id||'')&&/^[a-f0-9]{64}$/.test(r.output_sha256||'')).sort((a,b)=>Number(accepted(b))-Number(accepted(a))||(Number(b.finished_at)||0)-(Number(a.finished_at)||0))[0];
+    const reference=workReference(!latestCheck&&picked&&brief.some(line=>line.includes(rowSummary(picked,true)))?picked:null,a.observed_at);
     if(reference.job){const index=brief.findIndex(line=>line.includes(rowSummary(picked,true)));brief[index]+=' '+describedTime(reference);}
     // A normal owner overview is a useful-work briefing, not a system ledger.
     // The exact ledger and capacity readings still appear in Details and explicit questions.
