@@ -81,14 +81,15 @@ export async function terminalArchiveFile(db,id,sha){
 }
 
 // Begin the same bounded, digest-checked archive when a signed-in browser
-// discovers a finished Blender job. No new job, model, or second dispatch;
+// discovers a finished Blender or logo-motion job. No new job, model, or second dispatch;
 // periodic maintenance still owns retries and unattended recovery.
 const expeditedArchives=new Set();
 export function deferCompletedBlenderArchive(env,result,now,send,defer){
  const r=result?.body,id=r?.task_id;
- if(typeof defer!=='function'||result?.status!==200||r?.operation!=='blender_studio_scene'||
-  !['github_public_terminal','github_employee_terminal'].includes(r.source)||r.state!=='running'||
-  !ID.test(id||'')||!HASH.test(r.artifact_sha256||'')||!positive(r.artifact_bytes)||r.artifact_bytes>BLENDER_MAX||
+ const ready=r?.operation==='blender_studio_scene'&&r.state==='running'||r?.operation==='brand_motion_clip'&&r.state==='complete';
+ if(typeof defer!=='function'||result?.status!==200||!ready||
+  !['github_public_terminal','github_employee_terminal'].includes(r.source)||
+  !ID.test(id||'')||!HASH.test(r.artifact_sha256||'')||!positive(r.artifact_bytes)||r.artifact_bytes>maxFor(r.operation)||
   r.archive_url||(r.archive_attempts??0)!==0||expeditedArchives.has(id))return false;
  expeditedArchives.add(id);
  const promise=archiveTerminalArtifact(env,now,send,id).catch(()=>false).finally(()=>expeditedArchives.delete(id));

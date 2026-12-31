@@ -1521,3 +1521,11 @@ test('unbootstrapped legacy owner intake cannot bypass the original review bound
  assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE state='queued'").get().n,0);
  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_owner_canonical_assignments').get().n,0);
 });
+
+
+test('a rendered logo remains pending until its actual private playable archive arrives',async()=>{
+ const {readPublicTerminal}=await import('../dashboard/command-center/native-v8-9/chat-private-read-tools.mjs');
+ const id='6'.repeat(32),sha='a'.repeat(64),run='https://github.com/TeamRovor/rovor-video-engine/actions/runs/123',base={source:'github_public_terminal',task_id:id,operation:'brand_motion_clip',state:'complete',source_commit:'b'.repeat(40),artifact_sha256:sha,artifact_url:run+'/artifacts/432',run_url:run,inference_used:false,external_publication:false};
+ const pending=await readPublicTerminal(id,async()=>Response.json(base));assert.equal(pending.terminal,false);assert.equal(pending.phase,'running');assert.match(pending.text,/playable preview/);
+ const final=await readPublicTerminal(id,async()=>Response.json({...base,archive_url:'/api/hud/tools/terminal-file/'+id+'/'+sha,preview_url:'/api/hud/tools/terminal-preview/'+id+'/'+sha}));assert.equal(final.terminal,true);assert(final.links.some(l=>l.href==='/api/hud/tools/terminal-preview/'+id+'/'+sha));
+});

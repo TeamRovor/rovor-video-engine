@@ -289,3 +289,33 @@ test('protected saved file verifier checks the exact playable portfolio HTML and
  await assert.rejects(()=>reply({exposed:true}),/anonymous_artifact_exposed/);
  await assert.rejects(()=>reply({tamper:true}),/saved_artifact_readback_digest_mismatch/);
 });
+
+test('artifact coaching names exactly what the sandbox accepts and only for the requested format',async()=>{
+ const {spawnSync}=await import('node:child_process');
+ const t=await import('../integrations/hud-cloud/native-python-tools.mjs');
+ const route={provider:'groq',route:'groq/openai/gpt-oss-20b',actual_model:'openai/gpt-oss-20b'},id='gc-native-python-'+'a'.repeat(32);
+ const prep=(kind,brief)=>t.prepareNativePythonRequest({id,prompt:t.nativePythonPrompt(kind,brief)},route);
+ const sys=(kind,brief='Create a simple launch overview.')=>{const r=prep(kind,brief);assert.equal(r.request.messages[1].content,t.nativePythonPrompt(kind,brief));return r.request.messages[0].content;};
+ const csv=sys('csv'),html=sys('html'),svg=sys('svg');
+ assert.match(csv,/csv\.writer/);assert.doesNotMatch(csv,/viewBox|flex-wrap/);
+ assert.match(html,/flex-wrap/);assert.doesNotMatch(html,/viewBox|csv\.writer/);
+ assert.match(svg,/stroke-dasharray/);assert.doesNotMatch(svg,/flex-wrap|csv\.writer/);
+ for(const s of [csv,html,svg]){assert.match(s,/exactly once, with no accompanying message/);assert.match(s,/starting with _/);assert(s.length<2400,String(s.length));}
+ assert.match(sys('html','Walter: create a distinct HTML companion for Creative Production. A simple overview.'),/HTML comments/);
+ assert.match(sys('svg','Walter: create a distinct SVG companion for Creative Production. Original editorial artwork.'),/stroke-dasharray/);
+ assert.match(sys('csv','Create a blank budget template and calculate the total amount.\nTransport: verified_csv_source_v1'),/starting with _/);
+ assert.match(sys('csv','Create an editable handoff crosswalk worksheet with column names role, verification, approved_by. Leave approval blank until verified.\nTransport: verified_csv_source_v1'),/plain number like -12\.5/);
+ const lists={SAFE_HTML:t.SANDBOX_HTML_TAGS,HTML_ATTRS:t.SANDBOX_HTML_ATTRS.replace(/ style$/,''),SVG_TAGS:t.SANDBOX_SVG_TAGS,SVG_ATTRS:t.SANDBOX_SVG_ATTRS};
+ const check=`import importlib.util,json,sys
+s=importlib.util.spec_from_file_location("runner","integrations/hud-cloud/vps-sandbox/runner.py");m=importlib.util.module_from_spec(s);s.loader.exec_module(m)
+for k,v in json.load(sys.stdin).items(): assert set(v.split())==set(getattr(m,k)),k
+for n in "append extend join split strip replace format items keys values get upper lower title zfill startswith endswith".split(): assert n in m.SAFE_ATTRIBUTES,n
+for n in "partition removeprefix most_common days hour".split(): assert n not in m.SAFE_ATTRIBUTES,n
+for n in "type input help object open dir vars exit eval exec compile getattr super".split(): assert n in m.DENIED,n
+assert m.source_valid('import csv, io; buffer = io.StringIO(); writer = csv.writer(buffer); writer.writerow(["column1","column2"]); print(buffer.getvalue(), end="")')
+assert m.output_valid(b'a,b\\n-12.5,N/A\\n','csv') and not m.output_valid(b'a,b\\n-,x\\n','csv')
+assert m.output_valid(b'<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>t</title></head><body><p>x</p></body></html>','html')
+assert m.output_valid(b'<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 10 10"><defs><linearGradient id="id"/></defs><rect fill="url(#id)"/><text>a &amp; b</text></svg>','svg')`;
+ const r=spawnSync('python3',['-B','-c',check],{input:JSON.stringify(lists),encoding:'utf8',cwd:new URL('..',import.meta.url)});
+ assert.equal(r.status,0,r.stderr);
+});

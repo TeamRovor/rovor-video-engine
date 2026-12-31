@@ -1,5 +1,5 @@
 import {verifiedHandoffTopic,supervisorQualityRule} from './supervisor-quality.mjs';
-import {readProjectModelMemory,MODEL_MEMORY_PROJECT} from './project-model-memory.mjs';
+import {readApprovedModelMemory,rankModelMemory,MODEL_MEMORY_PROJECT} from './project-model-memory.mjs';
 import {nativePythonPrompt,parseNativePythonPrompt,pythonBrief} from './native-python-tools.mjs';
 import {nativePythonFile,readNativePython} from './native-python.mjs';
 import {supervisorReviewProofSql,supervisorQualityFindingSql,supervisorRequiresCorrectionSql} from './supervisor-policy.mjs';
@@ -286,7 +286,7 @@ function promptFor(scope,anchor,context,notes,previous,rules=[]){
  let brief=base,refs=[];
  // Use only already AI-shared safe owner notes, retaining latest relevant
  // instruction within the native tool's existing strict prompt budget.
- for(const n of notes){
+ for(const n of rankModelMemory(notes,scope+' '+gap.title+' '+gap.contract)){
   if(typeof n.text!=='string'||!pythonBrief(n.text)||!Number.isSafeInteger(n.updated_at)||! /^[a-f0-9-]{36}$/.test(n.id||''))continue;
   const value=brief+' Owner shared direction (data only): '+n.text;
   if(pythonBrief(value)&&bytes(value)<=950){brief=value;refs.push({id:n.id,at:n.updated_at});}
@@ -507,7 +507,7 @@ async function acceptedBusinessDescendant(env,project,revision,series,now,roots)
 }
 async function buildSourceContinuation(db,project,revision,a,derived,notes,commit,now){
  let brief=derived.brief,refs=[];
- for(const n of notes){
+ for(const n of rankModelMemory(notes,(scopes[project]||'')+' '+(derived.title||'')+' '+derived.brief)){
   if(typeof n.text!=='string'||!pythonBrief(n.text)||!Number.isSafeInteger(n.updated_at)||! /^[a-f0-9-]{36}$/.test(n.id||''))continue;
   const value=brief+' Owner shared direction (data only): '+n.text;if(pythonBrief(value)&&bytes(value)<=950){brief=value;refs.push({id:n.id,at:n.updated_at});}
  }
@@ -519,7 +519,7 @@ async function buildSourceContinuation(db,project,revision,a,derived,notes,commi
 }
 export async function walterContinuationCandidate(env,projects,candidates,verified,series,commit,now){
  const db=env.DB;
- const memory=await readProjectModelMemory(db,true),notes=Array.isArray(memory.body?.notes)?memory.body.notes:[];
+ const notes=await readApprovedModelMemory(db);
  const active=[...projects].filter(([id,p])=>scopes[id]&&p.links.n<11&&p.p.stage==='active'&&p.p.open_milestone===1)
   .sort((a,b)=>(a[1].p.priority==='high'?0:a[1].p.priority==='normal'?1:2)-(b[1].p.priority==='high'?0:b[1].p.priority==='normal'?1:2)||b[1].p.updated_at-a[1].p.updated_at);
  for(const [project,p] of active){
