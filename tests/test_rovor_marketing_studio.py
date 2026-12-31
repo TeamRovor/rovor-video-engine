@@ -25,6 +25,23 @@ class MarketingStudio(unittest.TestCase):
   self.assertEqual(ET.fromstring(src).attrib["viewBox"],"0 0 1080 1920")
   self.assertIn("Make your",src);self.assertIn('viewBox="0 0 837 601"',src)
   self.assertNotIn("<script",src.lower())
+ def test_media_headlines_share_a_safe_size_with_actual_wide_glyphs(self):
+  sys.path.insert(0,str(ROOT/"tools"))
+  module=runpy.run_path(str(ROOT/"tools"/"rovor_marketing_media.py"))
+  for headline in [("W"*20,"M"*20),("The best creative","For local businesses"),("Make your","ideas move.")]:
+   src=module["layout"](headline)
+   nodes=[n for n in ET.fromstring(src).iter("{http://www.w3.org/2000/svg}text") if n.attrib.get("y") in ("413","510")]
+   self.assertEqual(len(nodes),2);self.assertEqual(nodes[0].attrib["font-size"],nodes[1].attrib["font-size"])
+   if headline[0].startswith("WW"):self.assertLessEqual(int(nodes[0].attrib["font-size"]),45)
+   if not shutil.which("inkscape"):continue
+   # Check actual vector text bounds, not a character count approximation.
+   src=src.replace('<text x="96" y="413"','<text id="headline-a" x="96" y="413"').replace('<text x="96" y="510"','<text id="headline-b" x="96" y="510"')
+   with tempfile.NamedTemporaryFile(mode="w",suffix=".svg") as f:
+    f.write(src);f.flush()
+    results=subprocess.check_output(["inkscape",f.name,"--query-all"],text=True,stderr=subprocess.DEVNULL)
+    boxes=[line.split(",") for line in results.splitlines() if line.startswith("headline-")]
+    self.assertEqual(len(boxes),2)
+    for _,x,y,width,height in boxes:self.assertLessEqual(float(x)+float(width),984)
  def test_dependency_free_lite_sources_and_audio(self):
   with tempfile.TemporaryDirectory() as tmp:
    out=Path(tmp)/"vectors"
