@@ -14,34 +14,49 @@ const release=process.env.ROVOR_HUD_RELEASE_SHA;
 if(!/^[a-f0-9]{40}$/.test(release||''))throw Error('exact_release_required');
 const ASSETS=await createLocalAssets('/app/dashboard/command-center/native-v8-9');
 const rt=createVpsHudRuntime({application:app,environment:{...config,ASSETS,ROVOR_HUD_RELEASE_SHA:release},filename:process.env.ROVOR_VPS_HUD_DB||'/private/staging.sqlite',edgeSecret:config.ROVOR_VPS_HUD_EDGE_SECRET});
+const SLOW_REQUEST_MS=1000,STARTUP_MAINTENANCE_DELAY_MS=8000;
 function listener(port,origin,handler){
- const server=createServer(async(req,res)=>{try{
+ const server=createServer(async(req,res)=>{
+  const started=Date.now();
+  let method=req.method||'GET',path='/';
+  try{
   if(!req.url||!req.url.startsWith('/')||req.url.startsWith('//')){res.writeHead(404);res.end();return;}
   const url=new URL(req.url,origin);if(url.origin!==origin){res.writeHead(404);res.end();return;}
-  const method=req.method||'GET';const headers=new Headers();for(const [k,v] of Object.entries(req.headers))if(v!==undefined)headers.set(k,Array.isArray(v)?v.join(', '):v);
+  path=url.pathname;
+  const headers=new Headers();for(const [k,v] of Object.entries(req.headers))if(v!==undefined)headers.set(k,Array.isArray(v)?v.join(', '):v);
   const request=new Request(url,{method,headers,...(['GET','HEAD'].includes(method)?{}:{body:Readable.toWeb(req),duplex:'half'})});
   const r=await handler(request);res.statusCode=r.status;for(const [k,v] of r.headers)if(k!=='set-cookie')res.setHeader(k,v);const cookies=r.headers.getSetCookie();if(cookies.length)res.setHeader('Set-Cookie',cookies);if(r.body)Readable.fromWeb(r.body).pipe(res);else res.end();
- }catch{if(!res.headersSent)res.writeHead(503,{'Cache-Control':'no-store'});res.end();}});
+ }catch{if(!res.headersSent)res.writeHead(503,{'Cache-Control':'no-store'});res.end();}
+  finally{
+   const ms=Date.now()-started;
+   if(ms>=SLOW_REQUEST_MS)console.warn(JSON.stringify({event:'hud_slow_request',ms,method,path,status:res.statusCode||0,port}));
+  }
+ });
  server.listen(port,'0.0.0.0');return server;
 }
 const servers=[listener(18331,'https://employees.rovordigital.com',rt.fetchEmployee),listener(18332,'https://rovor-hud-telemetry.rovordigital.workers.dev',rt.fetchInternal),listener(18333,'https://omni.rovordigital.com',rt.fetch)];
-let timer=null,closing=false;
+let timer=null,startup=null,closing=false;
 const outstanding=new Set();
 const cron=()=>{
  if(closing)return;
  // Each overlapping wake can retain at least one previously idle lane.
  // A fully occupied wake settles immediately. Drain every outstanding
  // callback before closing the shared database.
+ const started=Date.now();
  const work=Promise.resolve().then(()=>rt.scheduled({scheduledTime:Date.now()}))
-  .catch(()=>console.warn('hud_maintenance_unconfirmed'));
+  .catch(()=>console.warn('hud_maintenance_unconfirmed'))
+  .finally(()=>{const ms=Date.now()-started;if(ms>=SLOW_REQUEST_MS)console.warn(JSON.stringify({event:'hud_scheduled_wake',ms}));});
  outstanding.add(work);
  void work.finally(()=>outstanding.delete(work));
 };
 if(process.env.ROVOR_HUD_ACTIVE==='1'){
  if(process.env.ROVOR_HUD_D1_FENCE_VERIFIED!=='1')throw Error('d1_fence_required');
  enableVpsLaneIsolation();
- timer=setInterval(cron,300000);cron();
+ timer=setInterval(cron,300000);
+ // Serve the first owner/worker requests before the five-minute maintenance
+ // burst. Later wakes keep the existing single interval.
+ startup=setTimeout(cron,STARTUP_MAINTENANCE_DELAY_MS);
 }
-const close=async()=>{if(closing)return;closing=true;if(timer)clearInterval(timer);await Promise.all(servers.map(s=>new Promise(resolve=>s.close(resolve))));await Promise.race([Promise.allSettled([...outstanding]),new Promise(resolve=>setTimeout(resolve,8000))]);await rt.close();process.exit(0);};process.on('SIGTERM',close);process.on('SIGINT',close);
+const close=async()=>{if(closing)return;closing=true;if(timer)clearInterval(timer);if(startup)clearTimeout(startup);await Promise.all(servers.map(s=>new Promise(resolve=>s.close(resolve))));await Promise.race([Promise.allSettled([...outstanding]),new Promise(resolve=>setTimeout(resolve,8000))]);await rt.close();process.exit(0);};process.on('SIGTERM',close);process.on('SIGINT',close);
 process.on('uncaughtException',()=>{console.error('hud_runtime_crash');process.exit(1);});
 console.log('private HUD runtime listening; authoritative scheduling '+(timer?'enabled':'disabled'));
