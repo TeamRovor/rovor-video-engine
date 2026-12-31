@@ -6,7 +6,7 @@ import {execFileSync} from 'node:child_process';
 import {writeFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {resolve,dirname} from 'node:path';
-import {REPO_SOURCE_FILES,createRepoSnapshot} from './repo-source.mjs';
+import {REPO_SOURCE_FILES,createRepoSnapshot,repoSourceByteLimit} from './repo-source.mjs';
 import {createPublicProjectMemory} from './public-project-memory.mjs';
 const here=dirname(fileURLToPath(import.meta.url));
 const root=resolve(here,'../..');
@@ -27,7 +27,7 @@ if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
    const source=buildAtCheckout(process.env.GITHUB_SHA||head,()=>head,
      path=>{
        if(!REPO_SOURCE_FILES.includes(path))throw Error('source_path_not_allowlisted');
-       return new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(execFileSync('git',['-C',root,'show',head+':'+path],{timeout:5000,maxBuffer:300000,stdio:['ignore','pipe','pipe']}));
+       return new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(execFileSync('git',['-C',root,'show',head+':'+path],{timeout:5000,maxBuffer:repoSourceByteLimit(path),stdio:['ignore','pipe','pipe']}));
      });
    writeFileSync(output,JSON.stringify(source));
    // Optional knowledge must never block a valid HUD deployment. An invalid

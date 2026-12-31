@@ -1,3 +1,4 @@
+import {repoSourceByteLimit} from './repo-source.mjs';
 import {HOSTED_PRIORITY_DAILY,attemptCount} from './attempt-budget.mjs';
 import {projectCapacityLinksSql} from './project-link-capacity.mjs';
 import {WEBSITE_ROOT_PATH,websiteRepairTarget,websiteTargetById,websiteSourceExcerpt,safeWebsiteSourceChange,verifyWebsiteRootDelta} from './website-source-tools.mjs';
@@ -26,7 +27,7 @@ const NATIVE='dashboard/command-center/native-v8-9/operator-workspace.css';
 // second boundary independent of the protected deployment allowlist.
 const HUD_CODE_PATHS=new Set(['hud-chat.js','operator-workspace.mjs','workforce-job-detail.mjs'].map(name=>'dashboard/command-center/native-v8-9/'+name));
 const HUD_BROWSER_PATHS=new Set([MOBILE,NATIVE,...HUD_CODE_PATHS]);
-const fileLimit=path=>path===WEBSITE_ROOT_PATH?220000:HUD_CODE_PATHS.has(path)?300000:path===NATIVE?98304:!safePath(path)&&repositorySourcePath(path)?300000:MAX_FILE;
+const fileLimit=path=>path===WEBSITE_ROOT_PATH?220000:HUD_CODE_PATHS.has(path)?repoSourceByteLimit(path):path===NATIVE?98304:!safePath(path)&&repositorySourcePath(path)?300000:MAX_FILE;
 const cssPath=path=>path===MOBILE||path===NATIVE;
 // Curated, public-safe presentation sections. Never accept arbitrary paths,
 // selectors, source offsets, or a command from a model or browser.
@@ -509,7 +510,7 @@ function client(token,send){
      const retry=attempt+1<attempts&&[502,503,504].includes(r.status)&&!r.headers.has('Retry-After');
      await r.body?.cancel();if(retry)continue;throw Error('github_operation_denied');
     }
-    return await bounded(r);
+    return await bounded(r,method==='GET'&&/^\/git\/blobs\/[a-f0-9]{40}$/.test(path)?600000:500000);
    }catch(e){
     if(attempt+1>=attempts||!['TimeoutError','AbortError'].includes(e?.name)&&!(e instanceof TypeError&&e.message==='fetch failed'))throw e;
    }

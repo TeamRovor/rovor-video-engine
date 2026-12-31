@@ -7,6 +7,7 @@ import {searchDiscoveryEvidence} from '../../dashboard/command-center/native-v8-
 import {deriveHostedAtlas,measuredHostedLimits,directOpenRouterAllowance} from '../../dashboard/command-center/native-v8-9/mission-atlas.mjs';
 import {readFileSync} from 'node:fs';
 import {setTimeout as delay} from 'node:timers/promises';
+import {repoSourceByteLimit} from './repo-source.mjs';
 import {groqCloudReady} from './groq-cloud-chat.mjs';
 import {verifyDeployedRepoCatchup} from './verify-github-app.mjs';
 
@@ -141,7 +142,7 @@ export async function verifyPinnedRepoSource(read,expectedRepoCommit,{attempts=9
      const result=await read(path,true);if(result.status!==200)throw Error('private_repo_fingerprint_unavailable');
      const item=await result.json();
      if(item.source!=='reviewed_github_checkout'||item.repo!=='TeamRovor/rovor-video-engine'||item.path!==file||
-      !/^[a-f0-9]{40}$/.test(item.commit||'')||!/^[a-f0-9]{64}$/.test(item.sha256||'')||!Number.isSafeInteger(item.bytes)||item.bytes<1||item.bytes>300000||
+      !/^[a-f0-9]{40}$/.test(item.commit||'')||!/^[a-f0-9]{64}$/.test(item.sha256||'')||!Number.isSafeInteger(item.bytes)||item.bytes<1||item.bytes>repoSourceByteLimit(file)||
       item.can_write!==false||item.fetched_live!==false||item.mac_required!==false)throw Error('private_repo_fingerprint_invalid');
      // Independent authenticated requests can briefly resolve to different
      // published Worker versions. Recheck the whole snapshot only when this

@@ -36,9 +36,10 @@ export function publicWebsitePrompt(kind,value,now=Date.now()){
 export function publicWebToolSummary(kind,value,now=Date.now()){
  return summarizePublicWebTool(kind,value,now,{publicWebsitePrompt,searchDiscoveryEvidence});
 }
+export const sourceReviewByteLimit=path=>path==='dashboard/command-center/native-v8-9/hud-chat.js'?400000:300000;
 export function sourceComparison(deployed,current,path,sha){
  const valid=/^[a-f0-9]{40}$/;
- const fingerprint=x=>x&&/^[a-f0-9]{64}$/.test(x.sha256||'')&&Number.isSafeInteger(x.bytes)&&x.bytes>0&&x.bytes<=300000&&
+ const fingerprint=x=>x&&/^[a-f0-9]{64}$/.test(x.sha256||'')&&Number.isSafeInteger(x.bytes)&&x.bytes>0&&x.bytes<=sourceReviewByteLimit(path)&&
   typeof x.text==='string'&&x.text.length>0&&x.text.length<=1800&&typeof x.truncated==='boolean';
  if(!SOURCE_REVIEW_FILES.some(x=>x[0]===path)||!valid.test(sha||'')||
   deployed?.source!=='reviewed_github_checkout'||deployed.repo!=='TeamRovor/rovor-video-engine'||deployed.path!==path||
