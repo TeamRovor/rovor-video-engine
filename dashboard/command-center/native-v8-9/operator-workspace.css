@@ -397,7 +397,7 @@ body.rw-active #rvc[data-workspace=true].rw-chat-focused[data-side-open=true] .r
 .rw-concept-consent{display:grid;grid-template-columns:28px minmax(0,1fr);gap:9px;padding:12px;background:#0d1d2c;border:1px solid #39516b;border-radius:12px;font-size:13px;line-height:1.5;color:#cbddea;cursor:pointer}
 .rw-concept-consent input{width:24px;height:24px;accent-color:#9be0ff}
 .rw-concept-preview{display:grid;gap:12px;min-width:0;background:#090f18;border:1px solid #2f4359;border-radius:14px;padding:15px}
-.rw-concept-image{display:block;width:100%;max-height:512px;object-fit:contain;border-radius:10px;background:#0e1a26}
+.rw-concept-image,.rw-file-artwork{display:block;width:100%;max-height:512px;object-fit:contain;border-radius:10px;background:#0e1a26}
 .rw-concept-preview [hidden]{display:none!important}
 .rw-concept-preview .rw-muted{min-height:120px;display:grid;place-items:center;text-align:center}
 @media(max-width:740px){.rw-concept-layout{grid-template-columns:1fr}.rw-concept-preview{padding:12px}.rw-concept-aspect{padding:8px}}
