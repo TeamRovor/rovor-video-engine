@@ -75,9 +75,23 @@ const verifiedCount=value=>typeof value==='string'&&/^(0|[1-9][0-9]{0,15})$/.tes
 const ATTEMPT_PROVIDERS=new Set(['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface','bazaarlink','kilo','requesty','clodfree','orcafree']);
 // This is the authorized claim, NOT a provider completion receipt. Never
 // expose lease digests, connection IDs, credentials or extra private data.
-function projectAuthorizedAttempt(row,now){
- const {claim_route:route,claim_provider:provider,claim_authorized_at:authorizedAt,claim_expires_at:expiresAt,
+async function projectAuthorizedAttempt(row,now){
+ const {applied_source_output:appliedOutput,claim_route:route,claim_provider:provider,claim_authorized_at:authorizedAt,claim_expires_at:expiresAt,
   walter_reason:walterReason,functional_rejection:rejection,functional_rejected_at:rejectedAt,functional_corrective_job_id:corrective,native_source_resolution:nativeResolution,native_source_resolved_at:nativeResolvedAt,patch_state:patchState,patch_authorized_at:patchAt,patch_pr_number:patchPr,patch_error:patchError,continuation_state:continuationState,continuation_at:continuationAt,continuation_blob:continuationBlob,...safe}=row;
+ // A model's approved, applied public source proposal already has a short
+ // title. Verify its exact saved digest, then project only a bounded label,
+ // not raw source, raw output, or a new model-generated description.
+ if(/^gc-patch-src-[a-f0-9]{40}$/.test(safe.id||'')&&/^[a-f0-9]{40}$/.test(safe.applied_commit||'')&&Number.isSafeInteger(safe.applied_at)&&safe.applied_at<=now&&
+   /^[a-f0-9]{64}$/.test(safe.output_sha256||'')&&typeof appliedOutput==='string'&&appliedOutput.length<=12000&&await digest(appliedOutput)===safe.output_sha256){
+  try{
+   const proposal=JSON.parse(appliedOutput),title=proposal?.title;
+   if(proposal.version===1&&typeof title==='string'&&title.length>=5&&title.length<=90&&/^[A-Za-z0-9][A-Za-z0-9 .,'’()_-]*$/.test(title)&&
+     !/\b[0-9a-f]{16,}\b|(?:gh[pousr]_|github_pat_|AIza|sk-|xox[baprs]-)[A-Za-z0-9_-]{16,}/i.test(title)){
+    const plain=title.replace(/\bsource_pr_closed_unmerged blocked state\b/gi,'closed changes that were not deployed').replace(/\bsource_pr_closed_unmerged\b/gi,'closed code change').replace(/\bsource_pr_protected_ci_failed\b/gi,'failed code checks').replace(/_/g,' ').replace(/\s+/g,' ').trim();
+    if(plain.length<=110)safe.source_result_title=plain;
+   }
+  }catch{}
+ }
  if(typeof walterReason==='string'&&walterReason.length>0){
   safe.walter_response_format=walterReviewFormat(walterReason);
   // Keep the exact short reason; the complete private output remains on its
@@ -88,7 +102,7 @@ function projectAuthorizedAttempt(row,now){
   safe.functional_rejection=rejection;safe.functional_rejected_at=rejectedAt;
   if(/^gc-patch-src-[a-f0-9]{40}$/.test(corrective||''))safe.functional_corrective_job_id=corrective;
  }
- if(['proposal_invalid','review_preflight_failed','review_attempt_failed','independent_review_escalated'].includes(nativeResolution)&&Number.isSafeInteger(nativeResolvedAt)&&nativeResolvedAt>0&&nativeResolvedAt<=now){
+ if(['proposal_invalid','review_preflight_failed','review_attempt_failed','independent_review_escalated','protected_ci_failed','closed_unmerged'].includes(nativeResolution)&&Number.isSafeInteger(nativeResolvedAt)&&nativeResolvedAt>0&&nativeResolvedAt<=now){
   safe.native_source_resolution=nativeResolution;safe.native_source_resolved_at=nativeResolvedAt;
  }
  if(['queued','running','opened','failed','uncertain'].includes(patchState)&&Number.isSafeInteger(safe.finished_at)&&safe.finished_at>0&&Number.isSafeInteger(patchAt)&&patchAt>=safe.finished_at&&patchAt<=now&&safe.state==='needs_review'){
@@ -808,14 +822,16 @@ export async function status(db,now=Date.now(),hosted=false,focusEnv={}){
     wu.actual_model AS walter_model,wu.tokens_input AS walter_input,wu.tokens_output AS walter_output,
     u.provider,u.requested_model,u.tokens_input,u.tokens_output,u.transport,
     ap.commit_sha AS applied_commit,ap.observed_at AS applied_at,
+    CASE WHEN ap.commit_sha IS NOT NULL AND j.id LIKE 'gc-patch-src-%' THEN j.output END AS applied_source_output,
     sp.commit_sha AS superseded_commit,sp.observed_at AS superseded_at,sp.reason AS superseded_reason,
     fr.reason AS functional_rejection,fr.observed_at AS functional_rejected_at,fr.corrective_job_id AS functional_corrective_job_id,
     -- The legacy native_source_resolution display contract represents an exact
     -- source attempt that was not applied. Direct attempts have the same outcome
     -- but a distinct immutable receipt table and two prefixed reason names.
     COALESCE(ns.reason,CASE ds.reason WHEN 'source_proposal_invalid' THEN 'proposal_invalid'
-      WHEN 'source_review_preflight_failed' THEN 'review_preflight_failed' ELSE ds.reason END) AS native_source_resolution,
-    COALESCE(ns.observed_at,ds.observed_at) AS native_source_resolved_at,
+      WHEN 'source_review_preflight_failed' THEN 'review_preflight_failed' ELSE ds.reason END,
+      CASE nr.error_code WHEN 'source_pr_protected_ci_failed' THEN 'protected_ci_failed' WHEN 'source_pr_closed_unmerged' THEN 'closed_unmerged' END) AS native_source_resolution,
+    COALESCE(ns.observed_at,ds.observed_at,nr.finished_at) AS native_source_resolved_at,
     pw.state AS patch_state,pw.authorized_at AS patch_authorized_at,pw.pr_number AS patch_pr_number,pw.error_code AS patch_error,
     nc.state AS continuation_state,nc.observed_at AS continuation_at,nc.current_blob AS continuation_blob,
     r.closed_at AS unknown_closed_at,r.original_state AS unknown_original_state,r.original_error_code AS unknown_original_error,
@@ -843,6 +859,8 @@ export async function status(db,now=Date.now(),hosted=false,focusEnv={}){
     LEFT JOIN hud_direct_source_attempt_outcomes ds ON ds.job_id=j.id AND ds.output_sha256=j.output_sha256
       AND ds.reason IN ('source_proposal_invalid','source_review_preflight_failed','review_attempt_failed','independent_review_escalated')
     LEFT JOIN hud_github_patch_jobs pw ON pw.job_id=j.id AND pw.output_sha256=j.output_sha256
+    LEFT JOIN hud_github_native_releases nr ON nr.job_id=pw.job_id AND nr.head_sha=pw.commit_sha AND nr.pr_number=pw.pr_number
+      AND nr.state='failed' AND nr.error_code IN ('source_pr_protected_ci_failed','source_pr_closed_unmerged')
     LEFT JOIN hud_native_source_continuation_checks nc ON nc.job_id=j.id AND nc.output_sha256=j.output_sha256
     LEFT JOIN hud_hosted_workforce_claims c ON c.job_id=j.id
     LEFT JOIN hud_hosted_uncertain_closures r ON r.job_id=j.id
@@ -884,7 +902,7 @@ export async function status(db,now=Date.now(),hosted=false,focusEnv={}){
       expires_at:plan?.active===1?plan.expires_at:null,
       continuous_until_stop:plan?.active===1&&plan.expires_at===CONTINUOUS_SERIES_UNTIL,
       source:'fresh_github_discovery',...(hosted?{provider_limited:HOSTED_PROVIDER_LIMITED}:{}),max_attempts_per_rolling_day:daily,
-      max_pending_reviews:MAX_PENDING_REVIEWS},items:(rows.results||[]).map(row=>projectAuthorizedAttempt(row,now)),
+      max_pending_reviews:MAX_PENDING_REVIEWS},items:await Promise.all((rows.results||[]).map(row=>projectAuthorizedAttempt(row,now))),
     native_schedule:{source:'cloudflare_scheduled_event',recent_ticks:ticks.results||[],
       last_tick:(ticks.results||[])[0]||null},
     task_source:'trusted_approved_canonical_queue',
@@ -907,14 +925,16 @@ export async function draft(db,id){
     CASE WHEN ${queuedOwnerCancellationSql} THEN 1 ELSE 0 END AS owner_queue_cancel_ready,
     u.provider,u.requested_model,u.tokens_input,u.tokens_output,u.transport,
     ap.commit_sha AS applied_commit,ap.observed_at AS applied_at,
+    CASE WHEN ap.commit_sha IS NOT NULL AND j.id LIKE 'gc-patch-src-%' THEN j.output END AS applied_source_output,
     sp.commit_sha AS superseded_commit,sp.observed_at AS superseded_at,sp.reason AS superseded_reason,
     fr.reason AS functional_rejection,fr.observed_at AS functional_rejected_at,fr.corrective_job_id AS functional_corrective_job_id,
     -- The legacy native_source_resolution display contract represents an exact
     -- source attempt that was not applied. Direct attempts have the same outcome
     -- but a distinct immutable receipt table and two prefixed reason names.
     COALESCE(ns.reason,CASE ds.reason WHEN 'source_proposal_invalid' THEN 'proposal_invalid'
-      WHEN 'source_review_preflight_failed' THEN 'review_preflight_failed' ELSE ds.reason END) AS native_source_resolution,
-    COALESCE(ns.observed_at,ds.observed_at) AS native_source_resolved_at,
+      WHEN 'source_review_preflight_failed' THEN 'review_preflight_failed' ELSE ds.reason END,
+      CASE nr.error_code WHEN 'source_pr_protected_ci_failed' THEN 'protected_ci_failed' WHEN 'source_pr_closed_unmerged' THEN 'closed_unmerged' END) AS native_source_resolution,
+    COALESCE(ns.observed_at,ds.observed_at,nr.finished_at) AS native_source_resolved_at,
     pw.state AS patch_state,pw.authorized_at AS patch_authorized_at,pw.pr_number AS patch_pr_number,pw.error_code AS patch_error,
     nc.state AS continuation_state,nc.observed_at AS continuation_at,nc.current_blob AS continuation_blob,
     r.closed_at AS unknown_closed_at,r.original_state AS unknown_original_state,r.original_error_code AS unknown_original_error,
@@ -928,11 +948,13 @@ export async function draft(db,id){
     LEFT JOIN hud_direct_source_attempt_outcomes ds ON ds.job_id=j.id AND ds.output_sha256=j.output_sha256
       AND ds.reason IN ('source_proposal_invalid','source_review_preflight_failed','review_attempt_failed','independent_review_escalated')
     LEFT JOIN hud_github_patch_jobs pw ON pw.job_id=j.id AND pw.output_sha256=j.output_sha256
+    LEFT JOIN hud_github_native_releases nr ON nr.job_id=pw.job_id AND nr.head_sha=pw.commit_sha AND nr.pr_number=pw.pr_number
+      AND nr.state='failed' AND nr.error_code IN ('source_pr_protected_ci_failed','source_pr_closed_unmerged')
     LEFT JOIN hud_native_source_continuation_checks nc ON nc.job_id=j.id AND nc.output_sha256=j.output_sha256
     LEFT JOIN hud_hosted_uncertain_closures r ON r.job_id=j.id
     LEFT JOIN hud_hosted_workforce_claims c ON c.job_id=j.id
     WHERE j.id=?`).bind(id).first();
-  return row?{status:200,body:projectAuthorizedAttempt(row,Date.now())}:{status:404,body:{error:'job_not_found'}};
+  return row?{status:200,body:await projectAuthorizedAttempt(row,Date.now())}:{status:404,body:{error:'job_not_found'}};
  }catch{return {status:503,body:{error:'private_workforce_store_unavailable'}};}
 }
 

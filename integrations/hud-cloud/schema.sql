@@ -318,6 +318,17 @@ CREATE TABLE IF NOT EXISTS hud_github_native_releases (
  deployment_run_id INTEGER
 );
 
+-- Exact failed protected CI is a terminal publishing observation, not a
+-- deployment receipt or a second authorization to spend inference.
+CREATE TABLE IF NOT EXISTS hud_github_native_ci_failures (
+ job_id TEXT PRIMARY KEY REFERENCES hud_github_native_releases(job_id),
+ workflow_run_id INTEGER NOT NULL CHECK(workflow_run_id>0),
+ run_attempt INTEGER NOT NULL CHECK(run_attempt>0),
+ safety_job_id INTEGER NOT NULL CHECK(safety_job_id>0),
+ failed_at INTEGER NOT NULL,
+ observed_at INTEGER NOT NULL CHECK(observed_at>=failed_at)
+);
+
 -- An interrupted single-file app publication can be re-admitted only once
 -- after observing the same open, ready, independently approved PR. Preserve
 -- the original uncertain receipt before the exact-head claim is renewed.
