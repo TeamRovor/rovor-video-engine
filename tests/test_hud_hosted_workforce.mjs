@@ -866,6 +866,29 @@ test('metered malformed reviews lose priority only to an exact healthy independe
  assert.equal(await decide([bazaar,rule],rule),rule,'healthy chosen route unchanged');
  assert.equal(f.posts.length,0,'no inference for selection proof');
 });
+test('review yield scores usable verdicts, not raw acceptance, and penalizes transport waste',async()=>{
+ const f=setup(),db=f.sqlite,source='a'.repeat(40);
+ const weak={provider:'bazaarlink',route:'bazaarlink/qwen/qwen3.7-flash:free',actual_model:'qwen/qwen3.7-flash:free',connection_id:'bazaar-fixture'};
+ const strong=rule;
+ const job={id:'wr-gc-native-python-'+'2'.repeat(32),employee:'Walter',kind:'checklist'};
+ let i=0;
+ const save=(r,output,error,state='needs_review')=>{
+  const id='wr-score-'+(++i),digest=output?createHash('sha256').update(output).digest('hex'):null;
+  db.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,actual_model,output,output_sha256,error_code,human_review)
+   VALUES(?,?,'Walter','checklist','Review','Public file',?,'v2',?,?,?,?,?,?,?,?,'not_recorded')`)
+   .run(id,'parent-'+id,source,NOW-3000,NOW-2000,NOW-1000,state,output?r.actual_model:null,output,digest,error);
+  db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(id,'c'.repeat(64),NOW,r.route,r.provider,r.actual_model,r.connection_id,NOW-1500);
+  if(output)db.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,0)').run(id,digest,r.provider,r.route,r.actual_model,5,4,NOW-1000,'req-'+id);
+ };
+ for(let n=0;n<6;n++)save(weak,'ESCALATE\nThe requested heading is missing from this file.','walter_escalated');
+ for(let n=0;n<4;n++)save(weak,null,'chat_upstream_failed','failed');
+ for(let n=0;n<3;n++)save(weak,'ACCEPT The file looks fine I guess maybe.','walter_accepted');
+ for(let n=0;n<5;n++)save(strong,n%2?'ACCEPT\nThe requested fields are present.':'ESCALATE\nThe proposed headline needs revision.',n%2?'walter_accepted':'walter_escalated');
+ const decide=(routes,selected=weak)=>preferVerifiedReviewYield(f.DB,job,routes,selected,'cloudflare-ai',new Map(),null,NOW);
+ assert.equal(await decide([weak,strong]),strong,'explicit escalations count as usable; malformed accepts and upstream failures do not');
+ assert.equal(await decide([weak,strong],strong),strong,'a healthy mixed ACCEPT/ESCALATE route is not demoted for escalating');
+ assert.equal(f.posts.length,0);
+});
 test('workforce balancing reads each authorized attempt once, never unclaimed or future work',async()=>{
  const f=setup(),db=f.sqlite;
  const insert=db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state) VALUES(?,?,'Hank','research','Test','Public',?,'v2',?,'failed')");

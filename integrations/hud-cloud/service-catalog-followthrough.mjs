@@ -16,8 +16,27 @@ export const serviceCatalogFollowthroughChangedSql=`EXISTS(
  EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE id LIKE 'wr-service-recovery-%' AND error_code='walter_accepted' AND finished_at>=c.last_check)
  OR EXISTS(SELECT 1 FROM hud_hosted_worker_contact WHERE id=1 AND observed_at/1800000>c.last_check/1800000))`;
 
+const DAY=86400000;
+// Gate only NEW editorial selection. Queued editorial identities, briefs and
+// editorialAdmissionSql stay unchanged so already admitted jobs remain valid.
+async function editorialSelectionAllowed(db,now){
+ try{
+  const row=await db.prepare(`SELECT
+    SUM(CASE WHEN w.error_code='walter_accepted' THEN 1 ELSE 0 END) AS accepted,
+    COUNT(*) AS reviewed
+   FROM hud_cloud_workforce_jobs j
+   JOIN hud_supervisor_reviews sr ON sr.parent_job_id=j.id
+   JOIN hud_cloud_workforce_jobs w ON w.id=sr.reviewer_id
+   WHERE j.task_id LIKE 'service-catalog-post-%' AND w.employee='Walter'
+    AND w.state='needs_review' AND w.error_code IN ('walter_accepted','walter_escalated')
+    AND w.finished_at BETWEEN ? AND ?`).bind(now-3*DAY,now).first();
+  if(!row||!Number.isSafeInteger(row.reviewed)||row.reviewed<4)return true;
+  return (row.accepted||0)/row.reviewed>=0.4;
+ }catch{return true;}
+}
 export async function nextCatalogAssignment(db,now,holdCampaign=false){
- const choices=[...catalogAssignments,...catalogBusinessAssignments,...(holdCampaign?[]:[...campaignRoleOpportunities(),...campaignOpportunities()]),...editorialWindow(now)];
+ const editorial=await editorialSelectionAllowed(db,now)?editorialWindow(now):[];
+ const choices=[...catalogAssignments,...catalogBusinessAssignments,...(holdCampaign?[]:[...campaignRoleOpportunities(),...campaignOpportunities()]),...editorial];
  const {results}=await db.prepare(`SELECT j.id,j.task_id,j.title FROM hud_cloud_workforce_jobs j
  WHERE j.task_id IN (SELECT value FROM json_each(?)) OR j.id IN (SELECT value FROM json_each(?))
  OR EXISTS(SELECT 1 FROM hud_project_assignment_links l WHERE l.job_id=j.id AND l.project_id=?

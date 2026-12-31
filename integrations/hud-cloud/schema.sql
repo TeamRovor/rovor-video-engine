@@ -850,6 +850,17 @@ CREATE TABLE IF NOT EXISTS hud_source_review_recoveries (
  prior_error_code TEXT NOT NULL CHECK(prior_error_code='invalid_receipt'),
  recovered_at INTEGER NOT NULL
 );
+-- Existing invalid-receipt recoveries keep their CHECK. A separate additive
+-- table records one chat_upstream_failed recovery without rewriting live rows.
+CREATE TABLE IF NOT EXISTS hud_source_review_chat_recoveries (
+ reviewer_id TEXT PRIMARY KEY REFERENCES hud_cloud_workforce_jobs(id),
+ parent_job_id TEXT NOT NULL REFERENCES hud_cloud_workforce_jobs(id),
+ parent_output_sha256 TEXT NOT NULL,
+ prior_lease_digest TEXT NOT NULL,
+ prior_finished_at INTEGER NOT NULL,
+ prior_error_code TEXT NOT NULL CHECK(prior_error_code='chat_upstream_failed'),
+ recovered_at INTEGER NOT NULL
+);
 
 
 -- Private deterministic tool receipts. Keep these separate from model attempts.

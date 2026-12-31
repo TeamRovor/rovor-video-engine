@@ -1142,8 +1142,14 @@ export async function queueDirectHudRepair(env,body,session,now=Date.now(),send=
 export async function recoverInvalidDirectSourceReview(db,j,now,alternateVerified){
  if(!alternateVerified||!Number.isSafeInteger(now)||!DIGEST.test(j?.output_sha256||'')||j.reviewer_id!=='wr-'+j.job_id||!ID.test(j.job_id||'')||!DIGEST.test(j.request_id||''))return false;
  const reviewer=j.reviewer_id,parent=j.job_id,hash=j.output_sha256;
+ const failed=await db.prepare("SELECT error_code FROM hud_cloud_workforce_jobs WHERE id=? AND state='failed' AND error_code IN ('invalid_receipt','chat_upstream_failed') AND output IS NULL AND output_sha256 IS NULL").bind(reviewer).first();
+ const code=failed?.error_code;if(code!=='invalid_receipt'&&code!=='chat_upstream_failed')return false;
+ const table=code==='invalid_receipt'?'hud_source_review_recoveries':'hud_source_review_chat_recoveries';
+ const prior=code==='invalid_receipt'
+  ?"EXISTS(SELECT 1 FROM hud_source_review_recoveries WHERE reviewer_id=w.id) OR EXISTS(SELECT 1 FROM hud_source_review_chat_recoveries WHERE reviewer_id=w.id)"
+  :"EXISTS(SELECT 1 FROM hud_source_review_recoveries WHERE reviewer_id=w.id) OR EXISTS(SELECT 1 FROM hud_source_review_chat_recoveries WHERE reviewer_id=w.id)";
  const results=await db.batch([
-  db.prepare(`INSERT OR IGNORE INTO hud_source_review_recoveries(reviewer_id,parent_job_id,parent_output_sha256,prior_lease_digest,prior_finished_at,prior_error_code,recovered_at)
+  db.prepare(`INSERT OR IGNORE INTO ${table}(reviewer_id,parent_job_id,parent_output_sha256,prior_lease_digest,prior_finished_at,prior_error_code,recovered_at)
    SELECT w.id,p.id,p.output_sha256,c.lease_digest,w.finished_at,w.error_code,?
    FROM hud_cloud_workforce_jobs w JOIN hud_cloud_workforce_jobs p ON p.id=w.task_id AND w.revision=p.output_sha256
    JOIN hud_hosted_workforce_claims c ON c.job_id=w.id
@@ -1152,7 +1158,7 @@ export async function recoverInvalidDirectSourceReview(db,j,now,alternateVerifie
    JOIN hud_direct_source_requests a ON a.id=? AND a.job_id=p.id AND a.state='queued'
    JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at=a.series_approved_at AND z.approved_at<=? AND z.expires_at>?
    WHERE w.id=? AND p.id=? AND p.output_sha256=? AND a.expires_at>? AND p.state='needs_review' AND p.human_review='not_recorded'
-    AND w.employee='Walter' AND w.kind='code_review' AND w.state='failed' AND w.error_code='invalid_receipt' AND w.human_review='not_recorded'
+    AND w.employee='Walter' AND w.kind='code_review' AND w.state='failed' AND w.error_code=? AND w.human_review='not_recorded'
     AND w.output IS NULL AND w.output_sha256 IS NULL AND w.actual_model IS NULL AND w.finished_at BETWEEN c.authorized_at AND ?
     AND c.authorized_at>0 AND c.provider<>u.provider AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0 AND length(u.request_id)>0
     AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
@@ -1165,14 +1171,15 @@ export async function recoverInvalidDirectSourceReview(db,j,now,alternateVerifie
     AND NOT EXISTS(SELECT 1 FROM hud_github_patch_applied_sources WHERE job_id=p.id)
     AND NOT EXISTS(SELECT 1 FROM hud_github_all_superseded_sources WHERE job_id=p.id)
     AND NOT EXISTS(SELECT 1 FROM hud_direct_source_attempt_outcomes WHERE job_id=p.id)
-    AND NOT EXISTS(SELECT 1 FROM hud_github_patch_chat_edits e WHERE e.job_id=p.id AND e.cancelled_at IS NOT NULL)`)
-   .bind(now,j.request_id,now,now,reviewer,parent,hash,now,now),
+    AND NOT EXISTS(SELECT 1 FROM hud_github_patch_chat_edits e WHERE e.job_id=p.id AND e.cancelled_at IS NOT NULL)
+    AND NOT (${prior})`)
+   .bind(now,j.request_id,now,now,reviewer,parent,hash,now,code,now),
   db.prepare(`INSERT INTO hud_hosted_retry_history
    SELECT c.job_id,c.lease_digest,c.route,c.provider,c.connection_id,c.actual_model,c.authorized_at,c.expires_at,e.prior_finished_at,e.prior_finished_at,?
-   FROM hud_hosted_workforce_claims c JOIN hud_source_review_recoveries e ON c.job_id=e.reviewer_id AND c.lease_digest=e.prior_lease_digest
+   FROM hud_hosted_workforce_claims c JOIN ${table} e ON c.job_id=e.reviewer_id AND c.lease_digest=e.prior_lease_digest
    WHERE c.job_id=? AND e.recovered_at=? AND changes()=1`).bind(now,reviewer,now),
-  db.prepare(`DELETE FROM hud_hosted_workforce_claims WHERE job_id=? AND lease_digest=(SELECT prior_lease_digest FROM hud_source_review_recoveries WHERE reviewer_id=? AND recovered_at=?) AND changes()=1`).bind(reviewer,reviewer,now),
-  db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='queued',started_at=NULL,finished_at=NULL,error_code=NULL WHERE id=? AND state='failed' AND error_code='invalid_receipt' AND changes()=1`).bind(reviewer)
+  db.prepare(`DELETE FROM hud_hosted_workforce_claims WHERE job_id=? AND lease_digest=(SELECT prior_lease_digest FROM ${table} WHERE reviewer_id=? AND recovered_at=?) AND changes()=1`).bind(reviewer,reviewer,now),
+  db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='queued',started_at=NULL,finished_at=NULL,error_code=NULL WHERE id=? AND state='failed' AND error_code=? AND changes()=1`).bind(reviewer,code)
  ]);
  if(!results[0]?.meta?.changes)return false;
  if(results.some(r=>r.meta?.changes!==1))throw Error('source_review_recovery_unconfirmed');
@@ -1220,7 +1227,7 @@ export async function reconcileDirectSourceAttempts(env,now){
     const review=await prepareWalterReview(env,j.job_id,j.output,j.output_sha256,now);
     if(review){await review.run();continue;}
     reason='source_review_preflight_failed';
-   }else if(!reason&&j.reviewer_state==='failed'&&j.reviewer_error==='invalid_receipt'&&
+   }else if(!reason&&j.reviewer_state==='failed'&&(j.reviewer_error==='invalid_receipt'||j.reviewer_error==='chat_upstream_failed')&&
     await recoverInvalidDirectSourceReview(db,j,now,await (await import('./hosted-workforce.mjs')).hasSourceReviewAlternate(env,now,j.mike_provider,j.failed_review_provider)))continue;
    else if(!reason&&(j.reviewer_state==='failed'||j.reviewer_state==='needs_review'&&j.reviewer_error==='walter_accepted'&&j.mike_provider&&j.mike_provider===j.review_provider&&j.wi>0&&j.wo>0))reason='review_attempt_failed';
    else if(!reason&&j.reviewer_state==='needs_review'&&j.reviewer_error==='walter_escalated'&&j.wi>0&&j.wo>0&&
@@ -2113,11 +2120,22 @@ export function walterSourceReviewPrompt(row,packet,c){
 // Name the fixed lesson for a proposal the existing review preflight refused.
 // Diagnostic only: repositorySourceChange and prepareWalterReview still decide.
 const sourcePreflightLesson=env=>(row,packet)=>{
- const {change:c}=parsePatch(row.output,row.base_commit,env);
+ let c;try{({change:c}=parsePatch(row.output,row.base_commit,env));}catch{return null;}
  if(pythonMultilineIndentationInvalid(c,packet.source_excerpt))return 'python_indent';
  if(repositorySourceRestrictedCallsChanged(c))return 'restricted_call';
- return repositorySourceChange(c,packet)&&!safeText(walterSourceReviewPrompt(row,packet,c),4000)?'oversized':null;
+ if(typeof packet?.source_excerpt==='string'&&typeof c.before==='string'){
+  const at=packet.source_excerpt.indexOf(c.before);
+  if(at<0)return 'anchor_missing';
+  if(packet.source_excerpt.indexOf(c.before,at+1)!==-1)return 'anchor_ambiguous';
+ }
+ if(c.before===c.after)return 'noop';
+ if(!safeText(walterSourceReviewPrompt(row,packet,c),4000))return 'oversized';
+ // Remaining repository refusals stay unnamed rather than guessed; the
+ // existing gate is unchanged. CSS colour/font edits fail here only when
+ // the review packet itself cannot be built.
+ return null;
 };
+export const diagnoseSourceReviewPreflight=sourcePreflightLesson;
 export async function prepareWalterReview(env,id,output,hash,now){
  if(!id.startsWith('gc-patch-src-'))return null;
  const multi=await multiSelect(env.DB,id);if(multi)return prepareMultiWalter(env,id,output,hash,now,multi);

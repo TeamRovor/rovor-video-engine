@@ -2,7 +2,7 @@ import {catalogFocusAdmissionSql,retireQueuedCatalogWork} from './service-catalo
 import {ORCA_PROVIDER,ORCA_ROUTES,orcaRoute,orcaPublicJob,orcaPinnedSourceJobSql,exactOrcaPolicy,orcaReadinessProof,recordOrcaReadiness,orcaReady,validOrcaResult,orcaReceiptUnusedSql,orcaReceiptUnusedArgs} from './hosted-orca-free.mjs';
 import {STRUCTURED_CAMPAIGN_REPAIR_ID} from './service-campaign-opportunities.mjs';
 import {CLOD_PROVIDER,CLOD_ROUTE,clodPublicJob,exactClodPolicy,recordClodReadiness} from './hosted-clod-free.mjs';
-import {publicCampaignReviewId,publicCampaignReviewScopeSql,supervisorAdmissionSql,supervisorDispatchSql,supervisorIndependentSql,supervisorReviewJobSql,supervisorReviewProofSql,supervisorRequiresCorrectionSql} from './supervisor-policy.mjs';
+import {publicCampaignReviewId,publicCampaignReviewScopeSql,supervisorAdmissionSql,supervisorDispatchSql,supervisorIndependentSql,supervisorReviewJobSql,supervisorReviewProofSql,supervisorRequiresCorrectionSql,supervisorQualityFindingSql} from './supervisor-policy.mjs';
 import {attemptCount} from './attempt-budget.mjs';
 import {objectiveAdmissionSql,objectiveDispatchSql} from './objective-work.mjs';
 import {WEBSITE_QUALITY_REVIEW_IDS,websiteQualityReviewIdsSql,websiteQualityIndependentSql} from './website-copy-quality.mjs';
@@ -299,6 +299,8 @@ export async function verifiedReviewRouteEvidence(db,now){
    if(!PROVIDERS.has(r.provider)||!MODEL.test(r.requested_model||'')||r.requested_model!==r.provider+'/'+r.actual_model||
       !TOKEN.test(r.output_sha256||'')||typeof r.output!=='string'||await hash(r.output)!==r.output_sha256)continue;
    const format=walterReviewFormat(r.output);
+   // Explicit ACCEPT and explicit ESCALATE are equally usable verdicts.
+   // Raw acceptance is not a quality signal and is never scored here.
    if((['exact_accept','accept_normalizable'].includes(format)&&r.error_code==='walter_accepted')||
       (format==='explicit_escalation'&&r.error_code==='walter_escalated'))proven.add(r.requested_model);
   }
@@ -624,7 +626,7 @@ export async function preferGemmaPublicReview(db,job,routes,selected,priorProvid
 export async function preferVerifiedReviewYield(db,job,routes,selected,priorProvider,dispatches,recentInvalid,now){
  if(job?.employee!=='Walter'||!job.id?.startsWith('wr-')||!selected||routes.length<2||!n(now))return selected;
  try{
-  const {results=[]}=await db.prepare(`SELECT u.requested_model,u.provider,u.actual_model,c.connection_id,j.output,j.output_sha256,j.error_code
+  const {results=[]}=await db.prepare(`SELECT u.requested_model,u.provider,u.actual_model,c.connection_id,j.id,j.task_id,j.output,j.output_sha256,j.error_code,j.state
    FROM hud_hosted_workforce_usage u JOIN hud_cloud_workforce_jobs j ON j.id=u.job_id
     AND j.output_sha256=u.output_sha256 AND j.actual_model=u.actual_model AND j.finished_at=u.recorded_at
    JOIN hud_hosted_workforce_claims c ON c.job_id=j.id AND c.route=u.requested_model AND c.provider=u.provider AND c.actual_model=u.actual_model AND c.authorized_at BETWEEN 1 AND u.recorded_at
@@ -633,21 +635,48 @@ export async function preferVerifiedReviewYield(db,job,routes,selected,priorProv
     AND u.requested_model=u.provider||'/'||u.actual_model AND u.recorded_at BETWEEN ? AND ?
     AND length(j.output)<=1200 AND length(j.output_sha256)=64
    ORDER BY u.recorded_at DESC LIMIT 512`).bind(job.kind,now-DAY,now).all();
+  const failed=(await db.prepare(`SELECT c.route AS requested_model,c.provider,c.actual_model,c.connection_id,j.error_code
+   FROM hud_hosted_workforce_claims c JOIN hud_cloud_workforce_jobs j ON j.id=c.job_id
+   WHERE j.employee='Walter' AND j.kind=? AND j.id LIKE 'wr-%' AND j.state='failed'
+    AND j.error_code IN ('invalid_receipt','chat_upstream_failed')
+    AND c.authorized_at IS NOT NULL AND c.authorized_at<=j.finished_at AND j.finished_at BETWEEN ? AND ?
+    AND j.output IS NULL AND j.output_sha256 IS NULL
+    AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u WHERE u.job_id=j.id)
+   ORDER BY j.finished_at DESC LIMIT 256`).bind(job.kind,now-DAY,now).all()).results||[];
+  const contradicted=new Set(((await db.prepare(`SELECT w.id FROM hud_supervisor_reviews sr
+   JOIN hud_cloud_workforce_jobs w ON w.id=sr.reviewer_id
+   WHERE w.employee='Walter' AND w.kind=? AND w.error_code='walter_accepted' AND w.finished_at BETWEEN ? AND ?
+    AND ${supervisorQualityFindingSql('sr')}`).bind(job.kind,now-DAY,now).all()).results||[]).map(r=>r.id));
+  const downstream=new Set(((await db.prepare(`SELECT w.id FROM hud_cloud_workforce_jobs w
+   JOIN hud_direct_source_attempt_outcomes o ON o.job_id=w.task_id
+   WHERE w.employee='Walter' AND w.kind=? AND w.id LIKE 'wr-gc-patch-src-%' AND w.error_code='walter_accepted'
+    AND w.finished_at BETWEEN ? AND ? AND o.observed_at>=w.finished_at
+    AND o.reason IN ('source_proposal_invalid','source_review_preflight_failed','review_attempt_failed')`).bind(job.kind,now-DAY,now).all()).results||[]).map(r=>r.id));
   const key=(route,provider,model,connection)=>JSON.stringify([route,provider,model,connection]);
   const stats=new Map();
+  const bump=(k,field)=>{const counts=stats.get(k)||{good:0,bad:0};counts[field]++;stats.set(k,counts);};
   for(const r of results){
    if(!PROVIDERS.has(r.provider)||!MODEL.test(r.requested_model||'')||r.requested_model!==r.provider+'/'+r.actual_model||typeof r.connection_id!=='string'||!TOKEN.test(r.output_sha256||'')||typeof r.output!=='string'||await hash(r.output)!==r.output_sha256)continue;
-   const k=key(r.requested_model,r.provider,r.actual_model,r.connection_id),counts=stats.get(k)||{good:0,bad:0};
+   const k=key(r.requested_model,r.provider,r.actual_model,r.connection_id);
    const format=walterReviewFormat(r.output);
-   if((['exact_accept','accept_normalizable'].includes(format)&&r.error_code==='walter_accepted')||(format==='explicit_escalation'&&r.error_code==='walter_escalated'))counts.good++;else counts.bad++;
-   stats.set(k,counts);
+   const usable=(['exact_accept','accept_normalizable'].includes(format)&&r.error_code==='walter_accepted')||(format==='explicit_escalation'&&r.error_code==='walter_escalated');
+   if(usable&&r.error_code==='walter_accepted'&&(contradicted.has(r.id)||downstream.has(r.id)))bump(k,'bad');
+   else if(usable)bump(k,'good');
+   else bump(k,'bad');
   }
-  const forRoute=r=>stats.get(key(r.route,r.provider,r.actual_model,r.connection_id))||{good:0,bad:0},current=forRoute(selected);
-  if(current.bad<3||current.bad*3<current.good+current.bad)return selected;
+  for(const r of failed){
+   if(!PROVIDERS.has(r.provider)||!MODEL.test(r.requested_model||'')||r.requested_model!==r.provider+'/'+r.actual_model||typeof r.connection_id!=='string')continue;
+   bump(key(r.requested_model,r.provider,r.actual_model,r.connection_id),'bad');
+  }
+  const forRoute=r=>stats.get(key(r.route,r.provider,r.actual_model,r.connection_id))||{good:0,bad:0};
+  // Laplace-smoothed usable-verdict rate. Escalations count as success.
+  const rate=x=>(x.good+1)/(x.good+x.bad+2);
+  const current=forRoute(selected);
+  if(current.bad<3||rate(current)>=0.7)return selected;
   const independent=priorProvider?routes.filter(r=>r.provider!==priorProvider):[],eligible=independent.length?independent:routes;
   const healthy=eligible.filter(r=>{
    if(recentInvalid instanceof Set&&recentInvalid.has(r.route))return false;
-   const x=forRoute(r);return x.good>=4&&x.bad*5<=x.good+x.bad;
+   const x=forRoute(r);return x.good>=4&&rate(x)>=0.75&&rate(x)>rate(current);
   });
   return healthy.length?chooseHostedTaskRoute(job,healthy,priorProvider,null,recentInvalid,dispatches):selected;
  }catch{return selected;}
@@ -762,8 +791,11 @@ export async function preferRecoveredSourceReviewer(db,job,routes){
  if(routes.length<2||job?.employee!=='Walter'||!/^wr-gc-patch-src-[a-f0-9]{40}$/.test(job.id||''))return routes;
  try{
   const prior=await db.prepare(`SELECT h.provider,h.route,h.connection_id
-   FROM hud_source_review_recoveries e JOIN hud_hosted_retry_history h ON h.job_id=e.reviewer_id AND h.lease_digest=e.prior_lease_digest
-   WHERE e.reviewer_id=? AND e.parent_job_id=?`).bind(job.id,job.task_id).first();
+   FROM hud_hosted_retry_history h
+   WHERE h.job_id=? AND (
+    EXISTS(SELECT 1 FROM hud_source_review_recoveries e WHERE e.reviewer_id=h.job_id AND e.parent_job_id=? AND e.prior_lease_digest=h.lease_digest)
+    OR EXISTS(SELECT 1 FROM hud_source_review_chat_recoveries e WHERE e.reviewer_id=h.job_id AND e.parent_job_id=? AND e.prior_lease_digest=h.lease_digest)
+   )`).bind(job.id,job.task_id,job.task_id).first();
   if(!prior)return routes;
   const different=routes.filter(r=>r.provider!==prior.provider);
   const sibling=routes.filter(r=>r.route!==prior.route||r.connection_id!==prior.connection_id);
@@ -816,12 +848,16 @@ async function chooseVerifiedJobRoute(db,id,routes,now){
  if(NATIVE_PYTHON_JOB.test(job?.id||'')||NATIVE_TERMINAL_JOB.test(job?.id||'')||DIRECT_NATIVE_JOB.test(job?.id||'')||job?.id===NATIVE_TOOL_JOB_ID||job?.id?.startsWith('gc-patch-src-')&&job.prompt.includes('\"native_tool_call\":'))return routes.find(r=>r.route==='groq/openai/gpt-oss-20b')??null;
  let priorProvider=null;
  if(job?.employee==='Walter'&&job.id.startsWith('wr-')){
-  const parent=await db.prepare(`SELECT u.provider FROM hud_hosted_workforce_usage u JOIN hud_cloud_workforce_jobs j ON j.id=u.job_id
-   WHERE j.id=? AND j.output_sha256=u.output_sha256 AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0`).bind(job.task_id).first();
+  const parent=await db.prepare(`SELECT COALESCE(u.provider,c.provider) AS provider FROM hud_cloud_workforce_jobs j
+   LEFT JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND j.output_sha256=u.output_sha256 AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0
+   LEFT JOIN hud_hosted_workforce_claims c ON c.job_id=j.id
+   WHERE j.id=?`).bind(job.task_id).first();
   if(PROVIDERS.has(parent?.provider))priorProvider=parent.provider;
  }
  if(job?.employee==='Walter'&&job.id.startsWith('wr-')&&(job.id.startsWith('wr-gc-patch-src-')||await db.prepare('SELECT 1 WHERE '+supervisorReviewJobSql('?')).bind(id).first()||await db.prepare('SELECT 1 FROM hud_repo_worktrees WHERE job_id=?').bind(job.task_id).first())){
   if(!priorProvider)return null;
+  // Exclude the author's provider here so a later same-provider ACCEPT
+  // cannot consume a review that the independence gate will discard.
   routes=routes.filter(r=>r.provider!==priorProvider);if(!routes.length)return null;
  }
  routes=await preferRecentlyResponsiveRoutes(db,routes,now);

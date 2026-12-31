@@ -3046,9 +3046,35 @@ test('definitive invalid independent source review preserves author output and a
  assert.equal(db.prepare('SELECT count(*) n FROM hud_hosted_rate_limit_evidence').get().n,0,'not fabricated rate-limit evidence');
  assert.equal(db.prepare('SELECT count(*) n FROM hud_direct_source_attempt_outcomes WHERE job_id=?').get(parent).n,0,'author budget preserved');
  assert.equal(await recoverInvalidDirectSourceReview(s.env.DB,j,NOW+1,true),false,'one bounded reviewer recovery');
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed',error_code='chat_upstream_failed',started_at=?,finished_at=? WHERE id=?").run(reviewAt,finished,reviewer);
+ db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(reviewer,'f'.repeat(64),NOW+2000,'gemini/gemini-3.5-flash-lite','gemini','gemini-3.5-flash-lite','failed',reviewAt);
+ assert.equal(await recoverInvalidDirectSourceReview(s.env.DB,j,NOW+2,true),false,'chat recovery cannot follow an invalid-receipt recovery');
  const g={route:'gemini/gemini-3.5-flash-lite',provider:'gemini',connection_id:'failed'},c={route:'cloudflare-ai/@cf/zai-org/glm-4.7-flash',provider:'cloudflare-ai',connection_id:'cf'};
  assert.deepEqual(await preferRecoveredSourceReviewer(s.env.DB,{id:reviewer,task_id:parent,employee:'Walter'},[g,c]),[c]);
  assert.deepEqual(await preferRecoveredSourceReviewer(s.env.DB,{id:reviewer,task_id:parent,employee:'Walter'},[g]),[g],'no broad provider ban');
+});
+
+test('chat_upstream_failed source review recovers once with no usage and never unknown outcomes',async()=>{
+ const {recoverInvalidDirectSourceReview}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const s=setup(),db=s.sqlite;enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
+ const approved=NOW-100000,expiry=NOW+86400000,parent='gc-patch-src-'+'a'.repeat(40),reviewer='wr-'+parent,request='b'.repeat(64),hash='c'.repeat(64),authorAt=NOW-20000,reviewAt=NOW-10000,finished=NOW-1000;
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,approved,expiry);
+ db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,actual_model,output,output_sha256,human_review) VALUES(?,?,'Mike','code_review','Real source','Public source',?,'v2',?,?,?,'needs_review',?,?,?,'not_recorded')").run(parent,parent,base,authorAt-1,authorAt,reviewAt-1,'openai/gpt-oss-20b','verified source output',hash);
+ db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,error_code,human_review) VALUES(?,?,'Walter','code_review','Exact review','Public source',?,?,?, ?,?,'failed','chat_upstream_failed','not_recorded')").run(reviewer,parent,base,hash,reviewAt-1,reviewAt,finished);
+ db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(parent,'d'.repeat(64),NOW+1000,'groq/openai/gpt-oss-20b','groq','openai/gpt-oss-20b','author',authorAt);
+ db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(reviewer,'e'.repeat(64),NOW+1000,'gemini/gemini-3.5-flash-lite','gemini','gemini-3.5-flash-lite','failed',reviewAt);
+ db.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,?)').run(parent,hash,'groq','groq/openai/gpt-oss-20b','openai/gpt-oss-20b',123,45,reviewAt-1,'real-receipt',0);
+ db.prepare("INSERT INTO hud_direct_source_requests VALUES(?,?,?,'repository_source_v1',?,?,?,'queued',?,NULL)").run(request,'f'.repeat(64),'Public source',approved,authorAt-2,expiry,parent);
+ const j={request_id:request,job_id:parent,output_sha256:hash,reviewer_id:reviewer};
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='uncertain',error_code='chat_upstream_unavailable' WHERE id=?").run(reviewer);
+ assert.equal(await recoverInvalidDirectSourceReview(s.env.DB,j,NOW,true),false,'unknown review never replayed');
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed',error_code='chat_upstream_failed' WHERE id=?").run(reviewer);
+ db.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,?)').run(reviewer,hash,'gemini','gemini/gemini-3.5-flash-lite','gemini-3.5-flash-lite',9,4,finished,'review-receipt',0);
+ assert.equal(await recoverInvalidDirectSourceReview(s.env.DB,j,NOW,true),false,'usage recorded means no retry');
+ db.prepare('DELETE FROM hud_hosted_workforce_usage WHERE job_id=?').run(reviewer);
+ assert.equal(await recoverInvalidDirectSourceReview(s.env.DB,j,NOW,true),true);
+ assert.equal(db.prepare('SELECT prior_error_code FROM hud_source_review_chat_recoveries WHERE reviewer_id=?').get(reviewer).prior_error_code,'chat_upstream_failed');
+ assert.equal(await recoverInvalidDirectSourceReview(s.env.DB,j,NOW+1,true),false,'one bounded reviewer recovery');
 });
 
 test('standing product discovery restores Files after exact native search navigation',async()=>{
@@ -3322,6 +3348,19 @@ test('source lessons name the exact mechanical cause of an invalid proposal',asy
  const edge='Header.\n'+'x'.repeat(2750);assert.equal(L.withSourceLessons(edge,['title']),edge,'coaching never crosses the 2800-byte route bound');
  const heavy='Header.\n'+'"'.repeat(2150);assert.equal(L.withSourceLessons(heavy,['title']),heavy,'coaching respects the escaped request bound');
  assert.deepEqual(await L.learnedSourceLessons({prepare(){throw Error('down');}},{requestId:'r',path:'a.js',employee:'Mike',now:NOW},()=>null),[]);
+});
+
+test('review preflight names malformed, noop, missing anchor and restricted-call refusals',async()=>{
+ const {diagnoseSourceReviewPreflight}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const env={ROVOR_GITHUB_PATCH_PATHS:JSON.stringify(['dashboard/command-center/native-v8-9/hud-mobile.css','integrations/hud-cloud/vps-sandbox/studio-motion-job.py']),ROVOR_GITHUB_REPO_WIDE:'true'};
+ const diagnose=diagnoseSourceReviewPreflight(env);
+ const css={path:'dashboard/command-center/native-v8-9/hud-mobile.css',base_commit:'a'.repeat(40),blob_sha:'b'.repeat(40),snippet:'.hud{color:#111;font-size:12px}',output:JSON.stringify({version:1,base_commit:'a'.repeat(40),title:'Raise contrast',summary:'Darken the HUD label colour.',change:{path:'dashboard/command-center/native-v8-9/hud-mobile.css',blob_sha:'b'.repeat(40),before:'color:#111',after:'color:#eee'}})};
+ assert.equal(diagnose(css,{source_excerpt:css.snippet,repository_source_v1:true,objective:'Fix repository file dashboard/command-center/native-v8-9/hud-mobile.css:1: Raise contrast.'}),null,'a scoped CSS colour edit is reviewable');
+ const huge='x'.repeat(3900);
+ const oversized={...css,snippet:huge+'color:#111',output:JSON.stringify({version:1,base_commit:'a'.repeat(40),title:'Raise contrast',summary:'Darken the HUD label colour.',change:{path:css.path,blob_sha:css.blob_sha,before:'color:#111',after:'color:#eee'}})};
+ assert.equal(diagnose(oversized,{source_excerpt:oversized.snippet,repository_source_v1:true,objective:'Fix repository file dashboard/command-center/native-v8-9/hud-mobile.css:1: Raise contrast.'}),'oversized');
+ const py={path:'integrations/hud-cloud/vps-sandbox/studio-motion-job.py',base_commit:'a'.repeat(40),blob_sha:'b'.repeat(40),snippet:'def run_tool(cmd):\n    r=subprocess.run(cmd,capture_output=True,timeout=15,check=True)\n    return r.stdout\n',output:JSON.stringify({version:1,base_commit:'a'.repeat(40),title:'Call helper',summary:'Use a new fetch helper.',change:{path:'integrations/hud-cloud/vps-sandbox/studio-motion-job.py',blob_sha:'b'.repeat(40),before:'return r.stdout',after:'return fetch(cmd)'}})};
+ assert.equal(diagnose(py,{source_excerpt:py.snippet,repository_source_v1:true,objective:'Fix repository file integrations/hud-cloud/vps-sandbox/studio-motion-job.py:3: Keep the helper.'}),'restricted_call');
 });
 
 test('an invalid source proposal gets its exact cause on correction and teaches the next task',async()=>{
