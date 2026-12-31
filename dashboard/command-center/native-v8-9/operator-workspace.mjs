@@ -1685,7 +1685,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   catch{if(!destroyed)ownerNotice.textContent='Removal not confirmed. Refresh documents.';}
   finally{win.clearTimeout(timer);ownerMutation=null;removeArmed=null;ownerFormState();if(!destroyed&&current==='files')void loadOwnerFiles();}
  }
- let fileView='ready',fileStack=[null],filePage=null,fileController=null,previewController=null,fileTimer=null,previewTrigger=null,previewImageUrl=null;
+ let fileView='ready',fileStack=[null],filePage=null,lastVerifiedFilesKey=null,fileController=null,previewController=null,fileTimer=null,previewTrigger=null,previewImageUrl=null;
  function setFileView(view,load=true){if(view===fileView)return;fileView=view;readyFiles.setAttribute('aria-pressed',String(view==='ready'));allFiles.setAttribute('aria-pressed',String(view==='all'));win.clearTimeout(fileTimer);fileStack=[null];if(load)void loadFiles();}
  function closePreview(focus=false){
   previewController?.abort();previewController=null;previewCopy.disabled=true;delete previewCopy.dataset.job;preview.hidden=true;previewBody.hidden=false;previewBody.textContent='';previewName.textContent='';previewCopy.hidden=false;previewImage.hidden=true;previewImage.removeAttribute('src');previewImage.alt='';if(previewImageUrl){win.URL.revokeObjectURL(previewImageUrl);previewImageUrl=null;}
@@ -1713,7 +1713,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   finally{win.clearTimeout(timer);}
  }
  function paintFiles(model,loading=false){
-  filePage=model;const rows=(model?.files||[]).filter(f=>!ownerTechnicalRecord(f)&&f.status!=='Owner rejected');
+  filePage=model;if(!model)lastVerifiedFilesKey=null;const rows=(model?.files||[]).filter(f=>!ownerTechnicalRecord(f)&&f.status!=='Owner rejected');
   fileMeta.textContent=loading?'Reading private file index…':model?'Page '+fileStack.length+' · '+rows.length+(fileView==='ready'?' ready deliverables':' saved deliverables')+(model.next?' · more available':'')+' · '+time(model.observedAt):'Private file listing unavailable.';
   previousFilePage.disabled=loading||fileStack.length<=1;nextFilePage.disabled=loading||!model?.next;
   const entries=rows.map(f=>{
@@ -1727,19 +1727,27 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  }
  async function loadFiles(){
   if(destroyed||current!=='files')return;
-  fileController?.abort();closePreview();paintFiles(null,true);
+  fileController?.abort();
   const controller=new AbortController();fileController=controller;
   const timer=win.setTimeout(()=>controller.abort(),10000),query=fileSearch.value.trim(),view=fileView;
   const params=new URLSearchParams({view,...(query?{q:query}:{})});
   const cursor=fileStack.at(-1);if(cursor){params.set('before_at',String(cursor.before_at));params.set('before_id',cursor.before_id);}
+  const key=params.toString(),retain=!!filePage&&lastVerifiedFilesKey===key;
+  if(retain)fileMeta.textContent='Refreshing previously verified files…';else{closePreview();paintFiles(null,true);}
   try{
    const data=await readFiles(params,controller.signal);
    if(fileController===controller&&!destroyed&&current==='files'){
-    const model=artifactPage(data,query,now(),view);paintFiles(model);
+    const model=artifactPage(data,query,now(),view);if(!model)closePreview();paintFiles(model);if(model)lastVerifiedFilesKey=key;
     const artwork=query.startsWith('gc-native-python-')&&model?.files.find(f=>f.id===query&&f.image===true);
     if(artwork)void openPreview(artwork,null);
    }
-  }catch{if(fileController===controller&&!destroyed&&current==='files')paintFiles(null);}
+  }catch(error){if(fileController===controller&&!destroyed&&current==='files'){
+   // Only a transient transport or service outage may preserve exact
+   // previously verified rows for the same query, view and cursor.
+   if(retain&&filePage&&lastVerifiedFilesKey===key&&([502,503,504].includes(error?.status)||error?.name==='TypeError'||error?.name==='AbortError')){
+    fileMeta.textContent='Refresh unavailable. Showing previously verified files.';
+   }else{closePreview();paintFiles(null);}
+  }}
   finally{win.clearTimeout(timer);if(fileController===controller)fileController=null;}
  }
  fileSearch.addEventListener('input',()=>{
