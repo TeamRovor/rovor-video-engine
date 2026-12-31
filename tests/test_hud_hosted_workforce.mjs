@@ -2394,6 +2394,16 @@ test('real direct source correction prefers a different verified provider after 
  assert.deepEqual(await preferDirectCorrectiveAuthor(f.DB,next,[groq,sibling],NOW),[sibling]);
  assert.deepEqual(await preferDirectCorrectiveAuthor(f.DB,next,[groq],NOW),[groq]);
  assert.deepEqual(await preferDirectCorrectiveAuthor(f.DB,first,[groq,cf],NOW),[groq,cf],'not a replay or broad provider block');
+ // A positively metered proposal can fail deterministic preflight before
+ // Walter sees it. The next distinct authorized attempt should change
+ // providers just as it does after an independent rejection.
+ d.prepare("UPDATE hud_direct_source_attempt_outcomes SET reason='source_review_preflight_failed' WHERE job_id=?").run(first);
+ assert.deepEqual(await preferDirectCorrectiveAuthor(f.DB,next,[groq,sibling,cf],NOW),[cf],'failed source preflight prefers an eligible distinct provider');
+ assert.deepEqual(await preferDirectCorrectiveAuthor(f.DB,next,[groq,sibling],NOW),[sibling],'same-provider alternative remains available');
+ assert.deepEqual(await preferDirectCorrectiveAuthor(f.DB,next,[groq],NOW),[groq],'no last-route exclusion');
+ d.prepare('DELETE FROM hud_hosted_workforce_usage WHERE job_id=?').run(first);
+ assert.deepEqual(await preferDirectCorrectiveAuthor(f.DB,next,[groq,sibling,cf],NOW),[groq,sibling,cf],'no preference without exact positive verified output');
+ d.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,?)').run(first,hash,groq.provider,groq.route,groq.actual_model,10,20,at,'verified-receipt',0);
  const failed='gc-patch-src-'+'1'.repeat(40),newJob='gc-patch-src-'+'2'.repeat(40),request2='3'.repeat(64);
  d.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,error_code,human_review) VALUES(?,?,'Mike','code_review','Failed source','Public source',?,'v2',?,?,?,'failed','chat_upstream_failed','not_recorded')").run(failed,failed,'a'.repeat(40),auth-10,auth,at);
  d.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(failed,'4'.repeat(64),at+1,groq.route,groq.provider,groq.actual_model,groq.connection_id,auth);
