@@ -159,6 +159,17 @@ async function previousPrivateReply(previous,get,now){
     const online=h?.source==='authenticated_private_hosted_policy'&&h.contact_fresh===true&&groundedRecent(h.last_contact_at,now,120000);
     const rows=data.items.filter(r=>r&&groundedText(r.title)&&groundedText(r.employee)&&(!intent.employee||r.employee===intent.employee));
     const labels={queued:'Queued',running:'Running',uncertain:'Outcome uncertain',needs_review:'Saved · internal checks',succeeded:'Succeeded',failed:'Failed',cancelled:'Cancelled'};
+    if(intent.revisionStatus===true){
+      const active=rows.filter(r=>['running','queued','uncertain'].includes(r.state));
+      const corrections=active.filter(r=>/^correct\b|\brevision\b|\bcorrection\b/i.test(r.title));
+      let text;
+      if(!data.enabled)text='Workforce is paused. No revision is being dispatched.';
+      else if(!online)text='Current workforce contact is not verified. I cannot confirm any revision in progress.';
+      else if(a.running_or_uncertain===0&&a.queued_jobs===0)text='No employee revision or assignment is currently running or queued. Earlier rejected work is history, not active work.';
+      else if(corrections.length)text='Current confirmed correction assignments:\n'+corrections.slice(0,5).map(r=>groundedText(r.employee)+' · '+groundedText(r.title)+' — '+labels[r.state]).join('\n');
+      else text='No specific revision is confirmed. Current work: '+(active.length?active.slice(0,5).map(r=>groundedText(r.employee)+' · '+groundedText(r.title)+' — '+labels[r.state]).join('; '):a.queued_jobs+' queued, '+a.running_or_uncertain+' running or uncertain.')+'.';
+      return view?{text,brief:text}:text;
+    }
     if(intent.roster===true){
       const roster=data.roster;
       if(!Array.isArray(roster)||roster.length!==8||new Set(roster.map(x=>x.name)).size!==8||roster.some(x=>!groundedText(x.name)||!groundedText(x.role)))throw Error('workforce_roster_unavailable');
