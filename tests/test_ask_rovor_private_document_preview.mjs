@@ -39,9 +39,9 @@ test('archive draft preview remains expanded while save state updates; clears af
  const h=setup(),field=h.node('textarea'),submit=h.node('button'),description=h.node('p'),summary=h.node('summary');
  field.value=archive;const ui=mountArchiveDraft({...h,field,submit,description,summary,onDiscard(){}});
  ui.paint(true,false);assert.equal(field.hidden,true);assert.equal(submit.textContent,'Save conversation');
- const details=ui.box.querySelector('details'),thread=details.querySelector('.rw-archive-thread');details.open=true;
- ui.paint(true,true);assert.equal(details.open,true);assert.equal(details.querySelector('.rw-archive-thread'),thread);
- ui.paint(false,false);assert.equal(details.open,false);assert.equal(details.querySelector('.rw-archive-thread'),null);assert.equal(field.hidden,false);
+ const details=ui.box.querySelector('details'),thread=details.querySelector('pre');details.open=true;assert.match(thread.textContent,/Saved reply:/);assert.match(thread.style.cssText,/overflow:visible/);
+ ui.paint(true,true);assert.equal(details.open,true);assert.equal(details.querySelector('pre'),thread);
+ ui.paint(false,false);assert.equal(details.open,false);assert.equal(details.querySelector('pre').textContent,'');assert.equal(field.hidden,false);
 });
 
 test('private preview verifies exact bounded bytes, header and digest, never follows another URL',async()=>{
