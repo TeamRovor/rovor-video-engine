@@ -35,6 +35,19 @@ def make():
 
 
 class HankTests(unittest.TestCase):
+    def test_trusted_deploy_completion_supplements_delayed_cron_read_only(self):
+        workflow = (ROOT / ".github/workflows/hank-cloud-watchdog.yml").read_text()
+        self.assertIn('cron: "17,47 * * * *"', workflow)
+        self.assertIn('workflows: ["GitHub-owned PRIVATE ROVOR HUD (Cloudflare Worker)"]', workflow)
+        self.assertIn("types: [completed]", workflow)
+        self.assertIn("branches: [main]", workflow)
+        self.assertIn("github.event.workflow_run.conclusion == 'success'", workflow)
+        self.assertIn("github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch'", workflow)
+        self.assertIn("node tools/rovor-private-live-readback.mjs", workflow)
+        self.assertIn("contents: read", workflow)
+        self.assertNotIn("contents: write", workflow)
+        self.assertNotIn("pull-requests: write", workflow)
+
     def inspect(self, docs):
         return hank.audit(*docs, now=NOW)
 

@@ -46,6 +46,19 @@ const env={
  ROVOR_HUD_READER_TOKEN:token
 };
 
+test('scheduled workflow factory retries only safe transient private reads, not denial or GitHub writes',async()=>{
+ let count=0;const waits=[];
+ const recovered=await findOwnerPassedProposals({readerToken:token,pause:async ms=>waits.push(ms),send:async(_url,opts)=>{
+  assert.equal(opts.method,'GET');count++;
+  if(count===1)throw TypeError('transport');
+  if(count===2)return new Response('temporary',{status:503});
+  return Response.json(status([]));
+ }});
+ assert.deepEqual(recovered,[]);assert.equal(count,3);assert.deepEqual(waits,[500,1000]);
+ count=0;await assert.rejects(findOwnerPassedProposals({readerToken:token,pause:async()=>assert.fail('must not retry 403'),send:async()=>{count++;return new Response('denied',{status:403});}}),/private_d1_http_403/);
+ assert.equal(count,1);
+ count=0;await assert.rejects(findOwnerPassedProposals({readerToken:token,pause:async()=>{},send:async()=>{count++;throw TypeError('transport');}}),/private_d1_transport_unavailable/);assert.equal(count,3);
+});
 test('owner-PASS model spec compiles only safe fixed GitHub Actions text',()=>{
  const plan=compileReviewedWorkflow(content,digest);
  assert.equal(plan.id,name);

@@ -21,6 +21,12 @@ on:
       - "coordination/ghost-provider-policy.json"
   schedule:
     - cron: "17,47 * * * *"
+  # GitHub cron can arrive hours late. Recheck current production after a
+  # successful trusted-main protected release run; never dispatch inference.
+  workflow_run:
+    workflows: ["GitHub-owned PRIVATE ROVOR HUD (Cloudflare Worker)"]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
@@ -29,6 +35,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   audit:
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch'))
     runs-on: ubuntu-latest
     timeout-minutes: 4
     steps:
@@ -55,7 +62,7 @@ jobs:
   # deploys, starts a task or sends inference. A deliberate main commit
   # marker can request the first observation without another deployment.
   observe:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[live-readback]')))
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[live-readback]')))
     runs-on: ubuntu-latest
     timeout-minutes: 3
     environment: rovor-hud-production

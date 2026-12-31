@@ -271,6 +271,11 @@
   }
   function naturalSourceIntent(text,previous=''){
     const q=String(text||'').trim();
+    // An explicit repository path and range is a concrete repair, even if
+    // the objective mentions samples, Python, or unrelated prohibitions.
+    // The authoritative server still validates the path, scope and permission.
+    const exactRepo=/^Fix repository file ([A-Za-z0-9][A-Za-z0-9_./-]+):([1-9][0-9]{0,4})(?:-([1-9][0-9]{0,4}))?: (.+)$/s.exec(q);
+    if(exactRepo&&!exactRepo[1].split('/').some(x=>!x||x==='.'||x==='..')&&Number(exactRepo[3]||exactRepo[2])>=Number(exactRepo[2])&&Number(exactRepo[3]||exactRepo[2])-Number(exactRepo[2])<60&&new TextEncoder().encode(q).length<=500)return ['work-source','Send',q];
     // Only user-authored HUD objectives.
     if(/^(?:(?:please|just|can you|could you|would you|go ahead and)\s+)*(?:push|commit|put|apply|send|add|upload)\s+(?:it|this|that|(?:this|that|the|these|those) (?:hud )?(?:changes?|edits?|fix|patch|code))\s+(?:directly\s+)?(?:to|on|in|into)\s+(?:(?:my|our|the)\s+)?github(?: repo(?:sitory)?)?(?: (?:for me|yourself|now|please|directly))*[.!?]?$/i.test(q)){
       const prior=previous&&!/\b(?:do not|don't|don’t|never|example|hypothetical)\b/i.test(previous)&&naturalSourceIntent('Do it for me',previous);
@@ -2287,6 +2292,7 @@
     }
     function resolvedIntent(text){
       if(reviewHost&&workspaceHost){
+      if(/^\s*Fix repository file /.test(text)){const exactRepair=naturalSourceIntent(text);if(exactRepair?.[0]==='work-source')return exactRepair;}
       const artwork=naturalArtworkIntent(text,history);if(artwork&&typeof window.ROVOR_OPERATOR_WORKSPACE?.chatAction==='function')return ['work-artwork','Send',artwork];
       if(projectContext?.workforceStatusQuestion?.(text)||/^\s*(?:are you (?:still |actually |currently )?working|what are you working on|is the workforce working)[.!? ]*$/i.test(text)){const read=groundedIntent(text);return ['grounded-read','Read workspace',read?.kind==='workforce'?read:{kind:'workforce',employee:null}];}
       if(projectContext?.delegationIntent(text,history)){return ['work-evolve','Send'];}

@@ -3700,6 +3700,31 @@ test('Python multiline source proposal preserves the full original indentation a
 });
 
 
+test('standing source discovery pins bounded exact multi-line real product findings and admits distinct employee work without another owner prompt',async()=>{
+ const {maintainRepositoryStandingProduct,standingProductRange}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const rule={find:'for i in range(0, len(pcm), 2):',endFind:'sum_sq += sample * sample'};
+ const source=readFileSync(new URL('../tools/video_version_delta_qa.py',import.meta.url),'utf8');
+ assert.deepEqual(standingProductRange(rule,source),{start:96,end:99});
+ assert.equal(standingProductRange(rule,source.replace(rule.endFind,'total += sample * sample')),null);
+ assert.equal(standingProductRange(rule,source+'\n'+rule.endFind),null);
+ assert.equal(standingProductRange(rule,rule.endFind+'\n'+rule.find),null);
+ assert.equal(standingProductRange(rule,rule.find+'\n'+'x'.repeat(1800)+'\n'+rule.endFind),null);
+ const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
+ const response=(text,path)=>{const u=upstream(s,calls,{source:text,sourcePath:path});return (url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):u(url,init);};
+ const videoPath='tools/video_version_delta_qa.py',appPath='dashboard/command-center/native-v8-9/native-app-preview.mjs';
+ const video=await maintainRepositoryStandingProduct(s.env,NOW,response(source,videoPath));assert.equal(video.status,202,JSON.stringify(video.body));assert.equal(video.body.employee,'Jane');
+ const first=db.prepare('SELECT snippet FROM hud_github_patch_task_sources WHERE job_id=?').get(video.body.job_id);
+ assert.equal(first.snippet,source.split('\n').slice(95,99).join('\n'));assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,response(source,videoPath)),null,'no identical replay');
+ const appSource=readFileSync(new URL('../dashboard/command-center/native-v8-9/native-app-preview.mjs',import.meta.url),'utf8');
+ const app=await maintainRepositoryStandingProduct(s.env,NOW+2,response(appSource,appPath));assert.equal(app.status,202,JSON.stringify(app.body));assert.equal(app.body.employee,'Mike');
+ assert.equal(db.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE state='queued' AND id IN (?,?)").get(video.body.job_id,app.body.job_id).n,2);
+ assert.equal(db.prepare("SELECT COUNT(*) n FROM hud_direct_source_requests WHERE target='repository_source_v1'").get().n,2);
+ assert(!calls.some(x=>x.method==='POST'&&!x.url.endsWith('/access_tokens')));
+ db.close();
+});
+
 test('standing source discovery uses the reproduced natural first-duration video edit gap once',async()=>{
  const {maintainRepositoryStandingProduct}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  // A fixture models the reproduced source defect; do not lock the bug into the live parser tests.

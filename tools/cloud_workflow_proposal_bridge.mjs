@@ -1,6 +1,7 @@
 // ROVOR GitHub workflow factory: only owner-PASS'd exact D1 draft receipts
 // can become proposals. Model output is UNTRUSTED DATA and never shell/YAML.
 import {createHash} from 'node:crypto';
+import {setTimeout as delay} from 'node:timers/promises';
 const ORIGIN='https://rovor-hud-telemetry.rovordigital.workers.dev';
 const MODEL='gemini-3.5-flash-lite';
 const TASK_ID='cloud-walter-workflow-factory-20261110';
@@ -68,21 +69,29 @@ export function compileReviewedWorkflow(raw,receipt){
   schedule:data.schedule,tests:Object.freeze([...data.tests]),yaml,receipt});
 }
 
-async function getJSON(path,reader,send){
- const result=await send(ORIGIN+path,{method:'GET',redirect:'manual',cache:'no-store',
-  headers:{Authorization:'Bearer '+reader,Accept:'application/json'},
-  signal:AbortSignal.timeout(12000)});
+async function getJSON(path,reader,send,pause){
+ let result;
+ // These are fixed authenticated GETs only. Retry transient transport and
+ // gateway errors before any GitHub write; never retry denied access.
+ for(let attempt=0;attempt<3;attempt++){
+  try{result=await send(ORIGIN+path,{method:'GET',redirect:'manual',cache:'no-store',
+   headers:{Authorization:'Bearer '+reader,Accept:'application/json'},
+   signal:AbortSignal.timeout(12000)});}
+  catch{if(attempt===2)throw Error('private_d1_transport_unavailable');await pause(500*(attempt+1));continue;}
+  if(attempt<2&&[502,503,504].includes(result.status)){await result.body?.cancel().catch(()=>{});await pause(500*(attempt+1));continue;}
+  break;
+ }
  if(result.status!==200)throw Error('private_d1_http_'+result.status);
  const text=await result.text();
  if(text.length>100000)throw Error('private_d1_response_oversized');
  try{return JSON.parse(text);}catch{throw Error('private_d1_response_invalid');}
 }
 
-export async function findOwnerPassedProposals({readerToken,send=fetch}={}){
+export async function findOwnerPassedProposals({readerToken,send=fetch,pause=delay}={}){
  if(typeof readerToken!=='string'||readerToken.length<32||
     readerToken.length>512||/[\r\n]/.test(readerToken))
   throw Error('private_reader_missing');
- const response=await getJSON('/api/hud/workforce/status',readerToken,send);
+ const response=await getJSON('/api/hud/workforce/status',readerToken,send,pause);
  if(response.source!=='existing_cloudflare_hud_gemini_workforce'||
     response.mac_required!==false||response.site_review_ledger_synced!==false||
     !Array.isArray(response.items)||response.items.length>50)
@@ -96,7 +105,7 @@ export async function findOwnerPassedProposals({readerToken,send=fetch}={}){
   typeof row.id==='string'&&/^gc-[a-f0-9]{48}$/.test(row.id));
  const proposals=[];
  for(const row of matches.slice(0,3)){
-  const verified=await getJSON('/api/hud/workforce/draft/'+row.id,readerToken,send);
+  const verified=await getJSON('/api/hud/workforce/draft/'+row.id,readerToken,send,pause);
   if(verified.id!==row.id||verified.state!=='needs_review'||
      verified.human_review!=='passed'||verified.output_sha256!==row.output_sha256||
      typeof verified.output!=='string')throw Error('private_review_readback_invalid');
