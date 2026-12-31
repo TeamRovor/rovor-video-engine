@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {MEDIA_FORMAT,MEDIA_IMAGE,MEDIA_TITLE,validMuxedMP4,nativeMediaDemand,finishNativeMedia,nativeMediaFile,GRAPHICS_FORMAT,GRAPHICS_IMAGE,GRAPHICS_RECIPE,GRAPHICS_TITLE,BRAND_SHA,nativeGraphicsDemand,claimNativeGraphics,finishNativeGraphics} from '../integrations/hud-cloud/native-media.mjs';
+import {MEDIA_FORMAT,MEDIA_IMAGE,MEDIA_TITLE,validMuxedMP4,nativeMediaDemand,finishNativeMedia,nativeMediaFile,GRAPHICS_FORMAT,GRAPHICS_IMAGE,GRAPHICS_RECIPE,GRAPHICS_TITLE,BRAND_SHA,nativeGraphicsDemand,claimNativeGraphics,finishNativeGraphics,saveGraphicsRevision,GRAPHICS_REVISION_TITLE} from '../integrations/hud-cloud/native-media.mjs';
+import {handle} from '../integrations/hud-cloud/worker.mjs';
 import {listArtifacts} from '../integrations/hud-cloud/artifact-library.mjs';
 import {artifactPage} from '../dashboard/command-center/native-v8-9/operator-workspace.mjs';
 const NOW=1798612300000,H=x=>createHash('sha256').update(x).digest('hex'),ID='1'.repeat(32),AUDIO='2'.repeat(32),SOURCE='3'.repeat(32),PROJECT='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1',VS='4'.repeat(64),AS='5'.repeat(64),LEASE='6'.repeat(64);
@@ -59,6 +60,28 @@ test('next graphics recipe is gated on the real saved FFmpeg source and saves a 
  assert.ok(cards.every(x=>x.media&&x.previewHref.startsWith('/api/hud/tools/media-preview/')));
  const unrelated=await listArtifacts(f.env.DB,new URLSearchParams({q:'unrelated clip',view:'ready'}),NOW+7);
  assert.equal(unrelated.body.items.length,0);
+ // A genuine new file keeps the original immutable and is independently discoverable.
+ const edited=Buffer.from(data);edited[edited.length-1]=7;const revisedPoster=Buffer.from(poster);revisedPoster[revisedPoster.length-1]=2;
+ const revision={source_id:claim.job_id,source_sha256:H(data),sha256:H(edited),bytes:edited.length,content_b64:edited.toString('base64'),poster_sha256:H(revisedPoster),poster_bytes:revisedPoster.length,poster_b64:revisedPoster.toString('base64')};
+ assert.equal((await saveGraphicsRevision(f.env,{...revision,source_sha256:'a'.repeat(64)},NOW+8)).status,404);
+ assert.equal((await saveGraphicsRevision(f.env,{...revision,sha256:'a'.repeat(64)},NOW+8)).status,400);
+ assert.equal((await saveGraphicsRevision({...f.env,ROVOR_VPS_PACKET_CAPACITY:false},revision,NOW+8)).status,400);
+ f.db.exec('UPDATE hud_cloud_workforce_control SET enabled=0');assert.equal((await saveGraphicsRevision(f.env,revision,NOW+8)).status,409);
+ f.db.exec('UPDATE hud_cloud_workforce_control SET enabled=1');
+ const writer='w'.repeat(48),reader='r'.repeat(48),env={...f.env,HUD_WRITER_TOKEN:writer,HUD_READER_TOKEN:reader};
+ const endpoint='https://hud.example/api/hud/workforce/graphics-revision';
+ const submit=(token,headers={},url=endpoint)=>handle(new Request(url,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',...headers},body:JSON.stringify(revision)}),env,NOW+9);
+ assert.equal((await submit(reader)).status,401);assert.equal((await submit(writer,{Origin:'https://hud.example'})).status,403);assert.equal((await submit(writer,{},endpoint+'?x=1')).status,403);
+ const imported=await submit(writer);assert.equal(imported.status,201);const saved={status:imported.status,body:await imported.json()};assert.equal(saved.body.duplicate,false);
+ const replay=await saveGraphicsRevision(f.env,revision,NOW+10);assert.equal(replay.status,200);assert.equal(replay.body.id,saved.body.id);assert.equal(replay.body.duplicate,true);
+ const originalRead=await nativeMediaFile(f.env.DB,claim.job_id,H(data),true);assert.deepEqual(Buffer.from(await originalRead.arrayBuffer()),data);
+ const revisedRead=await nativeMediaFile(f.env.DB,saved.body.id,H(edited),true);assert.deepEqual(Buffer.from(await revisedRead.arrayBuffer()),edited);
+ const range=await nativeMediaFile(f.env.DB,saved.body.id,H(edited),true,'bytes=0-31');assert.equal(range.status,206);assert.deepEqual(Buffer.from(await range.arrayBuffer()),edited.subarray(0,32));
+ const revisedThumb=await nativeMediaFile(f.env.DB,saved.body.id,H(edited),true,null,true);assert.deepEqual(Buffer.from(await revisedThumb.arrayBuffer()),revisedPoster);
+ const newer=await listArtifacts(f.env.DB,new URLSearchParams({q:'motion clip',view:'ready'}),NOW+11);assert.equal(newer.status,200);assert.equal(newer.body.items[0].title,GRAPHICS_REVISION_TITLE);
+ const visible=artifactPage(newer.body,'motion clip',NOW+11,'ready').files;assert.deepEqual(visible.map(x=>x.id),[saved.body.id,claim.job_id,ID]);assert.ok(visible.every(x=>x.media&&x.previewHref.startsWith('/api/hud/tools/media-preview/')));
+ assert.throws(()=>f.db.prepare('DELETE FROM hud_project_graphics_revisions WHERE id=?').run(saved.body.id),/graphics_revision_immutable/);
+
 
  f.db.close();
 });

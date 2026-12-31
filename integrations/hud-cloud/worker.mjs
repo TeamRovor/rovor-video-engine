@@ -1,4 +1,4 @@
-import {MEDIA_FORMAT,MEDIA_IMAGE,MEDIA_MAX_BODY,GRAPHICS_FORMAT,GRAPHICS_IMAGE,GRAPHICS_MAX_BODY,nativeMediaDemand,claimNativeMedia,finishNativeMedia,nativeGraphicsDemand,claimNativeGraphics,finishNativeGraphics,nativeMediaFile} from './native-media.mjs';
+import {MEDIA_FORMAT,MEDIA_IMAGE,MEDIA_MAX_BODY,GRAPHICS_FORMAT,GRAPHICS_IMAGE,GRAPHICS_MAX_BODY,nativeMediaDemand,claimNativeMedia,finishNativeMedia,nativeGraphicsDemand,claimNativeGraphics,finishNativeGraphics,nativeMediaFile,saveGraphicsRevision} from './native-media.mjs';
 import {serviceCatalogFile} from './project-service-catalog.mjs';
 import {serviceCoverageLabels} from './service-coverage-opportunities.mjs';
 import {clientMediaWorkbookFile} from './client-media-workbook.mjs';
@@ -1540,7 +1540,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
   // Only the existing distinct server-held writer token can enqueue/dispatch
   // immutable canonical jobs or change STOP. Browser readers cannot.
   const workforceWriter = request.method === 'POST' &&
-    ['/api/hud/workforce/intake','/api/hud/workforce/tick','/api/hud/workforce/control','/api/hud/workforce/github-patch','/api/hud/workforce/repo-catchup/refresh','/api/hud/workforce/hosted/policy','/api/hud/workforce/hosted/claim','/api/hud/workforce/hosted/authorize','/api/hud/workforce/hosted/retry','/api/hud/workforce/hosted/result','/api/hud/workforce/tools/website-inspect'].includes(url.pathname);
+    ['/api/hud/workforce/intake','/api/hud/workforce/tick','/api/hud/workforce/control','/api/hud/workforce/github-patch','/api/hud/workforce/repo-catchup/refresh','/api/hud/workforce/hosted/policy','/api/hud/workforce/hosted/claim','/api/hud/workforce/hosted/authorize','/api/hud/workforce/hosted/retry','/api/hud/workforce/hosted/result','/api/hud/workforce/tools/website-inspect','/api/hud/workforce/graphics-revision'].includes(url.pathname);
   // A separate writer-only channel allows the Mac to report its available
   // routes and execute explicitly submitted chat requests via outbound polling.
   const chatWriter = request.method === 'POST' &&
@@ -1570,6 +1570,11 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
   // Misconfiguration must not turn viewer credentials into writer credentials.
   if (env.HUD_WRITER_TOKEN === env.HUD_READER_TOKEN || !env.DB) return response(503, {error: 'service_not_configured'});
   try {
+    if(url.pathname==='/api/hud/workforce/graphics-revision'){
+      if(!workforceWriter||request.headers.has('Origin')||url.search||env.ROVOR_VPS_PACKET_CAPACITY!==true)return response(403,{error:'private_writer_only'});
+      let body;try{body=await boundedJSON(request,GRAPHICS_MAX_BODY);}catch{return response(400,{error:'graphics_revision_invalid'});}
+      const result=await saveGraphicsRevision(env,body,now);return response(result.status,result.body);
+    }
     if(url.pathname==='/owner-activate'){
       if(url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev'||request.method!=='GET'||url.search||request.headers.has('Authorization'))return response(404,{error:'native_owner_activation_only'});
       return new Response(OWNER_ACTIVATION_PAGE,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'"}});
