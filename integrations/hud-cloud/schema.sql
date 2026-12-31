@@ -1859,3 +1859,15 @@ CREATE TABLE IF NOT EXISTS hud_project_graphics_media(
 );
 CREATE TRIGGER IF NOT EXISTS hud_graphics_media_immutable BEFORE UPDATE ON hud_project_graphics_media WHEN OLD.state='complete' BEGIN SELECT RAISE(ABORT,'graphics_media_immutable'); END;
 CREATE TRIGGER IF NOT EXISTS hud_graphics_media_retain BEFORE DELETE ON hud_project_graphics_media BEGIN SELECT RAISE(ABORT,'graphics_media_immutable'); END;
+
+-- One explicitly imported, versioned edit of an existing verified studio clip.
+-- No fabricated model receipt or replacement of the original graphics row.
+CREATE TABLE IF NOT EXISTS hud_project_graphics_revisions(
+ id TEXT PRIMARY KEY CHECK(length(id)=32 AND id NOT GLOB '*[^a-f0-9]*'),
+ source_id TEXT NOT NULL REFERENCES hud_project_graphics_media(id),source_sha256 TEXT NOT NULL CHECK(length(source_sha256)=64),
+ sha256 TEXT NOT NULL CHECK(length(sha256)=64),bytes INTEGER NOT NULL CHECK(bytes BETWEEN 4096 AND 1572864),content_b64 TEXT NOT NULL,
+ poster_sha256 TEXT NOT NULL CHECK(length(poster_sha256)=64),poster_bytes INTEGER NOT NULL CHECK(poster_bytes BETWEEN 1024 AND 250000),poster_b64 TEXT NOT NULL,
+ saved_at INTEGER NOT NULL,UNIQUE(source_id,sha256)
+);
+CREATE TRIGGER IF NOT EXISTS hud_graphics_revision_immutable BEFORE UPDATE ON hud_project_graphics_revisions BEGIN SELECT RAISE(ABORT,'graphics_revision_immutable'); END;
+CREATE TRIGGER IF NOT EXISTS hud_graphics_revision_retain BEFORE DELETE ON hud_project_graphics_revisions BEGIN SELECT RAISE(ABORT,'graphics_revision_immutable'); END;
