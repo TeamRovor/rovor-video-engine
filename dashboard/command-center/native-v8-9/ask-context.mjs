@@ -82,7 +82,8 @@ export function privateFollowupIntent(value,history){
    return ['grounded-read','Read workspace',{kind:'files',file_reference:{reference:ref,index},preview:true}];
   }
  }
- if(!referentialFollowup(value))return null;
+ const workFollowup=last?.role==='assistant'&&last.outcome==='local_read'&&last.local_reference?.kind==='workforce'&&last.local_reference.job&&/^what did (?:he|she|they) (?:improve|change|upgrade)[.!?]*$/i.test(String(value||'').trim());
+ if(!workFollowup&&!referentialFollowup(value))return null;
  const privateReply=m=>m?.role==='assistant'&&['local_read','work_notice','work_queued'].includes(m.outcome);
  let index=history.length-1,prior=history[index];
  // Recover the exact local answer through a small run of failed clarifying

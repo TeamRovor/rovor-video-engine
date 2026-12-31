@@ -3532,6 +3532,16 @@ test('the actual two rejected source progress proposals cannot consume another i
  assert.equal(directPresentationReleaseChange({path,blob_sha:blob,before,after:fixed},packet),true);
 });
 
+test('the actual rejected contextual follow-up cannot consume another independent review',async()=>{
+ const {directPresentationReleaseChange}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const path='dashboard/command-center/native-v8-9/ask-context.mjs',before=' if(!referentialFollowup(value))return null;';
+ const bad=before+"\n  if(!/^what did (he|she|they) (improve|change|upgrade)[?.]?$/i.test(value))return null;\n  const prev = previousReply();\n  if(!prev || prev.kind!=='local_read' || prev.local_reference?.kind!=='workforce' || !prev.local_reference?.job)return null;";
+ const good=" const workFollowup=last?.role==='assistant'&&last.outcome==='local_read'&&last.local_reference?.kind==='workforce'&&last.local_reference.job&&/^what did (?:he|she|they) (?:improve|change|upgrade)[.!?]*$/i.test(String(value||'').trim());\n if(!workFollowup&&!referentialFollowup(value))return null;";
+ const packet={repository_source_v1:true,path,blob_sha:blob,source_excerpt:before,objective:'Fix repository file '+path+':85: Recognize contextual workforce improvement questions.'};
+ assert.equal(directPresentationReleaseChange({path,blob_sha:blob,before,after:bad},packet),false);
+ assert.equal(directPresentationReleaseChange({path,blob_sha:blob,before,after:good},packet),true);
+});
+
 async function sourceLessonFixture(srcPath,before){
  const api=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  const s=setup(),db=s.sqlite;enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
