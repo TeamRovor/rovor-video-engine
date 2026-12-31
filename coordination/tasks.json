@@ -10280,6 +10280,24 @@
           "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52925030733"
         }
       ]
+    },
+    {
+      "id": "rovor-prioritize-live-objective-replenishment-20261231",
+      "title": "Advance real workforce objective replenishment before unprioritized legacy maintenance",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / ChatGPT provider-independent GitHub execution 20261230",
+      "branch": "fix/prioritize-real-workforce-objectives-20261231",
+      "scopes": [
+        "integrations/hud-cloud/business-autonomy.mjs",
+        "integrations/hud-cloud/project-actions.mjs",
+        "tests/test_project_actions.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-31T07:48:24.373Z",
+      "next_update": "After focused order regression and protected release readback",
+      "next_action": "Maintain explicit ready-action precedence, discovery recovery and Walter independent reviews; prioritize real canonical objective admission above unprioritized legacy followups and media recovery. Verify fallback priority order and each lane still runs once with unchanged durable admission.",
+      "acceptance": "Exact active project action order, recovery and review stay ahead of ordinary objective admission; replenishment now precedes idle legacy business producers, expensive media/template recovery, and reconciliation; fallback uses same useful order. All other stages still run and durable STOP/free/source/owner controls remain unchanged."
     }
   ]
 }
