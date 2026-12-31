@@ -1668,9 +1668,15 @@
       log.scrollTop=readingPositions.get(currentId);
       log.dispatchEvent(new Event('scroll'));
     };
+    function sessionDisplayTitle(s){
+      const title=s.title,first=s.history?.find(m=>m.role==='user')?.content;
+      if(typeof title!=='string'||!title.startsWith('Fix repository file ')||typeof first!=='string'||!first.startsWith('Fix repository file '))return title;
+      const separator=first.indexOf(': ');
+      return separator<0?title:first.slice(separator+2).trim().slice(0,55)||title;
+    }
     const drawSessions=()=>{
       sessionsList.textContent='';
-      sessions.forEach(s=>{const u=s.history?.find(m=>m.role==='user')?.content;const l=(s.title&&u&&u.startsWith('Fix repository file ')&&u.includes(': '))?u.slice(u.indexOf(': ')+2).trim().slice(0,55):s.title;const b=el('button',{type:'button',textContent:l, title:l});
+      sessions.forEach(s=>{const label=sessionDisplayTitle(s);const b=el('button',{type:'button',textContent:label,title:label});
         b.setAttribute('aria-current',String(s.id===currentId));
         b.onclick=()=>{if(busy)return;warmSend=null;flushDraft();save();retryDraft=null;
           rememberReading();historySearch.value='';const next=sessions.find(row=>row.id===s.id)||s;currentId=next.id;history=next.history.slice();restoreDraft();save();panel.dataset.sideOpen='false';sourceSelect.value=reviewHost?'omniroute':['cloudflare','gemini','groq','omniroute'].includes(next.source)?next.source:'gemini';load();redraw();restoreReading();drawSessions();receiptPass=0;resumePendingReplies();};
@@ -1708,7 +1714,7 @@
           if(direct)form.requestSubmit();else input.focus({preventScroll:true});
         };
         log.append(window.ROVOR_OPERATOR_WORKSPACE.conversationStart(launch,shortcuts,
-          sessions.filter(s=>s.id!==currentId&&s.history.length).slice(0,2).map(s=>({title:s.title,open:()=>{
+          sessions.filter(s=>s.id!==currentId&&s.history.length).slice(0,2).map(s=>({title:sessionDisplayTitle(s),open:()=>{
             const i=sessions.findIndex(x=>x.id===s.id);if(i>=0)sessionsList.children[i]?.click();
           }}))));
         return;
