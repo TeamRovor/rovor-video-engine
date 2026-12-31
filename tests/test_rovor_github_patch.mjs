@@ -3138,6 +3138,17 @@ test('a stale independently reviewed repository draft frees the original request
  db.close();
 });
 
+test('Walter reviews the resulting complete commercial label expression, not the standalone ternary fragment',async()=>{
+ const {walterSourceReviewPrompt}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const path='dashboard/command-center/native-v8-9/project-terminal-files.mjs';
+ const before="f.media?(f.title==='Revised ROVOR studio motion ident'?'Revised ROVOR studio motion ident':'Product animation with soundtrack'):";
+ const after="f.media?(f.title==='ROVOR Digital connected presence commercial'?'ROVOR Digital commercial':f.title==='Revised ROVOR studio motion ident'?'Revised ROVOR studio motion ident':'Product animation with soundtrack'):";
+ const snippet="const title="+before+"'Product animation';";
+ const prompt=walterSourceReviewPrompt({path,snippet},{repository_source_v1:true,objective:'Label the existing real commercial correctly; preserve other labels.'},{before,after});
+ const packet=JSON.parse(prompt.slice(prompt.indexOf('{')));
+ assert.match(prompt,/exact substrings, not standalone code/);assert.equal(packet.projected_source,snippet.replace(before,after));assert.ok(packet.projected_source.endsWith(":'Product animation';"));assert.ok(packet.projected_source.includes("'ROVOR Digital commercial'"));assert.ok(prompt.length<=4000);
+});
+
 test('a long complete public source replacement reaches Walter without duplicating the pinned excerpt',async()=>{
  const {queueDirectHudRepair,prepareWalterReview}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  const s=setup(),db=s.sqlite,calls=[];enable(s);
