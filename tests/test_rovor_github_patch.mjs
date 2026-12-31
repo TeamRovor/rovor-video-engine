@@ -2983,3 +2983,22 @@ test('standing product discovery restores Files after exact native search naviga
  const job=db.prepare('SELECT state,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(created.body.job_id);assert.equal(job.state,'queued');assert.match(job.prompt,/Restore the full Files library/);assert.match(job.prompt,/Preserve other typed filters/);
  assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,response(rule+'\n')),null);
 });
+
+for(const [name,rule] of [
+ ['Files',"readFiles:(params,signal)=>read('/api/hud/workforce/artifacts?'+params.toString(),signal),"],
+ ['Find',"readSearch:(query,signal)=>read('/api/hud/search?'+new URLSearchParams({q:query}),signal),"]
+])test('standing product discovery assigns the reproduced transient '+name+' read failure once',async()=>{
+ const {maintainRepositoryStandingProduct}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
+ const path='dashboard/command-center/native-v8-9/operator-workspace-start.mjs';
+ const response=source=>{const u=upstream(s,calls,{source,sourcePath:path});return (url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):u(url,init);};
+ assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,response('// already fixed\n')),null);
+ assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,response(rule+'\n'+rule+'\n')),null);
+ const created=await maintainRepositoryStandingProduct(s.env,NOW,response('// current public source\n'+rule+'\n'));assert.equal(created.status,202,JSON.stringify(created.body));
+ const job=db.prepare('SELECT state,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(created.body.job_id);
+ assert.equal(job.state,'queued');assert.match(job.prompt,/Retry the identical GET once only for HTTP 502, 503 or 504/);assert.match(job.prompt,/Never retry 401\/403/);assert.match(job.prompt,/no inference/);
+ assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,response(rule+'\n')),null);
+ assert.equal(db.prepare("SELECT count(*) n FROM hud_direct_source_requests WHERE target='repository_source_v1'").get().n,1);
+});

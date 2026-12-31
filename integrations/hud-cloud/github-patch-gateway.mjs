@@ -1610,7 +1610,18 @@ const STANDING_PRODUCT_RULES=Object.freeze([
  // machine-generated native job ID and hid the rest of the Files library.
  {id:'standing-product-restore-full-files-library-v1',path:'dashboard/command-center/native-v8-9/operator-workspace.mjs',
   find:"const b=button(doc,label,()=>navigate(id),'rw-nav-button');b.dataset.nav=id;b.setAttribute('aria-label',label);",
-  objective:"Restore the full Files library when opened normally after Find content. In this sidebar button callback only, if id==='files' and fileSearch.value matches an exact gc-native-python- 32 hex ID, clear it and setFileView('ready',false) before navigate(id). Preserve other typed filters, Find deep links and all app navigation."}
+  objective:"Restore the full Files library when opened normally after Find content. In this sidebar button callback only, if id==='files' and fileSearch.value matches an exact gc-native-python- 32 hex ID, clear it and setFileView('ready',false) before navigate(id). Preserve other typed filters, Find deep links and all app navigation."},
+ // Actual embedded Files reset cleared its filter, but the private index
+ // briefly failed twice during a release; authenticated direct read and a
+ // later normal load returned the same 24 real ready files.
+ {id:'standing-product-files-transient-read-v1',path:'dashboard/command-center/native-v8-9/operator-workspace-start.mjs',
+  find:"readFiles:(params,signal)=>read('/api/hud/workforce/artifacts?'+params.toString(),signal),",
+  objective:"Recover Files after temporary upstream failure. Make this readFiles callback async, fetch the same URL with same-origin credentials, no-store cache and signal. Retry the identical GET once only for HTTP 502, 503 or 504 if not aborted. Never retry 401/403. Reject other non-ok responses; return response.json(). Preserve validation; no inference."},
+ // After a successful prism Find query, a later identical search returned
+ // Private search unavailable while the signed-in workspace still worked.
+ {id:'standing-product-find-transient-read-v1',path:'dashboard/command-center/native-v8-9/operator-workspace-start.mjs',
+  find:"readSearch:(query,signal)=>read('/api/hud/search?'+new URLSearchParams({q:query}),signal),",
+  objective:"Recover Find after temporary upstream failure. Make this readSearch callback async, fetch the same URL with same-origin credentials, no-store cache and signal. Retry the identical GET once only for HTTP 502, 503 or 504 if not aborted. Never retry 401/403. Reject other non-ok responses; return response.json(). Preserve validation; no inference."}
 ]);
 export function standingProductFinding(rule,source){
  if(typeof source!=='string'||source.split(rule.find).length!==2)return null;
