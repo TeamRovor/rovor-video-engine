@@ -70,6 +70,11 @@ export function groundedIntent(text,previous=null){
   if(/^(?:show(?: me)?|open|play|watch|view|find) (?:my |our |the )?(?:saved )?(?:portrait|vertical) (?:product )?(?:animation|video|motion clip)$/.test(q))return {kind:'files',query:'portrait blender product motion clip',videos:true};
   const video=/^(?:show(?: me)?|open|play|watch|view|find) (?:my |our |the )?(?:saved |original )?(product|(?:rovor )?(?:logo|brand)) (?:animation|video|motion clip)$/.exec(q);
   if(video)return {kind:'files',query:video[1]==='product'?'product motion clip':'brand motion clip',videos:true};
+  // Explicit retrieval of the real saved studio version, never creation or editing.
+  if(/^(?:play|show(?: me)?|open|watch|view|find) (?:the |my |our )?(?:latest|last|newest|most recent) (?:rovor )?(?:logo (?:video|animation|motion clip)|studio motion ident)$/.test(q))
+    return {kind:'files',query:'studio motion ident',videos:true,latest:true};
+  if(/^(?:play|show(?: me)?|open|watch|view|find) (?:the |my |our )?revised (?:rovor )?studio motion ident$/.test(q))
+    return {kind:'files',query:'revised rovor studio motion ident',videos:true,latest:true};
   // Retrieve an existing named artifact instead of asking the model to
   // recreate it. Only explicit read/open/download phrasing; edits and general
   // questions continue through normal intent routing.
