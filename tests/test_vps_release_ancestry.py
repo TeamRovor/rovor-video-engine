@@ -82,6 +82,36 @@ class TestHealthRetry(unittest.TestCase):
             self.assertFalse(release.health('a'*40))
         finally:release.command=original_command;release.time.sleep=original_sleep
 
+class TestReleaseQueue(unittest.TestCase):
+    def test_waiting_newer_release_does_not_block_tested_ancestor(self):
+        newer, older = ('c'*40, 'b'*40)
+        calls=[]
+        original=(release.SPOOL,release.ROOT,release.verify,release.prepare,release.activate,release.health,release.status)
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                spool=Path(tmp)/'spool'; pending=spool/'pending'; pending.mkdir(parents=True)
+                (pending/(older+'.json')).write_text(json.dumps({'sha':older,'run_id':11}))
+                newer_path=pending/(newer+'.json'); newer_path.write_text(json.dumps({'sha':newer,'run_id':12}))
+                os.utime(pending/(older+'.json'), (1,1)); os.utime(newer_path, (2,2))
+                release.SPOOL=spool; release.ROOT=Path(tmp)/'root'; release.ROOT.mkdir()
+                def verify(sha,rid):
+                    calls.append(('verify',sha,rid))
+                    if sha==newer: raise release.Wait('safety_checks_pending')
+                release.verify=verify
+                release.prepare=lambda sha,rid: calls.append(('prepare',sha,rid)) or Path(tmp)/'release'
+                release.activate=lambda rel,sha,rid: calls.append(('activate',sha,rid))
+                release.health=lambda sha: True
+                statuses=[]
+                release.status=lambda sha,rid,state,reason=None: statuses.append((sha,state,reason))
+                release.main()
+                self.assertEqual(calls,[('verify',newer,12),('verify',older,11),('prepare',older,11),('activate',older,11)])
+                self.assertIn((newer,'waiting_idle','safety_checks_pending'), statuses)
+                self.assertIn((older,'complete',None), statuses)
+                self.assertTrue((pending/(newer+'.json')).is_file())
+                self.assertFalse((pending/(older+'.json')).is_file())
+        finally:
+            release.SPOOL,release.ROOT,release.verify,release.prepare,release.activate,release.health,release.status=original
+
 class TestReleaseReceiver(unittest.TestCase):
     def test_pending_retry_cannot_be_confused_with_old_terminal_status(self):
         receiver=SCRIPT.with_name('release-receiver.py').read_text()

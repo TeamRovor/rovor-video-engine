@@ -226,6 +226,9 @@ def activate(release,sha,rid):
         if paused: command(['docker','unpause',WORKER],check=False)
         raise
 def main():
+    # Newest pending first. A newer SHA whose safety checks are still running
+    # must not block an older already-tested ancestor from activating.
+    waiting=False
     for path in sorted((SPOOL/'pending').glob('*.json'),key=lambda x:x.stat().st_mtime,reverse=True):
         try: sha,rid=request(path)
         except Exception: continue
@@ -237,11 +240,13 @@ def main():
                 status(sha,rid,'staging');release=prepare(sha,rid)
                 activate(release,sha,rid)
             status(sha,rid,'complete');path.unlink();return
-        except Wait as e: status(sha,rid,'waiting_idle',str(e));return
+        except Wait as e:
+            status(sha,rid,'waiting_idle',str(e));waiting=True;continue
         except Fail as e:
             reason=str(e)
             status(sha,rid,'superseded' if reason=='superseded_by_main' else 'failed',reason);path.unlink()
         except Exception:
             status(sha,rid,'failed','unexpected_release_failure');path.unlink()
+    if waiting:return
 
 if __name__=='__main__': main()
