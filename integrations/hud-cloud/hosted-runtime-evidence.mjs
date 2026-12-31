@@ -1,4 +1,5 @@
-import {supervisorReviewProofSql,supervisorQualityFindingSql} from './supervisor-policy.mjs';
+import {supervisorReviewProofSql,supervisorQualityFindingSql} from './supervisor-receipt-proof.mjs';
+import {readWorkforceLearning} from './workforce-receipt-learning.mjs';
 // Accept only a numeric fixed-shape sample from the authenticated companion.
 // Store one latest row and never elevate telemetry into job/route admission.
 const keys=['version','rss_bytes','heap_used_bytes','uptime_seconds','cpu_millicores','cpu_interval_ms','cgroup_memory_bytes','cgroup_limit_bytes'];
@@ -37,7 +38,7 @@ export async function readWorkerContinuity(db,now=Date.now()){
   const first=await db.prepare('SELECT MIN(observed_at) AS first FROM hud_hosted_worker_heartbeat_minutes').first();
   if(!number(first?.first,now,1))return {status:503,body:{error:'continuity_not_yet_observed'}};
   const start=Math.max(now-86400000,first.first);
-  const [heartbeat,ticks,work,quality,control]=await Promise.all([
+  const [heartbeat,ticks,work,quality,control,modelLearning]=await Promise.all([
    db.prepare('SELECT observed_at FROM hud_hosted_worker_heartbeat_minutes WHERE observed_at BETWEEN ? AND ? ORDER BY observed_at LIMIT 1441').bind(start,now).all(),
    db.prepare('SELECT started_at,result_state,http_status FROM hud_cloud_workforce_native_ticks WHERE started_at BETWEEN ? AND ? ORDER BY started_at LIMIT 2000').bind(start,now).all(),
    db.prepare(`SELECT COUNT(DISTINCT u.job_id) AS free_receipts,MAX(u.recorded_at) AS last_free_receipt_at FROM hud_hosted_workforce_usage u
@@ -52,7 +53,8 @@ export async function readWorkerContinuity(db,now=Date.now()){
    db.prepare(`SELECT (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1) AS enabled,
      (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='queued') AS queued,
      (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='running') AS running,
-     (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='uncertain') AS uncertain`).first()
+     (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='uncertain') AS uncertain`).first(),
+   readWorkforceLearning(db,now)
   ]);
   const contacts=(heartbeat.results||[]).map(r=>r.observed_at),checks=(ticks.results||[]).map(r=>r.started_at);
   if(!contacts.length||contacts.length>1441||checks.length>2000||![...contacts,...checks].every(x=>number(x,now,start)))throw Error('continuity_unverified');
@@ -69,6 +71,6 @@ export async function readWorkerContinuity(db,now=Date.now()){
    scheduler_checks:checks.length,largest_scheduler_gap_ms:schedulerGap,stopped_checks:stopped,unhealthy_checks:unhealthy,
    verified_24h_contact:enabled&&now-last<=120000&&duration>=86400000&&workerGap<=180000&&schedulerGap<=600000&&stopped===0&&unhealthy===0,
    free_receipts:work.free_receipts,last_free_receipt_at:lastFree,independent_approvals:quality.accepted??0,last_independent_approval_at:lastApproval,independent_revisions:quality.revisions??0,
-   enabled,queued:control.queued,running:control.running,uncertain:control.uncertain,mac_required:false}};
+   enabled,queued:control.queued,running:control.running,uncertain:control.uncertain,mac_required:false,model_learning:modelLearning}};
  }catch{return {status:503,body:{error:'continuity_unverified'}};}
 }
