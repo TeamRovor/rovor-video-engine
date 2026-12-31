@@ -5,6 +5,7 @@ import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {readWorkforceLearning,summarizeWorkforceLearning,preferReceiptLearnedRoute} from '../integrations/hud-cloud/workforce-receipt-learning.mjs';
 import {readWorkerContinuity} from '../integrations/hud-cloud/hosted-runtime-evidence.mjs';
+import {preferLearnedOrdinaryTextRoute,chooseHostedTaskRoute} from '../integrations/hud-cloud/hosted-workforce.mjs';
 const NOW=1798650000000,AT=NOW-60000;
 const hash=s=>createHash('sha256').update(s).digest('hex');
 const schema=readFileSync(new URL('../integrations/hud-cloud/schema.sql',import.meta.url),'utf8');
@@ -117,4 +118,34 @@ test('routing adapter only prefers an already eligible exact comparable candidat
  assert.equal(preferReceiptLearnedRoute({...data,candidates:[current,{...better,actual_model:'mismatch'}]}),current);
  assert.equal(preferReceiptLearnedRoute({...data,now:NOW+300001}),current);
  assert.equal(preferReceiptLearnedRoute({...data,employee:'Jane'}),current);
+});
+
+
+test('automatic dispatch consumes real receipt learning only for eligible tied siblings',async()=>{
+ const f=fixture(),a='openai/gpt-oss-20b',b='openai/gpt-oss-120b';
+ for(let i=0;i<5;i++){
+  f.job('slow-'+i,{model:a,owner:'passed',input:400,output:100,lease:4000});
+  f.job('fast-'+i,{model:b,owner:'passed',input:40,output:20,lease:500});
+ }
+ const current={route:route(a),provider:'groq',actual_model:a},better={route:route(b),provider:'groq',actual_model:b};
+ const job={id:'gc-objective-real',employee:'Gus',kind:'plan',prompt:'Create a useful plan'};
+ const counts=new Map([[current.route,5],[better.route,5],['groq',10]]);
+ const admitted=[current,better],invalid=new Set();
+ assert.equal(chooseHostedTaskRoute(job,admitted,null,null,null,counts,invalid),current);
+ assert.equal(await preferLearnedOrdinaryTextRoute(f.db,job,admitted,current,counts,invalid,NOW),better);
+ let queried=0;const noQuery={prepare(){queried++;throw Error('must not query when ineligible or not tied');}};
+ for(const [j,r,c,h] of [
+  [{...job,id:'gc-chat-task-manual'},admitted,counts,invalid],
+  [{...job,id:'gc-native-python-abc'},admitted,counts,invalid],
+  [{...job,id:'wr-gc-biz-review',employee:'Walter'},admitted,counts,invalid],
+  [{...job,employee:'Mike',kind:'code_review'},admitted,counts,invalid],
+  [job,[current],counts,invalid],
+  [job,admitted,new Map([[current.route,5],[better.route,6]]),invalid],
+  [job,admitted,counts,new Set([better.route])],
+  [job,admitted,counts,new Set([current.route])],
+  [job,[current,{...better,provider:'openrouter'}],counts,invalid],
+  [{...job,kind:'research'},admitted,counts,invalid]
+ ])assert.equal(await preferLearnedOrdinaryTextRoute(noQuery,j,r,current,c,h,NOW),current);
+ assert.equal(queried,0);
+ assert.equal(await preferLearnedOrdinaryTextRoute({prepare(){throw Error('unavailable')}},job,admitted,current,counts,invalid,NOW),current);
 });

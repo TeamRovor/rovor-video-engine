@@ -24,6 +24,7 @@ import {REQUESTY_PROVIDER,REQUESTY_ROUTE,REQUESTY_EVIDENCE,requestyConfigured,re
 import {BAZAAR_EVIDENCE,bazaarConfigured,bazaarPolicy,bazaarAuthorizeSql,bazaarAuthorizeArgs,validBazaarResult,bazaarReceiptUnusedSql,bazaarReceiptUnusedArgs} from './hosted-bazaarlink-bootstrap.mjs';
 import {hostedChatCatalog,hostedChatUsageSummary} from './hosted-chat-relay.mjs';
 import {verifyDiscoveryJobFreshness} from './discovery-preflight.mjs';
+import {readWorkforceLearning,preferReceiptLearnedRoute} from './workforce-receipt-learning.mjs';
 const ID=/^[a-z0-9][a-z0-9-]{0,149}$/;
 const MODEL=/^[A-Za-z0-9][A-Za-z0-9._:/+@-]{0,199}$/;
 const CONNECTION=/^[a-zA-Z0-9_-]{1,128}$/;
@@ -692,6 +693,23 @@ export async function preferRecoveredSourceReviewer(db,job,routes){
   return different.length?different:sibling.length?sibling:routes;
  }catch{return routes;}
 }
+// Learn only between otherwise tied siblings for ordinary automatic work.
+// Admission, provider-level fairness, exact model pressure and relative
+// shared-quota capacity stay authoritative. No extra query without a tie.
+export async function preferLearnedOrdinaryTextRoute(db,job,routes,current,dispatches,recentInvalid,now){
+ if(!current||!Array.isArray(routes)||!routes.includes(current)||!(dispatches instanceof Map)||
+  !/^gc-(?:objective|biz)-/.test(job?.id||'')||job.employee==='Mike'||
+  !['research','plan','checklist'].includes(job.kind)||recentInvalid?.has?.(current.route))return current;
+ const kind=['Jane','Jesse','Gale','Saul'].includes(job.employee)?'creative':job.kind==='research'?'research':'plan';
+ const affinity=r=>WORK_AFFINITY[r.route]?.[kind]??2;
+ const candidates=routes.filter(r=>r.provider===current.provider&&affinity(r)===affinity(current)&&
+  (dispatches.get(r.route)??0)===(dispatches.get(current.route)??0)&&
+  !recentInvalid?.has?.(r.route)&&CF_ROUTINE_NEURON_WEIGHT[r.route]===CF_ROUTINE_NEURON_WEIGHT[current.route]&&
+  geminiRoutineHeadroom(r,job)===geminiRoutineHeadroom(current,job)&&r.project_sha256===current.project_sha256&&r.account_sha256===current.account_sha256);
+ if(candidates.length<2)return current;
+ const report=await readWorkforceLearning(db,now);
+ return preferReceiptLearnedRoute({report,employee:job.employee,kind:job.kind,format:'text',candidates,current,now});
+}
 async function chooseVerifiedJobRoute(db,id,routes,now){
  const job=await db.prepare('SELECT id,employee,kind,task_id,prompt FROM hud_cloud_workforce_jobs WHERE id=?').bind(id).first();
  if(isStaticNativePythonJob(job))return preferStaticNativePythonRoute(db,job,routes,now);
@@ -723,7 +741,8 @@ async function chooseVerifiedJobRoute(db,id,routes,now){
  const selected=chooseHostedTaskRoute(job,routes,priorProvider,evidence?.proven,evidence?.recentInvalid,dispatches,invalidText);
  const efficient=await preferGemmaPublicReview(db,job,routes,selected,priorProvider,dispatches,evidence?.recentInvalid,now);
  const sibling=await preferPublicReviewSibling(db,job,routes,efficient,priorProvider,dispatches,evidence?.recentInvalid,now);
- return preferVerifiedReviewYield(db,job,routes,sibling,priorProvider,dispatches,evidence?.recentInvalid,now);
+ const final=await preferVerifiedReviewYield(db,job,routes,sibling,priorProvider,dispatches,evidence?.recentInvalid,now);
+ return preferLearnedOrdinaryTextRoute(db,job,routes,final,dispatches,invalidText,now);
 }
 async function availableRoutes(db,env,proofs,now,jobId=null){
  // Read independent current evidence together; every actual claim and
