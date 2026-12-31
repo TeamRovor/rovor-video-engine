@@ -781,6 +781,7 @@ async function coalesceDirectSourceRequest(db,id,session,series,now){
    WHERE a.id=? AND a.session_sha256=? AND a.state='waiting' AND a.job_id IS NULL AND a.series_approved_at=? AND a.expires_at>?
     AND EXISTS(SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1)
     AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND approved_at=a.series_approved_at AND expires_at=a.expires_at)
+    AND COALESCE(a.error_code,'')<>'source_repin_required'
     AND NOT EXISTS(SELECT 1 FROM hud_direct_source_attempt_outcomes r WHERE r.request_id=a.id)
     AND NOT EXISTS(SELECT 1 FROM hud_direct_source_request_aliases x WHERE x.request_id=b.id OR x.canonical_id=a.id)
     AND (b.job_id IS NOT NULL OR b.state IN ('blocked','expired') OR EXISTS(SELECT 1 FROM hud_direct_source_attempt_outcomes r WHERE r.request_id=b.id)
@@ -1551,7 +1552,7 @@ async function event(db,job,step,reference,now){
  if(r.meta?.changes!==1)throw Error('github_write_receipt_unconfirmed');
 }
 const NATIVE_RELEASE_STATES=new Set(['disabled_or_stopped','standing_inactive','release_reconciliation_required','no_eligible_draft',
- 'exact_review_required','exact_native_scope_required','pr_not_exact_or_mergeable','exact_ci_not_green','source_changed','pr_file_scope_invalid','pr_blob_invalid','pr_blob_mismatch','pr_head_invalid','pr_tree_invalid','stopped_or_expired','release_already_claimed','merged_pending_protected_deploy','release_not_completed']);
+ 'exact_review_required','exact_native_scope_required','pr_not_exact_or_mergeable','exact_ci_not_green','source_changed','source_repin_queued','source_scope_invalidated','pr_file_scope_invalid','pr_blob_invalid','pr_blob_mismatch','pr_head_invalid','pr_tree_invalid','stopped_or_expired','release_already_claimed','merged_pending_protected_deploy','release_not_completed']);
 async function observeNativeRelease(db,now,result){
  const state=NATIVE_RELEASE_STATES.has(result?.state)?result.state:'publisher_unconfirmed';
  await db.prepare(`INSERT INTO hud_autonomous_lane_observations(lane,observed_at,state) VALUES('native_release',?,?)
@@ -2870,6 +2871,33 @@ function exactNativePr(pr,row){
   pr.changed_files===1&&pr.commits===1&&pr.head?.sha===row.commit_sha&&pr.head?.ref===row.branch&&pr.head?.repo?.full_name===REPO&&
   pr.base?.ref==='main'&&pr.base?.repo?.full_name===REPO&&SHA.test(pr.base?.sha||'');
 }
+// A different approved improvement may update the same file while an
+// employee's draft waits for CI. Preserve the old reviewed job and draft;
+// never merge its stale whole-file blob or let it block every later job.
+// Re-pin only when the precise original excerpt still matches at its
+// authorized location. Changed excerpts need a new evidence-backed request.
+export async function repinStaleRepositoryDraft(db,row,job,packet,source,series,now){
+ if(!row.direct_request_id||packet.repository_source_v1!==true||!SHA.test(source.base_commit||'')||
+  source.base_commit===job.source_commit||source.blob_sha===packet.blob_sha||!SHA.test(source.blob_sha||'')||
+  source.path!==row.path||source.start_line!==row.start_line||source.end_line!==row.end_line)return null;
+ const same=source.snippet===packet.source_excerpt&&typeof source.content==='string'&&source.content.split(packet.source_excerpt).length===2;
+ const reason=same?'source_repin_required':'source_scope_invalidated';
+ const results=await db.batch([
+  db.prepare(`UPDATE hud_github_patch_jobs SET error_code=? WHERE job_id=? AND state='opened'
+   AND output_sha256=? AND commit_sha=? AND pr_number=? AND error_code IS NULL AND expires_at>?
+   AND EXISTS(SELECT 1 FROM hud_direct_source_requests a JOIN hud_cloud_workforce_series z ON z.id=1
+    WHERE a.id=? AND a.job_id=? AND a.target='repository_source_v1' AND a.state='queued'
+     AND a.request_text=? AND a.series_approved_at=? AND a.expires_at>? AND z.active=1 AND z.approved_at=a.series_approved_at AND z.expires_at>?)
+   AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
+   AND NOT EXISTS(SELECT 1 FROM hud_github_native_releases r WHERE r.job_id=hud_github_patch_jobs.job_id OR r.state IN ('claimed','uncertain'))`)
+   .bind(reason,row.job_id,row.output_sha256,row.commit_sha,row.pr_number,now,row.direct_request_id,row.job_id,packet.objective,series.approved_at,now,now),
+  db.prepare(`UPDATE hud_direct_source_requests SET state=?,job_id=CASE WHEN ? THEN NULL ELSE job_id END,error_code=?
+   WHERE id=? AND job_id=? AND state='queued' AND changes()=1`).bind(same?'waiting':'blocked',same?1:0,reason,row.direct_request_id,row.job_id)
+ ]);
+ if(results[0]?.meta?.changes!==1)return null;
+ if(results[1]?.meta?.changes!==1)throw Error('source_repin_receipt_unconfirmed');
+ return {state:same?'source_repin_queued':'source_scope_invalidated',job_id:row.job_id,pr_number:row.pr_number};
+}
 // Publish only exact deterministic native or explicitly scoped mobile style,
 // a known functional repair, or a narrow local presentation threshold, after
 // independent review and protected CI.
@@ -2973,6 +3001,15 @@ export async function releaseNativeHudDraft(env,now=Date.now(),send=fetch){
   const read=sharedRead??=client(await mintGithubReadToken(env,now,send),send);
   const pr=await read('/pulls/'+row.pr_number);
   const originalHead=row.commit_sha,rebased=pr.head?.sha!==originalHead;
+  let refreshedSource=null;
+  if(!recovery&&row.direct_request_id&&packet.repository_source_v1===true&&!rebased&&pr.draft===true&&
+    exactNativePr({...pr,mergeable:true},row)&&pr.user?.login==='rovor-cloud-workforce[bot]'){
+   refreshedSource=await readScopedSource(env,row.path,row.start_line,row.end_line,now,send,{includeContent:true,snapshot:await readSourceSnapshot(env,now,send,read)});
+   if(refreshedSource.blob_sha!==c.blob_sha&&await nativeBaseAncestor(read,job.source_commit,refreshedSource.base_commit)&&await active()&&await requestActive()){
+    const repin=await repinStaleRepositoryDraft(db,row,job,packet,refreshedSource,series,Math.max(now,Date.now()));
+    if(repin)return repin;
+   }
+  }
   if(recovery&&(row.job_id!==recovery.job_id||row.commit_sha!==recovery.head_sha||row.pr_number!==recovery.pr_number||
     !row.direct_request_id||rebased||pr.draft!==false||!exactNativePr(pr,row)))return {state:'release_reconciliation_required'};
   // Only exact deterministic standing functional or native CSS patches may use a maintainer-rebase
@@ -2990,7 +3027,7 @@ export async function releaseNativeHudDraft(env,now=Date.now(),send=fetch){
   // Compare the ENTIRE candidate blob to a deterministic one-declaration
   // replacement of the current public main file. The PR file list must be
   // exactly one modified file, never an executable or alternate path.
-  const source=await readScopedSource(env,row.path,row.start_line,row.end_line,now,send,{includeContent:true,snapshot:await readSourceSnapshot(env,now,send,read)});
+  const source=refreshedSource??await readScopedSource(env,row.path,row.start_line,row.end_line,now,send,{includeContent:true,snapshot:await readSourceSnapshot(env,now,send,read)});
   if((row.direct_request_id?source.snippet!==packet.source_excerpt||source.snippet.split(c.before).length!==2:source.snippet!==c.before)||!await nativeBaseAncestor(read,pr.base.sha,source.base_commit))return {state:'source_changed'};
   if(source.blob_sha!==c.blob_sha&&(!matchesNativeStanding(packet,c)||
     await exactNativeReviewedContinuation(env,read,job,p,{currentMain:source.base_commit,currentBlob:source.blob_sha,currentContent:source.content},now)===null))return {state:'source_changed'};

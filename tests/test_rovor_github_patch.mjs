@@ -3048,3 +3048,32 @@ test('standing product discovery queues the actual service catalog inline digest
  assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,reply(rule+'\n')),null);
  assert.equal(db.prepare("SELECT count(*) n FROM hud_direct_source_requests WHERE target='repository_source_v1'").get().n,1);
 });
+
+test('a stale independently reviewed repository draft frees the original request for a fresh exact source pin without changing the old GitHub receipt',async()=>{
+ const {repinStaleRepositoryDraft,queueDirectHudRepair,maintainDirectHudRequests}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const s=setup(),db=s.sqlite,calls=[];enable(s);
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ const series={active:1,source_commit:base,approved_at:NOW-1000,expires_at:253402214399999};
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,series.approved_at,series.expires_at);
+ s.env.ROVOR_GITHUB_REPO_WIDE='true';
+ const path='tools/creative/animation_scene.py',before='frames = 12',objective='Fix repository file '+path+':1: Improve the Blender 3D animation frame count.';
+ const send0=upstream(s,calls,{source:before+'\n',sourcePath:path});
+ const send=(url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):send0(url,init);
+ const q=await queueDirectHudRepair(s.env,{confirm:'assign_public_hud_source_v1',text:objective},'b'.repeat(64),NOW,send),id=q.body.job_id;
+ assert.ok(id,JSON.stringify(q));
+ const j=db.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE id=?').get(id),packet=JSON.parse(j.prompt.split('\n').at(-1));
+ const output=JSON.stringify({...proposal,change:{path,blob_sha:blob,before,after:'frames = 24'}}),hash=digest(output);
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=? WHERE id=?").run(output,hash,id);
+ db.prepare("INSERT INTO hud_github_patch_jobs(job_id,output_sha256,base_commit,path,branch,authorized_at,expires_at,started_at,finished_at,state,commit_sha,pr_number) VALUES(?,?,?,?,?,?,?,?,?,'opened',?,99)").run(id,hash,base,path,'fixture-draft',NOW,series.expires_at,NOW,NOW,commit);
+ const row={...db.prepare('SELECT * FROM hud_github_patch_jobs WHERE job_id=?').get(id),direct_request_id:q.body.request_id,start_line:1,end_line:1};
+ const fresh={path,base_commit:'e'.repeat(40),blob_sha:changedBlob,start_line:1,end_line:1,snippet:before,content:before+'\n# unrelated improvement'};
+ assert.equal(await repinStaleRepositoryDraft(s.env.DB,row,j,packet,{...fresh,blob_sha:blob},series,NOW+1),null);
+ db.exec('UPDATE hud_cloud_workforce_control SET enabled=0');assert.equal(await repinStaleRepositoryDraft(s.env.DB,row,j,packet,fresh,series,NOW+1),null);enable(s);
+ assert.equal((await repinStaleRepositoryDraft(s.env.DB,row,j,packet,fresh,series,NOW+2)).state,'source_repin_queued');
+ assert.deepEqual({...db.prepare('SELECT state,job_id,error_code FROM hud_direct_source_requests WHERE id=?').get(q.body.request_id)},{state:'waiting',job_id:null,error_code:'source_repin_required'});
+ assert.deepEqual({...db.prepare('SELECT state,pr_number,commit_sha,error_code FROM hud_github_patch_jobs WHERE job_id=?').get(id)},{state:'opened',pr_number:99,commit_sha:commit,error_code:'source_repin_required'});
+ assert.equal(db.prepare('SELECT output_sha256 FROM hud_cloud_workforce_jobs WHERE id=?').get(id).output_sha256,hash);
+ assert.equal(await repinStaleRepositoryDraft(s.env.DB,row,j,packet,fresh,series,NOW+3),null);
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_github_native_releases').get().n,0);
+ db.close();
+});
