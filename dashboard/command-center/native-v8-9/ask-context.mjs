@@ -127,6 +127,15 @@ export function naturalExecutionIntent(value){
  if(/\b(?:hud|ask rovor|github|repository|repo|source code|api|provider|dashboard)\b/i.test(q))return null;
  const ordinary=q.replace(/\b(?:do not|don't|never)\s+(?:publish|deploy|send)(?:\s+it)?\b/gi,'');
  if(/\b(?:publish|deploy|push|merge|send (?:it|this|an|a|the) (?:to|email)|contact a client)\b/i.test(ordinary))return null;
+ if(/^(?:animate|make animated)\s+(?:(?:our|my|the|rovor)\s+){0,3}logo[.!]?$/i.test(q))
+  return ['terminal','Build','brand_motion_clip'];
+ // The workspace already identifies the company for a bare website request.
+ // Build a real private preview rather than returning suggestions.
+ if(/^(?:design|build|create|make)\s+(?:(?:a|an|new|professional|responsive|private)\s+){0,5}website[.!]?$/i.test(q))q=q.replace(/[.!]$/,'')+' for ROVOR Digital';
+ // One verified public-site improvement, pinned by the existing source lane:
+ // the live homepage headline is abstract and does not identify the services.
+ if(/^(?:improve|upgrade)\s+(?:our|my|the|rovor(?: digital)?)\s+website[.!]?$/i.test(q))
+  return ['work-source','Send','Fix the public website: Improve homepage headline to clearly identify websites, branding and digital content, rather than the abstract built to be seen differently. Keep the existing two-line markup and premium typography; use concise truthful language.'];
  const project=/\s+(?:in|under) (?:the )?project ([^\n:]{1,120})[.!]?$/i.exec(q);
  const scope=/\b(?:rovor(?: digital)?|rovordigital\.com|(?:our|my)\s+(?:public\s+)?(?:website|site|homepage|business|company|clients?|services?|marketing|brand|content|projects?))\b/i.test(q)||!!project;
  const work=project?q.slice(0,project.index).trim():q;
@@ -764,7 +773,8 @@ export function mountArtworkReceipt(n,meta,artworkRequestReceipt,visible,el){
                 const preview=el('img',{alt:'Saved Cloudflare ROVOR artwork',loading:'lazy',src:receipt.href});
                 preview.style.cssText='display:block;max-width:100%;max-height:320px;object-fit:contain;border-radius:12px;margin-top:8px';
                 const link=el('a',{className:'rvc-copy',href:receipt.href,textContent:'Open original artwork',target:'_blank',rel:'noopener noreferrer'});
-                n.append(preview,link,el('a',{className:'rvc-copy',href:'/#workspace=creative',textContent:'See independent review in Creative Studio'}));return;
+                const previewLink=el('a',{href:receipt.href,target:'_blank',rel:'noopener noreferrer'});previewLink.setAttribute('aria-label','Open full-size artwork');previewLink.append(preview);
+                n.append(previewLink,link,el('a',{className:'rvc-copy',href:'/#workspace=creative',textContent:'See independent review in Creative Studio'}));return;
               }
               if(['cancelled','expired','failed','uncertain'].includes(receipt.state)){
                 statusLine.textContent=receipt.state==='cancelled'?'STOP cancelled the queued artwork request.':receipt.state==='expired'?'Artwork request expired before confirmed generation.':'No confirmed image. No automatic generation retry.';return;
