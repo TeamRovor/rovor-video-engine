@@ -78,8 +78,13 @@ async function terminalWorkSnapshot(db){
 async function nativeAfterProjects(env,now){
  if(await env.DB.prepare("SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain') LIMIT 1").first())return {state:'queue_busy'}
  const last=await env.DB.prepare('SELECT result_state FROM hud_project_objective_clock WHERE id=1').first()
- const boosted=await boostReplenishmentWhenIdle(env,now,last?.result_state)
- if(boosted.boosted)return boosted
+ const attempt=await boostReplenishmentWhenIdle(env,now,last?.result_state)
+ // A boost only means discovery was attempted. Queue state stays on the tick
+ // result, so an empty scan is not reported as a new assignment.
+ if(attempt?.boosted===true){
+  const inner=attempt.discovery&&typeof attempt.discovery==='object'?attempt.discovery:{}
+  return {state:typeof inner.state==='string'?inner.state:'discovery_unconfirmed',discovery_key:typeof inner.discovery_key==='string'?inner.discovery_key:null,...(inner.assignment_queued===true?{assignment_queued:true}:{}),replenishment_boosted:true}
+ }
  return nativeDiscoveryTick(env,now)
 }
 export async function requestBusinessWork(env,body,now=Date.now(),defer=null){
@@ -133,10 +138,10 @@ export async function requestBusinessWork(env,body,now=Date.now(),defer=null){
  try{const v=await db.prepare("SELECT COUNT(*) AS n FROM hud_public_terminal_tasks_v4 WHERE state IN ('dispatching','submitted','running','uncertain')").first();if(!integer(v?.n))throw Error();terminals=v.n}catch{errors.push('terminal_status_unconfirmed')}
  try{const v=await db.prepare(`SELECT COALESCE(SUM(state='queued'),0) queued,COALESCE(SUM(state='running'),0) executing,COALESCE(SUM(state='uncertain'),0) uncertain FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain')`).first();if(![v?.queued,v?.executing,v?.uncertain].every(integer))throw Error();global=v}catch{errors.push('global_work_status_unconfirmed')}
  const active=global?global.queued+global.executing+global.uncertain:counts&&reviews!==null?counts.active+reviews:null
- const queued=discovery?.assignment_queued===true||discovery?.boosted===true||results.client_operations_next?.queued||results.initial_business||results.quality_review?.queued||results.next_business||results.website_repair||results.research_next||results.website_quality?.queued||results.supervisor_review?.queued||results.objective_replenishment?.queued
+ const queued=discovery?.assignment_queued===true||results.client_operations_next?.queued||results.initial_business||results.quality_review?.queued||results.next_business||results.website_repair||results.research_next||results.website_quality?.queued||results.supervisor_review?.queued||results.objective_replenishment?.queued
  const created=results.system_project?.state==='created'||results.client_operations?.state==='created'
  return ret(200,{source:'authorized_business_autonomy',state:queued?'queued':active>0||terminals>0?'already_working':results.client_operations_next?.state==='waiting_capacity'?'waiting_capacity':created?'project_created':errors.length?'partial':project?'waiting':'no_current_project',project_present:project,operations_project_present:operations,
-  team_plan:await objectiveTeamPlan(env,Date.now()).catch(()=>null),throughput:await businessThroughput(db,now).catch(()=>null),project_actions:results.project_actions??[],objective_replenishment_state:results.objective_replenishment?.state??null,native_discovery_state:discovery?.state??null,work_counts:global,client_operations_state:results.client_operations_next?.state??null,client_operations_adoption:results.client_operations?.state??null,active_jobs:active,queued_project_jobs:counts?.queued??null,in_flight_project_jobs:counts?.in_flight??null,active_terminal:terminals,saved_project_results:counts?.saved??null,inference_started:false,mac_required:false,stage_errors:errors})
+  team_plan:await objectiveTeamPlan(env,Date.now()).catch(()=>null),throughput:await businessThroughput(db,now).catch(()=>null),project_actions:results.project_actions??[],objective_replenishment_state:results.objective_replenishment?.state??null,native_discovery_state:discovery?.state??null,replenishment_boosted:discovery?.replenishment_boosted===true,work_counts:global,client_operations_state:results.client_operations_next?.state??null,client_operations_adoption:results.client_operations?.state??null,active_jobs:active,queued_project_jobs:counts?.queued??null,in_flight_project_jobs:counts?.in_flight??null,active_terminal:terminals,saved_project_results:counts?.saved??null,inference_started:false,mac_required:false,stage_errors:errors})
 }
 
 // Report application pressure independently of provider balances. The event

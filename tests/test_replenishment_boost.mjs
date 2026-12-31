@@ -1,5 +1,6 @@
-import {boostReplenishmentWhenIdle} from '../integrations/hud-cloud/replenishment-boost.mjs';
+import test from 'node:test';
 import assert from 'node:assert/strict';
+import {boostReplenishmentWhenIdle} from '../integrations/hud-cloud/replenishment-boost.mjs';
 
 function mockDb(rows) {
   return {
@@ -16,52 +17,55 @@ function mockDb(rows) {
 }
 
 const now = 1_700_000_000_000;
+const standing = {active: 1, approved_at: now - 1000, expires_at: now + 100000};
 
-// Not idle -> no boost
-{
-  const r = await boostReplenishmentWhenIdle({DB: mockDb({})}, now, 'objective_queued);
+test('replenishment boost stays off unless the objective clock is idle', async () => {
+  const r = await boostReplenishmentWhenIdle({DB: mockDb({})}, now, 'objective_queued');
   assert.equal(r.boosted, false);
-  assert.equal(r.reason, 'not_idle);
-}
+  assert.equal(r.reason, 'not_idle');
+});
 
-// Stopped control -> no boost
-{
-  const r = await boostReplenishmentWhenIdle({DB: mockDb({control: {enabled: 0}})}, now, 'already_attempted);
+test('replenishment boost stays off while STOP is closed', async () => {
+  const r = await boostReplenishmentWhenIdle({DB: mockDb({control: {enabled: 0}})}, now, 'already_attempted');
   assert.equal(r.boosted, false);
-  assert.equal(r.reason, 'stopped);
-}
+  assert.equal(r.reason, 'stopped');
+});
 
-// Standing inactive -> no boost
-{
-  const r = await boostReplenishmentWhenIdle({DB: mockDb ({
+test('replenishment boost stays off without a live standing series', async () => {
+  const inactive = await boostReplenishmentWhenIdle({DB: mockDb({
     control: {enabled: 1}, series: {active: 0, approved_at: 1, expires_at: now + 1}
-  })}, now, 'already_attempted);
-  assert.equal(r.boosted, false);
-  assert.equal(r.reason, 'standing_inactive);
-}
+  })}, now, 'already_attempted');
+  assert.equal(inactive.boosted, false);
+  assert.equal(inactive.reason, 'standing_inactive');
 
-// Stale worker contact -> no boost
-{
-  const r = await boostReplenishmentWhenIdle({DB: mockDb ({
-    control: {enabled: 1},
-    series: {active: 1, approved_at: now - 1000, expires_at: now + 100000},
-    contact: null
-  })}, now, 'no_fresh_approved_objective);
-  assert.equal(r.boosted, false);
-  assert.equal(r.reason, 'worker_contact_stale);
-}
+  const missingExpiry = await boostReplenishmentWhenIdle({DB: mockDb({
+    control: {enabled: 1}, series: {active: 1, approved_at: now - 1000}
+  })}, now, 'already_attempted');
+  assert.equal(missingExpiry.boosted, false);
+  assert.equal(missingExpiry.reason, 'standing_inactive');
 
-// All gates pass -> boost runs discovery
-{
-  const env = {DB: mockDb ({
-    control: {enabled: 1},
-    series: {active: 1, approved_at: now - 1000, expires_at: now + 100000},
-    contact: {1: 1}
-  }));
-  env.ROVOR_NATIVE_DISCOVERY_ENABLED = 'false'; // forces not_configured inside tick
-  const r = await boostReplenishmentWhenIdle(env, now, 'already_attempted);
+  const expired = await boostReplenishmentWhenIdle({DB: mockDb({
+    control: {enabled: 1}, series: {active: 1, approved_at: now - 1000, expires_at: now}
+  })}, now, 'no_fresh_approved_objective');
+  assert.equal(expired.boosted, false);
+  assert.equal(expired.reason, 'standing_inactive');
+});
+
+test('replenishment boost stays off when the hosted worker contact is stale', async () => {
+  const r = await boostReplenishmentWhenIdle({DB: mockDb({
+    control: {enabled: 1}, series: standing, contact: null
+  })}, now, 'no_fresh_approved_objective');
+  assert.equal(r.boosted, false);
+  assert.equal(r.reason, 'worker_contact_stale');
+});
+
+test('replenishment boost runs discovery without pretending a job was queued', async () => {
+  const env = {DB: mockDb({
+    control: {enabled: 1}, series: standing, contact: {1: 1}
+  })};
+  env.ROVOR_NATIVE_DISCOVERY_ENABLED = 'false';
+  const r = await boostReplenishmentWhenIdle(env, now, 'already_attempted');
   assert.equal(r.boosted, true);
-  assert.equal(r.discovery.state, 'not_configured);
-}
-
-console.log('replenishment-boost tests passed);
+  assert.equal(r.discovery.state, 'not_configured');
+  assert.notEqual(r.discovery.assignment_queued, true);
+});

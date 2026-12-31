@@ -19,7 +19,7 @@ export async function boostReplenishmentWhenIdle(env, now, lastState) {
     'SELECT active, approved_at, expires_at FROM hud_cloud_workforce_series WHERE id=1'
   ).first();
   if (!series || series.active !== 1 || !Number.isSafeInteger(series.approved_at) ||
-      series.approved_at > now || series.expires_at <= now) {
+      !Number.isSafeInteger(series.expires_at) || series.approved_at > now || series.expires_at <= now) {
     return {boosted: false, reason: 'standing_inactive'};
   }
   const contact = await env.DB.prepare(
