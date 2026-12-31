@@ -10210,6 +10210,23 @@
       "acceptance": "Focused checks prove verified canonical Walter review uses a specialized shorter system prompt and exact original user content, malformed/non-review inputs retain their existing path, source/native tool contracts and free-only/STOP guards are unchanged. Publish actual commit and test evidence; do not claim live quality gain without receipt.",
       "updated_at": "2026-12-31T07:32:59Z",
       "next_update": "After focused Node checks and PR publication"
+    },
+    {
+      "id": "rovor-vps-independent-discovery-workforce-20261231",
+      "title": "Keep workforce maintenance and receipts progressing when native GitHub discovery stalls",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / ChatGPT provider-independent GitHub execution 20261230",
+      "branch": "fix/vps-independent-discovery-workforce-20261231",
+      "scopes": [
+        "integrations/hud-cloud/scheduled-lanes.mjs",
+        "tests/test_hud_cloud_scheduled_lanes.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-31T07:33:55.171Z",
+      "next_update": "2026-12-31T08:00:00Z",
+      "next_action": "Separate the VPS discovery lease from the workforce tick and receipt lease without adding timers or changing STOP, admission or stateless edge behavior. Checked old draft #562: only different test assertion modified, no active shared claim; do not touch draft or its assertion.",
+      "acceptance": "A held GitHub discovery cannot delay an independent scheduled workforce tick or receipt; held workforce and receipt cannot delay discovery. No overlapping same-lane effects, new clocks, or dropped failed receipts. Preserve stateless discovery-first sequence and existing protection."
     }
   ]
 }

@@ -1951,6 +1951,14 @@
         "github-write",
         "local-exec"
       ]
+    },
+    "rovor-vps-independent-discovery-workforce-20261231": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "local-exec"
+      ]
     }
   }
 }
