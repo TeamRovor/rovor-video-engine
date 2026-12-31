@@ -1532,7 +1532,8 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const toolFiles=mountToolReportLibrary({doc,win,group,make,button,linked,icon,time,readToolReports,readToolReport,isActive:()=>current==='files',isDestroyed:()=>destroyed,openWebsite:()=>navigate('website')});
  files.insertBefore(toolFiles.root,storage);
  const appFilePanel=group(doc,'APPS','Saved apps','Open a working private app or download its standalone HTML. App entries remain on this device.'),appFiles=mountNativeAppLibrary({host:appFilePanel,isActive:()=>!destroyed&&current==='files'});
- files.insertBefore(appFilePanel,toolFiles.root);
+ // Keep Saved apps inside the Library group; the Files switcher owns four base sections.
+ appFilePanel.classList.add('rw-saved-apps');filePanel.append(appFilePanel);
  const ownerFiles=group(doc,'OWNER DOCUMENTS','Private text files','Save small UTF-8 text documents to this existing private cloud workspace. Only the owner can create, read, upload or remove them. No model receives them.');ownerFiles.classList.add('rw-owner-documents');
  const ownerMeta=make(doc,'p','rw-source'),ownerNotice=make(doc,'p','rw-source'),ownerRows=make(doc,'div','rw-file-list');
  let ownerArchiveMode=false;

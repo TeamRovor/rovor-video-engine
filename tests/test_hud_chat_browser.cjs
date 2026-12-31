@@ -640,6 +640,9 @@ async function main(){
       await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("overview");return true');
       await evaluate('const b=[...document.querySelectorAll(".rw-quick")].find(x=>x.querySelector("strong")?.textContent==="View results");b.click();return true');
       assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),"files");
+      assert(await evaluate('const app=document.querySelector(".rw-saved-apps");return app?.getClientRects().length>0&&app.querySelector("h2")?.textContent==="Saved apps"'),'saved apps are visible within the default private Library');
+      await evaluate('[...document.querySelectorAll("[data-view-section=files] .desk-switch button")].find(b=>b.textContent==="Videos").click();return true');
+      assert(await evaluate('return document.querySelector(".rw-saved-apps").getClientRects().length===0'),'saved apps do not clutter Videos');
       await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("overview");return true');
       ownerSessionValid=false;const accessReads=ownerSessionReads;
       await evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
@@ -2552,7 +2555,7 @@ async function main(){
   referenceVisionEnabled=true;conceptEnabled=true;
   const beforeReferenceVision=submits,beforeReferenceArt=conceptSubmits;
   await cmd('Page.reload');
-  await waitFor(()=>evaluate('return [...document.querySelectorAll("#rvc select option")].some(o=>o.value==="gemini/gemini-3.5-flash-lite")'), 'exact eligible vision route in existing model list');
+  await waitFor(()=>evaluate('return !!document.querySelector("#rvc input[type=file]") && [...document.querySelectorAll("#rvc select option")].some(o=>o.value==="gemini/gemini-3.5-flash-lite")'), 'exact eligible vision route and attachment input ready');
   await evaluate('const p=document.querySelector("#rvc input[type=file]"),d=new DataTransfer();d.items.add(new File([Uint8Array.from(atob('+JSON.stringify(fixtureJpeg.toString('base64'))+'),x=>x.charCodeAt(0))],"public-reference.jpg",{type:"image/jpeg"}));p.files=d.files;p.dispatchEvent(new Event("change"));return true');
   await waitFor(()=>evaluate('return document.querySelector("#rvc .ask-image-preview").textContent.includes("Gemini vision only")'),'approved reference prepared locally');
   await evaluate('const b=document.querySelector("#rvc textarea");b.value="Make a distinct ROVOR ad inspired by this example";b.dispatchEvent(new Event("input",{bubbles:true}));return true');
