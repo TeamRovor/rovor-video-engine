@@ -10064,7 +10064,7 @@
       "id": "rovor-live-source-packet-author-20261230",
       "title": "Enable compact model-neutral source authoring for actual server-issued standing and direct GitHub patch packets",
       "priority": 1,
-      "status": "active",
+      "status": "done",
       "owner": "Amar / ChatGPT provider-independent GitHub execution 20261230",
       "branch": "fix/live-source-packet-author-20261230",
       "scopes": [
@@ -10072,10 +10072,25 @@
         "tests/test_hud_native_code_tools.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2026-12-31T02:31:59.617Z",
-      "next_update": "After exact producer packet regression and protected release.",
-      "next_action": "Correct the source-author transport mismatch with queueGithubPatchTask's current packet (no snippet_sha256 on ordinary repository standing and scoped direct repairs). Support the precise server-issued non-native version-1 contract, preserve optional digest checking, native tool protocol and gateway's separate pinned source review/publish gates.",
-      "acceptance": "Actual queueGithubPatchTask-shaped standing/direct/visual/functional packets receive compact contract; optional bad hash, wrong author, malformed scope or external path cannot receive strict schema. Groq supported models only get JSON schema; other admitted text routes retain exact prompt, no extra inference or scope."
+      "updated_at": "2026-12-31T02:42:08.402Z",
+      "next_action": "Merged #1350 and verified live exact f6a0d557. Future source gateway admission changes remain separately owned by Dot; route-by-route applied receipts require actual independently authorized jobs, not canaries.",
+      "acceptance": "Actual queueGithubPatchTask-shaped standing/direct/visual/functional packets receive compact contract; optional bad hash, wrong author, malformed scope or external path cannot receive strict schema. Groq supported models only get JSON schema; other admitted text routes retain exact prompt, no extra inference or scope.",
+      "evidence": [
+        {
+          "commit": "9c6c649f974d2503a30b7191b03e4459945113f2",
+          "platform": "Node 24 / GitHub protected PR",
+          "check": "11 focused native-code checks, HUD telemetry and protected safety workflow",
+          "result": "Passed; current producer-shaped standing/direct/functional packets and mocked worker receipt, no live inference.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1350"
+        },
+        {
+          "commit": "f6a0d5577c79d4408e08c9d93e8b6653528b820f",
+          "platform": "Protected VPS deployment",
+          "check": "Main safety checks and exact protected release readback",
+          "result": "Passed: exact release verified on the live employee domain at 2026-12-31T02:41:36Z; exact source/test Git blob SHAs matched. Individual model-to-applied write still unverified.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52887686398"
+        }
+      ]
     }
   ]
 }
