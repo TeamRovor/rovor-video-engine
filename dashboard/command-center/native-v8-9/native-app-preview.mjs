@@ -1,5 +1,5 @@
 // Fixed, functional app previews. The app descriptor is data, never model code.
-// Existing owner-private JSON storage persists the descriptor, not app entries.
+// The dedicated private fixed-descriptor ledger persists no app entries.
 // No arbitrary JS/HTML from an inference response; no provider or public hosting.
 const KINDS=Object.freeze({tasks:'ROVOR Project Tracker',leads:'ROVOR Lead Tracker',inventory:'ROVOR Inventory Tracker',quote:'ROVOR Quote Calculator'});
 const FORMAT='rovor.app.preview.v1',UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/,SHA=/^[a-f0-9]{64}$/;
@@ -34,11 +34,11 @@ export function nativeAppIntent(value){
 export function isNativeAppDocument(item){
  return !!item&&UUID.test(item.id||'')&&SHA.test(item.sha256||'')&&Number.isSafeInteger(item.bytes)&&item.bytes>0&&item.bytes<=1024&&Object.keys(KINDS).some(k=>item.name===docName(k,item.id));
 }
-const receiptFor=(kind,id,sha256,bytes,saved)=>({format:FORMAT,kind,id,sha256,name:docName(kind,id),bytes,saved});
+const receiptFor=(kind,id,sha256,bytes,saved,storage='app')=>({format:FORMAT,kind,id,sha256,name:docName(kind,id),bytes,saved,storage});
 function validReceipt(r){
- return r?.format===FORMAT&&isKind(r.kind)&&typeof r.saved==='boolean'&&isNativeAppDocument(r)&&r.name===docName(r.kind,r.id);
+ return r?.format===FORMAT&&isKind(r.kind)&&typeof r.saved==='boolean'&&(r.storage===undefined||r.storage==='app'||r.storage==='owner')&&isNativeAppDocument(r)&&r.name===docName(r.kind,r.id);
 }
-const documentPath=r=>'/api/hud/owner/document/'+r.id+'/'+r.sha256;
+const documentPath=r=>(r.storage==='app'?'/api/hud/tools/app-preview/':'/api/hud/owner/document/')+r.id+'/'+r.sha256;
 async function verifyDocument(r,fetcher){
  const response=await fetcher(documentPath(r),{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(10000)});
  if(!response.ok||response.headers.get('X-ROVOR-Output-SHA256')!==r.sha256||!/^text\/plain(?:;|$)/i.test(response.headers.get('Content-Type')||''))throw Error('app_document_unverified');
@@ -46,30 +46,41 @@ async function verifyDocument(r,fetcher){
  if(bytes.length!==r.bytes||bytes.length!==expected.length||await digest(bytes)!==r.sha256||bytes.some((v,i)=>v!==expected[i]))throw Error('app_document_unverified');
  return specFor(r.kind);
 }
-// Return exact saved receipt when possible; never claim a failed save. Preserve
-// the working local preview for users with unavailable/filled private storage.
+// Readback first is used only for a historical local-only app; a network
+// failure never authorizes a different id or a second POST.
+async function saveDescriptor(r,fetcher){
+ const candidate={...r,storage:'app'};
+ try{
+  const response=await fetcher('/api/hud/tools/app-preview',{method:'POST',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(15000),headers:{'Content-Type':'application/json'},body:JSON.stringify({id:candidate.id,kind:candidate.kind})});
+  if(!response.ok)throw Error('app_save_unconfirmed');
+  const saved=await response.json(),item=saved?.item;
+  if(saved.source!=='private_native_app_previews'||item?.id!==candidate.id||item?.kind!==candidate.kind||item?.name!==candidate.name||item?.sha256!==candidate.sha256||item?.bytes!==candidate.bytes||item?.href!==documentPath(candidate))throw Error('app_save_unconfirmed');
+  return {...candidate,saved:true};
+ }catch{
+  // A lost response may have saved the original. Reconcile its exact id
+  // and digest once without resending the request.
+  try{await verifyDocument(candidate,fetcher);return {...candidate,saved:true};}catch{return {...candidate,saved:false};}
+ }
+}
 export async function createNativeAppPreview(intent,id,fetcher=fetch){
  const kind=intent?.kind;
  if(kind==='unsupported')return {receipt:null,message:'This app needs a capability beyond the current private preview builder. Ask for a task or project tracker, lead tracker, inventory tracker, or quote calculator. No app or code was generated.'};
  if(!isKind(kind)||!UUID.test(id||''))throw Error('app_request_invalid');
- const spec=specFor(kind),bytes=bytesOf(spec),sha256=await digest(bytes),r=receiptFor(kind,id,sha256,bytes.length,false);
- try{
-  const response=await fetcher('/api/hud/owner/documents',{method:'POST',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(15000),headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'save',id,name:r.name,content_b64:btoa(String.fromCharCode(...bytes)),sha256})});
-  if(!response.ok)throw Error('app_save_unconfirmed');
-  const saved=await response.json(),item=saved?.item;
-  if(saved.source!=='private_d1_owner_documents'||item?.id!==id||item?.name!==r.name||item?.sha256!==sha256||item?.bytes!==bytes.length||item?.href!==documentPath(r))throw Error('app_save_unconfirmed');
-  r.saved=true;
- }catch{
-  // A dropped response may still have saved the exact descriptor. Check its
-  // original identity once. Never resend a second save after uncertainty.
-  try{await verifyDocument(r,fetcher);r.saved=true;}catch{}
- }
+ const spec=specFor(kind),bytes=bytesOf(spec),sha256=await digest(bytes);
+ const r=await saveDescriptor(receiptFor(kind,id,sha256,bytes.length,false),fetcher);
  return {receipt:r,message:spec.title+' is ready to use below. '+(r.saved?'The private app design is saved in Files.':'Private cloud save could not be confirmed; this preview still works here.')+' No model call or public deployment.'};
 }
+// Legacy owner-only app descriptors are still readable in their original
+// permission scope; this does not broaden access to owner documents.
 export function nativeAppReceiptFromDocument(item){
  if(!isNativeAppDocument(item))return null;
  const kind=Object.keys(KINDS).find(k=>item.name===docName(k,item.id));
- return receiptFor(kind,item.id,item.sha256,item.bytes,true);
+ return receiptFor(kind,item.id,item.sha256,item.bytes,true,'owner');
+}
+export function nativeAppReceiptFromIndex(item){
+ if(!isNativeAppDocument(item)||!isKind(item.kind)||item.name!==docName(item.kind,item.id)||!Number.isSafeInteger(item.created_at)||item.created_at<1)return null;
+ const ref=receiptFor(item.kind,item.id,item.sha256,item.bytes,true);
+ return item.href===documentPath(ref)?ref:null;
 }
 // Pure app state transitions are also used verbatim in the downloaded app.
 // Strict bounds prevent unexpectedly large browser storage and untrusted code.
@@ -157,16 +168,62 @@ export async function mountNativeAppPreview(host,r,fetcher=fetch){
  if(!host?.ownerDocument||!validReceipt(r))throw Error('app_receipt_invalid');
  const spec=specFor(r.kind),bytes=bytesOf(spec);
  if(bytes.length!==r.bytes||await digest(bytes)!==r.sha256)throw Error('app_receipt_invalid');
- // Cloud-saved descriptors must still be readable; do not fabricate a
- // removed or changed file from the historical chat receipt.
- if(r.saved)await verifyDocument(r,fetcher);
+ let current={...r};
+ if(current.saved)await verifyDocument(current,fetcher);
+ else {
+  // Recover a prior local-only preview under its original identity. This
+  // lookup never writes. A visible Save action can submit that same id;
+  // browser-local entries are not part of the descriptor or request.
+  const candidate={...current,storage:'app'};
+  try{await verifyDocument(candidate,fetcher);current={...candidate,saved:true};}catch{}
+ }
  if(!host.isConnected)return false;
  const root=appRuntime(host,spec,r.id,appStateReducer),doc=host.ownerDocument,win=doc.defaultView;
- const download=doc.createElement('button');download.type='button';download.textContent='Download standalone app (HTML)';download.style.cssText='margin:6px 0 10px;min-height:44px;padding:8px 12px;border:1px solid #56718c;border-radius:9px;background:#1c2c42;color:#eff5ff;cursor:pointer';download.addEventListener('click',()=>{
+ const actionBar=doc.createElement('div'),status=doc.createElement('p');status.setAttribute('role','status');status.style.cssText='color:#b7c8de;font-size:13px;margin:5px 0';
+ actionBar.style.cssText='display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 10px';
+ const button=(label)=>{const b=doc.createElement('button');b.type='button';b.textContent=label;b.style.cssText='min-height:44px;padding:8px 12px;border:1px solid #56718c;border-radius:9px;background:#1c2c42;color:#eff5ff;cursor:pointer';return b;};
+ const download=button('Download standalone app (HTML)');download.addEventListener('click',()=>{
   const object=win.URL.createObjectURL(new win.Blob([standaloneNativeAppHtml(r.kind,r.id)],{type:'text/html;charset=utf-8'})),a=doc.createElement('a');a.href=object;a.download='rovor-'+r.kind+'-app.html';a.click();win.setTimeout(()=>win.URL.revokeObjectURL(object),1000);
- });root.after(download);return true;
+ });
+ const save=button('Save this app in Files');save.hidden=current.saved;save.addEventListener('click',async()=>{
+  if(save.disabled)return;save.disabled=true;status.textContent='Saving the existing app design…';
+  try{current=await saveDescriptor(current,fetcher);save.hidden=current.saved;status.textContent=current.saved?'This app design is saved in Files. Existing entries are unchanged.':'Private save could not be confirmed. This same local app still works; try again when ready.';}catch{status.textContent='Private save unavailable. Existing entries are unchanged.';}finally{save.disabled=false;}
+ });
+ status.textContent=current.saved?'Saved private app design. Entries remain on this browser.':'Local app design. Save to Files when ready; entries remain here.';
+ actionBar.append(download,save);root.after(actionBar);root.after(status);return true;
 }
-
+// Dedicated Files section uses a bounded private descriptor index, never
+// owner-document permissions and never transmits the entered records.
+export function mountNativeAppLibrary({host,isActive=()=>true,fetcher=fetch}){
+ const doc=host.ownerDocument,notice=doc.createElement('p'),rows=doc.createElement('div'),preview=doc.createElement('div'),refresh=doc.createElement('button');
+ refresh.type='button';refresh.className='rw-button';refresh.textContent='Refresh saved apps';notice.className='rw-source';notice.setAttribute('role','status');rows.className='rw-file-list';host.append(notice,rows,refresh,preview);
+ let generation=0;
+ const current=g=>g===generation&&isActive()&&host.isConnected;
+ async function load(){
+  const g=++generation;rows.replaceChildren();preview.replaceChildren();notice.textContent='Reading saved apps…';
+  try{
+   const response=await fetcher('/api/hud/tools/app-preview',{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(10000)});
+   if(!response.ok)throw Error('app_index_unverified');
+   const data=await response.json();
+   if(data?.source!=='private_native_app_previews'||data.limit!==100||data.inference_used!==false||data.external_publication!==false||!Array.isArray(data.items)||data.items.length>100)throw Error('app_index_unverified');
+   const refs=data.items.map(nativeAppReceiptFromIndex);
+   if(refs.some(x=>!x)||new Set(refs.map(x=>x.id)).size!==refs.length)throw Error('app_index_unverified');
+   if(!current(g))return;
+   notice.textContent=refs.length?refs.length+' saved private app designs · app entries remain device-local.':'No saved app designs yet. Build an app in Ask ROVOR.';
+   for(const r of refs){
+    const row=doc.createElement('article'),name=doc.createElement('strong'),open=doc.createElement('button');
+    row.className='rw-file-row';name.textContent=specFor(r.kind).title;open.type='button';open.className='rw-button rw-primary';open.textContent='Open app';row.append(name,open);rows.append(row);
+    open.addEventListener('click',async()=>{
+     if(!current(g))return;
+     preview.replaceChildren();const mount=doc.createElement('div');preview.append(mount);
+     try{await mountNativeAppPreview(mount,r,fetcher);}catch{if(mount.isConnected)mount.textContent='The saved app design could not be verified.';}
+    });
+   }
+  }catch{if(current(g))notice.textContent='Saved app library unavailable.';}
+ }
+ refresh.addEventListener('click',()=>void load());
+ return {load,clear(){generation++;rows.replaceChildren();preview.replaceChildren();notice.textContent='';}};
+}
 export async function runPublicAppPreview(intent,fetcher=fetch){
  const result=await createNativeAppPreview(intent,crypto.randomUUID(),fetcher);
  return {text:result.message,reference:result.receipt,terminal:true,unavailable:false};
