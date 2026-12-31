@@ -10326,7 +10326,7 @@
       "id": "ask-rovor-app-preview-finish-20261231",
       "title": "Polish functional app deliverables in Ask ROVOR and Files",
       "priority": 1,
-      "status": "active",
+      "status": "done",
       "owner": "Amar / ChatGPT visual experience 20261231",
       "branch": "fix/ask-app-preview-finish-20261231",
       "scopes": [
@@ -10334,10 +10334,26 @@
         "tests/test_rovor_native_app_preview.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2026-12-31T18:06:16.794Z",
-      "next_update": "After focused app preview checks and protected release readback",
-      "next_action": "Refine the real private app cards and offline exports to match ROVOR's product experience: compact readable controls, 44px targets, small-screen reflow, visible status, accessible row actions and feedback, and preserve verified descriptor identity and local-only entries.",
-      "acceptance": "Functional in-chat and standalone apps remain interactive; small-screen inputs use 16px text and controls remain reachable with clear status. No new service, provider, STOP, or access changes. Exact source checked and protected deployment verified."
+      "updated_at": "2026-12-31T18:20:01.225Z",
+      "next_update": "Physical iPhone Safari and owner visual acceptance remain unverified",
+      "next_action": "PR #1480 merged and exact protected VPS release completed. Private standalone and in-chat app controls, mobile input sizing, completion indicators and accessible actions updated. Physical iPhone Safari rendering not directly verified; local Chromium executable unavailable.",
+      "acceptance": "Functional in-chat and standalone apps remain interactive; small-screen inputs use 16px text and controls remain reachable with clear status. No new service, provider, STOP, or access changes. Exact source checked and protected deployment verified.",
+      "evidence": [
+        {
+          "commit": "f55693b8379b0275172287653b4d9fa9361179ec",
+          "platform": "Linux Node 24",
+          "check": "node --check native-app-preview.mjs; node --test tests/test_rovor_native_app_preview.mjs; coordination checker",
+          "result": "10/10 pass; local Chromium unavailable",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1480"
+        },
+        {
+          "commit": "80aa4ed108263dc93cfa8e0c4c41eee324dec781",
+          "platform": "GitHub Actions and protected VPS employee-domain release",
+          "check": "Protected safety-tests, responsive browser checks and exact trusted VPS release step",
+          "result": "PASS; source blob matches merged source; VPS release completed at 2026-12-31T18:18:24Z. Physical Safari not checked.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/53015099824"
+        }
+      ]
     },
     {
       "id": "ask-rovor-execution-icon-language-20261231",
@@ -10351,10 +10367,19 @@
         "tests/test_ask_rovor_execution_feedback.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2026-12-31T18:12:36.583Z",
-      "next_update": "After focused interaction checks and protected release readback",
-      "next_action": "Replace inconsistent live workforce glyphs with shared stroke icons and semantic status colors, reduce progress-card visual clutter, show actual completed stage count in collapsed disclosure, preserve verified receipt states and refresh behavior.",
-      "acceptance": "Existing Ask ROVOR cards show clear icons and semantic colors for checking, queued, active, verifying, ready, attention and paused. No invented stages or percentages; collapsed details remain stable and accessible. No change to polling, provider use, authorization or STOP."
+      "updated_at": "2026-12-31T18:20:01.225Z",
+      "next_update": "After corrected PR #1481 protected CI, merge and exact VPS release",
+      "next_action": "Source pushed; broader old DOM fixture revealed a compatibility gap; corrected inline SVG fallback without changing status semantics or polling. Six focused interaction checks pass. Protected CI retry in progress; do not treat branch as deployed.",
+      "acceptance": "Existing Ask ROVOR cards show clear icons and semantic colors for checking, queued, active, verifying, ready, attention and paused. No invented stages or percentages; collapsed details remain stable and accessible. No change to polling, provider use, authorization or STOP.",
+      "evidence": [
+        {
+          "commit": "f600748ef7f776006750424911f34f0bbe507538",
+          "platform": "Linux Node 24",
+          "check": "node --check chat-autonomy.mjs; node --test tests/test_ask_rovor_execution_feedback.mjs",
+          "result": "6/6 pass; broader CI retry pending",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1481"
+        }
+      ]
     }
   ]
 }
