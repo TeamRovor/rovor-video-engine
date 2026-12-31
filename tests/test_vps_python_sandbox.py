@@ -42,6 +42,23 @@ class SandboxTests(unittest.TestCase):
             self.assertEqual(bot.handle({**req,"brand_sha256":"0"*64})["error"],"invalid_graphics_request")
             result=bot.handle(req);self.assertEqual(result["state"],"complete");self.assertEqual(bot.handle(req),result);self.assertEqual(calls,["9"*32])
             bot.db.close()
+    def test_commercial_contract_advertised_only_for_exact_installed_renderer(self):
+        calls=[]
+        with tempfile.TemporaryDirectory() as d:
+            def render(image,job,recipe):
+                calls.append((job,recipe));return {'bytes':5000},None
+            bot=runner.Broker(pathlib.Path(d)/"runs.db",IMAGE,d,graphics_image=IMAGE,graphics_execute=render)
+            req={"format":runner.GRAPHICS_FORMAT,"op":"render","job_id":"7"*32,"recipe":runner.COMMERCIAL_RECIPE,"brand_sha256":runner.GRAPHICS_MARK_SHA}
+            from unittest.mock import patch
+            with patch.object(runner,'commercial_source_ready',return_value=False):
+                self.assertNotIn("commercial_graphics_v1",bot.handle({"format":runner.FORMAT,"op":"hello"}))
+                self.assertEqual(bot.handle(req)["error"],"graphics_unavailable")
+                self.assertEqual(calls,[])
+            with patch.object(runner,'commercial_source_ready',return_value=True):
+                self.assertTrue(bot.handle({"format":runner.FORMAT,"op":"hello"})["commercial_graphics_v1"])
+                result=bot.handle(req);self.assertEqual(result["state"],"complete");self.assertEqual(result["recipe"],runner.COMMERCIAL_RECIPE)
+                self.assertEqual(bot.handle(req),result);self.assertEqual(calls,[("7"*32,runner.COMMERCIAL_RECIPE)])
+            bot.db.close()
     def test_private_output_profiles(self):
         self.assertTrue(runner.output_valid(b"day,task\n1,Plan\n2,Review\n","csv"))
         self.assertFalse(runner.output_valid(b"day,task\n1,=1+2\n","csv"))
