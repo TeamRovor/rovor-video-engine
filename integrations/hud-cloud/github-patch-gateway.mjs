@@ -1549,7 +1549,12 @@ const STANDING_PRODUCT_RULES=Object.freeze([
  // "Engineering maintenance" title used by prior unrelated code jobs.
  {id:'standing-product-readable-engineering-results-v1',path:'dashboard/command-center/native-v8-9/workforce-job-detail.mjs',
   find:"if(/^Investigate verified GitHub discovery run-\\d+$/i.test(t)||['patch','code_review'].includes(job?.kind))return 'Engineering maintenance';",
-  objective:"Make engineering assignment titles understandable. In ownerJobTitle, retain generic discovery titles. For patch/code_review, return t only for 12-110 chars starting Fix, Improve, Keep, Prevent, Restore or Make, with only letters, spaces, commas and no long hash-like words. Preserve all other sanitizers and states."}
+  objective:"Make engineering assignment titles understandable. In ownerJobTitle, retain generic discovery titles. For patch/code_review, return t only for 12-110 chars starting Fix, Improve, Keep, Prevent, Restore or Make, with only letters, spaces, commas and no long hash-like words. Preserve all other sanitizers and states."},
+ // Live Find showed a File action on the original prism job even though
+ // the actual Files index contained no saved native artifact for that job.
+ {id:'standing-product-native-search-file-evidence-v1',path:'integrations/hud-cloud/workspace-search.mjs',
+  find:".map(x=>typeof x.file_sha==='string'&&SHA.test(x.file_sha)&&Number.isSafeInteger(x.file_bytes)&&x.file_bytes>0&&x.file_bytes<=120000?x:{...x,file_sha:null,file_bytes:null});",
+  objective:"Do not advertise a File on unsaved native artwork. After this map, for native Python jobs only, replace generic receipt SHA and bytes with matching exact saved artifact metadata from existing listArtifacts in artifact-library.mjs (query by exact job ID, no view). Clear both if absent/unavailable. Preserve ordinary jobs and metadata-only search."}
 ]);
 export function standingProductFinding(rule,source){
  if(typeof source!=='string'||source.split(rule.find).length!==2)return null;

@@ -46,7 +46,8 @@ export function nativePythonResult(receipt,jobId){
 export function ownerJobTitle(job){
  const t=typeof job?.title==='string'?job.title:'';
  if(/^wr-/.test(job?.id||''))return 'Internal quality review';
- if(/^Investigate verified GitHub discovery run-\d+$/i.test(t)||['patch','code_review'].includes(job?.kind))return 'Engineering maintenance';
+ if(/^Investigate verified GitHub discovery run-\d+$/i.test(t))return 'Engineering maintenance';
+ if(['patch','code_review'].includes(job?.kind))return /^(?:Fix|Improve|Keep|Prevent|Restore|Make|Open|Show) [A-Za-z ,]{5,103}$/.test(t)&&!/[A-Za-z]{24,}|\b(?:traceback|stack trace)\b/i.test(t)?t:'Engineering maintenance';
  if(/^Walter: next operational file after /i.test(t))return 'Saved operational worksheet';
  if(/^[a-z][a-z0-9_]*(?:,[a-z][a-z0-9_]*){3,}(?:\s|$)/i.test(t)||/^\s*(?:const|function|import|export)\s+\w+/.test(t))return 'Internal document check';
  if(/^\s*[\[{<]|\b(?:sha256|traceback|stack trace)\b/i.test(t)||/\b[a-f0-9]{32,64}\b/i.test(t)||/\brun-\d{6,}\b/i.test(t))return 'Internal assignment';

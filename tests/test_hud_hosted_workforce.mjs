@@ -2322,11 +2322,25 @@ test('closed unknown on a distinct discovery job deprioritizes the exact route f
  d.prepare('INSERT INTO hud_hosted_uncertain_closures VALUES(?,?,?,?,?,?)').run(id,closed,'uncertain','chat_upstream_unavailable',at,auth);
  assert.deepEqual(await preferRecentlyResponsiveRoutes(f.DB,[gem,other,alt],NOW),[other,alt],'only the exact failed account and model are deprioritized');
  assert.deepEqual(await preferRecentlyResponsiveRoutes(f.DB,[gem],NOW),[gem],'no artificial blocking of the last route');
- assert.deepEqual(await preferRecentlyResponsiveRoutes(f.DB,[gem,alt],closed+900001),[gem,alt],'expires without owner action');
+ assert.deepEqual(await preferRecentlyResponsiveRoutes(f.DB,[gem,alt],closed+900001),[alt],'the observed recurring outage interval exceeds fifteen minutes');
+ assert.deepEqual(await preferRecentlyResponsiveRoutes(f.DB,[gem,alt],closed+3600001),[gem,alt],'single outage expires without owner action');
+ const repeat='gc-patch-src-'+'e'.repeat(40),at2=at+1800000,auth2=at2-150000,closed2=at2+1000;
+ d.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,error_code,human_review) VALUES(?,?,'Mike','code_review','Distinct source repair','Public source',?,'v2',?,?,?,'failed','walter_closed_unknown_result','not_recorded')").run(repeat,repeat,'a'.repeat(40),auth2-2,auth2,at2);
+ d.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(repeat,'e'.repeat(64),at2-30000,gem.route,gem.provider,gem.actual_model,gem.connection_id,auth2);
+ d.prepare('INSERT INTO hud_hosted_uncertain_closures VALUES(?,?,?,?,?,?)').run(repeat,closed2,'uncertain','chat_upstream_unavailable',at2,auth2);
+ assert.deepEqual(await preferRecentlyResponsiveRoutes(f.DB,[gem,alt],closed2+3600001),[alt],'two independent timeouts stay lower priority beyond one hour');
+ assert.deepEqual(await preferRecentlyResponsiveRoutes(f.DB,[gem,alt],closed2+86400001),[gem,alt],'no permanent exclusion');
+
  const fresh='gc-hosted-test-responsive',successAt=NOW-20,digest='c'.repeat(64);
  d.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,actual_model,output,output_sha256,human_review) VALUES(?,?,'Jane','code_review','New source','Public source',?,'v2',?,?,?,'needs_review',?,?,?,'not_recorded')").run(fresh,fresh,'a'.repeat(40),closed+1,closed+2,successAt,gem.actual_model,'receipt',digest);
  d.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(fresh,'d'.repeat(64),NOW+1000,gem.route,gem.provider,gem.actual_model,gem.connection_id,closed+2);
  d.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,?)').run(fresh,digest,gem.provider,gem.route,gem.actual_model,10,20,successAt,'actual-success',0);
  assert.deepEqual(await preferRecentlyResponsiveRoutes(f.DB,[gem,alt],NOW),[gem,alt],'new positive exact $0 receipt restores the route');
+ // The newer exact receipt also restores capacity after both outages.
+ d.prepare('UPDATE hud_hosted_workforce_claims SET authorized_at=?,expires_at=? WHERE job_id=?').run(closed2+1,closed2+5000,fresh);
+ d.prepare('UPDATE hud_cloud_workforce_jobs SET started_at=?,finished_at=? WHERE id=?').run(closed2+1,closed2+2000,fresh);
+ d.prepare('UPDATE hud_hosted_workforce_usage SET recorded_at=? WHERE job_id=?').run(closed2+2000,fresh);
+ assert.deepEqual(await preferRecentlyResponsiveRoutes(f.DB,[gem,alt],closed2+3000),[gem,alt],'exact newer positive receipt restores a repeatedly failed route');
+
  assert.equal(d.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(id).state,'failed','old unknown result is never replayed');
 });
