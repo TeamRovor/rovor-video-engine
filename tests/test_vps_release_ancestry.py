@@ -112,6 +112,43 @@ class TestReleaseQueue(unittest.TestCase):
         finally:
             release.SPOOL,release.ROOT,release.verify,release.prepare,release.activate,release.health,release.status=original
 
+class TestReleaseRetention(unittest.TestCase):
+    def test_retain_keeps_live_mounted_and_newest_rollbacks_only(self):
+        original=(release.ROOT, release.command)
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                root=Path(tmp); releases=root/'hud-releases'; releases.mkdir()
+                live, mounted, newest, older, stale=('a'*40,'b'*40,'c'*40,'d'*40,'e'*40)
+                for i,sha in enumerate((stale, older, mounted, newest, live)):
+                    path=releases/sha; path.mkdir(); os.utime(path,(i+1,i+1))
+                    (path/'.vps-prepared').write_text(sha)
+                for i in range(5):
+                    backup=releases/f'pre-{live}-{i}-{i}.sqlite'; backup.write_bytes(b'x'); os.utime(backup,(i+1,i+1))
+                (root/'current-hud-release').write_text(live)
+                release.ROOT=root
+                removed=[]
+                def command(args, timeout=90, check=True):
+                    if args[:3]==['docker','inspect','--format'] and args[-1]==release.WORKER:
+                        return str(releases/mounted/'integrations/hud-cloud')
+                    if args[:3]==['docker','inspect','--format']:
+                        return ''
+                    if args[:4]==['docker','ps','-a','--filter']:
+                        return '\n'.join(f'2026-12-31 0{n}:00:00 +0000 UTC\trovor-hud-rollback-{n}' for n in range(10,16))
+                    if args[:3]==['docker','rm','-f']:
+                        removed.append(args[3]); return ''
+                    raise AssertionError(args)
+                release.command=command
+                release.retain()
+                self.assertTrue((releases/live).is_dir())
+                self.assertTrue((releases/mounted).is_dir())
+                self.assertTrue((releases/newest).is_dir())
+                self.assertTrue((releases/older).is_dir())
+                self.assertFalse((releases/stale).exists())
+                self.assertEqual(len(list(releases.glob('pre-*.sqlite'))), 3)
+                self.assertEqual(removed, ['rovor-hud-rollback-12','rovor-hud-rollback-11','rovor-hud-rollback-10'])
+        finally:
+            release.ROOT, release.command=original
+
 class TestReleaseReceiver(unittest.TestCase):
     def test_pending_retry_cannot_be_confused_with_old_terminal_status(self):
         receiver=SCRIPT.with_name('release-receiver.py').read_text()
