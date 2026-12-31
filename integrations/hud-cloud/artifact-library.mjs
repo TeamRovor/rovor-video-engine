@@ -136,7 +136,7 @@ export async function listArtifacts(db,params,now=Date.now()){
    FROM hud_commercial_requests c WHERE c.state='complete' AND c.finished_at>0 AND c.finished_at<=? AND c.bytes BETWEEN 4096 AND ${MEDIA_MAX_BYTES}
     AND length(c.sha256)=64 AND c.sha256 NOT GLOB '*[^0-9a-f]*')
    SELECT * FROM originals WHERE (?='' OR instr(lower(title),lower(?))>0 OR instr(lower(employee),lower(?))>0 OR instr(id,lower(?))>0 OR (lower(?)='motion clip' AND artifact_type='media_mp4'))
-   AND (? IS NULL OR ?='all' OR (artifact_type IS NOT NULL AND COALESCE(review_state,'accepted')='accepted') OR human_review='passed' OR review_state='accepted' OR id||':'||output_sha256=?)
+   AND (? IS NULL OR ?='all' OR (artifact_type IS NOT NULL AND COALESCE(review_state,'accepted')='accepted') OR human_review='passed' OR review_state='accepted' OR id||':'||output_sha256=?)${view==='ready'?" AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs c WHERE c.id=originals.id AND c.task_id LIKE 'service-catalog-campaign-%')":""}
    AND (? IS NULL OR finished_at<? OR (finished_at=? AND id<?))
    ORDER BY finished_at DESC,id DESC LIMIT ?`).bind(JSON.stringify(legacyAccepted),now,now,now,now,now,now,now,now,now,now,now,now,now,now,q,q,q,q,q,view,view,readyPortfolio?.job_id+':'+readyPortfolio?.sha256,at===null?null:+at,+at,+at,id,ARTIFACT_PAGE_SIZE+1).all()).results;
   if(!Array.isArray(rows)||rows.length>ARTIFACT_PAGE_SIZE+1||rows.some(r=>typeof r.id!=='string'||!ID.test(r.id)||typeof r.output_sha256!=='string'||!HASH.test(r.output_sha256)||

@@ -3775,6 +3775,30 @@ test('exact public function binding context reaches the bounded author and Walte
  assert.match(reviewTransport.request.messages[0].content,/verified read_only_context/);
  db.close();
 });
+test('artifact library review receives the exact view binding and SQL template opening without changing the source scope',async()=>{
+ const {ARTIFACT_LIBRARY_PATH,ARTIFACT_LIBRARY_VIEW_CONTEXT,ARTIFACT_LIBRARY_SQL_CONTEXT,ARTIFACT_LIBRARY_READ_CONTEXT,employeeNativeRequest}=await import('../integrations/hud-cloud/native-code-tools.mjs');
+ const {queueDirectHudRepair,prepareWalterReview}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const s=setup(),db=s.sqlite;enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
+ const before='SELECT * FROM originals WHERE 1=1',after=before+" ${view==='ready'?\" AND id<>'archived'\":\"\"}";
+ const source=ARTIFACT_LIBRARY_VIEW_CONTEXT+'\n'+ARTIFACT_LIBRARY_SQL_CONTEXT+'\n'+before+'\n LIMIT ?`).bind(1).all());\n }';
+ const send0=upstream(s,[],{source,sourcePath:ARTIFACT_LIBRARY_PATH}),send=(url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):send0(url,init);
+ const req=await queueDirectHudRepair(s.env,{confirm:'assign_public_hud_source_v1',text:'Fix repository file '+ARTIFACT_LIBRARY_PATH+':4: Keep archived files out of ready view only.'},'a'.repeat(64),NOW,send);
+ assert.equal(req.status,202,JSON.stringify(req.body));
+ const id=req.body.job_id,job=db.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE id=?').get(id),packet=JSON.parse(job.prompt.split('\n').at(-1));
+ assert.equal(packet.source_excerpt,before);assert.equal(packet.read_only_context,ARTIFACT_LIBRARY_READ_CONTEXT);
+ const author=await employeeNativeRequest(job,{provider:'groq',route:'groq/openai/gpt-oss-20b',actual_model:'openai/gpt-oss-20b'});assert.ok(author.request.response_format);
+ const patch={...proposal,change:{path:ARTIFACT_LIBRARY_PATH,blob_sha:blob,before,after}},output=JSON.stringify(patch),hash=digest(output);
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,finished_at=? WHERE id=?").run(output,hash,NOW+1,id);
+ const review=await prepareWalterReview(s.env,id,output,hash,NOW+2);assert.ok(review);await review.run();
+ const w=db.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE id=?').get('wr-'+id),payload=JSON.parse(w.prompt.slice(w.prompt.indexOf('{')));
+ assert.equal(payload.source,before);assert.equal(payload.read_only_context,ARTIFACT_LIBRARY_READ_CONTEXT);
+ const transport=await employeeNativeRequest(w,{provider:'groq',route:'groq/openai/gpt-oss-20b',actual_model:'openai/gpt-oss-20b'});assert.match(transport.request.messages[0].content,/verified read_only_context/);
+ const bad={...patch,change:{...patch.change,before:ARTIFACT_LIBRARY_VIEW_CONTEXT,after:'changed outside scope'}};
+ assert.equal(await prepareWalterReview(s.env,id,JSON.stringify(bad),digest(JSON.stringify(bad)),NOW+3),null);
+ db.close();
+});
 test('the actual idle-status replacement cannot drop the existing latest-result line',async()=>{
  const {directPresentationReleaseChange}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  const path='dashboard/command-center/native-v8-9/chat-private-read-tools.mjs',before="      brief=[diagnosis||checkBrief||(!picked?'No recent recorded assignment for '+intent.employee+' in this ledger.':(active?'Current recorded assignment: ':'Latest recorded assignment: ')+rowSummary(picked,true)),diagnosis&&picked?rowSummary(picked,true):null,(!online||!data.enabled)?header:null].filter(Boolean);";
