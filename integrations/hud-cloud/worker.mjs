@@ -1361,7 +1361,7 @@ export function wakeBusinessAfterHostedFailure(env,result,body,defer){
 export function wakeGithubAfterHostedSourceReceipt(env,result,body,defer,send=fetch){
  if(typeof defer!=='function'||result.status!==200||result.body?.accepted!==true||
   !/^(?:wr-)?gc-patch-src-[a-f0-9]{40}$/.test(body?.job_id||'')||
-  !(body.state==='failed'||body.state==='complete'&&body.job_id.startsWith('wr-')))return;
+  !(body.state==='failed'||body.state==='complete'&&(body.job_id.startsWith('wr-')||result.body.source_repair_pending===true)))return;
  try{defer(runGithubPatchLane(()=>githubPatchTick(env,Date.now(),send)).catch(()=>{}));}catch{}
 }
 export async function handle(request, env, now = Date.now(), fetcher = fetch, artworkWait = ms => new Promise(resolve => setTimeout(resolve,ms)), defer = null) {

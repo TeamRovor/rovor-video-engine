@@ -7912,7 +7912,17 @@
         "scope": "gateway queueDirectHudRepair, worker signed-in work-queue endpoint, focused exact queue and hosted HTTP tests",
         "updated_at": "2026-12-31T20:10:31.078Z",
         "acceptance": "A saved source request replies immediately without GitHub reads; existing single-flight patch lane wakes after durable receipt, pins exact source once, preserves STOP and correct duplicate receipt.",
-        "next_update": "After exact local tests and protected rollout"
+        "next_update": "Exact protected VPS deployment verified 2026-12-31T20:28:50Z; actual waiting receipt observed",
+        "status": "implemented",
+        "evidence": "PR #1491, commit 31f41af6e9525c5338dcf4729bc11e9930704123; 591 checks passed, 5 existing skips, no failures."
+      },
+      "source_correction_wake_claim": {
+        "participant": "ROVOR / Dot hosted worker integration 20261231",
+        "branch": "fix/rovor-source-correction-wake-20261231",
+        "scope": "integrations/hud-cloud/hosted-workforce.mjs and worker.mjs accepted source receipt and existing patch lane wake; focused regression tests",
+        "updated_at": "2026-12-31T20:33:55.571Z",
+        "acceptance": "A definitively saved source proposal lacking independent review wakes existing patch lane promptly for verified correction; normal accepted review, uncertain results, STOP, immutable receipt, no duplicate and no paid inference unchanged.",
+        "next_update": "After focused and broader regressions and monitored automatic publishing"
       }
     },
     {
