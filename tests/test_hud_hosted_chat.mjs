@@ -1270,6 +1270,27 @@ test('grounded chat status distinguishes idle, queued, current or uncertain, unk
  assert.match(brief({...running,hosted_presence:null}),/^Workforce status unknown; worker contact unverified\./);
  assert.match(brief({...running,enabled:false,hosted_presence:null}),/^STOP active;/);
 });
+test('private workforce reads recover a transient response once without a model call or retrying authentication',async()=>{
+ const {readGroundedWorkspace}=await import('../dashboard/command-center/native-v8-9/chat-private-read-tools.mjs');
+ const data={source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,enabled:true,admission:{source:'read_only_private_D1',observed_at:NOW,queued_jobs:0,running_or_uncertain:0,pending_reviews:0,rolling_day_attempts:1,rolling_day_limit:24},hosted_presence:{source:'authenticated_private_hosted_policy',contact_fresh:true,last_contact_at:NOW-1000},items:[]};
+ const intent={kind:'workforce',employee:'Mike'};
+ for(const fail of [null,503,'network','timeout',401,403,'malformed']){
+  let calls=0;const result=await readGroundedWorkspace(intent,async(path,opts)=>{
+   calls++;assert.equal(path,'/api/hud/workforce/status');assert.equal(opts.method,'GET');assert.equal(opts.credentials,'same-origin');assert.equal(opts.cache,'no-store');assert(opts.signal);
+   if(calls===1){
+    if(typeof fail==='number')return Response.json({}, {status:fail});
+    if(fail==='network')throw new TypeError('transient network');
+    if(fail==='timeout')throw new DOMException('transient timeout','TimeoutError');
+    if(fail==='malformed')return new Response('not JSON',{status:200});
+   }
+   return Response.json(data);
+  },NOW);
+  const retry=fail===503||fail==='network'||fail==='timeout';
+  assert.equal(calls,retry?2:1, String(fail));
+  if(fail===401||fail===403||fail==='malformed'){assert.equal(result.unavailable,true);assert.match(result.text,/not guess or send it to a model/);}
+  else{assert(!result.unavailable);assert.match(result.brief,/No recent recorded assignment for Mike/);}
+ }
+});
 test('named employee status runs with no assignments and preserves the latest actual applied change beside a newer failure',async()=>{
  const {groundedWork}=await import('../dashboard/command-center/native-v8-9/chat-private-read-tools.mjs');
  const data={source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,enabled:true,admission:{source:'read_only_private_D1',observed_at:NOW,queued_jobs:0,running_or_uncertain:0,pending_reviews:0,rolling_day_attempts:1,rolling_day_limit:24},hosted_presence:{source:'authenticated_private_hosted_policy',contact_fresh:true,last_contact_at:NOW-1000},items:[]};
