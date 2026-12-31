@@ -30,7 +30,7 @@ recipe = Path(__file__).with_name("build_rovor_blender_scene.py")
 saved_argv = sys.argv[:]
 try:
     sys.argv = [str(recipe), "--", str(source_dir), "product_pedestal"]
-    runpy.run_path(str(recipe), run_name="__main__")
+    runpy.run_path(str(recipe), init_globals={"ROVOR_SKIP_STILL":True}, run_name="__main__")
 finally:
     sys.argv = saved_argv
 
