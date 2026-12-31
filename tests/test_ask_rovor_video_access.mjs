@@ -45,7 +45,7 @@ test('gallery exposes exact saved MP4 downloads and visible play/poster entrypoi
  const covers=f.all(gallery.root,n=>n.className.includes('rv-visual'));
  assert.equal(covers.length,2);assert.equal(covers[1].getAttribute('aria-label'),'Play '+portrait);
  const styles=f.all(gallery.root,n=>n.tagName==='STYLE').map(n=>n.textContent).join('');
- assert.match(styles,/\.rv-library-compact \.rv-video-actions \.rw-video-play\{display:none\}/);
+ assert.match(styles,/\.rv-library-compact \.rv-video-actions \.rw-video-play\{display:inline-flex\}/);
  assert.doesNotMatch(styles,/\.rv-library-compact \.rv-caption \.rw-button\{display:none\}/);
 });
 test('portrait player uses exact video, adapts to metadata, keeps native controls and cleans up on close',()=>{
@@ -66,4 +66,20 @@ test('unknown titles and malformed URLs never create a motion player',()=>{
   const link=f.doc.createElement('a');link.href=href;f.doc.body.append(link);bindMotionPreview(link,title);assert.equal(f.click(link).defaultPrevented,false);
  }
  assert.equal(f.doc.querySelector('dialog.rw-motion-dialog'),null);assert.deepEqual(f.assigned,[]);
+});
+
+test('actual saved ROVOR commercial identifies itself in the gallery and playback label',async()=>{
+ const f=fixture(),title='ROVOR Digital connected presence commercial';
+ const gallery=mountMotionGallery(f.doc,{load:async()=>({files:[{media:true,title,previewHref:media,at:30}]})});f.doc.body.append(gallery.root);await gallery.refresh();
+ const names=f.all(gallery.root,n=>n.tagName==='STRONG');
+ assert.equal(names.length,1);assert.equal(names[0].textContent,'ROVOR Digital commercial');
+ const play=f.all(gallery.root,n=>n.className.includes('rw-video-play')&&n.className.includes('rw-primary'))[0];
+ assert.match(play.getAttribute('aria-label'),/^Play ROVOR Digital commercial · /);
+ assert.equal(play.href,media);
+ const download=f.all(gallery.root,n=>n.className.includes('rv-download'))[0];
+ assert.equal(download.download,'rovor-digital-commercial.mp4');assert.equal(download.href,media);
+ assert.equal(f.click(play).defaultPrevented,true);
+ const dialog=f.doc.querySelector('dialog.rw-motion-dialog');
+ assert.equal(f.all(dialog,n=>n.tagName==='H2')[0].textContent,'ROVOR Digital commercial');
+ dialog.close();
 });
