@@ -1711,6 +1711,17 @@ test('saved video requests use the ready index and exact native playback links w
  await assert.rejects(()=>privateReadTools.groundedFiles({source:'private_d1_artifact_index',query:'motion clip',view:'all',observed_at:now,items:rows},intent,now),/files_snapshot_unavailable/);
 });
 
+test('ordinary beginning-duration video edits preserve the exact requested range and never confuse removal',async()=>{
+ const {localMediaIntent}=await import('../dashboard/command-center/native-v8-9/ask-context.mjs');
+ for(const q of ['Keep the first 5 seconds','Trim to 5 seconds','Please keep first 5s','Trim to the first 5 seconds, please.'])
+  assert.deepEqual(localMediaIntent(q,'video'),{kind:'video',action:'trim',start:0,end:5});
+ assert.deepEqual(localMediaIntent('Trim to 2.5 seconds','video'),{kind:'video',action:'trim',start:0,end:2.5});
+ assert.deepEqual(localMediaIntent('Trim from 2 to 5 seconds','video'),{kind:'video',action:'trim',start:2,end:5});
+ assert.deepEqual(localMediaIntent('Extract a frame at 0.5s','video'),{kind:'video',action:'frame',at:.5});
+ for(const q of ['Remove the first 5 seconds','Keep the first 5 seconds then add music','Trim to 5 seconds and replace the soundtrack','Do not trim to 5 seconds'])
+  assert.deepEqual(localMediaIntent(q,'video'),{kind:'video',action:'unsupported'});
+});
+
 test('explicit latest and revised studio video retrieval chooses the real newest saved revision, never an edit request',async()=>{
  const latest=groundedIntent('Play latest ROVOR logo video'),revised=groundedIntent('Show revised ROVOR studio motion ident');
  assert.deepEqual(latest,{kind:'files',query:'studio motion ident',videos:true,latest:true});
