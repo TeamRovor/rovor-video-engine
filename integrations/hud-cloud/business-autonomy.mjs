@@ -13,7 +13,7 @@ import {advanceWebsiteQuality,websiteQualityReviewIdsSql} from './website-copy-q
 // bounded lanes share the same existing queue, standing scope, STOP and budget.
 import {bootstrapMode} from './hosted-bootstrap.mjs';
 import {ensureRovorProjectFromVerifiedWork,ensureClientOperationsFromVerifiedWork,CLIENT_OPERATIONS_PROJECT,CLIENT_OPERATIONS_ERRORS} from './project-library.mjs';
-import {queueInitialBusinessProject,HOSTED_PRIORITY_DAILY,HOSTED_BACKGROUND_DAILY} from './approved-workforce.mjs';
+import {queueInitialBusinessProject,quarantineExpiredDiscoveryReport,HOSTED_PRIORITY_DAILY,HOSTED_BACKGROUND_DAILY} from './approved-workforce.mjs';
 import {advanceBusinessQuality} from './business-quality.mjs';
 import {queueBusinessResearchNext} from './business-research-next.mjs';
 import {queueNextBusinessProject} from './business-next.mjs';
@@ -29,6 +29,7 @@ export async function maintainBusinessLanes(env,now=Date.now(),clock=null){
   ['system_project',()=>ensureRovorProjectFromVerifiedWork(db,now)],
   ['client_operations',()=>ensureClientOperationsFromVerifiedWork(db,now)],
   // If priority lookup fails, completed work still gets reviewed before new ordinary work.
+  ['discovery_recovery',()=>quarantineExpiredDiscoveryReport(db,typeof clock==='function'?Math.max(now,clock()):now)],
   ['supervisor_review',()=>maintainSupervisorReviews(env,typeof clock==='function'?Math.max(now,clock()):now)],
   ['client_operations_next',()=>advanceClientOperations(env,now)],
   ['initial_business',()=>queueInitialBusinessProject(db,now)],

@@ -1538,7 +1538,13 @@ const STANDING_PRODUCT_RULES=Object.freeze([
  // The existing catch discards even prior validated rows on a refresh error.
  {id:'standing-product-project-list-transient-recovery-v1',path:'dashboard/command-center/native-v8-9/operator-workspace.mjs',
   find:"}catch{if(projectListController===ctl&&!destroyed){projectStatus.textContent='Private project library unavailable.';projectRows.replaceChildren();}}",
-  objective:'Keep previously verified project rows on refresh failure. Change only the loadProjects catch: retain rows with data-project-id and label them last known / refresh unavailable; otherwise keep the initial unavailable state and clear placeholders. Preserve controller/destroyed guards. Never show stale rows as current.'}
+  objective:'Keep previously verified project rows on refresh failure. Change only the loadProjects catch: retain rows with data-project-id and label them last known / refresh unavailable; otherwise keep the initial unavailable state and clear placeholders. Preserve controller/destroyed guards. Never show stale rows as current.'},
+ // Verified live: Find > native artwork > File selected the 2,366-byte
+ // text tool receipt rather than the 1,768-byte saved SVG. The ordinary
+ // Files index already exposes the exact verified native deliverable.
+ {id:'standing-product-native-file-search-v1',path:'dashboard/command-center/native-v8-9/operator-workspace.mjs',
+  find:"navigate('files');void openPreview({id:j.id,title:j.title,bytes:j.file_bytes,digest:j.file_sha,href:'/api/hud/workforce/artifact/'+j.id+'/'+j.file_sha},null);",
+  objective:"Fix Find File for native artwork, worksheets and pages. Only after navigate('files'), before generic openPreview, add if(j.id.startsWith('gc-native-python-'))return; so the exact saved file row is shown, not the model tool receipt. Preserve the ordinary text file direct preview and existing authentication."}
 ]);
 export function standingProductFinding(rule,source){
  if(typeof source!=='string'||source.split(rule.find).length!==2)return null;

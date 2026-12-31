@@ -2743,6 +2743,20 @@ test('standing discovery assigns Mike the exact destructive project-list refresh
  assert.equal(db.prepare("SELECT count(*) n FROM hud_direct_source_requests WHERE target='repository_source_v1'").get().n,1);
 });
 
+test('standing discovery assigns the actual native-file search mismatch once',async()=>{
+ const {maintainRepositoryStandingProduct}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
+ const path='dashboard/command-center/native-v8-9/operator-workspace.mjs',rule="navigate('files');void openPreview({id:j.id,title:j.title,bytes:j.file_bytes,digest:j.file_sha,href:'/api/hud/workforce/artifact/'+j.id+'/'+j.file_sha},null);";
+ const response=source=>{const u=upstream(s,calls,{source,sourcePath:path});return (url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):u(url,init);};
+ assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,response('// fixed\n'+rule.replace("navigate('files');","navigate('files');if(j.id.startsWith('gc-native-python-'))return;")+'\n')),null);
+ assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,response('// ambiguous\n'+rule+'\n'+rule+'\n')),null);
+ const created=await maintainRepositoryStandingProduct(s.env,NOW,response('// current public source\n'+rule+'\n'));assert.equal(created.status,202,JSON.stringify(created.body));assert.equal(created.body.employee,'Mike');
+ const job=db.prepare('SELECT state,employee,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(created.body.job_id);assert.equal(job.state,'queued');assert.match(job.prompt,/native artwork, worksheets and pages/);assert.match(job.prompt,/Preserve the ordinary text file direct preview/);
+ assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,response('// current public source\n'+rule+'\n')),null);
+ assert.equal(db.prepare("SELECT count(*) n FROM hud_direct_source_requests WHERE target='repository_source_v1'").get().n,1);
+});
 test('standing discovery assigns Gus the reproduced high-utilization dashboard rejection',async()=>{
  const {maintainRepositoryStandingProduct}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
@@ -2808,6 +2822,31 @@ test('expired automatic public source timeout is quarantined without replay or S
  assert.equal(await quarantineExpiredPublicSource(s.env.DB,NOW+41),false);assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_claims WHERE job_id=?').get(id).n,1);assert.equal(db.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').get().enabled,1);
 });
 
+test('expired prompt-only discovery report is closed from exact evidence and never replayed',async()=>{
+ const {quarantineExpiredDiscoveryReport,refillDiscovery,discoveryPrompt}=await import('../integrations/hud-cloud/approved-workforce.mjs');
+ const s=setup(),db=s.sqlite;enable(s);
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
+ const series=db.prepare('SELECT active,source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1').get();
+ const key='run-52883120264',id='gc-rec-'+digest('rovor-discovery-v2:'+key).slice(0,48),prompt=discoveryPrompt(key,95);
+ const ins=db.prepare("INSERT INTO hud_auto_discovery_inbox(id,discovery_key,day_id,created_at,content,priority,state) VALUES(?,?,?,?,?,?,'pending_review')");
+ ins.run('fixture-discovery',key,Math.floor(NOW/86400000),NOW-2,'verified public record',95);
+ assert.equal((await refillDiscovery(s.env.DB,series,NOW)).queued,true);
+ assert.equal(db.prepare('SELECT prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(id).prompt,prompt);
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='uncertain',started_at=?,finished_at=?,error_code='chat_upstream_unavailable' WHERE id=?").run(NOW+1,NOW+10,id);
+ db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(id,'a'.repeat(64),NOW+30,'gemini/model','gemini','model','fixture',NOW+2);
+ assert.equal(await quarantineExpiredDiscoveryReport(s.env.DB,NOW+20),false);
+ db.exec('UPDATE hud_cloud_workforce_control SET enabled=0');assert.equal(await quarantineExpiredDiscoveryReport(s.env.DB,NOW+40),false);enable(s);
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET prompt='different public job' WHERE id=?").run(id);assert.equal(await quarantineExpiredDiscoveryReport(s.env.DB,NOW+40),false);
+ db.prepare('UPDATE hud_cloud_workforce_jobs SET prompt=? WHERE id=?').run(prompt,id);
+ db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'gemini','gemini/model','model',4,5,?,?,0)").run(id,'b'.repeat(64),NOW+11,'receipt-blocks-closure');assert.equal(await quarantineExpiredDiscoveryReport(s.env.DB,NOW+40),false);db.prepare('DELETE FROM hud_hosted_workforce_usage WHERE job_id=?').run(id);
+ db.prepare("INSERT INTO hud_github_patch_jobs(job_id,output_sha256,base_commit,path,branch,authorized_at,expires_at,state) VALUES(?,?,?,?,?,?,?,'queued')").run(id,'c'.repeat(64),base,path,'rovor/fixture',NOW+11,NOW+1000);assert.equal(await quarantineExpiredDiscoveryReport(s.env.DB,NOW+40),false);db.prepare('DELETE FROM hud_github_patch_jobs WHERE job_id=?').run(id);
+ assert.equal(await quarantineExpiredDiscoveryReport(s.env.DB,NOW+40),true);
+ const row=db.prepare('SELECT state,error_code,output,actual_model FROM hud_cloud_workforce_jobs WHERE id=?').get(id);assert.deepEqual({...row},{state:'failed',error_code:'walter_closed_unknown_result',output:null,actual_model:null});
+ const audit=db.prepare('SELECT * FROM hud_hosted_uncertain_closures WHERE job_id=?').get(id);assert.equal(audit.original_state,'uncertain');assert.equal(audit.original_authorized_at,NOW+2);assert.equal(audit.original_finished_at,NOW+10);
+ assert.equal(await quarantineExpiredDiscoveryReport(s.env.DB,NOW+41),false);
+ assert.equal((await refillDiscovery(s.env.DB,series,NOW+41)).queued,false,'failed report retains identity, not replayed');
+ assert.equal(db.prepare('SELECT count(*) n FROM hud_hosted_workforce_claims WHERE job_id=?').get(id).n,1);
+});
 test('an expired repository improvement with unknown provider response is blocked instead of requesting the same source again',async()=>{
  const {quarantineExpiredPublicSource}=await import('../integrations/hud-cloud/supervisor.mjs');
  const {queueDirectHudRepair,reconcileDirectSourceAttempts}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
