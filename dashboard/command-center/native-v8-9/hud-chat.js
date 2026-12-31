@@ -1708,7 +1708,7 @@
           if(direct)form.requestSubmit();else input.focus({preventScroll:true});
         };
         log.append(window.ROVOR_OPERATOR_WORKSPACE.conversationStart(launch,shortcuts,
-          sessions.filter(s=>s.id!==currentId&&s.history.length).slice(0,2).map(s=>({title:s.title,open:()=>{
+          sessions.filter(s=>s.id!==currentId&&s.history.length).slice(0,2).map(s=>{const h=s.history;let t=s.title;if(t&&h[0]?.content?.startsWith('Fix repository file ')&&t.includes(': ')){const c=h[0].content.split(': ')[1]||'';t=(c.match(/^.{1,55}/)||[''])[0]}return{title:t,open:()=>{
             const i=sessions.findIndex(x=>x.id===s.id);if(i>=0)sessionsList.children[i]?.click();
           }}))));
         return;
