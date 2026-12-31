@@ -1,4 +1,4 @@
-import {validTerminalProfile,profileSql,publicProfile} from './blender-profiles.mjs';
+import {validTerminalProfile,profileSql,publicProfile,CHARACTER_PROFILE} from './blender-profiles.mjs';
 import {HOSTED_PRIORITY_DAILY} from './attempt-budget.mjs';
 // Explicit existing-key employee tool work; one actual Groq call, followed by
 // the same bounded public terminal lane. Artifact receipt is separate from the
@@ -62,7 +62,8 @@ export async function queueNativeTerminal(env,body,now=Date.now(),send=fetch){
     AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<${HOSTED_PRIORITY_DAILY}`)
    .bind(job,job,body.employee,nativeTerminalPrompt(operation),now,now,now-120000,now,now,operation,profile,now-DAY,now-DAY,operation,profile,now-DAY,now-DAY,now-DAY,now-DAY,now-DAY),
    db.prepare(`INSERT INTO hud_native_terminal_requests_v2(id,job_id,operation,employee,created_at,series_approved_at,expires_at)
-    SELECT ?,?,?,?,?,z.approved_at,MIN(z.expires_at,?) FROM hud_cloud_workforce_series z WHERE z.id=1 AND changes()=1 AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j WHERE j.id=? AND j.state='queued')`).bind(id,job,operation,body.employee,now,now+DAY,job),...(publicProfile(profile)?[db.prepare(`INSERT INTO hud_blender_scene_profiles(id,profile)
+    SELECT ?,?,?,?,?,z.approved_at,MIN(z.expires_at,?) FROM hud_cloud_workforce_series z WHERE z.id=1 AND changes()=1 AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j WHERE j.id=? AND j.state='queued')`).bind(id,job,operation,body.employee,now,now+DAY,job),...(publicProfile(profile)?[profile===CHARACTER_PROFILE?db.prepare(`INSERT INTO hud_blender_character_profiles(id)
+    SELECT ? WHERE changes()=1 AND EXISTS(SELECT 1 FROM hud_native_terminal_requests_v2 WHERE id=?)`).bind(id,id):db.prepare(`INSERT INTO hud_blender_scene_profiles(id,profile)
     SELECT ?,? WHERE changes()=1 AND EXISTS(SELECT 1 FROM hud_native_terminal_requests_v2 WHERE id=?)`).bind(id,profile,id)]:[])]);
   if(x.some(v=>v.meta?.changes!==1))return fail(409,'terminal_employee_unavailable_or_cap');
   return ret(202,{source:'github_employee_terminal',task_id:id,operation,employee:body.employee,job_id:job,...(publicProfile(profile)?{profile}:{}),state:'submitted',inference_used:false,external_publication:false});
