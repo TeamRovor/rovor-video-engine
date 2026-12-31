@@ -2735,6 +2735,19 @@ test('standing product discovery advances to the next real mobile attachment def
  assert.equal(db.prepare("SELECT count(*) n FROM hud_direct_source_requests WHERE target='repository_source_v1'").get().n,1);
 });
 
+test('standing discovery assigns only the exact residual freshness defect after a real merged change',async()=>{
+ const {maintainRepositoryStandingProduct}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
+ const path='dashboard/command-center/native-v8-9/operator-workspace.mjs',rule="reviewBadge.textContent=!ledger||ledgerAuthLost?'Workforce status unknown':ledger.enabled===false?'STOP active':ledger.running>0?'Workforce working':ledger.queued>0?'Workforce queued':'Workforce idle';";
+ const response=source=>{const u=upstream(s,calls,{source,sourcePath:path});return (url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):u(url,init);};
+ assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,response('// fixed\n'+rule.replace('ledgerAuthLost','ledgerAuthLost||ledger.contact!==\\'fresh\\'')+'\n')),null);
+ const created=await maintainRepositoryStandingProduct(s.env,NOW,response('// actual merged source\n'+rule+'\n'));assert.equal(created.status,202,JSON.stringify(created.body));assert.equal(created.body.employee,'Mike');
+ const job=db.prepare('SELECT state,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(created.body.job_id);assert.equal(job.state,'queued');assert.match(job.prompt,/Make workforce status freshness truthful/);assert.match(job.prompt,/ledger.contact!=='fresh'/);
+ assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,response('// actual merged source\n'+rule+'\n')),null);
+});
+
 test('workforce freshness contract rejects the accepted-but-stale badge and neighboring edits before independent review',async()=>{
  const {workforceFreshnessContractInvalid}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  const path='dashboard/command-center/native-v8-9/operator-workspace.mjs',before="reviewBadge.textContent=!ledger||ledgerAuthLost?'Workforce status unknown':ledger.enabled===false?'STOP active':ledger.running>0?'Workforce working':ledger.queued>0?'Workforce queued':'Workforce idle';",after="reviewBadge.textContent=ledger?.enabled===false?'STOP active':!ledger||ledgerAuthLost||ledger.contact!=='fresh'?'Workforce status unknown':ledger.running>0?'Workforce working':ledger.queued>0?'Workforce queued':'Workforce idle';",source_excerpt='reviewBadge.hidden=false;'+before+'latestLedger=ledger;paintControls();',p={objective:'Make workforce status freshness truthful',source_excerpt};
