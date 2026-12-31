@@ -150,9 +150,9 @@ export async function observePrivateHud({token,send=fetch,clock=Date.now,expecte
    const ray=reply?.headers?.get('cf-ray');
    throw new PrivateReadFailure(code,route,status,typeof ray==='string'&&/^[a-f0-9]{16}-[A-Z]{3}$/.test(ray)?ray:null);
   };
-  let denied;try{denied=await get(path,false);}catch{return reject('anonymous_transport_unavailable');}
+  let denied;for(let attempt=0;attempt<3;attempt++){try{denied=await get(path,false);break;}catch{if(attempt===2)return reject('anonymous_transport_unavailable');await pause(250*(attempt+1));}}
   if(denied.status!==401)return reject('anonymous_access_not_denied',denied);await denied.body?.cancel().catch(()=>{});
-  let reply;try{reply=await get(path,true);}catch{return reject('private_transport_unavailable');}
+  let reply;for(let attempt=0;attempt<3;attempt++){try{reply=await get(path,true);break;}catch{if(attempt===2)return reject('private_transport_unavailable');await pause(250*(attempt+1));}}
   if(reply.status!==200){await reply.body?.cancel().catch(()=>{});return reject('private_read_unavailable',reply);}
   let raw;try{raw=await reply.text();}catch{return reject('private_read_unavailable',reply);}
   if(raw.length>limit)return reject('private_read_too_large',reply);
