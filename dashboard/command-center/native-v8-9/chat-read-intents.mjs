@@ -86,6 +86,8 @@ export function groundedIntent(text,previous=null){
   }
   // A narrow refresh-timing question is an authenticated GET, never a refresh command.
   if(/^(?:when (?:was|were|did|will|is|are) (?:my |our |the )?(?:(?:hosted|provider|omniroute|vps) )?(?:usage|allowances?|quotas?)(?: (?:last|next))? (?:refresh(?:ed)?|update(?:d)?|read)(?: again)?|when (?:is|was) (?:the )?(?:last|next) (?:(?:hosted|provider|omniroute|vps) )?(?:usage|allowance|quota) refresh)$/.test(q))return {kind:'capacity',refreshStatus:true};
+  // These immediate follow-ups ask for actual work, not new inference.
+  if(/^(?:revisions? for what|what revisions?(?: (?:are|is) (?:walter|the workforce|they|you) (?:handling|doing|working on))?|what (?:is|are) (?:walter|the workforce|the workers|the employees) (?:revising|correcting))$/.test(q))return {kind:'workforce',revisionStatus:true};
   const idle=q.match(/^why (is|are|has|have|isn['’]t|aren['’]t|hasn['’]t|haven['’]t) (?:my |our |the )?(workforce|workers|employees|walter|mike|jane|jesse|gale|gus|saul|hank|nobody|they) (idle|stopped(?: working)?|not working|not running|not doing (?:anything|work)|not assigning (?:itself )?(?:tasks|work)|doing nothing|working|running|doing anything|done anything)(?: (?:right )?now)?$/);
   if(idle&&(idle[2]!=='they'||['overview','workforce'].includes(previous))&&
      (/n['’]t$/.test(idle[1])||idle[2]==='nobody'||/^(?:idle|stopped|not|doing nothing)/.test(idle[3]))){
