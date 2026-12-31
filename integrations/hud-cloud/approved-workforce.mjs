@@ -810,7 +810,12 @@ export async function status(db,now=Date.now(),hosted=false,focusEnv={}){
     ap.commit_sha AS applied_commit,ap.observed_at AS applied_at,
     sp.commit_sha AS superseded_commit,sp.observed_at AS superseded_at,sp.reason AS superseded_reason,
     fr.reason AS functional_rejection,fr.observed_at AS functional_rejected_at,fr.corrective_job_id AS functional_corrective_job_id,
-    ns.reason AS native_source_resolution,ns.observed_at AS native_source_resolved_at,
+    -- The legacy native_source_resolution display contract represents an exact
+    -- source attempt that was not applied. Direct attempts have the same outcome
+    -- but a distinct immutable receipt table and two prefixed reason names.
+    COALESCE(ns.reason,CASE ds.reason WHEN 'source_proposal_invalid' THEN 'proposal_invalid'
+      WHEN 'source_review_preflight_failed' THEN 'review_preflight_failed' ELSE ds.reason END) AS native_source_resolution,
+    COALESCE(ns.observed_at,ds.observed_at) AS native_source_resolved_at,
     pw.state AS patch_state,pw.authorized_at AS patch_authorized_at,pw.pr_number AS patch_pr_number,pw.error_code AS patch_error,
     nc.state AS continuation_state,nc.observed_at AS continuation_at,nc.current_blob AS continuation_blob,
     r.closed_at AS unknown_closed_at,r.original_state AS unknown_original_state,r.original_error_code AS unknown_original_error,
@@ -835,6 +840,8 @@ export async function status(db,now=Date.now(),hosted=false,focusEnv={}){
     LEFT JOIN hud_github_all_superseded_sources sp ON sp.job_id=j.id AND sp.output_sha256=j.output_sha256
     LEFT JOIN hud_functional_repair_rejections fr ON fr.job_id=j.id AND fr.output_sha256=j.output_sha256
     LEFT JOIN hud_native_source_attempt_outcomes ns ON ns.job_id=j.id AND ns.output_sha256=j.output_sha256
+    LEFT JOIN hud_direct_source_attempt_outcomes ds ON ds.job_id=j.id AND ds.output_sha256=j.output_sha256
+      AND ds.reason IN ('source_proposal_invalid','source_review_preflight_failed','review_attempt_failed','independent_review_escalated')
     LEFT JOIN hud_github_patch_jobs pw ON pw.job_id=j.id AND pw.output_sha256=j.output_sha256
     LEFT JOIN hud_native_source_continuation_checks nc ON nc.job_id=j.id AND nc.output_sha256=j.output_sha256
     LEFT JOIN hud_hosted_workforce_claims c ON c.job_id=j.id
@@ -844,7 +851,7 @@ export async function status(db,now=Date.now(),hosted=false,focusEnv={}){
     WHERE (j.id NOT LIKE 'wr-%' OR j.state IN ('running','uncertain') OR r.job_id IS NOT NULL)
       AND (${catalogFocusAdmissionSql(focusEnv,'j.id')} OR j.state IN ('queued','running','uncertain')) ORDER BY CASE
       WHEN j.state IN ('queued','running','uncertain') THEN 0
-      WHEN j.state='needs_review' AND j.human_review='not_recorded' AND ap.job_id IS NULL AND sp.job_id IS NULL AND fr.job_id IS NULL AND ns.job_id IS NULL
+      WHEN j.state='needs_review' AND j.human_review='not_recorded' AND ap.job_id IS NULL AND sp.job_id IS NULL AND fr.job_id IS NULL AND ns.job_id IS NULL AND ds.job_id IS NULL
        AND (w.id IS NULL OR w.state NOT IN ('queued','running'))
        AND (w.error_code IS NULL OR w.error_code<>'walter_accepted') THEN 1 ELSE 2 END,
       j.created_at DESC LIMIT 50`).bind(now).all();
@@ -900,7 +907,12 @@ export async function draft(db,id){
     ap.commit_sha AS applied_commit,ap.observed_at AS applied_at,
     sp.commit_sha AS superseded_commit,sp.observed_at AS superseded_at,sp.reason AS superseded_reason,
     fr.reason AS functional_rejection,fr.observed_at AS functional_rejected_at,fr.corrective_job_id AS functional_corrective_job_id,
-    ns.reason AS native_source_resolution,ns.observed_at AS native_source_resolved_at,
+    -- The legacy native_source_resolution display contract represents an exact
+    -- source attempt that was not applied. Direct attempts have the same outcome
+    -- but a distinct immutable receipt table and two prefixed reason names.
+    COALESCE(ns.reason,CASE ds.reason WHEN 'source_proposal_invalid' THEN 'proposal_invalid'
+      WHEN 'source_review_preflight_failed' THEN 'review_preflight_failed' ELSE ds.reason END) AS native_source_resolution,
+    COALESCE(ns.observed_at,ds.observed_at) AS native_source_resolved_at,
     pw.state AS patch_state,pw.authorized_at AS patch_authorized_at,pw.pr_number AS patch_pr_number,pw.error_code AS patch_error,
     nc.state AS continuation_state,nc.observed_at AS continuation_at,nc.current_blob AS continuation_blob,
     r.closed_at AS unknown_closed_at,r.original_state AS unknown_original_state,r.original_error_code AS unknown_original_error,
@@ -911,6 +923,8 @@ export async function draft(db,id){
     LEFT JOIN hud_github_all_superseded_sources sp ON sp.job_id=j.id AND sp.output_sha256=j.output_sha256
     LEFT JOIN hud_functional_repair_rejections fr ON fr.job_id=j.id AND fr.output_sha256=j.output_sha256
     LEFT JOIN hud_native_source_attempt_outcomes ns ON ns.job_id=j.id AND ns.output_sha256=j.output_sha256
+    LEFT JOIN hud_direct_source_attempt_outcomes ds ON ds.job_id=j.id AND ds.output_sha256=j.output_sha256
+      AND ds.reason IN ('source_proposal_invalid','source_review_preflight_failed','review_attempt_failed','independent_review_escalated')
     LEFT JOIN hud_github_patch_jobs pw ON pw.job_id=j.id AND pw.output_sha256=j.output_sha256
     LEFT JOIN hud_native_source_continuation_checks nc ON nc.job_id=j.id AND nc.output_sha256=j.output_sha256
     LEFT JOIN hud_hosted_uncertain_closures r ON r.job_id=j.id

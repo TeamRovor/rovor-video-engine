@@ -5,7 +5,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {queueGithubPatch,githubPatchTick,githubPatchStatus,parsePatch,replaceExact,previewGithubPatchSource,queueGithubPatchTask,queueOwnerPassedHostedPatch,maintainMobileDraft,maintainNativeDraft,maintainFunctionalDraft,maintainFunctionalIndependentApplied,functionalPatchProjection,nativeWriterBudget,observeQueuedNativeContinuation,nativeStandingCandidate,nativeVisualReleaseChange,releaseNativeHudDraft,previewHudChatEdit,queueHudChatEdit,hudChatEditOptions,hudChatEditStatus,hudChatEditHistory,safeChatCssChange,prepareWalterReview,maintainHudChatReview,maintainStandingHeaderApplied,maintainStandingDrawerApplied,maintainStandingFootnoteApplied} from '../integrations/hud-cloud/github-patch-gateway.mjs';
 import {handle} from '../integrations/hud-cloud/worker.mjs';
-import {tick,review,control,status as workforceStatus} from '../integrations/hud-cloud/approved-workforce.mjs';
+import {tick,review,control,draft as workforceDraft,status as workforceStatus} from '../integrations/hud-cloud/approved-workforce.mjs';
 const NOW=Date.now(),R='r'.repeat(40),W='w'.repeat(40);
 const base='a'.repeat(40),tree='b'.repeat(40),blob='c'.repeat(40),newTree='d'.repeat(40),commit='e'.repeat(40);
 const ahead='f'.repeat(40),aheadTree='1'.repeat(40),changedBlob='2'.repeat(40),movedAgain='3'.repeat(40);
@@ -1574,6 +1574,15 @@ test('a malformed positive-receipt employee edit and an escalated correction can
  assert.equal(retry.status,202,JSON.stringify(retry.body));assert.notEqual(retry.body.job_id,id);
  assert.equal(db.prepare('SELECT reason FROM hud_direct_source_attempt_outcomes WHERE job_id=?').get(id).reason,'source_proposal_invalid');
  assert.equal(db.prepare('SELECT output FROM hud_cloud_workforce_jobs WHERE id=?').get(id).output,invalid);
+ const firstLedger=(await workforceStatus(s.env.DB,NOW+1,true)).body.items;
+ const rejected=firstLedger.find(x=>x.id===id);
+ assert.equal(rejected.native_source_resolution,'proposal_invalid');
+ assert.equal(rejected.native_source_resolved_at,NOW+1);
+ assert.equal(rejected.human_review,'not_recorded');
+ assert.equal(rejected.applied_commit,null);
+ assert.equal((await workforceDraft(s.env.DB,id)).body.native_source_resolution,'proposal_invalid');
+ assert.equal(firstLedger.find(x=>x.id===retry.body.job_id).native_source_resolution,undefined);
+ assert.equal((await workforceDraft(s.env.DB,retry.body.job_id)).body.native_source_resolution,undefined);
  const rid=retry.body.job_id,before='const vv=window.visualViewport;',after='const vv=window.visualViewport || window;';
  const output=JSON.stringify({...proposal,change:{path:codePath,blob_sha:blob,before,after}}),ohash=digest(output);
  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=? WHERE id=?").run(output,ohash,rid);
@@ -1586,6 +1595,10 @@ test('a malformed positive-receipt employee edit and an escalated correction can
  const status=await directHudRequestStatus(s.env,first.body.request_id,session);assert.equal(status.body.state,'blocked');assert.equal(status.body.error_code,'independent_review_escalated');
  assert.equal(db.prepare('SELECT reason FROM hud_direct_source_attempt_outcomes WHERE job_id=?').get(rid).reason,'independent_review_escalated');
  assert.equal(db.prepare('SELECT human_review FROM hud_cloud_workforce_jobs WHERE id=?').get(rid).human_review,'not_recorded');
+ const correctedLedger=(await workforceStatus(s.env.DB,NOW+2,true)).body.items.find(x=>x.id===rid);
+ assert.equal(correctedLedger.native_source_resolution,'independent_review_escalated');
+ assert.equal(correctedLedger.native_source_resolved_at,NOW+2);
+ assert.equal(correctedLedger.applied_commit,null);
  assert.equal((await queueGithubPatch(s.env,{job_id:rid,output_sha256:ohash},NOW+3)).body.error,'reviewed_patch_required');
  const next=await queueDirectHudRepair(s.env,{...req,text:'Improve the keyboard input focus.'},session,NOW+4,send);assert.equal(next.status,202);assert.equal(next.body.state,'queued');
 });
@@ -3171,6 +3184,22 @@ test('retired internal raw-network read instructions settle waiting without any 
 });
 
 
+test('standing product discovery assigns Mike the real gap between latest assignment and applied change',async()=>{
+ const {maintainRepositoryStandingProduct}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
+ const path='dashboard/command-center/native-v8-9/chat-private-read-tools.mjs';
+ const full=readFileSync(new URL('../'+path,import.meta.url),'utf8');
+ const lines=full.split('\n'),index=lines.findIndex(l=>l.includes("brief=[diagnosis||(!picked?'No recent recorded assignment for '"));
+ assert(index>0);const source=lines.slice(index-5,index+5).join('\n');
+ const upstream0=upstream(s,calls,{source,sourcePath:path});
+ const send=(url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):upstream0(url,init);
+ const job=await maintainRepositoryStandingProduct(s.env,NOW,send);assert.equal(job.status,202,JSON.stringify(job.body));
+ const row=db.prepare('SELECT employee,state,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(job.body.job_id);
+ assert.equal(row.employee,'Mike');assert.equal(row.state,'queued');assert.match(row.prompt,/show latest change on main/);
+ assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,send),null);
+});
 test('standing product discovery queues the actual service catalog inline digest mismatch exactly once',async()=>{
  const {maintainRepositoryStandingProduct,prepareWalterReview}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';

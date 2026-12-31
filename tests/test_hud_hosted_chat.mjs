@@ -1258,6 +1258,18 @@ test('mixed prose and unticketed model action is not a successful action',async(
  assert.equal(internalActionKind(raw),'continue_work');assert.equal(parseHostedAction(raw,'a'.repeat(24)),null);
 });
 
+test('grounded chat status distinguishes idle, queued, current or uncertain, unknown, and STOP without a model call',async()=>{
+ const {groundedWork}=await import('../dashboard/command-center/native-v8-9/chat-private-read-tools.mjs');
+ const data={source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,enabled:true,admission:{source:'read_only_private_D1',observed_at:NOW,queued_jobs:0,running_or_uncertain:0,pending_reviews:0,rolling_day_attempts:1,rolling_day_limit:24},hosted_presence:{source:'authenticated_private_hosted_policy',contact_fresh:true,last_contact_at:NOW-1000},items:[]};
+ const brief=d=>groundedWork(d,{kind:'workforce'},NOW,true).brief;
+ const queued={...data,admission:{...data.admission,queued_jobs:1}};
+ const running={...queued,admission:{...queued.admission,running_or_uncertain:1}};
+ assert.match(brief(data),/^Workforce idle; worker connected\. 0 queued, 0 running or uncertain\./);
+ assert.match(brief(queued),/^Workforce queued; worker connected\. 1 queued, 0 running or uncertain\./);
+ assert.match(brief(running),/^Workforce active or unconfirmed; worker connected\. 1 queued, 1 running or uncertain\./);
+ assert.match(brief({...running,hosted_presence:null}),/^Workforce status unknown; worker contact unverified\./);
+ assert.match(brief({...running,enabled:false,hosted_presence:null}),/^STOP active;/);
+});
 test('private status follow-up keeps the exact previously displayed assignment and actual event date with no provider call',async()=>{
  const {privateFollowupIntent,referentialFollowup,projectContextAnchor}=await import('../dashboard/command-center/native-v8-9/ask-context.mjs');
  const {groundedWork,readGroundedWorkspace}=await import('../dashboard/command-center/native-v8-9/chat-private-read-tools.mjs');
