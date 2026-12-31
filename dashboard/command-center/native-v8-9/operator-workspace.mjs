@@ -1369,7 +1369,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
     const name=make(doc,'span','rw-project-name');name.append(make(doc,'strong','',p.title),make(doc,'small','',projectListLabel(d,p)));
     b.append(name,make(doc,'span','rw-project-stage',PROJECT_STAGES[p.stage]),make(doc,'span','rw-project-chevron','›'));return b;
    }):[make(doc,'p','rw-muted','No projects yet. Create one to begin.')]));markProjectSelection(projectRows,projectCurrent?.id);
-  }catch{if(projectListController===ctl&&!destroyed){projectStatus.textContent='Private project library unavailable.';projectRows.replaceChildren();}}
+  }catch{if(projectListController===ctl&&!destroyed){if(projectRows.querySelector?.('[data-project-id]')){projectStatus.textContent='Private project library refresh unavailable; showing last known projects.';}else{projectStatus.textContent='Private project library unavailable.';projectRows.replaceChildren();}}}
   finally{win.clearTimeout(timer);}
  }
  projectForm.addEventListener('submit',async event=>{
