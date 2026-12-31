@@ -23,6 +23,18 @@ test('exact public source packet asks only supported Groq models for a closed pi
  const d={...doc(),choices:[{finish_reason:'stop',message:{content:JSON.stringify({version:1,base_commit:p.base_commit,title:'Guard missing stream',summary:'Keep decoder errors',change:{path,blob_sha:p.blob_sha,before:source,after:source}})}}]};
  const sent=await wire(job,d);assert.equal(sent.state,'employee_complete');assert.equal(sent.requests.length,1);assert.equal(sent.requests[0].response_format.json_schema.strict,true);assert.deepEqual(JSON.parse(sent.results[0].output).change.path,path);
 });
+test('exact INTELLECT-4 public source author reserves bounded answer room after real reasoning-only failures',async()=>{
+ const path='tools/video_version_delta_qa.py',p={path,base_commit:'a'.repeat(40),blob_sha:'b'.repeat(40),snippet_sha256:sha(source),source_excerpt:source,objective:'Fix repository file '+path+':82: Correct an observable failure.',repository_source_v1:true,author:'Mike'};
+ const job={...continuation(p),employee:'Mike'},intellect={provider:'openrouter',route:'openrouter/prime-intellect/intellect-4:free',actual_model:'prime-intellect/intellect-4:free',connection_id:'exact-free'};
+ const result=await employeeNativeRequest(job,intellect);
+ assert.equal(result.mode,null);assert.equal(result.request.max_tokens,4096);assert.deepEqual(result.request.reasoning,{effort:'low'});assert.equal(result.request.response_format,undefined);
+ assert.equal(result.request.model,intellect.route);assert.equal(result.request.stream,false);assert.equal(result.request.tools,undefined);
+ assert.equal(result.request.messages[1].content,job.prompt);
+ for(const [j,r] of [[job,{...intellect,provider:'kilo',route:'kilo/'+intellect.actual_model}],[job,{...intellect,actual_model:'other'}],[job,{...intellect,route:'openrouter/prime-intellect/intellect-4'}],[{...job,id:'gc-normal-job'},intellect],[{...job,employee:'Walter'},intellect],[{...job,prompt:continuation({...p,snippet_sha256:'0'.repeat(64)}).prompt},intellect]]){
+  const checked=await employeeNativeRequest(j,r);
+  assert.equal(checked.request.reasoning,undefined);assert.equal(checked.request.max_tokens,2048);
+ }
+});
 test('every admitted text transport gets the same pinned compact author contract without speculative options',async()=>{
  const path='tools/video_version_delta_qa.py',p={path,base_commit:'a'.repeat(40),blob_sha:'b'.repeat(40),snippet_sha256:sha(source),source_excerpt:source,objective:'Fix repository file '+path+':82: Correct an observable failure.',repository_source_v1:true,author:'Hank'};
  const job={...continuation(p),employee:'Hank'};

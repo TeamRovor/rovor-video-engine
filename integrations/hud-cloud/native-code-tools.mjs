@@ -215,6 +215,14 @@ export async function employeeNativeRequest(job,route){
    // https://console.groq.com/docs/structured-outputs
    if(route.provider==='groq'&&['openai/gpt-oss-20b','openai/gpt-oss-120b'].includes(route.actual_model)&&route.route==='groq/'+route.actual_model)
     patchRequest.response_format=patchResponseFormat(contract);
+   // Two real public source corrections on exact INTELLECT-4 Free used all
+   // 2048 completion tokens for reasoning (finish length, empty answer).
+   // Its documented low reasoning effort and a bounded 4096 total ceiling
+   // reserve final-answer room, without expanding scope, route or price.
+   // https://openrouter.ai/prime-intellect/intellect-4:free
+   if(contract.version===1&&p.repository_source_v1===true&&route.provider==='openrouter'&&route.actual_model==='prime-intellect/intellect-4:free'&&route.route==='openrouter/'+route.actual_model){
+    patchRequest.reasoning={effort:'low'};patchRequest.max_tokens=4096;
+   }
    return {mode:null,request:patchRequest};
   }
   return {mode:null,request};
