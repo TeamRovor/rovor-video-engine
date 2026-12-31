@@ -2735,6 +2735,21 @@ test('standing product discovery advances to the next real mobile attachment def
  assert.equal(db.prepare("SELECT count(*) n FROM hud_direct_source_requests WHERE target='repository_source_v1'").get().n,1);
 });
 
+test('standing discovery assigns the actual commercial video label defect once',async()=>{
+ const {maintainRepositoryStandingProduct}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
+ const path='dashboard/command-center/native-v8-9/project-terminal-files.mjs',rule="f.media?(f.title==='Revised ROVOR studio motion ident'?'Revised ROVOR studio motion ident':";
+ const response=source=>{const u=upstream(s,calls,{source,sourcePath:path});return (url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):u(url,init);};
+ assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,response('// fixed\n'+rule.replace('f.media?(','f.media?(commercial?commercial:')+'\n')),null);
+ assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,response(rule+'\n'+rule+'\n')),null);
+ const created=await maintainRepositoryStandingProduct(s.env,NOW,response('// actual public video caption\n'+rule+'\n'));assert.equal(created.status,202,JSON.stringify(created.body));
+ const job=db.prepare('SELECT state,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(created.body.job_id);assert.equal(job.state,'queued');assert.match(job.prompt,/actual ROVOR commercial as Product animation/);assert.match(job.prompt,/Preserve existing video titles, playback and download/);
+ assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,response('// actual public video caption\n'+rule+'\n')),null);
+ assert.equal(db.prepare("SELECT count(*) n FROM hud_direct_source_requests WHERE target='repository_source_v1'").get().n,1);
+});
+
 test('standing discovery assigns the real misleading workforce badge once, not invented activity',async()=>{
  const {maintainRepositoryStandingProduct}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
