@@ -242,6 +242,8 @@ async function previousPrivateReply(previous,get,now){
     let brief;
     if(intent.employee){
       brief=[diagnosis||(!picked?'No recent recorded assignment for '+intent.employee+' in this ledger.':(active?'Current recorded assignment: ':'Latest recorded assignment: ')+rowSummary(picked,true)),diagnosis&&picked?rowSummary(picked,true):null,(!online||!data.enabled)?header:null].filter(Boolean);
+      const latestApplied=ordered.filter(r=>/^[a-f0-9]{40}$/.test(r.applied_commit||'')&&groundedTime(r.applied_at,now)).sort((a,b)=>b.applied_at-a.applied_at)[0];
+      if(latestApplied&&latestApplied!==picked)brief.push('Latest change on main: '+rowSummary(latestApplied,true));
     }else brief=[intent.kind==='overview'?overviewHeader:header,diagnosis|| (waiting.length?waiting.join(' and ')+' waiting for pickup.':picked?(active?'Current: ':'Latest recorded: ')+rowSummary(picked,true):null)].filter(Boolean);
     const result=ordered.filter(r=>r.state==='needs_review'&&eligible(r)&&!/^investigate verified github discovery run-/i.test(r.title)&&r.error_code!=='native_tool_call_recorded'&&/^[a-z0-9][a-z0-9-]{0,149}$/.test(r.id||'')&&/^[a-f0-9]{64}$/.test(r.output_sha256||'')).sort((a,b)=>Number(accepted(b))-Number(accepted(a))||(Number(b.finished_at)||0)-(Number(a.finished_at)||0))[0];
     const reference=workReference(picked&&brief.some(line=>line.includes(rowSummary(picked,true)))?picked:null,a.observed_at);

@@ -1270,6 +1270,20 @@ test('grounded chat status distinguishes idle, queued, current or uncertain, unk
  assert.match(brief({...running,hosted_presence:null}),/^Workforce status unknown; worker contact unverified\./);
  assert.match(brief({...running,enabled:false,hosted_presence:null}),/^STOP active;/);
 });
+test('named employee status runs with no assignments and preserves the latest actual applied change beside a newer failure',async()=>{
+ const {groundedWork}=await import('../dashboard/command-center/native-v8-9/chat-private-read-tools.mjs');
+ const data={source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,enabled:true,admission:{source:'read_only_private_D1',observed_at:NOW,queued_jobs:0,running_or_uncertain:0,pending_reviews:0,rolling_day_attempts:1,rolling_day_limit:24},hosted_presence:{source:'authenticated_private_hosted_policy',contact_fresh:true,last_contact_at:NOW-1000},items:[]};
+ const brief=items=>groundedWork({...data,items},{kind:'workforce',employee:'Mike'},NOW,true).brief;
+ assert.match(brief([]),/No recent recorded assignment for Mike/);
+ const failure={id:'gc-failed',employee:'Mike',title:'Improve status',state:'failed',created_at:NOW-100,finished_at:NOW-10};
+ const applied={id:'gc-applied',employee:'Mike',title:'Make status read-only',state:'needs_review',created_at:NOW-10000,finished_at:NOW-8000,applied_commit:'d'.repeat(40),applied_at:NOW-5000};
+ const old={...applied,id:'gc-old',title:'Fix old header',applied_at:NOW-9000};
+ const result=brief([failure,old,applied]);assert.match(result,/Latest recorded assignment: Mike: Improve status — Failed/);
+ assert.match(result,/Latest change on main: Mike: Make status read-only — Applied on main/);
+ assert.doesNotMatch(result,/Fix old header|deployed/);
+ assert.doesNotMatch(brief([applied]),/Latest change on main:/);
+ assert.doesNotMatch(brief([failure,{...applied,applied_commit:'invalid'}]),/Latest change on main:/);
+});
 test('private status follow-up keeps the exact previously displayed assignment and actual event date with no provider call',async()=>{
  const {privateFollowupIntent,referentialFollowup,projectContextAnchor}=await import('../dashboard/command-center/native-v8-9/ask-context.mjs');
  const {groundedWork,readGroundedWorkspace}=await import('../dashboard/command-center/native-v8-9/chat-private-read-tools.mjs');
