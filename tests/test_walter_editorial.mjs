@@ -73,3 +73,23 @@ test('the existing exhausted seven-day production backlog opens 23 new distinct 
  assert.equal(await next(),null,'no duplicate or out-of-window jobs');
  db.close();
 });
+
+test('new editorial selection pauses when recent editorial reviews are mostly unaccepted',async()=>{
+ const db=new DatabaseSync(':memory:');
+ db.exec(`CREATE TABLE hud_cloud_workforce_jobs(id PRIMARY KEY,task_id UNIQUE,title,employee,kind,state,error_code,finished_at);
+ CREATE TABLE hud_project_assignment_links(job_id,project_id);
+ CREATE TABLE hud_supervisor_reviews(reviewer_id PRIMARY KEY,parent_job_id UNIQUE);`);
+ const at=Date.UTC(2026,11,30,2,33);
+ const next=()=>nextCatalogAssignment({prepare:sql=>({bind:(...args)=>({all:()=>({results:db.prepare(sql).all(...args)}),first:()=>db.prepare(sql).get(...args)??null})})},at);
+ const save=item=>db.prepare('INSERT INTO hud_cloud_workforce_jobs(id,task_id,title) VALUES(?,?,?)').run(item.id,item.task,item.title);
+ for(const item of [...catalogAssignments,...catalogBusinessAssignments,...campaignRoleOpportunities(),...campaignOpportunities()])save(item);
+ for(let i=0;i<5;i++){
+  const parent='gc-native-python-'+String(i).padStart(32,'0'),review='wr-'+parent;
+  db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,title,employee,kind,state,error_code,finished_at) VALUES(?,?,?,'Saul','plan','needs_review',NULL,?)").run(parent,'service-catalog-post-2026-12-2'+i,'editorial '+i,at-1000);
+  db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,title,employee,kind,state,error_code,finished_at) VALUES(?,?,?,'Walter','checklist','needs_review',?,?)").run(review,parent,'review '+i,i===0?'walter_accepted':'walter_escalated',at-500);
+  db.prepare('INSERT INTO hud_supervisor_reviews VALUES(?,?)').run(review,parent);
+ }
+ const item=await next();
+ assert.equal(item,null,'low editorial acceptance skips new editorial identities without rewriting queued briefs');
+ db.close();
+});

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {walterReviewFormat,walterReviewReason,walterVerdict} from '../integrations/hud-cloud/walter-review-format.mjs';
+import {walterReviewFormat,walterReviewReason,walterVerdict,walterStoredVerdict} from '../integrations/hud-cloud/walter-review-format.mjs';
 import {INTAKE_CORRECTION_PREFIX,PUBLIC_INTAKE_CORRECTION,parseIntakeCorrectionPrompt,workforcePromptAllowed} from '../integrations/hud-cloud/supervisor-policy.mjs';
 
 const reason='Leave the observed result blank until verified.';
@@ -45,4 +45,44 @@ test('Existing ACCEPT normalization and fail-closed contradictions retain their 
   assert.equal(walterVerdict(raw),'walter_escalated');
   assert.equal(walterReviewReason(raw),null);
  }
+});
+
+test('period, dash and narrow whitelist ACCEPT forms stay fail-closed on contradictions',()=>{
+ for(const raw of ['ACCEPT. The worksheet is complete.','ACCEPT - The worksheet is complete.','ACCEPT The change preserves every required field.','ACCEPT This edit keeps the original selector.']){
+  assert.equal(walterVerdict(raw),'walter_accepted');
+  assert.equal(walterReviewFormat(raw),'accept_normalizable');
+  assert.ok(walterReviewReason(raw));
+ }
+ for(const raw of [
+  'ACCEPT The change only if the tests pass later.',
+  'ACCEPT. ESCALATE because the selector is missing.',
+  'ACCEPT - I cannot accept this incomplete patch.',
+  'ACCEPT is not warranted for this cosmetic rename.',
+  'ACCEPT or ESCALATE after another look.',
+  'ACCEPT The change, but the heading is missing.',
+  'ACCEPT reason without punctuation'
+ ]){
+  assert.equal(walterVerdict(raw),'walter_escalated');
+  assert.equal(walterReviewReason(raw),null);
+ }
+});
+
+test('re-reading stored reviews cannot flip a recorded verdict or mismatch its error_code',()=>{
+ const stored=[
+  ['ACCEPT\nThe worksheet is complete.','walter_accepted'],
+  ['ACCEPT: The worksheet is complete.','walter_accepted'],
+  ['ESCALATE\nLeave the observed result blank until verified.','walter_escalated'],
+  ['ACCEPT. The worksheet is complete.','walter_escalated'],
+  ['ACCEPT The change preserves every required field.','walter_escalated'],
+  ['ACCEPT with reservations: concrete reason.','walter_escalated']
+ ];
+ for(const [raw,error] of stored){
+  const applied=walterStoredVerdict(raw,error);
+  if(error==='walter_accepted')assert.equal(applied,'walter_accepted');
+  else assert.equal(applied,walterVerdict(raw)===error?error:null);
+  if(walterVerdict(raw)!==error)assert.equal(applied,null);
+ }
+ assert.equal(walterStoredVerdict('ACCEPT. The worksheet is complete.','walter_escalated'),null,'a newly allowed form cannot rewrite a stored escalation');
+ assert.equal(walterStoredVerdict('ACCEPT\nThe worksheet is complete.','walter_accepted'),'walter_accepted');
+ assert.equal(walterStoredVerdict('ESCALATE\nLeave the observed result blank until verified.','walter_escalated'),'walter_escalated');
 });
