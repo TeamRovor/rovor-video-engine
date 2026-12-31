@@ -22,8 +22,13 @@ async function runLane(name,execute){
  if(!active)return execute();
  if(active.has(name))return 'scheduled_'+name+'_still_running';
  active.add(name);
+ const started=Date.now();
  try{return await execute();}
- finally{active.delete(name);}
+ finally{
+  active.delete(name);
+  const ms=Math.max(0,Date.now()-started);
+  console.log(JSON.stringify({event:'hud_scheduled_lane',lane:name,ms}));
+ }
 }
 // Receipt and cron wake the same isolated patch lane; no overlapping writer.
 export async function runGithubPatchLane(patch){

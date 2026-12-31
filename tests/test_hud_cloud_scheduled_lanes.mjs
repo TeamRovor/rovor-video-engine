@@ -101,7 +101,10 @@ test('VPS keeps the single existing timer and drains all outstanding wakes on sh
  const entry=readFileSync(new URL('../integrations/hud-cloud/vps-runtime/container-entry.mjs',import.meta.url),'utf8');
  assert.equal(entry.match(/setInterval\(/g)?.length,1);
  assert.match(entry,/d1_fence_required[\s\S]*enableVpsLaneIsolation\(\);\s*timer=setInterval\(cron,300000\)/);
- assert.match(entry,/clearInterval\(timer\)[\s\S]*Promise\.allSettled\(\[\.\.\.outstanding\]\)[\s\S]*await rt\.close\(\)/);
+ assert.match(entry,/startup=setTimeout\(cron,STARTUP_MAINTENANCE_DELAY_MS\)/);
+ assert.doesNotMatch(entry,/setInterval\(cron,300000\);cron\(\)/);
+ assert.match(entry,/hud_slow_request/);
+ assert.match(entry,/clearInterval\(timer\)[\s\S]*clearTimeout\(startup\)[\s\S]*Promise\.allSettled\(\[\.\.\.outstanding\]\)[\s\S]*await rt\.close\(\)/);
  assert.match(entry,/setTimeout\(resolve,8000\)/);
 });
 

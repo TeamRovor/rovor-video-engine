@@ -20,6 +20,9 @@ export function openHudDatabase(filename,{initialize=false}={}){
 // SQLite executes synchronous prepared statements within one process. Batch
 // is one real transaction: no awaits between statements, which preserves
 // changes() predicates and prevents competing HTTP requests from interleaving.
+// Independent statements yield first so a maintenance burst cannot pin the
+// single VPS event loop through an entire request.
+const yieldEventLoop=()=>new Promise(resolve=>setImmediate(resolve));
 export function adaptSQLite(db){
  const own=new WeakMap();
  const clock=()=>performance.now();
@@ -43,9 +46,9 @@ export function adaptSQLite(db){
   const entry={sql,params};
   const stmt={
    bind(...values){return prepare(sql,values);},
-   async first(column){const row=runPrepared(entry).results[0]??null;if(row===null||column===undefined)return row;if(!Object.hasOwn(row,column))throw Error('hud_sql_column_missing');return row[column];},
-   async all(){return runPrepared(entry);},
-   async run(){return runPrepared(entry);}
+   async first(column){await yieldEventLoop();const row=runPrepared(entry).results[0]??null;if(row===null||column===undefined)return row;if(!Object.hasOwn(row,column))throw Error('hud_sql_column_missing');return row[column];},
+   async all(){await yieldEventLoop();return runPrepared(entry);},
+   async run(){await yieldEventLoop();return runPrepared(entry);}
   };
   own.set(stmt,entry);return stmt;
  };
