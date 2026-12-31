@@ -825,10 +825,23 @@ export function mountContinuityStatus(message,stored,visible=()=>true,fetcher=fe
 
 export async function readGroundedWorkspace(intent,fetcher=fetch,now=null,providers=defaultProviderNames,recoverCatalog=null){
     const suppliedNow=now;now=now??Date.now();
-    const get=async path=>{
-      const r=await fetcher(path,{method:'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
-      if(!r.ok)throw Error('private_read_unavailable');
+    const get=async(path,timeout=8000)=>{
+      const r=await fetcher(path,{method:'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(timeout)});
+      if(!r.ok)throw Object.assign(Error('private_read_unavailable'),{status:r.status});
       return r.json();
+    };
+    // The actual private status request can finish after a transient HUD
+    // reconnect exceeds the ordinary read timeout. Bound this one same-origin
+    // GET to 20 seconds total; recover only a confirmed transient read error.
+    // Never retry authorization or malformed responses and never call a model.
+    const getWorkforce=async()=>{
+      const path='/api/hud/workforce/status',deadline=performance.now()+20000;
+      try{return await get(path,20000);}
+      catch(error){
+        const remaining=Math.floor(deadline-performance.now());
+        if(remaining<1000||!([502,503,504].includes(error?.status)||['TypeError','TimeoutError','AbortError'].includes(error?.name)))throw error;
+        return get(path,remaining);
+      }
     };
     if(intent.kind==='previous-reply')return previousPrivateReply(intent.previous,get,suppliedNow??Date.now());
     const catalog=async()=>{const c=await get('/api/hud/chat/models').catch(()=>null),at=suppliedNow??Date.now();return recoverCatalog&&!groundedLiveCatalog(c,at,providers)?await recoverCatalog().catch(()=>null)||c:c;};
@@ -858,7 +871,7 @@ export async function readGroundedWorkspace(intent,fetcher=fetch,now=null,provid
           return {text:continuityReading(d,at).text};
         }
         if(kind==='workforce'||kind==='projects'){
-          const data=await get(kind==='workforce'?'/api/hud/workforce/status':'/api/hud/projects');
+          const data=await (kind==='workforce'?getWorkforce():get('/api/hud/projects'));
           return kind==='workforce'?groundedWork(data,intent,suppliedNow??Date.now(),true):groundedProjects(data,suppliedNow??Date.now(),true);
         }
         if(kind==='providers'){
