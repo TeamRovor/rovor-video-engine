@@ -227,7 +227,8 @@ jobs:
           python3 tests/test_vps_release_ancestry.py
           node --check integrations/hud-cloud/vps-runtime/container-entry.mjs
           node --check integrations/hud-cloud/vps-runtime/release-tools.mjs
-          python3 -c 'from pathlib import Path; [compile(Path(p).read_text(),p,"exec") for p in ("integrations/hud-cloud/vps-runtime/release-receiver.py","integrations/hud-cloud/vps-runtime/deploy-reviewed-release.py")]'
+          python3 -c 'from pathlib import Path; [compile(Path(p).read_text(),p,"exec") for p in ("integrations/hud-cloud/vps-runtime/release-receiver.py","integrations/hud-cloud/vps-runtime/deploy-reviewed-release.py","integrations/hud-cloud/vps-runtime/release-batch.py")]'
+          python3 tests/test_vps_release_batch.py
 
   deploy:
     needs: safety-tests
@@ -414,7 +415,10 @@ jobs:
       vars.ROVOR_HUD_VPS_AUTHORITY == '1' &&
       (github.event_name == 'workflow_dispatch' || github.event_name == 'push')
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
     environment: rovor-hud-production
     concurrency:
       group: rovor-hud-private-deployment
@@ -423,21 +427,54 @@ jobs:
       RELEASE_HOST: ${{ secrets.ROVOR_VPS_RELEASE_HOST }}
       RELEASE_KEY: ${{ secrets.ROVOR_VPS_RELEASE_SSH_KEY }}
       RELEASE_KNOWN_HOST: ${{ secrets.ROVOR_VPS_RELEASE_KNOWN_HOST }}
+      GITHUB_TOKEN: ${{ github.token }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Request exact trusted main VPS release and wait for real readback
         shell: bash
         run: |
           set -eu
           umask 077
           python3 - <<'PY'
-          import ipaddress,json,os,re,subprocess,tempfile,time
+          import calendar,ipaddress,json,os,re,subprocess,tempfile,time,urllib.request
           from pathlib import Path
+          import importlib.util
+          spec=importlib.util.spec_from_file_location('release_batch','integrations/hud-cloud/vps-runtime/release-batch.py')
+          batch=importlib.util.module_from_spec(spec);spec.loader.exec_module(batch)
           host=os.environ.get('RELEASE_HOST','');key=os.environ.get('RELEASE_KEY','');known=os.environ.get('RELEASE_KNOWN_HOST','')
           sha=os.environ.get('GITHUB_SHA','');rid=int(os.environ.get('GITHUB_RUN_ID','0'))
+          event=os.environ.get('GITHUB_EVENT_NAME','')
           if not re.fullmatch(r'[a-f0-9]{40}',sha) or rid<=0 or not key or not known: raise SystemExit('release_configuration_invalid')
           try:
               if ipaddress.ip_address(host).version!=4: raise ValueError()
           except ValueError: raise SystemExit('release_host_invalid')
+          def main_tip():
+              parts=subprocess.check_output(['git','ls-remote','https://github.com/TeamRovor/rovor-video-engine.git','refs/heads/main'],text=True,timeout=20).split()
+              if len(parts)!=2 or not re.fullmatch(r'[a-f0-9]{40}',parts[0]): raise SystemExit('main_unverified')
+              return parts[0]
+          def last_success():
+              token=os.environ.get('GITHUB_TOKEN','')
+              if not token: return 0
+              req=urllib.request.Request('https://api.github.com/repos/TeamRovor/rovor-video-engine/actions/workflows/deploy-private-hud-cloudflare.yml/runs?branch=main&status=success&per_page=10',headers={'Accept':'application/vnd.github+json','Authorization':'Bearer '+token,'User-Agent':'ROVOR-VPS-protected-release','X-GitHub-Api-Version':'2022-11-28'})
+              try:
+                  with urllib.request.urlopen(req,timeout=15) as response: runs=json.load(response).get('workflow_runs',[])
+              except Exception: return 0
+              for run in runs:
+                  if run.get('id')==rid or run.get('conclusion')!='success': continue
+                  stamp=run.get('updated_at') or run.get('created_at') or ''
+                  try: return int(calendar.timegm(time.strptime(stamp,'%Y-%m-%dT%H:%M:%SZ')))
+                  except Exception: continue
+              return 0
+          tip=main_tip(); action,wait=batch.decide(sha,tip,last_success(),int(time.time()),event)
+          if action=='skip':
+              print('Newer main exists; this release is batched into the later deploy.'); raise SystemExit(0)
+          if action=='wait':
+              print('Waiting',wait,'seconds before the next HUD deploy.'); time.sleep(wait)
+              tip=main_tip(); action,wait=batch.decide(sha,tip,0,int(time.time()),event)
+              if action=='skip':
+                  print('Newer main arrived during the deploy interval; this release is batched.'); raise SystemExit(0)
           with tempfile.TemporaryDirectory(prefix='rovor-vps-release-') as tmp:
               p=Path(tmp);identity=p/'ssh';identity.write_text(key.rstrip()+'\n');identity.chmod(0o600)
               hosts=p/'hosts';hosts.write_text(known.rstrip()+'\n');hosts.chmod(0o600)
@@ -450,7 +487,7 @@ jobs:
                   except Exception:return None
               sent=call('request',json.dumps({'sha':sha,'run_id':rid}).encode())
               if not sent or sent.get('accepted') is not True or sent.get('sha')!=sha: raise SystemExit('release_request_unconfirmed')
-              deadline=time.monotonic()+730;previous=None
+              deadline=time.monotonic()+730+batch.MIN_INTERVAL;previous=None
               while time.monotonic()<deadline:
                   result=call('status '+sha)
                   if result is not None and result.get('sha')==sha:

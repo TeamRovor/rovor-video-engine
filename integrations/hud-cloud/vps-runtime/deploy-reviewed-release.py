@@ -20,6 +20,8 @@ OWNER='rovor-owner-owner-console-1'
 KEEP_RELEASES=4
 KEEP_BACKUPS=3
 KEEP_ROLLBACKS=3
+MIN_DEPLOY_INTERVAL=900
+LAST_ACTIVATION='last-hud-activation'
 class Wait(Exception): pass
 class Fail(Exception): pass
 def command(args,timeout=90,check=True):
@@ -271,6 +273,7 @@ def activate(release,sha,rid):
         elif paused: command(['docker','unpause',WORKER]);paused=False
         if changed_door: compose_update('owner-console',release,compose_backups)
         (ROOT/'current-hud-release').write_text(sha)
+        (ROOT/LAST_ACTIVATION).write_text(str(int(time.time())))
         install_deployer(release)
         retain()
     except Exception:
@@ -281,18 +284,45 @@ def activate(release,sha,rid):
         if worker_stopped and 'worker' not in compose_backups: command(['docker','start',WORKER],check=False)
         if paused: command(['docker','unpause',WORKER],check=False)
         raise
+def live_sha():
+    marker=ROOT/'current-hud-release'
+    if not marker.is_file(): return None
+    live=marker.read_text().strip()
+    return live if SHA.fullmatch(live) else None
+def interval_blocked():
+    stamp=ROOT/LAST_ACTIVATION
+    if not stamp.is_file(): return False
+    try: last=int(stamp.read_text().strip())
+    except ValueError: return False
+    return time.time()-last<MIN_DEPLOY_INTERVAL
+def refresh_installed_deployer():
+    live=live_sha()
+    if live: install_deployer(ROOT/'hud-releases'/live)
 def main():
     # Newest pending first. A newer SHA whose safety checks are still running
     # must not block an older already-tested ancestor from activating.
     try: retain()
     except Exception: pass
+    try: refresh_installed_deployer()
+    except Exception: pass
     waiting=False
-    for path in sorted((SPOOL/'pending').glob('*.json'),key=lambda x:x.stat().st_mtime,reverse=True):
+    pending=sorted((SPOOL/'pending').glob('*.json'),key=lambda x:x.stat().st_mtime,reverse=True)
+    live=live_sha()
+    # Hold a healthy live HUD through the minimum interval so burst merges
+    # cannot restart the employee site every few minutes. An unhealthy live
+    # release still activates immediately.
+    if live and interval_blocked() and health(live):
+        for path in pending:
+            try: sha,rid=request(path)
+            except Exception: continue
+            if sha!=live: status(sha,rid,'waiting_idle','deploy_interval'); waiting=True
+        if waiting: return
+    for path in pending:
         try: sha,rid=request(path)
         except Exception: continue
         try:
             verify(sha,rid)
-            if (ROOT/'current-hud-release').is_file() and (ROOT/'current-hud-release').read_text()==sha:
+            if live_sha()==sha:
                 if not health(sha): raise Fail('current_release_unhealthy')
             else:
                 status(sha,rid,'staging');release=prepare(sha,rid)
