@@ -2759,6 +2759,24 @@ test('workforce freshness contract rejects the accepted-but-stale badge and neig
  assert.equal(workforceFreshnessContractInvalid({path,before,after}, {...p,objective:'Different scope'}),false);
 });
 
+test('distinct verified standing source files may author concurrently but duplicate and third jobs wait',async()=>{
+ const {maintainRepositoryStandingProduct}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
+ const response=(path,source)=>{const u=upstream(s,calls,{source,sourcePath:path});return (url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):u(url,init);};
+ const badgePath='dashboard/command-center/native-v8-9/operator-workspace.mjs',badge="reviewBadge.textContent=ledger?(ledger.enabled?'Workforce enabled':'STOP active'):'Workforce / STOP';";
+ const commercialPath='dashboard/command-center/native-v8-9/project-terminal-files.mjs',commercial="f.media?(f.title==='Revised ROVOR studio motion ident'?'Revised ROVOR studio motion ident':";
+ const first=await maintainRepositoryStandingProduct(s.env,NOW,response(badgePath,badge+'\n'));assert.equal(first.status,202,JSON.stringify(first.body));
+ assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,response(badgePath,badge+'\n')),null);
+ const second=await maintainRepositoryStandingProduct(s.env,NOW+2,response(commercialPath,commercial+'\n'));assert.equal(second.status,202,JSON.stringify(second.body));assert.notEqual(first.body.job_id,second.body.job_id);
+ assert.deepEqual(db.prepare("SELECT path FROM hud_github_patch_task_sources WHERE job_id IN (?,?) ORDER BY path").all(first.body.job_id,second.body.job_id).map(x=>x.path),[badgePath,commercialPath]);
+ const third='body.rw-active #rvc .ask-image-preview .ask-image-consent{grid-column:1/-1;grid-row:2;display:flex;align-items:center;gap:8px;min-height:32px}';
+ assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+3,response('dashboard/command-center/native-v8-9/ask-interactions.css',third+'\n')),null);
+ assert.equal(db.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE id LIKE 'gc-patch-src-%' AND state='queued'").get().n,2);
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_github_native_releases').get().n,0);
+});
+
 test('standing discovery assigns the actual commercial video label defect once',async()=>{
  const {maintainRepositoryStandingProduct}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
@@ -3398,6 +3416,8 @@ test('an opened patch is not rewritten when the same file change is already prop
  const first=await queueGithubPatch(s.env,s.body,NOW);
  assert.equal(first.status,202,JSON.stringify(first.body));
  db.prepare("UPDATE hud_github_patch_jobs SET state='opened',pr_number=11,commit_sha=?,started_at=?,finished_at=? WHERE job_id=?").run(commit,NOW-86400001,NOW-86400001,s.body.job_id);
+ const quoted={...proposal,change:{...proposal.change,before:'color:  blue',after:"color: white"}};
+ db.prepare('UPDATE hud_cloud_workforce_jobs SET output=?,output_sha256=? WHERE id=?').run(JSON.stringify(quoted),digest(JSON.stringify(quoted)),s.body.job_id);
  const dupId='gc-patch-dup',dupBranch='rovor/patch-'+digest(dupId).slice(0,24);
  db.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,actual_model,output,output_sha256,human_review,reviewed_at)
   VALUES(?,?,?,?,?,?,?,?,?,'needs_review','gemini-3.5-flash-lite',?,?,'passed',?)`)
