@@ -10198,7 +10198,7 @@
       "id": "rovor-worker-review-efficiency-20261231",
       "title": "Remove generic author conditioning from verified Walter artifact reviews",
       "priority": 1,
-      "status": "active",
+      "status": "done",
       "owner": "Amar / ChatGPT workforce efficiency 20261231-0132",
       "branch": "fix/worker-review-preflight-20261231",
       "scopes": [
@@ -10206,16 +10206,18 @@
         "tests/test_hud_native_code_tools.mjs"
       ],
       "depends_on": [],
-      "next_action": "Prevent invalid Walter artifact reviews consuming inference and improve exact corrective source authoring across approved transports. Preserve immutable inputs, review decisions and publication rules.",
+      "next_action": "Both releases verified. Evaluate token use and decisions from subsequent real reviewed receipts when authenticated workforce readback is available. No synthetic model jobs.",
       "acceptance": "Verify invalid review envelopes send zero model requests, valid reviews retain the exact artifact, and corrective patch instructions preserve exact replacements and authorized scope.",
-      "updated_at": "2026-12-31T07:44:32.713Z",
-      "next_update": "After worker checks and PR integration.",
+      "updated_at": "2026-12-31T07:55:02.284Z",
+      "next_update": "On next comparable verified receipt.",
       "links": [
         "https://github.com/TeamRovor/rovor-video-engine/pull/1388",
         "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52924733482",
         "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52924733569",
         "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52925203113",
-        "https://github.com/TeamRovor/rovor-video-engine/commit/cc5c171418abcca790a1f4eaa7718c13da31ee13"
+        "https://github.com/TeamRovor/rovor-video-engine/commit/cc5c171418abcca790a1f4eaa7718c13da31ee13",
+        "https://github.com/TeamRovor/rovor-video-engine/pull/1390",
+        "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52926279545"
       ],
       "evidence": [
         {
@@ -10245,6 +10247,27 @@
           "check": "Squash merge & exact source/readback",
           "result": "PR #1388 merged, source ae2d2ff1f275429a5bdfc862f05fc7c97a23ea28 and regression test 8bbafddd95c6f786f75103564c9cebf403199a8a match verified local blobs. Production deployment queued; runtime state not claimed.",
           "reference": "https://github.com/TeamRovor/rovor-video-engine/commit/cc5c171418abcca790a1f4eaa7718c13da31ee13"
+        },
+        {
+          "commit": "cc5c171418abcca790a1f4eaa7718c13da31ee13",
+          "platform": "VPS",
+          "check": "Protected release",
+          "result": "Exact live employee domain release verified 2026-12-31T07:45:15Z.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52925203113"
+        },
+        {
+          "commit": "c19342c90a889bb1d42b9d9017459389ca851019",
+          "platform": "macOS Node 24 and GitHub Actions",
+          "check": "node --test tests/test_hud_native_code_tools.mjs and PR workflows",
+          "result": "13/13 passed. Five invalid review fixtures each yielded zero inference requests and a single failure report in simulated transport. Both PR workflows passed.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1390"
+        },
+        {
+          "commit": "2c36ecc4163f21594df9034811e894ca3956b0cd",
+          "platform": "VPS",
+          "check": "Protected deployment and main source verification",
+          "result": "Exact release verified on live employee domain 2026-12-31T07:54:28Z. Main source/test matched local blobs. Workforce connector production_readback_invalid, no live token or acceptance claim.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52926279545"
         }
       ]
     },
