@@ -2053,3 +2053,23 @@ test('media preview failure replaces the broken image or video with actual visib
  showSavedMediaFallback(host);assert.equal(child.tag,'small');assert.equal(child.textContent,'Preview unavailable. Open or download the saved file below.');
  const s=readFileSync(new URL('../dashboard/command-center/native-v8-9/ask-context.mjs',import.meta.url),'utf8');for(const media of ['audio','video','img'])assert(s.includes(media+'.onerror=()=>showSavedMediaFallback(image)'));
 });
+
+test('real single-file repository source receipts show opened, blocked and deployed progress without weakening validation',()=>{
+ const id='a'.repeat(64),job='gc-patch-src-'+'b'.repeat(40);
+ const actual={request_id:id,state:'queued',job_id:job,error_code:null,job_state:'needs_review',release_state:null,patch_state:'opened',main_applied:false,pr_number:1468,deployment_verified:false,employee:'Mike',deliverable:'source_patch',route_policy:'hosted_verified_free',github_written:true,draft_exists:true};
+ const opened=privateReadTools.sourceStatusReceipt(actual,id);
+ assert.equal(opened.text,'GitHub change saved · release not yet verified');assert.equal(opened.live,false);
+ assert.equal(privateReadTools.workSubmissionReceipt(actual,true).work_id,job);
+ const closed={...actual,state:'blocked',error_code:'source_pr_closed_unmerged',release_state:'failed',pr_number:1465};
+ const blocked=privateReadTools.sourceStatusReceipt(closed,id);assert.equal(blocked.terminal,true);assert.equal(blocked.live,false);
+ const deployed={...actual,release_state:'merged',main_applied:true,deployment_verified:true,pr_number:1461};
+ assert.equal(privateReadTools.sourceStatusReceipt(deployed,id).text,'HUD change deployed · production verified');
+ assert.equal(privateReadTools.sourceStatusReceipt(deployed,id).live,true);
+ for(const invalid of [{...actual,job_id:'bogus'},{...actual,pr_number:0},{...actual,draft_exists:false},{...actual,patch_state:'queued'},
+  {...actual,route_policy:'unverified'},{...actual,worktree_state:'running'},{...actual,state:'waiting'},
+  {...actual,deployment_verified:true},{...closed,main_applied:true},{...closed,deployment_verified:true}]){
+  assert.equal(privateReadTools.sourceStatusReceipt(invalid,id),null);
+ }
+ const multi={...actual,worktree_state:'complete'};
+ assert.equal(privateReadTools.sourceStatusReceipt(multi,id).pr,1468);
+});

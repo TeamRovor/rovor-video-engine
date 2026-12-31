@@ -3469,6 +3469,14 @@ test('the actual rejected status regex is blocked before another free-model revi
  assert.equal(directPresentationReleaseChange({path,blob_sha:blob,before,after:correct},packet),true);
 });
 
+test('the actual two rejected source progress proposals cannot consume another independent review',async()=>{
+ const {directPresentationReleaseChange}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const path='dashboard/command-center/native-v8-9/chat-private-read-tools.mjs',before="const sourceWriteReceiptValid=r=>r?.github_written===false||(r?.github_written===true&&r.worktree_state==='complete'&&r.state==='queued'&&r.draft_exists===true&&r.patch_state==='opened'&&Number.isSafeInteger(r.pr_number)&&r.pr_number>0);",bad1="const sourceWriteReceiptValid=r=>r?.github_written===false||(r?.github_written===true&&(r.worktree_state==='complete'||r.worktree_state===undefined)&&r.state==='queued'&&r.draft_exists===true&&r.patch_state==='opened'&&Number.isSafeInteger(r.pr_number)&&r.pr_number>0&&/^[0-9a-fA-F]{40}$/.test(r.gc_patch_src||'')&&r.hosted_verified_free&&r.main_applied&&r.deployment_verified);",bad2="const sourceWriteReceiptValid=r=>r?.github_written===false||(r?.github_written===true&&(r.worktree_state==='complete'||r.worktree_state===undefined)&&r.draft_exists===true&&r.patch_state==='opened'&&Number.isSafeInteger(r.pr_number)&&r.pr_number>0&&/^[0-9a-f]{40}$/.test(r.job_id)&&r.hosted_verified_free===true&&typeof r.main_applied==='boolean'&&typeof r.deployment_verified==='boolean'&&((r.state==='queued'&&r.merged===true&&r.main_applied===true)||(r.state==='blocked'||r.state==='failed')||(r.state!=='blocked'&&r.state!=='failed'&&r.state!=='queued')));",fixed="const sourceWriteReceiptValid=r=>r?.github_written===false||\n (r?.github_written===true&&r.draft_exists===true&&r.patch_state==='opened'&&Number.isSafeInteger(r.pr_number)&&r.pr_number>0&&\n  (r.worktree_state==='complete'&&r.state==='queued'||\n   r.worktree_state===undefined&&/^gc-patch-src-[a-f0-9]{40}$/.test(r.job_id||'')&&r.route_policy==='hosted_verified_free'&&typeof r.main_applied==='boolean'&&typeof r.deployment_verified==='boolean'&&\n   (r.state==='queued'&&(!r.deployment_verified||r.main_applied&&r.release_state==='merged')||\n    r.state==='blocked'&&r.release_state==='failed'&&!r.main_applied&&!r.deployment_verified)));";
+ const packet={repository_source_v1:true,path,blob_sha:blob,source_excerpt:before,objective:'Fix repository file '+path+':968: Fix single-file source progress.'};
+ for(const after of [bad1,bad2])assert.equal(directPresentationReleaseChange({path,blob_sha:blob,before,after},packet),false);
+ assert.equal(directPresentationReleaseChange({path,blob_sha:blob,before,after:fixed},packet),true);
+});
+
 async function sourceLessonFixture(srcPath,before){
  const api=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  const s=setup(),db=s.sqlite;enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';

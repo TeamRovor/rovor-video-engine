@@ -965,7 +965,12 @@ export async function findPrivateProject(title,fetcher=fetch){
  return {id:matches[0].id,revision:matches[0].revision};
 }
 const SOURCE_PATCH_AUTHORS=new Set(['Mike','Jane','Jesse','Gale','Gus','Saul','Hank']);
-const sourceWriteReceiptValid=r=>r?.github_written===false||(r?.github_written===true&&r.worktree_state==='complete'&&r.state==='queued'&&r.draft_exists===true&&r.patch_state==='opened'&&Number.isSafeInteger(r.pr_number)&&r.pr_number>0);
+const sourceWriteReceiptValid=r=>r?.github_written===false||
+ (r?.github_written===true&&r.draft_exists===true&&r.patch_state==='opened'&&Number.isSafeInteger(r.pr_number)&&r.pr_number>0&&
+  (r.worktree_state==='complete'&&r.state==='queued'||
+   r.worktree_state===undefined&&/^gc-patch-src-[a-f0-9]{40}$/.test(r.job_id||'')&&r.route_policy==='hosted_verified_free'&&typeof r.main_applied==='boolean'&&typeof r.deployment_verified==='boolean'&&
+   (r.state==='queued'&&(!r.deployment_verified||r.main_applied&&r.release_state==='merged')||
+    r.state==='blocked'&&r.release_state==='failed'&&!r.main_applied&&!r.deployment_verified)));
 export function workSubmissionReceipt(r,source){
  if(!r)return null;
  if(source&&r.source==='private_hud_source_batch'){

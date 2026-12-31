@@ -173,3 +173,22 @@ test('source-edit learning ranks measured PR yield and skips empty or receipt-fa
  assert.equal(preferSourceEditLearnedRoutes([slow,unknown],report).includes(slow),true,'an unmeasured sibling is not banned by a model-name rule');
  assert.equal(await readSourceEditLearning({prepare(){throw Error('down');}},now),null);
 });
+
+test('source-edit learning preserves exact receipts but does not reward a terminally failed draft as a successful opening',async()=>{
+ const {readSourceEditLearning}=await import('../integrations/hud-cloud/workforce-receipt-learning.mjs');
+ const f=fixture(),base=hash('commit').slice(0,40),commit='c'.repeat(40),blob='b'.repeat(40);
+ for(const [suffix,model,pr,state] of [['failed','failed-model',101,'failed'],['merged','merged-model',102,'merged'],['open','open-model',103,null]]){
+  const id='gc-patch-src-'+hash(suffix).slice(0,40),j=f.job(id,{employee:'Mike',kind:'code_review',model});
+  f.sql.prepare("INSERT INTO hud_github_patch_jobs(job_id,output_sha256,base_commit,path,branch,authorized_at,expires_at,state,commit_sha,pr_number) VALUES(?,?,?,?,?,?,?,'opened',?,?)").run(id,j.h,base,'public.mjs','branch-'+suffix,AT+100,NOW+1000,commit,pr);
+  if(state)f.sql.prepare("INSERT INTO hud_github_native_releases(job_id,head_sha,pr_number,started_at,state,finished_at,merge_sha,error_code) VALUES(?,?,?,?,?,?,?,?)").run(id,commit,pr,AT+200,state,AT+300,state==='merged'?commit:null,state==='failed'?'source_pr_closed_unmerged':null);
+  if(state==='merged')f.sql.prepare('INSERT INTO hud_github_patch_applied_sources VALUES(?,?,?,?,?)').run(id,j.h,commit,blob,AT+400);
+ }
+ const report=await readSourceEditLearning(f.db,NOW),get=model=>report.models.find(x=>x.actual_model===model);
+ assert.equal(get('failed-model').completions,1,'retain the actual $0 model completion');
+ assert.equal(get('failed-model').opened,0,'a failed release is not productive opening credit');
+ assert.equal(get('failed-model').merged,0);
+ assert.equal(get('merged-model').opened,1);assert.equal(get('merged-model').merged,1);
+ assert.equal(get('open-model').opened,1);assert.equal(get('open-model').merged,0);
+ assert.equal(report.route_admission,false);
+ f.sql.close();
+});
