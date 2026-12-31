@@ -17,6 +17,9 @@ class TestReleaseBatch(unittest.TestCase):
         self.assertEqual(batch.decide(tip, tip, 200, 200+batch.MIN_INTERVAL-5, 'push'), ('wait', 5))
         self.assertEqual(batch.decide(tip, tip, 200, 200+batch.MIN_INTERVAL, 'push'), ('deploy', 0))
         self.assertEqual(batch.decide(tip, tip, 200, 201, 'workflow_dispatch'), ('deploy', 0))
+        self.assertTrue(batch.verified_deploy_log('VPS release: complete\nExact protected release verified on the live employee domain.\n'))
+        self.assertFalse(batch.verified_deploy_log('Newer main exists; this release is batched into the later deploy.\n'))
+        self.assertFalse(batch.verified_deploy_log('Waiting 876 seconds before the next HUD deploy.\nNewer main arrived during the deploy interval; this release is batched.\n'))
 
 if __name__=='__main__':
     unittest.main()

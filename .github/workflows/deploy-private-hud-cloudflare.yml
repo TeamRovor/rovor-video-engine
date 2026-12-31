@@ -457,12 +457,30 @@ jobs:
           def last_success():
               token=os.environ.get('GITHUB_TOKEN','')
               if not token: return 0
-              req=urllib.request.Request('https://api.github.com/repos/TeamRovor/rovor-video-engine/actions/workflows/deploy-private-hud-cloudflare.yml/runs?branch=main&status=success&per_page=10',headers={'Accept':'application/vnd.github+json','Authorization':'Bearer '+token,'User-Agent':'ROVOR-VPS-protected-release','X-GitHub-Api-Version':'2022-11-28'})
+              headers={'Accept':'application/vnd.github+json','Authorization':'Bearer '+token,'User-Agent':'ROVOR-VPS-protected-release','X-GitHub-Api-Version':'2022-11-28'}
+              class StripAuthRedirect(urllib.request.HTTPRedirectHandler):
+                  def redirect_request(self,req,fp,code,msg,headers,newurl):
+                      return urllib.request.Request(newurl,headers={'User-Agent':'ROVOR-VPS-protected-release'})
+              opener=urllib.request.build_opener(StripAuthRedirect())
+              req=urllib.request.Request('https://api.github.com/repos/TeamRovor/rovor-video-engine/actions/workflows/deploy-private-hud-cloudflare.yml/runs?branch=main&status=success&per_page=10',headers=headers)
               try:
-                  with urllib.request.urlopen(req,timeout=15) as response: runs=json.load(response).get('workflow_runs',[])
+                  with opener.open(req,timeout=15) as response: runs=json.load(response).get('workflow_runs',[])
               except Exception: return 0
               for run in runs:
                   if run.get('id')==rid or run.get('conclusion')!='success': continue
+                  try:
+                      with opener.open(urllib.request.Request(run['url']+'/jobs?per_page=100',headers=headers),timeout=15) as response:
+                          jobs=json.load(response).get('jobs',[])
+                  except Exception: continue
+                  deployed=False
+                  for job in jobs:
+                      if job.get('name')!='deploy-vps' or job.get('conclusion')!='success': continue
+                      try:
+                          with opener.open(urllib.request.Request(job['url']+'/logs',headers=headers),timeout=20) as response:
+                              log=response.read().decode('utf8','replace')
+                      except Exception: continue
+                      if batch.verified_deploy_log(log): deployed=True
+                  if not deployed: continue
                   stamp=run.get('updated_at') or run.get('created_at') or ''
                   try: return int(calendar.timegm(time.strptime(stamp,'%Y-%m-%dT%H:%M:%SZ')))
                   except Exception: continue
