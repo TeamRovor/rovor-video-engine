@@ -156,10 +156,11 @@ export async function prioritizeActions(db,stages){
   if(action==='quote'||action==='handoff')selected.add('client_operations_next');
  }
  // Explicit ready project actions retain precedence. Clear stale discovery,
- // independent reviews and exact recovered dependencies before replenishment.
+ // independent reviews, recovered dependencies and the one-time project seed
+ // before replenishment.
  // Then give the current canonical objective a chance before unprioritized
  // legacy producers and large media/archive maintenance. All stages still run.
- for(const name of ['discovery_recovery','supervisor_review','template_recovery','objective_replenishment'])selected.add(name);
+ for(const name of ['discovery_recovery','supervisor_review','template_recovery','initial_business','objective_replenishment'])selected.add(name);
  const order=[...selected];
  const rank=([key])=>selected.has(key)?order.indexOf(key):order.length;
  return [...stages].sort((a,b)=>rank(a)-rank(b));

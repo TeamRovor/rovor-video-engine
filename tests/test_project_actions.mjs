@@ -173,10 +173,10 @@ test('Walter review and canonical objective replenishment precede unprioritized 
  await reconcileProjectActions(db,now);
  const stages=[['initial_business'],['client_operations_next'],['supervisor_review'],['system_project'],['client_operations'],['research_next'],['website_quality'],['motion_portfolio'],['original_audio'],['project_actions'],['objective_replenishment'],['discovery_recovery'],['template_recovery']];
  const ready=(await prioritizeActions(db,stages)).map(([name])=>name);
- assert.deepEqual(ready,['system_project','client_operations','website_quality','discovery_recovery','supervisor_review','template_recovery','objective_replenishment','initial_business','client_operations_next','research_next','motion_portfolio','original_audio','project_actions']);
+ assert.deepEqual(ready,['system_project','client_operations','website_quality','discovery_recovery','supervisor_review','template_recovery','initial_business','objective_replenishment','client_operations_next','research_next','motion_portfolio','original_audio','project_actions']);
  sqlite.exec("UPDATE hud_project_actions SET state='blocked'");
  const empty=(await prioritizeActions(db,stages)).map(([name])=>name);
- assert.deepEqual(empty,['system_project','client_operations','discovery_recovery','supervisor_review','template_recovery','objective_replenishment','initial_business','client_operations_next','research_next','website_quality','motion_portfolio','original_audio','project_actions']);
+ assert.deepEqual(empty,['system_project','client_operations','discovery_recovery','supervisor_review','template_recovery','initial_business','objective_replenishment','client_operations_next','research_next','website_quality','motion_portfolio','original_audio','project_actions']);
  sqlite.close();
 });
 
@@ -185,14 +185,14 @@ test('temporary project-priority read failure retains recovery, review and objec
  const stages=names.map(name=>[name,()=>name]);
  const db={prepare(){throw Error('private database error');}};
  const ordered=await prioritizeActions(db,stages);
- assert.deepEqual(ordered.map(([name])=>name),['system_project','client_operations','discovery_recovery','supervisor_review','template_recovery','objective_replenishment','initial_business','research_next','motion_portfolio','original_audio']);
+ assert.deepEqual(ordered.map(([name])=>name),['system_project','client_operations','discovery_recovery','supervisor_review','template_recovery','initial_business','objective_replenishment','research_next','motion_portfolio','original_audio']);
  assert.deepEqual(new Set(ordered),new Set(stages));
  // The actual business-maintenance fallback is also registered in core-first
  // order, so an optional priority read cannot reintroduce the old starvation.
  const source=readFileSync(new URL('../integrations/hud-cloud/business-autonomy.mjs',import.meta.url),'utf8');
  const registration=source.slice(source.indexOf('const stages=['),source.indexOf('const ordered=await prioritizeActions'));
  const order=[...registration.matchAll(/\['([a-z_]+)'/g)].map(m=>m[1]);
- for(const name of ['discovery_recovery','supervisor_review','template_recovery'])assert(order.indexOf(name)>=0&&order.indexOf(name)<order.indexOf('objective_replenishment'));
- for(const name of ['initial_business','research_next','motion_portfolio','original_audio','project_actions'])assert(order.indexOf('objective_replenishment')>=0&&order.indexOf('objective_replenishment')<order.indexOf(name));
+ for(const name of ['discovery_recovery','supervisor_review','template_recovery','initial_business'])assert(order.indexOf(name)>=0&&order.indexOf(name)<order.indexOf('objective_replenishment'));
+ for(const name of ['research_next','motion_portfolio','original_audio','project_actions'])assert(order.indexOf('objective_replenishment')>=0&&order.indexOf('objective_replenishment')<order.indexOf(name));
  assert.equal(new Set(order).size,order.length);
 });

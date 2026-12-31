@@ -34,9 +34,10 @@ export async function maintainBusinessLanes(env,now=Date.now(),clock=null){
   // Recover actual dependency receipts and replenish the canonical queue before
   // unselected legacy producers, preview rendering, and other housekeeping.
   ['template_recovery',()=>maintainRecoveredTemplates(env,typeof clock==='function'?Math.max(now,clock()):now)],
+  // The one-time initial approved project seed is a prerequisite, not a periodic campaign.
+  ['initial_business',()=>queueInitialBusinessProject(db,now)],
   ['objective_replenishment',()=>maintainObjectiveWork(env,typeof clock==='function'?Math.max(now,clock()):now,HOSTED_BACKGROUND_DAILY,fetch,clock)],
   ['client_operations_next',()=>advanceClientOperations(env,now)],
-  ['initial_business',()=>queueInitialBusinessProject(db,now)],
   ['quality_review',()=>advanceBusinessQuality(db,now)],
   ['next_business',()=>queueNextBusinessProject(env,now)],
   ['website_repair',()=>queueWebsiteCopyRepair(env,now)],
