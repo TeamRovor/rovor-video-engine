@@ -519,7 +519,8 @@ function inlineHtmlSummary(raw){
  const parsed=new DOMParser().parseFromString(raw,'text/html');
  const heading=ownerVisualText(parsed.querySelector('h1')?.textContent||parsed.title,100);
  const intro=ownerVisualText(parsed.querySelector('main p, body p')?.textContent,170);
- const sections=[...parsed.querySelectorAll('h2,h3')].slice(0,4).map(h=>{
+ const catalogHeadings=parsed.title==='ROVOR Digital | Service catalog'?[...parsed.querySelectorAll('article.service>h2')]:[];
+ const sections=(catalogHeadings.length===4?catalogHeadings:[...parsed.querySelectorAll('h2,h3')]).slice(0,4).map(h=>{
   const box=h.closest('section,article')||h.parentElement,label=ownerVisualText(h.textContent,90);
   const fields=[...box.querySelectorAll('[contenteditable], .status, label')].map(x=>{const value=ownerVisualText(x.textContent,45),label=ownerVisualText(x.getAttribute('aria-label'),45);return value&&label?label+': '+value:value;}).filter(Boolean).slice(0,2);
   const description=fields.join(' · ')||ownerVisualText(box.querySelector('p,small,li')?.textContent,100);
@@ -613,6 +614,11 @@ export async function renderInlineFilePreview(host,href,reference,fetcher=fetch)
   host.replaceChildren(el('small',{textContent:'Excerpt from saved document'}),...lines.map(textContent=>el('p',{textContent})));return true;
  }catch{return false;}
 }
+export function showSavedMediaFallback(host){
+ const note=host.ownerDocument.createElement('small');
+ note.className='preview-fallback';note.textContent='Preview unavailable. Open or download the saved file below.';
+ host.replaceChildren(note);
+}
 export function mountOwnerStatusCards(host,reading,unavailable,links,mode='overview'){
  const doc=host.ownerDocument,el=(tag,attrs={})=>Object.assign(doc.createElement(tag),attrs);previewStyle(doc);
  const log=host.closest('#rvc-log'),message=host.closest('.rvc-msg'),following=!!(log&&message===log.lastElementChild&&log.scrollHeight-log.scrollTop-log.clientHeight<=96);
@@ -656,12 +662,12 @@ export function mountOwnerStatusCards(host,reading,unavailable,links,mode='overv
   const uri=preview?.href||primary.href;
   const playable=['terminal','media'].includes(r.kind)&&!!preview&&(items.some(l=>/^play\b/i.test(l.label))||mode==='terminal'&&/^(?:Gale · )?(?:ROVOR silent logo animation|Original Blender product motion clip|Portrait Blender product motion clip)$/.test(raw.split(':')[0]));
   if(['original-audio','voice'].includes(r.kind)&&preview){
-   image.classList.add('rvc-inline-media');const audio=el('audio',{src:preview.href,controls:true,preload:'metadata'});audio.style.width='100%';image.append(audio);
+   image.classList.add('rvc-inline-media');const audio=el('audio',{src:preview.href,controls:true,preload:'metadata'});audio.style.width='100%';audio.onerror=()=>showSavedMediaFallback(image);image.append(audio);
   }else if(['terminal','media'].includes(r.kind)&&preview){
    image.classList.add('rvc-inline-media');
    if(playable){
-    const video=el('video',{src:preview.href,poster:preview.href+'?poster=1',controls:true,playsInline:true,preload:'metadata'});image.append(video);
-   }else{const img=el('img',{alt:title,src:preview.href,loading:'lazy'});img.onerror=()=>{image.replaceChildren(el('span',{class:'preview-fallback'},'Preview unavailable. Open or download the saved file below.'));};image.append(img);}
+    const video=el('video',{src:preview.href,poster:preview.href+'?poster=1',controls:true,playsInline:true,preload:'metadata'});video.onerror=()=>showSavedMediaFallback(image);image.append(video);
+   }else{const img=el('img',{alt:title,src:preview.href,loading:'lazy'});img.onerror=()=>showSavedMediaFallback(image);image.append(img);}
   }else if(r.kind==='workbook'){
    image.classList.add('rvc-inline-package');image.append(mark('file'),el('strong',{textContent:'Editable Excel workbook'}),el('small',{textContent:'Five verified working sheets, organized together. Download to edit the original values.'}));
   }else if(r.kind==='terminal'){

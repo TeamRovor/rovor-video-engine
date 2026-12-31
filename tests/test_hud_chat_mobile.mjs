@@ -1931,3 +1931,35 @@ test('private workspace read exposes only HTTP status for transient failure whil
  assert.equal(calls.length,4);
  for(const c of calls){assert.equal(c.path,'/api/hud/search?q=prism');assert.equal(c.options.credentials,'same-origin');assert.equal(c.options.cache,'no-store');assert.equal(c.options.signal,signal);}
 });
+
+test('Find retries one temporary HTTP failure without retrying auth, abort or general failures',async()=>{
+ const s=readFileSync(new URL('../dashboard/command-center/native-v8-9/operator-workspace-start.mjs',import.meta.url),'utf8');
+ const a=s.indexOf('readSearch:async'),b=s.indexOf('readToolReports:',a);
+ let calls=[],statuses=[];
+ const read=async(path,signal)=>{calls.push({path,signal});const status=statuses.shift();if(status!==200)throw Object.assign(Error('read unavailable'),{status});return {ok:true};};
+ const find=vm.runInNewContext('({'+s.slice(a,b)+'}).readSearch',{read,URLSearchParams});
+ statuses=[503,200];calls=[];assert((await find('ROVOR logo')).ok);assert.equal(calls.length,2);assert.equal(calls[0].path,'/api/hud/search?q=ROVOR+logo');assert.equal(calls[0].path,calls[1].path);
+ for(const status of [401,403,404,429,500]){statuses=[status];calls=[];await assert.rejects(()=>find('logo'),e=>e.status===status);assert.equal(calls.length,1);}
+ statuses=[502,504];calls=[];await assert.rejects(()=>find('logo'),e=>e.status===504);assert.equal(calls.length,2);
+ const controller=new AbortController();controller.abort();statuses=[503];calls=[];await assert.rejects(()=>find('logo',controller.signal));assert.equal(calls.length,1);
+});
+test('verified catalog preview selects all four actual service headings; ordinary page summaries stay unchanged',()=>{
+ const s=readFileSync(new URL('../dashboard/command-center/native-v8-9/ask-context.mjs',import.meta.url),'utf8');
+ const a=s.indexOf('const ownerVisualText='),b=s.indexOf('function previewStyle(',a),section=s.slice(a,b).replace(/export function/g,'function');
+ const labels=['Branding','Advertising & local presence','Customer experience','Complete digital renovation'];
+ const heading=label=>({textContent:label,parentElement:{querySelectorAll:()=>[],querySelector:()=>null},closest:()=>null});
+ const ordinary=['Branding','What it covers','How it works','Next step','Advertising & local presence'].map(heading);
+ let title='ROVOR Digital | Service catalog',selected=labels.map(heading);
+ const parser=class{parseFromString(){return {title,querySelector:()=>null,querySelectorAll:s=>s==='article.service>h2'?selected:ordinary};}};
+ const summary=vm.runInNewContext(section+'\ninlineHtmlSummary',{DOMParser:parser});
+ assert.deepEqual(Array.from(summary('<html>catalog</html>').sections,x=>x.label),labels);
+ title='Other saved page';assert.deepEqual(Array.from(summary('<html>other</html>').sections,x=>x.label),ordinary.slice(0,4).map(x=>x.textContent));
+ title='ROVOR Digital | Service catalog';selected=labels.slice(0,3).map(heading);assert.deepEqual(Array.from(summary('<html>incomplete</html>').sections,x=>x.label),ordinary.slice(0,4).map(x=>x.textContent));
+ assert.equal(summary('<script>alert(1)</script>'),null);
+});
+test('media preview failure replaces the broken image or video with actual visible text',async()=>{
+ const {showSavedMediaFallback}=await import('../dashboard/command-center/native-v8-9/ask-context.mjs');
+ let child;const host={ownerDocument:{createElement:tag=>({tag})},replaceChildren:n=>{child=n}};
+ showSavedMediaFallback(host);assert.equal(child.tag,'small');assert.equal(child.textContent,'Preview unavailable. Open or download the saved file below.');
+ const s=readFileSync(new URL('../dashboard/command-center/native-v8-9/ask-context.mjs',import.meta.url),'utf8');for(const media of ['audio','video','img'])assert(s.includes(media+'.onerror=()=>showSavedMediaFallback(image)'));
+});
