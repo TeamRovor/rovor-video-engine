@@ -7922,7 +7922,9 @@
         "scope": "integrations/hud-cloud/hosted-workforce.mjs and worker.mjs accepted source receipt and existing patch lane wake; focused regression tests",
         "updated_at": "2026-12-31T20:33:55.571Z",
         "acceptance": "A definitively saved source proposal lacking independent review wakes existing patch lane promptly for verified correction; normal accepted review, uncertain results, STOP, immutable receipt, no duplicate and no paid inference unchanged.",
-        "next_update": "After focused and broader regressions and monitored automatic publishing"
+        "next_update": "Actual protected VPS deployment verified 2026-12-31T20:43:46Z",
+        "status": "implemented",
+        "evidence": "PR #1492, deployed c0d63a1e91d815fba50210cab45041964fe58e24; 592 pass, 5 existing skips."
       },
       "welcome_card_title_claim": {
         "participant": "ROVOR / Dot hosted worker integration 20261231",
@@ -7930,7 +7932,17 @@
         "scope": "dashboard/command-center/native-v8-9/hud-chat.js shared display label and tests/test_hud_chat.mjs; no layout or other chat state changes",
         "updated_at": "2026-12-31T20:40:55.221Z",
         "acceptance": "Welcome Continue chat cards and history drawer use the same readable objective label for source repairs; ordinary titles, search, saved history and open callbacks unchanged. Preserve failed employee receipts; deterministic change avoids another model call.",
-        "next_update": "After syntax and actual protected browser verification"
+        "next_update": "Actual protected VPS deployment 2026-12-31T20:49:38Z and live welcome card reopened correctly",
+        "status": "implemented",
+        "evidence": "PR #1494, deployed 40a9342a3400b0d9849b649c1f2d9a2bf5dce7ea; 10 chat checks passed; no additional inference."
+      },
+      "source_script_preflight_claim": {
+        "participant": "ROVOR / Dot hosted worker integration 20261231",
+        "branch": "fix/rovor-source-script-syntax-preflight-20261231",
+        "scope": "integrations/hud-cloud/github-patch-gateway.mjs, VPS runtime compile-only hook, exact gateway regression fixtures; known public hud-chat.js direct source only",
+        "updated_at": "2026-12-31T20:52:36.648Z",
+        "acceptance": "A verified exact direct HUD script proposal is compiled only, never executed, before independent review. Syntax-invalid work is recovered without Walter usage, unavailable source stays pending, other paths and legacy unchanged; STOP and immutable raw receipt preserved.",
+        "next_update": "After compile-only fixture and protected live rollout"
       }
     },
     {
