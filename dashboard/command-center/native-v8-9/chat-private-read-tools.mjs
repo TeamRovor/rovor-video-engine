@@ -343,7 +343,7 @@ export function groundedCapacity(usage,direct,intent,now=Date.now(),atlas=quotaA
     const chat=atlas.recordedChatUsage(admission?.chat_recorded_usage,now),employee=atlas.hostedAdmissionEvidence(admission,now);
     const number=n=>n.toLocaleString('en-US',{maximumFractionDigits:2});
     for(const id of providers){
-      const name=atlas.PROVIDERS.find(p=>p.id===id)?.label||(id==='bazaarlink'?'BazaarLink':null);
+      const name=atlas.PROVIDERS.find(p=>p.id===id)?.label||(id==='bazaarlink'?'BazaarLink':id==='kilo'?'Kilo Gateway':id==='requesty'?'Requesty':id==='clodfree'?'CLōD':id==='orcafree'?'OrcaRouter':null);
       if(!name)continue;
       const readings=limits.filter(q=>q.provider===id);
       if(id==='openrouter'&&open&&!readings.some(q=>q.label==='Requests / day'))readings.push({...open,provider:id,name,label:'Free requests / day (direct account)',currency:null,direct:true});

@@ -1775,6 +1775,47 @@ test('VPS compiles exact direct HUD source before spending Walter review usage',
  }
 });
 
+test('VPS rejects malformed direct ES module source before independent inference or GitHub publication',async()=>{
+ const {queueDirectHudRepair,reconcileDirectSourceAttempts,maintainDirectHudRequests}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const {finishHosted}=await import('../integrations/hud-cloud/hosted-workforce.mjs');
+ const {validateHudModuleSyntax}=await import('../integrations/hud-cloud/vps-runtime/runtime.mjs');
+ assert.equal(validateHudModuleSyntax('import "unavailable-module"; export const n=1; throw Error("must never execute");'),true);
+ assert.equal(validateHudModuleSyntax('function unfinished(){'),false);
+ const path='dashboard/command-center/native-v8-9/chat-private-read-tools.mjs',before="export const name=id==='bazaarlink'?'BazaarLink':null;",source=before+'\n';
+ for(const invalid of [false,true]){
+  const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';s.env.ROVOR_VPS_MODULE_SYNTAX_CHECK=validateHudModuleSyntax;
+  db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
+  const send0=upstream(s,calls,{source,sourcePath:path}),send=(url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):send0(url,init);
+  const picked=await queueDirectHudRepair(s.env,{confirm:'assign_public_hud_source_v1',text:'Fix repository file '+path+':1: Improve provider name fallback.'},'b'.repeat(64),NOW,send);assert.equal(picked.status,202,JSON.stringify(picked.body));
+  const id=picked.body.job_id,lease='d'.repeat(64),route='groq/openai/gpt-oss-20b',model='openai/gpt-oss-20b';assert.ok(id);
+  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='running',started_at=? WHERE id=?").run(NOW,id);
+  db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(id,digest(lease),NOW+120000,route,'groq',model,'fixture',NOW);
+  const after=invalid?String.raw`export const name=id===\'bazaarlink\'?\'BazaarLink\':null;`:"export const name=id==='bazaarlink'?'BazaarLink':id==='kilo'?'Kilo Gateway':null;";
+  const output=JSON.stringify({...proposal,change:{path,blob_sha:blob,before,after}}),body={job_id:id,lease_token:lease,state:'complete',provider:'groq',actual_model:model,requested_model:route,tokens_input:7,tokens_output:11,cost_usd:0,request_id:'syntax-fixture',output};
+  const finished=await finishHosted(s.env,body,NOW+1);assert.equal(finished.status,200);assert.equal(finished.body.source_repair_pending,true);
+  const count=()=>db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE id=?').get('wr-'+id).n;
+  assert.equal(count(),0);const saved=db.prepare('SELECT output,output_sha256 FROM hud_cloud_workforce_jobs WHERE id=?').get(id);assert.equal(saved.output,output);assert.equal(saved.output_sha256,digest(output));
+  // GitHub outages must neither admit a review nor falsely reject the proposal.
+  await reconcileDirectSourceAttempts(s.env,NOW+2,()=>{throw Error('fixture source unavailable');});assert.equal(count(),0);assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_direct_source_attempt_outcomes WHERE job_id=?').get(id).n,0);
+  db.exec('UPDATE hud_cloud_workforce_control SET enabled=0');await reconcileDirectSourceAttempts(s.env,NOW+3,send);assert.equal(count(),0);enable(s);
+  await reconcileDirectSourceAttempts(s.env,NOW+4,send);assert.equal(count(),invalid?0:1);
+  assert.equal(db.prepare('SELECT reason FROM hud_direct_source_attempt_outcomes WHERE job_id=?').get(id)?.reason,invalid?'source_proposal_invalid':undefined);
+  assert.equal(db.prepare('SELECT state FROM hud_direct_source_requests WHERE id=?').get(picked.body.request_id).state,invalid?'waiting':'queued');
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage WHERE job_id=? AND cost_usd=0').get(id).n,1);
+  if(invalid){
+   const correction=await maintainDirectHudRequests(s.env,NOW+5,send);
+   assert.equal(correction?.status,202,JSON.stringify(correction?.body));
+   const corrected=db.prepare('SELECT prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(correction.body.job_id);
+   assert.match(corrected.prompt,/Prior source preflight diagnosis.*Mentally apply the replacement and confirm brackets, quotes and syntax are still valid/);
+   assert(!corrected.prompt.includes(after),'prior broken replacement is never forwarded');
+   assert.equal(count(),0,'no independent review is created for invalid source');
+   assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage WHERE cost_usd=0').get().n,1,'correction admission itself uses no additional credits');
+  }
+  assert(!calls.some(x=>x.method==='POST'&&!x.url.endsWith('/access_tokens')));
+ }
+});
+
 test('durable source completion signals recovery only when the independent review was not queued',async()=>{
  const {queueDirectHudRepair}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  const {finishHosted}=await import('../integrations/hud-cloud/hosted-workforce.mjs');

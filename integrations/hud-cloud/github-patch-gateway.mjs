@@ -1221,9 +1221,10 @@ export async function recoverInvalidDirectSourceReview(db,j,now,alternateVerifie
  if(results.some(r=>r.meta?.changes!==1))throw Error('source_review_recovery_unconfirmed');
  return true;
 }
-// Only the known classic HUD script on a direct repository request needs
-// this VPS-only compile preflight. The pinned public blob is read through
-// the existing scoped app; no model-authored source is ever executed.
+// Compile exact public direct source before spending independent review
+// usage. The VPS callbacks parse only; they never execute model-authored code.
+const sourceSyntaxCheck=(env,path)=>path===CHAT_CODE&&typeof env.ROVOR_VPS_SCRIPT_SYNTAX_CHECK==='function'?env.ROVOR_VPS_SCRIPT_SYNTAX_CHECK:
+ repositorySourcePath(path)&&path.endsWith('.mjs')&&typeof env.ROVOR_VPS_MODULE_SYNTAX_CHECK==='function'?env.ROVOR_VPS_MODULE_SYNTAX_CHECK:null;
 async function preflightDirectHudScript(env,proposal,now,send){
  let original;
  try{const read=client(await mintGithubReadToken(env,now,send),send);original=await exactGithubText(read,proposal.change.blob_sha,proposal.change.path);}
@@ -1231,7 +1232,7 @@ async function preflightDirectHudScript(env,proposal,now,send){
  let replacement;
  try{const c=proposal.change;replacement=replaceExact(original,c.before,c.after,c.path);}
  catch{return 'invalid';}
- try{const valid=env.ROVOR_VPS_SCRIPT_SYNTAX_CHECK(replacement);return valid===true?'valid':valid===false?'invalid':'unavailable';}
+ try{const valid=sourceSyntaxCheck(env,proposal.change.path)?.(replacement);return valid===true?'valid':valid===false?'invalid':'unavailable';}
  catch{return 'unavailable';}
 }
 export async function reconcileDirectSourceAttempts(env,now,send=fetch){
@@ -1273,7 +1274,7 @@ export async function reconcileDirectSourceAttempts(env,now,send=fetch){
    let proposal,syntaxVerified=false;
    try{proposal=parsePatch(j.output,j.source_commit,env);await verifyApprovedSourceScope(db,j.job_id,proposal);}
    catch(e){if(!['patch_proposal_invalid','patch_source_scope_mismatch'].includes(e.message))throw e;reason='source_proposal_invalid';}
-   if(!reason&&!j.reviewer_id&&j.request_target==='repository_source_v1'&&proposal.change.path===CHAT_CODE&&typeof env.ROVOR_VPS_SCRIPT_SYNTAX_CHECK==='function'){
+   if(!reason&&!j.reviewer_id&&j.request_target==='repository_source_v1'&&sourceSyntaxCheck(env,proposal.change.path)){
     const syntax=await preflightDirectHudScript(env,proposal,now,send);
     if(syntax==='unavailable')continue; // A read outage is not invalid source.
     if(syntax==='invalid')reason='source_proposal_invalid';else syntaxVerified=true;
@@ -1459,7 +1460,7 @@ export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch,{c
     return result(409,{error:'project_revision_closed_or_link_capacity'});
   }
   const nativeSnapshot=nativeDirectStage?await readSourceSnapshot(env,now,send):null;
-  const scope=await readScopedSource(env,body.path,body.start_line,body.end_line,now,send,{snapshot:nativeSnapshot,includeContent:repositoryStanding&&(body.path===GROUNDED_WORK_PATH||body.path===ARTIFACT_LIBRARY_PATH||body.path===WORKSPACE_ROUTE_PATH||directAttempt&&body.path===CHAT_CODE&&typeof env.ROVOR_VPS_SCRIPT_SYNTAX_CHECK==='function')});
+  const scope=await readScopedSource(env,body.path,body.start_line,body.end_line,now,send,{snapshot:nativeSnapshot,includeContent:repositoryStanding&&(body.path===GROUNDED_WORK_PATH||body.path===ARTIFACT_LIBRARY_PATH||body.path===WORKSPACE_ROUTE_PATH||directAttempt&&sourceSyntaxCheck(env,body.path))});
   if(nativeDirectStage&&scope.base_commit!==body.base_commit&&scope.blob_sha===body.blob_sha&&scope.snippet_sha256===body.snippet_sha256){
    const compare=await nativeSnapshot.api('/compare/'+body.base_commit+'...'+scope.base_commit+'?per_page=1');
    if(compare.status==='ahead'&&compare.base_commit?.sha===body.base_commit&&compare.merge_base_commit?.sha===body.base_commit)scope.base_commit=body.base_commit;
@@ -1539,10 +1540,10 @@ export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch,{c
     correctionFeedback=await sourceCorrectionLesson(db,directRequest,sourcePreflightLesson(env),row=>{
      // Recompute only a prior verified compile-only rejection on this exact
      // public blob. The lesson is fixed text, not the previous model's code.
-     if(scope.path!==CHAT_CODE||row.path!==scope.path||row.base_commit!==scope.base_commit||row.blob_sha!==scope.blob_sha||row.snippet_sha256!==scope.snippet_sha256||typeof env.ROVOR_VPS_SCRIPT_SYNTAX_CHECK!=='function')return null;
+     if(!sourceSyntaxCheck(env,scope.path)||row.path!==scope.path||row.base_commit!==scope.base_commit||row.blob_sha!==scope.blob_sha||row.snippet_sha256!==scope.snippet_sha256)return null;
      const prior=parsePatch(row.output,row.base_commit,env);
      const replacement=replaceExact(scope.content,prior.change.before,prior.change.after,scope.path);
-     return env.ROVOR_VPS_SCRIPT_SYNTAX_CHECK(replacement)===false?'syntax':null;
+     return sourceSyntaxCheck(env,scope.path)(replacement)===false?'syntax':null;
     });
     sourcePreflightFeedback=learnedCorrection=!!correctionFeedback;
    }
@@ -2330,9 +2331,9 @@ export async function prepareWalterReview(env,id,output,hash,now,syntaxVerified=
  if(c.path!==row.path||c.blob_sha!==row.blob_sha||packet.source_excerpt!==row.snippet||
     typeof packet.objective!=='string'||row.snippet.split(c.before).length!==2||
     looksSensitive(c.after))return null;
- // Defer only this direct classic-script review until authoritative
- // maintenance compiles the complete pinned replacement successfully.
- if(!syntaxVerified&&packet.repository_source_v1===true&&c.path===CHAT_CODE&&typeof env.ROVOR_VPS_SCRIPT_SYNTAX_CHECK==='function'&&
+ // Defer direct script/module review until authoritative maintenance
+ // compiles the complete pinned replacement successfully.
+ if(!syntaxVerified&&packet.repository_source_v1===true&&sourceSyntaxCheck(env,c.path)&&
   await env.DB.prepare("SELECT id FROM hud_direct_source_requests WHERE job_id=? AND state='queued' AND target='repository_source_v1'").bind(id).first())return null;
  const prompt=walterSourceReviewPrompt(row,packet,c);
  if(!safeText(prompt,4000))return null;
