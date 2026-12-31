@@ -592,3 +592,21 @@ test('original character uses the same bounded fixed public Blender lane and imm
   assert.throws(()=>s.db.prepare("INSERT INTO hud_blender_scene_profiles VALUES(?,'product_pedestal')").run(first.body.task_id));
  }finally{s.db.close();}
 });
+
+test('finished logo request expedites its exact archive before browser playback',async()=>{
+ const s=fixture(),gh=github(s),id='6'.repeat(32);
+ const bytes=Buffer.concat([Buffer.from([0x50,0x4b,3,4]),Buffer.alloc(36,7)]),sha=createHash('sha256').update(bytes).digest('hex');
+ s.db.prepare("INSERT INTO hud_public_terminal_tasks_v4(id,operation,state,created_at,updated_at,run_id,commit_sha,artifact_id,artifact_bytes,artifact_digest,artifact_expires_at) VALUES(?,'brand_motion_clip','complete',?,?,123,?,?,?,?,?)").run(id,time-200,time-100,head,432,bytes.length,'sha256:'+sha,time+86400000);
+ const read=await readPublicTerminalTask(s.env,id,time,gh.send),signed='https://productionresultssa1.blob.core.windows.net/container/zip?sig=private';
+ let downloads=0;const send=async(url,req)=>{
+  if(url===signed){downloads++;assert(!Object.hasOwn(req.headers,'Authorization'));return new Response(bytes);}
+  if(url.endsWith('/actions/artifacts/432/zip'))return new Response(null,{status:302,headers:{Location:signed}});
+  return gh.send(url,req);
+ };
+ const pending=[],defer=promise=>pending.push(promise);
+ assert.equal(deferCompletedBlenderArchive(s.env,read,time,send,defer),true);
+ assert.equal(deferCompletedBlenderArchive(s.env,read,time,send,defer),false);
+ assert.equal(await pending[0],true);assert.equal(downloads,1);
+ const final=await readPublicTerminalTask(s.env,id,time+1,gh.send);
+ assert.equal(final.body.archive_url,'/api/hud/tools/terminal-file/'+id+'/'+sha);assert.equal(gh.dispatches.length,0);
+});
