@@ -476,7 +476,7 @@ export async function groundedFiles(data,intent={},now=Date.now(),fetcher=fetch,
   const previewSummary=lines.join('\n');
   // Binary archives and composed HTML have a dedicated authenticated preview.
   // Never decode a ZIP as text or substitute the portfolio source copy.
-  if(terminal(first)||portfolio(first)||audioFile(first)||first.artifact_type==='recovered_html'){lines.push('Open the private preview or download the original using the links below.');return {text:lines.join('\n'),links,reference};}
+  if(terminal(first)||portfolio(first)||audioFile(first)||mediaFile(first)||first.artifact_type==='recovered_html'){lines.push('Open the private preview or download the original using the links below.');return {text:lines.join('\n'),links,reference};}
   try{
    if(!Number.isSafeInteger(first.bytes)||first.bytes<1||first.bytes>120000||!crypt?.subtle)throw Error('artifact_preview_unavailable');
    const r=await fetcher(links[0].href,{method:'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
