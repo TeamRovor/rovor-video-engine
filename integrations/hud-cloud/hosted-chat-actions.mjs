@@ -9,12 +9,28 @@ const TEXT=new Set(['assign_task','repair_hud']);
 const encoder=new TextEncoder();
 const hash=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',encoder.encode(s))),b=>b.toString(16).padStart(2,'0')).join('');
 export const actionTicket=async id=>(await hash('rovor-action-v1:'+id)).slice(0,24);
+// Models often name the subject before the format: "Create a shot list CSV"
+// or "Create a shot list as a CSV file". Accept only that direct object.
+const ARTIFACT_TOPIC=/\b(?:plan|plans|guide|tutorial|summary|outline|review|audit|explanation|instructions?|strategy|proposal|notes|analysis|comparison|recommendations?|documentation|spec|specifications?|requirements)\b/i;
+const ARTIFACT_META=/\b(?:parser|validator|converter|reader|writer|importer|exporter|script|tool|function|code|program|library|schema|from|using|based|about|of|for|to|that|which|with|existing|this|these|those|the|our|my|your|their|and|or|sure|changes?|edits?|updates?|fixes|it|them|better|easier|available|readable|import|export|convert|parse|read|write|validate|fix|edit)\b/i;
+function trailingArtifactFormat(text,format){
+ const m=/\b(?:create|make|build|generate|prepare|produce|draft|design)\s+(?:an?|one)\s+((?:[a-z0-9'’-]+[ \t]+){1,5}?)(?:(as|in|into)[ \t]+(?:(?:an?|one)[ \t]+)?(?:(?:editable|downloadable|standalone|static|single)[ \t]+)?)?(csv|html|svg)\b(?:[ \t]+([a-z]+))?/i.exec(text);
+ if(!m||m[3].toLowerCase()!==format||ARTIFACT_META.test(m[1])||!/^as$/i.test(m[2]||'')&&ARTIFACT_TOPIC.test(m[1]))return false;
+ const next=(m[4]||'').toLowerCase();
+ if(/^(?:parser|validator|converter|reader|writer|importer|exporter|import|export|schema|validation|guide|tutorial|plan|review|audit|strategy|checker|tool|script|code|structure|tips|best|standards?|guidelines?)/.test(next))return false;
+ if(m[2])return !next||/^(?:file|format|document|spreadsheet|page|graphic|image|with|for|containing|that|listing|covering|so|and)$/.test(next);
+ return !next||/^(?:file|document|spreadsheet|sheet|table|tracker|checklist|template|page|preview|graphic|icon|badge|diagram|with|for|containing|listing|of|that|covering)$/.test(next);
+}
 export function hostedArtifactFormat(text){
- if(typeof text!=='string'||/^\s*(?:explain|describe|teach|how to|how do)\b/i.test(text)||!/\b(?:create|make|build|generate|prepare|produce|draft)\b/i.test(text)||/\b(?:deploy|publish|overwrite|merge|push|edit the existing)\b/i.test(text))return null;
+ if(typeof text!=='string'||/^\s*(?:explain|describe|teach|how to|how do)\b/i.test(text)||!/\b(?:create|make|build|generate|prepare|produce|draft|design)\b/i.test(text)||/\b(?:deploy|publish|overwrite|merge|push|edit the existing)\b/i.test(text))return null;
  const formats=['csv','html','svg'].filter(f=>new RegExp('\\b'+f+'\\b','i').test(text));
  // Don't reinterpret a request to inspect a format or convert multiple
  // files; require the actual requested deliverable to name its format.
- return formats.length===1&&new RegExp('\\b(?:create|make|build|generate|prepare|produce|draft)\\s+(?:(?:an?|one|new|editable|private|reusable|actual|public-safe)\\s+){0,5}'+formats[0]+'\\b','i').test(text)?formats[0]:null;
+ if(formats.length!==1)return null;
+ const f=formats[0];
+ if(new RegExp('\\b(?:create|make|build|generate|prepare|produce|draft|design)\\s+(?:(?:an?|one|new|editable|private|reusable|actual|public-safe)\\s+){0,5}'+f+'\\b','i').test(text))return f;
+ if(new RegExp('\\b(?:create|make|build|generate|prepare|produce|draft|design)\\s+(?:an?|one)\\s+(?:(?:new|editable|downloadable|standalone|static|simple|single|responsive|printable|clean|basic|reusable|private)\\s+){1,5}'+f+'\\b','i').test(text))return f;
+ return trailingArtifactFormat(text,f)?f:null;
 }
 // The exact original explicit file instruction is captured only at receipt
 // completion, before the chat body is purged. A model may output CSV rows

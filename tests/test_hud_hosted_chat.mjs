@@ -1563,3 +1563,21 @@ test('everyday phrasings reach the same fixed build commands without swallowing 
   assert.equal(run(q),null,q);
  assert.deepEqual(run('Build an app to track tasks with login')[2].appPreview,{kind:'unsupported'});
 });
+
+test('chat models are told the tool limits and file phrasing the dispatcher enforces',async()=>{
+ const {validatedRequest}=await import('../integrations/hud-cloud/railway-worker.mjs');
+ const {hostedArtifactFormat}=await import('../integrations/hud-cloud/hosted-chat-actions.mjs');
+ const {directHudRepairTarget}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const id='a1111111-1111-4111-8111-111111111111',ticket=await actionTicket(id);
+ const build=model=>validatedRequest({id,model,request:{model,context:false,workspace_action_ticket:ticket,messages:[{role:'user',content:OWNER_CHAT_PREFERENCE+actionGuidance(ticket)},{role:'user',content:'Have Gus make a shot list spreadsheet.'}]}});
+ const native=build('groq/openai/gpt-oss-20b'),describe=n=>native.tools.find(t=>t.function.name===n).function.description;
+ assert.match(describe('rovor_assign_task'),/Create a CSV.*Under 1000/);assert.match(describe('rovor_repair_hud'),/under 400/);
+ assert.match(native.messages[0].content,/no links/);
+ assert.match(build('gemini/gemini-3.5-flash-lite').messages[0].content,/assign_task text: under 1000/);
+ for(const [text,format] of [['Create a CSV shot list','csv'],['Create an HTML landing page','html'],['Create an SVG badge','svg'],['Create a downloadable CSV of shots','csv'],
+  ['Have Gus create a shot list CSV with scene and timing columns','csv'],['Create a content plan as a CSV file','csv'],['Build a landing page in HTML','html'],['Design an SVG badge for ROVOR','svg']])
+  assert.equal(hostedArtifactFormat(text),format,text);
+ for(const text of ['Create a plan for the HTML','Create a content plan in HTML','Create a quick CSV parser','Make the HTML cleaner','Create a summary of this CSV','Create a comparison between tools using CSV','Write a summary of animation steps'])
+  assert.equal(hostedArtifactFormat(text),null,text);
+ assert(directHudRepairTarget('Fix the HUD: make the header text larger'));
+});
