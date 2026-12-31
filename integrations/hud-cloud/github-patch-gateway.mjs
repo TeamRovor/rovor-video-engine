@@ -1665,6 +1665,12 @@ async function observeNativeRelease(db,now,result){
 // defect gets its own durable request and the existing independent publisher.
 const RETIRED_PRIVATE_READ_RULES=Object.freeze(['standing-product-files-transient-read-v1','standing-product-find-transient-read-v1']);
 const STANDING_PRODUCT_RULES=Object.freeze([
+ // Actual completed commercial is present in the ready artifact index but
+ // excluded from the chat media allowlist: saved videos incorrectly return
+ // no results and direct retrieval rejects the full file list.
+ {id:'standing-product-chat-commercial-retrieval-v1',path:'dashboard/command-center/native-v8-9/chat-private-read-tools.mjs',
+  find:"const mediaVideoLabels=Object.freeze({'Original product animation with soundtrack':'product animation with soundtrack','Original ROVOR studio motion ident':'ROVOR studio motion ident','Revised ROVOR studio motion ident':'ROVOR studio motion revision'});",
+  objective:"Include the actual saved commercial in chat videos and ready-file retrieval. Add only 'ROVOR Digital connected presence commercial':'ROVOR Digital commercial' to the existing exact media label map before closing brace, with comma. Preserve current titles, private links, digest and byte validation."},
  // A status question was routed to the POST /api/hud/chat/evolve lane.
  // Reading activity should not create work or consume the owner's free usage.
  {id:'standing-product-read-only-work-status-v1',path:'dashboard/command-center/native-v8-9/hud-chat.js',

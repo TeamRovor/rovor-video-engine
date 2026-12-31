@@ -1733,6 +1733,20 @@ test('saved video requests use the ready index and exact native playback links w
  await assert.rejects(()=>privateReadTools.groundedFiles({source:'private_d1_artifact_index',query:'motion clip',view:'all',observed_at:now,items:rows},intent,now),/files_snapshot_unavailable/);
 });
 
+test('the shared media registry keeps private listing, download and playback labels consistent',async()=>{
+ const now=Date.now(),sha='a'.repeat(64);
+ const fixtures=[['Original product animation with soundtrack','product animation with soundtrack'],['Original ROVOR studio motion ident','ROVOR studio motion ident'],['Revised ROVOR studio motion ident','ROVOR studio motion revision']];
+ for(const [i,[title,label]] of fixtures.entries()){
+  const item={title,id:String(i+1).repeat(32),output_sha256:sha,artifact_type:'media_mp4',bytes:10000,employee:'ROVOR Creative Studio',human_review:'not_recorded',finished_at:now-1000};
+  const data={source:'private_d1_artifact_index',query:'motion clip',view:'ready',observed_at:now,items:[item]};
+  const videos=await privateReadTools.groundedFiles(data,{kind:'files',query:'motion clip',videos:true},now,()=>{throw Error('no fetch');});
+  assert.deepEqual(videos.links,[{label:'Play '+label,href:'/api/hud/tools/media-preview/'+item.id+'/'+sha}]);
+  const file=await privateReadTools.groundedFiles(data,{kind:'files',query:'motion clip',preview:true},now,()=>{throw Error('no binary fetch');});
+  assert.deepEqual(file.links,[{label:'Download '+label,href:'/api/hud/tools/media-file/'+item.id+'/'+sha},videos.links[0]]);
+  await assert.rejects(()=>privateReadTools.groundedFiles({...data,items:[{...item,title:'unrecognized media title'}]},{kind:'files',query:'motion clip'},now),/files_snapshot_invalid/);
+ }
+});
+
 test('ordinary beginning-duration video edits preserve the exact requested range and never confuse removal',async()=>{
  const {localMediaIntent}=await import('../dashboard/command-center/native-v8-9/ask-context.mjs');
  for(const q of ['Keep the first 5 seconds','Trim to 5 seconds','Please keep first 5s','Trim to the first 5 seconds, please.'])
