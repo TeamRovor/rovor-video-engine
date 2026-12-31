@@ -60,6 +60,9 @@ class DeltaQaTests(unittest.TestCase):
             self.assertIsNone(mixed['first']['pcm_sha256'])
             self.assertGreater(mixed['second']['pcm_sample_count'],0)
             self.assertEqual(len(mixed['second']['pcm_sha256']),64)
+            self.assertGreater(mixed['second']['pcm_peak_abs'],0)
+            self.assertGreater(mixed['second']['pcm_rms'],0)
+            self.assertLessEqual(mixed['second']['pcm_rms'],mixed['second']['pcm_peak_abs'])
             self.assertTrue(video.run(audio,audio)['audio']['exact_decoded_pcm_match'])
             self.assertEqual(hashes,[hashlib.sha256(p.read_bytes()).hexdigest() for p in (silent,audio)])
     def test_invalid_audio_metadata_or_decoder_failure_not_silence(self):
@@ -67,6 +70,24 @@ class DeltaQaTests(unittest.TestCase):
             video.decoded_audio_hash(Path('fixture.webm'))
         with patch.object(video,'_execute',side_effect=[b'{"streams":[{"index":1}]}',RuntimeError('decoder unavailable')]),self.assertRaises(RuntimeError):
             video.decoded_audio_hash(Path('fixture.webm'))
+    def test_invalid_or_zero_decoded_audio_is_distinguished(self):
+        stream=b'{"streams":[{"index":1}]}'
+        for pcm in (b'',b'\x01'):
+            with self.subTest(pcm=pcm),patch.object(video,'_execute',side_effect=[stream,pcm]),self.assertRaises(ValueError):
+                video.decoded_audio_hash(Path('fixture.webm'))
+        pcm=b'\0\0'*4
+        with patch.object(video,'_execute',side_effect=[stream,pcm]):
+            result=video.decoded_audio_hash(Path('fixture.webm'))
+        self.assertEqual(result['pcm_peak_abs'],0)
+        self.assertEqual(result['pcm_rms'],0)
+        values=(-32768,0,16384,32767)
+        pcm=b''.join(x.to_bytes(2,'little',signed=True) for x in values)
+        with patch.object(video,'_execute',side_effect=[stream,pcm]):
+            result=video.decoded_audio_hash(Path('fixture.webm'))
+        self.assertEqual(result['pcm_sha256'],hashlib.sha256(pcm).hexdigest())
+        self.assertEqual(result['pcm_sample_count'],4)
+        self.assertEqual(result['pcm_peak_abs'],32768)
+        self.assertAlmostEqual(result['pcm_rms'],(sum(x*x for x in values)/4)**0.5)
     def test_no_false_assertions(self):
         self.assertEqual(round(video.frame_mae(b'\0\0',b'\x01\0'),3),0.5)
 
