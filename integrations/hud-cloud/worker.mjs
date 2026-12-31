@@ -1229,7 +1229,7 @@ async function aggregateHostedStatus(env,now){
     // return normal HUD job rows, prompts, files, source, or credentials.
     let workforce={status:'unavailable'};
     try{
-     const read=await workforceStatus(env.DB,now,true),d=read.body,a=d?.admission,p=d?.hosted_presence,o=d?.objective_replenishment;
+     const read=await workforceStatus(env.DB,now,true,env),d=read.body,a=d?.admission,p=d?.hosted_presence,o=d?.objective_replenishment;
      if(read.status===200&&d?.source==='existing_cloudflare_hud_gemini_workforce'&&d.execution_transport==='hosted_omniroute'&&a?.source==='read_only_private_D1'){
       workforce={status:'live',observed_at:a.observed_at,dispatch_enabled:d.enabled,
        worker_contact:p?{fresh:p.contact_fresh,last_contact_at:p.last_contact_at}:null,
@@ -1938,7 +1938,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
       const result=await readWorkerContinuity(env.DB,now);return response(result.status,result.body);
     }
     if (request.method === 'GET' && url.pathname === '/api/hud/workforce/status') {
-      const result=await workforceStatus(env.DB,now,env.ROVOR_HOSTED_WORKFORCE==='1'||await bootstrapMode(env.DB));return response(result.status,result.body);
+      const result=await workforceStatus(env.DB,now,env.ROVOR_HOSTED_WORKFORCE==='1'||await bootstrapMode(env.DB),env);return response(result.status,result.body);
     }
     if(url.pathname==='/api/hud/search'){
       if(request.method!=='GET')return response(405,{error:'method_not_allowed'});
