@@ -1871,3 +1871,18 @@ CREATE TABLE IF NOT EXISTS hud_project_graphics_revisions(
 );
 CREATE TRIGGER IF NOT EXISTS hud_graphics_revision_immutable BEFORE UPDATE ON hud_project_graphics_revisions BEGIN SELECT RAISE(ABORT,'graphics_revision_immutable'); END;
 CREATE TRIGGER IF NOT EXISTS hud_graphics_revision_retain BEFORE DELETE ON hud_project_graphics_revisions BEGIN SELECT RAISE(ABORT,'graphics_revision_immutable'); END;
+
+CREATE TABLE IF NOT EXISTS hud_commercial_contact(id INTEGER PRIMARY KEY CHECK(id=1),observed_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS hud_commercial_requests(
+ id TEXT PRIMARY KEY CHECK(length(id)=32 AND id NOT GLOB '*[^a-f0-9]*'),
+ recipe_version TEXT NOT NULL CHECK(recipe_version='rovor-connected-digital-commercial-v1'),
+ series_approved_at INTEGER NOT NULL,state TEXT NOT NULL CHECK(state IN ('queued','running','complete','failed')),
+ created_at INTEGER NOT NULL,expires_at INTEGER NOT NULL,lease_sha256 TEXT CHECK(lease_sha256 IS NULL OR length(lease_sha256)=64),finished_at INTEGER,
+ sha256 TEXT,bytes INTEGER CHECK(bytes BETWEEN 4096 AND 1572864),content_b64 TEXT,
+ poster_sha256 TEXT,poster_bytes INTEGER CHECK(poster_bytes BETWEEN 1024 AND 250000),poster_b64 TEXT,error_code TEXT,
+ CHECK((state='complete' AND bytes IS NOT NULL AND length(sha256)=64 AND content_b64 IS NOT NULL AND poster_bytes IS NOT NULL AND length(poster_sha256)=64 AND poster_b64 IS NOT NULL)
+ OR (state<>'complete' AND bytes IS NULL AND sha256 IS NULL AND content_b64 IS NULL AND poster_bytes IS NULL AND poster_sha256 IS NULL AND poster_b64 IS NULL))
+);
+CREATE TRIGGER IF NOT EXISTS hud_commercial_immutable BEFORE UPDATE ON hud_commercial_requests WHEN OLD.state IN ('complete','failed') BEGIN SELECT RAISE(ABORT,'commercial_immutable'); END;
+CREATE TRIGGER IF NOT EXISTS hud_commercial_retain BEFORE DELETE ON hud_commercial_requests BEGIN SELECT RAISE(ABORT,'commercial_immutable'); END;
+
