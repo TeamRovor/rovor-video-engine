@@ -2603,7 +2603,7 @@ test('the exact independently reviewed no-write stale visual patch can be re-pin
  assert.equal(await canRecoverKnownNativePreflight(s.env,scope,series,NOW),false);
 });
 
-test('repository-wide standing edit pins a public tracked file, assigns its specialist and requires independent review before branch write',async()=>{
+for(const prewriteFailure of [false,true])test('repository-wide standing edit pins a public tracked file, assigns its specialist and requires independent review before branch write (prewrite recovery '+prewriteFailure+')',async()=>{
  const {repositorySourcePath,repositorySourceTarget,queueDirectHudRepair}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  const s=setup(),db=s.sqlite,calls=[];enable(s);
  db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
@@ -2669,7 +2669,33 @@ test('repository-wide standing edit pins a public tracked file, assigns its spec
  assert.equal((await directHudRequestStatus(s.env,q.body.request_id,session)).body.github_written,true);
  assert.equal((await releaseNativeHudDraft(s.env,NOW+7,releaseSend)).state,'exact_ci_not_green');assert.deepEqual(writes,[]);
  green=true;tampered=true;assert.equal((await releaseNativeHudDraft(s.env,NOW+8,releaseSend)).state,'pr_blob_mismatch');assert.deepEqual(writes,[]);
- tampered=false;failReady=true;
+ tampered=false;
+ if(prewriteFailure){
+  let prReads=0;
+  const transient=async(url,init)=>{
+   const response=await releaseSend(url,init);
+   if(url.endsWith('/pulls/99')&&++prReads===2)return Response.json({...await response.json(),mergeable:null});
+   return response;
+  };
+  assert.equal((await releaseNativeHudDraft(s.env,NOW+9,transient)).state,'release_not_completed');
+  const failed=db.prepare('SELECT * FROM hud_github_native_releases WHERE job_id=?').get(id);
+  assert.equal(failed.state,'failed');assert.equal(failed.error_code,'release_unconfirmed');assert.equal(draftFlag,true);assert.deepEqual(writes,[]);
+  assert.equal((await releaseNativeHudDraft(s.env,failed.finished_at+299999,releaseSend)).state,'no_eligible_draft');assert.deepEqual(writes,[]);
+  const retry=failed.finished_at+300001;
+  db.exec('UPDATE hud_cloud_workforce_control SET enabled=0');assert.equal((await releaseNativeHudDraft(s.env,retry,releaseSend)).state,'disabled_or_stopped');enable(s);
+  differentHead=true;assert.equal((await releaseNativeHudDraft(s.env,retry,releaseSend)).state,'release_reconciliation_required');differentHead=false;
+  green=false;assert.equal((await releaseNativeHudDraft(s.env,retry,releaseSend)).state,'exact_ci_not_green');green=true;
+  tampered=true;assert.equal((await releaseNativeHudDraft(s.env,retry,releaseSend)).state,'pr_blob_mismatch');tampered=false;
+  assert.deepEqual(writes,[]);assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_github_native_release_recoveries').get().n,0);
+  const published=await releaseNativeHudDraft(s.env,retry,releaseSend);
+  assert.equal(published.state,'merged_pending_protected_deploy',JSON.stringify(published));assert.deepEqual(writes,['ready','merge']);
+  const audit=db.prepare('SELECT * FROM hud_github_native_release_recoveries WHERE job_id=?').get(id);
+  assert.deepEqual({...audit},{job_id:id,head_sha:commit,pr_number:99,prior_started_at:failed.started_at,prior_finished_at:failed.finished_at,prior_error_code:'release_unconfirmed',observed_at:retry,base_sha:base});
+  assert.equal((await directHudRequestStatus(s.env,q.body.request_id,session)).body.deployment_verified,false);
+  await releaseNativeHudDraft(s.env,retry+1,releaseSend);assert.equal((await directHudRequestStatus(s.env,q.body.request_id,session)).body.deployment_verified,true);
+  assert.deepEqual(writes,['ready','merge']);return;
+ }
+ failReady=true;
  assert.equal((await releaseNativeHudDraft(s.env,NOW+9,releaseSend)).state,'release_reconciliation_required');assert.deepEqual(writes,['ready']);
  const uncertain=db.prepare('SELECT * FROM hud_github_native_releases WHERE job_id=?').get(id);assert.equal(uncertain.state,'uncertain');assert.equal(uncertain.merge_sha,null);assert.equal(draftFlag,false);
  assert.equal((await releaseNativeHudDraft(s.env,uncertain.finished_at+299999,releaseSend)).state,'release_reconciliation_required');assert.deepEqual(writes,['ready']);
