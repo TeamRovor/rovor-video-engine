@@ -1637,6 +1637,10 @@ async function observeNativeRelease(db,now,result){
 // defect gets its own durable request and the existing independent publisher.
 const RETIRED_PRIVATE_READ_RULES=Object.freeze(['standing-product-files-transient-read-v1','standing-product-find-transient-read-v1']);
 const STANDING_PRODUCT_RULES=Object.freeze([
+ // Actual saved ROVOR commercial had correct file identity but the video library mislabeled its visible card.
+ {id:'standing-product-commercial-video-label-v1',path:'dashboard/command-center/native-v8-9/project-terminal-files.mjs',
+  find:"f.media?(f.title==='Revised ROVOR studio motion ident'?'Revised ROVOR studio motion ident':",
+  objective:"The Files video card labels the actual ROVOR commercial as Product animation with soundtrack. In the name conditional only, before Revised, add f.title==='ROVOR Digital connected presence commercial'?'ROVOR Digital commercial':. Preserve existing video titles, playback and download."},
  // Owner repeatedly rejected enabled-as-working; current live idle ledger still shows Workforce enabled.
  {id:'standing-product-truthful-workforce-badge-v1',path:'dashboard/command-center/native-v8-9/operator-workspace.mjs',
   find:"reviewBadge.textContent=ledger?(ledger.enabled?'Workforce enabled':'STOP active'):'Workforce / STOP';",
