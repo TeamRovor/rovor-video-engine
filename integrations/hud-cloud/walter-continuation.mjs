@@ -15,7 +15,7 @@ const sha=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256
 const scopes={
  'a8c81b20-2dd6-4cf6-a839-881339d22901':'ROVOR business operations and client-ready website services',
  '1cefd927-4346-4b7e-8fe0-0c84b77a51a1':'ROVOR client delivery, onboarding and reliable delivery handoff',
- '7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1':'ROVOR creative production, video and 2D/3D asset handoff; Moho and Blender are not connected'
+ '7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1':'ROVOR creative production, video and 2D/3D asset handoff; hosted Blender renders verified; Moho access unconfirmed'
 };
 export const isWalterContinuation=task=>typeof task==='string'&&/^walter-continuation-[a-f0-9]{40}$/.test(task);
 export const openMilestoneSql=p=>`EXISTS(SELECT 1 FROM json_each(CASE WHEN json_valid(${p}.milestones) THEN ${p}.milestones ELSE '[]' END) wm WHERE wm.type='object' AND json_type(CASE WHEN wm.type='object' THEN wm.value ELSE '{}' END,'$.done')='false')`;
