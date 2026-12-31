@@ -52,3 +52,25 @@ test('protected schema update grants existing public artifact capability to crea
  }
  assert.equal(db.prepare('PRAGMA foreign_key_check').get(),undefined);db.close();
 });
+
+test('protected migration keeps both old SVG receipts and counts new deterministic recovery leases during deployment',async t=>{
+ const {DatabaseSync}=await import('node:sqlite'),{schemaUpdate,activeCount}=await import('../integrations/hud-cloud/vps-runtime/release-tools.mjs');
+ const dir=mkdtempSync(join(tmpdir(),'hud-hatch-schema-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'hud.sqlite'),path=new URL('../integrations/hud-cloud/schema.sql',import.meta.url);
+ const start=schema.indexOf('-- One distinct deterministic static hatch recovery'),end=schema.indexOf('-- Repair capability is independently attested',start);
+ assert(start>0&&end>start);
+ const oldView="CREATE VIEW IF NOT EXISTS hud_native_python_effective_attempts AS SELECT a.id,a.id AS runner_id,0 AS corrected,NULL AS prior_code_sha256,a.code_sha256,a.lease_sha256,a.image,a.state,a.authorized_at,a.expires_at,a.finished_at,a.bytes,a.artifact_sha256,a.content_b64,a.error_code FROM hud_native_python_attempts a WHERE NOT EXISTS(SELECT 1 FROM hud_native_python_corrections c WHERE c.id=a.id) UNION ALL SELECT c.id,c.runner_id,1,c.prior_code_sha256,c.code_sha256,c.lease_sha256,c.image,c.state,c.authorized_at,c.expires_at,c.finished_at,c.bytes,c.artifact_sha256,c.content_b64,c.error_code FROM hud_native_python_corrections c;\n";
+ let db=new DatabaseSync(file);db.exec(schema.slice(0,start)+oldView+schema.slice(end));db.exec('PRAGMA foreign_keys=ON');
+ const id='a'.repeat(32),job='gc-native-python-'+id,original='b'.repeat(64),prior='c'.repeat(64),next='d'.repeat(64);
+ db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state) VALUES(?,?,'Saul','plan','Creative study','Public brief',?,'v2',1,'needs_review')").run(job,job,'a'.repeat(40));
+ db.prepare("INSERT INTO hud_native_python_requests(id,job_id,artifact_type,employee,created_at,series_approved_at,expires_at) VALUES(?,?,'svg','Saul',1,1,99999)").run(id,job);
+ db.prepare("INSERT INTO hud_native_python_attempts(id,code_sha256,lease_sha256,image,state,authorized_at,expires_at,finished_at,error_code) VALUES(?,?,?,'image','failed',1,999,2,'sandbox_artifact_invalid')").run(id,original,'e'.repeat(64));
+ db.prepare("INSERT INTO hud_native_python_corrections(id,runner_id,prior_code_sha256,code_sha256,lease_sha256,image,state,authorized_at,expires_at,finished_at,error_code) VALUES(?,?,?,?,?,'image','failed',3,999,4,'sandbox_artifact_invalid')").run(id,'b'.repeat(32),original,prior,'e'.repeat(64));
+ const oldAttempt=db.prepare('SELECT * FROM hud_native_python_attempts').get(),oldCorrection=db.prepare('SELECT * FROM hud_native_python_corrections').get();db.close();
+ schemaUpdate(file,path);schemaUpdate(file,path);db=new DatabaseSync(file);db.exec('PRAGMA foreign_keys=ON');
+ assert.deepEqual(db.prepare('SELECT * FROM hud_native_python_attempts').get(),oldAttempt);assert.deepEqual(db.prepare('SELECT * FROM hud_native_python_corrections').get(),oldCorrection);
+ assert.equal(db.prepare('SELECT corrected FROM hud_native_python_effective_attempts').get().corrected,1);
+ db.prepare("INSERT INTO hud_native_python_hatch_repairs(id,runner_id,prior_code_sha256,prior_attempt_code_sha256,code_sha256,lease_sha256,image,state,authorized_at,expires_at) VALUES(?,?,?,?,?,?,'image','running',5,999)").run(id,'c'.repeat(32),original,prior,next,'e'.repeat(64));db.close();
+ assert.equal(activeCount(file),1,'protected deployment must not interrupt a recovery lease');
+ schemaUpdate(file,path);db=new DatabaseSync(file);assert.equal(db.prepare('SELECT corrected FROM hud_native_python_effective_attempts').get().corrected,2);assert.equal(db.prepare('PRAGMA foreign_key_check').get(),undefined);db.close();
+});

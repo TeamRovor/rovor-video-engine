@@ -2651,3 +2651,53 @@ test('Walter reviews the one requested service card, not the four-service contex
   assert.match(r.request.messages[0].content,i===0?/must represent the four services/:/other three service categories are not required/);
  }
 });
+
+test('bounded static hatch flattening preserves the painted rectangle and the pinned SVG validator',async()=>{
+ const {repairNativeSvgHatch}=await import('../integrations/hud-cloud/native-python-tools.mjs');
+ const payload='<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1080" viewBox="0 0 1080 1080"><!-- decorative texture --><defs><pattern id="Hatch" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="10" stroke="#D4AF37" stroke-width="0.5" stroke-opacity="0.3"/></pattern></defs><rect width="1080" height="1080" fill="#202020"/><rect x="75" y="75" width="930" height="930" fill="url(#Hatch)"/><text x="90" y="120" font-size="24" fill="#ffffff">Brand study</text></svg>';
+ const literal=svg=>'print('+JSON.stringify(svg)+', end="")',source=literal(payload),code=repairNativeSvgHatch(source,'svg','fixture');assert(code);
+ const svg=JSON.parse(code.slice(6,-9)),validator=spawnSync('python3',['-B','-c','import importlib.util,sys; s=importlib.util.spec_from_file_location("runner","integrations/hud-cloud/vps-sandbox/runner.py"); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); assert m.output_valid(sys.stdin.buffer.read(),"svg")'],{input:svg,encoding:'utf8'});
+ assert.equal(validator.status,0,validator.stderr);assert(!svg.includes('pattern'));assert(!svg.includes('url(#Hatch)'));assert(svg.includes('Brand study'));assert(svg.includes('stroke="#D4AF37" stroke-width="0.5" stroke-opacity="0.3"'));
+ const path=/<path d="([^"]+)"/.exec(svg)[1],coords=[...path.matchAll(/M([\d.]+) ([\d.]+)L([\d.]+) ([\d.]+)/g)];
+ assert(coords.length>100&&coords.length<=160);for(const [,x0,y0,x1,y1] of coords){const v=[x0,y0,x1,y1].map(Number);assert(v.every(n=>n>=75&&n<=1005));assert(Math.abs(v[0]+v[1]-v[2]-v[3])<=.2);}
+ for(const bad of [payload.replace('rotate(45)','rotate(30)'),payload.replace('userSpaceOnUse','objectBoundingBox'),payload.replace('#D4AF37','url(#external)'),payload.replace('width="930"','width="5000"'),payload.replace('</svg>','<rect x="75" y="75" width="930" height="930" fill="url(#Hatch)"/></svg>'),payload.replace('<line x1=','<script>bad</script><line x1=')])assert.equal(repairNativeSvgHatch(literal(bad),'svg','fixture'),null);
+ assert.equal(repairNativeSvgHatch(source,'html','fixture'),null);
+ assert.equal(repairNativeSvgHatch('import os\n'+source,'svg','fixture'),null);
+});
+test('existing failed SVG correction can recover one distinct static hatch lease without new inference or changing prior receipts',async()=>{
+ const {repairNativeSvgHatch}=await import('../integrations/hud-cloud/native-python-tools.mjs');
+ const s=fixture(),cf={provider:'cloudflare-ai',route:'cloudflare-ai/@cf/zai-org/glm-4.7-flash',actual_model:'@cf/zai-org/glm-4.7-flash',connection_id:'cf'};
+ const q=await queueNativePython(s.env,{...body,artifact_type:'svg',brief:'Walter: create a distinct SVG companion for Creative Production. Original branding study.'},NOW);assert.equal(q.status,202);
+ const markup='<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1080" viewBox="0 0 1080 1080"><!-- decorative texture --><defs><pattern id="Hatch" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="10" stroke="#D4AF37" stroke-width="0.5" stroke-opacity="0.3"/></pattern></defs><rect width="1080" height="1080" fill="#202020"/><rect x="75" y="75" width="930" height="930" fill="url(#Hatch)"/><text x="90" y="120" font-size="24" fill="#ffffff">Brand study</text></svg>';
+ const h=new Headers(hdr);h.set('X-OmniRoute-Provider','cf');h.set('X-OmniRoute-Model',cf.actual_model);
+ const receipt=completionReceipt({model:cf.actual_model,usage:{prompt_tokens:7,completion_tokens:10},choices:[{finish_reason:'stop',message:{role:'assistant',content:markup}}]},h,cf,{kind:'native_python_text',artifact_type:'svg'});assert.equal(receipt.state,'complete');
+ const token='c'.repeat(64);s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='running',started_at=? WHERE id=?").run(NOW+1,q.body.job_id);
+ s.db.prepare("INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)").run(q.body.job_id,H(token),NOW+90000,cf.route,cf.provider,cf.actual_model,cf.connection_id,NOW+2);
+ assert.equal((await finishHosted(s.env,{job_id:q.body.job_id,lease_token:token,...receipt},NOW+3)).status,200);
+ const req={format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE},first=(await claimNativePython(s.env,req,NOW+5)).body.job;assert(first);
+ const rejected={format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,job_id:first.job_id,code_sha256:first.code_sha256,artifact_type:'svg',state:'failed',error:'sandbox_artifact_invalid'};
+ assert.equal((await finishNativePython(s.env,{job_id:first.job_id,lease_token:first.lease_token,result:rejected},NOW+6)).status,200);
+ // Reproduce the previous released runtime's terminal first correction:
+ // it removed an inert comment but did not support the local hatch.
+ const historical=repairRejectedArtifactSource(first.code,'svg','fixture');assert(historical&&historical.includes('pattern'));
+ s.db.prepare("INSERT INTO hud_native_python_corrections(id,runner_id,prior_code_sha256,code_sha256,lease_sha256,image,state,authorized_at,expires_at,finished_at,error_code) VALUES(?,?,?,?,?,?,'failed',?,?,?,'sandbox_artifact_invalid')").run(q.body.task_id,'e'.repeat(32),H(first.code),H(historical),'e'.repeat(64),PYTHON_IMAGE,NOW+7,NOW+60007,NOW+8);
+ assert.equal((await claimNativePython(s.env,req,NOW+9)).body.job,null);
+ s.db.prepare('INSERT INTO hud_native_python_correction_contact VALUES(1,?)').run(NOW+9);
+ const repairReq={...req,correction:'csv_stdlib_v1'};
+ s.db.exec('UPDATE hud_cloud_workforce_control SET enabled=0');
+ assert.equal((await claimNativePython(s.env,repairReq,NOW+9)).body.job,null);
+ s.db.exec('UPDATE hud_cloud_workforce_control SET enabled=1');
+ s.db.prepare('UPDATE hud_native_python_corrections SET code_sha256=? WHERE id=?').run('a'.repeat(64),q.body.task_id);
+ assert.equal((await claimNativePython(s.env,repairReq,NOW+9)).body.job,null,'unknown previous source hash must not replay');
+ s.db.prepare('UPDATE hud_native_python_corrections SET code_sha256=? WHERE id=?').run(H(historical),q.body.task_id);
+ const fixed=(await claimNativePython(s.env,repairReq,NOW+9)).body.job;assert(fixed);assert.notEqual(fixed.job_id,first.job_id);assert.notEqual(fixed.job_id,'e'.repeat(32));
+ assert.equal(fixed.code,repairNativeSvgHatch(first.code,'svg','fixture'));
+ const b=Buffer.from(JSON.parse(fixed.code.slice(6,-9)));assert(!b.toString().includes('pattern'));
+ const validator=spawnSync('python3',['-B','-c','import importlib.util,sys; s=importlib.util.spec_from_file_location("runner","integrations/hud-cloud/vps-sandbox/runner.py"); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); assert m.output_valid(sys.stdin.buffer.read(),"svg")'],{input:b,encoding:'utf8'});assert.equal(validator.status,0,validator.stderr);
+ assert.equal((await finishNativePython(s.env,{job_id:fixed.job_id,lease_token:fixed.lease_token,result:{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,job_id:fixed.job_id,code_sha256:fixed.code_sha256,artifact_type:'svg',state:'complete',bytes:b.length,sha256:H(b),content_b64:b.toString('base64')}},NOW+10)).status,200);
+ const saved=await readNativePython(s.env,q.body.task_id,NOW+11);assert.equal(saved.body.state,'complete');assert.equal(saved.body.correction,'svg_static_hatch_v1');assert.equal(saved.body.original_code_sha256,H(first.code));
+ const old=s.db.prepare('SELECT state,code_sha256 FROM hud_native_python_corrections WHERE id=?').get(q.body.task_id);assert.equal(old.state,'failed');assert.equal(old.code_sha256,H(historical));
+ const proof=s.db.prepare('SELECT prior_code_sha256,prior_attempt_code_sha256,state FROM hud_native_python_hatch_repairs WHERE id=?').get(q.body.task_id);assert.equal(proof.prior_code_sha256,H(first.code));assert.equal(proof.prior_attempt_code_sha256,H(historical));assert.equal(proof.state,'complete');
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage').get().n,1);assert.equal((await claimNativePython(s.env,repairReq,NOW+12)).body.job,null);
+ const file=await nativePythonFile(s.env.DB,q.body.task_id,H(b));assert.equal(file.status,200);assert.equal(H(Buffer.from(await file.arrayBuffer())),H(b));
+});

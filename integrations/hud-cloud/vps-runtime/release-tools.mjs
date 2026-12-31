@@ -36,7 +36,7 @@ export function schemaUpdate(file,schema){const db=new DatabaseSync(file);try{
  }finally{db.close();}}
 export function activeCount(file){const db=new DatabaseSync(file,{readOnly:true});try{
  const terminalTable=db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name='hud_public_terminal_tasks_v4'").get()?'hud_public_terminal_tasks_v4':'hud_public_terminal_tasks_v3';
- const queries=["SELECT count(*) n FROM hud_cloud_workforce_jobs WHERE state='running'","SELECT count(*) n FROM hud_hosted_chat_jobs WHERE state IN ('running','queued')","SELECT count(*) n FROM hud_native_python_attempts WHERE state='running'","SELECT count(*) n FROM hud_github_patch_jobs WHERE state='running'","SELECT count(*) n FROM "+terminalTable+" WHERE state IN ('dispatching','submitted','running')","SELECT count(*) n FROM hud_artwork_runs WHERE review_state='running'"];
+ const queries=["SELECT count(*) n FROM hud_cloud_workforce_jobs WHERE state='running'","SELECT count(*) n FROM hud_hosted_chat_jobs WHERE state IN ('running','queued')","SELECT count(*) n FROM hud_native_python_effective_attempts WHERE state='running'","SELECT count(*) n FROM hud_github_patch_jobs WHERE state='running'","SELECT count(*) n FROM "+terminalTable+" WHERE state IN ('dispatching','submitted','running')","SELECT count(*) n FROM hud_artwork_runs WHERE review_state='running'"];
  return queries.reduce((n,q)=>n+scalar(db,q),0);
  }finally{db.close();}}
 export async function preflight(root,file,configFile,release){
