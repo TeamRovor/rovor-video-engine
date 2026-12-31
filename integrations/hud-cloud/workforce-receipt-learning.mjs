@@ -140,7 +140,7 @@ export function preferReceiptLearnedRoute({report,employee,kind,format,candidate
 const SOURCE_WINDOW=7*DAY, SOURCE_LIMIT=256;
 const sourceEditQuery=`SELECT c.route,c.provider,c.actual_model,c.connection_id,j.id,j.state,j.error_code,j.finished_at,
  CASE WHEN u.job_id IS NOT NULL THEN 1 ELSE 0 END AS completed,
- CASE WHEN p.pr_number IS NOT NULL AND p.pr_number>0 THEN 1 ELSE 0 END AS opened,
+ CASE WHEN p.pr_number IS NOT NULL AND p.pr_number>0 AND NOT EXISTS(SELECT 1 FROM hud_github_native_releases f WHERE f.job_id=j.id AND f.state='failed') THEN 1 ELSE 0 END AS opened,
  CASE WHEN a.job_id IS NOT NULL THEN 1 ELSE 0 END AS merged
  FROM hud_hosted_workforce_claims c
  JOIN hud_cloud_workforce_jobs j ON j.id=c.job_id
