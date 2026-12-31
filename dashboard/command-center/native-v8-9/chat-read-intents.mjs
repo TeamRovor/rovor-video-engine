@@ -1,6 +1,6 @@
 // Pure classification of private same-origin read intents. No fetch, inference, or authority.
 function capacityProviderIds(q){
-  const named=[['gemini',/\bgemini\b/],['groq',/\bgroq\b/],['openrouter',/\bopen ?router\b/],['cloudflare',/\bcloudflare\b/],['mistral',/\bmistral\b/],['nvidia',/\bnvidia\b/],['cohere',/\bcohere\b/],['sambanova',/\bsamba ?nova\b/],['huggingface',/\bhugging ?face\b/],['bazaarlink',/\bbazaar ?link\b/],['kilo',/\bkilo(?: gateway)?\b/],['requesty',/\brequesty\b/],['orcafree',/\borca ?router\b/]].filter(([,pattern])=>pattern.test(q)).map(([id])=>id);
+  const named=[['gemini',/\bgemini\b/],['groq',/\bgroq\b/],['openrouter',/\bopen ?router\b/],['cloudflare',/\bcloudflare\b/],['mistral',/\bmistral\b/],['nvidia',/\bnvidia\b/],['cohere',/\bcohere\b/],['sambanova',/\bsamba ?nova\b/],['huggingface',/\bhugging ?face\b/],['bazaarlink',/\bbazaar ?link\b/],['kilo',/\bkilo(?: gateway)?\b/],['requesty',/\brequesty\b/],['orcafree',/\borca ?router\b/],['clodfree',/\bcl[oō]d(?:free)?\b/]].filter(([,pattern])=>pattern.test(q)).map(([id])=>id);
   return named.length?named:null;
 }
 export function naturalUsageRefresh(text){
