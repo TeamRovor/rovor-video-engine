@@ -2521,6 +2521,18 @@ async function main(){
   await memoryCommand('Trim from 0.2s to 0.8s');
   await waitFor(()=>evaluate('const n=[...document.querySelectorAll("#rvc-log .rvc-bot")].at(-1),v=n?.querySelector(".rvc-local-media video");return v?.readyState>=1&&v.controls&&n.querySelector(".rvc-local-media a")?.download.startsWith("rovor-trimmed-video")'),'actual trimmed video inline and downloadable');
   assert.equal(await evaluate('const v=[...document.querySelectorAll("#rvc-log .rvc-local-media video")].at(-1);return v.captureStream().getAudioTracks().length'),1,'trimmed video preserves the fixture audio track');
+  // Reproduce a browser without HTMLMediaElement.captureStream. Actual
+  // canvas-recorded video pixels and decoded source sound must survive,
+  // not merely an audio-track label or a mocked result.
+  await evaluate('window.__nativeCapture=Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype,"captureStream");Object.defineProperty(HTMLMediaElement.prototype,"captureStream",{configurable:true,writable:true,value:undefined});return true');
+  await attachClip();
+  const fallbackSubmit=await cmd('Runtime.evaluate',{expression:'(()=>{const box=document.querySelector("#rvc textarea");box.value="Trim from 0.2s to 0.8s";box.dispatchEvent(new Event("input",{bubbles:true}));box.form.requestSubmit();return true})()',returnByValue:true,awaitPromise:true,userGesture:true});
+  assert.equal(fallbackSubmit.result.value,true);
+  await waitFor(()=>evaluate('const n=[...document.querySelectorAll("#rvc-log .rvc-bot")].at(-1),v=n?.querySelector(".rvc-local-media video");return v?.readyState>=2&&v.videoWidth===160&&v.videoHeight===90&&n.querySelector(".rvc-local-media a")?.download.startsWith("rovor-trimmed-video")'),'actual Canvas/WebAudio video trim when media captureStream is absent',180);
+  const fallbackSignal=await evaluate('return (async()=>{const v=[...document.querySelectorAll("#rvc-log .rvc-bot")].at(-1).querySelector("video"),c=document.createElement("canvas");c.width=c.height=1;const g=c.getContext("2d");g.drawImage(v,0,0,1,1);const pixel=[...g.getImageData(0,0,1,1).data];const latest=(await(await import("/studio-image.mjs")).listDeviceChatMedia()).find(m=>m.type.startsWith("video/")),db=await new Promise((resolve,reject)=>{const q=indexedDB.open("rovor-ask-media-v1",1);q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error)});let record;try{record=await new Promise((resolve,reject)=>{const q=db.transaction("results","readonly").objectStore("results").get(latest.id);q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error)});}finally{db.close();}const ctx=new AudioContext();try{const a=await ctx.decodeAudioData(await record.blob.arrayBuffer()),x=a.getChannelData(0);let energy=0;for(const n of x)energy+=n*n;return {pixel,rms:Math.sqrt(energy/x.length),audioDuration:a.duration};}finally{await ctx.close();}})()');
+  assert(fallbackSignal.pixel[2]>150&&fallbackSignal.pixel[0]<90&&fallbackSignal.pixel[1]<90,'fallback decoded actual blue-frame pixels, not a black video');
+  assert(fallbackSignal.rms>0.02&&fallbackSignal.audioDuration>.25,'fallback encoded actual source tone, not silence or a fabricated audio track');
+  await evaluate('Object.defineProperty(HTMLMediaElement.prototype,"captureStream",window.__nativeCapture);delete window.__nativeCapture;return true');
   assert.equal(submits,beforeLocalMedia,'private image/video edits never consume inference');
   await evaluate('document.querySelector("[data-nav=files]").click();return true');
   await waitFor(()=>evaluate('const shelf=document.querySelector(".rv-device-media");return shelf&&!shelf.hidden&&shelf.querySelector("img")?.naturalWidth>0&&shelf.querySelector("video")?.readyState>=1'),'actual local edits visible in Files Library');

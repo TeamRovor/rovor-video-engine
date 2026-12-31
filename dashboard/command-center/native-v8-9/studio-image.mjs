@@ -248,7 +248,61 @@ async function seekVideo(video,seconds,signal){
  if(Math.abs(video.currentTime-seconds)<.005&&video.readyState>=2)return;
  const ready=mediaEvent(video,'seeked',12000,signal);video.currentTime=seconds;await ready;
 }
-async function videoEdit(file,intent,signal){
+// Safari/WebKit can record a canvas plus a WebAudio stream even where
+// HTMLMediaElement.captureStream is absent. Decode the actual local audio
+// separately so muting video playback never silently mutes the export.
+function abortableMedia(promise,signal,timeout,errorCode){
+ return new Promise((resolve,reject)=>{
+  if(signal?.aborted){reject(signal.reason);return;}
+  const clear=()=>{clearTimeout(timer);signal?.removeEventListener('abort',abort);};
+  const abort=()=>{clear();reject(signal.reason);},timer=setTimeout(()=>{clear();reject(Error(errorCode));},timeout);
+  signal?.addEventListener('abort',abort,{once:true});
+  Promise.resolve(promise).then(v=>{clear();resolve(v);},e=>{clear();reject(e);});
+ });
+}
+async function localCanvasVideoStream(video,file,intent,w,h,signal,audioContext){
+ if(document.hidden||video.duration>60||file.size>32*1024*1024)throw Error('video_canvas_limits');
+ const canvas=document.createElement('canvas'),scale=Math.min(1,1920/Math.max(w,h),Math.sqrt(2073600/(w*h)));
+ canvas.width=Math.max(2,Math.floor(w*scale/2)*2);canvas.height=Math.max(2,Math.floor(h*scale/2)*2);
+ const ctx=canvas.getContext('2d');if(!ctx||typeof canvas.captureStream!=='function')throw Error('video_trim_unsupported');
+ // Only a browser-confirmed audio-free source can use an audio-free export.
+ // If the soundtrack cannot be decoded, fail without delivering silent video.
+ const silent=video.audioTracks&&video.audioTracks.length===0;
+ let audio=null,dest=null,source=null,stream=null,frame=0,visibility=null,started=false;
+ function dispose(){
+  cancelAnimationFrame(frame);if(visibility)document.removeEventListener('visibilitychange',visibility);
+  if(source){try{if(started)source.stop();}catch{}source.disconnect();}
+  if(dest)dest.stream.getTracks().forEach(t=>t.stop());if(stream)stream.getTracks().forEach(t=>t.stop());
+  canvas.width=canvas.height=1;
+ }
+ try{
+  if(audioContext){
+   try{
+    if(audioContext.state!=='running')await abortableMedia(audioContext.resume(),signal,3000,'video_audio_unsupported');
+    if(audioContext.state!=='running')throw Error('video_audio_unsupported');
+    const bytes=await abortableMedia(file.arrayBuffer(),signal,12000,'video_audio_unsupported');
+    audio=await abortableMedia(audioContext.decodeAudioData(bytes),signal,15000,'video_audio_unsupported');
+    signal?.throwIfAborted();
+   }catch(error){signal?.throwIfAborted();if(!silent)throw Error('video_audio_unsupported');}
+  }else if(!silent)throw Error('video_audio_unsupported');
+  video.muted=true;ctx.drawImage(video,0,0,canvas.width,canvas.height);
+  stream=canvas.captureStream(30);if(!stream.getVideoTracks().length)throw Error('video_trim_unsupported');
+  if(audio){
+   dest=audioContext.createMediaStreamDestination();source=audioContext.createBufferSource();source.buffer=audio;source.connect(dest);
+   for(const track of dest.stream.getAudioTracks())stream.addTrack(track);
+   if(!stream.getAudioTracks().length)throw Error('video_audio_unsupported');
+  }
+  return {stream,width:canvas.width,height:canvas.height,dispose,start(onFailure){
+   if(document.hidden){onFailure(Error('video_canvas_limits'));return;}
+   visibility=()=>{if(document.hidden)onFailure(Error('video_canvas_limits'));};document.addEventListener('visibilitychange',visibility);
+   try{
+    if(source&&intent.start<audio.duration){source.start(0,intent.start,Math.min(intent.end-intent.start,audio.duration-intent.start));started=true;}
+   }catch{onFailure(Error('video_audio_unsupported'));return;}
+   const paint=()=>{try{ctx.drawImage(video,0,0,canvas.width,canvas.height);frame=requestAnimationFrame(paint);}catch{onFailure(Error('video_trim_unsupported'));}};paint();
+  }};
+ }catch(error){dispose();throw error;}
+}
+async function videoEdit(file,intent,signal,audioContext){
  signal?.throwIfAborted();
  if(!file||file.size>64*1024*1024||!['video/mp4','video/webm','video/quicktime'].includes(file.type))throw Error('video_input');
  if(intent.action==='unsupported')throw Error('video_instruction');
@@ -267,13 +321,17 @@ async function videoEdit(file,intent,signal){
   }
   if(intent.action!=='trim'||!Number.isFinite(intent.start)||!Number.isFinite(intent.end)||intent.start<0||intent.end<=intent.start||intent.end>video.duration||intent.end-intent.start>30)throw Error('video_range');
   const capture=video.captureStream||video.mozCaptureStream;
-  if(!capture||!globalThis.MediaRecorder)throw Error('video_trim_unsupported');
+  if(!globalThis.MediaRecorder)throw Error('video_trim_unsupported');
   await seekVideo(video,intent.start,signal);signal?.throwIfAborted();
-  const stream=capture.call(video);
-  if(!stream.getVideoTracks().length){stream.getTracks().forEach(t=>t.stop());throw Error('video_trim_unsupported');}
-  const type=['video/webm;codecs=vp8,opus','video/webm;codecs=vp9,opus','video/webm','video/mp4'].find(t=>MediaRecorder.isTypeSupported(t));
-  if(!type){stream.getTracks().forEach(t=>t.stop());throw Error('video_trim_unsupported');}
-  let recorder;try{recorder=new MediaRecorder(stream,{mimeType:type,videoBitsPerSecond:4000000});}catch(e){stream.getTracks().forEach(t=>t.stop());throw Error('video_trim_unsupported');}
+  const alternative=capture?null:await localCanvasVideoStream(video,file,intent,w,h,signal,audioContext);
+  const stream=alternative?.stream||capture.call(video);
+  const release=()=>{alternative?.dispose();stream.getTracks().forEach(t=>t.stop());};
+  if(!stream.getVideoTracks().length){release();throw Error('video_trim_unsupported');}
+  const mime=['video/webm;codecs=vp8,opus','video/webm;codecs=vp9,opus','video/webm','video/mp4'];
+  if(alternative)mime.unshift('video/mp4;codecs=avc1.42001E,mp4a.40.2');
+  const type=mime.find(t=>MediaRecorder.isTypeSupported(t));
+  if(!type){release();throw Error('video_trim_unsupported');}
+  let recorder;try{recorder=new MediaRecorder(stream,{mimeType:type,videoBitsPerSecond:4000000});}catch(e){release();throw Error('video_trim_unsupported');}
   const chunks=[];
   try{
    const captured=new Promise((resolve,reject)=>{
@@ -288,18 +346,18 @@ async function videoEdit(file,intent,signal){
     video.addEventListener('ended',stop,{once:true});
     timer=setTimeout(bad,(intent.end-intent.start+10)*1000);
     if(signal?.aborted){abort();return;}signal?.addEventListener('abort',abort,{once:true});
-    try{recorder.start(250);Promise.resolve(video.play()).catch(bad);interval=setInterval(()=>{if(video.currentTime>=intent.end)stop();},25);}catch{bad();}
+    try{recorder.start(250);Promise.resolve(video.play()).then(()=>{if(!settled&&!signal?.aborted)alternative?.start(fail);}).catch(bad);interval=setInterval(()=>{if(video.currentTime>=intent.end)stop();},25);}catch{bad();}
    });
    const blob=await captured;
-   return storeChatMedia(blob,'rovor-trimmed-video.'+(blob.type==='video/mp4'?'mp4':'webm'),w,h,'Trimmed '+intent.start+'s–'+intent.end+'s · browser codec; approximate edit boundaries',signal);
-  }finally{if(recorder?.state!=='inactive')try{recorder.stop();}catch{}stream.getTracks().forEach(t=>t.stop());}
+   return storeChatMedia(blob,'rovor-trimmed-video.'+(blob.type==='video/mp4'?'mp4':'webm'),alternative?.width||w,alternative?.height||h,'Trimmed '+intent.start+'s–'+intent.end+'s · browser codec; approximate edit boundaries',signal);
+  }finally{if(recorder?.state!=='inactive')try{recorder.stop();}catch{}release();}
  }finally{video.pause();video.removeAttribute('src');video.load();URL.revokeObjectURL(url);}
 }
 function videoFrameSize(w,h){const scale=Math.min(1,1920/w,1080/h);return {width:Math.max(1,Math.floor(w*scale)),height:Math.max(1,Math.floor(h*scale))};}
-export async function editLocalChatMedia(file,intent,signal=null){
+export async function editLocalChatMedia(file,intent,signal=null,audioContext=null){
  signal?.throwIfAborted();
  if(intent?.kind==='image'&&intent.action==='edit')return photoEdit(file,intent);
- if(intent?.kind==='video')return videoEdit(file,intent,signal);
+ if(intent?.kind==='video')return videoEdit(file,intent,signal,audioContext);
  throw Error('media_instruction');
 }
 // One removal observer per document, rather than a full-document observer for
@@ -411,5 +469,5 @@ export async function mountLocalChatMedia(host,meta){
 
 export const localMediaMessage=result=>result.type.startsWith('video/')?'Your edited video is ready to play and download.':'Your edited image is ready. Your original is unchanged.';
 export function localMediaError(error){
- return error?.message==='video_trim_unsupported'?'This browser cannot export the trimmed video. Try an updated Chromium browser, or extract a frame here.':error?.message==='video_range'?'Choose valid start and end times within the video, with a clip up to 30 seconds.':error?.message==='video_instruction'?'I can extract a video frame at a time or trim from one timestamp to another. Broader generative video editing is not connected yet.':error?.message==='media_instruction'?'Reference-based generative edits are not connected yet. I can crop, resize, rotate, convert or adjust this photo privately.':'The local edit could not be completed. Your original is unchanged.';
+ return error?.message==='video_audio_unsupported'?'The browser could not safely preserve this video’s soundtrack. The original is unchanged.':error?.message==='video_canvas_limits'?'Keep this HUD visible during export and choose a source under 32 MB and 60 seconds for this browser.':error?.message==='video_trim_unsupported'?'This browser could not export the trimmed video. You can still extract a frame.':error?.message==='video_range'?'Choose valid start and end times within the video, with a clip up to 30 seconds.':error?.message==='video_instruction'?'I can extract a video frame at a time or trim from one timestamp to another. Broader generative video editing is not connected yet.':error?.message==='media_instruction'?'Reference-based generative edits are not connected yet. I can crop, resize, rotate, convert or adjust this photo privately.':'The local edit could not be completed. Your original is unchanged.';
 }
