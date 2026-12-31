@@ -2,25 +2,48 @@
 // No Netlify credential, site settings, employee entrance, form, auth,
 // redirect, header, verification or script changes are model-authorized.
 export const WEBSITE_ROOT_PATH='website/public/index.html';
+// Service names resolve against the current root's exact data-service
+// identity, not against model-supplied selectors or ordinal positions.
+const serviceNames=[
+ ['website','websites?'],
+ ['branding','(?:branding|brand identity)'],
+ ['social','(?:social(?: media)?|creative content)'],
+ ['ads','(?:campaigns?|advertising|ads|local presence)'],
+ ['systems','(?:strategy|digital systems|systems)']
+];
+const serviceTargets=serviceNames.flatMap(([service,name])=>[
+ {id:'service_'+service+'_heading',pattern:new RegExp('\\b'+name+' (?:service(?: card)?|card) (?:headline|heading|title)\\b','i'),section:'services',service,tag:'h3'},
+ {id:'service_'+service+'_copy',pattern:new RegExp('\\b'+name+' (?:service(?: card)?|card) (?:copy|description|paragraph)\\b','i'),section:'services',service,tag:'p'}
+]);
 const targets=[
  {id:'hero_heading',pattern:/\b(?:hero|homepage|home page) (?:headline|heading|title)\b/i,section:'home',tag:'h1'},
  {id:'hero_copy',pattern:/\b(?:hero|homepage|home page) (?:copy|description|paragraph)\b/i,section:'home',tag:'p'},
+ {id:'experience_heading',pattern:/\b(?:experience|example projects|renovation experience) (?:headline|heading|title)\b/i,section:'experience',tag:'h2'},
+ {id:'experience_copy',pattern:/\b(?:experience|example projects|renovation experience) (?:intro|description|copy|paragraph)\b/i,section:'experience',tag:'p'},
  {id:'services_heading',pattern:/\bservices (?:headline|heading|title)\b/i,section:'services',tag:'h2'},
  {id:'services_copy',pattern:/\bservices (?:intro|description|copy|paragraph)\b/i,section:'services',tag:'p'},
  {id:'proof_heading',pattern:/\b(?:proof|trust|working with rovor) (?:headline|heading|title)\b/i,section:'proof',tag:'h2'},
+ {id:'proof_copy',pattern:/\b(?:proof|trust|working with rovor) (?:intro|description|copy|paragraph)\b/i,section:'proof',tag:'p'},
  {id:'approach_heading',pattern:/\bapproach (?:headline|heading|title)\b/i,section:'approach',tag:'h2'},
+ {id:'approach_copy',pattern:/\bapproach (?:intro|description|copy|paragraph)\b/i,section:'approach',tag:'p'},
  {id:'contact_heading',pattern:/\bcontact (?:headline|heading|title)\b/i,section:'contact',tag:'h2'},
  {id:'contact_copy',pattern:/\bcontact (?:intro|description|copy|paragraph)\b/i,section:'contact',tag:'p'},
  {id:'proof_typography',pattern:/\b(?:proof|trust) (?:heading size|heading typography|font size)\b/i,selector:'.trust-head h2'},
- {id:'contact_typography',pattern:/\bcontact intro (?:width|typography|color)\b/i,selector:'.contact-intro p'}
+ {id:'contact_typography',pattern:/\bcontact intro (?:width|typography|color)\b/i,selector:'.contact-intro p'},
+ ...serviceTargets
 ];
 const text=(v,n)=>typeof v==='string'&&v.length>0&&new TextEncoder().encode(v).length<=n&&!/[\x00-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/.test(v);
 const unsafe=/(?:\b(?:\+?1[ .-]?)?\(?\d{3}\)?[ .-]\d{3}[ .-]\d{4}\b|https?:\/\/|\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b|javascript:|data:|-----BEGIN|(?:gh[pousr]_|github_pat_|AIza|sk-)[A-Za-z0-9_-]{12,}|(?:api[_-]?key|access[_-]?token|password|secret)\s*[:=])/i;
 export function websiteRepairTarget(request){
  if(typeof request!=='string'||!/^\s*Fix the public website:\s*/i.test(request))return null;
  if(!text(request.trim(),500)||unsafe.test(request)||/\b(?:employee entrance|access key|login|authentication|credentials?|password|security header|redirect|tracking|analytics|script|form submission|form action|netlify settings|google verification|dns)\b/i.test(request))return false;
+ if(/\b(?:headline|heading|title|intro|description|copy|paragraph)\s*(?:and|&|,)\s*(?:the\s+)?(?:headline|heading|title|intro|description|copy|paragraph)\b/i.test(request))return false;
  const typography=targets.filter(x=>x.selector&&x.pattern.test(request));
- const found=typography.length?typography:targets.filter(x=>!x.selector&&x.pattern.test(request));
+ const textTargets=targets.filter(x=>!x.selector&&x.pattern.test(request));
+ // "proof heading size" naturally matches both patterns for one target.
+ // Do not silently prefer typography over a second independent text edit.
+ if(typography.length&&(typography.length!==1||textTargets.some(x=>!(typography[0].id==='proof_typography'&&x.id==='proof_heading'))))return false;
+ const found=typography.length?typography:textTargets;
  return found.length===1?found[0]:false;
 }
 export function websiteTargetById(id){return targets.find(x=>x.id===id)||null;}
@@ -39,9 +62,17 @@ export function websiteSourceExcerpt(content,target){
   const start=open[0].index,end=content.indexOf('</section>',start);
   if(end<0||/<section\b/i.test(content.slice(start+open[0][0].length,end)))return null;
   const section=content.slice(start,end);
-  const match=new RegExp('<'+target.tag+'(?: [^>]*)?>[\\s\\S]*?<\\/'+target.tag+'>','i').exec(section);
-  if(!match)return null;
-  snippet=match[0];offset=start+match.index;
+  let scoped=section,scopedOffset=start;
+  if(target.service){
+   // Trust only a unique existing service-row button in the services
+   // section. Its data identity, event target and all markup stay intact.
+   const rows=[...section.matchAll(new RegExp('<button\\b[^>]*\\sdata-service="'+esc(target.service)+'"[^>]*>[\\s\\S]*?<\\/button>','gi'))];
+   if(rows.length!==1||/<button\b/i.test(rows[0][0].slice(rows[0][0].indexOf('>')+1)))return null;
+   scoped=rows[0][0];scopedOffset=start+rows[0].index;
+  }
+  const matches=[...scoped.matchAll(new RegExp('<'+target.tag+'(?: [^>]*)?>[\\s\\S]*?<\\/'+target.tag+'>','gi'))];
+  const match=matches[0];if(!match||target.service&&matches.length!==1)return null;
+  snippet=match[0];offset=scopedOffset+match.index;
   // Contact-copy explicitly means the first intro paragraph, never form/help.
   if(target.section==='contact'&&section.indexOf('<form')>=0&&match.index>section.indexOf('<form'))return null;
  }
@@ -50,15 +81,15 @@ export function websiteSourceExcerpt(content,target){
  const start_line=content.slice(0,offset).split('\n').length,end_line=start_line+snippet.split('\n').length-1;
  return {snippet,start_line,end_line};
 }
-const tags=/<\/?(?:h1|h2|p|em|span)(?: [^<>]+)?>|<br\s*\/?>/gi;
+const tags=/<\/?(?:h1|h2|h3|p|em|span)(?: [^<>]+)?>|<br\s*\/?>/gi;
 function textElement(value){
  if(!text(value,1500)||unsafe.test(value))return null;
- const outer=/^<(h1|h2|p)(?: [^<>]+)?>[\s\S]*<\/\1>$/.exec(value);
+ const outer=/^<(h1|h2|h3|p)(?: [^<>]+)?>[\s\S]*<\/\1>$/.exec(value);
  if(!outer)return null;
  const markup=value.match(tags)||[];
  if(!markup.length||/[<>]/.test(value.replace(tags,''))||/\b(?:href|src|on[a-z]+)\s*=|<form|<button|<input|<a\b/i.test(value))return null;
  const pieces=value.split(tags);
- return {markup,pieces};
+ return {tag:outer[1],markup,pieces};
 }
 function cssRule(value,target){
  if(!text(value,1500)||!target?.selector||!value.startsWith(target.selector+'{')||!value.endsWith('}')||/[{}\\]/.test(value.slice(target.selector.length+1,-1)))return null;
@@ -89,7 +120,7 @@ export function safeWebsiteSourceChange(change,target,{same=false}={}){
   const changed=a.flatMap((x,i)=>x.value===b[i].value?[]:[i]);return same?changed.length===0:changed.length===1&&styleValue(b[changed[0]].key,b[changed[0]].value);
  }
  const a=textElement(change.before),b=textElement(change.after);
- if(!a||!b||JSON.stringify(a.markup)!==JSON.stringify(b.markup)||a.pieces.length!==b.pieces.length)return false;
+ if(!a||!b||a.tag!==target.tag||b.tag!==target.tag||JSON.stringify(a.markup)!==JSON.stringify(b.markup)||a.pieces.length!==b.pieces.length)return false;
  const visible=b.pieces.join('').trim();
  return same?change.before===change.after:a.pieces.some((x,i)=>x!==b.pieces[i])&&visible.length>0&&visible.length<=(target.tag==='p'?600:120);
 }
