@@ -132,7 +132,7 @@ export async function runAutonomyCommand(text,fetcher=fetch){
   :d.state==='queued'||d.state==='waiting_capacity'?'The next assignment is queued. Walter is responsible for getting it started.'
   :d.state==='project_created'?'A project was saved. Walter is responsible for selecting its next task.'
   :d.state==='partial'?'I could not verify every step. Walter is responsible for recovery.'
-  :d.background_requested===true?'Walter is checking existing projects for the next useful assignment. Current status is below.'
+  :d.background_requested===true?'No new assignment is confirmed. Current workforce status is below.'
   :'Nothing new is running yet. Walter is responsible for finding the next useful assignment.';
  return {source:false,ownerText,brief:terminalActivity??lead+progress+milestone,text:details.join('\n'),links,queued:d.state==='queued'||d.state==='waiting_capacity'};
 }
@@ -144,6 +144,7 @@ function liveWorkTitle(value){
  return t&&!/\b(?:password|api key|credential|secret|source commit|run id)\b|[{}<>]|[a-f0-9]{24,}/i.test(t)?t.slice(0,120):'Project assignment';
 }
 function recoveredAutonomyArtifact(record,now){
+ if(/^service-catalog-post-/.test(record?.task_id||''))return null;
  // A separately verified deterministic recovery is a saved file, even
  // when the original employee model response failed. Do not relabel the
  // original attempt as accepted, and never display source IDs as copy.
@@ -167,6 +168,7 @@ export function clientMediaWorkbookLink(data,now=Date.now()){
 }
 function autonomyArtifact(data,now){
  const record=data.objective_replenishment?.last_assignment||data.admission?.objective_replenishment?.last_assignment;
+ if(/^service-catalog-post-/.test(record?.task_id||''))return null;
  const recovery=recoveredAutonomyArtifact(record,now);if(recovery)return recovery;
  const id=/^gc-native-python-([a-f0-9]{32})$/.exec(record?.job_id||'');
  if(!id||record.state!=='needs_review'||record.positive_zero_cost_receipt!==true||!Number.isSafeInteger(record.queued_at)||record.queued_at<now-86400000||record.queued_at>now+5000)return null;
@@ -199,13 +201,13 @@ export function liveAutonomyReading(data,now=Date.now()){
  if(a.running_or_uncertain>0)return {state:'attention',title:'Work awaiting confirmation',detail:'Walter is reconciling the actual result.',...saved};
  if(a.queued_jobs>0)return {state:'queued',title:'Ready for pickup',detail:queued?queued.employee+' · '+liveWorkTitle(queued.title):'An authorized assignment is saved.',...saved};
  if(result?.state==='complete')return {state:'complete',title:result.recovered?'Recovered file ready':'Latest file ready',detail:result.title+(result.recovered?(result.reviewed?' · Independently reviewed by Walter. No assignment is running.':' · Saved without another model request. No assignment is running.'):' · No other assignment confirmed running.'),result};
- if(result?.state==='changes_requested')return {state:'attention',title:'Walter is handling revisions',detail:result.title+' · Not approved for delivery yet.',...saved};
+ if(result?.state==='changes_requested')return {state:'attention',title:'No revision currently running',detail:'A previous result was not approved. No correction is running or queued.',...saved};
  if(result?.state==='review_pending')return {state:'review',title:'Awaiting quality review',detail:result.title+' · File created; independent approval is still pending.',...saved};
  if(result?.state==='submitted'||result?.state==='running')return {state:'running',title:'Finishing the file',detail:result.title+' · Waiting for the verified file.',...saved};
  if(result?.state==='failed'||result?.state==='uncertain')return {state:'attention',title:'Internal correction needed',detail:result.title+' · No verified file yet.',...saved};
  if(previous?.state==='complete')return {state:'complete',title:'Recovered file ready',detail:previous.title+(previous.reviewed?' · Independently reviewed by Walter. No assignment is running.':' · Saved without another model request. No assignment is running.'),result:previous};
  if(previous?.state==='review_pending')return {state:'review',title:'Awaiting quality review',detail:previous.title+' · Independent approval is still pending.'};
- if(previous?.state==='changes_requested')return {state:'attention',title:'Walter is handling revisions',detail:previous.title+' · Not approved for delivery yet.'};
+ if(previous?.state==='changes_requested')return {state:'attention',title:'No revision currently running',detail:'A previous result was not approved. No correction is running or queued.'};
  const check=data.objective_replenishment?.last_check||a.objective_replenishment?.last_check;
  return {state:'idle',title:'No assignment running',detail:recent(check?.observed_at,180000)&&['already_attempted','no_fresh_approved_objective'].includes(check.result_state)?'No new approved assignment is ready. Walter is responsible for finding the next useful objective.':'The worker is connected. A new assignment has not yet been confirmed.'};
 }
