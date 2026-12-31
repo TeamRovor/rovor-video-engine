@@ -2282,7 +2282,7 @@
     function resolvedIntent(text){
       if(reviewHost&&workspaceHost){
       const artwork=naturalArtworkIntent(text,history);if(artwork&&typeof window.ROVOR_OPERATOR_WORKSPACE?.chatAction==='function')return ['work-artwork','Send',artwork];
-      if(/^\s*(?:are you (?:still |actually |currently )?working|what are you working on|is the workforce working)[.!? ]*$/i.test(text))return ['grounded-read','Read workspace',{kind:'workforce',employee:null}];
+      if(/^\\s*(?:are you (?:still |actually |currently )?working|what are you working on|what are the employees doing|are you busy|are you actually working right now|are you actually working now|is [^\\s]+ working)[.!? ]*$/i.test(text))return ['grounded-read','Read workspace',{kind:'workforce',employee:null}];
       if(projectContext?.delegationIntent(text,history)){return ['work-evolve','Send'];}
       const memory=projectContext?.memoryIntent(text);if(memory)return ['memory','Send',memory];
       if(!projectContext&&/^\s*(?:remember (?:this|that|for rovor)|show rovor memory|forget rovor memory)/i.test(text))return ['memory-wait','Send'];
