@@ -358,6 +358,16 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
   return send(config.hud+target,{method:'POST',redirect:'error',signal:AbortSignal.timeout(target.endsWith('/repo-worktree-claim')||target.endsWith('/bootstrap')&&body?.route===GEMINI_ROUTE?35000:15000),headers:{Authorization:'Bearer '+config.writer,'Content-Type':'application/json',Accept:'application/json',...(config.bootstrap?{'X-ROVOR-Console-Origin':config.consoleOrigin}:{})},body:JSON.stringify(body)});
  };
  async function rpc(path,body){const r=await hud(path,body);if(!r.ok){const op=path.split('/').at(-1);if(config.bootstrap&&op==='bootstrap'){let code;try{code=(await json(r,4096))?.error;}catch{};if(['bootstrap_price_transport_unavailable','bootstrap_store_unavailable','private_worker_unavailable','exact_public_free_price_unavailable','bootstrap_connection_changed','bootstrap_candidate_invalid'].includes(code))throw Error(code);}else await r.body?.cancel();throw Error('hud_'+(['bootstrap','activate','policy','claim','authorize','retry','result','bridge','python-claim','python-result'].includes(op)?op:'request')+'_'+r.status);}return json(r,path.endsWith('/media-claim')?2100000:path.endsWith('/repo-worktree-claim')?910000:512*1024);}
+ const policyReadCategory=error=>{
+  const name=typeof error?.name==='string'?error.name:'',message=typeof error?.message==='string'?error.message:'';
+  if(name==='TimeoutError'||name==='AbortError')return 'timeout';
+  const http=/^hud_policy_(\d{3})$/.exec(message);if(http)return 'http_'+http[1];
+  if(message==='empty_response'||message==='oversized_response')return message;
+  if(name==='SyntaxError')return 'invalid_json';
+  if(name==='TypeError')return 'transport';
+  return 'unavailable';
+ };
+ const policyReadRetryable=category=>category==='timeout'||category==='transport'||category==='empty_response'||category==='invalid_json'||category==='http_502'||category==='http_503'||category==='http_504';
  const native=(path,body,extra={},timeout=10000,credential=config.key)=>send(OMNI+path,{method:body===undefined?'GET':'POST',redirect:'error',signal:AbortSignal.timeout(timeout),headers:{Authorization:'Bearer '+credential,Accept:'application/json',...(body===undefined?{}:{'Content-Type':'application/json'}),...extra},...(body===undefined?{}:{body:JSON.stringify(body)})});
  async function management(path,method='GET',body){
   const origin=config.bootstrap?config.consoleOrigin:OMNI,forward=config.bootstrap?{'X-Forwarded-Proto':'https','X-Forwarded-Host':new URL(origin).host}:{};
@@ -1219,16 +1229,29 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
    // Cloudflare without waking OmniRoute or renewing a model key. Fail closed
    // if the private control plane cannot prove STOP is open.
    if(config.bootstrap){
-    let policy=null,sandboxCaps={ready:false,repair:false};
-    try{
-     sandboxCaps=config.pythonSandbox===true?await sandboxCapabilities(sandboxCall):{ready:false,repair:false};pythonAvailable=sandboxCaps.ready;pythonRepairAvailable=sandboxCaps.repair;repoWorktreeAvailable=sandboxCaps.worktree===true;
-     const timestamp=clock(),runtime=runtimeRecordedAt===null||timestamp-runtimeRecordedAt>=60000?sampleRuntime():null;
-     policy=await rpc(PREFIX+'policy',{...(runtime?{runtime}:{}),...(config.consoleOrigin==='https://omni.rovordigital.com'?{native_tool_contract:NATIVE_CODE_FORMAT,native_direct_contract:DIRECT_NATIVE_FORMAT,native_terminal_contract:NATIVE_TERMINAL_FORMAT,...(pythonAvailable?{native_python_contract:NATIVE_PYTHON_FORMAT,native_python_image:PYTHON_IMAGE,...(pythonRepairAvailable?{native_python_correction:'csv_stdlib_v1'}:{}),...(repoWorktreeAvailable?{repo_worktree_contract:'rovor.repo_worktree.v1'}:{}),...(sandboxCaps.voice===true?{native_voice_contract:VOICE_FORMAT}:{}),...(sandboxCaps.media===MEDIA_IMAGE?{native_media_contract:MEDIA_FORMAT,native_media_image:MEDIA_IMAGE}:{}),...(sandboxCaps.graphics===GRAPHICS_IMAGE?{native_graphics_contract:GRAPHICS_FORMAT,native_graphics_image:GRAPHICS_IMAGE,...(sandboxCaps.commercial===true?{native_commercial_contract:COMMERCIAL_RECIPE}:{})}:{})}:{})}:{})});
-     if(runtime&&policy.runtime_recorded===true){runtimeRecordedAt=timestamp;log({event:'worker_runtime_receipt_verified',rss_bytes:runtime.rss_bytes,uptime_seconds:runtime.uptime_seconds,cpu_millicores:runtime.cpu_millicores,cgroup_memory_bytes:runtime.cgroup_memory_bytes,cgroup_limit_bytes:runtime.cgroup_limit_bytes});}
-    }catch{}
+    let policy=null,sandboxCaps={ready:false,repair:false},policyCategory='unavailable';
+    try{sandboxCaps=config.pythonSandbox===true?await sandboxCapabilities(sandboxCall):{ready:false,repair:false};}
+    catch{sandboxCaps={ready:false,repair:false};}
+    pythonAvailable=sandboxCaps.ready;pythonRepairAvailable=sandboxCaps.repair;repoWorktreeAvailable=sandboxCaps.worktree===true;
+    const timestamp=clock(),runtime=runtimeRecordedAt===null||timestamp-runtimeRecordedAt>=60000?sampleRuntime():null;
+    const policyBody={...(runtime?{runtime}:{}),...(config.consoleOrigin==='https://omni.rovordigital.com'?{native_tool_contract:NATIVE_CODE_FORMAT,native_direct_contract:DIRECT_NATIVE_FORMAT,native_terminal_contract:NATIVE_TERMINAL_FORMAT,...(pythonAvailable?{native_python_contract:NATIVE_PYTHON_FORMAT,native_python_image:PYTHON_IMAGE,...(pythonRepairAvailable?{native_python_correction:'csv_stdlib_v1'}:{}),...(repoWorktreeAvailable?{repo_worktree_contract:'rovor.repo_worktree.v1'}:{}),...(sandboxCaps.voice===true?{native_voice_contract:VOICE_FORMAT}:{}),...(sandboxCaps.media===MEDIA_IMAGE?{native_media_contract:MEDIA_FORMAT,native_media_image:MEDIA_IMAGE}:{}),...(sandboxCaps.graphics===GRAPHICS_IMAGE?{native_graphics_contract:GRAPHICS_FORMAT,native_graphics_image:GRAPHICS_IMAGE,...(sandboxCaps.commercial===true?{native_commercial_contract:COMMERCIAL_RECIPE}:{})}:{})}:{})}:{})};
+    // Retry only the STOP/policy read. A failed sandbox probe must not hide a
+    // verified policy, and an unverified STOP still fails closed.
+    for(let attempt=0;attempt<3;attempt++){
+     try{
+      policy=await rpc(PREFIX+'policy',policyBody);
+      if(typeof policy?.enabled==='boolean'&&typeof policy?.stop_open==='boolean'){policyCategory=null;break;}
+      policy=null;policyCategory='invalid_policy';break;
+     }catch(error){
+      policy=null;policyCategory=policyReadCategory(error);
+      if(attempt===2||!policyReadRetryable(policyCategory))break;
+      await sleep(40*(attempt+1));
+     }
+    }
+    if(runtime&&policy?.runtime_recorded===true){runtimeRecordedAt=timestamp;log({event:'worker_runtime_receipt_verified',rss_bytes:runtime.rss_bytes,uptime_seconds:runtime.uptime_seconds,cpu_millicores:runtime.cpu_millicores,cgroup_memory_bytes:runtime.cgroup_memory_bytes,cgroup_limit_bytes:runtime.cgroup_limit_bytes});}
     if(typeof policy?.enabled!=='boolean'||typeof policy?.stop_open!=='boolean'){
      routes.clear();lastRefresh=0;stopIdle=null;demandIdle=false;chatDemand=false;workDemand=null;interactiveWaiting=null;interactiveVisible=false;
-     if(contactState!=='unavailable')safeLog('worker_policy_unavailable');
+     if(contactState!=='unavailable')log({event:'worker_policy_unavailable',category:policyCategory||'unavailable'});
      contactState='unavailable';return {state:'policy_unavailable'};
     }
     const contact=policy.contact_recorded===true?'confirmed':'unconfirmed';
