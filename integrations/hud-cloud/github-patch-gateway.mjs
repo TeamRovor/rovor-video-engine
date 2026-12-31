@@ -907,6 +907,22 @@ async function maintainNativeDirectStage(env,series,now,send){
  if(reply.status!==202&&['patch_source_changed_preview_again','patch_source_packet_too_large','patch_source_scope_invalid','patch_source_not_public_safe','matching_source_already_attempted','native_tool_source_not_authorized'].includes(reply.body.error))await db.prepare("UPDATE hud_direct_source_requests SET state='blocked',error_code=? WHERE id=? AND job_id=? AND state='queued'").bind(reply.body.error,r.id,r.stage_job_id).run();
  return reply.status===202?reply:null;
 }
+// Permit two independently grounded, distinct-file source authors to work while retaining the existing single GitHub writer and release fence.
+// Manual/native/multifile work retains the original one-outstanding-source policy.
+function sourceAuthorAdmissionSql(parallel){
+ const outstanding=`id LIKE 'gc-patch-src-%' AND (state IN ('queued','running','uncertain') OR (state='needs_review' AND human_review='not_recorded' AND NOT ${patchResolvedSql}))`;
+ if(!parallel)return `NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE ${outstanding})`;
+ return `NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE ${outstanding} AND (state='uncertain' OR instr(prompt,'"repository_source_v1":true')=0 OR NOT EXISTS(SELECT 1 FROM hud_github_patch_task_sources s WHERE s.job_id=hud_cloud_workforce_jobs.id AND s.path<>?))) AND (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE ${outstanding})<2`;
+}
+async function canAuthorSource(db,path,parallel){
+ const statement=db.prepare(`SELECT CASE WHEN ${sourceAuthorAdmissionSql(parallel)} THEN 1 ELSE 0 END AS allowed`);
+ return (await (parallel?statement.bind(path):statement).first())?.allowed===1;
+}
+async function exactAutomaticStandingRule(row,target){
+ if(target?.id!=='repository_source_v1')return false;
+ for(const rule of STANDING_PRODUCT_RULES)if(rule.path===target.path&&row.session_sha256===await digest(rule.id)&&row.request_text==='Fix repository file '+rule.path+':'+target.start_line+': '+rule.objective)return true;
+ return false;
+}
 async function processDirectHudRequest(env,row,series,now,send,standingSnapshot=null){
  if(row.target==='multi_worktree_v1')return processCoordinatedHudRequest(env,row,series,now,send);
  if(row.target.startsWith('website_root:'))return processWebsiteSourceRequest(env,row,series,now,send);
@@ -917,12 +933,9 @@ async function processDirectHudRequest(env,row,series,now,send,standingSnapshot=
  // saved, waiting internal rule before reading source or spending inference.
  if(target.id==='repository_source_v1'&&await Promise.all(RETIRED_PRIVATE_READ_RULES.map(id=>digest(id))).then(ids=>ids.includes(row.session_sha256)))return result(409,{error:'patch_source_scope_invalid'});
  try{
-  // The same one-outstanding-source gate is repeated atomically at intake.
-  // While it is visibly occupied, the saved request can wait without paying
-  // the latency of reading multiple GitHub files that cannot yet be queued.
-  if(await env.DB.prepare(`SELECT id FROM hud_cloud_workforce_jobs WHERE id LIKE 'gc-patch-src-%'
-    AND (state IN ('queued','running','uncertain') OR (state='needs_review' AND human_review='not_recorded' AND NOT ${patchResolvedSql})) LIMIT 1`).first())
-   return result(409,{error:'patch_task_duplicate_or_queue_busy'});
+  // Preserve the one-source rule except for exact automatic findings on distinct files. Repeat the predicate atomically at intake.
+  const parallelStanding=await exactAutomaticStandingRule(row,target);
+  if(!await canAuthorSource(env.DB,target.path,parallelStanding))return result(409,{error:'patch_task_duplicate_or_queue_busy'});
   const scope=target.id==='repository_source_v1'?await readScopedSource(env,target.path,target.start_line,target.end_line,now,send,{snapshot:standingSnapshot}):target.id==='search'?await searchDirectHudSource(env,row.request_text,now,send,row.id):await readScopedSource(env,target.path,1,1,now,send,target.anchor?{anchor:target.anchor}:{span:target});
   // A standing finding can become stale between discovery and admission.
   // Never spend inference on a different line after a concurrent merge.
@@ -940,7 +953,7 @@ async function processDirectHudRequest(env,row,series,now,send,standingSnapshot=
   const priorNative=await env.DB.prepare('SELECT stage_job_id FROM hud_native_direct_source_stages WHERE request_id=? AND attempt=?').bind(row.id,attempts.n).first();
   if(target.id!=='repository_source_v1'&&!priorNative&&Number.isSafeInteger(contact?.observed_at)&&contact.observed_at>=now-120000&&contact.observed_at<=now&&(await directSourceModes(env,now)).native)
    return queueNativeDirectStage(env,row,series,scope,attempts.n,now);
-  const reply=await queueGithubPatchTask(env,{path,base_commit,blob_sha,start_line,end_line,snippet_sha256,brief:row.request_text,confirm:'authorize_public_safe_patch_inference'},now,send,{directSeries:series,directRequest:row.id,directAttempt:attempts.n,...(target.area?{chatArea:target.area,session:row.session_sha256}:{})});
+  const reply=await queueGithubPatchTask(env,{path,base_commit,blob_sha,start_line,end_line,snippet_sha256,brief:row.request_text,confirm:'authorize_public_safe_patch_inference'},now,send,{directSeries:series,directRequest:row.id,directAttempt:attempts.n,parallelStanding,...(target.area?{chatArea:target.area,session:row.session_sha256}:{})});
   if(reply.status!==202){
    // The other browser may have won the exact source insertion while this
    // request was pinning the current public excerpt. Join its same-window
@@ -1335,13 +1348,14 @@ export async function canRecoverKnownNativePreflight(env,scope,series,now){
   return packet.autonomous_native===true&&p.change.before===scope.snippet&&p.change.blob_sha===row.blob_sha&&matchesNativeStanding(packet,p.change);
  }catch{return false;}
 }
-export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch,{chatArea=null,session=null,standingSeries=null,directSeries=null,directRequest=null,directAttempt=0,functionalCorrection=null,nativeToolCall=null,nativeToolLease=null,nativeDirectStage=null,nativePreflightRecovery=false}={}){
+export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch,{chatArea=null,session=null,standingSeries=null,directSeries=null,directRequest=null,directAttempt=0,functionalCorrection=null,nativeToolCall=null,nativeToolLease=null,nativeDirectStage=null,nativePreflightRecovery=false,parallelStanding=false}={}){
  if(chatArea!==null&&(!Object.hasOwn(HUD_EDIT_AREAS,chatArea)||body?.path!==areaPath(chatArea)||!DIGEST.test(session||'')))return result(400,{error:'invalid_hud_edit_area'});
  if(!ready(env))return result(503,{error:'github_patch_not_enabled'});
  const withProject=Object.hasOwn(body||{},'project');
  const project=withProject?body.project:null;
  const repositoryTarget=directSeries!==null&&repositoryWideEnabled(env)?repositorySourceTarget(body?.brief):null;
  const repositoryStanding=!!repositoryTarget&&repositoryTarget.path===body?.path&&repositoryTarget.start_line===body?.start_line&&repositoryTarget.end_line===body?.end_line&&directRequest!==null;
+ const parallelAuthor=parallelStanding===true&&repositoryStanding;
  const nativeStanding=standingSeries!==null&&body?.path===NATIVE;
  const functionalStanding=standingSeries!==null&&FUNCTIONAL_HUD_REPAIRS.some(x=>x.path===body?.path);
  if(standingSeries!==null&&(chatArea!==null||withProject||(!nativeStanding&&!functionalStanding&&body?.path!==MOBILE)||standingSeries.active!==1||
@@ -1507,9 +1521,8 @@ export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch,{c
      AND NOT EXISTS(SELECT 1 FROM hud_github_native_releases r WHERE r.job_id=old.job_id)))
     AND (?=0 OR (NOT EXISTS(SELECT 1 FROM hud_github_patch_jobs WHERE state IN ('running','uncertain')) AND NOT EXISTS(SELECT 1 FROM hud_github_native_releases WHERE state IN ('claimed','uncertain'))
       AND EXISTS(SELECT 1 FROM hud_native_tool_read_lease WHERE id=1 AND lease_token=? AND expires_at>?)))
-    AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE id LIKE 'gc-patch-src-%'
-     AND (state IN ('queued','running','uncertain') OR (state='needs_review' AND human_review='not_recorded' AND NOT ${patchResolvedSql})))`)
-    .bind(job.id,job.task_id,job.employee,job.kind,job.title,job.prompt,job.source_commit,'v2',now,activeSeries?.source_commit??null,activeSeries?.source_commit??null,activeSeries?.approved_at??null,activeSeries?.expires_at??null,now,project?.id??null,project?.id??null,project?.revision??null,project?.id??null,project?.id??null,project?.id??null,job.id,chatRequest,chatRequest,directRequest,directRequest,nativeDirectStage?.id??null,now,directRequest,directAttempt,nativeDirectStage?.id??null,functionalCorrection,functionalCorrection,nativePreflightRecovery?1:0,KNOWN_NATIVE_PREFLIGHT,KNOWN_NATIVE_PREFLIGHT_STARTED,KNOWN_NATIVE_PREFLIGHT_FINISHED,nativeToolCall===null?0:1,nativeToolLease,Math.max(now,Date.now())),
+    AND ${sourceAuthorAdmissionSql(parallelAuthor)}`)
+    .bind(job.id,job.task_id,job.employee,job.kind,job.title,job.prompt,job.source_commit,'v2',now,activeSeries?.source_commit??null,activeSeries?.source_commit??null,activeSeries?.approved_at??null,activeSeries?.expires_at??null,now,project?.id??null,project?.id??null,project?.revision??null,project?.id??null,project?.id??null,project?.id??null,job.id,chatRequest,chatRequest,directRequest,directRequest,nativeDirectStage?.id??null,now,directRequest,directAttempt,nativeDirectStage?.id??null,functionalCorrection,functionalCorrection,nativePreflightRecovery?1:0,KNOWN_NATIVE_PREFLIGHT,KNOWN_NATIVE_PREFLIGHT_STARTED,KNOWN_NATIVE_PREFLIGHT_FINISHED,nativeToolCall===null?0:1,nativeToolLease,Math.max(now,Date.now()),...(parallelAuthor?[scope.path]:[])),
    db.prepare(`INSERT OR IGNORE INTO hud_github_patch_task_sources
     (job_id,path,base_commit,blob_sha,snippet_sha256,snippet,start_line,end_line,authorized_at)
     SELECT ?,?,?,?,?,?,?,?,? WHERE changes()=1 AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs
@@ -1745,14 +1758,15 @@ export async function maintainRepositoryStandingProduct(env,now=Date.now(),send=
   if(!repositoryWideEnabled(env)||!ready(env)||!await gate(env.DB)){observe('disabled_or_stopped');return null;}
   const db=env.DB,series=await db.prepare('SELECT active,source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1').first();
   if(!validDirectRequestSeries(series,now)){observe('standing_inactive');return null;}
-  // Preserve the existing one waiting source request and serialized writes.
+  // Waiting owner requests keep order. Distinct confirmed automatic source findings may author in parallel, never publish concurrently.
   if(await db.prepare("SELECT id FROM hud_cloud_workforce_jobs WHERE state='uncertain' LIMIT 1").first()){observe('uncertain_work');return null;}
-  if(await db.prepare(`SELECT a.id FROM hud_direct_source_requests a LEFT JOIN hud_cloud_workforce_jobs ON hud_cloud_workforce_jobs.id=a.job_id WHERE a.expires_at>? AND (a.state='waiting' OR (a.state='queued' AND hud_cloud_workforce_jobs.state='needs_review' AND hud_cloud_workforce_jobs.human_review='not_recorded' AND NOT ${patchResolvedSql})) LIMIT 1`).bind(now).first()){observe('earlier_source_request');return null;}
-  let snapshot=null,unread=false,remaining=false;
+  if(await db.prepare("SELECT id FROM hud_direct_source_requests WHERE state='waiting' AND expires_at>? LIMIT 1").bind(now).first()){observe('earlier_source_request');return null;}
+  let snapshot=null,unread=false,remaining=false,busy=false;
   for(const rule of STANDING_PRODUCT_RULES){
    const session=await digest(rule.id);
    if(await db.prepare('SELECT id FROM hud_direct_source_requests WHERE session_sha256=? LIMIT 1').bind(session).first())continue;
    remaining=true;
+   if(!await canAuthorSource(db,rule.path,true)){busy=true;continue;}
    // Do not create work without current public source evidence. The same
    // immutable snapshot can pin the request; intake still independently
    // re-reads current main and checks its commit, blob and excerpt hash.
@@ -1765,7 +1779,7 @@ export async function maintainRepositoryStandingProduct(env,now=Date.now(),send=
    observe(outcome.status===202?(outcome.body?.job_id?'assignment_queued':outcome.body?.state==='blocked'?'request_blocked':'request_waiting'):'request_not_admitted');
    return outcome;
   }
-  observe(unread?'source_read_unavailable':remaining?'no_matching_source':'all_rules_attempted');
+  observe(unread?'source_read_unavailable':busy?'earlier_source_request':remaining?'no_matching_source':'all_rules_attempted');
   return null;
  }catch{observe('discovery_unavailable');return null;}
 }
