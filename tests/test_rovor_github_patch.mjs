@@ -3177,3 +3177,15 @@ test('standing source discovery uses the reproduced natural first-duration video
  assert.equal(db.prepare("SELECT count(*) n FROM hud_direct_source_requests WHERE target='repository_source_v1'").get().n,1);
  db.close();
 });
+
+
+test('the actual failed Instagram artwork proposal is rejected before another free-model review',async()=>{
+ const {directPresentationReleaseChange}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const path='integrations/hud-cloud/artwork-lane.mjs',before=" const base=' Use input image 0 as the exact logo reference; one crisp flat white mark, unmodified, on a clear dark area. No other text, people, third-party brands or private information.';",after=" const base=' Image 0: exact logo reference; one crisp flat white mark, unmodified, on a clear dark area. No other text, people, third-party brands or private information. Corner <15%; subject hero; copyspace.';";
+ const packet={repository_source_v1:true,path,blob_sha:blob,source_excerpt:before,objective:'Fix repository file '+path+':272: Improve visual design of generated ads.'};
+ const proposal={path,blob_sha:blob,before,after};
+ assert.equal(directPresentationReleaseChange(proposal,packet),true);
+ assert.equal(directPresentationReleaseChange({...proposal,after:" const base=' Use input image 0 as the exact flat white mark, unmodified; place it as a small corner signature under 15% of canvas width, never as the hero. Make the requested subject dominant with a clear editorial hierarchy and quiet copy space. No invented text, people, third-party brands or private data.';"},packet),false);
+ assert.equal(directPresentationReleaseChange({...proposal,after:after.replace('copyspace.','copyspace. EXTRA')},packet),false);
+ assert.equal(directPresentationReleaseChange({...proposal,after:after.replace('exact logo reference','logo')},packet),false);
+});
