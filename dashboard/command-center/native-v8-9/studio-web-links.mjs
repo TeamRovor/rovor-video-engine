@@ -147,15 +147,95 @@ export function toolReportPage(data){
  }
  return {items:data.items,next:data.next??null,more:data.more,unreadable:data.unreadable};
 }
+// The verified original stays downloadable, but the default result is a
+// deliberately narrow, human-readable interpretation of saved observations.
+const reportOutcomes={inspected:['HTML retrieved','good'],inspected_prefix:['Partial HTML inspected','limited'],reachable:['Page responded','good'],redirect_observed:['Redirect observed; not followed','limited'],redirect_rejected:['Redirect rejected','limited'],http_error:['HTTP error','error'],not_html:['Response was not HTML','limited'],unavailable:['No response confirmed','limited'],stopped_before_fetch:['Stopped before fetching','limited'],observed_robots:['Robots file inspected','good'],observed_sitemap:['Sitemap inspected','good']};
+const reportStatus=x=>Number.isInteger(x)&&x>=100&&x<=599?'HTTP '+x:x===null?'No HTTP response':'HTTP status not recorded';
+const reportFlag=x=>x===true?'Present':x===false?'Not found':'Not observed';
+const boundedText=(x,n=180)=>typeof x==='string'&&x.length<=n&&!/[\u0000-\u001f\u007f]/.test(x)?x:'';
+const countText=n=>Number.isSafeInteger(n)&&n>=0&&n<=1048576?n.toLocaleString():'';
+function reportOutcome(state,http){
+ if(!Object.hasOwn(reportOutcomes,state))return ['Outcome not recognized','limited'];
+ if(['inspected','inspected_prefix','reachable','observed_robots','observed_sitemap'].includes(state)&&!(Number.isInteger(http)&&http>=200&&http<300))return ['Response not confirmed','limited'];
+ return reportOutcomes[state];
+}
+export function readableToolReport(f,r){
+ const empty={title:toolReportTitle(f),sections:[],limitation:'A readable summary is not available for this saved format. The verified original is still available.'};
+ if(!r||typeof r!=='object'||!Number.isSafeInteger(r.observed_at)||r.observed_at<1||r.observed_at>f.finished_at)return empty;
+ if(f.kind==='website'){
+  if(r.source!=='rovor_public_website_tool'||!['website.inspect_home','website.inspect_page','website.check_link'].includes(r.tool)||
+    f.tool!==undefined&&f.tool!==r.tool||r.tool!=='website.inspect_home'&&(!safePath(r.path)||f.path!==undefined&&f.path!==r.path))return empty;
+  const allowed=r.tool==='website.check_link'?['reachable','redirect_observed','redirect_rejected','http_error','unavailable','stopped_before_fetch']:['inspected','inspected_prefix','redirect_observed','redirect_rejected','http_error','not_html','unavailable','stopped_before_fetch'];
+  if(!allowed.includes(r.state))return empty;
+  const title=boundedText(r.title),path=r.tool==='website.inspect_home'?'/':r.path;
+  const [status,tone]=reportOutcome(r.state,r.http_status),facts=[['Page',path],['Response',reportStatus(r.http_status)]];
+  if(title)facts.push(['Page title',title]);
+  if(['inspected','inspected_prefix'].includes(r.state)){
+   const bytes=countText(r.state==='inspected'?r.bytes:r.sample_bytes);
+   if(bytes)facts.push(['HTML read',bytes+' bytes'+(r.state==='inspected_prefix'?' sampled':'')]);
+   for(const [key,label] of [['description_tag','Description metadata'],['viewport_tag','Mobile viewport'],['canonical_tag','Canonical link']])if(typeof r[key]==='boolean'||r[key]===null)facts.push([label,reportFlag(r[key])]);
+   const a=r.static_accessibility;
+   const languageLabels={declared:'Declared',missing:'Missing',empty:'Empty',ambiguous:'Ambiguous',unobserved:'Not observed'},zoomLabels={restriction_declared:'Restriction declared',no_restriction_observed:'No restriction observed',missing:'Viewport missing',ambiguous:'Ambiguous',unobserved:'Not observed'};
+   const language=Object.hasOwn(languageLabels,a?.language)?languageLabels[a.language]:null,zoom=Object.hasOwn(zoomLabels,a?.viewport_zoom)?zoomLabels[a.viewport_zoom]:null;
+   if(language)facts.push(['HTML language',language]);
+   if(zoom)facts.push(['Mobile zoom',zoom]);
+  }
+  const limitation=r.tool==='website.check_link'?'This is a saved HTTP check, not a visual page inspection. Redirects were not followed.':r.state==='inspected_prefix'?'Only a bounded HTML sample was inspected. This is not a whole-page, visual accessibility, SEO ranking or full-site audit.':r.state==='inspected'?'Static HTML only. This is not a rendered accessibility, SEO ranking or full-site audit.':'No complete page inspection is established by this result.';
+  return {title:toolReportTitle(f),sections:[{title:r.tool==='website.inspect_home'?'Homepage':r.tool==='website.check_link'?'Page availability':'Page inspection',status,tone,facts}],limitation};
+ }
+ if(f.kind==='search-discovery'&&r.source==='rovor_public_search_discovery'&&Array.isArray(r.files)&&r.files.length<=2){
+  const seen=new Set(),sections=[];
+  for(const x of r.files){
+   if(!x||!['robots','sitemap'].includes(x.kind)||seen.has(x.kind)||x.state==='observed_robots'&&x.kind!=='robots'||x.state==='observed_sitemap'&&x.kind!=='sitemap')return empty;
+   seen.add(x.kind);const [status,tone]=reportOutcome(x.state,x.http_status),facts=[['Response',reportStatus(x.http_status)]];
+   if(x.kind==='robots'&&x.state==='observed_robots'){
+    for(const [key,label] of [['wildcard_agent','Wildcard user agent'],['root_disallow_directive','Root disallow directive'],['declares_site_sitemap','Site sitemap declaration']])if(typeof x[key]==='boolean')facts.push([label,reportFlag(x[key])]);
+   }
+   if(x.kind==='sitemap'&&x.state==='observed_sitemap'){
+    const locations=countText(x.location_elements);if(locations)facts.push(['Listed locations',locations]);
+    if(typeof x.homepage_listed==='boolean'||x.homepage_listed===null)facts.push(['Homepage',x.homepage_listed===true?'Listed':x.homepage_listed===false?'Not listed':'Not checked']);
+    if(x.document_type==='sitemapindex')facts.push(['Document','Sitemap index']);else if(x.document_type==='urlset')facts.push(['Document','URL list']);
+   }
+   sections.push({title:x.kind==='robots'?'Robots.txt':'Sitemap.xml',status,tone,facts});
+  }
+  return {title:toolReportTitle(f),sections,limitation:'These are saved observations of two public discovery files, not a Google indexing check, crawl or inspection of child sitemaps.'};
+ }
+ return empty;
+}
+export function paintReadableToolReport(doc,make,host,model){
+ host.replaceChildren();
+ const heading=make(doc,'h4','',model.title);heading.style.cssText='margin:0;font:650 19px/1.35 system-ui;overflow-wrap:anywhere';
+ host.append(heading);
+ const grid=make(doc,'div','rw-report-findings');grid.style.cssText='display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:10px;min-width:0';
+ for(const section of model.sections){
+  const card=make(doc,'article','rw-report-finding');card.style.cssText='min-width:0;padding:14px;border:1px solid #414b59;border-radius:14px;background:#14181e';
+  const title=make(doc,'h5','',section.title),status=make(doc,'p','',section.status);
+  title.style.cssText='margin:0 0 7px;font:650 16px/1.3 system-ui;color:#f1f4f8';
+  status.style.cssText='margin:0 0 12px;font:600 14px/1.4 system-ui;color:'+({good:'#a9e3bd',limited:'#f1ca88',error:'#f2aca8'}[section.tone]||'#b2d9f5');
+  const details=make(doc,'dl','');details.style.cssText='display:grid;gap:10px;margin:0;min-width:0';
+  for(const [key,value] of section.facts){
+   const item=make(doc,'div','');item.style.cssText='min-width:0';
+   const label=make(doc,'dt','',key),content=make(doc,'dd','',value);label.style.cssText='font:500 13px/1.35 system-ui;color:#b9c4d1';content.style.cssText='margin:3px 0 0;font:400 16px/1.45 system-ui;color:#f1f4f8;overflow-wrap:anywhere';
+   item.append(label,content);details.append(item);
+  }
+  card.append(title,status,details);grid.append(card);
+ }
+ if(model.sections.length)host.append(grid);
+ const note=make(doc,'p','rw-source',model.limitation);note.style.cssText='margin:0;font:400 14px/1.5 system-ui;overflow-wrap:anywhere';host.append(note);
+}
 export function mountToolReportLibrary({doc,win,group,make,button,linked,icon,time,readToolReports,readToolReport,isActive,isDestroyed,openWebsite}){
  const root=group(doc,'CLOUD TOOL OUTPUTS','Website reports','Read or download saved inspections and search discovery audits. No new scan or model request.');
  const meta=make(doc,'p','rw-source'),rows=make(doc,'div','rw-file-list');meta.setAttribute('role','status');
  const nav=make(doc,'div','rw-actions'),previous=button(doc,'Newer',()=>{if(stack.length>1){stack.pop();void load();}}),next=button(doc,'Older',()=>{if(page?.next){stack.push(page.next);void load();}}),refresh=button(doc,'Refresh reports',()=>{stack=[null];void load();});
- const preview=group(doc,'ORIGINAL JSON','Report preview'),previewMeta=make(doc,'p','rw-source'),body=make(doc,'pre','rw-file-preview');body.setAttribute('tabindex','0');
- previewMeta.setAttribute('role','status');preview.append(previewMeta,body,button(doc,'Close report preview',()=>close(true)));preview.hidden=true;
+ const preview=group(doc,'SAVED RESULT','Report preview'),previewMeta=make(doc,'p','rw-source'),findings=make(doc,'div','rw-report-summary'),original=make(doc,'details','rw-report-original'),body=make(doc,'pre','rw-file-preview');
+ findings.style.cssText='display:grid;gap:12px;min-width:0';findings.setAttribute('tabindex','-1');
+ const originalLabel=make(doc,'summary','','Show original report data');originalLabel.style.cssText='min-height:44px;display:list-item;align-content:center;color:#b2d9f5;cursor:pointer';
+ body.style.cssText='max-height:none;overflow:visible;white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%';original.append(originalLabel,body);original.hidden=true;
+ const retry=button(doc,'Retry saved preview',()=>{if(retryItem&&trigger)void open(retryItem,trigger)});retry.hidden=true;
+ previewMeta.setAttribute('role','status');preview.append(previewMeta,findings,original,retry,button(doc,'Close report preview',()=>close(true)));preview.hidden=true;
  nav.append(previous,next,refresh,button(doc,'Open Web Studio',openWebsite));root.append(meta,rows,nav,preview);
- let stack=[null],page=null,ctl=null,previewCtl=null,trigger=null;
- function close(focus=false){previewCtl?.abort();previewCtl=null;preview.hidden=true;body.textContent='';previewMeta.textContent='';if(focus&&trigger?.isConnected)trigger.focus({preventScroll:true});trigger=null;}
+ let stack=[null],page=null,ctl=null,previewCtl=null,trigger=null,retryItem=null;
+ function close(focus=false){previewCtl?.abort();previewCtl=null;preview.hidden=true;body.textContent='';findings.replaceChildren();original.open=false;original.hidden=true;retry.hidden=true;retryItem=null;previewMeta.textContent='';if(focus&&trigger?.isConnected)trigger.focus({preventScroll:true});trigger=null;}
  function controls(){previous.disabled=!!ctl||stack.length<2;next.disabled=!!ctl||!page?.next;refresh.disabled=!!ctl||typeof readToolReports!=='function';}
  async function open(f,b){
   if(typeof readToolReport!=='function'||!isActive())return;
@@ -165,8 +245,10 @@ export function mountToolReportLibrary({doc,win,group,make,button,linked,icon,ti
    const text=await readToolReport(f.href,f.sha256,c.signal);
    if(isDestroyed()||!isActive()||previewCtl!==c)return;
    if(typeof text!=='string'||new TextEncoder().encode(text).length!==f.bytes)throw Error('invalid original');
-   JSON.parse(text);body.textContent=text;previewMeta.textContent=toolReportTitle(f)+' · '+time(f.finished_at)+' · original JSON verified';body.focus({preventScroll:true});preview.scrollIntoView({block:'nearest'});
-  }catch{if(!isDestroyed()&&isActive()&&previewCtl===c){body.textContent='';previewMeta.textContent='Saved report unavailable or original digest did not match.';}}
+   if(c.signal.aborted)throw Error('preview interrupted');
+   const parsed=JSON.parse(text),model=readableToolReport(f,parsed);paintReadableToolReport(doc,make,findings,model);
+   body.textContent=text;original.open=false;original.hidden=false;previewMeta.textContent=time(f.finished_at)+' · Verified original';findings.focus({preventScroll:true});preview.scrollIntoView({block:'nearest'});
+  }catch{if(!isDestroyed()&&isActive()&&previewCtl===c){body.textContent='';findings.replaceChildren();original.hidden=true;retryItem=f;retry.hidden=false;previewMeta.textContent='Could not verify the saved report. Retry to read the original, or download it from the list.';}}
   finally{win.clearTimeout(timer);if(previewCtl===c)previewCtl=null;}
  }
  async function load(){
@@ -182,8 +264,8 @@ export function mountToolReportLibrary({doc,win,group,make,button,linked,icon,ti
    const entries=model.items.map(f=>{
     const row=make(doc,'article','rw-file-row'),mark=make(doc,'span','rw-file-icon'),label=make(doc,'div','rw-file-name');
     mark.append(icon(doc,'M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6'));
-    label.append(make(doc,'strong','',toolReportTitle(f)),make(doc,'small','',time(f.finished_at)+' · '+f.actor+' · '+f.bytes+' B'));
-    const actions=make(doc,'div','rw-file-actions'),view=button(doc,'Preview',()=>void open(f,view)),download=linked(doc,'Download JSON',f.href,'rw-button rw-primary');
+    label.append(make(doc,'strong','',toolReportTitle(f)),make(doc,'small','',time(f.finished_at)+' · '+(f.actor==='owner'?'Owner check':'Automatic check')));
+    const actions=make(doc,'div','rw-file-actions'),view=button(doc,'Preview',()=>void open(f,view)),download=linked(doc,'Download original',f.href,'rw-button rw-primary');
     view.disabled=typeof readToolReport!=='function';view.dataset.toolReportPreview='true';download.download='';download.dataset.toolReport='true';actions.append(view,download);row.append(mark,label,actions);return row;
    });
    rows.replaceChildren(...entries);
