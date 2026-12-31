@@ -1018,7 +1018,10 @@ export function watchUnconfirmedWork(lookup,container,line,visible,confirmed,fet
    }
   }catch{}
   line.textContent='Checking the original assignment receipt · no duplicate submission';
-  if(container.isConnected&&++attempts<16)setTimeout(read,attempts<4?3000:30000);
+  if(container.isConnected){
+    if(++attempts<16)setTimeout(read,attempts<4?3000:30000);
+    else line.textContent='Receipt still unconfirmed. Reopen this chat to check again. No duplicate sent.';
+  }
  };
  // The caller appends the fragment before this first deferred read.
  setTimeout(read,500);
