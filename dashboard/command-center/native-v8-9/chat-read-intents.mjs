@@ -62,6 +62,7 @@ export function groundedIntent(text,previous=null){
   // singular saved-output references and explicit latest requests qualify;
   // editing, generation, vague pronouns and hypothetical questions do not.
   const naturalVideo=/^(?:show(?: me)?|open|watch|play|view|find|see|(?:let me|(?:can|could|may) i|to) (?:see|watch|play|view|open)|where(?:['’]s| is| can i (?:find|watch|see))) (?:the |our |my |your )?(?:(latest|last|newest|most recent) )?(?:(?:saved|finished|completed) )?(?:video|animation|clip|motion clip|video clip)(?: ((?:you|we|rovor) (?:have |just |have just )?(?:made|created|finished|produced|completed|rendered)(?: for (?:me|us))?))?(?:,? please)?$/.exec(q);
+  if(/^(?:play|watch|show(?: me)?|open|view|find) (?:the |our |my )?(?:saved )?(?:rovor(?: digital)? )?commercial(?: video)?$/.test(q))return {kind:'files',query:'rovor digital connected presence commercial',videos:true,latest:true};
   if(naturalVideo&&(naturalVideo[1]||naturalVideo[2]))return {kind:'files',query:'motion clip',videos:true,latest:true};
   if(/^(?:show(?: me)?|open|watch|play|view|find) (?:my |our |the )?(?:latest|last|newest|most recent) (?:saved |finished )?(?:video|animation|clip|motion clip)$/.test(q))
     return {kind:'files',query:'motion clip',videos:true,latest:true};
