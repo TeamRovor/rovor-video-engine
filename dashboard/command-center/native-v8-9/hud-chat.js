@@ -365,8 +365,17 @@
     const terminal=terminalStatusIntent(text,history);return terminal?['terminal','Read file',{task_id:terminal}]:null;
   }
   // Explicit image commands use the artwork lane.
-  function naturalArtworkIntent(text){
-    const q=String(text||'').trim();
+  function naturalArtworkIntent(text,history=[]){
+    let q=String(text||'').trim();
+    if(/^(?:i mean|no[, ]+i mean) (?:an? |the )?(?:actual )?(?:image|picture|photo|graphic|visual)[.!]?$/i.test(q)){
+      const last=history.at(-1),prior=history.at(-2);
+      if(last?.role!=='assistant'||!['complete','failed','archived'].includes(last.outcome)||last.artwork_request||prior?.role!=='user')return null;
+      const direct=naturalArtworkIntent(prior.content);if(direct)return direct;
+      if(/\b(?:instagram|social media|ig)\b.*\bcaption\b/i.test(prior.content)&&/^(?:write|draft|compose|create|generate|make)\b/i.test(prior.content))
+        return naturalArtworkIntent(prior.content.replace(/^(?:write|draft|compose)\b/i,'Generate').replace(/\b(instagram|social media|ig)\s+caption\b/i,'$1 post').replace(/\bcaption\b/i,'').replace(/\s{2,}/g,' '));
+      return null;
+    }
+    q=q.replace(/\b(instagram|social media|ig)\s+(?:posy|psot|postt)\b/gi,'$1 post');
     if(/\b(?:do not|don't|never)\s+(?:generate|create|make|draw|render|design)\b/i.test(q))return null;
     const m=/^(?:(?:please\s+|(?:can|could|would) you\s+|i (?:want|need) you to\s+)+)?(?:generate|create|make|draw|render|design|produce|i (?:want|need))\s+(?:(?:me|us)\s+)?(?:(?:a|an|one|some|another)\s+)?((?:(?:square|portrait|landscape|vertical|horizontal|wide)\s+)?(?:(?:ROVOR|Rover)(?: Digital)?\s+)?(?:(?:instagram|social(?: media)?|IG)\s+(?:post|story|graphic|ad|image|poster)|(?:post|story|graphic|ad|image|poster)\s+for\s+(?:instagram|IG|social media)|image|picture|photo|artwork|poster|graphic|visual concept|concept art|logo concept))\b(.*)$/i.exec(q);
     if(!m)return null;
@@ -2276,7 +2285,7 @@
     }
     function resolvedIntent(text){
       if(reviewHost&&workspaceHost){
-      const artwork=naturalArtworkIntent(text);if(artwork&&typeof window.ROVOR_OPERATOR_WORKSPACE?.chatAction==='function')return ['work-artwork','Send',artwork];
+      const artwork=naturalArtworkIntent(text,history);if(artwork&&typeof window.ROVOR_OPERATOR_WORKSPACE?.chatAction==='function')return ['work-artwork','Send',artwork];
       if(projectContext?.delegationIntent(text,history))return ['work-evolve','Send'];
       const memory=projectContext?.memoryIntent(text);if(memory)return ['memory','Send',memory];
       if(!projectContext&&/^\s*(?:remember (?:this|that|for rovor)|show rovor memory|forget rovor memory)/i.test(text))return ['memory-wait','Send'];
