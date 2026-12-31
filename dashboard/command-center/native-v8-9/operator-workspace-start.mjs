@@ -8,7 +8,7 @@ const PRIVATE=new Set(['rovor-hud-telemetry.rovordigital.workers.dev','employees
 async function read(path,signal){
  const r=await fetch(path,{credentials:'same-origin',cache:'no-store',signal});
  if(r.status===401)throw Error('browser_access_required');
- if(!r.ok)throw Error('private read unavailable');return r.json();
+ if(!r.ok)throw Object.assign(Error('private read unavailable'),{status:r.status});return r.json();
 }
 // Both existing owner files and workforce artifacts are exact original
 // text, never HTML. Each caller fixes its own authenticated route and cap.

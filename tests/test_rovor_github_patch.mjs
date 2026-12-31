@@ -2988,7 +2988,7 @@ for(const [name,rule] of [
  ['Files',"readFiles:(params,signal)=>read('/api/hud/workforce/artifacts?'+params.toString(),signal),"],
  ['Find',"readSearch:(query,signal)=>read('/api/hud/search?'+new URLSearchParams({q:query}),signal),"]
 ])test('standing product discovery assigns the reproduced transient '+name+' read failure once',async()=>{
- const {maintainRepositoryStandingProduct}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const {maintainRepositoryStandingProduct,prepareWalterReview}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
  db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
@@ -2998,7 +2998,16 @@ for(const [name,rule] of [
  assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,response(rule+'\n'+rule+'\n')),null);
  const created=await maintainRepositoryStandingProduct(s.env,NOW,response('// current public source\n'+rule+'\n'));assert.equal(created.status,202,JSON.stringify(created.body));
  const job=db.prepare('SELECT state,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(created.body.job_id);
- assert.equal(job.state,'queued');assert.match(job.prompt,/Retry the identical GET once only for HTTP 502, 503 or 504/);assert.match(job.prompt,/Never retry 401\/403/);assert.match(job.prompt,/no inference/);
+ assert.equal(job.state,'queued');assert.match(job.prompt,/retry read once only if error.status is 502, 503 or 504/);assert.match(job.prompt,/Never retry 401\/403/);assert.match(job.prompt,/No direct fetch, new URL or inference/);
+ const pin=db.prepare('SELECT blob_sha,snippet FROM hud_github_patch_task_sources WHERE job_id=?').get(created.body.job_id);
+ const url=name==='Files'?"'/api/hud/workforce/artifacts?'+params.toString()":"'/api/hud/search?'+new URLSearchParams({q:query})";
+ const callback=name==='Files'?'readFiles:(params,signal)':'readSearch:(query,signal)';
+ const after=callback.replace(':',':async ')+'=>{const path='+url+';try{return await read(path,signal);}catch(error){if(signal.aborted||![502,503,504].includes(error.status))throw error;return read(path,signal);}},';
+ const proposal=JSON.stringify({version:1,base_commit:base,title:'Recover temporary private read',summary:'Retry existing approved read once only on transient service errors.',change:{path,blob_sha:pin.blob_sha,before:rule,after}});
+ assert(await prepareWalterReview(s.env,created.body.job_id,proposal,digest(proposal),NOW),'safe existing helper can reach independent verification');
+ const unsafe=JSON.stringify({...JSON.parse(proposal),change:{...JSON.parse(proposal).change,after:after.replace('read(path,signal)','fetch(path,{signal})')}});
+ assert.equal(await prepareWalterReview(s.env,created.body.job_id,unsafe,digest(unsafe),NOW),null,'new arbitrary fetch remains blocked');
+
  assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,response(rule+'\n')),null);
  assert.equal(db.prepare("SELECT count(*) n FROM hud_direct_source_requests WHERE target='repository_source_v1'").get().n,1);
 });
