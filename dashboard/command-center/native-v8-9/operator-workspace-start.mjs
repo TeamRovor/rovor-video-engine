@@ -123,7 +123,7 @@ function start(){
     const r=await fetch('/api/hud/chat/ready',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:'{}',signal});
     if(!r.ok)throw Error('hosted_route_check_unavailable');return r.json();
    },
-   readFiles:(params,signal)=>read('/api/hud/workforce/artifacts?'+params.toString(),signal),
+   readFiles:async(params,signal)=>{const path='/api/hud/workforce/artifacts?'+params.toString();try{return await read(path,signal)}catch(e){if((e.status===502||e.status===503||e.status===504)&&!signal?.aborted)return read(path,signal);throw e}},
    readOwnerDocuments:async signal=>{
     const r=await fetch('/api/hud/owner/documents',{credentials:'same-origin',cache:'no-store',signal});
     if(r.status===401||r.status===403)throw Error('owner_access_required');
