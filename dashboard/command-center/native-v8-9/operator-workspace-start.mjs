@@ -113,7 +113,22 @@ function start(){
     const value=await r.json();if(!r.ok)throw Error(value.error||'assignment_intake_unconfirmed');return value;
    },
    readChatRoutes:signal=>read('/api/hud/chat/models',signal),
-   readRouteAdmission:signal=>read('/api/hud/omniroute/route-admission',signal),
+   readRouteAdmission: async (signal) => {
+    const attempt = async () => read('/api/hud/omniroute/route-admission', signal);
+    try {
+        return await attempt();
+    } catch (err) {
+        if (signal?.aborted) throw err;
+        if (err.status && [502, 503, 504].includes(err.status)) {
+            try {
+                return await attempt();
+            } catch (e) {
+                throw e;
+            }
+        }
+        throw err;
+    }
+},
    changeProviderPause:async(data,signal)=>{
     const r=await fetch('/api/hud/owner/omniroute-provider',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal});
     if(r.status===401||r.status===403)throw Error('browser_access_required');
