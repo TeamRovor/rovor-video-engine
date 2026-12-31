@@ -1943,6 +1943,14 @@
         "github-write",
         "local-exec"
       ]
+    },
+    "rovor-worker-review-efficiency-20261231": {
+      "lane": "efficiency",
+      "requires": [
+        "github-read",
+        "github-write",
+        "local-exec"
+      ]
     }
   }
 }

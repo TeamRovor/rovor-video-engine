@@ -10193,6 +10193,23 @@
           "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52923213089"
         }
       ]
+    },
+    {
+      "id": "rovor-worker-review-efficiency-20261231",
+      "title": "Remove generic author conditioning from verified Walter artifact reviews",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / ChatGPT workforce efficiency 20261231-0132",
+      "branch": "fix/walter-artifact-review-efficiency-20261231",
+      "scopes": [
+        "integrations/hud-cloud/native-code-tools.mjs",
+        "tests/test_hud_native_code_tools.mjs"
+      ],
+      "depends_on": [],
+      "next_action": "Condition exact immutable artifact review envelopes with a concise independent verdict system prompt; preserve artifact, objective, route admission, original review evidence, visual scope, and ordinary employee author profiles.",
+      "acceptance": "Focused checks prove verified canonical Walter review uses a specialized shorter system prompt and exact original user content, malformed/non-review inputs retain their existing path, source/native tool contracts and free-only/STOP guards are unchanged. Publish actual commit and test evidence; do not claim live quality gain without receipt.",
+      "updated_at": "2026-12-31T07:32:59Z",
+      "next_update": "After focused Node checks and PR publication"
     }
   ]
 }
