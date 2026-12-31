@@ -278,3 +278,49 @@ test('ordinary employee payloads share the business profile and trusted role, wi
  assert.match(actual.requests[0].messages[0].content,/Assigned role: Hank/);
  assert.deepEqual(actual.requests[0].messages[1],{role:'user',content:prompt});
 });
+
+test('verified Walter artifact reviews use compact independent conditioning, not producer instructions',async()=>{
+ const {WALTER_REVIEW_PREFIX}=await import('../integrations/hud-cloud/supervisor-policy.mjs');
+ const {ROVOR_OPERATING_PROFILE}=await import('../integrations/hud-cloud/model-operating-profile.mjs');
+ const artifact='Item,Status\nReview live asset,Pending';
+ const payload={objective:'Make an editable two-column checklist.',artifact_sha256:sha(artifact),artifact};
+ const envelope=p=>WALTER_REVIEW_PREFIX+JSON.stringify(p);
+ const job={id:'wr-gc-objective-'+'c'.repeat(40),employee:'Walter',prompt:envelope(payload)};
+ const author=await employeeNativeRequest({id:'gc-normal-job',employee:'Walter',prompt:'Prepare a bounded business deliverable.'},route);
+ for(const peer of [route,{provider:'gemini',route:'gemini/gemini-3.5-flash-lite',actual_model:'gemini-3.5-flash-lite'}]){
+  const result=await employeeNativeRequest(job,peer);
+  const [system,user]=result.request.messages;
+  assert.match(system.content,/independent ROVOR Digital artifact reviewer/);
+  assert.match(system.content,/Make the internal decision now/);
+  assert.match(system.content,/smallest concrete correction/);
+  assert.match(system.content,/exactly two plain-text lines/);
+  assert(!system.content.includes(ROVOR_OPERATING_PROFILE));
+  assert.doesNotMatch(system.content,/draft for owner review/);
+  assert(system.content.length<author.request.messages[0].content.length);
+  assert.deepEqual(user,{role:'user',content:job.prompt});
+  assert.equal(result.request.model,peer.route);
+  assert.equal(result.request.max_tokens,2048);
+  assert.equal(result.request.tools,undefined);
+  assert.equal(result.request.response_format,undefined);
+ }
+ // A producer, wrong job family, noncanonical or tampered envelope must not
+ // acquire reviewer conditioning. Existing admission/fallback is unchanged.
+ for(const j of [
+  {...job,employee:'Mike'},
+  {...job,id:'gc-normal-job'},
+  {...job,prompt:envelope({...payload,artifact_sha256:'0'.repeat(64)})},
+  {...job,prompt:envelope({...payload,extra:'unexpected'})},
+  {...job,prompt:WALTER_REVIEW_PREFIX+JSON.stringify(payload,null,1)}
+ ]){
+  const result=await employeeNativeRequest(j,route);
+  assert(result.request.messages[0].content.includes(ROVOR_OPERATING_PROFILE));
+  assert.doesNotMatch(result.request.messages[0].content,/independent ROVOR Digital artifact reviewer/);
+  assert.deepEqual(result.request.messages[1],{role:'user',content:j.prompt});
+ }
+ // Existing single-service visual criteria stay attached to the reviewer.
+ const visualObjective='Walter: create a distinct SVG companion for the reviewed ROVOR service catalog covering Branding, Advertising & local presence, Customer experience, and Complete digital renovation. Make a square editorial service card for ROVOR Digital branding';
+ const visual=await employeeNativeRequest({...job,id:'wr-gc-native-python-'+'d'.repeat(32),prompt:envelope({...payload,objective:visualObjective})},route);
+ assert.match(visual.request.messages[0].content,/independent ROVOR Digital artifact reviewer/);
+ assert.match(visual.request.messages[0].content,/Review exactly one BRANDING service card/);
+ assert.match(visual.request.messages[0].content,/Never reject solely because unrelated services are absent/);
+});
