@@ -10200,16 +10200,16 @@
       "priority": 1,
       "status": "active",
       "owner": "Amar / ChatGPT workforce efficiency 20261231-0132",
-      "branch": "fix/walter-artifact-review-efficiency-20261231",
+      "branch": "fix/worker-review-preflight-20261231",
       "scopes": [
         "integrations/hud-cloud/native-code-tools.mjs",
         "tests/test_hud_native_code_tools.mjs"
       ],
       "depends_on": [],
-      "next_action": "Merged PR #1388 after both protected checks passed; exact main blobs equal locally tested source/test. Follow production release run 52925203113, exact authenticated release readback and subsequently compare real independent reviews. Do not infer token/quality gain from shorter bytes.",
-      "acceptance": "Focused checks prove verified canonical Walter review uses a specialized shorter system prompt and exact original user content, malformed/non-review inputs retain their existing path, source/native tool contracts and free-only/STOP guards are unchanged. Publish actual commit and test evidence; do not claim live quality gain without receipt.",
-      "updated_at": "2026-12-31T07:41:13Z",
-      "next_update": "After protected production deployment/readback or next real exact reviewed receipt.",
+      "next_action": "Prevent invalid Walter artifact reviews consuming inference and improve exact corrective source authoring across approved transports. Preserve immutable inputs, review decisions and publication rules.",
+      "acceptance": "Verify invalid review envelopes send zero model requests, valid reviews retain the exact artifact, and corrective patch instructions preserve exact replacements and authorized scope.",
+      "updated_at": "2026-12-31T07:44:32.713Z",
+      "next_update": "After worker checks and PR integration.",
       "links": [
         "https://github.com/TeamRovor/rovor-video-engine/pull/1388",
         "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52924733482",
