@@ -358,3 +358,46 @@ test('idle cloud saves one distinct playable private portfolio from five exact l
 
  }finally{sqlite.close();rmSync(dir,{recursive:true,force:true});}
 });
+
+
+test('original audio recipe on-demand background music saves actual playable PCM, respects STOP, and never resubmits',async()=>{
+ const {queueBackgroundMusic,readBackgroundMusic,backgroundMusicFile,renderBackgroundMusic,validBackgroundMusic,BACKGROUND_MUSIC_BYTES}=await import('../integrations/hud-cloud/background-music.mjs');
+ const {listArtifacts}=await import('../integrations/hud-cloud/artifact-library.mjs');
+ const {artifactPage}=await import('../dashboard/command-center/native-v8-9/operator-workspace.mjs');
+ const {requestBackgroundMusic}=await import('../dashboard/command-center/native-v8-9/chat-private-read-tools.mjs');
+ const sqlite=new DatabaseSync(':memory:'),now=Date.parse('2026-12-31T08:00:00Z');
+ sqlite.exec(readFileSync(join(ROOT,'integrations/hud-cloud/schema.sql'),'utf8'));
+ const DB={prepare(sql){const stmt=sqlite.prepare(sql);let args=[];const h={bind(...v){args=v;return h;},first:async()=>stmt.get(...args)??null,all:async()=>({results:stmt.all(...args)}),run:async()=>({meta:{changes:Number(stmt.run(...args).changes)}})};return h;}};
+ try{
+ const env={DB,ROVOR_VPS_PACKET_CAPACITY:true,ROVOR_HUD_RELEASE_SHA:REV},body={client_id:'a'.repeat(31)+'1',style:'ambient',seconds:12};
+ const denied=await queueBackgroundMusic(env,body,now);assert.equal(denied.status,409);assert.equal(denied.body.error,'workforce_stopped');
+ sqlite.prepare('UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1').run();
+ assert.equal((await queueBackgroundMusic(env,{...body,seconds:120},now)).status,400);
+ assert.equal((await queueBackgroundMusic({...env,ROVOR_VPS_PACKET_CAPACITY:false},body,now)).status,404);
+ const result=await queueBackgroundMusic(env,body,now);assert.equal(result.status,201);assert.equal(result.body.inference_used,false);const j=result.body.job;
+ assert.equal(j.bytes,BACKGROUND_MUSIC_BYTES[2]);assert.equal(j.bytes,1152044);assert.equal(j.state,'complete');assert.equal(j.title,'Original background music');
+ assert.equal((await queueBackgroundMusic(env,body,now+1)).status,200);assert.equal((await queueBackgroundMusic(env,{...body,style:'upbeat'},now+1)).status,409);
+ assert.equal((await readBackgroundMusic(env,body.client_id)).body.job.sha256,j.sha256);
+ const served=await backgroundMusicFile(DB,j.id,j.sha256,true);assert.equal(served.headers.get('Content-Type'),'audio/wav');assert.equal(served.headers.get('X-ROVOR-Artifact-SHA256'),j.sha256);
+ const wav=new Uint8Array(await served.arrayBuffer());assert(validBackgroundMusic(wav,12));assert.equal(hash(wav),j.sha256);
+ const view=new DataView(wav.buffer,wav.byteOffset,wav.byteLength),levels=[];for(let i=44;i<wav.length;i+=4)levels.push(view.getInt16(i,true));
+ assert(levels.some(x=>Math.abs(x)>2500));assert(levels.every(x=>Math.abs(x)<32767));
+ assert.equal(hash(renderBackgroundMusic(j.id,'ambient',12)),j.sha256);
+ assert.notEqual(hash(renderBackgroundMusic('a'.repeat(31)+'2','ambient',12)),j.sha256);
+ assert.notEqual(hash(renderBackgroundMusic(j.id,'upbeat',12)),j.sha256);
+ assert.equal(await backgroundMusicFile(DB,j.id,'f'.repeat(64),true),null);
+ assert.throws(()=>sqlite.prepare("UPDATE hud_background_music SET style='upbeat' WHERE id=?").run(j.id),/background_music_immutable/);
+ assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage').get().n,0);
+ const files=await listArtifacts(DB,new URLSearchParams({q:'background music',view:'ready'}),now+1);assert.equal(files.status,200);assert.equal(files.body.items.length,1);
+ assert.equal(artifactPage(files.body,'background music',now+1,'ready').files[0].previewHref,j.preview);
+ const calls=[];const received=await requestBackgroundMusic({style:'ambient',seconds:12},async(path,opts)=>{
+  calls.push([path,opts.method||'GET']);if(opts.method==='POST')throw Error('lost transport response');
+  return Response.json(result.body);
+ },j.id);
+ assert.deepEqual(calls,[['/api/hud/tools/background-music','POST'],['/api/hud/tools/background-music/'+j.id,'GET']]);assert.equal(received.links[1].href,j.preview);
+ sqlite.prepare('UPDATE hud_cloud_workforce_control SET enabled=0 WHERE id=1').run();
+ assert.equal((await queueBackgroundMusic(env,body,now+2)).status,200,'read-only repeat remains available');
+ assert.equal((await queueBackgroundMusic(env,{...body,client_id:'b'.repeat(32)},now+2)).status,409);
+ assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_background_music').get().n,1);
+ }finally{sqlite.close();}
+});

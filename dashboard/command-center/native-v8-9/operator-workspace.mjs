@@ -205,7 +205,7 @@ export function artifactPage(data,query,now=Date.now(),view=null){
  for(const x of data.items){
   if(!x||typeof x.id!=='string'||!activityId.test(x.id)||seen.has(x.id)||typeof x.output_sha256!=='string'||!activityHash.test(x.output_sha256)||
     typeof x.title!=='string'||!x.title.trim()||x.title.length>180||typeof x.employee!=='string'||!x.employee.trim()||x.employee.length>50||
-    !observedTime(x.finished_at,now)||x.finished_at>data.observed_at||!numeric(x.bytes)||x.bytes<1||x.bytes>(x.artifact_type==='blender_archive'?2097152:x.artifact_type==='terminal_archive'?131072:x.artifact_type==='portfolio_html'?6291456:x.artifact_type==='audio_wav'?441044:x.artifact_type==='voice_wav'?576044:x.artifact_type==='media_mp4'?1572864:120000)||
+    !observedTime(x.finished_at,now)||x.finished_at>data.observed_at||!numeric(x.bytes)||x.bytes<1||x.bytes>(x.artifact_type==='blender_archive'?2097152:x.artifact_type==='terminal_archive'?131072:x.artifact_type==='portfolio_html'?6291456:x.artifact_type==='audio_wav'?1152044:x.artifact_type==='voice_wav'?576044:x.artifact_type==='media_mp4'?1572864:120000)||
     !['not_recorded','passed','failed'].includes(x.human_review))return null;
   seen.add(x.id);
   const terminal=['blender_archive','terminal_archive'].includes(x.artifact_type),recovered=['recovered_csv','recovered_html'].includes(x.artifact_type),edition=x.artifact_type==='portfolio_html',audio=['audio_wav','voice_wav'].includes(x.artifact_type),voice=x.artifact_type==='voice_wav',media=x.artifact_type==='media_mp4',python=x.artifact_type!==undefined&&!terminal&&!recovered&&!edition&&!audio&&!media;
@@ -215,7 +215,7 @@ export function artifactPage(data,query,now=Date.now(),view=null){
   if(media&&(!/^[a-f0-9]{32}$/.test(x.id)||x.bytes<4096||!['Original product animation with soundtrack','Original ROVOR studio motion ident','Revised ROVOR studio motion ident'].includes(x.title)))return null;
   if(terminal&&(!/^[a-f0-9]{32}$/.test(x.id)||x.bytes<22))return null;
   if(recovered&&(!/^[a-f0-9]{32}$/.test(x.id)||x.bytes>22000))return null;
-  if(audio&&(!/^[a-f0-9]{32}$/.test(x.id)||(voice?x.bytes<4844||x.bytes>576044:x.bytes!==441044)))return null;
+  if(audio&&(!/^[a-f0-9]{32}$/.test(x.id)||(voice?x.bytes<4844||x.bytes>576044:!(x.title==='Original background music'?[384044,768044,1152044].includes(x.bytes):x.title==='Original soundtrack for Blender product motion'&&x.bytes===441044))))return null;
   if(python&&(!['csv','html','svg'].includes(x.artifact_type)||!/^gc-native-python-[a-f0-9]{32}$/.test(x.id)||x.bytes>22000))return null;
   files.push({id:x.id,title:x.title,employee:x.employee,...(typeof x.kind==='string'?{kind:x.kind}:{}),at:x.finished_at,bytes:x.bytes,digest:x.output_sha256,
    status:media?'Verified MP4 with original audio':voice?'Verified local narration':audio?'Verified original audio':recovered?(x.review_state==='accepted'?'Independently reviewed':x.artifact_type==='recovered_html'?'Editable delivery page':'Validated recovered CSV'):portfolio?(edition?'Verified motion portfolio':'Verified portfolio preview'):terminal?(x.artifact_type==='blender_archive'?'Verified creative archive':'Verified project archive'):python?'Verified editable file':x.human_review==='passed'?'Owner accepted':x.review_state==='accepted'?'Independently reviewed':x.human_review==='failed'?'Owner rejected':'Saved draft',

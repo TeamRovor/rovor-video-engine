@@ -1,5 +1,6 @@
 import {MEDIA_MAX_BYTES,MEDIA_TITLE,GRAPHICS_TITLE,GRAPHICS_REVISION_TITLE} from './native-media.mjs';
 import {ORIGINAL_AUDIO_BYTES,ORIGINAL_AUDIO_TITLE} from './original-audio.mjs';
+import {BACKGROUND_MUSIC_BYTES,BACKGROUND_MUSIC_TITLE} from './background-music.mjs';
 import {ownerArtifactRejectedSql,supervisorReviewProofSql,supervisorRequiresCorrectionSql} from './supervisor-policy.mjs';
 import {WEBSITE_QUALITY_REVIEW_IDS,websiteQualityReference} from './website-copy-quality.mjs';
 import {nativeOwnerTitleSql} from './native-python-tools.mjs';
@@ -113,6 +114,10 @@ export async function listArtifacts(db,params,now=Date.now()){
    FROM hud_project_original_audio o WHERE o.saved_at>0 AND o.saved_at<=? AND o.bytes=${ORIGINAL_AUDIO_BYTES}
     AND length(o.sha256)=64 AND o.sha256 NOT GLOB '*[^0-9a-f]*'
    UNION ALL
+   SELECT o.id,o.title,'ROVOR Audio Studio',o.saved_at,o.sha256,'not_recorded',o.bytes,'audio_wav',NULL
+   FROM hud_background_music o WHERE o.saved_at>0 AND o.saved_at<=? AND o.bytes IN (${BACKGROUND_MUSIC_BYTES.join(',')})
+    AND length(o.sha256)=64 AND o.sha256 NOT GLOB '*[^a-f0-9]*'
+   UNION ALL
    SELECT v.id,CASE WHEN v.source='original-brand-narration-v1' THEN 'Original brand narration' ELSE 'Voice studio narration' END,'ROVOR Voice Studio',v.finished_at,v.sha256,'not_recorded',v.bytes,'voice_wav',NULL
    FROM hud_native_voice_jobs v WHERE v.state='complete' AND v.finished_at>0 AND v.finished_at<=? AND v.bytes BETWEEN 4844 AND 576044
     AND length(v.sha256)=64 AND v.sha256 NOT GLOB '*[^0-9a-f]*'
@@ -128,12 +133,12 @@ export async function listArtifacts(db,params,now=Date.now()){
    SELECT * FROM originals WHERE (?='' OR instr(lower(title),lower(?))>0 OR instr(lower(employee),lower(?))>0 OR instr(id,lower(?))>0 OR (lower(?)='motion clip' AND artifact_type='media_mp4'))
    AND (? IS NULL OR ?='all' OR (artifact_type IS NOT NULL AND COALESCE(review_state,'accepted')='accepted') OR human_review='passed' OR review_state='accepted' OR id||':'||output_sha256=?)
    AND (? IS NULL OR finished_at<? OR (finished_at=? AND id<?))
-   ORDER BY finished_at DESC,id DESC LIMIT ?`).bind(JSON.stringify(legacyAccepted),now,now,now,now,now,now,now,now,now,now,now,now,q,q,q,q,q,view,view,readyPortfolio?.job_id+':'+readyPortfolio?.sha256,at===null?null:+at,+at,+at,id,ARTIFACT_PAGE_SIZE+1).all()).results;
+   ORDER BY finished_at DESC,id DESC LIMIT ?`).bind(JSON.stringify(legacyAccepted),now,now,now,now,now,now,now,now,now,now,now,now,now,q,q,q,q,q,view,view,readyPortfolio?.job_id+':'+readyPortfolio?.sha256,at===null?null:+at,+at,+at,id,ARTIFACT_PAGE_SIZE+1).all()).results;
   if(!Array.isArray(rows)||rows.length>ARTIFACT_PAGE_SIZE+1||rows.some(r=>typeof r.id!=='string'||!ID.test(r.id)||typeof r.output_sha256!=='string'||!HASH.test(r.output_sha256)||
    typeof r.title!=='string'||!r.title.trim()||r.title.length>180||typeof r.employee!=='string'||!r.employee.trim()||r.employee.length>50||
-   !Number.isSafeInteger(r.finished_at)||r.finished_at<=0||r.finished_at>now||!Number.isSafeInteger(r.bytes)||r.bytes<1||r.bytes>(r.artifact_type==='blender_archive'?2097152:r.artifact_type==='terminal_archive'?131072:r.artifact_type==='portfolio_html'?MOTION_EDITION_LIMIT:r.artifact_type==='audio_wav'?ORIGINAL_AUDIO_BYTES:r.artifact_type==='voice_wav'?576044:r.artifact_type==='media_mp4'?MEDIA_MAX_BYTES:120000)||
+   !Number.isSafeInteger(r.finished_at)||r.finished_at<=0||r.finished_at>now||!Number.isSafeInteger(r.bytes)||r.bytes<1||r.bytes>(r.artifact_type==='blender_archive'?2097152:r.artifact_type==='terminal_archive'?131072:r.artifact_type==='portfolio_html'?MOTION_EDITION_LIMIT:r.artifact_type==='audio_wav'?Math.max(ORIGINAL_AUDIO_BYTES,...BACKGROUND_MUSIC_BYTES):r.artifact_type==='voice_wav'?576044:r.artifact_type==='media_mp4'?MEDIA_MAX_BYTES:120000)||
    ['blender_archive','terminal_archive'].includes(r.artifact_type)&&(!/^[a-f0-9]{32}$/.test(r.id)||r.bytes<22)||['recovered_csv','recovered_html'].includes(r.artifact_type)&&(!/^[a-f0-9]{32}$/.test(r.id)||r.bytes>22000)||
-   r.artifact_type==='audio_wav'&&(!/^[a-f0-9]{32}$/.test(r.id)||r.title!==ORIGINAL_AUDIO_TITLE||r.bytes!==ORIGINAL_AUDIO_BYTES)||r.artifact_type==='voice_wav'&&(!/^[a-f0-9]{32}$/.test(r.id)||!['Original brand narration','Voice studio narration'].includes(r.title)||r.bytes<4844)||r.artifact_type==='media_mp4'&&(!/^[a-f0-9]{32}$/.test(r.id)||![MEDIA_TITLE,GRAPHICS_TITLE,GRAPHICS_REVISION_TITLE].includes(r.title)||r.bytes<4096)||r.artifact_type==='portfolio_html'&&(!/^motion-edition-[a-f0-9]{32}$/.test(r.id)||r.title!==MOTION_EDITION_TITLE||r.bytes<1000)||!['not_recorded','passed','failed'].includes(r.human_review)))return ret(503,{error:'artifact_index_invalid'});
+   r.artifact_type==='audio_wav'&&(!/^[a-f0-9]{32}$/.test(r.id)||!((r.title===ORIGINAL_AUDIO_TITLE&&r.bytes===ORIGINAL_AUDIO_BYTES)||(r.title===BACKGROUND_MUSIC_TITLE&&BACKGROUND_MUSIC_BYTES.includes(r.bytes))))||r.artifact_type==='voice_wav'&&(!/^[a-f0-9]{32}$/.test(r.id)||!['Original brand narration','Voice studio narration'].includes(r.title)||r.bytes<4844)||r.artifact_type==='media_mp4'&&(!/^[a-f0-9]{32}$/.test(r.id)||![MEDIA_TITLE,GRAPHICS_TITLE,GRAPHICS_REVISION_TITLE].includes(r.title)||r.bytes<4096)||r.artifact_type==='portfolio_html'&&(!/^motion-edition-[a-f0-9]{32}$/.test(r.id)||r.title!==MOTION_EDITION_TITLE||r.bytes<1000)||!['not_recorded','passed','failed'].includes(r.human_review)))return ret(503,{error:'artifact_index_invalid'});
   const items=rows.slice(0,ARTIFACT_PAGE_SIZE).map(r=>{const {artifact_type,review_state,...rest}=r;return {...rest,...(artifact_type===null?{}:{artifact_type}),...(review_state==='accepted'?{review_state}: {})};}),last=items.at(-1);
   for(const item of items){
    if(item.artifact_type!=='recovered_html'||item.review_state!=='accepted')continue;
