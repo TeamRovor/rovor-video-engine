@@ -1300,6 +1300,13 @@ test('named employee status runs with no assignments and preserves the latest ac
  const applied={id:'gc-applied',employee:'Mike',title:'Make status read-only',state:'needs_review',created_at:NOW-10000,finished_at:NOW-8000,applied_commit:'d'.repeat(40),applied_at:NOW-5000};
  const old={...applied,id:'gc-old',title:'Fix old header',applied_at:NOW-9000};
  const result=brief([failure,old,applied]);assert.match(result,/Latest recorded assignment: Mike: Improve status — Failed/);
+ assert.match(result,/No current assignment for Mike/);
+ const active={...failure,state:'running',finished_at:null};
+ const jobs={...data,items:[active],admission:{...data.admission,running_or_uncertain:1}};
+ assert.doesNotMatch(groundedWork(jobs,{kind:'workforce',employee:'Mike'},NOW,true).brief,/No current assignment for Mike/);
+ for(const changed of [{...data,enabled:false},{...data,admission:{...data.admission,queued_jobs:1}},{...data,hosted_presence:null}]){
+  assert.doesNotMatch(groundedWork({...changed,items:[applied]},{kind:'workforce',employee:'Mike'},NOW,true).brief,/No current assignment for Mike/);
+ }
  assert.match(result,/Latest change on main: Mike: Make status read-only — Applied on main/);
  assert.doesNotMatch(result,/Fix old header|deployed/);
  assert.doesNotMatch(brief([applied]),/Latest change on main:/);
