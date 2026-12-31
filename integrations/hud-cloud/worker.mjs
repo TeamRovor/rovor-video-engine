@@ -1777,7 +1777,13 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
       }
       if(url.pathname==='/api/hud/chat/work-queue'&&request.method==='POST'){
         let data;try{data=await boundedJSON(request);}catch{return response(400,{error:'invalid_typed_work'});}
-        const work=data?.confirm==='assign_public_hud_source_v1'?await queueDirectHudRepair(env,data,session,now,fetcher):await queueNaturalWork(env,data,session,now);return response(work.status,work.body);
+        const source=data?.confirm==='assign_public_hud_source_v1',asynchronous=source&&typeof defer==='function';
+        const work=source?await queueDirectHudRepair(env,data,session,now,fetcher,null,asynchronous):await queueNaturalWork(env,data,session,now);
+        // Acknowledge only the durable queue receipt; wake the existing single-flight patch lane.
+        if(asynchronous&&work.status===202&&work.body?.state==='waiting'&&work.body?.deliverable==='source_patch'&&/^[a-f0-9]{64}$/.test(work.body.request_id||'')){
+          try{defer(runGithubPatchLane(()=>githubPatchTick(env,Date.now(),fetcher)).catch(()=>{}));}catch{}
+        }
+        return response(work.status,work.body);
       }
       let result;
       if(url.pathname==='/api/hud/chat/submit'&&request.method==='POST'){

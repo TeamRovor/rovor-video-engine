@@ -1462,6 +1462,39 @@ test('every exact natural code repair span is still present and bounded in curre
  }
 });
 
+test('signed-in source intake immediately acknowledges durable work and wakes the existing patch lane once',async()=>{
+ const {queueDirectHudRepair,directHudRequestStatus,maintainDirectHudRequests}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const codePath='dashboard/command-center/native-v8-9/hud-chat.js',source='before\n    const syncVisualViewport=()=>{\n      const vv=window.visualViewport;\n      panel.style.setProperty("height",vv.height+"px");\n    };\nafter\n';
+ const req={confirm:'assign_public_hud_source_v1',text:'Fix the mobile keyboard covering the chat composer.'};
+ const s=setup(),db=s.sqlite,calls=[],deferred=[];s.env.ROVOR_GITHUB_PATCH_PATHS=JSON.stringify([codePath]);
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed' WHERE id='gc-patch-example'").run();
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
+ const origin='https://rovor-hud-telemetry.rovordigital.workers.dev',headers={Origin:origin,Cookie:'rovor_hud_reader='+R,'Content-Type':'application/json'};
+ const never=()=>{throw Error('no network needed to save receipt');};
+ const ready=await handle(new Request(origin+'/api/hud/chat/ready',{method:'POST',headers,body:'{}'}),s.env,NOW,never);
+ assert.equal(ready.status,200);headers.Cookie+='; '+ready.headers.getSetCookie().map(x=>x.split(';')[0]).join('; ');
+ const send=upstream(s,calls,{source,sourcePath:codePath});let unblock;
+ const held=new Promise(resolve=>{unblock=resolve;});
+ const slow=async(...args)=>{await held;return send(...args);};
+ const post=(payload=req)=>handle(new Request(origin+'/api/hud/chat/work-queue',{method:'POST',headers,body:JSON.stringify(payload)}),s.env,NOW,slow,undefined,p=>deferred.push(p));
+ assert.equal((await post()).status,409);assert.equal(deferred.length,0);enable(s);
+ const response=await post(),receipt=await response.json();assert.equal(response.status,202);assert.equal(receipt.state,'waiting');assert.equal(receipt.job_id,null);assert.equal(receipt.deployment_verified,false);
+ assert.equal(db.prepare('SELECT state FROM hud_direct_source_requests WHERE id=?').get(receipt.request_id).state,'waiting');assert.equal(deferred.length,1);assert.equal(calls.length,0);
+ const repeated=await post();assert.equal(repeated.status,200);assert.equal((await repeated.json()).request_id,receipt.request_id);assert.equal(deferred.length,1);
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_direct_source_requests').get().n,1);
+ // The existing patch lane continues independently once its GitHub reads settle.
+ unblock();await Promise.all(deferred);
+ const pinned=db.prepare('SELECT state,job_id FROM hud_direct_source_requests WHERE id=?').get(receipt.request_id);assert.equal(pinned.state,'queued');assert.match(pinned.job_id,/^gc-patch-src-/);
+ assert.equal(db.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE id LIKE 'gc-patch-src-%'").get().n,1);
+ assert.equal(db.prepare("SELECT employee FROM hud_cloud_workforce_jobs WHERE id=?").get(pinned.job_id).employee,'Mike');
+ assert(!calls.some(x=>x.method==='POST'&&!x.url.endsWith('/access_tokens')));
+ // Queue-only direct callers also persist without reading GitHub; the ordinary scheduler preserves STOP.
+ const second=await queueDirectHudRepair(s.env,{...req,text:'Improve keyboard input focus.'},'a'.repeat(64),NOW+1,never,null,true);assert.equal(second.status,202);assert.equal(second.body.state,'waiting');
+ db.exec('UPDATE hud_cloud_workforce_control SET enabled=0');await maintainDirectHudRequests(s.env,NOW+2,never);
+ assert.equal((await directHudRequestStatus(s.env,second.body.request_id,'a'.repeat(64))).body.state,'waiting');
+});
+
 test('natural keyboard complaint pins real source, checks standing and STOP, and queues only a code patch',async()=>{
  const {queueDirectHudRepair,directHudRepairTarget,directHudRequestStatus,maintainDirectHudRequests}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  const codePath='dashboard/command-center/native-v8-9/hud-chat.js',session='a'.repeat(64),source='before\n    const syncVisualViewport=()=>{\n      const vv=window.visualViewport;\n      panel.style.setProperty("height",vv.height+"px");\n    };\nafter\n',snippet=source.split('\n').slice(1,5).join('\n');

@@ -1127,7 +1127,7 @@ async function processWebsiteSourceRequest(env,row,series,now,send){
   return reply;
  }catch(e){return result(409,{error:['patch_source_scope_invalid','patch_source_not_public_safe','hud_repair_target_unclear'].includes(e?.message)?e.message:'patch_source_unavailable'});}
 }
-export async function queueDirectHudRepair(env,body,session,now=Date.now(),send=fetch,standingSnapshot=null){
+export async function queueDirectHudRepair(env,body,session,now=Date.now(),send=fetch,standingSnapshot=null,queueOnly=false){
  const website=websiteRepairTarget(body?.text);
  if(website===false)return result(409,{error:'hud_repair_target_unclear'});
  const coordinated=directCoordinatedHudParts(body?.text);
@@ -1157,6 +1157,9 @@ export async function queueDirectHudRepair(env,body,session,now=Date.now(),send=
    const prior=await directSourceRequest(db,id,session);return prior?result(200,directRequestReceipt(prior)):result(409,{error:'source_request_capacity_unavailable'});
   }
   const duplicate=await coalesceDirectSourceRequest(db,id,session,series,now);if(duplicate)return result(200,duplicate);
+  // The signed-in HTTP path can acknowledge the committed row immediately.
+  // The existing isolated patch lane will pin the source and claim work.
+  if(queueOnly)return result(202,directRequestReceipt({id,state:'waiting'}));
   // Preserve order; a request is accepted even while an earlier source patch runs.
   const first=await db.prepare("SELECT id FROM hud_direct_source_requests WHERE state='waiting' AND expires_at>? ORDER BY created_at,id LIMIT 1").bind(now).first();
   if(first?.id!==id)return result(202,directRequestReceipt({id,state:'waiting'}));
