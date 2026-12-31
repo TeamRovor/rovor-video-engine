@@ -7902,7 +7902,17 @@
         "scope": "integrations/hud-cloud/github-patch-gateway.mjs and tests/test_rovor_github_patch.mjs: exact live deployed receipt verification only",
         "updated_at": "2026-12-31T19:52:27.301399Z",
         "acceptance": "A skipped batched push never proves production; verified mounted exact or byte-identical descendant release records the actual protected run. Preserve website proof, STOP, independent review and immutable receipts.",
-        "next_update": "After focused direct/native release regressions and exact protected production rollout"
+        "next_update": "Actual protected deployment verified 2026-12-31T20:06:54Z",
+        "status": "implemented",
+        "evidence": "PR #1489, commit 7c728fbe859f1b097bf79e821ca0893cc8c49b39, actual VPS mount; 149 focused and 581 broader tests passed."
+      },
+      "fast_source_intake_claim": {
+        "participant": "ROVOR / Dot hosted worker integration 20261231",
+        "branch": "fix/rovor-fast-source-intake-20261231",
+        "scope": "gateway queueDirectHudRepair, worker signed-in work-queue endpoint, focused exact queue and hosted HTTP tests",
+        "updated_at": "2026-12-31T20:10:31.078Z",
+        "acceptance": "A saved source request replies immediately without GitHub reads; existing single-flight patch lane wakes after durable receipt, pins exact source once, preserves STOP and correct duplicate receipt.",
+        "next_update": "After exact local tests and protected rollout"
       }
     },
     {
