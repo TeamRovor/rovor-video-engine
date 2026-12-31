@@ -2660,6 +2660,10 @@ test('repository-wide standing edit pins a public tracked file, assigns its spec
  assert.equal((await releaseNativeHudDraft(s.env,NOW+9,releaseSend)).state,'release_reconciliation_required');assert.deepEqual(writes,['ready']);
  const uncertain=db.prepare('SELECT * FROM hud_github_native_releases WHERE job_id=?').get(id);assert.equal(uncertain.state,'uncertain');assert.equal(uncertain.merge_sha,null);assert.equal(draftFlag,false);
  assert.equal((await releaseNativeHudDraft(s.env,uncertain.finished_at+299999,releaseSend)).state,'release_reconciliation_required');assert.deepEqual(writes,['ready']);
+ // Even a matching observer row never grants an early merge on an open PR.
+ db.prepare('INSERT INTO hud_github_direct_release_observations(job_id,head_sha,pr_number,merge_sha,observed_at) VALUES(?,?,?,?,?)').run(id,commit,99,finalSha,uncertain.finished_at+1);
+ assert.equal((await releaseNativeHudDraft(s.env,uncertain.finished_at+2,releaseSend)).state,'release_reconciliation_required');assert.deepEqual(writes,['ready']);
+ db.prepare('DELETE FROM hud_github_direct_release_observations WHERE job_id=?').run(id);
  const retryAt=uncertain.finished_at+300001;failReady=false;
  db.exec('UPDATE hud_cloud_workforce_control SET enabled=0');assert.equal((await releaseNativeHudDraft(s.env,retryAt,releaseSend)).state,'disabled_or_stopped');enable(s);
  differentHead=true;assert.equal((await releaseNativeHudDraft(s.env,retryAt,releaseSend)).state,'release_reconciliation_required');differentHead=false;
@@ -2669,7 +2673,11 @@ test('repository-wide standing edit pins a public tracked file, assigns its spec
  assert.equal((await releaseNativeHudDraft(s.env,retryAt,releaseSend)).state,'release_reconciliation_required');
  assert.deepEqual(writes,['ready','merge']);
  const lost=db.prepare('SELECT * FROM hud_github_native_releases WHERE job_id=?').get(id);
- const observedAt=lost.finished_at+300001;
+ const observedAt=lost.finished_at+2;
+ assert.equal((await releaseNativeHudDraft(s.env,observedAt,releaseSend)).state,'release_reconciliation_required');
+ db.prepare('INSERT INTO hud_github_direct_release_observations(job_id,head_sha,pr_number,merge_sha,observed_at) VALUES(?,?,?,?,?)').run(id,commit,99,'6'.repeat(40),lost.finished_at+1);
+ assert.equal((await releaseNativeHudDraft(s.env,observedAt,releaseSend)).state,'release_reconciliation_required');
+ db.prepare('UPDATE hud_github_direct_release_observations SET merge_sha=? WHERE job_id=?').run(finalSha,id);
  tampered=true;assert.equal((await releaseNativeHudDraft(s.env,observedAt,releaseSend)).state,'release_reconciliation_required');tampered=false;
  differentHead=true;assert.equal((await releaseNativeHudDraft(s.env,observedAt,releaseSend)).state,'release_reconciliation_required');differentHead=false;
  const published=await releaseNativeHudDraft(s.env,observedAt,releaseSend);assert.equal(published.state,'merged_pending_protected_deploy',JSON.stringify(published));assert.equal(published.merge_sha,finalSha);assert.deepEqual(writes,['ready','merge']);
