@@ -577,7 +577,7 @@ export async function renderInlineFilePreview(host,href,reference,fetcher=fetch)
   const type=reply.headers.get('content-type')||'',size=Number(reply.headers.get('content-length')||0);
   if(!reply.ok||size>120000||!/^text\/(?:html|csv|plain)|^image\/svg\+xml/i.test(type))return false;
   const bytes=new Uint8Array(await reply.arrayBuffer());if(!bytes.length||bytes.length>120000)return false;
-  if(reference.kind==='website'){
+  if(reference.kind==='website'&&ordinary.key!=='service-catalog-v1-'+reference.sha.slice(0,32)+reference.sha){
    if(reply.headers.get('X-ROVOR-Output-SHA256')!==reference.sha)return false;
   }else{
    const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),v=>v.toString(16).padStart(2,'0')).join('');
