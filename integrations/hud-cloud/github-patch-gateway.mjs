@@ -322,6 +322,14 @@ function groundedStatusRegexInvalid(c){
   c.before.includes('/^\\s*')&&c.after.includes('/^\\\\s*');
 }
 const groundedStatusRegexHint='The actual status guard is a JavaScript regex literal, not a string. Preserve the single whitespace escape from the exact before line; do not double it in the decoded after source. Verify the ordinary status phrases still match and work commands do not.';
+// Two actual source-progress proposals invented properties not present in
+// the direct request receipt. Refuse those before another independent review.
+function sourceReceiptFieldInvalid(c){
+ return c?.path==='dashboard/command-center/native-v8-9/chat-private-read-tools.mjs'&&
+  typeof c.before==='string'&&c.before.includes('const sourceWriteReceiptValid=')&&
+  typeof c.after==='string'&&/\br\.(?:gc_patch_src|hosted_verified_free|merged)\b/.test(c.after);
+}
+const sourceReceiptFieldHint="The exact direct receipt has job_id (gc-patch-src- plus 40 hex), route_policy === 'hosted_verified_free', release_state === 'merged' or 'failed', and boolean main_applied and deployment_verified. It has no gc_patch_src, hosted_verified_free or merged property. Retain existing complete-worktree queued validation and the confirmed single-file opened/blocked/deployed states.";
 function repositorySourceChange(c,p){
  const target=repositorySourceTarget(p?.objective);
  return p?.repository_source_v1===true&&!!target&&!!c&&target.path===c.path&&p.path===c.path&&p.blob_sha===c.blob_sha&&
@@ -330,6 +338,7 @@ function repositorySourceChange(c,p){
  !artworkPromptContractInvalid(c,p.source_excerpt)&&
  !workforceFreshnessContractInvalid(c,p)&&
  !groundedStatusRegexInvalid(c)&&
+ !sourceReceiptFieldInvalid(c)&&
  // Do not permit a source proposal to introduce external calls, dynamic code,
  // access-control mutations or a credential/security bypass into the branch.
  !/(?:\beval\s*\(|\bnew\s+Function\s*\(|\bchild_process\b|\bprocess\.env\b|\b(?:curl|wget)\s+https?:|\b(?:disable|bypass)\s+(?:STOP|auth|security|review|quota)|-----BEGIN)/i.test(c.after)&&
@@ -1472,6 +1481,7 @@ export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch,{c
        if(pythonMultilineIndentationInvalid(prior.change,scope.snippet))correctionFeedback='The saved Python replacement expanded a partial line into multiple lines. Copy the full original return or statement including its leading spaces into change.before; start every new statement at that same baseline indentation and indent nested bodies. Preserve untouched context.';
        else if(artworkPromptContractInvalid(prior.change,scope.snippet))correctionFeedback=artworkPromptContractHint;
        else if(groundedStatusRegexInvalid(prior.change))correctionFeedback=groundedStatusRegexHint;
+       else if(sourceReceiptFieldInvalid(prior.change))correctionFeedback=sourceReceiptFieldHint;
        else if(workforceFreshnessContractInvalid(prior.change,{source_excerpt:scope.snippet,objective:body.brief}))correctionFeedback=workforceFreshnessHint;
        else if(repositorySourceRestrictedCallsChanged(prior.change))correctionFeedback='The exact prior proposal changed the restricted call signature. Keep existing calls unchanged; use .test() instead of a new regex .exec() for boolean predicates. Preserve original behavior and complete the stated objective without new restricted calls.';
        sourcePreflightFeedback=!!correctionFeedback;
