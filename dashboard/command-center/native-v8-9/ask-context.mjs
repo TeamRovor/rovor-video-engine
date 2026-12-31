@@ -519,7 +519,7 @@ function inlineHtmlSummary(raw){
  const parsed=new DOMParser().parseFromString(raw,'text/html');
  const heading=ownerVisualText(parsed.querySelector('h1')?.textContent||parsed.title,100);
  const intro=ownerVisualText(parsed.querySelector('main p, body p')?.textContent,170);
- const sections=[...parsed.querySelectorAll('h2,h3')].slice(0,4).map(h=>{
+ const sections=(parsed.title==='ROVOR Digital | Service catalog'&&parsed.querySelectorAll('article.service>h2').length===4?[...parsed.querySelectorAll('article.service>h2')]:[...parsed.querySelectorAll('h2,h3')]).slice(0,4).map(h=>{
   const box=h.closest('section,article')||h.parentElement,label=ownerVisualText(h.textContent,90);
   const fields=[...box.querySelectorAll('[contenteditable], .status, label')].map(x=>{const value=ownerVisualText(x.textContent,45),label=ownerVisualText(x.getAttribute('aria-label'),45);return value&&label?label+': '+value:value;}).filter(Boolean).slice(0,2);
   const description=fields.join(' · ')||ownerVisualText(box.querySelector('p,small,li')?.textContent,100);
