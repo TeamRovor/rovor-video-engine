@@ -89,3 +89,34 @@ different. No automatic image pull/tag resolution or paid provider is used.
   executable preview documents. HUD previews show verified text inertly.
 - This does not grant unrestricted host commands, Docker administration,
   browser/network access, private Google data, or publication permissions.
+
+## On-demand commercial recipe (same pinned graphics image)
+The existing graphics broker now supports one additional fixed original ROVOR
+service commercial recipe. No job or provider is duplicated. It renders an
+8-second 640×640 H.264/AAC film with original website, branding, and content
+visual beats, authentic mark, CTA and sample-free effects. It is an actual
+project-private video, not a renamed logo ident. Customer-specific briefs
+are not accepted by this fixed recipe.
+
+Only after the protected merged release is verified, install the **exact
+reviewed** root-owned broker and commercial script from that checkout. Keep
+all existing service environment, socket, Docker image ID and STOP guard.
+Do not pull another image. Confirm these file SHA-256 digests before installation:
+
+- runner.py: `ce0bb1869757d5684d0633aa904a9c6eb310004cc876fb544a2e00da2663a814`
+- connected-commercial-job.py: `3adf2342f30fa94cf4d0676748b42fa979d23de1138a722ed7efa0abc103db6a`
+
+As the authorized VPS administrator, wait for no active native job, preserve
+an exact rollback copy of the current runner, then install the two reviewed
+files at the existing /opt/rovor-python-sandbox path, mode 0644, root:root.
+Restart the existing rovor-python-sandbox.service (not the socket) only when
+idle, retaining the nonce ledger and same socket inode. Roll forward the
+existing Bun worker via the protected VPS release mechanism. The new broker
+advertises commercial_graphics_v1 only if the installed exact script hash
+matches and the existing graphics image is available. A worker without this
+capability cannot claim commercial requests. Confirm the protected policy
+heartbeat records the exact commercial capability, then perform one genuine
+owner-requested commercial through Ask ROVOR; verify the MP4, poster, checksum,
+playback and Files. If anything fails, restore only the previous exact runner,
+restart that same service, and keep all durable results/ledgers. No false
+completion claim, arbitrary render retry or new credential is permitted.
