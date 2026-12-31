@@ -1,1 +1,77 @@
-PLACEHOLDER
+import importlib.util
+import tempfile
+import unittest
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve().parents[1] / 'integrations/hud-cloud/vps-runtime/deploy-reviewed-release.py'
+SPEC = importlib.util.spec_from_loader('deploy_release_fixture', loader=None)
+release = importlib.util.module_from_spec(SPEC)
+# Load functions, not the script's command runner.
+exec(compile(SCRIPT.read_text(), str(SCRIPT), 'exec'), release.__dict__)
+
+class TestReleaseAncestry(unittest.TestCase):
+    def test_reviewed_ancestor_advances_without_downgrade(self):
+        old, chosen, tip, side = ('a'*40, 'b'*40, 'c'*40, 'd'*40)
+        order = [old, chosen, tip]
+        def compare(path):
+            lhs, rhs = path.removeprefix('/compare/').split('?')[0].split('...')
+            good = lhs in order and rhs in order and order.index(lhs)<order.index(rhs)
+            return {'status':'ahead' if good else 'diverged', 'base_commit':{'sha':lhs}, 'merge_base_commit':{'sha':lhs if good else old}}
+        original = (release.ROOT,release.head,release.api)
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                release.ROOT=Path(tmp); release.head=lambda:tip;release.api=compare
+                marker=release.ROOT/'current-hud-release';marker.write_text(old)
+                release.eligible_release(chosen)
+                release.eligible_release(tip)
+                with self.assertRaises(release.Fail):release.eligible_release(side)
+                marker.write_text(tip)
+                with self.assertRaises(release.Fail):release.eligible_release(chosen)
+                # No live marker: any exact main ancestor of tip is eligible so a
+                # request that was tip at acceptance is not starved by a later
+                # coordination commit before the VPS script runs.
+                marker.unlink()
+                release.eligible_release(chosen)
+                release.eligible_release(tip)
+                with self.assertRaises(release.Fail):release.eligible_release(side)
+        finally:release.ROOT,release.head,release.api=original
+
+class TestHealthRetry(unittest.TestCase):
+    def test_transient_timeout_does_not_skip_remaining_exact_checks(self):
+        original_command,original_sleep=release.command,release.time.sleep
+        calls=[]
+        def command(args,timeout,check):
+            calls.append(args)
+            self.assertEqual(timeout,15);self.assertFalse(check)
+            # The same exact local release marker and public domain readback
+            # are required every attempt; a timeout never returns success.
+            self.assertIn('data-rovor-release',args[-1]);self.assertIn('employees.rovordigital.com/api/hud/workforce/status',args[-1])
+            if len(calls)==1:raise release.Fail('command_unavailable')
+            return len(calls)==3
+        try:
+            release.command=command;release.time.sleep=lambda _:None
+            self.assertTrue(release.health('a'*40));self.assertEqual(len(calls),3)
+            release.command=lambda *args,**kwargs: (_ for _ in ()).throw(release.Fail('command_unavailable'))
+            self.assertFalse(release.health('a'*40))
+        finally:release.command=original_command;release.time.sleep=original_sleep
+
+class TestReleaseReceiver(unittest.TestCase):
+    def test_pending_retry_cannot_be_confused_with_old_terminal_status(self):
+        receiver=SCRIPT.with_name('release-receiver.py').read_text()
+        sha='a'*40
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp); (root/'status').mkdir(); (root/'pending').mkdir()
+            file=root/'status'/(sha+'.json');file.write_text(json.dumps({'sha':sha,'run_id':10,'state':'failed'}))
+            pending=root/'pending'/(sha+'.json');pending.write_text(json.dumps({'sha':sha,'run_id':10}))
+            runner=receiver.replace('Path("/var/lib/rovor-hud-release")','Path('+repr(str(root))+')')
+            def status():
+                return json.loads(subprocess.check_output([sys.executable,'-c',runner],env={**os.environ,'SSH_ORIGINAL_COMMAND':'status '+sha},text=True))
+            self.assertEqual(status(),{'sha':sha,'state':'pending','run_id':10})
+            file.write_text(json.dumps({'sha':sha,'run_id':10,'state':'staging'}));self.assertEqual(status()['state'],'staging')
+            file.write_text(json.dumps({'sha':sha,'run_id':10,'state':'complete'}));pending.unlink();self.assertEqual(status()['state'],'complete')
+
+if __name__=='__main__':unittest.main()
