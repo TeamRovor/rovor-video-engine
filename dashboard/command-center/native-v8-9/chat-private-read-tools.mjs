@@ -453,7 +453,7 @@ export async function groundedFiles(data,intent={},now=Date.now(),fetcher=fetch,
  if(intent.handoff&&(!employee||!Object.hasOwn(handoffs,employee)))throw Error('invalid_handoff');
  const safe=candidates.filter(f=>!ownerTechnicalRecord(f)&&f.human_review!=='failed');
  // One exact media registry keeps listing, validation and playback labels in sync.
- const mediaVideoLabels=Object.freeze({'Original product animation with soundtrack':'product animation with soundtrack','Original ROVOR studio motion ident':'ROVOR studio motion ident','Revised ROVOR studio motion ident':'ROVOR studio motion revision'});
+ const mediaVideoLabels=Object.freeze({'Original product animation with soundtrack':'product animation with soundtrack','Original ROVOR studio motion ident':'ROVOR studio motion ident','Revised ROVOR studio motion ident':'ROVOR studio motion revision','ROVOR Digital connected presence commercial':'ROVOR Digital commercial'});
  const knownMedia=f=>f.artifact_type==='media_mp4'&&Object.hasOwn(mediaVideoLabels,f.title);
  const motion=f=>knownMedia(f)||f.artifact_type==='blender_archive'&&['Original Blender product motion clip','Portrait Blender product motion clip'].includes(f.title)||
   f.artifact_type==='terminal_archive'&&f.title==='ROVOR brand motion clip';

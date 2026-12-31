@@ -2729,6 +2729,18 @@ test('standing workforce discovers the actual hidden Files Play button and assig
  assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,send),null);assert.equal(db.prepare("SELECT count(*) n FROM hud_direct_source_requests WHERE target='repository_source_v1'").get().n,1);
 });
 
+test('standing discovery assigns conventional saved-commercial playback phrases to the video specialist',async()=>{
+ const {maintainRepositoryStandingProduct}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
+ const srcPath='dashboard/command-center/native-v8-9/chat-read-intents.mjs',rule="if(naturalVideo&&(naturalVideo[1]||naturalVideo[2]))return {kind:'files',query:'motion clip',videos:true,latest:true};";
+ const response=source=>{const u=upstream(s,calls,{source,sourcePath:srcPath});return (url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):u(url,init);};
+ const created=await maintainRepositoryStandingProduct(s.env,NOW,response('// real playback intent\n'+rule+'\n'));assert.equal(created.status,202,JSON.stringify(created.body));
+ const job=db.prepare('SELECT state,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(created.body.job_id);assert.equal(job.state,'queued');assert.match(job.prompt,/Route Play the ROVOR commercial/);
+ assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,response('// real playback intent\n'+rule+'\n')),null);
+});
+
 test('standing discovery assigns the actual missing chat commercial registry entry to Jane',async()=>{
  const {maintainRepositoryStandingProduct}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
@@ -3345,6 +3357,11 @@ test('source lessons name the exact mechanical cause of an invalid proposal',asy
  assert.equal(d({after:'x'.repeat(4001)}),'oversized');
  assert.equal(d({before:'/^play\\\\s+now$/'}),'anchor_escape');
  assert.equal(d({before:'if (a.test(q))'}),'anchor_space');
+ const quoteScope={...scope,snippet:"const labels={'Revised ROVOR studio motion ident':'ROVOR studio motion revision'};"};
+ const quoteProposal={...good,change:{...good.change,before:'"Revised ROVOR studio motion ident":"ROVOR studio motion revision"',after:'"Revised ROVOR studio motion ident":"ROVOR studio motion revision","ROVOR Digital connected presence commercial":"ROVOR Digital commercial"'}};
+ assert.equal(L.diagnoseInvalidProposal(JSON.stringify(quoteProposal),quoteScope),'anchor_quote');
+ assert.match(L.sourceLesson('anchor_quote'),/quote delimiters/);
+
  assert.equal(d({before:'missing()'}),'anchor_missing');
  assert.equal(d({before:'return 1;'}),'anchor_ambiguous');
  assert.equal(L.classifyEscalation('ESCALATE\nThe variable keep is undefined in this scope.'),'undeclared');

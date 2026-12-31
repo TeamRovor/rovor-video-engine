@@ -1735,7 +1735,7 @@ test('saved video requests use the ready index and exact native playback links w
 
 test('the shared media registry keeps private listing, download and playback labels consistent',async()=>{
  const now=Date.now(),sha='a'.repeat(64);
- const fixtures=[['Original product animation with soundtrack','product animation with soundtrack'],['Original ROVOR studio motion ident','ROVOR studio motion ident'],['Revised ROVOR studio motion ident','ROVOR studio motion revision']];
+ const fixtures=[['Original product animation with soundtrack','product animation with soundtrack'],['Original ROVOR studio motion ident','ROVOR studio motion ident'],['Revised ROVOR studio motion ident','ROVOR studio motion revision'],['ROVOR Digital connected presence commercial','ROVOR Digital commercial']];
  for(const [i,[title,label]] of fixtures.entries()){
   const item={title,id:String(i+1).repeat(32),output_sha256:sha,artifact_type:'media_mp4',bytes:10000,employee:'ROVOR Creative Studio',human_review:'not_recorded',finished_at:now-1000};
   const data={source:'private_d1_artifact_index',query:'motion clip',view:'ready',observed_at:now,items:[item]};
