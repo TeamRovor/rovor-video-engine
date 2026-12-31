@@ -131,14 +131,22 @@ function mediaDatabase(){
   req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error||Error('local_storage'));
  });
 }
-async function storeChatMedia(blob,name,width,height,detail){
+async function storeChatMedia(blob,name,width,height,detail,signal=null){
+ signal?.throwIfAborted();
  if(!blob||!mediaTypes.has(blob.type)||!blob.size||blob.size>64*1024*1024)throw Error('media_export');
  const id=crypto.randomUUID(),savedAt=Date.now(),record={id,blob,name,width,height,detail,savedAt},meta={id,name,type:blob.type,width,height,detail,savedAt};
  try{
   const db=await mediaDatabase();
-  try{await new Promise((resolve,reject)=>{const tx=db.transaction(CHAT_MEDIA_STORE,'readwrite');tx.objectStore(CHAT_MEDIA_STORE).put(record);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);});}
+  try{await new Promise((resolve,reject)=>{
+   const tx=db.transaction(CHAT_MEDIA_STORE,'readwrite');
+   const abort=()=>{try{tx.abort();}catch{/* A committed result remains a real output. */}};
+   const clean=()=>signal?.removeEventListener('abort',abort);
+   tx.oncomplete=()=>{clean();resolve();};tx.onerror=()=>{clean();reject(tx.error);};tx.onabort=()=>{clean();reject(signal?.reason||tx.error||Error('local_storage'));};
+   if(signal?.aborted){abort();return;}
+   signal?.addEventListener('abort',abort,{once:true});tx.objectStore(CHAT_MEDIA_STORE).put(record);
+  });}
   finally{db.close();}
- }catch{ephemeralMedia.set(id,record);meta.sessionOnly=true;}
+ }catch(error){signal?.throwIfAborted();ephemeralMedia.set(id,record);meta.sessionOnly=true;}
  return meta;
 }
 async function loadChatMedia(id){
@@ -226,38 +234,41 @@ async function photoEdit(file,intent){
   return storeChatMedia(out,name,canvas.width,canvas.height,'Edited locally · original unchanged');
  }finally{bitmap.close();}
 }
-function mediaEvent(media,event,timeout=12000){
+function mediaEvent(media,event,timeout=12000,signal=null){
  return new Promise((resolve,reject)=>{
-  const done=()=>{clearTimeout(timer);media.removeEventListener(event,ok);media.removeEventListener('error',bad);};
-  const ok=()=>{done();resolve();},bad=()=>{done();reject(Error('video_input'));},timer=setTimeout(bad,timeout);
-  media.addEventListener(event,ok,{once:true});media.addEventListener('error',bad,{once:true});
+  if(signal?.aborted){reject(signal.reason);return;}
+  const done=()=>{clearTimeout(timer);media.removeEventListener(event,ok);media.removeEventListener('error',bad);signal?.removeEventListener('abort',abort);};
+  const ok=()=>{done();resolve();},bad=()=>{done();reject(Error('video_input'));},abort=()=>{done();reject(signal.reason);},timer=setTimeout(bad,timeout);
+  media.addEventListener(event,ok,{once:true});media.addEventListener('error',bad,{once:true});signal?.addEventListener('abort',abort,{once:true});
  });
 }
-async function seekVideo(video,seconds){
+async function seekVideo(video,seconds,signal){
+ signal?.throwIfAborted();
  if(!Number.isFinite(seconds)||seconds<0||seconds>=video.duration)throw Error('video_range');
  if(Math.abs(video.currentTime-seconds)<.005&&video.readyState>=2)return;
- const ready=mediaEvent(video,'seeked');video.currentTime=seconds;await ready;
+ const ready=mediaEvent(video,'seeked',12000,signal);video.currentTime=seconds;await ready;
 }
-async function videoEdit(file,intent){
+async function videoEdit(file,intent,signal){
+ signal?.throwIfAborted();
  if(!file||file.size>64*1024*1024||!['video/mp4','video/webm','video/quicktime'].includes(file.type))throw Error('video_input');
  if(intent.action==='unsupported')throw Error('video_instruction');
  const video=document.createElement('video'),url=URL.createObjectURL(file);
  video.preload='auto';video.playsInline=true;video.volume=0;
  try{
-  const loaded=mediaEvent(video,'loadeddata');video.src=url;await loaded;
+  const loaded=mediaEvent(video,'loadeddata',12000,signal);video.src=url;await loaded;
   const w=video.videoWidth,h=video.videoHeight;
   if(!w||!h||w*h>8294400||!Number.isFinite(video.duration)||video.duration<=0)throw Error('video_input');
   if(intent.action==='frame'){
-   await seekVideo(video,intent.at);
+   await seekVideo(video,intent.at,signal);
    const g=videoFrameSize(w,h),canvas=document.createElement('canvas');
    canvas.width=g.width;canvas.height=g.height;const ctx=canvas.getContext('2d');if(!ctx)throw Error('media_export');
    ctx.drawImage(video,0,0,g.width,g.height);
-   return storeChatMedia(await canvasBlob(canvas,'image/png'),'rovor-video-frame.png',g.width,g.height,'Frame at '+intent.at+'s · source unchanged');
+   return storeChatMedia(await canvasBlob(canvas,'image/png'),'rovor-video-frame.png',g.width,g.height,'Frame at '+intent.at+'s · source unchanged',signal);
   }
   if(intent.action!=='trim'||!Number.isFinite(intent.start)||!Number.isFinite(intent.end)||intent.start<0||intent.end<=intent.start||intent.end>video.duration||intent.end-intent.start>30)throw Error('video_range');
   const capture=video.captureStream||video.mozCaptureStream;
   if(!capture||!globalThis.MediaRecorder)throw Error('video_trim_unsupported');
-  await seekVideo(video,intent.start);
+  await seekVideo(video,intent.start,signal);signal?.throwIfAborted();
   const stream=capture.call(video);
   if(!stream.getVideoTracks().length){stream.getTracks().forEach(t=>t.stop());throw Error('video_trim_unsupported');}
   const type=['video/webm;codecs=vp8,opus','video/webm;codecs=vp9,opus','video/webm','video/mp4'].find(t=>MediaRecorder.isTypeSupported(t));
@@ -267,25 +278,28 @@ async function videoEdit(file,intent){
   try{
    const captured=new Promise((resolve,reject)=>{
     let timer,interval,settled=false;
-    const clear=()=>{clearTimeout(timer);clearInterval(interval);video.removeEventListener('ended',stop);};
-    const bad=()=>{if(settled)return;settled=true;clear();try{if(recorder.state!=='inactive')recorder.stop();}catch{}reject(Error('video_trim_unsupported'));};
+    const clear=()=>{clearTimeout(timer);clearInterval(interval);video.removeEventListener('ended',stop);signal?.removeEventListener('abort',abort);};
+    const fail=error=>{if(settled)return;settled=true;clear();video.pause();try{if(recorder.state!=='inactive')recorder.stop();}catch{}reject(error);};
+    const bad=()=>fail(Error('video_trim_unsupported')),abort=()=>fail(signal.reason);
     const stop=()=>{if(settled||recorder.state==='inactive')return;video.pause();recorder.stop();};
     recorder.ondataavailable=e=>{if(e.data?.size)chunks.push(e.data);};
     recorder.onerror=bad;
     recorder.onstop=()=>{if(settled)return;settled=true;clear();if(!chunks.length){reject(Error('media_export'));return;}resolve(new Blob(chunks,{type:type.startsWith('video/mp4')?'video/mp4':'video/webm'}));};
     video.addEventListener('ended',stop,{once:true});
     timer=setTimeout(bad,(intent.end-intent.start+10)*1000);
+    if(signal?.aborted){abort();return;}signal?.addEventListener('abort',abort,{once:true});
     try{recorder.start(250);Promise.resolve(video.play()).catch(bad);interval=setInterval(()=>{if(video.currentTime>=intent.end)stop();},25);}catch{bad();}
    });
    const blob=await captured;
-   return storeChatMedia(blob,'rovor-trimmed-video.'+(blob.type==='video/mp4'?'mp4':'webm'),w,h,'Trimmed '+intent.start+'s–'+intent.end+'s · browser codec; approximate edit boundaries');
+   return storeChatMedia(blob,'rovor-trimmed-video.'+(blob.type==='video/mp4'?'mp4':'webm'),w,h,'Trimmed '+intent.start+'s–'+intent.end+'s · browser codec; approximate edit boundaries',signal);
   }finally{if(recorder?.state!=='inactive')try{recorder.stop();}catch{}stream.getTracks().forEach(t=>t.stop());}
  }finally{video.pause();video.removeAttribute('src');video.load();URL.revokeObjectURL(url);}
 }
 function videoFrameSize(w,h){const scale=Math.min(1,1920/w,1080/h);return {width:Math.max(1,Math.floor(w*scale)),height:Math.max(1,Math.floor(h*scale))};}
-export async function editLocalChatMedia(file,intent){
+export async function editLocalChatMedia(file,intent,signal=null){
+ signal?.throwIfAborted();
  if(intent?.kind==='image'&&intent.action==='edit')return photoEdit(file,intent);
- if(intent?.kind==='video')return videoEdit(file,intent);
+ if(intent?.kind==='video')return videoEdit(file,intent,signal);
  throw Error('media_instruction');
 }
 // One removal observer per document, rather than a full-document observer for
