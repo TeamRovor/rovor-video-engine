@@ -2290,7 +2290,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   }
  }
 
- systemCard.append(linked(doc,'OmniRoute management →','/api/hud/owner/omniroute'),linked(doc,'Provider usage & limits →','/usage?view=cloud'),button(doc,'System diagnostics →',()=>openNative('systems')),button(doc,'Repository API capacity →',()=>openNative('quota')));
+ systemCard.append(linked(doc,'OmniRoute management →','/api/hud/owner/omniroute'),linked(doc,'Provider usage & limits →','/usage?view=cloud'),button(doc,'Live workforce status →',()=>navigate('work')),button(doc,'Repository API capacity →',()=>openNative('quota')));
  system.append(launch,modeStrip,management,devSection);showSystem('management');
  const {assignDialog,assignTitle,assignClose,assignIntro,assignProjectNote,assignStatus,assignList,assignDetail,assignName,assignMeta,assignPrompt,assignConsent,assignConsentText,assignSubmit,assignAddBatch,assignBatch,assignBatchTitle,assignBatchRows,assignBatchConsent,assignBatchSubmit,assignReview,assignReload,assignRecovery,recoverOwnerAccess}=
   buildAssignmentDialog({doc,make,button,linked,root,closeAssignment,submitAssignment,addReviewedTask,submitAssignmentBatch,loadAssignments,mountChat,navigate,openAsk,customize});
