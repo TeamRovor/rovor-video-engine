@@ -171,3 +171,20 @@ test('explicit conversational until-STOP control upgrades or restarts, ordinary 
  await execute('stop workforce');missingReadback=true;
  await assert.rejects(()=>execute('start workforce continuously'),/workforce_state_unconfirmed/);
 });
+
+
+test('conversation history and welcome continue cards share actual readable source objective labels',()=>{
+ const whole=readFileSync(new URL('../dashboard/command-center/native-v8-9/hud-chat.js',import.meta.url),'utf8');
+ const start=whole.indexOf('function sessionDisplayTitle(s)'),end=whole.indexOf('const drawSessions=',start);
+ assert(start>=0&&end>start);const context={};vm.runInNewContext(whole.slice(start,end)+'\nthis.display=sessionDisplayTitle;',context);
+ const title='Fix repository file dashboard/command-center/native-v8-',first='Fix repository file dashboard/command-center/native-v8-9/hud-chat.js:1711: Improve the welcome conversation title';
+ const row={title,history:[{role:'assistant',content:'Earlier context'},{role:'user',content:first}]};
+ assert.equal(context.display(row),'Improve the welcome conversation title');
+ assert.equal(context.display({...row,title:'Ordinary conversation'}),'Ordinary conversation');
+ assert.equal(context.display({...row,history:[{role:'user',content:{text:first}}]}),title);
+ assert.equal(context.display({...row,history:[{role:'user',content:'Fix repository file path: '}]}),title);
+ assert.equal(context.display({...row,history:[{role:'user',content:first+' '+ 'x'.repeat(80)}]}).length,55);
+ assert.equal(row.title,title);assert.equal(row.history[1].content,first);
+ assert.match(whole,/sessions\.forEach\(s=>\{const label=sessionDisplayTitle\(s\)/);
+ assert.match(whole,/slice\(0,2\)\.map\(s=>\(\{title:sessionDisplayTitle\(s\),open:/);
+});
