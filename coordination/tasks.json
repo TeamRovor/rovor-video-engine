@@ -7959,6 +7959,14 @@
         "updated_at": "2026-12-31T21:04:03.329Z",
         "acceptance": "Existing bounded correction receives concise static syntax feedback only if recomputing the exact previously rejected public pinned source proves invalid; no raw prior output, no extra model calls, no new authority; all receipts, STOP, limited recovery and review intact.",
         "next_update": "Protected release pending; 279 gateway, hosted-workforce and VPS runtime checks passed, exact tested blobs."
+      },
+      "archive_campaign_files_claim": {
+        "participant": "ROVOR / Dot protected production followthrough 20261231",
+        "branch": "fix/rovor-archive-fictional-files-20261231",
+        "scope": "integrations/hud-cloud/artifact-library.mjs exact first worker proposal, native Files listing regression, bounded exact public artifact-library source context for future worker author/reviewer",
+        "updated_at": "2026-12-31T21:14:17.533Z",
+        "acceptance": "Keep archived fictional campaign files out of Ready to open only; preserve all saved work, exact private downloads, source receipts and pagination. Both independent model attempts falsely rejected the declared view binding; preserve receipts, no new attempt, trusted deterministic recovery and scoped read-only binding evidence only.",
+        "next_update": "After exact deterministic source checks and protected release"
       }
     },
     {
