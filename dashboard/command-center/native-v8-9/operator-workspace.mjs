@@ -212,7 +212,7 @@ export function artifactPage(data,query,now=Date.now(),view=null){
   const portfolio=x.portfolio_preview!==undefined;
   if(x.review_state!==undefined&&x.review_state!=='accepted'||view==='ready'&&!terminal&&!recovered&&!python&&!portfolio&&!audio&&!media&&x.human_review!=='passed'&&x.review_state!=='accepted')return null;
   if(edition&&(x.bytes<1000||!portfolio)||portfolio&&(terminal||python||recovered||audio||!(edition?/^motion-edition-[a-f0-9]{32}$/.test(x.id):x.id==='gc-objective-2e6f5d222b6f0a7eb91a7dbb5f8b2a96d81c54d9')||x.portfolio_preview!=='/api/hud/projects/website-preview/a8c81b20-2dd6-4cf6-a839-881339d22901/'+x.id+'/'+x.output_sha256))return null;
-  if(media&&(!/^[a-f0-9]{32}$/.test(x.id)||x.bytes<4096||!['Original product animation with soundtrack','Original ROVOR studio motion ident','Revised ROVOR studio motion ident'].includes(x.title)))return null;
+  if(media&&(!/^[a-f0-9]{32}$/.test(x.id)||x.bytes<4096||!['Original product animation with soundtrack','Original ROVOR studio motion ident','Revised ROVOR studio motion ident','ROVOR Digital connected presence commercial'].includes(x.title)))return null;
   if(terminal&&(!/^[a-f0-9]{32}$/.test(x.id)||x.bytes<22))return null;
   if(recovered&&(!/^[a-f0-9]{32}$/.test(x.id)||x.bytes>22000))return null;
   if(audio&&(!/^[a-f0-9]{32}$/.test(x.id)||(voice?x.bytes<4844||x.bytes>576044:x.bytes!==441044)))return null;
