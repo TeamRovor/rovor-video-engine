@@ -1903,6 +1903,14 @@
         "github-write",
         "local-exec"
       ]
+    },
+    "rovor-live-source-packet-author-20261230": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "local-exec"
+      ]
     }
   }
 }

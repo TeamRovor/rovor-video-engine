@@ -10059,6 +10059,23 @@
           "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52885819649"
         }
       ]
+    },
+    {
+      "id": "rovor-live-source-packet-author-20261230",
+      "title": "Enable compact model-neutral source authoring for actual server-issued standing and direct GitHub patch packets",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / ChatGPT provider-independent GitHub execution 20261230",
+      "branch": "fix/live-source-packet-author-20261230",
+      "scopes": [
+        "integrations/hud-cloud/native-code-tools.mjs",
+        "tests/test_hud_native_code_tools.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-31T02:31:59.617Z",
+      "next_update": "After exact producer packet regression and protected release.",
+      "next_action": "Correct the source-author transport mismatch with queueGithubPatchTask's current packet (no snippet_sha256 on ordinary repository standing and scoped direct repairs). Support the precise server-issued non-native version-1 contract, preserve optional digest checking, native tool protocol and gateway's separate pinned source review/publish gates.",
+      "acceptance": "Actual queueGithubPatchTask-shaped standing/direct/visual/functional packets receive compact contract; optional bad hash, wrong author, malformed scope or external path cannot receive strict schema. Groq supported models only get JSON schema; other admitted text routes retain exact prompt, no extra inference or scope."
     }
   ]
 }
