@@ -252,6 +252,7 @@ async function previousPrivateReply(previous,get,now){
     let brief;
     if(intent.employee){
       brief=[diagnosis||checkBrief||(!picked?'No recent recorded assignment for '+intent.employee+' in this ledger.':(active?'Current recorded assignment: ':'Latest recorded assignment: ')+rowSummary(picked,true)),diagnosis&&picked?rowSummary(picked,true):null,(!online||!data.enabled)?header:null].filter(Boolean);
+      if(online&&data.enabled&&!active&&!checkBrief&&a.queued_jobs===0&&a.running_or_uncertain===0)brief.unshift('No current assignment for '+intent.employee+'.');
       const latestApplied=ordered.filter(r=>/^[a-f0-9]{40}$/.test(r.applied_commit||'')&&groundedTime(r.applied_at,now)).sort((a,b)=>b.applied_at-a.applied_at)[0];
       if(latestApplied&&latestApplied!==picked)brief.push('Latest change on main: '+rowSummary(latestApplied,true));
     }else brief=[intent.kind==='overview'?overviewHeader:header,diagnosis|| (waiting.length?waiting.join(' and ')+' waiting for pickup.':picked?(active?'Current: ':'Latest recorded: ')+rowSummary(picked,true):null)].filter(Boolean);

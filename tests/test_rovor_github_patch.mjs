@@ -3603,6 +3603,43 @@ test('the actual two rejected source progress proposals cannot consume another i
  assert.equal(directPresentationReleaseChange({path,blob_sha:blob,before,after:fixed},packet),true);
 });
 
+test('exact public function binding context reaches the bounded author and Walter without expanding the editable excerpt',async()=>{
+ const {GROUNDED_WORK_READ_CONTEXT,GROUNDED_WORK_PATH,employeeNativeRequest}=await import('../integrations/hud-cloud/native-code-tools.mjs');
+ const {queueDirectHudRepair,prepareWalterReview,directPresentationReleaseChange}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const s=setup(),db=s.sqlite;enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
+ const before="    const brief=['latest result'];",after=before+"\n    if(a.queued_jobs===0&&a.running_or_uncertain===0)brief.unshift('No current assignment.');";
+ const source=GROUNDED_WORK_READ_CONTEXT+'\n'+before+'\n }\nexport function groundedProjects(data){return data;}\n';
+ const send0=upstream(s,[],{source,sourcePath:GROUNDED_WORK_PATH});
+ const send=(url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):send0(url,init);
+ const intent='Fix repository file '+GROUNDED_WORK_PATH+':3: Preserve latest results and add confirmed idle status.';
+ const req=await queueDirectHudRepair(s.env,{confirm:'assign_public_hud_source_v1',text:intent},'a'.repeat(64),NOW,send);
+ assert.equal(req.status,202,JSON.stringify(req.body));const id=req.body.job_id;
+ const job=db.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE id=?').get(id),packet=JSON.parse(job.prompt.split('\n').at(-1));
+ assert.equal(packet.source_excerpt,before);assert.equal(packet.read_only_context,GROUNDED_WORK_READ_CONTEXT);
+ const transport=await employeeNativeRequest(job,{provider:'groq',route:'groq/openai/gpt-oss-20b',actual_model:'openai/gpt-oss-20b'});
+ assert.ok(transport.request.response_format);assert.match(transport.request.messages[0].content,/never edit it/);
+ const patch={...proposal,change:{path:GROUNDED_WORK_PATH,blob_sha:blob,before,after}},out=JSON.stringify(patch),hash=digest(out);
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,finished_at=? WHERE id=?").run(out,hash,NOW+1,id);
+ assert.equal(directPresentationReleaseChange({...patch.change,before:GROUNDED_WORK_READ_CONTEXT},packet),false,'read-only context never enlarges the write target');
+ const review=await prepareWalterReview(s.env,id,out,hash,NOW+2);assert.ok(review);await review.run();
+ const w=db.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE id=?').get('wr-'+id);assert.ok(w);
+ const payload=JSON.parse(w.prompt.slice(w.prompt.indexOf('{')));
+ assert.equal(payload.read_only_context,GROUNDED_WORK_READ_CONTEXT);assert.equal(payload.source,before);
+ const reviewTransport=await employeeNativeRequest(w,{provider:'groq',route:'groq/openai/gpt-oss-20b',actual_model:'openai/gpt-oss-20b'});
+ assert.match(reviewTransport.request.messages[0].content,/verified read_only_context/);
+ db.close();
+});
+test('the actual idle-status replacement cannot drop the existing latest-result line',async()=>{
+ const {directPresentationReleaseChange}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const path='dashboard/command-center/native-v8-9/chat-private-read-tools.mjs',before="      brief=[diagnosis||checkBrief||(!picked?'No recent recorded assignment for '+intent.employee+' in this ledger.':(active?'Current recorded assignment: ':'Latest recorded assignment: ')+rowSummary(picked,true)),diagnosis&&picked?rowSummary(picked,true):null,(!online||!data.enabled)?header:null].filter(Boolean);";
+ const bad="      brief=[(online&&data.enabled&&!active&&!checkBrief&&a&&a.queued_jobs===0&&a.running_or_uncertain===0)?'No current assignment for '+intent.employee+'.':(diagnosis||checkBrief||(!picked?'No recent recorded assignment for '+intent.employee+' in this ledger.':(active?'Current recorded assignment: ':'Latest recorded assignment: ')+rowSummary(picked,true))),diagnosis&&picked?rowSummary(picked,true):null,(!online||!data.enabled)?header:null].filter(Boolean);";
+ const fixed=before+"\n      if(online&&data.enabled&&!active&&!checkBrief&&a.queued_jobs===0&&a.running_or_uncertain===0)brief.unshift('No current assignment for '+intent.employee+'.');";
+ const packet={repository_source_v1:true,path,blob_sha:blob,source_excerpt:before,objective:'Fix repository file '+path+':254-256: In groundedWork named employee brief, after existing brief initialization prepend No current assignment for employee. Preserve latest result.'};
+ assert.equal(directPresentationReleaseChange({path,blob_sha:blob,before,after:bad},packet),false);
+ assert.equal(directPresentationReleaseChange({path,blob_sha:blob,before,after:fixed},packet),true);
+});
 test('the actual rejected contextual follow-up cannot consume another independent review',async()=>{
  const {directPresentationReleaseChange}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  const path='dashboard/command-center/native-v8-9/ask-context.mjs',before=' if(!referentialFollowup(value))return null;';
