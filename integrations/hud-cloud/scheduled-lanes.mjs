@@ -1,7 +1,7 @@
-// Isolate the four existing Cloudflare cron lanes without adding a clock,
-// changing STOP, creating work, or granting any new model/GitHub authority.
-// Discovery still completes before its workforce tick; independent patch and
-// catalog work no longer wait for a model call (or vanish if it throws).
+// Isolate existing cron lanes without adding a clock, changing STOP,
+// creating work, or granting any new model/GitHub authority. The authoritative
+// VPS runs discovery independently of workforce maintenance and receipts.
+// Stateless edge callers retain discovery-before-workforce ordering.
 const fail=async(fn,code)=>{
  try {await fn();return null;}
  catch{return code;}
@@ -33,7 +33,7 @@ export async function runCloudScheduledLanes({maintain,discover,workforce,record
  if([maintain,discover,workforce,record,refreshCatalogs,patch,clock].some(fn=>typeof fn!=='function'))
   throw Error('scheduled_lanes_not_configured');
  const work=async()=>{
-  const discoveryFailure=await fail(discover,safeFailure.discovery);
+  const discoveryFailure=active?null:await fail(discover,safeFailure.discovery);
   const startedAt=clock();
   let result={status:503,body:{error:'scheduled_workforce_tick_failed',dispatched:0,inference_completed:false}};
   const workforceFailure=await fail(async()=>{result=await workforce(startedAt);},safeFailure.workforce);
@@ -47,6 +47,10 @@ export async function runCloudScheduledLanes({maintain,discover,workforce,record
   typeof terminal==='function'?runLane('terminal',()=>fail(terminal,null)):Promise.resolve(null),
   runLane('maintenance',()=>fail(maintain,safeFailure.chat)),
   runLane('workforce',work),
+  // Discovery and hosted maintenance admit work through persistent gates.
+  // A slow GitHub read must not hold the workforce+receipt lease, nor may a
+  // slow receipt stall discovery. As on other VPS lanes, never replay in-flight work.
+  active?runLane('discovery',()=>fail(discover,safeFailure.discovery)):Promise.resolve(null),
   // Provider catalogs are optional GET-only telemetry; failure must not
   // suppress inference or GitHub patch work, as in the prior implementation.
   runLane('catalog',()=>fail(refreshCatalogs,null)),
