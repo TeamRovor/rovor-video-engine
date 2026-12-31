@@ -1,7 +1,7 @@
 import {WALTER_REVIEW_PREFIX} from '../integrations/hud-cloud/supervisor-policy.mjs';
 import './test_hud_hosted_requesty.mjs';
 import './test_hud_native_code_tools.mjs';
-import {preferPatchRoute,chooseHostedTaskRoute,verifiedReviewRouteEvidence,hostedProviderDispatches} from '../integrations/hud-cloud/hosted-workforce.mjs';
+import {preferPatchRoute,chooseHostedTaskRoute,verifiedReviewRouteEvidence,hostedProviderDispatches,preferVerifiedReviewYield} from '../integrations/hud-cloud/hosted-workforce.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
@@ -838,6 +838,34 @@ test('review route preference uses genuine canonical zero-cost receipt or recent
  assert.equal(f.posts.length,0,'historical affinity never sends inference');
 });
 
+test('metered malformed reviews lose priority only to an exact healthy independent model',async()=>{
+ const f=setup(),db=f.sqlite,source='a'.repeat(40);
+ const bazaar={provider:'bazaarlink',route:'bazaarlink/qwen/qwen3.7-flash:free',actual_model:'qwen/qwen3.7-flash:free',connection_id:'bazaar-fixture'};
+ const job={id:'wr-gc-native-python-'+'1'.repeat(32),employee:'Walter',kind:'checklist'};
+ let i=0;
+ const save=(r,output,error,at=NOW-1000,kind='checklist',wrong=false)=>{
+  const id='wr-yield-'+(++i),digest=wrong?'b'.repeat(64):createHash('sha256').update(output).digest('hex');
+  db.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,actual_model,output,output_sha256,error_code,human_review)
+   VALUES(?,?,'Walter',?,'Review','Public file',?,'v2',?,?,?,'needs_review',?,?,?,?,'not_recorded')`).run(id,'parent-'+id,kind,source,at-2000,at-1000,at,r.actual_model,output,digest,error);
+  db.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,0)').run(id,digest,r.provider,r.route,r.actual_model,5,4,at,'req-'+id);
+  db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(id,'c'.repeat(64),at+1000,r.route,r.provider,r.actual_model,r.connection_id,at-500);
+ };
+ for(let n=0;n<4;n++)save(bazaar,'ESCALATE The file lacks the requested heading.','walter_escalated');
+ for(let n=0;n<6;n++)save(bazaar,'ACCEPT\nThe exact requested visual is saved.','walter_accepted');
+ for(let n=0;n<4;n++)save(rule,n%2?'ACCEPT\nThe requested fields are present.':'ESCALATE\nThe proposed headline needs revision.',n%2?'walter_accepted':'walter_escalated');
+ for(let n=0;n<5;n++)save(rule2,'ACCEPT\nThe exact file is useful.','walter_accepted',NOW-86400001);
+ for(let n=0;n<5;n++)save(rule2,'ACCEPT\nThe exact file is useful.','walter_accepted',NOW-1000,'code_review');
+ for(let n=0;n<5;n++)save(rule2,'ACCEPT\nThe exact file is useful.','walter_accepted',NOW-1000,'checklist',true);
+ const decide=(routes,selected=bazaar,parent='cloudflare-ai',invalid=null)=>preferVerifiedReviewYield(f.DB,job,routes,selected,parent,new Map(),invalid,NOW);
+ assert.equal(await decide([bazaar,rule,rule2]),rule,'both explicit decisions count, malformed label does not');
+ assert.equal(await decide([bazaar,rule2]),bazaar,'old, other-kind and wrong-digest evidence cannot vote');
+ assert.equal(await decide([bazaar,{...rule,connection_id:'other'}]),bazaar,'different account is not comparable');
+ assert.equal(await decide([bazaar,rule],bazaar,'groq'),bazaar,'independence wins');
+ assert.equal(await decide([bazaar,rule],bazaar,'cloudflare-ai',new Set([rule.route])),bazaar,'recent definitive failure still respected');
+ assert.equal(await decide([bazaar]),bazaar,'sole route remains eligible');
+ assert.equal(await decide([bazaar,rule],rule),rule,'healthy chosen route unchanged');
+ assert.equal(f.posts.length,0,'no inference for selection proof');
+});
 test('workforce balancing reads each authorized attempt once, never unclaimed or future work',async()=>{
  const f=setup(),db=f.sqlite;
  const insert=db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state) VALUES(?,?,'Hank','research','Test','Public',?,'v2',?,'failed')");
