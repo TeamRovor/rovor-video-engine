@@ -32,6 +32,9 @@ function listener(port,origin,handler){
    if(ms>=SLOW_REQUEST_MS)console.warn(JSON.stringify({event:'hud_slow_request',ms,method,path,status:res.statusCode||0,port}));
   }
  });
+ // Caddy's employee HTTP/1.1 upstream keeps idle sockets for 120s.
+ // Keep the Node side alive slightly longer, without relaxing header/body deadlines.
+ if(port===18331)server.keepAliveTimeout=125000;
  server.listen(port,'0.0.0.0');return server;
 }
 const servers=[listener(18331,'https://employees.rovordigital.com',rt.fetchEmployee),listener(18332,'https://rovor-hud-telemetry.rovordigital.workers.dev',rt.fetchInternal),listener(18333,'https://omni.rovordigital.com',rt.fetch)];
