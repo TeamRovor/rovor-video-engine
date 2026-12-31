@@ -1816,6 +1816,9 @@ test('owner workforce labels hide raw CSV rows and rank verified accepted delive
  assert.equal(ownerJobTitle({title:'Create an animation handoff'}),'Create an animation handoff');
  assert.equal(ownerJobTitle({id:'gc-patch-src-abc',kind:'code_review',title:'Fix Find File for native artwork, worksheets and pages'}),'Fix Find File for native artwork, worksheets and pages');
  assert.equal(ownerJobTitle({id:'gc-patch-src-abc',kind:'code_review',title:'Fix source /tmp/private.js'}),'Engineering maintenance');
+ assert.equal(ownerJobTitle({id:'gc-patch-src-abc',kind:'code_review',title:'Improve provider utilization intent: add one clodfree entry matching CLōD or Clod, using /\\bcl[oō]'}),'Improve provider utilization intent');
+ assert.equal(ownerJobTitle({id:'gc-patch-src-abc',kind:'code_review',title:'Fix source /tmp/private.js: add new check'}),'Engineering maintenance');
+ assert.equal(ownerJobTitle({id:'gc-patch-src-abc',kind:'code_review',title:'Fix stack trace: internal error'}),'Engineering maintenance');
  assert.equal(ownerJobTitle({id:'gc-patch-src-abc',kind:'code_review',title:'Fix aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}),'Engineering maintenance');
  assert.equal(ownerJobTitle({kind:'code_review',title:'Fix stack trace in source'}),'Engineering maintenance');
  assert.equal(ownerJobTitle({kind:'research',title:'Investigate verified GitHub discovery run-123456'}),'Engineering maintenance');
