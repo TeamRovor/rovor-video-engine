@@ -83,6 +83,9 @@ export function privateFollowupIntent(value,history){
   }
  }
  if(!referentialFollowup(value))return null;
+  if(!/^what did (he|she|they) (improve|change|upgrade)[?.]?$/i.test(value))return null;
+  const prev = previousReply();
+  if(!prev || prev.kind!=='local_read' || prev.local_reference?.kind!=='workforce' || !prev.local_reference?.job)return null;
  const privateReply=m=>m?.role==='assistant'&&['local_read','work_notice','work_queued'].includes(m.outcome);
  let index=history.length-1,prior=history[index];
  // Recover the exact local answer through a small run of failed clarifying
