@@ -258,13 +258,19 @@ export function naturalExecutionIntent(value){
   return ['work-text','Assign task','business-deliverable'];
  return null;
 }
+// Status questions are reads before any delegated work command. Keep the
+// predicate shared with the existing autonomy vocabulary.
+export function workforceStatusQuestion(value){
+ const q=String(value||'').trim().toLowerCase().replace(/[’]/g,"'").replace(/[.!?]+$/,"").replace(/\s+/g," ");
+ return /^(?:(?:hey|hi|okay|ok) (?:rovor )?)?(?:are (?:you|the employees|my employees|our employees|they) (?:actually |still |currently )?(?:working|busy|doing anything|doing any work)|is (?:rovor|the workforce|walter|anyone) (?:actually |still |currently )?(?:working|busy|doing anything|doing any work)|what (?:are (?:you|the employees|they) (?:currently )?(?:working on|doing)|is (?:rovor|walter|the workforce) (?:working on|doing))|(?:any|is there any) work (?:happening|in progress))(?: right now| now)?$/.test(q);
+}
 // Team work directions use local scheduling.
 export function delegatedAutonomyIntent(value,history=[]){
  const normalize=v=>String(v||'').trim().toLowerCase().replace(/[’]/g,"'").replace(/[.!?]+$/,'').replace(/\s+/g,' ');
  const broad=q=>/^(?:please )?(?:(?:get to work and )?make yourself useful(?: for once)?|work,? do something (?:actually )?useful|be useful|get busy|get to work|work(?: then)?|ask walter|find your own (?:jobs?|tasks?|work)|assign (?:every|all|each) employees? (?:a |some )?(?:jobs?|tasks?|work)|choose what to work on|work autonomously)(?: now| please)?$/.test(q);
  const q=normalize(value);
  if(/\b(?:stop|pause) (?:the |all |autonomous )?(?:work|workforce|employees)|\b(?:do not|don't|never) (?:start|continue|do|assign) (?:work|jobs|tasks)\b/.test(q))return false;
- const workStatus=/^(?:(?:hey|hi|okay|ok) (?:rovor )?)?(?:are (?:you|the employees|my employees|our employees|they) (?:actually |still |currently )?(?:working|busy|doing anything|doing any work)|is (?:rovor|the workforce|walter|anyone) (?:actually |still |currently )?(?:working|busy|doing anything|doing any work)|what (?:are (?:you|the employees|they) (?:currently )?(?:working on|doing)|is (?:rovor|walter|the workforce) (?:working on|doing))|(?:any|is there any) work (?:happening|in progress))(?: right now| now)?$/.test(q);
+ const workStatus=workforceStatusQuestion(q);
  const correction=/\b(?:not my job|shouldn't have to|should not have to|don't ask me|do not ask me)\b.{0,160}\b(?:tell|give|find|assign|provide|what to work on|what you should)\b.{0,240}\b(?:work|task|job|assignment|what you have to do)\b/.test(q);
  const selfDirected=/\b(?:you|walter|the (?:workforce|employees)) (?:are supposed to|should|must|need to|have to) (?:actively |automatically |independently |always |continuously ){0,5}(?:look for|find|discover|choose|identify|assign|keep finding) (?:your own |new |useful |meaningful |more )?(?:work|tasks?|jobs?|assignments?)\b/.test(q);
  const teamDuty=/^(?:everybody|everyone|all of them|(?:all|each|every) (?:employees?|workers?)) (?:must|should|needs? to|have to) (?:be |keep |stay )?(?:work(?:ing)?|busy)(?: now| at all times)?$/.test(q);
@@ -583,7 +589,7 @@ export function mountContext({el,input,form,repoOptions,getHost,limit,getThread,
       payload.image_attachment={...image};payload.image_consent='public_safe_gemini_vision_v2';
       return true;
     }
- return {loadReference,attachContext,reference,hasImage,imageReady,imageConsent,prepareImage,attachImage,clearImage,mediaIntent,setMediaLocalMode,localMediaFile,conditionedConsent,prepareConditionedReference,referenceArtworkPrompt,continueReferenceArtwork,memoryIntent:modelMemoryIntent,runMemory:runModelMemory,executionIntent:naturalExecutionIntent,delegationIntent:delegatedAutonomyIntent,followupIntent:privateFollowupIntent};
+ return {loadReference,attachContext,reference,hasImage,imageReady,imageConsent,prepareImage,attachImage,clearImage,mediaIntent,setMediaLocalMode,localMediaFile,conditionedConsent,prepareConditionedReference,referenceArtworkPrompt,continueReferenceArtwork,memoryIntent:modelMemoryIntent,runMemory:runModelMemory,executionIntent:naturalExecutionIntent,delegationIntent:delegatedAutonomyIntent,workforceStatusQuestion,followupIntent:privateFollowupIntent};
 }
 
 // Owner overview cards preserve exact prevalidated links and expose no technical ledger.
