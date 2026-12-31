@@ -631,7 +631,8 @@ export async function freshDiscovery(db,now){
    WHERE created_at>=? AND created_at<=?
    AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j
      WHERE j.task_id='cloud-discovery-'||d.discovery_key)
-   ORDER BY priority DESC,created_at DESC,discovery_key LIMIT 1`)
+   ORDER BY CASE WHEN discovery_key LIKE 'run-%' OR discovery_key LIKE 'issue-%' THEN 0 ELSE 1 END,
+     priority DESC,created_at DESC,discovery_key LIMIT 1`)
   .bind(now-DISCOVERY_MAX_AGE,now).first();
 }
 export async function refillDiscovery(db,series,now,daily=MAX_DAILY){

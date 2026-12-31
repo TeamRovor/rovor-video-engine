@@ -26,7 +26,7 @@ import {REQUESTY_PROVIDER,REQUESTY_ROUTE,REQUESTY_EVIDENCE,requestyConfigured,re
 import {BAZAAR_EVIDENCE,bazaarConfigured,bazaarPolicy,bazaarAuthorizeSql,bazaarAuthorizeArgs,validBazaarResult,bazaarReceiptUnusedSql,bazaarReceiptUnusedArgs} from './hosted-bazaarlink-bootstrap.mjs';
 import {hostedChatCatalog,hostedChatUsageSummary} from './hosted-chat-relay.mjs';
 import {verifyDiscoveryJobFreshness} from './discovery-preflight.mjs';
-import {readWorkforceLearning,preferReceiptLearnedRoute} from './workforce-receipt-learning.mjs';
+import {readWorkforceLearning,preferReceiptLearnedRoute,readSourceEditLearning,preferSourceEditLearnedRoutes} from './workforce-receipt-learning.mjs';
 const ID=/^[a-z0-9][a-z0-9-]{0,149}$/;
 const MODEL=/^[A-Za-z0-9][A-Za-z0-9._:/+@-]{0,199}$/;
 const CONNECTION=/^[a-zA-Z0-9_-]{1,128}$/;
@@ -358,6 +358,8 @@ export async function preferPatchRoute(db,routes,now){
   // for 15 minutes only, and never remove the last usable free route.
   const fresh=routes.filter(r=>{const last=rows.find(x=>x.route===r.route&&x.connection_id===r.connection_id);return !(last?.error_code==='walter_closed_unknown_result'&&last.finished_at>=now-900000);});
   if(fresh.length&&fresh.length<routes.length)routes=fresh;
+  routes=preferSourceEditLearnedRoutes(routes,await readSourceEditLearning(db,now));
+  if(routes.length<2)return routes;
   const best=Math.max(...routes.map(score)),peers=routes.filter(r=>score(r)===best);
   if(!best||peers.length<2)return routes;
   const clean=peers.filter(r=>{const last=rows.find(x=>x.route===r.route&&x.connection_id===r.connection_id);return last?.source_outcome!=='source_proposal_invalid'&&(last?.state!=='failed'||last.error_code!=='invalid_receipt');});
@@ -397,9 +399,11 @@ export async function preferPatchRoute(db,routes,now){
    // Keep comparably fast proven routes, permitting the existing load
    // balancer to rotate them. Do not impose an inference or daily budget.
    const fastest=Math.min(...pool.map(x=>x.e.avg_ms));
-   return pool.filter(x=>x.e.avg_ms<=Math.max(fastest*3,fastest+5000)).map(x=>x.r);
+   const speedy=pool.filter(x=>x.e.avg_ms<=Math.max(fastest*3,fastest+5000)).map(x=>x.r);
+   return preferSourceEditLearnedRoutes(speedy,await readSourceEditLearning(db,now));
   }
-  return clean.length&&clean.length<peers.length?clean:routes;
+  const fallback=clean.length&&clean.length<peers.length?clean:routes;
+  return preferSourceEditLearnedRoutes(fallback,await readSourceEditLearning(db,now));
  }catch{return routes;}
 }
 // A selectable route can still reject receipt metering. Do not repeatedly
@@ -440,6 +444,26 @@ export async function recentInvalidTextReceiptRoutes(db,now){
    if(count>=2||r.failed!==0&&r.finished_at>=now-3600000)invalid.add(r.route);
   }
   return invalid;
+ }catch{return null;}
+}
+// Workforce-wide invalid receipts are a routing signal only. A route that
+// recently failed most of its authorized calls is skipped when another
+// admitted free route remains. Receipt validation itself is unchanged.
+export async function highInvalidReceiptRoutes(db,now){
+ try{
+  const rows=(await db.prepare(`SELECT c.route AS route,COUNT(*) AS claims,
+    SUM(CASE WHEN j.state='failed' AND j.error_code='invalid_receipt' THEN 1 ELSE 0 END) AS invalids
+   FROM hud_hosted_workforce_claims c JOIN hud_cloud_workforce_jobs j ON j.id=c.job_id
+   WHERE c.authorized_at BETWEEN ? AND ? AND j.finished_at BETWEEN ? AND ?
+    AND c.authorized_at<=j.finished_at
+   GROUP BY c.route`).bind(now-DAY,now,now-DAY,now).all()).results;
+  if(!Array.isArray(rows))return null;
+  const bad=new Set();
+  for(const r of rows){
+   if(!MODEL.test(r?.route||'')||!PROVIDERS.has(r.route.split('/')[0])||!n(r.claims)||r.claims<6||!n(r.invalids))continue;
+   if(r.invalids>=4&&r.invalids*2>=r.claims)bad.add(r.route);
+  }
+  return bad;
  }catch{return null;}
 }
 // A static HTML/SVG route should earn its preference from actual file
@@ -803,6 +827,11 @@ async function chooseVerifiedJobRoute(db,id,routes,now){
  routes=await preferRecentlyResponsiveRoutes(db,routes,now);
  routes=await preferRecentlyRateResponsiveRoutes(db,routes,now);
  routes=await preferRecentlyDefinitiveResponsiveRoutes(db,routes,now);
+ const highInvalid=await highInvalidReceiptRoutes(db,now);
+ if(highInvalid instanceof Set&&highInvalid.size){
+  const kept=routes.filter(r=>!highInvalid.has(r.route));
+  if(kept.length)routes=kept;
+ }
  routes=await preferRecoveredSourceReviewer(db,job,routes);
  const unusedOrca=await preferUnusedOrcaPublicSource(db,job,routes,now);if(unusedOrca)return unusedOrca;
  if(job?.kind==='code_review'&&id.startsWith('gc-patch-src-')){

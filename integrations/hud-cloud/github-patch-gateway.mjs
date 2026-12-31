@@ -4,7 +4,7 @@ import {WEBSITE_ROOT_PATH,websiteRepairTarget,websiteTargetById,websiteSourceExc
 import {REPO_WORKTREE_FORMAT,parseMultiPatch,verifyMultiScopes,worktreeExpected,sameWorktreeReceipt} from './repo-worktree.mjs';
 import {nativeDirectInitialPrompt,parseNativeDirectInitial,parseNativeDirectReceipt} from './native-direct-source.mjs';
 import {walterVerdict} from './walter-review-format.mjs';
-import {sourceCorrectionLesson,learnedSourceLessons,withSourceLessons,withoutSourceLessons,sourceCoachingFits} from './source-skill-lessons.mjs';
+import {sourceCorrectionLesson,learnedSourceLessons,withSourceLessons,withoutSourceLessons,sourceCoachingFits,learnedMergedSourceExample,withMergedSourceExample} from './source-skill-lessons.mjs';
 import {NATIVE_TOOL_JOB_ID,NATIVE_TOOL_PATH,NATIVE_CODE_INITIAL,parseNativeToolCall} from './native-code-tools.mjs';
 // ROVOR's first real independent write tool. A model may propose an exact
 // one-file text replacement; only separately authorized, human-PASS'd output
@@ -957,6 +957,7 @@ async function processDirectHudRequest(env,row,series,now,send,standingSnapshot=
   const {path,base_commit,blob_sha,start_line,end_line,snippet_sha256}=scope;
   const attempts=await env.DB.prepare('SELECT COUNT(*) n FROM hud_direct_source_attempt_outcomes WHERE request_id=?').bind(row.id).first();
   if(!Number.isSafeInteger(attempts?.n)||attempts.n<0||attempts.n>1)return result(409,{error:'source_retry_budget_exhausted'});
+  if(await repeatedSameCauseFailure(env.DB,row,now,blob_sha))return result(409,{error:'source_retry_budget_exhausted'});
   const contact=await env.DB.prepare('SELECT observed_at FROM hud_native_direct_source_contact WHERE id=1').first();
   // A withdrawn native stage is never recreated for this exact attempt even
   // if Groq returns between withdrawal and this pin/readback.
@@ -1123,7 +1124,7 @@ export async function queueDirectHudRepair(env,body,session,now=Date.now(),send=
   if(first?.id!==id)return result(202,directRequestReceipt({id,state:'waiting'}));
   const reply=await processDirectHudRequest(env,row,series,now,send,standingSnapshot);
   if(reply.status===202)return reply;
-  if(['patch_source_scope_invalid','patch_source_not_public_safe','hud_repair_target_unclear','patch_source_packet_too_large','matching_source_already_attempted'].includes(reply.body.error)){
+  if(['patch_source_scope_invalid','patch_source_not_public_safe','hud_repair_target_unclear','patch_source_packet_too_large','matching_source_already_attempted','source_retry_budget_exhausted'].includes(reply.body.error)){
    await db.prepare("UPDATE hud_direct_source_requests SET state='blocked',error_code=? WHERE id=? AND state='waiting'").bind(reply.body.error,id).run();
    return result(202,directRequestReceipt({id,state:'blocked',error_code:reply.body.error}));
   }
@@ -1255,7 +1256,7 @@ export async function maintainDirectHudRequests(env,now,send=fetch){
   if(!row)return;
   if(await coalesceDirectSourceRequest(db,row.id,row.session_sha256,series,now))continue;
   const reply=await processDirectHudRequest(env,row,series,now,send);
-  if(reply.status!==202&&['patch_source_scope_invalid','patch_source_not_public_safe','hud_repair_target_unclear','patch_source_packet_too_large','matching_source_already_attempted'].includes(reply.body.error)){
+  if(reply.status!==202&&['patch_source_scope_invalid','patch_source_not_public_safe','hud_repair_target_unclear','patch_source_packet_too_large','matching_source_already_attempted','source_retry_budget_exhausted'].includes(reply.body.error)){
    await db.prepare("UPDATE hud_direct_source_requests SET state='blocked',error_code=? WHERE id=? AND state='waiting'").bind(reply.body.error,row.id).run();
    if(reply.body.error==='matching_source_already_attempted')continue;
   }
@@ -1502,6 +1503,8 @@ export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch,{c
   // into the first attempt so the same mistake is not paid for again.
   if(repositoryStanding&&!directAttempt)
    prompt=withSourceLessons(prompt,await learnedSourceLessons(db,{requestId:directRequest,path:scope.path,employee:author,now},sourcePreflightLesson(env)));
+  if(repositoryStanding&&!directAttempt)
+   prompt=withMergedSourceExample(prompt,await learnedMergedSourceExample(db,{path:scope.path,now}));
   if(!safeText(prompt,4000))return result(400,{error:'patch_source_packet_too_large'});
   const job=validateJob({id,task_id:'patch-'+id.slice('gc-patch-src-'.length),employee:author,kind:'code_review',
    title:repositoryStanding?body.brief.slice(body.brief.indexOf(': ')+2).split(/\.\s/)[0].slice(0,110):functionalCandidate?functionalCandidate.label:nativeCandidate?nativeCandidate.label:chatArea!==null?'HUD visual change: '+HUD_EDIT_AREAS[chatArea].label:body.brief.trim()===mobileLabelObjective?'Improve narrow-phone workload control readability':body.brief.trim()===headerSafeAreaObjective?'Make mobile panel close control notch-safe':body.brief.trim()===drawerSafeAreaObjective?'Keep mobile detail panel content inside phone cutouts':body.brief.trim()===footnoteSafeAreaObjective?'Keep mobile status footer readable around phone cutouts':'Owner-scoped patch: '+scope.path.split('/').at(-1).slice(0,100),prompt,
@@ -1750,6 +1753,50 @@ const STANDING_PRODUCT_RULES=Object.freeze([
   find:"  if(reference.kind==='website'){",
   objective:"Show the verified saved service catalog inside Ask ROVOR. In the existing website if, add &&ordinary.key!=='service-catalog-v1-'+reference.sha.slice(0,32)+reference.sha so only the exact catalog uses the existing byte SHA-256 validation branch. Preserve the ordinary website header check, HTML sanitization, auth and all other behavior."}
 ]);
+function standingRuleCosmetic(rule){
+ const text=(rule?.find||'')+' '+(rule?.objective||'')+' '+(rule?.path||'');
+ return /\.css$/i.test(rule?.path||'')||/\b(?:font-size|line-height|letter-spacing|cosmetic|restyle|min-height:\s*32px)\b/i.test(text);
+}
+function rankedStandingProductRules(){
+ return [...STANDING_PRODUCT_RULES].sort((a,b)=>Number(standingRuleCosmetic(a))-Number(standingRuleCosmetic(b)));
+}
+const DEFINITIVE_SOURCE_FAILURES=new Set(['source_proposal_invalid','source_review_preflight_failed','independent_review_escalated']);
+async function repeatedSameCauseFailure(db,row,now,blobSha=null){
+ try{
+  if(!row?.request_text||!Number.isSafeInteger(now))return false;
+  const prior=await db.prepare(`SELECT a.id,COUNT(*) n,MIN(o.reason) reason,MAX(o.reason) other,MAX(s.blob_sha) blob_sha
+   FROM hud_direct_source_requests a JOIN hud_direct_source_attempt_outcomes o ON o.request_id=a.id
+   LEFT JOIN hud_github_patch_task_sources s ON s.job_id=o.job_id
+   WHERE a.request_text=? AND a.id<>? AND o.observed_at BETWEEN ? AND ?
+    AND o.reason IN ('source_proposal_invalid','source_review_preflight_failed','independent_review_escalated')
+   GROUP BY a.id HAVING COUNT(*)>=2`).bind(row.request_text,row.id||'',now-7*DAY,now).all();
+  return (prior.results||[]).some(x=>x.n>=2&&DEFINITIVE_SOURCE_FAILURES.has(x.reason)&&x.reason===x.other&&(!blobSha||!x.blob_sha||x.blob_sha===blobSha));
+ }catch{return false;}
+}
+const normalizePatch=s=>typeof s==='string'?s.replace(/['"]/g,'"').replace(/\s+/g,''):'';
+function samePatchChange(prior,change){
+ return prior?.path===change.path&&typeof prior.before==='string'&&typeof prior.after==='string'&&
+  normalizePatch(prior.before)===normalizePatch(change.before)&&normalizePatch(prior.after)===normalizePatch(change.after);
+}
+function parseSavedPatch(raw){
+ try{return JSON.parse(String(raw||'').replace(/^```(?:json)?\s*|\s*```$/g,''))?.change||null;}catch{return null;}
+}
+async function duplicateOrSupersededPatch(db,_api,change,jobId,now=Date.now()){
+ if(!change?.path||typeof change.before!=='string'||typeof change.after!=='string')return false;
+ try{
+  const local=(await db.prepare(`SELECT j.output FROM hud_github_patch_jobs p JOIN hud_cloud_workforce_jobs j ON j.id=p.job_id
+   WHERE p.path=? AND p.job_id<>? AND p.authorized_at>=? AND (
+    p.state IN ('queued','running') OR (p.state='opened' AND p.finished_at>=?))
+   ORDER BY p.authorized_at DESC LIMIT 12`).bind(change.path,jobId,now-7*DAY,now-2*DAY).all()).results||[];
+  for(const row of local)if(samePatchChange(parseSavedPatch(row.output),change))return true;
+  const applied=(await db.prepare(`SELECT j.output FROM hud_github_patch_applied_sources a
+   JOIN hud_cloud_workforce_jobs j ON j.id=a.job_id AND j.output_sha256=a.output_sha256
+   JOIN hud_github_patch_task_sources s ON s.job_id=j.id AND s.path=?
+   WHERE a.observed_at>=? ORDER BY a.observed_at DESC LIMIT 8`).bind(change.path,now-7*DAY).all()).results||[];
+  for(const row of applied)if(samePatchChange(parseSavedPatch(row.output),change))return true;
+ }catch{}
+ return false;
+}
 export function standingProductFinding(rule,source){
  if(typeof source!=='string'||source.split(rule.find).length!==2)return null;
  const lines=source.split('\n'),matches=lines.flatMap((line,i)=>line.includes(rule.find)?[i+1]:[]);
@@ -1774,7 +1821,7 @@ export async function maintainRepositoryStandingProduct(env,now=Date.now(),send=
   if(await db.prepare("SELECT id FROM hud_cloud_workforce_jobs WHERE state='uncertain' LIMIT 1").first()){observe('uncertain_work');return null;}
   if(await db.prepare("SELECT id FROM hud_direct_source_requests WHERE state='waiting' AND expires_at>? LIMIT 1").bind(now).first()){observe('earlier_source_request');return null;}
   let snapshot=null,unread=false,remaining=false,busy=false;
-  for(const rule of STANDING_PRODUCT_RULES){
+  for(const rule of rankedStandingProductRules()){
    const session=await digest(rule.id);
    if(await db.prepare('SELECT id FROM hud_direct_source_requests WHERE session_sha256=? LIMIT 1').bind(session).first())continue;
    remaining=true;
@@ -1788,6 +1835,7 @@ export async function maintainRepositoryStandingProduct(env,now=Date.now(),send=
    const line=standingProductFinding(rule,source.content);
    if(line===null)continue;
    const outcome=await queueDirectHudRepair(env,{confirm:'assign_public_hud_source_v1',text:'Fix repository file '+rule.path+':'+line+': '+rule.objective},session,now,send,snapshot);
+   if(outcome.status!==202&&outcome.body?.error==='source_retry_budget_exhausted')continue;
    observe(outcome.status===202?(outcome.body?.job_id?'assignment_queued':outcome.body?.state==='blocked'?'request_blocked':'request_waiting'):'request_not_admitted');
    return outcome;
   }
@@ -1918,6 +1966,7 @@ export async function githubPatchTick(env,now=Date.now(),send=fetch){
   if((multi?p.changes[0].path:p.change.path)!==claim.path||claim.branch!=='rovor/patch-'+(await digest(job.id)).slice(0,24))
    throw Error('patch_proposal_invalid');
   const token=await mintGithubPatchToken(env,now,send),api=client(token,send);
+  if(!multi&&!automatic&&await duplicateOrSupersededPatch(db,api,p.change,job.id,now))throw Error('patch_duplicate_or_superseded');
   if(!pathPolicy(env).includes(claim.path)){const repo=await api('');if(repo.full_name!==REPO||repo.private!==false||repo.visibility!=='public')throw Error('patch_source_scope_mismatch');}
   await check();
   const main=await api('/git/ref/heads/main');
@@ -2014,7 +2063,7 @@ export async function githubPatchTick(env,now=Date.now(),send=fetch){
  }catch(e){
   state=wrote?'uncertain':'failed';
   const allowed=['patch_stopped_or_expired','patch_proposal_invalid','patch_base_stale','patch_blob_mismatch',
-   'patch_anchor_not_unique','patch_file_invalid','reviewed_patch_required','github_operation_denied','github_write_receipt_unconfirmed','patch_source_scope_mismatch'];
+   'patch_anchor_not_unique','patch_file_invalid','reviewed_patch_required','github_operation_denied','github_write_receipt_unconfirmed','patch_source_scope_mismatch','patch_duplicate_or_superseded'];
   error=allowed.includes(e.message)?e.message:'patch_execution_unconfirmed';
  }
  const saved=await db.prepare(`UPDATE hud_github_patch_jobs SET state=?,error_code=?,finished_at=?,commit_sha=?,pr_number=?

@@ -1,7 +1,7 @@
 import {WALTER_REVIEW_PREFIX} from '../integrations/hud-cloud/supervisor-policy.mjs';
 import './test_hud_hosted_requesty.mjs';
 import './test_hud_native_code_tools.mjs';
-import {preferPatchRoute,chooseHostedTaskRoute,verifiedReviewRouteEvidence,hostedProviderDispatches,preferVerifiedReviewYield,preferRecentlyResponsiveRoutes,preferRecentlyRateResponsiveRoutes,preferRecentlyDefinitiveResponsiveRoutes,preferDirectCorrectiveAuthor} from '../integrations/hud-cloud/hosted-workforce.mjs';
+import {preferPatchRoute,chooseHostedTaskRoute,verifiedReviewRouteEvidence,hostedProviderDispatches,preferVerifiedReviewYield,preferRecentlyResponsiveRoutes,preferRecentlyRateResponsiveRoutes,preferRecentlyDefinitiveResponsiveRoutes,preferDirectCorrectiveAuthor,highInvalidReceiptRoutes} from '../integrations/hud-cloud/hosted-workforce.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
@@ -2332,6 +2332,20 @@ test('source routing weighs repeated exact rejected receipts before speed when a
  assert.deepEqual(await preferPatchRoute(f.DB,[fast,unused],NOW),[fast],'do not substitute an unproven model for the only applied model');
  assert.deepEqual(await preferPatchRoute(f.DB,[fast],NOW),[fast]);
  assert.deepEqual(await preferPatchRoute(f.DB,[fast,slow],NOW+86400000),[fast,slow],'expired evidence cannot lock out a route');
+});
+
+test('high invalid-receipt routes are skipped for later jobs when another free route remains',async()=>{
+ const f=setup(),db=f.sqlite,bad={route:'groq/openai/gpt-oss-20b',connection_id:'g1'},good={route:'cloudflare-ai/@cf/qwen/qwen3.8-27b',connection_id:'cf1'};
+ for(let i=0;i<6;i++){
+  const id='job-invalid-'+i,at=NOW-1000-i;
+  db.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,error_code,human_review)
+   VALUES(?,?,'Gus','plan','Plan','Public plan',?,'v2',?,?,?,'failed','invalid_receipt','not_recorded')`).run(id,id,'a'.repeat(40),at-2000,at-1000,at);
+  db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(id,'c'.repeat(64),at+1000,bad.route,'groq','openai/gpt-oss-20b',bad.connection_id,at-500);
+ }
+ const marked=await highInvalidReceiptRoutes(f.DB,NOW);
+ assert.equal(marked.has(bad.route),true);
+ assert.equal(marked.has(good.route),false);
+ assert.equal(await highInvalidReceiptRoutes({prepare(){throw Error('down');}},NOW),null);
 });
 
 test('closed unknown on a distinct discovery job deprioritizes the exact route for new work only',async()=>{
