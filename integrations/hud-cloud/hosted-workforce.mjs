@@ -707,9 +707,10 @@ export async function preferRecentlyRateResponsiveRoutes(db,routes,now){
 }
 // A definitively failed upstream call differs from a model's bad output,
 // a quota refusal, or an uncertain execution. Prefer another already
-// admitted route for one hour after two distinct exact failures in a day.
-// A newer exact positive free receipt restores preference. Do not alter
-// admission, replay the failed request, or exclude the last eligible route.
+// admitted route for one hour after two distinct exact failures, or for
+// the rolling day after three unresolved exact failures. A newer exact
+// positive free receipt restores preference. Do not alter admission,
+// replay the failed request, or exclude the last eligible route.
 export async function preferRecentlyDefinitiveResponsiveRoutes(db,routes,now){
  if(routes.length<2||!n(now))return routes;
  try{
@@ -724,7 +725,7 @@ export async function preferRecentlyDefinitiveResponsiveRoutes(db,routes,now){
      WHERE next.route=c.route AND next.provider=c.provider AND next.connection_id=c.connection_id AND next.actual_model=c.actual_model
       AND u.requested_model=c.route AND u.provider=c.provider AND u.actual_model=c.actual_model AND next.authorized_at BETWEEN j.finished_at AND u.recorded_at
       AND u.recorded_at>j.finished_at AND u.recorded_at<=? AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0 AND length(u.request_id)>0)
-   GROUP BY c.route,c.provider,c.connection_id,c.actual_model HAVING COUNT(DISTINCT j.id)>=2 AND MAX(j.finished_at)>=? LIMIT 100`).bind(now-DAY,now,now,now-3600000).all();
+   GROUP BY c.route,c.provider,c.connection_id,c.actual_model HAVING COUNT(DISTINCT j.id)>=2 AND (COUNT(DISTINCT j.id)>=3 OR MAX(j.finished_at)>=?) LIMIT 100`).bind(now-DAY,now,now,now-3600000).all();
   const healthy=routes.filter(r=>!results.some(x=>x.route===r.route&&x.provider===r.provider&&x.connection_id===r.connection_id&&x.actual_model===r.actual_model));
   return healthy.length?healthy:routes;
  }catch{return routes;}

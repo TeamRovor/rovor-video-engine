@@ -1665,6 +1665,11 @@ async function observeNativeRelease(db,now,result){
 // defect gets its own durable request and the existing independent publisher.
 const RETIRED_PRIVATE_READ_RULES=Object.freeze(['standing-product-files-transient-read-v1','standing-product-find-transient-read-v1']);
 const STANDING_PRODUCT_RULES=Object.freeze([
+ // Actual read-only status now reports "Workforce enabled" even when the
+ // live ledger confirms zero active jobs. The owner rejected that wording.
+ {id:'standing-product-truthful-chat-workforce-state-v1',path:'dashboard/command-center/native-v8-9/chat-private-read-tools.mjs',
+  find:"const header=(data.enabled?'Workforce enabled':'STOP active')+'; '+contact+'. '+jobs;",
+  objective:"Make Ask ROVOR status truthful. Replace only header assignment: STOP active if !data.enabled, Workforce status unknown if !online, Workforce active or unconfirmed if a.running_or_uncertain>0, Workforce queued if a.queued_jobs>0, Workforce idle otherwise. Continue appending exact contact and jobs text."},
  // After exact commercial registry recovery, everyday playback questions
  // still miss the existing read-only intent and may go to inference.
  {id:'standing-product-natural-saved-commercial-playback-v1',path:'dashboard/command-center/native-v8-9/chat-read-intents.mjs',
