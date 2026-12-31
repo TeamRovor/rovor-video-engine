@@ -1919,6 +1919,14 @@
         "github-write",
         "local-exec"
       ]
+    },
+    "ask-rovor-readable-web-report-previews-20261230": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "local-exec"
+      ]
     }
   }
 }
