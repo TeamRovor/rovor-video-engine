@@ -318,6 +318,20 @@ CREATE TABLE IF NOT EXISTS hud_github_native_releases (
  deployment_run_id INTEGER
 );
 
+-- An interrupted single-file app publication can be re-admitted only once
+-- after observing the same open, ready, independently approved PR. Preserve
+-- the original uncertain receipt before the exact-head claim is renewed.
+CREATE TABLE IF NOT EXISTS hud_github_native_release_recoveries (
+ job_id TEXT PRIMARY KEY REFERENCES hud_github_native_releases(job_id),
+ head_sha TEXT NOT NULL CHECK(length(head_sha)=40),
+ pr_number INTEGER NOT NULL,
+ prior_started_at INTEGER NOT NULL,
+ prior_finished_at INTEGER NOT NULL,
+ prior_error_code TEXT NOT NULL,
+ observed_at INTEGER NOT NULL,
+ base_sha TEXT NOT NULL CHECK(length(base_sha)=40)
+);
+
 -- When a newer exact protected VPS deployment includes a superseded merge,
 -- preserve both identities and the verified file blob instead of inventing an
 -- exact original deployment receipt.

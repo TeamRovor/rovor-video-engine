@@ -2247,3 +2247,26 @@ test('source routing favors exact successful fast applied models over unused eli
  assert.deepEqual(await preferPatchRoute(f.DB,[unused,slow],NOW),[slow]);
  assert.deepEqual(await preferPatchRoute(f.DB,[unused],NOW),[unused]);
 });
+
+test('source routing weighs repeated exact rejected receipts before speed when another applied route exists',async()=>{
+ const f=setup(),d=f.sqlite,fast={route:'groq/openai/gpt-oss-120b',connection_id:'fast'},
+  slow={route:'gemini/gemini-helium',connection_id:'slow'},unused={route:'cloudflare-ai/@cf/zai-org/glm-4.7-flash',connection_id:'unused'};
+ const rid='e'.repeat(64),base=NOW-7200000;
+ d.prepare("INSERT INTO hud_direct_source_requests VALUES(?,?,?,'repository_source_v1',?,?,?,'waiting',NULL,NULL)").run(rid,'e'.repeat(64),'Public source',NOW-8640000,NOW-8000000,NOW+86400000);
+ function add(letter,r,ms,outcome,at=base){
+  const id='gc-patch-src-'+letter.repeat(40),auth=at-ms,hash=letter.repeat(64),[provider,...m]=r.route.split('/'),model=m.join('/');
+  d.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,actual_model,output,output_sha256,human_review) VALUES(?,?,'Mike','code_review','Source improvement','Public source',?,'v2',?,?,?,'needs_review',?,?,?,'not_recorded')").run(id,id,'a'.repeat(40),auth-10,auth,at,model,'fixture',hash);
+  d.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(id,letter.repeat(64),at+1,r.route,provider,model,r.connection_id,auth);
+  d.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,?)').run(id,hash,provider,r.route,model,10,20,at,'request-'+letter,0);
+  if(outcome==='applied')d.prepare('INSERT INTO hud_github_patch_applied_sources VALUES(?,?,?,?,?)').run(id,hash,'c'.repeat(40),'d'.repeat(40),at);
+  if(outcome==='invalid')d.prepare('INSERT INTO hud_direct_source_attempt_outcomes VALUES(?,?,?,?,?)').run(id,rid,hash,at+1,'source_proposal_invalid');
+ }
+ add('a',fast,1200,'applied');add('b',slow,70000,'applied');add('c',fast,1000,'invalid');
+ assert.deepEqual(await preferPatchRoute(f.DB,[fast,slow,unused],NOW),[fast],'one rejection is insufficient');
+ add('d',fast,1200,'invalid');add('f',fast,1200,'invalid');
+ add('1',fast,1200,'pending');
+ assert.deepEqual(await preferPatchRoute(f.DB,[fast,slow,unused],NOW),[slow],'avoid repeated rejected work despite fast response');
+ assert.deepEqual(await preferPatchRoute(f.DB,[fast,unused],NOW),[fast],'do not substitute an unproven model for the only applied model');
+ assert.deepEqual(await preferPatchRoute(f.DB,[fast],NOW),[fast]);
+ assert.deepEqual(await preferPatchRoute(f.DB,[fast,slow],NOW+86400000),[fast,slow],'expired evidence cannot lock out a route');
+});
