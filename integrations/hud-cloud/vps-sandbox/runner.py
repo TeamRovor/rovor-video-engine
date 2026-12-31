@@ -36,6 +36,9 @@ MEDIA_MAX = 1572864
 MEDIA_SOURCE = Path(__file__).with_name('media-ffmpeg-job.mjs')
 GRAPHICS_FORMAT='rovor.graphics_motion.v1'
 GRAPHICS_RECIPE='rovor-studio-motion-v1'
+COMMERCIAL_RECIPE='rovor-connected-digital-commercial-v1'
+COMMERCIAL_SOURCE=Path(__file__).with_name('connected-commercial-job.py')
+COMMERCIAL_SOURCE_SHA='3adf2342f30fa94cf4d0676748b42fa979d23de1138a722ed7efa0abc103db6a'
 GRAPHICS_REPLY=2600000
 GRAPHICS_SOURCE=Path(__file__).with_name('studio-motion-job.py')
 GRAPHICS_MARK=Path(__file__).with_name('rovor-mark.png')
@@ -383,9 +386,16 @@ def graphics_image_ready(image):
     try:return GRAPHICS_SOURCE.is_file() and GRAPHICS_MARK.is_file() and digest(GRAPHICS_MARK.read_bytes())==GRAPHICS_MARK_SHA and media_image_ready(image)
     except OSError:return False
 
-def run_graphics(image,job):
+def commercial_source_ready():
+    try:return COMMERCIAL_SOURCE.is_file() and digest(COMMERCIAL_SOURCE.read_bytes())==COMMERCIAL_SOURCE_SHA
+    except OSError:return False
+
+def run_graphics(image,job,recipe=GRAPHICS_RECIPE):
     if not IMAGE.fullmatch(image or '') or not ID.fullmatch(job) or not graphics_image_ready(image):return None,'graphics_unavailable'
-    argv=[DOCKER,'run','--rm','--pull=never','--name','rovor-graphics-'+job,'--network=none','--ipc=none','--read-only','--user=65534:65534','--cap-drop=ALL','--security-opt=no-new-privileges=true','--memory=320m','--memory-swap=320m','--cpus=0.6','--pids-limit=48','--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=12m,mode=1777','--log-driver=none','--env=OPENBLAS_NUM_THREADS=1','--env=OMP_NUM_THREADS=1','--mount','type=bind,source='+str(GRAPHICS_SOURCE)+',target=/job.py,readonly','--mount','type=bind,source='+str(GRAPHICS_MARK)+',target=/mark.png,readonly','--entrypoint=/usr/bin/python3',image,'-I','-B','/job.py']
+    if recipe not in (GRAPHICS_RECIPE,COMMERCIAL_RECIPE):return None,'graphics_unavailable'
+    input_source=COMMERCIAL_SOURCE if recipe==COMMERCIAL_RECIPE else GRAPHICS_SOURCE
+    if not input_source.is_file() or recipe==COMMERCIAL_RECIPE and not commercial_source_ready():return None,'graphics_unavailable'
+    argv=[DOCKER,'run','--rm','--pull=never','--name','rovor-graphics-'+job,'--network=none','--ipc=none','--read-only','--user=65534:65534','--cap-drop=ALL','--security-opt=no-new-privileges=true','--memory=320m','--memory-swap=320m','--cpus=0.6','--pids-limit=48','--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=12m,mode=1777','--log-driver=none','--env=OPENBLAS_NUM_THREADS=1','--env=OMP_NUM_THREADS=1','--mount','type=bind,source='+str(input_source)+',target=/job.py,readonly','--mount','type=bind,source='+str(GRAPHICS_MARK)+',target=/mark.png,readonly','--entrypoint=/usr/bin/python3',image,'-I','-B','/job.py']
     try:
         r=subprocess.run(argv,stdin=subprocess.DEVNULL,capture_output=True,timeout=100,env=docker_env(),check=False)
         if r.returncode or len(r.stdout)>GRAPHICS_REPLY:return None,'graphics_failed'
@@ -484,15 +494,16 @@ class Broker:
         return result
 
     def graphics(self,request):
-        if not self.graphics_image or not isinstance(request,dict) or set(request)!={'format','op','job_id','recipe','brand_sha256'} or request['format']!=GRAPHICS_FORMAT or request['op']!='render' or request['recipe']!=GRAPHICS_RECIPE or request['brand_sha256']!=GRAPHICS_MARK_SHA or not isinstance(request['job_id'],str) or not ID.fullmatch(request['job_id']):return {'format':GRAPHICS_FORMAT,'error':'invalid_graphics_request'}
-        job=request['job_id'];base={'format':GRAPHICS_FORMAT,'job_id':job,'recipe':GRAPHICS_RECIPE,'brand_sha256':GRAPHICS_MARK_SHA,'image':self.graphics_image}
-        fp=digest((GRAPHICS_RECIPE+GRAPHICS_MARK_SHA).encode());old=self.db.execute('SELECT code_sha,kind,result FROM runs WHERE id=?',(job,)).fetchone()
+        if not self.graphics_image or not isinstance(request,dict) or set(request)!={'format','op','job_id','recipe','brand_sha256'} or request['format']!=GRAPHICS_FORMAT or request['op']!='render' or request['recipe'] not in (GRAPHICS_RECIPE,COMMERCIAL_RECIPE) or request['brand_sha256']!=GRAPHICS_MARK_SHA or not isinstance(request['job_id'],str) or not ID.fullmatch(request['job_id']):return {'format':GRAPHICS_FORMAT,'error':'invalid_graphics_request'}
+        if request['recipe']==COMMERCIAL_RECIPE and not commercial_source_ready():return {'format':GRAPHICS_FORMAT,'error':'graphics_unavailable'}
+        job=request['job_id'];recipe=request['recipe'];base={'format':GRAPHICS_FORMAT,'job_id':job,'recipe':recipe,'brand_sha256':GRAPHICS_MARK_SHA,'image':self.graphics_image}
+        fp=digest((recipe+GRAPHICS_MARK_SHA).encode());old=self.db.execute('SELECT code_sha,kind,result FROM runs WHERE id=?',(job,)).fetchone()
         if old:
             if old[:2]!=(fp,'graphics_motion'):return {**base,'state':'failed','error':'nonce_conflict'}
             return json.loads(old[2]) if old[2] else {**base,'state':'uncertain','error':'graphics_unconfirmed'}
         if not self.storage_available():return {**base,'state':'failed','error':'graphics_storage_cap'}
         self.db.execute('INSERT INTO runs(id,code_sha,kind,result) VALUES(?,?,?,NULL)',(job,fp,'graphics_motion'))
-        data,error=self.graphics_execute(self.graphics_image,job)
+        data,error=self.graphics_execute(self.graphics_image,job,recipe) if recipe==COMMERCIAL_RECIPE else self.graphics_execute(self.graphics_image,job)
         result={**base,'state':'failed','error':error or 'graphics_failed'} if error or not data else {**base,'state':'complete',**data}
         self.db.execute('UPDATE runs SET result=? WHERE id=? AND result IS NULL',(json.dumps(result,separators=(',',':')),job))
         return result
@@ -504,7 +515,7 @@ class Broker:
         if isinstance(request,dict) and request.get("format") == REPO_FORMAT:
             return self.repo(request)
         if request == {"format": FORMAT, "op": "hello"}:
-            return {"format":FORMAT,"ready":True,"image":self.image,"csv_stdlib_v1":True,**({"repo_worktree_v1":True} if REPO_SOURCE.is_file() else {}),**({"voice_v1":True} if voice_ready() and voice_headroom() else {}),**({"media_mux_v1":True,"media_image":self.media_image} if self.media_image else {}),**({"graphics_motion_v1":True,"graphics_image":self.graphics_image} if self.graphics_image else {})}
+            return {"format":FORMAT,"ready":True,"image":self.image,"csv_stdlib_v1":True,**({"repo_worktree_v1":True} if REPO_SOURCE.is_file() else {}),**({"voice_v1":True} if voice_ready() and voice_headroom() else {}),**({"media_mux_v1":True,"media_image":self.media_image} if self.media_image else {}),**({"graphics_motion_v1":True,"graphics_image":self.graphics_image,**({"commercial_graphics_v1":True} if commercial_source_ready() else {})} if self.graphics_image else {})}
         if not isinstance(request,dict) or set(request)!={"format","op","job_id","code","code_sha256","artifact_type"} or request["format"]!=FORMAT or request["op"]!="execute":
             return {"format":FORMAT,"error":"invalid_request"}
         job, code, code_sha, kind = (request[k] for k in ("job_id","code","code_sha256","artifact_type"))
