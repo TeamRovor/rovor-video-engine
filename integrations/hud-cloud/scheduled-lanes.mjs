@@ -25,6 +25,10 @@ async function runLane(name,execute){
  try{return await execute();}
  finally{active.delete(name);}
 }
+// Receipt and cron wake the same isolated patch lane; no overlapping writer.
+export async function runGithubPatchLane(patch){
+ return runLane('patch',()=>fail(patch,safeFailure.patch));
+}
 export async function runCloudScheduledLanes({maintain,discover,workforce,record,refreshCatalogs,patch,artwork=null,terminal=null,clock=Date.now}={}){
  if([maintain,discover,workforce,record,refreshCatalogs,patch,clock].some(fn=>typeof fn!=='function'))
   throw Error('scheduled_lanes_not_configured');
@@ -46,7 +50,7 @@ export async function runCloudScheduledLanes({maintain,discover,workforce,record
   // Provider catalogs are optional GET-only telemetry; failure must not
   // suppress inference or GitHub patch work, as in the prior implementation.
   runLane('catalog',()=>fail(refreshCatalogs,null)),
-  runLane('patch',()=>fail(patch,safeFailure.patch)),
+  runGithubPatchLane(patch),
   // Artwork owns its separate quota reservation; a slow visual model must
   // never delay the dispatch or GitHub patch branches.
   typeof artwork==='function'?runLane('artwork',()=>fail(artwork,null)):Promise.resolve(null)

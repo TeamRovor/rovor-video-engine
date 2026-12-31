@@ -11,7 +11,7 @@ const defaultFns=()=>({
  clock:()=>1000
 });
 test('actual Cloudflare cron is wired to the isolated lanes without new scheduling or bypassing STOP',()=>{
- assert.match(worker,/import \{runCloudScheduledLanes\} from '\.\/scheduled-lanes\.mjs'/);
+ assert.match(worker,/import \{runCloudScheduledLanes,runGithubPatchLane\} from '\.\/scheduled-lanes\.mjs'/);
  assert.match(worker,/return runCloudScheduledLanes\(/);
  assert.match(worker,/discover:\(\)=>nativeDiscoveryTick\(env,Date\.now\(\)\)/);
  assert.match(worker,/workforce:startedAt=>workforceTick\(env,startedAt\)/);
@@ -139,4 +139,31 @@ test('a failed VPS operation releases only its own lock',async()=>{
  enableVpsLaneIsolation();
  await assert.rejects(run({...defaultFns(),patch(){throw Error('private')}}),/scheduled_github_patch_failed/);
  assert.equal((await run(defaultFns())).status,'completed');
+});
+
+ test('settled source worker receipts wake the existing patch lane, not unknown or unrelated outcomes',async()=>{
+ const {wakeGithubAfterHostedSourceReceipt}=await import('../integrations/hud-cloud/worker.mjs');
+ const jobs=[];const defer=p=>jobs.push(p);
+ const accepted={status:200,body:{accepted:true}},rejected={status:409,body:{accepted:false}};
+ const source='gc-patch-src-'+'a'.repeat(40),review='wr-'+source;
+ for(const [r,body] of [[rejected,{job_id:review,state:'complete'}],[accepted,{job_id:source,state:'complete'}],[accepted,{job_id:review,state:'uncertain'}],[accepted,{job_id:'other',state:'failed'}]])wakeGithubAfterHostedSourceReceipt({},r,body,defer);
+ assert.equal(jobs.length,0);
+ wakeGithubAfterHostedSourceReceipt({},accepted,{job_id:review,state:'complete'},defer);
+ wakeGithubAfterHostedSourceReceipt({},accepted,{job_id:source,state:'failed'},defer);
+ assert.equal(jobs.length,2);
+ await Promise.all(jobs);
+ assert.match(worker,/wakeGithubAfterHostedSourceReceipt\(env,result,body,defer,fetcher\)/);
+});
+test('receipt and cron share a single VPS patch lease',async()=>{
+ const {enableVpsLaneIsolation,runGithubPatchLane,runCloudScheduledLanes:run}=await import('../integrations/hud-cloud/scheduled-lanes.mjs?source-receipt');
+ enableVpsLaneIsolation();
+ const held=Promise.withResolvers(),entered=Promise.withResolvers();let calls=0;
+ const first=runGithubPatchLane(async()=>{calls++;entered.resolve();await held.promise});
+ await entered.promise;
+ assert.equal(await runGithubPatchLane(async()=>{calls++}),'scheduled_patch_still_running');
+ await assert.rejects(run({...defaultFns(),patch:async()=>{calls++}}),/scheduled_patch_still_running/);
+ assert.equal(calls,1);
+ held.resolve();await first;
+ assert.equal(await runGithubPatchLane(async()=>{calls++}),null);
+ assert.equal(calls,2);
 });
