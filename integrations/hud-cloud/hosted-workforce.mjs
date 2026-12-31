@@ -449,7 +449,7 @@ export async function recentInvalidTextReceiptRoutes(db,now){
 // file restores preference, and the last eligible route is never excluded.
 // No replay, cooldown, hard ban, provider activation or inference here.
 export async function preferStaticNativePythonRoute(db,job,routes,now){
- const eligible=routes.filter(r=>nativePythonRouteAllowed(job,r)).sort((a,b)=>Number(b.route===CF_ROUTE)-Number(a.route===CF_ROUTE));
+ let eligible=routes.filter(r=>nativePythonRouteAllowed(job,r)).sort((a,b)=>Number(b.route===CF_ROUTE)-Number(a.route===CF_ROUTE));
  // That one approved correction has a new strict structured-output path
  // on exact GPT-OSS models. Prefer it only when already admitted and unheld;
  // no re-enablement, new credential, or second inference attempt.
@@ -457,6 +457,7 @@ export async function preferStaticNativePythonRoute(db,job,routes,now){
   const structured=eligible.find(r=>r.provider==='groq'&&r.route==='groq/openai/gpt-oss-120b'&&r.actual_model==='openai/gpt-oss-120b')||eligible.find(r=>r.provider==='groq'&&r.route==='groq/openai/gpt-oss-20b'&&r.actual_model==='openai/gpt-oss-20b');
   if(structured)return structured;
  }
+ eligible=await preferRecentlyRateResponsiveRoutes(db,eligible,now);
  if(eligible.length<2||!Number.isSafeInteger(now))return eligible[0]??null;
  const kind=parseNativePythonPrompt(job.prompt)?.artifact_type;if(!['html','svg'].includes(kind))return eligible[0];
  try{
@@ -652,6 +653,30 @@ export async function preferRecentlyResponsiveRoutes(db,routes,now){
   return healthy.length?healthy:routes;
  }catch{return routes;}
 }
+// Repeated definitive upstream 429s can affect native files and source
+// work as well as text. Respect the existing provider hold, then prefer a
+// different exact eligible route for an hour after the last refusal when
+// at least two distinct jobs were refused in the last day. A newer real
+// free receipt restores that account/model. This is never a quota claim,
+// a permanent exclusion, a replay, or a change to the admission policy.
+export async function preferRecentlyRateResponsiveRoutes(db,routes,now){
+ if(routes.length<2||!n(now))return routes;
+ try{
+  const {results=[]}=await db.prepare(`SELECT r.route,r.provider,r.connection_id,MAX(r.rejected_at) AS last_refusal,COUNT(DISTINCT r.job_id) AS failures
+   FROM hud_hosted_workforce_rejections r
+   WHERE r.rejected_at BETWEEN ? AND ? AND r.cooldown_until>=r.rejected_at
+    AND EXISTS(SELECT 1 FROM hud_hosted_rate_limit_evidence e WHERE e.job_id=r.job_id AND e.rejected_at=r.rejected_at)
+    AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u JOIN hud_hosted_workforce_claims c ON c.job_id=u.job_id
+     JOIN hud_cloud_workforce_jobs j ON j.id=u.job_id AND j.state='needs_review' AND j.output_sha256=u.output_sha256 AND j.finished_at=u.recorded_at AND j.actual_model=u.actual_model
+     WHERE c.route=r.route AND c.provider=r.provider AND c.connection_id=r.connection_id
+      AND c.actual_model=u.actual_model AND u.requested_model=r.route AND u.provider=r.provider
+      AND c.authorized_at BETWEEN r.rejected_at AND u.recorded_at AND u.recorded_at>r.rejected_at AND u.recorded_at<=?
+      AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0 AND length(u.request_id)>0)
+   GROUP BY r.route,r.provider,r.connection_id HAVING COUNT(DISTINCT r.job_id)>=2 AND MAX(r.rejected_at)>=? LIMIT 100`).bind(now-DAY,now,now,now-3600000).all();
+  const healthy=routes.filter(r=>!results.some(x=>x.route===r.route&&x.provider===r.provider&&x.connection_id===r.connection_id));
+  return healthy.length?healthy:routes;
+ }catch{return routes;}
+}
 // An independently rejected, positively metered source proposal is a
 // different signal from a transport outage. Prefer a different eligible
 // provider for its already-authorized correction; do not create retries.
@@ -725,6 +750,7 @@ async function chooseVerifiedJobRoute(db,id,routes,now){
   routes=routes.filter(r=>r.provider!==priorProvider);if(!routes.length)return null;
  }
  routes=await preferRecentlyResponsiveRoutes(db,routes,now);
+ routes=await preferRecentlyRateResponsiveRoutes(db,routes,now);
  routes=await preferRecoveredSourceReviewer(db,job,routes);
  if(job?.kind==='code_review'&&id.startsWith('gc-patch-src-')){
   routes=await preferDirectCorrectiveAuthor(db,id,routes,now);
