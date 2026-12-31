@@ -58,6 +58,11 @@ export function groundedIntent(text,previous=null){
   // Explicit retrieval only. Use the same ready view as Files.
   if(/^(?:(?:show(?: me)?|list|open|find|give me) (?:my |our |the |all )?(?:latest )?(?:finished|ready|completed) (?:work|files|results|deliverables)|what(?:'s| is) ready(?: to (?:open|download|review))?|what (?:can i|can we) download)$/.test(q))
     return {kind:'files',ready:true};
+  // Use the same verified media player for conversational retrieval. Only
+  // singular saved-output references and explicit latest requests qualify;
+  // editing, generation, vague pronouns and hypothetical questions do not.
+  const naturalVideo=/^(?:show(?: me)?|open|watch|play|view|find|see|(?:let me|(?:can|could|may) i|to) (?:see|watch|play|view|open)|where(?:['’]s| is| can i (?:find|watch|see))) (?:the |our |my |your )?(?:(latest|last|newest|most recent) )?(?:(?:saved|finished|completed) )?(?:video|animation|clip|motion clip|video clip)(?: ((?:you|we|rovor) (?:have |just |have just )?(?:made|created|finished|produced|completed|rendered)(?: for (?:me|us))?))?(?:,? please)?$/.exec(q);
+  if(naturalVideo&&(naturalVideo[1]||naturalVideo[2]))return {kind:'files',query:'motion clip',videos:true,latest:true};
   if(/^(?:show(?: me)?|open|watch|play|view|find) (?:my |our |the )?(?:latest|last|newest|most recent) (?:saved |finished )?(?:video|animation|clip|motion clip)$/.test(q))
     return {kind:'files',query:'motion clip',videos:true,latest:true};
   if(/^(?:(?:show(?: me)?|list|open|watch|play|view|find) (?:my |our |the |all )?(?:saved |finished |completed )?(?:videos|video clips|animations)|(?:what|which) (?:saved )?videos (?:have we made|have you made|do we have))$/.test(q))
