@@ -264,7 +264,7 @@ async function buildPacket(db,projectId,revision,now,includeOwnerDocuments,inspe
     !['website_starter_kit','brand_asset_kit','brand_motion_clip','brand_raster_kit','blender_studio_scene'].includes(r.operation))return ret(409,'project_packet_terminal_invalid');
    const b=decode(r.content_b64,r.bytes,r.operation==='blender_studio_scene'?2097152:MAX_TERMINAL);
    if(!b||b.length<22||b[0]!==80||b[1]!==75||b[2]!==3||b[3]!==4||await digest(b)!==r.sha256)return ret(409,'project_packet_terminal_digest_mismatch');
-   if(!await add('terminal/'+r.id+'.zip',b,{kind:'project_terminal_archive',title:r.operation==='blender_studio_scene'?(({orbital:'Blender studio scene & preview',product_pedestal:'Blender product pedestal',editorial_tunnel:'Blender editorial tunnel',product_composite_handoff:'Blender-to-2D compositing handoff',product_motion:'Original Blender product motion clip',product_motion_portrait:'Portrait Blender product motion clip'})[r.profile]??null):null,task_id:r.id,operation:r.operation,archive_sha256:r.sha256,saved_at:r.saved_at}))
+   if(!await add('terminal/'+r.id+'.zip',b,{kind:'project_terminal_archive',title:r.operation==='blender_studio_scene'?(({orbital:'Blender studio scene & preview',character:'Original 3D character and portable GLB',product_pedestal:'Blender product pedestal',editorial_tunnel:'Blender editorial tunnel',product_composite_handoff:'Blender-to-2D compositing handoff',product_motion:'Original Blender product motion clip',product_motion_portrait:'Portrait Blender product motion clip'})[r.profile]??null):null,task_id:r.id,operation:r.operation,archive_sha256:r.sha256,saved_at:r.saved_at}))
     omit('terminal',r.id,'packet_byte_limit');
   }
   // Model tool call is immutable execution evidence, not a deliverable.

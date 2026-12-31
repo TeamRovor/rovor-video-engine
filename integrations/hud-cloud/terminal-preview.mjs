@@ -5,7 +5,7 @@
 import {terminalArchiveFile} from './terminal-archive.mjs';
 const ID=/^[a-f0-9]{32}$/,HASH=/^[a-f0-9]{64}$/,COMMIT=/^[a-f0-9]{40}$/;
 const MAX_ARCHIVE=131072,MAX_EXPANDED=196608,MANIFEST='manifest.json';
-import {validBlenderProfile,profileSql,publicProfile,COMPOSITE_PROFILE,MOTION_PROFILE,PORTRAIT_PROFILE,isMotionProfile} from './blender-profiles.mjs';
+import {validBlenderProfile,profileSql,publicProfile,COMPOSITE_PROFILE,MOTION_PROFILE,PORTRAIT_PROFILE,CHARACTER_PROFILE,isMotionProfile} from './blender-profiles.mjs';
 const BLENDER='blender_studio_scene',BLENDER_ARCHIVE=2097152,BLENDER_EXPANDED=3145728;
 const LOGO_PATH='dashboard/command-center/rovor-mark.svg';
 const LOGO_SHA='b216cfcf97912ee299b0a034e5411085ceffc42038f36da46de76d117f4851ce';
@@ -250,13 +250,13 @@ async function verifyBlenderPreview(outer,{id,commit,sha,profile=null}){
  if(profile!==null&&!validBlenderProfile(profile))invalid();
  const prefix=profile?'rovor-'+profile.replaceAll('_','-'):'rovor-orbital';
  const blendName=profile?prefix+'.blend':prefix+'-studio.blend',pngName=prefix+'-preview.png';
- const allowed={[blendName]:2097152,[pngName]:1048576};
+ const allowed={[blendName]:2097152,[pngName]:1048576,...(profile===CHARACTER_PROFILE?{'rovor-character.glb':1048576}:{})};
  const inner=await readTerminalZip(outer,{...allowed,[MANIFEST]:8192},true);
  const m=json(inner.get(MANIFEST));
  if(!keys(m,['format','blender','source_commit','request_id','inference_used','website_publication','public_repo_build','width','height','files',...(profile?['profile']:[])])||
    m.format!==(profile?'rovor-blender-build-v2':'rovor-blender-build-v1')||profile&&m.profile!==profile||m.blender!=='4.5.14'||m.request_id!==id||m.source_commit!==commit||
    m.inference_used!==false||m.website_publication!==false||m.public_repo_build!==true||m.width!==640||m.height!==640||
-   !Array.isArray(m.files)||m.files.length!==2)invalid();
+   !Array.isArray(m.files)||m.files.length!==Object.keys(allowed).length)invalid();
  const seen=new Set();
  for(const f of m.files){
   if(!keys(f,['name','bytes','sha256'])||!Object.hasOwn(allowed,f.name)||seen.has(f.name)||
@@ -269,7 +269,22 @@ async function verifyBlenderPreview(outer,{id,commit,sha,profile=null}){
  if(v.getUint32(0)!==0x89504e47||v.getUint32(4)!==0x0d0a1a0a||v.getUint32(8)!==13||
     v.getUint32(12)!==0x49484452||v.getUint32(16)!==640||v.getUint32(20)!==640||
     png[24]!==8||![2,6].includes(png[25])||v.getUint32(png.length-12)!==0||v.getUint32(png.length-8)!==0x49454e44)invalid();
- return {operation:BLENDER,inner,archive:outer,archive_sha256:sha,pngName};
+ if(profile===CHARACTER_PROFILE){
+  const glb=inner.get('rovor-character.glb');
+  if(glb.length<24)invalid();
+  const d=new DataView(glb.buffer,glb.byteOffset,glb.byteLength);
+  if(d.getUint32(0,true)!==0x46546c67||d.getUint32(4,true)!==2||d.getUint32(8,true)!==glb.length)invalid();
+  const chunk=d.getUint32(12,true),end=20+chunk;
+  if(d.getUint32(16,true)!==0x4e4f534a||chunk%4||end+8>glb.length||d.getUint32(end+4,true)!==0x004e4942||
+     end+8+d.getUint32(end,true)!==glb.length)invalid();
+  const model=json(glb.subarray(20,end));
+  if(model.asset?.version!=='2.0'||!Array.isArray(model.meshes)||!model.meshes.length||
+    !Array.isArray(model.buffers)||model.buffers.length!==1||Object.hasOwn(model.buffers[0],'uri')||
+    !Number.isSafeInteger(model.buffers[0].byteLength)||model.buffers[0].byteLength<1||
+    model.buffers[0].byteLength>d.getUint32(end,true)||
+    (model.images??[]).some(image=>Object.hasOwn(image,'uri')))invalid();
+ }
+ return {operation:BLENDER,...(profile===CHARACTER_PROFILE?{profile}:{}),inner,archive:outer,archive_sha256:sha,pngName};
 }
 export async function verifyTerminalPreview(outer,identity){
  const {id,operation,commit,sha,profile=null}=identity||{};
@@ -358,7 +373,7 @@ export async function terminalPackageFile(db,id,sha){
   const verified=await verifiedSavedTerminal(db,id,sha);if(!verified)return null;
   const h=headers('application/zip',verified.archive_sha256);
   h.set('X-ROVOR-Outer-Artifact-SHA256',sha);
-  h.set('Content-Disposition','attachment; filename="rovor-'+(verified.profile===PORTRAIT_PROFILE?'product-motion-portrait':verified.profile===MOTION_PROFILE?'product-motion':verified.profile===COMPOSITE_PROFILE?'product-compositing-handoff':verified.operation)+'.zip"');
+  h.set('Content-Disposition','attachment; filename="rovor-'+(verified.profile===CHARACTER_PROFILE?'character':verified.profile===PORTRAIT_PROFILE?'product-motion-portrait':verified.profile===MOTION_PROFILE?'product-motion':verified.profile===COMPOSITE_PROFILE?'product-compositing-handoff':verified.operation)+'.zip"');
   return new Response(verified.archive,{headers:h});
  }catch{return null;}
 }

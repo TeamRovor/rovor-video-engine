@@ -50,12 +50,14 @@ function fixture(operation,outer,{id=ID,commit=REV,sha=hash(outer),profile=null}
  CREATE TABLE hud_blender_composite_profiles(id TEXT);
  CREATE TABLE hud_blender_motion_profiles(id TEXT);
  CREATE TABLE hud_blender_portrait_profiles(id TEXT);
+ CREATE TABLE hud_blender_character_profiles(id TEXT);
  CREATE TABLE hud_public_terminal_archives_v4(task_id TEXT,artifact_id INTEGER,sha256 TEXT,bytes INTEGER,state TEXT,content_b64 TEXT);`);
  sqlite.prepare("INSERT INTO hud_public_terminal_tasks_v4 VALUES(?,?,?,'complete',123,?)").run(id,operation,commit,'sha256:'+sha);
  sqlite.prepare("INSERT INTO hud_public_terminal_archives_v4 VALUES(?,123,?,?,'saved',?)").run(id,sha,outer.length,outer.toString('base64'));
  if(profile==='product_composite_handoff')sqlite.prepare('INSERT INTO hud_blender_composite_profiles VALUES(?)').run(id);
  else if(profile==='product_motion')sqlite.prepare('INSERT INTO hud_blender_motion_profiles VALUES(?)').run(id);
  else if(profile==='product_motion_portrait')sqlite.prepare('INSERT INTO hud_blender_portrait_profiles VALUES(?)').run(id);
+ else if(profile==='character')sqlite.prepare('INSERT INTO hud_blender_character_profiles VALUES(?)').run(id);
  else if(profile)sqlite.prepare('INSERT INTO hud_blender_scene_profiles VALUES(?,?)').run(id,profile);
  const db={prepare(sql){const stmt=sqlite.prepare(sql);return{bind(...args){return{async first(){return stmt.get(...args)||null;}};}};}};
  return {db,sha,sqlite,id};
@@ -203,6 +205,23 @@ test('Blender flat archive requires exact dispatch identity and file digests and
    await assert.rejects(verifyTerminalPreview(outer2,{id:ID,operation:'blender_studio_scene',commit:REV,sha:testPreset.sha,profile:'editorial_tunnel'}));
    await assert.rejects(verifyTerminalPreview(outer,{id:ID,operation:'blender_studio_scene',commit:REV,sha:s.sha,profile:preset}));
   }finally{testPreset.sqlite.close();}
+  const glbModel=Buffer.from(JSON.stringify({asset:{version:'2.0'},meshes:[{primitives:[]}],buffers:[{byteLength:4}]}));
+  const padded=Buffer.concat([glbModel,Buffer.alloc((4-glbModel.length%4)%4,32)]);
+  const glb=Buffer.alloc(20+padded.length+12);glb.write('glTF');glb.writeUInt32LE(2,4);
+  glb.writeUInt32LE(glb.length,8);glb.writeUInt32LE(padded.length,12);glb.write('JSON',16);padded.copy(glb,20);
+  const bin=20+padded.length;glb.writeUInt32LE(4,bin);glb.writeUInt32LE(0x004e4942,bin+4);
+  const modelFiles=[['rovor-character.blend',blend],['rovor-character-preview.png',png],['rovor-character.glb',glb]];
+  const packCharacter=rows=>zip([...rows,['manifest.json',JSON.stringify({...manifest,format:'rovor-blender-build-v2',profile:'character',files:rows.map(([name,b])=>({name,bytes:b.length,sha256:hash(b)}))})]]);
+  const modelArchive=packCharacter(modelFiles),c=fixture('blender_studio_scene',modelArchive,{profile:'character'});
+  try{
+   const preview=await terminalPreviewFile(c.db,ID,c.sha);assert.equal(preview.headers.get('Content-Type'),'image/png');
+   assert.deepEqual(Buffer.from(await preview.arrayBuffer()),png);
+   const pkg=await terminalPackageFile(c.db,ID,c.sha);assert.match(pkg.headers.get('Content-Disposition'),/rovor-character.zip/);
+   assert.deepEqual(Buffer.from(await pkg.arrayBuffer()),modelArchive);
+   const invalidModel=Buffer.from(glb);invalidModel.writeUInt32LE(99,4);
+   const damaged=packCharacter([modelFiles[0],modelFiles[1],['rovor-character.glb',invalidModel]]);
+   await assert.rejects(verifyTerminalPreview(damaged,{id:ID,operation:'blender_studio_scene',commit:REV,sha:hash(damaged),profile:'character'}));
+  }finally{c.sqlite.close();}
   await assert.rejects(readTerminalZip(outer,{'manifest.json':8192,'rovor-orbital-preview.png':2097152,'rovor-orbital-studio.blend':2097152}));
   const bad=zip([...files,['manifest.json',JSON.stringify({...manifest,files:[{...manifest.files[0],sha256:'0'.repeat(64)},manifest.files[1]]})]]);
   await assert.rejects(verifyTerminalPreview(bad,{id:ID,operation:'blender_studio_scene',commit:REV,sha:hash(bad)}));

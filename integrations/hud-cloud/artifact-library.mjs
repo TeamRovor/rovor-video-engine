@@ -71,11 +71,12 @@ export async function listArtifacts(db,params,now=Date.now()){
    FROM hud_native_python_requests n JOIN hud_native_python_effective_attempts a ON a.id=n.id JOIN hud_cloud_workforce_jobs j ON j.id=n.job_id
    WHERE ${nativeVisibleSql}
    UNION ALL
-   SELECT t.id,CASE WHEN pp.id IS NOT NULL THEN 'Portrait Blender product motion clip' WHEN mp.id IS NOT NULL THEN 'Original Blender product motion clip' WHEN cp.id IS NOT NULL THEN 'Blender-to-2D compositing handoff' ELSE CASE s.profile WHEN 'product_pedestal' THEN 'Editable Blender product pedestal'
+   SELECT t.id,CASE WHEN ch.id IS NOT NULL THEN 'Original 3D character · Blender and GLB' WHEN pp.id IS NOT NULL THEN 'Portrait Blender product motion clip' WHEN mp.id IS NOT NULL THEN 'Original Blender product motion clip' WHEN cp.id IS NOT NULL THEN 'Blender-to-2D compositing handoff' ELSE CASE s.profile WHEN 'product_pedestal' THEN 'Editable Blender product pedestal'
      WHEN 'editorial_tunnel' THEN 'Editable Blender editorial tunnel' ELSE 'Editable Blender orbital studio' END END,
      COALESCE(n.employee,'Creative Production'),a.saved_at,a.sha256,'not_recorded',a.bytes,'blender_archive',NULL
    FROM hud_public_terminal_tasks_v4 t JOIN hud_public_terminal_archives_v4 a ON a.task_id=t.id
    LEFT JOIN hud_blender_scene_profiles s ON s.id=t.id
+   LEFT JOIN hud_blender_character_profiles ch ON ch.id=t.id
    LEFT JOIN hud_blender_composite_profiles cp ON cp.id=t.id
    LEFT JOIN hud_blender_motion_profiles mp ON mp.id=t.id
    LEFT JOIN hud_blender_portrait_profiles pp ON pp.id=t.id

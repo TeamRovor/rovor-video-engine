@@ -1871,3 +1871,33 @@ CREATE TABLE IF NOT EXISTS hud_project_graphics_revisions(
 );
 CREATE TRIGGER IF NOT EXISTS hud_graphics_revision_immutable BEFORE UPDATE ON hud_project_graphics_revisions BEGIN SELECT RAISE(ABORT,'graphics_revision_immutable'); END;
 CREATE TRIGGER IF NOT EXISTS hud_graphics_revision_retain BEFORE DELETE ON hud_project_graphics_revisions BEGIN SELECT RAISE(ABORT,'graphics_revision_immutable'); END;
+
+-- Original 3D character profile is separate to preserve the existing historic
+-- scene profile CHECK constraints in live databases. No new paid execution lane.
+CREATE TABLE IF NOT EXISTS hud_blender_character_profiles (
+ id TEXT PRIMARY KEY CHECK(length(id)=32 AND id NOT GLOB '*[^a-f0-9]*')
+);
+CREATE TRIGGER IF NOT EXISTS hud_blender_character_profile_scope BEFORE INSERT ON hud_blender_character_profiles
+ WHEN EXISTS(SELECT 1 FROM hud_blender_scene_profiles WHERE id=NEW.id)
+ OR EXISTS(SELECT 1 FROM hud_blender_composite_profiles WHERE id=NEW.id)
+ OR EXISTS(SELECT 1 FROM hud_blender_motion_profiles WHERE id=NEW.id)
+ OR EXISTS(SELECT 1 FROM hud_blender_portrait_profiles WHERE id=NEW.id)
+ OR (NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v4 WHERE id=NEW.id AND operation='blender_studio_scene' AND state='dispatching')
+ AND NOT EXISTS(SELECT 1 FROM hud_native_terminal_requests_v2 n JOIN hud_cloud_workforce_jobs j ON j.id=n.job_id WHERE n.id=NEW.id AND n.operation='blender_studio_scene' AND j.state='queued'))
+ BEGIN SELECT RAISE(ABORT,'blender_character_profile_scope'); END;
+CREATE TRIGGER IF NOT EXISTS hud_blender_character_profile_immutable BEFORE UPDATE ON hud_blender_character_profiles
+ BEGIN SELECT RAISE(ABORT,'blender_character_profile_immutable'); END;
+CREATE TRIGGER IF NOT EXISTS hud_blender_character_profile_retain BEFORE DELETE ON hud_blender_character_profiles
+ BEGIN SELECT RAISE(ABORT,'blender_character_profile_immutable'); END;
+CREATE TRIGGER IF NOT EXISTS hud_blender_scene_character_exclusive BEFORE INSERT ON hud_blender_scene_profiles
+ WHEN EXISTS(SELECT 1 FROM hud_blender_character_profiles WHERE id=NEW.id)
+ BEGIN SELECT RAISE(ABORT,'blender_character_profile_scope'); END;
+CREATE TRIGGER IF NOT EXISTS hud_blender_composite_character_exclusive BEFORE INSERT ON hud_blender_composite_profiles
+ WHEN EXISTS(SELECT 1 FROM hud_blender_character_profiles WHERE id=NEW.id)
+ BEGIN SELECT RAISE(ABORT,'blender_character_profile_scope'); END;
+CREATE TRIGGER IF NOT EXISTS hud_blender_motion_character_exclusive BEFORE INSERT ON hud_blender_motion_profiles
+ WHEN EXISTS(SELECT 1 FROM hud_blender_character_profiles WHERE id=NEW.id)
+ BEGIN SELECT RAISE(ABORT,'blender_character_profile_scope'); END;
+CREATE TRIGGER IF NOT EXISTS hud_blender_portrait_character_exclusive BEFORE INSERT ON hud_blender_portrait_profiles
+ WHEN EXISTS(SELECT 1 FROM hud_blender_character_profiles WHERE id=NEW.id)
+ BEGIN SELECT RAISE(ABORT,'blender_character_profile_scope'); END;
