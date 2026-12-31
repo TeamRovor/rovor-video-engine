@@ -6,7 +6,7 @@ import {recordRepoCatchup} from './repo-catchup.mjs';
 import {submitDiscovery,discoveryStatus,DAILY_AUTOMATED_LIMIT,HOSTED_PENDING_DISCOVERY_LIMIT} from './discovery-inbox.mjs';
 import {bootstrapMode} from './hosted-bootstrap.mjs';
 import {freshDiscovery,refillDiscovery,HOSTED_BACKGROUND_DAILY,HOSTED_PROVIDER_LIMITED} from './approved-workforce.mjs';
-const HOUR=3600000,IDLE_SCAN=15*60000,DAY=86400000;
+const HOUR=3600000,IDLE_SCAN=5*60000,DAY=86400000;
 // A connected, genuinely empty hosted queue should not wait an hour to find
 // a new approved task. Polling is read-only; discovery and attempt caps remain.
 async function idleHostedSeries(db,now){
@@ -79,13 +79,18 @@ export async function nativeDiscoveryTick(env,now=Date.now(),send=fetch){
     if(await stopped(db,Math.max(now,Date.now()))){state='stopped';break;}
     const result=await submitDiscovery(db,pick,now,undefined,hostedPending);
     if(result.status===409)continue;
-    if(result.status===429){state=full;break;}
+    // The atomic inbox capacity is authoritative even if another writer
+    // admitted work while GitHub evidence was being read.
+    if(result.status===429){if(key===null)state=full;break;}
     if(result.status!==202){state='discovery_store_unavailable';break;}
-    key=pick.key;state='owner_review_draft_queued';
-    // Use the same production D1 queue and existing claim gate. A fresh
-    // discovery never sits waiting merely for another client or device poll.
-    assignmentQueued=await promoteHostedDiscovery(db,Math.max(now,Date.now()));
-    break;
+    if(key===null){
+     key=pick.key;state='owner_review_draft_queued';
+     // Promote exactly one real assignment through the existing claim gate.
+     // Keep admitting distinct verified evidence to buffer subsequent jobs.
+     assignmentQueued=await promoteHostedDiscovery(db,Math.max(now,Date.now()));
+    }
+    // Legacy writers retain the original one-per-scan daily budget.
+    if(!hostedPending)break;
    }
   }
  }catch(e){

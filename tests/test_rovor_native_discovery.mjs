@@ -221,6 +221,36 @@ test('idle hosted discovery makes a real queued job without a manual action or m
  assert.equal((await nativeDiscoveryTick(env,NOW+1000,upstream(calls))).state,'interval_not_due');
  assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,1);
 });
+test('one hosted discovery scan buffers six real objectives and promotes exactly one assignment',async()=>{
+ const {env,sqlite}=setup();arm(sqlite);enableHostedIdle(sqlite);
+ const calls=[],base=upstream(calls);
+ const issues=Array.from({length:8},(_,i)=>({number:940+i,state:'open',title:'P0: verified repair '+i,updated_at:new Date(NOW).toISOString(),assignees:[]}));
+ const send=async(url,init)=>url.includes('/issues?')?Response.json(issues):url.includes('/actions/runs?')?Response.json({workflow_runs:[]}):base(url,init);
+ const result=await nativeDiscoveryTick(env,NOW,send);
+ assert.equal(result.state,'owner_review_draft_queued');
+ assert.equal(result.assignment_queued,true);
+ assert.equal(result.discovery_key,'issue-940');
+ assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_auto_discovery_inbox').get().n,6);
+ assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE state='queued'").get().n,1);
+ assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM hud_auto_discovery_inbox d WHERE NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j WHERE j.task_id='cloud-discovery-'||d.discovery_key)").get().n,5);
+ assert.equal((await nativeDiscoveryTick(env,NOW+1000,send)).state,'interval_not_due');
+ assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_auto_discovery_inbox').get().n,6);
+ sqlite.exec("UPDATE hud_cloud_workforce_jobs SET state='failed' WHERE state='queued'");
+ sqlite.prepare('UPDATE hud_hosted_worker_contact SET observed_at=? WHERE id=1').run(NOW+2000);
+ const next=await nativeDiscoveryTick(env,NOW+2000,async()=>{throw Error('buffered objective must not depend on GitHub');});
+ assert.equal(next.state,'hosted_assignment_queued');
+ assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE state='queued'").get().n,1);
+});
+test('legacy discovery still admits only one candidate per scan',async()=>{
+ const {env,sqlite}=setup();arm(sqlite);
+ const base=upstream([]);
+ const issues=Array.from({length:8},(_,i)=>({number:950+i,state:'open',title:'P0: verified repair '+i,updated_at:new Date(NOW).toISOString(),assignees:[]}));
+ const send=async(url,init)=>url.includes('/issues?')?Response.json(issues):url.includes('/actions/runs?')?Response.json({workflow_runs:[]}):base(url,init);
+ const result=await nativeDiscoveryTick(env,NOW,send);
+ assert.equal(result.state,'owner_review_draft_queued');
+ assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_auto_discovery_inbox').get().n,1);
+ assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,0);
+});
 test('existing fresh discovery refills idle hosted queue before the next GitHub scan and respects STOP',async()=>{
  const {env,sqlite}=setup();arm(sqlite);enableHostedIdle(sqlite);
  sqlite.prepare("INSERT INTO hud_native_discovery_clock(id,started_at,finished_at,result_state) VALUES(1,?,?,'no_new_evidence_backed_work')").run(NOW,NOW);
@@ -237,10 +267,10 @@ test('existing fresh discovery refills idle hosted queue before the next GitHub 
 test('only a connected idle queue with unused budget scans before the normal hour',async()=>{
  const {env,sqlite}=setup();arm(sqlite);enableHostedIdle(sqlite);
  sqlite.prepare("INSERT INTO hud_native_discovery_clock(id,started_at,finished_at,result_state) VALUES(1,?,?,'no_new_evidence_backed_work')").run(NOW,NOW);
- const calls=[];assert.equal((await nativeDiscoveryTick(env,NOW+14*60000,upstream(calls))).state,'interval_not_due');
- sqlite.prepare('UPDATE hud_hosted_worker_contact SET observed_at=? WHERE id=1').run(NOW+15*60000);
- const send=async(url,init)=>url.includes('/issues?')?Response.json([{number:939,state:'open',title:'P0: actual workforce repair',updated_at:new Date(NOW+15*60000).toISOString(),assignees:[]}]) : url.includes('/actions/runs?')?Response.json({workflow_runs:[]}):upstream(calls)(url,init);
- const result=await nativeDiscoveryTick(env,NOW+15*60000,send);
+ const calls=[];assert.equal((await nativeDiscoveryTick(env,NOW+4*60000,upstream(calls))).state,'interval_not_due');
+ sqlite.prepare('UPDATE hud_hosted_worker_contact SET observed_at=? WHERE id=1').run(NOW+5*60000);
+ const send=async(url,init)=>url.includes('/issues?')?Response.json([{number:939,state:'open',title:'P0: actual workforce repair',updated_at:new Date(NOW+5*60000).toISOString(),assignees:[]}]) : url.includes('/actions/runs?')?Response.json({workflow_runs:[]}):upstream(calls)(url,init);
+ const result=await nativeDiscoveryTick(env,NOW+5*60000,send);
  assert.equal(result.assignment_queued,true);assert.equal(sqlite.prepare("SELECT task_id FROM hud_cloud_workforce_jobs WHERE state='queued'").get().task_id,'cloud-discovery-issue-939');
 });
 test('idle replenishment cannot jump ahead of a saved explicit request',async()=>{
