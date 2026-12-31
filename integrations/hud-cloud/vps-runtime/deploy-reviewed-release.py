@@ -21,6 +21,9 @@ KEEP_RELEASES=4
 KEEP_BACKUPS=3
 KEEP_ROLLBACKS=3
 MIN_DEPLOY_INTERVAL=900
+# Briefly prefer a newer main while its independent checks finish instead
+# of restarting twice and making employee releases wait another interval.
+COALESCE_GRACE=120
 LAST_ACTIVATION='last-hud-activation'
 class Wait(Exception): pass
 class Fail(Exception): pass
@@ -291,12 +294,28 @@ def live_sha():
     if not marker.is_file(): return None
     live=marker.read_text().strip()
     return live if SHA.fullmatch(live) else None
-def interval_blocked():
+def activation_age():
     stamp=ROOT/LAST_ACTIVATION
-    if not stamp.is_file(): return False
+    if not stamp.is_file(): return None
     try: last=int(stamp.read_text().strip())
-    except ValueError: return False
-    return time.time()-last<MIN_DEPLOY_INTERVAL
+    except ValueError: return None
+    return time.time()-last
+def interval_blocked():
+    age=activation_age()
+    return age is not None and age<MIN_DEPLOY_INTERVAL
+def in_coalesce_grace():
+    age=activation_age()
+    return age is not None and MIN_DEPLOY_INTERVAL<=age<MIN_DEPLOY_INTERVAL+COALESCE_GRACE
+def verified_tip_pending(sha,tip):
+    if not SHA.fullmatch(tip or '') or tip==sha:return False
+    path=SPOOL/'pending'/(tip+'.json')
+    if not path.is_file():return False
+    try:
+        candidate,rid=request(path)
+        if candidate!=tip or not ancestor(sha,candidate):return False
+        verify(candidate,rid)
+        return True
+    except (Wait,Fail,OSError,ValueError):return False
 def refresh_installed_deployer():
     live=live_sha()
     if live: install_deployer(ROOT/'hud-releases'/live)
@@ -331,6 +350,16 @@ def main():
                 status(sha,rid,'waiting_idle','deploy_interval'); waiting=True
         if waiting:return
         pending=[path for path in pending if path.is_file()]
+    if not pending:return
+    # An old workflow retry may have a newer filesystem timestamp than a
+    # newer exact main candidate. Prefer the current main request, then
+    # preserve existing ordering. Every candidate still needs verification.
+    tip=None
+    if live:
+        try:tip=head()
+        except (Wait,Fail):pass
+    if tip:pending.sort(key=lambda path:path.name!=tip+'.json')
+    healthy_grace=bool(live and in_coalesce_grace() and health(live))
     for path in pending:
         try: sha,rid=request(path)
         except Exception: continue
@@ -339,7 +368,18 @@ def main():
             if live_sha()==sha:
                 if not health(sha): raise Fail('current_release_unhealthy')
             else:
+                if healthy_grace and tip and sha!=tip:
+                    raise Wait('coalescing_newer_main')
                 status(sha,rid,'staging');release=prepare(sha,rid)
+                # Staging can outlast another main workflow. Recheck a newly
+                # queued, independently verified descendant before restarting.
+                try:latest=head() if live else sha
+                except (Wait,Fail):raise Wait('github_head_unavailable')
+                if verified_tip_pending(sha,latest):
+                    status(sha,rid,'waiting_idle','newer_verified_release_pending')
+                    return
+                if live and healthy_grace and in_coalesce_grace() and sha!=latest:
+                    raise Wait('coalescing_newer_main')
                 activate(release,sha,rid)
             status(sha,rid,'complete');path.unlink();return
         except Wait as e:
