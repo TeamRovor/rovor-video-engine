@@ -640,6 +640,9 @@ async function main(){
       await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("overview");return true');
       await evaluate('const b=[...document.querySelectorAll(".rw-quick")].find(x=>x.querySelector("strong")?.textContent==="View results");b.click();return true');
       assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),"files");
+      assert(await evaluate('const app=document.querySelector(".rw-saved-apps");return app?.getClientRects().length>0&&app.querySelector("h2")?.textContent==="Saved apps"'),'saved apps are visible within the default private Library');
+      await evaluate('[...document.querySelectorAll("[data-view-section=files] .desk-switch button")].find(b=>b.textContent==="Videos").click();return true');
+      assert(await evaluate('return document.querySelector(".rw-saved-apps").getClientRects().length===0'),'saved apps do not clutter Videos');
       await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("overview");return true');
       ownerSessionValid=false;const accessReads=ownerSessionReads;
       await evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');

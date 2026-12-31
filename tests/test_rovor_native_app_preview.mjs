@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {nativeAppIntent,appStateReducer,createNativeAppPreview,nativeAppReceiptFromDocument,isNativeAppDocument,standaloneNativeAppHtml,runPublicAppPreview,mountNativeAppPreview} from '../dashboard/command-center/native-v8-9/native-app-preview.mjs';
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync} from 'node:fs';
+import {saveNativeAppDescriptor,readNativeAppIndex,nativeAppDescriptorFile} from '../integrations/hud-cloud/native-app-preview.mjs';
+import {nativeAppIntent,appStateReducer,createNativeAppPreview,nativeAppReceiptFromDocument,isNativeAppDocument,standaloneNativeAppHtml,runPublicAppPreview,mountNativeAppPreview,nativeAppReceiptFromIndex,mountNativeAppLibrary} from '../dashboard/command-center/native-v8-9/native-app-preview.mjs';
 const id='3ea84269-cce5-4192-8a27-e3801b30dfea';
 test('explicit application intent builds only a known functioning preview',()=>{
  assert.deepEqual(nativeAppIntent('Build an app'),{kind:'tasks'});
@@ -35,27 +38,72 @@ test('inventory and quote apps maintain real quantities and arithmetic inputs',(
  assert.equal(q.rows[0].quantity*q.rows[0].rate,130);assert.equal(q.tax,6);
  const invalid=appStateReducer('quote',q,{type:'add',label:'Invalid',quantity:1,rate:-10});assert.equal(invalid.rows.length,1);
 });
-test('private cloud descriptor save uses the already authorized owner-documents API and is verified',async()=>{
- const requests=[];
- const result=await createNativeAppPreview({kind:'tasks'},id,async(path,opts)=>{
-  requests.push([path,opts]);const b=JSON.parse(opts.body);
-  return Response.json({source:'private_d1_owner_documents',item:{id:b.id,name:b.name,sha256:b.sha256,bytes:atob(b.content_b64).length,href:'/api/hud/owner/document/'+b.id+'/'+b.sha256}},{status:201});
- });
- assert.equal(requests.length,1);assert.equal(requests[0][0],'/api/hud/owner/documents');
+function appDatabase(){
+ const sql=new DatabaseSync(':memory:');
+ sql.exec(readFileSync(new URL('../integrations/hud-cloud/schema.sql',import.meta.url),'utf8'));
+ sql.exec('UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1');
+ const db={prepare(query){const stmt=sql.prepare(query);let args=[];const api={bind(...v){args=v;return api;},async first(){return stmt.get(...args)||null;},async all(){return {results:stmt.all(...args)};},async run(){return {meta:{changes:Number(stmt.run(...args).changes)}};}};return api;}};
+ return {sql,db};
+}
+function fakeFetch(db,requests=[],drop=false){
+ return async(path,opts)=>{
+  requests.push([path,opts]);
+  if(opts.method==='POST'){
+   const result=await saveNativeAppDescriptor(db,JSON.parse(opts.body),1798709000000);
+   if(drop)throw Error('transport');
+   return Response.json(result.body,{status:result.status});
+  }
+  if(path==='/api/hud/tools/app-preview'){const result=await readNativeAppIndex(db);return Response.json(result.body,{status:result.status});}
+  const m=/^\/api\/hud\/tools\/app-preview\/([a-f0-9-]{36})\/([a-f0-9]{64})$/.exec(path);
+  return m&&await nativeAppDescriptorFile(db,m[1],m[2])||new Response('missing',{status:404});
+ };
+}
+test('private cloud app save routes only id and enum to dedicated ledger; receipt reopens exact descriptor',async()=>{
+ const {sql,db}=appDatabase(),requests=[],result=await createNativeAppPreview({kind:'tasks'},id,fakeFetch(db,requests));
+ assert.equal(requests.length,1);assert.equal(requests[0][0],'/api/hud/tools/app-preview');
  assert.equal(requests[0][1].method,'POST');assert.equal(requests[0][1].credentials,'same-origin');
+ assert.deepEqual(JSON.parse(requests[0][1].body),{id,kind:'tasks'});
  assert.equal(result.receipt.saved,true);assert.match(result.message,/saved in Files/);
  assert.equal(isNativeAppDocument(result.receipt),true);
- assert.deepEqual(nativeAppReceiptFromDocument(result.receipt),result.receipt);
+ const index=await readNativeAppIndex(db);assert.equal(index.status,200);assert.equal(index.body.items.length,1);
+ assert.deepEqual(nativeAppReceiptFromIndex(index.body.items[0]),result.receipt);
+ assert.equal(nativeAppReceiptFromDocument(result.receipt).storage,'owner');
+ const response=await nativeAppDescriptorFile(db,id,result.receipt.sha256);assert.equal(response.status,200);
+ assert.deepEqual(JSON.parse(await response.text()),{format:'rovor.app.preview.v1',kind:'tasks',title:'ROVOR Project Tracker'});
+ assert.equal(await nativeAppDescriptorFile(db,id,'0'.repeat(64)),null);
+ assert.equal(sql.prepare('SELECT count(*) AS n FROM hud_owner_documents').get().n,0);
 });
-test('lost response is reconciled by the exact document identity without retrying POST',async()=>{
- const seen=[];let body;
- const result=await createNativeAppPreview({kind:'lead'},id).catch(e=>e.message);
- assert.equal(result,'app_request_invalid');
- const saved=await createNativeAppPreview({kind:'leads'},id,async(path,opts)=>{
-  seen.push([path,opts.method]);if(opts.method==='POST'){body=JSON.parse(opts.body);throw Error('transport');}
-  return new Response(Uint8Array.from(atob(body.content_b64),v=>v.charCodeAt(0)),{headers:{'Content-Type':'text/plain','X-ROVOR-Output-SHA256':body.sha256}});
- });
- assert.equal(saved.receipt.saved,true);assert.equal(seen.filter(r=>r[1]==='POST').length,1);assert.equal(seen.length,2);
+test('lost response is reconciled by exact app identity without retrying POST',async()=>{
+ const {sql,db}=appDatabase(),seen=[];
+ const result=await createNativeAppPreview({kind:'lead'},id).catch(e=>e.message);assert.equal(result,'app_request_invalid');
+ const saved=await createNativeAppPreview({kind:'leads'},id,fakeFetch(db,seen,true));
+ assert.equal(saved.receipt.saved,true);assert.equal(seen.filter(r=>r[1].method==='POST').length,1);assert.equal(seen.length,2);
+ assert.equal(sql.prepare('SELECT count(*) AS n FROM hud_native_app_previews').get().n,1);
+});
+test('app descriptors enforce STOP, prevent arbitrary user content and preserve original identity',async()=>{
+ const {sql,db}=appDatabase(),now=1798709000000;
+ assert.equal((await saveNativeAppDescriptor(db,{id,kind:'tasks',entries:['private']},now)).status,400);
+ assert.equal((await saveNativeAppDescriptor(db,{id,kind:'script'},now)).status,400);
+ sql.exec('UPDATE hud_cloud_workforce_control SET enabled=0 WHERE id=1');
+ assert.equal((await saveNativeAppDescriptor(db,{id,kind:'tasks'},now)).body.error,'app_preview_stopped');
+ sql.exec('UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1');
+ assert.equal((await saveNativeAppDescriptor(db,{id,kind:'tasks'},now)).status,201);
+ sql.exec('UPDATE hud_cloud_workforce_control SET enabled=0 WHERE id=1');
+ assert.equal((await saveNativeAppDescriptor(db,{id,kind:'tasks'},now)).body.duplicate,true);
+ assert.equal((await saveNativeAppDescriptor(db,{id,kind:'inventory'},now)).status,409);
+ assert.equal((await readNativeAppIndex(db)).body.items.length,1);
+ assert.throws(()=>sql.prepare('UPDATE hud_native_app_previews SET kind=? WHERE id=?').run('quote',id));
+ assert.equal(sql.prepare('SELECT count(*) AS n FROM hud_owner_documents').get().n,0);
+});
+test('fixed app descriptor capacity does not add owner documents',async()=>{
+ const {sql,db}=appDatabase(),now=1798709000000;
+ for(let i=0;i<100;i++){
+  const uuid='3ea84269-cce5-4192-8a27-'+i.toString(16).padStart(12,'0');
+  assert.equal((await saveNativeAppDescriptor(db,{id:uuid,kind:'tasks'},now+i)).status,201);
+ }
+ assert.equal((await saveNativeAppDescriptor(db,{id,kind:'tasks'},now)).body.error,'app_preview_capacity');
+ assert.equal((await readNativeAppIndex(db)).body.items.length,100);
+ assert.equal(sql.prepare('SELECT count(*) AS n FROM hud_owner_documents').get().n,0);
 });
 test('no cloud save claim on rejected or mismatched receipt; unsupported app makes no call',async()=>{
  let n=0;
@@ -84,21 +132,31 @@ test('interactive preview actually mounts a working task UI and restores its loc
   setAttribute(){}
   addEventListener(type,fn){(this.handlers[type]??=[]).push(fn);}
   focus(){}
-  click(){for(const fn of this.handlers.click||[])fn({preventDefault(){}});}
+  click(){return Promise.all((this.handlers.click||[]).map(fn=>fn({preventDefault(){}})));}
   get valueAsNumber(){return Number(this.value);}
  }
  const data=new Map(),doc={defaultView:{localStorage:{getItem:k=>data.get(k),setItem:(k,v)=>data.set(k,v)}}};
  doc.createElement=tag=>new Element(tag,doc);
  const scan=(n,p)=>{if(p(n))return n;for(const child of [...n.children,...(n.shadowRoot?[n.shadowRoot]:[])]){const found=scan(child,p);if(found)return found;}return null;};
  const result=await createNativeAppPreview({kind:'tasks'},id,async()=>new Response('no',{status:403}));
- const host=new Element('main',doc);assert.equal(await mountNativeAppPreview(host,result.receipt),true);
+ const {sql,db}=appDatabase(),requests=[];
+ const host=new Element('main',doc);const legacy={...result.receipt};delete legacy.storage;
+ assert.equal(await mountNativeAppPreview(host,legacy,fakeFetch(db,requests)),true);
  const title=scan(host,n=>n.tagName==='input');title.value='Finish live project';
  scan(host,n=>n.tagName==='button'&&n.textContent==='Add task').click();
  assert.ok(scan(host,n=>n.textContent==='Finish live project'));
  scan(host,n=>n.tagName==='button'&&n.textContent==='To do').click();
  assert.ok(scan(host,n=>n.textContent==='1 completed / 1 tasks'));
- const again=new Element('main',doc);await mountNativeAppPreview(again,result.receipt);
+ await scan(host,n=>n.tagName==='button'&&n.textContent==='Save this app in Files').click();
+ assert.equal(sql.prepare('SELECT count(*) AS n FROM hud_native_app_previews').get().n,1);
+ const saveRequest=requests.find(r=>r[1].method==='POST');assert.deepEqual(JSON.parse(saveRequest[1].body),{id,kind:'tasks'});
+ const again=new Element('main',doc);await mountNativeAppPreview(again,legacy,fakeFetch(db,requests));
+ assert.equal(requests.filter(r=>r[1].method==='POST').length,1);
  assert.ok(scan(again,n=>n.textContent==='1 completed / 1 tasks'));
+ const files=new Element('main',doc),library=mountNativeAppLibrary({host:files,fetcher:fakeFetch(db,requests)});
+ await library.load();assert.ok(scan(files,n=>n.textContent==='1 saved private app designs · app entries remain device-local.'));
+ await scan(files,n=>n.tagName==='button'&&n.textContent==='Open app').click();
+ assert.ok(scan(files,n=>n.textContent==='1 completed / 1 tasks'));
  scan(again,n=>n.tagName==='button'&&n.textContent==='Remove').click();
  assert.ok(scan(again,n=>n.textContent==='0 completed / 0 tasks'));
 });

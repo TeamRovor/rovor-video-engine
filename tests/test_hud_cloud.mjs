@@ -1091,3 +1091,25 @@ test('employee gateway drops unrelated cookies and does not relax private artifa
  assert.equal(result.headers.get('X-Frame-Options'),'DENY');assert.match(result.headers.get('Content-Security-Policy'),/sandbox; frame-ancestors 'none'/);
  assert.equal((await employeeGateway(new Request(root+'login'),async()=>new Response('bad',{headers:{'Set-Cookie':'rovor_hud_reader=x; Domain=rovordigital.com'}}))).status,403);
 });
+
+
+test('normal authenticated HUD browser saves fixed app descriptors without owner-document access',async()=>{
+ const env=environment();env.ROVOR_VPS_PACKET_CAPACITY=true;
+ const origin='https://rovor-hud-telemetry.rovordigital.workers.dev',route='/api/hud/tools/app-preview',id='3ea84269-cce5-4192-8a27-e3801b30dfea';
+ const browser=(path=route,opts={})=>handle(new Request(origin+path,{method:opts.method||'GET',headers:{Cookie:'rovor_hud_reader='+READER,...(opts.method==='POST'?{Origin:origin,'Content-Type':'application/json'}:{}),...opts.headers},...(opts.body?{body:JSON.stringify(opts.body)}:{})}),env,NOW);
+ assert.equal((await handle(new Request(origin+route),env,NOW)).status,401);
+ assert.equal((await handle(new Request(origin+route,{headers:{Authorization:'Bearer '+READER}}),env,NOW)).status,403);
+ assert.equal((await browser(route,{method:'POST',body:{id,kind:'tasks'},headers:{Origin:'https://other.example'}})).status,403);
+ assert.equal((await browser(route,{method:'POST',body:{id,kind:'tasks'},headers:{'Sec-Fetch-Site':'cross-site'}})).status,403);
+ const stopped=await browser(route,{method:'POST',body:{id,kind:'tasks'}});assert.equal(stopped.status,409);assert.equal((await stopped.json()).error,'app_preview_stopped');
+ await env.DB.prepare('UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1').run();
+ const invalid=await browser(route,{method:'POST',body:{id,kind:'tasks',entries:['private']}});assert.equal(invalid.status,400);
+ const saved=await browser(route,{method:'POST',body:{id,kind:'tasks'}});assert.equal(saved.status,201);
+ const receipt=(await saved.json()).item;assert.equal(receipt.id,id);
+ const list=await browser();assert.equal(list.status,200);assert.equal((await list.json()).items.length,1);
+ const file=await browser(receipt.href);assert.equal(file.status,200);assert.equal(file.headers.get('X-ROVOR-Output-SHA256'),receipt.sha256);
+ assert.deepEqual(JSON.parse(await file.text()),{format:'rovor.app.preview.v1',kind:'tasks',title:'ROVOR Project Tracker'});
+ assert.equal((await browser('/api/hud/owner/documents')).status,403,'normal reader must not gain owner document access');
+ assert.equal((await browser(route,{method:'POST',body:{id,kind:'tasks'}})).status,200);
+ assert.equal((await browser(route,{method:'POST',body:{id,kind:'quote'}})).status,409);
+});
