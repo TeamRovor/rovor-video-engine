@@ -138,23 +138,29 @@ export async function reconcileProjectActions(db,now,validateClient){
 // Only the priority of existing executors is influenced by the backlog.
 // Every executor rechecks the latest scope, job identity and STOP at admission.
 export async function prioritizeActions(db,stages){
- const rows=await db.prepare(`SELECT a.action FROM hud_project_actions a JOIN hud_project_revisions p
+ let rows=[];
+ try{const result=await db.prepare(`SELECT a.action FROM hud_project_actions a JOIN hud_project_revisions p
  ON p.id=a.project_id AND p.revision=a.revision WHERE p.stage='active' AND a.state='ready'
  AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id)
  AND (a.dependency IS NULL OR EXISTS(SELECT 1 FROM hud_project_actions dep
  WHERE dep.project_id=a.project_id AND dep.revision=a.revision AND dep.action=a.dependency AND dep.state='verified'))
  ORDER BY CASE p.priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END,
  CASE WHEN a.project_id=? THEN 0 ELSE 1 END, a.checked_at LIMIT 4`).bind(site).all();
+  if(Array.isArray(result?.results))rows=result.results;
+ }catch{/* Preserve the same core order even if optional action priorities cannot be read. */}
  const selected=new Set(['system_project','client_operations']);
- for(const {action} of rows.results){
+ for(const row of rows){
+  const action=row?.action;
   if(action==='services')for(const name of ['initial_business','quality_review','next_business','website_repair'])selected.add(name);
   if(action==='copy-review')selected.add('website_quality');
   if(action==='quote'||action==='handoff')selected.add('client_operations_next');
  }
- // Explicit ready project actions retain precedence; otherwise clear review and
- // correction dependencies before another background producer occupies the queue.
- // The supervisor itself still defers to explicit waiting owner requests.
- selected.add('supervisor_review');
+ // Explicit ready project actions retain precedence. Clear stale discovery,
+ // independent reviews, recovered dependencies and the one-time project seed
+ // before replenishment.
+ // Then give the current canonical objective a chance before unprioritized
+ // legacy producers and large media/archive maintenance. All stages still run.
+ for(const name of ['discovery_recovery','supervisor_review','template_recovery','initial_business','objective_replenishment'])selected.add(name);
  const order=[...selected];
  const rank=([key])=>selected.has(key)?order.indexOf(key):order.length;
  return [...stages].sort((a,b)=>rank(a)-rank(b));
