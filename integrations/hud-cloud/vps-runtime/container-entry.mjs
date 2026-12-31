@@ -42,5 +42,6 @@ if(process.env.ROVOR_HUD_ACTIVE==='1'){
  enableVpsLaneIsolation();
  timer=setInterval(cron,300000);cron();
 }
-const close=async()=>{if(closing)return;closing=true;if(timer)clearInterval(timer);await Promise.all(servers.map(s=>new Promise(resolve=>s.close(resolve))));await Promise.allSettled([...outstanding]);await rt.close();process.exit(0);};process.on('SIGTERM',close);process.on('SIGINT',close);
+const close=async()=>{if(closing)return;closing=true;if(timer)clearInterval(timer);await Promise.all(servers.map(s=>new Promise(resolve=>s.close(resolve))));await Promise.race([Promise.allSettled([...outstanding]),new Promise(resolve=>setTimeout(resolve,8000))]);await rt.close();process.exit(0);};process.on('SIGTERM',close);process.on('SIGINT',close);
+process.on('uncaughtException',()=>{console.error('hud_runtime_crash');process.exit(1);});
 console.log('private HUD runtime listening; authoritative scheduling '+(timer?'enabled':'disabled'));

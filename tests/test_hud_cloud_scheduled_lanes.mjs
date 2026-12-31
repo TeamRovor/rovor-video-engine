@@ -101,7 +101,8 @@ test('VPS keeps the single existing timer and drains all outstanding wakes on sh
  const entry=readFileSync(new URL('../integrations/hud-cloud/vps-runtime/container-entry.mjs',import.meta.url),'utf8');
  assert.equal(entry.match(/setInterval\(/g)?.length,1);
  assert.match(entry,/d1_fence_required[\s\S]*enableVpsLaneIsolation\(\);\s*timer=setInterval\(cron,300000\)/);
- assert.match(entry,/clearInterval\(timer\)[\s\S]*await Promise.allSettled\(\[\.\.\.outstanding\]\);await rt.close\(\)/);
+ assert.match(entry,/clearInterval\(timer\)[\s\S]*Promise\.allSettled\(\[\.\.\.outstanding\]\)[\s\S]*await rt\.close\(\)/);
+ assert.match(entry,/setTimeout\(resolve,8000\)/);
 });
 
 test('VPS lets independent work advance across blocked wakes without retrying in-flight effects',async()=>{
