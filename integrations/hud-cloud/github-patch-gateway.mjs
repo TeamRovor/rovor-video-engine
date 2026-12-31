@@ -1665,6 +1665,11 @@ async function observeNativeRelease(db,now,result){
 // defect gets its own durable request and the existing independent publisher.
 const RETIRED_PRIVATE_READ_RULES=Object.freeze(['standing-product-files-transient-read-v1','standing-product-find-transient-read-v1']);
 const STANDING_PRODUCT_RULES=Object.freeze([
+ // Fresh workforce history can contain a failed newer assignment even when
+ // Mike has a prior confirmed applied change. Named status should show both.
+ {id:'standing-product-named-employee-last-applied-v1',path:'dashboard/command-center/native-v8-9/chat-private-read-tools.mjs',
+  find:"brief=[diagnosis||(!picked?'No recent recorded assignment for '",
+  objective:"Named employee brief: show latest change on main if different from picked. Filter ordered by 40 hex applied_commit and groundedTime(applied_at,now); sort newest applied_at; append 'Latest change on main: '+rowSummary(applied,true) if present and not picked. Preserve current status; no live deployment claim."},
  // Actual read-only status now reports "Workforce enabled" even when the
  // live ledger confirms zero active jobs. The owner rejected that wording.
  {id:'standing-product-truthful-chat-workforce-state-v1',path:'dashboard/command-center/native-v8-9/chat-private-read-tools.mjs',

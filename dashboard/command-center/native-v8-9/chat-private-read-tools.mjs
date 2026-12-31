@@ -225,7 +225,9 @@ async function previousPrivateReply(previous,get,now){
     const text=summary.join('\n');if(!view)return text;
     const jobs=a.queued_jobs+' queued, '+a.running_or_uncertain+' running or uncertain.';
     const contact=online?'worker connected':'worker contact unverified';
-    const header=(data.enabled?'Workforce enabled':'STOP active')+'; '+contact+'. '+jobs;
+    const workState=!data.enabled?'STOP active':!online?'Workforce status unknown':
+      a.running_or_uncertain>0?'Workforce active or unconfirmed':a.queued_jobs>0?'Workforce queued':'Workforce idle';
+    const header=workState+'; '+contact+'. '+jobs;
     const queueBrief=a.running_or_uncertain===0?(a.queued_jobs?'No employee assignment is running. '+a.queued_jobs+' waiting.':'No employee assignment is running or queued.'):a.running_or_uncertain+' assignment'+(a.running_or_uncertain===1?' is':'s are')+' running or awaiting confirmation'+(a.queued_jobs?'; '+a.queued_jobs+' waiting':'')+'.';
     const supervisor=data.supervisor,supervisorBrief=supervisor?.source==='walter_internal_supervisor'&&['accepted','needs_revision','reviewing','unconfirmed'].every(k=>groundedCount(supervisor[k])!==null)?' '+supervisor.accepted+' results accepted by Walter, '+supervisor.reviewing+' being checked, '+supervisor.needs_revision+' need improvement.':'';
     const overviewHeader=(!data.enabled?'STOP is active. ':!online?'Worker contact is unverified. ':'')+queueBrief+supervisorBrief+(capacity?' '+capacity:'');
