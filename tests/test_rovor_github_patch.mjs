@@ -3133,6 +3133,32 @@ test('real restricted-call preflight failure preserves security and supplies exa
 });
 
 
+test('Python multiline source proposal preserves the full original indentation and corrects partial-line failure before review',async()=>{
+ const {queueDirectHudRepair,prepareWalterReview,maintainDirectHudRequests}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
+ const srcPath='tools/video_version_delta_qa.py',full='    return {"pcm_sha256":hashlib.sha256(pcm).hexdigest(),"pcm_sample_count":len(pcm)//2}',before=full.trimStart(),source=full+'\n';
+ const sender=upstream(s,calls,{source,sourcePath:srcPath});
+ const send=(url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):sender(url,init);
+ const req={confirm:'assign_public_hud_source_v1',text:'Fix repository file '+srcPath+':1: Quality assurance: reject invalid soundtrack PCM.'};
+ const first=await queueDirectHudRepair(s.env,req,'a'.repeat(64),NOW,send);assert.equal(first.status,202,JSON.stringify(first.body));const id=first.body.job_id;
+ assert.equal(first.body.employee,'Hank');
+ const src=db.prepare('SELECT blob_sha,snippet FROM hud_github_patch_task_sources WHERE job_id=?').get(id);assert.equal(src.snippet,full);
+ const prior=JSON.stringify({version:1,base_commit:base,title:'Validate PCM',summary:'Reject damaged PCM.',change:{path:srcPath,blob_sha:src.blob_sha,before,after:'if not pcm or len(pcm)%2:\n    raise ValueError("Invalid PCM")\n'+before}}),hash=digest(prior);
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,finished_at=?,actual_model='model' WHERE id=?").run(prior,hash,NOW+1,id);
+ db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'groq','groq/model','model',4,5,?,?,0)").run(id,hash,NOW+1,'actual-source-receipt');
+ assert.equal(await prepareWalterReview(s.env,id,prior,hash,NOW+1),null,'partial-line expansion must not waste a reviewer call');
+ const retry=await maintainDirectHudRequests(s.env,NOW+2,send);assert.equal(retry.status,202,JSON.stringify(retry.body));
+ const prompt=db.prepare('SELECT prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(retry.body.job_id).prompt;
+ assert.match(prompt,/Prior source preflight diagnosis/);assert.match(prompt,/full original return or statement including its leading spaces/);
+ const fix=JSON.stringify({...JSON.parse(prior),change:{path:srcPath,blob_sha:src.blob_sha,before:full,after:'    if not pcm or len(pcm)%2:\n        raise ValueError("Invalid PCM")\n'+full}}),fhash=digest(fix);
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=? WHERE id=?").run(fix,fhash,retry.body.job_id);
+ const review=await prepareWalterReview(s.env,retry.body.job_id,fix,fhash,NOW+3);assert.ok(review);await review.run();
+ assert.equal(db.prepare("SELECT state FROM hud_cloud_workforce_jobs WHERE id=?").get('wr-'+retry.body.job_id).state,'queued');db.close();
+});
+
+
 test('standing source discovery uses the reproduced natural first-duration video edit gap once',async()=>{
  const {maintainRepositoryStandingProduct}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  // A fixture models the reproduced source defect; do not lock the bug into the live parser tests.
