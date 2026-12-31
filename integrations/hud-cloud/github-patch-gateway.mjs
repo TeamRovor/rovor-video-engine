@@ -3179,14 +3179,19 @@ export async function releaseNativeHudDraft(env,now=Date.now(),send=fetch){
    }
   }catch{}
  }
- // One interrupted single-file publication may resume ONLY after a
- // five-minute quiet period and fresh proof that the original exact app PR
- // is still open, ready, mergeable and independently approved. All original
- // source/current-main/whole-file/CI checks still apply below. A claimed,
- // changed, already retried or ambiguous external effect remains fenced.
+ // Retrying an interrupted write still requires five quiet minutes and all
+ // exact approval checks. If the separate read-only observer has since
+ // recorded this same merge, verify the closed PR and complete source proof
+ // immediately; never use an observation to authorize another write.
  const blocking=(await db.prepare("SELECT * FROM hud_github_native_releases WHERE state IN ('claimed','uncertain') LIMIT 2").all()).results||[];
- const recovery=blocking.length===1&&blocking[0].state==='uncertain'&&blocking[0].error_code==='release_unconfirmed'&&
-  blocking[0].merge_sha===null&&Number.isSafeInteger(blocking[0].finished_at)&&blocking[0].finished_at<=now-300000?blocking[0]:null;
+ const interrupted=blocking.length===1&&blocking[0].state==='uncertain'&&blocking[0].error_code==='release_unconfirmed'&&
+  blocking[0].merge_sha===null&&Number.isSafeInteger(blocking[0].finished_at)&&blocking[0].finished_at<=now?blocking[0]:null;
+ const quiet=!!interrupted&&interrupted.finished_at<=now-300000;
+ const observedMerge=interrupted&&!quiet?await db.prepare(`SELECT merge_sha FROM hud_github_direct_release_observations
+  WHERE job_id=? AND head_sha=? AND pr_number=? AND observed_at>=? AND observed_at<=?`)
+  .bind(interrupted.job_id,interrupted.head_sha,interrupted.pr_number,interrupted.finished_at,now).first():null;
+ const earlyReadOnly=!!interrupted&&!quiet&&SHA.test(observedMerge?.merge_sha||'');
+ const recovery=quiet||earlyReadOnly?interrupted:null;
  if(blocking.length&&!recovery)return {state:'release_reconciliation_required'};
  const recoveryId=recovery?.job_id??null;
  if(await db.prepare("SELECT r.job_id FROM hud_github_native_releases r JOIN hud_repo_worktrees w ON w.job_id=r.job_id WHERE r.state='merged' AND r.deployed_at IS NULL LIMIT 1").first())return {state:'scoped_release_pending_publication'};
@@ -3234,6 +3239,7 @@ export async function releaseNativeHudDraft(env,now=Date.now(),send=fetch){
     if(repin)return repin;
    }
   }
+  if(earlyReadOnly&&(pr.merged!==true||pr.merge_commit_sha!==observedMerge.merge_sha))return {state:'release_reconciliation_required'};
   if(recovery&&pr.merged===true){
    if(!row.direct_request_id||packet.repository_source_v1!==true||row.job_id!==recovery.job_id||
      !await reconcileMergedNativeRelease(db,read,recovery,row,pr,c,packet,now))return {state:'release_reconciliation_required'};
