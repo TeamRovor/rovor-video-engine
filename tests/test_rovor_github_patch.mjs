@@ -3700,6 +3700,29 @@ test('Python multiline source proposal preserves the full original indentation a
 });
 
 
+test('protected evidence findings use exact source, stable dedup and cannot grant new source access',async()=>{
+ const {reviewedProductRules,standingProductRange,maintainRepositoryStandingProduct,repositorySourcePath}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const {VERIFIED_SOURCE_FINDINGS}=await import('../integrations/hud-cloud/verified-source-findings.mjs');
+ const record=VERIFIED_SOURCE_FINDINGS[0],rules=reviewedProductRules([record,{...record,objective:'Different phrasing only'}]);assert.equal(rules.length,1);
+ assert.equal(reviewedProductRules([{...record,path:'integrations/hud-cloud/verified-source-findings.mjs'}]).length,0);
+ assert.equal(repositorySourcePath('integrations/hud-cloud/verified-source-findings.mjs'),false);
+ assert.equal(reviewedProductRules([{...record,path:'integrations/hud-cloud/github-patch-gateway.mjs'}]).length,0);
+ assert.equal(reviewedProductRules([{...record,objective:"password='fixture-only-123456789'"}]).length,0);
+ const rule=rules[0];assert.equal(reviewedProductRules([{...record,objective:'Different phrasing only'}])[0].id,rule.id);
+ assert.deepEqual(standingProductRange(rule,record.before),{start:1,end:2});
+ assert.equal(standingProductRange(rule,record.before+'\n'+record.before),null);
+ assert.equal(standingProductRange(rule,record.before.replace('View work','View model usage')),null);
+ const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
+ const response=source=>{const u=upstream(s,calls,{source,sourcePath:record.path});return (url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):u(url,init);};
+ assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,response(record.before.replace('View work','View model usage'))),null);
+ const created=await maintainRepositoryStandingProduct(s.env,NOW,response(record.before));assert.equal(created.status,202,JSON.stringify(created.body));assert.equal(created.body.employee,'Gus');
+ assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,response(record.before)),null);
+ assert.equal(db.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE id LIKE 'gc-patch-src-%'").get().n,1);
+ assert(!calls.some(x=>x.method==='POST'&&!x.url.endsWith('/access_tokens')));db.close();
+});
+
 test('standing discovery queues distinct reproduced product defects for the appropriate employees and never replays them',async()=>{
  const {maintainRepositoryStandingProduct}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  for(const fixture of [

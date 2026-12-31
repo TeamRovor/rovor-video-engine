@@ -6,6 +6,7 @@ import {REPO_WORKTREE_FORMAT,parseMultiPatch,verifyMultiScopes,worktreeExpected,
 import {nativeDirectInitialPrompt,parseNativeDirectInitial,parseNativeDirectReceipt} from './native-direct-source.mjs';
 import {walterVerdict} from './walter-review-format.mjs';
 import {sourceCorrectionLesson,learnedSourceLessons,withSourceLessons,withoutSourceLessons,sourceCoachingFits,learnedMergedSourceExample,withMergedSourceExample} from './source-skill-lessons.mjs';
+import {VERIFIED_SOURCE_FINDINGS} from './verified-source-findings.mjs';
 import {NATIVE_TOOL_JOB_ID,NATIVE_TOOL_PATH,NATIVE_CODE_INITIAL,parseNativeToolCall,sourceReviewPrefix,GROUNDED_WORK_READ_CONTEXT,GROUNDED_WORK_PATH,ARTIFACT_LIBRARY_PATH,ARTIFACT_LIBRARY_VIEW_CONTEXT,ARTIFACT_LIBRARY_SQL_CONTEXT,ARTIFACT_LIBRARY_READ_CONTEXT,validSourceReadContext} from './native-code-tools.mjs';
 // ROVOR's first real independent write tool. A model may propose an exact
 // one-file text replacement; only separately authorized, human-PASS'd output
@@ -261,7 +262,7 @@ function pathPolicy(env){
 // a token handed to an inference provider. Regular tracked text blobs can be
 // edited on a branch through the same exact source and independent review gate.
 export function repositorySourcePath(path){
- return typeof path==='string'&&path.length<=180&&/^[A-Za-z0-9][A-Za-z0-9_./-]+$/.test(path)&&
+ return typeof path==='string'&&path!=='integrations/hud-cloud/verified-source-findings.mjs'&&path.length<=180&&/^[A-Za-z0-9][A-Za-z0-9_./-]+$/.test(path)&&
  !path.split('/').some(s=>!s||s==='.'||s==='..'||s.startsWith('.'))&&
  /\.(?:mjs|cjs|js|jsx|ts|tsx|py|css|html|md|txt|json|svg)$/.test(path)&&
  // The owner approved repository source, not rewriting the enforcement plane.
@@ -1752,6 +1753,26 @@ async function observeNativeRelease(db,now,result){
 // not a list of assignments to keep employees artificially busy. Each proven
 // defect gets its own durable request and the existing independent publisher.
 const RETIRED_PRIVATE_READ_RULES=Object.freeze(['standing-product-files-transient-read-v1','standing-product-find-transient-read-v1']);
+// Protected, maintainer-authored acceptance findings can extend the same
+// source gate without changing its code, scope, scheduler or role selection.
+// The evidence fingerprint excludes title, objective, line number and commit,
+// so an unrelated merge or reworded instruction cannot create repeat work.
+export function reviewedProductRules(findings){
+ if(!Array.isArray(findings)||findings.length>64)return [];
+ const rules=[],seen=new Set();
+ for(const r of findings){
+  if(!r||!exact(r,'before,check,objective,path')||!repositorySourcePath(r.path)||
+    typeof r.check!=='string'||!/^[a-z0-9-]{1,80}$/.test(r.check)||
+    typeof r.before!=='string'||!r.before.trim()||!safeText(r.before,1800)||looksSensitive(r.before)||
+    typeof r.objective!=='string'||!r.objective.trim()||!safeText(r.objective,350)||looksSensitive(r.objective))continue;
+  const lines=r.before.split('\n'),find=lines[0],end=lines.length>1?lines.at(-1):null;
+  if(!find.trim()||end!==null&&!end.trim()||!validRange(1,lines.length))continue;
+  const id='reviewed-product-finding-v1:'+JSON.stringify([r.path,r.before]);
+  if(seen.has(id))continue;seen.add(id);
+  rules.push({id,path:r.path,find,...(end===null?{}:{endFind:end}),expectedBefore:r.before,objective:r.objective});
+ }
+ return rules;
+}
 const STANDING_PRODUCT_RULES=Object.freeze([
  // Reproduced with current decoder metadata: stream duration is valid,
  // container duration missing, but Python eagerly evaluates dict.get default.
@@ -1899,7 +1920,8 @@ const STANDING_PRODUCT_RULES=Object.freeze([
  // Use existing independent byte-digest validation for that exact identity.
  {id:'standing-product-service-catalog-inline-v1',path:'dashboard/command-center/native-v8-9/ask-context.mjs',
   find:"  if(reference.kind==='website'){",
-  objective:"Show the verified saved service catalog inside Ask ROVOR. In the existing website if, add &&ordinary.key!=='service-catalog-v1-'+reference.sha.slice(0,32)+reference.sha so only the exact catalog uses the existing byte SHA-256 validation branch. Preserve the ordinary website header check, HTML sanitization, auth and all other behavior."}
+  objective:"Show the verified saved service catalog inside Ask ROVOR. In the existing website if, add &&ordinary.key!=='service-catalog-v1-'+reference.sha.slice(0,32)+reference.sha so only the exact catalog uses the existing byte SHA-256 validation branch. Preserve the ordinary website header check, HTML sanitization, auth and all other behavior."},
+ ...reviewedProductRules(VERIFIED_SOURCE_FINDINGS)
 ]);
 function standingRuleCosmetic(rule){
  const text=(rule?.find||'')+' '+(rule?.objective||'')+' '+(rule?.path||'');
@@ -1956,11 +1978,11 @@ export function standingProductFinding(rule,source){
 export function standingProductRange(rule,source){
  const start=standingProductFinding(rule,source);
  if(start===null)return null;
- if(!rule.endFind)return {start,end:start};
+ if(!rule.endFind)return rule.expectedBefore!==undefined&&source.split('\n')[start-1]!==rule.expectedBefore?null:{start,end:start};
  const end=standingProductFinding({find:rule.endFind},source);
  if(end===null||end<=start||!validRange(start,end))return null;
  const snippet=source.split('\n').slice(start-1,end).join('\n');
- return safeText(snippet,1800)&&!looksSensitive(snippet)?{start,end}:null;
+ return safeText(snippet,1800)&&!looksSensitive(snippet)&&(rule.expectedBefore===undefined||snippet===rule.expectedBefore)?{start,end}:null;
 }
 function standingProductRequest(rule,start,end){
  return 'Fix repository file '+rule.path+':'+start+(start===end?'':'-'+end)+': '+rule.objective;
