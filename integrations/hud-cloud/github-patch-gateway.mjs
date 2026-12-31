@@ -1457,7 +1457,7 @@ export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch,{c
     return result(409,{error:'project_revision_closed_or_link_capacity'});
   }
   const nativeSnapshot=nativeDirectStage?await readSourceSnapshot(env,now,send):null;
-  const scope=await readScopedSource(env,body.path,body.start_line,body.end_line,now,send,{snapshot:nativeSnapshot,includeContent:repositoryStanding&&body.path===GROUNDED_WORK_PATH});
+  const scope=await readScopedSource(env,body.path,body.start_line,body.end_line,now,send,{snapshot:nativeSnapshot,includeContent:repositoryStanding&&(body.path===GROUNDED_WORK_PATH||directAttempt&&body.path===CHAT_CODE&&typeof env.ROVOR_VPS_SCRIPT_SYNTAX_CHECK==='function')});
   if(nativeDirectStage&&scope.base_commit!==body.base_commit&&scope.blob_sha===body.blob_sha&&scope.snippet_sha256===body.snippet_sha256){
    const compare=await nativeSnapshot.api('/compare/'+body.base_commit+'...'+scope.base_commit+'?per_page=1');
    if(compare.status==='ahead'&&compare.base_commit?.sha===body.base_commit&&compare.merge_base_commit?.sha===body.base_commit)scope.base_commit=body.base_commit;
@@ -1534,7 +1534,14 @@ export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch,{c
    // Malformed proposals, oversized replacements and overlong escalations
    // otherwise reach the only correction with no cause attached.
    if(!correctionFeedback&&repositoryStanding){
-    correctionFeedback=await sourceCorrectionLesson(db,directRequest,sourcePreflightLesson(env));
+    correctionFeedback=await sourceCorrectionLesson(db,directRequest,sourcePreflightLesson(env),row=>{
+     // Recompute only a prior verified compile-only rejection on this exact
+     // public blob. The lesson is fixed text, not the previous model's code.
+     if(scope.path!==CHAT_CODE||row.path!==scope.path||row.base_commit!==scope.base_commit||row.blob_sha!==scope.blob_sha||row.snippet_sha256!==scope.snippet_sha256||typeof env.ROVOR_VPS_SCRIPT_SYNTAX_CHECK!=='function')return null;
+     const prior=parsePatch(row.output,row.base_commit,env);
+     const replacement=replaceExact(scope.content,prior.change.before,prior.change.after,scope.path);
+     return env.ROVOR_VPS_SCRIPT_SYNTAX_CHECK(replacement)===false?'syntax':null;
+    });
     sourcePreflightFeedback=learnedCorrection=!!correctionFeedback;
    }
   }

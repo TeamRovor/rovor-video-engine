@@ -1735,7 +1735,7 @@ test('exact independently accepted 24/7 alias may be written without allowing ot
 });
 
 test('VPS compiles exact direct HUD source before spending Walter review usage',async()=>{
- const {queueDirectHudRepair,reconcileDirectSourceAttempts}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const {queueDirectHudRepair,reconcileDirectSourceAttempts,maintainDirectHudRequests}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  const {finishHosted}=await import('../integrations/hud-cloud/hosted-workforce.mjs');
  const {validateHudClassicScript}=await import('../integrations/hud-cloud/vps-runtime/runtime.mjs');
  assert.equal(validateHudClassicScript('throw Error("must never execute");'),true);
@@ -1762,6 +1762,15 @@ test('VPS compiles exact direct HUD source before spending Walter review usage',
   assert.equal(db.prepare('SELECT reason FROM hud_direct_source_attempt_outcomes WHERE job_id=?').get(id)?.reason,invalid?'source_proposal_invalid':undefined);
   assert.equal(db.prepare('SELECT state FROM hud_direct_source_requests WHERE id=?').get(picked.body.request_id).state,invalid?'waiting':'queued');
   assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage WHERE job_id=? AND cost_usd=0').get(id).n,1);
+  if(invalid){
+   const correction=await maintainDirectHudRequests(s.env,NOW+5,send);
+   assert.equal(correction?.status,202,JSON.stringify(correction?.body));
+   const corrected=db.prepare('SELECT prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(correction.body.job_id);
+   assert.match(corrected.prompt,/Prior source preflight diagnosis.*Mentally apply the replacement and confirm brackets, quotes and syntax are still valid/);
+   assert(!corrected.prompt.includes(after),'prior broken replacement is never forwarded');
+   assert.equal(count(),0,'no independent review is created for invalid source');
+   assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage WHERE cost_usd=0').get().n,1,'correction admission itself uses no additional credits');
+  }
   assert(!calls.some(x=>x.method==='POST'&&!x.url.endsWith('/access_tokens')));
  }
 });
