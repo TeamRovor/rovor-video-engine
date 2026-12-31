@@ -762,8 +762,10 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
     if(armed)actions.append(button(doc,'Cancel',()=>{providerPauseArmed=null;providerPauseStatus.hidden=true;paintAdmission(admissionView);},'rw-button'));
     row.append(actions);
    }
-   const inspect=button(doc,['kilo','requesty','clodfree','orcafree'].includes(r.provider)?'View work':r.provider==='bazaarlink'?'Open Ask AI':'View models',()=>{if(['kilo','requesty','clodfree','orcafree'].includes(r.provider)){navigate('work');return;}if(r.provider==='bazaarlink'){navigate('ai');return;}directory.open=true;atlas.select(r.id);inspector.scrollIntoView({block:'start'});},'rw-button rw-inspect');
-   inspect.setAttribute('aria-label',(['kilo','requesty','clodfree','orcafree'].includes(r.provider)?'View work for ':'View models for ')+providerNames[r.provider]);
+   const workforceOnly=['kilo','requesty','clodfree','orcafree'].includes(r.provider),usageDetails=workforceOnly?row.querySelector('.rw-employee-model-usage'):null;
+   const inspectLabel=usageDetails?'View model usage':workforceOnly?'View work':r.provider==='bazaarlink'?'Open Ask AI':'View models';
+   const inspect=button(doc,inspectLabel,()=>{if(usageDetails){usageDetails.open=true;usageDetails.scrollIntoView({block:'nearest'});return;}if(workforceOnly){navigate('work');return;}if(r.provider==='bazaarlink'){navigate('ai');return;}directory.open=true;atlas.select(r.id);inspector.scrollIntoView({block:'start'});},'rw-button rw-inspect');
+   inspect.setAttribute('aria-label',inspectLabel+' for '+providerNames[r.provider]);
    const actions=row.querySelector('.rw-provider-actions')||make(doc,'div','rw-provider-actions');
    actions.prepend(inspect);row.append(actions);
    row.dataset.providerState=r.state;row.dataset.providerId=r.provider;admissionRows.append(row);
@@ -830,7 +832,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   routeRows.hidden=false;
   if(!sameModels){
    for(const model of result.models.slice(0,12))routeRows.append(button(doc,model,()=>{
-    if(routeView?.state!=='selectable'||!routeView.models.includes(model)||now()-routeView.observedAt>45000){paintLiveRoutes(null);return;}
+    if(routeView?.state!=='selectable'||!routeView.models.includes(model)||now()-routeView.observedAt>45000){paintLiveRoutes(null);routeStatus.textContent='Model availability expired. Check live models before selecting.';if(latestLedger?.enabled===true&&!routeCtl)void loadLiveRoutes(true);return;}
     navigate('ai',model);
    },'rw-button rw-live-route'));
    if(result.models.length>12)routeRows.append(button(doc,'Browse all selectable models',()=>navigate('ai'),'rw-button'));
