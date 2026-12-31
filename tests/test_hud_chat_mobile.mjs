@@ -1300,10 +1300,15 @@ test('new live HUD release refreshes after a safe return, never during an unsent
 test('explicit natural artwork uses Cloudflare action rather than ordinary chat or a source-edit selector',()=>{
  const start=src.indexOf('  function naturalArtworkIntent('),end=src.indexOf('  function naturalWorkIntent(',start);
  const context={};vm.runInNewContext(src.slice(start,end)+'\nthis.art=naturalArtworkIntent;this.receipt=artworkRequestReceipt;',context);
- for(const [text,aspect] of [['Generate a landscape poster for ROVOR in blue glass','landscape'],['Create a ROVOR artwork with graphite lighting','square'],['Could you draw a portrait image of a neon ROVOR monogram','portrait'],['Generate a post for Instagram','square'],['Make me an Instagram post','square'],['Create an Instagram post for Rovor','square'],['I want a portrait Instagram story','portrait'],['Design a social media graphic promoting web design','square']]){
+ for(const [text,aspect] of [['Generate a landscape poster for ROVOR in blue glass','landscape'],['Create a ROVOR artwork with graphite lighting','square'],['Could you draw a portrait image of a neon ROVOR monogram','portrait'],['Generate a post for Instagram','square'],['generate a instagram posy','square'],['Generate an Instagram psot','square'],['Make me an Instagram post','square'],['Create an Instagram post for Rovor','square'],['I want a portrait Instagram story','portrait'],['Design a social media graphic promoting web design','square']]){
   const result=context.art(text);assert(result,text);assert.equal(result.aspect,aspect);assert(result.prompt.length>=8);
  }
  for(const text of ['Can I generate images?','What image model do we have?','Fix the gallery image preview','Generate an image generator for the HUD','Do not generate a photo of the UI','Generate a video of a logo','Write an Instagram post caption','Create an Instagram post caption','Generate a post for Instagram and publish it','Make an Instagram post using a template generator','Create an Instagram video'])assert.equal(context.art(text),null,text);
+ const prior=[{role:'user',content:'generate a instagram posy'},{role:'assistant',outcome:'complete',content:'Here is a caption and layout idea.'}];
+ assert.equal(context.art('i mean image',prior).aspect,'square');
+ assert.equal(context.art('I mean an image',[{role:'user',content:'Write an Instagram post caption for ROVOR web design.'},prior[1]]).aspect,'square');
+ assert.equal(context.art('i mean image',[]),null);
+ assert.equal(context.art('i mean image',[prior[0],{...prior[1],artwork_request:'already-saved'}]),null);
  const id='051bf69b-cc2d-4453-825e-8d10f16556b4',image={source:'private_d1_cloudflare_artwork_request',id,state:'saved',item:{id,state:'saved',sha256:'a'.repeat(64),bytes:100,width:448,height:448,artwork:{generator:'@cf/black-forest-labs/flux-2-klein-4b',source_blob:'b'.repeat(40),reference_sha256:'c'.repeat(64),mime:'image/png'}}};
  assert.equal(context.receipt(image,id).href,'/api/hud/tools/concept-image/'+id+'/'+image.item.sha256);
  for(const bad of [{...image,id:'other'},{...image,item:{...image.item,sha256:'invalid'}},{...image,item:{...image.item,artwork:{...image.item.artwork,generator:'paid-pseudo'}}}])assert.equal(context.receipt(bad,id),null);
