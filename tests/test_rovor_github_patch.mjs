@@ -2721,6 +2721,21 @@ test('standing workforce discovers the actual hidden Files Play button and assig
  assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,send),null);assert.equal(db.prepare("SELECT count(*) n FROM hud_direct_source_requests WHERE target='repository_source_v1'").get().n,1);
 });
 
+test('standing discovery queues read-only workforce status routing once from the exact mutation path',async()=>{
+ const {maintainRepositoryStandingProduct}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
+ const srcPath='dashboard/command-center/native-v8-9/hud-chat.js',rule="if(projectContext?.delegationIntent(text,history))return ['work-evolve','Send'];";
+ const response=source=>{const u=upstream(s,calls,{source,sourcePath:srcPath});return (url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):u(url,init);};
+ const fixed="if(/^are you working[?]?$/i.test(text))return ['grounded-read','Read workspace',{kind:'workforce',employee:null}];if(projectContext?.delegationIntent(text,history)){return ['work-evolve','Send'];}";
+ assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,response('// fixed\n'+fixed+'\n')),null);
+ assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,response('// ambiguous\n'+rule+'\n'+rule+'\n')),null);
+ const created=await maintainRepositoryStandingProduct(s.env,NOW,response('// current public chat intent\n'+rule+'\n'));assert.equal(created.status,202,JSON.stringify(created.body));assert.equal(created.body.employee,'Mike');
+ const job=db.prepare('SELECT state,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(created.body.job_id);assert.equal(job.state,'queued');assert.match(job.prompt,/Make simple workforce status questions read-only/);assert.match(job.prompt,/grounded-read/);
+ assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,response('// current public chat intent\n'+rule+'\n')),null);
+});
+
 test('standing product discovery advances to the next real mobile attachment defect without repeating completed video work',async()=>{
  const {maintainRepositoryStandingProduct}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
