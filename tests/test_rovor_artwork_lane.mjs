@@ -246,7 +246,7 @@ test('an older definitive format failure is eligible once, but an unknown vision
 test('all scheduled artwork recipe and fixed-feedback combinations fit existing prompt cap',()=>{
  for(let slot=0;slot<8;slot++)for(const category of [null,'logo_fidelity','unwanted_text','composition','contrast','sharpness']){
   const prompt=scheduledArtworkPrompt(slot,category);
-  assert(prompt&&prompt.length<=480,JSON.stringify({slot,category,length:prompt?.length}));assert.match(prompt,/exact logo reference/);
+  assert(prompt&&prompt.length<=480,JSON.stringify({slot,category,length:prompt?.length}));assert.match(prompt,/exact logo reference/);assert.match(prompt,/Corner <15%; subject hero; copyspace/);
  }
  assert.equal(scheduledArtworkPrompt(0,'arbitrary instructions'),null);assert.equal(scheduledArtworkPrompt(-1,null),null);
 });
@@ -385,7 +385,7 @@ test('alternate rejects wrong model and does not replay an exhausted review',asy
 });
 
 test('manual Cloudflare artwork uses exact same free account and brand bytes, no extra provider or repeated inference',async()=>{
- const s=setup(),id=crypto.randomUUID(),body={id,prompt:'A cinematic graphite and blue ROVOR poster',aspect:'square',confirm_public_prompt:'cloudflare_free_brand_artwork_v1'};
+ const s=setup(),id=crypto.randomUUID(),body={id,prompt:'A cinematic graphite and blue ROVOR poster'.padEnd(260,'x'),aspect:'square',confirm_public_prompt:'cloudflare_free_brand_artwork_v1'};
  const first=await queueManualArtwork(s.env,body,NOW,()=>NOW);
  assert.equal(first.status,200,JSON.stringify(first));assert.equal(first.body.state,'saved');assert.equal(first.body.item.artwork.generator,ART_GENERATOR);
  assert.equal(first.body.item.artwork.review_state,'pending');assert.deepEqual(s.calls,[ART_GENERATOR]);
@@ -515,14 +515,14 @@ test('independent visual rubric rejects generic art and fake text despite a fait
 
 test('explicit public user reference edits reserve extra free budget, send exact image 1 and purge temporary pixels',async()=>{
  const s=setup(),photo=readFileSync(new URL('./fixtures/ask-reference-photo.jpg',import.meta.url)),reference={mime_type:'image/jpeg',sha256:sha(photo),width:64,height:64,bytes:photo.length,base64:photo.toString('base64')};
- const body={id:crypto.randomUUID(),prompt:'Create a bold ROVOR variation of this design with blue and ivory.',aspect:'square',confirm_public_prompt:'cloudflare_free_public_reference_v1',reference};
+ const body={id:crypto.randomUUID(),prompt:'Create a bold ROVOR variation of this design with blue and ivory.'.padEnd(210,'x'),aspect:'square',confirm_public_prompt:'cloudflare_free_public_reference_v1',reference};
  const calls=[];s.env.AI={run:async(model,input)=>{
   calls.push(model);assert.equal(model,ART_GENERATOR);
   const f=await new Response(input.multipart.body,{headers:{'Content-Type':input.multipart.contentType}}).formData();
   assert.deepEqual([...f.keys()].sort(),['height','input_image_0','input_image_1','prompt','seed','width']);
   assert.equal(sha(Buffer.from(await f.get('input_image_0').arrayBuffer())),BRAND_REFERENCE_SHA256);
   assert.equal(sha(Buffer.from(await f.get('input_image_1').arrayBuffer())),reference.sha256);
-  assert.match(f.get('prompt'),/Edit input image 1/);
+  assert.match(f.get('prompt'),/Edit input image 1/);assert.match(f.get('prompt'),/Corner <15%; subject hero; copyspace/);assert.equal(f.get('prompt').length,480);
   assert.equal(s.sqlite.prepare('SELECT content FROM hud_artwork_manual_references WHERE id=?').get(body.id).content,null,'temporary upload purged before inference');
   return {image:png(+f.get('width'),+f.get('height')).toString('base64')};
  }};
