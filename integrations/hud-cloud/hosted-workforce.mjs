@@ -681,6 +681,30 @@ export async function preferRecentlyRateResponsiveRoutes(db,routes,now){
   return healthy.length?healthy:routes;
  }catch{return routes;}
 }
+// A definitively failed upstream call differs from a model's bad output,
+// a quota refusal, or an uncertain execution. Prefer another already
+// admitted route for one hour after two distinct exact failures in a day.
+// A newer exact positive free receipt restores preference. Do not alter
+// admission, replay the failed request, or exclude the last eligible route.
+export async function preferRecentlyDefinitiveResponsiveRoutes(db,routes,now){
+ if(routes.length<2||!n(now))return routes;
+ try{
+  const {results=[]}=await db.prepare(`SELECT c.route,c.provider,c.connection_id,c.actual_model,COUNT(DISTINCT j.id) AS failures,MAX(j.finished_at) AS last_failure
+   FROM hud_hosted_workforce_claims c JOIN hud_cloud_workforce_jobs j ON j.id=c.job_id
+   WHERE j.state='failed' AND j.error_code='chat_upstream_failed' AND j.output IS NULL AND j.output_sha256 IS NULL AND j.actual_model IS NULL
+    AND j.finished_at BETWEEN ? AND ? AND c.authorized_at BETWEEN j.started_at AND j.finished_at AND c.authorized_at>0
+    AND NOT EXISTS(SELECT 1 FROM hud_hosted_uncertain_closures q WHERE q.job_id=j.id)
+    AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u WHERE u.job_id=j.id)
+    AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u JOIN hud_hosted_workforce_claims next ON next.job_id=u.job_id
+     JOIN hud_cloud_workforce_jobs done ON done.id=u.job_id AND done.state='needs_review' AND done.output_sha256=u.output_sha256 AND done.actual_model=u.actual_model AND done.finished_at=u.recorded_at
+     WHERE next.route=c.route AND next.provider=c.provider AND next.connection_id=c.connection_id AND next.actual_model=c.actual_model
+      AND u.requested_model=c.route AND u.provider=c.provider AND u.actual_model=c.actual_model AND next.authorized_at BETWEEN j.finished_at AND u.recorded_at
+      AND u.recorded_at>j.finished_at AND u.recorded_at<=? AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0 AND length(u.request_id)>0)
+   GROUP BY c.route,c.provider,c.connection_id,c.actual_model HAVING COUNT(DISTINCT j.id)>=2 AND MAX(j.finished_at)>=? LIMIT 100`).bind(now-DAY,now,now,now-3600000).all();
+  const healthy=routes.filter(r=>!results.some(x=>x.route===r.route&&x.provider===r.provider&&x.connection_id===r.connection_id&&x.actual_model===r.actual_model));
+  return healthy.length?healthy:routes;
+ }catch{return routes;}
+}
 // An independently rejected, positively metered source proposal is a
 // different signal from a transport outage. Prefer a different eligible
 // provider for its already-authorized correction; do not create retries.
@@ -778,6 +802,7 @@ async function chooseVerifiedJobRoute(db,id,routes,now){
  }
  routes=await preferRecentlyResponsiveRoutes(db,routes,now);
  routes=await preferRecentlyRateResponsiveRoutes(db,routes,now);
+ routes=await preferRecentlyDefinitiveResponsiveRoutes(db,routes,now);
  routes=await preferRecoveredSourceReviewer(db,job,routes);
  const unusedOrca=await preferUnusedOrcaPublicSource(db,job,routes,now);if(unusedOrca)return unusedOrca;
  if(job?.kind==='code_review'&&id.startsWith('gc-patch-src-')){
