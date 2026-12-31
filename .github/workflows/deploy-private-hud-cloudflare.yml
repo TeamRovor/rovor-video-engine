@@ -131,7 +131,8 @@ permissions:
 jobs:
   safety-tests:
     runs-on: ubuntu-latest
-    timeout-minutes: 6
+    # Allow transient Ubuntu package-mirror delays without skipping any check.
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
         with:
