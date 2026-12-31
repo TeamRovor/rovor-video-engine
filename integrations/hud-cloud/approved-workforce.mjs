@@ -206,7 +206,7 @@ export async function intake(db,body,now=Date.now(),ownerPacketDigest=null,proje
        AND (${projectCapacityLinksSql})<12
        AND NOT EXISTS(SELECT 1 FROM hud_project_assignment_links WHERE project_id=? AND job_id=?)))
      AND (${providerGovernedOwnerReviewSql} OR (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='needs_review' AND human_review='not_recorded'
-      AND id NOT LIKE 'wr-%' AND NOT ${patchResolvedSql} AND NOT ${businessResolvedSql} AND ${catalogFocusAdmissionSql(focusEnv,'hud_cloud_workforce_jobs.id')} AND NOT ((id='gc-agent-code-tool-v1' OR id LIKE 'gc-native-src-%' OR id LIKE 'gc-native-terminal-%' OR id LIKE 'gc-native-python-%') AND error_code='native_tool_call_recorded'))<?)
+      AND id NOT LIKE 'wr-%' AND NOT ${patchResolvedSql} AND NOT ${businessResolvedSql} AND NOT ((id='gc-agent-code-tool-v1' OR id LIKE 'gc-native-src-%' OR id LIKE 'gc-native-terminal-%' OR id LIKE 'gc-native-python-%') AND error_code='native_tool_call_recorded'))<?)
      AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+
        (SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1
           UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<?`)
@@ -740,7 +740,7 @@ export async function status(db,now=Date.now(),hosted=false,focusEnv={}){
     COALESCE(SUM(CASE WHEN state='queued' THEN 1 ELSE 0 END),0) queued,
     COALESCE(SUM(CASE WHEN state='queued' AND ${hostedPriorityJobSql('hud_cloud_workforce_jobs.id')} THEN 1 ELSE 0 END),0) priority_queued,
     COALESCE(SUM(CASE WHEN state IN ('running','uncertain') THEN 1 ELSE 0 END),0) in_flight,
-    COALESCE(SUM(CASE WHEN state='needs_review' AND human_review='not_recorded' AND id NOT LIKE 'wr-%' ${hosted?"AND id NOT LIKE 'gc-rec-%' AND NOT "+supervisorManagedSql('hud_cloud_workforce_jobs.id'):''} AND NOT ${patchResolvedSql} AND NOT ${businessResolvedSql} AND NOT ((id='gc-agent-code-tool-v1' OR id LIKE 'gc-native-src-%' OR id LIKE 'gc-native-terminal-%' OR id LIKE 'gc-native-python-%') AND error_code='native_tool_call_recorded') THEN 1 ELSE 0 END),0) pending_review,
+    COALESCE(SUM(CASE WHEN state='needs_review' AND human_review='not_recorded' AND id NOT LIKE 'wr-%' ${hosted?"AND id NOT LIKE 'gc-rec-%' AND NOT "+supervisorManagedSql('hud_cloud_workforce_jobs.id'):''} AND NOT ${patchResolvedSql} AND NOT ${businessResolvedSql} AND ${catalogFocusAdmissionSql(focusEnv,'hud_cloud_workforce_jobs.id')} AND NOT ((id='gc-agent-code-tool-v1' OR id LIKE 'gc-native-src-%' OR id LIKE 'gc-native-terminal-%' OR id LIKE 'gc-native-python-%') AND error_code='native_tool_call_recorded') THEN 1 ELSE 0 END),0) pending_review,
     COALESCE(SUM(CASE WHEN started_at>=? THEN 1 ELSE 0 END),0) rolling_attempts,
     MIN(CASE WHEN started_at>=? THEN started_at ELSE NULL END) oldest_attempt
     FROM hud_cloud_workforce_jobs`).bind(now-DAY,now-DAY).first();
