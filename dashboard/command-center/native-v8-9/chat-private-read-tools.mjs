@@ -613,7 +613,7 @@ function workProgress(line){
   icon.style.color=stage==='ready'?'#82e3c5':stage==='attention'?'#ffd095':'#89caff';
   // Initial connection checking is not evidence of a picked-up assignment.
   const active=stage==='waiting'?0:stage==='creating'?1:stage==='review'?2:stage==='ready'?3:stage==='inspecting'&&!/^Checking saved work/.test(text)?1:-1;
-  if(active>=0){confirmed=Math.max(confirmed,active);track.hidden=false;track.style.display='grid';}
+  if(active>=0){confirmed=Math.max(confirmed,active);track.hidden=false;track.style.display='grid';}else if(stage==='attention'){track.hidden=true;track.style.display='none';}
   for(let i=0;i<stages.length;i++){const {row,symbol}=stages[i],done=active===3||i<confirmed;row.dataset.state=done?'complete':i===active?'current':'pending';row.style.color=done?'#aee6da':i===active?'#d8f1ff':'#8497aa';row.style.borderColor=done?'#6cbeaa60':i===active?'#89caff85':'#bedaf51c';row.style.background=i===active?'#22465f':'transparent';symbol.style.color=done?'#82e3c5':i===active?'#8bcfff':'#708494';}
   if(!doc.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
    icon.animate?.([{opacity:.45,transform:'scale(.9)'},{opacity:1,transform:'scale(1)'}],{duration:180});
