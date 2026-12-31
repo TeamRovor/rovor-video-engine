@@ -1,10 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {publicRepositoryPatchJobId,publicRepositoryPatchJobIdSql} from '../integrations/hud-cloud/public-campaign-scope.mjs';
+import {KILO_ROUTE,kiloAuthorizeSqlFor,kiloAuthorizeArgs} from '../integrations/hud-cloud/hosted-kilo-free.mjs';
 import {
  REQUESTY_ROUTE,REQUESTY_PROVIDER,REQUESTY_MODEL,REQUESTY_EVIDENCE,
  exactRequestyPriceCatalog,exactRequestyNativeDiscovery,requestyConnectionBinding,
  requestyProofMatches,requestyStaticPolicyAllowed,requestyCompletionReceipt,
- validRequestyResult,requestyPublicJob,requestyPublicPriceVerified,requestyAdmissionWindow,requestyReadOnlyRetry
+ validRequestyResult,requestyPublicJob,requestyPublicPriceVerified,requestyAdmissionWindow,requestyReadOnlyRetry,requestyAuthorizeSqlFor,requestyAuthorizeArgs
 } from '../integrations/hud-cloud/hosted-requesty-free.mjs';
 const ID='connection-a',NOW=1800000000000,JOB='gc-objective-'+'a'.repeat(40);
 const marker='rqsty-AB****CDE=',sha=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))),n=>n.toString(16).padStart(2,'0')).join('');
@@ -12,6 +15,41 @@ const price={id:REQUESTY_MODEL,api:'chat',input_price:0,output_price:0,pricing:[
 const list=(...data)=>({object:'list',data});
 const route={route:REQUESTY_ROUTE,provider:REQUESTY_PROVIDER,actual_model:REQUESTY_MODEL,connection_id:ID,workforce_only:true};
 const policy={...route,hard_zero_cost:true,production_terms_verified:true,restricted_connection:true,no_fallback:true,account_prepaid_zero_no_payment_no_byok:true};
+test('Requesty and Kilo source admission uses the pinned author index for exact author and independent review IDs',()=>{
+ const db=new DatabaseSync(':memory:');
+ try{
+  // The production source table has this exact job_id TEXT PRIMARY KEY.
+  db.exec(`CREATE TABLE hud_github_patch_task_sources(job_id TEXT PRIMARY KEY);
+   CREATE TABLE candidate_jobs(job_id TEXT PRIMARY KEY);
+   CREATE TABLE hud_hosted_requesty_binding(id INTEGER PRIMARY KEY,connection_id TEXT,marker TEXT,verified_at INTEGER,activated_at INTEGER,key_id TEXT);
+   CREATE TABLE hud_hosted_kilo_binding(id INTEGER PRIMARY KEY,connection_id TEXT,marker TEXT,verified_at INTEGER,activated_at INTEGER,key_id TEXT);
+   CREATE TABLE hud_hosted_requesty_pause(provider TEXT PRIMARY KEY);
+   CREATE TABLE hud_hosted_kilo_pause(provider TEXT PRIMARY KEY);`);
+  const author='gc-patch-src-'+'a'.repeat(40),review='wr-'+author,missing='gc-patch-src-'+'b'.repeat(40),invalid=['GC-patch-src-'+'a'.repeat(40),'gc-patch-src-'+'A'.repeat(40),'gc-patch-src-'+'z'.repeat(40),author+'\0tail','gc-patch-src-'+'a'.repeat(39)+'é'];
+  const pin=db.prepare('INSERT INTO hud_github_patch_task_sources(job_id) VALUES(?)'),candidate=db.prepare('INSERT INTO candidate_jobs(job_id) VALUES(?)');
+  for(const id of [author,...invalid,'wr-'+missing])pin.run(id);
+  // Keep a larger ledger than the single candidate set to expose a scan.
+  db.exec('BEGIN');for(let i=0;i<2048;i++)pin.run('gc-patch-src-'+i.toString(16).padStart(40,'0'));db.exec('COMMIT');
+  for(const id of [author,review,missing,'wr-'+missing,...invalid,...invalid.map(x=>'wr-'+x)])candidate.run(id);
+  for(const expression of ['job_id','c.job_id']){
+   const where=publicRepositoryPatchJobIdSql(expression);
+   const rows=db.prepare('SELECT c.job_id FROM candidate_jobs c WHERE '+where+' ORDER BY c.job_id').all().map(r=>r.job_id);
+   assert.deepEqual(rows,[author,review]);for(const id of rows)assert(publicRepositoryPatchJobId(id));
+   const plan=db.prepare('EXPLAIN QUERY PLAN SELECT c.job_id FROM candidate_jobs c WHERE c.job_id=? AND '+where).all(review).map(r=>r.detail);
+   assert(plan.some(s=>/sqlite_autoindex_hud_github_patch_task_sources_1.*FOR IN-OPERATOR/.test(s)),plan.join('\n'));
+   assert(!plan.some(s=>/SCAN src|LIST SUBQUERY/.test(s)),plan.join('\n'));
+   for(const provider of [{name:'requesty',route:REQUESTY_ROUTE,sql:requestyAuthorizeSqlFor,args:requestyAuthorizeArgs},{name:'kilo',route:KILO_ROUTE,sql:kiloAuthorizeSqlFor,args:kiloAuthorizeArgs}]){
+    db.prepare('INSERT OR REPLACE INTO hud_hosted_'+provider.name+'_binding VALUES(1,?,?,?,?,?)').run(ID,'marker',NOW,NOW,'restricted-key');
+    const p={route:provider.route,connection_id:ID,connection_key_marker_sha256:'marker',verified_at:NOW,key_id:'restricted-key'};
+    const query=db.prepare('SELECT c.job_id FROM candidate_jobs c WHERE 1=1 '+provider.sql(expression)+' ORDER BY c.job_id');
+    const bound=provider.args(p,NOW);assert.deepEqual(query.all(...bound).map(r=>r.job_id),[author,review]);
+    const stale=provider.args(p,NOW+100000);assert.deepEqual(query.all(...stale),[]);
+    db.prepare('INSERT INTO hud_hosted_'+provider.name+'_pause VALUES(?)').run(provider.name);assert.deepEqual(query.all(...bound),[]);
+    db.prepare('DELETE FROM hud_hosted_'+provider.name+'_pause').run();
+   }
+  }
+ }finally{db.close();}
+});
 const doc=()=>({id:'rqsty-cmpl-unique-a',object:'chat.completion',model:REQUESTY_MODEL,choices:[{message:{role:'assistant',content:'A completed public work product.'},finish_reason:'stop'}],usage:{prompt_tokens:20,completion_tokens:9,total_tokens:29,cost:0}});
 const headers=()=>new Headers({'X-OmniRoute-Provider':REQUESTY_PROVIDER,'X-OmniRoute-Model':REQUESTY_MODEL,'X-OmniRoute-Response-Cost':'0.0000000000','X-OmniRoute-Cache':'MISS','X-OmniRoute-Cache-Hit':'false','X-OmniRoute-Fallback-Attempts':'0','X-OmniRoute-Request-Id':'request-a','X-OmniRoute-Tokens-In':'20','X-OmniRoute-Tokens-Out':'9'});
 test('public raw catalog admits exactly one exact zero-priced row, restricted catalog has no other model',()=>{
