@@ -74,3 +74,15 @@ test('protected migration keeps both old SVG receipts and counts new determinist
  assert.equal(activeCount(file),1,'protected deployment must not interrupt a recovery lease');
  schemaUpdate(file,path);db=new DatabaseSync(file);assert.equal(db.prepare('SELECT corrected FROM hud_native_python_effective_attempts').get().corrected,2);assert.equal(db.prepare('PRAGMA foreign_key_check').get(),undefined);db.close();
 });
+
+test('protected deployment waits for an active real commercial lease but not an expired one',async t=>{
+ const {DatabaseSync}=await import('node:sqlite'),{activeCount}=await import('../integrations/hud-cloud/vps-runtime/release-tools.mjs');
+ const dir=mkdtempSync(join(tmpdir(),'hud-commercial-active-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'hud.sqlite'),db=new DatabaseSync(file);db.exec(schema);
+ const now=Date.now();
+ db.prepare("INSERT INTO hud_commercial_requests(id,recipe_version,series_approved_at,state,created_at,expires_at) VALUES(?,'rovor-connected-digital-commercial-v1',?,'running',?,?)").run('a'.repeat(32),now,now,now+60000);
+ assert.equal(activeCount(file),1);
+ db.prepare("UPDATE hud_commercial_requests SET expires_at=? WHERE id=?").run(now-1000,'a'.repeat(32));
+ assert.equal(activeCount(file),0);
+ db.close();
+});

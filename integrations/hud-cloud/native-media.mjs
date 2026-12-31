@@ -1,3 +1,4 @@
+import {COMMERCIAL_RECIPE,commercialDemand,claimCommercial,finishCommercial,commercialMediaRow} from './native-commercial.mjs';
 // Fixed local FFmpeg operation: verified original Blender preview + its own
 // original soundtrack. One durable nonce, exact private sources, no inference.
 import {terminalPreviewFile} from './terminal-preview.mjs';
@@ -73,9 +74,10 @@ const graphicsSource=now=>`SELECT m.id source_id,m.sha256 source_sha,o.project_i
  LEFT JOIN hud_project_graphics_media g ON g.source_id=m.id AND g.recipe_version='${GRAPHICS_RECIPE}'
  WHERE m.state='complete' AND m.bytes>=4096 AND o.project_id='${ORIGINAL_AUDIO_PROJECT}' AND ${gate(now)}
  AND (g.id IS NULL OR (g.state='running' AND g.expires_at<=${now})) ORDER BY m.finished_at DESC LIMIT 1`;
-export async function nativeGraphicsDemand(env,now){return env?.ROVOR_VPS_PACKET_CAPACITY===true&&!!await env.DB.prepare(graphicsSource(now)).first();}
+export async function nativeGraphicsDemand(env,now,commercialReady=false){return env?.ROVOR_VPS_PACKET_CAPACITY===true&&((commercialReady&&await commercialDemand(env,now))||!!await env.DB.prepare(graphicsSource(now)).first());}
 export async function claimNativeGraphics(env,b,now){
- if(env?.ROVOR_VPS_PACKET_CAPACITY!==true||!keys(b,'format,image')||b.format!==GRAPHICS_FORMAT||b.image!==GRAPHICS_IMAGE)return fail(400,'graphics_claim_invalid');
+ if(env?.ROVOR_VPS_PACKET_CAPACITY!==true||!(keys(b,'format,image')||keys(b,'format,image,commercial_recipe')&&b.commercial_recipe===COMMERCIAL_RECIPE)||b.format!==GRAPHICS_FORMAT||b.image!==GRAPHICS_IMAGE)return fail(400,'graphics_claim_invalid');
+ const requested=b.commercial_recipe===COMMERCIAL_RECIPE?await claimCommercial(env,now,BRAND_SHA):null;if(requested)return ret(200,{job:requested});
  const db=env.DB,o=await db.prepare(graphicsSource(now)).first();if(!o)return ret(200,{job:null});
  const id=(await hash(JSON.stringify([GRAPHICS_RECIPE,o.source_id,o.source_sha,BRAND_SHA]))).slice(0,32),lease=nonce(),leaseHash=await hash(lease),expires=now+180000;
  if(o.graphics_id&&o.graphics_id!==id)return fail(409,'graphics_source_changed');
@@ -88,6 +90,7 @@ export async function claimNativeGraphics(env,b,now){
 }
 export async function finishNativeGraphics(env,b,now){
  if(env?.ROVOR_VPS_PACKET_CAPACITY!==true||!keys(b,'job_id,lease_token,result')||!ID.test(b.job_id||'')||!SHA.test(b.lease_token||''))return fail(400,'graphics_result_invalid');
+ if(b.result?.recipe===COMMERCIAL_RECIPE)return finishCommercial(env,b,now,{format:GRAPHICS_FORMAT,image:GRAPHICS_IMAGE,brand:BRAND_SHA,decode,posterBytes});
  const db=env.DB,r=b.result,old=await db.prepare('SELECT state,lease_sha256,expires_at FROM hud_project_graphics_media WHERE id=?').bind(b.job_id).first(),lease=await hash(b.lease_token);
  if(!old||old.lease_sha256!==lease)return fail(409,'graphics_lease_mismatch');
  if(['complete','failed'].includes(old.state))return ret(200,{accepted:true,state:old.state});
@@ -119,9 +122,9 @@ export async function saveGraphicsRevision(env,b,now){
 }
 export async function nativeMediaFile(db,id,sha,preview=false,range=null,poster=false){
  if(!ID.test(id||'')||!SHA.test(sha||''))return null;
- let r=await db.prepare("SELECT m.bytes,m.sha256,m.content_b64,o.source_id,o.source_sha256 FROM hud_project_muxed_media m JOIN hud_project_original_audio o ON o.id=m.audio_id WHERE m.id=? AND m.sha256=? AND m.state='complete'").bind(id,sha).first();const graphics=!r;if(graphics)r=await db.prepare("SELECT bytes,sha256,content_b64,poster_bytes,poster_sha256,poster_b64 FROM hud_project_graphics_media WHERE id=? AND sha256=? AND state='complete'").bind(id,sha).first();let revision=false;if(!r){r=await db.prepare('SELECT bytes,sha256,content_b64,poster_bytes,poster_sha256,poster_b64 FROM hud_project_graphics_revisions WHERE id=? AND sha256=?').bind(id,sha).first();revision=!!r;}if(!r)return null;const data=decode(r);if(!data||await hash(data)!==sha)return null;
+ let r=await db.prepare("SELECT m.bytes,m.sha256,m.content_b64,o.source_id,o.source_sha256 FROM hud_project_muxed_media m JOIN hud_project_original_audio o ON o.id=m.audio_id WHERE m.id=? AND m.sha256=? AND m.state='complete'").bind(id,sha).first();const graphics=!r;if(graphics)r=await db.prepare("SELECT bytes,sha256,content_b64,poster_bytes,poster_sha256,poster_b64 FROM hud_project_graphics_media WHERE id=? AND sha256=? AND state='complete'").bind(id,sha).first();let revision=false;if(!r){r=await db.prepare('SELECT bytes,sha256,content_b64,poster_bytes,poster_sha256,poster_b64 FROM hud_project_graphics_revisions WHERE id=? AND sha256=?').bind(id,sha).first();revision=!!r;}let commercial=false;if(!r){r=await commercialMediaRow(db,id,sha);commercial=!!r;}if(!r)return null;const data=decode(r);if(!data||await hash(data)!==sha)return null;
  if(poster){if(range!==null||!preview)return null;if(!graphics)return terminalPreviewFile(db,r.source_id,r.source_sha256,null,true);const p=posterBytes(r);return p&&await hash(p)===r.poster_sha256?new Response(p,{headers:{'Content-Type':'image/png','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Vary':'Authorization, Cookie'}}):null;}
- const h={'Content-Type':'video/mp4','Content-Disposition':(preview?'inline':'attachment')+'; filename="'+(revision?'rovor-studio-motion-revision.mp4':graphics?'rovor-studio-motion-ident.mp4':'rovor-product-motion-with-sound.mp4')+'"','Cache-Control':'private, no-store','Vary':'Authorization, Cookie','Accept-Ranges':'bytes','X-ROVOR-Artifact-SHA256':sha,'X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin','Content-Security-Policy':"default-src 'none'; media-src 'self'; frame-ancestors 'self'",'X-Robots-Tag':'noindex, nofollow, noarchive'};
+ const h={'Content-Type':'video/mp4','Content-Disposition':(preview?'inline':'attachment')+'; filename="'+(commercial?'rovor-digital-commercial.mp4':revision?'rovor-studio-motion-revision.mp4':graphics?'rovor-studio-motion-ident.mp4':'rovor-product-motion-with-sound.mp4')+'"','Cache-Control':'private, no-store','Vary':'Authorization, Cookie','Accept-Ranges':'bytes','X-ROVOR-Artifact-SHA256':sha,'X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin','Content-Security-Policy':"default-src 'none'; media-src 'self'; frame-ancestors 'self'",'X-Robots-Tag':'noindex, nofollow, noarchive'};
  if(range){const m=/^bytes=(\d*)-(\d*)$/.exec(range);let start=m?.[1]?Number(m[1]):m?.[2]?Math.max(0,data.length-Number(m[2])):NaN,end=m?.[1]&&m?.[2]?Math.min(data.length-1,Number(m[2])):data.length-1;
  if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start<0||end<start||start>=data.length)return new Response(null,{status:416,headers:{...h,'Content-Range':'bytes */'+data.length}});
  return new Response(data.subarray(start,end+1),{status:206,headers:{...h,'Content-Length':String(end-start+1),'Content-Range':'bytes '+start+'-'+end+'/'+data.length}});}

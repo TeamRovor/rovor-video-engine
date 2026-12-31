@@ -1,7 +1,7 @@
 // Fixed public terminal lane. Existing GitHub App scope and workflow, no
 // private task text, arbitrary commands, model calls, Mac or paid fallback.
 // Reservation is atomic and a lost dispatch receipt is never replayed.
-import {validTerminalProfile,profileSql,publicProfile,COMPOSITE_PROFILE,MOTION_PROFILE,PORTRAIT_PROFILE} from './blender-profiles.mjs';
+import {validTerminalProfile,profileSql,publicProfile,COMPOSITE_PROFILE,MOTION_PROFILE,PORTRAIT_PROFILE,CHARACTER_PROFILE} from './blender-profiles.mjs';
 import {githubAppConfigured,mintGithubPublicTerminalToken,mintGithubTerminalReadToken} from './github-app.mjs';
 
 const REPO='TeamRovor/rovor-video-engine',API='https://api.github.com/repos/'+REPO;
@@ -159,7 +159,8 @@ export async function startPublicTerminalTask(env,body,now=Date.now(),send=fetch
    .bind(id,operation,now,now,operation,profile,now-DAY,now-DAY,...(creative?[]:[now-DAY]),...(linked?[now-DAY,now-DAY]:[]),...linkArgs,...(creative?[now]:autonomous?[now,operation]:[]));
   let reserved;
   if(publicProfile(profile)&&!linked){
-   const profileInsert=portrait?db.prepare(`INSERT INTO hud_blender_portrait_profiles(id)
+   const profileInsert=profile===CHARACTER_PROFILE?db.prepare(`INSERT INTO hud_blender_character_profiles(id)
+    SELECT ? WHERE changes()=1 AND EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v4 WHERE id=? AND state='dispatching')`).bind(id,id):portrait?db.prepare(`INSERT INTO hud_blender_portrait_profiles(id)
     SELECT ? WHERE changes()=1 AND EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v4 WHERE id=? AND state='dispatching')`).bind(id,id):motion?db.prepare(`INSERT INTO hud_blender_motion_profiles(id)
     SELECT ? WHERE changes()=1 AND EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v4 WHERE id=? AND state='dispatching')`).bind(id,id):composite?db.prepare(`INSERT INTO hud_blender_composite_profiles(id)
     SELECT ? WHERE changes()=1 AND EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v4 WHERE id=? AND state='dispatching')`).bind(id,id):db.prepare(`INSERT INTO hud_blender_scene_profiles(id,profile)

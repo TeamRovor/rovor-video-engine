@@ -1,3 +1,5 @@
+import {COMMERCIAL_RECIPE,recordCommercialCapability,queueCommercial,readCommercial} from './native-commercial.mjs';
+import {queueBackgroundMusic,readBackgroundMusic,backgroundMusicFile} from './background-music.mjs';
 import {MEDIA_FORMAT,MEDIA_IMAGE,MEDIA_MAX_BODY,GRAPHICS_FORMAT,GRAPHICS_IMAGE,GRAPHICS_MAX_BODY,nativeMediaDemand,claimNativeMedia,finishNativeMedia,nativeGraphicsDemand,claimNativeGraphics,finishNativeGraphics,nativeMediaFile,saveGraphicsRevision} from './native-media.mjs';
 import {serviceCatalogFile} from './project-service-catalog.mjs';
 import {serviceCoverageLabels} from './service-coverage-opportunities.mjs';
@@ -1511,7 +1513,10 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
           voiceDemand=await nativeVoiceDemand(env,now);
         }catch{}
         const mediaDemand=body?.native_media_contract===MEDIA_FORMAT&&body?.native_media_image===MEDIA_IMAGE&&request.headers.get('X-ROVOR-Console-Origin')==='https://omni.rovordigital.com'?await nativeMediaDemand(env,now):false;
-        const graphicsDemand=body?.native_graphics_contract===GRAPHICS_FORMAT&&body?.native_graphics_image===GRAPHICS_IMAGE&&request.headers.get('X-ROVOR-Console-Origin')==='https://omni.rovordigital.com'?await nativeGraphicsDemand(env,now):false;
+        const graphicsReady=body?.native_graphics_contract===GRAPHICS_FORMAT&&body?.native_graphics_image===GRAPHICS_IMAGE&&request.headers.get('X-ROVOR-Console-Origin')==='https://omni.rovordigital.com';
+        let commercialReady=graphicsReady&&body?.native_commercial_contract===COMMERCIAL_RECIPE;
+        if(commercialReady)try{await recordCommercialCapability(env,now);}catch{commercialReady=false;}
+        const graphicsDemand=graphicsReady?await nativeGraphicsDemand(env,now,commercialReady):false;
         const repoDemand=body?.repo_worktree_contract==='rovor.repo_worktree.v1'&&request.headers.get('X-ROVOR-Console-Origin')==='https://omni.rovordigital.com'?await repoWorktreeDemand(env.DB,now):false;
         return response(200,{...await result.json(),contact_recorded:recorded,runtime_recorded:runtimeRecorded,...(body?.native_python_contract?{sandbox_demand:sandboxDemand}:{}),...(body?.repo_worktree_contract?{repo_worktree_demand:repoDemand}:{}),...(body?.native_voice_contract?{voice_demand:voiceDemand}:{}),...(body?.native_media_contract?{media_demand:mediaDemand}:{}),...(body?.native_graphics_contract?{graphics_demand:graphicsDemand}:{})});
       }
@@ -1547,7 +1552,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
     (url.pathname === '/api/hud/chat/bridge' || url.pathname === '/api/hud/chat/claim' ||
       /^\/api\/hud\/chat\/result\/[a-f0-9-]{36}$/i.test(url.pathname));
   let authRequest = request;
-  if (!ingest && !chatWriter && !discoveryWriter && (request.method === 'GET' || (request.method === 'POST' && (url.pathname === '/api/chat' || url.pathname === '/api/hud/ideas' || url.pathname === '/api/hud/ideas/archive' || url.pathname === '/api/hud/gemini/chat' || url.pathname === '/api/hud/workforce/review' || url.pathname === '/api/hud/owner/omniroute' || url.pathname === '/api/hud/owner/omniroute-usage' || url.pathname === '/api/hud/owner/omniroute-provider' || url.pathname === '/api/hud/owner/workforce' || url.pathname === '/api/hud/owner/github-patch' || url.pathname === '/api/hud/owner/patch-source' || url.pathname === '/api/hud/owner/patch-task' || url.pathname === '/api/hud/owner/canonical-assignments' || url.pathname === '/api/hud/owner/activate/start' || url.pathname === '/api/hud/owner/activate/finish' || url.pathname === '/api/hud/owner/website-inspect' || url.pathname === '/api/hud/owner/website-link-check' || url.pathname === '/api/hud/owner/search-discovery-audit' || url.pathname === '/api/hud/projects' || url.pathname === '/api/hud/projects/assignment' || url.pathname === '/api/hud/projects/knowledge' || url.pathname === '/api/hud/projects/reports' || url.pathname === '/api/hud/owner/concept-image' || url.pathname === '/api/hud/tools/artwork-request' || url.pathname === '/api/hud/tools/terminal' || url.pathname === '/api/hud/tools/python' || url.pathname === '/api/hud/owner/documents' || url.pathname === '/api/hud/projects/documents' || url.pathname === '/api/hud/chat/ready' || url.pathname === '/api/hud/chat/submit' || url.pathname === '/api/hud/chat/edit-preview' || url.pathname === '/api/hud/chat/edit-queue' || url.pathname === '/api/hud/chat/work-queue' || url.pathname === '/api/hud/chat/work-lookup' || url.pathname === '/api/hud/chat/evolve' || /^\/api\/hud\/chat\/(?:cancel|ack)\/[a-f0-9-]{36}$/i.test(url.pathname)))) && !request.headers.has('Authorization')) {
+  if (!ingest && !chatWriter && !discoveryWriter && (request.method === 'GET' || (request.method === 'POST' && (url.pathname === '/api/chat' || url.pathname === '/api/hud/ideas' || url.pathname === '/api/hud/ideas/archive' || url.pathname === '/api/hud/gemini/chat' || url.pathname === '/api/hud/workforce/review' || url.pathname === '/api/hud/owner/omniroute' || url.pathname === '/api/hud/owner/omniroute-usage' || url.pathname === '/api/hud/owner/omniroute-provider' || url.pathname === '/api/hud/owner/workforce' || url.pathname === '/api/hud/owner/github-patch' || url.pathname === '/api/hud/owner/patch-source' || url.pathname === '/api/hud/owner/patch-task' || url.pathname === '/api/hud/owner/canonical-assignments' || url.pathname === '/api/hud/owner/activate/start' || url.pathname === '/api/hud/owner/activate/finish' || url.pathname === '/api/hud/owner/website-inspect' || url.pathname === '/api/hud/owner/website-link-check' || url.pathname === '/api/hud/owner/search-discovery-audit' || url.pathname === '/api/hud/projects' || url.pathname === '/api/hud/projects/assignment' || url.pathname === '/api/hud/projects/knowledge' || url.pathname === '/api/hud/projects/reports' || url.pathname === '/api/hud/owner/concept-image' || url.pathname === '/api/hud/tools/artwork-request' || url.pathname === '/api/hud/tools/terminal' || url.pathname === '/api/hud/tools/background-music' || url.pathname === '/api/hud/tools/commercial' || url.pathname === '/api/hud/tools/python' || url.pathname === '/api/hud/owner/documents' || url.pathname === '/api/hud/projects/documents' || url.pathname === '/api/hud/chat/ready' || url.pathname === '/api/hud/chat/submit' || url.pathname === '/api/hud/chat/edit-preview' || url.pathname === '/api/hud/chat/edit-queue' || url.pathname === '/api/hud/chat/work-queue' || url.pathname === '/api/hud/chat/work-lookup' || url.pathname === '/api/hud/chat/evolve' || /^\/api\/hud\/chat\/(?:cancel|ack)\/[a-f0-9-]{36}$/i.test(url.pathname)))) && !request.headers.has('Authorization')) {
     try {
       const cookie = String(request.headers.get('Cookie') || '').split(';').map(c => c.trim()).find(c => c.startsWith('rovor_hud_reader='));
       if (cookie) authRequest = {headers: new Headers({Authorization: 'Bearer ' + decodeURIComponent(cookie.slice(17))})};
@@ -1957,6 +1962,22 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
       let b;try{b=await boundedJSON(request);}catch{return response(400,{error:'voice_request_invalid'});}
       const r=await queueNativeVoice(env,b,now);return response(r.status,r.body);
     }
+    if(url.pathname==='/api/hud/tools/background-music'||url.pathname.startsWith('/api/hud/tools/background-music/')){
+      if(url.search||url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev'||env.ROVOR_VPS_PACKET_CAPACITY!==true)return response(404,{error:'background_music_unavailable'});
+      if(request.method==='GET'){const id=url.pathname.slice('/api/hud/tools/background-music/'.length);const r=await readBackgroundMusic(env,id);return response(r.status,r.body);}
+      if(request.method!=='POST'||url.pathname!=='/api/hud/tools/background-music')return response(405,{error:'method_not_allowed'});
+      if(request.headers.get('Origin')!==url.origin||!await chatBrowser(request,env))return response(403,{error:'browser_session_required'});
+      let b;try{b=await boundedJSON(request);}catch{return response(400,{error:'invalid_background_music_request'});}
+      const r=await queueBackgroundMusic(env,b,now);return response(r.status,r.body);
+    }
+    if(url.pathname==='/api/hud/tools/commercial'||url.pathname.startsWith('/api/hud/tools/commercial/')){
+      if(url.search||url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev'||env.ROVOR_VPS_PACKET_CAPACITY!==true)return response(404,{error:'commercial_unavailable'});
+      if(request.method==='GET'){const r=await readCommercial(env,url.pathname.slice('/api/hud/tools/commercial/'.length),now);return response(r.status,r.body);}
+      if(request.method!=='POST'||url.pathname!=='/api/hud/tools/commercial')return response(405,{error:'method_not_allowed'});
+      if(request.headers.get('Origin')!==url.origin||!await chatBrowser(request,env))return response(403,{error:'browser_session_required'});
+      let b;try{b=await boundedJSON(request);}catch{return response(400,{error:'commercial_request_invalid'});}
+      const r=await queueCommercial(env,b,now);return response(r.status,r.body);
+    }
     if(url.pathname.startsWith('/api/hud/tools/media-preview/')||url.pathname.startsWith('/api/hud/tools/media-file/')){
       if(request.method!=='GET'||url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev'||env.ROVOR_VPS_PACKET_CAPACITY!==true||(url.search&&url.search!=='?poster=1'))return response(404,{error:'media_unavailable'});
       const m=/^\/api\/hud\/tools\/media-(file|preview)\/([a-f0-9]{32})\/([a-f0-9]{64})$/.exec(url.pathname);
@@ -1965,7 +1986,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
     if(url.pathname.startsWith('/api/hud/tools/original-audio-preview/')||url.pathname.startsWith('/api/hud/tools/original-audio-file/')){
       if(request.method!=='GET'||url.search||url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev')return response(405,{error:'native_audio_file_only'});
       const m=/^\/api\/hud\/tools\/original-audio-(file|preview)\/([a-f0-9]{32})\/([a-f0-9]{64})$/.exec(url.pathname);
-      return m&&await originalAudioFile(env.DB,m[2],m[3],m[1]==='preview')||response(404,{error:'original_audio_unavailable'});
+      return m&&(await originalAudioFile(env.DB,m[2],m[3],m[1]==='preview')||await backgroundMusicFile(env.DB,m[2],m[3],m[1]==='preview'))||response(404,{error:'original_audio_unavailable'});
     }
     if(url.pathname.startsWith('/api/hud/tools/recovered-preview/')){
       if(request.method!=='GET'||url.search||url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev')return response(405,{error:'native_recovered_preview_only'});

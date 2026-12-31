@@ -205,17 +205,17 @@ export function artifactPage(data,query,now=Date.now(),view=null){
  for(const x of data.items){
   if(!x||typeof x.id!=='string'||!activityId.test(x.id)||seen.has(x.id)||typeof x.output_sha256!=='string'||!activityHash.test(x.output_sha256)||
     typeof x.title!=='string'||!x.title.trim()||x.title.length>180||typeof x.employee!=='string'||!x.employee.trim()||x.employee.length>50||
-    !observedTime(x.finished_at,now)||x.finished_at>data.observed_at||!numeric(x.bytes)||x.bytes<1||x.bytes>(x.artifact_type==='blender_archive'?2097152:x.artifact_type==='terminal_archive'?131072:x.artifact_type==='portfolio_html'?6291456:x.artifact_type==='audio_wav'?441044:x.artifact_type==='voice_wav'?576044:x.artifact_type==='media_mp4'?1572864:120000)||
+    !observedTime(x.finished_at,now)||x.finished_at>data.observed_at||!numeric(x.bytes)||x.bytes<1||x.bytes>(x.artifact_type==='blender_archive'?2097152:x.artifact_type==='terminal_archive'?131072:x.artifact_type==='portfolio_html'?6291456:x.artifact_type==='audio_wav'?1152044:x.artifact_type==='voice_wav'?576044:x.artifact_type==='media_mp4'?1572864:120000)||
     !['not_recorded','passed','failed'].includes(x.human_review))return null;
   seen.add(x.id);
   const terminal=['blender_archive','terminal_archive'].includes(x.artifact_type),recovered=['recovered_csv','recovered_html'].includes(x.artifact_type),edition=x.artifact_type==='portfolio_html',audio=['audio_wav','voice_wav'].includes(x.artifact_type),voice=x.artifact_type==='voice_wav',media=x.artifact_type==='media_mp4',python=x.artifact_type!==undefined&&!terminal&&!recovered&&!edition&&!audio&&!media;
   const portfolio=x.portfolio_preview!==undefined;
   if(x.review_state!==undefined&&x.review_state!=='accepted'||view==='ready'&&!terminal&&!recovered&&!python&&!portfolio&&!audio&&!media&&x.human_review!=='passed'&&x.review_state!=='accepted')return null;
   if(edition&&(x.bytes<1000||!portfolio)||portfolio&&(terminal||python||recovered||audio||!(edition?/^motion-edition-[a-f0-9]{32}$/.test(x.id):x.id==='gc-objective-2e6f5d222b6f0a7eb91a7dbb5f8b2a96d81c54d9')||x.portfolio_preview!=='/api/hud/projects/website-preview/a8c81b20-2dd6-4cf6-a839-881339d22901/'+x.id+'/'+x.output_sha256))return null;
-  if(media&&(!/^[a-f0-9]{32}$/.test(x.id)||x.bytes<4096||!['Original product animation with soundtrack','Original ROVOR studio motion ident','Revised ROVOR studio motion ident'].includes(x.title)))return null;
+  if(media&&(!/^[a-f0-9]{32}$/.test(x.id)||x.bytes<4096||!['Original product animation with soundtrack','Original ROVOR studio motion ident','Revised ROVOR studio motion ident','ROVOR Digital connected presence commercial'].includes(x.title)))return null;
   if(terminal&&(!/^[a-f0-9]{32}$/.test(x.id)||x.bytes<22))return null;
   if(recovered&&(!/^[a-f0-9]{32}$/.test(x.id)||x.bytes>22000))return null;
-  if(audio&&(!/^[a-f0-9]{32}$/.test(x.id)||(voice?x.bytes<4844||x.bytes>576044:x.bytes!==441044)))return null;
+  if(audio&&(!/^[a-f0-9]{32}$/.test(x.id)||(voice?x.bytes<4844||x.bytes>576044:!(x.title==='Original background music'?[384044,768044,1152044].includes(x.bytes):x.title==='Original soundtrack for Blender product motion'&&x.bytes===441044))))return null;
   if(python&&(!['csv','html','svg'].includes(x.artifact_type)||!/^gc-native-python-[a-f0-9]{32}$/.test(x.id)||x.bytes>22000))return null;
   files.push({id:x.id,title:x.title,employee:x.employee,...(typeof x.kind==='string'?{kind:x.kind}:{}),at:x.finished_at,bytes:x.bytes,digest:x.output_sha256,
    status:media?'Verified MP4 with original audio':voice?'Verified local narration':audio?'Verified original audio':recovered?(x.review_state==='accepted'?'Independently reviewed':x.artifact_type==='recovered_html'?'Editable delivery page':'Validated recovered CSV'):portfolio?(edition?'Verified motion portfolio':'Verified portfolio preview'):terminal?(x.artifact_type==='blender_archive'?'Verified creative archive':'Verified project archive'):python?'Verified editable file':x.human_review==='passed'?'Owner accepted':x.review_state==='accepted'?'Independently reviewed':x.human_review==='failed'?'Owner rejected':'Saved draft',
@@ -1549,7 +1549,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const archiveUI=mountArchiveDraft({doc,make,button,field:ownerText,submit:ownerSaveText,description:ownerCreateDesc,summary:ownerCreateSummary,onDiscard:()=>{if(ownerMutation)return;archiveDraft=false;ownerTitle.value=ownerText.value='';pendingOwnerText=null;ownerFormState();}});
  ownerCreateForm.append(ownerCreateDesc,ownerTitle,ownerText,archiveUI.box,ownerTextSize,ownerSaveText);
  ownerCreate.append(ownerCreateSummary,ownerCreateForm);ownerCreate.hidden=true;
- const ownerPreview=group(doc,'PRIVATE ORIGINAL','Document preview'),ownerPreviewName=make(doc,'p','rw-source'),ownerPreviewBody=make(doc,'pre','rw-file-preview');
+ const ownerPreview=group(doc,'PRIVATE ORIGINAL','Document preview'),ownerPreviewName=make(doc,'p','rw-source'),ownerPreviewBody=make(doc,'pre','rw-file-preview'),ownerAppPreview=make(doc,'div','rw-app-preview');ownerAppPreview.hidden=true;
  const copyOwnerDocument=button(doc,'Edit a copy',()=>stageOwnerDocumentCopy(),'rw-button rw-primary');copyOwnerDocument.disabled=true;
  const resumeOwnerChat=button(doc,'Resume in Ask AI',()=>resumeArchivedChat(),'rw-button rw-primary');resumeOwnerChat.hidden=true;
  const resumeNotice=make(doc,'p','rw-source','Restores text into a new local chat. No model call until you choose Send; recent restored messages may be included.');resumeNotice.hidden=true;
@@ -1558,7 +1558,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   if(!restoreConversation?.(ownerPreviewOriginal.text)){ownerNotice.textContent='Finish any unsent chat draft, or clear an unused conversation to free a slot. Nothing was replaced.';return;}
   navigate('ai');
  }
- ownerPreviewBody.setAttribute('tabindex','0');ownerPreview.append(ownerPreviewName,ownerPreviewBody,copyOwnerDocument,resumeOwnerChat,resumeNotice,button(doc,'Close document preview',()=>closeOwnerPreview(true)));ownerPreview.hidden=true;
+ ownerPreviewBody.setAttribute('tabindex','0');ownerPreview.append(ownerPreviewName,ownerPreviewBody,ownerAppPreview,copyOwnerDocument,resumeOwnerChat,resumeNotice,button(doc,'Close document preview',()=>closeOwnerPreview(true)));ownerPreview.hidden=true;
  ownerForm.append(pickFile,saveOwnerFile);ownerFiles.append(ownerMeta,ownerArchiveToggle,ownerRows,ownerPreview,ownerCreate,ownerForm,ownerRefresh,ownerNotice);files.insertBefore(ownerFiles,storage);
  let ownerCtl=null,ownerMutation=null,ownerReady=false,ownerCapacity=false,pendingOwnerFile=null,pendingOwnerText=null,removeArmed=null,ownerPreviewCtl=null,ownerPreviewTrigger=null,ownerPreviewId=null,ownerPreviewOriginal=null,ownerDocumentIntent=null;
  const docName=/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,79}\.(?:txt|md|json)$/i;
@@ -1595,7 +1595,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   ownerTitle.focus({preventScroll:true});ownerCreate.scrollIntoView({block:'nearest'});
  }
  function closeOwnerPreview(focus=false){
-  ownerPreviewCtl?.abort();ownerPreviewCtl=null;ownerPreviewId=null;ownerPreviewOriginal=null;copyOwnerDocument.disabled=true;resumeOwnerChat.hidden=resumeNotice.hidden=true;ownerPreviewBody.textContent='';ownerPreviewName.textContent='';ownerPreview.hidden=true;
+  ownerPreviewCtl?.abort();ownerPreviewCtl=null;ownerPreviewId=null;ownerPreviewOriginal=null;copyOwnerDocument.disabled=true;resumeOwnerChat.hidden=resumeNotice.hidden=true;ownerPreviewBody.textContent='';ownerAppPreview.replaceChildren();ownerAppPreview.hidden=true;ownerPreviewBody.hidden=false;ownerPreviewName.textContent='';ownerPreview.hidden=true;
   if(focus&&ownerPreviewTrigger?.isConnected)ownerPreviewTrigger.focus({preventScroll:true});ownerPreviewTrigger=null;
  }
  async function openOwnerPreview(x,trigger,resume=false){
@@ -1605,7 +1605,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   const ctl=new AbortController();ownerPreviewCtl=ctl;const timer=win.setTimeout(()=>ctl.abort(),10000);
   try{
    const text=await readOwnerDocument(x.href,x.sha256,ctl.signal);
-   if(!destroyed&&ownerPreviewCtl===ctl&&current==='files'&&ownerReady){ownerPreviewOriginal={file:x,text};resumeOwnerChat.hidden=resumeNotice.hidden=!(typeof restoreConversation==='function'&&isConversationArchive?.(text));ownerPreviewBody.textContent=resumeOwnerChat.hidden?text:conversationArchiveTranscript(text)||text;ownerFormState();ownerPreviewBody.focus({preventScroll:true});ownerPreview.scrollIntoView({block:'nearest'});if(resume){if(resumeOwnerChat.hidden)ownerNotice.textContent='This file could not be verified as a saved conversation. Nothing was restored.';else resumeArchivedChat();}}
+   if(!destroyed&&ownerPreviewCtl===ctl&&current==='files'&&ownerReady){ownerPreviewOriginal={file:x,text};resumeOwnerChat.hidden=resumeNotice.hidden=!(typeof restoreConversation==='function'&&isConversationArchive?.(text));ownerPreviewBody.textContent=resumeOwnerChat.hidden?text:conversationArchiveTranscript(text)||text;if(!resume&&/^rovor-app-/.test(x.name||'')){const m=await import('./native-app-preview.mjs'),ref=m.nativeAppReceiptFromDocument(x);if(ref&&ownerPreviewCtl===ctl&&current==='files'){const child=make(doc,'div','rw-app-preview-content');ownerAppPreview.replaceChildren(child);ownerPreviewBody.hidden=true;ownerAppPreview.hidden=false;try{await m.mountNativeAppPreview(child,ref);}catch{if(ownerPreviewCtl===ctl){ownerAppPreview.hidden=true;ownerPreviewBody.hidden=false;ownerNotice.textContent='App preview could not be verified.';}}}}ownerFormState();ownerPreviewBody.focus({preventScroll:true});ownerPreview.scrollIntoView({block:'nearest'});if(resume){if(resumeOwnerChat.hidden)ownerNotice.textContent='This file could not be verified as a saved conversation. Nothing was restored.';else resumeArchivedChat();}}
   }catch{if(!destroyed&&ownerPreviewCtl===ctl)ownerPreviewBody.textContent='The original could not be verified.';}
   finally{win.clearTimeout(timer);}
  }

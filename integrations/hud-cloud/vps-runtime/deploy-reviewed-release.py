@@ -197,9 +197,11 @@ def activate(release,sha,rid):
     try:
         command(['docker','pause',WORKER]);paused=True
         if int(tool(release,'active',DB))!=0: raise Wait('active_work_preserved')
-        command(['docker','stop','-t','90',HUD],timeout=105);stopped=True
-        if int(tool(release,'active',DB))!=0: raise Wait('work_started_during_drain')
+        # Snapshot while the live HUD is still serving; rollback restarts that
+        # same container and database, so the copy does not need a stop first.
         tool(release,'clone',DB,backup)
+        command(['docker','stop','-t','15',HUD],timeout=25);stopped=True
+        if int(tool(release,'active',DB))!=0: raise Wait('work_started_during_drain')
         tool(release,'schema',DB,release/'integrations/hud-cloud/schema.sql')
         if changed_worker:
             command(['docker','unpause',WORKER]);paused=False

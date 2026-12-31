@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'tools/build_rovor_blender_scene.py'
+      - 'tools/build_rovor_3d_character.py'
       - '.github/workflows/rovor-blender-scene.yml'
   workflow_dispatch:
   workflow_call:
@@ -23,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        profile: ${{ fromJSON(github.event_name == 'pull_request' && '["product_pedestal","editorial_tunnel"]' || '[""]') }}
+        profile: ${{ fromJSON(github.event_name == 'pull_request' && '["product_pedestal","editorial_tunnel","character"]' || '[""]') }}
     env:
       SCENE_PROFILE: ${{ github.event_name == 'pull_request' && matrix.profile || inputs.profile }}
     timeout-minutes: 8
@@ -38,7 +39,7 @@ jobs:
           REQUEST_ID: ${{ inputs.request_id }}
           EVENT_PATH: ${{ github.event_path }}
         run: |
-          jq -e --arg id "$REQUEST_ID" --arg profile "$SCENE_PROFILE" '.action == "rovor-public-terminal-v1" and (.client_payload | type=="object" and .operation=="blender_studio_scene" and .request_id==$id and (.request_id|test("^[a-f0-9]{32}$")) and (($profile=="" and (keys|sort)==["operation","request_id"]) or (($profile=="product_pedestal" or $profile=="editorial_tunnel") and (keys|sort)==["operation","profile","request_id"] and .profile==$profile)))' "$EVENT_PATH" >/dev/null
+          jq -e --arg id "$REQUEST_ID" --arg profile "$SCENE_PROFILE" '.action == "rovor-public-terminal-v1" and (.client_payload | type=="object" and .operation=="blender_studio_scene" and .request_id==$id and (.request_id|test("^[a-f0-9]{32}$")) and (($profile=="" and (keys|sort)==["operation","request_id"]) or (($profile=="product_pedestal" or $profile=="editorial_tunnel" or $profile=="character") and (keys|sort)==["operation","profile","request_id"] and .profile==$profile)))' "$EVENT_PATH" >/dev/null
       - name: Obtain exact Blender 4.5 LTS executable
         shell: bash
         run: |
@@ -53,7 +54,11 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/rovor-blender-result" "$RUNNER_TEMP/rovor-blender-home"
-          case "$SCENE_PROFILE" in ""|product_pedestal|editorial_tunnel) ;; *) exit 2;; esac
+          case "$SCENE_PROFILE" in ""|product_pedestal|editorial_tunnel|character) ;; *) exit 2;; esac
+          if [[ "$SCENE_PROFILE" == character ]]; then
+            sudo unshare --net --setuid="$(id -u)" --setgid="$(id -g)" -- env -i HOME="$RUNNER_TEMP/rovor-blender-home" PATH=/usr/bin:/bin TMPDIR="$RUNNER_TEMP" LANG=C.UTF-8 timeout 240 "$RUNNER_TEMP/blender/blender" --background --factory-startup --disable-autoexec --threads 2 --python-exit-code 1 --python tools/build_rovor_3d_character.py -- "$RUNNER_TEMP/rovor-blender-result"
+            exit 0
+          fi
           sudo unshare --net --setuid="$(id -u)" --setgid="$(id -g)" -- env -i HOME="$RUNNER_TEMP/rovor-blender-home" PATH=/usr/bin:/bin TMPDIR="$RUNNER_TEMP" LANG=C.UTF-8 timeout 240 "$RUNNER_TEMP/blender/blender" --background --factory-startup --disable-autoexec --threads 2 --python-exit-code 1 --python tools/build_rovor_blender_scene.py -- "$RUNNER_TEMP/rovor-blender-result" "${SCENE_PROFILE:-orbital}"
       - name: Verify the exact repository-generated artifacts
         shell: bash
@@ -65,7 +70,7 @@ jobs:
           import hashlib, json, os, pathlib, struct
           root=pathlib.Path(os.environ["RUNNER_TEMP"])/"rovor-blender-result"
           profile=os.environ.get("SCENE_PROFILE","")
-          assert profile in ("","product_pedestal","editorial_tunnel")
+          assert profile in ("","product_pedestal","editorial_tunnel","character")
           stem=profile.replace("_","-")
           blend=root/(f"rovor-{stem}.blend" if profile else "rovor-orbital-studio.blend")
           png=root/(f"rovor-{stem}-preview.png" if profile else "rovor-orbital-preview.png")
@@ -75,7 +80,14 @@ jobs:
           assert data[:8]==b"\x89PNG\r\n\x1a\n" and 10000<len(data)<=1048576
           width,height=struct.unpack(">II",data[16:24])
           assert (width,height)==(640,640)
-          manifest={"format":"rovor-blender-build-v2" if profile else "rovor-blender-build-v1","blender":"4.5.14","source_commit":os.environ["GITHUB_SHA"],"request_id":os.environ.get("ROVOR_BLENDER_REQUEST_ID") or None,"inference_used":False,"website_publication":False,"public_repo_build":True,"width":width,"height":height,"files":[{"name":p.name,"bytes":p.stat().st_size,"sha256":hashlib.sha256(p.read_bytes()).hexdigest()} for p in (blend,png)]}
+          files=[blend,png]
+          if profile=="character":
+              model=root/"rovor-character.glb"
+              glb=model.read_bytes()
+              assert 20<len(glb)<=1048576 and glb[:4]==b"glTF"
+              assert struct.unpack("<II",glb[4:12])==(2,len(glb))
+              files.append(model)
+          manifest={"format":"rovor-blender-build-v2" if profile else "rovor-blender-build-v1","blender":"4.5.14","source_commit":os.environ["GITHUB_SHA"],"request_id":os.environ.get("ROVOR_BLENDER_REQUEST_ID") or None,"inference_used":False,"website_publication":False,"public_repo_build":True,"width":width,"height":height,"files":[{"name":p.name,"bytes":p.stat().st_size,"sha256":hashlib.sha256(p.read_bytes()).hexdigest()} for p in files]}
           if profile: manifest["profile"]=profile
           (root/"manifest.json").write_text(json.dumps(manifest,indent=2)+"\n")
           print(json.dumps(manifest))

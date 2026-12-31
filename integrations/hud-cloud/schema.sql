@@ -1796,6 +1796,23 @@ CREATE TABLE IF NOT EXISTS hud_project_original_audio (
 CREATE TRIGGER IF NOT EXISTS hud_original_audio_immutable BEFORE UPDATE ON hud_project_original_audio BEGIN SELECT RAISE(ABORT,'original_audio_immutable'); END;
 CREATE TRIGGER IF NOT EXISTS hud_original_audio_retain BEFORE DELETE ON hud_project_original_audio BEGIN SELECT RAISE(ABORT,'original_audio_immutable'); END;
 
+
+-- Explicit owner-requested music, separate from source-bound soundtrack.
+-- Save a single immutable actual WAV per request; no provider or worker lease.
+CREATE TABLE IF NOT EXISTS hud_background_music (
+ id TEXT PRIMARY KEY CHECK(length(id)=32 AND id NOT GLOB '*[^a-f0-9]*'),
+ style TEXT NOT NULL CHECK(style IN ('studio','ambient','cinematic','upbeat')),
+ seconds INTEGER NOT NULL CHECK(seconds IN (4,8,12)),
+ title TEXT NOT NULL CHECK(title='Original background music'),
+ recipe_version TEXT NOT NULL CHECK(recipe_version='original-background-music-v1'),
+ source_commit TEXT NOT NULL CHECK(length(source_commit)=40 AND source_commit NOT GLOB '*[^a-f0-9]*'),
+ content_b64 TEXT NOT NULL CHECK(length(content_b64)=4*((bytes+2)/3)),
+ sha256 TEXT NOT NULL CHECK(length(sha256)=64 AND sha256 NOT GLOB '*[^a-f0-9]*'),
+ bytes INTEGER NOT NULL CHECK(bytes=44+96000*seconds), saved_at INTEGER NOT NULL CHECK(saved_at>0)
+);
+CREATE TRIGGER IF NOT EXISTS hud_background_music_immutable BEFORE UPDATE ON hud_background_music BEGIN SELECT RAISE(ABORT,'background_music_immutable'); END;
+CREATE TRIGGER IF NOT EXISTS hud_background_music_retain BEFORE DELETE ON hud_background_music BEGIN SELECT RAISE(ABORT,'background_music_immutable'); END;
+
 -- One independently scoped portrait variant of the verified square animation.
 -- No second terminal queue or worker; original motion receipt stays immutable.
 CREATE TABLE IF NOT EXISTS hud_blender_portrait_profiles (
@@ -1871,3 +1888,48 @@ CREATE TABLE IF NOT EXISTS hud_project_graphics_revisions(
 );
 CREATE TRIGGER IF NOT EXISTS hud_graphics_revision_immutable BEFORE UPDATE ON hud_project_graphics_revisions BEGIN SELECT RAISE(ABORT,'graphics_revision_immutable'); END;
 CREATE TRIGGER IF NOT EXISTS hud_graphics_revision_retain BEFORE DELETE ON hud_project_graphics_revisions BEGIN SELECT RAISE(ABORT,'graphics_revision_immutable'); END;
+
+-- Original 3D character profile is separate to preserve the existing historic
+-- scene profile CHECK constraints in live databases. No new paid execution lane.
+CREATE TABLE IF NOT EXISTS hud_blender_character_profiles (
+ id TEXT PRIMARY KEY CHECK(length(id)=32 AND id NOT GLOB '*[^a-f0-9]*')
+);
+CREATE TRIGGER IF NOT EXISTS hud_blender_character_profile_scope BEFORE INSERT ON hud_blender_character_profiles
+ WHEN EXISTS(SELECT 1 FROM hud_blender_scene_profiles WHERE id=NEW.id)
+ OR EXISTS(SELECT 1 FROM hud_blender_composite_profiles WHERE id=NEW.id)
+ OR EXISTS(SELECT 1 FROM hud_blender_motion_profiles WHERE id=NEW.id)
+ OR EXISTS(SELECT 1 FROM hud_blender_portrait_profiles WHERE id=NEW.id)
+ OR (NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v4 WHERE id=NEW.id AND operation='blender_studio_scene' AND state='dispatching')
+ AND NOT EXISTS(SELECT 1 FROM hud_native_terminal_requests_v2 n JOIN hud_cloud_workforce_jobs j ON j.id=n.job_id WHERE n.id=NEW.id AND n.operation='blender_studio_scene' AND j.state='queued'))
+ BEGIN SELECT RAISE(ABORT,'blender_character_profile_scope'); END;
+CREATE TRIGGER IF NOT EXISTS hud_blender_character_profile_immutable BEFORE UPDATE ON hud_blender_character_profiles
+ BEGIN SELECT RAISE(ABORT,'blender_character_profile_immutable'); END;
+CREATE TRIGGER IF NOT EXISTS hud_blender_character_profile_retain BEFORE DELETE ON hud_blender_character_profiles
+ BEGIN SELECT RAISE(ABORT,'blender_character_profile_immutable'); END;
+CREATE TRIGGER IF NOT EXISTS hud_blender_scene_character_exclusive BEFORE INSERT ON hud_blender_scene_profiles
+ WHEN EXISTS(SELECT 1 FROM hud_blender_character_profiles WHERE id=NEW.id)
+ BEGIN SELECT RAISE(ABORT,'blender_character_profile_scope'); END;
+CREATE TRIGGER IF NOT EXISTS hud_blender_composite_character_exclusive BEFORE INSERT ON hud_blender_composite_profiles
+ WHEN EXISTS(SELECT 1 FROM hud_blender_character_profiles WHERE id=NEW.id)
+ BEGIN SELECT RAISE(ABORT,'blender_character_profile_scope'); END;
+CREATE TRIGGER IF NOT EXISTS hud_blender_motion_character_exclusive BEFORE INSERT ON hud_blender_motion_profiles
+ WHEN EXISTS(SELECT 1 FROM hud_blender_character_profiles WHERE id=NEW.id)
+ BEGIN SELECT RAISE(ABORT,'blender_character_profile_scope'); END;
+CREATE TRIGGER IF NOT EXISTS hud_blender_portrait_character_exclusive BEFORE INSERT ON hud_blender_portrait_profiles
+ WHEN EXISTS(SELECT 1 FROM hud_blender_character_profiles WHERE id=NEW.id)
+ BEGIN SELECT RAISE(ABORT,'blender_character_profile_scope'); END;
+
+CREATE TABLE IF NOT EXISTS hud_commercial_contact(id INTEGER PRIMARY KEY CHECK(id=1),observed_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS hud_commercial_requests(
+ id TEXT PRIMARY KEY CHECK(length(id)=32 AND id NOT GLOB '*[^a-f0-9]*'),
+ recipe_version TEXT NOT NULL CHECK(recipe_version='rovor-connected-digital-commercial-v1'),
+ series_approved_at INTEGER NOT NULL,state TEXT NOT NULL CHECK(state IN ('queued','running','complete','failed')),
+ created_at INTEGER NOT NULL,expires_at INTEGER NOT NULL,lease_sha256 TEXT CHECK(lease_sha256 IS NULL OR length(lease_sha256)=64),finished_at INTEGER,
+ sha256 TEXT,bytes INTEGER CHECK(bytes BETWEEN 4096 AND 1572864),content_b64 TEXT,
+ poster_sha256 TEXT,poster_bytes INTEGER CHECK(poster_bytes BETWEEN 1024 AND 250000),poster_b64 TEXT,error_code TEXT,
+ CHECK((state='complete' AND bytes IS NOT NULL AND length(sha256)=64 AND content_b64 IS NOT NULL AND poster_bytes IS NOT NULL AND length(poster_sha256)=64 AND poster_b64 IS NOT NULL)
+ OR (state<>'complete' AND bytes IS NULL AND sha256 IS NULL AND content_b64 IS NULL AND poster_bytes IS NULL AND poster_sha256 IS NULL AND poster_b64 IS NULL))
+);
+CREATE TRIGGER IF NOT EXISTS hud_commercial_immutable BEFORE UPDATE ON hud_commercial_requests WHEN OLD.state IN ('complete','failed') BEGIN SELECT RAISE(ABORT,'commercial_immutable'); END;
+CREATE TRIGGER IF NOT EXISTS hud_commercial_retain BEFORE DELETE ON hud_commercial_requests BEGIN SELECT RAISE(ABORT,'commercial_immutable'); END;
+
