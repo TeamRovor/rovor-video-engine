@@ -1529,3 +1529,37 @@ test('a rendered logo remains pending until its actual private playable archive 
  const pending=await readPublicTerminal(id,async()=>Response.json(base));assert.equal(pending.terminal,false);assert.equal(pending.phase,'running');assert.match(pending.text,/playable preview/);
  const final=await readPublicTerminal(id,async()=>Response.json({...base,archive_url:'/api/hud/tools/terminal-file/'+id+'/'+sha,preview_url:'/api/hud/tools/terminal-preview/'+id+'/'+sha}));assert.equal(final.terminal,true);assert(final.links.some(l=>l.href==='/api/hud/tools/terminal-preview/'+id+'/'+sha));
 });
+
+test('everyday phrasings reach the same fixed build commands without swallowing custom requests',async()=>{
+ const {naturalExecutionIntent:run}=await import('../dashboard/command-center/native-v8-9/ask-context.mjs');
+ const music=(style,seconds)=>({background_music:{style,seconds},explicitFile:true});
+ const cases=[
+  ['Make me a commercial',{commercial:true,explicitFile:true}],
+  ['Create a commercial for ROVOR Digital',{commercial:true,explicitFile:true}],
+  ['generate a promo video please',{commercial:true,explicitFile:true}],
+  ['Will you make a video ad?',{commercial:true,explicitFile:true}],
+  ['Generate music',music('studio',12)],
+  ['Make an 8 second upbeat music track',music('upbeat',8)],
+  ['Give me some calm background music',music('ambient',12)],
+  ['I need some music',music('studio',12)],
+  ['Create a soundtrack for 4 seconds',music('studio',4)],
+  ['Create a 3D character in Blender',{operation:'blender_studio_scene',profile:'character'}],
+  ['Make me a blender character model',{operation:'blender_studio_scene',profile:'character'}],
+  ['Build a blender scene','blender_studio_scene'],
+  ['Make me a logo animation','brand_motion_clip'],
+  ['Create an animated logo','brand_motion_clip'],
+  ['Can you make an animation of our logo?','brand_motion_clip'],
+  ['Animate our logo please','brand_motion_clip'],
+  ['Build a working app',{appPreview:{kind:'tasks'},explicitFile:true}],
+  ['Build an app to track my tasks',{appPreview:{kind:'tasks'},explicitFile:true}],
+  ['Create a task tracker',{appPreview:{kind:'tasks'},explicitFile:true}],
+  ['Make an app that tracks leads',{appPreview:{kind:'leads'},explicitFile:true}],
+  ['Build an inventory tracker',{appPreview:{kind:'inventory'},explicitFile:true}],
+  ['Build a quote calculator',{appPreview:{kind:'quote'},explicitFile:true}]
+ ];
+ for(const [q,expected] of cases)assert.deepEqual(run(q),['terminal','Build',expected],q);
+ assert.match(run('Build me a website')[2].brief,/ROVOR Digital/);
+ for(const q of ['Make a commercial for a bakery','Write a commercial script','Generate music for 30 seconds','Create a jazz playlist','Make a 3D character of a dragon','Get the logo animation','Animate our logo and post it','Animate our logo?','Make a lead tracker','Create a to-do list','Make a checklist','Build a calculator for mortgages','How do I generate music?','Do not generate music','Make a plan'])
+  assert.equal(run(q),null,q);
+ assert.deepEqual(run('Build an app to track tasks with login')[2].appPreview,{kind:'unsupported'});
+});

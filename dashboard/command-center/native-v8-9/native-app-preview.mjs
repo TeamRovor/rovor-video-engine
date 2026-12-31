@@ -10,26 +10,44 @@ const digest=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('
 const docName=(kind,id)=>'rovor-app-'+kind+'-'+id.slice(0,8)+'.json';
 // A bare build-an-app request defaults to a useful blank project tracker.
 // Unsupported/custom requests never silently generate a static website or pretend to implement them.
+// Other everyday names for the same four fixed capabilities.
+const APP_NOUNS={tasks:'(?:tasks?|projects?|to[- ]?dos?|checklists?)',leads:'(?:(?:sales )?leads?|prospects?|sales pipeline)',inventory:'(?:inventory|stock)',quote:'(?:quotes?|estimates?|pric(?:e|es|ing)|costs?)'};
+function everydayAppKind(subject){
+ const app='(?:web )?app(?:lication)?';
+ for(const [kind,noun] of Object.entries(APP_NOUNS)){
+  const verb=kind==='quote'?'(?:calculate|build|make|create|generate)':'(?:track|manage|organi[sz]e|keep track of)';
+  const gerund=kind==='quote'?'(?:calculating|building|making|creating|generating)':'(?:tracking|managing|organi[sz]ing|keeping track of)';
+  const tool=kind==='quote'?'calculator':'(?:tracker|tracking|manager|management|list|checklist|organi[sz]er)';
+  const object='(?:(?:my|our|the) )?'+noun;
+  const forms=[noun+' '+tool+' '+app,noun+' '+app,app+' (?:to|that can|that lets (?:me|us)|that helps (?:me|us)) '+verb+' '+object,app+' for '+gerund+' '+object,app+' for '+object];
+  if(kind==='quote')forms.push(noun+' calculator',app+' that calculates '+object);
+  else forms.push(app+' that (?:tracks|manages|organi[sz]es|keeps track of) '+object);
+  if(kind==='tasks'||kind==='inventory')forms.push(noun+' tracker');
+  if(new RegExp('^(?:'+forms.join('|')+')$').test(subject))return kind;
+ }
+ return null;
+}
 export function nativeAppIntent(value){
  const raw=String(value||'').trim();
  if(!raw||raw.length>300||/[\x00-\x1f\x7f]/.test(raw))return null;
- const q=raw.toLowerCase().replace(/[’]/g,"'").replace(/[.!?]+$/,'').replace(/\s+/g,' ').replace(/^(?:please |(?:can|could|would) you |i (?:need|want) you to )+/,'');
+ const q=raw.toLowerCase().replace(/[’]/g,"'").replace(/[.!?]+$/,'').replace(/\s+/g,' ').replace(/^(?:please |(?:can|could|would|will) you |i (?:need|want) you to )+/,'').replace(/,? (?:please|now|for (?:me|us))$/,'');
  if(/\b(?:don't|do not|never|how to|explain|idea|guide|tutorial)\b/.test(q))return null;
  const m=/^(?:build|create|make|generate|design|develop)\s+(.+)$/.exec(q);
  if(!m)return null;
  const subject=m[1].replace(/^(?:me |us |an? |the |new |simple |basic |small |rovor )+/,'');
- if(!/(?:\bapp(?:lication)?\b|^calculator$)/.test(subject))return null;
+ const plain=subject.replace(/^(?:(?:me|us|an?|the|my|our|new|simple|basic|small|quick|little|working|functional|interactive|rovor) )+/,'');
+ if(!/(?:\bapp(?:lication)?\b|^calculator$)/.test(subject)){const kind=everydayAppKind(plain);return kind?{kind}:null;}
  // Existing product modifications, deployment, and real account/network operations
  // are not one of these fixed private previews.
  if(/\b(?:existing|current|live|publish|deploy|connect|backend|login|payment|checkout|customer data|api|integration|mobile app store|app store)\b/.test(subject))return {kind:'unsupported'};
- if(/^(?:app(?:lication)?|app(?:lication)? preview)$/.test(subject))return {kind:'tasks'};
+ if(/^(?:app(?:lication)?|app(?:lication)? preview)$/.test(subject)||/^(?:web )?app(?:lication)?(?: preview)?$/.test(plain))return {kind:'tasks'};
  // A request names a supported function; extra unsupported requirements are
  // never ignored. The preview implements only the exact capability below.
  if(/^(?:(?:task|project|to-do|todo) (?:tracker|manager|list)(?: app(?:lication)?)?|(?:app(?:lication)? for (?:tracking|managing) (?:tasks|projects)))$/.test(subject))return {kind:'tasks'};
  if(/^(?:(?:lead|sales lead|prospect) (?:tracker|manager|list)(?: app(?:lication)?)?|app(?:lication)? for (?:tracking|managing) (?:leads|prospects))$/.test(subject))return {kind:'leads'};
  if(/^(?:(?:inventory|stock) (?:tracker|manager|list)(?: app(?:lication)?)?|app(?:lication)? for (?:tracking|managing) (?:inventory|stock))$/.test(subject))return {kind:'inventory'};
  if(/^(?:(?:quote|estimate|price) calculator(?: app(?:lication)?)?|app(?:lication)? for calculating (?:quotes|estimates|prices))$/.test(subject))return {kind:'quote'};
- return {kind:'unsupported'};
+ return {kind:everydayAppKind(plain)||'unsupported'};
 }
 export function isNativeAppDocument(item){
  return !!item&&UUID.test(item.id||'')&&SHA.test(item.sha256||'')&&Number.isSafeInteger(item.bytes)&&item.bytes>0&&item.bytes<=1024&&Object.keys(KINDS).some(k=>item.name===docName(k,item.id));

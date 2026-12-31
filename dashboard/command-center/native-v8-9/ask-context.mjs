@@ -144,6 +144,42 @@ const WANTS_SOURCE=/\b(?:source(?: code)?|code|codebase|imports?|lines? \d+|file
 export const prefersOperatingBrief=(path,text)=>HUD_CODE_PATHS.includes(path)&&!WANTS_SOURCE.test(String(text||''));
 export const projectContextDeclined=text=>typeof text==='string'&&CONTEXT_DECLINE.test(text);
 
+// Everyday phrasings of the fixed build commands. Each pattern is fully
+// anchored, so a custom subject or extra requirement still falls through.
+const BUILD_VERB='(?:build|create|make|generate|render|produce|design|give (?:me|us)|whip up)';
+const BUILD_FILL='(?:(?:me|us|an?|the|our|my|some|one|another|new|quick|short|little|original|actual|real|rovor(?: digital)?) )*';
+const BUILD_OWNER='(?: (?:for|of) (?:us|me|rovor(?: digital)?|(?:our|my|the) (?:company|business|brand|agency)))?';
+const MUSIC_MOODS={ambient:'ambient',calm:'ambient',relaxing:'ambient',chill:'ambient',soft:'ambient',cinematic:'cinematic',dramatic:'cinematic',epic:'cinematic',upbeat:'upbeat',energetic:'upbeat',happy:'upbeat',uplifting:'upbeat',studio:'studio'};
+const MUSIC_MOOD='('+Object.keys(MUSIC_MOODS).join('|')+')';
+const MUSIC_LENGTH='(4|8|12|four|eight|twelve)[- ]?(?:seconds?|secs?|s)';
+const MUSIC_NOUN='(?:(?:background|instrumental|royalty[- ]free|sample[- ]free) )*(?:music(?: track| clip| loop| bed)?|soundtrack|instrumental(?: track)?)';
+const MUSIC_COMMAND=new RegExp('^(?:create|make|generate|compose|produce|build|give (?:me|us)|whip up) '+BUILD_FILL+'(?:'+MUSIC_LENGTH+'(?: long)? )?(?:'+MUSIC_MOOD+' )?'+MUSIC_NOUN+'(?: (?:for|that is|lasting|of)? ?'+MUSIC_LENGTH+'(?: long)?)?(?: (?:that is |in an? )?'+MUSIC_MOOD+'(?: style)?)?$');
+const fixedCommand=body=>new RegExp('^'+BUILD_VERB+' '+BUILD_FILL+body+'$');
+const FIXED_COMMANDS=[
+ [fixedCommand('(?:8[- ]?(?:second|sec|s) )?(?:video |animated )?(?:commercial|promo(?:tional)? video|video ad(?:vertisement)?|ad video)(?: video| clip)?'+BUILD_OWNER),()=>({commercial:true,explicitFile:true})],
+ [fixedCommand('(?:(?:editable|blender) )*(?:(?:3d|three[- ]d(?:imensional)?) (?:blender )?character(?: model)?|(?:blender )?character(?: model)? (?:in|with|using) blender|blender character(?: model)?|character(?: model)? in 3d)(?: (?:in|with|using) blender)?'),()=>({operation:'blender_studio_scene',profile:'character'})],
+ [fixedCommand('(?:(?:editable|3d) )*(?:blender (?:3d )?(?:studio )?scene|3d studio scene|(?:3d )?(?:studio )?scene (?:in|with|using) blender)'),()=>'blender_studio_scene'],
+ [fixedCommand('(?:(?:silent|short) )*(?:logo (?:animation|motion|reveal|intro)(?: video| clip)?|animated (?:(?:rovor|our|my|the) )?logo(?: video| clip)?|(?:animation|animated version|animated video) (?:of|for) (?:(?:our|my|the|rovor(?: digital)?) )*logo)'),()=>'brand_motion_clip'],
+ [/^(?:animate|bring to life) (?:(?:our|my|the|rovor(?: digital)?|company|brand) )*logo(?: (?:for me|for us|now))?$|^(?:make|turn) (?:(?:our|my|the|rovor(?: digital)?|company|brand) )*logo (?:move|animated|into an? animation)$/,()=>'brand_motion_clip']
+];
+export function everydayBuildCommand(value){
+ const raw=String(value||'').trim();
+ if(!raw||raw.length>120||/[\x00-\x1f\x7f]/.test(raw))return null;
+ let q=raw.toLowerCase().replace(/[’]/g,"'").replace(/\s+/g,' ');
+ const polite=/^(?:(?:hey|hi|ok|okay|yo)[, ]+)?(?:rovor[, ]+)?(?:(?:please|pls|plz)[, ]+|(?:can|could|would|will) you |(?:i (?:want|need)|i'd like|i would like) (?:you )?to )+/;
+ const asked=/\b(?:can|could|would|will) you\b/.test(q);
+ if(/\?$/.test(q)&&!asked)return null;
+ q=q.replace(/[.!? ]+$/,'').replace(polite,'').replace(/^(?:hey|hi|ok|okay|yo),? /,'').replace(/^(?:just|now|go ahead and|go) /,'')
+  .replace(/,? (?:please|pls|plz|now|right now|for me|for us|real quick)$/,'').replace(/,? (?:please|pls|plz)$/,'');
+ q=q.replace(/^(?:i (?:want|need)|i'd like|i would like|let's (?:make|build|create|get)) /,'make ');
+ const music=MUSIC_COMMAND.exec(q);
+ if(music){
+  const length=music[1]||music[3]||'12',mood=music[2]||music[4]||'studio';
+  return {background_music:{style:MUSIC_MOODS[mood],seconds:{four:4,eight:8,twelve:12}[length]||Number(length)},explicitFile:true};
+ }
+ for(const [pattern,build] of FIXED_COMMANDS)if(pattern.test(q))return build();
+ return null;
+}
 // Normal requests for concrete public-safe ROVOR deliverables use existing
 // executable artifact/assignment lanes, never ordinary advice or a new tool.
 // A static site preview is not a live site edit; publishing remains separate.
@@ -162,6 +198,7 @@ export function naturalExecutionIntent(value){
  const question=/^(?:please\s+)?(?:can|could|would) you\b/i.test(raw);
  let q=raw.replace(/^(?:please\s+|(?:can|could|would) you\s+|i (?:want|need) you to\s+)+/i,'').trim();
  if(question)q=q.replace(/\?$/,'').trim();
+ if(/^will you\b/i.test(q)&&/[?]$/.test(q)){const everyday=everydayBuildCommand(raw);if(everyday)return ['terminal','Build',everyday];}
  if(!q||/[?]$/.test(q)||/^(?:don't|do not|never|how|why|what|explain|describe|show me how|give me instructions|brainstorm|suggest)\b/i.test(q))return null;
  if(/\b(?:hud|ask rovor|github|repository|repo|source code|api|provider|dashboard)\b/i.test(q))return null;
  const ordinary=q.replace(/\b(?:do not|don't|never)\s+(?:publish|deploy|send)(?:\s+it)?\b/gi,'');
@@ -173,9 +210,11 @@ export function naturalExecutionIntent(value){
   return ['terminal','Build',{operation:'blender_studio_scene',profile:'character'}];
  if(/^(?:animate|make animated)\s+(?:(?:our|my|the|rovor)\s+){0,3}logo[.!]?$/i.test(q))
   return ['terminal','Build','brand_motion_clip'];
+ const everyday=everydayBuildCommand(raw);if(everyday)return ['terminal','Build',everyday];
  // The workspace already identifies the company for a bare website request.
  // Build a real private preview rather than returning suggestions.
  if(/^(?:design|build|create|make)\s+(?:(?:a|an|new|professional|responsive|private)\s+){0,5}website[.!]?$/i.test(q))q=q.replace(/[.!]$/,'')+' for ROVOR Digital';
+ else if(/^(?:design|build|create|make|generate)\s+(?:(?:me|us|a|an|new|modern|simple|professional|responsive|private)\s+){0,6}(?:website|web site|landing page|homepage)(?:\s+(?:please|now|for (?:me|us)))?[.!]?$/i.test(q))q='Build a '+(/landing/i.test(q)?'landing page':/homepage/i.test(q)?'homepage':'website')+' for ROVOR Digital';
  // One verified public-site improvement, pinned by the existing source lane:
  // the live homepage headline is abstract and does not identify the services.
  if(/^(?:improve|upgrade)\s+(?:our|my|the|rovor(?: digital)?)\s+website[.!]?$/i.test(q))
