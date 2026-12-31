@@ -586,6 +586,42 @@ export async function preferGemmaPublicReview(db,job,routes,selected,priorProvid
  }catch{/* Evidence unavailable: retain the proven admitted reviewer. */}
  return selected;
 }
+// Reviews can carry a positive zero-cost receipt yet be unusable because
+// the model ignored the required two-line verdict. Use the actual digest
+// and verdict format, not the disposition label alone. Prefer a demonstrated
+// healthy independent peer for distinct work; never replay a review, change
+// admission or exclude the only eligible route.
+export async function preferVerifiedReviewYield(db,job,routes,selected,priorProvider,dispatches,recentInvalid,now){
+ if(job?.employee!=='Walter'||!job.id?.startsWith('wr-')||!selected||routes.length<2||!n(now))return selected;
+ try{
+  const {results=[]}=await db.prepare(`SELECT u.requested_model,u.provider,u.actual_model,c.connection_id,j.output,j.output_sha256,j.error_code
+   FROM hud_hosted_workforce_usage u JOIN hud_cloud_workforce_jobs j ON j.id=u.job_id
+    AND j.output_sha256=u.output_sha256 AND j.actual_model=u.actual_model AND j.finished_at=u.recorded_at
+   JOIN hud_hosted_workforce_claims c ON c.job_id=j.id AND c.route=u.requested_model AND c.provider=u.provider AND c.actual_model=u.actual_model AND c.authorized_at BETWEEN 1 AND u.recorded_at
+   WHERE j.employee='Walter' AND j.kind=? AND j.id LIKE 'wr-%' AND j.state='needs_review'
+    AND j.error_code IN ('walter_accepted','walter_escalated') AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0
+    AND u.requested_model=u.provider||'/'||u.actual_model AND u.recorded_at BETWEEN ? AND ?
+    AND length(j.output)<=1200 AND length(j.output_sha256)=64
+   ORDER BY u.recorded_at DESC LIMIT 512`).bind(job.kind,now-DAY,now).all();
+  const key=(route,provider,model,connection)=>JSON.stringify([route,provider,model,connection]);
+  const stats=new Map();
+  for(const r of results){
+   if(!PROVIDERS.has(r.provider)||!MODEL.test(r.requested_model||'')||r.requested_model!==r.provider+'/'+r.actual_model||typeof r.connection_id!=='string'||!TOKEN.test(r.output_sha256||'')||typeof r.output!=='string'||await hash(r.output)!==r.output_sha256)continue;
+   const k=key(r.requested_model,r.provider,r.actual_model,r.connection_id),counts=stats.get(k)||{good:0,bad:0};
+   const format=walterReviewFormat(r.output);
+   if((['exact_accept','accept_normalizable'].includes(format)&&r.error_code==='walter_accepted')||(format==='explicit_escalation'&&r.error_code==='walter_escalated'))counts.good++;else counts.bad++;
+   stats.set(k,counts);
+  }
+  const forRoute=r=>stats.get(key(r.route,r.provider,r.actual_model,r.connection_id))||{good:0,bad:0},current=forRoute(selected);
+  if(current.bad<3||current.bad*3<current.good+current.bad)return selected;
+  const independent=priorProvider?routes.filter(r=>r.provider!==priorProvider):[],eligible=independent.length?independent:routes;
+  const healthy=eligible.filter(r=>{
+   if(recentInvalid instanceof Set&&recentInvalid.has(r.route))return false;
+   const x=forRoute(r);return x.good>=4&&x.bad*5<=x.good+x.bad;
+  });
+  return healthy.length?chooseHostedTaskRoute(job,healthy,priorProvider,null,recentInvalid,dispatches):selected;
+ }catch{return selected;}
+}
 async function chooseVerifiedJobRoute(db,id,routes,now){
  const job=await db.prepare('SELECT id,employee,kind,task_id,prompt FROM hud_cloud_workforce_jobs WHERE id=?').bind(id).first();
  if(isStaticNativePythonJob(job))return preferStaticNativePythonRoute(db,job,routes,now);
@@ -611,7 +647,8 @@ async function chooseVerifiedJobRoute(db,id,routes,now){
  const [dispatches,invalidText]=routes.length>1?await Promise.all([hostedProviderDispatches(db,now,true),ordinary?recentInvalidTextReceiptRoutes(db,now):null]):[null,null];
  const selected=chooseHostedTaskRoute(job,routes,priorProvider,evidence?.proven,evidence?.recentInvalid,dispatches,invalidText);
  const efficient=await preferGemmaPublicReview(db,job,routes,selected,priorProvider,dispatches,evidence?.recentInvalid,now);
- return preferPublicReviewSibling(db,job,routes,efficient,priorProvider,dispatches,evidence?.recentInvalid,now);
+ const sibling=await preferPublicReviewSibling(db,job,routes,efficient,priorProvider,dispatches,evidence?.recentInvalid,now);
+ return preferVerifiedReviewYield(db,job,routes,sibling,priorProvider,dispatches,evidence?.recentInvalid,now);
 }
 async function availableRoutes(db,env,proofs,now,jobId=null){
  // Read independent current evidence together; every actual claim and
