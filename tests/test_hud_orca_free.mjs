@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
+import {hostedAdmissionEvidence,providerCards} from '../dashboard/command-center/native-v8-9/mission-atlas.mjs';
 import {routePolicies,verifiedRoutes,verifiedHostedChatRoutes,hostedRouteAdmissionSummary} from '../integrations/hud-cloud/hosted-workforce.mjs';
 import {ORCA_PROVIDER,ORCA_MODELS,ORCA_ROUTES,ORCA_EVIDENCE,exactOrcaPolicy,orcaPublicPriceProof,orcaReadinessProof,orcaBoundConnection,orcaPublicJob,orcaPublicJobSql,orcaRequest,orcaInlineReceiptCompatible,orcaInlineReceiptValid,orcaSettledReceiptValid,validOrcaResult} from '../integrations/hud-cloud/hosted-orca-free.mjs';
 const NOW=1798691700000,mask='abcdefgh****wxyz',marker=createHash('sha256').update(mask).digest('hex');
@@ -80,6 +81,18 @@ test('Orca protected admission requires current price proof and can never enter 
  // matching the workforce-only price proof, not mistake the projection for it.
  sqlite.prepare('INSERT INTO hud_hosted_chat_presence(id,demand_until,updated_at,models) VALUES(1,?,?,?)').run(NOW+30000,NOW,'[]');
  const summary=await hostedRouteAdmissionSummary(env,NOW);assert.equal(summary.status,200);const o=summary.body.providers.find(r=>r.provider===ORCA_PROVIDER);assert.equal(o.workforce_only,true);assert.equal(o.verified_policy_routes,1);assert.equal(o.selectable_routes,1);assert.equal(o.state,'selectable');
+ // Real deployment now has nine original plus five optional providers.
+ // The UI must accept all allowed provider identities without dropping
+ // the entire dashboard, while still rejecting unknown or duplicate rows.
+ const {workforce_only,...ordinary}=o;
+ const full={...summary.body,providers:[...summary.body.providers,{...ordinary,provider:'bazaarlink'},...['kilo','requesty','clodfree'].map(provider=>({...o,provider}))]};
+ assert.equal(full.providers.length,14);
+ const atlas=hostedAdmissionEvidence(full,NOW);assert(atlas);
+ const cards=providerCards(null,atlas,NOW);const card=cards.rows.find(r=>r.provider===ORCA_PROVIDER);
+ assert.equal(card.workforceOnly,true);assert.equal(card.selectable,1);assert.equal(card.state,'selectable');
+ assert.equal(hostedAdmissionEvidence({...full,providers:[...full.providers,{...o,provider:'unknown'}]},NOW),null);
+ assert.equal(hostedAdmissionEvidence({...full,providers:full.providers.map(r=>r.provider==='kilo'?{...o}:r)},NOW),null);
+
  // A mismatched connection or stale proof is not current capacity.
  sqlite.prepare('UPDATE hud_hosted_orca_readiness SET marker=? WHERE route=?').run('f'.repeat(64),rule.route);
  assert.equal((await hostedRouteAdmissionSummary(env,NOW)).body.providers.find(r=>r.provider===ORCA_PROVIDER).selectable_routes,0);
