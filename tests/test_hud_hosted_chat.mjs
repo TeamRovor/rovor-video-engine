@@ -1320,6 +1320,12 @@ test('private status follow-up keeps the exact previously displayed assignment a
   const next=await readGroundedWorkspace(a[2],()=>{throw Error('No network for exact saved reference');},NOW+10000);
   assert.match(next.text,/Hank’s assignment: Verify release bundle/);assert.match(next.text,/Started:/);assert.match(next.text,/Finished:/);assert.equal(next.reference.job.finished_at,row.finished_at);
  }
+ for(const question of ['What did he improve?', 'What did she change?', 'what did they upgrade']){
+  const a=privateFollowupIntent(question,history);assert.equal(a[0],'grounded-read');
+  const next=await readGroundedWorkspace(a[2],()=>{throw Error('No network for exact saved reference');},NOW+10000);
+  assert.equal(next.reference.job.id,row.id);assert.match(next.text,/Hank’s assignment: Verify release bundle/);
+  for(const prior of [{...last,local_reference:null},{...last,local_reference:{kind:'workforce',job:null}},{...last,outcome:'complete'},{...last,local_reference:{kind:'files',items:[]}}])assert.equal(privateFollowupIntent(question,[prior]),null);
+ }
  const legacy={...last,local_reference:undefined,local_brief:'Latest recorded: Hank: Verify release bundle — Needs review.'};
  let reads=0;
  const b=privateFollowupIntent('When was this?',[legacy]);
