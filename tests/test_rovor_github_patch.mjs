@@ -3237,6 +3237,42 @@ test('standing product discovery queues the actual service catalog inline digest
  assert.equal(db.prepare("SELECT count(*) n FROM hud_direct_source_requests WHERE target='repository_source_v1'").get().n,1);
 });
 
+test('named Walter status surfaces the latest independently metered source check and its actual release outcome',async()=>{
+ const {groundedWork}=await import('../dashboard/command-center/native-v8-9/chat-private-read-tools.mjs');
+ const s=setup(),db=s.sqlite;enable(s);
+ const parent='gc-patch-src-'+'a'.repeat(40),review='wr-'+parent,older='gc-walter-old';
+ const output='public source proposal',reviewOutput='ACCEPT\nThe actual source proposal matches the requested change.',ph=digest(output),rh=digest(reviewOutput);
+ const add=db.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,actual_model,output,output_sha256,error_code,human_review)
+ VALUES(?,?,?,'code_review',?,'fixture',?,?,?,?,?,'needs_review',?,?,?,?,'not_recorded')`);
+ add.run(parent,parent,'Mike','Keep ordinary workforce status questions read-only',base,'v1',NOW-10000,NOW-9000,NOW-8000,'model-a',output,ph,null);
+ add.run(review,parent,'Walter','Internal check',base,ph,NOW-7000,NOW-6000,NOW-5000,'model-b',reviewOutput,rh,'walter_accepted');
+ add.run(older,older,'Walter','Older assignment',base,'v1',NOW-20000,NOW-19000,NOW-18000,'model-a','old',digest('old'),null);
+ const usage=db.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,0)');
+ usage.run(parent,ph,'cloudflare-ai','cloudflare-ai/model-a','model-a',10,20,NOW-8000,'parent-receipt');
+ usage.run(review,rh,'groq','groq/model-b','model-b',20,10,NOW-5000,'review-receipt');
+ const claim=db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)');
+ claim.run(parent,'a'.repeat(64),NOW+1000,'cloudflare-ai/model-a','cloudflare-ai','model-a','fixture-a',NOW-8500);
+ claim.run(review,'b'.repeat(64),NOW+1000,'groq/model-b','groq','model-b','fixture-b',NOW-5500);
+ db.prepare("INSERT INTO hud_github_patch_jobs(job_id,output_sha256,base_commit,path,branch,authorized_at,expires_at,state,commit_sha,pr_number) VALUES(?,?,?,?,?,?,?,'opened',?,99)").run(parent,ph,base,'dashboard/command-center/native-v8-9/hud-chat.js','fixture-branch',NOW-4000,NOW+1000,commit);
+ db.prepare("INSERT INTO hud_github_native_releases(job_id,head_sha,pr_number,started_at,state,finished_at,error_code) VALUES(?,?,99,?,'failed',?,'source_pr_closed_unmerged')").run(parent,commit,NOW-3000,NOW-2500);
+ const read=async()=>{const r=await workforceStatus(s.env.DB,NOW,true);assert.equal(r.status,200);return r.body;};
+ const blocked=await read(),check=blocked.supervisor.latest_source_check;
+ assert.deepEqual(check,{source:'verified_independent_source_check',title:'Keep ordinary workforce status questions read-only',employee:'Mike',checked_at:NOW-5000,decision:'accepted',publication:'blocked'});
+ const brief=groundedWork(blocked,{kind:'workforce',employee:'Walter'},NOW,true);assert.match(brief.brief,/Walter checked Mike/);assert.match(brief.brief,/Release blocked; not deployed/);assert(!brief.brief.includes('Older assignment'));assert.equal(brief.links,undefined);
+ assert(!JSON.stringify(check).includes(reviewOutput));
+ db.prepare("UPDATE hud_github_native_releases SET state='merged',merge_sha=?,deployed_at=?,deployment_run_id=101 WHERE job_id=?").run(commit,NOW-1000,parent);
+ assert.equal((await read()).supervisor.latest_source_check.publication,'merged');
+ db.prepare('INSERT INTO hud_github_patch_applied_sources VALUES(?,?,?,?,?)').run(parent,ph,commit,blob,NOW-2000);
+ assert.equal((await read()).supervisor.latest_source_check.publication,'deployed');
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET output='unverified' WHERE id=?").run(review);
+ assert.equal((await read()).supervisor.latest_source_check,null);
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET output=? WHERE id=?").run(reviewOutput,review);
+ db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review) VALUES('current-walter','current-walter','Walter','plan','Current confirmed assignment','fixture',?,'v1',?,'queued','not_recorded')").run(base,NOW-100);
+ const active=groundedWork(await read(),{kind:'workforce',employee:'Walter'},NOW,true);
+ assert.match(active.brief,/Current recorded assignment: Walter: Current confirmed assignment — Queued/);assert(!active.brief.includes('Latest recorded check'));
+ db.close();
+});
+
 test('the bounded live workforce status includes recent applied changes ahead of old archived planning and respects active work',async()=>{
  const s=setup(),db=s.sqlite;enable(s);
  const add=db.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,actual_model,output,output_sha256,human_review)

@@ -366,7 +366,34 @@ export async function maintainSupervisorReviews(env,now=Date.now()){
  if(readUnconfirmed)throw Error('supervisor_artifact_read_unconfirmed');
  return {state:'no_new_supervisor_work'};
 }
-export async function supervisorStatus(db,focusEnv={}){
+// Source checks are separate from artifact supervision and hidden from the
+// ordinary assignment list. Return only the latest independently metered check.
+async function latestSourceCheck(db,now){
+ const {results}=await db.prepare(`SELECT j.title,j.employee,w.error_code,w.finished_at,w.output,w.output_sha256,
+  n.state AS release_state,n.merge_sha,n.deployed_at,n.deployment_run_id,a.commit_sha AS applied_commit,a.observed_at AS applied_at
+ FROM hud_cloud_workforce_jobs w JOIN hud_cloud_workforce_jobs j ON w.id='wr-'||j.id AND w.task_id=j.id AND w.revision=j.output_sha256
+ JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.actual_model=j.actual_model AND u.recorded_at=j.finished_at AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0
+ JOIN hud_hosted_workforce_usage v ON v.job_id=w.id AND v.output_sha256=w.output_sha256 AND v.actual_model=w.actual_model AND v.recorded_at=w.finished_at AND v.cost_usd=0 AND v.tokens_input>0 AND v.tokens_output>0 AND v.provider<>u.provider
+ JOIN hud_hosted_workforce_claims c ON c.job_id=j.id AND c.provider=u.provider AND c.route=u.requested_model AND c.actual_model=u.actual_model AND c.authorized_at BETWEEN 1 AND u.recorded_at
+ JOIN hud_hosted_workforce_claims d ON d.job_id=w.id AND d.provider=v.provider AND d.route=v.requested_model AND d.actual_model=v.actual_model AND d.authorized_at BETWEEN 1 AND v.recorded_at
+ LEFT JOIN hud_github_native_releases n ON n.job_id=j.id
+ LEFT JOIN hud_github_patch_applied_sources a ON a.job_id=j.id AND a.output_sha256=j.output_sha256
+ WHERE j.id LIKE 'gc-patch-src-%' AND j.employee IN ('Mike','Jane','Saul','Gus','Hank','Gale','Jesse')
+ AND w.employee='Walter' AND w.state='needs_review' AND w.human_review<>'failed' AND w.error_code IN ('walter_accepted','walter_escalated')
+ AND w.finished_at BETWEEN ? AND ? ORDER BY w.finished_at DESC,w.id DESC LIMIT 5`).bind(now-7*DAY,now).all();
+ for(const r of results||[]){
+  if(!nowOk(r.finished_at)||r.finished_at>now||!safe(r.title,240)||!HASH.test(r.output_sha256||'')||!safe(r.output,1200)||
+     await hash(r.output)!==r.output_sha256||walterVerdict(r.output)!==r.error_code||
+     r.error_code==='walter_escalated'&&walterReviewFormat(r.output)!=='explicit_escalation')continue;
+  const deployed=r.release_state==='merged'&&/^[a-f0-9]{40}$/.test(r.merge_sha||'')&&r.applied_commit===r.merge_sha&&
+   nowOk(r.applied_at)&&r.applied_at>=r.finished_at&&nowOk(r.deployed_at)&&r.deployed_at>=r.applied_at&&r.deployed_at<=now&&nowOk(r.deployment_run_id);
+  return {source:'verified_independent_source_check',title:r.title,employee:r.employee,checked_at:r.finished_at,
+   decision:r.error_code==='walter_accepted'?'accepted':'needs_revision',
+   publication:r.release_state==='failed'?'blocked':deployed?'deployed':r.release_state==='merged'?'merged':'not_confirmed'};
+ }
+ return null;
+}
+export async function supervisorStatus(db,focusEnv={},now=Date.now()){
  const {results}=await db.prepare(`SELECT sr.parent_job_id,p.title,p.employee,w.state,w.error_code,w.output,w.output_sha256,n.artifact_type,
   CASE WHEN ${supervisorReviewProofSql('sr')} THEN 1 ELSE 0 END AS verified,sc.job_id AS correction_job_id,q.rule AS quality_rule
   FROM hud_supervisor_reviews sr JOIN hud_cloud_workforce_jobs p ON p.id=sr.parent_job_id JOIN hud_cloud_workforce_jobs w ON w.id=sr.reviewer_id
@@ -374,7 +401,7 @@ export async function supervisorStatus(db,focusEnv={}){
   LEFT JOIN hud_supervisor_corrections sc ON sc.reviewer_id=sr.reviewer_id
   LEFT JOIN hud_supervisor_quality_findings q ON q.reviewer_id=sr.reviewer_id AND q.artifact_sha256=sr.artifact_sha256
   WHERE (${catalogFocusAdmissionSql(focusEnv,'p.id')} OR w.state IN ('queued','running','uncertain')) ORDER BY sr.queued_at DESC LIMIT 50`).all();
- const out={source:'walter_internal_supervisor',accepted:0,needs_revision:0,reviewing:0,unconfirmed:0,resolved_earlier_reviews:0,last_decision:null};
+ const out={source:'walter_internal_supervisor',accepted:0,needs_revision:0,reviewing:0,unconfirmed:0,resolved_earlier_reviews:0,last_decision:null,latest_source_check:await latestSourceCheck(db,now).catch(()=>null)};
  const verified=new Set();
  for(const row of results||[])if(row.verified===1&&HASH.test(row.output_sha256||'')&&await hash(row.output)===row.output_sha256&&safe(row.output)&&walterVerdict(row.output)===row.error_code&&(row.error_code==='walter_accepted'||walterReviewFormat(row.output)==='explicit_escalation'))verified.add(row.parent_job_id);
  for(const row of results||[]){
