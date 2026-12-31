@@ -117,9 +117,9 @@ const failures=`SELECT o.job_id,o.request_id,o.reason,o.observed_at,j.output,j.o
   AND EXISTS(SELECT 1 FROM hud_hosted_workforce_usage v WHERE v.job_id=w.id AND v.output_sha256=w.output_sha256 AND v.actual_model=w.actual_model AND v.recorded_at=w.finished_at AND v.cost_usd=0 AND v.tokens_input>0 AND v.tokens_output>0)
  WHERE o.reason IN ('source_proposal_invalid','source_review_preflight_failed','independent_review_escalated')`;
 
-async function lessonOf(row,preflight){
+async function lessonOf(row,preflight,verifiedSyntax=null){
  if(!await verified(row.output,row.output_sha256)||!await verified(row.snippet,row.snippet_sha256))return null;
- if(row.reason==='source_proposal_invalid')return diagnoseInvalidProposal(row.output,row);
+ if(row.reason==='source_proposal_invalid')return diagnoseInvalidProposal(row.output,row)??verifiedSyntax?.(row)??null;
  if(row.reason==='independent_review_escalated')return await verified(row.review,row.review_sha256)?classifyEscalation(row.review):null;
  try{
   const packet=JSON.parse(row.prompt.slice(row.prompt.indexOf('\n')+1));
@@ -130,10 +130,10 @@ async function lessonOf(row,preflight){
 }
 
 // Exact cause of this request's failed first attempt, for its one correction.
-export async function sourceCorrectionLesson(db,requestId,preflight){
+export async function sourceCorrectionLesson(db,requestId,preflight,verifiedSyntax=null){
  try{
   const row=await db.prepare(failures+' AND o.request_id=? ORDER BY o.observed_at DESC LIMIT 1').bind(requestId).first();
-  return row?sourceLesson(await lessonOf(row,preflight)):null;
+  return row?sourceLesson(await lessonOf(row,preflight,verifiedSyntax)):null;
  }catch{return null;}
 }
 
