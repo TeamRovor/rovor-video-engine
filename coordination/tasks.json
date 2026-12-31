@@ -10164,7 +10164,7 @@
       "id": "rovor-pinned-source-admission-index-20261231",
       "title": "Keep approved source author and reviewer admission index-bound as the autonomous GitHub ledger grows",
       "priority": 1,
-      "status": "active",
+      "status": "done",
       "owner": "Amar / ChatGPT provider-independent GitHub execution 20261230",
       "branch": "fix/indexed-source-route-admission-20261231",
       "scopes": [
@@ -10174,10 +10174,25 @@
       "depends_on": [
         "rovor-model-neutral-source-review-20261230"
       ],
-      "updated_at": "2026-12-31T07:20:10.688Z",
-      "next_update": "After SQLite exact SQL/JS parity and query-plan verification, then protected release.",
-      "next_action": "Shared Requesty/Kilo source authorization currently scans all pinned source rows for 'wr-'||job_id membership. Normalize only the candidate ID to its exact author ID, then use indexed primary-key IN; retain exact lowercase hex IDs, immutable source pin requirement and all route, cost, STOP/review/publisher checks.",
-      "acceptance": "Run actual SQLite planner against the existing job_id primary key; no source ledger scan/list subquery for reviewer admission. Match the JS ID classifier and pinned source row in qualified and unqualified contexts; reject missing or malformed IDs, never bypass existing provider gates. Focused hosted Requesty tests and protected release."
+      "updated_at": "2026-12-31T07:29:22.235Z",
+      "next_action": "Exact indexed source-admission repair merged and deployed. Continue real provider-attributed applied work using existing source gateway; public bot PR merges prove workforce writes, not per-model attribution or continuous uptime.",
+      "acceptance": "Run actual SQLite planner against the existing job_id primary key; no source ledger scan/list subquery for reviewer admission. Match the JS ID classifier and pinned source row in qualified and unqualified contexts; reject missing or malformed IDs, never bypass existing provider gates. Focused hosted Requesty tests and protected release.",
+      "evidence": [
+        {
+          "commit": "b0e795f4fa930f05282a9209519e9b613f13c6dc",
+          "platform": "Node 24 SQLite / GitHub protected PR",
+          "check": "9 Requesty focused checks, actual Kilo and Requesty authorization predicates and SQLite query plan; protected PR checks",
+          "result": "Passed. Candidate author/reviewer exact job shape and source pin, no source ledger scan or list subquery; 2048 unrelated pins, malformed/missing IDs, stale and paused denied. No live inference.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1385"
+        },
+        {
+          "commit": "ba8bef59938af143c00a92f226b449bc681f23f5",
+          "platform": "Protected VPS deployment",
+          "check": "Main safety checks and exact protected employee-domain release readback",
+          "result": "Passed: exact source/test blobs match and live release verified 2026-12-31T07:28:55Z; not per-model receipt proof.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52923213089"
+        }
+      ]
     }
   ]
 }
