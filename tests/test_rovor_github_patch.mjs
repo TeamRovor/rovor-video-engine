@@ -3787,6 +3787,29 @@ test('standing discovery queues distinct reproduced product defects for the appr
  }
 });
 
+test('accepted same-file source draft fences new authoring until merge while distinct work continues',async()=>{
+ const {maintainRepositoryStandingProduct}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const {VERIFIED_SOURCE_FINDINGS}=await import('../integrations/hud-cloud/verified-source-findings.mjs');
+ const {before:first,path}=VERIFIED_SOURCE_FINDINGS.find(r=>r.check==='clod-named-capacity-intent-v1');
+ const {before:second}=VERIFIED_SOURCE_FINDINGS.find(r=>r.check==='supplemental-provider-refresh-intent-v1');
+ const video=VERIFIED_SOURCE_FINDINGS.find(r=>r.check==='video-single-operation-intent-v1');
+ const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
+ const response=(source,sourcePath)=>{const u=upstream(s,calls,{source,sourcePath});return (url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):u(url,init);};
+ const initial=await maintainRepositoryStandingProduct(s.env,NOW,response(first+'\n'+second,path));assert.equal(initial?.status,202,JSON.stringify(initial?.body));const job=initial.body.job_id;
+ const output='fixture independently accepted proposal',hash=digest(output),verdict='ACCEPT\nExact fixture acceptance.',whash=digest(verdict);
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=? WHERE id=?").run(output,hash,job);
+ db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,output,output_sha256,error_code) VALUES(?,?,'Walter','code_review','Review','review',?,?,?,'needs_review',?,?,'walter_accepted')").run('wr-'+job,job,base,hash,NOW,verdict,whash);
+ assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,response(first+'\n'+second,path)),null,'same file must not spend another author attempt before the accepted draft merges');
+ const distinct=await maintainRepositoryStandingProduct(s.env,NOW+2,response(video.before,video.path));assert.equal(distinct?.status,202,JSON.stringify(distinct?.body));assert.equal(distinct.body.employee,'Jane');
+ db.prepare("INSERT INTO hud_github_patch_jobs(job_id,output_sha256,base_commit,path,branch,authorized_at,expires_at,state,commit_sha,pr_number) VALUES(?,?,?,?,?,?,?,'opened',?,99)").run(job,hash,base,path,'fixture-draft',NOW,NOW+60000,commit);
+ db.prepare("INSERT INTO hud_github_native_releases(job_id,head_sha,pr_number,started_at,state,finished_at,merge_sha) VALUES(?,?,99,?,'merged',?,?)").run(job,commit,NOW,NOW+3,commit);
+ const later=await maintainRepositoryStandingProduct(s.env,NOW+4,response('const alreadyApplied=true;\n'+second,path));assert.equal(later?.status,202,JSON.stringify(later?.body));assert.equal(later.body.employee,'Gus');
+ assert.equal(db.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE state='queued'").get().n,2);
+ assert(!calls.some(x=>x.method==='POST'&&!x.url.endsWith('/access_tokens')));db.close();
+});
+
 test('standing source discovery pins bounded exact multi-line real product findings and admits distinct employee work without another owner prompt',async()=>{
  const {maintainRepositoryStandingProduct,standingProductRange}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  const rule={find:'for i in range(0, len(pcm), 2):',endFind:'sum_sq += sample * sample'};

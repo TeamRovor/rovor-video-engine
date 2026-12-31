@@ -2120,9 +2120,11 @@ test('supplemental provider usage refresh is explicit, safe and exact',t=>{
 test('video editing never silently performs one part of a compound command or defaults a timestamp',async t=>{
  if(unresolvedProductFinding('video-single-operation-intent-v1'))return t.skip('exact known source defect awaiting assignment');
  const {localMediaIntent}=await import('../dashboard/command-center/native-v8-9/ask-context.mjs');
- for(const q of ['Trim from 2 to 5 seconds and replace soundtrack','Extract a frame at 2 seconds then remove background','Capture a frame at 00:05'])
+ for(const q of ['Trim from 2 to 5 seconds and replace soundtrack','Extract a frame at 2 seconds then remove background','Capture a frame at 00:05','Trim and add music from 2 to 5 seconds'])
   assert.deepEqual(localMediaIntent(q,'video'),{kind:'video',action:'unsupported'},q);
  assert.deepEqual(localMediaIntent('Please trim this video from 2 to 5 seconds','video'),{kind:'video',action:'trim',start:2,end:5});
  assert.deepEqual(localMediaIntent('Extract a frame at 0.5s','video'),{kind:'video',action:'frame',at:0.5});
  assert.deepEqual(localMediaIntent('Save a still','video'),{kind:'video',action:'frame',at:0});
+ assert.deepEqual(localMediaIntent('Could you trim this clip from 2s to 5s?','video'),{kind:'video',action:'trim',start:2,end:5});
+ assert.deepEqual(localMediaIntent('Please capture a frame from the video at 2 seconds.','video'),{kind:'video',action:'frame',at:2});
 });

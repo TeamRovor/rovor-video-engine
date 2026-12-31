@@ -960,12 +960,22 @@ async function maintainNativeDirectStage(env,series,now,send){
 // Manual/native/multifile work retains the original one-outstanding-source policy.
 function sourceAuthorAdmissionSql(parallel){
  const outstanding=`id LIKE 'gc-patch-src-%' AND (state IN ('queued','running','uncertain') OR (state='needs_review' AND human_review='not_recorded' AND NOT ${patchResolvedSql}))`;
- if(!parallel)return `NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE ${outstanding})`;
- return `NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE ${outstanding} AND (state='uncertain' OR instr(prompt,'"repository_source_v1":true')=0 OR NOT EXISTS(SELECT 1 FROM hud_github_patch_task_sources s WHERE s.job_id=hud_cloud_workforce_jobs.id AND s.path<>?))) AND (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE ${outstanding})<2`;
+ // An independently accepted draft is no longer authoring, but its file is
+ // still pinned until the exact automatic merge or a definitive failure.
+ // Never make another author spend credits on a soon-to-be-stale same file.
+ const pendingSameFile=`NOT EXISTS(SELECT 1 FROM hud_direct_source_requests a
+  JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at=a.series_approved_at
+  JOIN hud_github_patch_task_sources s ON s.job_id=a.job_id
+  JOIN hud_cloud_workforce_jobs j ON j.id=a.job_id AND j.state='needs_review' AND j.human_review='not_recorded'
+  JOIN hud_cloud_workforce_jobs w ON w.id='wr-'||j.id AND w.revision=j.output_sha256 AND w.state='needs_review' AND w.error_code='walter_accepted'
+  WHERE a.target='repository_source_v1' AND a.state='queued' AND s.path=? AND a.expires_at>?
+  AND NOT EXISTS(SELECT 1 FROM hud_github_native_releases r WHERE r.job_id=a.job_id AND r.state IN ('merged','failed')))`;
+ if(!parallel)return pendingSameFile+` AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE ${outstanding})`;
+ return pendingSameFile+` AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE ${outstanding} AND (state='uncertain' OR instr(prompt,'"repository_source_v1":true')=0 OR NOT EXISTS(SELECT 1 FROM hud_github_patch_task_sources s WHERE s.job_id=hud_cloud_workforce_jobs.id AND s.path<>?))) AND (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE ${outstanding})<2`;
 }
-async function canAuthorSource(db,path,parallel){
+async function canAuthorSource(db,path,parallel,now){
  const statement=db.prepare(`SELECT CASE WHEN ${sourceAuthorAdmissionSql(parallel)} THEN 1 ELSE 0 END AS allowed`);
- return (await (parallel?statement.bind(path):statement).first())?.allowed===1;
+ return (await statement.bind(path??null,now,...(parallel?[path]:[])).first())?.allowed===1;
 }
 async function exactAutomaticStandingRule(row,target){
  if(target?.id!=='repository_source_v1')return false;
@@ -984,7 +994,7 @@ async function processDirectHudRequest(env,row,series,now,send,standingSnapshot=
  try{
   // Preserve the one-source rule except for exact automatic findings on distinct files. Repeat the predicate atomically at intake.
   const parallelStanding=await exactAutomaticStandingRule(row,target);
-  if(!await canAuthorSource(env.DB,target.path,parallelStanding))return result(409,{error:'patch_task_duplicate_or_queue_busy'});
+  if(!await canAuthorSource(env.DB,target.path,parallelStanding,now))return result(409,{error:'patch_task_duplicate_or_queue_busy'});
   const scope=target.id==='repository_source_v1'?await readScopedSource(env,target.path,target.start_line,target.end_line,now,send,{snapshot:standingSnapshot}):target.id==='search'?await searchDirectHudSource(env,row.request_text,now,send,row.id):await readScopedSource(env,target.path,1,1,now,send,target.anchor?{anchor:target.anchor}:{span:target});
   // A standing finding can become stale between discovery and admission.
   // Never spend inference on a different line after a concurrent merge.
@@ -1634,7 +1644,7 @@ export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch,{c
     AND (?=0 OR (NOT EXISTS(SELECT 1 FROM hud_github_patch_jobs WHERE state IN ('running','uncertain')) AND NOT EXISTS(SELECT 1 FROM hud_github_native_releases WHERE state IN ('claimed','uncertain'))
       AND EXISTS(SELECT 1 FROM hud_native_tool_read_lease WHERE id=1 AND lease_token=? AND expires_at>?)))
     AND ${sourceAuthorAdmissionSql(parallelAuthor)}`)
-    .bind(job.id,job.task_id,job.employee,job.kind,job.title,job.prompt,job.source_commit,'v2',now,activeSeries?.source_commit??null,activeSeries?.source_commit??null,activeSeries?.approved_at??null,activeSeries?.expires_at??null,now,project?.id??null,project?.id??null,project?.revision??null,project?.id??null,project?.id??null,project?.id??null,job.id,chatRequest,chatRequest,directRequest,directRequest,nativeDirectStage?.id??null,now,directRequest,directAttempt,nativeDirectStage?.id??null,functionalCorrection,functionalCorrection,nativePreflightRecovery?1:0,KNOWN_NATIVE_PREFLIGHT,KNOWN_NATIVE_PREFLIGHT_STARTED,KNOWN_NATIVE_PREFLIGHT_FINISHED,nativeToolCall===null?0:1,nativeToolLease,Math.max(now,Date.now()),...(parallelAuthor?[scope.path]:[])),
+    .bind(job.id,job.task_id,job.employee,job.kind,job.title,job.prompt,job.source_commit,'v2',now,activeSeries?.source_commit??null,activeSeries?.source_commit??null,activeSeries?.approved_at??null,activeSeries?.expires_at??null,now,project?.id??null,project?.id??null,project?.revision??null,project?.id??null,project?.id??null,project?.id??null,job.id,chatRequest,chatRequest,directRequest,directRequest,nativeDirectStage?.id??null,now,directRequest,directAttempt,nativeDirectStage?.id??null,functionalCorrection,functionalCorrection,nativePreflightRecovery?1:0,KNOWN_NATIVE_PREFLIGHT,KNOWN_NATIVE_PREFLIGHT_STARTED,KNOWN_NATIVE_PREFLIGHT_FINISHED,nativeToolCall===null?0:1,nativeToolLease,Math.max(now,Date.now()),scope.path,now,...(parallelAuthor?[scope.path]:[])),
    db.prepare(`INSERT OR IGNORE INTO hud_github_patch_task_sources
     (job_id,path,base_commit,blob_sha,snippet_sha256,snippet,start_line,end_line,authorized_at)
     SELECT ?,?,?,?,?,?,?,?,? WHERE changes()=1 AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs
@@ -2018,7 +2028,7 @@ export async function maintainRepositoryStandingProduct(env,now=Date.now(),send=
    const session=await digest(rule.id);
    if(await db.prepare('SELECT id FROM hud_direct_source_requests WHERE session_sha256=? LIMIT 1').bind(session).first())continue;
    remaining=true;
-   if(!await canAuthorSource(db,rule.path,true)){busy=true;continue;}
+   if(!await canAuthorSource(db,rule.path,true,now)){busy=true;continue;}
    // Do not create work without current public source evidence. The same
    // immutable snapshot can pin the request; intake still independently
    // re-reads current main and checks its commit, blob and excerpt hash.

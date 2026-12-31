@@ -331,10 +331,10 @@ export function localMediaIntent(value,kind){
  if(/^(?:please\s+)?(?:do not|don['’]t|never)\s+(?:trim|cut|extract|capture|export|take|save|crop|resize|convert|rotate|edit|change|generate|create|make|brighten|darken|remove|replace)\b/.test(text))return {kind,action:'declined'};
  if(kind==='video'){
   const sec='(\\d{1,4}(?:\\.\\d{1,3})?)';
-  const trim=new RegExp('\\b(?:trim|cut)\\b.*?\\bfrom\\s+'+sec+'\\s*(?:s|sec(?:onds?)?)?\\s+to\\s+'+sec+'\\s*(?:s|sec(?:onds?)?)?\\b').exec(text);
+  const trim=new RegExp('^(?:please\\s+|(?:can|could|would) you\\s+)*(?:trim|cut)\\s+(?:(?:this|the|my|our)\\s+(?:video|clip)\\s+|(?:it|video|clip)\\s+)?from\\s+'+sec+'\\s*(?:s|sec(?:onds?)?)?\\s+to\\s+'+sec+'\\s*(?:s|sec(?:onds?)?)?(?:,?\\s+please)?[.!?]?$').exec(text);
   const keep=text.match(/^(?:please\s+)?(?:keep\s+(?:the\s+)?first|trim\s+to(?:\s+the\s+first)?)\s+(\d{1,4}(?:\.\d{1,3})?)\s*(?:s|sec(?:onds?)?)?(?:,?\s+please)?[.!]?$/);
   if(trim||keep)return {kind:'video',action:'trim',start:trim?Number(trim[1]):0,end:trim?Number(trim[2]):Number(keep[1])};
-  const frame=new RegExp('\\b(?:extract|capture|export|take|save)\\b.*?\\b(?:frame|still|screenshot)\\b(?:.*?\\bat\\s+'+sec+'\\s*(?:s|sec(?:onds?)?)?)?').exec(text);
+  const frame=new RegExp('^(?:please\\s+|(?:can|could|would) you\\s+)*(?:extract|capture|export|take|save)\\s+(?:(?:a|the)\\s+)?(?:frame|still|screenshot)(?:\\s+(?:from|of)\\s+(?:(?:this|the|my|our)\\s+)?(?:video|clip))?(?:\\s+at\\s+'+sec+'\\s*(?:s|sec(?:onds?)?)?)?(?:,?\\s+please)?[.!?]?$').exec(text);
   if(frame)return {kind:'video',action:'frame',at:frame[1]===undefined?0:Number(frame[1])};
   return {kind:'video',action:'unsupported'};
  }
