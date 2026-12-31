@@ -460,6 +460,7 @@ export async function preferStaticNativePythonRoute(db,job,routes,now){
  const kind=parseNativePythonPrompt(job.prompt)?.artifact_type;if(!['html','svg'].includes(kind))return eligible[0];
  try{
   const {results=[]}=await db.prepare(`SELECT c.route,c.provider,c.actual_model,c.connection_id,COALESCE(x.finished_at,j.finished_at) at,
+   CASE WHEN u.job_id IS NOT NULL AND x.state IN ('complete','failed') THEN 1 ELSE 0 END definitive_file,
    CASE WHEN j.state='failed' OR x.state='failed' OR (x.state='complete' AND EXISTS(
     SELECT 1 FROM hud_supervisor_reviews sr JOIN hud_cloud_workforce_jobs qa ON qa.id=sr.reviewer_id
     WHERE sr.parent_job_id=j.id AND sr.parent_output_sha256=j.output_sha256 AND sr.artifact_sha256=x.artifact_sha256
@@ -482,6 +483,26 @@ export async function preferStaticNativePythonRoute(db,job,routes,now){
    ORDER BY at DESC,failed DESC LIMIT 96`).bind(now,now,kind,now-DAY,now,now).all();
   const recent=r=>results.find(x=>x.route===r.route&&x.provider===r.provider&&x.actual_model===r.actual_model&&x.connection_id===r.connection_id);
   const healthyRoutes=eligible.filter(r=>recent(r)?.failed!==1),healthy=healthyRoutes[0];
+  // A new SVG claim should not immediately return to a model whose recent
+  // valid file followed repeated terminal artifact/quality failures. Compare
+  // only exact positive $0 file outcomes from the same model/account/kind;
+  // pending, unknown transport and invalid unmetered calls do not vote.
+  // If another currently eligible healthy peer has repeatedly delivered
+  // suitable files, prefer it for this distinct SVG job. Never ban the
+  // last route or promote a route outside existing admission.
+  if(kind==='svg'){
+   const stats=r=>{
+    const rows=results.filter(x=>x.definitive_file===1&&x.route===r.route&&x.provider===r.provider&&x.actual_model===r.actual_model&&x.connection_id===r.connection_id);
+    const bad=rows.filter(x=>x.failed===1).length;
+    return {bad,good:rows.length-bad,total:rows.length};
+   };
+   const unreliable=r=>{const x=stats(r);return x.bad>=3&&x.bad*3>=x.total;};
+   const reliable=healthyRoutes.filter(r=>{const x=stats(r);return x.good>=4&&x.bad*5<=x.total;});
+   if(eligible.some(unreliable)&&reliable.length){
+    const counts=await hostedProviderDispatches(db,now,true);
+    return counts instanceof Map?reliable.reduce((best,r)=>(counts.get(r.provider)??0)<(counts.get(best.provider)??0)?r:best):reliable[0];
+   }
+  }
   // The direct high-headroom Gemma routes have produced independently
   // accepted HTML, not merely catalog listings. Favor exact comparable
   // successful models for SMALL new HTML briefs when rolling activity

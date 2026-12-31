@@ -28,6 +28,7 @@ let hostedFileDecisionFixture=false;
 let inlineOverviewFixture=false;
 const inlineChecklistId='d'.repeat(32),inlineChecklist='check_id,deliverable_type,check,expected_from_approved_brief\nQC-01,Video,Play the complete export and confirm audio clarity,\nQC-02,Animation,Inspect motion and timing,\nQC-03,Website,Check every visible link,\n',inlineChecklistSha=createHash('sha256').update(inlineChecklist).digest('hex');
 const inlinePageId='c'.repeat(32),inlinePage='<html><head><title>Creative delivery status</title></head><body><main><h1>Creative delivery status</h1><p>Actual saved project fields.</p><section><h2>Project scope</h2><div contenteditable="true" aria-label="Approved scope">Pending</div></section><section><h2>Next milestones</h2><div contenteditable="true" aria-label="Next milestone">Pending</div></section></main></body></html>',inlinePageSha=createHash('sha256').update(inlinePage).digest('hex');
+const fixtureSvgId='f'.repeat(32),fixtureSvg='<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1080"><rect width="1080" height="1080" fill="#1F3828"/><text x="40" y="70" fill="#fff">Brand study</text></svg>',fixtureSvgSha=createHash('sha256').update(fixtureSvg).digest('hex');
 let draftRejectSeen=false,pythonDirectCalls=0,pythonDirectBody=null,pythonDirectReady=false,pythonDirectReads=0;
  let routeCatalogStale=false,privateReadFailure=false,usageRefreshes=0,usageRefreshAt=0,providerPauseAt=null,providerPauseWrites=0,ownerSessionValid=true,ownerSessionDelay=0,ownerSessionReads=0,workforceStatusReads=0,runtimeRss=41943040,hostedUsageReads=0,usageRemaining=16;
 let canonicalEnabled=false,canonicalSubmissions=0,projectCanonicalSubmissions=0,projectTaskMode=false,batchFixtureMode=false,batchSubmissions=0,controlReady=false,reserveFixture=false,sourceWaitFixture=false,controlWrites=[],nativeReviewVerdict='not_recorded',nativeReviewApplied=false,nativeReviewWrites=0,cancelFixture=null,cancelWrites=0,uncertainFixture=null;
@@ -304,6 +305,7 @@ async function main(){
     }
     if(route==='/api/hud/workforce/artifacts'){
       const params=new URL(req.url,'http://127.0.0.1').searchParams,q=(params.get('q')||'').trim(),cursor=params.get('before_id'),view=params.get('view');
+      if(q==='Brand study')return respond(res,{source:'private_d1_artifact_index',observed_at:Date.now(),query:q,view,items:[{id:'gc-native-python-'+fixtureSvgId,title:'Brand study',employee:'Saul',human_review:'not_recorded',finished_at:fileStamp,output_sha256:fixtureSvgSha,bytes:Buffer.byteLength(fixtureSvg),artifact_type:'svg'}],next:null});
       if(q==='motion clip'&&view==='ready')return respond(res,{source:'private_d1_artifact_index',observed_at:Date.now(),query:q,view,items:[{id:'a'.repeat(32),title:'Original Blender product motion clip',employee:'Creative Studio',human_review:'not_recorded',finished_at:fileStamp,output_sha256:'b'.repeat(64),bytes:85000,artifact_type:'blender_archive'}],next:null});
       if(inlineOverviewFixture==='checklist'&&view==='ready'&&!q)return respond(res,{source:'private_d1_artifact_index',observed_at:Date.now(),query:q,view,items:[{id:inlineChecklistId,title:'Creative delivery acceptance checklist',employee:'Creative Studio',human_review:'not_recorded',finished_at:Date.now()-500,output_sha256:inlineChecklistSha,bytes:Buffer.byteLength(inlineChecklist),artifact_type:'recovered_csv'}],next:null});
       if(inlineOverviewFixture&&view==='ready'&&!q)return respond(res,{source:'private_d1_artifact_index',observed_at:Date.now(),query:q,view,items:[{id:inlinePageId,title:'Creative delivery status page',employee:'Creative Studio',human_review:'not_recorded',finished_at:Date.now()-500,output_sha256:inlinePageSha,bytes:Buffer.byteLength(inlinePage),artifact_type:'recovered_html'}],next:null});
@@ -314,6 +316,7 @@ async function main(){
       return respond(res,{source:'private_d1_artifact_index',observed_at:Date.now(),query:q,...(view?{view}:{}),items,next:start+24<all.length?{before_at:last.finished_at,before_id:last.id}:null});
     }
     if(route==='/api/hud/tools/terminal-preview/'+'a'.repeat(32)+'/'+'b'.repeat(64)&&new URL(req.url,'http://127.0.0.1').searchParams.get('poster')==='1'){res.writeHead(200,{'Content-Type':'image/jpeg'});return res.end(fixtureJpeg);}
+    if(route==='/api/hud/tools/python-file/'+fixtureSvgId+'/'+fixtureSvgSha){res.writeHead(200,{'Content-Type':'image/svg+xml; charset=utf-8','X-ROVOR-Artifact-SHA256':fixtureSvgSha});return res.end(fixtureSvg);}
     if(route==='/api/hud/tools/recovered-file/'+inlineChecklistId+'/'+inlineChecklistSha){res.writeHead(200,{'Content-Type':'text/csv; charset=utf-8','X-ROVOR-Artifact-SHA256':inlineChecklistSha});return res.end(inlineChecklist);}
     if(route==='/api/hud/tools/recovered-preview/'+inlinePageId+'/'+inlinePageSha){res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','X-ROVOR-Artifact-SHA256':inlinePageSha});return res.end(inlinePage);}
     if(route==='/api/hud/workforce/artifact/gc-timeline-draft/'+fileDigest){res.writeHead(200,{'Content-Type':'text/plain; charset=utf-8','X-ROVOR-Output-SHA256':fileDigest});return res.end(fixtureFile);}
@@ -1430,6 +1433,13 @@ async function main(){
     await waitFor(()=>evaluate('return document.querySelector(".rw-file-list").textContent.includes("No matching deliverables")'),'server no match');
     await evaluate('const field=document.querySelector(".rw-search");field.value="Mike";field.dispatchEvent(new Event("input",{bubbles:true}));return true');
     await waitFor(()=>evaluate('return document.querySelectorAll(".rw-file-row[data-file-id]").length===1 && document.querySelector(".rw-file-row[data-file-id]").textContent.includes("Mike")'),'server employee search');
+    await evaluate('const field=document.querySelector(".rw-search");field.value="Brand study";field.dispatchEvent(new Event("input",{bubbles:true}));return true');
+    await waitFor(()=>evaluate('return document.querySelector(".rw-file-row[data-file-id]")?.textContent.includes("Brand study")'),'native SVG appears in Files');
+    await evaluate('document.querySelector(".rw-file-row [data-file-action=preview]").click();return true');
+    await waitFor(()=>evaluate('const i=document.querySelector(".rw-file-artwork");return !i.hidden&&i.naturalWidth===1080&&i.naturalHeight===1080&&i.src.startsWith("blob:")'),'native saved SVG renders as an image');
+    assert(await evaluate('const i=document.querySelector(".rw-file-artwork"),p=i.parentElement;return p.querySelector("pre").hidden&&!p.querySelector("pre").textContent&&[...p.querySelectorAll("button")].find(b=>b.textContent==="Edit private copy").hidden&&i.getBoundingClientRect().width<=innerWidth'));
+    await evaluate('[...document.querySelectorAll("[data-view-section=files] button")].find(b=>b.textContent==="Close preview").click();return true');
+    assert(await evaluate('const i=document.querySelector(".rw-file-artwork");return i.hidden&&!i.hasAttribute("src")'));
     await evaluate('[...document.querySelectorAll("[data-view-section=files] .desk-switch button")].find(b=>b.textContent==="Notes").click();return true');
     await waitFor(()=>evaluate('return !document.querySelector("[aria-label=\'Choose private text document\']").closest("form").hidden'),'owner document library ready');
     const privateText='Private original '+width+' <script>inert</script> 🎬',privateName='Notes-'+width+'.md';

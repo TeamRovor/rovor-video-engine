@@ -219,7 +219,7 @@ export function artifactPage(data,query,now=Date.now(),view=null){
   if(python&&(!['csv','html','svg'].includes(x.artifact_type)||!/^gc-native-python-[a-f0-9]{32}$/.test(x.id)||x.bytes>22000))return null;
   files.push({id:x.id,title:x.title,employee:x.employee,...(typeof x.kind==='string'?{kind:x.kind}:{}),at:x.finished_at,bytes:x.bytes,digest:x.output_sha256,
    status:media?'Verified MP4 with original audio':voice?'Verified local narration':audio?'Verified original audio':recovered?(x.review_state==='accepted'?'Independently reviewed':x.artifact_type==='recovered_html'?'Editable delivery page':'Validated recovered CSV'):portfolio?(edition?'Verified motion portfolio':'Verified portfolio preview'):terminal?(x.artifact_type==='blender_archive'?'Verified creative archive':'Verified project archive'):python?'Verified editable file':x.human_review==='passed'?'Owner accepted':x.review_state==='accepted'?'Independently reviewed':x.human_review==='failed'?'Owner rejected':'Saved draft',
-   href:media?'/api/hud/tools/media-file/'+x.id+'/'+x.output_sha256:audio?'/api/hud/tools/'+(voice?'voice':'original-audio')+'-file/'+x.id+'/'+x.output_sha256:recovered?'/api/hud/tools/recovered-file/'+x.id+'/'+x.output_sha256:portfolio?x.portfolio_preview+'?download=1':terminal?'/api/hud/tools/terminal-package/'+x.id+'/'+x.output_sha256:python?'/api/hud/tools/python-file/'+x.id.slice(17)+'/'+x.output_sha256:'/api/hud/workforce/artifact/'+x.id+'/'+x.output_sha256,...(media?{media:true,previewHref:'/api/hud/tools/media-preview/'+x.id+'/'+x.output_sha256}:audio?{audio:true,previewHref:'/api/hud/tools/'+(voice?'voice':'original-audio')+'-preview/'+x.id+'/'+x.output_sha256}:recovered&&x.artifact_type==='recovered_html'?{previewHref:'/api/hud/tools/recovered-preview/'+x.id+'/'+x.output_sha256}:portfolio?{portfolio:true,edition,previewHref:x.portfolio_preview}:terminal?{terminal:true,previewHref:'/api/hud/tools/terminal-preview/'+x.id+'/'+x.output_sha256}:python?{python:true,...(x.artifact_type==='html'?{previewHref:'/api/hud/tools/python-preview/'+x.id.slice(17)+'/'+x.output_sha256}:{})}:{})});
+   href:media?'/api/hud/tools/media-file/'+x.id+'/'+x.output_sha256:audio?'/api/hud/tools/'+(voice?'voice':'original-audio')+'-file/'+x.id+'/'+x.output_sha256:recovered?'/api/hud/tools/recovered-file/'+x.id+'/'+x.output_sha256:portfolio?x.portfolio_preview+'?download=1':terminal?'/api/hud/tools/terminal-package/'+x.id+'/'+x.output_sha256:python?'/api/hud/tools/python-file/'+x.id.slice(17)+'/'+x.output_sha256:'/api/hud/workforce/artifact/'+x.id+'/'+x.output_sha256,...(media?{media:true,previewHref:'/api/hud/tools/media-preview/'+x.id+'/'+x.output_sha256}:audio?{audio:true,previewHref:'/api/hud/tools/'+(voice?'voice':'original-audio')+'-preview/'+x.id+'/'+x.output_sha256}:recovered&&x.artifact_type==='recovered_html'?{previewHref:'/api/hud/tools/recovered-preview/'+x.id+'/'+x.output_sha256}:portfolio?{portfolio:true,edition,previewHref:x.portfolio_preview}:terminal?{terminal:true,previewHref:'/api/hud/tools/terminal-preview/'+x.id+'/'+x.output_sha256}:python?{python:true,...(x.artifact_type==='svg'?{image:true}:{}),...(x.artifact_type==='html'?{previewHref:'/api/hud/tools/python-preview/'+x.id.slice(17)+'/'+x.output_sha256}:{})}:{})});
  }
  const last=files.at(-1),next=data.next;
  if(next!==null&&(!last||files.length!==24||next?.before_at!==last.at||next?.before_id!==last.id))return null;
@@ -1518,9 +1518,9 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const fileMeta=make(doc,'p','rw-source'),fileRows=make(doc,'div','rw-file-list');fileMeta.setAttribute('role','status');
  const fileNav=make(doc,'div','rw-actions'),previousFilePage=button(doc,'Previous',()=>{if(fileStack.length>1){fileStack.pop();void loadFiles();}}),nextFilePage=button(doc,'Next',()=>{if(filePage?.next){fileStack.push(filePage.next);void loadFiles();}}),refreshFiles=button(doc,'Refresh',()=>{fileStack=[null];void loadFiles();});
  fileNav.append(previousFilePage,nextFilePage,refreshFiles);previousFilePage.disabled=true;nextFilePage.disabled=true;
- const preview=group(doc,'ORIGINAL TEXT','Preview'),previewName=make(doc,'p','rw-source'),previewBody=make(doc,'pre','rw-file-preview'),previewClose=button(doc,'Close preview',()=>closePreview(true));
+ const preview=group(doc,'SAVED ORIGINAL','Preview'),previewName=make(doc,'p','rw-source'),previewBody=make(doc,'pre','rw-file-preview'),previewImage=make(doc,'img','rw-concept-image rw-file-artwork'),previewClose=button(doc,'Close preview',()=>closePreview(true));
  const previewCopy=button(doc,'Edit private copy',()=>{if(!previewCopy.disabled&&ownerReady&&ownerCapacity&&preparePrivateTextFromChat(previewBody.textContent,'deliverable',previewCopy.dataset.job))ownerCreate.scrollIntoView({block:'nearest'});else previewName.textContent='Finish your current document or refresh private storage.';},'rw-button rw-primary');previewCopy.disabled=true;
- previewBody.setAttribute('tabindex','0');preview.append(previewName,previewBody,previewCopy,previewClose);preview.hidden=true;
+ previewBody.setAttribute('tabindex','0');previewImage.hidden=true;previewImage.alt='';preview.append(previewName,previewImage,previewBody,previewCopy,previewClose);preview.hidden=true;
  filePanel.append(fileFilters,fileSearch,fileMeta,fileRows,fileNav,preview);
  const storage=group(doc,'CLOUD STORAGE','External file storage','These records are stored in the private ROVOR ledger. Drive and TeraBox storage are not verified; no storage capacity is reported.');
  storage.append(button(doc,'Open saved image library',()=>navigate('creative')));files.append(filePanel,storage);
@@ -1676,10 +1676,10 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   catch{if(!destroyed)ownerNotice.textContent='Removal not confirmed. Refresh documents.';}
   finally{win.clearTimeout(timer);ownerMutation=null;removeArmed=null;ownerFormState();if(!destroyed&&current==='files')void loadOwnerFiles();}
  }
- let fileView='ready',fileStack=[null],filePage=null,fileController=null,previewController=null,fileTimer=null,previewTrigger=null;
+ let fileView='ready',fileStack=[null],filePage=null,fileController=null,previewController=null,fileTimer=null,previewTrigger=null,previewImageUrl=null;
  function setFileView(view,load=true){if(view===fileView)return;fileView=view;readyFiles.setAttribute('aria-pressed',String(view==='ready'));allFiles.setAttribute('aria-pressed',String(view==='all'));win.clearTimeout(fileTimer);fileStack=[null];if(load)void loadFiles();}
  function closePreview(focus=false){
-  previewController?.abort();previewController=null;previewCopy.disabled=true;delete previewCopy.dataset.job;preview.hidden=true;previewBody.textContent='';previewName.textContent='';
+  previewController?.abort();previewController=null;previewCopy.disabled=true;delete previewCopy.dataset.job;preview.hidden=true;previewBody.hidden=false;previewBody.textContent='';previewName.textContent='';previewCopy.hidden=false;previewImage.hidden=true;previewImage.removeAttribute('src');previewImage.alt='';if(previewImageUrl){win.URL.revokeObjectURL(previewImageUrl);previewImageUrl=null;}
   if(focus&&previewTrigger?.isConnected)previewTrigger.focus({preventScroll:true});
   previewTrigger=null;
  }
@@ -1690,8 +1690,17 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   const timer=win.setTimeout(()=>controller.abort(),10000);
   try{
    const text=await readArtifact(file.href,file.digest,controller.signal);
-   if(previewController===controller&&!destroyed){previewBody.textContent=text;previewCopy.dataset.job=file.id;previewCopy.disabled=new TextEncoder().encode(text).length>16384||!text.length;previewBody.focus({preventScroll:true});preview.scrollIntoView({block:'nearest'});}
-  }catch{if(previewController===controller&&!destroyed)previewBody.textContent='The saved original could not be verified. Try again from the file list.';}
+   if(previewController!==controller||destroyed)return;
+   if(file.image){
+    // Only exact verified native SVG bytes go into an image context. Never
+    // inject markup into the page or expose an active SVG document.
+    previewImageUrl=win.URL.createObjectURL(new win.Blob([text],{type:'image/svg+xml'}));
+    previewImage.alt=file.title;previewImage.src=previewImageUrl;await previewImage.decode();
+    if(previewController!==controller||destroyed)return;
+    previewBody.hidden=true;previewBody.textContent='';previewCopy.hidden=true;previewImage.hidden=false;previewClose.focus({preventScroll:true});
+   }else{previewBody.textContent=text;previewCopy.dataset.job=file.id;previewCopy.disabled=new TextEncoder().encode(text).length>16384||!text.length;previewBody.focus({preventScroll:true});}
+   preview.scrollIntoView({block:'nearest'});
+  }catch{if(previewController===controller&&!destroyed){if(previewImageUrl){win.URL.revokeObjectURL(previewImageUrl);previewImageUrl=null;}previewImage.removeAttribute('src');previewImage.hidden=true;previewBody.hidden=false;previewBody.textContent='The saved original could not be verified or displayed. Try again from the file list.';}}
   finally{win.clearTimeout(timer);}
  }
  function paintFiles(model,loading=false){

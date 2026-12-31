@@ -2159,6 +2159,20 @@ test('static artifact routing learns from exact comparable failure and recovery 
  assert.equal((await pick([cf,gemma],later)).route,gemma.route,'new exact accepted HTML restores preference');
  add(15,'svg',cf,'needs_review',NOW+950);
  assert.equal((await preferStaticNativePythonRoute(f.DB,{...job,prompt:mkPrompt('svg')},[cf,gemma],later)).route,cf.route,'HTML proof never extends to different artifacts');
+ const svgJob={...job,prompt:mkPrompt('svg')},pickSvg=(rs,at=later)=>preferStaticNativePythonRoute(f.DB,svgJob,rs,at);
+ for(let i=20;i<23;i++){
+  const id=add(i,'svg',cf,'needs_review',NOW+i);
+  d.prepare("UPDATE hud_native_python_attempts SET state='failed',bytes=NULL,artifact_sha256=NULL,content_b64=NULL,error_code='sandbox_artifact_invalid' WHERE id=?").run(id);
+  d.prepare("INSERT INTO hud_native_python_corrections(id,runner_id,prior_code_sha256,code_sha256,lease_sha256,image,state,authorized_at,expires_at,finished_at,error_code) SELECT id,?,code_sha256,?,?,image,'failed',?,?,?,'sandbox_artifact_invalid' FROM hud_native_python_attempts WHERE id=?").run(String(i+100).padStart(32,'0'),H('repair'+i),H('repair-lease'+i),NOW+i,NOW+500,NOW+i+1,id);
+ }
+ // The newer successful CF SVG is still present, but several confirmed
+ // prior failures make it lower yield than an independently admitted model
+ // with four clean, exact SVG files. Neither HTML nor unknown outcomes count.
+ for(let i=30;i<34;i++)add(i,'svg',groq,'needs_review',NOW+i);
+ assert.equal((await pickSvg([cf,groq])).route,groq.route);
+ assert.equal((await pickSvg([cf])).route,cf.route,'preserve last eligible route');
+ assert.equal((await pickSvg([cf,{...groq,connection_id:'new-groq'}])).route,cf.route,'different account cannot inherit file success');
+ assert.equal((await pickSvg([cf,groq],NOW+86400000+2000)).route,cf.route,'old result window cannot permanently penalize the model');
 
 
 });
