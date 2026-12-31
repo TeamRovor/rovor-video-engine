@@ -1895,6 +1895,14 @@
         "github-write",
         "local-exec"
       ]
+    },
+    "ask-rovor-natural-media-retrieval-20261230": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "local-exec"
+      ]
     }
   }
 }

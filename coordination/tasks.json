@@ -9883,7 +9883,7 @@
       "id": "rovor-provider-neutral-source-authoring-20261230",
       "title": "Make all admitted free text models more reliable at exact GitHub source authoring",
       "priority": 1,
-      "status": "active",
+      "status": "done",
       "owner": "Amar / ChatGPT provider-independent GitHub execution 20261230",
       "branch": "fix/provider-neutral-source-authoring-20261230",
       "scopes": [
@@ -9891,17 +9891,16 @@
         "tests/test_hud_native_code_tools.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2026-12-31T02:16:49.249Z",
-      "next_update": "After protected live release readback.",
-      "next_action": "Implemented and merged #1346; exact protected VPS release readback pending. No per-model live inference proof claimed.",
+      "updated_at": "2026-12-31T02:20:26.325Z",
+      "next_action": "Deployed protected source-authoring transport. Continue to verify exact positive-token $0 applied source receipts per eligible route, and broaden source worktree/discovery through the existing gateway; no individual route proof inferred from deploy.",
       "acceptance": "Pinned source authoring requests use the identical literal source and exact source identity for all eligible text routes. Specialist author remains bound; unsupported providers get no speculative tool or response-format parameters. Groq remains strict. Invalid/unrelated packets, native calls, ordinary tasks and reviews retain existing behavior; no model call, private source, added permission, paid fallback or STOP change.",
       "evidence": [
         {
           "commit": "67904ddb2714916d5efd4dd19978876bcd2860e5",
-          "platform": "GitHub / Node 24",
-          "check": "10 focused tests and protected PR safety workflow",
-          "result": "Passed and merged; production release pending",
-          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1346"
+          "platform": "Node 24 / GitHub protected private VPS release",
+          "check": "10 focused source transport checks; protected PR safety and exact VPS production readback",
+          "result": "Passed, merged, and exact live employee-domain release verified 2026-12-31T02:16:58Z. No production model call initiated; route-by-route actual applied receipt remains separate.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52884567144"
         }
       ]
     },
@@ -9934,10 +9933,19 @@
         "tests/test_rovor_website_source.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2026-12-31T02:16:49.248Z",
-      "next_update": "After exact current source validation and protected release.",
-      "next_action": "Expand the existing public website target resolver to actual experience, proof, approach and five service-card headings/copy. Select exactly one known section or data-service identity; preserve the original markup, button attributes, links, form, scripts and existing independent authorization.",
-      "acceptance": "Real current root resolves all 24 unique approved targets. A natural-language request for one service-card title or copy maps to the exact selected button's visible h3/p only; ambiguous, duplicate source, mixed scope and interactive attribute modifications fail closed. No change to inference admissions, GitHub app, STOP or protected release."
+      "updated_at": "2026-12-31T02:20:26.325Z",
+      "next_update": "After protected PR checks and live VPS release.",
+      "next_action": "Implemented #1348, actual website root resolves 24 unique targets (up from 10), focused and hosted website source checks passed. Await protected HUD safety check, merge and exact release; preserve scope and verify regardless of concurrent releases.",
+      "acceptance": "Real current root resolves all 24 unique approved targets. A natural-language request for one service-card title or copy maps to the exact selected button's visible h3/p only; ambiguous, duplicate source, mixed scope and interactive attribute modifications fail closed. No change to inference admissions, GitHub app, STOP or protected release.",
+      "evidence": [
+        {
+          "commit": "13a4d93af5c759da8c3268c0c974d7e147f9aa8e",
+          "platform": "Node 24 / GitHub public website source workflow",
+          "check": "3 focused actual root tests and hosted website source workflow",
+          "result": "Passed; implementation PR open, not deployed",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1348"
+        }
+      ]
     },
     {
       "id": "ask-rovor-natural-media-retrieval-20261230",
