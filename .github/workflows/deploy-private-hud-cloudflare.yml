@@ -420,8 +420,10 @@ jobs:
       contents: read
       actions: read
     environment: rovor-hud-production
+    # Distinct exact requests may wait concurrently; the existing VPS
+    # lock and healthy activation interval serialize actual deployments.
     concurrency:
-      group: rovor-hud-private-deployment
+      group: rovor-hud-private-deployment-${{ github.sha }}
       cancel-in-progress: false
     env:
       RELEASE_HOST: ${{ secrets.ROVOR_VPS_RELEASE_HOST }}
@@ -476,6 +478,8 @@ jobs:
                       if state in ('pending','staging','waiting_idle','complete','failed','superseded') and state!=previous:
                           print('VPS release:',state,flush=True);previous=state
                       if state=='complete' and result.get('run_id')==rid: print('Exact protected release verified on the live employee domain.');break
+                      if state=='superseded' and result.get('run_id')==rid and result.get('reason')=='included_in_live_descendant':
+                          print('Verified healthy descendant includes this approved release; no separate activation.');break
                       if state in ('failed','superseded') and result.get('run_id')==rid: raise SystemExit('vps_release_'+state)
                   time.sleep(8)
               else: raise SystemExit('vps_release_unconfirmed')

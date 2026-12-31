@@ -102,13 +102,15 @@ def eligible_release(sha):
         if not SHA.fullmatch(live) or not ancestor(live,sha):raise Fail('superseded_by_main')
     elif sha!=tip:raise Fail('superseded_by_main')
 
-def verify(sha,rid):
-    eligible_release(sha)
+def verify_protected_run(sha,rid):
     run=api(f'/actions/runs/{rid}')
     if run.get('id')!=rid or run.get('workflow_id')!=398705089 or run.get('head_sha')!=sha or run.get('head_branch')!='main' or run.get('event') not in ('push','workflow_dispatch') or run.get('path','').split('@')[0]!='.github/workflows/deploy-private-hud-cloudflare.yml': raise Fail('unapproved_workflow')
     jobs=api(f'/actions/runs/{rid}/jobs?per_page=100').get('jobs',[])
     if not any(j.get('name')=='safety-tests' and j.get('conclusion')=='success' for j in jobs): raise Wait('safety_checks_pending')
     if not any(j.get('name')=='deploy-vps' and j.get('status')=='in_progress' for j in jobs): raise Fail('protected_deploy_not_active')
+def verify(sha,rid):
+    eligible_release(sha)
+    verify_protected_run(sha,rid)
 def tool(release,*args,timeout=120):
     return command([NODE,str(release/'integrations/hud-cloud/vps-runtime/release-tools.mjs'),*map(str,args)],timeout=timeout)
 def prepare(sha,rid):
@@ -315,8 +317,20 @@ def main():
         for path in pending:
             try: sha,rid=request(path)
             except Exception: continue
-            if sha!=live: status(sha,rid,'waiting_idle','deploy_interval'); waiting=True
-        if waiting: return
+            if sha!=live:
+                # The actual healthy mounted descendant can satisfy an
+                # older exact request without another restart. Prove the
+                # ancestry and its own protected run; never infer exact
+                # activation or mark a divergent/unverified request done.
+                try:
+                    if ancestor(sha,live):
+                        verify_protected_run(sha,rid)
+                        status(sha,rid,'superseded','included_in_live_descendant');path.unlink()
+                        continue
+                except (Wait,Fail): pass
+                status(sha,rid,'waiting_idle','deploy_interval'); waiting=True
+        if waiting:return
+        pending=[path for path in pending if path.is_file()]
     for path in pending:
         try: sha,rid=request(path)
         except Exception: continue
