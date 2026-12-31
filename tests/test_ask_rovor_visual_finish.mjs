@@ -74,3 +74,17 @@ test('saved deliverable cards keep original media controls and make verified act
   assert.match(css,/\.rvc-inline-media audio \{display:block;width:100%;min-height:44px/);
   assert.doesNotMatch(css,/\.rvc-inline-media[^{}]*\{[^{}]*display:none/);
 });
+
+test('default Ask ROVOR uses a distinct command bar, authentic insignia and substantial input dock',()=>{
+  const redesign=css.split('/* ROVOR conversation material system')[1];
+  assert.ok(redesign, 'the default screen redesign is present');
+  assert.match(redesign,/\.rvc-main>header\s*\{[\s\S]*?min-height:64px!important/);
+  assert.match(redesign,/\.rvc-main>header>strong>span\s*\{[\s\S]*?width:28px!important/);
+  assert.match(redesign,/\.rvc-quick-new:not\(\[hidden\]\)\s*\{[\s\S]*?background:#c2e8ff!important/);
+  assert.match(redesign,/\.rvc-user \.rvc-message-body\s*\{[\s\S]*?border:0!important;border-radius:20px 20px 6px 20px!important/);
+  assert.match(redesign,/\.rvc-action-welcome \.ask-pills \{grid-template-columns:minmax\(0,1fr\)!important/);
+  assert.match(redesign,/\.rvc-main footer form\s*\{[\s\S]*?grid-template-columns:48px minmax\(0,1fr\) 48px!important/);
+  assert.match(redesign,/\[data-chat-keyboard=true\][\s\S]*?grid-template-columns:44px minmax\(0,1fr\) 44px!important/);
+  assert.match(redesign,/\.rvc-stop:not\(\[hidden\]\)/);
+  assert.doesNotMatch(redesign,/grid-row:|position:\s*fixed|100dvh|\.rvc-stop[^{}]*\{[^{}]*display:none/,'Preserve the existing inline composition and keyboard ownership');
+});

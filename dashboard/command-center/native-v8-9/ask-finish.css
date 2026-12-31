@@ -393,3 +393,200 @@
   & .rvc-autonomy-live .rvc-inline-top {margin-top:0!important}
  }
 }
+
+/* ROVOR conversation material system — the default screen and every saved
+   conversation use these surfaces. Deliberately not a background-only pass.
+   Native controls, routing, keyboard geometry and the one scroll log remain. */
+body.rw-active #rovor-workspace-host .rw.rd-desktop[data-rw-view=ai] {
+ --ask-canvas:#0b121c;--ask-surface:#142131;--ask-raised:#203349;
+ --ask-line:#a3c9e838;--ask-ink:#f4f8fd;--ask-subtle:#b9c8d8;--ask-accent:#b7e5ff;
+ --ask-command:#294967;--ask-command-ink:#f5faff;--ask-chrome:#111d2c;
+ & .rw-nav {background:#101b29!important;border-color:#9fc8ed26!important;border-radius:17px!important}
+ & .rw-nav .rw-nav-button.selected {
+  background:#22425c!important;color:#e9f7ff!important;
+  box-shadow:inset 3px 0 #a8ddff,inset 0 0 0 1px #a8ddff35!important;
+ }
+ & .rw-nav .rw-nav-button.selected svg {color:#b7e5ff!important}
+ & .rw-toolbar {background:#0b121c!important}
+ & #rvc.rw-chat-focused[data-workspace=true] {
+  /* One recognizable command bar, distinct from the surrounding workspace. */
+  & .rvc-main>header {
+   min-height:64px!important;padding:7px 17px!important;
+   background:var(--ask-chrome)!important;border-bottom:1px solid #9dc9e83d!important;
+   gap:12px!important;box-shadow:inset 0 1px #e2f3ff12!important;
+  }
+  & .rvc-main>header>strong {
+   display:flex!important;align-items:center;gap:9px;max-width:none!important;
+   flex:1 1 auto!important;font:680 17px/1.1 -apple-system,BlinkMacSystemFont,system-ui!important;
+   letter-spacing:-.025em!important;color:var(--ask-ink)!important;
+  }
+  & .rvc-main>header>strong>span {
+   flex:0 0 28px;width:28px!important;height:22px!important;margin:0!important;
+   background:#e7f6ff!important;filter:none!important;
+  }
+  & .rvc-main>header :is(.rvc-mobile-menu,.rvc-quick-new):not([hidden]) {
+   width:44px!important;min-width:44px!important;min-height:44px!important;
+   border-radius:13px!important;background:#203249!important;border:1px solid #a3c9e82b!important;
+   color:#dcedff!important;box-shadow:inset 0 1px #ffffff12!important;
+  }
+  & .rvc-main>header .rvc-quick-new:not([hidden]) {
+   background:#c2e8ff!important;border-color:transparent!important;color:#162b40!important;
+   font:550 23px/1 system-ui!important;
+  }
+  & .rvc-main>header .rvc-model-slot {
+   flex:0 1 248px!important;min-width:105px!important;max-width:248px!important;
+  }
+  & .rvc-main>header .rvc-model-slot select {
+   height:44px!important;min-height:44px!important;padding:0 10px!important;
+   font:550 15px/1.2 system-ui!important;background:#1c2d40!important;
+   color:#e7f4ff!important;border:1px solid #a3c9e847!important;border-radius:13px!important;
+   box-shadow:inset 0 1px #e5f3ff10!important;
+  }
+  /* The transcript reads as conversation, with no redundant avatars, labels
+     or outer user frame. User instructions get a clear material distinction. */
+  & #rvc-log {
+   gap:30px!important;padding:27px clamp(18px,4vw,56px)!important;
+   scrollbar-color:#59738c #0b121c;
+  }
+  & #rvc-log .rvc-msg {max-width:800px!important}
+  & #rvc-log .rvc-user .rvc-message-body {
+   max-width:min(88%,650px)!important;padding:13px 17px!important;
+   background:var(--ask-command)!important;color:var(--ask-command-ink)!important;
+   border:0!important;border-radius:20px 20px 6px 20px!important;
+   font-weight:500!important;box-shadow:inset 0 1px #e9f7ff25!important;
+  }
+  & #rvc-log .rvc-bot .rvc-message-body {font-size:16px;line-height:1.68!important;letter-spacing:.002em}
+  & #rvc-log .rvc-message-body :is(h1,h2,h3,h4) {color:#f3f8ff!important;font-weight:680}
+  & #rvc-log :is(.rvc-receipt[data-stage],.ask-step,.rvc-inline-card,.rvc-autonomy-live) {
+   background:#152436!important;border-color:#a3c9e840!important;
+   border-radius:17px!important;box-shadow:inset 0 1px #e7f4ff0b!important;
+  }
+  & #rvc-log :is(.rvc-receipt[data-stage],.ask-step) {border-inline-start:3px solid #86c9f5!important}
+  & #rvc-log :is(.rvc-receipt[data-stage=ready],.ask-step[data-phase=complete],.ask-step[data-phase=inspected],.ask-step[data-phase=ready]) {border-inline-start-color:var(--ask-success)!important}
+  & #rvc-log :is(.rvc-receipt[data-stage=attention],.ask-step[data-phase=uncertain],.ask-step[data-phase=expired],.ask-step[data-phase=attention]) {border-inline-start-color:var(--ask-warning)!important}
+  & #rvc-log .ask-step[data-phase=failed] {border-inline-start-color:var(--ask-danger)!important}
+  & #rvc-log .ask-step-copy strong {font:650 16px/1.25 system-ui!important;color:#f1f7ff!important}
+  & #rvc-log .ask-step-copy small {color:var(--ask-subtle)!important}
+  & #rvc-log .ask-stage {background:#0f1d2c!important;border:1px solid #bddcf71d!important}
+  & #rvc-log .ask-stage[data-state=active] {background:#263f57!important;border-color:#afdfff69!important}
+  & #rvc-log :is(a,button).rvc-copy:not([hidden]) {border-radius:12px!important}
+  & #rvc-log :is(.rvc-overview-action,.rvc-private-reading) {border-color:#b0d8fa45!important}
+  /* The first conversation is an actual launch surface. Existing action
+     buttons stay useful and are visually different from generic chips. */
+  & #rvc-log .rvc-action-welcome {
+   width:min(100%,590px)!important;box-sizing:border-box;padding:20px 6px!important;
+  }
+  & .rvc-action-welcome .ask-crown {height:100px}
+  & .rvc-action-welcome .ask-insignia {
+   width:88px;height:88px;border-radius:27px;background:#1e3349;
+   border:1px solid #b8dfff69;box-shadow:inset 0 1px #e0f5ff2a,0 12px 28px #0004;
+  }
+  & .rvc-action-welcome .ask-insignia:after {width:56px;height:44px}
+  & .rvc-action-welcome h2 {
+   margin:22px 0 24px!important;font:670 clamp(30px,4vw,42px)/1.12 system-ui!important;
+   letter-spacing:-.045em!important;color:var(--ask-ink)!important;
+  }
+  & .rvc-action-welcome .ask-pills {gap:10px!important}
+  & .rvc-action-welcome .ask-pill {
+   min-height:94px!important;padding:13px 8px!important;gap:9px!important;
+   border-radius:17px!important;background:#17283a!important;border:1px solid #a3c9e83b!important;
+   font:600 14px/1.25 system-ui!important;box-shadow:inset 0 1px #e7f5ff13;
+  }
+  & .rvc-action-welcome .ask-pill svg {width:25px;height:25px;color:#b7e5ff}
+  & .rvc-action-welcome .ask-pill[aria-expanded=true] {background:#294967!important;border-color:#b7e5ff!important}
+  & .rvc-action-welcome .ask-command {min-height:48px;border-radius:12px!important}
+  /* A visibly substantial composer dock with a single inline input row.
+     Keep the existing grid positions, attachment preview and STOP semantics. */
+  & .rvc-main>footer {
+   background:#111d2c!important;border-top:1px solid #a3c9e835!important;
+   padding-block:12px 14px!important;
+  }
+  & .rvc-main footer form {
+   grid-template-columns:48px minmax(0,1fr) 48px!important;
+   max-width:800px!important;gap:8px!important;padding:8px 10px!important;
+   background:#203249!important;border:1px solid #a3c9e863!important;
+   border-radius:22px!important;box-shadow:inset 0 1px #e5f5ff22,0 5px 15px #0003!important;
+  }
+  & .rvc-main footer form:focus-within {
+   border-color:#b7e5ff!important;box-shadow:inset 0 1px #e5f5ff22,0 0 0 2px #b7e5ff29!important;
+  }
+  & .rvc-main footer form textarea {font-size:16px!important;color:var(--ask-ink)!important;padding-inline:5px!important}
+  & .rvc-main footer form textarea::placeholder {color:#c5d3e1!important}
+  & .rvc-main footer .rw-composer-tray .ask-image {
+   width:48px!important;min-width:48px!important;height:48px!important;min-height:48px!important;
+   background:#132437!important;border:1px solid #a3c9e83b!important;border-radius:14px!important;
+   color:#dceeff!important;
+  }
+  & .rvc-main footer .rw-composer-tray button[type=submit],
+  & .rvc-main footer form[data-response-phase=running] .rw-composer-tray .rvc-stop:not([hidden]) {
+   width:48px!important;min-width:48px!important;height:48px!important;min-height:48px!important;
+   border-radius:50%!important;background:#bde6ff!important;color:#11283d!important;
+   box-shadow:inset 0 1px #fff8!important;
+  }
+  & .rvc-main footer form[data-response-phase=queued] .rw-composer-tray .rvc-stop:not([hidden]) {color:#f0cb9c!important}
+  & .rvc-sidebar {background:#142131!important;border-inline-end:1px solid #a3c9e860!important}
+  & .rvc-sidebar .rw-chat-history-head {font:650 20px/1.25 system-ui!important;letter-spacing:-.025em}
+  & .rvc-sidebar input[type=search] {background:#0c1928!important;border-color:#a3c9e848!important}
+  & .rvc-sidebar .rvc-new {border-radius:13px!important}
+ }
+}
+@media(min-width:881px) {
+ body.rw-active #rovor-workspace-host .rw.rd-desktop[data-rw-view=ai] #rvc.rw-chat-focused[data-workspace=true] {
+  border:1px solid #a3c9e82b!important;border-radius:21px!important;
+  box-shadow:0 12px 32px #0003!important;
+ }
+}
+@media(max-width:880px) {
+ body.rw-active #rovor-workspace-host .rw.rd-desktop[data-rw-view=ai] {
+  & .rw-nav .rw-nav-button.selected {box-shadow:inset 0 2px #a8ddff,inset 0 0 0 1px #a8ddff35!important}
+  & #rvc.rw-chat-focused[data-workspace=true] {
+   & .rvc-main>header {min-height:56px!important;gap:6px!important;padding:4px 8px!important}
+   & .rvc-main>header>strong {font-size:13px!important;gap:4px}
+   & .rvc-main>header>strong>span {display:none!important}
+   & .rvc-main>header .rvc-model-slot {flex:1 1 130px!important;max-width:190px!important;min-width:96px!important}
+   & .rvc-main>header .rvc-model-slot select {font-size:16px!important;padding-inline:6px!important}
+   & #rvc-log {gap:25px!important;padding:18px 15px!important}
+   & #rvc-log .rvc-user .rvc-message-body {padding:11px 14px!important}
+   & .rvc-action-welcome .ask-crown {height:84px}
+   & .rvc-action-welcome .ask-insignia {width:74px;height:74px;border-radius:23px}
+   & .rvc-action-welcome .ask-insignia:after {width:48px;height:38px}
+   & .rvc-action-welcome h2 {margin:13px 0 18px!important;font-size:32px!important}
+   & .rvc-action-welcome .ask-pills {grid-template-columns:minmax(0,1fr)!important;gap:7px!important}
+   & .rvc-action-welcome .ask-pill {min-height:50px!important;flex-direction:row;justify-content:flex-start;gap:12px!important;padding:8px 14px!important}
+   & .rvc-action-welcome .ask-pill svg {width:22px;height:22px}
+   & .rvc-main>footer {padding:6px 9px 8px!important}
+   & .rvc-main footer form {gap:6px!important;padding:5px 6px!important}
+  }
+ }
+}
+@media(max-width:360px) {
+ body.rw-active #rovor-workspace-host .rw.rd-desktop[data-rw-view=ai] #rvc.rw-chat-focused[data-workspace=true] {
+  & .rvc-main>header {gap:4px!important;padding-inline:5px!important}
+  & .rvc-main>header>strong {font-size:12px!important}
+  & .rvc-main>header .rvc-model-slot select {padding-inline:3px!important}
+  & .rvc-action-welcome h2 {font-size:29px!important}
+ }
+}
+@media(max-height:540px) {
+ body.rw-active #rovor-workspace-host .rw.rd-desktop[data-rw-view=ai] #rvc.rw-chat-focused[data-workspace=true] {
+  & .rvc-main>header {min-height:48px!important;padding-block:2px!important}
+  & .rvc-main>footer {padding-block:4px!important}
+  & .rvc-main footer form {grid-template-columns:44px minmax(0,1fr) 44px!important;padding:4px 6px!important}
+  & .rvc-main footer :is(.ask-image,button[type=submit]) {width:44px!important;min-width:44px!important;height:44px!important;min-height:44px!important}
+  & #rvc-log {padding-block:9px!important;gap:16px!important}
+  & .rvc-action-welcome .ask-crown {height:60px}
+  & .rvc-action-welcome .ask-insignia {width:58px;height:58px;border-radius:18px}
+  & .rvc-action-welcome .ask-insignia:after {width:36px;height:28px}
+ }
+}
+body.rw-active #rovor-workspace-host .rw.rd-desktop[data-rw-view=ai][data-chat-keyboard=true] #rvc.rw-chat-focused[data-workspace=true] {
+ & .rvc-main>header {min-height:48px!important;padding-block:2px!important}
+ & .rvc-main>footer {padding-block:4px!important}
+ & .rvc-main footer form {grid-template-columns:44px minmax(0,1fr) 44px!important;padding:4px 6px!important}
+ & .rvc-main footer :is(.ask-image,button[type=submit]) {width:44px!important;min-width:44px!important;height:44px!important;min-height:44px!important}
+}
+/* Real waiting state continues to override the default material treatment. */
+body.rw-active #rovor-workspace-host .rw.rd-desktop[data-rw-view=ai] #rvc.rw-chat-focused[data-workspace=true] {
+ & .rvc-main footer form[data-waiting=true][data-response-phase=queued] {border-color:#eac68199!important}
+ & .rvc-main footer form[data-waiting=true][data-response-phase=running] {border-color:#6fe4c199!important}
+}
