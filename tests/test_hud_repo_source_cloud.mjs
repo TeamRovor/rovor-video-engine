@@ -31,9 +31,10 @@ test('Snapshot builder only accepts verified exact git checkout and fixed source
   assert.equal(bounded.files[DOC].truncated,true);
   assert.throws(()=>createRepoSnapshot(SHA,()=>('x'.repeat(270001))),/repo_source_invalid/);
   const chat='dashboard/command-center/native-v8-9/hud-chat.js';
-  const enlargedChat=createRepoSnapshot(SHA,p=>p===chat?'x'.repeat(297000):'other exact public source');
+  const enlargedChat=createRepoSnapshot(SHA,p=>p===chat?'x'.repeat(299000):'other exact public source');
   assert.equal(enlargedChat.files[chat].text.length,1800);
-  assert.throws(()=>createRepoSnapshot(SHA,p=>p===chat?'x'.repeat(297001):'other exact public source'),/repo_source_invalid/);
+  assert.throws(()=>createRepoSnapshot(SHA,p=>p===chat?'é'.repeat(151000):'other exact public source',()=>('a'.repeat(64))),/repo_source_fingerprint_invalid/);
+  assert.throws(()=>createRepoSnapshot(SHA,p=>p===chat?'x'.repeat(299001):'other exact public source'),/repo_source_invalid/);
   const workspace='dashboard/command-center/native-v8-9/operator-workspace.mjs';
   const enlargedWorkspace=createRepoSnapshot(SHA,p=>p===workspace?'x'.repeat(290000):'other exact public source');
   assert.equal(enlargedWorkspace.files[workspace].text.length,1800);
