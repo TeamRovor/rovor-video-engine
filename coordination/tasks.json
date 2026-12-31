@@ -9878,6 +9878,23 @@
       "next_update": "After focused execution disclosure and visibility-aware polling checks; merge through existing private HUD release.",
       "next_action": "Implement the product-design expandable execution milestones, honest status with retained exact saved-file links on transient connection loss, and adaptive refresh only while the current chat card is visible.",
       "acceptance": "Real receipt states only; compact collapsed details retain open state across refreshes; clear refresh and transient recovery; no hidden-tab/offscreen polling, no duplicate calls, no inference, authorization, STOP or scheduler changes."
+    },
+    {
+      "id": "rovor-provider-neutral-source-authoring-20261230",
+      "title": "Make all admitted free text models more reliable at exact GitHub source authoring",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / ChatGPT provider-independent GitHub execution 20261230",
+      "branch": "fix/provider-neutral-source-authoring-20261230",
+      "scopes": [
+        "integrations/hud-cloud/native-code-tools.mjs",
+        "tests/test_hud_native_code_tools.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-31T02:06:26.145Z",
+      "next_update": "After source packet and model-specific transport regression checks; then protected release.",
+      "next_action": "Use the existing exact public source packet and unified authoring contract for each admitted text model; retain the known strict Groq schema, use an explicit compact JSON contract for all others, and preserve independent review and immutable receipts. Fix wasted malformed code proposals without changing admission or inference budget.",
+      "acceptance": "Pinned source authoring requests use the identical literal source and exact source identity for all eligible text routes. Specialist author remains bound; unsupported providers get no speculative tool or response-format parameters. Groq remains strict. Invalid/unrelated packets, native calls, ordinary tasks and reviews retain existing behavior; no model call, private source, added permission, paid fallback or STOP change."
     }
   ]
 }
