@@ -10321,6 +10321,23 @@
       "next_update": "After focused order regression and protected release readback",
       "next_action": "Maintain explicit ready-action precedence, discovery recovery and Walter independent reviews; prioritize real canonical objective admission above unprioritized legacy followups and media recovery. Verify fallback priority order and each lane still runs once with unchanged durable admission.",
       "acceptance": "Exact active project action order, recovery and review stay ahead of ordinary objective admission; replenishment now precedes idle legacy business producers, expensive media/template recovery, and reconciliation; fallback uses same useful order. All other stages still run and durable STOP/free/source/owner controls remain unchanged."
+    },
+    {
+      "id": "ask-rovor-app-preview-finish-20261231",
+      "title": "Polish functional app deliverables in Ask ROVOR and Files",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / ChatGPT visual experience 20261231",
+      "branch": "fix/ask-app-preview-finish-20261231",
+      "scopes": [
+        "dashboard/command-center/native-v8-9/native-app-preview.mjs",
+        "tests/test_rovor_native_app_preview.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-31T18:06:16.794Z",
+      "next_update": "After focused app preview checks and protected release readback",
+      "next_action": "Refine the real private app cards and offline exports to match ROVOR's product experience: compact readable controls, 44px targets, small-screen reflow, visible status, accessible row actions and feedback, and preserve verified descriptor identity and local-only entries.",
+      "acceptance": "Functional in-chat and standalone apps remain interactive; small-screen inputs use 16px text and controls remain reachable with clear status. No new service, provider, STOP, or access changes. Exact source checked and protected deployment verified."
     }
   ]
 }
