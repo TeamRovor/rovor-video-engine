@@ -3124,3 +3124,23 @@ test('real restricted-call preflight failure preserves security and supplies exa
  const review=await prepareWalterReview(s.env,retry.body.job_id,fix,fhash,NOW+3);assert.ok(review,'corrected boolean predicate reaches independent review');await review.run();
  assert.equal(db.prepare("SELECT state FROM hud_cloud_workforce_jobs WHERE id=?").get('wr-'+retry.body.job_id).state,'queued');db.close();
 });
+
+
+test('standing source discovery uses the reproduced natural first-duration video edit gap once',async()=>{
+ const {maintainRepositoryStandingProduct}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ // A fixture models the reproduced source defect; do not lock the bug into the live parser tests.
+ const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
+ const path='dashboard/command-center/native-v8-9/ask-context.mjs',rule="  if(trim)return {kind:'video',action:'trim',start:Number(trim[1]),end:Number(trim[2])};";
+ const response=source=>{const u=upstream(s,calls,{source,sourcePath:path});return (url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):u(url,init);};
+ assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,response('// different source\n')),null);
+ assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,response(rule+'\n'+rule+'\n')),null);
+ const created=await maintainRepositoryStandingProduct(s.env,NOW,response('// actual pinned source\n'+rule+'\n'));assert.equal(created.status,202,JSON.stringify(created.body));
+ assert.equal(created.body.employee,'Jane');
+ const job=db.prepare('SELECT state,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(created.body.job_id);
+ assert.equal(job.state,'queued');assert.match(job.prompt,/keep the first 5 seconds/);assert.match(job.prompt,/text.match anchored first-duration regex/);assert.match(job.prompt,/Preserve from\/to, frame and unsupported removal/);
+ assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,response(rule+'\n')),null);
+ assert.equal(db.prepare("SELECT count(*) n FROM hud_direct_source_requests WHERE target='repository_source_v1'").get().n,1);
+ db.close();
+});
