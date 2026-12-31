@@ -1182,6 +1182,9 @@ for(const rebased of [false,true])test('trusted native publisher promotes only e
  assert.equal(saved.state,'merged');assert.equal(saved.head_sha,head);assert.equal(db.prepare('SELECT commit_sha FROM hud_github_patch_jobs WHERE job_id=?').get(id).commit_sha,commit);assert.equal(saved.deployed_at,null);
  assert.equal(db.prepare('SELECT commit_sha FROM hud_github_patch_applied_sources WHERE job_id=?').get(id).commit_sha,finalSha);
  assert.equal((await releaseNativeHudDraft(s.env,NOW+4,send)).state,'no_eligible_draft');
+ assert.equal(db.prepare('SELECT deployed_at FROM hud_github_native_releases WHERE job_id=?').get(id).deployed_at,null);
+ s.env.ROVOR_HUD_RELEASE_SHA=finalSha;
+ assert.equal((await releaseNativeHudDraft(s.env,NOW+4,send)).state,'no_eligible_draft');
  assert.equal(db.prepare('SELECT deployment_run_id FROM hud_github_native_releases WHERE job_id=?').get(id).deployment_run_id,1002);
  assert.equal(calls.filter(x=>x.url.endsWith('/merge')).length,1);
  assert.equal(calls.filter(x=>x.url.endsWith('/graphql')).length,1);
@@ -1253,6 +1256,7 @@ test('worker detects and publishes the exact cold-model local-command functional
  const saved=db.prepare('SELECT * FROM hud_github_native_releases WHERE job_id=?').get(id);
  assert.equal(saved.state,'merged');assert.equal(saved.head_sha,rebasedHead);assert.equal(db.prepare('SELECT commit_sha FROM hud_github_patch_jobs WHERE job_id=?').get(id).commit_sha,commit);assert.equal(saved.deployed_at,null);
  assert.equal(db.prepare('SELECT commit_sha FROM hud_github_patch_applied_sources WHERE job_id=?').get(id).commit_sha,finalSha);
+ s.env.ROVOR_HUD_RELEASE_SHA=finalSha;
  assert.equal((await releaseNativeHudDraft(s.env,NOW+4,send)).state,'no_eligible_draft');
  assert.equal(db.prepare('SELECT deployment_run_id FROM hud_github_native_releases WHERE job_id=?').get(id).deployment_run_id,1002);
  assert.equal(calls.filter(x=>x.url.endsWith('/merge')).length,1);
@@ -1318,6 +1322,7 @@ test('normal-key visual edit is published automatically after independent review
  const saved=db.prepare('SELECT * FROM hud_github_native_releases WHERE job_id=?').get(id);
  assert.equal(saved.state,'merged');assert.equal(saved.deployed_at,null);
  assert.equal(db.prepare('SELECT commit_sha FROM hud_github_patch_applied_sources WHERE job_id=?').get(id).commit_sha,finalSha);
+ s.env.ROVOR_HUD_RELEASE_SHA=finalSha;
  assert.equal((await releaseNativeHudDraft(s.env,NOW+4,send)).state,'no_eligible_draft');
  assert.equal(db.prepare('SELECT deployment_run_id FROM hud_github_native_releases WHERE job_id=?').get(id).deployment_run_id,1002);
  assert.equal(calls.filter(x=>x.url.endsWith('/merge')).length,1);
@@ -1390,6 +1395,7 @@ test('durable natural-key visual edit publishes after exact checks even when unr
  const saved=db.prepare('SELECT * FROM hud_github_native_releases WHERE job_id=?').get(id);
  assert.equal(saved.state,'merged');assert.equal(saved.deployed_at,null);
  assert.equal(db.prepare('SELECT commit_sha FROM hud_github_patch_applied_sources WHERE job_id=?').get(id).commit_sha,finalSha);
+ s.env.ROVOR_HUD_RELEASE_SHA=finalSha;
  assert.equal((await releaseNativeHudDraft(s.env,NOW+4,send)).state,'no_eligible_draft');
  assert.equal(db.prepare('SELECT deployment_run_id FROM hud_github_native_releases WHERE job_id=?').get(id).deployment_run_id,1002);
  const receipt=await directHudRequestStatus(s.env,created.body.request_id,session);assert.equal(receipt.body.deployment_verified,true);assert.equal(receipt.body.main_applied,true);
@@ -1728,13 +1734,16 @@ test('explicit local-code change gets a real draft after independent receipts wi
   if(init.method!=='GET')writes.push(url);
   if(url.endsWith('/pulls/99'))return Response.json({number:99,state:'closed',merged:true,draft:false,head:{sha:wrong?'8'.repeat(40):row.commit_sha,ref:row.branch,repo:{full_name:'TeamRovor/rovor-video-engine'}},base:{ref:'main',repo:{full_name:'TeamRovor/rovor-video-engine'}},changed_files:1,commits:1,merge_commit_sha:merge});
   if(url.includes('/actions/runs?event=push&head_sha='+merge))return Response.json({total_count:1,workflow_runs:[{id:1002,workflow_id:398705089,head_sha:merge,head_branch:'main',event:'push',status:green?'completed':'in_progress',conclusion:green?'success':null}]});
+  if(url.endsWith('/compare/'+merge+'...'+base+'?per_page=1'))return Response.json({status:'behind',base_commit:{sha:merge},merge_base_commit:{sha:base}});
   throw Error('unexpected read');
  };
  assert.equal(await observeDirectCodeReleases(s.env,wall+2,observe),0);
  assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_github_direct_release_observations').get().n,0);
  wrong=false;assert.equal(await observeDirectCodeReleases(s.env,wall+3,observe),1);
  receipt=(await directHudRequestStatus(s.env,picked.body.request_id,'a'.repeat(64))).body;assert.equal(receipt.main_applied,true);assert.equal(receipt.deployment_verified,false);
- green=true;assert.equal(await observeDirectCodeReleases(s.env,wall+4,observe),1);
+ green=true;s.env.ROVOR_HUD_RELEASE_SHA=base;assert.equal(await observeDirectCodeReleases(s.env,wall+4,observe),1);
+ receipt=(await directHudRequestStatus(s.env,picked.body.request_id,'a'.repeat(64))).body;assert.equal(receipt.deployment_verified,false);
+ s.env.ROVOR_HUD_RELEASE_SHA=merge;assert.equal(await observeDirectCodeReleases(s.env,wall+4,observe),1);
  receipt=(await directHudRequestStatus(s.env,picked.body.request_id,'a'.repeat(64))).body;assert.equal(receipt.deployment_verified,true);assert.deepEqual(writes,[]);
  assert.equal(await observeDirectCodeReleases(s.env,wall+5,observe),0);
 });
@@ -1802,6 +1811,7 @@ for(const mobile of [false,true])test((mobile?'explicit safe mobile visual':'exp
  tampered=false;
  const published=await releaseNativeHudDraft(s.env,wall+4,send);assert.equal(published.state,'merged_pending_protected_deploy',JSON.stringify(published));assert.equal(published.merge_sha,finalSha);
  assert.equal((await directHudRequestStatus(s.env,picked.body.request_id,session)).body.deployment_verified,false);
+ s.env.ROVOR_HUD_RELEASE_SHA=finalSha;
  assert.equal((await releaseNativeHudDraft(s.env,wall+5,send)).state,'no_eligible_draft');
  assert.equal((await directHudRequestStatus(s.env,picked.body.request_id,session)).body.deployment_verified,true);
  assert.equal(db.prepare('SELECT human_review FROM hud_cloud_workforce_jobs WHERE id=?').get(id).human_review,'not_recorded');
@@ -2692,6 +2702,7 @@ for(const prewriteFailure of [false,true])test('repository-wide standing edit pi
   const audit=db.prepare('SELECT * FROM hud_github_native_release_recoveries WHERE job_id=?').get(id);
   assert.deepEqual({...audit},{job_id:id,head_sha:commit,pr_number:99,prior_started_at:failed.started_at,prior_finished_at:failed.finished_at,prior_error_code:'release_unconfirmed',observed_at:retry,base_sha:base});
   assert.equal((await directHudRequestStatus(s.env,q.body.request_id,session)).body.deployment_verified,false);
+  s.env.ROVOR_HUD_RELEASE_SHA=finalSha;
   await releaseNativeHudDraft(s.env,retry+1,releaseSend);assert.equal((await directHudRequestStatus(s.env,q.body.request_id,session)).body.deployment_verified,true);
   assert.deepEqual(writes,['ready','merge']);return;
  }
@@ -2723,6 +2734,7 @@ for(const prewriteFailure of [false,true])test('repository-wide standing edit pi
  const audit=db.prepare('SELECT * FROM hud_github_native_release_recoveries WHERE job_id=?').get(id);
  assert.deepEqual({...audit},{job_id:id,head_sha:commit,pr_number:99,prior_started_at:uncertain.started_at,prior_finished_at:uncertain.finished_at,prior_error_code:'release_unconfirmed',observed_at:retryAt,base_sha:base});
  assert.equal((await directHudRequestStatus(s.env,q.body.request_id,session)).body.deployment_verified,false);
+ s.env.ROVOR_HUD_RELEASE_SHA=finalSha;
  await releaseNativeHudDraft(s.env,observedAt+1,releaseSend);assert.equal((await directHudRequestStatus(s.env,q.body.request_id,session)).body.deployment_verified,true);
  assert.deepEqual(writes,['ready','merge']);
 });
@@ -3448,7 +3460,7 @@ test('the actual applied source proposal title survives owner status and context
 test('repository-wide observer proves a merged non-HUD path on its exact reviewed blob and protected checks',async()=>{
  const {observeDirectCodeReleases,directHudRequestStatus}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  const path='integrations/hud-cloud/workforce-receipt-learning.mjs',before=' CASE WHEN p.pr_number IS NOT NULL AND p.pr_number>0 THEN 1 ELSE 0 END AS opened,',after=" CASE WHEN p.pr_number IS NOT NULL AND p.pr_number>0 AND NOT EXISTS(SELECT 1 FROM hud_github_native_releases f WHERE f.job_id=j.id AND f.state='failed') THEN 1 ELSE 0 END AS opened,";
- const f=await repoObserverFixture(path,before,after),merge='9'.repeat(40),newBlob='8'.repeat(40),next=f.source.replace(before,after);let wrong=true,green=false;const writes=[];
+ const f=await repoObserverFixture(path,before,after),merge='9'.repeat(40),live='6'.repeat(40),liveTree='5'.repeat(40),newBlob='8'.repeat(40),next=f.source.replace(before,after);let wrong=true,green=false,same=false;const writes=[];
  const observe=async(url,init)=>{
   if(url.endsWith('/access_tokens'))return f.send0(url,init);if(init.method!=='GET')writes.push(url);
   if(url.endsWith('/pulls/99'))return Response.json({...f.pr,merged:true,draft:false,merge_commit_sha:merge});
@@ -3458,6 +3470,10 @@ test('repository-wide observer proves a merged non-HUD path on its exact reviewe
   if(url.endsWith('/git/trees/'+newTree+'?recursive=1'))return Response.json({sha:newTree,truncated:false,tree:[{path,mode:'100644',type:'blob',sha:newBlob}]});
   if(url.endsWith('/git/blobs/'+newBlob))return Response.json({sha:newBlob,encoding:'base64',size:Buffer.byteLength(next),content:Buffer.from(next).toString('base64')});
   if(url.includes('/actions/runs?event=push&head_sha='+merge))return Response.json({total_count:1,workflow_runs:[{id:1002,workflow_id:398705089,head_sha:merge,head_branch:'main',event:'push',status:green?'completed':'in_progress',conclusion:green?'success':null}]});
+  if(url.endsWith('/compare/'+merge+'...'+live+'?per_page=1'))return Response.json({status:'ahead',base_commit:{sha:merge},merge_base_commit:{sha:merge}});
+  if(url.endsWith('/git/commits/'+live))return Response.json({sha:live,tree:{sha:liveTree}});
+  if(url.endsWith('/git/trees/'+liveTree+'?recursive=1'))return Response.json({sha:liveTree,truncated:false,tree:[{path,mode:'100644',type:'blob',sha:same?newBlob:blob}]});
+  if(url.includes('/actions/runs?event=push&head_sha='+live))return Response.json({total_count:1,workflow_runs:[{id:1003,workflow_id:398705089,head_sha:live,head_branch:'main',event:'push',status:'completed',conclusion:'success'}]});
   return f.send0(url,init);
  };
  assert.equal(await observeDirectCodeReleases(f.s.env,NOW+2,observe),0);
@@ -3465,7 +3481,12 @@ test('repository-wide observer proves a merged non-HUD path on its exact reviewe
  wrong=false;assert.equal(await observeDirectCodeReleases(f.s.env,NOW+3,observe),1);
  let status=(await directHudRequestStatus(f.s.env,f.q.body.request_id,f.session)).body;assert.equal(status.main_applied,true);assert.equal(status.deployment_verified,false);
  green=true;assert.equal(await observeDirectCodeReleases(f.s.env,NOW+4,observe),1);
+ status=(await directHudRequestStatus(f.s.env,f.q.body.request_id,f.session)).body;assert.equal(status.deployment_verified,false);
+ f.s.env.ROVOR_HUD_RELEASE_SHA=live;assert.equal(await observeDirectCodeReleases(f.s.env,NOW+4,observe),1);
+ status=(await directHudRequestStatus(f.s.env,f.q.body.request_id,f.session)).body;assert.equal(status.deployment_verified,false);
+ same=true;assert.equal(await observeDirectCodeReleases(f.s.env,NOW+4,observe),1);
  status=(await directHudRequestStatus(f.s.env,f.q.body.request_id,f.session)).body;assert.equal(status.deployment_verified,true);assert.deepEqual(writes,[]);
+ assert.equal(f.db.prepare('SELECT deployment_run_id FROM hud_github_direct_release_observations WHERE job_id=?').get(f.id).deployment_run_id,1003);
  assert.equal(await observeDirectCodeReleases(f.s.env,NOW+5,observe),0);
 });
 test('a stale independently reviewed repository draft frees the original request for a fresh exact source pin without changing the old GitHub receipt',async()=>{
