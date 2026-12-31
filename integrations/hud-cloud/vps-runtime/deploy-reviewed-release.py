@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 """Single-authority VPS deployment. A verified protected main run may request
 one exact reviewed release; no remote shell or database state is accepted."""
-import grp, hashlib, json, os, re, stat, subprocess, tempfile, time, urllib.request
+import grp, hashlib, json, os, re, shutil, stat, subprocess, tempfile, time, urllib.request
 from pathlib import Path
 
 ROOT=Path('/opt/rovor/runtime')
@@ -16,6 +16,10 @@ REPO='https://github.com/TeamRovor/rovor-video-engine.git'
 SHA=re.compile(r'[a-f0-9]{40}\Z')
 WORKER='rovor-worker-worker-1'
 HUD='rovor-hud-runtime'
+OWNER='rovor-owner-owner-console-1'
+KEEP_RELEASES=4
+KEEP_BACKUPS=3
+KEEP_ROLLBACKS=3
 class Wait(Exception): pass
 class Fail(Exception): pass
 def command(args,timeout=90,check=True):
@@ -181,6 +185,56 @@ def worker_ready():
             if 'worker_contact_confirmed' in log: return True
         time.sleep(2)
     return False
+def mounted_release_dirs():
+    keep=set()
+    for container,dest in ((WORKER,'/app'),(OWNER,'/app/omniroute-door.mjs'),(HUD,'/app')):
+        try: source=command(['docker','inspect','--format','{{range .Mounts}}{{if eq .Destination "'+dest+'"}}{{.Source}}{{end}}{{end}}',container])
+        except Fail: continue
+        if not source: continue
+        path=Path(source).resolve()
+        root=(ROOT/'hud-releases').resolve()
+        for parent in (path, path.parent, path.parent.parent):
+            if parent.parent==root and SHA.fullmatch(parent.name): keep.add(parent)
+    return keep
+def retain():
+    # Bound disk growth from protected releases. Never delete the live
+    # checkout, a mounted worker/owner/HUD tree, or the newest rollbacks.
+    releases=ROOT/'hud-releases'
+    if not releases.is_dir(): return
+    keep=mounted_release_dirs()
+    marker=ROOT/'current-hud-release'
+    if marker.is_file():
+        live=marker.read_text().strip()
+        if SHA.fullmatch(live): keep.add(releases/live)
+    sha_dirs=sorted((p for p in releases.iterdir() if p.is_dir() and not p.is_symlink() and SHA.fullmatch(p.name)), key=lambda p:p.stat().st_mtime, reverse=True)
+    keep_names={p.name for p in keep if p.parent==releases.resolve() or p.parent==releases}
+    for path in sha_dirs:
+        if path.name in keep_names or len(keep_names)<KEEP_RELEASES:
+            keep_names.add(path.name)
+    for path in sha_dirs:
+        if path.name not in keep_names:
+            shutil.rmtree(path, ignore_errors=True)
+    backups=sorted(releases.glob('pre-*.sqlite'), key=lambda p:p.stat().st_mtime, reverse=True)
+    for path in backups[KEEP_BACKUPS:]:
+        try: path.unlink()
+        except OSError: pass
+    try: rows=command(['docker','ps','-a','--filter','name=rovor-hud-rollback-','--format','{{.CreatedAt}}\t{{.Names}}'])
+    except Fail: rows=''
+    rollback=[]
+    for row in rows.splitlines():
+        created, _, name=row.partition('\t')
+        if re.fullmatch(r'rovor-hud-rollback-[1-9][0-9]*', name): rollback.append((created,name))
+    rollback.sort(reverse=True)
+    for _,name in rollback[KEEP_ROLLBACKS:]:
+        command(['docker','rm','-f',name],timeout=30,check=False)
+def install_deployer(release):
+    # The protected host runs a stable libexec copy. Refresh it from the
+    # exact reviewed release so retention and later deploy fixes stay live.
+    source=release/'integrations/hud-cloud/vps-runtime/deploy-reviewed-release.py'
+    dest=Path('/usr/local/libexec/rovor-hud-deploy-reviewed-release')
+    if not source.is_file() or not dest.parent.is_dir(): return
+    tmp=dest.with_name(dest.name+'.new')
+    tmp.write_bytes(source.read_bytes()); os.chmod(tmp,0o755); os.replace(tmp,dest)
 def restore_compose(service,original):
     project='worker' if service=='worker' else 'owner'
     override=ROOT/(project+'-local-hud.override.yml');override.write_bytes(original)
@@ -207,7 +261,7 @@ def activate(release,sha,rid):
             command(['docker','unpause',WORKER]);paused=False
             command(['docker','stop','-t','15',WORKER],timeout=25);worker_stopped=True
         command(['docker','rename',HUD,old]);renamed=True
-        command(['docker','run','-d','--name',HUD,'--restart','unless-stopped','--network','rovor-private','--memory','384m','--cpus','0.65','--cap-drop','ALL','--security-opt','no-new-privileges','--read-only','--tmpfs','/tmp:rw,noexec,nosuid,size=32m','-e','ROVOR_HUD_PRIVATE_CONTAINER=1','-e','ROVOR_HUD_ACTIVE=1','-e','ROVOR_HUD_D1_FENCE_VERIFIED=1','-e','ROVOR_HUD_RELEASE_SHA='+sha,'-v',str(release)+':/app:ro','-v',str(PRIVATE)+':/private:rw',IMAGE,'node','/app/integrations/hud-cloud/vps-runtime/container-entry.mjs'],timeout=30);new=True
+        command(['docker','run','-d','--name',HUD,'--restart','unless-stopped','--network','rovor-private','--memory','384m','--cpus','0.65','--cap-drop','ALL','--security-opt','no-new-privileges','--read-only','--tmpfs','/tmp:rw,noexec,nosuid,size=32m','--log-driver','json-file','--log-opt','max-size=10m','--log-opt','max-file=3','-e','ROVOR_HUD_PRIVATE_CONTAINER=1','-e','ROVOR_HUD_ACTIVE=1','-e','ROVOR_HUD_D1_FENCE_VERIFIED=1','-e','ROVOR_HUD_RELEASE_SHA='+sha,'-v',str(release)+':/app:ro','-v',str(PRIVATE)+':/private:rw',IMAGE,'node','/app/integrations/hud-cloud/vps-runtime/container-entry.mjs'],timeout=30);new=True
         if not health(sha): raise Fail('release_readback_failed')
         # Do not restore an older data snapshot after any new runtime could
         # have accepted a write. The same live SQLite file is retained.
@@ -217,6 +271,8 @@ def activate(release,sha,rid):
         elif paused: command(['docker','unpause',WORKER]);paused=False
         if changed_door: compose_update('owner-console',release,compose_backups)
         (ROOT/'current-hud-release').write_text(sha)
+        install_deployer(release)
+        retain()
     except Exception:
         if new: command(['docker','rm','-f',HUD],timeout=30,check=False)
         if renamed: command(['docker','rename',old,HUD],check=False)
@@ -228,6 +284,8 @@ def activate(release,sha,rid):
 def main():
     # Newest pending first. A newer SHA whose safety checks are still running
     # must not block an older already-tested ancestor from activating.
+    try: retain()
+    except Exception: pass
     waiting=False
     for path in sorted((SPOOL/'pending').glob('*.json'),key=lambda x:x.stat().st_mtime,reverse=True):
         try: sha,rid=request(path)
