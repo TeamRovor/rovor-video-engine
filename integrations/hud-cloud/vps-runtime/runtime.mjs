@@ -1,5 +1,6 @@
 // Host the existing application and its authoritative SQLite connection in a
 // single VPS process. No second scheduler starts while Cloudflare owns D1.
+import {Script} from 'node:vm';
 import {createEdgeVerifier} from './edge-envelope.mjs';
 import {openHudDatabase} from './sqlite-d1.mjs';
 import {EMPLOYEE_GATEWAY} from '../employee-portal-gateway.mjs';
@@ -7,13 +8,20 @@ import {githubAppConfigured} from '../github-app.mjs';
 import {createVpsArtworkBridge,admitArtworkBridge,ART_ADMIT} from './artwork-bridge.mjs';
 const canonical='https://rovor-hud-telemetry.rovordigital.workers.dev';
 const employee='https://employees.rovordigital.com';
+// Compile the exact classic browser script without ever executing it.  This
+// trusted Node-only callback is not available to the edge or model response.
+export function validateHudClassicScript(source){
+ if(typeof source!=='string'||!source.length)return false;
+ try{new Script(source,{filename:'hud-chat.js'});return true;}
+ catch(error){if(error instanceof SyntaxError)return false;throw error;}
+}
 export function createVpsHudRuntime({application,environment,filename,edgeSecret,clock=Date.now}){
  if(typeof application?.fetch!=='function')throw Error('hud_application_missing');
  // The authoritative VPS migration retained the approved GitHub App but
  // omitted its former Worker discovery flag. Restore read-only discovery on
  // this single scheduler if configuration is present; explicit false wins.
  const discovery=environment?.ROVOR_NATIVE_DISCOVERY_ENABLED===undefined&&githubAppConfigured(environment)?{ROVOR_NATIVE_DISCOVERY_ENABLED:'true'}:{};
- const verify=createEdgeVerifier(edgeSecret,{clock}),DB=openHudDatabase(filename),env={...environment,...discovery,DB,ROVOR_VPS_PACKET_CAPACITY:true};
+ const verify=createEdgeVerifier(edgeSecret,{clock}),DB=openHudDatabase(filename),env={...environment,...discovery,DB,ROVOR_VPS_PACKET_CAPACITY:true,ROVOR_VPS_SCRIPT_SYNTAX_CHECK:validateHudClassicScript};
  const bridge=environment?.ROVOR_ARTWORK_ENABLED==='1'?createVpsArtworkBridge({account:environment.ROVOR_ARTWORK_ACCOUNT_SHA256,secret:edgeSecret,clock}):null;
  if(bridge){env.AI=bridge;env.ROVOR_VPS_ARTWORK_BRIDGE=true;}
  let closed=false;const pending=new Set();

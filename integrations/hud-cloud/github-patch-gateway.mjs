@@ -1219,10 +1219,23 @@ export async function recoverInvalidDirectSourceReview(db,j,now,alternateVerifie
  if(results.some(r=>r.meta?.changes!==1))throw Error('source_review_recovery_unconfirmed');
  return true;
 }
-export async function reconcileDirectSourceAttempts(env,now){
+// Only the known classic HUD script on a direct repository request needs
+// this VPS-only compile preflight. The pinned public blob is read through
+// the existing scoped app; no model-authored source is ever executed.
+async function preflightDirectHudScript(env,proposal,now,send){
+ let original;
+ try{const read=client(await mintGithubReadToken(env,now,send),send);original=await exactGithubText(read,proposal.change.blob_sha,proposal.change.path);}
+ catch{return 'unavailable';}
+ let replacement;
+ try{const c=proposal.change;replacement=replaceExact(original,c.before,c.after,c.path);}
+ catch{return 'invalid';}
+ try{const valid=env.ROVOR_VPS_SCRIPT_SYNTAX_CHECK(replacement);return valid===true?'valid':valid===false?'invalid':'unavailable';}
+ catch{return 'unavailable';}
+}
+export async function reconcileDirectSourceAttempts(env,now,send=fetch){
  const db=env.DB;
  if(!ready(env)||!await gate(db))return;
- const rows=await db.prepare(`SELECT a.id AS request_id,a.job_id,j.state,j.error_code,j.output,j.output_sha256,j.source_commit,j.human_review,
+ const rows=await db.prepare(`SELECT a.id AS request_id,a.job_id,a.target AS request_target,j.state,j.error_code,j.output,j.output_sha256,j.source_commit,j.human_review,
   w.id AS reviewer_id,w.state AS reviewer_state,w.output AS reviewer_output,w.output_sha256 AS reviewer_hash,w.error_code AS reviewer_error,
   (SELECT c.provider FROM hud_hosted_workforce_claims c WHERE c.job_id=w.id) AS failed_review_provider,
   u.tokens_input AS mi,u.tokens_output AS mo,v.tokens_input AS wi,v.tokens_output AS wo,u.provider AS mike_provider,v.provider AS review_provider
@@ -1255,10 +1268,16 @@ export async function reconcileDirectSourceAttempts(env,now){
    reason='worker_attempt_failed';
   }
   else if(j.state==='needs_review'&&DIGEST.test(j.output_sha256||'')&&typeof j.output==='string'&&await digest(j.output)===j.output_sha256&&j.mi>0&&j.mo>0){
-   try{const proposal=parsePatch(j.output,j.source_commit,env);await verifyApprovedSourceScope(db,j.job_id,proposal);}
+   let proposal,syntaxVerified=false;
+   try{proposal=parsePatch(j.output,j.source_commit,env);await verifyApprovedSourceScope(db,j.job_id,proposal);}
    catch(e){if(!['patch_proposal_invalid','patch_source_scope_mismatch'].includes(e.message))throw e;reason='source_proposal_invalid';}
+   if(!reason&&!j.reviewer_id&&j.request_target==='repository_source_v1'&&proposal.change.path===CHAT_CODE&&typeof env.ROVOR_VPS_SCRIPT_SYNTAX_CHECK==='function'){
+    const syntax=await preflightDirectHudScript(env,proposal,now,send);
+    if(syntax==='unavailable')continue; // A read outage is not invalid source.
+    if(syntax==='invalid')reason='source_proposal_invalid';else syntaxVerified=true;
+   }
    if(!reason&&!j.reviewer_id){
-    const review=await prepareWalterReview(env,j.job_id,j.output,j.output_sha256,now);
+    const review=await prepareWalterReview(env,j.job_id,j.output,j.output_sha256,now,syntaxVerified);
     if(review){await review.run();continue;}
     reason='source_review_preflight_failed';
    }else if(!reason&&j.reviewer_state==='failed'&&j.reviewer_error==='invalid_receipt'&&
@@ -1289,7 +1308,7 @@ export async function maintainDirectHudRequests(env,now,send=fetch){
  await db.prepare("UPDATE hud_direct_source_requests SET state='expired',error_code='standing_authorization_inactive' WHERE state='waiting' AND expires_at<=?").bind(now).run();
  if(!validDirectRequestSeries(series,now))return;
  const nativeStage=await maintainNativeDirectStage(env,series,now,send);if(nativeStage)return nativeStage;
- await reconcileDirectSourceAttempts(env,now);
+ await reconcileDirectSourceAttempts(env,now,send);
  // Old identical waiting rows can be coalesced in the same tick; they
  // never consume another source or model slot or block a distinct request.
  for(let i=0;i<12;i++){
@@ -2204,7 +2223,7 @@ const sourcePreflightLesson=env=>(row,packet)=>{
  if(repositorySourceRestrictedCallsChanged(c))return 'restricted_call';
  return repositorySourceChange(c,packet)&&!safeText(walterSourceReviewPrompt(row,packet,c),4000)?'oversized':null;
 };
-export async function prepareWalterReview(env,id,output,hash,now){
+export async function prepareWalterReview(env,id,output,hash,now,syntaxVerified=false){
  if(!id.startsWith('gc-patch-src-'))return null;
  const multi=await multiSelect(env.DB,id);if(multi)return prepareMultiWalter(env,id,output,hash,now,multi);
  const row=await env.DB.prepare(`SELECT j.prompt,j.source_commit,j.employee,s.path,s.blob_sha,s.snippet
@@ -2225,6 +2244,10 @@ export async function prepareWalterReview(env,id,output,hash,now){
  if(c.path!==row.path||c.blob_sha!==row.blob_sha||packet.source_excerpt!==row.snippet||
     typeof packet.objective!=='string'||row.snippet.split(c.before).length!==2||
     looksSensitive(c.after))return null;
+ // Defer only this direct classic-script review until authoritative
+ // maintenance compiles the complete pinned replacement successfully.
+ if(!syntaxVerified&&packet.repository_source_v1===true&&c.path===CHAT_CODE&&typeof env.ROVOR_VPS_SCRIPT_SYNTAX_CHECK==='function'&&
+  await env.DB.prepare("SELECT id FROM hud_direct_source_requests WHERE job_id=? AND state='queued' AND target='repository_source_v1'").bind(id).first())return null;
  const prompt=walterSourceReviewPrompt(row,packet,c);
  if(!safeText(prompt,4000))return null;
  return env.DB.prepare(`INSERT OR IGNORE INTO hud_cloud_workforce_jobs
