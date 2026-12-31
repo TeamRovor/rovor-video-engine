@@ -1,3 +1,4 @@
+import {nativeAppIntent} from './native-app-preview.mjs';
 // Natural memory commands are local workspace actions, not provider chat.
 const MEMORY_SOURCE='private_rovor_model_memory_v1';
 export function modelMemoryIntent(value){
@@ -111,6 +112,7 @@ export const projectContextDeclined=text=>typeof text==='string'&&CONTEXT_DECLIN
 // A static site preview is not a live site edit; publishing remains separate.
 export function naturalExecutionIntent(value){
  const raw=String(value||'').trim();
+ const app=nativeAppIntent(raw);if(app)return ['terminal','Build',{appPreview:app,explicitFile:true}];
  // A fixed public Blender build is a real tool, not a chat answer or a
  // model-supplied script. Gale's explicit assignment uses the same lane.
  const scene=/^(?:please\s+|(?:can|could|would) you\s+)*(?:(?:ask|have|tell|assign)\s+(Gale)\s+(?:to\s+)?)?(?:build|create|make|render|generate)\s+(?:(?:me|us|an?|the|new|editable|original|ROVOR)\s+){0,6}Blender\s+(product pedestal|editorial tunnel)\s+(?:studio\s+)?scene(?:\s+(?:and\s+(?:render (?:a|the) preview|give me the download)|with\s+(?:a|an)\s+(?:rendered\s+)?preview))?[.!?]?$/i.exec(raw);
@@ -127,6 +129,11 @@ export function naturalExecutionIntent(value){
  if(/\b(?:hud|ask rovor|github|repository|repo|source code|api|provider|dashboard)\b/i.test(q))return null;
  const ordinary=q.replace(/\b(?:do not|don't|never)\s+(?:publish|deploy|send)(?:\s+it)?\b/gi,'');
  if(/\b(?:publish|deploy|push|merge|send (?:it|this|an|a|the) (?:to|email)|contact a client)\b/i.test(ordinary))return null;
+ if(/^(?:create|make|generate|render|produce)\s+(?:(?:a|an|our|original|rovor)\s+){0,5}commercial[.!]?$/i.test(q))return ['terminal','Build',{commercial:true,explicitFile:true}];
+ const music=/^(?:generate|create|make|compose|produce)\s+(?:(?:me|us|an?|some|original|sample-free)\s+)*(?:(ambient|cinematic|upbeat|studio)\s+)?(?:background music|instrumental music|music bed|soundtrack)(?:\s+(?:for\s+)?(4|8|12)\s*(?:seconds?|secs?|s))?[.!]?$/i.exec(q);
+ if(music)return ['terminal','Build',{background_music:{style:(music[1]||'studio').toLowerCase(),seconds:Number(music[2]||12)},explicitFile:true}];
+ if(/^(?:build|create|make|render|generate)\s+(?:(?:me|us|an?|the|original|editable|rovor)\s+){0,6}3d character[.!]?$/i.test(q))
+  return ['terminal','Build',{operation:'blender_studio_scene',profile:'character',explicitFile:true}];
  if(/^(?:animate|make animated)\s+(?:(?:our|my|the|rovor)\s+){0,3}logo[.!]?$/i.test(q))
   return ['terminal','Build','brand_motion_clip'];
  // The workspace already identifies the company for a bare website request.

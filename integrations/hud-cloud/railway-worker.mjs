@@ -2,6 +2,7 @@ import {ORCA_PROVIDER,ORCA_BASE,ORCA_EVIDENCE,orcaRoute,orcaPublicJob,orcaBoundC
 import {OPENROUTER_EXTRA_SPECS,isOpenRouterExtraRoute,openRouterExtraSpec} from './hosted-bootstrap.mjs';
 import {CLOD_PROVIDER,CLOD_ROUTE,clodBoundConnection,clodPublicJob,clodRequestAllowed,clodRequest} from './hosted-clod-free.mjs';
 import {MEDIA_FORMAT,MEDIA_IMAGE,GRAPHICS_FORMAT,GRAPHICS_IMAGE,GRAPHICS_RECIPE,BRAND_SHA} from './native-media.mjs';
+import {COMMERCIAL_RECIPE} from './native-commercial.mjs';
 import {VOICE_FORMAT,VOICE_NAMES} from './native-voice.mjs';
 import {VISION_ROUTE,parseVisionAttachment,visionPart} from './hosted-chat-vision.mjs';
 import {NATIVE_PYTHON_FORMAT,NATIVE_PYTHON_JOB,PYTHON_SANDBOX_FORMAT,PYTHON_IMAGE,PYTHON_KINDS,prepareNativePythonRequest,nativePythonReceipt,nativePythonReceiptProblem,nativePythonTextReceipt,nativePythonTextReceiptProblem,nativePythonCsvCellsReceipt,nativePythonCsvCellsValidation,isCampaignNativePythonJob,publicCampaignCompletionArtifact} from './native-python-tools.mjs';
@@ -1219,7 +1220,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
     try{
      sandboxCaps=config.pythonSandbox===true?await sandboxCapabilities(sandboxCall):{ready:false,repair:false};pythonAvailable=sandboxCaps.ready;pythonRepairAvailable=sandboxCaps.repair;repoWorktreeAvailable=sandboxCaps.worktree===true;
      const timestamp=clock(),runtime=runtimeRecordedAt===null||timestamp-runtimeRecordedAt>=60000?sampleRuntime():null;
-     policy=await rpc(PREFIX+'policy',{...(runtime?{runtime}:{}),...(config.consoleOrigin==='https://omni.rovordigital.com'?{native_tool_contract:NATIVE_CODE_FORMAT,native_direct_contract:DIRECT_NATIVE_FORMAT,native_terminal_contract:NATIVE_TERMINAL_FORMAT,...(pythonAvailable?{native_python_contract:NATIVE_PYTHON_FORMAT,native_python_image:PYTHON_IMAGE,...(pythonRepairAvailable?{native_python_correction:'csv_stdlib_v1'}:{}),...(repoWorktreeAvailable?{repo_worktree_contract:'rovor.repo_worktree.v1'}:{}),...(sandboxCaps.voice===true?{native_voice_contract:VOICE_FORMAT}:{}),...(sandboxCaps.media===MEDIA_IMAGE?{native_media_contract:MEDIA_FORMAT,native_media_image:MEDIA_IMAGE}:{}),...(sandboxCaps.graphics===GRAPHICS_IMAGE?{native_graphics_contract:GRAPHICS_FORMAT,native_graphics_image:GRAPHICS_IMAGE}:{})}:{})}:{})});
+     policy=await rpc(PREFIX+'policy',{...(runtime?{runtime}:{}),...(config.consoleOrigin==='https://omni.rovordigital.com'?{native_tool_contract:NATIVE_CODE_FORMAT,native_direct_contract:DIRECT_NATIVE_FORMAT,native_terminal_contract:NATIVE_TERMINAL_FORMAT,...(pythonAvailable?{native_python_contract:NATIVE_PYTHON_FORMAT,native_python_image:PYTHON_IMAGE,...(pythonRepairAvailable?{native_python_correction:'csv_stdlib_v1'}:{}),...(repoWorktreeAvailable?{repo_worktree_contract:'rovor.repo_worktree.v1'}:{}),...(sandboxCaps.voice===true?{native_voice_contract:VOICE_FORMAT}:{}),...(sandboxCaps.media===MEDIA_IMAGE?{native_media_contract:MEDIA_FORMAT,native_media_image:MEDIA_IMAGE}:{}),...(sandboxCaps.graphics===GRAPHICS_IMAGE?{native_graphics_contract:GRAPHICS_FORMAT,native_graphics_image:GRAPHICS_IMAGE,...(sandboxCaps.commercial===true?{native_commercial_contract:COMMERCIAL_RECIPE}:{})}:{})}:{})}:{})});
      if(runtime&&policy.runtime_recorded===true){runtimeRecordedAt=timestamp;log({event:'worker_runtime_receipt_verified',rss_bytes:runtime.rss_bytes,uptime_seconds:runtime.uptime_seconds,cpu_millicores:runtime.cpu_millicores,cgroup_memory_bytes:runtime.cgroup_memory_bytes,cgroup_limit_bytes:runtime.cgroup_limit_bytes});}
     }catch{}
     if(typeof policy?.enabled!=='boolean'||typeof policy?.stop_open!=='boolean'){
@@ -1290,12 +1291,12 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
     }
     if(policy.graphics_demand===true&&interactiveWaiting!==true&&sandboxCaps.graphics===GRAPHICS_IMAGE){
      try{
-      const j=(await rpc(PRIVATE+'graphics-claim',{format:GRAPHICS_FORMAT,image:GRAPHICS_IMAGE}))?.job;
+      const j=(await rpc(PRIVATE+'graphics-claim',{format:GRAPHICS_FORMAT,image:GRAPHICS_IMAGE,...(sandboxCaps.commercial===true?{commercial_recipe:COMMERCIAL_RECIPE}:{})}))?.job;
       if(j){
-       if(!/^[a-f0-9]{32}$/.test(j.job_id||'')||!TOKEN.test(j.lease_token||'')||j.recipe!==GRAPHICS_RECIPE||j.brand_sha256!==BRAND_SHA||!count(j.expires_at)||j.expires_at-clock()<125000)throw Error('graphics_claim_invalid');
-       const base={format:GRAPHICS_FORMAT,job_id:j.job_id,recipe:GRAPHICS_RECIPE,brand_sha256:BRAND_SHA,image:GRAPHICS_IMAGE};
-       let result;try{result=await sandboxCall({format:GRAPHICS_FORMAT,op:'render',job_id:j.job_id,recipe:GRAPHICS_RECIPE,brand_sha256:BRAND_SHA},{timeout:115000});}catch{}
-       if(!result||result.format!==GRAPHICS_FORMAT||result.job_id!==j.job_id||result.recipe!==GRAPHICS_RECIPE||result.brand_sha256!==BRAND_SHA||result.image!==GRAPHICS_IMAGE)result={...base,state:'failed',error:'graphics_unconfirmed'};
+       if(!/^[a-f0-9]{32}$/.test(j.job_id||'')||!TOKEN.test(j.lease_token||'')||![GRAPHICS_RECIPE,COMMERCIAL_RECIPE].includes(j.recipe)||j.brand_sha256!==BRAND_SHA||!count(j.expires_at)||j.expires_at-clock()<125000)throw Error('graphics_claim_invalid');
+       const base={format:GRAPHICS_FORMAT,job_id:j.job_id,recipe:j.recipe,brand_sha256:BRAND_SHA,image:GRAPHICS_IMAGE};
+       let result;try{result=await sandboxCall({format:GRAPHICS_FORMAT,op:'render',job_id:j.job_id,recipe:j.recipe,brand_sha256:BRAND_SHA},{timeout:115000});}catch{}
+       if(!result||result.format!==GRAPHICS_FORMAT||result.job_id!==j.job_id||result.recipe!==j.recipe||result.brand_sha256!==BRAND_SHA||result.image!==GRAPHICS_IMAGE)result={...base,state:'failed',error:'graphics_unconfirmed'};
        const saved=await rpc(PRIVATE+'graphics-result',{job_id:j.job_id,lease_token:j.lease_token,result});
        if(saved.accepted!==true)throw Error('graphics_result_unconfirmed');
        safeLog(saved.state==='complete'?'graphics_media_completed':'graphics_media_failed');return {state:'graphics_'+saved.state};

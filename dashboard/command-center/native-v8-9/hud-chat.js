@@ -345,7 +345,7 @@
     const last=history.at(-1);
     return last?.role==='assistant'&&['work_queued','work_notice'].includes(last.outcome)&&/^[a-f0-9]{64}$/.test(last.typed_request||'')?last.typed_request:null;
   }
-  const terminalTaskId=id=>typeof id==='string'&&/^(?:py-)?[a-f0-9]{32}$/.test(id);
+  const terminalTaskId=id=>typeof id==='string'&&/^(?:py-|ad-)?[a-f0-9]{32}$/.test(id);
   function terminalStatusIntent(text,history){
     const last=history.at(-1);
     if(last?.role!=='assistant'||last.outcome!=='local_read'||last.local_kind!=='terminal'||!terminalTaskId(last.terminal_task))return null;
@@ -1536,9 +1536,9 @@
           else if(link?.label==='Provider usage and limits'&&link.href==='/usage?view=cloud')openLink(link,'Open provider usage and limits',false);
           else if(link?.label==='Open website preview'&&/^\/api\/hud\/projects\/website-preview\/a8c81b20-2dd6-4cf6-a839-881339d22901\/gc-biz-client-website-copy-(?:v1|schema-v1)\/[a-f0-9]{64}$/.test(link.href||''))openLink(link);
           else if(meta.local_kind==='files'&&link?.label==='Download client media handoff workbook'&&/^\/api\/hud\/projects\/client-media-workbook\?id=1cefd927-4346-4b7e-8fe0-0c84b77a51a1&revision=[1-9][0-9]{0,4}&sha256=[a-f0-9]{64}$/.test(link.href||''))openLink(link,link.label,false);
-          else if(['files','overview'].includes(meta.local_kind)&&typeof link?.label==='string'&&/^\/api\/hud\/tools\/(?:terminal-(?:preview|package)|media-(?:preview|file))\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(link.href||''))openLink(link);
-          else if(['files','overview'].includes(meta.local_kind)&&link?.label==='Play original soundtrack'&&/^\/api\/hud\/tools\/original-audio-preview\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(link.href||''))openLink(link);
-          else if(['files','overview'].includes(meta.local_kind)&&link?.label==='Download original soundtrack'&&/^\/api\/hud\/tools\/original-audio-file\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(link.href||''))openLink(link,link.label,true);
+          else if(['files','overview','terminal'].includes(meta.local_kind)&&typeof link?.label==='string'&&/^\/api\/hud\/tools\/(?:terminal-(?:preview|package)|media-(?:preview|file))\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(link.href||''))openLink(link);
+          else if(['files','overview','terminal'].includes(meta.local_kind)&&/^Play original (?:soundtrack|background music)$/.test(link?.label||'')&&/^\/api\/hud\/tools\/original-audio-preview\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(link.href||''))openLink(link);
+          else if(['files','overview','terminal'].includes(meta.local_kind)&&/^Download original (?:soundtrack|background music)$/.test(link?.label||'')&&/^\/api\/hud\/tools\/original-audio-file\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(link.href||''))openLink(link,link.label,true);
           else if(['files','overview'].includes(meta.local_kind)&&typeof link?.label==='string'&&/^\/api\/hud\/projects\/website-preview\/a8c81b20-2dd6-4cf6-a839-881339d22901\/(?:gc-objective-2e6f5d222b6f0a7eb91a7dbb5f8b2a96d81c54d9|motion-edition-[a-f0-9]{32}|service-catalog-v1-[a-f0-9]{32})\/[a-f0-9]{64}(?:\?download=1)?$/.test(link.href||''))openLink(link);
           else if(['terminal','files','overview'].includes(meta.local_kind)&&link?.label==='Open private preview'&&/^\/api\/hud\/tools\/(?:python|recovered)-preview\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(link.href||''))openLink(link);
           else if(['terminal','files','overview'].includes(meta.local_kind)&&typeof link?.label==='string'&&/^\/api\/hud\/tools\/(?:python|recovered)-file\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(link.href||''))openLink(link,meta.local_kind==='files'?'Download '+link.label:link.label,true);
@@ -1548,6 +1548,7 @@
           else if(link?.label==='Web Studio'&&link.href==='/#workspace=website')openLink(link,'Open Web Studio',false);
         }
         if(ownerView)void import('/ask-context.mjs').then(m=>m.mountOwnerStatusCards(inner,brief||text,meta.local_unavailable,ownerView,meta.local_kind)).catch(()=>{inner.textContent='Preview unavailable.'});
+        if(meta.local_reference?.format==='rovor.app.preview.v1')void import('/native-app-preview.mjs').then(m=>m.mountNativeAppPreview(n,meta.local_reference)).catch(()=>n.append(' App preview unavailable.'));
         if(meta.local_kind==='media-edit'&&meta.local_media)void import('/studio-image.mjs').then(m=>m.mountLocalChatMedia(n,meta.local_media)).catch(()=>n.append(' Local media preview unavailable.'));
         if(meta.local_kind==='worksheet')void import('/chat-autonomy.mjs').then(m=>m.mountWorksheet(n,meta.worksheet)).catch(()=>n.append(' File tools unavailable. Reopen this chat when connected.'));
         if(meta.local_kind==='projects'&&meta.project_packet)void import('/chat-autonomy.mjs').then(m=>m.zipButton(n,el,meta.project_packet)).catch(()=>{});
