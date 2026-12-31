@@ -359,7 +359,9 @@ export async function objectiveWorkStatus(db,now=Date.now()){
    AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0 AND u.recorded_at=j.finished_at
    AND c.actual_model=u.actual_model AND c.route=u.requested_model AND c.provider=u.provider AND c.authorized_at>0 AND c.authorized_at<=u.recorded_at) THEN 1 ELSE 0 END AS positive
  FROM hud_project_objective_assignments a JOIN hud_cloud_workforce_jobs j ON j.id=a.job_id
- JOIN hud_project_assignment_links l ON l.job_id=a.job_id AND l.project_id=a.project_id ORDER BY a.queued_at DESC LIMIT 1`).first();
+ JOIN hud_project_assignment_links l ON l.job_id=a.job_id AND l.project_id=a.project_id
+ WHERE a.task_id NOT LIKE 'service-catalog-post-%' OR j.state IN ('queued','running','uncertain')
+ ORDER BY a.queued_at DESC LIMIT 1`).first();
  const native=row&&/^gc-native-python-[a-f0-9]{32}$/.test(row.job_id);
  const valid=row&&GOALS.has(row.objective)&&(/^gc-objective-[a-f0-9]{40}$/.test(row.job_id)||native)&&(/^[a-z0-9][a-z0-9-]{0,149}$/.test(row.task_id)||isServiceCatalogFollowthrough(row.task_id))&&REV.test(row.task_revision)&&safeTime(row.queued_at)&&['queued','running','uncertain','failed','needs_review'].includes(row.state)&&['not_recorded','passed','failed'].includes(row.human_review);
  const display=valid&&native&&ARTIFACT_EMPLOYEES.has(row.employee)&&typeof row.title==='string'&&row.title.trim()===row.title&&row.title.length>2&&row.title.length<=180&&!secret.test(row.title)&&!/[{}<>\x00-\x1f\x7f]|[a-f0-9]{24,}|\b(?:password|credential|api key|private key|secret)\b/i.test(row.title)?{display_employee:row.employee,display_title:row.title}:{};
@@ -402,7 +404,7 @@ export async function objectiveWorkStatus(db,now=Date.now()){
    FROM hud_project_failed_artifact_recoveries r JOIN hud_project_objective_assignments a ON a.job_id=r.failed_job_id AND a.task_id=r.task_id AND a.task_revision=r.task_revision AND a.project_id=r.project_id AND a.project_revision=r.project_revision
    JOIN hud_cloud_workforce_jobs j ON j.id=a.job_id AND j.state IN ('failed','needs_review') AND j.human_review<>'failed'
    JOIN hud_project_assignment_links l ON l.project_id=a.project_id AND l.job_id=j.id
-   WHERE r.saved_at BETWEEN ? AND ? ORDER BY r.saved_at DESC,r.id LIMIT 1`).bind(now-86400000,now).first();
+   WHERE a.task_id NOT LIKE 'service-catalog-post-%' AND r.saved_at BETWEEN ? AND ? ORDER BY r.saved_at DESC,r.id LIMIT 1`).bind(now-86400000,now).first();
   if(latest){
    const file=latest.job_id===row?.job_id?recovery:await objectiveRecoveredFile(db,latest,now);
    if(file)latestRecovery={job_id:latest.job_id,state:latest.state,recovery:file};
