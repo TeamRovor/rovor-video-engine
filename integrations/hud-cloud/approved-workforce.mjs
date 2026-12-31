@@ -1,3 +1,4 @@
+import {ORCA_PROVIDER,orcaPinnedSourceJobSql} from './hosted-orca-free.mjs';
 import {OPENROUTER_EXTRA_SQL,OPENROUTER_GLM_ROUTE} from './hosted-bootstrap.mjs';
 import {CLOD_PROVIDER,clodPublicJobSql} from './hosted-clod-free.mjs';
 import {CONTINUOUS_SERIES_UNTIL} from './standing-workforce-policy.mjs';
@@ -70,7 +71,7 @@ const REPO='https://github.com/TeamRovor/rovor-video-engine';
 const json=(value,status=200)=>Response.json(value,{status,headers:{'Cache-Control':'no-store'}});
 const validId=id=>typeof id==='string'&&/^[a-z0-9][a-z0-9-]{0,149}$/.test(id);
 const verifiedCount=value=>typeof value==='string'&&/^(0|[1-9][0-9]{0,15})$/.test(value)&&Number.isSafeInteger(Number(value))?Number(value):null;
-const ATTEMPT_PROVIDERS=new Set(['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface','bazaarlink','kilo','requesty','clodfree']);
+const ATTEMPT_PROVIDERS=new Set(['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface','bazaarlink','kilo','requesty','clodfree','orcafree']);
 // This is the authorized claim, NOT a provider completion receipt. Never
 // expose lease digests, connection IDs, credentials or extra private data.
 function projectAuthorizedAttempt(row,now){
@@ -972,6 +973,7 @@ export async function selectPreflightJob(db,plan,now,checkFreshness,daily=MAX_DA
  const routeFilter=` AND EXISTS(SELECT 1 FROM json_each(?) AS candidate_route
     WHERE (NOT ${requiresNative} OR json_extract(candidate_route.value,'$.route')='groq/openai/gpt-oss-20b' OR (${nativeStaticJobSql('j')} AND ${nativeStaticAlternativeRouteSql("json_extract(candidate_route.value,'$.route')",nativeBazaarJobSql("j"),campaignNativeJobSql("j"))}))
     AND ((json_extract(candidate_route.value,'$.provider')<>'${CLOD_PROVIDER}' AND json_extract(candidate_route.value,'$.route') NOT IN (${OPENROUTER_EXTRA_SQL})) OR (json_extract(candidate_route.value,'$.route')<>'${OPENROUTER_GLM_ROUTE}' AND (${clodPublicJobSql('j.id')} OR ${campaignNativeJobSql('j')})) OR ${publicCampaignReviewScopeSql('j.id')})
+     ${hostedRoutes?.some(r=>r.provider===ORCA_PROVIDER)?`AND (json_extract(candidate_route.value,'$.provider')<>'${ORCA_PROVIDER}' OR ${orcaPinnedSourceJobSql('j.id')})`:''}
     AND ${websiteQualityIndependentSql('j.id',"json_extract(candidate_route.value,'$.provider')")}
     AND ${supervisorIndependentSql('j.id',"json_extract(candidate_route.value,'$.provider')")}
     AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_rejections r

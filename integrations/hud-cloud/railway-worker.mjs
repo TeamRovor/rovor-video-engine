@@ -1,3 +1,4 @@
+import {ORCA_PROVIDER,ORCA_BASE,ORCA_EVIDENCE,orcaRoute,orcaPublicJob,orcaBoundConnection,orcaPublicPriceProof,orcaRequest,orcaInlineReceiptCompatible,orcaSettledReceiptValid} from './hosted-orca-free.mjs';
 import {OPENROUTER_EXTRA_SPECS,isOpenRouterExtraRoute,openRouterExtraSpec} from './hosted-bootstrap.mjs';
 import {CLOD_PROVIDER,CLOD_ROUTE,clodBoundConnection,clodPublicJob,clodRequestAllowed,clodRequest} from './hosted-clod-free.mjs';
 import {MEDIA_FORMAT,MEDIA_IMAGE,GRAPHICS_FORMAT,GRAPHICS_IMAGE,GRAPHICS_RECIPE,BRAND_SHA} from './native-media.mjs';
@@ -43,7 +44,7 @@ const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const JOB=/^[a-z0-9][a-z0-9-]{0,149}$/;
 const CONNECTION=/^[A-Za-z0-9_-]{1,128}$/;
 const TOKEN=/^[a-f0-9]{64}$/;
-const PROVIDERS=new Set(['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface',BAZAAR_PROVIDER,KILO_PROVIDER,REQUESTY_PROVIDER,CLOD_PROVIDER]);
+const PROVIDERS=new Set(['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface',BAZAAR_PROVIDER,KILO_PROVIDER,REQUESTY_PROVIDER,CLOD_PROVIDER,ORCA_PROVIDER]);
 const count=x=>Number.isSafeInteger(x)&&x>=0;
 const secret=s=>typeof s==='string'&&s.length>=32&&s.length<=2048&&/^[!-~]+$/.test(s);
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -84,11 +85,12 @@ export function readConfig(env) {
  if(!['0','1',undefined].includes(env.AUTO_FALLBACK))throw Error('invalid_fallback_setting');
  const cfAccount=env.ROVOR_CF_ACCOUNT_ID,cfBilling=env.ROVOR_CF_BILLING_READ_TOKEN;
  if((cfAccount!==undefined||cfBilling!==undefined)&&(!bootstrap||! /^[a-f0-9]{32}$/i.test(cfAccount||'')||! /^[A-Za-z0-9_-]{20,512}$/.test(cfBilling||'')))throw Error('invalid_cloudflare_billing_config');
+ const orca=bootstrap&&portable&&env.ROVOR_ORCA_FREE_ENABLED==='1'&&/^sk-orca-[A-Za-z0-9_-]{20,200}$/.test(env.ROVOR_ORCA_RECEIPT_KEY||'')?{key:env.ROVOR_ORCA_RECEIPT_KEY}:null;
  const bazaar=bootstrap&&portable&&env.ROVOR_BAZAARLINK_FREE_ENABLED==='1'&&/^sk-bl-[A-Za-z0-9_-]{20,180}$/.test(env.ROVOR_BAZAARLINK_API_KEY||'')&&
   typeof env.ROVOR_BAZAARLINK_KEY_LABEL==='string'&&env.ROVOR_BAZAARLINK_KEY_LABEL.trim()&&env.ROVOR_BAZAARLINK_KEY_LABEL.length<=120&&
   CONNECTION.test(env.ROVOR_BAZAARLINK_CONNECTION_ID||'')&&TOKEN.test(env.ROVOR_BAZAARLINK_KEY_MARKER_SHA256||'')?{
   key:env.ROVOR_BAZAARLINK_API_KEY,label:env.ROVOR_BAZAARLINK_KEY_LABEL,connectionId:env.ROVOR_BAZAARLINK_CONNECTION_ID,marker:env.ROVOR_BAZAARLINK_KEY_MARKER_SHA256}:null;
- return {pythonSandbox:bootstrap&&portable&&env.ROVOR_PYTHON_SANDBOX_ENABLED==='1',bazaar,cfAccount,cfBilling,hud:hudTransport,writer:bootstrap?env.WORKER_CONSOLE_SECRET:env.HUD_WRITER_TOKEN,key:env.OMNIROUTE_API_KEY,password:env.OMNIROUTE_MANAGEMENT_PASSWORD,keyId:env.OMNIROUTE_API_KEY_ID,poll,routes:new Set(routes),usePolicy,rotate:env.AUTO_FALLBACK!=='0',bootstrap,consoleOrigin,serviceId};
+ return {orca,pythonSandbox:bootstrap&&portable&&env.ROVOR_PYTHON_SANDBOX_ENABLED==='1',bazaar,cfAccount,cfBilling,hud:hudTransport,writer:bootstrap?env.WORKER_CONSOLE_SECRET:env.HUD_WRITER_TOKEN,key:env.OMNIROUTE_API_KEY,password:env.OMNIROUTE_MANAGEMENT_PASSWORD,keyId:env.OMNIROUTE_API_KEY_ID,poll,routes:new Set(routes),usePolicy,rotate:env.AUTO_FALLBACK!=='0',bootstrap,consoleOrigin,serviceId};
 }
 async function json(r,max=1024*1024){
  if(!r.body)throw Error('empty_response');
@@ -258,13 +260,14 @@ const numericHeader=(h,name)=>{const s=h.get(name);return /^[1-9][0-9]{0,10}$/.t
 // fallback and raw token equality check; emit only fixed rejection reasons.
 export function completionReceiptProblem(doc,headers,route,mode=null){
  const provider=headers.get('X-OmniRoute-Provider');
- if(provider!==route.provider&&!(route.route===CLOD_ROUTE&&provider===route.native_provider)&&!(route.provider==='cloudflare-ai'&&provider==='cf')&&!(route.provider===BAZAAR_PROVIDER&&provider==='bzl'))return 'provider_identity_mismatch';
+ if(provider!==route.provider&&!((route.route===CLOD_ROUTE||orcaRoute(route.route))&&provider===route.native_provider)&&!(route.provider==='cloudflare-ai'&&provider==='cf')&&!(route.provider===BAZAAR_PROVIDER&&provider==='bzl'))return 'provider_identity_mismatch';
  if(headers.get('X-OmniRoute-Model')!==route.actual_model)return 'resolved_model_mismatch';
  if(doc?.model!==route.actual_model&&doc?.model!==route.route)return 'body_model_mismatch';
  const input=numericHeader(headers,'X-OmniRoute-Tokens-In'),output=numericHeader(headers,'X-OmniRoute-Tokens-Out');
  if(!input||!output)return 'positive_tokens_missing';
  if(doc.usage?.prompt_tokens!==input||doc.usage?.completion_tokens!==output)return 'usage_token_mismatch';
  if(headers.get('X-OmniRoute-Response-Cost')!=='0.0000000000')return 'zero_cost_not_attested';
+ if(orcaRoute(route.route)&&!orcaInlineReceiptCompatible(doc,headers))return 'zero_cost_not_attested';
  if(route.route===CLOD_ROUTE&&(headers.get('x-clod-fallback')||doc.usage?.cost!==undefined&&!/^0(?:\.0+)?$/.test(String(doc.usage.cost))))return 'zero_cost_not_attested';
  if(headers.get('X-OmniRoute-Cache-Hit')==='true'||headers.get('X-OmniRoute-Cache')==='HIT')return 'cached_result';
  if(Number(headers.get('X-OmniRoute-Fallback-Attempts')||'0')!==0)return 'fallback_detected';
@@ -376,7 +379,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
  }
  async function keyPolicy(policy,exact=false){
   const k=await management('/api/keys/'+encodeURIComponent(config.keyId));
-  const core=policy.filter(r=>r.provider!==REQUESTY_PROVIDER);
+  const core=policy.filter(r=>r.provider!==REQUESTY_PROVIDER&&r.provider!==ORCA_PROVIDER);
   const models=new Set(core.map(r=>r.route)),connections=new Set(core.map(r=>r.connection_id));
   return k?.key===config.key.slice(0,8)+'****'+config.key.slice(-4)&&k.isActive===true&&k.isBanned!==true&&
    k.modelAccessMode==='restricted'&&Array.isArray(k.allowedModels)&&k.allowedModels.length>0&&k.allowedModels.every(m=>models.has(m))&&
@@ -528,7 +531,57 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
     log({event:'requesty_optional_admission_unconfirmed',reason,stage});return null;
    }
  }
- const nativeModelMatch=(m,r,connections)=>m?.id===r.route&&(!m.type||m.type==='chat')&&(m.owned_by===r.provider||r.route===CLOD_ROUTE&&m.owned_by===r.native_provider||r.route===KILO_ROUTE&&m.owned_by===connections.find(c=>c.id===r.connection_id)?.provider);
+ // Optional Orca routes never enter the shared key or the private chat lane.
+ // A temporary one-model/one-connection key prevents OmniRoute emergency
+ // fallback even if both free routes share the approved provider credential.
+ const orcaKeys=new Map(),orcaSuppressed=new Map();let orcaPrice=null,orcaPricePending=null;
+ async function readOrcaPrice(){
+  const at=clock();
+  if(orcaPrice&&at-orcaPrice.at<=45000)return orcaPrice;
+  if(orcaPricePending)return orcaPricePending;
+  orcaPricePending=(async()=>{try{
+   const [p,c]=await Promise.all([send(ORCA_BASE.replace('/v1','/api/free-package/public'),{redirect:'error',signal:AbortSignal.timeout(7000),headers:{Accept:'application/json'}}),send(ORCA_BASE+'/models',{redirect:'error',signal:AbortSignal.timeout(7000),headers:{Accept:'application/json'}})]);
+   if(!p.ok||!c.ok){await Promise.all([p.body?.cancel(),c.body?.cancel()]);return null;}
+   const [pkg,catalog]=await Promise.all([json(p,128*1024),json(c,8*1024*1024)]);
+   orcaPrice={pkg,catalog,at:clock()};return orcaPrice;
+  }catch{return null;}})();
+  try{return await orcaPricePending;}finally{orcaPricePending=null;}
+ }
+ async function retireOrca(route){
+  const prior=orcaKeys.get(route);orcaKeys.delete(route);
+  if(prior)await retireVisionKey(prior.id);
+ }
+ async function proveOrca(r,connections=null){
+  const entry=orcaKeys.get(r.route),at=clock();
+  if(!config.orca||await sha(config.orca.key.slice(0,8)+'****'+config.orca.key.slice(-4))!==r.connection_key_marker_sha256||!entry||entry.connection!==r.connection_id||entry.expiresAt<=at+120000)return null;
+  const [rows,proxy,price,k]=await Promise.all([connections?Promise.resolve(connections):management('/api/providers').then(x=>x.connections),management('/api/settings/proxy?resolve='+encodeURIComponent(r.connection_id)),readOrcaPrice(),management('/api/keys/'+encodeURIComponent(entry.id))]);
+  if(!price||!orcaPublicPriceProof(price.pkg,price.catalog,r.actual_model)||!await orcaBoundConnection(rows,r,proxy)||!exactVisionKeyPolicy(k,entry.key,r.connection_id,clock(),r.route))return null;
+  return {route:r.route,connection_id:r.connection_id,connection_key_marker_sha256:r.connection_key_marker_sha256,observed_at:price.at,evidence:ORCA_EVIDENCE,raw_zero_pricing:true};
+ }
+ async function freshOrca(r,connections){
+  if(!config.bootstrap||!config.orca||!orcaRoute(r?.route)||await sha(config.orca.key.slice(0,8)+'****'+config.orca.key.slice(-4))!==r.connection_key_marker_sha256||r.provider!==ORCA_PROVIDER||r.workforce_only!==true||r.provider_key_exact_free_models!==true||clock()<(orcaSuppressed.get(r.route)||0))return null;
+  try{
+   const [proxy,price]=await Promise.all([management('/api/settings/proxy?resolve='+encodeURIComponent(r.connection_id)),readOrcaPrice()]);
+   if(!price||!orcaPublicPriceProof(price.pkg,price.catalog,r.actual_model)||!await orcaBoundConnection(connections,r,proxy))return null;
+   let key=orcaKeys.get(r.route);
+   if(key&&(key.connection!==r.connection_id||key.expiresAt<=clock()+180000)){await retireOrca(r.route);key=null;}
+   if(!key){
+    const expiresAt=clock()+600000,models=[r.route],bound=[r.connection_id];
+    const created=await management('/api/keys','POST',{name:'rovor-public-orca-'+(r.actual_model.startsWith('z-ai/')?'glm-':'deepseek-')+clock(),modelAccessMode:'restricted',allowedModels:models,allowedCombos:[],allowedConnections:bound,scopes:['inference'],noLog:true,expiresAt:new Date(expiresAt).toISOString()});
+    if(!CONNECTION.test(created?.id||''))throw Error('orca_key_create');
+    key={id:created.id,key:created.key,connection:r.connection_id,expiresAt};orcaKeys.set(r.route,key);
+    if(!secret(key.key))throw Error('orca_key_create');
+    await management('/api/keys/'+encodeURIComponent(key.id),'PATCH',{modelAccessMode:'restricted',allowedModels:models,connectionAccessMode:'restricted',allowedConnections:bound,allowAutoCombos:false,autoResolve:false,allowedCombos:[],noLog:true,forcedModel:null});
+   }
+   const proof=await proveOrca(r);if(!proof)throw Error('orca_binding');
+   const listed=await native('/v1/models?prefix=canonical',undefined,{},7500,key.key);
+   if(!listed.ok){await listed.body?.cancel();throw Error('orca_catalog');}
+   const data=(await json(listed,8*1024*1024)).data;
+   if(!Array.isArray(data)||data.length!==1||!nativeModelMatch(data[0],r,connections))throw Error('orca_catalog');
+   return {...r,proof,catalog_verified_at:clock()};
+  }catch{orcaSuppressed.set(r.route,clock()+300000);await retireOrca(r.route);safeLog('orca_optional_admission_unconfirmed');return null;}
+ }
+ const nativeModelMatch=(m,r,connections)=>m?.id===r.route&&(!m.type||m.type==='chat')&&(m.owned_by===r.provider||(r.route===CLOD_ROUTE||orcaRoute(r.route))&&m.owned_by===r.native_provider||r.route===KILO_ROUTE&&m.owned_by===connections.find(c=>c.id===r.connection_id)?.provider);
  async function nativeGeminiCandidate(connectionId=null){
   const blocked=reason=>{log({event:'gemini_candidate_blocked',reason});return null;};
   const rows=(await management('/api/providers')).connections;
@@ -587,6 +640,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
   bootstrapAt=0;lastBootstrapAttempt=0;lastRefresh=0;safeLog('gemini_free_binding_confirmed');
  }
  async function connectionProof(route,connections=null){
+  if(orcaRoute(route.route)){try{return await proveOrca(route,connections);}catch{return null;}}
   if(route.route===REQUESTY_ROUTE){
    if(!requestyKey||requestyKey.id!==route.key_id||requestyKey.expiresAt<=clock()+120000||clock()-route.verified_at>60000)return null;
    const p=await rpc(PREFIX+'policy',{});
@@ -721,7 +775,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
   try{
   // This private companion is public-task-only. For OpenRouter it may send
   // only the specific independently price-checked, upstream-pinned alias.
-  const proposed=[...(prepared?[prepared]:[]),...preparedExtras,...(cfPrepared?[cfPrepared]:[]),...(bazaarPrepared?[bazaarPrepared]:[]),...(kiloPrepared?[kiloPrepared]:[]),...(policy.enabled===true?policy.routes.filter(r=>r?.provider!=='openrouter'&&r?.route!==CF_ROUTE&&(!CF_EXTRA_ROUTES.includes(r?.route)||cfPrepared&&r.connection_id===cfPrepared.connection_id&&r.account_sha256===cfPrepared.account_sha256&&r.connection_key_marker_sha256===cfPrepared.connection_key_marker_sha256)&&r?.route!==BAZAAR_ROUTE&&r?.route!==KILO_ROUTE&&r?.provider!==REQUESTY_PROVIDER):[])];
+  const proposed=[...(prepared?[prepared]:[]),...preparedExtras,...(cfPrepared?[cfPrepared]:[]),...(bazaarPrepared?[bazaarPrepared]:[]),...(kiloPrepared?[kiloPrepared]:[]),...(policy.enabled===true?policy.routes.filter(r=>r?.provider!=='openrouter'&&r?.route!==CF_ROUTE&&(!CF_EXTRA_ROUTES.includes(r?.route)||cfPrepared&&r.connection_id===cfPrepared.connection_id&&r.account_sha256===cfPrepared.account_sha256&&r.connection_key_marker_sha256===cfPrepared.connection_key_marker_sha256)&&r?.route!==BAZAAR_ROUTE&&r?.route!==KILO_ROUTE&&r?.provider!==REQUESTY_PROVIDER&&r?.provider!==ORCA_PROVIDER):[])];
   for(const r of proposed){
    if(!r||seen.has(r.route)||(!config.usePolicy&&!config.routes.has(r.route))||!PROVIDERS.has(r.provider)||!ID.test(r.route)||
       !CONNECTION.test(r.connection_id||'')||!TOKEN.test(r.connection_key_marker_sha256||'')||
@@ -853,7 +907,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
    const {data}=await json(catalog,8*1024*1024),{connections}=await management('/api/providers');
    if(!Array.isArray(data)||!Array.isArray(connections)||data.length>10000)throw Error('invalid_inventory');
    for(const r of policy.routes){
-    if(r.provider===REQUESTY_PROVIDER)continue;
+    if(r.provider===REQUESTY_PROVIDER||r.provider===ORCA_PROVIDER)continue;
     if((!config.usePolicy&&!config.routes.has(r?.route))||!PROVIDERS.has(r.provider)||!CONNECTION.test(r.connection_id||'')||!/^[A-Za-z0-9@][A-Za-z0-9._:/+@-]{0,199}$/.test(r.actual_model||'')||
       !r.route.startsWith(r.provider+'/')||(cooldown.get(r.route)||0)>now||policy.blocked_connections?.includes(r.connection_id))continue;
     if(!restrictions.allowedModels.includes(r.route)||!restrictions.allowedConnections.includes(r.connection_id)||!await boundConnection(r,connections))continue;
@@ -866,6 +920,13 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
     const extra=await freshRequesty(policy.requesty_candidate,connections);
     if(extra)routes.set(REQUESTY_ROUTE,extra);
    }else if(!policy.requesty_candidate&&requestyKey){await clearRequesty(null);}
+   // No optional provider error can clear the already verified core routes.
+   const orcaCandidates=config.orca&&policy.stop_open===true&&!policy.paused_providers?.includes(ORCA_PROVIDER)?policy.routes.filter(r=>r.provider===ORCA_PROVIDER&&!policy.blocked_connections?.includes(r.connection_id)&&(cooldown.get(r.route)||0)<=clock()):[];
+   for(const prior of orcaKeys.keys())if(!orcaCandidates.some(r=>r.route===prior))await retireOrca(prior);
+   if(!policy.chat_waiting){
+    const alternatives=await Promise.all(orcaCandidates.map(r=>freshOrca(r,connections)));
+    for(const r of alternatives)if(r)routes.set(r.route,r);
+   }
    if(advertise)await publish();safeLog('eligible_routes',routes.size);
   }catch(e){routes.clear();if(advertise)try{await publish();}catch{};
    if(config.bootstrap){
@@ -885,6 +946,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
    return publicCampaignCompletionArtifact(answer,mode)||failure('invalid_receipt');
   };
   if(isOpenRouterExtraRoute(route.route)&&(interactive||mode!==null&&!compactPublicCampaign||request.tools||request.tool_choice||!request.messages?.every(m=>typeof m.content==='string')))return failure('invalid_request');
+  if(orcaRoute(route.route)){const checked=orcaRequest(request,route,mode,interactive);if(!checked||!orcaKeys.get(route.route)?.key||orcaKeys.get(route.route).expiresAt<=clock()+timeout)return failure('invalid_request');request=checked;}
   if(route.route===CLOD_ROUTE){if(!clodRequestAllowed(request,compactPublicCampaign?null:mode,interactive))return failure('invalid_request');request=clodRequest(request);}
   let r,phase='request_or_headers';const requestStarted=clock(),monotonicStarted=performance.now();
   try{
@@ -895,9 +957,9 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
    const payload=spec?{...adjusted,provider:{only:[spec.tag],allow_fallbacks:false,max_price:{prompt:0,completion:0}}}:config.bootstrap&&route.route===BOOTSTRAP_ROUTE?{...adjusted,provider:{only:['google-ai-studio'],allow_fallbacks:false,max_price:{prompt:0,completion:0}}}:adjusted;
    // Keep the existing lease budget. Reserve time for exact upstream receipt
    // lookup before sending BazaarLink inference; no started inference is replayed.
-   const inferenceTimeout=route.route===BAZAAR_ROUTE?timeout-BAZAAR_RECEIPT_LOOKUP_MS:timeout;
+   const inferenceTimeout=route.route===BAZAAR_ROUTE?timeout-BAZAAR_RECEIPT_LOOKUP_MS:orcaRoute(route.route)?timeout-12000:timeout;
    if(inferenceTimeout<1000){if(route.route===BAZAAR_ROUTE)log({event:'receipt_contract_rejected',provider:BAZAAR_PROVIDER,reason:'bazaar_receipt_budget_exhausted'});return failure('chat_upstream_failed');}
-   r=await native('/v1/chat/completions',payload,{'x-omniroute-connection':route.connection_id,'X-OmniRoute-No-Cache':'true','x-omniroute-no-memory':'true','x-omniroute-no-log':'true'},inferenceTimeout,route.route===REQUESTY_ROUTE?requestyKey.key:visionKey?.key??config.key);
+   r=await native('/v1/chat/completions',payload,{'x-omniroute-connection':route.connection_id,'X-OmniRoute-No-Cache':'true','x-omniroute-no-memory':'true','x-omniroute-no-log':'true'},inferenceTimeout,route.route===REQUESTY_ROUTE?requestyKey.key:orcaRoute(route.route)?orcaKeys.get(route.route).key:visionKey?.key??config.key);
    phase='response_body';
    if(!r.ok){
     if(r.status===429){
@@ -921,6 +983,36 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
     return compactReceipt(receipt);
    }
    const answer=completionReceipt(doc,r.headers,route,mode);
+   if(orcaRoute(route.route)&&answer.state==='complete'){
+    const requestId=r.headers.get('X-Orca-Request-Id')||doc?.id;
+    const remaining=Math.min(11000,timeout-(performance.now()-monotonicStarted)-1000);
+    let receipt=null;
+    if(config.orca&&remaining>=1000&&/^[A-Za-z0-9._:-]{1,160}$/.test(requestId||'')){
+     const expires=performance.now()+remaining;
+     for(let attempt=0;attempt<3&&expires-performance.now()>=500;attempt++){
+      try{
+       const lookup=await send(ORCA_BASE+'/generation?id='+encodeURIComponent(requestId),{redirect:'error',signal:AbortSignal.timeout(Math.max(1,Math.floor(expires-performance.now()))),headers:{Authorization:'Bearer '+config.orca.key,Accept:'application/json'}});
+       if(lookup.ok){
+        const data=await json(lookup,32768),observedAt=clock();
+        if(orcaSettledReceiptValid(data,{requestId,model:route.actual_model,input:answer.tokens_input,output:answer.tokens_output,startedAt:requestStarted,now:observedAt})){
+         const digest=await sha(requestId);
+         receipt={receipt_sha256:digest,observed_at:observedAt,connection_id:route.connection_id,tokens_input:answer.tokens_input,tokens_output:answer.tokens_output,cost_usd:0};
+        }
+        break;
+       }
+       await lookup.body?.cancel();if(lookup.status!==404)break;
+       if(expires-performance.now()>750)await sleep(500);
+      }catch{break;}
+     }
+    }
+    if(!receipt){
+     log({event:'receipt_contract_rejected',provider:ORCA_PROVIDER,reason:'orca_exact_settlement_unconfirmed'});
+     const until=clock()+30*60000;
+     for(const [id,c] of routes)if(c.connection_id===route.connection_id){cooldown.set(id,until);routes.delete(id);}
+     return failure('invalid_receipt');
+    }
+    answer.request_id='orca-'+receipt.receipt_sha256;answer.orca_receipt=receipt;
+   }
    if(route.route===BAZAAR_ROUTE&&answer.state==='complete'){
     // The pinned gateway strips upstream non-streaming headers, so their
     // absence cannot prove anything. Its genuine response body ID is retained;
@@ -984,7 +1076,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
    // No provider request if the result reserve cannot be preserved.
    if(budget<1000)safeLog('employee_lease_budget_exhausted');
    let answer;
-   if(budget>=1000&&prepared&&(r.route!==KILO_ROUTE||kiloPublicJob(j.id)&&(prepared.mode===null||isCampaignNativePythonJob(j)&&prepared.mode?.kind==='native_python_text'&&prepared.mode.artifact_type==='html'))&&(r.route!==REQUESTY_ROUTE||requestyPublicJob(j.id)&&(prepared.mode===null||isCampaignNativePythonJob(j)&&prepared.mode?.kind==='native_python_text'&&prepared.mode.artifact_type==='html'))&&(r.route!==CLOD_ROUTE&&!isOpenRouterExtraRoute(r.route)||((clodPublicJob(j.id)||publicCampaignReviewId(j.id))&&prepared.mode===null||isCampaignNativePythonJob(j)&&prepared.mode?.kind==='native_python_text'&&prepared.mode.artifact_type==='html'))){
+   if(budget>=1000&&prepared&&(!orcaRoute(r.route)||orcaPublicJob(j.id)&&prepared.mode===null)&&(r.route!==KILO_ROUTE||kiloPublicJob(j.id)&&(prepared.mode===null||isCampaignNativePythonJob(j)&&prepared.mode?.kind==='native_python_text'&&prepared.mode.artifact_type==='html'))&&(r.route!==REQUESTY_ROUTE||requestyPublicJob(j.id)&&(prepared.mode===null||isCampaignNativePythonJob(j)&&prepared.mode?.kind==='native_python_text'&&prepared.mode.artifact_type==='html'))&&(r.route!==CLOD_ROUTE&&!isOpenRouterExtraRoute(r.route)||((clodPublicJob(j.id)||publicCampaignReviewId(j.id))&&prepared.mode===null||isCampaignNativePythonJob(j)&&prepared.mode?.kind==='native_python_text'&&prepared.mode.artifact_type==='html'))){
     activeEmployee=r;
     try{answer=await execute(r,prepared.request,budget,prepared.mode);}
     finally{activeEmployee=null;}
@@ -1020,10 +1112,10 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
  }
  async function hostedChat(eligible=routes){
   if(!chatDemand||!eligible.size)return 'idle';
-  let result;try{result=await rpc(PRIVATE+'chat-claim',{proofs:[...eligible.values()].filter(r=>r.provider!==REQUESTY_PROVIDER&&r.provider!==KILO_PROVIDER&&r.provider!==CLOD_PROVIDER&&!isOpenRouterExtraRoute(r.route)).map(r=>r.proof)});}catch{heldUntil=clock()+120000;return 'chat_claim_unconfirmed';}
+  let result;try{result=await rpc(PRIVATE+'chat-claim',{proofs:[...eligible.values()].filter(r=>r.provider!==REQUESTY_PROVIDER&&r.provider!==KILO_PROVIDER&&r.provider!==CLOD_PROVIDER&&r.provider!==ORCA_PROVIDER&&!isOpenRouterExtraRoute(r.route)).map(r=>r.proof)});}catch{heldUntil=clock()+120000;return 'chat_claim_unconfirmed';}
   if(result?.job===null)return 'idle';
   const j=result?.job,r=eligible.get(j?.model);
-  if(!UUID.test(j?.id||'')||!TOKEN.test(j?.lease_token||'')||!r||(r.provider===KILO_PROVIDER||r.provider===REQUESTY_PROVIDER||r.provider===CLOD_PROVIDER||isOpenRouterExtraRoute(r.route))||j.route?.connection_id!==r.connection_id){heldUntil=clock()+120000;return 'chat_claim_unconfirmed';}
+  if(!UUID.test(j?.id||'')||!TOKEN.test(j?.lease_token||'')||!r||(r.provider===KILO_PROVIDER||r.provider===REQUESTY_PROVIDER||r.provider===CLOD_PROVIDER||r.provider===ORCA_PROVIDER||isOpenRouterExtraRoute(r.route))||j.route?.connection_id!==r.connection_id){heldUntil=clock()+120000;return 'chat_claim_unconfirmed';}
   const lease={job_id:j.id,lease_token:j.lease_token},req=validatedRequest(j);
   const vision=j.request?.image_attachment,mode=vision&&req&&!req.error?{kind:'vision',sha256:vision.sha256}:workspaceMode(j,req);
   let proof=null,visionKey=null;

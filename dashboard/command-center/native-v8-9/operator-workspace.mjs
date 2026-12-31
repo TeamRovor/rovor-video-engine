@@ -125,7 +125,7 @@ function ownerTimelineRow(r){
  const technical=ownerTechnicalRecord(r);
  return {...r,label:technical&&r.category==='review'?'Internal quality check pending':ownerResultLabel(r),ownerTechnical:technical};
 }
-const exactHostedProviders=new Set(['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface','bazaarlink','kilo','requesty','clodfree']);
+const exactHostedProviders=new Set(['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface','bazaarlink','kilo','requesty','clodfree','orcafree']);
 
 // model. Its underlying hosted receipt table enforces cost_usd = 0; a provider
 // catalog or mere worker heartbeat cannot qualify.
@@ -760,8 +760,8 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
     if(armed)actions.append(button(doc,'Cancel',()=>{providerPauseArmed=null;providerPauseStatus.hidden=true;paintAdmission(admissionView);},'rw-button'));
     row.append(actions);
    }
-   const inspect=button(doc,['kilo','requesty','clodfree'].includes(r.provider)?'View work':r.provider==='bazaarlink'?'Open Ask AI':'View models',()=>{if(['kilo','requesty','clodfree'].includes(r.provider)){navigate('work');return;}if(r.provider==='bazaarlink'){navigate('ai');return;}directory.open=true;atlas.select(r.id);inspector.scrollIntoView({block:'start'});},'rw-button rw-inspect');
-   inspect.setAttribute('aria-label',(['kilo','requesty','clodfree'].includes(r.provider)?'View work for ':'View models for ')+providerNames[r.provider]);
+   const inspect=button(doc,['kilo','requesty','clodfree','orcafree'].includes(r.provider)?'View work':r.provider==='bazaarlink'?'Open Ask AI':'View models',()=>{if(['kilo','requesty','clodfree','orcafree'].includes(r.provider)){navigate('work');return;}if(r.provider==='bazaarlink'){navigate('ai');return;}directory.open=true;atlas.select(r.id);inspector.scrollIntoView({block:'start'});},'rw-button rw-inspect');
+   inspect.setAttribute('aria-label',(['kilo','requesty','clodfree','orcafree'].includes(r.provider)?'View work for ':'View models for ')+providerNames[r.provider]);
    const actions=row.querySelector('.rw-provider-actions')||make(doc,'div','rw-provider-actions');
    actions.prepend(inspect);row.append(actions);
    row.dataset.providerState=r.state;row.dataset.providerId=r.provider;admissionRows.append(row);
@@ -2598,7 +2598,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    add('Saved images',data.images.items.map(x=>searchResult(x.prompt,x.width+' × '+x.height+' · '+time(x.finished_at),()=>{selectedConcept=x.id;navigate('creative');void showConcept(x);})),data.images.more);
    add('Hosted model records',data.models.items.map(x=>searchResult(x.model,providerLabels[x.provider]+' · '+(x.source==='catalog'?'Saved catalog':'Recorded usage')+' · not eligibility',()=>{
     navigate('network');
-    if(['bazaarlink','kilo','requesty','clodfree'].includes(x.provider)){
+    if(['bazaarlink','kilo','requesty','clodfree','orcafree'].includes(x.provider)){
      // These routes live in the workforce provider panel, not the old
      // nine-provider catalog or the private Ask ROVOR model picker.
      fleetFilter='All';providerSearchIntent=x.provider;paintAdmission(admissionView);void refresh();return;

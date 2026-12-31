@@ -5,7 +5,7 @@ const DAY=86400000, WINDOW=30*DAY, LIMIT=512, MIN_REVIEWED=5;
 const EMPLOYEES=new Set(['Walter','Mike','Jane','Jesse','Gale','Gus','Saul','Hank']);
 const KINDS=new Set(['checklist','plan','code_review','research']);
 const FORMATS=new Set(['text','csv','html','svg']);
-const PROVIDERS=new Set(['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface','bazaarlink','kilo','requesty','clodfree']);
+const PROVIDERS=new Set(['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface','bazaarlink','kilo','requesty','clodfree','orcafree']);
 const identifier=/^[a-z0-9][a-z0-9-]{0,149}$/;
 const model=/^[A-Za-z0-9@][A-Za-z0-9._:/+@-]{0,199}$/;
 const integer=(n,min,max)=>Number.isSafeInteger(n)&&n>=min&&n<=max;

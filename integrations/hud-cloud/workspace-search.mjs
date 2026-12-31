@@ -57,7 +57,7 @@ export async function findWorkspace(db,params,now=Date.now(),owner=false){
    FROM hud_hosted_workforce_usage u JOIN hud_cloud_workforce_jobs j ON j.id=u.job_id
     AND j.output_sha256=u.output_sha256 AND j.actual_model=u.actual_model AND j.finished_at=u.recorded_at
    JOIN hud_hosted_workforce_claims c ON c.job_id=u.job_id AND c.route=u.requested_model AND c.provider=u.provider AND c.actual_model=u.actual_model AND c.authorized_at BETWEEN 1 AND u.recorded_at
-   WHERE u.provider IN ('bazaarlink','kilo','requesty','clodfree') AND j.state='needs_review' AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0
+   WHERE u.provider IN ('bazaarlink','kilo','requesty','clodfree','orcafree') AND j.state='needs_review' AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0
     AND u.requested_model=u.provider||'/'||u.actual_model AND length(j.output_sha256)=64 AND j.output_sha256 NOT GLOB '*[^0-9a-f]*'
     AND u.recorded_at BETWEEN ? AND ? AND (instr(lower(u.actual_model),lower(?))>0 OR instr(lower(u.provider),lower(?))>0)
    GROUP BY u.provider,u.actual_model ORDER BY observed DESC,u.provider,u.actual_model LIMIT 9`).bind(now-30*86400000,now,q,q).all();

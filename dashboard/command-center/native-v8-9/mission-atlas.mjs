@@ -555,7 +555,7 @@ function validGeminiSetup(s,observedAt){
 // Only provider-level metering, never conversation history. Older chat
 // receipts expire and are not reconstructed; presence denotes recorded use.
 export function recordedChatUsage(data,now=Date.now()){
- const day=86400000,validProviders=[...ADMISSION_PROVIDERS,'bazaarlink','kilo','requesty','clodfree'];
+ const day=86400000,validProviders=[...ADMISSION_PROVIDERS,'bazaarlink','kilo','requesty','clodfree','orcafree'];
  if(data?.source!=='private_hosted_chat_recorded_usage'||Object.keys(data).sort().join(',')!=='observed_at,rows,source,window_start'||
    !Number.isSafeInteger(data.observed_at)||data.observed_at>now+5000||now-data.observed_at>120000||
    data.window_start!==(Math.floor(data.observed_at/day)-29)*day||!Array.isArray(data.rows)||data.rows.length>validProviders.length)return null;
@@ -586,7 +586,7 @@ export function hostedAdmissionEvidence(doc,now=Date.now()){
   const outputCount24h=r?.output_count_24h;
   if(Object.hasOwn(r||{},'output_count_24h')&&(!validCount(outputCount24h)||outputCount24h>r.output_count_30d||(outputCount24h>0)!==(r.last_output_at>=doc.observed_at-86400000)))return null;
   const keys=Object.keys(r||{}).filter(k=>k!=='output_count_24h'&&k!=='setup'&&k!=='last_free_check_at'&&k!=='dispatch_count_24h'&&k!=='workforce_only').sort().join(','),receiptTokens=Object.hasOwn(r||{},'tokens_input_30d')||Object.hasOwn(r||{},'tokens_output_30d');
-  if(![...ADMISSION_PROVIDERS,'bazaarlink','kilo','requesty','clodfree'].includes(r?.provider)||(['kilo','requesty','clodfree'].includes(r.provider)?r.workforce_only!==true:Object.hasOwn(r,'workforce_only'))||keys!==(receiptTokens?'cooldown_retry_at,held_routes,last_output_at,output_count_30d,owner_paused_at,provider,selectable_routes,state,tokens_input_30d,tokens_output_30d,verified_policy_routes':'cooldown_retry_at,held_routes,last_output_at,output_count_30d,owner_paused_at,provider,selectable_routes,state,verified_policy_routes')||seen.has(r.provider)||!validCount(n)||n>100||!validCount(h)||h>n||
+  if(![...ADMISSION_PROVIDERS,'bazaarlink','kilo','requesty','clodfree','orcafree'].includes(r?.provider)||(['kilo','requesty','clodfree','orcafree'].includes(r.provider)?r.workforce_only!==true:Object.hasOwn(r,'workforce_only'))||keys!==(receiptTokens?'cooldown_retry_at,held_routes,last_output_at,output_count_30d,owner_paused_at,provider,selectable_routes,state,tokens_input_30d,tokens_output_30d,verified_policy_routes':'cooldown_retry_at,held_routes,last_output_at,output_count_30d,owner_paused_at,provider,selectable_routes,state,verified_policy_routes')||seen.has(r.provider)||!validCount(n)||n>100||!validCount(h)||h>n||
    (at===null?q!==null:!validCount(q)||q>n-h||(pausedAt!==null&&q!==0))||
    (pausedAt!==null&&(!Number.isSafeInteger(pausedAt)||pausedAt<1||pausedAt>doc.observed_at))||
    (h===0?retry!==null:!Number.isSafeInteger(retry)||retry<=doc.observed_at||retry<=now)||
@@ -620,11 +620,11 @@ export function providerCards(usage,admission,at,{historical=false}={}){
  const valid=!historical&&admission&&at-admission.observedAt<=120000&&
   (admission.catalogAt===null||at-admission.catalogAt<=45000)&&
   !admission.rows.some(r=>r.retry!==null&&r.retry<=at);
- const rows=Object.keys(providerLabels).filter(provider=>!['bazaarlink','kilo','requesty','clodfree'].includes(provider)||(valid||historical&&admission)&&admission.rows.some(r=>r.provider===provider)).map(provider=>{
+ const rows=Object.keys(providerLabels).filter(provider=>!['bazaarlink','kilo','requesty','clodfree','orcafree'].includes(provider)||(valid||historical&&admission)&&admission.rows.some(r=>r.provider===provider)).map(provider=>{
   const id=provider==='cloudflare-ai'?'cloudflare':provider;
   const saved=inventory?.map.get(id);
   const route=(valid||historical&&admission)&&admission.rows.find(r=>r.provider===provider);
-  const connection=['kilo','requesty','clodfree'].includes(provider)?'Public workforce tasks only · no private chat':provider==='bazaarlink'?(route?.policy>0?'Verified native candidate connection':'Candidate · current native connection unverified'):!saved?'Inventory unavailable':!saved.connectionCount?'Not connected':
+  const connection=['kilo','requesty','clodfree','orcafree'].includes(provider)?'Public workforce tasks only · no private chat':provider==='bazaarlink'?(route?.policy>0?'Verified native candidate connection':'Candidate · current native connection unverified'):!saved?'Inventory unavailable':!saved.connectionCount?'Not connected':
    saved.enabledCount===null?'Connected · enabled state unknown':saved.enabledCount===0?'Disabled':
    saved.enabledCount===1&&saved.connectionCount===1?'Enabled':saved.enabledCount+' of '+saved.connectionCount+' enabled';
   return {provider,connection,id,limits:limits.filter(q=>q.provider===id),
@@ -636,7 +636,7 @@ export function providerCards(usage,admission,at,{historical=false}={}){
   outputs:valid||historical&&admission?rows.reduce((sum,r)=>sum+(r.outputCount??0),0):null,
   measured:new Set(limits.map(q=>q.provider)).size||null,valid:!!valid};
 }
-export const providerLabels=Object.freeze({'gemini':'Gemini','groq':'Groq','openrouter':'OpenRouter','cloudflare-ai':'Cloudflare AI','nvidia':'NVIDIA','mistral':'Mistral','cohere':'Cohere','sambanova':'SambaNova','huggingface':'Hugging Face','bazaarlink':'BazaarLink','kilo':'Kilo Gateway','requesty':'Requesty','clodfree':'CLōD'});
+export const providerLabels=Object.freeze({'gemini':'Gemini','groq':'Groq','openrouter':'OpenRouter','cloudflare-ai':'Cloudflare AI','nvidia':'NVIDIA','mistral':'Mistral','cohere':'Cohere','sambanova':'SambaNova','huggingface':'Hugging Face','bazaarlink':'BazaarLink','kilo':'Kilo Gateway','requesty':'Requesty','clodfree':'CLōD','orcafree':'OrcaRouter'});
 
 
 export function hostedRouteEvidence(doc,now=Date.now()){

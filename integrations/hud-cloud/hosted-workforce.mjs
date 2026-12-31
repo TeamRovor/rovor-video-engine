@@ -1,3 +1,4 @@
+import {ORCA_PROVIDER,ORCA_ROUTES,orcaRoute,orcaPublicJob,orcaPinnedSourceJobSql,exactOrcaPolicy,orcaReadinessProof,recordOrcaReadiness,orcaReady,validOrcaResult,orcaReceiptUnusedSql,orcaReceiptUnusedArgs} from './hosted-orca-free.mjs';
 import {STRUCTURED_CAMPAIGN_REPAIR_ID} from './service-campaign-opportunities.mjs';
 import {CLOD_PROVIDER,CLOD_ROUTE,clodPublicJob,exactClodPolicy,recordClodReadiness} from './hosted-clod-free.mjs';
 import {publicCampaignReviewId,publicCampaignReviewScopeSql,supervisorAdmissionSql,supervisorDispatchSql,supervisorIndependentSql,supervisorReviewJobSql,supervisorReviewProofSql,supervisorRequiresCorrectionSql} from './supervisor-policy.mjs';
@@ -33,7 +34,7 @@ const DAY=86400000, MAX_DAILY=HOSTED_BACKGROUND_DAILY, PRIORITY_DAILY=HOSTED_PRI
 // Permanent hard-free account policy, not a quota API. A catalog or 429
 // alone cannot attest a free account or production terms.
 const ORIGINAL_PROVIDERS=['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface'];
-const PROVIDERS=new Set([...ORIGINAL_PROVIDERS,BAZAAR_PROVIDER,KILO_PROVIDER,REQUESTY_PROVIDER,CLOD_PROVIDER]);
+const PROVIDERS=new Set([...ORIGINAL_PROVIDERS,BAZAAR_PROVIDER,KILO_PROVIDER,REQUESTY_PROVIDER,CLOD_PROVIDER,ORCA_PROVIDER]);
 const COOLDOWN_MS=120000;
 async function pausedProviders(db){
  const rows=(await db.prepare('SELECT provider,paused_at FROM hud_hosted_provider_pause_state UNION ALL SELECT provider,paused_at FROM hud_hosted_kilo_pause UNION ALL SELECT provider,paused_at FROM hud_hosted_requesty_pause').all()).results||[];
@@ -67,7 +68,7 @@ export async function changeHostedProviderPause(env,body,now=Date.now()){
  try{
   const db=env.DB;if(!await bootstrapMode(db))return value(404,{error:'hosted_admission_unavailable'});
   if(body.provider===BAZAAR_PROVIDER&&!bazaarConfigured(env)&&!(await db.prepare('SELECT provider FROM hud_hosted_bazaarlink_pause WHERE provider=?').bind(BAZAAR_PROVIDER).first()))return value(404,{error:'hosted_admission_unavailable'});
-  const pauseTable=body.provider===KILO_PROVIDER?'hud_hosted_kilo_pause':body.provider===REQUESTY_PROVIDER?'hud_hosted_requesty_pause':body.provider===BAZAAR_PROVIDER?'hud_hosted_bazaarlink_pause':body.provider===CLOD_PROVIDER?'hud_hosted_clod_pause':'hud_hosted_provider_pauses';
+  const pauseTable=body.provider===KILO_PROVIDER?'hud_hosted_kilo_pause':body.provider===REQUESTY_PROVIDER?'hud_hosted_requesty_pause':body.provider===BAZAAR_PROVIDER?'hud_hosted_bazaarlink_pause':body.provider===CLOD_PROVIDER?'hud_hosted_clod_pause':body.provider===ORCA_PROVIDER?'hud_hosted_orca_pause':'hud_hosted_provider_pauses';
   if(body.provider===KILO_PROVIDER&&!kiloConfigured(env)&&!(await db.prepare('SELECT provider FROM hud_hosted_kilo_pause WHERE provider=?').bind(KILO_PROVIDER).first()))return value(404,{error:'hosted_admission_unavailable'});
   if(body.provider===REQUESTY_PROVIDER&&!requestyConfigured(env)&&!(await db.prepare('SELECT provider FROM hud_hosted_requesty_pause WHERE provider=?').bind(REQUESTY_PROVIDER).first()))return value(404,{error:'hosted_admission_unavailable'});
   let r;
@@ -104,9 +105,9 @@ export function routePolicies(env){
   if(!r||!MODEL.test(r.route||'')||typeof r.provider!=='string'||!r.route.startsWith(r.provider+'/')||
     /(?:^|\/)auto(?:\/|$)/i.test(r.route)||!/^[A-Za-z0-9@][A-Za-z0-9._:/+@-]{0,199}$/.test(r.actual_model||'')||!CONNECTION.test(r.connection_id||'')||!TOKEN.test(r.connection_key_marker_sha256||'')||
     !PROVIDERS.has(r.provider)||[BAZAAR_PROVIDER,KILO_PROVIDER,REQUESTY_PROVIDER].includes(r.provider)||r.route!==r.provider+'/'+r.actual_model||(r.provider==='openrouter'&&!r.route.endsWith(':free'))||
-    r.hard_zero_cost!==true||r.production_terms_verified!==true||r.restricted_connection!==true||r.no_fallback!==true||seen.has(r.route)||r.provider===CLOD_PROVIDER&&!exactClodPolicy(r))return [];
+    r.hard_zero_cost!==true||r.production_terms_verified!==true||r.restricted_connection!==true||r.no_fallback!==true||seen.has(r.route)||r.provider===CLOD_PROVIDER&&!exactClodPolicy(r)||r.provider===ORCA_PROVIDER&&!exactOrcaPolicy(r))return [];
   seen.add(r.route);out.push({route:r.route,provider:r.provider,actual_model:r.actual_model,
-   connection_id:r.connection_id,connection_key_marker_sha256:r.connection_key_marker_sha256,...(r.provider===CLOD_PROVIDER?{native_provider:r.native_provider,workforce_only:true,provider_key_zero_budget:true}:{})});
+   connection_id:r.connection_id,connection_key_marker_sha256:r.connection_key_marker_sha256,...(r.provider===CLOD_PROVIDER?{native_provider:r.native_provider,workforce_only:true,provider_key_zero_budget:true}:r.provider===ORCA_PROVIDER?{native_provider:r.native_provider,workforce_only:true,provider_key_exact_free_models:true}:{})});
  }
  return out;
 }
@@ -119,6 +120,7 @@ function proofRoute(p,proof,now){
   (!CF_EXTRA_ROUTES.includes(p.route)||(TOKEN.test(p.account_sha256||'')&&proof.evidence===CF_EVIDENCE&&proof.account_sha256===p.account_sha256&&proof.observed_at===p.verified_at))&&
   (p.route!==BAZAAR_ROUTE||(p.evidence===BAZAAR_EVIDENCE&&proof.evidence===BAZAAR_EVIDENCE&&proof.observed_at===p.verified_at))&&
   (p.route!==KILO_ROUTE||(p.evidence===KILO_EVIDENCE&&proof.evidence===KILO_EVIDENCE&&proof.observed_at===p.verified_at))&&
+  (p.provider!==ORCA_PROVIDER||orcaReadinessProof(p,proof,now))&&
   (p.route!==REQUESTY_ROUTE||(p.evidence===REQUESTY_EVIDENCE&&proof.observed_at===p.verified_at&&requestyProofMatches(p,proof,now)));
 }
 export function verifiedRoutes(env,proofs,now,rules=routePolicies(env)){
@@ -165,6 +167,7 @@ const WORK_AFFINITY=Object.freeze({
  [KILO_ROUTE]:{code:0,review:0,research:3,creative:3,plan:3},
  [REQUESTY_ROUTE]:{code:0,review:0,research:3,creative:3,plan:3},
  [CLOD_ROUTE]:{code:2,review:3,research:3,creative:3,plan:3},
+ ...Object.fromEntries(ORCA_ROUTES.map(r=>[r,{code:2,review:3,research:0,creative:0,plan:0}])),
  'gemini/gemma-4-26b-a4b-it':{code:0,review:0,research:2,creative:3,plan:3},
  'gemini/gemma-4-31b-it':{code:0,review:0,research:2,creative:3,plan:3},
  'gemini/gemini-3.1-flash-lite':{code:1,review:2,research:3,creative:3,plan:3},
@@ -775,7 +778,9 @@ async function availableRoutes(db,env,proofs,now,jobId=null){
  // authorization still rechecks control, holds and exact proof atomically.
  const [paused,policies,held]=await Promise.all([pausedProviders(db),effectivePolicies(env,now),db.prepare(`SELECT connection_id,route,job_id,provider FROM hud_hosted_workforce_rejections WHERE cooldown_until>? OR job_id=? UNION ALL SELECT connection_id,route,'' AS job_id,provider FROM hud_hosted_chat_holds WHERE cooldown_until>?`).bind(now,jobId||'',now).all()]);
  const publicReview=publicCampaignReviewId(jobId)&&!!await db.prepare('SELECT 1 WHERE '+publicCampaignReviewScopeSql('?')).bind(jobId).first();
- const eligible=verifiedRoutes(env,proofs,now,policies).filter(p=>!paused.has(p.provider)&&(p.route!==OPENROUTER_GLM_ROUTE||jobId===null||publicReview)&&(p.provider!==KILO_PROVIDER||jobId===null||kiloPublicJob(jobId))&&(p.provider!==REQUESTY_PROVIDER||jobId===null||requestyPublicJob(jobId))&&(p.provider!==CLOD_PROVIDER&&!isOpenRouterExtraRoute(p.route)||jobId===null||clodPublicJob(jobId)||isPublicCampaignNativeJobId(jobId)||publicReview)),rows=held.results||[];
+ const current=verifiedRoutes(env,proofs,now,policies);
+ const orcaEligible=jobId===null||current.some(p=>p.provider===ORCA_PROVIDER)&&orcaPublicJob(jobId)&&!!await db.prepare('SELECT 1 FROM hud_cloud_workforce_jobs j WHERE j.id=? AND '+orcaPinnedSourceJobSql('j.id')).bind(jobId).first();
+ const eligible=current.filter(p=>!paused.has(p.provider)&&(p.route!==OPENROUTER_GLM_ROUTE||jobId===null||publicReview)&&(p.provider!==KILO_PROVIDER||jobId===null||kiloPublicJob(jobId))&&(p.provider!==REQUESTY_PROVIDER||jobId===null||requestyPublicJob(jobId))&&(p.provider!==ORCA_PROVIDER||orcaEligible)&&(p.provider!==CLOD_PROVIDER&&!isOpenRouterExtraRoute(p.route)||jobId===null||clodPublicJob(jobId)||isPublicCampaignNativeJobId(jobId)||publicReview)),rows=held.results||[];
  return eligible.filter(p=>!rows.some(r=>r.connection_id===p.connection_id||r.route===p.route||(r.job_id===jobId&&r.provider===p.provider)));
 }
 // Native source admission is a transport capability, not merely worker contact.
@@ -788,11 +793,12 @@ export async function hostedSourceModes(env,now){
   const [catalog,policies,paused,held]=await Promise.all([hostedChatCatalog(db,now),effectivePolicies(env,now),pausedProviders(db),db.prepare(`SELECT connection_id,route FROM hud_hosted_workforce_rejections WHERE cooldown_until>? UNION ALL SELECT connection_id,route FROM hud_hosted_chat_holds WHERE cooldown_until>?`).bind(now,now).all()]);
   const catalogFresh=catalog.online&&n(catalog.last_seen_at)&&catalog.last_seen_at<=now&&now-catalog.last_seen_at<=45000;
   const clodLive=await db.prepare('SELECT connection_id,marker,observed_at FROM hud_hosted_clod_readiness WHERE id=1').first();
+  const orcaLive=(await db.prepare('SELECT route,connection_id,marker,observed_at FROM hud_hosted_orca_readiness').all()).results||[];
   const unheld=p=>!paused.has(p.provider)&&!(held.results||[]).some(r=>r.connection_id===p.connection_id||r.route===p.route);
   const extraReady=await openRouterExtraReadiness(db,now);
-  const publicReady=policies.some(p=>unheld(p)&&(openRouterReady(extraReady,p)||p.route===CLOD_ROUTE&&p.connection_id===clodLive?.connection_id&&p.connection_key_marker_sha256===clodLive?.marker&&n(clodLive?.observed_at)&&clodLive.observed_at<=now&&now-clodLive.observed_at<=90000));
+  const publicReady=policies.some(p=>unheld(p)&&(openRouterReady(extraReady,p)||orcaReady(orcaLive,p,now)||p.route===CLOD_ROUTE&&p.connection_id===clodLive?.connection_id&&p.connection_key_marker_sha256===clodLive?.marker&&n(clodLive?.observed_at)&&clodLive.observed_at<=now&&now-clodLive.observed_at<=90000));
   if(!catalogFresh)return {native:false,ordinary:publicReady,alternative:publicReady};
-  const routes=policies.filter(p=>p.provider!==REQUESTY_PROVIDER&&p.provider!==CLOD_PROVIDER&&!isOpenRouterExtraRoute(p.route)&&catalog.models.includes(p.route)&&!paused.has(p.provider)&&!(held.results||[]).some(r=>r.connection_id===p.connection_id||r.route===p.route));
+  const routes=policies.filter(p=>p.provider!==REQUESTY_PROVIDER&&p.provider!==CLOD_PROVIDER&&p.provider!==ORCA_PROVIDER&&!isOpenRouterExtraRoute(p.route)&&catalog.models.includes(p.route)&&!paused.has(p.provider)&&!(held.results||[]).some(r=>r.connection_id===p.connection_id||r.route===p.route));
   return {native:routes.some(p=>p.route==='groq/openai/gpt-oss-20b'),ordinary:publicReady||routes.length>0,alternative:publicReady||routes.some(p=>p.route!=='groq/openai/gpt-oss-20b')};
  }catch{return {native:false,ordinary:false,alternative:false};}
 }
@@ -804,12 +810,12 @@ export async function hasSourceReviewAlternate(env,now,authorProvider,failedProv
   const db=env.DB;if(!PROVIDERS.has(authorProvider)||!PROVIDERS.has(failedProvider)||authorProvider===failedProvider||!await bootstrapMode(db)||!await gate(db))return false;
   const [catalog,policies,paused,held]=await Promise.all([hostedChatCatalog(db,now),effectivePolicies(env,now),pausedProviders(db),db.prepare(`SELECT connection_id,route FROM hud_hosted_workforce_rejections WHERE cooldown_until>? UNION ALL SELECT connection_id,route FROM hud_hosted_chat_holds WHERE cooldown_until>?`).bind(now,now).all()]);
   if(!catalog.online||!n(catalog.last_seen_at)||catalog.last_seen_at>now||now-catalog.last_seen_at>45000)return false;
-  return policies.some(p=>p.provider!==authorProvider&&p.provider!==failedProvider&&p.provider!==KILO_PROVIDER&&p.provider!==REQUESTY_PROVIDER&&p.provider!==CLOD_PROVIDER&&p.route!==OPENROUTER_GLM_ROUTE&&!isOpenRouterExtraRoute(p.route)&&catalog.models.includes(p.route)&&!paused.has(p.provider)&&!(held.results||[]).some(r=>r.connection_id===p.connection_id||r.route===p.route));
+  return policies.some(p=>p.provider!==authorProvider&&p.provider!==failedProvider&&p.provider!==KILO_PROVIDER&&p.provider!==REQUESTY_PROVIDER&&p.provider!==CLOD_PROVIDER&&p.provider!==ORCA_PROVIDER&&p.route!==OPENROUTER_GLM_ROUTE&&!isOpenRouterExtraRoute(p.route)&&catalog.models.includes(p.route)&&!paused.has(p.provider)&&!(held.results||[]).some(r=>r.connection_id===p.connection_id||r.route===p.route));
  }catch{return false;}
 }
 export async function verifiedHostedChatRoutes(env,proofs,now){
  if(!await bootstrapMode(env.DB)||!await gate(env.DB))return [];
- const routes=await availableRoutes(env.DB,env,proofs,now);await recordClodReadiness(env.DB,routes,now);await recordOpenRouterExtraReadiness(env.DB,routes,now);return routes.filter(p=>p.provider!==KILO_PROVIDER&&p.provider!==REQUESTY_PROVIDER&&p.provider!==CLOD_PROVIDER&&!isOpenRouterExtraRoute(p.route));
+ const routes=await availableRoutes(env.DB,env,proofs,now);await recordClodReadiness(env.DB,routes,now);await recordOrcaReadiness(env.DB,routes,now,proofs);await recordOpenRouterExtraReadiness(env.DB,routes,now);return routes.filter(p=>p.provider!==KILO_PROVIDER&&p.provider!==REQUESTY_PROVIDER&&p.provider!==CLOD_PROVIDER&&p.provider!==ORCA_PROVIDER&&!isOpenRouterExtraRoute(p.route));
 }
 // This hint is a read-only optimization, never proof of admission. Check the
 // canonical queue and the exact scoped retry/discovery selectors on each poll.
@@ -867,7 +873,7 @@ export async function policyResponse(env,now=Date.now()){
  // authorization still independently gate the actual claim.
  let interactiveFirst=false,chatWaiting=null,chatVisible=false,chatWaitingModel=null;
  if(chat){
-  const ready=routes.filter(r=>r.provider!==KILO_PROVIDER&&r.provider!==REQUESTY_PROVIDER&&r.provider!==CLOD_PROVIDER&&!isOpenRouterExtraRoute(r.route)&&!paused.has(r.provider)&&!blocked.some(b=>b.connection_id===r.connection_id)).map(r=>r.route);
+  const ready=routes.filter(r=>r.provider!==KILO_PROVIDER&&r.provider!==REQUESTY_PROVIDER&&r.provider!==CLOD_PROVIDER&&r.provider!==ORCA_PROVIDER&&!isOpenRouterExtraRoute(r.route)&&!paused.has(r.provider)&&!blocked.some(b=>b.connection_id===r.connection_id)).map(r=>r.route);
   try{
    const hint=await env.DB.prepare(`SELECT
     (SELECT j.model FROM hud_hosted_chat_jobs j WHERE j.state='queued' AND j.created_at BETWEEN ? AND ? AND j.model IN(SELECT value FROM json_each(?)) ORDER BY j.created_at,j.id LIMIT 1) AS waiting_model,
@@ -938,8 +944,9 @@ export async function hostedRouteAdmissionSummary(env,now=Date.now(),ownerModelU
    openrouter:previous(orHistory),'cloudflare-ai':previous(cfHistory)
   };
   const clodLive=await env.DB.prepare('SELECT connection_id,marker,observed_at FROM hud_hosted_clod_readiness WHERE id=1').first();
+  const orcaLive=(await env.DB.prepare('SELECT route,connection_id,marker,observed_at FROM hud_hosted_orca_readiness').all()).results||[];
   const extraReady=await openRouterExtraReadiness(env.DB,now);
-  const providerList=[...ORIGINAL_PROVIDERS,...(bazaarConfigured(env)||paused.has(BAZAAR_PROVIDER)||completed.some(r=>r.provider===BAZAAR_PROVIDER)?[BAZAAR_PROVIDER]:[]),...(kiloConfigured(env)||paused.has(KILO_PROVIDER)||completed.some(r=>r.provider===KILO_PROVIDER)?[KILO_PROVIDER]:[]),...(requestyConfigured(env)||paused.has(REQUESTY_PROVIDER)||completed.some(r=>r.provider===REQUESTY_PROVIDER)?[REQUESTY_PROVIDER]:[]),...(routes.some(r=>r.provider===CLOD_PROVIDER)||paused.has(CLOD_PROVIDER)||completed.some(r=>r.provider===CLOD_PROVIDER)?[CLOD_PROVIDER]:[])];
+  const providerList=[...ORIGINAL_PROVIDERS,...(bazaarConfigured(env)||paused.has(BAZAAR_PROVIDER)||completed.some(r=>r.provider===BAZAAR_PROVIDER)?[BAZAAR_PROVIDER]:[]),...(kiloConfigured(env)||paused.has(KILO_PROVIDER)||completed.some(r=>r.provider===KILO_PROVIDER)?[KILO_PROVIDER]:[]),...(requestyConfigured(env)||paused.has(REQUESTY_PROVIDER)||completed.some(r=>r.provider===REQUESTY_PROVIDER)?[REQUESTY_PROVIDER]:[]),...(routes.some(r=>r.provider===CLOD_PROVIDER)||paused.has(CLOD_PROVIDER)||completed.some(r=>r.provider===CLOD_PROVIDER)?[CLOD_PROVIDER]:[]),...(routes.some(r=>r.provider===ORCA_PROVIDER)||paused.has(ORCA_PROVIDER)||completed.some(r=>r.provider===ORCA_PROVIDER)?[ORCA_PROVIDER]:[])];
   const providers=providerList.map(provider=>{
    const history=completed.filter(x=>x.provider===provider).reduce((a,r)=>({
     outputs:(a?.outputs??0)+r.outputs,outputs_24h:(a?.outputs_24h??0)+r.outputs_24h,last_output_at:Math.max(a?.last_output_at??0,r.last_output_at),
@@ -949,12 +956,12 @@ export async function hostedRouteAdmissionSummary(env,now=Date.now(),ownerModelU
    const matched=policies.map(p=>({route:p.route,until:rows.filter(r=>r.connection_id===p.connection_id||r.route===p.route)
     .reduce((latest,r)=>n(r.cooldown_until)?Math.max(latest,r.cooldown_until):latest,0)}));
    const held=matched.filter(p=>p.until>now),available=matched.filter(p=>p.until<=now);
-   const pausedAt=paused.get(provider)??null,selectable=catalogAt===null?null:pausedAt!==null?0:available.filter(p=>routes.some(r=>r.route===p.route&&openRouterReady(extraReady,r))||advertised.has(p.route)||provider===KILO_PROVIDER&&p.route===KILO_ROUTE||provider===REQUESTY_PROVIDER&&p.route===REQUESTY_ROUTE||provider===CLOD_PROVIDER&&p.route===CLOD_ROUTE&&routes.some(r=>r.route===CLOD_ROUTE&&r.connection_id===clodLive?.connection_id&&r.connection_key_marker_sha256===clodLive?.marker&&n(clodLive?.observed_at)&&clodLive.observed_at<=now&&now-clodLive.observed_at<=90000)).length;
+   const pausedAt=paused.get(provider)??null,selectable=catalogAt===null?null:pausedAt!==null?0:available.filter(p=>routes.some(r=>r.route===p.route&&openRouterReady(extraReady,r))||orcaReady(orcaLive,p,now)||advertised.has(p.route)||provider===KILO_PROVIDER&&p.route===KILO_ROUTE||provider===REQUESTY_PROVIDER&&p.route===REQUESTY_ROUTE||provider===CLOD_PROVIDER&&p.route===CLOD_ROUTE&&routes.some(r=>r.route===CLOD_ROUTE&&r.connection_id===clodLive?.connection_id&&r.connection_key_marker_sha256===clodLive?.marker&&n(clodLive?.observed_at)&&clodLive.observed_at<=now&&now-clodLive.observed_at<=90000)).length;
    const retry=held.length?Math.min(...held.map(p=>p.until)):null;
    const state=!open?'stopped':pausedAt!==null?'owner_paused':!policies.length?'no_current_free_policy':available.length===0?'cooldown':
     selectable>0?'selectable':catalogAt===null?'awaiting_live_check':'not_advertised';
    const usage=history&&n(history.input_tokens)&&history.input_tokens>0&&history.input_tokens<=1e9&&n(history.output_tokens)&&history.output_tokens>0&&history.output_tokens<=1e9;
-   return {provider,...([KILO_PROVIDER,REQUESTY_PROVIDER,CLOD_PROVIDER].includes(provider)?{workforce_only:true}:{}),verified_policy_routes:policies.length,held_routes:held.length,selectable_routes:selectable,
+   return {provider,...([KILO_PROVIDER,REQUESTY_PROVIDER,CLOD_PROVIDER,ORCA_PROVIDER].includes(provider)?{workforce_only:true}:{}),verified_policy_routes:policies.length,held_routes:held.length,selectable_routes:selectable,
     cooldown_retry_at:retry,state,owner_paused_at:pausedAt,...(dispatches?{dispatch_count_24h:dispatches.get(provider)??0}:{}),...(historicalChecks[provider]!=null?{last_free_check_at:historicalChecks[provider]}:{}),...(provider==='gemini'?{setup:geminiSetup}:{}),output_count_30d:history?.outputs??0,output_count_24h:history?.outputs_24h??0,last_output_at:history?.last_output_at??null,tokens_input_30d:usage?history.input_tokens:null,tokens_output_30d:usage?history.output_tokens:null};
   });
   const modelDispatches=ownerModelUsage&&exactDispatches?Array.from(exactDispatches.entries()).filter(([key])=>key.includes('/')&&providerList.includes(key.slice(0,key.indexOf('/')))).map(([route,attempts])=>({provider:route.slice(0,route.indexOf('/')),model:route.slice(route.indexOf('/')+1),attempts})):null;
@@ -1005,7 +1012,7 @@ export async function claimHosted(env,body,now=Date.now(),send=fetch){
   const plan=await db.prepare('SELECT active,source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1').first();
   if(plan?.active===1&&plan.expires_at<=now){await control(db,false,null,now);return value(200,{job:null,state:'standing_approval_expired'});}
   phase='route_proof';
-  const eligible=await availableRoutes(db,env,body?.proofs,now);await recordClodReadiness(db,eligible,now);
+  const eligible=await availableRoutes(db,env,body?.proofs,now);await recordClodReadiness(db,eligible,now);await recordOrcaReadiness(db,eligible,now,body?.proofs);
   if(!eligible.length)return value(200,{job:null,state:'no_verified_free_route'});
   phase='review_cleanup';
   await db.prepare(`UPDATE hud_cloud_workforce_jobs AS w SET state='failed',finished_at=?,error_code='owner_review_recorded'
@@ -1254,7 +1261,7 @@ export async function finishHosted(env,body,now=Date.now()){
   if(body.provider!==c.provider||body.actual_model!==c.actual_model||body.requested_model!==c.route||
     !n(body.tokens_input)||body.tokens_input<1||!n(body.tokens_output)||body.tokens_output<1||
     body.cost_usd!==0||typeof body.request_id!=='string'||! /^[a-zA-Z0-9._:-]{1,160}$/.test(body.request_id)||
-    typeof body.output!=='string'||!body.output.trim()||body.output.length>12000||!validBazaarResult(body,c.authorized_at,now)||!validKiloResult(body,c.job_id,c.authorized_at,now)||!validRequestyResult(body,c.job_id,c.connection_id,c.authorized_at,now))return value(400,{error:'invalid_exact_receipt'});
+    typeof body.output!=='string'||!body.output.trim()||body.output.length>12000||!validBazaarResult(body,c.authorized_at,now)||!validKiloResult(body,c.job_id,c.authorized_at,now)||!validRequestyResult(body,c.job_id,c.connection_id,c.authorized_at,now)||!validOrcaResult(body,c.job_id,c.connection_id,c.authorized_at,now))return value(400,{error:'invalid_exact_receipt'});
   const digest=await hash(body.output);
   if(c.job_id===NATIVE_TOOL_JOB_ID&&(c.route!=='groq/openai/gpt-oss-20b'||!parseNativeToolCall(body.output)))return value(400,{error:'invalid_exact_receipt'});
   if(DIRECT_NATIVE_JOB.test(c.job_id)){const stage=await db.prepare('SELECT j.prompt FROM hud_cloud_workforce_jobs j JOIN hud_native_direct_source_stages n ON n.stage_job_id=j.id WHERE j.id=?').bind(c.job_id).first();const pin=parseNativeDirectInitial(stage?.prompt);if(c.route!=='groq/openai/gpt-oss-20b'||!pin||!parseNativeDirectReceipt(body.output,pin.path))return value(400,{error:'invalid_exact_receipt'});}
@@ -1269,8 +1276,9 @@ export async function finishHosted(env,body,now=Date.now()){
      WHERE job_id=? AND lease_digest=? AND authorized_at=? AND expires_at>?)
     ${bazaarReceiptUnusedSql}
     ${kiloReceiptUnusedSql}
-    ${requestyReceiptUnusedSql}`)
-    .bind(now,c.actual_model,body.output,digest,error,c.job_id,c.job_id,c.lease_digest,c.authorized_at,now,...bazaarReceiptUnusedArgs(body),...kiloReceiptUnusedArgs(body),...requestyReceiptUnusedArgs(body));
+    ${requestyReceiptUnusedSql}
+    ${orcaReceiptUnusedSql}`)
+    .bind(now,c.actual_model,body.output,digest,error,c.job_id,c.job_id,c.lease_digest,c.authorized_at,now,...bazaarReceiptUnusedArgs(body),...kiloReceiptUnusedArgs(body),...requestyReceiptUnusedArgs(body),...orcaReceiptUnusedArgs(body));
   const b=db.prepare(`INSERT INTO hud_hosted_workforce_usage(job_id,output_sha256,provider,requested_model,actual_model,tokens_input,tokens_output,recorded_at,request_id,cost_usd)
    SELECT id,output_sha256,?,?,?,?,?,?,?,0 FROM hud_cloud_workforce_jobs WHERE id=? AND state='needs_review' AND output_sha256=? AND finished_at=? AND changes()=1`)
    .bind(c.provider,c.route,c.actual_model,body.tokens_input,body.tokens_output,now,body.request_id,c.job_id,digest,now);
@@ -1373,7 +1381,8 @@ export async function retryScopedRejection(db,now,approvedAt,eligible,release=nu
   .bind(now,id,id,prior.route,now,now).all()).results||[];
  const nativeDirect=NATIVE_PYTHON_JOB.test(id)||NATIVE_TERMINAL_JOB.test(id)||DIRECT_NATIVE_JOB.test(id)||id.startsWith('gc-patch-src-')&&prior.prompt.includes('\"native_direct_source_v2\":true');
  const publicReview=publicCampaignReviewId(id)&&!!await db.prepare('SELECT 1 WHERE '+publicCampaignReviewScopeSql('?')).bind(id).first();
- const ready=eligible.find(p=>(p.route!==OPENROUTER_GLM_ROUTE||publicReview)&&(!prior.parent_provider||p.provider!==prior.parent_provider)&&(p.provider!==KILO_PROVIDER||kiloPublicJob(id))&&(p.provider!==REQUESTY_PROVIDER||requestyPublicJob(id))&&(p.provider!==CLOD_PROVIDER&&!isOpenRouterExtraRoute(p.route)||clodPublicJob(id)||isPublicCampaignNativeJobId(id)||publicReview)&&(!nativeDirect||p.route==='groq/openai/gpt-oss-20b'||isStaticNativePythonJob({id,prompt:prior.prompt})&&nativePythonRouteAllowed({id,prompt:prior.prompt},p))&&!rows.some(r=>r.connection_id===p.connection_id||r.route===p.route||(r.job_id===id&&r.provider===p.provider)));
+ const orcaEligible=eligible.some(p=>p.provider===ORCA_PROVIDER)&&orcaPublicJob(id)&&!!await db.prepare('SELECT 1 FROM hud_cloud_workforce_jobs j WHERE j.id=? AND '+orcaPinnedSourceJobSql('j.id')).bind(id).first();
+ const ready=eligible.find(p=>(p.route!==OPENROUTER_GLM_ROUTE||publicReview)&&(!prior.parent_provider||p.provider!==prior.parent_provider)&&(p.provider!==KILO_PROVIDER||kiloPublicJob(id))&&(p.provider!==REQUESTY_PROVIDER||requestyPublicJob(id))&&(p.provider!==ORCA_PROVIDER||orcaEligible)&&(p.provider!==CLOD_PROVIDER&&!isOpenRouterExtraRoute(p.route)||clodPublicJob(id)||isPublicCampaignNativeJobId(id)||publicReview)&&(!nativeDirect||p.route==='groq/openai/gpt-oss-20b'||isStaticNativePythonJob({id,prompt:prior.prompt})&&nativePythonRouteAllowed({id,prompt:prior.prompt},p))&&!rows.some(r=>r.connection_id===p.connection_id||r.route===p.route||(r.job_id===id&&r.provider===p.provider)));
  if(!ready)return;
  const batchId=token(),predicates=scopedRetryPredicates(now,release);
  const gates=predicates.map((condition,index)=>db.prepare(`INSERT INTO hud_hosted_workforce_batch_checks(batch_id,gate_no)
