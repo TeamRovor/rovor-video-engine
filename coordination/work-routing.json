@@ -1879,6 +1879,22 @@
         "github-write",
         "local-exec"
       ]
+    },
+    "ask-rovor-readable-conversation-documents-20261230": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "local-exec"
+      ]
+    },
+    "rovor-website-specialist-edit-coverage-20261230": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "local-exec"
+      ]
     }
   }
 }

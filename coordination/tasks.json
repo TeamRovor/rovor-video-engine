@@ -9891,10 +9891,19 @@
         "tests/test_hud_native_code_tools.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2026-12-31T02:06:26.145Z",
-      "next_update": "After source packet and model-specific transport regression checks; then protected release.",
-      "next_action": "Use the existing exact public source packet and unified authoring contract for each admitted text model; retain the known strict Groq schema, use an explicit compact JSON contract for all others, and preserve independent review and immutable receipts. Fix wasted malformed code proposals without changing admission or inference budget.",
-      "acceptance": "Pinned source authoring requests use the identical literal source and exact source identity for all eligible text routes. Specialist author remains bound; unsupported providers get no speculative tool or response-format parameters. Groq remains strict. Invalid/unrelated packets, native calls, ordinary tasks and reviews retain existing behavior; no model call, private source, added permission, paid fallback or STOP change."
+      "updated_at": "2026-12-31T02:16:49.249Z",
+      "next_update": "After protected live release readback.",
+      "next_action": "Implemented and merged #1346; exact protected VPS release readback pending. No per-model live inference proof claimed.",
+      "acceptance": "Pinned source authoring requests use the identical literal source and exact source identity for all eligible text routes. Specialist author remains bound; unsupported providers get no speculative tool or response-format parameters. Groq remains strict. Invalid/unrelated packets, native calls, ordinary tasks and reviews retain existing behavior; no model call, private source, added permission, paid fallback or STOP change.",
+      "evidence": [
+        {
+          "commit": "67904ddb2714916d5efd4dd19978876bcd2860e5",
+          "platform": "GitHub / Node 24",
+          "check": "10 focused tests and protected PR safety workflow",
+          "result": "Passed and merged; production release pending",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1346"
+        }
+      ]
     },
     {
       "id": "ask-rovor-readable-conversation-documents-20261230",
@@ -9912,6 +9921,23 @@
       "next_update": "After digest-bound preview and accessible saved-conversation rendering; existing private release checks.",
       "next_action": "Add on-demand exact private document previews to existing project references, and human-readable conversation archive layouts without raw JSON or nested scroll panes. Preserve byte identity, download, owner auth, and original documents.",
       "acceptance": "Owner can inspect a saved chat and attached text document in place; exact SHA/byte checks reject changed responses; no automatic file read, model, external upload, edit to original, or extra workspace."
+    },
+    {
+      "id": "rovor-website-specialist-edit-coverage-20261230",
+      "title": "Give workforce direct protected editing coverage across actual ROVOR website service and experience sections",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / ChatGPT provider-independent GitHub execution 20261230",
+      "branch": "fix/website-specialist-edit-coverage-20261230",
+      "scopes": [
+        "integrations/hud-cloud/website-source-tools.mjs",
+        "tests/test_rovor_website_source.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-31T02:16:49.248Z",
+      "next_update": "After exact current source validation and protected release.",
+      "next_action": "Expand the existing public website target resolver to actual experience, proof, approach and five service-card headings/copy. Select exactly one known section or data-service identity; preserve the original markup, button attributes, links, form, scripts and existing independent authorization.",
+      "acceptance": "Real current root resolves all 24 unique approved targets. A natural-language request for one service-card title or copy maps to the exact selected button's visible h3/p only; ambiguous, duplicate source, mixed scope and interactive attribute modifications fail closed. No change to inference admissions, GitHub app, STOP or protected release."
     }
   ]
 }
