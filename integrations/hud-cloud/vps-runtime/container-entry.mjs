@@ -15,10 +15,17 @@ if(!/^[a-f0-9]{40}$/.test(release||''))throw Error('exact_release_required');
 const ASSETS=await createLocalAssets('/app/dashboard/command-center/native-v8-9');
 const rt=createVpsHudRuntime({application:app,environment:{...config,ASSETS,ROVOR_HUD_RELEASE_SHA:release},filename:process.env.ROVOR_VPS_HUD_DB||'/private/staging.sqlite',edgeSecret:config.ROVOR_VPS_HUD_EDGE_SECRET});
 const SLOW_REQUEST_MS=1000,STARTUP_MAINTENANCE_DELAY_MS=8000;
+// Caddy sits in front of this process. Node's 5s default idle timeout closes
+// sockets the proxy may still reuse, which shows up as connection resets.
+const KEEP_ALIVE_TIMEOUT_MS=125000,HEADERS_TIMEOUT_MS=130000;
+function safeCode(error){const code=typeof error?.code==='string'?error.code:'';return /^[A-Z0-9_]{1,40}$/.test(code)?code:'unknown';}
 function listener(port,origin,handler){
  const server=createServer(async(req,res)=>{
   const started=Date.now();
   let method=req.method||'GET',path='/';
+  req.on('aborted',()=>console.warn(JSON.stringify({event:'hud_request_aborted',method,path,port})));
+  req.on('error',error=>console.warn(JSON.stringify({event:'hud_request_error',code:safeCode(error),method,path,port})));
+  res.on('error',error=>console.warn(JSON.stringify({event:'hud_response_error',code:safeCode(error),method,path,port})));
   try{
   if(!req.url||!req.url.startsWith('/')||req.url.startsWith('//')){res.writeHead(404);res.end();return;}
   const url=new URL(req.url,origin);if(url.origin!==origin){res.writeHead(404);res.end();return;}
@@ -32,6 +39,13 @@ function listener(port,origin,handler){
    if(ms>=SLOW_REQUEST_MS)console.warn(JSON.stringify({event:'hud_slow_request',ms,method,path,status:res.statusCode||0,port}));
   }
  });
+ server.keepAliveTimeout=KEEP_ALIVE_TIMEOUT_MS;
+ server.headersTimeout=HEADERS_TIMEOUT_MS;
+ server.on('clientError',(error,socket)=>{
+  console.warn(JSON.stringify({event:'hud_client_error',code:safeCode(error),port}));
+  if(socket.writable)socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
+ });
+ server.on('timeout',()=>console.warn(JSON.stringify({event:'hud_socket_timeout',port})));
  server.listen(port,'0.0.0.0');return server;
 }
 const servers=[listener(18331,'https://employees.rovordigital.com',rt.fetchEmployee),listener(18332,'https://rovor-hud-telemetry.rovordigital.workers.dev',rt.fetchInternal),listener(18333,'https://omni.rovordigital.com',rt.fetch)];
