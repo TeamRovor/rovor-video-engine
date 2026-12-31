@@ -540,7 +540,7 @@ export function appendEmployeeUsage(doc,make,row,r,time,expanded){
   if(m.receipt)stats.push(m.receipt.outputs.toLocaleString()+' verified $0 outputs in 30d',m.receipt.input_tokens.toLocaleString()+' input / '+m.receipt.output_tokens.toLocaleString()+' output tokens');
   else if(m.receiptsKnown)stats.push('0 verified $0 outputs in 30d');
   const item=make(doc,'div','rw-employee-model-row'),name=make(doc,'strong','',m.model),usage=make(doc,'small','',stats.join(' · '));
-  item.style.cssText='display:grid;grid-template-columns:minmax(0,1fr);gap:4px;padding:8px 0;border-top:1px solid var(--rw-border,#2d4052)';name.style.overflowWrap='anywhere';usage.style.cssText='grid-column:1;grid-row:auto;justify-self:start';item.append(name,usage);list.append(item);
+  item.style.cssText='display:grid;grid-template-columns:minmax(0,1fr);gap:4px;padding:8px 0;border-top:1px solid var(--rw-border,#2d4052)';name.style.overflowWrap='anywhere';usage.style.cssText='grid-column:1;grid-row:auto;justify-self:start';const copyBtn=make(doc,'button','rw-button','Copy ID');copyBtn.onclick=async()=>{try{await doc.defaultView.navigator.clipboard.writeText(m.model);copyBtn.textContent='Copied';}catch(e){copyBtn.textContent='Copy unavailable';}};item.append(name,usage,copyBtn);list.append(item);
  }
  details.append(list);row.append(details);
 }
