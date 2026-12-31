@@ -1,6 +1,6 @@
 // Pure classification of private same-origin read intents. No fetch, inference, or authority.
 function capacityProviderIds(q){
-  const named=[['gemini',/\bgemini\b/],['groq',/\bgroq\b/],['openrouter',/\bopen ?router\b/],['cloudflare',/\bcloudflare\b/],['mistral',/\bmistral\b/],['nvidia',/\bnvidia\b/],['cohere',/\bcohere\b/],['sambanova',/\bsamba ?nova\b/],['huggingface',/\bhugging ?face\b/],['bazaarlink',/\bbazaar ?link\b/],['kilo',/\bkilo(?: gateway)?\b/],['requesty',/\brequesty\b/]].filter(([,pattern])=>pattern.test(q)).map(([id])=>id);
+  const named=[['gemini',/\bgemini\b/],['groq',/\bgroq\b/],['openrouter',/\bopen ?router\b/],['cloudflare',/\bcloudflare\b/],['mistral',/\bmistral\b/],['nvidia',/\bnvidia\b/],['cohere',/\bcohere\b/],['sambanova',/\bsamba ?nova\b/],['huggingface',/\bhugging ?face\b/],['bazaarlink',/\bbazaar ?link\b/],['kilo',/\bkilo(?: gateway)?\b/],['requesty',/\brequesty\b/],['orcafree',/\borca ?router\b/]].filter(([,pattern])=>pattern.test(q)).map(([id])=>id);
   return named.length?named:null;
 }
 export function naturalUsageRefresh(text){
@@ -146,7 +146,7 @@ export function groundedIntent(text,previous=null){
     const employee=q.match(/\b(walter|mike|jane|jesse|gale|gus|saul|hank)\b/)?.[1];
     return {kind:'workforce',employee:employee?employee[0].toUpperCase()+employee.slice(1):null};
   }
-  if(/\b(?:providers?|omniroute|models?|usage|quotas?|tokens? (?:left|remaining)|requests? (?:left|remaining)|groq|gemini|openrouter|cloudflare|mistral|nvidia|huggingface|cohere|sambanova|bazaarlink|kilo|requesty)\b/.test(q)){
+  if(/\b(?:providers?|omniroute|models?|usage|quotas?|tokens? (?:left|remaining)|requests? (?:left|remaining)|groq|gemini|openrouter|cloudflare|mistral|nvidia|huggingface|cohere|sambanova|bazaarlink|kilo|requesty|orca ?router)\b/.test(q)){
     if(/\b(?:best|better|recommend|difference between|compare|meaning|choose|which model should)\b/.test(q))return null;
     const named=capacityProviderIds(q);
     return {kind:'providers',...(named?.length===1?{provider:named[0]==='cloudflare'?'cloudflare-ai':named[0]}:{})};
