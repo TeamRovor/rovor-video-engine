@@ -3033,24 +3033,57 @@ export async function releaseScopedWorktreeDraft(env,now=Date.now(),send=fetch){
 export async function observeDirectCodeReleases(env,now=Date.now(),send=fetch){
  const db=env.DB;
  if(!ready(env)||!await gate(db)||!await bootstrapMode(db))return 0;
- const rows=(await db.prepare(`SELECT p.job_id,p.commit_sha,p.pr_number,p.branch,o.merge_sha,r.state AS worktree_state,r.result_json AS worktree_result
+ const rows=(await db.prepare(`SELECT p.job_id,p.commit_sha,p.pr_number,p.branch,p.path,p.base_commit,p.output_sha256,p.authorized_at,p.expires_at,
+  a.id AS direct_request_id,a.target AS request_target,a.request_text,j.prompt,j.output AS job_output,j.source_commit,
+  o.merge_sha,r.state AS worktree_state,r.result_json AS worktree_result
   FROM hud_github_patch_jobs p JOIN hud_direct_source_requests a ON a.job_id=p.job_id
+  LEFT JOIN hud_cloud_workforce_jobs j ON j.id=p.job_id AND j.output_sha256=p.output_sha256
   LEFT JOIN hud_github_direct_release_observations o ON o.job_id=p.job_id
   LEFT JOIN hud_repo_worktrees r ON r.job_id=p.job_id
-  WHERE p.state='opened' AND (p.path IN (?,?,?) OR r.state='complete') AND p.finished_at>=? AND o.deployed_at IS NULL
-  ORDER BY p.finished_at DESC LIMIT 4`).bind(CHAT_CODE,WORKSPACE_CODE,JOB_CODE,now-30*DAY).all()).results||[];
+  LEFT JOIN hud_github_native_releases n ON n.job_id=p.job_id
+  WHERE p.state='opened' AND (p.path IN (?,?,?) OR r.state='complete' OR (?=1 AND a.target='repository_source_v1'))
+   AND p.finished_at>=? AND o.deployed_at IS NULL AND n.deployed_at IS NULL AND COALESCE(n.state,'')<>'failed'
+  ORDER BY p.finished_at DESC LIMIT 4`).bind(CHAT_CODE,WORKSPACE_CODE,JOB_CODE,repositoryWideEnabled(env)?1:0,now-30*DAY).all()).results||[];
  if(!rows.length)return 0;
  const read=client(await mintGithubReadToken(env,now,send),send);let count=0;
  for(const row of rows){
   if(!SHA.test(row.commit_sha||'')||!Number.isSafeInteger(row.pr_number)||row.pr_number<1)continue;
   try{
    const pr=await read('/pulls/'+row.pr_number);
+   const repository=row.request_target==='repository_source_v1'&&!row.worktree_state;
+   let proposal=null;
+   if(repository){
+    // An already-written repository draft can be observed even if a newer
+    // deterministic preflight now rejects its proposal; observation cannot
+    // grant write authority or reinterpret a closed draft as a merge.
+    if(!repositoryWideEnabled(env)||!repositorySourcePath(row.path)||row.branch!=='rovor/patch-'+(await digest(row.job_id)).slice(0,24)||
+      typeof row.job_output!=='string'||await digest(row.job_output)!==row.output_sha256||row.source_commit!==row.base_commit||
+      pr.user?.login!=='rovor-cloud-workforce[bot]')continue;
+    const packet=JSON.parse(row.prompt.slice(row.prompt.indexOf('\n')+1));
+    if(packet.repository_source_v1!==true||packet.objective!==row.request_text||packet.path!==row.path||packet.base_commit!==row.base_commit)continue;
+    proposal=parsePatch(row.job_output,row.source_commit,env);
+    if(proposal.change.path!==row.path||proposal.change.blob_sha!==packet.blob_sha)continue;
+    await verifyApprovedSourceScope(db,row.job_id,proposal);
+    if(pr.state==='closed'&&pr.merged===false){
+     const series=await db.prepare('SELECT approved_at FROM hud_cloud_workforce_series WHERE id=1').first();
+     if(series&&await settleClosedRepositoryDraft(db,row,packet,pr,series,now))count++;
+     continue;
+    }
+   }
    const proof=row.worktree_state?JSON.parse(row.worktree_result||'null'):null,website=proof?.changes?.length===1&&proof.changes[0]?.path===WEBSITE_ROOT_PATH;
    if(row.worktree_state&&(!proof||!(website||Array.isArray(proof.changes)&&proof.changes.length===2&&proof.changes.every(c=>c.path!==WEBSITE_ROOT_PATH))))continue;
    if(pr.number!==row.pr_number||pr.state!=='closed'||pr.merged!==true||pr.draft!==false||pr.head?.sha!==row.commit_sha||
     pr.head?.ref!==row.branch||pr.head?.repo?.full_name!==REPO||pr.base?.ref!=='main'||pr.base?.repo?.full_name!==REPO||
     pr.changed_files!==(proof?proof.changes.length:1)||pr.commits!==1||!SHA.test(pr.merge_commit_sha||'')||row.merge_sha&&row.merge_sha!==pr.merge_commit_sha)continue;
    const merged=pr.merge_commit_sha;
+   if(repository){
+    const required=HUD_BROWSER_PATHS.has(row.path)?NATIVE_REQUIRED_PR_CHECKS:[PRIVATE_HUD_CHECK_ID];
+    if(!nativeReleaseCheck(await read('/actions/runs?event=pull_request&head_sha='+row.commit_sha+'&per_page=25'),row.commit_sha,'pull_request',row.branch,required))continue;
+    const files=await read('/pulls/'+row.pr_number+'/files?per_page=2'),c=proposal.change;
+    if(!Array.isArray(files)||files.length!==1||files[0].filename!==row.path||files[0].status!=='modified'||files[0].previous_filename||!SHA.test(files[0].sha||''))continue;
+    if(!await exactGithubSourceBlob(read,row.commit_sha,row.path,files[0].sha)||!await exactGithubSourceBlob(read,merged,row.path,files[0].sha))continue;
+    if(await exactGithubText(read,files[0].sha,row.path)!==replaceExact(await exactGithubText(read,c.blob_sha,row.path),c.before,c.after,row.path))continue;
+   }
    if(row.worktree_state){
     if(row.worktree_state!=='complete'||!row.worktree_result)continue;
     if(!Array.isArray(proof.changes)||!proof.changes.every(c=>pathPolicy(env).includes(c.path)&&SHA.test(c.new_blob_sha||'')))continue;
