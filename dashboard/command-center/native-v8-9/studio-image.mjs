@@ -133,7 +133,7 @@ function mediaDatabase(){
 }
 async function storeChatMedia(blob,name,width,height,detail){
  if(!blob||!mediaTypes.has(blob.type)||!blob.size||blob.size>64*1024*1024)throw Error('media_export');
- const id=crypto.randomUUID(),record={id,blob,name,width,height,detail},meta={id,name,type:blob.type,width,height,detail};
+ const id=crypto.randomUUID(),savedAt=Date.now(),record={id,blob,name,width,height,detail,savedAt},meta={id,name,type:blob.type,width,height,detail,savedAt};
  try{
   const db=await mediaDatabase();
   try{await new Promise((resolve,reject)=>{const tx=db.transaction(CHAT_MEDIA_STORE,'readwrite');tx.objectStore(CHAT_MEDIA_STORE).put(record);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);});}
@@ -147,6 +147,59 @@ async function loadChatMedia(id){
  const db=await mediaDatabase();
  try{return await new Promise((resolve,reject)=>{const q=db.transaction(CHAT_MEDIA_STORE,'readonly').objectStore(CHAT_MEDIA_STORE).get(id);q.onsuccess=()=>resolve(q.result||null);q.onerror=()=>reject(q.error);});}
  finally{db.close();}
+}
+// The library reuses the same original private device records as chat. No
+// network read or upload, no new storage authority, no generated placeholders.
+function chatMediaMetadata(record,sessionOnly=false){
+ if(!mediaId.test(record?.id||'')||!mediaTypes.has(record.blob?.type)||!record.blob?.size||record.blob.size>64*1024*1024||
+    !Number.isSafeInteger(record.width)||!Number.isSafeInteger(record.height)||record.width<1||record.height<1||typeof record.name!=='string'||typeof record.detail!=='string'||record.name.length>100||record.detail.length>250)return null;
+ return {id:record.id,name:record.name,type:record.blob.type,width:record.width,height:record.height,detail:record.detail,
+  savedAt:Number.isSafeInteger(record.savedAt)&&record.savedAt>0&&record.savedAt<=Date.now()+60000?record.savedAt:0,...(sessionOnly?{sessionOnly:true}:{})};
+}
+export async function listDeviceChatMedia(){
+ const saved=new Map();
+ try{
+  const db=await mediaDatabase();
+  try{
+   await new Promise((resolve,reject)=>{
+    const q=db.transaction(CHAT_MEDIA_STORE,'readonly').objectStore(CHAT_MEDIA_STORE).openCursor();
+    q.onerror=()=>reject(q.error);q.onsuccess=()=>{const cursor=q.result;if(!cursor){resolve();return;}
+     const meta=chatMediaMetadata(cursor.value);if(meta)saved.set(meta.id,meta);cursor.continue();};
+   });
+  }finally{db.close();}
+ }catch{/* Existing temporary results on this device remain available. */}
+ for(const record of ephemeralMedia.values()){const meta=chatMediaMetadata(record,true);if(meta&&!saved.has(meta.id))saved.set(meta.id,meta);}
+ return [...saved.values()].sort((a,b)=>b.savedAt-a.savedAt||a.id.localeCompare(b.id));
+}
+// A separate, plainly labeled local shelf inside the actual Files workspace.
+// It never treats a browser-only result as a cloud artifact or loses a useful
+// edit just because the user leaves the conversation.
+export function mountDeviceMediaShelf(host){
+ const doc=host.ownerDocument,win=doc.defaultView,root=doc.createElement('section'),heading=doc.createElement('h3'),note=doc.createElement('p'),cards=doc.createElement('div'),more=doc.createElement('button');
+ root.className='rv-device-media';root.hidden=true;root.style.cssText='margin-top:18px;min-width:0';
+ heading.textContent='Your private device edits';note.className='rw-muted';note.textContent='Saved by Ask ROVOR here on this device. Not uploaded to the cloud.';
+ cards.className='rv-gallery-grid';more.className='rw-button';more.type='button';more.textContent='Show more edits';more.hidden=true;
+ root.append(heading,note,cards,more);host.append(root);
+ let epoch=0,visible=[],signature='',rendered=0;
+ const date=new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+ function addPage(){
+  for(const meta of visible.slice(rendered,rendered+6)){
+   const article=doc.createElement('article'),title=doc.createElement('strong');article.className='rw-card rv-device-card';
+   article.style.cssText='min-width:0;padding:12px';title.textContent=meta.type.startsWith('video/')?'Edited video':'Edited photo or frame';
+   article.append(title);if(meta.savedAt){const when=doc.createElement('small');when.style.cssText='display:block;margin-top:5px';when.textContent=date.format(meta.savedAt);article.append(when);}
+   cards.append(article);void mountLocalChatMedia(article,meta).then(()=>{if(article.isConnected)for(const action of article.querySelectorAll('.rvc-copy'))action.classList.add('rw-button');});
+  }
+  rendered=Math.min(visible.length,rendered+6);more.hidden=rendered>=visible.length;
+ }
+ more.addEventListener('click',addPage);
+ async function refresh(videosOnly=false){
+  const token=++epoch;const all=await listDeviceChatMedia();if(token!==epoch||!root.isConnected)return;
+  const next=all.filter(m=>!videosOnly||m.type.startsWith('video/')),key=JSON.stringify(next.map(m=>[m.id,m.type,m.savedAt,m.sessionOnly||false]));
+  root.hidden=!next.length;
+  if(key===signature)return;
+  signature=key;visible=next;rendered=0;cards.replaceChildren();addPage();
+ }
+ return {root,refresh};
 }
 function canvasBlob(canvas,type){
  return new Promise((resolve,reject)=>{try{canvas.toBlob(blob=>blob&&blob.type===type&&blob.size?resolve(blob):reject(Error('media_export')),type,.9);}catch(e){reject(e);}});

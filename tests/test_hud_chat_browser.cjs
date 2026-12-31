@@ -2510,6 +2510,18 @@ async function main(){
   await waitFor(()=>evaluate('const n=[...document.querySelectorAll("#rvc-log .rvc-bot")].at(-1),v=n?.querySelector(".rvc-local-media video");return v?.readyState>=1&&v.controls&&n.querySelector(".rvc-local-media a")?.download.startsWith("rovor-trimmed-video")'),'actual trimmed video inline and downloadable');
   assert.equal(await evaluate('const v=[...document.querySelectorAll("#rvc-log .rvc-local-media video")].at(-1);return v.captureStream().getAudioTracks().length'),1,'trimmed video preserves the fixture audio track');
   assert.equal(submits,beforeLocalMedia,'private image/video edits never consume inference');
+  await evaluate('document.querySelector("[data-nav=files]").click();return true');
+  await waitFor(()=>evaluate('const shelf=document.querySelector(".rv-device-media");return shelf&&!shelf.hidden&&shelf.querySelector("img")?.naturalWidth>0&&shelf.querySelector("video")?.readyState>=1'),'actual local edits visible in Files Library');
+  await evaluate('const el=[...document.querySelectorAll("[data-view-section=files] .desk-switch button")].find(b=>b.textContent.trim()==="Videos");el.click();return true');
+  await waitFor(()=>evaluate('const shelf=document.querySelector(".rv-device-media");return shelf&&!shelf.hidden&&shelf.textContent.includes("Not uploaded to the cloud")&&shelf.querySelector("video")?.readyState>=1&&!shelf.querySelector("img")&&shelf.querySelector("a[download^=rovor-trimmed-video]")?.href.startsWith("blob:")'),'actual local edited video present in Videos with playable private download, not a cloud claim');
+  await evaluate('const v=document.querySelector(".rv-device-media video");v.muted=true;return v.play().then(()=>true)');
+  await waitFor(()=>evaluate('const v=document.querySelector(".rv-device-media video");return v.currentTime>0.05||v.ended'),'private device video actually decodes and plays from Files');
+  await evaluate('document.querySelector(".rv-device-media video").pause();return true');
+  await cmd('Page.reload');await waitFor(()=>evaluate('return !!document.querySelector("[data-nav=files]")'),'restored HUD navigation');
+  await evaluate('document.querySelector("[data-nav=files]").click();return true');
+  await waitFor(()=>evaluate('return !!document.querySelector(".rv-device-media video")&&document.querySelector(".rv-device-media video").readyState>=1'),'local video recovered in Files after a complete page reload');
+  assert.equal(submits,beforeLocalMedia,'opening the on-device Files shelf requires no model call');
+  await evaluate('document.querySelector("[data-nav=ai]").click();return true');
   // Mock provider transport only; actual reference attachment normalization,
   // consent, verified receipt, artwork dispatch and inline result code run.
   referenceVisionEnabled=true;conceptEnabled=true;
