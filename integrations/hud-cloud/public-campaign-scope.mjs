@@ -10,4 +10,13 @@ export const publicCampaignNativeJobIdSql=id=>`${id} GLOB 'gc-native-python-6f41
 // The ID shape admits a candidate route; SQL at both claim and authorization
 // also proves the immutable source row, including for the separate reviewer.
 export const publicRepositoryPatchJobId=id=>typeof id==='string'&&/^(?:gc-patch-src-|wr-gc-patch-src-)[a-f0-9]{40}$/.test(id);
-export const publicRepositoryPatchJobIdSql=id=>`((${id} LIKE 'gc-patch-src-%' AND length(${id})=53 AND ${id} IN (SELECT src.job_id FROM hud_github_patch_task_sources src)) OR (${id} LIKE 'wr-gc-patch-src-%' AND length(${id})=56 AND ${id} IN (SELECT 'wr-'||src.job_id FROM hud_github_patch_task_sources src)))`;
+// Normalize only the candidate, not every row of the growing source ledger.
+// The original reviewer subquery computed 'wr-'||job_id for all saved pins;
+// this uses the existing job_id primary-key index for both job shapes.
+// CASE also makes the SQL shape check match the strict JS classifier. Keep
+// the outer id expression outside the subquery (unqualified job_id is used
+// by some authorization callers and must never bind to src.job_id).
+export const publicRepositoryPatchJobIdSql=id=>`COALESCE((CASE
+ WHEN substr(${id},1,13)='gc-patch-src-' AND length(${id})=53 AND length(CAST(${id} AS BLOB))=53 AND substr(${id},14) NOT GLOB '*[^0-9a-f]*' THEN ${id}
+ WHEN substr(${id},1,16)='wr-gc-patch-src-' AND length(${id})=56 AND length(CAST(${id} AS BLOB))=56 AND substr(${id},17) NOT GLOB '*[^0-9a-f]*' THEN substr(${id},4)
+ ELSE NULL END) IN (SELECT src.job_id FROM hud_github_patch_task_sources src),0)`;
