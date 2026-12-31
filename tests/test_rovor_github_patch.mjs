@@ -3700,6 +3700,29 @@ test('Python multiline source proposal preserves the full original indentation a
 });
 
 
+test('standing discovery queues distinct reproduced product defects for the appropriate employees and never replays them',async()=>{
+ const {maintainRepositoryStandingProduct}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ for(const fixture of [
+  {path:'tools/video_version_delta_qa.py',before:"            \"duration_seconds\":float(vs.get('duration', data['format']['duration']))}",fixed:"            \"duration_seconds\":float(vs['duration'] if vs.get('duration') not in (None,'','N/A') else data['format']['duration'])}",employee:'Jane',objective:/video QA metadata compatibility/},
+  {path:'dashboard/command-center/native-v8-9/operator-workspace.mjs',before:"    if(routeView?.state!=='selectable'||!routeView.models.includes(model)||now()-routeView.observedAt>45000){paintLiveRoutes(null);return;}",fixed:"    if(routeView?.state!=='selectable'||!routeView.models.includes(model)||now()-routeView.observedAt>45000){paintLiveRoutes(null);if(latestLedger?.enabled===true&&!routeCtl)void loadLiveRoutes(true);return;}",employee:'Hank',objective:/quick-model selection verification/},
+  {path:'dashboard/command-center/native-v8-9/mission-atlas.mjs',before:"  item.append(name,usage);list.append(item);",fixed:"  item.append(name,usage,copy);list.append(item);",employee:'Mike',objective:/exact model IDs copyable/}
+ ]){
+  const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
+  db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
+  const response=source=>{const u=upstream(s,calls,{source,sourcePath:fixture.path});return (url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):u(url,init);};
+  assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,response(fixture.fixed)),null);
+  assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,response(fixture.before+'\n'+fixture.before)),null);
+  const created=await maintainRepositoryStandingProduct(s.env,NOW,response(fixture.before));
+  assert.equal(created.status,202,JSON.stringify(created.body));assert.equal(created.body.employee,fixture.employee);
+  const j=db.prepare('SELECT state,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(created.body.job_id);
+  assert.equal(j.state,'queued');assert.match(j.prompt,fixture.objective);
+  assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,response(fixture.before)),null);
+  assert(!calls.some(x=>x.method==='POST'&&!x.url.endsWith('/access_tokens')));
+  db.close();
+ }
+});
+
 test('standing source discovery pins bounded exact multi-line real product findings and admits distinct employee work without another owner prompt',async()=>{
  const {maintainRepositoryStandingProduct,standingProductRange}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  const rule={find:'for i in range(0, len(pcm), 2):',endFind:'sum_sq += sample * sample'};

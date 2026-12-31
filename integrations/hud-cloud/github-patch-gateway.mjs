@@ -1753,6 +1753,21 @@ async function observeNativeRelease(db,now,result){
 // defect gets its own durable request and the existing independent publisher.
 const RETIRED_PRIVATE_READ_RULES=Object.freeze(['standing-product-files-transient-read-v1','standing-product-find-transient-read-v1']);
 const STANDING_PRODUCT_RULES=Object.freeze([
+ // Reproduced with current decoder metadata: stream duration is valid,
+ // container duration missing, but Python eagerly evaluates dict.get default.
+ {id:'standing-product-video-stream-duration-v1',path:'tools/video_version_delta_qa.py',
+  find:"\"duration_seconds\":float(vs.get('duration', data['format']['duration']))}",
+  objective:"Fix video QA metadata compatibility. The dict.get default eagerly accesses missing format duration even with valid stream duration. Use float(vs['duration'] if vs.get('duration') not in (None,'','N/A') else data['format']['duration']) instead. Preserve all other fields and fail for invalid/missing durations."},
+ // The owner-approved provider directory expiry issue remains in the
+ // separate quick-model button path (the main inspector already explains it).
+ {id:'standing-product-quick-route-expiry-v1',path:'dashboard/command-center/native-v8-9/operator-workspace.mjs',
+  find:"if(routeView?.state!=='selectable'||!routeView.models.includes(model)||now()-routeView.observedAt>45000){paintLiveRoutes(null);return;}",
+  objective:"Improve quick-model selection verification. Keep the exact stale guard and paintLiveRoutes(null). Set routeStatus.textContent to 'Model availability expired. Check live models before selecting.'; only if latestLedger?.enabled===true&&!routeCtl call void loadLiveRoutes(true). Return without navigating or inference. Preserve success and STOP."},
+ // The existing owner-approved model ID copy requirement is still missing
+ // from the current employee-specific model activity rows.
+ {id:'standing-product-employee-model-copy-v1',path:'dashboard/command-center/native-v8-9/mission-atlas.mjs',
+  find:"item.append(name,usage);list.append(item);",
+  objective:"Make exact model IDs copyable from the employee directory. Add make(doc,'button','rw-button','Copy ID'), type button and accessible exact model label. On click await doc.defaultView.navigator.clipboard.writeText(m.model), report Copied only on success, Copy unavailable on failure. Preserve name/stats and row insertion; no network or inference."},
  // Real public-source evidence: sample-by-sample slicing and conversion
  // doubled the time of the exact same signed PCM peak/sum-of-squares check.
  {id:'standing-product-video-pcm-qa-efficiency-v1',path:'tools/video_version_delta_qa.py',
