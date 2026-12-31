@@ -80,6 +80,7 @@ test('current queueGithubPatchTask packets without a wire digest still receive t
   const system=g.request.messages[0].content;
   assert.match(system,/Title at most 90 characters, summary at most 700/);
   assert.match(system,/before must be copied literally from source_excerpt/);
+  assert.match(system,/exact new literal or formula, use it verbatim in every requested location/);
   assert.match(system,/each original backslash must still be one backslash, not two/);
   if(p.functional_corrective)assert.match(system,/copy source_excerpt into change.before and expected_exact_after into change.after verbatim/);
   else if(p.corrective_attempt)assert.match(system,/apply the supplied feedback/);
@@ -114,6 +115,8 @@ test('actual source reviewer envelopes receive the same independent verdict cont
   assert.match(expected.request.messages[0].content,/assess coordinated edits together/);
   assert.match(expected.request.messages[0].content,/Only before is replaced; do not infer that untouched neighboring code was removed/);assert.match(expected.request.messages[0].content,/newly introduced identifier is declared or supported by source/);
   assert.match(expected.request.messages[0].content,/STOP, free-only, review and deployment gates/);
+  assert.match(expected.request.messages[0].content,/Trace conditional and short-circuit guards/);
+  assert.match(expected.request.messages[0].content,/concrete reachable counterexample/);
   assert.match(expected.request.messages[0].content,/two plain-text lines: ACCEPT or ESCALATE/);
   assert.match(expected.request.messages[0].content,/ACCEPT: <reason> or ESCALATE: <reason>; the colon is mandatory/);
   const orca=await employeeNativeRequest(j,{provider:'orcafree',route:'orcafree/z-ai/glm-5.3-flash-free',actual_model:'z-ai/glm-5.3-flash-free'});assert.equal(orca.request.max_tokens,1200);assert.deepEqual(orca.request.messages,expected.request.messages);assert.equal(orca.request.tools,undefined);

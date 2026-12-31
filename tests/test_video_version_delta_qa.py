@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import tempfile
 import hashlib
+import json
 from unittest.mock import patch
 p=Path(__file__).resolve().parents[1]/'tools'/'video_version_delta_qa.py'
 spec=importlib.util.spec_from_file_location('video_delta_qa',p)
@@ -13,6 +14,19 @@ video=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(video)
 
 class DeltaQaTests(unittest.TestCase):
+    def test_valid_stream_duration_does_not_eagerly_read_missing_format_duration(self):
+        stream={'codec_type':'video','width':640,'height':360,'r_frame_rate':'24/1','avg_frame_rate':'24/1'}
+        with tempfile.TemporaryDirectory() as folder:
+            source=Path(folder)/'fixture.webm';source.write_bytes(b'local synthetic fixture')
+            for fields,container,expected in [
+                ({'duration':'2.5'},{},2.5),
+                ({},{'duration':'3.25'},3.25),
+                ({'duration':'N/A'},{'duration':'4.5'},4.5),
+                ({'duration':''},{'duration':'1.5'},1.5)]:
+                with self.subTest(fields=fields),patch.object(video,'_execute',return_value=json.dumps({'streams':[{**stream,**fields}],'format':container}).encode()):
+                    self.assertEqual(video.inspect(source)['duration_seconds'],expected)
+            with patch.object(video,'_execute',return_value=json.dumps({'streams':[stream],'format':{}}).encode()),self.assertRaises(KeyError):
+                video.inspect(source)
     def test_identical_frames(self):
         res=video.compare([bytes([10,20,30])]*3,[bytes([10,20,30])]*3)
         self.assertEqual(res['near_identical_samples'],3)
@@ -82,12 +96,13 @@ class DeltaQaTests(unittest.TestCase):
         self.assertEqual(result['pcm_rms'],0)
         values=(-32768,0,16384,32767)
         pcm=b''.join(x.to_bytes(2,'little',signed=True) for x in values)
-        with patch.object(video,'_execute',side_effect=[stream,pcm]):
-            result=video.decoded_audio_hash(Path('fixture.webm'))
-        self.assertEqual(result['pcm_sha256'],hashlib.sha256(pcm).hexdigest())
-        self.assertEqual(result['pcm_sample_count'],4)
-        self.assertEqual(result['pcm_peak_abs'],32768)
-        self.assertAlmostEqual(result['pcm_rms'],(sum(x*x for x in values)/4)**0.5)
+        for order in ('little','big'):
+            with self.subTest(byteorder=order),patch.object(video.sys,'byteorder',order),patch.object(video,'_execute',side_effect=[stream,pcm]):
+                result=video.decoded_audio_hash(Path('fixture.webm'))
+                self.assertEqual(result['pcm_sha256'],hashlib.sha256(pcm).hexdigest())
+                self.assertEqual(result['pcm_sample_count'],4)
+                self.assertEqual(result['pcm_peak_abs'],32768)
+                self.assertAlmostEqual(result['pcm_rms'],(sum(x*x for x in values)/4)**0.5)
     def test_no_false_assertions(self):
         self.assertEqual(round(video.frame_mae(b'\0\0',b'\x01\0'),3),0.5)
 

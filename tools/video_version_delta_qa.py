@@ -34,7 +34,7 @@ def inspect(path: Path) -> dict:
     return {"filename":path.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
             "width":vs['width'], "height":vs['height'], "nominal_fps":vs['r_frame_rate'],
             "average_fps":vs['avg_frame_rate'],"frames":(int(vs['nb_frames']) if str(vs.get('nb_frames','')).isdigit() else None),
-            "duration_seconds":float(vs.get('duration', data['format']['duration']))}
+            "duration_seconds":float(vs['duration'] if vs.get('duration') not in (None,'','N/A') else data['format']['duration'])}
 
 
 def decode_frames(path: Path, *, width=256, height=144) -> list[bytes]:
@@ -93,8 +93,10 @@ def decoded_audio_hash(path:Path) -> dict:
         raise ValueError("invalid decoded PCM samples")
     sample_count = len(pcm) // 2
     peak = sum_sq = 0
-    for i in range(0, len(pcm), 2):
-        sample = int.from_bytes(pcm[i:i+2], byteorder='little', signed=True)
+    samples = (memoryview(pcm).cast('h') if sys.byteorder == 'little' else
+               (int.from_bytes(pcm[i:i+2], byteorder='little', signed=True)
+                for i in range(0, len(pcm), 2)))
+    for sample in samples:
         peak = max(peak, abs(sample))
         sum_sq += sample * sample
     return {"pcm_sha256":hashlib.sha256(pcm).hexdigest(),"pcm_sample_count":sample_count,
