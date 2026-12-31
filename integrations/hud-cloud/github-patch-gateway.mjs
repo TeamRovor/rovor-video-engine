@@ -1637,6 +1637,10 @@ async function observeNativeRelease(db,now,result){
 // defect gets its own durable request and the existing independent publisher.
 const RETIRED_PRIVATE_READ_RULES=Object.freeze(['standing-product-files-transient-read-v1','standing-product-find-transient-read-v1']);
 const STANDING_PRODUCT_RULES=Object.freeze([
+ // Owner repeatedly rejected enabled-as-working; current live idle ledger still shows Workforce enabled.
+ {id:'standing-product-truthful-workforce-badge-v1',path:'dashboard/command-center/native-v8-9/operator-workspace.mjs',
+  find:"reviewBadge.textContent=ledger?(ledger.enabled?'Workforce enabled':'STOP active'):'Workforce / STOP';",
+  objective:"Make the header reflect real workforce activity. Replace only reviewBadge.textContent assignment: STOP active if disabled, Workforce status unknown if ledger missing or contact not fresh, Workforce working if running>0, Workforce queued if queued>0, Workforce idle otherwise. Preserve the link, existing ledger and controls."},
  // Reproduced with the actual localMediaIntent: "Keep the first 5 seconds"
  // and "Trim to 5 seconds" return unsupported, although the existing
  // timestamp trim works. A real owner video edit must not go to inference.
