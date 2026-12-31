@@ -1726,6 +1726,12 @@ test('owner workforce labels hide raw CSV rows and rank verified accepted delive
  assert.equal(ownerJobTitle({title:'field,requirement,validation,result,reviewer row value'}),'Internal document check');
  assert.equal(ownerJobTitle({title:'Create editable intake worksheet with rows: name, scope, deadline'}),'Create editable intake worksheet');
  assert.equal(ownerJobTitle({title:'Create an animation handoff'}),'Create an animation handoff');
+ assert.equal(ownerJobTitle({id:'gc-patch-src-abc',kind:'code_review',title:'Fix Find File for native artwork, worksheets and pages'}),'Fix Find File for native artwork, worksheets and pages');
+ assert.equal(ownerJobTitle({id:'gc-patch-src-abc',kind:'code_review',title:'Fix source /tmp/private.js'}),'Engineering maintenance');
+ assert.equal(ownerJobTitle({id:'gc-patch-src-abc',kind:'code_review',title:'Fix aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}),'Engineering maintenance');
+ assert.equal(ownerJobTitle({kind:'code_review',title:'Fix stack trace in source'}),'Engineering maintenance');
+ assert.equal(ownerJobTitle({kind:'research',title:'Investigate verified GitHub discovery run-123456'}),'Engineering maintenance');
+
  const rows=[{category:'result',saved:true,ownerTechnical:true,label:'Internal planning',at:3},{category:'result',saved:true,ownerTechnical:false,label:'Draft saved',at:2},{category:'result',saved:true,ownerTechnical:false,label:'Walter accepted',at:1}];
  assert.deepEqual(rows.sort(ownerJobOrder).map(x=>x.label),['Walter accepted','Draft saved','Internal planning']);
  assert.equal(ownerJobState('Rate limited · 2 recorded refusals'),'Waiting for free capacity');

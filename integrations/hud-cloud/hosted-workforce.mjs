@@ -626,11 +626,12 @@ export async function preferVerifiedReviewYield(db,job,routes,selected,priorProv
 // different employee/job type encountered it. It is not a usage receipt,
 // evidence of billing, a retry authorization, or a provider-wide exclusion.
 // Keep the only admitted route and recover automatically on a newer receipt
-// or after fifteen minutes. Exact connection identity isolates sibling keys.
+// or after one hour (a day for repeated unresolved failures). Exact connection
+// identity isolates sibling keys; never impose an account or provider-wide cap.
 export async function preferRecentlyResponsiveRoutes(db,routes,now){
  if(routes.length<2||!n(now))return routes;
  try{
-  const {results=[]}=await db.prepare(`SELECT c.route,c.connection_id,c.provider,c.actual_model,MAX(q.closed_at) AS closed_at
+  const {results=[]}=await db.prepare(`SELECT c.route,c.connection_id,c.provider,c.actual_model,MAX(q.closed_at) AS closed_at,COUNT(*) AS failures
    FROM hud_hosted_uncertain_closures q JOIN hud_cloud_workforce_jobs j ON j.id=q.job_id
    JOIN hud_hosted_workforce_claims c ON c.job_id=j.id
    WHERE q.original_state='uncertain' AND q.original_error_code='chat_upstream_unavailable'
@@ -645,8 +646,8 @@ export async function preferRecentlyResponsiveRoutes(db,routes,now){
       AND u.provider=c.provider AND u.requested_model=c.route AND u.actual_model=c.actual_model
       AND next.authorized_at BETWEEN q.closed_at AND u.recorded_at AND u.recorded_at<=?
       AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0 AND length(u.request_id)>0)
-   GROUP BY c.route,c.connection_id,c.provider,c.actual_model LIMIT 100`).bind(now-900000,now,now).all();
-  const healthy=routes.filter(r=>!results.some(x=>x.route===r.route&&x.connection_id===r.connection_id&&x.provider===r.provider&&x.actual_model===r.actual_model));
+   GROUP BY c.route,c.connection_id,c.provider,c.actual_model LIMIT 100`).bind(now-DAY,now,now).all();
+  const healthy=routes.filter(r=>!results.some(x=>x.route===r.route&&x.connection_id===r.connection_id&&x.provider===r.provider&&x.actual_model===r.actual_model&&(x.failures>=2||x.closed_at>=now-3600000)));
   return healthy.length?healthy:routes;
  }catch{return routes;}
 }
