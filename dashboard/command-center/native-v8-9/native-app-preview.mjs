@@ -133,21 +133,58 @@ function appRuntime(host,spec,appId,reduce){
  const doc=host.ownerDocument,win=doc.defaultView,kind=spec.kind,key='rovor-private-app-entries-v1:'+appId;
  const root=doc.createElement('section');root.setAttribute('aria-label',spec.title);host.append(root);
  const shadow=root.attachShadow({mode:'open'}),box=doc.createElement('div'),style=doc.createElement('style');
- style.textContent=':host{display:block;color:#eff5ff;margin:12px 0;font:15px/1.45 system-ui,sans-serif}.box{border:1px solid #38516d;background:#101a2a;padding:16px;border-radius:18px}.headline{font-size:20px;font-weight:700;margin:0 0 6px}.sub{font-size:13px;color:#b8c8dc;margin:0 0 12px}.bar,.controls,.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.bar{margin:12px 0}.row{padding:10px 0;border-top:1px solid #32445c}.label{flex:1;min-width:100px;overflow-wrap:anywhere}button,input{font:inherit;color:inherit;background:#1c2c42;border:1px solid #56718c;border-radius:9px;padding:8px;min-height:40px;box-sizing:border-box}button,input{max-width:100%}button{cursor:pointer}button:focus-visible,input:focus-visible{outline:2px solid #83cdff;outline-offset:2px}.primary{background:#d5eeff;color:#122437;font-weight:650}.field{display:flex;flex-direction:column;gap:3px;font-size:13px;color:#b8c8dc}.field input{color:#eff5ff}.number{width:104px}.sum{font-weight:650;margin:10px 0}.status{font-size:12px;color:#b7c8de}.empty{color:#b8c8dc;padding:12px 0}.count{white-space:nowrap}';
+ style.textContent=`
+ :host{display:block;min-width:0;margin:12px 0;color:#f1f4f8;font:15px/1.5 system-ui,-apple-system,BlinkMacSystemFont,sans-serif;color-scheme:dark}
+ *{box-sizing:border-box}
+ .box{min-width:0;border:1px solid #303943;background:#14181e;padding:clamp(12px,3vw,22px);border-radius:18px}
+ .headline{font-size:clamp(19px,4vw,23px);font-weight:650;letter-spacing:-.025em;line-height:1.25;margin:0 0 5px;overflow-wrap:anywhere}
+ .sub{font-size:13px;color:#b4becb;margin:0 0 18px}
+ .controls{display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap;margin-bottom:16px}
+ .field{display:flex;flex:1 1 100px;min-width:0;flex-direction:column;gap:5px;font-size:13px;font-weight:550;color:#b4becb}
+ .field:first-child{flex:3 1 190px}
+ button,input{font:inherit;color:inherit;background:#222831;border:1px solid #495565;border-radius:11px;padding:10px 12px;min-height:44px;max-width:100%;box-sizing:border-box}
+ input{width:100%;min-width:0;font-size:16px;font-weight:400;color:#f1f4f8}
+ button{cursor:pointer;line-height:1.3;font-size:14px;font-weight:600;white-space:normal;overflow-wrap:anywhere;transition:background-color 120ms,border-color 120ms}
+ button:not(:disabled):hover{background:#303b49;border-color:#8295aa}
+ button:not(:disabled):active{background:#374859}
+ button:disabled{opacity:.5;cursor:not-allowed}
+ button:focus-visible,input:focus-visible{outline:2px solid #b2d9f5;outline-offset:2px}
+ .primary{background:#b2d9f5;color:#111923;border-color:#b2d9f5;flex:1 1 112px}
+ .primary:not(:disabled):hover,.primary:not(:disabled):active{background:#d2e8fa;border-color:#d2e8fa}
+ .overview{padding:12px 14px;border-radius:12px;background:#1b2028;border:1px solid #323b47;margin:0 0 8px}
+ .sum{font-size:15px;line-height:1.4;font-weight:650;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;margin:0}
+ .meter{display:block;appearance:none;width:100%;height:5px;margin:10px 0 0;border:0;border-radius:5px;overflow:hidden;background:#3a4553;accent-color:#b2d9f5}
+ .meter[hidden]{display:none}.meter::-webkit-progress-bar{background:#3a4553;border-radius:5px}.meter::-webkit-progress-value{background:#b2d9f5;border-radius:5px}.meter::-moz-progress-bar{background:#b2d9f5;border-radius:5px}
+ .row{display:flex;align-items:center;justify-content:space-between;gap:10px 12px;flex-wrap:wrap;padding:10px 0;border-bottom:1px solid #303943}
+ .label{flex:1 1 145px;min-width:0;font-weight:500;overflow-wrap:anywhere}
+ .label.done{color:#b4becb;text-decoration:line-through}
+ .row-actions{display:flex;align-items:center;flex:0 1 auto;min-width:0;gap:7px;flex-wrap:wrap}
+ .row-actions button{min-width:44px}
+ .row-actions .step{padding-inline:10px;font-size:18px;line-height:1}
+ .state{background:#202d39;border-color:#40556a;color:#c6e5fb}
+ .state.complete{background:#20352e;border-color:#3e6956;color:#a9e2c1}
+ .quiet{background:transparent;border-color:#414b59;color:#b4becb}
+ .count{font-variant-numeric:tabular-nums;overflow-wrap:anywhere;min-width:0;text-align:left}
+ .empty{color:#b4becb;text-align:center;padding:18px 4px;margin:0;font-size:14px}
+ .status{font-size:13px;color:#b4becb;overflow-wrap:anywhere;margin:12px 0 0}.status:empty{display:none}
+ .bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:14px 0 0}
+ @media(prefers-reduced-motion:reduce){button{transition:none}}
+ @media(max-width:480px){.row-actions{flex:1 1 100%}.row-actions .quiet{margin-left:auto}.field:first-child{flex-basis:100%}}
+ `;
  shadow.append(style,box);box.className='box';
  const make=(tag,txt,cls)=>{const n=doc.createElement(tag);if(txt!==undefined)n.textContent=txt;if(cls)n.className=cls;return n;};
  const btn=(txt,fn,cls)=>{const b=make('button',txt,cls);b.type='button';b.addEventListener('click',fn);return b;};
- const input=(caption,type,max,value='')=>{const field=make('label',caption,'field'),el=make('input');el.type=type;el.value=value;if(type==='number'){el.min='0';el.max=String(max);el.step=caption==='Quantity'?'1':'0.01';el.className='number';}else{el.maxLength=max;el.autocomplete='off';}field.append(el);return {field,el};};
- const intro=make('h2',spec.title,'headline'),sub=make('p','Private functional preview · no external services. App entries are stored only on this browser.','sub'),controls=make('div',undefined,'controls'),list=make('div'),summary=make('p',undefined,'sum'),status=make('p',undefined,'status');
- status.setAttribute('role','status');summary.setAttribute('aria-live','polite');box.append(intro,sub,controls,summary,list,status);
+ const input=(caption,type,max,value='')=>{const field=make('label',caption,'field'),el=make('input');el.type=type;el.value=value;if(type==='number'){el.min='0';el.max=String(max);el.step=caption==='Quantity'?'1':'0.01';el.className='number';el.inputMode=caption==='Quantity'?'numeric':'decimal';}else{el.maxLength=max;el.autocomplete='off';}field.append(el);return {field,el};};
+ const intro=make('h2',spec.title,'headline'),sub=make('p','Private preview · entries stay on this device.','sub'),controls=make('div',undefined,'controls'),list=make('div'),overview=make('div',undefined,'overview'),summary=make('p',undefined,'sum'),meter=make('progress',undefined,'meter'),status=make('p',undefined,'status');
+ meter.hidden=true;meter.setAttribute('aria-hidden','true');overview.append(summary,meter);status.setAttribute('role','status');summary.setAttribute('aria-live','polite');box.append(intro,sub,controls,overview,list,status);
  let state;try{state=reduce(kind,JSON.parse(win.localStorage.getItem(key)||'null'));}catch{state=reduce(kind,null);status.textContent='Browser storage unavailable. Entries work until this view is closed.';}
  const save=()=>{try{win.localStorage.setItem(key,JSON.stringify(state));status.textContent='Entries saved on this browser.';}catch{status.textContent='Browser storage unavailable. Export entries before closing.';}};
  function act(action){state=reduce(kind,state,action);save();paint();}
  const caption=kind==='inventory'?'Item':kind==='leads'?'Lead or organization':kind==='quote'?'Line item':'Task';
- const title=input(caption,'text',80);controls.append(title.field);
+ const title=input(caption,'text',80);title.el.placeholder=({tasks:'e.g. Review homepage',leads:'e.g. Company name',inventory:'e.g. Camera',quote:'e.g. Video editing'})[kind];controls.append(title.field);
  let quantity,rate,tax;
  if(kind==='inventory'||kind==='quote'){quantity=input('Quantity','number',1000000,'1');controls.append(quantity.field);}
- if(kind==='quote'){rate=input('Unit price','number',1000000,'0');controls.append(rate.field);tax=input('Tax (%)','number',100,String(state.tax));tax.el.addEventListener('change',()=>act({type:'tax',value:tax.el.valueAsNumber}));controls.append(tax.field);}
+ if(kind==='quote'){rate=input('Unit price','number',1000000,'0');controls.append(rate.field);tax=input('Tax (%)','number',100,String(state.tax));tax.el.addEventListener('change',()=>{const v=tax.el.valueAsNumber;if(!Number.isFinite(v)||v<0||v>100){tax.el.value=String(state.tax);status.textContent='Tax must be between 0 and 100%.';return;}act({type:'tax',value:v});});controls.append(tax.field);}
  const add=btn('Add '+caption.toLowerCase(),()=>{
   if(!title.el.value.trim()){status.textContent='Enter a '+caption.toLowerCase()+'.';title.el.focus();return;}
   if(quantity&&(!Number.isInteger(quantity.el.valueAsNumber)||quantity.el.valueAsNumber<0||quantity.el.valueAsNumber>1000000||kind==='quote'&&quantity.el.valueAsNumber===0)||rate&&(!Number.isFinite(rate.el.valueAsNumber)||rate.el.valueAsNumber<0||rate.el.valueAsNumber>1000000)){status.textContent='Enter a valid quantity and price.';return;}
@@ -155,19 +192,42 @@ function appRuntime(host,spec,appId,reduce){
   act({type:'add',label:title.el.value,quantity:quantity?.el.valueAsNumber,rate:rate?.el.valueAsNumber});title.el.value='';title.el.focus();
  },'primary');controls.append(add);title.el.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();add.click();}});
  const money=v=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(v);
+ const rowButtons=new Map();
+ function rowAction(row,name,label,fn,cls){
+  const b=btn(label,()=>{
+   const focused=shadow.activeElement===b;
+   const index=state.rows.findIndex(x=>x.id===row.id);
+   fn();
+   if(focused){
+    const next=rowButtons.get(row.id+':'+name)||rowButtons.get(state.rows[Math.min(index,state.rows.length-1)]?.id+':'+name)||title.el;
+    next.focus({preventScroll:true});
+   }
+  },cls);
+  rowButtons.set(row.id+':'+name,b);
+  b.setAttribute('aria-label',({decrease:'Decrease quantity',increase:'Increase quantity',state:'Change status ('+label+')',remove:'Remove'})[name]+' — '+row.label);
+  return b;
+ }
  function paint(){
-  list.replaceChildren();
+  rowButtons.clear();list.replaceChildren();
   if(!state.rows.length)list.append(make('p','No entries yet. Add your first one above.','empty'));
   for(const row of state.rows){
-   const line=make('div',undefined,'row');line.append(make('span',row.label,'label'));
-   if(kind==='inventory'){line.append(btn('−',()=>act({type:'increment',id:row.id,delta:-1})),make('span',String(row.quantity),'count'),btn('+',()=>act({type:'increment',id:row.id,delta:1})));}
-   else if(kind==='quote')line.append(make('span',row.quantity+' × '+money(row.rate)+' = '+money(row.quantity*row.rate),'count'));
-   else line.append(btn(({todo:'To do',done:'Done',new:'New',contacted:'Contacted',won:'Won'})[row.status],()=>act({type:'next',id:row.id})));
-   line.append(btn('Remove',()=>act({type:'remove',id:row.id})));list.append(line);
+   const line=make('div',undefined,'row'),actions=make('div',undefined,'row-actions');
+   line.append(make('span',row.label,kind==='tasks'&&row.status==='done'?'label done':'label'));
+   if(kind==='inventory'){
+    actions.append(rowAction(row,'decrease','−',()=>act({type:'increment',id:row.id,delta:-1}),'step'),make('span',String(row.quantity),'count'),rowAction(row,'increase','+',()=>act({type:'increment',id:row.id,delta:1}),'step'));
+   }else if(kind==='quote')actions.append(make('span',row.quantity+' × '+money(row.rate)+' = '+money(row.quantity*row.rate),'count'));
+   else{
+    const label=({todo:'To do',done:'Done',new:'New',contacted:'Contacted',won:'Won'})[row.status];
+    actions.append(rowAction(row,'state',label,()=>act({type:'next',id:row.id}),row.status==='done'||row.status==='won'?'state complete':'state'));
+   }
+   actions.append(rowAction(row,'remove','Remove',()=>act({type:'remove',id:row.id}),'quiet'));line.append(actions);list.append(line);
   }
-  if(kind==='tasks')summary.textContent=state.rows.filter(r=>r.status==='done').length+' completed / '+state.rows.length+' tasks';
-  else if(kind==='leads')summary.textContent=state.rows.length+' leads · '+state.rows.filter(r=>r.status==='won').length+' won';
-  else if(kind==='inventory')summary.textContent=state.rows.length+' items · '+state.rows.reduce((a,r)=>a+r.quantity,0)+' units';
+  meter.hidden=!state.rows.length||!['tasks','leads'].includes(kind);
+  if(kind==='tasks'||kind==='leads'){
+   const complete=state.rows.filter(r=>r.status===(kind==='tasks'?'done':'won')).length;
+   meter.max=Math.max(1,state.rows.length);meter.value=complete;
+   summary.textContent=kind==='tasks'?complete+' completed / '+state.rows.length+' tasks':state.rows.length+' leads · '+complete+' won';
+  }else if(kind==='inventory')summary.textContent=state.rows.length+' items · '+state.rows.reduce((a,r)=>a+r.quantity,0)+' units';
   else{const subtotal=state.rows.reduce((a,r)=>a+r.quantity*r.rate,0);summary.textContent='Subtotal '+money(subtotal)+' · Tax '+money(subtotal*state.tax/100)+' · Total '+money(subtotal*(1+state.tax/100));}
  }
  const bar=make('div',undefined,'bar');box.append(bar);bar.append(btn('Export entries (JSON)',()=>{
@@ -180,7 +240,7 @@ export function standaloneNativeAppHtml(kind,id){
  // The downloaded app is offline with a deny-all network CSP and no imported
  // script, form action, external resources, or arbitrary user-provided code.
  const spec=specFor(kind),script='('+appRuntime.toString()+')(document.getElementById("app"),'+JSON.stringify(spec)+','+JSON.stringify(id)+','+appStateReducer.toString()+');';
- return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; connect-src \'none\'; base-uri \'none\'; form-action \'none\'"><title>'+spec.title+'</title><style>body{margin:20px auto;max-width:760px;padding:0 12px;background:#07101a;color:#eff5ff}</style></head><body><main id="app"></main><script>'+script+'</script></body></html>';
+ return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; connect-src \'none\'; base-uri \'none\'; form-action \'none\'"><title>'+spec.title+'</title><style>html{color-scheme:dark}body{margin:20px auto;max-width:760px;padding:0 12px;background:#090b0e;color:#f1f4f8}main{min-width:0}</style></head><body><main id="app"></main><script>'+script+'</script></body></html>';
 }
 export async function mountNativeAppPreview(host,r,fetcher=fetch){
  if(!host?.ownerDocument||!validReceipt(r))throw Error('app_receipt_invalid');
@@ -197,9 +257,9 @@ export async function mountNativeAppPreview(host,r,fetcher=fetch){
  }
  if(!host.isConnected)return false;
  const root=appRuntime(host,spec,r.id,appStateReducer),doc=host.ownerDocument,win=doc.defaultView;
- const actionBar=doc.createElement('div'),status=doc.createElement('p');status.setAttribute('role','status');status.style.cssText='color:#b7c8de;font-size:13px;margin:5px 0';
- actionBar.style.cssText='display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 10px';
- const button=(label)=>{const b=doc.createElement('button');b.type='button';b.textContent=label;b.style.cssText='min-height:44px;padding:8px 12px;border:1px solid #56718c;border-radius:9px;background:#1c2c42;color:#eff5ff;cursor:pointer';return b;};
+ const actionBar=doc.createElement('div'),status=doc.createElement('p');status.setAttribute('role','status');status.style.cssText='color:#b4becb;font-size:13px;margin:0;overflow-wrap:anywhere';
+ actionBar.style.cssText='display:flex;gap:8px;flex-wrap:wrap;margin:10px 0 0';
+ const button=(label)=>{const b=doc.createElement('button');b.type='button';b.textContent=label;b.style.cssText='min-height:44px;max-width:100%;padding:10px 12px;border:1px solid #495565;border-radius:11px;background:#222831;color:#f1f4f8;cursor:pointer;font:inherit;font-size:14px;overflow-wrap:anywhere';return b;};
  const download=button('Download standalone app (HTML)');download.addEventListener('click',()=>{
   const object=win.URL.createObjectURL(new win.Blob([standaloneNativeAppHtml(r.kind,r.id)],{type:'text/html;charset=utf-8'})),a=doc.createElement('a');a.href=object;a.download='rovor-'+r.kind+'-app.html';a.click();win.setTimeout(()=>win.URL.revokeObjectURL(object),1000);
  });
@@ -208,13 +268,14 @@ export async function mountNativeAppPreview(host,r,fetcher=fetch){
   try{current=await saveDescriptor(current,fetcher);save.hidden=current.saved;status.textContent=current.saved?'This app design is saved in Files. Existing entries are unchanged.':'Private save could not be confirmed. This same local app still works; try again when ready.';}catch{status.textContent='Private save unavailable. Existing entries are unchanged.';}finally{save.disabled=false;}
  });
  status.textContent=current.saved?'Saved private app design. Entries remain on this browser.':'Local app design. Save to Files when ready; entries remain here.';
- actionBar.append(download,save);root.after(actionBar);root.after(status);return true;
+ const footer=doc.createElement('div');footer.style.cssText='min-width:0;margin:0 0 12px';
+ actionBar.append(download,save);footer.append(status,actionBar);root.after(footer);return true;
 }
 // Dedicated Files section uses a bounded private descriptor index, never
 // owner-document permissions and never transmits the entered records.
 export function mountNativeAppLibrary({host,isActive=()=>true,fetcher=fetch}){
  const doc=host.ownerDocument,notice=doc.createElement('p'),rows=doc.createElement('div'),preview=doc.createElement('div'),refresh=doc.createElement('button');
- refresh.type='button';refresh.className='rw-button';refresh.textContent='Refresh saved apps';notice.className='rw-source';notice.setAttribute('role','status');rows.className='rw-file-list';host.append(notice,rows,refresh,preview);
+ refresh.type='button';refresh.className='rw-button';refresh.textContent='Refresh saved apps';notice.className='rw-source';notice.setAttribute('role','status');rows.className='rw-file-list';host.append(notice,preview,rows,refresh);
  let generation=0;
  const current=g=>g===generation&&isActive()&&host.isConnected;
  async function load(){
@@ -230,11 +291,13 @@ export function mountNativeAppLibrary({host,isActive=()=>true,fetcher=fetch}){
    notice.textContent=refs.length?refs.length+' saved private app designs · app entries remain device-local.':'No saved app designs yet. Build an app in Ask ROVOR.';
    for(const r of refs){
     const row=doc.createElement('article'),name=doc.createElement('strong'),open=doc.createElement('button');
-    row.className='rw-file-row';name.textContent=specFor(r.kind).title;open.type='button';open.className='rw-button rw-primary';open.textContent='Open app';row.append(name,open);rows.append(row);
+    row.className='rw-file-row';name.textContent=specFor(r.kind).title;open.type='button';open.className='rw-button rw-primary';open.textContent='Open app';open.setAttribute('aria-label','Open '+specFor(r.kind).title);row.append(name,open);rows.append(row);
     open.addEventListener('click',async()=>{
      if(!current(g))return;
-     preview.replaceChildren();const mount=doc.createElement('div');preview.append(mount);
-     try{await mountNativeAppPreview(mount,r,fetcher);}catch{if(mount.isConnected)mount.textContent='The saved app design could not be verified.';}
+     preview.replaceChildren();const mount=doc.createElement('div'),loading=doc.createElement('p');
+     loading.setAttribute('role','status');loading.textContent='Opening '+specFor(r.kind).title+'…';mount.append(loading);preview.append(mount);
+     open.disabled=true;
+     try{await mountNativeAppPreview(mount,r,fetcher);if(current(g)&&mount.isConnected){loading.remove?.();mount.scrollIntoView?.({block:'nearest',behavior:'auto'});}}catch{if(current(g)&&mount.isConnected)loading.textContent='The saved app design could not be verified. Try opening it again.';}finally{open.disabled=false;}
     });
    }
   }catch{if(current(g))notice.textContent='Saved app library unavailable.';}
