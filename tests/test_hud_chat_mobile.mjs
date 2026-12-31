@@ -1740,8 +1740,12 @@ test('ordinary beginning-duration video edits preserve the exact requested range
  assert.deepEqual(localMediaIntent('Trim to 2.5 seconds','video'),{kind:'video',action:'trim',start:0,end:2.5});
  assert.deepEqual(localMediaIntent('Trim from 2 to 5 seconds','video'),{kind:'video',action:'trim',start:2,end:5});
  assert.deepEqual(localMediaIntent('Extract a frame at 0.5s','video'),{kind:'video',action:'frame',at:.5});
- for(const q of ['Remove the first 5 seconds','Keep the first 5 seconds then add music','Trim to 5 seconds and replace the soundtrack','Do not trim to 5 seconds'])
+ for(const q of ['Remove the first 5 seconds','Keep the first 5 seconds then add music','Trim to 5 seconds and replace the soundtrack'])
   assert.deepEqual(localMediaIntent(q,'video'),{kind:'video',action:'unsupported'});
+ for(const q of ['Do not trim to 5 seconds',"Don't trim from 0 to 5 seconds",'Do not trim this video from 0 to 5 seconds',"Don't extract a frame at 1s",'Please never save a still'])
+  assert.deepEqual(localMediaIntent(q,'video'),{kind:'video',action:'declined'});
+ for(const q of ['Do not crop this photo','Please don’t resize to square','Never rotate 90 degrees'])
+  assert.deepEqual(localMediaIntent(q,'image'),{kind:'image',action:'declined'});
 });
 
 test('explicit latest and revised studio video retrieval chooses the real newest saved revision, never an edit request',async()=>{
