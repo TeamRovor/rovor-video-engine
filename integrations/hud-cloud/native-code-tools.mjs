@@ -7,7 +7,7 @@ import {isOpenRouterExtraRoute,OPENROUTER_GLM_ROUTE} from './hosted-bootstrap.mj
 // network, terminal, credential or arbitrary tool access is granted here.
 import {publicCampaignReviewId,publicCampaignReviewPrompt,workforcePromptAllowed,WALTER_REVIEW_PREFIX} from './supervisor-policy.mjs';
 import {serviceCardSpec} from './service-card-renderer.mjs';
-import {ROVOR_OPERATING_PROFILE,rovorEmployeeProfile} from './model-operating-profile.mjs';
+import {ROVOR_OPERATING_PROFILE,rovorEmployeeProfile,ownerTaskConditioning} from './model-operating-profile.mjs';
 export const NATIVE_CODE_JOB='gc-agent-code-tool-v1';
 export const NATIVE_CODE_PATH='dashboard/command-center/native-v8-9/hud-chat.js';
 export const NATIVE_CODE_TOOL='read_repo_excerpt';
@@ -179,7 +179,8 @@ export async function employeeNativeRequest(job,route){
  // Keep the original immutable envelope and output budget. A reviewer does
  // not need the general business-author prompt; the exact review rubric is
  // already present in its immutable user message.
- const conditioning=artifactReview?[artifactReviewSystem,visualScope]:[ROVOR_OPERATING_PROFILE,rovorEmployeeProfile(job.employee),ordinarySystem,visualScope];
+ const ownerTask=artifactReview?null:ownerTaskConditioning(job);
+ const conditioning=artifactReview?[artifactReviewSystem,visualScope]:ownerTask?[ownerTask]:[ROVOR_OPERATING_PROFILE,rovorEmployeeProfile(job.employee),ordinarySystem,visualScope];
  const request={model:route.route,stream:false,max_tokens:2048,messages:[{role:'system',content:conditioning.filter(Boolean).join('\n')},{role:'user',content:job.prompt}]};
  if(job.id===NATIVE_CODE_JOB){
   // This fixed pilot has the exact prior message used by a continuation.
