@@ -1,7 +1,7 @@
 import {WALTER_REVIEW_PREFIX} from '../integrations/hud-cloud/supervisor-policy.mjs';
 import './test_hud_hosted_requesty.mjs';
 import './test_hud_native_code_tools.mjs';
-import {preferPatchRoute,chooseHostedTaskRoute,verifiedReviewRouteEvidence,hostedProviderDispatches,preferVerifiedReviewYield} from '../integrations/hud-cloud/hosted-workforce.mjs';
+import {preferPatchRoute,chooseHostedTaskRoute,verifiedReviewRouteEvidence,hostedProviderDispatches,preferVerifiedReviewYield,preferRecentlyResponsiveRoutes} from '../integrations/hud-cloud/hosted-workforce.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
@@ -2311,4 +2311,22 @@ test('source routing weighs repeated exact rejected receipts before speed when a
  assert.deepEqual(await preferPatchRoute(f.DB,[fast,unused],NOW),[fast],'do not substitute an unproven model for the only applied model');
  assert.deepEqual(await preferPatchRoute(f.DB,[fast],NOW),[fast]);
  assert.deepEqual(await preferPatchRoute(f.DB,[fast,slow],NOW+86400000),[fast,slow],'expired evidence cannot lock out a route');
+});
+
+test('closed unknown on a distinct discovery job deprioritizes the exact route for new work only',async()=>{
+ const f=setup(),d=f.sqlite,gem={route:'gemini/gemini-3.8-flash',provider:'gemini',actual_model:'gemini-3.8-flash',connection_id:'gem-account'},other={...gem,connection_id:'other-account'},alt={route:'groq/openai/gpt-oss-20b',provider:'groq',actual_model:'openai/gpt-oss-20b',connection_id:'groq-account'};
+ const id='gc-rec-'+'a'.repeat(40),at=NOW-5000,auth=at-150000,expiry=at-30000,closed=at+1000;
+ d.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,error_code,human_review) VALUES(?,?,'Mike','research','Discovery','Public source',?,'v2',?,?,?,'failed','walter_closed_unknown_result','not_recorded')").run(id,id,'a'.repeat(40),auth-2,auth,at);
+ d.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(id,'b'.repeat(64),expiry,gem.route,gem.provider,gem.actual_model,gem.connection_id,auth);
+ assert.deepEqual(await preferRecentlyResponsiveRoutes(f.DB,[gem,alt],NOW),[gem,alt],'no immutable closure, no preference');
+ d.prepare('INSERT INTO hud_hosted_uncertain_closures VALUES(?,?,?,?,?,?)').run(id,closed,'uncertain','chat_upstream_unavailable',at,auth);
+ assert.deepEqual(await preferRecentlyResponsiveRoutes(f.DB,[gem,other,alt],NOW),[other,alt],'only the exact failed account and model are deprioritized');
+ assert.deepEqual(await preferRecentlyResponsiveRoutes(f.DB,[gem],NOW),[gem],'no artificial blocking of the last route');
+ assert.deepEqual(await preferRecentlyResponsiveRoutes(f.DB,[gem,alt],closed+900001),[gem,alt],'expires without owner action');
+ const fresh='gc-hosted-test-responsive',successAt=NOW-20,digest='c'.repeat(64);
+ d.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,actual_model,output,output_sha256,human_review) VALUES(?,?,'Jane','code_review','New source','Public source',?,'v2',?,?,?,'needs_review',?,?,?,'not_recorded')").run(fresh,fresh,'a'.repeat(40),closed+1,closed+2,successAt,gem.actual_model,'receipt',digest);
+ d.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(fresh,'d'.repeat(64),NOW+1000,gem.route,gem.provider,gem.actual_model,gem.connection_id,closed+2);
+ d.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,?)').run(fresh,digest,gem.provider,gem.route,gem.actual_model,10,20,successAt,'actual-success',0);
+ assert.deepEqual(await preferRecentlyResponsiveRoutes(f.DB,[gem,alt],NOW),[gem,alt],'new positive exact $0 receipt restores the route');
+ assert.equal(d.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(id).state,'failed','old unknown result is never replayed');
 });

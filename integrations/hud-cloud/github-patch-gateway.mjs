@@ -1544,7 +1544,12 @@ const STANDING_PRODUCT_RULES=Object.freeze([
  // Files index already exposes the exact verified native deliverable.
  {id:'standing-product-native-file-search-v1',path:'dashboard/command-center/native-v8-9/operator-workspace.mjs',
   find:"navigate('files');void openPreview({id:j.id,title:j.title,bytes:j.file_bytes,digest:j.file_sha,href:'/api/hud/workforce/artifact/'+j.id+'/'+j.file_sha},null);",
-  objective:"Fix Find File for native artwork, worksheets and pages. Only after navigate('files'), before generic openPreview, add if(j.id.startsWith('gc-native-python-'))return; so the exact saved file row is shown, not the model tool receipt. Preserve the ordinary text file direct preview and existing authentication."}
+  objective:"Fix Find File for native artwork, worksheets and pages. Only after navigate('files'), before generic openPreview, add if(j.id.startsWith('gc-native-python-'))return; so the exact saved file row is shown, not the model tool receipt. Preserve the ordinary text file direct preview and existing authentication."},
+ // Actual live Workforce displayed Mike's actionable repair as the same
+ // "Engineering maintenance" title used by prior unrelated code jobs.
+ {id:'standing-product-readable-engineering-results-v1',path:'dashboard/command-center/native-v8-9/workforce-job-detail.mjs',
+  find:"if(/^Investigate verified GitHub discovery run-\\d+$/i.test(t)||['patch','code_review'].includes(job?.kind))return 'Engineering maintenance';",
+  objective:"Make engineering assignment titles understandable. In ownerJobTitle, retain generic discovery titles. For patch/code_review, return t only for 12-110 chars starting Fix, Improve, Keep, Prevent, Restore or Make, with only letters, spaces, commas and no long hash-like words. Preserve all other sanitizers and states."}
 ]);
 export function standingProductFinding(rule,source){
  if(typeof source!=='string'||source.split(rule.find).length!==2)return null;
