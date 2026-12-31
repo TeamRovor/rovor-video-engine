@@ -1653,7 +1653,7 @@ async function event(db,job,step,reference,now){
  if(r.meta?.changes!==1)throw Error('github_write_receipt_unconfirmed');
 }
 const NATIVE_RELEASE_STATES=new Set(['disabled_or_stopped','standing_inactive','release_reconciliation_required','no_eligible_draft',
- 'exact_review_required','exact_native_scope_required','pr_not_exact_or_mergeable','exact_ci_not_green','source_changed','source_repin_queued','source_scope_invalidated','pr_file_scope_invalid','pr_blob_invalid','pr_blob_mismatch','pr_head_invalid','pr_tree_invalid','stopped_or_expired','release_already_claimed','merged_pending_protected_deploy','release_not_completed']);
+ 'exact_review_required','exact_native_scope_required','pr_not_exact_or_mergeable','exact_ci_not_green','source_changed','source_repin_queued','source_scope_invalidated','source_pr_closed_unmerged','pr_file_scope_invalid','pr_blob_invalid','pr_blob_mismatch','pr_head_invalid','pr_tree_invalid','stopped_or_expired','release_already_claimed','merged_pending_protected_deploy','release_not_completed']);
 async function observeNativeRelease(db,now,result){
  const state=NATIVE_RELEASE_STATES.has(result?.state)?result.state:'publisher_unconfirmed';
  await db.prepare(`INSERT INTO hud_autonomous_lane_observations(lane,observed_at,state) VALUES('native_release',?,?)
@@ -1665,11 +1665,11 @@ async function observeNativeRelease(db,now,result){
 // defect gets its own durable request and the existing independent publisher.
 const RETIRED_PRIVATE_READ_RULES=Object.freeze(['standing-product-files-transient-read-v1','standing-product-find-transient-read-v1']);
 const STANDING_PRODUCT_RULES=Object.freeze([
- // Fresh workforce history can contain a failed newer assignment even when
- // Mike has a prior confirmed applied change. Named status should show both.
- {id:'standing-product-named-employee-last-applied-v1',path:'dashboard/command-center/native-v8-9/chat-private-read-tools.mjs',
-  find:"brief=[diagnosis||(!picked?'No recent recorded assignment for '",
-  objective:"Named employee brief: show latest change on main if different from picked. Filter ordered by 40 hex applied_commit and groundedTime(applied_at,now); sort newest applied_at; append 'Latest change on main: '+rowSummary(applied,true) if present and not picked. Preserve current status; no live deployment claim."},
+ // Actual named employee list ranks their verified applied engineering
+ // improvements below unrelated older plans because they are technical.
+ {id:'standing-product-applied-job-order-v1',path:'dashboard/command-center/native-v8-9/workforce-job-detail.mjs',
+  find:"const rank=j=>j.category==='active'?0:!j.ownerTechnical&&",
+  objective:"Workforce results must prioritize actual source improvements. In ownerJobOrder only, add j.label==='Applied on main'?1: immediately after active rank 0; preserve existing other ranks, chronological tie-break, private technical files and no deployment claim."},
  // Actual read-only status now reports "Workforce enabled" even when the
  // live ledger confirms zero active jobs. The owner rejected that wording.
  {id:'standing-product-truthful-chat-workforce-state-v1',path:'dashboard/command-center/native-v8-9/chat-private-read-tools.mjs',
@@ -3080,6 +3080,30 @@ function exactNativePr(pr,row){
   pr.changed_files===1&&pr.commits===1&&pr.head?.sha===row.commit_sha&&pr.head?.ref===row.branch&&pr.head?.repo?.full_name===REPO&&
   pr.base?.ref==='main'&&pr.base?.repo?.full_name===REPO&&SHA.test(pr.base?.sha||'');
 }
+// A definitively closed, unmerged exact app draft cannot be published.
+// Record that observed disposition without erasing its original writer or
+// independent review receipt, and allow other authorized work to progress.
+export async function settleClosedRepositoryDraft(db,row,packet,pr,series,now){
+ const closed=Date.parse(pr?.closed_at||''),reason='source_pr_closed_unmerged';
+ if(!row.direct_request_id||packet?.repository_source_v1!==true||pr?.state!=='closed'||pr.merged!==false||pr.merged_at!==null||
+  pr.user?.login!=='rovor-cloud-workforce[bot]'||!exactNativePr({...pr,state:'open',mergeable:true},row)||
+  !Number.isSafeInteger(closed)||closed<row.authorized_at||closed>now)return null;
+ const results=await db.batch([
+  db.prepare(`INSERT OR IGNORE INTO hud_github_native_releases(job_id,head_sha,pr_number,started_at,state,finished_at,error_code)
+   SELECT ?,?,?,?,'failed',?,? WHERE (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
+   AND EXISTS(SELECT 1 FROM hud_github_patch_jobs p JOIN hud_direct_source_requests a ON a.job_id=p.job_id
+    JOIN hud_cloud_workforce_series z ON z.id=1 WHERE p.job_id=? AND p.state='opened' AND p.commit_sha=? AND p.pr_number=?
+     AND p.output_sha256=? AND p.expires_at>? AND a.id=? AND a.state='queued' AND a.target='repository_source_v1'
+     AND a.request_text=? AND a.series_approved_at=? AND a.expires_at>? AND z.active=1 AND z.approved_at=a.series_approved_at AND z.expires_at>?)
+   AND NOT EXISTS(SELECT 1 FROM hud_github_native_releases r WHERE r.job_id=? OR r.state IN ('claimed','uncertain'))`)
+   .bind(row.job_id,row.commit_sha,row.pr_number,now,now,reason,row.job_id,row.commit_sha,row.pr_number,row.output_sha256,now,row.direct_request_id,packet.objective,series.approved_at,now,now,row.job_id),
+  db.prepare(`UPDATE hud_direct_source_requests SET state='blocked',error_code=? WHERE id=? AND job_id=? AND state='queued' AND changes()=1`)
+   .bind(reason,row.direct_request_id,row.job_id)
+ ]);
+ if(results[0]?.meta?.changes!==1)return null;
+ if(results[1]?.meta?.changes!==1)throw Error('closed_source_receipt_unconfirmed');
+ return {state:reason,job_id:row.job_id,pr_number:row.pr_number};
+}
 // A different approved improvement may update the same file while an
 // employee's draft waits for CI. Preserve the old reviewed job and draft;
 // never merge its stale whole-file blob or let it block every later job.
@@ -3250,6 +3274,10 @@ export async function releaseNativeHudDraft(env,now=Date.now(),send=fetch){
   await verifyApprovedSourceScope(db,job.id,p);
   const read=sharedRead??=client(await mintGithubReadToken(env,now,send),send);
   const pr=await read('/pulls/'+row.pr_number);
+  if(!recovery&&row.direct_request_id&&packet.repository_source_v1===true&&pr.state==='closed'&&pr.merged===false){
+   const settled=await settleClosedRepositoryDraft(db,row,packet,pr,series,Math.max(now,Date.now()));
+   if(settled)return settled;
+  }
   const originalHead=row.commit_sha,rebased=pr.head?.sha!==originalHead;
   let refreshedSource=null;
   if(!recovery&&row.direct_request_id&&packet.repository_source_v1===true&&!rebased&&pr.draft===true&&

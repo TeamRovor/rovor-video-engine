@@ -3184,20 +3184,20 @@ test('retired internal raw-network read instructions settle waiting without any 
 });
 
 
-test('standing product discovery assigns Mike the real gap between latest assignment and applied change',async()=>{
+test('standing product discovery assigns Mike the actual applied-result ordering gap',async()=>{
  const {maintainRepositoryStandingProduct}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
  db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
- const path='dashboard/command-center/native-v8-9/chat-private-read-tools.mjs';
+ const path='dashboard/command-center/native-v8-9/workforce-job-detail.mjs';
  const full=readFileSync(new URL('../'+path,import.meta.url),'utf8');
- const lines=full.split('\n'),index=lines.findIndex(l=>l.includes("brief=[diagnosis||(!picked?'No recent recorded assignment for '"));
- assert(index>0);const source=lines.slice(index-5,index+5).join('\n');
+ const lines=full.split('\n'),index=lines.findIndex(l=>l.includes("const rank=j=>j.category==='active'?0:!j.ownerTechnical&&"));
+ assert(index>0);const source=lines.slice(index-2,index+4).join('\n');
  const upstream0=upstream(s,calls,{source,sourcePath:path});
  const send=(url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):upstream0(url,init);
  const job=await maintainRepositoryStandingProduct(s.env,NOW,send);assert.equal(job.status,202,JSON.stringify(job.body));
  const row=db.prepare('SELECT employee,state,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(job.body.job_id);
- assert.equal(row.employee,'Mike');assert.equal(row.state,'queued');assert.match(row.prompt,/show latest change on main/);
+ assert.equal(row.employee,'Mike');assert.equal(row.state,'queued');assert.match(row.prompt,/prioritize actual source improvements/);
  assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,send),null);
 });
 test('standing product discovery queues the actual service catalog inline digest mismatch exactly once',async()=>{
@@ -3220,6 +3220,33 @@ test('standing product discovery queues the actual service catalog inline digest
  assert.equal(db.prepare("SELECT count(*) n FROM hud_direct_source_requests WHERE target='repository_source_v1'").get().n,1);
 });
 
+test('an exact closed unmerged app draft reaches a durable blocked result without retrying or holding later publications',async()=>{
+ const {settleClosedRepositoryDraft,queueDirectHudRepair,directHudRequestStatus}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const s=setup(),db=s.sqlite;enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ const series={active:1,source_commit:base,approved_at:NOW-1000,expires_at:253402214399999};
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,series.approved_at,series.expires_at);
+ const path='tools/creative/animation_scene.py',before='frames = 12',objective='Fix repository file '+path+':1: Improve the Blender 3D animation frame count.';
+ const send0=upstream(s,[],{source:before+'\n',sourcePath:path});
+ const send=(url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):send0(url,init);
+ const session='b'.repeat(64),q=await queueDirectHudRepair(s.env,{confirm:'assign_public_hud_source_v1',text:objective},session,NOW,send),id=q.body.job_id;
+ assert.ok(id,JSON.stringify(q.body));const job=db.prepare('SELECT prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(id),packet=JSON.parse(job.prompt.split('\n').at(-1));
+ const output=JSON.stringify({...proposal,change:{path,blob_sha:blob,before,after:'frames = 24'}}),hash=digest(output);
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=? WHERE id=?").run(output,hash,id);
+ const branch='rovor/patch-'+digest(id).slice(0,24);
+ db.prepare("INSERT INTO hud_github_patch_jobs(job_id,output_sha256,base_commit,path,branch,authorized_at,expires_at,started_at,finished_at,state,commit_sha,pr_number) VALUES(?,?,?,?,?,?,?,?,?,'opened',?,99)").run(id,hash,base,path,branch,NOW,series.expires_at,NOW,NOW,commit);
+ const row={...db.prepare('SELECT * FROM hud_github_patch_jobs WHERE job_id=?').get(id),direct_request_id:q.body.request_id};
+ const pr={number:99,state:'closed',merged:false,merged_at:null,closed_at:new Date(NOW+1).toISOString(),draft:true,user:{login:'rovor-cloud-workforce[bot]'},head:{sha:commit,ref:branch,repo:{full_name:'TeamRovor/rovor-video-engine'}},base:{sha:base,ref:'main',repo:{full_name:'TeamRovor/rovor-video-engine'}},changed_files:1,commits:1};
+ for(const invalid of [{...pr,head:{...pr.head,sha:'f'.repeat(40)}},{...pr,merged:true},{...pr,state:'open'},{...pr,user:{login:'different'}},{...pr,closed_at:new Date(NOW+9999).toISOString()}])assert.equal(await settleClosedRepositoryDraft(s.env.DB,row,packet,invalid,series,NOW+2),null);
+ db.exec('UPDATE hud_cloud_workforce_control SET enabled=0');assert.equal(await settleClosedRepositoryDraft(s.env.DB,row,packet,pr,series,NOW+2),null);enable(s);
+ assert.equal((await settleClosedRepositoryDraft(s.env.DB,row,packet,pr,series,NOW+2)).state,'source_pr_closed_unmerged');
+ const receipt=(await directHudRequestStatus(s.env,q.body.request_id,session)).body;
+ assert.equal(receipt.state,'blocked');assert.equal(receipt.release_state,'failed');assert.equal(receipt.main_applied,false);assert.equal(receipt.deployment_verified,false);
+ const retained=db.prepare('SELECT state,commit_sha,pr_number,output_sha256 FROM hud_github_patch_jobs WHERE job_id=?').get(id);
+ assert.deepEqual({...retained},{state:'opened',commit_sha:commit,pr_number:99,output_sha256:hash});
+ assert.equal(await settleClosedRepositoryDraft(s.env.DB,row,packet,pr,series,NOW+3),null);
+ assert.equal((await releaseNativeHudDraft(s.env,NOW+4,send)).state,'no_eligible_draft');
+});
 test('a stale independently reviewed repository draft frees the original request for a fresh exact source pin without changing the old GitHub receipt',async()=>{
  const {repinStaleRepositoryDraft,queueDirectHudRepair,maintainDirectHudRequests}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  const s=setup(),db=s.sqlite,calls=[];enable(s);
