@@ -1031,7 +1031,7 @@ export function sourceStatusReceipt(r,id){
     let text,terminal=false;
     if(live){text=(r.deployment_target==='public_website'?'Website':'HUD')+' change deployed · production verified';terminal=true;}
     else if(r.state==='blocked'||r.state==='expired'){
-      text=r.error_code==='matching_source_already_attempted'?'An identical pinned source attempt already exists; no duplicate was started.':r.state==='blocked'&&['source_proposal_invalid','source_review_preflight_failed','worker_attempt_failed','review_attempt_failed','independent_review_escalated'].includes(r.error_code)?'The preserved attempts did not yield a publishable change.':'The saved request is blocked or its work authorization expired.';terminal=true;
+      text=r.error_code==='matching_source_already_attempted'?'An identical pinned source attempt already exists; no duplicate was started.':r.state==='blocked'&&r.error_code==='source_pr_closed_unmerged'?'The proposed change was closed without being deployed.':r.state==='blocked'&&['source_proposal_invalid','source_review_preflight_failed','worker_attempt_failed','review_attempt_failed','independent_review_escalated'].includes(r.error_code)?'The preserved attempts did not yield a publishable change.':'The saved request is blocked or its work authorization expired.';terminal=true;
     }else if(r.state==='waiting')text=r.error_code?'Corrective attempt waiting · previous result preserved':'Saved in cloud queue · starts when source lane is free';
     else if(r.release_state==='merged'||r.main_applied===true)text='Merged · waiting for production verification';
     else if(r.patch_state==='opened')text='GitHub change saved · release not yet verified';
