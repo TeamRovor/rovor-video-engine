@@ -10091,6 +10091,25 @@
           "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52887686398"
         }
       ]
+    },
+    {
+      "id": "rovor-model-neutral-source-review-20261230",
+      "title": "Give every admitted source-review model an exact independent GitHub decision transport",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / ChatGPT provider-independent GitHub execution 20261230",
+      "branch": "fix/model-neutral-source-review-20261230",
+      "scopes": [
+        "integrations/hud-cloud/native-code-tools.mjs",
+        "tests/test_hud_native_code_tools.mjs"
+      ],
+      "depends_on": [
+        "rovor-live-source-packet-author-20261230"
+      ],
+      "updated_at": "2026-12-31T02:49:01.904Z",
+      "next_update": "After actual producer-shaped review transport regression and protected VPS release.",
+      "next_action": "Recognize exact server-issued source review packets for both single textual changes and coordinated worktree edits. Replace generic deliverable draft system text with a compact independent verdict contract; preserve existing immutable user packet, provider-specific admission, metering and publishing gates.",
+      "acceptance": "Valid actual single-file and coordinated worktree source-review packets receive identical independent plain-text verdict instructions on every admitted text route; other requests retain current behavior. No author tool calls, JSON verdict coercion, new model access or scope expansion; malformed source envelopes cannot enter dedicated transport. Verify worker receipt path and protected release."
     }
   ]
 }

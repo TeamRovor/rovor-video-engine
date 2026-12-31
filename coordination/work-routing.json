@@ -1911,6 +1911,14 @@
         "github-write",
         "local-exec"
       ]
+    },
+    "rovor-model-neutral-source-review-20261230": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "local-exec"
+      ]
     }
   }
 }
