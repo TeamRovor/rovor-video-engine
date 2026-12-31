@@ -126,13 +126,43 @@ test('VPS lets independent work advance across blocked wakes without retrying in
   for(let i=0;i<3;i++)await assert.rejects(run(f),/still_running/);
   assert.equal(calls[blocked],1);
   assert.equal(calls[blocked==='maintain'?'patch':'maintain'],4);
-  if(['discover','workforce','record'].includes(blocked))assert.equal(calls.discover,1);
-  else assert.equal(calls.record,4);
+  // Discovery and workforce/receipt have independent leases on the VPS.
+  assert.equal(calls.discover,blocked==='discover'?1:4);
+  assert.equal(calls.workforce,['workforce','record'].includes(blocked)?1:4);
+  assert.equal(calls.record||0,blocked==='workforce'?0:blocked==='record'?1:4);
   gate.resolve();await first;
   await run(f);
   assert.equal(calls[blocked],2);
-  assert.equal(calls.discover,calls.record);
+  assert.equal(calls.discover,blocked==='discover'?2:5);
+  assert.equal(calls.workforce,['workforce','record'].includes(blocked)?2:5);
+  assert.equal(calls.record,calls.workforce);
  }
+});
+test('VPS records workforce wakes during one unresolved GitHub discovery, then resumes discovery after failure',async()=>{
+ const {enableVpsLaneIsolation,runCloudScheduledLanes:run}=await import('../integrations/hud-cloud/scheduled-lanes.mjs?discovery');
+ enableVpsLaneIsolation();
+ const held=Promise.withResolvers(),firstReceipt=Promise.withResolvers();
+ let discoveries=0,ticks=0;const receipts=[];
+ const f={...defaultFns(),
+  discover:async()=>{if(++discoveries===1)await held.promise;},
+  workforce:async()=>({status:200,body:{state:'hosted_worker_managed',dispatched:0,tick:++ticks}}),
+  record:async(start,finish,result)=>{receipts.push({start,finish,result});firstReceipt.resolve();}
+ };
+ const first=run(f);
+ const firstFailure=assert.rejects(first,/scheduled_native_discovery_failed/);
+ try{
+  await firstReceipt.promise;
+  // Recording has completed and the workforce lease has settled.
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(receipts.length,1);
+  await assert.rejects(run(f),/scheduled_discovery_still_running/);
+  assert.equal(discoveries,1);
+  assert.deepEqual(receipts.map(r=>r.result.body.tick),[1,2]);
+ }finally{held.reject(Error('private upstream error'));await firstFailure;}
+ assert.deepEqual(await run(f),{status:'completed'});
+ assert.equal(discoveries,2);
+ assert.deepEqual(receipts.map(r=>r.result.body.tick),[1,2,3]);
+ assert(receipts.every(r=>r.result.status===200&&r.result.body.dispatched===0&&r.start===1000&&r.finish===1000));
 });
 test('a failed VPS operation releases only its own lock',async()=>{
  const {enableVpsLaneIsolation,runCloudScheduledLanes:run}=await import('../integrations/hud-cloud/scheduled-lanes.mjs?recovery');
