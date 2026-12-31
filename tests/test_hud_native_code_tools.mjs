@@ -23,6 +23,55 @@ test('exact public source packet asks only supported Groq models for a closed pi
  const d={...doc(),choices:[{finish_reason:'stop',message:{content:JSON.stringify({version:1,base_commit:p.base_commit,title:'Guard missing stream',summary:'Keep decoder errors',change:{path,blob_sha:p.blob_sha,before:source,after:source}})}}]};
  const sent=await wire(job,d);assert.equal(sent.state,'employee_complete');assert.equal(sent.requests.length,1);assert.equal(sent.requests[0].response_format.json_schema.strict,true);assert.deepEqual(JSON.parse(sent.results[0].output).change.path,path);
 });
+test('every admitted text transport gets the same pinned compact author contract without speculative options',async()=>{
+ const path='tools/video_version_delta_qa.py',p={path,base_commit:'a'.repeat(40),blob_sha:'b'.repeat(40),snippet_sha256:sha(source),source_excerpt:source,objective:'Fix repository file '+path+':82: Correct an observable failure.',repository_source_v1:true,author:'Hank'};
+ const job={...continuation(p),employee:'Hank'};
+ const routes=[
+  route,{provider:'gemini',route:'gemini/gemini-3.5-flash-lite',actual_model:'gemini-3.5-flash-lite'},
+  {provider:'openrouter',route:'openrouter/google/gemma-4-31b-it:free',actual_model:'google/gemma-4-31b-it:free'},
+  {provider:'cloudflare-ai',route:'cloudflare-ai/@cf/zai-org/glm-4.7-flash',actual_model:'@cf/zai-org/glm-4.7-flash'},
+  {provider:'requesty',route:'requesty/google/gemma-4-31b-it',actual_model:'google/gemma-4-31b-it'},
+  {provider:'clodfree',route:'clodfree/clod/gemma-4-31b-it',actual_model:'clod/gemma-4-31b-it'},
+  {provider:'kilo',route:'kilo/example:free',actual_model:'example:free'}
+ ];
+ const ordinary=await employeeNativeRequest({id:'gc-normal-job',employee:'Hank',prompt:'Produce the requested deliverable.'},route);
+ let system=null;
+ for(const model of routes){
+  const r=await employeeNativeRequest(job,model);
+  assert.equal(r.mode,null);assert.equal(r.request.model,model.route);assert.equal(r.request.max_tokens,2048);
+  assert.equal(r.request.tools,undefined);assert.equal(r.request.tool_choice,undefined);
+  assert.deepEqual(r.request.messages[1],{role:'user',content:job.prompt});
+  const s=r.request.messages[0].content;system??=s;assert.equal(s,system);
+  assert.match(s,/Hank, ROVOR Digital source author/);assert.match(s,/exactly one valid JSON object/);assert.match(s,/No markdown fences/);
+  assert(s.length<ordinary.request.messages[0].content.length);
+  if(model.provider!=='groq')assert.equal(r.request.response_format,undefined);
+ }
+ for(const p2 of [{...p,snippet_sha256:'0'.repeat(64)},{...p,author:'Mike'},{...p,repository_source_v1:false}]){
+  const r=await employeeNativeRequest({...continuation(p2),employee:'Hank'},route);
+  assert.equal(r.request.messages[0].content,ordinary.request.messages[0].content);
+  assert.equal(r.request.response_format,undefined);
+ }
+});
+test('known structured transports get a pinned coordinated worktree schema; other models retain the exact public packet',async()=>{
+ const base='a'.repeat(40),scope=(path,snippet,blob='b')=>({path,base_commit:base,blob_sha:blob.repeat(40),snippet,snippet_sha256:sha(snippet),start_line:7,end_line:7});
+ const scopes=[scope('dashboard/command-center/native-v8-9/hud-mobile.css','.panel{padding:8px}'),scope('dashboard/command-center/native-v8-9/operator-workspace.mjs','const width=320;','c')];
+ const p={multi_worktree_v1:true,objective:'Make the panel readable',base_commit:base,scopes,author:'Jane'};
+ const job={...continuation(p),employee:'Jane'};
+ const r=await employeeNativeRequest(job,route),schema=r.request.response_format.json_schema.schema;
+ assert.deepEqual(schema.properties.version.enum,[2]);assert.deepEqual(schema.properties.base_commit.enum,[base]);
+ assert.deepEqual(schema.properties.changes.items.properties.path.enum,scopes.map(s=>s.path));
+ assert.deepEqual(schema.properties.changes.items.properties.blob_sha.enum,scopes.map(s=>s.blob_sha));
+ assert.equal(schema.properties.changes.items.additionalProperties,false);assert.match(r.request.messages[0].content,/include every authorized change/);
+ const peer=await employeeNativeRequest(job,{provider:'gemini',route:'gemini/gemini-3.5-flash-lite',actual_model:'gemini-3.5-flash-lite'});
+ assert.equal(peer.request.response_format,undefined);assert.deepEqual(peer.request.messages,r.request.messages);
+ const site={...p,scopes:[scope('website/public/index.html','<h1>Existing headline</h1>')],author:'Saul'};
+ const one=await employeeNativeRequest({...continuation(site),employee:'Saul'},route);
+ assert.deepEqual(one.request.response_format.json_schema.schema.properties.changes.items.properties.path.enum,['website/public/index.html']);
+ for(const bad of [{...p,author:'Mike'},{...p,scopes:[scopes[0],scopes[0]]},{...p,scopes:[scopes[0],{...scopes[1],snippet_sha256:'0'.repeat(64)}]},{...p,scopes:[scopes[0]]}]){
+  const fallback=await employeeNativeRequest({...continuation(bad),employee:'Jane'},route);
+  assert.equal(fallback.request.response_format,undefined);assert.doesNotMatch(fallback.request.messages[0].content,/ROVOR Digital source author/);
+ }
+});
 test('validated native call is the only canonical receipt and every provider/usage/cost/cache/fallback check remains',()=>{
  assert.deepEqual(nativeCodeReceiptEnvelope(doc()),envelope);
  assert.deepEqual(parseNativeToolCall(JSON.stringify(envelope)),envelope);assert.deepEqual(parseNativeToolCall(envelope),envelope);
