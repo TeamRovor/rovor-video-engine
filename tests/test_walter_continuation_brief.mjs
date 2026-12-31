@@ -17,7 +17,7 @@ test('accepted evidence supplies a distinct actual follow-through artifact rathe
  const {sourceFollowThrough}=await import('../integrations/hud-cloud/walter-continuation.mjs');
  const anchor={title:'Produce an original editable editorial social poster artwork',artifact_sha256:'a'.repeat(64)};
  const derived=sourceFollowThrough('7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1',anchor);
- assert.equal(derived.artifact_type,'svg');assert.equal(derived.employee,'Saul');assert.match(derived.brief,/distinct original editable editorial SVG/);assert.ok(pythonBrief(derived.brief));
+ assert.equal(derived.artifact_type,'svg');assert.equal(derived.employee,'Saul');assert.match(derived.brief,/distinct original editable editorial SVG/);assert.match(derived.brief,/hosted Blender renders verified; Moho access unconfirmed/);assert.doesNotMatch(derived.brief,/Blender are not connected/);assert.ok(pythonBrief(derived.brief));
  assert.equal(sourceFollowThrough('7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1',{...anchor,artifact_sha256:'unverified'}),null);
 });
 
