@@ -18,6 +18,7 @@ let geminiVerified=false,websiteReceipt=null,websiteInspections=0,websiteLinkRec
 let server,chrome,ws,tmp,serial=0,submits=0,readinessRequests=0,polls=0,submittedPayload=null,chromeLog='',chromeExit=null,editQueues=0,editPayload=null,typedWorkSubmissions=0,typedWorkPayload=null,evolveRequests=0,workLookupRequests=0;
 const editFixtureId='gc-patch-src-'+'f'.repeat(40),editFixtureSource='  #screen .drawer header{\n    font-size:12px!important;\n  }',editFixtureHash=createHash('sha256').update(editFixtureSource).digest('hex');
 let terminalRateLimit=false,sourceDraftOpened=false;
+let artifactIndexFailure=0;
 let terminalFixtureCalls=0;
 const submittedJobs=new Map(),fixtureProjects=new Map(),fixtureAssignmentLinks=new Map(),fixtureKnowledge=new Map(),fixtureReportLinks=new Map(),fixtureDocLinks=new Map(),fixtureOwnerDocs=new Map(),fixtureConcepts=[],fixtureMemories=[];
 const fixtureJpeg=Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCABAAEADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDj6KKK9s8oKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA/9k=','base64'),fixtureJpegSha=createHash('sha256').update(fixtureJpeg).digest('hex');
@@ -310,6 +311,7 @@ async function main(){
       return respond(res,{source,observed_at:Date.now(),capacity:100,...(fixtureProjects.has('7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1')?{creative_progress:{project_id:'7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1',revision:1,actions:[{action:'creative-templates',state:'verified'},{action:'creative-animation',state:'verified'},{action:'creative-commercial',state:'blocked'}]}}:{}),deadline_agenda:{total:dates.length,items:dates.slice(0,8)},items:current.map(({id,revision,title,priority,stage,updated_at,milestones_total,milestones_done})=>({id,revision,title,priority,stage,updated_at,milestones_total,milestones_done}))});
     }
     if(route==='/api/hud/workforce/artifacts'){
+      if(artifactIndexFailure)return respond(res,{error:'fixture_artifact_read_unavailable'},artifactIndexFailure);
       const params=new URL(req.url,'http://127.0.0.1').searchParams,q=(params.get('q')||'').trim(),cursor=params.get('before_id'),view=params.get('view');
       if(q==='Brand study'||q==='gc-native-python-'+fixtureSvgId)return respond(res,{source:'private_d1_artifact_index',observed_at:Date.now(),query:q,view,items:[{id:'gc-native-python-'+fixtureSvgId,title:'Brand study',employee:'Saul',human_review:'not_recorded',finished_at:fileStamp,output_sha256:fixtureSvgSha,bytes:Buffer.byteLength(fixtureSvg),artifact_type:'svg'}],next:null});
       if(q==='motion clip'&&view==='ready')return respond(res,{source:'private_d1_artifact_index',observed_at:Date.now(),query:q,view,items:[{id:'a'.repeat(32),title:'Original Blender product motion clip',employee:'Creative Studio',human_review:'not_recorded',finished_at:fileStamp,output_sha256:'b'.repeat(64),bytes:85000,artifact_type:'blender_archive'}],next:null});
@@ -1426,6 +1428,19 @@ async function main(){
     await waitFor(()=>evaluate('return document.querySelectorAll(".rw-file-row[data-file-id]").length===24'),'ready artifact index');
     assert(await evaluate('return [...document.querySelectorAll(".rw-file-row[data-file-id]")].every(r=>!r.textContent.includes("Saved draft"))&&document.querySelector(".rw-file-filter [aria-pressed=true]").textContent==="Ready to open"'));
     assert.equal(await evaluate('return [...document.querySelectorAll(".rw-file-row[data-file-id]")].filter(r=>r.getClientRects().length).length'),6,'compact Results opens with six visible files');
+    if(width===320){
+      artifactIndexFailure=503;
+      await evaluate('[...document.querySelector(".rw-file-list").closest(".rw-card").querySelectorAll("button")].find(b=>b.textContent==="Refresh").click();return true');
+      await waitFor(()=>evaluate('return document.querySelector("[data-view-section=files]").textContent.includes("Showing previously verified files")'),'same-filter transient failure keeps the verified Files library');
+      assert.equal(await evaluate('return document.querySelectorAll(".rw-file-row[data-file-id]").length'),24);
+      artifactIndexFailure=403;
+      await evaluate('[...document.querySelector(".rw-file-list").closest(".rw-card").querySelectorAll("button")].find(b=>b.textContent==="Refresh").click();return true');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-file-list").textContent.includes("File index unavailable")'),'authorization failure cannot retain previously verified rows');
+      assert.equal(await evaluate('return document.querySelectorAll(".rw-file-row[data-file-id]").length'),0);
+      artifactIndexFailure=0;
+      await evaluate('[...document.querySelector(".rw-file-list").closest(".rw-card").querySelectorAll("button")].find(b=>b.textContent==="Refresh").click();return true');
+      await waitFor(()=>evaluate('return document.querySelectorAll(".rw-file-row[data-file-id]").length===24'),'verified files recover normally');
+    }
     await evaluate('[...document.querySelectorAll("[data-view-section=files] button")].find(b=>b.textContent==="Show 6 more").click();return true');
     assert.equal(await evaluate('return [...document.querySelectorAll(".rw-file-row[data-file-id]")].filter(r=>r.getClientRects().length).length'),12,'owner can reveal more results');
     await evaluate('[...document.querySelectorAll(".rw-file-filter button")].find(b=>b.textContent==="All saved work").click();return true');
