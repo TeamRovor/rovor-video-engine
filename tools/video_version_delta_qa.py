@@ -93,10 +93,16 @@ def decoded_audio_hash(path:Path) -> dict:
         raise ValueError("invalid decoded PCM samples")
     sample_count = len(pcm) // 2
     peak = sum_sq = 0
-    for i in range(0, len(pcm), 2):
-        sample = int.from_bytes(pcm[i:i+2], byteorder='little', signed=True)
-        peak = max(peak, abs(sample))
-        sum_sq += sample * sample
+    if memoryview(bytes([1, 0])).cast('h')[0] == 1:
+        samples = memoryview(pcm).cast('h')
+        for sample in samples:
+            peak = max(peak, abs(sample))
+            sum_sq += sample * sample
+    else:
+        for i in range(0, len(pcm), 2):
+            sample = int.from_bytes(pcm[i:i+2], byteorder='little', signed=True)
+            peak = max(peak, abs(sample))
+            sum_sq += sample * sample
     return {"pcm_sha256":hashlib.sha256(pcm).hexdigest(),"pcm_sample_count":sample_count,
             "pcm_peak_abs":peak,"pcm_rms":(sum_sq / sample_count) ** 0.5}
 
