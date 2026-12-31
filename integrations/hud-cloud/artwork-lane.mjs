@@ -269,7 +269,7 @@ async function feedbackForNextArt(db,now){
 // bland logo wallpaper. The signature is the supplied reference only; text
 // belongs to a real editorial layout, not invented films, credits or captions.
 const brandedPrompt=(recipe,feedback)=>{
- const base=' Use input image 0 as the exact logo reference; one crisp flat white mark, unmodified, on a clear dark area. No other text, people, third-party brands or private information.';
+ const base=' Image 0: exact logo reference; one crisp flat white mark, unmodified, on a clear dark area. No other text, people, third-party brands or private information. Corner <15%; subject hero; copyspace.';
  return recipe.prompt+base+(feedback?' '+FEEDBACK[feedback.category]:'');
 };
 export function scheduledArtworkPrompt(slot,category=null){
