@@ -746,6 +746,11 @@ test('Walter makes a real independent quality decision, then queues one scoped c
  const ownerFiles=await listArtifacts(s.env.DB,new URLSearchParams(),NOW+29);assert.equal(ownerFiles.status,200);assert(ownerFiles.body.items.some(x=>x.id===job.id));assert(!ownerFiles.body.items.some(x=>x.id===parent));
  const projectFiles=await projectPythonFiles(s.env.DB,PROJECT);assert(projectFiles.some(x=>x.id===correction.id&&x.title));assert(!projectFiles.some(x=>x.id===n.id));
  assert.equal(s.db.prepare('SELECT output FROM hud_cloud_workforce_jobs WHERE id=?').get(w.id).output,decision);
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET task_id='service-catalog-campaign-renovation__specialty__quality-v1' WHERE id=?").run(parent);
+ const inactive=await supervisorStatus(s.env.DB);assert.equal(inactive.last_decision,null);assert.equal(inactive.accepted,0);assert.equal(inactive.needs_revision,0);
+ assert.equal(s.db.prepare('SELECT output FROM hud_cloud_workforce_jobs WHERE id=?').get(w.id).output,decision,'retired history retained');
+ assert.equal((await supervisorStatus(s.env.DB,{ROVOR_AUTONOMOUS_CATALOG_ENABLED:'true'})).accepted,1);
+
 });
 
 import {supervisorQualityRule} from '../integrations/hud-cloud/supervisor-quality.mjs';
