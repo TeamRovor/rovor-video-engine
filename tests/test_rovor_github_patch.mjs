@@ -3189,3 +3189,102 @@ test('the actual failed Instagram artwork proposal is rejected before another fr
  assert.equal(directPresentationReleaseChange({...proposal,after:after.replace('copyspace.','copyspace. EXTRA')},packet),false);
  assert.equal(directPresentationReleaseChange({...proposal,after:after.replace('exact logo reference','logo')},packet),false);
 });
+
+async function sourceLessonFixture(srcPath,before){
+ const api=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const s=setup(),db=s.sqlite;enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
+ const sender=upstream(s,[],{source:before+'\n',sourcePath:srcPath});
+ const send=(url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):sender(url,init);
+ const lines=before.split('\n').length;let n=0;
+ const ask=(goal,at=NOW)=>api.queueDirectHudRepair(s.env,{confirm:'assign_public_hud_source_v1',text:'Fix repository file '+srcPath+':1-'+lines+': '+goal},'a'.repeat(64),at,send);
+ const job=id=>db.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE id=?').get(id);
+ const draft=(change={},top={})=>JSON.stringify({version:1,base_commit:base,title:'Adjust playback',summary:'Adjust the playback rule.',...top,change:{path:srcPath,blob_sha:blob,before,after:before+' ',...change}});
+ const finish=(id,output,at,code=null)=>{db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,finished_at=?,actual_model='model',error_code=? WHERE id=?").run(output,digest(output),at,code,id);
+  db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'groq','groq/model','model',4,5,?,?,0)").run(id,digest(output),at,'lesson-receipt-'+(++n));};
+ const tick=at=>api.maintainDirectHudRequests(s.env,at,send);
+ return {api,s,db,ask,job,draft,finish,tick};
+}
+
+test('source lessons name the exact mechanical cause of an invalid proposal',async()=>{
+ const L=await import('../integrations/hud-cloud/source-skill-lessons.mjs');
+ const snippet='const a=/^play\\s+now$/;\nif(a.test(q))return 1;\nreturn 1;';
+ const scope={path:'tools/x.mjs',base_commit:base,blob_sha:blob,snippet};
+ const good={version:1,base_commit:base,title:'T',summary:'S',change:{path:scope.path,blob_sha:blob,before:'if(a.test(q))',after:'if(!a.test(q))'}};
+ const d=(c={},t={})=>L.diagnoseInvalidProposal(JSON.stringify({...good,...t,change:{...good.change,...c}}),scope);
+ const raw=JSON.stringify(good);
+ assert.equal(d(),null);
+ assert.equal(L.diagnoseInvalidProposal('```json\n'+raw+'\n```',scope),'fenced');
+ assert.equal(L.diagnoseInvalidProposal('Here is the patch: '+raw,scope),'wrapped');
+ assert.equal(L.diagnoseInvalidProposal(raw.slice(0,-3),scope),'malformed');
+ assert.equal(L.diagnoseInvalidProposal('No safe solution exists in this excerpt.',scope),null,'a prose refusal is not coached away');
+ assert.equal(d({},{extra:1}),'schema');assert.equal(d({},{version:'1'}),'schema');
+ assert.equal(d({},{title:'x'.repeat(91)}),'title');assert.equal(d({},{summary:'x'.repeat(701)}),'summary');
+ assert.equal(d({blob_sha:tree}),'identity');assert.equal(d({after:good.change.before}),'noop');
+ assert.equal(d({after:'x'.repeat(4001)}),'oversized');
+ assert.equal(d({before:'/^play\\\\s+now$/'}),'anchor_escape');
+ assert.equal(d({before:'if (a.test(q))'}),'anchor_space');
+ assert.equal(d({before:'missing()'}),'anchor_missing');
+ assert.equal(d({before:'return 1;'}),'anchor_ambiguous');
+ assert.equal(L.classifyEscalation('ESCALATE\nThe variable keep is undefined in this scope.'),'undeclared');
+ assert.equal(L.classifyEscalation('ESCALATE: el() ignores the third argument.'),'arity');
+ assert.equal(L.classifyEscalation('ACCEPT\nThe undefined case is handled correctly.'),null);
+ assert.equal(L.sourceLesson('__proto__'),null);
+ const seen=[{id:'python_indent',path:'a.py',employee:'Hank',at:1},{id:'title',path:'a.py',employee:'Hank',at:2},{id:'undeclared',path:'b.js',employee:'Mike',at:3}];
+ assert.deepEqual(L.rankSourceLessons(seen,{path:'b.js',employee:'Mike'}),['title'],'language-specific and single review opinions are not reused');
+ assert.deepEqual(L.rankSourceLessons([...seen,seen[2]],{path:'b.js',employee:'Mike'}),['undeclared','title']);
+ const prompt='Header.\n{"a":1}',coached=L.withSourceLessons(prompt,['title','noop']);
+ assert.match(coached,/Lessons from earlier rejected ROVOR edits/);assert.equal(L.withoutSourceLessons(coached),prompt);
+ const edge='Header.\n'+'x'.repeat(2750);assert.equal(L.withSourceLessons(edge,['title']),edge,'coaching never crosses the 2800-byte route bound');
+ const heavy='Header.\n'+'"'.repeat(2150);assert.equal(L.withSourceLessons(heavy,['title']),heavy,'coaching respects the escaped request bound');
+ assert.deepEqual(await L.learnedSourceLessons({prepare(){throw Error('down');}},{requestId:'r',path:'a.js',employee:'Mike',now:NOW},()=>null),[]);
+});
+
+test('an invalid source proposal gets its exact cause on correction and teaches the next task',async()=>{
+ const {employeeNativeRequest}=await import('../integrations/hud-cloud/native-code-tools.mjs');
+ const f=await sourceLessonFixture('tools/playback_rules.mjs','const limit=3;\nexport const allowed=n=>n<limit;');
+ const first=await f.ask('Allow four playback items.');assert.equal(first.status,202,JSON.stringify(first.body));
+ const id=first.body.job_id;assert.doesNotMatch(f.job(id).prompt,/Lessons from earlier/);
+ f.finish(id,f.draft({before:'limit=3',after:'limit=5'},{title:'INJECTED-MARKER '+'x'.repeat(90)}),NOW+1);
+ const retry=await f.tick(NOW+2);assert.equal(retry.status,202,JSON.stringify(retry?.body));
+ assert.equal(f.db.prepare('SELECT reason FROM hud_direct_source_attempt_outcomes WHERE job_id=?').get(id).reason,'source_proposal_invalid');
+ const prompt=f.job(retry.body.job_id).prompt;
+ assert.match(prompt,/Prior source preflight diagnosis.*Keep title on one short line/);assert.doesNotMatch(prompt,/INJECTED-MARKER/);
+ f.finish(retry.body.job_id,'No safe solution exists.',NOW+3);await f.tick(NOW+4);
+ const next=await f.ask('Rename the playback limit constant.',NOW+5);assert.equal(next.status,202,JSON.stringify(next.body));
+ const coached=f.job(next.body.job_id);
+ assert.match(coached.prompt,/\[Lessons from earlier rejected ROVOR edits: Keep title on one short line[^\n]*\]\n\{/);
+ assert.doesNotMatch(coached.prompt,/INJECTED-MARKER/);
+ const packet=JSON.parse(coached.prompt.slice(coached.prompt.indexOf('\n')+1));assert.equal(packet.repository_source_v1,true);
+ const request=await employeeNativeRequest(coached,{provider:'groq',route:'groq/openai/gpt-oss-20b',actual_model:'openai/gpt-oss-20b'});
+ assert.match(request.request.messages[0].content,/source author/,'coached packets keep the source author contract');
+ // The same pinned task in a later window is still a duplicate, whichever
+ // lessons were attached at the time.
+ f.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed' WHERE id=?").run(coached.id);
+ await control(f.s.env.DB,false,null,NOW+6);await control(f.s.env.DB,true,null,NOW+7);await f.tick(NOW+7);
+ f.db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW+8,253402214399999);
+ const again=await f.ask('Allow four playback items.',NOW+9);
+ assert.equal(again.body.error_code,'matching_source_already_attempted',JSON.stringify(again.body));
+ f.db.exec('UPDATE hud_direct_source_attempt_outcomes SET observed_at=observed_at-1728000000');
+ const later=await f.ask('Rename the playback limit constant.',NOW+10);
+ assert.equal(later.body.error_code,'matching_source_already_attempted',JSON.stringify(later.body));
+ f.db.close();
+});
+
+test('an oversized replacement is diagnosed and an overlong escalation maps to a fixed lesson',async()=>{
+ const big=Array.from({length:24},(_,i)=>'export const frame'+i+'="'+'m'.repeat(50)+'";').join('\n');
+ const f=await sourceLessonFixture('tools/frames.mjs',big);
+ const first=await f.ask('Rename the frame values.');assert.equal(first.status,202,JSON.stringify(first.body));
+ const id=first.body.job_id;
+ f.finish(id,f.draft({before:big.slice(0,-1),after:big.slice(0,-1).replaceAll('mmm','nnn')}),NOW+1);
+ const retry=await f.tick(NOW+2);assert.equal(retry.status,202,JSON.stringify(retry?.body));
+ assert.equal(f.db.prepare('SELECT reason FROM hud_direct_source_attempt_outcomes WHERE job_id=?').get(id).reason,'source_review_preflight_failed');
+ assert.match(f.job(retry.body.job_id).prompt,/smallest unique fragment/);f.db.close();
+ const g=await sourceLessonFixture('tools/playback_rules.mjs','const limit=3;\nexport const allowed=n=>n<limit;');
+ const a=(await g.ask('Allow four playback items.')).body.job_id,out=g.draft({before:'n<limit',after:'n<keep'});
+ g.finish(a,out,NOW+1);await (await g.api.prepareWalterReview(g.s.env,a,out,digest(out),NOW+1)).run();
+ g.finish('wr-'+a,'ESCALATE\nThe identifier keep is undeclared. '+'Use a declared value instead. '.repeat(14).trim(),NOW+2,'walter_escalated');
+ const r=await g.tick(NOW+3);assert.equal(r.status,202,JSON.stringify(r?.body));
+ assert.match(g.job(r.body.job_id).prompt,/Declare every new variable/);g.db.close();
+});
