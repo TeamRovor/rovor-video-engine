@@ -1670,7 +1670,7 @@
     };
     const drawSessions=()=>{
       sessionsList.textContent='';
-      sessions.forEach(s=>{const b=el('button',{type:'button',textContent:s.title, title:s.title});
+      sessions.forEach(s=>{const u=s.history?.find(m=>m.role==='user')?.content;const l=(s.title&&u&&u.startsWith('Fix repository file ')&&u.includes(': '))?u.slice(u.indexOf(': ')+2).trim().slice(0,55):s.title;const b=el('button',{type:'button',textContent:l, title:l});
         b.setAttribute('aria-current',String(s.id===currentId));
         b.onclick=()=>{if(busy)return;warmSend=null;flushDraft();save();retryDraft=null;
           rememberReading();historySearch.value='';const next=sessions.find(row=>row.id===s.id)||s;currentId=next.id;history=next.history.slice();restoreDraft();save();panel.dataset.sideOpen='false';sourceSelect.value=reviewHost?'omniroute':['cloudflare','gemini','groq','omniroute'].includes(next.source)?next.source:'gemini';load();redraw();restoreReading();drawSessions();receiptPass=0;resumePendingReplies();};
