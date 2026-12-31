@@ -1213,6 +1213,14 @@ test('ordinary company requests use real existing work routes without magic word
  assert.equal(submitted,1);assert.equal(result.task_id,'py-'+'c'.repeat(32));assert.match(result.text,/Queued to build your private page/);
 });
 
+test('ordinary logo, website design and website improvement requests choose real delivery routes',async()=>{
+ const {naturalExecutionIntent}=await import('../dashboard/command-center/native-v8-9/ask-context.mjs');
+ for(const q of ['Animate our logo','Please animate the ROVOR logo','Can you animate my logo?'])assert.deepEqual(naturalExecutionIntent(q),['terminal','Build','brand_motion_clip']);
+ const website=naturalExecutionIntent('Design a website');assert.equal(website[0],'terminal');assert.equal(website[2].python,'html');assert.match(website[2].brief,/private HTML preview/);assert.match(website[2].brief,/ROVOR Digital/);
+ const upgrade=naturalExecutionIntent('Improve our website');assert.equal(upgrade[0],'work-source');assert.match(upgrade[2],/^Fix the public website: Improve homepage headline/);
+ for(const q of ["Don't animate our logo",'How do I animate our logo?','Animate our logo and publish it','Do not improve our website'])assert.equal(naturalExecutionIntent(q),null,q);
+});
+
 test('explicit company CSV shot list bypasses chat inference and preserves the named project',async()=>{
  const {naturalExecutionIntent}=await import('../dashboard/command-center/native-v8-9/ask-context.mjs');
  const {runPublicTerminal}=await import('../dashboard/command-center/native-v8-9/chat-private-read-tools.mjs');
