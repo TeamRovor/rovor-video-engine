@@ -117,6 +117,27 @@ test('actual source reviewer envelopes receive the same independent verdict cont
   assert.equal(sent.state,'employee_complete');assert.equal(sent.requests.length,1);assert.equal(sent.results[0].output,output);assert.match(sent.requests[0].messages[0].content,/independent ROVOR Digital source-change reviewer/);
  }
 });
+test('actual gateway projected-source review reaches the specialized transport and preserves literal replacements',async()=>{
+ const {walterSourceReviewPrompt}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const {sourceReviewPrefix}=await import('../integrations/hud-cloud/native-code-tools.mjs');
+ const path='dashboard/command-center/native-v8-9/project-terminal-files.mjs';
+ const source="const label=ready?'old':'waiting';";
+ const before="ready?'old':",after="ready?'literal $&':";
+ const objective='Correct the real saved result label.';
+ const prompt=walterSourceReviewPrompt({path,snippet:source},{objective,repository_source_v1:true},{before,after});
+ const prefix=sourceReviewPrefix('public repository source'),packet=JSON.parse(prompt.slice(prefix.length));
+ assert.equal(packet.projected_source,"const label=ready?'literal $&':'waiting';");
+ const job={id:'wr-gc-patch-src-'+'a'.repeat(40),employee:'Walter',prompt};
+ for(const peer of [route,{provider:'orcafree',route:'orcafree/z-ai/glm-5.3-flash-free',actual_model:'z-ai/glm-5.3-flash-free'}]){
+  const result=await employeeNativeRequest(job,peer);
+  assert.match(result.request.messages[0].content,/independent ROVOR Digital source-change reviewer/);
+  assert.equal(result.request.messages[1].content,prompt);
+  assert.equal(result.request.tools,undefined);assert.equal(result.request.response_format,undefined);
+ }
+ const changed={...job,prompt:prefix+JSON.stringify({...packet,projected_source:'fabricated source'})};
+ const invalid=await employeeNativeRequest(changed,route);
+ assert.doesNotMatch(invalid.request.messages[0].content,/independent ROVOR Digital source-change reviewer/);
+});
 test('known structured transports get a pinned coordinated worktree schema; other models retain the exact public packet',async()=>{
  const base='a'.repeat(40),scope=(path,snippet,blob='b')=>({path,base_commit:base,blob_sha:blob.repeat(40),snippet,snippet_sha256:sha(snippet),start_line:7,end_line:7});
  const scopes=[scope('dashboard/command-center/native-v8-9/hud-mobile.css','.panel{padding:8px}'),scope('dashboard/command-center/native-v8-9/operator-workspace.mjs','const width=320;','c')];
