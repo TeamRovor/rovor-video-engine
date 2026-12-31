@@ -580,6 +580,50 @@ export function activeDiscoverySeries(series,now){
     Number.isSafeInteger(series.approved_at)&&series.approved_at<=now&&
     Number.isSafeInteger(series.expires_at)&&series.expires_at>now;
 }
+// A numeric GitHub discovery report is a prompt-only task, never a tool
+// execution or source edit. Once its exact authorized lease has expired,
+// preserve an unknown outcome and release the queue without replaying it.
+export async function quarantineExpiredDiscoveryReport(db,now){
+ if(!Number.isSafeInteger(now)||now<=0)return false;
+ const match=`FROM hud_cloud_workforce_jobs j JOIN hud_auto_discovery_inbox d ON j.task_id='cloud-discovery-'||d.discovery_key
+  JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND j.source_commit=z.source_commit
+  JOIN hud_cloud_workforce_control g ON g.id=1 AND g.enabled=1
+  JOIN hud_hosted_workforce_claims c ON c.job_id=j.id
+  WHERE j.id LIKE 'gc-rec-%' AND length(j.id)=55 AND j.employee='Mike' AND j.kind='code_review' AND j.revision='v2'
+  AND j.state='uncertain' AND j.error_code IN ('chat_upstream_unavailable','hosted_claim_expired')
+  AND j.created_at>=z.approved_at AND d.created_at BETWEEN j.created_at-${DISCOVERY_MAX_AGE} AND j.created_at
+  AND j.human_review='not_recorded' AND j.reviewed_at IS NULL AND j.output IS NULL AND j.output_sha256 IS NULL AND j.actual_model IS NULL
+  AND c.authorized_at>0 AND c.authorized_at>=j.started_at AND j.finished_at>=c.authorized_at AND j.finished_at<=?
+  AND c.expires_at<=? AND z.approved_at<=? AND z.expires_at>?
+  AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u WHERE u.job_id=j.id)
+  AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_usage u WHERE u.job_id=j.id)
+  AND NOT EXISTS(SELECT 1 FROM hud_github_patch_task_sources s WHERE s.job_id=j.id)
+  AND NOT EXISTS(SELECT 1 FROM hud_github_patch_jobs p WHERE p.job_id=j.id)
+  AND NOT EXISTS(SELECT 1 FROM hud_github_patch_events e WHERE e.job_id=j.id)
+  AND NOT EXISTS(SELECT 1 FROM hud_github_native_releases r WHERE r.job_id=j.id)
+  AND NOT EXISTS(SELECT 1 FROM hud_repo_worktrees w WHERE w.job_id=j.id)
+  AND NOT EXISTS(SELECT 1 FROM hud_native_python_requests n WHERE n.job_id=j.id)
+  AND NOT EXISTS(SELECT 1 FROM hud_native_terminal_requests_v2 n WHERE n.job_id=j.id)
+  AND NOT EXISTS(SELECT 1 FROM hud_supervisor_reviews r WHERE r.parent_job_id=j.id OR r.reviewer_id=j.id)
+  AND NOT EXISTS(SELECT 1 FROM hud_hosted_uncertain_closures r WHERE r.job_id=j.id)`;
+ const {results=[]}=await db.prepare('SELECT j.id,j.prompt,j.title,d.discovery_key,d.priority '+match+' ORDER BY j.finished_at,j.id LIMIT 16').bind(now,now,now,now).all();
+ for(const r of results){
+  const key=r.discovery_key;
+  if(!DISCOVERY_KEY.test(key||'')||!Number.isInteger(r.priority)||r.priority<1||r.priority>100||
+    r.id!=='gc-rec-'+(await digest('rovor-discovery-v2:'+key)).slice(0,48)||
+    r.title!=='Investigate verified GitHub discovery '+key||r.prompt!==discoveryPrompt(key,r.priority))continue;
+  const audit=db.prepare(`INSERT INTO hud_hosted_uncertain_closures
+   (job_id,closed_at,original_state,original_error_code,original_finished_at,original_authorized_at)
+   SELECT j.id,?,j.state,j.error_code,j.finished_at,c.authorized_at ${match} AND j.id=? AND j.prompt=? AND j.title=? AND d.discovery_key=? AND d.priority=?`)
+   .bind(now,now,now,now,now,r.id,r.prompt,r.title,key,r.priority);
+  const settle=db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='failed',error_code='walter_closed_unknown_result'
+   WHERE id=? AND state='uncertain' AND changes()=1 AND EXISTS(SELECT 1 FROM hud_hosted_uncertain_closures WHERE job_id=? AND closed_at=?)`).bind(r.id,r.id,now);
+  const writes=await db.batch([audit,settle]);if(writes[0]?.meta?.changes===0)continue;
+  if(writes[0]?.meta?.changes!==1||writes[1]?.meta?.changes!==1)throw Error('discovery_quarantine_unconfirmed');
+  return true;
+ }
+ return false;
+}
 export async function freshDiscovery(db,now){
  return db.prepare(`SELECT discovery_key,priority FROM hud_auto_discovery_inbox d
    WHERE created_at>=? AND created_at<=?

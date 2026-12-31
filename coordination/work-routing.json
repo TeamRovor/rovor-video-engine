@@ -1863,6 +1863,22 @@
         "github-write",
         "hosted-ci"
       ]
+    },
+    "ask-rovor-compact-execution-feedback-20261230": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "local-exec"
+      ]
+    },
+    "rovor-provider-neutral-source-authoring-20261230": {
+      "lane": "efficiency",
+      "requires": [
+        "github-read",
+        "github-write",
+        "local-exec"
+      ]
     }
   }
 }

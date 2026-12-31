@@ -9878,6 +9878,40 @@
       "next_update": "After focused execution disclosure and visibility-aware polling checks; merge through existing private HUD release.",
       "next_action": "Implement the product-design expandable execution milestones, honest status with retained exact saved-file links on transient connection loss, and adaptive refresh only while the current chat card is visible.",
       "acceptance": "Real receipt states only; compact collapsed details retain open state across refreshes; clear refresh and transient recovery; no hidden-tab/offscreen polling, no duplicate calls, no inference, authorization, STOP or scheduler changes."
+    },
+    {
+      "id": "rovor-provider-neutral-source-authoring-20261230",
+      "title": "Make all admitted free text models more reliable at exact GitHub source authoring",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / ChatGPT provider-independent GitHub execution 20261230",
+      "branch": "fix/provider-neutral-source-authoring-20261230",
+      "scopes": [
+        "integrations/hud-cloud/native-code-tools.mjs",
+        "tests/test_hud_native_code_tools.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-31T02:06:26.145Z",
+      "next_update": "After source packet and model-specific transport regression checks; then protected release.",
+      "next_action": "Use the existing exact public source packet and unified authoring contract for each admitted text model; retain the known strict Groq schema, use an explicit compact JSON contract for all others, and preserve independent review and immutable receipts. Fix wasted malformed code proposals without changing admission or inference budget.",
+      "acceptance": "Pinned source authoring requests use the identical literal source and exact source identity for all eligible text routes. Specialist author remains bound; unsupported providers get no speculative tool or response-format parameters. Groq remains strict. Invalid/unrelated packets, native calls, ordinary tasks and reviews retain existing behavior; no model call, private source, added permission, paid fallback or STOP change."
+    },
+    {
+      "id": "ask-rovor-readable-conversation-documents-20261230",
+      "title": "Make archived conversations and project-attached private documents readable in place",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / Codex Ask document experience",
+      "branch": "fix/ask-readable-private-documents-20261230",
+      "scopes": [
+        "dashboard/command-center/native-v8-9/project-documents.mjs",
+        "tests/test_ask_rovor_private_document_preview.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-31T02:09:52.674Z",
+      "next_update": "After digest-bound preview and accessible saved-conversation rendering; existing private release checks.",
+      "next_action": "Add on-demand exact private document previews to existing project references, and human-readable conversation archive layouts without raw JSON or nested scroll panes. Preserve byte identity, download, owner auth, and original documents.",
+      "acceptance": "Owner can inspect a saved chat and attached text document in place; exact SHA/byte checks reject changed responses; no automatic file read, model, external upload, edit to original, or extra workspace."
     }
   ]
 }
