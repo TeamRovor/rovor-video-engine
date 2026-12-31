@@ -10127,6 +10127,23 @@
       "next_update": "After protected phone/tablet/desktop browser checks and exact production release.",
       "next_action": "Replace raw JSON default preview with verified human-readable website and discovery findings, preserve optional original and download, and keep one scrolling surface.",
       "acceptance": "Saved homepage, link/HTML and search discovery reports open in readable, responsive previews with truthful outcome, scope and limits; original bytes, digest and auth remain preserved; no new scan or inference."
+    },
+    {
+      "id": "ask-rovor-image-inspection-20261230",
+      "title": "Make in-chat edited image previews touch-openable and zoomable",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / Codex Ask image experience",
+      "branch": "fix/ask-image-inspection-20261230",
+      "scopes": [
+        "dashboard/command-center/native-v8-9/studio-image.mjs",
+        "tests/test_ask_rovor_image_inspection.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-31T02:54:29.204Z",
+      "next_update": "After image viewer interaction checks and protected production release.",
+      "next_action": "Make local edited image previews tap to open; add fit, zoom, panning and accessible close in a viewport-safe native dialog, retaining original file links and downloads.",
+      "acceptance": "User can tap an in-chat local image, zoom to inspect details, pan within the image, fit/reset, close and return to the initiating focus without disturbing chat scroll; no new data transfer, no global viewport zoom override, no retained observer after close."
     }
   ]
 }

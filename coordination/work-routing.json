@@ -1927,6 +1927,14 @@
         "github-write",
         "local-exec"
       ]
+    },
+    "ask-rovor-image-inspection-20261230": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "local-exec"
+      ]
     }
   }
 }
