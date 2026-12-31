@@ -2970,6 +2970,43 @@ export async function observeNativeDescendantDeployment(env,pending,read,now){
  ]);
  return rows[1]?.meta?.changes===1;
 }
+// Recover a lost merge response by observing GitHub, never repeating the
+// mutation. The original reviewed bytes, app PR, protected checks and exact
+// squash commit must all agree before a receipt can be restored.
+async function reconcileMergedNativeRelease(db,read,recovery,row,pr,c,packet,now){
+ const merge=pr.merge_commit_sha;
+ if(pr.number!==row.pr_number||pr.state!=='closed'||pr.merged!==true||pr.draft!==false||
+  pr.user?.login!=='rovor-cloud-workforce[bot]'||pr.changed_files!==1||pr.commits!==1||
+  pr.head?.sha!==recovery.head_sha||pr.head?.sha!==row.commit_sha||pr.head?.ref!==row.branch||
+  pr.head?.repo?.full_name!==REPO||pr.base?.ref!=='main'||pr.base?.repo?.full_name!==REPO||!SHA.test(merge||''))return false;
+ const required=packet.repository_source_v1===true&&!HUD_BROWSER_PATHS.has(row.path)?[PRIVATE_HUD_CHECK_ID]:NATIVE_REQUIRED_PR_CHECKS;
+ if(!nativeReleaseCheck(await read('/actions/runs?event=pull_request&head_sha='+row.commit_sha+'&per_page=25'),row.commit_sha,'pull_request',row.branch,required))return false;
+ const files=await read('/pulls/'+row.pr_number+'/files?per_page=2');
+ if(!Array.isArray(files)||files.length!==1||files[0].filename!==row.path||files[0].status!=='modified'||files[0].previous_filename||!SHA.test(files[0].sha||''))return false;
+ const head=await read('/git/commits/'+row.commit_sha),merged=await read('/git/commits/'+merge),main=await read('/git/ref/heads/main');
+ if(head.sha!==row.commit_sha||head.parents?.length!==1||merged.sha!==merge||merged.parents?.length!==1||
+  !await nativeBaseAncestor(read,head.parents[0].sha,merged.parents[0].sha)||
+  !await nativeBaseAncestor(read,merge,main.object?.sha))return false;
+ if(!await exactGithubSourceBlob(read,head.parents[0].sha,row.path,c.blob_sha)||
+  !await exactGithubSourceBlob(read,merged.parents[0].sha,row.path,c.blob_sha)||
+  !await exactGithubSourceBlob(read,row.commit_sha,row.path,files[0].sha)||
+  !await exactGithubSourceBlob(read,merge,row.path,files[0].sha))return false;
+ const expected=replaceExact(await exactGithubText(read,c.blob_sha,row.path),c.before,c.after,row.path);
+ if(await exactGithubText(read,files[0].sha,row.path)!==expected)return false;
+ const result=await db.batch([
+  db.prepare(`INSERT OR IGNORE INTO hud_github_native_release_recoveries(job_id,head_sha,pr_number,prior_started_at,prior_finished_at,prior_error_code,observed_at,base_sha)
+   SELECT job_id,head_sha,pr_number,started_at,finished_at,error_code,?,? FROM hud_github_native_releases
+   WHERE job_id=? AND state='uncertain' AND head_sha=? AND pr_number=? AND merge_sha IS NULL AND error_code='release_unconfirmed'
+    AND started_at=? AND finished_at=?`).bind(now,merged.parents[0].sha,row.job_id,row.commit_sha,row.pr_number,recovery.started_at,recovery.finished_at),
+  db.prepare(`UPDATE hud_github_native_releases SET state='merged',merge_sha=?,error_code=NULL
+   WHERE job_id=? AND state='uncertain' AND head_sha=? AND pr_number=? AND merge_sha IS NULL AND error_code='release_unconfirmed'
+    AND started_at=? AND finished_at=?`).bind(merge,row.job_id,row.commit_sha,row.pr_number,recovery.started_at,recovery.finished_at),
+  db.prepare(`INSERT OR IGNORE INTO hud_github_patch_applied_sources(job_id,output_sha256,commit_sha,blob_sha,observed_at)
+   SELECT job_id,?,?,?,? FROM hud_github_native_releases WHERE job_id=? AND state='merged' AND merge_sha=? AND head_sha=?`)
+   .bind(row.output_sha256,merge,files[0].sha,now,row.job_id,merge,row.commit_sha)
+ ]);
+ return result[1]?.meta?.changes===1;
+}
 export async function releaseNativeHudDraft(env,now=Date.now(),send=fetch){
  const db=env.DB;
  if(!ready(env)||!pathPolicy(env).some(p=>cssPath(p)||FUNCTIONAL_HUD_REPAIRS.some(x=>x.path===p))||!await gate(db)||!await bootstrapMode(db))return {state:'disabled_or_stopped'};
@@ -2999,8 +3036,7 @@ export async function releaseNativeHudDraft(env,now=Date.now(),send=fetch){
  // changed, already retried or ambiguous external effect remains fenced.
  const blocking=(await db.prepare("SELECT * FROM hud_github_native_releases WHERE state IN ('claimed','uncertain') LIMIT 2").all()).results||[];
  const recovery=blocking.length===1&&blocking[0].state==='uncertain'&&blocking[0].error_code==='release_unconfirmed'&&
-  blocking[0].merge_sha===null&&Number.isSafeInteger(blocking[0].finished_at)&&blocking[0].finished_at<=now-300000&&
-  !await db.prepare('SELECT 1 FROM hud_github_native_release_recoveries WHERE job_id=?').bind(blocking[0].job_id).first()?blocking[0]:null;
+  blocking[0].merge_sha===null&&Number.isSafeInteger(blocking[0].finished_at)&&blocking[0].finished_at<=now-300000?blocking[0]:null;
  if(blocking.length&&!recovery)return {state:'release_reconciliation_required'};
  const recoveryId=recovery?.job_id??null;
  if(await db.prepare("SELECT r.job_id FROM hud_github_native_releases r JOIN hud_repo_worktrees w ON w.job_id=r.job_id WHERE r.state='merged' AND r.deployed_at IS NULL LIMIT 1").first())return {state:'scoped_release_pending_publication'};
@@ -3048,6 +3084,12 @@ export async function releaseNativeHudDraft(env,now=Date.now(),send=fetch){
     if(repin)return repin;
    }
   }
+  if(recovery&&pr.merged===true){
+   if(!row.direct_request_id||packet.repository_source_v1!==true||row.job_id!==recovery.job_id||
+     !await reconcileMergedNativeRelease(db,read,recovery,row,pr,c,packet,now))return {state:'release_reconciliation_required'};
+   return {state:'merged_pending_protected_deploy',job_id:row.job_id,pr_number:row.pr_number,merge_sha:pr.merge_commit_sha};
+  }
+  if(recovery&&await db.prepare('SELECT 1 FROM hud_github_native_release_recoveries WHERE job_id=?').bind(recovery.job_id).first())return {state:'release_reconciliation_required'};
   if(recovery&&(row.job_id!==recovery.job_id||row.commit_sha!==recovery.head_sha||row.pr_number!==recovery.pr_number||
     !row.direct_request_id||rebased||pr.draft!==false||!exactNativePr(pr,row)))return {state:'release_reconciliation_required'};
   // Only exact deterministic standing functional or native CSS patches may use a maintainer-rebase
