@@ -661,7 +661,7 @@ export function mountOwnerStatusCards(host,reading,unavailable,links,mode='overv
    image.classList.add('rvc-inline-media');
    if(playable){
     const video=el('video',{src:preview.href,poster:preview.href+'?poster=1',controls:true,playsInline:true,preload:'metadata'});image.append(video);
-   }else{const img=el('img',{alt:title,src:preview.href,loading:'lazy'});img.onerror=()=>{image.hidden=true;};image.append(img);}
+   }else{const img=el('img',{alt:title,src:preview.href,loading:'lazy'});img.onerror=()=>{image.replaceChildren(el('span',{class:'preview-fallback'},'Preview unavailable. Open or download the saved file below.'));};image.append(img);}
   }else if(r.kind==='workbook'){
    image.classList.add('rvc-inline-package');image.append(mark('file'),el('strong',{textContent:'Editable Excel workbook'}),el('small',{textContent:'Five verified working sheets, organized together. Download to edit the original values.'}));
   }else if(r.kind==='terminal'){
