@@ -9613,9 +9613,9 @@
         "tests/test_ask_rovor_visual_finish.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2026-12-31T18:51:23.354Z",
-      "next_update": "After the actual authenticated Ask ROVOR landing and conversation view changes are deployed and visually verified.",
-      "next_action": "PR #1311 merged. Owner reports prior improvements invisible on the default screen. Inspected authenticated live Ask ROVOR: too much flat chrome, generic header controls, narrow one-line composer. Correct the existing default chat with a distinctly layered, branded command surface, clearer message hierarchy, an improved welcome, and a visible two-level composer without changing viewport ownership or inference.",
+      "updated_at": "2026-12-31T19:04:40.962Z",
+      "next_update": "At authenticated canonical HUD visual readback or owner iPhone confirmation; deployed exact release confirmed.",
+      "next_action": "PR #1485 merged at 9f693ec786b76ea3d0942cde14ff1f2ee255b526. Production VPS activation readback completed 2026-12-31 19:03:48 UTC; exact stylesheet cfc66cca256ad585da43f9d802de70faddbd197a. Actual default header, navigation highlight, message bubbles, status cards, welcome actions, and inline composer redesigned. Existing responsive Chromium tests passed, including 320/390/820/1440 widths, keyboard positioning, history, STOP and attachments. Cloud browser canonical entrance requires the owner's existing access key so authenticated canonical visual/physical iPhone confirmation remains unverified; do not treat Worker-domain screenshot as production verification.",
       "acceptance": "Noticeably improved default Ask ROVOR and populated conversation on both wide and narrow layouts. Authentic logo, clear model selection, one composer, large usable attachment/send/stop actions, existing keyboard behavior, no duplicate scrolling or paid inference. Verify exact release and actual live screen.",
       "evidence": [
         {
@@ -9631,6 +9631,13 @@
           "check": "node --test tests/test_ask_rovor_visual_finish.mjs; coordination validator",
           "result": "8/8 pass, coordination valid; source pushed, not yet deployed.",
           "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1311"
+        },
+        {
+          "commit": "9f693ec786b76ea3d0942cde14ff1f2ee255b526",
+          "platform": "Protected main VPS release and responsive Chromium",
+          "check": "9/9 focused assertions; all protected PR and main checks; exact merged CSS blob; VPS live employee-domain readback",
+          "result": "PASS, activation 2026-12-31T19:03:48Z. Physical iPhone and authenticated canonical screenshot not directly verified.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/53021426535"
         }
       ]
     },
