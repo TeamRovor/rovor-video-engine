@@ -303,12 +303,22 @@ function artworkPromptContractInvalid(c,excerpt){
   !updated[1].includes('No other text, people, third-party brands or private information');
 }
 const artworkPromptContractHint='For the branded artwork base literal, keep at most 196 characters, the exact logo-reference phrase and the no-other-text, people, third-party-brands or private-information phrase. Longer combined reference prompts fail.';
+// Exact source-derived contract from the autonomously merged status card: stale ledger must never appear working or idle.
+const WORKFORCE_BADGE_STALE="reviewBadge.textContent=!ledger||ledgerAuthLost?'Workforce status unknown':ledger.enabled===false?'STOP active':ledger.running>0?'Workforce working':ledger.queued>0?'Workforce queued':'Workforce idle';";
+const WORKFORCE_BADGE_FRESH="reviewBadge.textContent=ledger?.enabled===false?'STOP active':!ledger||ledgerAuthLost||ledger.contact!=='fresh'?'Workforce status unknown':ledger.running>0?'Workforce working':ledger.queued>0?'Workforce queued':'Workforce idle';";
+const workforceFreshnessHint="Make workforce status freshness truthful. Use exactly reviewBadge.textContent=ledger?.enabled===false?'STOP active':!ledger||ledgerAuthLost||ledger.contact!=='fresh'?'Workforce status unknown':ledger.running>0?'Workforce working':ledger.queued>0?'Workforce queued':'Workforce idle'; Keep adjacent controls.";
+export function workforceFreshnessContractInvalid(c,p){
+ if(c?.path!=='dashboard/command-center/native-v8-9/operator-workspace.mjs'||!p?.objective?.includes('Make workforce status freshness truthful')||typeof p.source_excerpt!=='string'||p.source_excerpt.split(WORKFORCE_BADGE_STALE).length!==2)return false;
+ if(typeof c.before!=='string'||typeof c.after!=='string'||p.source_excerpt.split(c.before).length!==2)return true;
+ return p.source_excerpt.replace(c.before,c.after)!==p.source_excerpt.replace(WORKFORCE_BADGE_STALE,WORKFORCE_BADGE_FRESH);
+}
 function repositorySourceChange(c,p){
  const target=repositorySourceTarget(p?.objective);
  return p?.repository_source_v1===true&&!!target&&!!c&&target.path===c.path&&p.path===c.path&&p.blob_sha===c.blob_sha&&
  typeof p.source_excerpt==='string'&&p.source_excerpt.split(c.before).length===2&&!looksSensitive(c.after)&&
  !pythonMultilineIndentationInvalid(c,p.source_excerpt)&&
  !artworkPromptContractInvalid(c,p.source_excerpt)&&
+ !workforceFreshnessContractInvalid(c,p)&&
  // Do not permit a source proposal to introduce external calls, dynamic code,
  // access-control mutations or a credential/security bypass into the branch.
  !/(?:\beval\s*\(|\bnew\s+Function\s*\(|\bchild_process\b|\bprocess\.env\b|\b(?:curl|wget)\s+https?:|\b(?:disable|bypass)\s+(?:STOP|auth|security|review|quota)|-----BEGIN)/i.test(c.after)&&
@@ -1449,6 +1459,7 @@ export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch,{c
       if(prior.change.path===scope.path&&prior.change.blob_sha===scope.blob_sha){
        if(pythonMultilineIndentationInvalid(prior.change,scope.snippet))correctionFeedback='The saved Python replacement expanded a partial line into multiple lines. Copy the full original return or statement including its leading spaces into change.before; start every new statement at that same baseline indentation and indent nested bodies. Preserve untouched context.';
        else if(artworkPromptContractInvalid(prior.change,scope.snippet))correctionFeedback=artworkPromptContractHint;
+       else if(workforceFreshnessContractInvalid(prior.change,{source_excerpt:scope.snippet,objective:body.brief}))correctionFeedback=workforceFreshnessHint;
        else if(repositorySourceRestrictedCallsChanged(prior.change))correctionFeedback='The exact prior proposal changed the restricted call signature. Keep existing calls unchanged; use .test() instead of a new regex .exec() for boolean predicates. Preserve original behavior and complete the stated objective without new restricted calls.';
        sourcePreflightFeedback=!!correctionFeedback;
       }
@@ -1650,6 +1661,7 @@ async function observeNativeRelease(db,now,result){
 // defect gets its own durable request and the existing independent publisher.
 const RETIRED_PRIVATE_READ_RULES=Object.freeze(['standing-product-files-transient-read-v1','standing-product-find-transient-read-v1']);
 const STANDING_PRODUCT_RULES=Object.freeze([
+ {id:'standing-product-workforce-freshness-v2',path:'dashboard/command-center/native-v8-9/operator-workspace.mjs',find:WORKFORCE_BADGE_STALE,objective:workforceFreshnessHint},
  // Actual saved ROVOR commercial had correct file identity but the video library mislabeled its visible card.
  {id:'standing-product-commercial-video-label-v1',path:'dashboard/command-center/native-v8-9/project-terminal-files.mjs',
   find:"f.media?(f.title==='Revised ROVOR studio motion ident'?'Revised ROVOR studio motion ident':",

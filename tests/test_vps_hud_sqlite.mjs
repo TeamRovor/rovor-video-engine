@@ -11,6 +11,15 @@ test('production-shaped schema starts STOP closed, with D1-compatible first/all'
  assert.equal(await db.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=?').bind(8).first(),null);
  const list=await db.prepare('SELECT enabled FROM hud_cloud_workforce_control').all();assert.equal(list.success,true);assert.equal(list.results.length,1);
 });
+test('independent statements yield so a concurrent callback can run before a query burst finishes',async t=>{
+ const {db}=fixture(t);db.exec('CREATE TABLE burst (id INTEGER PRIMARY KEY, n INTEGER);');
+ let yielded=false,finished=false;
+ const marker=new Promise(resolve=>setImmediate(()=>{yielded=!finished;resolve();}));
+ for(let i=0;i<40;i++)await db.prepare('INSERT INTO burst(n) VALUES (?)').bind(i).run();
+ finished=true;await marker;
+ assert.equal(yielded,true);
+ assert.equal(await db.prepare('SELECT COUNT(*) AS n FROM burst').first('n'),40);
+});
 test('batch preserves atomic changes() lease predicates and rolls back on failure',async t=>{
  const {db}=fixture(t);db.exec('CREATE TABLE lease (id INTEGER PRIMARY KEY, state TEXT); INSERT INTO lease VALUES (1,\'queued\'); CREATE TABLE receipt (id INTEGER PRIMARY KEY REFERENCES lease(id));');
  const writes=()=>[db.prepare("UPDATE lease SET state='running' WHERE id=1 AND state='queued'"),db.prepare('INSERT INTO receipt SELECT id FROM lease WHERE changes()=1 AND id=1')];
