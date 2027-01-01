@@ -293,3 +293,14 @@ test('protected observation exports only registered public finding disposition, 
  };
  const unknown=await observePrivateHud({token,send:bad,clock:()=>now});assert.equal(unknown.standing_finding_outcomes,null);assert(!JSON.stringify(unknown).includes('arbitrary private identifier'));
 });
+
+test('protected readback projects only bounded one-shot draft recovery status',async()=>{
+ const f=fixture();
+ const send=async(url,init)=>{
+  if(new URL(url).pathname==='/api/hud/workforce/github-patch'&&init.headers.Authorization){const r=await f.send(url,init),p=await r.json();return Response.json({...p,first_draft_continuation:{claimed_at:now-500,state:'opened',pr_number:1577,private_id:'never emit',branch:'never emit branch'}});}
+  return f.send(url,init);
+ };
+ const result=await observePrivateHud({token,send,clock:()=>now});
+ assert.deepEqual(result.first_draft_continuation,{claimed_at:now-500,state:'opened',pr_number:1577});
+ assert(!JSON.stringify(result).includes('never emit'));
+});

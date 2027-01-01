@@ -335,6 +335,23 @@ CREATE TABLE IF NOT EXISTS hud_github_prebranch_writer_dispositions (
  CHECK((event_count=0 AND tree_sha IS NULL) OR (event_count=1 AND tree_sha IS NOT NULL))
 );
 
+-- One first draft POST may continue a verified branch whose acknowledgement
+-- was lost before the original writer could attempt a PR. An immutable claim
+-- precedes the POST and prevents replay even if its response is lost.
+CREATE TABLE IF NOT EXISTS hud_github_first_draft_continuations (
+ job_id TEXT PRIMARY KEY REFERENCES hud_github_patch_jobs(job_id),
+ output_sha256 TEXT NOT NULL CHECK(length(output_sha256)=64),
+ original_error TEXT NOT NULL CHECK(original_error='patch_execution_unconfirmed'),
+ original_finished_at INTEGER NOT NULL,
+ commit_sha TEXT NOT NULL CHECK(length(commit_sha)=40),
+ tree_sha TEXT NOT NULL CHECK(length(tree_sha)=40),
+ branch TEXT NOT NULL,
+ parent_sha TEXT NOT NULL CHECK(length(parent_sha)=40),
+ live_sha TEXT NOT NULL CHECK(length(live_sha)=40),
+ protected_run_id INTEGER NOT NULL,
+ claimed_at INTEGER NOT NULL
+);
+
 -- A trusted deterministic native-CSS release is separate from the model's
 -- draft writer. The claim is durable before any GitHub state change; a
 -- lost response never permits a second merge attempt.
