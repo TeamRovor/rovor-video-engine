@@ -3,6 +3,16 @@ const frame=document.querySelector('iframe'),root=document.documentElement,vv=wi
 const employee='https://employees.rovordigital.com',type='rovor:employee-viewport:v1';
 const mobile=matchMedia('(max-width:880px), (min-width:881px) and (max-width:1024px) and (max-height:500px)');
 let raf=null,closed=0,width=0,keyboard=false;
+// An iframe load event is not proof the cross-origin application is healthy.
+// Offer recovery only while the existing origin-checked handshake is missing.
+const recovery=document.getElementById?.('employee-recovery');
+let ready=false;
+const recoveryTimer=recovery?setTimeout(()=>{if(!ready)recovery.hidden=false;},8000):null;
+function confirmReady(){
+ ready=true;
+ if(recoveryTimer!==null)clearTimeout(recoveryTimer);
+ if(recovery)recovery.hidden=true;
+}
 function sync(){
  raf=null;
  if(!mobile.matches){root.style.removeProperty('--employee-height');root.style.removeProperty('--employee-top');root.style.removeProperty('--employee-header-display');root.style.removeProperty('--employee-keyboard-inset');closed=0;width=0;keyboard=false;}
@@ -32,6 +42,6 @@ addEventListener('pageshow',()=>{
 addEventListener('orientationchange',()=>{width=0;closed=0;keyboard=false;schedule();});
 vv?.addEventListener('resize',schedule);vv?.addEventListener('scroll',schedule);
 frame.addEventListener('load',schedule);
-addEventListener('message',event=>{if(event.origin===employee&&event.source===frame.contentWindow&&event.data?.type===type&&event.data.request===true)schedule();});
+addEventListener('message',event=>{if(event.origin===employee&&event.source===frame.contentWindow&&event.data?.type===type&&event.data.request===true){confirmReady();schedule();}});
 schedule();
 })();
