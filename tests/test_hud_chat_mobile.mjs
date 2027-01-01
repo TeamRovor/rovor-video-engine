@@ -2666,3 +2666,10 @@ test('brand and business source categories stay readable without exposing raw in
  assert.equal(ownerJobTitle({kind:'code_review',title:'constructor: not a real category'}),'Engineering maintenance');
  assert.equal(ownerJobTitle({kind:'code_review',title:'Video quality: private source'}),'Improve video quality');
 });
+
+test('owner-facing assignment labels never show raw repository path and line instructions',t=>{
+ if(unresolvedProductFinding('owner-title-source-path-privacy-v1'))return t.skip('exact known source defect awaiting assignment');
+ assert.equal(privateReadTools.ownerFacingTitle('Fix repository file dashboard/command-center/native-v8-9/hud-chat.js:42: Improve layout','Internal engineering work'),'Internal engineering work');
+ assert.equal(privateReadTools.ownerFacingTitle('Improve mobile composer','Internal engineering work'),'Improve mobile composer');
+ assert.equal(privateReadTools.ownerFacingTitle('video-notes.txt','Saved deliverable'),'video-notes.txt');
+});

@@ -779,16 +779,21 @@ export async function preferDirectCorrectiveAuthor(db,id,routes,now){
 // A source reviewer with a preserved invalid-receipt recovery must prefer
 // another independent account/provider, not repeat the failed model.
 export async function preferRecoveredSourceReviewer(db,job,routes){
- if(routes.length<2||job?.employee!=='Walter'||!/^wr-gc-patch-src-[a-f0-9]{40}$/.test(job.id||''))return routes;
+ if(!routes.length||job?.employee!=='Walter'||!/^wr-gc-patch-src-[a-f0-9]{40}$/.test(job.id||''))return routes;
  try{
-  const prior=await db.prepare(`SELECT h.provider,h.route,h.connection_id
-   FROM hud_source_review_recoveries e JOIN hud_hosted_retry_history h ON h.job_id=e.reviewer_id AND h.lease_digest=e.prior_lease_digest
+  const prior=await db.prepare(`SELECT h.provider,h.route,h.connection_id,e.prior_error_code
+   FROM hud_source_review_recoveries e LEFT JOIN hud_hosted_retry_history h ON h.job_id=e.reviewer_id AND h.lease_digest=e.prior_lease_digest
    WHERE e.reviewer_id=? AND e.parent_job_id=?`).bind(job.id,job.task_id).first();
   if(!prior)return routes;
+  if(!PROVIDERS.has(prior.provider)||!MODEL.test(prior.route||'')||!CONNECTION.test(prior.connection_id||''))return [];
   const different=routes.filter(r=>r.provider!==prior.provider);
+  // A recovered definitive upstream refusal is a distinct review on a
+  // different provider, not another attempt at the same failing service.
+  // If the verified alternate disappears, keep the review queued.
+  if(prior.prior_error_code==='chat_upstream_failed')return different;
   const sibling=routes.filter(r=>r.route!==prior.route||r.connection_id!==prior.connection_id);
   return different.length?different:sibling.length?sibling:routes;
- }catch{return routes;}
+ }catch{return [];} // Unknown recovery history cannot authorize a repeat.
 }
 // Learn only between otherwise tied siblings for ordinary automatic work.
 // Admission, provider-level fairness, exact model pressure and relative

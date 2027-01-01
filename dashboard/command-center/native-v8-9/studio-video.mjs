@@ -14,7 +14,7 @@ export function inspectCaptionTiming(text,format,durationMs=null){
  if(!['srt','vtt'].includes(format)||typeof text!=='string'||!text.length||text.length>CAPTION_BYTES||/[\x00-\x08\x0b\x0c\x0e-\x1f\uFFFD]/.test(text))return bad('Choose a valid UTF-8 SRT or WebVTT file under 1 MiB.');
  if(durationMs!==null&&(!Number.isSafeInteger(durationMs)||durationMs<=0))return bad('The video duration is not available.');
  const vtt=format==='vtt',blocks=text.replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n').trimEnd().split(/\n[ \t]*\n+/);
- if(vtt){const header=blocks.shift();if(!/^WEBVTT(?:[ \t][^\n]*)?(?:\n(?!.*-->).*)*$/u.test(header||''))return bad('WebVTT header is missing or invalid.');}
+ if(vtt){const header=blocks.shift();if(header?.includes('-->')||!/^WEBVTT(?:[ \t][^\n]*)?(?:\n(?!.*-->).*)*$/u.test(header||''))return bad('WebVTT header is missing or invalid.');}
  let count=0,priorStart=-1,latestEnd=-1,lastEnd=0;const ids=new Set();
  for(const block of blocks){
   if(!block.trim())continue;

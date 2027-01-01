@@ -95,3 +95,25 @@ test('protected deployment waits for an active real commercial lease but not an 
  assert.equal(activeCount(file),0);
  db.close();
 });
+
+test('protected migration preserves existing independent reviewer recovery receipts and permits only definitive upstream failures',async t=>{
+ const {DatabaseSync}=await import('node:sqlite'),{schemaUpdate}=await import('../integrations/hud-cloud/vps-runtime/release-tools.mjs');
+ const dir=mkdtempSync(join(tmpdir(),'hud-review-recovery-schema-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'hud.sqlite'),path=new URL('../integrations/hud-cloud/schema.sql',import.meta.url);
+ const old=schema.replace("CHECK(prior_error_code IN ('invalid_receipt','chat_upstream_failed'))","CHECK(prior_error_code='invalid_receipt')");
+ assert.notEqual(old,schema);
+ let db=new DatabaseSync(file);db.exec(old);db.exec('PRAGMA foreign_keys=ON');
+ const parent='gc-patch-src-'+'a'.repeat(40),reviewer='wr-'+parent,p2='gc-patch-src-'+'b'.repeat(40),r2='wr-'+p2,hash='c'.repeat(64),lease='d'.repeat(64);
+ for(const [id,task,employee] of [[parent,parent,'Mike'],[reviewer,parent,'Walter'],[p2,p2,'Jane'],[r2,p2,'Walter']]){
+  db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state) VALUES(?,?,?,'code_review','Public source','Public brief',?,'v2',1,'failed')").run(id,task,employee,'a'.repeat(40));
+ }
+ const insert=(id,p,reason)=>db.prepare('INSERT INTO hud_source_review_recoveries VALUES(?,?,?,?,?,?,?)').run(id,p,hash,lease,2,reason,3);
+ insert(reviewer,parent,'invalid_receipt');
+ assert.throws(()=>insert(r2,p2,'chat_upstream_failed'));
+ const receipt=db.prepare('SELECT * FROM hud_source_review_recoveries').get();db.close();
+ schemaUpdate(file,path);schemaUpdate(file,path);db=new DatabaseSync(file);db.exec('PRAGMA foreign_keys=ON');
+ assert.deepEqual(db.prepare('SELECT * FROM hud_source_review_recoveries').get(),receipt);
+ assert.throws(()=>insert(r2,p2,'chat_upstream_unavailable'),'uncertain outcomes never qualify');
+ insert(r2,p2,'chat_upstream_failed');assert.equal(db.prepare('SELECT prior_error_code FROM hud_source_review_recoveries WHERE reviewer_id=?').get(r2).prior_error_code,'chat_upstream_failed');
+ assert.equal(db.prepare('PRAGMA foreign_key_check').get(),undefined);db.close();
+});

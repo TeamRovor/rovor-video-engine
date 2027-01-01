@@ -349,5 +349,17 @@ export const VERIFIED_SOURCE_FINDINGS=Object.freeze([
     "path": "dashboard/command-center/native-v8-9/workforce-job-detail.mjs",
     "before": "  const labels={'Moho 2D animation':'Improve Moho animation timing','Blender animation quality':'Improve Blender animation quality','Video quality':'Improve video quality','Provider utilization':'Improve provider usage','Quality assurance':'Improve production quality'};",
     "objective": "Branding: add exact category Branding to the existing safe labels map as Improve ROVOR branding, and Business operations as Improve business operations. Keep existing labels and Object.hasOwn lookup, title guards and nontechnical titles unchanged."
+  },
+  {
+    "check": "owner-title-source-path-privacy-v1",
+    "path": "dashboard/command-center/native-v8-9/chat-private-read-tools.mjs",
+    "before": " if(!title)return fallback;",
+    "objective": "Branding: ownerFacingTitle must not display raw Fix repository file path:line: instruction labels in Ask ROVOR. Immediately after empty-title check, return fallback for the anchored prefix Fix repository file followed by a space. Keep readable titles, file names and existing machine-data guards."
+  },
+  {
+    "check": "blender-validate-timeline-before-draw-v1",
+    "path": "tools/build_rovor_scout_lipsync.py",
+    "before": "pairs=dict(frames)\nfor frame,shape in sorted(pairs.items()):draw(frame,shape)\ndata=json.loads((out/'mouth-cues.json').read_text());receipt=json.loads((out/'receipt.json').read_text())\nfps=receipt.get('fps');duration=receipt.get('duration_seconds');cue_duration=data['metadata']['duration']\nif type(fps) is not int or fps not in (12,24,25,30,60) or not isinstance(duration,(int,float)) or isinstance(duration,bool) or not 0<duration<=120 or not isinstance(cue_duration,(int,float)) or isinstance(cue_duration,bool) or not math.isfinite(cue_duration) or abs(cue_duration-duration)>1e-6:raise ValueError('invalid receipt timeline')",
+    "objective": "Blender animation quality: a mismatched cue duration currently creates editable mouth drawings before the existing timeline validation rejects the job. Move only the for frame,shape draw loop after the existing receipt/cue duration validation. Preserve pairs, all exact checks, valid frame drawing and scene timing."
   }
 ]);

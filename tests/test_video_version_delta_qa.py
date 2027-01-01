@@ -126,7 +126,7 @@ class DeltaQaTests(unittest.TestCase):
         if before in source:self.skipTest('exact current source finding awaiting assignment')
         # Execute the actual scene timing statements without requiring Blender in
         # protected Python CI. Local headless Blender also reproduced 24/24 for a 30fps take.
-        start=source.index('for frame,shape in sorted(pairs.items()):draw(frame,shape)')+len('for frame,shape in sorted(pairs.items()):draw(frame,shape)')
+        start=source.index("data=json.loads((out/'mouth-cues.json').read_text())")
         end=source.index('# Keep exact voice waveform',start)
         timing=compile(source[start:end],str(script),'exec')
         class Scene(dict):
@@ -136,19 +136,19 @@ class DeltaQaTests(unittest.TestCase):
             out=Path(folder);(out/'mouth-cues.json').write_text(json.dumps({'metadata':{'duration':1.0,'soundFile':'speech.wav'}}))
             for fps in (12,24,25,30,60):
                 (out/'receipt.json').write_text(json.dumps({'fps':fps,'duration_seconds':1.0}))
-                scene=Scene();exec(timing,{'out':out,'scene':scene,'pairs':{1:'A',fps:'X'},'json':json,'math':__import__('math')})
+                scene=Scene();exec(timing,{'out':out,'scene':scene,'pairs':{1:'A',fps:'X'},'draw':lambda *args:None,'json':json,'math':__import__('math')})
                 self.assertEqual(scene.frame_start,1);self.assertEqual(scene.frame_end,fps)
                 self.assertEqual(scene.render.fps,fps);self.assertEqual(scene.render.fps_base,1.0)
                 self.assertIn(str(fps)+' FPS',scene['Lip Sync'])
             for fps,duration in [(0,1),(23,1),(True,1),('30',1),(30,float('nan')),(30,.5),(30,-1)]:
                 (out/'receipt.json').write_text(json.dumps({'fps':fps,'duration_seconds':duration}))
                 with self.assertRaises((ValueError,TypeError)):
-                    exec(timing,{'out':out,'scene':Scene(),'pairs':{1:'A'},'json':json,'math':__import__('math')})
+                    exec(timing,{'out':out,'scene':Scene(),'pairs':{1:'A'},'draw':lambda *args:None,'json':json,'math':__import__('math')})
     def test_blender_switch_rows_are_verified_before_drawing(self):
         script=p.with_name('build_rovor_scout_lipsync.py');source=script.read_text()
         if 'pairs={int(k):s for k,s in' in source:self.skipTest('exact current source finding awaiting assignment')
         start=source.index("lines=(out/'moho-switch.dat')")
-        end=source.index('for frame,shape in sorted(pairs.items()):draw(frame,shape)',start)
+        end=source.index('pairs=dict(frames)',start)+len('pairs=dict(frames)')
         validation=compile(source[start:end],str(script),'exec')
         with tempfile.TemporaryDirectory() as folder:
             out=Path(folder);switch=out/'moho-switch.dat';receipt=out/'receipt.json'
@@ -166,7 +166,7 @@ class DeltaQaTests(unittest.TestCase):
         before="if type(switch_count) is not int or not frames or len(frames)!=switch_count or frames[0][0]!=1 or frames[-1][1]!='X' or any(shape not in controls or not 1<=frame<=math.ceil(switch_duration*switch_fps)+1 for frame,shape in frames) or any(b[0]<=a[0] for a,b in zip(frames,frames[1:])):raise ValueError('invalid Moho switch frames')"
         if before in source:self.skipTest('exact current source finding awaiting assignment')
         start=source.index("lines=(out/'moho-switch.dat')")
-        end=source.index('for frame,shape in sorted(pairs.items()):draw(frame,shape)',start)
+        end=source.index('pairs=dict(frames)',start)+len('pairs=dict(frames)')
         validation=compile(source[start:end],str(script),'exec')
         with tempfile.TemporaryDirectory() as folder:
             out=Path(folder);switch=out/'moho-switch.dat';receipt=out/'receipt.json'
@@ -179,6 +179,21 @@ class DeltaQaTests(unittest.TestCase):
                 self.assertEqual(parse(last,fps,duration)[last],'X')
                 with self.assertRaises(ValueError):parse(last-1,fps,duration)
                 with self.assertRaises(ValueError):parse(last+1,fps,duration)
+    def test_blender_rejects_invalid_timeline_before_drawing(self):
+        script=p.with_name('build_rovor_scout_lipsync.py');source=script.read_text()
+        before="pairs=dict(frames)\nfor frame,shape in sorted(pairs.items()):draw(frame,shape)\ndata=json.loads((out/'mouth-cues.json').read_text());receipt=json.loads((out/'receipt.json').read_text())"
+        if before in source:self.skipTest('exact current source finding awaiting assignment')
+        start=source.index('pairs=dict(frames)');end=source.index('scene.frame_end=',start)
+        body=compile(source[start:end],str(script),'exec')
+        with tempfile.TemporaryDirectory() as folder:
+            out=Path(folder);(out/'receipt.json').write_text(json.dumps({'fps':24,'duration_seconds':1.0}))
+            drawn=[]
+            def run(duration):
+                (out/'mouth-cues.json').write_text(json.dumps({'metadata':{'duration':duration}}))
+                exec(body,{'out':out,'frames':[(1,'A'),(25,'X')],'draw':lambda frame,shape:drawn.append((frame,shape)),'json':json,'math':__import__('math')})
+            with self.assertRaises(ValueError):run(.5)
+            self.assertEqual(drawn,[])
+            run(1.0);self.assertEqual(drawn,[(1,'A'),(25,'X')])
     @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'FFmpeg required')
     def test_matching_sample_counts_do_not_hide_shortened_timeline(self):
         before='    if first[\'width\']!=second[\'width\'] or first[\'height\']!=second[\'height\']:\n        raise ValueError("different video dimensions; compare matched orientations")\n    delta=compare(decode_frames(before), decode_frames(after), threshold=threshold)'
