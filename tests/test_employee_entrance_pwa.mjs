@@ -40,7 +40,7 @@ test('viewport bridge reports keyboard state without changing authentication or 
  const props=new Map(),events={},vvEvents={},messages=[];
  let raf=null,mobile=true;
  const frame={contentWindow:{postMessage:(body,origin)=>messages.push({body,origin})},addEventListener(){}};
- const document={activeElement:null,querySelector:()=>frame,documentElement:{style:{setProperty:(k,v)=>props.set(k,v),removeProperty:k=>props.delete(k)}}};
+ const document={activeElement:null,querySelector:selector=>selector==='iframe'?frame:null,documentElement:{style:{setProperty:(k,v)=>props.set(k,v),removeProperty:k=>props.delete(k)}}};
  const viewport={height:844,scale:1,offsetTop:0,addEventListener:(e,fn)=>vvEvents[e]=fn};
  const ctx={document,innerWidth:390,innerHeight:844,window:{visualViewport:viewport},matchMedia:()=>({get matches(){return mobile;}}),addEventListener:(e,fn)=>events[e]=fn,requestAnimationFrame:fn=>{raf=fn;return 1;}};
  const flush=()=>{const fn=raf;raf=null;fn();};
@@ -69,4 +69,25 @@ test('viewport bridge reports keyboard state without changing authentication or 
  assert.equal(messages.at(-1).body.keyboard,true);
  mobile=false;events.resize();flush();
  assert(!props.has('--employee-header-display'));assert(!props.has('--employee-keyboard-inset'));
+});
+
+test('blank embed has an accessible direct recovery path only after waiting for trusted readiness',()=>{
+ const frameWindow={postMessage(){}},frame={contentWindow:frameWindow,addEventListener(){}},recovery={hidden:true};
+ const listeners={},timerCallbacks=new Map();let nextTimer=0;
+ const ctx={document:{querySelector:selector=>selector==='iframe'?frame:selector==='#employee-recovery'?recovery:null,documentElement:{style:{setProperty(){},removeProperty(){}}}},window:{},matchMedia:()=>({matches:false}),addEventListener:(event,fn)=>listeners[event]=fn,requestAnimationFrame:()=>1,setTimeout:(fn,ms)=>{assert.equal(ms,8000);const id=++nextTimer;timerCallbacks.set(id,fn);return id;},clearTimeout:id=>timerCallbacks.delete(id)};
+ vm.runInNewContext(script,ctx);
+ assert.equal(recovery.hidden,true,'healthy first paint is not cluttered');
+ assert.match(html,/<aside id="employee-recovery" hidden aria-label="Workspace connection recovery">/);
+ assert.match(html,/<a href="https:\/\/employees\.rovordigital\.com\/" referrerpolicy="no-referrer">Open workspace directly<\/a>/);
+ assert.match(html,/#employee-recovery\[hidden\]\{display:none\}/);
+ const ready={type:'rovor:employee-viewport:v1',request:true};
+ listeners.message({origin:'https://untrusted.example',source:frameWindow,data:ready});
+ listeners.message({origin:'https://employees.rovordigital.com',source:{},data:ready});
+ assert.equal(timerCallbacks.size,1,'untrusted messages cannot cancel recovery');
+ const wait=[...timerCallbacks.values()][0];wait();
+ assert.equal(recovery.hidden,false,'blank or unresponsive iframe exposes a real direct link');
+ listeners.message({origin:'https://employees.rovordigital.com',source:frameWindow,data:ready});
+ assert.equal(recovery.hidden,true,'verified readiness removes the fallback');
+ assert.equal(timerCallbacks.size,0);
+ wait();assert.equal(recovery.hidden,true,'a stale timer cannot revive the fallback');
 });
