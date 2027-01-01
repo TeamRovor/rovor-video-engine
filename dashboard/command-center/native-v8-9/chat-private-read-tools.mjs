@@ -804,7 +804,20 @@ export function continuityReading(d,at){
    work+=' '+d.verified_source_deployments+' employee source improvement'+(d.verified_source_deployments===1?'':'s')+' verified deployed.'+
     (d.verified_source_deployments?' Most recent release: '+recency(d.last_source_deployed_at)+'.':'');
   }
-  const state=d.running?d.running+' assignment'+(d.running===1?' is':'s are')+' running.':d.queued?d.queued+' assignment'+(d.queued===1?' is':'s are')+' queued.':d.uncertain?'An earlier assignment is still being reconciled; no new result is confirmed.':'No assignment is confirmed running.';
+  const stateParts=[];
+  if (d.running) {
+    stateParts.push(d.running+' assignment'+(d.running===1?' is':'s are')+' running.');
+  }
+  if (d.queued) {
+    stateParts.push(d.queued+' assignment'+(d.queued===1?' is':'s are')+' queued.');
+  }
+  if (d.uncertain) {
+    stateParts.push('An earlier assignment is still being reconciled; no new result is confirmed.');
+  }
+  if (!stateParts.length) {
+    stateParts.push('No assignment is confirmed running.');
+  }
+  const state=stateParts.join(' ');
   const note='The Mac is not required. Contact alone does not prove productive work. A gap between saved results is not necessarily idle time.';
   return {observedAt:d.observed_at,opening,proof:proof+gap,work,state,note,
     text:[opening,proof+gap,work,state,note].join(' ')};
