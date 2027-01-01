@@ -13,7 +13,7 @@ const groundedText=(v,limit=120)=>typeof v==='string'?v.trim().replace(/[\u0000-
 // underlying reference/receipt; do not use machine data as display labels.
 export function ownerFacingTitle(value,fallback='Saved deliverable'){
  const raw=typeof value==='string'?value.trim():'',title=groundedText(value);
- if(!title)return fallback;
+ if(!title||title.startsWith('Fix repository file '))return fallback;
  if(/^investigate verified github discovery run-\d+/i.test(title))return 'Review recent development activity';
  const fields=raw.split(',').map(x=>x.trim().replace(/^"|"$/g,''));
  const schema=fields.length>=3&&fields.slice(0,3).every(x=>/^[a-z][a-z0-9_]*$/i.test(x))&&fields.some(x=>x.includes('_'));
