@@ -25,8 +25,10 @@ def draw(frame,shape):
  d.tag_positions_changed()
 lines=(out/'moho-switch.dat').read_text().splitlines(); assert lines[0]=='MohoSwitch1'; pairs={int(k):s for k,s in (line.split() for line in lines[1:] if line.strip())}; assert pairs and set(pairs.values())<=set(controls)
 for frame,shape in sorted(pairs.items()):draw(frame,shape)
-data=json.loads((out/'mouth-cues.json').read_text()); scene.frame_end=math.ceil(data['metadata']['duration']*24);scene.frame_start=1;scene.render.fps=24;scene.render.resolution_x=480;scene.render.resolution_y=480;scene.render.resolution_percentage=100
-scene['Lip Sync']='Original Scout rig with Rhubarb 1.13.0 offline mouth cue timing and editable switch drawings. 24 FPS.';scene['Mouth frames']=len(pairs)
+receipt=json.loads((out/'receipt.json').read_text()); data=json.loads((out/'mouth-cues.json').read_text()); fps=receipt['fps']; duration=receipt['duration'];
+if fps not in [12, 24, 25, 30, 60] or not (math.isfinite(duration) and duration > 0) or duration != data['metadata']['duration']: raise ValueError('Invalid timing metadata');
+scene.frame_start=1; scene.frame_end=math.ceil(duration*fps); scene.render.fps=fps; scene.render.fps_base=1.0; scene.render.resolution_x=480; scene.render.resolution_y=480; scene.render.resolution_percentage=100
+scene['Lip Sync']=f'Original Scout rig with Rhubarb 1.13.0 offline mouth cue timing and editable switch drawings. {fps} FPS.';scene['Mouth frames']=len(pairs)
 # Keep exact voice waveform embedded in the editable project so timing remains portable.
 sound=bpy.data.sounds.load(str(out/'speech.wav'),check_existing=True);sound.pack()
 seq=scene.sequence_editor_create();strip=seq.sequences.new_sound(name='Scout original synthetic dialogue',filepath=str(out/'speech.wav'),channel=1,frame_start=1);strip.sound.pack();scene.render.use_sequencer=False
