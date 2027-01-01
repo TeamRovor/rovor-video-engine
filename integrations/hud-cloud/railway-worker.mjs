@@ -11,6 +11,7 @@ import {NATIVE_TERMINAL_FORMAT,NATIVE_TERMINAL_JOB,prepareNativeTerminalRequest,
 import {DIRECT_NATIVE_FORMAT,DIRECT_NATIVE_JOB,prepareNativeDirectRequest,nativeDirectReceiptEnvelope} from './native-direct-source.mjs';
 import {GEMINI_ROUTE,GEMINI_MODEL,GEMINI_EVIDENCE,GEMINI_ALL_EXTRA_ROUTES,geminiKeyMarkerShape} from './hosted-gemini-free.mjs';
 import {makeRuntimeSampler} from './hosted-runtime-sample.mjs';
+import {validGatewayProcess} from './hosted-runtime-evidence.mjs';
 import {CF_ROUTE,CF_MODEL,CF_EVIDENCE,cloudflareProof,cloudflareBinding,cfAccountRoute,CF_EXTRA_ROUTES,cloudflareCatalogListed} from './hosted-cloudflare-proof.mjs';
 import {BAZAAR_ROUTE,BAZAAR_PROVIDER,BAZAAR_MODEL,BAZAAR_RECEIPT_LOOKUP_MS,bazaarReceiptBudget,exactBazaarNativeBinding,bazaarReadOnlyProof,bazaarReceiptEvidence} from './hosted-bazaarlink-proof.mjs';
 import {BAZAAR_EVIDENCE} from './hosted-bazaarlink-bootstrap.mjs';
@@ -347,7 +348,21 @@ export function hostedRpcTimeout(target,body){
 // private gateway, at most once per 45 seconds, with no await in the claim lane.
 export function createIdleGatewayHeartbeat({send=fetch,clock=Date.now,credential=()=>null,log=()=>{}}={}){
  let last=null,pending=false,receipt=null;
- return {get receipt(){return receipt;},tick(){
+ const record=(endpoint,http_status,began,mode)=>{
+  const observed_at=clock();
+  if(!receipt||observed_at>=receipt.observed_at){
+   receipt={observed_at,endpoint,http_status,latency_ms:Math.min(30000,Math.max(0,Math.round(performance.now()-began))),mode};
+   log({event:'omniroute_gateway_read',...receipt});
+  }
+ };
+ return {get receipt(){return receipt;},
+  // Existing exact catalog GETs already exercise this gateway. Count them
+  // towards the interval rather than add another expensive catalog request.
+  recordCatalog(started,began,http_status){
+   if(last===null||started>last)last=started;
+   record('models',Number.isSafeInteger(http_status)&&http_status>=100&&http_status<=599?http_status:null,began,'catalog_read');
+  },
+  tick(){
   const at=clock();
   if(pending||last!==null&&at-last<45000)return;
   last=at;pending=true;
@@ -367,11 +382,20 @@ export function createIdleGatewayHeartbeat({send=fetch,clock=Date.now,credential
     if(Number.isSafeInteger(response.status)&&response.status>=100&&response.status<=599)status=response.status;
    }catch{}
    finally{
-    receipt={observed_at:clock(),endpoint,http_status:status,latency_ms:Math.min(30000,Math.max(0,Math.round(performance.now()-began)))};
-    pending=false;log({event:'omniroute_idle_heartbeat',...receipt});
+    pending=false;record(endpoint,status,began,'idle_probe');
    }
   })();
  }};
+}
+// OmniRoute 3.8.x's protected health endpoint reports its own Node process,
+// not the companion's heap. Select only measured numeric fields, never PID,
+// provider/session objects, secret values or raw response content.
+export function gatewayProcessFromHealth(value,observedAt){
+ const system=value?.system,mem=system?.memoryUsage??value?.memoryUsage,uptime=system?.uptime??value?.uptime;
+ if(!mem||typeof uptime!=='number'||!Number.isFinite(uptime)||uptime<0)return null;
+ const stall=value?.eventLoopStall,hasStall=Number.isSafeInteger(stall?.count)&&stall.count>=0&&typeof stall.maxMs==='number'&&Number.isFinite(stall.maxMs)&&stall.maxMs>=0;
+ return validGatewayProcess({observed_at:observedAt,rss_bytes:mem.rss,heap_used_bytes:mem.heapUsed,heap_total_bytes:mem.heapTotal,external_bytes:mem.external,
+  uptime_seconds:Math.floor(uptime),event_loop_stalls:hasStall?stall.count:null,max_stall_ms:hasStall?Math.round(stall.maxMs):null});
 }
 export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sampleRuntime=makeRuntimeSampler(),sandboxCall=sandboxRPC}={}){
  let pythonAvailable=false,pythonRepairAvailable=false,repoWorktreeAvailable=false,repoRetryAt=0,cfBootstrapVerified=false,cfProofCache=null,chatDemand=false,workDemand=null,preferChat=false;
@@ -382,6 +406,24 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
  let activeEmployee=null,foregroundTask=null,foregroundReservedProvider=null;
  const safeLog=(event,num)=>log({event,...(count(num)?{count:num}:{})});
  const gatewayHeartbeat=createIdleGatewayHeartbeat({send,clock,log,credential:()=>config.key&&keyExpires>clock()+60000?config.key:null});
+ let lastGatewayProcessRead=null,gatewayProcessPending=false,gatewayProcess=null;
+ function sampleGatewayProcess(){
+  const at=clock();
+  // Reuse only the existing valid native management session. No additional
+  // login, key rotation, deep health check or provider probe is introduced.
+  if(!cookie||at-cookieAt>600000||gatewayProcessPending||lastGatewayProcessRead!==null&&at-lastGatewayProcessRead<300000)return;
+  lastGatewayProcessRead=at;gatewayProcessPending=true;
+  const session=cookie;
+  void (async()=>{
+   try{
+    const r=await send(OMNI+'/api/monitoring/health',{method:'GET',redirect:'error',signal:AbortSignal.timeout(4000),
+     headers:{Cookie:session,Accept:'application/json','X-Forwarded-Proto':'https','X-Forwarded-Host':'omni.rovordigital.com'}});
+    if(!r.ok){await r.body?.cancel();return;}
+    const projected=gatewayProcessFromHealth(await json(r,2*1024*1024),clock());
+    if(projected){gatewayProcess=projected;log({event:'omniroute_process_health',...projected});}
+   }catch{}finally{gatewayProcessPending=false;}
+  })();
+ }
  let lastClaimDiagnostic=null;
  const claimStates=new Set(['claimed','stopped_or_disabled','standing_approval_expired','no_verified_free_route','no_verified_free_route_for_job','idle_or_safety_limited','discovery_source_unverified','discovery_no_longer_actionable','artifact_tool_unavailable','employee_claim_unconfirmed','employee_preclaim_unavailable']);
  function claimDiagnostic(state,detail=null){
@@ -407,7 +449,14 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
   return 'unavailable';
  };
  const policyReadRetryable=category=>category==='timeout'||category==='transport'||category==='empty_response'||category==='invalid_json'||category==='http_502'||category==='http_503'||category==='http_504';
- const native=(path,body,extra={},timeout=10000,credential=config.key)=>send(OMNI+path,{method:body===undefined?'GET':'POST',redirect:'error',signal:AbortSignal.timeout(timeout),headers:{Authorization:'Bearer '+credential,Accept:'application/json',...(body===undefined?{}:{'Content-Type':'application/json'}),...extra},...(body===undefined?{}:{body:JSON.stringify(body)})});
+ const native=(path,body,extra={},timeout=10000,credential=config.key)=>{
+  const isCatalog=config.consoleOrigin==='https://omni.rovordigital.com'&&body===undefined&&path==='/v1/models?prefix=canonical';
+  const started=clock(),began=performance.now();
+  const request=send(OMNI+path,{method:body===undefined?'GET':'POST',redirect:'error',signal:AbortSignal.timeout(timeout),headers:{Authorization:'Bearer '+credential,Accept:'application/json',...(body===undefined?{}:{'Content-Type':'application/json'}),...extra},...(body===undefined?{}:{body:JSON.stringify(body)})});
+  // Observed HTTP header receipt, not inferred quota, valid catalog or
+  // inference. Preserve the original response and exception for callers.
+  return isCatalog?Promise.resolve(request).then(r=>{gatewayHeartbeat.recordCatalog(started,began,r.status);return r;},error=>{gatewayHeartbeat.recordCatalog(started,began,null);throw error;}):request;
+ };
  async function management(path,method='GET',body){
   const origin=config.bootstrap?config.consoleOrigin:OMNI,forward=config.bootstrap?{'X-Forwarded-Proto':'https','X-Forwarded-Host':new URL(origin).host}:{};
   if(!cookie||clock()-cookieAt>600000){
@@ -1262,7 +1311,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
   const holding=clock()<heldUntil;
   // The legacy bridge has no scoped policy heartbeat. Keep its original hold.
   if(holding&&!config.bootstrap)return {state:'reconciling_previous_claim'};
-  busy=true;
+  busy=true;let canPulseAfterTurn=false;
   try{
    // Bootstrap mode is employee-only. While STOP is closed, stay available on
    // Cloudflare without waking OmniRoute or renewing a model key. Fail closed
@@ -1273,7 +1322,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
     catch{sandboxCaps={ready:false,repair:false};}
     pythonAvailable=sandboxCaps.ready;pythonRepairAvailable=sandboxCaps.repair;repoWorktreeAvailable=sandboxCaps.worktree===true;
     const timestamp=clock(),sample=runtimeRecordedAt===null||timestamp-runtimeRecordedAt>=60000?sampleRuntime():null;
-    const runtime=sample?{...sample,...(gatewayHeartbeat.receipt?{gateway_heartbeat:gatewayHeartbeat.receipt}:{})}:null;
+    const runtime=sample?{...sample,...(gatewayHeartbeat.receipt?{gateway_heartbeat:gatewayHeartbeat.receipt}:{}),...(gatewayProcess?{gateway_process:gatewayProcess}:{})}:null;
     const policyBody={...(runtime?{runtime}:{}),...(config.consoleOrigin==='https://omni.rovordigital.com'?{native_tool_contract:NATIVE_CODE_FORMAT,native_direct_contract:DIRECT_NATIVE_FORMAT,native_terminal_contract:NATIVE_TERMINAL_FORMAT,...(pythonAvailable?{native_python_contract:NATIVE_PYTHON_FORMAT,native_python_image:PYTHON_IMAGE,...(pythonRepairAvailable?{native_python_correction:'csv_stdlib_v1'}:{}),...(repoWorktreeAvailable?{repo_worktree_contract:'rovor.repo_worktree.v1'}:{}),...(sandboxCaps.voice===true?{native_voice_contract:VOICE_FORMAT}:{}),...(sandboxCaps.media===MEDIA_IMAGE?{native_media_contract:MEDIA_FORMAT,native_media_image:MEDIA_IMAGE}:{}),...(sandboxCaps.graphics===GRAPHICS_IMAGE?{native_graphics_contract:GRAPHICS_FORMAT,native_graphics_image:GRAPHICS_IMAGE,...(sandboxCaps.commercial===true?{native_commercial_contract:COMMERCIAL_RECIPE}:{})}:{})}:{})}:{})};
     // Retry only the STOP/policy read. A failed sandbox probe must not hide a
     // verified policy, and an unverified STOP still fails closed.
@@ -1309,6 +1358,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
     // Keep the registered worker's policy contact and STOP current during the
     // full hold, but absolutely no binding, catalog, claim or inference.
     if(holding){routes.clear();lastRefresh=0;chatDemand=false;workDemand=null;interactiveWaiting=null;interactiveVisible=false;return {state:'reconciling_previous_claim'};}
+    canPulseAfterTurn=config.consoleOrigin==='https://omni.rovordigital.com'&&policy.work_demand!=='reconcile';
     chatDemand=policy.chat_demand===true;workDemand=policy.work_demand;interactiveWaiting=typeof policy.chat_waiting==='boolean'?policy.chat_waiting:null;interactiveVisible=policy.chat_visible===true;
     // Do not make the owner wait for unrelated account discovery or a new
     // sandbox run when the current exact chat route can be authorized now.
@@ -1443,10 +1493,6 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
       await refresh(false);
       routes.clear();lastRefresh=0;
      }
-     // STOP and unresolved holds returned above; only the actual VPS worker
-     // may warm its existing private OmniRoute transport. No claims or model
-     // POSTs occur here; an absent/expired key uses the lightweight health route.
-     if(config.hud==='http://rovor-hud-runtime:18332')gatewayHeartbeat.tick();
      if(!demandIdle)safeLog('worker_idle_no_demand');
      demandIdle=true;return {state:'idle_no_demand'};
     }
@@ -1470,6 +1516,12 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
    // foreground chat has also saved its exact result. Pending read-only
    // policy checks cannot claim once activeEmployee is cleared.
    if(foregroundReservedProvider&&foregroundTask)await foregroundTask;
+   // A pending source request can make the scheduler call this turn
+   // 'pending' even when both queues have no executable job. Pulse after
+   // the verified turn, not only on the narrow idle-demand branch.
+   // Existing catalog reads suppress duplicate requests; unknown claims
+   // and closed/unverified STOP remain excluded.
+   if(canPulseAfterTurn&&clock()>=heldUntil&&!activeEmployee&&!foregroundReservedProvider){gatewayHeartbeat.tick();sampleGatewayProcess();}
    busy=false;
   }
  }

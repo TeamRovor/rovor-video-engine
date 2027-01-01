@@ -17,24 +17,35 @@ export function validKernelPressure(v){
  return Object.fromEntries(fields.map(k=>[k,v[k]]));
 }
 export function validGatewayHeartbeat(v){
- const fields=['observed_at','endpoint','http_status','latency_ms'];
+ const fields=['observed_at','endpoint','http_status','latency_ms',...(v&&Object.hasOwn(v,'mode')?['mode']:[])];
  if(!exact(v,fields)||!number(v.observed_at,Number.MAX_SAFE_INTEGER,1)||!['health','models'].includes(v.endpoint)||
-  !nullable(v.http_status,599,100)||!number(v.latency_ms,30000))return null;
+  !nullable(v.http_status,599,100)||!number(v.latency_ms,30000)||
+  Object.hasOwn(v,'mode')&&(!['idle_probe','catalog_read'].includes(v.mode)||v.mode==='catalog_read'&&v.endpoint!=='models'))return null;
  return Object.fromEntries(fields.map(k=>[k,v[k]]));
 }
 
+export function validGatewayProcess(v){
+ const fields=['observed_at','rss_bytes','heap_used_bytes','heap_total_bytes','external_bytes','uptime_seconds','event_loop_stalls','max_stall_ms'];
+ if(!exact(v,fields)||!number(v.observed_at,Number.MAX_SAFE_INTEGER,1)||
+  ![v.rss_bytes,v.heap_used_bytes,v.heap_total_bytes,v.external_bytes].every(n=>number(n,cap))||
+  v.heap_used_bytes>v.heap_total_bytes||!number(v.uptime_seconds,315360000)||
+  !nullable(v.event_loop_stalls,Number.MAX_SAFE_INTEGER)||!nullable(v.max_stall_ms,86400000)||
+  (v.event_loop_stalls===null)!==(v.max_stall_ms===null))return null;
+ return Object.fromEntries(fields.map(k=>[k,v[k]]));
+}
 export function validHostedRuntime(sample){
- if(!sample||typeof sample!=='object'||Array.isArray(sample)||Object.keys(sample).some(k=>!keys.includes(k)&&!['kernel_pressure','gateway_heartbeat'].includes(k))||keys.some(k=>!Object.hasOwn(sample,k))||
+ if(!sample||typeof sample!=='object'||Array.isArray(sample)||Object.keys(sample).some(k=>!keys.includes(k)&&!['kernel_pressure','gateway_heartbeat','gateway_process'].includes(k))||keys.some(k=>!Object.hasOwn(sample,k))||
   sample.version!==1||!number(sample.rss_bytes,cap)||!number(sample.heap_used_bytes,cap)||!number(sample.uptime_seconds,315360000)||
   !((sample.cpu_millicores===null&&sample.cpu_interval_ms===null)||(number(sample.cpu_millicores,64000)&&number(sample.cpu_interval_ms,180000,1000)))||
   !((sample.cgroup_memory_bytes===null&&sample.cgroup_limit_bytes===null)||(number(sample.cgroup_memory_bytes,cap)&&number(sample.cgroup_limit_bytes,cap,1))))return null;
  const pressure=Object.hasOwn(sample,'kernel_pressure')?validKernelPressure(sample.kernel_pressure):null;
  const gateway=Object.hasOwn(sample,'gateway_heartbeat')?validGatewayHeartbeat(sample.gateway_heartbeat):null;
- if(Object.hasOwn(sample,'kernel_pressure')&&!pressure||Object.hasOwn(sample,'gateway_heartbeat')&&!gateway)return null;
- return {...Object.fromEntries(keys.map(k=>[k,sample[k]])),...(pressure?{kernel_pressure:pressure}:{}),...(gateway?{gateway_heartbeat:gateway}:{})};
+ const process=Object.hasOwn(sample,'gateway_process')?validGatewayProcess(sample.gateway_process):null;
+ if(Object.hasOwn(sample,'kernel_pressure')&&!pressure||Object.hasOwn(sample,'gateway_heartbeat')&&!gateway||Object.hasOwn(sample,'gateway_process')&&!process)return null;
+ return {...Object.fromEntries(keys.map(k=>[k,sample[k]])),...(pressure?{kernel_pressure:pressure}:{}),...(gateway?{gateway_heartbeat:gateway}:{}),...(process?{gateway_process:process}:{})};
 }
 export async function recordHostedRuntime(db,sample,now){
- const clean=validHostedRuntime(sample);if(!clean||!number(now,Number.MAX_SAFE_INTEGER,1)||clean.gateway_heartbeat?.observed_at>now+5000)return false;
+ const clean=validHostedRuntime(sample);if(!clean||!number(now,Number.MAX_SAFE_INTEGER,1)||(clean.gateway_heartbeat?.observed_at>now+5000||clean.gateway_process?.observed_at>now+5000))return false;
  const json=JSON.stringify(clean);
  const result=await db.prepare(`INSERT INTO hud_hosted_runtime_sample(id,observed_at,sample) VALUES(1,?,?)
    ON CONFLICT(id) DO UPDATE SET observed_at=excluded.observed_at,sample=excluded.sample

@@ -18,7 +18,7 @@ import {workforceTimeline,workforceEvidence,verifiedHostedWorkforceReceipt,valid
 import {hostedAdmissionEvidence,deriveHostedAtlas,measuredHostedLimits,boundGeminiProjectLimits,boundGeminiProjectSampleInfo} from '../dashboard/command-center/native-v8-9/mission-atlas.mjs';
 import {websiteLinkEvidence,websitePageEvidence} from '../dashboard/command-center/native-v8-9/studio-web-links.mjs';
 import {artworkFeedbackCategory,ARTWORK_ENVELOPE_CODES} from '../integrations/hud-cloud/artwork-lane.mjs';
-import {validKernelPressure,validGatewayHeartbeat} from '../integrations/hud-cloud/hosted-runtime-evidence.mjs';
+import {validKernelPressure,validGatewayHeartbeat,validGatewayProcess} from '../integrations/hud-cloud/hosted-runtime-evidence.mjs';
 const ORIGIN='https://rovor-hud-telemetry.rovordigital.workers.dev';
 const SHA=/^[a-f0-9]{40}$/,DIGEST=/^[a-f0-9]{64}$/;
 const num=x=>Number.isSafeInteger(x)&&x>=0&&x<=1e9;
@@ -406,6 +406,7 @@ export async function observePrivateHud({token,send=fetch,clock=Date.now,expecte
  const runtime=work.hosted_runtime;
  const pressure=runtime?.source==='registered_railway_worker_process'&&at(runtime.observed_at,now)&&now-runtime.observed_at<=180000?validKernelPressure(runtime.kernel_pressure):null;
  const pulse=runtime?.source==='registered_railway_worker_process'&&at(runtime.observed_at,now)&&now-runtime.observed_at<=180000?validGatewayHeartbeat(runtime.gateway_heartbeat):null;
+ const gatewayProcess=runtime?.source==='registered_railway_worker_process'&&at(runtime.observed_at,now)&&now-runtime.observed_at<=180000?validGatewayProcess(runtime.gateway_process):null;
  const n=model.nativeWriter;
  const fw=patch.functional_writer_window;
  const functionalState=fw&&typeof fw.ready==='boolean'&&['budget_unconfirmed','functional_writer_budget_full','functional_release_pending','functional_writer_available','writer_busy_or_uncertain','native_writer_available','independent_functional_slot','native_review_unconfirmed'].includes(fw.state)?fw.state:null;
@@ -439,6 +440,7 @@ export async function observePrivateHud({token,send=fetch,clock=Date.now,expecte
   native_writer_budget:n?{starts:n.starts,writes:n.writes,queued:n.queued,next_at:n.next_at}:null,native_code_agent:nativeCodeAgent,native_public_release_prs:releases,native_readability_repairs:native,public_discoveries:publicDiscoveries,
   registered_worker_procfs:pressure?{observed_at:runtime.observed_at,...pressure}:null,
   omniroute_idle_heartbeat:pulse&&at(pulse.observed_at,now)?{...pulse,fresh:now-pulse.observed_at<=90000}:null,
+  omniroute_process:gatewayProcess&&at(gatewayProcess.observed_at,now)?{...gatewayProcess,fresh:now-gatewayProcess.observed_at<=360000}:null,
   standing_product_discovery:laneObservation(patch.standing_product_discovery,standingDiscoveryStates,now),
   native_release_observation:laneObservation(patch.native_release_observation,nativeReleaseStates,now),
   website_link:{in_progress:web.in_progress,actor:link?web.receipt.actor:null,state:link?.state??null,http_status:link?.status??null,observed_at:link?.observedAt??null},
