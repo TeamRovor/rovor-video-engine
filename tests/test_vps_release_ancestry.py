@@ -120,6 +120,12 @@ class TestExactActivation(unittest.TestCase):
             self.assertEqual(marker.read_text(),new)
             self.assertTrue((root/release.LAST_ACTIVATION).is_file())
             commands=[c.args[0] for c in docker.call_args_list]
+            runtime=[c for c in commands if c[:5]==['docker','run','-d','--name',release.HUD]]
+            self.assertEqual(len(runtime),1)
+            self.assertEqual(runtime[0][runtime[0].index('--cpus')+1],'0.8')
+            self.assertEqual(runtime[0][runtime[0].index('--memory')+1],'384m')
+            self.assertEqual(runtime[0][runtime[0].index('--restart')+1],'unless-stopped')
+            self.assertIn('--read-only',runtime[0])
             self.assertIn(['docker','unpause',release.WORKER],commands)
             self.assertFalse(any(c[:3]==['docker','rm','-f'] or c[:2]==['docker','start'] for c in commands))
 

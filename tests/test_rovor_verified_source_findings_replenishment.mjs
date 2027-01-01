@@ -138,3 +138,19 @@ test('known native continuity plural omission is rejected before spending an ind
  assert.equal(directPresentationReleaseChange({path,blob_sha:blob,before,after:bad},{...packet,objective:'Fix repository file '+path+':804: Improve singular wording only.'}),true,'narrow lesson must not expand other scopes');
  assert.match(sourceLesson('continuity_uncertain_count'),/actual number with plural wording/);
 });
+
+test('API refresh timing questions read saved evidence rather than calling inference',async t=>{
+ if((await readFinding('api-refresh-timing-read-v1')).matching)return t.skip('exact known source defect awaiting assignment');
+ const {naturalUsageRefresh}=await import('../dashboard/command-center/native-v8-9/chat-read-intents.mjs');
+ for(const q of ['When was my API usage last refreshed?','When is the next API quota refresh?','When did our OmniRoute API usage last refresh?','When did provider usage last refresh?','When is the next VPS quota refresh?'])assert.deepEqual(groundedIntent(q),{kind:'capacity',refreshStatus:true},q);
+ assert.deepEqual(naturalUsageRefresh('Refresh API usage'),{kind:'capacity',providers:null});
+ for(const q of ['Refresh API usage','When will the shop refresh its API usage?','How do I refresh API quotas?'])assert.notEqual(groundedIntent(q)?.refreshStatus,true,q);
+});
+
+test('live progress hides technical source paths while preserving real employee and artifact names',async t=>{
+ if((await readFinding('live-autonomy-source-title-privacy-v1')).matching)return t.skip('exact known source defect awaiting assignment');
+ const now=Date.now(),data={source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,enabled:true,admission:{source:'read_only_private_D1',observed_at:now,queued_jobs:0,running_or_uncertain:1},hosted_presence:{source:'authenticated_private_hosted_policy',contact_fresh:true,last_contact_at:now},items:[{employee:'Mike',state:'running',title:'Fix repository file dashboard/command-center/native-v8-9/chat-private-read-tools.mjs:804: Quality assurance: show all assignment counts'}]};
+ const actual=liveAutonomyReading(data,now);assert.equal(actual.state,'running');assert.equal(actual.detail,'Mike · Repository improvement');
+ const queued=liveAutonomyReading({...data,admission:{...data.admission,queued_jobs:1,running_or_uncertain:0},items:[{...data.items[0],state:'queued'}]},now);assert.equal(queued.state,'queued');assert.equal(queued.detail,'Mike · Repository improvement');
+ const creative=liveAutonomyReading({...data,items:[{employee:'Jane',state:'running',title:'Create actual product motion clip'}]},now);assert.equal(creative.detail,'Jane · product motion clip');
+});
