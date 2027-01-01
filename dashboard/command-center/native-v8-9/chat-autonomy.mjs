@@ -141,6 +141,7 @@ export async function runAutonomyCommand(text,fetcher=fetch){
 const teamNames=new Set(['Walter','Mike','Jane','Jesse','Gale','Gus','Saul','Hank']);
 function liveWorkTitle(value){
  const t=String(value||'').trim().replace(/^(?:Correct )?(?:Walter|Mike|Jane|Jesse|Gale|Gus|Saul|Hank):\s*/i,'').replace(/^(?:Create|Build|Prepare|Draft|Write|Produce|Make|Generate|Design) (?:a |an |the )?(?:actual |reusable |editable )*/i,'');
+ if(/^Fix repository file /i.test(t))return 'Repository improvement';
  return t&&!/\b(?:password|api key|credential|secret|source commit|run id)\b|[{}<>]|[a-f0-9]{24,}/i.test(t)?t.slice(0,120):'Project assignment';
 }
 function recoveredAutonomyArtifact(record,now){
@@ -200,6 +201,7 @@ export function liveAutonomyReading(data,now=Date.now()){
  if(running&&a.running_or_uncertain>0)return {state:'running',title:'Working now',detail:running.employee+' · '+liveWorkTitle(running.title),...saved};
  if(a.running_or_uncertain>0)return {state:'attention',title:'Work awaiting confirmation',detail:'Walter is reconciling the actual result.',...saved};
  if(a.queued_jobs>0)return {state:'queued',title:'Ready for pickup',detail:queued?queued.employee+' · '+liveWorkTitle(queued.title):'An authorized assignment is saved.',...saved};
+ if(Object.hasOwn(a,'source_publications_pending')){const n=a.source_publications_pending;if(!Number.isSafeInteger(n)||n<0||n>1000)return {state:'attention',title:'Publication status unknown',detail:'No verified publication count is available.',...saved};if(n>0)return {state:'review',title:'Publication pending',detail:n+' '+(n===1?'change is':'changes are')+' awaiting publication confirmation.',...saved};}
  if(result?.state==='complete')return {state:'complete',title:result.recovered?'Recovered file ready':'Latest file ready',detail:result.title+(result.recovered?(result.reviewed?' · Independently reviewed by Walter. No assignment is running.':' · Saved without another model request. No assignment is running.'):' · No other assignment confirmed running.'),result};
  if(result?.state==='changes_requested')return {state:'attention',title:'No revision currently running',detail:'A previous result was not approved. No correction is running or queued.',...saved};
  if(result?.state==='review_pending')return {state:'review',title:'Awaiting quality review',detail:result.title+' · File created; independent approval is still pending.',...saved};

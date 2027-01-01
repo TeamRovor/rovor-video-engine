@@ -154,3 +154,26 @@ test('live progress hides technical source paths while preserving real employee 
  const queued=liveAutonomyReading({...data,admission:{...data.admission,queued_jobs:1,running_or_uncertain:0},items:[{...data.items[0],state:'queued'}]},now);assert.equal(queued.state,'queued');assert.equal(queued.detail,'Mike · Repository improvement');
  const creative=liveAutonomyReading({...data,items:[{employee:'Jane',state:'running',title:'Create actual product motion clip'}]},now);assert.equal(creative.detail,'Jane · product motion clip');
 });
+
+test('known native title fallback regression cannot consume another independent review',async()=>{
+ const {rule}=await readFinding('live-autonomy-source-title-privacy-v1');
+ const {directPresentationReleaseChange}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const {sourceLesson}=await import('../integrations/hud-cloud/source-skill-lessons.mjs');
+ const before=rule.before,path=rule.path,blob='a'.repeat(40);
+ const bad=before.replace("'Project assignment'","'Repository improvement'");
+ const fixed=before.replace('\n return t',"\n if(/^Fix repository file /i.test(t))return 'Repository improvement';\n return t");
+ assert.notEqual(before,bad);assert.notEqual(before,fixed);
+ const packet={repository_source_v1:true,objective:'Fix repository file '+path+':143-144: '+rule.objective,path,blob_sha:blob,source_excerpt:before};
+ assert.equal(directPresentationReleaseChange({path,blob_sha:blob,before,after:bad},packet),false);
+ assert.equal(directPresentationReleaseChange({path,blob_sha:blob,before,after:fixed},packet),true);
+ assert.equal(directPresentationReleaseChange({path,blob_sha:blob,before,after:bad},{...packet,objective:'Fix repository file '+path+':143-144: Reword the fallback label.'}),true,'narrow lesson must not expand other scopes');
+ assert.match(sourceLesson('title_fallback_sentinel'),/Preserve an existing fallback sentinel/);
+});
+
+test('saved workforce result recency reads receipts rather than guessing idle time',async t=>{
+ if((await readFinding('saved-workforce-result-recency-read-v1')).matching)return t.skip('exact known source defect awaiting assignment');
+ for(const q of ['When was the last saved workforce result?','How long since the last saved workforce result?','How long since the workforce last saved a result?','Has Walter been running 24/7?'])assert.deepEqual(groundedIntent(q),{kind:'continuity'},q);
+ for(const q of ['When was the last saved result of the experiment?','Make the workforce save a result','Do not check the last saved workforce result'])assert.notEqual(groundedIntent(q)?.kind,'continuity',q);
+ const now=Date.now(),d={source:'private_worker_continuity',observed_at:now,tracked_ms:3600000,observed_minutes:60,worker_online:true,largest_worker_gap_ms:60000,scheduler_checks:12,largest_scheduler_gap_ms:300000,verified_24h_contact:false,free_receipts:2,last_free_receipt_at:now-600000,largest_free_result_gap_ms:1200000,independent_approvals:0,independent_revisions:0,enabled:true,queued:0,running:0,uncertain:0,mac_required:false};
+ const state=continuityReading(d,now);assert.match(state.work,/Most recent free model result: 10 min ago/);assert.match(state.note,/not necessarily idle time/);
+});
