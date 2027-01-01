@@ -177,3 +177,14 @@ test('saved workforce result recency reads receipts rather than guessing idle ti
  const now=Date.now(),d={source:'private_worker_continuity',observed_at:now,tracked_ms:3600000,observed_minutes:60,worker_online:true,largest_worker_gap_ms:60000,scheduler_checks:12,largest_scheduler_gap_ms:300000,verified_24h_contact:false,free_receipts:2,last_free_receipt_at:now-600000,largest_free_result_gap_ms:1200000,independent_approvals:0,independent_revisions:0,enabled:true,queued:0,running:0,uncertain:0,mac_required:false};
  const state=continuityReading(d,now);assert.match(state.work,/Most recent free model result: 10 min ago/);assert.match(state.note,/not necessarily idle time/);
 });
+
+
+test('employee deployment recency and gap questions read verified publication evidence',async t=>{
+ const {rule,source,matching}=await readFinding('employee-deployment-recency-read-v1');
+ const phrases=['When was the last employee source improvement deployed?','How long since employees last deployed an improvement?','What was the longest gap between employee deployments?'];
+ if(matching)for(const q of phrases)assert.notEqual(groundedIntent(q)?.kind,'continuity',q);
+ const bounded=rule.before.replace("\n  if(addressed)","\n  if(/^(?:when was the last employee source improvement deployed|how long since employees last deployed an improvement|what was the longest gap between employee deployments)$/.test(q))return {kind:'continuity'};\n  if(addressed)");
+ const tested=matching?await loadModule(source.replace(rule.before,bounded)):await loadModule(source);
+ for(const q of phrases)assert.deepEqual(tested.groundedIntent(q),{kind:'continuity'},q);
+ for(const q of ['Deploy the last employee source improvement','When was the last store deployed?','Do not check the last employee source improvement','How do I deploy an improvement?'])assert.notEqual(tested.groundedIntent(q)?.kind,'continuity',q);
+});

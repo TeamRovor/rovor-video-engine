@@ -415,5 +415,11 @@ export const VERIFIED_SOURCE_FINDINGS=Object.freeze([
     "path": "dashboard/command-center/native-v8-9/chat-read-intents.mjs",
     "before": "  if(/^(?:are we (?:operational 24\\/7|24\\/7 operational)|is our vps operational 24\\/7)$/.test(q)||['overview','workforce'].includes(previous)&&/^is it running 24\\/7$/.test(q)||/\\b(?:walter|rovor|hud|workforce|cloud worker)\\b/.test(q)&&(/\\b(?:uptime|continuity|around the clock|24\\s*[\\/ -]?\\s*7|all day and night)\\b/.test(q)||/\\bhow long\\b.*\\b(?:running|online|working)\\b/.test(q))&&/^(?:(?:walter[:,]? )?(?:is|are|has|have|how|what|show|check|tell|verify)\\b)/.test(q))return {kind:'continuity'};",
     "objective": "Quality assurance: When was the last saved workforce result?, How long since the last saved workforce result?, and How long since the workforce last saved a result? must use existing private continuity read for actual saved receipts. Add anchored read-only alternatives; preserve generic questions, work directives, STOP and existing status phrasing."
+  },
+  {
+    "check": "employee-deployment-recency-read-v1",
+    "path": "dashboard/command-center/native-v8-9/chat-read-intents.mjs",
+    "before": "  const addressed=/^(?:(?:hey|hi|hello)\\s+)?(walter|mike|jane|jesse|gale|gus|saul|hank)(?:\\s*[:,]\\s*|\\s+)(.+)$/.exec(q);\n  if(addressed){",
+    "objective": "Quality assurance: When was the last employee source improvement deployed?, How long since employees last deployed an improvement?, and What was the longest gap between employee deployments? must return existing private continuity. Insert anchored read before if(addressed). Preserve the surrounding code and STOP."
   }
 ]);

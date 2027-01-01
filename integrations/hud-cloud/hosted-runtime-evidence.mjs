@@ -91,13 +91,15 @@ export async function readWorkerContinuity(db,now=Date.now()){
    readWorkforceLearning(db,now),
    // Protected release evidence, not GitHub draft creation or a model's
    // self-reported completion. Count only the actual employee source output.
-   db.prepare(`SELECT COUNT(DISTINCT n.job_id) AS deployed,MAX(n.deployed_at) AS last_deployed
+   db.prepare(`WITH exact_deployments AS (SELECT DISTINCT n.job_id,n.deployed_at
     FROM hud_github_native_releases n JOIN hud_github_patch_jobs p ON p.job_id=n.job_id AND p.pr_number=n.pr_number AND p.commit_sha=n.head_sha
     JOIN hud_cloud_workforce_jobs j ON j.id=p.job_id AND j.output_sha256=p.output_sha256 AND j.state='needs_review'
     JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.actual_model=j.actual_model AND u.recorded_at=j.finished_at
     JOIN hud_hosted_workforce_claims c ON c.job_id=j.id AND c.provider=u.provider AND c.route=u.requested_model AND c.actual_model=u.actual_model AND c.authorized_at BETWEEN 1 AND u.recorded_at
     WHERE n.state='merged' AND length(n.merge_sha)=40 AND n.deployment_run_id>0 AND n.deployed_at BETWEEN ? AND ?
-     AND n.finished_at<=n.deployed_at AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0`).bind(start,now).first().catch(()=>null)
+     AND n.finished_at<=n.deployed_at AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0),
+     ordered AS (SELECT deployed_at,LAG(deployed_at,1,?) OVER(ORDER BY deployed_at,job_id) previous FROM exact_deployments)
+     SELECT COUNT(*) AS deployed,MAX(deployed_at) AS last_deployed,MAX(deployed_at-previous) AS deployment_gap FROM ordered`).bind(start,now,start).first().catch(()=>null)
   ]);
   const contacts=(heartbeat.results||[]).map(r=>r.observed_at),checks=(ticks.results||[]).map(r=>r.started_at);
   if(!contacts.length||contacts.length>1441||checks.length>2000||![...contacts,...checks].every(x=>number(x,now,start)))throw Error('continuity_unverified');
@@ -112,7 +114,9 @@ export async function readWorkerContinuity(db,now=Date.now()){
   const deploymentCount=deployed&&number(deployed.deployed,Number.MAX_SAFE_INTEGER)?deployed.deployed:null,lastDeployment=deployed?.last_deployed??null;
   if((work.free_receipts>0?!number(lastFree,now,start):lastFree!==null)||(quality?.accepted>0?!number(lastApproval,now,start):lastApproval!==null))throw Error('continuity_unverified');
   if(!number(receiptGap,duration)||work.free_receipts>0&&!number(work.receipt_gap,duration))throw Error('continuity_unverified');
-  const deploymentEvidence=deploymentCount!==null&&(deploymentCount>0?number(lastDeployment,now,start):lastDeployment===null)?{verified_source_deployments:deploymentCount,last_source_deployed_at:lastDeployment}:{};
+  const deploymentEvidence=deploymentCount!==null&&(deploymentCount>0?number(lastDeployment,now,start)&&number(deployed.deployment_gap,duration):lastDeployment===null)?{
+   verified_source_deployments:deploymentCount,last_source_deployed_at:lastDeployment,
+   largest_source_deployment_gap_ms:deploymentCount?Math.max(deployed.deployment_gap,now-lastDeployment):duration}:{};
   return {status:200,body:{source:'private_worker_continuity',observed_at:now,tracking_started_at:first.first,window_started_at:start,tracked_ms:duration,
    observed_minutes:contacts.length,last_contact_at:last,worker_online:now-last<=120000,largest_worker_gap_ms:workerGap,
    scheduler_checks:checks.length,largest_scheduler_gap_ms:schedulerGap,stopped_checks:stopped,unhealthy_checks:unhealthy,

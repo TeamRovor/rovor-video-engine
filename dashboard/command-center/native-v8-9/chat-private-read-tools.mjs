@@ -803,6 +803,7 @@ export function continuityReading(d,at){
      (d.verified_source_deployments?timeValid(d.last_source_deployed_at):d.last_source_deployed_at===null)){
    work+=' '+d.verified_source_deployments+' employee source improvement'+(d.verified_source_deployments===1?'':'s')+' verified deployed.'+
     (d.verified_source_deployments?' Most recent release: '+recency(d.last_source_deployed_at)+'.':'');
+   if(Number.isSafeInteger(d.largest_source_deployment_gap_ms)&&d.largest_source_deployment_gap_ms>=0&&d.largest_source_deployment_gap_ms<=d.tracked_ms)work+=' Longest interval without a verified employee source release: '+duration(d.largest_source_deployment_gap_ms)+'.';
   }
   const stateParts=[];
   if (d.running) {
