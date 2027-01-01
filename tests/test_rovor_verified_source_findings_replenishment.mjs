@@ -4,6 +4,7 @@ import {readFile} from 'node:fs/promises';
 import vm from 'node:vm';
 import {continuityReading} from '../dashboard/command-center/native-v8-9/chat-private-read-tools.mjs';
 import {groundedIntent} from '../dashboard/command-center/native-v8-9/chat-read-intents.mjs';
+import {liveAutonomyReading} from '../dashboard/command-center/native-v8-9/chat-autonomy.mjs';
 import {VERIFIED_SOURCE_FINDINGS} from '../integrations/hud-cloud/verified-source-findings.mjs';
 
 const loadModule=source=>import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
@@ -97,4 +98,15 @@ test('explicit workforce 24/7 directives use the existing authorized continuatio
  const decide=vm.runInNewContext(src.slice(start,end)+'\nresolvedIntent',context);
  for(const q of ['Make the workforce operational 24/7','Keep the workforce operational 24/7','My workforce needs to be operational 24/7','Our workforce needs to be operational 24/7']){assert.equal(delegatedAutonomyIntent(q),true,q);assert.equal(decide(q)[0],'work-evolve',q);}
  for(const q of ['Is the workforce operational 24/7?','Do not make the workforce operational 24/7','Stop the workforce','Make the store operational 24/7','How can I make the workforce operational 24/7?','Write a dialogue about keeping the workforce operational 24/7','Make the workforce operational 24/7?'])assert.equal(delegatedAutonomyIntent(q),false,q);
+});
+
+test('live autonomous progress reports publication separately from running assignments or old files',async t=>{
+ if((await readFinding('autonomy-live-pending-publication-v1')).matching)return t.skip('exact known source defect awaiting assignment');
+ const now=Date.now(),data={source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,enabled:true,admission:{source:'read_only_private_D1',observed_at:now,queued_jobs:0,running_or_uncertain:0,source_publications_pending:2},hosted_presence:{source:'authenticated_private_hosted_policy',contact_fresh:true,last_contact_at:now},items:[]};
+ const update=part=>liveAutonomyReading({...data,admission:{...data.admission,...part}},now);
+ const pending=update({});assert.equal(pending.state,'review');assert.match(pending.detail,/2 .*?(?:awaiting|pending).*?publication/i);assert.doesNotMatch(pending.detail,/verified live|deployed/i);
+ assert.equal(update({source_publications_pending:1001}).state,'attention');assert.match(update({source_publications_pending:1001}).title,/Publication status unknown/i);
+ assert.equal(update({source_publications_pending:0}).state,'idle');assert.equal(update({queued_jobs:1}).state,'queued');assert.equal(update({running_or_uncertain:1}).state,'attention');
+ assert.equal(liveAutonomyReading({...data,enabled:false},now).state,'paused');assert.equal(liveAutonomyReading({...data,hosted_presence:{...data.hosted_presence,contact_fresh:false}},now).state,'attention');
+ const legacy={...data,admission:{...data.admission}};delete legacy.admission.source_publications_pending;assert.equal(liveAutonomyReading(legacy,now).state,'idle');
 });

@@ -385,5 +385,11 @@ export const VERIFIED_SOURCE_FINDINGS=Object.freeze([
     "path": "dashboard/command-center/native-v8-9/ask-context.mjs",
     "before": " if(teamDuty||workStatus||correction||selfDirected||broad(q)&&!/\\?\\s*$/.test(String(value||'')))return true;",
     "objective": "Improve Ask ROVOR: route Make the workforce operational 24/7, Keep the workforce operational 24/7, and My/Our workforce needs to be operational 24/7 through the existing team-duty path. Use anchored non-question grammar; preserve status reads, STOP and negative guards, unrelated stores, and existing authorization."
+  },
+  {
+    "check": "autonomy-live-pending-publication-v1",
+    "path": "dashboard/command-center/native-v8-9/chat-autonomy.mjs",
+    "before": " if(a.queued_jobs>0)return {state:'queued',title:'Ready for pickup',detail:queued?queued.employee+' \u00b7 '+liveWorkTitle(queued.title):'An authorized assignment is saved.',...saved};\n if(result?.state==='complete')return {state:'complete',title:result.recovered?'Recovered file ready':'Latest file ready',detail:result.title+(result.recovered?(result.reviewed?' \u00b7 Independently reviewed by Walter. No assignment is running.':' \u00b7 Saved without another model request. No assignment is running.'):' \u00b7 No other assignment confirmed running.'),result};",
+    "objective": "Quality assurance: after existing active/queued checks, read a.source_publications_pending. For integer 1..1000 return review state with count awaiting publication confirmation, not live. If present but invalid return attention, Publication status unknown. Preserve STOP, stale, active/queued priority, saved links and legacy missing/zero behavior."
   }
 ]);
