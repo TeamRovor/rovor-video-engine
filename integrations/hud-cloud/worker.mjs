@@ -21,7 +21,6 @@ import {VOICE_FORMAT,VOICE_MAX_BODY,readNativeVoice,queueNativeVoice,nativeVoice
 import {projectWebsitePreview} from './project-website-preview.mjs';
 import {motionEditionFile} from './project-portfolio-preview.mjs';
 import {requestBusinessWork,maintainBusinessLanes} from './business-autonomy.mjs';
-import {nativeAfterProjects} from './replenishment-boost.mjs';
 import {queueWebsiteCopyRepair} from './website-copy-repair.mjs';
 import {queueBusinessResearchNext} from './business-research-next.mjs';
 import {findWorkspace} from './workspace-search.mjs';
@@ -1344,11 +1343,9 @@ function continueBusinessAfterReceipt(env,defer){
   if(!await bootstrapMode(env.DB))return;
   const gate=await env.DB.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first();
   if(gate?.enabled!==1)return;
-  await maintainBusinessLanes(env,Date.now(),Date.now);
-  // A settled receipt may leave no eligible project objective. Use the
-  // same guarded, rate-bounded discovery fallback as the owner command
-  // now, instead of requiring an owner request or the next cron wake.
-  await nativeAfterProjects(env,Date.now());
+  // Wake the existing guarded discovery fallback only after a settled
+  // receipt leaves project maintenance without an executable assignment.
+  await maintainBusinessLanes(env,Date.now(),Date.now,true);
  })().catch(()=>console.warn('business_receipt_continuation_unconfirmed')));}catch{}
 }
 // A durably settled failure also advances the existing queue; waiting for the

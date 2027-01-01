@@ -22,7 +22,7 @@ const P='a8c81b20-2dd6-4cf6-a839-881339d22901';
 const ret=(status,body)=>({status,body});
 // Fixed stage labels only: never emit D1 SQL, output, request/session IDs,
 // credentials or arbitrary exception text. Keep separate successful work.
-export async function maintainBusinessLanes(env,now=Date.now(),clock=null){
+export async function maintainBusinessLanes(env,now=Date.now(),clock=null,afterReceipt=false){
  const db=env.DB,errors=[],results={}
  const stages=[
   ['system_project',()=>ensureRovorProjectFromVerifiedWork(db,now)],
@@ -48,6 +48,10 @@ export async function maintainBusinessLanes(env,now=Date.now(),clock=null){
  ];
  const ordered=await prioritizeActions(db,stages).catch(()=>stages);
  for(const [stage,execute] of ordered){try{results[stage]=await execute();if(stage==='motion_portfolio'&&results[stage]?.state==='unconfirmed')errors.push('motion_portfolio_unconfirmed');if(stage==='client_operations'&&CLIENT_OPERATIONS_ERRORS.includes(results[stage]?.stage_error)){errors.push(results[stage].stage_error);console.warn('business_lane_unconfirmed:'+results[stage].stage_error);}}catch{errors.push(stage+'_unconfirmed');console.warn('business_lane_unconfirmed:'+stage);}}
+ // The existing settled-receipt continuation has permission to use the
+ // same guarded fallback as the owner command. Other callers retain their
+ // original behavior, including the independent scheduled discovery lane.
+ if(afterReceipt)try{results.native_discovery=await nativeAfterProjects(env,typeof clock==='function'?Math.max(now,clock()):now);}catch{errors.push('native_discovery_unconfirmed');console.warn('business_lane_unconfirmed:native_discovery');}
  return {results,errors}
 }
 // Report real locally tracked terminal work separately from model employees.
