@@ -141,7 +141,7 @@ export async function runAutonomyCommand(text,fetcher=fetch){
 const teamNames=new Set(['Walter','Mike','Jane','Jesse','Gale','Gus','Saul','Hank']);
 function liveWorkTitle(value){
  const t=String(value||'').trim().replace(/^(?:Correct )?(?:Walter|Mike|Jane|Jesse|Gale|Gus|Saul|Hank):\s*/i,'').replace(/^(?:Create|Build|Prepare|Draft|Write|Produce|Make|Generate|Design) (?:a |an |the )?(?:actual |reusable |editable )*/i,'');
- return t&&!/\b(?:password|api key|credential|secret|source commit|run id)\b|[{}<>]|[a-f0-9]{24,}/i.test(t)?t.slice(0,120):'Project assignment';
+ return t&&!/\b(?:password|api key|credential|secret|source commit|run id)\b|[{}<>]|[a-f0-9]{24,}/i.test(t)?t.slice(0,120):'Repository improvement';
 }
 function recoveredAutonomyArtifact(record,now){
  if(/^service-catalog-/.test(record?.task_id||''))return null;
