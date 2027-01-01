@@ -2,8 +2,7 @@ import {events,backgroundEvents,HOSTED_PROVIDER_LIMITED} from './attempt-budget.
 import {prioritizeActions,reconcileProjectActions} from './project-actions.mjs';
 import {maintainObjectiveWork,objectiveTeamPlan} from './objective-work.mjs';
 import {maintainSupervisorReviews} from './supervisor.mjs';
-import {nativeDiscoveryTick} from './native-github-discovery.mjs';
-import {boostReplenishmentWhenIdle} from './replenishment-boost.mjs';
+import {nativeAfterProjects} from './replenishment-boost.mjs';
 import {maintainRecoveredTemplates} from './recovered-templates.mjs';
 import {maintainMotionPortfolioEdition} from './project-portfolio-preview.mjs';
 import {maintainOriginalAudio} from './original-audio.mjs';
@@ -69,23 +68,6 @@ async function terminalWorkSnapshot(db){
   }
  }
  return {...c,current}
-}
-// An explicit owner request must use the same real native discovery lane
-// as the VPS scheduler when all project lanes leave the queue empty. The
-// existing idle clock, freshness, STOP and source-evidence gates still apply.
-// When objective replenishment reports already_attempted or no_fresh_approved_objective,
-// force one inline discovery boost before falling through to the normal tick.
-async function nativeAfterProjects(env,now){
- if(await env.DB.prepare("SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain') LIMIT 1").first())return {state:'queue_busy'}
- const last=await env.DB.prepare('SELECT result_state FROM hud_project_objective_clock WHERE id=1').first()
- const attempt=await boostReplenishmentWhenIdle(env,now,last?.result_state)
- // A boost only means discovery was attempted. Queue state stays on the tick
- // result, so an empty scan is not reported as a new assignment.
- if(attempt?.boosted===true){
-  const inner=attempt.discovery&&typeof attempt.discovery==='object'?attempt.discovery:{}
-  return {state:typeof inner.state==='string'?inner.state:'discovery_unconfirmed',discovery_key:typeof inner.discovery_key==='string'?inner.discovery_key:null,...(inner.assignment_queued===true?{assignment_queued:true}:{}),replenishment_boosted:true}
- }
- return nativeDiscoveryTick(env,now)
 }
 export async function requestBusinessWork(env,body,now=Date.now(),defer=null){
  if(!body||Object.keys(body).join(',')!=='confirm'||body.confirm!=='continue_public_business_work_v1'||!Number.isSafeInteger(now)||now<=0)
@@ -171,3 +153,4 @@ export async function businessThroughput(db,now){
   overall_slot:overall,background_slot:Math.max(overall||0,background||0)||null,
   saved_outputs:r.saved,executing:r.executing,queued:r.queued,uncertain:r.uncertain}
 }
+
