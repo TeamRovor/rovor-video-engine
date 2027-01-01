@@ -18,7 +18,7 @@ import {workforceTimeline,workforceEvidence,verifiedHostedWorkforceReceipt,valid
 import {hostedAdmissionEvidence,deriveHostedAtlas,measuredHostedLimits,boundGeminiProjectLimits,boundGeminiProjectSampleInfo} from '../dashboard/command-center/native-v8-9/mission-atlas.mjs';
 import {websiteLinkEvidence,websitePageEvidence} from '../dashboard/command-center/native-v8-9/studio-web-links.mjs';
 import {artworkFeedbackCategory,ARTWORK_ENVELOPE_CODES} from '../integrations/hud-cloud/artwork-lane.mjs';
-import {isStandingProductPath} from '../integrations/hud-cloud/github-patch-gateway.mjs';
+import {isStandingProductPath,standingFindingOutcomeEvidence} from '../integrations/hud-cloud/github-patch-gateway.mjs';
 import {validKernelPressure,validGatewayHeartbeat,validGatewayProcess} from '../integrations/hud-cloud/hosted-runtime-evidence.mjs';
 const ORIGIN='https://rovor-hud-telemetry.rovordigital.workers.dev';
 const SHA=/^[a-f0-9]{40}$/,DIGEST=/^[a-f0-9]{64}$/;
@@ -484,6 +484,7 @@ export async function observePrivateHud({token,send=fetch,clock=Date.now,expecte
   omniroute_idle_heartbeat:pulse&&at(pulse.observed_at,now)?{...pulse,fresh:now-pulse.observed_at<=90000}:null,
   omniroute_process:gatewayProcess&&at(gatewayProcess.observed_at,now)?{...gatewayProcess,fresh:now-gatewayProcess.observed_at<=360000}:null,
   standing_product_discovery:laneObservation(patch.standing_product_discovery,standingDiscoveryStates,now),
+  standing_finding_outcomes:standingFindingOutcomeEvidence(patch.standing_finding_outcomes),
   orphaned_writer_reconciliation:orphanedWriterReading(patch.orphaned_writer_reconciliation,now),
   native_release_observation:laneObservation(patch.native_release_observation,nativeReleaseStates,now),
   website_link:{in_progress:web.in_progress,actor:link?web.receipt.actor:null,state:link?.state??null,http_status:link?.status??null,observed_at:link?.observedAt??null},
