@@ -133,5 +133,17 @@ export const VERIFIED_SOURCE_FINDINGS=Object.freeze([
     "path": "dashboard/command-center/native-v8-9/ask-context.mjs",
     "before": "  if(playable){const a=action(preview.href,'Download video','download');a.download='';actions.append(a);}",
     "objective": "Simplify inline saved MP4 actions. Add fallback Download video only when playable AND (r.kind is not media OR no primary download dl). If exact MP4 file already has its own download, do not duplicate it. Preserve terminal source ZIP plus video downloads, player and preview-only video fallback."
+  },
+  {
+    "check": "explicit-saved-singular-video-read-v1",
+    "path": "dashboard/command-center/native-v8-9/chat-read-intents.mjs",
+    "before": "  if(naturalVideo&&(naturalVideo[1]||naturalVideo[2]))return {kind:'files',query:'motion clip',videos:true,latest:true};",
+    "objective": "Make explicitly saved/finished/completed singular video, animation or clip retrieval work. Extend only the existing naturalVideo condition to accept its explicit saved/finished/completed qualifier in addition to its latest/created groups. Keep latest:true and existing private retrieval; plain video and edit/create commands remain unmatched."
+  },
+  {
+    "check": "voice-refresh-inflight-submit-fence-v1",
+    "path": "dashboard/command-center/native-v8-9/studio-audio.mjs",
+    "before": " async function load(){const e=++epoch;try{const r=await win.fetch('/api/hud/tools/voice'+(selected?'/'+selected:''),{credentials:'same-origin',cache:'no-store'});if(!r.ok)throw Error('unavailable');const data=await r.json();if(e!==epoch||isDestroyed()||!isActive())return;show(data);}catch{if(e===epoch&&isActive()&&!isDestroyed()){ready=false;update();status.textContent='Voice status unavailable. Refresh to check the VPS.';}}}\n async function generate(){if(!ready||busy||!script.value.trim())return;const e=++epoch;const id=Array.from(win.crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');busy=true;update();status.textContent='Sending a private narration job…';try{const r=await win.fetch('/api/hud/tools/voice',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({client_id:id,text:script.value.trim().replace(/\\s+/g,' '),voice:voice.value,speed:Number(speed.value)})});const data=await r.json();if(e!==epoch||isDestroyed()||!isActive())return;if(!r.ok||!data.job)throw Error('unavailable');selected=data.job.id;show({ready:true,job:data.job});}catch{if(e===epoch&&isActive()&&!isDestroyed()){ready=false;busy=false;selected=id;status.textContent='Submission not confirmed. Refresh to recover its status.';update();}}}",
+    "objective": "Prevent a refresh or details-toggle GET from superseding a pending voice POST. Add local submitting flag; load returns while submitting, generate sets it before await and clears in finally. Retain client ID for recovery before POST, existing epoch/active checks and no auto-resubmit. One pending submission must not allow a second."
   }
 ]);
