@@ -607,6 +607,15 @@ CREATE TABLE IF NOT EXISTS hud_omni_usage_refresh (
  id INTEGER PRIMARY KEY CHECK(id=1), attempted_at INTEGER NOT NULL, next_attempt_at INTEGER NOT NULL
 );
 
+-- Single last diagnostic for the existing scheduled read; no credential,
+-- response body, provider identity, new scheduler or inference.
+CREATE TABLE IF NOT EXISTS hud_omni_usage_refresh_observation (
+ id INTEGER PRIMARY KEY CHECK(id=1),attempted_at INTEGER NOT NULL,
+ state TEXT NOT NULL CHECK(state IN ('confirmed','unconfirmed')),
+ stage TEXT NOT NULL CHECK(stage IN ('reading_confirmed','reading_not_confirmed','gateway_denied','gateway_unavailable','gateway_unexpected_status','transport_unconfirmed','native_configuration','native_health','native_login','provider_read','aggregate_publish')),
+ http_status INTEGER CHECK(http_status IS NULL OR http_status BETWEEN 100 AND 599)
+);
+
 -- Sanitized per-provider saved catalog and reconciled retained model totals.
 CREATE TABLE IF NOT EXISTS hud_omni_models (
  provider TEXT PRIMARY KEY, observed_at INTEGER NOT NULL, report TEXT NOT NULL

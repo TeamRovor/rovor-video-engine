@@ -18,6 +18,7 @@ let geminiVerified=false,websiteReceipt=null,websiteInspections=0,websiteLinkRec
 let server,chrome,ws,tmp,serial=0,submits=0,readinessRequests=0,polls=0,submittedPayload=null,chromeLog='',chromeExit=null,editQueues=0,editPayload=null,typedWorkSubmissions=0,typedWorkPayload=null,evolveRequests=0,workLookupRequests=0;
 const editFixtureId='gc-patch-src-'+'f'.repeat(40),editFixtureSource='  #screen .drawer header{\n    font-size:12px!important;\n  }',editFixtureHash=createHash('sha256').update(editFixtureSource).digest('hex');
 let terminalRateLimit=false,sourceDraftOpened=false;
+let usageFormPosts=0;
 let artifactIndexFailure=0;
 let terminalFixtureCalls=0;
 const submittedJobs=new Map(),fixtureProjects=new Map(),fixtureAssignmentLinks=new Map(),fixtureKnowledge=new Map(),fixtureReportLinks=new Map(),fixtureDocLinks=new Map(),fixtureOwnerDocs=new Map(),fixtureConcepts=[],fixtureMemories=[];
@@ -184,7 +185,16 @@ async function main(){
       if(optionalModelSearchFixture)providers.push({provider:'requesty',workforce_only:true,verified_policy_routes:1,held_routes:0,selectable_routes:1,cooldown_retry_at:null,state:'selectable',output_count_30d:1,last_output_at:at-1000,owner_paused_at:null,tokens_input_30d:10,tokens_output_30d:8});
       return respond(res,{source:'private_hosted_route_admission',mac_required:false,observed_at:at,stop_open:true,catalog_observed_at:at-1000,providers,chat_recorded_usage:{source:'private_hosted_chat_recorded_usage',observed_at:at,window_start:(Math.floor(at/86400000)-29)*86400000,rows:[{provider:'groq',replies:2,input_tokens:90,output_tokens:120,first_at:at-1000,last_at:at}]},model_receipts_30d:[{provider:'groq',model:'openai/gpt-oss-20b',outputs:1,input_tokens:30,output_tokens:12,last_output_at:at-1000},...(optionalModelSearchFixture?[{provider:'requesty',model:'google/gemma-4-31b-it',outputs:1,input_tokens:10,output_tokens:8,last_output_at:at-1000}]:[])]});
     }
+    if(route==='/usage'&&req.method==='GET'){
+      const {usageScreen}=await import('../integrations/hud-cloud/omniroute-access.mjs');
+      const db={prepare(){return {first:async()=>null,all:async()=>({results:[]}),bind(){return this;}};}};
+      const page=await usageScreen(db,null,Date.now(),'cloud');
+      res.writeHead(page.status,Object.fromEntries(page.headers));return res.end(await page.text());
+    }
     if(route==='/api/hud/owner/omniroute-usage'){
+      if(String(req.headers.accept).includes('text/html')){
+        usageFormPosts++;return respond(res,{origin_verified:req.headers.origin===origin},req.headers.origin===origin?200:403);
+      }
       assert.equal(req.method,'POST');assert.equal(req.headers.accept,'application/json');usageRefreshes++;usageRefreshAt=Date.now();
       return respond(res,{source:'hosted_omniroute_owner_refresh',state:'refreshed',observed_at:usageRefreshAt,model_call_started:false});
     }
@@ -524,6 +534,15 @@ async function main(){
     m.error?callback.reject(Error(JSON.stringify(m.error))):callback.resolve(m.result);
   });
   await cmd('Page.enable');await cmd('Runtime.enable');
+  // A real Chromium navigation form (not a mocked fetch) must retain its
+  // same-origin Origin header, otherwise the production gateway returns 403.
+  await cmd('Page.navigate',{url:origin+'/usage?view=cloud'});
+  await waitFor(()=>evaluate('return document.querySelector("form button")?.textContent==="Refresh cloud usage"'),'actual provider refresh form');
+  await evaluate('document.querySelector("form").requestSubmit();return true');
+  await waitFor(()=>evaluate('return location.pathname==="/api/hud/owner/omniroute-usage"&&document.body.textContent.includes("origin_verified")'),'actual refresh navigation POST result');
+  assert.equal(await evaluate('return JSON.parse(document.querySelector("pre")?.textContent||document.body.textContent).origin_verified'),true,'actual Chromium form Origin is verified');
+  assert.equal(usageFormPosts,1);assert.equal(usageRefreshes,0);assert.equal(submits,0);
+
   for(const [width,height] of [[360,780],[390,844],[844,390],[820,1180],[1440,900]]){
     const mobile=width<1200;
     await cmd('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile});
