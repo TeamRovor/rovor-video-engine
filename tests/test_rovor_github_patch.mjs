@@ -3787,6 +3787,26 @@ test('standing discovery queues distinct reproduced product defects for the appr
  }
 });
 
+test('inactive-series waiting source receipts cannot block current discovery or consume its queue capacity',async()=>{
+ const {maintainRepositoryStandingProduct,githubPatchStatus}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const {VERIFIED_SOURCE_FINDINGS}=await import('../integrations/hud-cloud/verified-source-findings.mjs');
+ const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
+ const approved=NOW-1000;
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,approved,253402214399999);
+ const row=db.prepare("INSERT INTO hud_direct_source_requests(id,session_sha256,request_text,target,series_approved_at,created_at,expires_at,state) VALUES(?,?,?,'repository_source_v1',?,?,?,'waiting')");
+ for(let i=0;i<12;i++)row.run(digest('old-'+i),digest('session-'+i),'Old objective '+i,approved-1000,NOW-2000+i,NOW+60000);
+ const currentId=digest('current');row.run(currentId,digest('current-session'),'Current pending request',approved,NOW-100,NOW+60000);
+ const rule=VERIFIED_SOURCE_FINDINGS[0],sender=upstream(s,calls,{source:rule.before,sourcePath:rule.path});
+ const send=(url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):sender(url,init);
+ assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,send),null);
+ assert.equal((await githubPatchStatus(s.env)).standing_product_discovery.state,'earlier_source_request');
+ db.prepare("UPDATE hud_direct_source_requests SET state='blocked' WHERE id=?").run(currentId);
+ const created=await maintainRepositoryStandingProduct(s.env,NOW+1,send);assert.equal(created?.status,202,JSON.stringify(created?.body));assert.ok(created.body.job_id);
+ assert.equal(db.prepare("SELECT COUNT(*) n FROM hud_direct_source_requests WHERE state='waiting' AND series_approved_at=?").get(approved-1000).n,12);
+ assert(!calls.some(x=>x.method==='POST'&&!x.url.endsWith('/access_tokens')));db.close();
+});
+
 test('accepted same-file source draft fences new authoring until merge while distinct work continues',async()=>{
  const {maintainRepositoryStandingProduct}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  const {VERIFIED_SOURCE_FINDINGS}=await import('../integrations/hud-cloud/verified-source-findings.mjs');
