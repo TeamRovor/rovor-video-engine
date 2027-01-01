@@ -10,7 +10,7 @@ export function naturalUsageRefresh(text){
   // Explicit refresh, not ordinary "what is my quota" questions or
   // provider reconfiguration. The existing gateway refreshes its full
   // account snapshot; a named provider only narrows the answer.
-  if(!/^(?:refresh|recheck|update) (?:the |my |our )?(?:(?:all |hosted |omniroute |provider |providers' |google gemini |gemini |groq |open ?router |cloudflare(?: workers ai| ai)? |nvidia |mistral |cohere |samba ?nova |hugging ?face |bazaar ?link )?)(?:usage(?: levels| readings)?|quota(?:s)?|(?:account |provider )?allowances?|rate limits?)(?: now| please)?$/.test(q))return null;
+  if(!/^(?:refresh|recheck|update) (?:the |my |our )?(?:(?:all |hosted |omniroute |provider |providers' |google gemini |gemini |groq |open ?router |cloudflare(?: workers ai| ai)? |nvidia |mistral |cohere |samba ?nova |hugging ?face |bazaar ?link |kilo(?: gateway)? |requesty |cl[oō]d(?:free)? |orca ?router )?)(?:usage(?: levels| readings)?|quota(?:s)?|(?:account |provider )?allowances?|rate limits?)(?: now| please)?$/.test(q))return null;
   return {kind:'capacity',providers:capacityProviderIds(q)};
 }
 // Live workspace questions stay within the authenticated HUD. Never attach
@@ -99,7 +99,7 @@ export function groundedIntent(text,previous=null){
   }
   const status=/^(?:where (?:are|were|we|we're) (?:we |things )?at|where we at|where are we now|how far (?:are we|along (?:are we))|what (?:have we (?:got|done|finished|accomplished)|do we (?:have|got)|we got|has been (?:done|completed)|is (?:the |our )?(?:current |latest )?(?:status|progress)|(?:are|is) (?:we|things) (?:doing|going)|(?:is|what's) (?:happening|going on))|what's (?:the |our )?(?:current |latest )?(?:status|progress)|(?:current |latest |last )?(?:status|progress|report)|how (?:are we doing|is (?:it|everything|rovor) going)|what got done)(?: (?:right )?now| today| so far| on rovor)?$/;
   if(/^(?:what (?:do )?we got|where (?:are )?we at) rn$/.test(q)||status.test(q)||/^(?:where are we|where do we stand|what are we working on|what's going on|what's new|what did we get done|what did we accomplish|how's (?:the )?progress|update me|give me an update)$/.test(q))return {kind:'overview'};
-  if(/^(?:explain|write|draft|design|implement|assign|give (?!me)|have (?!we|i)|ask|tell (?!me)|fix|edit|update|create|research|compare|open|manage|view|navigate)\b/.test(q))return null;
+  if(/^(?:explain|write|draft|design|implement|assign|give (?!me)|have (?!we|i)|ask|tell (?!me)|fix|edit|update|create|research|compare|open|manage|view|navigate)\b/.test(q)&&!/^open router (?:models?|usage|quotas?|allowances?|capacity|rate limits?)$/.test(q))return null;
   if(/^(?:what (?:about|else)|and (?:the|our|my)?)\b/.test(q)||/^(?:what about|and)\s+/.test(q)){
     if(!['overview','projects','workforce','providers','files','github','capacity','artwork'].includes(previous))return null;
   }
@@ -117,8 +117,9 @@ export function groundedIntent(text,previous=null){
   if(/^(?:(?:what (?:is|would be)|what's) (?:a|the) (?:good|best|better|simple|practical|effective) way to|what are (?:the )?(?:benefits|pros and cons|advantages|disadvantages) of)\b/.test(q))return null;
   const read=/^(?:what|where|which|who|how (?:many|much|is|are|far)|is|are|do (?:we|i)|have (?:we|i)|show|list|check|tell me|give me|and)\b/.test(q)||
     /^read (?:(?:my |our |the )?(?:(?:full|entire) )?(?:latest|last|most recent) (?:(?:saved|workforce|employee) )?|(?:walter|mike|jane|jesse|gale|gus|saul|hank)(?:['’]s)? (?:(?:full|entire) )?(?:latest |last )?)(?:result|output|deliverable|artifact|work|file)$/.test(q);
-  const bare=/^(?:(?:my|our|the) )?(?:projects?|milestones?|deadlines?|employees?|workers?|workforce|tasks?|jobs?|reviews?|queue|providers?|models?|usage|quotas?|capacity|allowances?|files?|documents?|deliverables?|artifacts?)$/.test(q);
-  const bareCapacity=/^(?:(?:google ?gemini|groq|openrouter|cloudflare(?: workers ai| ai)?|mistral|nvidia|cohere|sambanova|hugging ?face|bazaar ?link|kilo gateway|kilo|requesty|cl[oō]d(?:free)?|orca ?router) )?(?:usage|quotas?|allowances?|capacity|rate limits?)$/.test(q);
+  const namedModels=/^(?:(?:google ?)?gemini|groq|open ?router|cloudflare(?: workers ai| ai)?|mistral|nvidia|cohere|samba ?nova|hugging ?face|bazaar ?link|kilo(?: gateway)?|requesty|cl[oō]d(?:free)?|orca ?router) models?$/.test(q);
+  const bare=/^(?:(?:my|our|the) )?(?:projects?|milestones?|deadlines?|employees?|workers?|workforce|tasks?|jobs?|reviews?|queue|providers?|models?|usage|quotas?|capacity|allowances?|files?|documents?|deliverables?|artifacts?)$/.test(q)||namedModels;
+  const bareCapacity=/^(?:(?:(?:google ?)?gemini|groq|open ?router|cloudflare(?: workers ai| ai)?|mistral|nvidia|cohere|samba ?nova|hugging ?face|bazaar ?link|kilo gateway|kilo|requesty|cl[oō]d(?:free)?|orca ?router) )?(?:usage|quotas?|allowances?|capacity|rate limits?)$/.test(q);
   const artTopic=/\b(?:artworks?|brand concepts?|concept images?|generated images?|generated art|image reviews?|image generation status|generated photos?)\b/.test(q)||/\b(?:images?|photos?)\b.*\b(?:generated|made|created|saved|reviewed|shortlisted)\b/.test(q);
   const artRead=artTopic&&(read||/^(?:my |our |the )?artwork$/.test(q)||/^why (?:was|were|did|is|are)\b/.test(q))||previous==='artwork'&&/^(?:why (?:was it|were they) rejected|what (?:did|does) (?:the )?review (?:say|mean)|(?:show me|and) (?:the )?(?:latest|last) one)$/.test(q);
   if(!read&&!bare&&!bareCapacity&&!artRead&&!/^(?:github|repo(?:sitory)?|main branch) (?:status|progress|changes|commits|activity)$/.test(q))return null;
@@ -140,6 +141,7 @@ export function groundedIntent(text,previous=null){
      !/\b(?:best|better|recommend|compare|meaning|what is (?:a|an)|how does|why)\b/.test(q)){
     return {kind:'capacity',providers:capacityProviderIds(q)};
   }
+  if(namedModels){const provider=capacityProviderIds(q)?.[0];if(provider)return {kind:'providers',provider:provider==='cloudflare'?'cloudflare-ai':provider};}
   // A named employee's saved deliverables are actual private files, not a
   // generic workforce status or a new task. Follow-up names keep the file context.
   const resultEmployee=q.match(/\b(walter|mike|jane|jesse|gale|gus|saul|hank)\b/)?.[1];
