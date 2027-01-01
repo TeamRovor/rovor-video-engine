@@ -2628,3 +2628,24 @@ test('owner Get to it after private ROVOR status continues the existing workforc
  const decide=vm.runInNewContext(src.slice(start,end)+'\nresolvedIntent',context);
  assert.equal(decide('Get to it')[0],'work-evolve');
 });
+
+test('plain operational 24-hour questions use authenticated continuity, not inference',t=>{
+ if(unresolvedProductFinding('owner-plain-24-hour-continuity-v1'))return t.skip('exact known source defect awaiting assignment');
+ for(const q of ['Are we operational 24/7?','Are we 24/7 operational?','Is our VPS operational 24/7?'])assert.deepEqual(groundedIntent(q),{kind:'continuity'},q);
+ for(const context of ['overview','workforce'])assert.deepEqual(groundedIntent('Is it running 24/7?',context),{kind:'continuity'});
+ for(const [q,context] of [['Is it running 24/7?',null],['Is it running 24/7?','files'],['Is the store open 24/7?',null],['Make us operational 24/7',null],['Do not check if we are operational 24/7',null]])assert.notEqual(groundedIntent(q,context)?.kind,'continuity',q);
+ assert.deepEqual(groundedIntent('Is Walter running 24/7?'),{kind:'continuity'});
+});
+
+test('owner overview distinguishes actual draft publication from an idle inference queue',t=>{
+ if(unresolvedProductFinding('owner-overview-pending-publication-v1'))return t.skip('exact known source defect awaiting assignment');
+ const now=Date.now(),doc={source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,enabled:true,
+  hosted_presence:{source:'authenticated_private_hosted_policy',contact_fresh:true,last_contact_at:now},
+  admission:{source:'read_only_private_D1',observed_at:now,queued_jobs:0,running_or_uncertain:0,pending_reviews:5,rolling_day_attempts:6,rolling_day_limit:48},items:[]};
+ const row={id:'gc-patch-src-fixture',employee:'Gale',title:'Improve animation timing',state:'needs_review',source_write_state:'opened',source_write_pr:123,source_write_at:now-1000,finished_at:now-2000};
+ const brief=items=>privateReadTools.groundedWork({...doc,items},{kind:'overview'},now,true).ownerBrief;
+ assert.match(brief([row,{...row,id:'gc-patch-src-duplicate'}]),/1 (?:change|draft).*awaiting publication confirmation/i);
+ assert.match(brief([row,{...row,id:'gc-patch-src-second',source_write_pr:124}]),/2 (?:changes|drafts).*awaiting publication confirmation/i);
+ for(const invalid of [{...row,source_write_pr:0},{...row,source_write_at:now+60000},{...row,applied_commit:'a'.repeat(40)},{...row,superseded_commit:'b'.repeat(40)},{...row,native_source_resolution:'protected_ci_failed'},{...row,source_write_state:'failed'}])assert.doesNotMatch(brief([invalid]),/awaiting publication confirmation/i);
+ assert.match(brief([row]),/No employee assignment is running or queued/);
+});

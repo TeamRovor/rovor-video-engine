@@ -381,6 +381,16 @@ function readableCategoryLookupInvalid(c,p){
  return /\bheading\s*=\s*[A-Za-z_$][\w$]*\s*\[\s*heading\s*\]\s*(?:\|\||\?\?)\s*heading\b/.test(projected);
 }
 const readableCategoryLookupHint='Use Object.hasOwn(labels, heading) before looking up a title category, or use a switch. A plain object lookup can return inherited constructor or toString instead of a string and break heading.replace.';
+// Jane's exact protected CI failed because the WebVTT-only payload check
+// also rejected ordinary literal arrows in SRT files. Catch that actual
+// unguarded proposal before another independent review.
+function captionFormatScopeInvalid(c,p){
+ if(c?.path!=='dashboard/command-center/native-v8-9/studio-video.mjs'||!p?.objective?.includes('WebVTT cue payload must not contain')||
+    typeof p.source_excerpt!=='string'||typeof c.before!=='string'||typeof c.after!=='string'||p.source_excerpt.split(c.before).length!==2)return false;
+ const projected=p.source_excerpt.replace(c.before,()=>c.after);
+ return /else\s+if\s*\(\s*lines\.some\s*\(\s*line\s*=>\s*line\.includes\s*\(\s*['"]-->['"]\s*\)\s*\)\s*\)/.test(projected);
+}
+const captionFormatScopeHint='Keep this check exclusive to WebVTT: the visible vtt boolean must guard the new delimiter test, for example else if(vtt&&lines.some(line=>line.includes("-->"))). Literal arrows remain valid in SRT.';
 function repositorySourceChange(c,p){
  const target=repositorySourceTarget(p?.objective);
  return p?.repository_source_v1===true&&!!target&&!!c&&target.path===c.path&&p.path===c.path&&p.blob_sha===c.blob_sha&&
@@ -395,6 +405,7 @@ function repositorySourceChange(c,p){
  !namedIdleBriefContractInvalid(c,p)&&
  !voicePlayerResetContractInvalid(c,p)&&
  !readableCategoryLookupInvalid(c,p)&&
+ !captionFormatScopeInvalid(c,p)&&
  // Do not permit a source proposal to introduce external calls, dynamic code,
  // access-control mutations or a credential/security bypass into the branch.
  !/(?:\beval\s*\(|\bnew\s+Function\s*\(|\bchild_process\b|\bprocess\.env\b|\b(?:curl|wget)\s+https?:|\b(?:disable|bypass)\s+(?:STOP|auth|security|review|quota)|-----BEGIN)/i.test(c.after)&&
@@ -1643,6 +1654,7 @@ export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch,{c
        else if(workforceFreshnessContractInvalid(prior.change,{source_excerpt:scope.snippet,objective:body.brief}))correctionFeedback=workforceFreshnessHint;
        else if(voicePlayerResetContractInvalid(prior.change,{source_excerpt:scope.snippet,objective:body.brief}))correctionFeedback=voicePlayerResetHint;
        else if(readableCategoryLookupInvalid(prior.change,{source_excerpt:scope.snippet,objective:body.brief}))correctionFeedback=readableCategoryLookupHint;
+       else if(captionFormatScopeInvalid(prior.change,{source_excerpt:scope.snippet,objective:body.brief}))correctionFeedback=captionFormatScopeHint;
        else if(pythonLocalImportInvalid(prior.change))correctionFeedback=pythonLocalImportHint;
        else if(repositorySourceRestrictedCallsChanged(prior.change))correctionFeedback='The exact prior proposal changed the restricted call signature. Keep existing calls unchanged; use .test() instead of a new regex .exec() for boolean predicates. Preserve original behavior and complete the stated objective without new restricted calls.';
        sourcePreflightFeedback=!!correctionFeedback;
@@ -2882,6 +2894,7 @@ const sourcePreflightLesson=env=>(row,packet)=>{
  if(pythonMultilineIndentationInvalid(c,packet.source_excerpt))return 'python_indent';
  if(pythonLocalImportInvalid(c))return 'python_local_import';
  if(readableCategoryLookupInvalid(c,packet))return 'map_own_key';
+ if(captionFormatScopeInvalid(c,packet))return 'format_scope';
  if(repositorySourceRestrictedCallsChanged(c))return 'restricted_call';
  return repositorySourceChange(c,packet)&&!safeText(walterSourceReviewPrompt(row,packet,c),4000)?'oversized':null;
 };
