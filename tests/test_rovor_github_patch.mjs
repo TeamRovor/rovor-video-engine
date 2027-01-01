@@ -3810,6 +3810,37 @@ test('accepted same-file source draft fences new authoring until merge while dis
  assert(!calls.some(x=>x.method==='POST'&&!x.url.endsWith('/access_tokens')));db.close();
 });
 
+test('accepted same-file fence releases only terminal exact evidence without an active or uncertain writer',async()=>{
+ const {maintainRepositoryStandingProduct}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const {VERIFIED_SOURCE_FINDINGS}=await import('../integrations/hud-cloud/verified-source-findings.mjs');
+ const {before:first,path}=VERIFIED_SOURCE_FINDINGS.find(r=>r.check==='clod-named-capacity-intent-v1');
+ const {before:second}=VERIFIED_SOURCE_FINDINGS.find(r=>r.check==='supplemental-provider-refresh-intent-v1');
+ for(const kind of ['applied','superseded','definitive_before_write','wrong_hash','uncertain','failed_with_event','opened_without_terminal']){
+  const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
+  db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
+  const response=source=>{const u=upstream(s,calls,{source,sourcePath:path});return (url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):u(url,init);};
+  const initial=await maintainRepositoryStandingProduct(s.env,NOW,response(first+'\n'+second));assert.equal(initial?.status,202,kind);
+  const id=initial.body.job_id,output='independently accepted fixture',hash=digest(output),verdict='ACCEPT\nExact fixture acceptance.',whash=digest(verdict);
+  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=? WHERE id=?").run(output,hash,id);
+  db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,output,output_sha256,error_code) VALUES(?,?,'Walter','code_review','Review','review',?,?,?,'needs_review',?,?,'walter_accepted')").run('wr-'+id,id,base,hash,NOW,verdict,whash);
+  if(['applied','wrong_hash','uncertain'].includes(kind))db.prepare('INSERT INTO hud_github_patch_applied_sources VALUES(?,?,?,?,?)').run(id,kind==='wrong_hash'?digest('other result'):hash,commit,blob,NOW+1);
+  if(kind==='superseded')db.prepare('INSERT INTO hud_github_functional_superseded_sources VALUES(?,?,?,?,?,?)').run(id,hash,commit,blob,'independent_functional_repair',NOW+1);
+  if(['definitive_before_write','uncertain','failed_with_event','opened_without_terminal'].includes(kind)){
+   const state=kind==='uncertain'?'uncertain':kind==='opened_without_terminal'?'opened':'failed';
+   db.prepare("INSERT INTO hud_github_patch_jobs(job_id,output_sha256,base_commit,path,branch,authorized_at,expires_at,started_at,finished_at,state,error_code,commit_sha,pr_number) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)").run(id,hash,base,path,'fixture-draft',NOW,NOW+60000,NOW,NOW+1,state,state==='failed'?'patch_blob_mismatch':null,state==='opened'?commit:null,state==='opened'?99:null);
+   if(kind==='failed_with_event')db.prepare("INSERT INTO hud_github_patch_events VALUES(?,'tree',?,?)").run(id,commit,NOW+1);
+  }
+  const next=await maintainRepositoryStandingProduct(s.env,NOW+2,response(first+'\n'+second));
+  const shouldRelease=['applied','superseded','definitive_before_write'].includes(kind);
+  if(shouldRelease){assert.equal(next?.status,202,kind);assert.notEqual(next.body.job_id,id);assert.equal(next.body.employee,'Gus');}
+  else{assert.equal(next,null,kind);assert.equal(db.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE state='queued'").get().n,0,kind);}
+  assert.equal(db.prepare("SELECT output_sha256 FROM hud_cloud_workforce_jobs WHERE id=?").get(id).output_sha256,hash);
+  assert(!calls.some(x=>x.method==='POST'&&!x.url.endsWith('/access_tokens')));
+  db.close();
+ }
+});
+
 test('standing source discovery pins bounded exact multi-line real product findings and admits distinct employee work without another owner prompt',async()=>{
  const {maintainRepositoryStandingProduct,standingProductRange}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  const rule={find:'for i in range(0, len(pcm), 2):',endFind:'sum_sq += sample * sample'};

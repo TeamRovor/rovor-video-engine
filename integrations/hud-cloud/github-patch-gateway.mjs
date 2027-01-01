@@ -963,13 +963,32 @@ function sourceAuthorAdmissionSql(parallel){
  // An independently accepted draft is no longer authoring, but its file is
  // still pinned until the exact automatic merge or a definitive failure.
  // Never make another author spend credits on a soon-to-be-stale same file.
+ // A prior accepted job can instead have an exact applied/superseded or
+ // rejected receipt, or a definitive pre-write failure. These jobs cannot
+ // publish through reviewedJob and must not permanently fence later distinct
+ // findings. A live/uncertain write or publication claim still fences.
  const pendingSameFile=`NOT EXISTS(SELECT 1 FROM hud_direct_source_requests a
   JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at=a.series_approved_at
   JOIN hud_github_patch_task_sources s ON s.job_id=a.job_id
   JOIN hud_cloud_workforce_jobs j ON j.id=a.job_id AND j.state='needs_review' AND j.human_review='not_recorded'
   JOIN hud_cloud_workforce_jobs w ON w.id='wr-'||j.id AND w.revision=j.output_sha256 AND w.state='needs_review' AND w.error_code='walter_accepted'
   WHERE a.target='repository_source_v1' AND a.state='queued' AND s.path=? AND a.expires_at>?
-  AND NOT EXISTS(SELECT 1 FROM hud_github_native_releases r WHERE r.job_id=a.job_id AND r.state IN ('merged','failed')))`;
+  AND NOT EXISTS(SELECT 1 FROM hud_github_native_releases r WHERE r.job_id=a.job_id AND r.state IN ('merged','failed'))
+  AND (
+   EXISTS(SELECT 1 FROM hud_github_patch_jobs p WHERE p.job_id=j.id AND p.state IN ('queued','running','uncertain'))
+   OR EXISTS(SELECT 1 FROM hud_github_native_releases r WHERE r.job_id=j.id AND r.state IN ('claimed','uncertain'))
+   OR (
+    NOT EXISTS(SELECT 1 FROM hud_github_patch_applied_sources r WHERE r.job_id=j.id AND r.output_sha256=j.output_sha256
+     UNION ALL SELECT 1 FROM hud_github_all_superseded_sources r WHERE r.job_id=j.id AND r.output_sha256=j.output_sha256
+     UNION ALL SELECT 1 FROM hud_direct_source_attempt_outcomes r WHERE r.job_id=j.id AND r.output_sha256=j.output_sha256
+     UNION ALL SELECT 1 FROM hud_functional_repair_rejections r WHERE r.job_id=j.id AND r.output_sha256=j.output_sha256)
+    AND NOT EXISTS(SELECT 1 FROM hud_github_patch_jobs p WHERE p.job_id=j.id AND p.output_sha256=j.output_sha256
+     AND p.state='failed' AND p.finished_at IS NOT NULL AND p.commit_sha IS NULL AND p.pr_number IS NULL
+     AND p.error_code IN ('patch_base_stale','patch_blob_mismatch','patch_anchor_not_unique','patch_file_invalid',
+       'reviewed_patch_required','patch_source_scope_mismatch','patch_duplicate_or_superseded','patch_proposal_invalid')
+     AND NOT EXISTS(SELECT 1 FROM hud_github_patch_events e WHERE e.job_id=p.job_id))
+   )
+  ))`;
  if(!parallel)return pendingSameFile+` AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE ${outstanding})`;
  return pendingSameFile+` AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE ${outstanding} AND (state='uncertain' OR instr(prompt,'"repository_source_v1":true')=0 OR NOT EXISTS(SELECT 1 FROM hud_github_patch_task_sources s WHERE s.job_id=hud_cloud_workforce_jobs.id AND s.path<>?))) AND (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE ${outstanding})<2`;
 }
