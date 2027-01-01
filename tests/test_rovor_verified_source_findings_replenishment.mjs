@@ -177,3 +177,27 @@ test('saved workforce result recency reads receipts rather than guessing idle ti
  const now=Date.now(),d={source:'private_worker_continuity',observed_at:now,tracked_ms:3600000,observed_minutes:60,worker_online:true,largest_worker_gap_ms:60000,scheduler_checks:12,largest_scheduler_gap_ms:300000,verified_24h_contact:false,free_receipts:2,last_free_receipt_at:now-600000,largest_free_result_gap_ms:1200000,independent_approvals:0,independent_revisions:0,enabled:true,queued:0,running:0,uncertain:0,mac_required:false};
  const state=continuityReading(d,now);assert.match(state.work,/Most recent free model result: 10 min ago/);assert.match(state.note,/not necessarily idle time/);
 });
+
+
+test('employee deployment recency and gap questions read verified publication evidence',async t=>{
+ const {rule,source,matching}=await readFinding('employee-deployment-recency-read-v1');
+ const phrases=['When was the last employee source improvement deployed?','How long since employees last deployed an improvement?','What was the longest gap between employee deployments?'];
+ if(matching)for(const q of phrases)assert.notEqual(groundedIntent(q)?.kind,'continuity',q);
+ const bounded=rule.before.replace("\n  if(addressed)","\n  if(/^(?:when was the last employee source improvement deployed|how long since employees last deployed an improvement|what was the longest gap between employee deployments)$/.test(q))return {kind:'continuity'};\n  if(addressed)");
+ const tested=matching?await loadModule(source.replace(rule.before,bounded)):await loadModule(source);
+ for(const q of phrases)assert.deepEqual(tested.groundedIntent(q),{kind:'continuity'},q);
+ for(const q of ['Deploy the last employee source improvement','When was the last store deployed?','Do not check the last employee source improvement','How do I deploy an improvement?'])assert.notEqual(tested.groundedIntent(q)?.kind,'continuity',q);
+});
+
+
+test('valid extensible PCM16 audio is a real supported-format compatibility finding',async()=>{
+ const {rule,source,matching}=await readFinding('audio-extensible-pcm16-wav-v1');
+ const make=(subtype=1,validBits=16,cbSize=22)=>{const b=new Uint8Array(76),v=new DataView(b.buffer),str=(i,s)=>{for(let j=0;j<s.length;j++)b[i+j]=s.charCodeAt(j);};str(0,'RIFF');v.setUint32(4,b.length-8,true);str(8,'WAVE');str(12,'fmt ');v.setUint32(16,40,true);v.setUint16(20,0xfffe,true);v.setUint16(22,2,true);v.setUint32(24,16000,true);v.setUint32(28,64000,true);v.setUint16(32,4,true);v.setUint16(34,16,true);v.setUint16(36,cbSize,true);v.setUint16(38,validBits,true);v.setUint32(40,3,true);b.set([subtype,0,0,0,0,0,16,0,128,0,0,170,0,56,155,113],44);str(60,'data');v.setUint32(64,8,true);v.setInt16(68,1,true);v.setInt16(70,-2,true);v.setInt16(72,3,true);v.setInt16(74,-4,true);return b;};
+ const current=await loadModule(source);if(matching)assert.equal(current.parsePcmWav(make()),null);
+ const candidate=`   if(fmt||size<16||v.getUint16(start+14,true)!==16)return null;
+   const tag=v.getUint16(start,true),pcmGuid=[1,0,0,0,0,0,16,0,128,0,0,170,0,56,155,113];
+   if(tag!==1&&!(tag===0xfffe&&size>=40&&v.getUint16(start+16,true)>=22&&v.getUint16(start+16,true)<=size-18&&v.getUint16(start+18,true)===16&&pcmGuid.every((x,i)=>bytes[start+24+i]===x)))return null;`;
+ const tested=matching?await loadModule(source.replace(rule.before,candidate)):current;
+ assert.equal(tested.parsePcmWav(make())?.frames,2);assert.equal(tested.parsePcmWav(make(3)),null);assert.equal(tested.parsePcmWav(make(1,12)),null);assert.equal(tested.parsePcmWav(make(1,16,23)),null);
+ const trim=tested.trimPcmWav(make(),0,1/16000);assert.equal(tested.parsePcmWav(trim)?.frames,1);assert.deepEqual([...trim.slice(44)],[1,0,254,255]);
+});

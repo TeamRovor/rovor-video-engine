@@ -102,6 +102,34 @@ test('owner-reviewed exact output queues once; native tick opens one draft PR an
  const n=calls.length;assert.equal((await githubPatchTick(s.env,NOW+1,upstream(s,calls))).state,'idle_or_safety_limited');assert.equal(calls.length,n);
  assert(!calls.some(x=>/merge|deploy/.test(x.url)));
 });
+test('a lost branch POST acknowledgement can continue the original writer only with exact readback and live authorization',async()=>{
+ for(const scenario of ['timeout','fetch_failed','missing','wrong_sha','wrong_ref','stop','main_moved','denied']){
+  const s=setup(),calls=[];enable(s);await queueGithubPatch(s.env,s.body,NOW);
+  const u=upstream(s,calls);let refPath,branchPosts=0,branchReads=0,prPosts=0;
+  const send=async(url,init)=>{
+   if(url.endsWith('/git/refs')&&init.method==='POST'){
+    branchPosts++;const doc=JSON.parse(init.body);refPath='/git/ref/'+doc.ref.slice('refs/'.length);await u(url,init);
+    if(scenario==='denied')return new Response('denied',{status:403});
+    if(scenario==='fetch_failed')throw new TypeError('fetch failed');
+    throw new DOMException('timed out','TimeoutError');
+   }
+   if(refPath&&url.endsWith(refPath)&&init.method==='GET'){
+    branchReads++;if(scenario==='missing')return new Response('missing',{status:404});
+    if(scenario==='stop')s.sqlite.exec('UPDATE hud_cloud_workforce_control SET enabled=0');
+    return Response.json({ref:scenario==='wrong_ref'?'refs/heads/wrong':'refs/'+refPath.slice('/git/ref/'.length),object:{sha:scenario==='wrong_sha'?changedBlob:commit}});
+   }
+   if(refPath&&scenario==='main_moved'&&url.endsWith('/git/ref/heads/main'))return Response.json({object:{sha:ahead}});
+   if(url.endsWith('/pulls')&&init.method==='POST')prPosts++;
+   return u(url,init);
+  };
+  const out=await githubPatchTick(s.env,NOW,send),expected=['timeout','fetch_failed'].includes(scenario);
+  assert.equal(out.state,expected?'opened':'uncertain',scenario);assert.equal(branchPosts,1,scenario);assert.equal(branchReads,scenario==='denied'?0:1,scenario);assert.equal(prPosts,expected?1:0,scenario);
+  const row=s.sqlite.prepare('SELECT error_code FROM hud_github_patch_jobs').get();assert.equal(row.error_code,expected?null:scenario==='stop'?'patch_stopped_or_expired':scenario==='denied'?'github_operation_denied':'patch_execution_unconfirmed',scenario);
+  const events=s.sqlite.prepare('SELECT step FROM hud_github_patch_events ORDER BY step').all().map(x=>x.step);
+  assert.deepEqual(events,expected?['branch','commit','draft_pr','tree']:['commit','tree'],scenario);
+  s.sqlite.close();
+ }
+});
 test('deny nonreviewed output, wrong digest, protected paths and nonunique anchor',async()=>{
  const s=setup();enable(s);
  assert.equal((await queueGithubPatch(s.env,{...s.body,output_sha256:'f'.repeat(64)},NOW)).status,409);

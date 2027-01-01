@@ -2878,7 +2878,22 @@ export async function githubPatchTick(env,now=Date.now(),send=fetch){
      commit.parents[0].sha!==targetCommit)throw Error('github_commit_invalid');
   commitSha=commit.sha;await event(db,job.id,'commit',commitSha,Date.now());
   await check();
-  const ref=await api('/git/refs','POST',{ref:'refs/heads/'+claim.branch,sha:commitSha});
+  let ref;
+  try{ref=await api('/git/refs','POST',{ref:'refs/heads/'+claim.branch,sha:commitSha});}
+  catch(e){
+   // This active, serialized writer has never attempted the draft POST.
+   // A lost transport acknowledgement need not stall the queue: read the
+   // deterministic ref through the existing authenticated GitHub client.
+   // Never replay a write or recover an authorization/rate-limit refusal.
+   if(!['TimeoutError','AbortError'].includes(e?.name)&&!(e instanceof TypeError&&e.message==='fetch failed'))throw e;
+   await check();
+   try{
+    ref=await api('/git/ref/heads/'+claim.branch);
+    if(ref.ref!=='refs/heads/'+claim.branch||ref.object?.sha!==commitSha)throw e;
+    if((await api('/git/ref/heads/main')).object?.sha!==targetCommit)throw e;
+   }catch{throw e;} // Keep original uncertainty eligible for the existing quiet recovery.
+   await check();
+  }
   if(ref.ref!=='refs/heads/'+claim.branch||ref.object?.sha!==commitSha)throw Error('github_ref_invalid');
   await event(db,job.id,'branch',claim.branch,Date.now());
   await check();

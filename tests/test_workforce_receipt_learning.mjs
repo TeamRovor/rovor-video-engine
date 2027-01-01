@@ -206,7 +206,7 @@ test('continuity reports real output gaps and independently deployed source rece
  }
  const x=(await readWorkerContinuity(f.db,NOW)).body;
  assert.equal(x.free_receipts,2);assert.equal(x.largest_free_result_gap_ms,8*60000);
- assert.equal(x.verified_source_deployments,1);assert.equal(x.last_source_deployed_at,start+15*60000);
+ assert.equal(x.verified_source_deployments,1);assert.equal(x.last_source_deployed_at,start+15*60000);assert.equal(x.largest_source_deployment_gap_ms,15*60000);
  f.sql.prepare('UPDATE hud_github_native_releases SET deployment_run_id=NULL WHERE job_id=?').run(a.id);
- assert.equal((await readWorkerContinuity(f.db,NOW)).body.verified_source_deployments,0,'a merge or unverified deployment is not live output evidence');
+ const zero=(await readWorkerContinuity(f.db,NOW)).body;assert.equal(zero.verified_source_deployments,0,'a merge or unverified deployment is not live output evidence');assert.equal(zero.largest_source_deployment_gap_ms,20*60000);
 });
