@@ -1,6 +1,16 @@
 {
   "version": 1,
   "tasks": {
+    "grounded-provider-controls-20270101": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "local-exec",
+        "hosted-ci"
+      ],
+      "objective": "reduce-repeat-work"
+    },
     "windows-runtime": {
       "lane": "efficiency",
       "requires": [
@@ -2029,7 +2039,7 @@
       ],
       "objective": "reduce-repeat-work"
     },
-    "grounded-provider-controls-20270101": {
+    "jesse-exact-rig-artifact-recovery-20270101": {
       "lane": "integration",
       "requires": [
         "github-read",
@@ -2037,7 +2047,7 @@
         "local-exec",
         "hosted-ci"
       ],
-      "objective": "reduce-repeat-work"
+      "objective": "develop-content-engine"
     }
   }
 }
