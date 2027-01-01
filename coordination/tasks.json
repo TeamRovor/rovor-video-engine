@@ -10534,10 +10534,18 @@
         "tests/test_rovor_discovery_fairness.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2027-01-01T00:23:45Z",
-      "next_update": "After focused regression and exact hosted CI",
-      "next_action": "Rotate bounded independent failure preflight windows in the existing discovery clock; preserve no replay, supersession, STOP and maximum GitHub reads.",
-      "acceptance": "Across consecutive idle scans, a still-current failure outside the first three workflow preflights can replenish real discovery work even when earlier candidates are stale; no additional inference, scheduler, duplicate task or paid route."
+      "updated_at": "2027-01-01T00:24:39Z",
+      "next_update": "After protected CI and deployment review",
+      "next_action": "Implemented bounded rotating preflight window; Node 24 regression 3/3 passed. Await exact protected release checks and real production evidence; no live admission or provider authorization changed.",
+      "acceptance": "Across consecutive idle scans, a still-current failure outside the first three workflow preflights can replenish real discovery work even when earlier candidates are stale; no additional inference, scheduler, duplicate task or paid route.",
+      "evidence": [
+        {
+          "platform": "Linux / Node 24",
+          "check": "node --test tests/test_rovor_discovery_fairness.mjs",
+          "result": "3 passed; no provider calls",
+          "reference": "tests/test_rovor_discovery_fairness.mjs"
+        }
+      ]
     }
   ]
 }

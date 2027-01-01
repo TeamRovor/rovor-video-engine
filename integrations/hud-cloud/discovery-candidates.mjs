@@ -79,27 +79,37 @@ export function discoverCandidates({runs=[],successes=[],issues=[],pulls=[]},now
 
 // The repository-wide success page can omit the latest run of a quiet
 // workflow. Verify the specific failure before spending a shared D1 slot.
-// Check at most three distinct push workflows. Manual dispatches have
-// independent inputs and must not be deduplicated across runs.
+// Check at most three distinct push workflows per existing discovery scan.
+// Rotate the bounded window every idle scan so unchanged stale failures
+// cannot monopolize preflight and permanently hide other real work.
+// Manual dispatches have independent inputs and must not be deduplicated.
+const PUSH_PREFLIGHT_LIMIT=3,IDLE_SCAN=5*60000;
 export async function currentDiscoveryCandidates(data,now,seen,check){
- const choices=discoverCandidates(data,now),out=[],checked=new Set();
- const runs=new Map(data.runs.slice(0,50).map(r=>[String(r?.id),r]));
+ const choices=discoverCandidates(data,now),out=[],pushKeys=[],workflows=new Set();
+ const recentRuns=data.runs.slice(0,50);
+ const runs=new Map(recentRuns.map(r=>[String(r?.id),r]));
+ for(const item of choices){
+  if(seen.has(item.key)||!item.key.startsWith('run-'))continue;
+  const run=runs.get(item.key.slice(4));
+  if(run?.event!=='push')continue;
+  const workflow=run.workflow_id;
+  if(!safeInteger(workflow)||workflows.has(workflow))continue;
+  // Never fall back to an older failed push when the newest was seen.
+  if(recentRuns.some(r=>r?.event==='push'&&r.head_branch==='main'&&
+     r.workflow_id===workflow&&r.conclusion==='failure'&&
+     (Date.parse(r.created_at)>Date.parse(run.created_at)||
+      (r.created_at===run.created_at&&r.id>run.id))))continue;
+  workflows.add(workflow);pushKeys.push(item.key);
+ }
+ const windows=Math.ceil(pushKeys.length/PUSH_PREFLIGHT_LIMIT);
+ const offset=windows>1?(Math.floor(now/IDLE_SCAN)%windows)*PUSH_PREFLIGHT_LIMIT:0;
+ const selected=new Set(pushKeys.slice(offset,offset+PUSH_PREFLIGHT_LIMIT));
  for(const item of choices){
   if(seen.has(item.key))continue;
-  if(item.key.startsWith('run-')){
-   const run=runs.get(item.key.slice(4));
-   if(run?.event==='push'){
-    const workflow=run.workflow_id;
-    if(!safeInteger(workflow)||checked.has(workflow)||checked.size>=3)continue;
-    // Never fall back to an older failed push when the newest was seen.
-    if(data.runs.slice(0,50).some(r=>r?.event==='push'&&r.head_branch==='main'&&
-       r.workflow_id===workflow&&r.conclusion==='failure'&&
-       (Date.parse(r.created_at)>Date.parse(run.created_at)||
-        (r.created_at===run.created_at&&r.id>run.id))))continue;
-    checked.add(workflow);
-    try{if((await check(item.key))?.state!=='check_failed')continue;}
-    catch{continue;}
-   }
+  if(item.key.startsWith('run-')&&runs.get(item.key.slice(4))?.event==='push'){
+   if(!selected.has(item.key))continue;
+   try{if((await check(item.key))?.state!=='check_failed')continue;}
+   catch{continue;}
   }
   out.push(item);
  }
