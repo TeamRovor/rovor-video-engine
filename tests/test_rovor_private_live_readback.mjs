@@ -276,3 +276,20 @@ test('orphan reconciliation exposes only a fixed recent proof stage, not private
  const unknown=await observePrivateHud({token,send:make('private arbitrary failure'),clock:()=>now});
  assert.equal(unknown.orphaned_writer_reconciliation,null);
 });
+
+test('protected observation exports only registered public finding disposition, never source text or identifiers',async()=>{
+ const f=fixture(),check='voice-refresh-inflight-submit-fence-v1';
+ const row={check,state:'blocked',error_code:'patch_source_scope_invalid',failed_attempts:0,has_job:false,job_state:null,release_state:null,request_id:'private finding request',source_excerpt:'never emit source text'};
+ const send=async(url,init)=>{
+  if(new URL(url).pathname==='/api/hud/workforce/github-patch'&&init.headers.Authorization){const r=await f.send(url,init),p=await r.json();return Response.json({...p,standing_finding_outcomes:[row]});}
+  return f.send(url,init);
+ };
+ const result=await observePrivateHud({token,send,clock:()=>now});
+ assert.deepEqual(result.standing_finding_outcomes,[{check,state:'blocked',error_code:'patch_source_scope_invalid',failed_attempts:0,has_job:false,job_state:null,release_state:null}]);
+ assert(!JSON.stringify(result).includes('private finding request'));assert(!JSON.stringify(result).includes('never emit source text'));
+ const bad=async(url,init)=>{
+  if(new URL(url).pathname==='/api/hud/workforce/github-patch'&&init.headers.Authorization){const r=await f.send(url,init),p=await r.json();return Response.json({...p,standing_finding_outcomes:[{...row,check:'arbitrary private identifier'}]});}
+  return f.send(url,init);
+ };
+ const unknown=await observePrivateHud({token,send:bad,clock:()=>now});assert.equal(unknown.standing_finding_outcomes,null);assert(!JSON.stringify(unknown).includes('arbitrary private identifier'));
+});

@@ -4547,3 +4547,56 @@ test('standing product scan reads the exact registered public range even after a
   assert(!requests.some(x=>x.method==='POST'&&!x.url.endsWith('/access_tokens')));db.close();
  }
 });
+
+test('idle standing discovery reads each unchanged public file once per immutable scan, then independently rechecks the next actual finding',async()=>{
+ const {maintainRepositoryStandingProduct}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const {VERIFIED_SOURCE_FINDINGS}=await import('../integrations/hud-cloud/verified-source-findings.mjs');
+ const rule=VERIFIED_SOURCE_FINDINGS.find(r=>r.check==='explicit-latest-artwork-open-v1'),path=rule.path;
+ const s=setup(),db=s.sqlite;enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
+ const scan=(source,calls,{firstMalformed=false}={})=>{
+  const raw=upstream(s,calls,{source,sourcePath:path});let reads=0;
+  return async(url,init)=>{
+   if(url==='https://api.github.com/repos/TeamRovor/rovor-video-engine')return Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'});
+   if(url.endsWith('/git/blobs/'+blob)&&++reads===1&&firstMalformed){const r=await raw(url,init),d=await r.json();return Response.json({...d,sha:commit});}
+   return raw(url,init);
+  };
+ };
+ const count=calls=>calls.filter(c=>c.url.endsWith('/git/blobs/'+blob)).length;
+ const quiet=[];
+ assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,scan('const unrelatedSource = true;',quiet)),null);
+ assert.equal(count(quiet),1,'repeated missing rules in the same current file do not download its full blob again');
+ const next=[];
+ const q=await maintainRepositoryStandingProduct(s.env,NOW+1,scan(rule.before,next));
+ assert.equal(q?.status,202,'a new scan must freshly read the file and admit the actual finding');
+ assert(count(next)>=2,'intake independently verifies the scoped source after the scan');
+ assert.equal(db.prepare('SELECT snippet FROM hud_github_patch_task_sources WHERE job_id=?').get(q.body.job_id).snippet,rule.before);
+ assert(![...quiet,...next].some(x=>x.method==='POST'&&!x.url.endsWith('/access_tokens')));
+ db.close();
+ const f=setup(),fr=f.sqlite;enable(f);f.env.ROVOR_GITHUB_REPO_WIDE='true';
+ fr.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ fr.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
+ const calls=[],raw=upstream(f,calls,{source:rule.before,sourcePath:path});let reads=0;
+ const retry=async(url,init)=>{
+  if(url==='https://api.github.com/repos/TeamRovor/rovor-video-engine')return Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'});
+  if(url.endsWith('/git/blobs/'+blob)&&++reads===1){const r=await raw(url,init),d=await r.json();return Response.json({...d,sha:commit});}
+  return raw(url,init);
+ };
+ assert.equal((await maintainRepositoryStandingProduct(f.env,NOW,retry))?.status,202,'a failed read cannot poison follow-on rules for the same file');
+ assert(reads>=3,'failed read, successful scan, independent intake');
+ fr.close();
+});
+test('registered finding disposition identifies exact blocked evidence without exposing private request IDs or text',async()=>{
+ const {reviewedProductRules}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const {VERIFIED_SOURCE_FINDINGS}=await import('../integrations/hud-cloud/verified-source-findings.mjs');
+ const f=VERIFIED_SOURCE_FINDINGS.find(x=>x.check==='voice-refresh-inflight-submit-fence-v1'),rule=reviewedProductRules([f])[0];
+ const s=setup(),db=s.sqlite,session=digest(rule.id),id=digest('private canonical fixture id');
+ const insert=db.prepare("INSERT INTO hud_direct_source_requests(id,session_sha256,request_text,target,series_approved_at,created_at,expires_at,state,error_code) VALUES(?,?,?,'repository_source_v1',?,?,?,'blocked',?)");
+ insert.run(id,session,'private source text fixture',NOW-1000,NOW,NOW+10000,'patch_source_scope_invalid');
+ insert.run(digest('unrelated request'),digest('unrelated session'),'unrelated private text',NOW-1000,NOW,NOW+10000,'patch_source_scope_invalid');
+ const reading=await githubPatchStatus(s.env);
+ assert.deepEqual(reading.standing_finding_outcomes,[{check:f.check,state:'blocked',error_code:'patch_source_scope_invalid',failed_attempts:0,has_job:false,job_state:null,release_state:null}]);
+ const json=JSON.stringify(reading.standing_finding_outcomes);for(const x of [id,session,'private source text fixture','unrelated private text'])assert(!json.includes(x));
+ db.close();
+});

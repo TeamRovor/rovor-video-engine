@@ -512,7 +512,7 @@ export async function githubPatchStatus(env){
    native_writer_budget:await nativeWriterBudget(env.DB,Date.now()).catch(()=>null),
    native_code_agent:await nativeCodeAgentStatus(env.DB,Date.now()).catch(()=>null),
    functional_writer_window:await functionalWriterWindow(env.DB,Date.now()).catch(()=>null),
-   standing_product_discovery:standingProductObservations.get(env.DB)??null,orphaned_writer_reconciliation:orphanedWriterObservations.get(env.DB)??null,
+   standing_product_discovery:standingProductObservations.get(env.DB)??null,standing_finding_outcomes:await registeredFindingOutcomes(env.DB).catch(()=>null),orphaned_writer_reconciliation:orphanedWriterObservations.get(env.DB)??null,
    native_releases:(await env.DB.prepare('SELECT job_id,pr_number,state,merge_sha,finished_at,deployed_at,deployment_run_id,error_code FROM hud_github_native_releases ORDER BY started_at DESC LIMIT 12').all()).results||[],native_release_observation:await env.DB.prepare("SELECT observed_at,state FROM hud_autonomous_lane_observations WHERE lane='native_release'").first(),
    functional_outcomes:(await env.DB.prepare(`SELECT j.title,j.state AS source_state,p.state AS draft_state,p.error_code,p.pr_number,p.started_at,
     r.reason AS source_rejection,CASE WHEN r.corrective_job_id IS NOT NULL THEN 1 ELSE 0 END AS correction_queued
@@ -2001,6 +2001,42 @@ const STANDING_PRODUCT_RULES=Object.freeze([
   objective:"Show the verified saved service catalog inside Ask ROVOR. In the existing website if, add &&ordinary.key!=='service-catalog-v1-'+reference.sha.slice(0,32)+reference.sha so only the exact catalog uses the existing byte SHA-256 validation branch. Preserve the ordinary website header check, HTML sanitization, auth and all other behavior."},
  ...reviewedProductRules(VERIFIED_SOURCE_FINDINGS)
 ]);
+// Report only maintainer-authored public finding names and bounded status
+// scalars. No request text, IDs, digests, provider prompts or outputs leave
+// the database. This explains why a still-present finding was not admitted.
+const FINDING_STATES=new Set(['waiting','queued','blocked','expired']);
+const FINDING_ERRORS=new Set(['patch_source_scope_invalid','patch_source_not_public_safe','hud_repair_target_unclear','patch_source_packet_too_large','matching_source_already_attempted','source_retry_budget_exhausted','matching_request_reused','standing_authorization_inactive','source_scope_invalidated','patch_stopped_or_expired','patch_prewrite_failed','source_proposal_invalid','source_review_preflight_failed','independent_review_escalated','review_attempt_failed','worker_attempt_failed','source_pr_protected_ci_failed','source_repin_required','patch_source_unavailable','native_source_attempt_unconfirmed','source_pr_closed_unmerged']);
+export function standingFindingOutcomeEvidence(rows){
+ if(!Array.isArray(rows)||rows.length>64)return null;
+ const byCheck=new Set(VERIFIED_SOURCE_FINDINGS.map(r=>r.check)),seen=new Set(),out=[];
+ for(const x of rows){
+  if(!byCheck.has(x?.check)||seen.has(x.check)||!FINDING_STATES.has(x.state)||
+     !Number.isSafeInteger(x.failed_attempts)||x.failed_attempts<0||x.failed_attempts>2||
+     typeof x.has_job!=='boolean')return null;
+  seen.add(x.check);
+  out.push({check:x.check,state:x.state,error_code:FINDING_ERRORS.has(x.error_code)?x.error_code:null,
+   failed_attempts:x.failed_attempts,has_job:x.has_job,job_state:['queued','running','uncertain','failed','needs_review','cancelled'].includes(x.job_state)?x.job_state:null,
+   release_state:['claimed','uncertain','failed','merged'].includes(x.release_state)?x.release_state:null});
+ }
+ return out;
+}
+async function registeredFindingOutcomes(db){
+ const rules=VERIFIED_SOURCE_FINDINGS.flatMap(f=>reviewedProductRules([f]).map(r=>({check:f.check,id:r.id})));
+ if(!rules.length||rules.length>64)return null;
+ const entries=await Promise.all(rules.map(async r=>[await digest(r.id),r.check])),checks=new Map(entries);
+ const ids=[...checks.keys()];
+ const rows=(await db.prepare(`SELECT a.session_sha256,a.state,a.error_code,a.job_id IS NOT NULL AS has_job,j.state AS job_state,r.state AS release_state,
+  (SELECT COUNT(*) FROM hud_direct_source_attempt_outcomes o WHERE o.request_id=a.id) failed_attempts
+  FROM hud_direct_source_requests a LEFT JOIN hud_cloud_workforce_jobs j ON j.id=a.job_id
+  LEFT JOIN hud_github_native_releases r ON r.job_id=a.job_id
+  WHERE a.session_sha256 IN (${ids.map(()=>'?').join(',')}) ORDER BY a.created_at DESC LIMIT 128`).bind(...ids).all()).results||[];
+ const seen=new Set(),latest=[];
+ for(const row of rows){
+  const check=checks.get(row.session_sha256);if(!check||seen.has(check))continue;
+  seen.add(check);latest.push({check,state:row.state,error_code:row.error_code,failed_attempts:row.failed_attempts,has_job:row.has_job===1,job_state:row.job_state,release_state:row.release_state});
+ }
+ return standingFindingOutcomeEvidence(latest);
+}
 export function isStandingProductPath(path){return STANDING_PRODUCT_RULES.some(rule=>rule.path===path);}
 function standingRuleCosmetic(rule){
  const text=(rule?.find||'')+' '+(rule?.objective||'')+' '+(rule?.path||'');
@@ -2100,6 +2136,17 @@ export async function maintainRepositoryStandingProduct(env,now=Date.now(),send=
   // queue. Retain older receipts, but never let inactive series block work.
   if(await db.prepare("SELECT id FROM hud_direct_source_requests WHERE state='waiting' AND series_approved_at=? AND expires_at>? LIMIT 1").bind(series.approved_at,now).first()){observe('earlier_source_request');return null;}
   let snapshot=null,unread=false,remaining=false,busy=false,fileBlocked=0,authorBlocked=0;const details=[],detailPaths=new Set();
+  // All successful reads here belong to this scan's one immutable tree.
+  // Reuse only verified bytes for matching other rules on the same file.
+  // Never cache a failure or carry a negative result across scans. Intake
+  // still independently checks the exact selected range and source scope.
+  const verifiedReads=new Map();
+  const sourceFor=async path=>{
+   if(verifiedReads.has(path))return verifiedReads.get(path);
+   const source=await readStandingProductSource(env,path,snapshot).catch(()=>null);
+   if(source)verifiedReads.set(path,source);
+   return source;
+  };
   for(const rule of rankedStandingProductRules()){
    const session=await digest(rule.id);
    if(await db.prepare('SELECT id FROM hud_direct_source_requests WHERE session_sha256=? LIMIT 1').bind(session).first())continue;
@@ -2111,7 +2158,7 @@ export async function maintainRepositoryStandingProduct(env,now=Date.now(),send=
     // A missing read cannot clear the existing write fence.
     if(fence?.file_clear===0&&fence.author_clear===1){
      if(!snapshot)try{snapshot=await readSourceSnapshot(env,now,send);}catch(e){observe(SNAPSHOT_STAGES.has(e?.message)?e.message:'github_snapshot_unavailable');return null;}
-     const source=await readStandingProductSource(env,rule.path,snapshot).catch(()=>null);
+     const source=await sourceFor(rule.path);
      if(source&&!standingProductRange(rule,source.content))continue;
      if(!source)unread=true;
     }
@@ -2130,7 +2177,7 @@ export async function maintainRepositoryStandingProduct(env,now=Date.now(),send=
    // immutable snapshot can pin the request; intake still independently
    // re-reads current main and checks its commit, blob and excerpt hash.
    if(!snapshot)try{snapshot=await readSourceSnapshot(env,now,send);}catch(e){observe(SNAPSHOT_STAGES.has(e?.message)?e.message:'github_snapshot_unavailable');return null;}
-   const source=await readStandingProductSource(env,rule.path,snapshot).catch(()=>null);
+   const source=await sourceFor(rule.path);
    if(!source){unread=true;continue;}
    const range=standingProductRange(rule,source.content);
    if(!range)continue;
