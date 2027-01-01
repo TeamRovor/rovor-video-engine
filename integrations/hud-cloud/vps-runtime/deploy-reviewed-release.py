@@ -25,6 +25,7 @@ MIN_DEPLOY_INTERVAL=900
 # of restarting twice and making employee releases wait another interval.
 COALESCE_GRACE=120
 LAST_ACTIVATION='last-hud-activation'
+RESTORED_MOUNT='.vps-restored-mount'
 class Wait(Exception): pass
 class Fail(Exception): pass
 def command(args,timeout=90,check=True):
@@ -187,7 +188,7 @@ def compose_update(service,release,backup):
     if service=='owner-console': source=source/'omniroute-door.mjs';destination='/app/omniroute-door.mjs'
     override.write_text("services:\n  "+service+":\n    environment:\n      ROVOR_VPS_HUD_LOCAL: '1'\n    volumes:\n      - "+str(source)+":"+destination+":ro\n")
     command(['docker','compose','-f',str(ROOT/(project+'-compose.yaml')),'-f',str(override),'config','-q'])
-    command(['docker','compose','-f',str(ROOT/(project+'-compose.yaml')),'-f',str(override),'up','-d','--no-deps',service],timeout=90)
+    command(['docker','compose','-f',str(ROOT/(project+'-compose.yaml')),'-f',str(override),'up','-d','--no-deps','--force-recreate',service],timeout=90)
 def worker_ready():
     for _ in range(15):
         state=command(['docker','inspect','--format','{{.State.Running}} {{.RestartCount}}',WORKER])
@@ -271,15 +272,25 @@ def recover_missing_mounted_release(source,entry,reviewed_sha):
         command(['git','-C',str(restored),'sparse-checkout','set','integrations/hud-cloud'],timeout=150)
         graph_digest(restored/'integrations/hud-cloud',entry)
         command(['chmod','-R','a+rX',str(restored/'integrations/hud-cloud')])
+        # Recreating a deleted host path does not replace the old bind mount
+        # held by an existing Docker container. Leave durable proof that this
+        # tree was restored; a later protected activation must remount it
+        # even when every source byte matches the new candidate.
+        (restored/RESTORED_MOUNT).write_text(root.name)
         if root.exists() or root.is_symlink():raise Fail('worker_dependency_missing')
         os.rename(restored,root)
-def mounted_graph_digest(container,entry,reviewed_sha):
+def mounted_graph_state(container,entry,reviewed_sha):
     source=mount_source(container)
-    try:return graph_digest(source,entry)
+    try:digest=graph_digest(source,entry)
     except Fail as error:
         if str(error)!='worker_dependency_missing':raise
         recover_missing_mounted_release(source,entry,reviewed_sha)
-        return graph_digest(source,entry)
+        digest=graph_digest(source,entry)
+    root=release_mount_path(source)
+    restored=root is not None and (root/RESTORED_MOUNT).is_file()
+    return digest,restored
+def mounted_graph_digest(container,entry,reviewed_sha):
+    return mounted_graph_state(container,entry,reviewed_sha)[0]
 def install_deployer(release):
     # The protected host runs a stable libexec copy. Refresh it from the
     # exact reviewed release so retention and later deploy fixes stay live.
@@ -301,8 +312,10 @@ def activate(release,sha,rid):
     # incomplete candidate or restart a worker merely to discover its source.
     candidate_worker=graph_digest(new_modules,'railway-worker.mjs')
     candidate_door=graph_digest(new_modules,'omniroute-door.mjs')
-    changed_worker=mounted_graph_digest(WORKER,'railway-worker.mjs',sha)!=candidate_worker
-    changed_door=mounted_graph_digest(OWNER,'omniroute-door.mjs',sha)!=candidate_door
+    mounted_worker,restored_worker=mounted_graph_state(WORKER,'railway-worker.mjs',sha)
+    mounted_door,restored_door=mounted_graph_state(OWNER,'omniroute-door.mjs',sha)
+    changed_worker=restored_worker or mounted_worker!=candidate_worker
+    changed_door=restored_door or mounted_door!=candidate_door
     paused=stopped=renamed=new=worker_stopped=False; compose_backups={}
     backup=ROOT/'hud-releases'/('pre-'+sha+'-'+str(rid)+'-'+str(time.time_ns())+'.sqlite')
     try:

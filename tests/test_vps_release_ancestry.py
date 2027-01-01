@@ -374,6 +374,33 @@ class TestMountedSourceRecovery(unittest.TestCase):
                 self.assertTrue((source/'dependency.mjs').is_file())
                 self.assertFalse(any(c.args[0][0]=='docker' for c in commands.call_args_list))
                 self.assertFalse((releases/old/'.vps-prepared').exists())
+                self.assertEqual((releases/old/release.RESTORED_MOUNT).read_text(),old)
+                self.assertEqual(release.mounted_graph_state(release.OWNER,'omniroute-door.mjs',new),(digest,True))
+
+    def test_restored_bind_is_recreated_even_when_candidate_graph_is_identical(self):
+        from unittest.mock import patch
+        old,new='a'*40,'b'*40
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);oldroot=root/'hud-releases'/old;directory=root/'hud-releases'/new
+            modules=oldroot/'integrations/hud-cloud';modules.mkdir(parents=True);directory.mkdir(parents=True)
+            (oldroot/release.RESTORED_MOUNT).write_text(old)
+            (root/'current-hud-release').write_text(old)
+            with patch.object(release,'ROOT',root),patch.object(release,'tool',return_value='0'),patch.object(release,'eligible_release'),patch.object(release,'mount_source',return_value=str(modules)),patch.object(release,'graph_digest',return_value='same'),patch.object(release,'command',return_value='') as docker,patch.object(release,'health',return_value=True),patch.object(release,'worker_ready',return_value=True),patch.object(release,'compose_update') as update,patch.object(release,'install_deployer'),patch.object(release,'retain'):
+                release.activate(directory,new,123)
+                self.assertEqual([c.args[0] for c in update.call_args_list],['worker','owner-console'])
+                self.assertIn(['docker','stop','-t','15',release.WORKER],[c.args[0] for c in docker.call_args_list])
+                self.assertEqual((root/'current-hud-release').read_text(),new)
+
+    def test_changed_service_is_force_recreated_with_exact_release_bind(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);directory=root/'hud-releases'/('a'*40);directory.mkdir(parents=True)
+            (root/'worker-local-hud.override.yml').write_text('services: {}\n')
+            with patch.object(release,'ROOT',root),patch.object(release,'command',return_value='') as docker:
+                backups={};release.compose_update('worker',directory,backups)
+                self.assertEqual(backups['worker'],b'services: {}\n')
+                self.assertIn(str(directory/'integrations/hud-cloud')+':/app:ro',(root/'worker-local-hud.override.yml').read_text())
+                self.assertEqual(docker.call_args.args[0][-5:],['up','-d','--no-deps','--force-recreate','worker'])
 
     def test_recovery_refuses_unproved_ancestor_and_partial_existing_tree(self):
         from unittest.mock import patch
