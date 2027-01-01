@@ -2649,3 +2649,20 @@ test('owner overview distinguishes actual draft publication from an idle inferen
  for(const invalid of [{...row,source_write_pr:0},{...row,source_write_at:now+60000},{...row,applied_commit:'a'.repeat(40)},{...row,superseded_commit:'b'.repeat(40)},{...row,native_source_resolution:'protected_ci_failed'},{...row,source_write_state:'failed'}])assert.doesNotMatch(brief([invalid]),/awaiting publication confirmation/i);
  assert.match(brief([row]),/No employee assignment is running or queued/);
 });
+
+test('bare API usage shortcuts are authenticated saved capacity reads',t=>{
+ if(unresolvedProductFinding('bare-api-capacity-read-v1'))return t.skip('exact known source defect awaiting assignment');
+ for(const q of ['API usage','API quotas','API allowance'])assert.deepEqual(groundedIntent(q),{kind:'capacity',providers:null},q);
+ for(const [q,provider] of [['Gemini API usage','gemini'],['Groq API quotas','groq']])assert.deepEqual(groundedIntent(q),{kind:'capacity',providers:[provider]},q);
+ for(const q of ['API keys','API settings','Refresh API usage','What is an API key?'])assert.notEqual(groundedIntent(q)?.kind,'capacity',q);
+ assert.deepEqual(naturalUsageRefresh('Refresh API usage'),{kind:'capacity',providers:null});
+});
+
+test('brand and business source categories stay readable without exposing raw instructions',async t=>{
+ if(unresolvedProductFinding('branding-category-readable-v1'))return t.skip('exact known source defect awaiting assignment');
+ const {ownerJobTitle}=await import('../dashboard/command-center/native-v8-9/workforce-job-detail.mjs');
+ assert.equal(ownerJobTitle({kind:'code_review',title:'Branding: fix the private source'}),'Improve ROVOR branding');
+ assert.equal(ownerJobTitle({kind:'code_review',title:'Business operations: exact worksheet validation'}),'Improve business operations');
+ assert.equal(ownerJobTitle({kind:'code_review',title:'constructor: not a real category'}),'Engineering maintenance');
+ assert.equal(ownerJobTitle({kind:'code_review',title:'Video quality: private source'}),'Improve video quality');
+});

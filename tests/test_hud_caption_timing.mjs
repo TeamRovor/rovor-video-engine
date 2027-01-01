@@ -53,3 +53,13 @@ test('WebVTT style and region metadata cannot appear after a cue or contain a de
  assert.equal(inspectCaptionTiming('WEBVTT\n\n'+cue+'\n\nNOTE late comment','vtt',1000).valid,true);
  assert.equal(inspectCaptionTiming(srt(1,'00:00:00,000','00:00:01,000','STYLE'),'srt',1000).valid,true);
 });
+
+test('WebVTT header cannot contain the timing delimiter',t=>{
+ const finding=VERIFIED_SOURCE_FINDINGS.find(x=>x.check==='webvtt-header-delimiter-v1');
+ if(readFileSync(new URL('../'+finding.path,import.meta.url),'utf8').includes(finding.before))return t.skip('exact known source defect awaiting assignment');
+ const cue='00:00.000 --> 00:01.000\nHello';
+ assert.equal(inspectCaptionTiming('WEBVTT Private marker --> text\n\n'+cue,'vtt').valid,false);
+ assert.ok(!JSON.stringify(inspectCaptionTiming('WEBVTT Private marker --> text\n\n'+cue,'vtt')).includes('Private marker'));
+ assert.equal(inspectCaptionTiming('WEBVTT Project captions\n\n'+cue,'vtt').valid,true);
+ assert.equal(inspectCaptionTiming(srt(1,'00:00:00,000','00:00:01,000','literal --> text'),'srt').valid,true);
+});

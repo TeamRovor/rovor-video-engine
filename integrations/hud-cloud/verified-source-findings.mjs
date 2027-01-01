@@ -331,5 +331,23 @@ export const VERIFIED_SOURCE_FINDINGS=Object.freeze([
     "path": "dashboard/command-center/native-v8-9/chat-private-read-tools.mjs",
     "before": "    const queueBrief=a.running_or_uncertain===0?(a.queued_jobs?'No employee assignment is running. '+a.queued_jobs+' waiting.':'No employee assignment is running or queued.'):a.running_or_uncertain+' assignment'+(a.running_or_uncertain===1?' is':'s are')+' running or awaiting confirmation'+(a.queued_jobs?'; '+a.queued_jobs+' waiting':'')+'.';",
     "objective": "Quality assurance: queueBrief also counts distinct positive integer source_write_pr for needs_review, source_write_state opened, groundedTime(source_write_at,now) <= observed_at, no applied_commit, superseded_commit or native_source_resolution. Say changes awaiting publication confirmation, not live/running. Preserve existing counts."
+  },
+  {
+    "check": "bare-api-capacity-read-v1",
+    "path": "dashboard/command-center/native-v8-9/chat-read-intents.mjs",
+    "before": "  const bareCapacity=/^(?:(?:(?:google ?)?gemini|groq|open ?router|cloudflare(?: workers ai| ai)?|mistral|nvidia|cohere|samba ?nova|hugging ?face|bazaar ?link|kilo gateway|kilo|requesty|cl[o\u014d]d(?:free)?|orca ?router) )?(?:usage|quotas?|allowances?|capacity|rate limits?)$/.test(q);",
+    "objective": "Provider utilization: API usage, API quotas, and Gemini API usage should read private saved provider evidence. In the bareCapacity regex add optional api after the optional provider prefix, before usage/quotas/allowances. Keep unrelated phrases, refresh commands, and model queries unchanged."
+  },
+  {
+    "check": "webvtt-header-delimiter-v1",
+    "path": "dashboard/command-center/native-v8-9/studio-video.mjs",
+    "before": " if(vtt){const header=blocks.shift();if(!/^WEBVTT(?:[ \\t][^\\n]*)?(?:\\n(?!.*-->).*)*$/u.test(header||''))return bad('WebVTT header is missing or invalid.');}",
+    "objective": "Video quality: WebVTT header text cannot contain -->. Reject any header containing this delimiter before testing the current header regex; keep valid header text, normal cues and SRT behavior unchanged. No caption contents in the result."
+  },
+  {
+    "check": "branding-category-readable-v1",
+    "path": "dashboard/command-center/native-v8-9/workforce-job-detail.mjs",
+    "before": "  const labels={'Moho 2D animation':'Improve Moho animation timing','Blender animation quality':'Improve Blender animation quality','Video quality':'Improve video quality','Provider utilization':'Improve provider usage','Quality assurance':'Improve production quality'};",
+    "objective": "Branding: add exact category Branding to the existing safe labels map as Improve ROVOR branding, and Business operations as Improve business operations. Keep existing labels and Object.hasOwn lookup, title guards and nontechnical titles unchanged."
   }
 ]);

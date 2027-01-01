@@ -18,7 +18,8 @@ export function inspectCaptionTiming(text,format,durationMs=null){
  let count=0,priorStart=-1,latestEnd=-1,lastEnd=0;const ids=new Set();
  for(const block of blocks){
   if(!block.trim())continue;
-  if(vtt&&/^(?:NOTE(?:[ \t]|\n|$)|(?:STYLE|REGION)(?:\n|$))/.test(block))continue;
+  if(vtt&&/^NOTE(?:[ \t]|\n|$)/.test(block))continue;
+  if(vtt&&/^(?:STYLE|REGION)(?:\n|$)/.test(block)){if(count>0||block.includes('-->'))problems.push('Invalid WebVTT metadata block.');continue;}
   const lines=block.split('\n');let timing=lines.shift();let id=null;
   if(!timing.includes('-->')){id=timing;timing=lines.shift()||'';}
   if(++count>MAX_CUES)return bad('The caption file exceeds 5,000 cues.');
