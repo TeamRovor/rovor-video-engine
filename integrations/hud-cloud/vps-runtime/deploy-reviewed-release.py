@@ -331,7 +331,10 @@ def activate(release,sha,rid):
             command(['docker','unpause',WORKER]);paused=False
             command(['docker','stop','-t','15',WORKER],timeout=25);worker_stopped=True
         command(['docker','rename',HUD,old]);renamed=True
-        command(['docker','run','-d','--name',HUD,'--restart','unless-stopped','--network','rovor-private','--memory','384m','--cpus','0.65','--cap-drop','ALL','--security-opt','no-new-privileges','--read-only','--tmpfs','/tmp:rw,noexec,nosuid,size=32m','--log-driver','json-file','--log-opt','max-size=10m','--log-opt','max-file=3','-e','ROVOR_HUD_PRIVATE_CONTAINER=1','-e','ROVOR_HUD_ACTIVE=1','-e','ROVOR_HUD_D1_FENCE_VERIFIED=1','-e','ROVOR_HUD_RELEASE_SHA='+sha,'-v',str(release)+':/app:ro','-v',str(PRIVATE)+':/private:rw',IMAGE,'node','/app/integrations/hud-cloud/vps-runtime/container-entry.mjs'],timeout=30);new=True
+        # One-vCPU production host: measured 0.65 cap throttled active
+        # periods; bounded 0.80 trial reduced throttle time without OOM or
+        # failed gateway health. Keep an explicit cap and existing isolation.
+        command(['docker','run','-d','--name',HUD,'--restart','unless-stopped','--network','rovor-private','--memory','384m','--cpus','0.8','--cap-drop','ALL','--security-opt','no-new-privileges','--read-only','--tmpfs','/tmp:rw,noexec,nosuid,size=32m','--log-driver','json-file','--log-opt','max-size=10m','--log-opt','max-file=3','-e','ROVOR_HUD_PRIVATE_CONTAINER=1','-e','ROVOR_HUD_ACTIVE=1','-e','ROVOR_HUD_D1_FENCE_VERIFIED=1','-e','ROVOR_HUD_RELEASE_SHA='+sha,'-v',str(release)+':/app:ro','-v',str(PRIVATE)+':/private:rw',IMAGE,'node','/app/integrations/hud-cloud/vps-runtime/container-entry.mjs'],timeout=30);new=True
         if not health(sha): raise Fail('release_readback_failed')
         # Do not restore an older data snapshot after any new runtime could
         # have accepted a write. The same live SQLite file is retained.
