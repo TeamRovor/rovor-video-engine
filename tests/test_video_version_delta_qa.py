@@ -36,10 +36,10 @@ class DeltaQaTests(unittest.TestCase):
         if 'hashlib.sha256(path.read_bytes()).hexdigest()' in p.read_text():
             self.skipTest('exact current source finding awaiting assignment')
         stream={'codec_type':'video','width':640,'height':360,'r_frame_rate':'24/1','avg_frame_rate':'24/1','duration':'2.5'}
-        payload=b'local source hash fixture'*500
+        payload=b'local source hash fixture'*100000
         with tempfile.TemporaryDirectory() as folder:
             source=Path(folder)/'fixture.webm';source.write_bytes(payload)
-            with patch.object(video,'_execute',return_value=json.dumps({'streams':[stream],'format':{}}).encode()),patch.object(Path,'read_bytes',side_effect=AssertionError('full source allocation')):
+            with patch.object(video,'_execute',return_value=json.dumps({'streams':[stream],'format':{}}).encode()),patch.object(Path,'read_bytes',side_effect=AssertionError('full source allocation')),patch.object(hashlib,'file_digest',side_effect=AssertionError('not available on Python 3.9'),create=True):
                 result=video.inspect(source)
             self.assertEqual(result['sha256'],hashlib.sha256(payload).hexdigest())
             self.assertEqual(result['duration_seconds'],2.5)
@@ -63,7 +63,7 @@ class DeltaQaTests(unittest.TestCase):
                         path.write_text(json.dumps({'metadata':{'soundFile':'untrusted path','duration':99.0},'mouthCues':[{'start':0.0,'end':1.0,'value':'A'}]}))
                     else:path.write_text('MohoSwitch1\n1 A\n')
                 return SimpleNamespace(stdout='')
-            with patch.object(lip,'run',side_effect=fake_run),patch.object(lip.shutil,'which',return_value='ffmpeg-fixture'),patch.object(sys,'argv',[str(script),str(source),str(out),'--rhubarb',str(rhubarb)]),contextlib.redirect_stdout(io.StringIO()):
+            with patch.object(lip,'run',side_effect=fake_run),patch.object(lip.shutil,'which',return_value='ffmpeg-fixture'),patch.object(sys,'argv',[str(script),str(source),str(out),'--rhubarb',str(rhubarb)]),patch.object(hashlib,'file_digest',side_effect=AssertionError('not available on Python 3.9'),create=True),contextlib.redirect_stdout(io.StringIO()):
                 lip.main()
             saved=json.loads((out/'mouth-cues.json').read_text());receipt=json.loads((out/'receipt.json').read_text())
             self.assertEqual(saved['metadata']['duration'],1.0)

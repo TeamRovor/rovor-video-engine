@@ -8,7 +8,11 @@ def run(argv, timeout=120):
     return subprocess.run(argv, check=True, timeout=timeout, capture_output=True, text=True)
 
 def digest(path):
-    with path.open('rb') as f: return hashlib.file_digest(f,'sha256').hexdigest()
+    h=hashlib.sha256()
+    with path.open('rb') as f:
+        for chunk in iter(lambda:f.read(1024*1024),b''):
+            h.update(chunk)
+    return h.hexdigest()
 
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('audio',type=pathlib.Path);p.add_argument('output',type=pathlib.Path);p.add_argument('--rhubarb',required=True,type=pathlib.Path);p.add_argument('--dialogue',type=pathlib.Path);p.add_argument('--fps',type=int,choices=(12,24,25,30,60),default=24);p.add_argument('--max-seconds',type=int,choices=range(1,121),default=60);a=p.parse_args()
