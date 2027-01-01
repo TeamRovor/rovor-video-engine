@@ -4507,3 +4507,41 @@ test('orphaned writer reconciles only exact reviewed branch known superseded on 
   db.close();
  }
 });
+
+test('standing product scan reads the exact registered public range even after a long unrelated first line',async()=>{
+ const {maintainRepositoryStandingProduct}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const {VERIFIED_SOURCE_FINDINGS}=await import('../integrations/hud-cloud/verified-source-findings.mjs');
+ const rule=VERIFIED_SOURCE_FINDINGS.find(r=>r.check==='large-queue-live-card-v1'),path=rule.path;
+ const source=readFileSync(new URL('../'+path,import.meta.url),'utf8');
+ assert(Buffer.byteLength(source.split('\n')[0])>2000,'actual public CSS first line exceeds the excerpt limit');
+ const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
+ const raw=upstream(s,calls,{source,sourcePath:path});
+ const send=async(url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'}):raw(url,init);
+ const result=await maintainRepositoryStandingProduct(s.env,NOW,send);
+ assert.equal(result?.status,202);
+ const job=db.prepare('SELECT prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(result.body.job_id);
+ const packet=JSON.parse(job.prompt.slice(job.prompt.indexOf('\n')+1));
+ assert.equal(packet.path,path);
+ assert.equal(packet.source_excerpt,rule.before);
+ const scope=db.prepare('SELECT start_line,end_line,snippet FROM hud_github_patch_task_sources WHERE job_id=?').get(result.body.job_id);
+ assert.equal(scope.start_line,source.split('\n').findIndex(x=>x===rule.before)+1);assert.equal(scope.end_line,scope.start_line);assert.equal(scope.snippet,rule.before);
+ assert(!job.prompt.includes(source.split('\n')[0]),'unrelated large first line is never sent to the author');
+ assert(!calls.some(x=>x.method==='POST'&&!x.url.endsWith('/access_tokens')));
+ db.close();
+ for(const kind of ['private_repo','missing_anchor','wrong_blob','oversized_blob']){
+  const f=setup(),db=f.sqlite,requests=[];enable(f);f.env.ROVOR_GITHUB_REPO_WIDE='true';
+  db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
+  const raw=upstream(f,requests,{source:kind==='missing_anchor'?source.replace(rule.before,'  return null;'):source,sourcePath:path});
+  const send=async(url,init)=>{
+   if(url==='https://api.github.com/repos/TeamRovor/rovor-video-engine')return Response.json({full_name:'TeamRovor/rovor-video-engine',private:kind==='private_repo',visibility:kind==='private_repo'?'private':'public'});
+   if(url.endsWith('/git/blobs/'+blob)&&['wrong_blob','oversized_blob'].includes(kind)){const r=await raw(url,init),d=await r.json();return Response.json({...d,...(kind==='wrong_blob'?{sha:commit}:{size:500000})});}
+   return raw(url,init);
+  };
+  assert.equal(await maintainRepositoryStandingProduct(f.env,NOW,send),null,kind);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE id LIKE 'gc-patch-src-%'").get().n,0,kind);
+  assert(!requests.some(x=>x.method==='POST'&&!x.url.endsWith('/access_tokens')));db.close();
+ }
+});

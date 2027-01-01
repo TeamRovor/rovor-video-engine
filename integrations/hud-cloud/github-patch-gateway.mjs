@@ -2075,6 +2075,19 @@ function standingProductState(db,now,state,fence=null){
  const previous=standingProductObservations.get(db);
  if(!previous||previous.observed_at<=now)standingProductObservations.set(db,{observed_at:now,state,...(fence?{source_author_fence:fence}:{})});
 }
+// Standing discovery needs the bounded public blob to locate a known exact
+// evidence range, not approval of the unrelated first line as an excerpt.
+// The selected range is independently re-read by queueDirectHudRepair with
+// the existing sensitive-text, length, line and SHA checks before inference.
+// This internal reader never returns content to an owner or model endpoint.
+async function readStandingProductSource(env,path,snapshot){
+ if(!ready(env)||!sourcePathAllowed(env,path))throw Error('patch_source_scope_invalid');
+ const {api,tree}=snapshot;
+ if(!pathPolicy(env).includes(path)){const repo=await api('');if(repo.full_name!==REPO||repo.private!==false||repo.visibility!=='public')throw Error('patch_source_not_public_safe');}
+ const entries=tree.tree.filter(x=>x.path===path),entry=entries[0];
+ if(entries.length!==1||entry.type!=='blob'||entry.mode!=='100644'||!SHA.test(entry.sha||''))throw Error('patch_blob_mismatch');
+ return {content:await exactGithubText(api,entry.sha,path)};
+}
 export async function maintainRepositoryStandingProduct(env,now=Date.now(),send=fetch){
  const observe=(state,fence)=>standingProductState(env?.DB,now,state,fence);
  try{
@@ -2098,7 +2111,7 @@ export async function maintainRepositoryStandingProduct(env,now=Date.now(),send=
     // A missing read cannot clear the existing write fence.
     if(fence?.file_clear===0&&fence.author_clear===1){
      if(!snapshot)try{snapshot=await readSourceSnapshot(env,now,send);}catch(e){observe(SNAPSHOT_STAGES.has(e?.message)?e.message:'github_snapshot_unavailable');return null;}
-     const source=await readScopedSource(env,rule.path,1,1,now,send,{includeContent:true,snapshot}).catch(()=>null);
+     const source=await readStandingProductSource(env,rule.path,snapshot).catch(()=>null);
      if(source&&!standingProductRange(rule,source.content))continue;
      if(!source)unread=true;
     }
@@ -2117,7 +2130,7 @@ export async function maintainRepositoryStandingProduct(env,now=Date.now(),send=
    // immutable snapshot can pin the request; intake still independently
    // re-reads current main and checks its commit, blob and excerpt hash.
    if(!snapshot)try{snapshot=await readSourceSnapshot(env,now,send);}catch(e){observe(SNAPSHOT_STAGES.has(e?.message)?e.message:'github_snapshot_unavailable');return null;}
-   const source=await readScopedSource(env,rule.path,1,1,now,send,{includeContent:true,snapshot}).catch(()=>null);
+   const source=await readStandingProductSource(env,rule.path,snapshot).catch(()=>null);
    if(!source){unread=true;continue;}
    const range=standingProductRange(rule,source.content);
    if(!range)continue;
