@@ -30,5 +30,5 @@ scene['Lip Sync']='Original Scout rig with Rhubarb 1.13.0 offline mouth cue timi
 # Keep exact voice waveform embedded in the editable project so timing remains portable.
 sound=bpy.data.sounds.load(str(out/'speech.wav'),check_existing=True);sound.pack()
 seq=scene.sequence_editor_create();strip=seq.sequences.new_sound(name='Scout original synthetic dialogue',filepath=str(out/'speech.wav'),channel=1,frame_start=1);strip.sound.pack();scene.render.use_sequencer=False
-scene.frame_set(1);scene.render.filepath=str(out/'frames'/'scout_');bpy.ops.wm.save_as_mainfile(filepath=str(out/'ROVOR-Scout-Lip-Sync.blend'))
+scene.frame_set(1);scene.render.filepath='//frames/scout_';bpy.ops.wm.save_as_mainfile(filepath=str(out/'ROVOR-Scout-Lip-Sync.blend'))
 print('LIPSYNC_PROOF:',len(pairs),'editable mouth switch frames;',scene.frame_end,'video frames',flush=True)
