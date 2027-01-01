@@ -97,18 +97,17 @@ export const VERIFIED_SOURCE_FINDINGS=Object.freeze([
     "path": "dashboard/command-center/native-v8-9/native-app-preview.mjs",
     "before": "  else{const subtotal=state.rows.reduce((a,r)=>a+r.quantity*r.rate,0);summary.textContent='Subtotal '+money(subtotal)+' · Tax '+money(subtotal*state.tax/100)+' · Total '+money(subtotal*(1+state.tax/100));}",
     "objective": "Improve quote calculator totals. Sum quantity times rounded unit-price cents as BigInt; taxCents=(subtotalCents*BigInt(Math.round(state.tax*100))+5000n)/10000n. Format cents exactly using existing money(c/100n) replacing its .00 with padded c%100n. Display subtotal, rounded tax, and their sum; keep standalone app offline."
-  }
-,
+  },
   {
     "check": "bare-provider-official-names-v1",
     "path": "dashboard/command-center/native-v8-9/chat-read-intents.mjs",
     "before": "  const bareCapacity=/^(?:(?:gemini|groq|openrouter|cloudflare(?: ai)?|mistral|nvidia|cohere|sambanova|hugging ?face|bazaarlink|kilo gateway|kilo|requesty|cl[ōo]d|clodfree|orcarouter) )?(?:usage|quotas?|allowances?|capacity|rate limits?)$/.test(q);",
-    "objective": "Improve private provider usage questions using exact official and spaced provider names. In existing bareCapacity optional named alternatives, support google gemini, cloudflare(?: workers ai| ai)?, bazaar ?link, orca ?router, and cl[oō]d(?:free)? alongside every existing provider, preserving anchored quota terms and ordinary instructional conversation. No new inference or quota claims."
+    "objective": "Improve bare provider usage reads. In bareCapacity add google gemini, cloudflare(?: workers ai| ai)?, bazaar ?link, orca ?router, cl[oō]d(?:free)?; retain other providers, anchored quota grammar and educational/command guards. Use existing capacity reads; no inference or guessed quotas."
   },
   {
     "check": "audio-mp3-source-sample-rate-v1",
     "path": "dashboard/command-center/native-v8-9/studio-audio.mjs",
     "before": "    if(!inspectMp3Frames(bytes))throw Error('unsupported_mp3');\n    const AC=win.AudioContext||win.webkitAudioContext;if(!AC)throw Error('decoder_unavailable');\n    audioStatus.textContent='Decoding verified bounded MP3 frames locally…';\n    context=new AC();const buffer=await context.decodeAudioData(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength));",
-    "objective": "Improve local MP3 editing on high sample-rate devices. Store inspectMp3Frames(bytes) as the verified metadata and reject null exactly as before. Construct only the existing MP3 decode AudioContext with {sampleRate:metadata.rate} so browser decode retains the verified source sample rate instead of an unsupported hardware default. Keep existing decode, byte privacy, frame/duration and PCM bounds, close context, no upload or provider calls."
+    "objective": "Improve MP3 import. Save inspectMp3Frames(bytes) result as metadata; reject null as before. Construct only decode AudioContext with {sampleRate:metadata.rate} before decodeAudioData. Preserve verified source sample rate, existing PCM/duration limits, cleanup and device-only files."
   }
 ]);
