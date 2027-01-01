@@ -82,6 +82,67 @@ class TestHealthRetry(unittest.TestCase):
             self.assertFalse(release.health('a'*40))
         finally:release.command=original_command;release.time.sleep=original_sleep
 
+class TestExactActivation(unittest.TestCase):
+    def test_health_rejects_stale_local_or_public_release_even_if_status_is_200(self):
+        from unittest.mock import patch
+        expected,old='a'*40,'b'*40
+        cases=[(expected,expected,expected,200,True),(old,expected,expected,200,False),
+               (expected,old,expected,200,False),(expected,expected,old,200,False),
+               (expected,expected,expected,503,False)]
+        with tempfile.TemporaryDirectory() as tmp:
+            config=Path(tmp)/'config.json'
+            config.write_text(json.dumps({'HUD_READER_TOKEN':'fixture'}))
+            for running,local,public,status,healthy in cases:
+                with self.subTest(running=running,local=local,public=public,status=status):
+                    def command(args,timeout,check):
+                        code=args[-1].replace('/private/runtime-config.json',str(config))
+                        responses={ 'http://127.0.0.1:18331/':[200,'data-rovor-release="'+local+'"'],
+                                    'https://employees.rovordigital.com/':[200,'data-rovor-release="'+public+'"'],
+                                    'https://employees.rovordigital.com/api/hud/workforce/status':[status,'{}']}
+                        mock='const replies='+json.dumps(responses)+';globalThis.fetch=async url=>new Response(replies[url][1],{status:replies[url][0]});'
+                        result=subprocess.run(['node','--input-type=module','-e',mock+code],
+                            env={**os.environ,'ROVOR_HUD_RELEASE_SHA':running},capture_output=True,timeout=5)
+                        return result.returncode==0
+                    with patch.object(release,'command',side_effect=command),patch.object(release.time,'sleep'):
+                        self.assertEqual(release.health(expected),healthy)
+        with patch.object(release,'command') as command:
+            self.assertFalse(release.health('invalid'))
+            command.assert_not_called()
+
+    def test_post_commit_cleanup_failure_never_rolls_back_healthy_runtime(self):
+        from unittest.mock import patch
+        old,new='a'*40,'b'*40
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp); directory=root/'hud-releases'/new;directory.mkdir(parents=True)
+            marker=root/'current-hud-release';marker.write_text(old)
+            with patch.object(release,'ROOT',root),patch.object(release,'tool',return_value='0'),patch.object(release,'eligible_release'),patch.object(release,'mount_source',return_value=str(directory)),patch.object(release,'graph_digest',return_value='same'),patch.object(release,'command',return_value='') as docker,patch.object(release,'health',return_value=True),patch.object(release,'install_deployer',side_effect=OSError('refresh failed')),patch.object(release,'retain',side_effect=OSError('cleanup failed')):
+                release.activate(directory,new,123)
+            self.assertEqual(marker.read_text(),new)
+            self.assertTrue((root/release.LAST_ACTIVATION).is_file())
+            commands=[c.args[0] for c in docker.call_args_list]
+            self.assertIn(['docker','unpause',release.WORKER],commands)
+            self.assertFalse(any(c[:3]==['docker','rm','-f'] or c[:2]==['docker','start'] for c in commands))
+
+    def test_failed_marker_publication_rolls_back_containers_and_pacing(self):
+        from unittest.mock import patch
+        old,new='a'*40,'b'*40
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);directory=root/'hud-releases'/new;directory.mkdir(parents=True)
+            marker=root/'current-hud-release';marker.write_text(old)
+            stamp=root/release.LAST_ACTIVATION;stamp.write_text('1000')
+            actual=release.atomic_text
+            def atomic(path,value):
+                if path==marker:raise OSError('marker unavailable')
+                actual(path,value)
+            with patch.object(release,'ROOT',root),patch.object(release,'tool',return_value='0'),patch.object(release,'eligible_release'),patch.object(release,'mount_source',return_value=str(directory)),patch.object(release,'graph_digest',return_value='same'),patch.object(release,'command',return_value='') as docker,patch.object(release,'health',return_value=True),patch.object(release,'atomic_text',side_effect=atomic),patch.object(release,'install_deployer') as install,patch.object(release,'retain') as retain:
+                with self.assertRaises(OSError):release.activate(directory,new,123)
+            self.assertEqual(marker.read_text(),old)
+            self.assertEqual(stamp.read_text(),'1000')
+            commands=[c.args[0] for c in docker.call_args_list]
+            self.assertIn(['docker','rm','-f',release.HUD],commands)
+            self.assertIn(['docker','start',release.HUD],commands)
+            install.assert_not_called();retain.assert_not_called()
+
 class TestReleaseQueue(unittest.TestCase):
     def test_waiting_newer_release_does_not_block_tested_ancestor(self):
         newer, older = ('c'*40, 'b'*40)
@@ -278,3 +339,4 @@ class TestReleaseReceiver(unittest.TestCase):
             file.write_text(json.dumps({'sha':sha,'run_id':10,'state':'complete'}));pending.unlink();self.assertEqual(status()['state'],'complete')
 
 if __name__=='__main__':unittest.main()
+

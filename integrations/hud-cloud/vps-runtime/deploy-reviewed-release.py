@@ -149,7 +149,11 @@ def prepare(sha,rid):
     marker.write_text(sha)
     return release
 def health(sha):
-    code="""import {readFileSync} from 'node:fs';const c=JSON.parse(readFileSync('/private/runtime-config.json','utf8'));const h={Cookie:'rovor_hud_reader='+c.HUD_READER_TOKEN,Accept:'text/html'};const a=await fetch('http://127.0.0.1:18331/',{headers:h});if(a.status!==200||!(await a.text()).includes('data-rovor-release="'+process.env.ROVOR_HUD_RELEASE_SHA+'"'))process.exit(1);const b=await fetch('https://employees.rovordigital.com/api/hud/workforce/status',{headers:{Cookie:h.Cookie,Accept:'application/json'}});if(b.status!==200)process.exit(2);"""
+    if not SHA.fullmatch(sha): return False
+    # Verify the requested revision rather than accepting whichever revision
+    # the running container claims. The actual employee domain must serve
+    # that same exact revision, not just a successful JSON status.
+    code="const expected="+json.dumps(sha)+";"+"""import {readFileSync} from 'node:fs';const c=JSON.parse(readFileSync('/private/runtime-config.json','utf8'));const h={Cookie:'rovor_hud_reader='+c.HUD_READER_TOKEN,Accept:'text/html'};const marker='data-rovor-release="'+expected+'"';if(process.env.ROVOR_HUD_RELEASE_SHA!==expected)process.exit(1);const opts={headers:h,redirect:'manual',cache:'no-store'};const a=await fetch('http://127.0.0.1:18331/',opts);if(a.status!==200||!(await a.text()).includes(marker))process.exit(1);const live=await fetch('https://employees.rovordigital.com/',opts);if(live.status!==200||!(await live.text()).includes(marker))process.exit(2);const b=await fetch('https://employees.rovordigital.com/api/hud/workforce/status',{...opts,headers:{Cookie:h.Cookie,Accept:'application/json'}});if(b.status!==200)process.exit(3);await b.body?.cancel();"""
     for _ in range(8):
         try:
             if command(['docker','exec',HUD,'node','--input-type=module','-e',code],timeout=15,check=False): return True
@@ -277,10 +281,10 @@ def activate(release,sha,rid):
             if not worker_ready(): raise Fail('worker_readback_failed')
         elif paused: command(['docker','unpause',WORKER]);paused=False
         if changed_door: compose_update('owner-console',release,compose_backups)
-        (ROOT/'current-hud-release').write_text(sha)
-        (ROOT/LAST_ACTIVATION).write_text(str(int(time.time())))
-        install_deployer(release)
-        retain()
+        # Commit exact live evidence only after the serving runtime and
+        # changed worker are healthy. The marker rename is the commit point:
+        # no fallible housekeeping belongs inside the rollback transaction.
+        commit_activation(sha)
     except Exception:
         if new: command(['docker','rm','-f',HUD],timeout=30,check=False)
         if renamed: command(['docker','rename',old,HUD],check=False)
@@ -288,6 +292,37 @@ def activate(release,sha,rid):
         for service,original in compose_backups.items(): restore_compose(service,original)
         if worker_stopped and 'worker' not in compose_backups: command(['docker','start',WORKER],check=False)
         if paused: command(['docker','unpause',WORKER],check=False)
+        raise
+    # The live release is already committed. A disk cleanup or libexec
+    # refresh failure must never stop a healthy worker or falsify its marker.
+    # main() retries both on the next existing scheduler invocation.
+    for housekeeping in (lambda:install_deployer(release),retain):
+        try: housekeeping()
+        except Exception: pass
+def atomic_text(path,value):
+    tmp=None
+    try:
+        with tempfile.NamedTemporaryFile(mode='w',dir=path.parent,prefix='.'+path.name+'-',delete=False) as f:
+            tmp=Path(f.name);f.write(value);f.flush();os.fsync(f.fileno())
+        os.replace(tmp,path)
+    except Exception:
+        if tmp is not None:
+            try:tmp.unlink(missing_ok=True)
+            except OSError:pass
+        raise
+def commit_activation(sha):
+    stamp=ROOT/LAST_ACTIVATION
+    prior=stamp.read_text() if stamp.is_file() else None
+    atomic_text(stamp,str(int(time.time())))
+    try:
+        atomic_text(ROOT/'current-hud-release',sha)
+    except Exception:
+        # Marker publication failed, so activate() will restore the prior
+        # containers. Restore pacing too; never replace the live database.
+        try:
+            if prior is None:stamp.unlink(missing_ok=True)
+            else:atomic_text(stamp,prior)
+        except OSError:pass
         raise
 def live_sha():
     marker=ROOT/'current-hud-release'
@@ -404,3 +439,4 @@ def main():
     if waiting:return
 
 if __name__=='__main__': main()
+
