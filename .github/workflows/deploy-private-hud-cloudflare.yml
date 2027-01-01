@@ -433,6 +433,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 2
       - name: Request exact trusted main VPS release and wait for real readback
         shell: bash
         run: |
@@ -463,15 +464,26 @@ jobs:
                   if r.returncode or len(r.stdout)>2048: return None
                   try:return json.loads(r.stdout)
                   except Exception:return None
+              # Inspect the immediately preceding exact main release, read-only.
+              # If it failed, the new reviewed descendant can still be staged;
+              # expose only the receiver's fixed reason, never SSH output.
+              try:
+                  parent=subprocess.run(['git','rev-parse','HEAD^'],capture_output=True,text=True,timeout=5,check=True).stdout.strip()
+                  if re.fullmatch(r'[a-f0-9]{40}',parent):
+                      prior=call('status '+parent)
+                      if isinstance(prior,dict) and prior.get('sha')==parent and prior.get('state')=='failed':
+                          print('Prior protected release:',parent,'failed',batch.safe_reason(prior.get('reason')),flush=True)
+              except (OSError,subprocess.SubprocessError): pass
               sent=call('request',json.dumps({'sha':sha,'run_id':rid}).encode())
               if not sent or sent.get('accepted') is not True or sent.get('sha')!=sha: raise SystemExit('release_request_unconfirmed')
               deadline=time.monotonic()+730+batch.MIN_INTERVAL;previous=None
               while time.monotonic()<deadline:
                   result=call('status '+sha)
-                  if result is not None and result.get('sha')==sha:
+                  if isinstance(result,dict) and result.get('sha')==sha:
                       state=result.get('state')
-                      if state in ('pending','staging','waiting_idle','complete','failed','superseded') and state!=previous:
-                          print('VPS release:',state,flush=True);previous=state
+                      reason=batch.safe_reason(result.get('reason'))
+                      if state in ('pending','staging','waiting_idle','complete','failed','superseded') and (state,reason)!=previous:
+                          print('VPS release:',state,reason,flush=True);previous=(state,reason)
                       if state=='complete' and result.get('run_id')==rid: print('Exact protected release verified on the live employee domain.');break
                       if state=='superseded' and result.get('run_id')==rid and result.get('reason')=='included_in_live_descendant':
                           print('Verified healthy descendant includes this approved release; no separate activation.');break
