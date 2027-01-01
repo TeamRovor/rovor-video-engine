@@ -40,13 +40,14 @@ def main():
             if c['value'] not in 'ABCDEFGHX' or len(c['value'])!=1 or not (0<=c['start']<c['end']<=duration+.02) or abs(c['start']-end)>.011: raise ValueError('invalid mouth-cue timing')
             end=c['end']
         if abs(end-duration)>.02: raise ValueError('incomplete mouth-cue coverage')
+        import math
+        last_playable = math.ceil(end * a.fps)
         f_map={}
         for c in items:
-            f=1+(round(c['start']*100)*a.fps)//100
-            if f not in f_map: f_map[f]=c['value']
-        last_f=max(f_map.keys()) if f_map else 0
-        end_f=1+(round(end*100)*a.fps)//100
-        f_map[max(last_f+1,end_f)]='X'
+            if c['start'] < end:
+                f=min(1+(round(c['start']*100)*a.fps)//100, last_playable)
+                if f not in f_map: f_map[f]=c['value']
+        f_map[last_playable + 1] = 'X'
         frames=sorted(f_map.items())
         dat.write_text('MohoSwitch1\n' + '\n'.join(f'{k} {v}' for k,v in frames))
         if not frames or frames[0][0]!=1 or any(s not in 'ABCDEFGHX' or len(s)!=1 or not 1<=k<=math.ceil(duration*a.fps)+1 for k,s in frames) or any(b[0]<=a[0] for a,b in zip(frames,frames[1:])): raise ValueError('invalid Moho switch frames')
