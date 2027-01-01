@@ -4,7 +4,7 @@ const names={website_starter_kit:'Website starter kit',brand_asset_kit:'ROVOR br
 // The project library is one responsive workspace; selection never creates another scroll container.
 export function mountProjectLayout(doc,make,rows,editor){
  const layout=make(doc,'div','rw-project-layout'),back=make(doc,'button','rw-button rw-project-back','‹ All projects');
- back.type='button';back.onclick=()=>{rows.scrollIntoView({block:'start'});rows.querySelector('[aria-current=true],button')?.focus({preventScroll:true});};
+ back.type='button';back.onclick=()=>{rows.scrollIntoView({block:'start'});let selected=rows.querySelector('[aria-current=true]');(selected||rows.querySelector('button'))?.focus({preventScroll:true});};
  editor.prepend(back);
  layout.append(rows,editor,make(doc,'style','',`
  .rw-project-layout{display:grid;align-items:start;grid-template-columns:minmax(0,1fr);gap:18px;min-width:0}
