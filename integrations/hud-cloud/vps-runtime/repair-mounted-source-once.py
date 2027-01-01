@@ -9,7 +9,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-REVIEWED = 'f5e030fef289a4528d47c9f48b5257a8a8e31be5'
+REVIEWED = '5bf43f2fa49ed145bc4beae21614355bcc98c048'
 ROOT = Path('/opt/rovor/runtime/hud-releases')
 HELPER = Path('integrations/hud-cloud/vps-runtime/deploy-reviewed-release.py')
 
@@ -52,6 +52,10 @@ def recover(module,candidate,mode):
         if mode=='recover':
             module.recover_missing_mounted_release(source,entry,REVIEWED)
             module.graph_digest(source,entry)
+            marker=root/module.RESTORED_MOUNT
+            if not marker.is_file() or marker.read_text().strip()!=root.name:
+                print(label+'_remount_marker_unverified',flush=True)
+                return False
             print(label+'_graph_restored_and_verified',flush=True)
     if mode=='recover':print('exact_mount_recovery_complete',flush=True)
     return True

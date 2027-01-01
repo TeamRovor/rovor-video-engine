@@ -14,10 +14,13 @@ class TestRepairOnce(unittest.TestCase):
     def fake(self,root,partial=False,ancestor=True):
         worker=Path(root)/('a'*40);owner=Path(root)/('b'*40);candidate=Path(root)/repair.REVIEWED
         if partial:worker.mkdir()
-        module=Mock(WORKER='worker',OWNER='owner',Fail=Missing)
+        module=Mock(WORKER='worker',OWNER='owner',Fail=Missing,RESTORED_MOUNT='.vps-restored-mount')
         module.mount_source.side_effect=lambda name:str((worker if name=='worker' else owner)/'integrations/hud-cloud')
         module.release_mount_path.side_effect=lambda s:Path(s).parents[1]
         module.ancestor.return_value=ancestor
+        def restore(source,entry,sha):
+            worker.mkdir();(worker/module.RESTORED_MOUNT).write_text(worker.name)
+        module.recover_missing_mounted_release.side_effect=restore
         def graph(path,entry):
             if Path(path)==worker/'integrations/hud-cloud' and not module.recover_missing_mounted_release.called:raise Missing('worker_dependency_missing')
             return 'verified'

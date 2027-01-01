@@ -80,7 +80,7 @@ jobs:
               ssh=['ssh','-T','-o','StrictHostKeyChecking=yes','-o','UserKnownHostsFile='+str(known),'-o','IdentitiesOnly=yes','-o','PubkeyAuthentication=no','-o','PreferredAuthentications=password','-o','NumberOfPasswordPrompts=1','-o','ConnectTimeout=10','-o','LogLevel=ERROR','root@'+host,'python3','-',operation]
               script=Path('integrations/hud-cloud/vps-runtime/repair-mounted-source-once.py').read_bytes()
               result=subprocess.run(ssh,input=script,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,env=env,timeout=360)
-              allowed={'worker_graph_verified','owner_graph_verified','worker_mount_partial_or_unknown','owner_mount_partial_or_unknown','worker_ancestor_unverified','owner_ancestor_unverified','worker_missing_exact_ancestor','owner_missing_exact_ancestor','worker_graph_restored_and_verified','owner_graph_restored_and_verified','exact_mount_recovery_complete','mount_repair_not_completed'}
+              allowed={'worker_graph_verified','owner_graph_verified','worker_mount_partial_or_unknown','owner_mount_partial_or_unknown','worker_ancestor_unverified','owner_ancestor_unverified','worker_missing_exact_ancestor','owner_missing_exact_ancestor','worker_graph_restored_and_verified','owner_graph_restored_and_verified','worker_remount_marker_unverified','owner_remount_marker_unverified','exact_mount_recovery_complete','mount_repair_not_completed'}
               for line in result.stdout.decode('utf8',errors='replace').splitlines():
                   if line in allowed:print(line,flush=True)
               if result.returncode:raise SystemExit('repair_ssh_or_remote_failed')
