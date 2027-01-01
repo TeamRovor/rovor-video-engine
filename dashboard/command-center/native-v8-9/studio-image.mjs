@@ -239,11 +239,17 @@ function staticWebpHeader(bytes){
  }
  return at===bytes.length&&!!frame&&(!canvas||canvas.every((x,i)=>x===frame[i]));
 }
+// Share the exact bounded static-photo admission with the chat attachment
+// normalizer, so no decoder runs before the same private header check.
+export function photoPredecodeValid(bytes,type){
+ return bytes instanceof Uint8Array&&(type==='image/webp'?staticWebpHeader(bytes):
+  ['image/png','image/jpeg'].includes(type)&&photoHeader(bytes)?.type===type);
+}
 async function photoEdit(file,intent,signal){
  if(!file||file.size>MAX_BYTES||!['image/png','image/jpeg','image/webp'].includes(file.type))throw Error('photo_input');
  // Header-check static formats before allocating decoded pixels.
  const bytes=new Uint8Array(await file.arrayBuffer());
- if(file.type==='image/webp'?!staticWebpHeader(bytes):!photoHeader(bytes))throw Error('photo_input');
+ if(!photoPredecodeValid(bytes,file.type))throw Error('photo_input');
  signal?.throwIfAborted();
  const bitmap=await createImageBitmap(file);
  try{

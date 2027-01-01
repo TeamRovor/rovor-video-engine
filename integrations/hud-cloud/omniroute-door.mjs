@@ -152,10 +152,15 @@ export async function hostedCounts(read,clock=Date.now,{includeModels=false}={})
    return {provider,calls,ok,tokens,limits};
   }catch{return null;}
  }
- for(let i=0;i<tracked.length;i+=3){
-  const batch=await Promise.all(tracked.slice(i,i+3).map(readProvider));
-  rows.push(...batch.filter(Boolean));
+ // Keep the same maximum of three provider reads, but avoid a fixed
+ // batch barrier: one slow account must not leave two proven read slots idle.
+ // Store by original index to keep the exact stable provider order.
+ const readings=new Array(tracked.length);let next=0;
+ async function readSlot(){
+  for(;;){const i=next++;if(i>=tracked.length)return;readings[i]=await readProvider(tracked[i]);}
  }
+ await Promise.all(Array.from({length:3},()=>readSlot()));
+ rows.push(...readings.filter(Boolean));
  if(!rows.length&&!inventory)throw Error('usage unavailable');
  let catalog=null;
  if(includeModels&&rows.length){try{catalog=await read('/api/models/catalog?configuredOnly=1');}catch{}}
