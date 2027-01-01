@@ -2185,6 +2185,7 @@ export async function githubPatchTick(env,now=Date.now(),send=fetch){
   try{await recoverOpenedRepositoryDraft(env,now,send);}catch{console.warn('repository_draft_receipt_reconciliation_failed');}
   try{await maintainDirectHudRequests(env,now,send);}catch{console.warn('direct_source_request_maintenance_failed');}
   try{await settleExpiredRepositoryWriter(env,now);}catch{console.warn('expired_repository_writer_reconciliation_failed');}
+  try{await settleFailedRepositoryPrewrite(env,now,send);}catch{console.warn('failed_repository_prewrite_reconciliation_failed');}
   try{await maintainDirectCodeDrafts(env,now);}catch{console.warn('direct_code_draft_maintenance_failed');}
   try{await maintainRepositoryStandingProduct(env,now,send);}catch{console.warn('repository_standing_product_maintenance_failed');}
   try{await maintainMultiPatchDrafts(env,now);}catch{console.warn('repo_worktree_draft_maintenance_failed');}
@@ -2927,6 +2928,47 @@ export async function settleExpiredRepositoryWriter(env,now){
    WHERE id=? AND job_id=? AND state='queued' AND changes()=1`).bind(row.request_id,row.job_id)
  ]);
  return result.every(r=>r.meta?.changes===1);
+}
+// githubPatchTick records failed only before wrote=true (before the first
+// external POST); after that boundary every exception is uncertain. Older
+// generic read failures were labelled patch_execution_unconfirmed even though
+// the writer never started a mutation. Require both the exact failed receipt
+// and positive read-only evidence that its deterministic branch and all PRs
+// are absent. Never replay, change the old writer receipt, or clear uncertainty.
+export async function settleFailedRepositoryPrewrite(env,now,send=fetch){
+ const db=env.DB;
+ if(!repositoryWideEnabled(env)||!ready(env)||!await gate(db)||!await bootstrapMode(db))return false;
+ const exact=`FROM hud_github_patch_jobs p JOIN hud_direct_source_requests a ON a.job_id=p.job_id
+  JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at=a.series_approved_at
+  JOIN hud_cloud_workforce_jobs j ON j.id=p.job_id AND j.output_sha256=p.output_sha256
+  JOIN hud_github_patch_task_sources s ON s.job_id=j.id AND s.path=p.path AND s.base_commit=p.base_commit
+  JOIN hud_cloud_workforce_jobs w ON w.id='wr-'||j.id AND w.revision=j.output_sha256
+  WHERE p.state='failed' AND p.error_code='patch_execution_unconfirmed'
+   AND p.started_at>=p.authorized_at AND p.finished_at>=p.started_at AND p.finished_at<=?
+   AND p.commit_sha IS NULL AND p.pr_number IS NULL
+   AND a.state='queued' AND a.target='repository_source_v1' AND a.expires_at>? AND z.expires_at>?
+   AND j.source_commit=p.base_commit AND j.state='needs_review' AND j.human_review='not_recorded'
+   AND w.state='needs_review' AND w.error_code='walter_accepted' AND w.human_review!='failed'
+   AND NOT EXISTS(SELECT 1 FROM hud_github_patch_events e WHERE e.job_id=p.job_id)
+   AND NOT EXISTS(SELECT 1 FROM hud_github_native_releases r WHERE r.job_id=p.job_id)
+   AND NOT EXISTS(SELECT 1 FROM hud_github_patch_applied_sources r WHERE r.job_id=p.job_id
+    UNION ALL SELECT 1 FROM hud_github_all_superseded_sources r WHERE r.job_id=p.job_id)`;
+ const row=await db.prepare(`SELECT p.job_id,p.output_sha256,p.branch,p.finished_at,a.id request_id,a.series_approved_at ${exact} ORDER BY p.finished_at LIMIT 1`).bind(now,now,now).first();
+ if(!row||row.branch!=='rovor/patch-'+(await digest(row.job_id)).slice(0,24))return false;
+ const read=client(await mintGithubReadToken(env,now,send),send);
+ const repo=await read('');
+ if(repo.full_name!==REPO||repo.private!==false||repo.visibility!=='public')return false;
+ const refs=await read('/git/matching-refs/heads/'+row.branch);
+ if(!Array.isArray(refs)||refs.length!==0)return false;
+ const pulls=await read('/pulls?state=all&head='+encodeURIComponent('TeamRovor:'+row.branch)+'&per_page=2');
+ if(!Array.isArray(pulls)||pulls.length!==0)return false;
+ const at=Math.max(now,Date.now());
+ const result=await db.prepare(`UPDATE hud_direct_source_requests SET state='blocked',error_code='patch_prewrite_failed'
+  WHERE id=? AND job_id=? AND state='queued'
+  AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
+  AND EXISTS(SELECT 1 ${exact} AND a.id=? AND p.job_id=? AND p.output_sha256=? AND p.branch=? AND p.finished_at=? AND a.series_approved_at=?)`)
+  .bind(row.request_id,row.job_id,at,at,at,row.request_id,row.job_id,row.output_sha256,row.branch,row.finished_at,row.series_approved_at).run();
+ return result.meta?.changes===1;
 }
 // A claimed ACCEPT is not by itself an exact publication authorization.
 // If the deterministic writer preflight explicitly refuses the accepted

@@ -4338,3 +4338,44 @@ test('same-file observer reports the exact public writer disposition, not stale 
  assert.equal(db.prepare("SELECT state FROM hud_github_patch_jobs WHERE job_id=?").get(id).state,'opened','never modifies the prior draft');
  db.close();
 });
+
+test('failed generic prewrite receipt releases only its exact source after absent branch and all PRs are positively verified',async()=>{
+ const {maintainRepositoryStandingProduct,settleFailedRepositoryPrewrite}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const {VERIFIED_SOURCE_FINDINGS}=await import('../integrations/hud-cloud/verified-source-findings.mjs');
+ const {before:first,path}=VERIFIED_SOURCE_FINDINGS.find(r=>r.check==='clod-named-capacity-intent-v1');
+ const {before:second}=VERIFIED_SOURCE_FINDINGS.find(r=>r.check==='supplemental-provider-refresh-intent-v1');
+ for(const kind of ['absent','uncertain','event','commit','pr','native','wrong_hash','wrong_branch','no_finish','branch_exists','pr_exists','read_denied','stopped','stop_during_read']){
+  const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
+  db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
+  const response=source=>{const u=upstream(s,calls,{source,sourcePath:path});return (url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):u(url,init);};
+  const initial=await maintainRepositoryStandingProduct(s.env,NOW,response(first+'\n'+second));assert.equal(initial?.status,202,kind);
+  const id=initial.body.job_id,output='fixture independently accepted proposal',hash=digest(output),verdict='ACCEPT\nExact fixture acceptance.',whash=digest(verdict),expectedBranch='rovor/patch-'+digest(id).slice(0,24);
+  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=? WHERE id=?").run(output,hash,id);
+  db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,output,output_sha256,error_code) VALUES(?,?,'Walter','code_review','Review','review',?,?,?,'needs_review',?,?,'walter_accepted')").run('wr-'+id,id,base,hash,NOW,verdict,whash);
+  db.prepare("INSERT INTO hud_github_patch_jobs(job_id,output_sha256,base_commit,path,branch,authorized_at,expires_at,state,started_at,finished_at,error_code,commit_sha,pr_number) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)").run(id,kind==='wrong_hash'?digest('other'):hash,base,path,kind==='wrong_branch'?'fixture':expectedBranch,NOW,NOW+60000,kind==='uncertain'?'uncertain':'failed',NOW,kind==='no_finish'?null:NOW+1,'patch_execution_unconfirmed',kind==='commit'?commit:null,kind==='pr'?99:null);
+  if(kind==='event')db.prepare("INSERT INTO hud_github_patch_events VALUES(?,'tree',?,?)").run(id,commit,NOW+1);
+  if(kind==='native')db.prepare("INSERT INTO hud_github_native_releases(job_id,head_sha,pr_number,started_at,state) VALUES(?,?,99,?,'claimed')").run(id,commit,NOW);
+  if(kind==='stopped')await control(s.env.DB,false,null,NOW+1);
+  const before=db.prepare('SELECT * FROM hud_github_patch_jobs WHERE job_id=?').get(id);
+  const u=response(first+'\n'+second);
+  const send=async(url,init)=>{
+   if(url.includes('/git/matching-refs/heads/')){assert.equal(init.method,'GET');assert.ok(url.endsWith(expectedBranch));return kind==='read_denied'?new Response('denied',{status:403}):Response.json(kind==='branch_exists'?[{ref:'refs/heads/'+expectedBranch}]:[]);}
+   if(url.includes('/pulls?state=all&head=')){assert.equal(init.method,'GET');assert.ok(url.includes(encodeURIComponent('TeamRovor:'+expectedBranch)));if(kind==='stop_during_read')await control(s.env.DB,false,null,NOW+2);return Response.json(kind==='pr_exists'?[{number:99}]:[]);}
+   return u(url,init);
+  };
+  const settled=await settleFailedRepositoryPrewrite(s.env,NOW+3,send).catch(()=>false);
+  assert.equal(settled,kind==='absent',kind);
+  assert.deepEqual(db.prepare('SELECT * FROM hud_github_patch_jobs WHERE job_id=?').get(id),before,kind);
+  const disposition=db.prepare('SELECT state,error_code FROM hud_direct_source_requests WHERE job_id=?').get(id);
+  assert.equal(disposition.state,['absent','stopped','stop_during_read'].includes(kind)?'blocked':'queued',kind);
+  assert.equal(disposition.error_code==='patch_prewrite_failed',kind==='absent',kind);
+  assert.equal(db.prepare('SELECT output FROM hud_cloud_workforce_jobs WHERE id=?').get(id).output,output);
+  assert.equal(db.prepare('SELECT output FROM hud_cloud_workforce_jobs WHERE id=?').get('wr-'+id).output,verdict);
+  if(kind==='absent'){
+   assert.equal(await settleFailedRepositoryPrewrite(s.env,NOW+4,send),false,'immutable old failure cannot replay');
+   const next=await maintainRepositoryStandingProduct(s.env,NOW+5,response(first+'\n'+second));assert.equal(next?.status,202);assert.notEqual(next.body.job_id,id);
+  }
+  assert(!calls.some(x=>x.method==='POST'&&!x.url.endsWith('/access_tokens')));db.close();
+ }
+});
