@@ -110,3 +110,31 @@ test('live autonomous progress reports publication separately from running assig
  assert.equal(liveAutonomyReading({...data,enabled:false},now).state,'paused');assert.equal(liveAutonomyReading({...data,hosted_presence:{...data.hosted_presence,contact_fresh:false}},now).state,'attention');
  const legacy={...data,admission:{...data.admission}};delete legacy.admission.source_publications_pending;assert.equal(liveAutonomyReading(legacy,now).state,'idle');
 });
+
+test('known native continuity plural omission is rejected before spending an independent review',async()=>{
+ const {rule}=await readFinding('continuity-all-assignment-states-v1');
+ const {directPresentationReleaseChange}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const {sourceLesson}=await import('../integrations/hud-cloud/source-skill-lessons.mjs');
+ const before=rule.before,blob='a'.repeat(40),path=rule.path;
+ // Exact PR 1618 failed the protected >1 unresolved acceptance case.
+ const bad=`  const stateParts=[];
+  if (d.running) {
+    stateParts.push(d.running+' assignment'+(d.running===1?' is':'s are')+' running.');
+  }
+  if (d.queued) {
+    stateParts.push(d.queued+' assignment'+(d.queued===1?' is':'s are')+' queued.');
+  }
+  if (d.uncertain) {
+    stateParts.push('An earlier assignment is still being reconciled; no new result is confirmed.');
+  }
+  if (!stateParts.length) {
+    stateParts.push('No assignment is confirmed running.');
+  }
+  const state=stateParts.join(' ');`;
+ const fixed=bad.replace("stateParts.push('An earlier assignment is still being reconciled; no new result is confirmed.');","stateParts.push(d.uncertain===1?'An earlier assignment is still being reconciled; no new result is confirmed.':d.uncertain+' earlier assignments are still being reconciled; no new result is confirmed.');");
+ const packet={repository_source_v1:true,objective:'Fix repository file '+path+':804: '+rule.objective,path,blob_sha:blob,source_excerpt:before};
+ assert.equal(directPresentationReleaseChange({path,blob_sha:blob,before,after:bad},packet),false);
+ assert.equal(directPresentationReleaseChange({path,blob_sha:blob,before,after:fixed},packet),true);
+ assert.equal(directPresentationReleaseChange({path,blob_sha:blob,before,after:bad},{...packet,objective:'Fix repository file '+path+':804: Improve singular wording only.'}),true,'narrow lesson must not expand other scopes');
+ assert.match(sourceLesson('continuity_uncertain_count'),/actual number with plural wording/);
+});
