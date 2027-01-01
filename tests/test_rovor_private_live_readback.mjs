@@ -48,6 +48,28 @@ test('only GETs, actual D1 receipts and exact original artwork verified, no priv
  assert.equal(result.inference_sent,false);assert.equal(result.repository_written,false);
  const json=JSON.stringify(result);for(const secret of [token,privateId,digest,'private-real-job','private-release-id','private-website-id','private-discovery-id','/private-evidence-fixture','Private reviewer criticism','private original image bytes',href])assert(!json.includes(secret));
 });
+test('protected readback distinguishes fresh source discovery and release states from unknown or stale evidence',async()=>{
+ const f=fixture();
+ const withLanes=(discovery,release)=>async(url,init)=>{
+  if(new URL(url).pathname==='/api/hud/workforce/github-patch'&&init.headers.Authorization){
+   const r=await f.send(url,init),p=await r.json();
+   return Response.json({...p,standing_product_discovery:discovery,native_release_observation:release});
+  }
+  return f.send(url,init);
+ };
+ const projected=await observePrivateHud({token,send:withLanes(
+  {state:'earlier_source_request',observed_at:now-5000,job_id:'private-pinned-job'},
+  {state:'source_repin_queued',observed_at:now-361000,prompt:'private-lane-prompt'}),clock:()=>now});
+ assert.deepEqual(projected.standing_product_discovery,{state:'earlier_source_request',observed_at:now-5000,fresh:true});
+ assert.deepEqual(projected.native_release_observation,{state:'source_repin_queued',observed_at:now-361000,fresh:false});
+ assert(!JSON.stringify(projected).includes('private-pinned-job'));assert(!JSON.stringify(projected).includes('private-lane-prompt'));
+ const unknown=await observePrivateHud({token,send:withLanes(
+  {state:'arbitrary private error',observed_at:now},{state:'source_repin_queued',observed_at:now+6000}),clock:()=>now});
+ assert.equal(unknown.standing_product_discovery,null);assert.equal(unknown.native_release_observation,null);
+ assert(!JSON.stringify(unknown).includes('arbitrary private error'));
+ const absent=await observePrivateHud({token,send:f.send,clock:()=>now});
+ assert.equal(absent.standing_product_discovery,null);assert.equal(absent.native_release_observation,null);
+});
 test('stale VPS allowance and current inventory evidence remain separate from live free route admission',async()=>{
  const f=fixture();f.usage.observed_at=now-25*60000;
  const result=await observePrivateHud({token,send:f.send,clock:()=>now});
