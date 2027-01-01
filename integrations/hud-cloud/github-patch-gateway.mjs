@@ -4192,7 +4192,7 @@ async function reconcileMergedNativeRelease(db,read,recovery,row,pr,c,packet,now
  if(pr.number!==row.pr_number||pr.state!=='closed'||pr.merged!==true||pr.draft!==false||
   pr.user?.login!=='rovor-cloud-workforce[bot]'||pr.changed_files!==1||pr.commits!==1||
   pr.head?.sha!==recovery.head_sha||pr.head?.sha!==row.commit_sha||pr.head?.ref!==row.branch||
-  pr.head?.repo?.full_name!==REPO||pr.base?.ref!=='main'||pr.base?.repo?.full_name!==REPO||!SHA.test(merge||''))return false;
+  pr.head?.repo?.full_name!==REPO||pr.base?.ref!=='main'||pr.base?.repo?.full_name!==REPO||!SHA.test(merge||'')||recovery.merge_sha!==null&&recovery.merge_sha!==merge)return false;
  const required=packet.repository_source_v1===true&&!HUD_BROWSER_PATHS.has(row.path)?[PRIVATE_HUD_CHECK_ID]:NATIVE_REQUIRED_PR_CHECKS;
  if(!nativeReleaseCheck(await read('/actions/runs?event=pull_request&head_sha='+row.commit_sha+'&per_page=25'),row.commit_sha,'pull_request',row.branch,required))return false;
  const files=await read('/pulls/'+row.pr_number+'/files?per_page=2');
@@ -4210,11 +4210,11 @@ async function reconcileMergedNativeRelease(db,read,recovery,row,pr,c,packet,now
  const result=await db.batch([
   db.prepare(`INSERT OR IGNORE INTO hud_github_native_release_recoveries(job_id,head_sha,pr_number,prior_started_at,prior_finished_at,prior_error_code,observed_at,base_sha)
    SELECT job_id,head_sha,pr_number,started_at,finished_at,error_code,?,? FROM hud_github_native_releases
-   WHERE job_id=? AND state='uncertain' AND head_sha=? AND pr_number=? AND merge_sha IS NULL AND error_code='release_unconfirmed'
-    AND started_at=? AND finished_at=?`).bind(now,merged.parents[0].sha,row.job_id,row.commit_sha,row.pr_number,recovery.started_at,recovery.finished_at),
+   WHERE job_id=? AND state='uncertain' AND head_sha=? AND pr_number=? AND merge_sha IS ? AND error_code='release_unconfirmed'
+    AND started_at=? AND finished_at=?`).bind(now,merged.parents[0].sha,row.job_id,row.commit_sha,row.pr_number,recovery.merge_sha,recovery.started_at,recovery.finished_at),
   db.prepare(`UPDATE hud_github_native_releases SET state='merged',merge_sha=?,error_code=NULL
-   WHERE job_id=? AND state='uncertain' AND head_sha=? AND pr_number=? AND merge_sha IS NULL AND error_code='release_unconfirmed'
-    AND started_at=? AND finished_at=?`).bind(merge,row.job_id,row.commit_sha,row.pr_number,recovery.started_at,recovery.finished_at),
+   WHERE job_id=? AND state='uncertain' AND head_sha=? AND pr_number=? AND merge_sha IS ? AND error_code='release_unconfirmed'
+    AND started_at=? AND finished_at=?`).bind(merge,row.job_id,row.commit_sha,row.pr_number,recovery.merge_sha,recovery.started_at,recovery.finished_at),
   db.prepare(`INSERT OR IGNORE INTO hud_github_patch_applied_sources(job_id,output_sha256,commit_sha,blob_sha,observed_at)
    SELECT job_id,?,?,?,? FROM hud_github_native_releases WHERE job_id=? AND state='merged' AND merge_sha=? AND head_sha=?`)
    .bind(row.output_sha256,merge,files[0].sha,now,row.job_id,merge,row.commit_sha)
@@ -4255,12 +4255,16 @@ async function releaseNativeHudDraftAttempt(env,now,send,previous){
  // immediately; never use an observation to authorize another write.
  const blocking=(await db.prepare("SELECT * FROM hud_github_native_releases WHERE state IN ('claimed','uncertain') LIMIT 2").all()).results||[];
  const interrupted=blocking.length===1&&blocking[0].state==='uncertain'&&blocking[0].error_code==='release_unconfirmed'&&
-  blocking[0].merge_sha===null&&Number.isSafeInteger(blocking[0].finished_at)&&blocking[0].finished_at<=now?blocking[0]:null;
- const quiet=!!interrupted&&interrupted.finished_at<=now-300000;
- const observedMerge=interrupted&&!quiet?await db.prepare(`SELECT merge_sha FROM hud_github_direct_release_observations
+  (blocking[0].merge_sha===null||SHA.test(blocking[0].merge_sha||''))&&Number.isSafeInteger(blocking[0].finished_at)&&blocking[0].finished_at<=now?blocking[0]:null;
+ // A valid merge SHA from the original acknowledgement can only be
+ // reconciled read-only. It never enters the quiet-fence write recovery.
+ const knownMerge=SHA.test(interrupted?.merge_sha||'');
+ const quiet=!!interrupted&&!knownMerge&&interrupted.finished_at<=now-300000;
+ const observedMerge=interrupted&&!knownMerge&&!quiet?await db.prepare(`SELECT merge_sha FROM hud_github_direct_release_observations
   WHERE job_id=? AND head_sha=? AND pr_number=? AND observed_at>=? AND observed_at<=?`)
   .bind(interrupted.job_id,interrupted.head_sha,interrupted.pr_number,interrupted.finished_at,now).first():null;
- const earlyReadOnly=!!interrupted&&!quiet&&SHA.test(observedMerge?.merge_sha||'');
+ const expectedObservedMerge=knownMerge?interrupted.merge_sha:observedMerge?.merge_sha;
+ const earlyReadOnly=!!interrupted&&!quiet&&SHA.test(expectedObservedMerge||'');
  let recovery=quiet||earlyReadOnly?interrupted:null;
  if(blocking.length&&(!recovery||previous))return {state:'release_reconciliation_required'};
  // Failed release_unconfirmed means the claim ended before any GitHub mutation.
@@ -4306,7 +4310,7 @@ async function releaseNativeHudDraftAttempt(env,now,send,previous){
  const beforeWrite=recovery?.state==='failed';
  const requestActive=()=>row.direct_request_id?db.prepare("SELECT id FROM hud_direct_source_requests WHERE id=? AND job_id=? AND state='queued' AND series_approved_at=? AND expires_at>?").bind(row.direct_request_id,row.job_id,series.approved_at,Math.max(now,Date.now())).first():
   row.chat_area?db.prepare("SELECT a.job_id FROM hud_github_patch_chat_edits a WHERE a.job_id=? AND a.area=? AND a.authorized_at=? AND a.cancelled_at IS NULL AND NOT EXISTS(SELECT 1 FROM hud_direct_source_requests q WHERE q.job_id=a.job_id AND (q.state<>'queued' OR q.series_approved_at<>? OR q.expires_at<=?))").bind(row.job_id,row.chat_area,row.chat_authorized,series.approved_at,Math.max(now,Date.now())).first():Promise.resolve(true);
- let claimed=false,wrote=false,mergeSha=null;
+ let claimed=false,wrote=false,mergeSha=null,firstMergeProof=null;
  try{
   const job=await reviewedJob(db,row.job_id,row.output_sha256,env,now);
   if(job.human_review!=='not_recorded'||!(row.direct_request_id?await acceptedDirectCodeDraft(env,job,now):await acceptedCuratedCss(env,job)||await acceptedFunctionalStandingDraft(env,job)))return {state:'exact_review_required'};
@@ -4329,7 +4333,7 @@ async function releaseNativeHudDraftAttempt(env,now,send,previous){
     if(repin)return repin;
    }
   }
-  if(earlyReadOnly&&(pr.merged!==true||pr.merge_commit_sha!==observedMerge.merge_sha))return {state:'release_reconciliation_required'};
+  if(earlyReadOnly&&(pr.merged!==true||pr.merge_commit_sha!==expectedObservedMerge))return {state:'release_reconciliation_required'};
   if(recovery&&pr.merged===true){
    if(beforeWrite||!row.direct_request_id||packet.repository_source_v1!==true||row.job_id!==recovery.job_id||
      !await reconcileMergedNativeRelease(db,read,recovery,row,pr,c,packet,now))return {state:'release_reconciliation_required'};
@@ -4432,6 +4436,9 @@ async function releaseNativeHudDraftAttempt(env,now,send,previous){
   if(!exactNativePr(final,row)||final.draft!==false||!baseStillCompatible(final)||main.object?.sha!==source.base_commit)throw Error('native_release_pr_changed');
   if(!await active()||!await requestActive())throw Error('native_release_stopped');
   wrote=true;
+  // Capture the exact reviewed read proof only for this first actual merge.
+  // A lost response can be observed immediately; no second PUT is sent.
+  if(!recovery&&row.direct_request_id&&packet.repository_source_v1===true)firstMergeProof={read,c,packet};
   const merged=await write('/pulls/'+row.pr_number+'/merge','PUT',{sha:row.commit_sha,merge_method:'squash',commit_title:'ROVOR scoped native HUD improvement (#'+row.pr_number+')'});
   if(merged.merged!==true||!SHA.test(merged.sha||''))throw Error('native_release_merge_unconfirmed');
   mergeSha=merged.sha;
@@ -4445,7 +4452,23 @@ async function releaseNativeHudDraftAttempt(env,now,send,previous){
   }catch{}
   return {state:'merged_pending_protected_deploy',job_id:row.job_id,pr_number:row.pr_number,merge_sha:mergeSha};
  }catch(e){
-  if(claimed)await db.prepare("UPDATE hud_github_native_releases SET state=?,error_code=?,finished_at=?,merge_sha=? WHERE job_id=? AND state='claimed'").bind(wrote?'uncertain':'failed',e.message==='native_release_stopped'?'stopped':'release_unconfirmed',Math.max(now,Date.now()),mergeSha,row.job_id).run();
+  if(claimed){
+   const at=Math.max(now,Date.now());
+   const retained=await db.prepare("UPDATE hud_github_native_releases SET state=?,error_code=?,finished_at=?,merge_sha=? WHERE job_id=? AND state='claimed'").bind(wrote?'uncertain':'failed',e.message==='native_release_stopped'?'stopped':'release_unconfirmed',at,mergeSha,row.job_id).run();
+   // A verified closed GitHub receipt is not a retry. A lost merge
+   // acknowledgement need not fence unrelated work for the next five
+   // minutes if the same exact protected PR/tree is already observable.
+   if(retained.meta?.changes===1&&firstMergeProof&&(mergeSha===null||SHA.test(mergeSha))&&e.message!=='native_release_stopped')try{
+    if(await active()){
+     const uncertain=await db.prepare("SELECT * FROM hud_github_native_releases WHERE job_id=? AND state='uncertain' AND error_code='release_unconfirmed' AND merge_sha IS ? AND head_sha=? AND pr_number=? AND finished_at=?").bind(row.job_id,mergeSha,row.commit_sha,row.pr_number,at).first();
+     if(uncertain){
+      const {read,c,packet}=firstMergeProof,pr=await read('/pulls/'+row.pr_number);
+      if(await reconcileMergedNativeRelease(db,read,uncertain,row,pr,c,packet,at))
+       return {state:'merged_pending_protected_deploy',job_id:row.job_id,pr_number:row.pr_number,merge_sha:pr.merge_commit_sha};
+     }
+    }
+   }catch{} // No exact proof: preserve uncertainty and the existing quiet fence.
+  }
   return {state:claimed&&wrote?'release_reconciliation_required':'release_not_completed'};
  }
 }

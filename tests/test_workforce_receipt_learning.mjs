@@ -192,3 +192,21 @@ test('source-edit learning preserves exact receipts but does not reward a termin
  assert.equal(report.route_admission,false);
  f.sql.close();
 });
+
+test('continuity reports real output gaps and independently deployed source receipts, never just a merge',async()=>{
+ const f=fixture(),start=NOW-20*60000;
+ f.sql.prepare('INSERT INTO hud_hosted_worker_heartbeat_minutes VALUES(?,?)').run(Math.floor(start/60000),start);
+ f.sql.prepare('UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1').run();
+ const a=f.job('gc-patch-src-'+'a'.repeat(40),{employee:'Mike',kind:'code_review',time:start+5*60000});
+ const b=f.job('gc-patch-src-'+'b'.repeat(40),{employee:'Jane',kind:'code_review',time:start+12*60000});
+ const head='c'.repeat(40),merge='d'.repeat(40);
+ for(const [j,pr,verified] of [[a,100,true],[b,101,false]]){
+  f.sql.prepare("INSERT INTO hud_github_patch_jobs(job_id,output_sha256,base_commit,path,branch,authorized_at,expires_at,state,commit_sha,pr_number) VALUES(?,?,?,?,?,?,?,'opened',?,?)").run(j.id,j.h,'a'.repeat(40),'public.mjs','fixture-'+pr,j.time+1,NOW+1000,head,pr);
+  f.sql.prepare("INSERT INTO hud_github_native_releases(job_id,head_sha,pr_number,started_at,state,finished_at,merge_sha,deployed_at,deployment_run_id) VALUES(?,?,?,?,'merged',?,?,?,?)").run(j.id,head,pr,j.time+2,j.time+3,merge,verified?start+15*60000:null,verified?123:null);
+ }
+ const x=(await readWorkerContinuity(f.db,NOW)).body;
+ assert.equal(x.free_receipts,2);assert.equal(x.largest_free_result_gap_ms,8*60000);
+ assert.equal(x.verified_source_deployments,1);assert.equal(x.last_source_deployed_at,start+15*60000);
+ f.sql.prepare('UPDATE hud_github_native_releases SET deployment_run_id=NULL WHERE job_id=?').run(a.id);
+ assert.equal((await readWorkerContinuity(f.db,NOW)).body.verified_source_deployments,0,'a merge or unverified deployment is not live output evidence');
+});

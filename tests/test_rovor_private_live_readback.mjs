@@ -343,3 +343,8 @@ test('runtime-only watchdog keeps exact status while avoiding redundant private 
  const denied=fixture({expose:'/api/hud/workforce/status'});
  await assert.rejects(()=>observePrivateHud({token,send:denied.send,clock:()=>now,runtimeOnly:true}),/anonymous_access_not_denied/);
 });
+
+test('protected readback reports exact publication count independently from running inference',async()=>{
+ const f=fixture();f.work.admission.source_publications_pending=2;const result=await observePrivateHud({token,send:f.send,clock:()=>now});assert.equal(result.workforce.publication_pending,2);assert.equal(result.workforce.running_or_uncertain,0);
+ f.work.admission.source_publications_pending=1001;assert.equal((await observePrivateHud({token,send:f.send,clock:()=>now})).workforce.publication_pending,null);
+});

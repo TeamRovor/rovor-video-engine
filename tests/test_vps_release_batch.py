@@ -27,5 +27,18 @@ class TestReleaseBatch(unittest.TestCase):
         self.assertNotIn('time.sleep(wait)',deploy)
         self.assertIn('730+batch.MIN_INTERVAL',deploy)
 
+    def test_release_reason_is_fixed_and_parent_read_is_nonmutating(self):
+        workflow=(Path(__file__).resolve().parents[1]/'.github/workflows/deploy-private-hud-cloudflare.yml').read_text()
+        deploy=workflow.split('  deploy-vps:',1)[1]
+        for reason in ('command_failed','command_unavailable','active_work_preserved','release_readback_failed','deploy_interval'):
+            self.assertEqual(batch.safe_reason(reason),reason)
+        for invalid in ('/private/runtime-config.json','secret\nsecond line','unknown_code',[],None):
+            self.assertEqual(batch.safe_reason(invalid),'reason_unavailable')
+        self.assertIn("prior=call('status '+parent)",deploy)
+        self.assertIn("batch.safe_reason(prior.get('reason'))",deploy)
+        self.assertIn("batch.safe_reason(result.get('reason'))",deploy)
+        self.assertEqual(deploy.count("call('request'"),1)
+        self.assertIn('fetch-depth: 2',deploy)
+
 if __name__=='__main__':
     unittest.main()

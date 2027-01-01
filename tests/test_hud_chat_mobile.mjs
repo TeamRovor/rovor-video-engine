@@ -2673,3 +2673,51 @@ test('owner-facing assignment labels never show raw repository path and line ins
  assert.equal(privateReadTools.ownerFacingTitle('Improve mobile composer','Internal engineering work'),'Improve mobile composer');
  assert.equal(privateReadTools.ownerFacingTitle('video-notes.txt','Saved deliverable'),'video-notes.txt');
 });
+
+test('top workforce badge and owner summary distinguish pending publication from actual inference',async()=>{
+ const {workforceBadgeText,ownerWorkforceNext,workforceAutonomyText}=await import('../dashboard/command-center/native-v8-9/workforce-job-detail.mjs');
+ const now=Date.now(),doc={source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,enabled:true,execution_transport:'hosted_omniroute',recurring_execution_authorized:true,
+  hosted_presence:{source:'authenticated_private_hosted_policy',contact_fresh:true,last_contact_at:now,inference_proven:false},
+  admission:{source:'read_only_private_D1',observed_at:now,queued_jobs:0,running_or_uncertain:0,pending_reviews:13,rolling_day_attempts:6,rolling_day_limit:48,source_publications_pending:2},items:[]};
+ const ledger=workforceEvidence(doc,now);assert.equal(ledger.pendingPublications,2);
+ assert.equal(workforceBadgeText(ledger),'Publication pending');
+ const next=ownerWorkforceNext(ledger);assert.equal(next.title,'Changes awaiting publication');assert.match(next.detail,/2 saved changes are still awaiting publication confirmation/);
+ assert.match(workforceAutonomyText(ledger,next),/awaiting publication confirmation/);
+ assert.equal(workforceBadgeText({...ledger,running:1}),'Workforce working');
+ assert.equal(workforceBadgeText({...ledger,queued:1}),'Workforce queued');
+ assert.equal(workforceBadgeText({...ledger,pendingPublications:0,sourceWaiting:1}),'Work waiting for pickup');
+ assert.equal(workforceBadgeText({...ledger,enabled:false}),'STOP active');
+ assert.equal(workforceBadgeText({...ledger,contact:'stale'}),'Workforce status unknown');
+ assert.equal(workforceBadgeText(ledger,true),'Workforce status unknown');
+ assert.equal(workforceBadgeText({...ledger,pendingPublications:0}),'Workforce idle');
+ const invalid=workforceEvidence({...doc,admission:{...doc.admission,source_publications_pending:1001}},now);assert.equal(invalid.pendingPublications,null);assert.equal(workforceBadgeText(invalid),'Publication status unknown');assert.equal(ownerWorkforceNext(invalid).title,'Publication status unknown');
+ const owner=privateReadTools.groundedWork(doc,{kind:'overview'},now,true);assert.match(owner.ownerBrief,/2 changes awaiting publication confirmation/);
+ const work=privateReadTools.groundedWork(doc,{kind:'workforce'},now,true);assert.match(work.brief,/^Publication pending;/);
+ const named=privateReadTools.groundedWork(doc,{kind:'workforce',employee:'Mike'},now,true);assert.doesNotMatch(named.brief,/2 changes awaiting publication/);
+});
+
+test('continuity follow-up Get to it uses authorized workforce without generic inference',async t=>{
+ if(unresolvedProductFinding('continuity-followup-work-command-v1'))return t.skip('exact known source defect awaiting assignment');
+ const {delegatedAutonomyIntent}=await import('../dashboard/command-center/native-v8-9/ask-context.mjs');
+ const history=[{role:'user',content:'Are we operational 24/7?'},{role:'assistant',outcome:'local_read',local_kind:'continuity',content:'Verified uptime reading'}];
+ for(const q of ['Get to it','Get fucking to it','Figure it out'])assert.equal(delegatedAutonomyIntent(q,history),true,q);
+ for(const q of ['Stop work','Do not assign jobs'])assert.equal(delegatedAutonomyIntent(q,history),false,q);
+ assert.equal(delegatedAutonomyIntent('Get to it',[]),false);
+ assert.equal(delegatedAutonomyIntent('Get to it',history.map(x=>x.role==='assistant'?{...x,local_kind:'files'}:x)),false);
+});
+
+test('possessive bare API usage shortcuts use the same authenticated capacity reading',t=>{
+ if(unresolvedProductFinding('possessive-api-usage-read-v1'))return t.skip('exact known source defect awaiting assignment');
+ assert.deepEqual(groundedIntent('My API usage'),{kind:'capacity',providers:null});
+ assert.deepEqual(groundedIntent('Our Gemini API usage'),{kind:'capacity',providers:['gemini']});
+ assert.deepEqual(groundedIntent('The Groq API quota'),{kind:'capacity',providers:['groq']});
+ assert.deepEqual(groundedIntent('API usage'),{kind:'capacity',providers:null});
+ for(const q of ['My API keys','Our API settings','Refresh my API usage'])assert.notEqual(groundedIntent(q)?.kind,'capacity');
+});
+
+test('owner continuity wording separates saved-result gaps and verified source deployments from constant productivity',()=>{
+ const now=Date.now(),d={source:'private_worker_continuity',observed_at:now,tracked_ms:1200000,observed_minutes:20,worker_online:true,largest_worker_gap_ms:60000,scheduler_checks:4,largest_scheduler_gap_ms:300000,verified_24h_contact:false,free_receipts:2,independent_approvals:0,independent_revisions:0,enabled:true,queued:0,running:0,uncertain:0,mac_required:false,largest_free_result_gap_ms:480000,verified_source_deployments:1,last_source_deployed_at:now-300000};
+ const value=privateReadTools.continuityReading(d,now);assert.match(value.work,/2 saved free-model results/);assert.match(value.work,/Longest interval without a saved model result: 8 min/);assert.match(value.work,/1 employee source improvement verified deployed/);assert.match(value.note,/not necessarily idle time/);
+ const invalid=privateReadTools.continuityReading({...d,largest_free_result_gap_ms:1200001,last_source_deployed_at:now+1},now);
+ assert.doesNotMatch(invalid.work,/Longest interval|verified deployed/);
+});

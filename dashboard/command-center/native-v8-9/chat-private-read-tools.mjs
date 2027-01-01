@@ -235,10 +235,11 @@ async function previousPrivateReply(previous,get,now){
     const text=summary.join('\n');if(!view)return text;
     const jobs=a.queued_jobs+' queued, '+a.running_or_uncertain+' running or uncertain.';
     const contact=online?'worker connected':'worker contact unverified';
+    const visiblePendingPublication=new Set(rows.filter(r=>r.state==='needs_review'&&r.source_write_state==='opened'&&Number.isSafeInteger(r.source_write_pr)&&r.source_write_pr>0&&groundedTime(r.source_write_at,now)&&r.source_write_at<=a.observed_at&&!r.applied_commit&&!r.superseded_commit&&!r.native_source_resolution).map(r=>r.source_write_pr)).size;
+    const pendingPublication=!intent.employee&&Number.isSafeInteger(a.source_publications_pending)&&a.source_publications_pending>=0&&a.source_publications_pending<=1000?a.source_publications_pending:visiblePendingPublication;
     const workState=!data.enabled?'STOP active':!online?'Workforce status unknown':
-      a.running_or_uncertain>0?'Workforce active or unconfirmed':a.queued_jobs>0?'Workforce queued':'Workforce idle';
+      a.running_or_uncertain>0?'Workforce active or unconfirmed':a.queued_jobs>0?'Workforce queued':pendingPublication>0?'Publication pending':'Workforce idle';
     const header=workState+'; '+contact+'. '+jobs;
-    const pendingPublication=new Set(rows.filter(r=>r.state==='needs_review'&&r.source_write_state==='opened'&&Number.isSafeInteger(r.source_write_pr)&&r.source_write_pr>0&&groundedTime(r.source_write_at,now)&&r.source_write_at<=a.observed_at&&!r.applied_commit&&!r.superseded_commit&&!r.native_source_resolution).map(r=>r.source_write_pr)).size;
     const queueBrief=(a.running_or_uncertain===0?(a.queued_jobs?'No employee assignment is running. '+a.queued_jobs+' waiting.':'No employee assignment is running or queued.'):a.running_or_uncertain+' assignment'+(a.running_or_uncertain===1?' is':'s are')+' running or awaiting confirmation'+(a.queued_jobs?'; '+a.queued_jobs+' waiting':'')+'.')+(pendingPublication?' '+pendingPublication+' change'+(pendingPublication===1?'':'s')+' awaiting publication confirmation.':'');
     const supervisor=data.supervisor,supervisorBrief=supervisor?.source==='walter_internal_supervisor'&&['accepted','needs_revision','reviewing','unconfirmed'].every(k=>groundedCount(supervisor[k])!==null)?' '+supervisor.accepted+' results accepted by Walter, '+supervisor.reviewing+' being checked, '+supervisor.needs_revision+' need improvement.':'';
     const overviewHeader=(!data.enabled?'STOP is active. ':!online?'Worker contact is unverified. ':'')+queueBrief+supervisorBrief+(capacity?' '+capacity:'');
@@ -793,9 +794,18 @@ export function continuityReading(d,at){
   const lastApproval=timeValid(d.last_independent_approval_at)?' Most recent independent approval: '+recency(d.last_independent_approval_at)+'.':'';
   const lastReceipt=timeValid(d.last_free_receipt_at)?' Most recent free model result: '+recency(d.last_free_receipt_at)+'.':'';
 
-  const work=d.independent_approvals?'Walter recorded '+d.independent_approvals+' independent approval'+(d.independent_approvals===1?'':'s')+'.'+lastApproval:'No independently approved work is recorded in this observation window yet.'+lastReceipt;
+  let work=d.independent_approvals?'Walter recorded '+d.independent_approvals+' independent approval'+(d.independent_approvals===1?'':'s')+'.'+lastApproval:'No independently approved work is recorded in this observation window yet.'+lastReceipt;
+  if(Number.isSafeInteger(d.largest_free_result_gap_ms)&&d.largest_free_result_gap_ms>=0&&d.largest_free_result_gap_ms<=d.tracked_ms){
+   work+=' '+d.free_receipts+' saved free-model result'+(d.free_receipts===1?'':'s')+' in this window. Longest interval without a saved model result: '+duration(d.largest_free_result_gap_ms)+'.';
+   if(d.independent_approvals&&lastReceipt)work+=lastReceipt;
+  }
+  if(Number.isSafeInteger(d.verified_source_deployments)&&d.verified_source_deployments>=0&&
+     (d.verified_source_deployments?timeValid(d.last_source_deployed_at):d.last_source_deployed_at===null)){
+   work+=' '+d.verified_source_deployments+' employee source improvement'+(d.verified_source_deployments===1?'':'s')+' verified deployed.'+
+    (d.verified_source_deployments?' Most recent release: '+recency(d.last_source_deployed_at)+'.':'');
+  }
   const state=d.running?d.running+' assignment'+(d.running===1?' is':'s are')+' running.':d.queued?d.queued+' assignment'+(d.queued===1?' is':'s are')+' queued.':d.uncertain?'An earlier assignment is still being reconciled; no new result is confirmed.':'No assignment is confirmed running.';
-  const note='The Mac is not required. Contact alone does not prove productive work.';
+  const note='The Mac is not required. Contact alone does not prove productive work. A gap between saved results is not necessarily idle time.';
   return {observedAt:d.observed_at,opening,proof:proof+gap,work,state,note,
     text:[opening,proof+gap,work,state,note].join(' ')};
 }

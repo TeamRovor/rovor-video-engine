@@ -361,5 +361,17 @@ export const VERIFIED_SOURCE_FINDINGS=Object.freeze([
     "path": "tools/build_rovor_scout_lipsync.py",
     "before": "pairs=dict(frames)\nfor frame,shape in sorted(pairs.items()):draw(frame,shape)\ndata=json.loads((out/'mouth-cues.json').read_text());receipt=json.loads((out/'receipt.json').read_text())\nfps=receipt.get('fps');duration=receipt.get('duration_seconds');cue_duration=data['metadata']['duration']\nif type(fps) is not int or fps not in (12,24,25,30,60) or not isinstance(duration,(int,float)) or isinstance(duration,bool) or not 0<duration<=120 or not isinstance(cue_duration,(int,float)) or isinstance(cue_duration,bool) or not math.isfinite(cue_duration) or abs(cue_duration-duration)>1e-6:raise ValueError('invalid receipt timeline')",
     "objective": "Blender animation quality: a mismatched cue duration currently creates editable mouth drawings before the existing timeline validation rejects the job. Move only the for frame,shape draw loop after the existing receipt/cue duration validation. Preserve pairs, all exact checks, valid frame drawing and scene timing."
+  },
+  {
+    "check": "continuity-followup-work-command-v1",
+    "path": "dashboard/command-center/native-v8-9/ask-context.mjs",
+    "before": " const context=last?.role==='assistant'&&(last.local_kind==='business-autonomy'||last.outcome==='local_read'&&['overview','workforce'].includes(last.local_kind)||/^(?:what (?:would you like me to (?:change|do|work on)|specific (?:task|deliverable))|sure[!\u2014\u2013,: ]*what (?:specific |would you like)|could you (?:provide|specify|tell me).*?(?:jobs|tasks|employees)|which (?:job|task|employee|of (?:the |those )?listed items|of (?:these|those) items))/i.test(last.content||'')||prior?.role==='user'&&broad(normalize(prior.content)));",
+    "objective": "Improve Ask ROVOR: Get to it after a private continuity read should continue existing authorized work just as after overview and workforce. Add continuity to the exact local_read kind list only; preserve STOP, unrelated replies and standalone ambiguity."
+  },
+  {
+    "check": "possessive-api-usage-read-v1",
+    "path": "dashboard/command-center/native-v8-9/chat-read-intents.mjs",
+    "before": "  const bareCapacity=/^(?:(?:(?:google ?)?gemini|groq|open ?router|cloudflare(?: workers ai| ai)?|mistral|nvidia|cohere|samba ?nova|hugging ?face|bazaar ?link|kilo gateway|kilo|requesty|cl[o\u014d]d(?:free)?|orca ?router) )?(?:api )?(?:usage|quotas?|allowances?|capacity|rate limits?)$/.test(q);",
+    "objective": "Provider utilization: My API usage, Our Gemini API usage and The Groq API quota should read private saved capacity. Add an optional my, our or the prefix before the existing provider group in bareCapacity. Keep exact bare API usage, named providers, commands and ordinary unrelated questions unchanged."
   }
 ]);
