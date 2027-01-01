@@ -28,7 +28,7 @@ export function inspectCaptionTiming(text,format,durationMs=null){
   const match=/^(\S+)[ \t]+-->[ \t]+(\S+)(.*)$/.exec(timing);
   const start=match?timestamp(match[1],vtt):null,end=match?timestamp(match[2],vtt):null;
   if(!match||start===null||end===null||(!vtt&&match[3].trim())||end<=start){problems.push(label+'invalid start or end time.');continue;}
-  if(!lines.some(line=>line.trim()))problems.push(label+'caption text is empty.');
+  if(!lines.some(line=>line.trim()))problems.push(label+'caption text is empty.'); else if(lines.some(line=>line.includes('-->')))problems.push(label+'payload contains timing delimiter');
   if(start<priorStart)problems.push(label+'starts out of sequence.');
   if(start<latestEnd)warnings.push(label+'overlaps an earlier cue; confirm if intentional.');
   if(durationMs!==null&&end>durationMs)problems.push(label+'ends beyond the selected video.');
