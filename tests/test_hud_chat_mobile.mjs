@@ -2155,3 +2155,34 @@ test('CLōD provider followups use actual current route evidence',t=>{
  assert.deepEqual(groundedIntent('How is CLōD?'),{kind:'providers',provider:'clodfree'});
  assert.equal(groundedIntent('What about CLōD?'),null);
 });
+
+function assertPortraitVideoStillGeometry(geometry){
+ for(const [width,height,expected] of [
+  [1080,1920,{width:1080,height:1920}],[2160,3840,{width:1080,height:1920}],
+  [1920,1080,{width:1920,height:1080}],[3840,2160,{width:1920,height:1080}],
+  [480,854,{width:480,height:854}],[720,720,{width:720,height:720}]]){
+  const actual=geometry(width,height);
+  assert.deepEqual(actual,expected,width+'x'+height);
+  assert(actual.width*actual.height<=1920*1080&&actual.width<=width&&actual.height<=height);
+ }
+}
+test('Ask ROVOR extracted portrait video frames retain full social image resolution',async t=>{
+ if(unresolvedProductFinding('chat-portrait-video-still-resolution-v1'))return t.skip('exact known source defect awaiting assignment');
+ const media=await import('../dashboard/command-center/native-v8-9/studio-image.mjs');
+ assert.equal(typeof media.videoFrameSize,'function');assertPortraitVideoStillGeometry(media.videoFrameSize);
+});
+test('Creative Studio portrait video stills retain full social image resolution',async t=>{
+ if(unresolvedProductFinding('studio-portrait-video-still-resolution-v1'))return t.skip('exact known source defect awaiting assignment');
+ const {videoFrameGeometry}=await import('../dashboard/command-center/native-v8-9/studio-video.mjs');
+ assertPortraitVideoStillGeometry(videoFrameGeometry);
+ assert.equal(videoFrameGeometry(0,1920),null);assert.equal(videoFrameGeometry(4097,1000),null);
+});
+test('editable Scout 2D lip-sync project uses a portable render path before saving',t=>{
+ if(unresolvedProductFinding('scout-2d-animation-portable-render-v1'))return t.skip('exact known source defect awaiting assignment');
+ const script=readFileSync(new URL('../tools/build_rovor_scout_lipsync.py',import.meta.url),'utf8');
+ const save=script.indexOf('bpy.ops.wm.save_as_mainfile(');
+ assert(save>0);const prefix=script.slice(0,save);
+ assert.match(prefix,/scene\.render\.filepath\s*=\s*['"]\/\/frames\/scout_['"]\s*;?\s*$/);
+ assert.match(prefix,/scene\.frame_set\(1\)/);assert.match(script,/ROVOR-Scout-Lip-Sync\.blend/);
+ assert.match(prefix,/strip\.sound\.pack\(\)/);
+});

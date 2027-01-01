@@ -55,5 +55,23 @@ export const VERIFIED_SOURCE_FINDINGS=Object.freeze([
     "path": "dashboard/command-center/native-v8-9/chat-read-intents.mjs",
     "before": "  if(/\\b(?:providers?|omniroute|models?|usage|quotas?|tokens? (?:left|remaining)|requests? (?:left|remaining)|groq|gemini|openrouter|cloudflare|mistral|nvidia|huggingface|cohere|sambanova|bazaarlink|kilo|requesty|orca ?router)\\b/.test(q)){",
     "objective": "Improve provider utilization followups. Add cl[oō]d(?:free)? to the existing provider-topic regex alternation, preserving every provider and all guards. 'What about CLōD?' after provider context and 'How is CLōD?' should use existing provider status, never model inference."
+  },
+  {
+    "check": "chat-portrait-video-still-resolution-v1",
+    "path": "dashboard/command-center/native-v8-9/studio-image.mjs",
+    "before": "function videoFrameSize(w,h){const scale=Math.min(1,1920/w,1080/h);return {width:Math.max(1,Math.floor(w*scale)),height:Math.max(1,Math.floor(h*scale))};}",
+    "objective": "Improve video frame capture quality in Ask ROVOR. Export existing videoFrameSize for verification, use 1080x1920 cap when h>w and existing 1920x1080 otherwise, with scale <=1 and same rounding. Preserve aspect, 2 MP bound, input checks and all actual edit behavior."
+  },
+  {
+    "check": "studio-portrait-video-still-resolution-v1",
+    "path": "dashboard/command-center/native-v8-9/studio-video.mjs",
+    "before": " const scale=Math.min(1,1920/width,1080/height);",
+    "objective": "Improve video frame capture quality in Creative Studio. Use 1080x1920 cap for portrait (height>width), 1920x1080 otherwise, preserving current no-upscaling rule, input bounds, rounding and 2 MP maximum. Standard 1080x1920 vertical social frames should retain full resolution."
+  },
+  {
+    "check": "scout-2d-animation-portable-render-v1",
+    "path": "tools/build_rovor_scout_lipsync.py",
+    "before": "scene.frame_set(1);scene.render.filepath=str(out/'frames'/'scout_');bpy.ops.wm.save_as_mainfile(filepath=str(out/'ROVOR-Scout-Lip-Sync.blend'))",
+    "objective": "Improve Moho-compatible 2D animation project portability. Set only scene.render.filepath to the Blender-relative literal '//frames/scout_' before saving the existing editable lip-sync .blend. Keep frame 1, output filename, audio packing, mouth cues and render settings unchanged."
   }
 ]);
