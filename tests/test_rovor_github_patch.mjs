@@ -3746,6 +3746,35 @@ test('real restricted-call preflight failure preserves security and supplies exa
 });
 
 
+test('actual rejected narration reset is stopped before consuming Walter review and gets exact correction',async()=>{
+ const {queueDirectHudRepair,prepareWalterReview,maintainDirectHudRequests}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const {VERIFIED_SOURCE_FINDINGS}=await import('../integrations/hud-cloud/verified-source-findings.mjs');
+ const finding=VERIFIED_SOURCE_FINDINGS.find(f=>f.check==='voice-new-job-stale-playback-v1'),srcPath=finding.path,before=finding.before;
+ const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
+ const sender=upstream(s,calls,{source:before+'\n',sourcePath:srcPath});
+ const send=(url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):sender(url,init);
+ const req={confirm:'assign_public_hud_source_v1',text:'Fix repository file '+srcPath+':1: '+finding.objective};
+ const first=await queueDirectHudRepair(s.env,req,'a'.repeat(64),NOW,send);assert.equal(first.status,202);const id=first.body.job_id;
+ const src=db.prepare('SELECT blob_sha,snippet FROM hud_github_patch_task_sources WHERE job_id=?').get(id);
+ const marker='return;const e=++epoch;',bad=before.replace(marker,"return;player.pause();player.src='';player.load();hide();download.href='';download.download='';const e=++epoch;");
+ assert.notEqual(bad,before);
+ const make=after=>JSON.stringify({version:1,base_commit:base,title:'Reset narration player',summary:'Clear old audio before a new request.',change:{path:srcPath,blob_sha:src.blob_sha,before,after}});
+ const prior=make(bad),hash=digest(prior);
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,finished_at=?,actual_model='model' WHERE id=?").run(prior,hash,NOW+1,id);
+ db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'groq','groq/model','model',4,5,?,?,0)").run(id,hash,NOW+1,'actual-source-receipt');
+ assert.equal(await prepareWalterReview(s.env,id,prior,hash,NOW+1),null,'invented hide() must fail preflight, not burn review');
+ const retry=await maintainDirectHudRequests(s.env,NOW+2,send);assert.equal(retry.status,202);assert.notEqual(retry.body.job_id,id);
+ assert.equal(db.prepare('SELECT reason FROM hud_direct_source_attempt_outcomes WHERE job_id=?').get(id).reason,'source_review_preflight_failed');
+ const prompt=db.prepare('SELECT prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(retry.body.job_id).prompt;
+ assert.match(prompt,/hide\(\) does not exist/);assert.match(prompt,/player.hidden=true/);
+ const good=before.replace(marker,"return;if(!player.hidden){player.pause();player.removeAttribute('src');player.load();}player.hidden=true;download.hidden=true;download.href='#';download.download='';const e=++epoch;");
+ const fixed=make(good),fhash=digest(fixed);
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=? WHERE id=?").run(fixed,fhash,retry.body.job_id);
+ const review=await prepareWalterReview(s.env,retry.body.job_id,fixed,fhash,NOW+3);assert.ok(review,'exact complete fix reaches independent review');await review.run();db.close();
+});
+
 test('Python multiline source proposal preserves the full original indentation and corrects partial-line failure before review',async()=>{
  const {queueDirectHudRepair,prepareWalterReview,maintainDirectHudRequests}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
@@ -4397,7 +4426,7 @@ test('every maintained product finding passes the actual bounded admission valid
  assert.equal(rules.length,VERIFIED_SOURCE_FINDINGS.length,'no duplicate evidence fingerprints');
 });
 
-for(const checks of [['bare-provider-official-names-v1','audio-mp3-source-sample-rate-v1'],['latest-saved-audio-retrieval-v1','project-back-focus-selected-v1'],['ready-audio-exact-type-v1','inline-mp4-single-download-v1'],['latest-video-download-read-v1','large-queue-live-card-v1'],['explicit-latest-artwork-open-v1','artwork-receipt-direct-download-v1'],['video-qa-stream-source-digest-v1','moho-cue-actual-wave-duration-v1'],['saved-artwork-download-action-v1','saved-commercial-download-read-v1'],['named-video-download-read-v1','qa-matched-timeline-duration-v1'],['qa-matched-timeline-duration-v1','webp-static-predecode-bound-v1'],['webp-static-predecode-bound-v1','qa-preserve-stereo-pcm-v1'],['moho-single-cue-switch-export-v1','blender-scout-receipt-timeline-v1'],['provider-all-model-usage-refresh-v1','ask-attachment-static-predecode-v1']])test('verified findings reach distinct-file author queue: '+checks.join(', '),async()=>{
+for(const checks of [['bare-provider-official-names-v1','audio-mp3-source-sample-rate-v1'],['latest-saved-audio-retrieval-v1','project-back-focus-selected-v1'],['ready-audio-exact-type-v1','inline-mp4-single-download-v1'],['latest-video-download-read-v1','large-queue-live-card-v1'],['explicit-latest-artwork-open-v1','artwork-receipt-direct-download-v1'],['video-qa-all-audio-streams-v1','moho-cue-actual-wave-duration-v1'],['saved-artwork-download-action-v1','saved-commercial-download-read-v1'],['named-video-download-read-v1','qa-matched-timeline-duration-v1'],['qa-matched-timeline-duration-v1','webp-static-predecode-bound-v1'],['webp-static-predecode-bound-v1','qa-preserve-stereo-pcm-v1'],['moho-single-cue-switch-export-v1','blender-scout-receipt-timeline-v1'],['provider-all-model-usage-refresh-v1','voice-new-job-stale-playback-v1'],['voice-new-job-stale-playback-v1','video-qa-all-audio-streams-v1'],['video-qa-all-audio-streams-v1','blender-switch-frame-integrity-v1']])test('verified findings reach distinct-file author queue: '+checks.join(', '),async()=>{
  const {VERIFIED_SOURCE_FINDINGS}=await import('../integrations/hud-cloud/verified-source-findings.mjs');
  const {maintainRepositoryStandingProduct}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
@@ -4412,22 +4441,47 @@ for(const checks of [['bare-provider-official-names-v1','audio-mp3-source-sample
   const job=db.prepare('SELECT state,prompt,employee FROM hud_cloud_workforce_jobs WHERE id=?').get(result.body.job_id);
   const scoped=db.prepare('SELECT path,snippet FROM hud_github_patch_task_sources WHERE job_id=?').get(result.body.job_id);
   assert.equal(job.state,'queued');assert.ok(job.prompt.includes(finding.objective));
-  if(check==='video-qa-stream-source-digest-v1')assert.equal(job.employee,'Jane');
+  if(check==='video-qa-all-audio-streams-v1')assert.equal(job.employee,'Jane');
   if(check==='moho-cue-actual-wave-duration-v1')assert.equal(job.employee,'Jesse');
   if(check==='named-video-download-read-v1')assert.equal(job.employee,'Jane');
   if(check==='qa-matched-timeline-duration-v1')assert.equal(job.employee,'Hank');
   if(check==='webp-static-predecode-bound-v1')assert.equal(job.employee,'Jane');
   if(check==='qa-preserve-stereo-pcm-v1')assert.equal(job.employee,'Hank');
   if(check==='moho-single-cue-switch-export-v1')assert.equal(job.employee,'Jesse');
-  if(check==='blender-scout-receipt-timeline-v1')assert.equal(job.employee,'Gale');
+  if(['blender-scout-receipt-timeline-v1','blender-switch-frame-integrity-v1'].includes(check))assert.equal(job.employee,'Gale');
   if(check==='provider-all-model-usage-refresh-v1')assert.equal(job.employee,'Gus');
-  if(check==='ask-attachment-static-predecode-v1')assert.equal(job.employee,'Mike');
+  if(check==='voice-new-job-stale-playback-v1')assert.equal(job.employee,'Hank');
   assert.deepEqual({...scoped},{path:finding.path,snippet:finding.before});
   jobs.push(result.body.job_id);
   assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+i++,response(finding.before,finding.path)),null,'identical finding does not replay');
  }
  assert.equal(new Set(jobs).size,2);assert.equal(db.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE state='queued' AND id IN (?,?)").get(...jobs).n,2);
  assert(!calls.some(x=>x.method==='POST'&&!x.url.endsWith('/access_tokens')));db.close();
+});
+
+test('exact restricted-dependency findings are recognized without spending an impossible model assignment',async()=>{
+ const {VERIFIED_SOURCE_FINDINGS}=await import('../integrations/hud-cloud/verified-source-findings.mjs');
+ const {maintainRepositoryStandingProduct,reviewedProductRules,standingProductTrustedPrerequisite}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const rules=reviewedProductRules(VERIFIED_SOURCE_FINDINGS);
+ for(const check of ['ask-attachment-static-predecode-v1','video-qa-stream-source-digest-v1']){
+  const finding=VERIFIED_SOURCE_FINDINGS.find(r=>r.check===check),rule=rules.find(r=>r.check===check);
+  assert.equal(standingProductTrustedPrerequisite(rule),true);
+  const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
+  db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
+  const response=(f)=>{const u=upstream(s,calls,{source:f.before,sourcePath:f.path});return (url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):u(url,init);};
+  assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,response(finding)),null);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM hud_direct_source_requests").get().n,0,'known impossible dependency must not reserve a source request');
+  assert.equal((await githubPatchStatus(s.env)).standing_product_discovery.state,'trusted_source_prerequisite_required');
+  const next=VERIFIED_SOURCE_FINDINGS.find(r=>r.check==='voice-new-job-stale-playback-v1');
+  const admitted=await maintainRepositoryStandingProduct(s.env,NOW+1,response(next));
+  assert.equal(admitted?.status,202,'unrelated supported role can still work');
+  assert.equal(db.prepare('SELECT employee FROM hud_cloud_workforce_jobs WHERE id=?').get(admitted.body.job_id).employee,'Hank');
+  assert(!calls.some(x=>x.method==='POST'&&!x.url.endsWith('/access_tokens')));
+  db.close();
+ }
+ assert.equal(standingProductTrustedPrerequisite(rules.find(r=>r.check==='video-qa-all-audio-streams-v1')),false);
+ assert.equal(standingProductTrustedPrerequisite({check:'fixture',objective:'Dynamically import helper',expectedBefore:'const existing=import(path)'}),false);
 });
 
 test('orphaned writer reconciles only exact reviewed branch known superseded on protected live main, with immutable original evidence',async()=>{

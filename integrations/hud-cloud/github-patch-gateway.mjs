@@ -347,6 +347,20 @@ function namedIdleBriefContractInvalid(c,p){
  return !!old&&!p.source_excerpt.replace(c.before,()=>c.after).split('\n').includes(old);
 }
 const namedIdleBriefHint='Keep the existing brief initialization and latest-result line unchanged. Prepend a separate idle statement with brief.unshift only after all requested fresh-contact, enabled and zero-active/queued conditions hold.';
+// Actual failed narration reset declared no hide() helper and left the
+// old player's visibility implicit. Check the complete pinned replacement
+// before another independent review can consume a free provider receipt.
+function voicePlayerResetContractInvalid(c,p){
+ if(c?.path!=='dashboard/command-center/native-v8-9/studio-audio.mjs'||!p?.objective?.includes('pause any visible old player')||
+    typeof p.source_excerpt!=='string'||typeof c.before!=='string'||typeof c.after!=='string'||p.source_excerpt.split(c.before).length!==2)return false;
+ const projected=p.source_excerpt.replace(c.before,()=>c.after),send=projected.indexOf('win.fetch(');
+ if(send<0)return true;
+ const beforeSend=projected.slice(0,send);
+ return /(?:^|[^\w.])hide\s*\(/.test(beforeSend)||
+   !/player\.pause\s*\(/.test(beforeSend)||!/player\.removeAttribute\s*\(['"]src['"]\)/.test(beforeSend)||!/player\.load\s*\(/.test(beforeSend)||
+   !/player\.hidden\s*=\s*true/.test(beforeSend)||!/download\.hidden\s*=\s*true/.test(beforeSend)||!/download\.download\s*=\s*['"]['"]/.test(beforeSend);
+}
+const voicePlayerResetHint="The exact protected voice reset failed because hide() does not exist and the prior player must only be paused if visible. Before submitting, use if(!player.hidden){player.pause();player.removeAttribute('src');player.load();} then set player.hidden=true;download.hidden=true;download.href='#';download.download='';. Keep unique IDs and lost-response protection.";
 function repositorySourceChange(c,p){
  const target=repositorySourceTarget(p?.objective);
  return p?.repository_source_v1===true&&!!target&&!!c&&target.path===c.path&&p.path===c.path&&p.blob_sha===c.blob_sha&&
@@ -358,6 +372,7 @@ function repositorySourceChange(c,p){
  !sourceReceiptFieldInvalid(c)&&
  !privateFollowupContractInvalid(c)&&
  !namedIdleBriefContractInvalid(c,p)&&
+ !voicePlayerResetContractInvalid(c,p)&&
  // Do not permit a source proposal to introduce external calls, dynamic code,
  // access-control mutations or a credential/security bypass into the branch.
  !/(?:\beval\s*\(|\bnew\s+Function\s*\(|\bchild_process\b|\bprocess\.env\b|\b(?:curl|wget)\s+https?:|\b(?:disable|bypass)\s+(?:STOP|auth|security|review|quota)|-----BEGIN)/i.test(c.after)&&
@@ -1604,6 +1619,7 @@ export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch,{c
        else if(privateFollowupContractInvalid(prior.change))correctionFeedback=privateFollowupContractHint;
        else if(namedIdleBriefContractInvalid(prior.change,{source_excerpt:scope.snippet,objective:body.brief}))correctionFeedback=namedIdleBriefHint;
        else if(workforceFreshnessContractInvalid(prior.change,{source_excerpt:scope.snippet,objective:body.brief}))correctionFeedback=workforceFreshnessHint;
+       else if(voicePlayerResetContractInvalid(prior.change,{source_excerpt:scope.snippet,objective:body.brief}))correctionFeedback=voicePlayerResetHint;
        else if(repositorySourceRestrictedCallsChanged(prior.change))correctionFeedback='The exact prior proposal changed the restricted call signature. Keep existing calls unchanged; use .test() instead of a new regex .exec() for boolean predicates. Preserve original behavior and complete the stated objective without new restricted calls.';
        sourcePreflightFeedback=!!correctionFeedback;
       }
@@ -2081,6 +2097,16 @@ function standingRuleCosmetic(rule){
  const text=(rule?.find||'')+' '+(rule?.objective||'')+' '+(rule?.path||'');
  return /\.css$/i.test(rule?.path||'')||/\b(?:font-size|line-height|letter-spacing|cosmetic|restyle|min-height:\s*32px)\b/i.test(text);
 }
+// The unattended writer may not introduce a restricted call signature.
+// Exact historical findings remain visible, but a new objective that
+// explicitly requires a missing restricted dependency is trusted work,
+// not a model assignment doomed to fail at the existing safety gate.
+export function standingProductTrustedPrerequisite(rule){
+ if(!rule?.check||typeof rule.expectedBefore!=='string'||typeof rule.objective!=='string')return false;
+ const before=rule.expectedBefore,brief=rule.objective;
+ return /\bdynamically import\b/i.test(brief)&&!/\bimport\s*\(/.test(before)||
+        /\bwith\s+[A-Za-z_]\w*\.open\s*\(/.test(brief)&&!/\bopen\s*\(/.test(before);
+}
 function rankedStandingProductRules(){
  return [...STANDING_PRODUCT_RULES].sort((a,b)=>Number(standingRuleCosmetic(a))-Number(standingRuleCosmetic(b)));
 }
@@ -2175,7 +2201,7 @@ export async function maintainRepositoryStandingProduct(env,now=Date.now(),send=
   // Only requests the current approval can actually dispatch may reserve the
   // queue. Retain older receipts, but never let inactive series block work.
   if(await db.prepare("SELECT id FROM hud_direct_source_requests WHERE state='waiting' AND series_approved_at=? AND expires_at>? LIMIT 1").bind(series.approved_at,now).first()){observe('earlier_source_request');return null;}
-  let snapshot=null,unread=false,remaining=false,busy=false,fileBlocked=0,authorBlocked=0;const details=[],detailPaths=new Set();
+  let snapshot=null,unread=false,remaining=false,busy=false,trustedRequired=false,fileBlocked=0,authorBlocked=0;const details=[],detailPaths=new Set();
   // All successful reads here belong to this scan's one immutable tree.
   // Reuse only verified bytes for matching other rules on the same file.
   // Never cache a failure or carry a negative result across scans. Intake
@@ -2229,6 +2255,7 @@ export async function maintainRepositoryStandingProduct(env,now=Date.now(),send=
    if(!source){unread=true;continue;}
    const range=standingProductRange(rule,source.content);
    if(!range)continue;
+   if(standingProductTrustedPrerequisite(rule)){trustedRequired=true;continue;}
    if(await db.prepare('SELECT id FROM hud_direct_source_requests WHERE session_sha256=? LIMIT 1').bind(session).first())continue;
    const outcome=await queueDirectHudRepair(env,{confirm:'assign_public_hud_source_v1',text:standingProductRequest(rule,range.start,range.end)},session,now,send,snapshot);
    if(outcome.status!==202&&outcome.body?.error==='source_retry_budget_exhausted')continue;
@@ -2236,7 +2263,7 @@ export async function maintainRepositoryStandingProduct(env,now=Date.now(),send=
    return outcome;
   }
   const evidence=busy?await sourceAuthorFenceCounts(db,series,now,fileBlocked,authorBlocked,details).catch(()=>null):null;
-  observe(unread?'source_read_unavailable':busy?'source_author_fenced':remaining?'no_matching_source':'all_rules_attempted',evidence);
+  observe(trustedRequired?'trusted_source_prerequisite_required':unread?'source_read_unavailable':busy?'source_author_fenced':remaining?'no_matching_source':'all_rules_attempted',evidence);
   return null;
  }catch{observe('discovery_unavailable');return null;}
 }

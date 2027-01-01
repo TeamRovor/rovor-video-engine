@@ -54,7 +54,7 @@ test('every admitted text transport gets the same pinned compact author contract
   assert.equal(r.request.tools,undefined);assert.equal(r.request.tool_choice,undefined);
   assert.deepEqual(r.request.messages[1],{role:'user',content:job.prompt});
   const s=r.request.messages[0].content;system??=s;assert.equal(s,system);
-  assert.match(s,/Hank, ROVOR Digital source author/);assert.match(s,/exactly one valid JSON object/);assert.match(s,/No markdown fences/);assert.match(s,/boolean regex predicates use \.test\(\), not \.exec\(\)/);assert.match(s,/helper arity, argument units and variable meaning/);
+  assert.match(s,/Hank, ROVOR Digital source author/);assert.match(s,/exactly one valid JSON object/);assert.match(s,/No markdown fences/);assert.match(s,/boolean regex predicates use \.test\(\), not \.exec\(\)/);assert.match(s,/helper arity, argument units and variable meaning/);assert.match(s,/Trace every explicit input example through the whole proposed result/);assert.match(s,/Never add or change restricted/);
   assert(s.length<ordinary.request.messages[0].content.length);
   if(model.provider!=='groq')assert.equal(r.request.response_format,undefined);
  }
@@ -113,7 +113,7 @@ test('actual source reviewer envelopes receive the same independent verdict cont
   const expected=await employeeNativeRequest(j,route);
   assert.match(expected.request.messages[0].content,/independent ROVOR Digital source-change reviewer/);
   assert.match(expected.request.messages[0].content,/assess coordinated edits together/);
-  assert.match(expected.request.messages[0].content,/Only before is replaced; do not infer that untouched neighboring code was removed/);assert.match(expected.request.messages[0].content,/newly introduced identifier is declared or supported by source/);
+  assert.match(expected.request.messages[0].content,/Only before is replaced; do not infer that untouched neighboring code was removed/);assert.match(expected.request.messages[0].content,/newly introduced identifier is declared or supported by source/);assert.match(expected.request.messages[0].content,/one unmet case requires ESCALATE/);
   assert.match(expected.request.messages[0].content,/STOP, free-only, review and deployment gates/);
   assert.match(expected.request.messages[0].content,/Trace conditional and short-circuit guards/);
   assert.match(expected.request.messages[0].content,/concrete reachable counterexample/);

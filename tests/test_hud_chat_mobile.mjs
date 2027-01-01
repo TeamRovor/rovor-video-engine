@@ -2545,3 +2545,23 @@ test('new original narration never displays or plays a prior saved clip during a
  postResolve({ok:true,json:async()=>({job:{id:nextId,sha256:nextSha,state:'complete',voice:'Luna'}})});await tick();
  assert.equal(player.hidden,false);assert.equal(download.hidden,false);assert(player.src.includes(nextId));assert(download.href.includes(nextSha));assert(!player.src.includes(oldId));
 });
+
+test('all-provider capacity includes verified supplemental provider receipts without inventing allowances',t=>{
+ if(unresolvedProductFinding('all-provider-usage-includes-supplemental-v1'))return t.skip('exact known source defect awaiting assignment');
+ const now=Date.now(),standard=['gemini','groq','nvidia','mistral','cloudflare-ai','openrouter','cohere','sambanova','huggingface'],extra=['bazaarlink','kilo','requesty','clodfree','orcafree'];
+ const rows=[...standard,...extra].map(provider=>({provider,verified_policy_routes:0,held_routes:0,selectable_routes:null,cooldown_retry_at:null,owner_paused_at:null,state:'no_current_free_policy',output_count_30d:extra.includes(provider)?3:0,last_output_at:extra.includes(provider)?now-1000:null,...(extra.includes(provider)&&provider!=='bazaarlink'?{workforce_only:true}:{}),...(extra.includes(provider)?{tokens_input_30d:90,tokens_output_30d:60}:{})}));
+ const admission={source:'private_hosted_route_admission',mac_required:false,stop_open:true,observed_at:now,catalog_observed_at:null,providers:rows,chat_recorded_usage:{source:'private_hosted_chat_recorded_usage',observed_at:now,window_start:(Math.floor(now/86400000)-29)*86400000,rows:[{provider:'bazaarlink',replies:1,input_tokens:20,output_tokens:15,first_at:now-1000,last_at:now}]}};
+ assert.equal(quotaAtlas.hostedAdmissionEvidence(admission,now).rows.length,14);
+ const all=privateReadTools.groundedCapacity(null,null,{providers:null},now,quotaAtlas,admission);
+ assert.equal(all.unavailable,true,'historic actual receipts do not establish quotas');
+ for(const name of ['BazaarLink','Kilo Gateway','Requesty','CLōD','OrcaRouter']){
+  assert(all.text.includes(name+': 3 verified outputs, 90 input / 60 output tokens at $0.'),name);
+ }
+ assert.match(all.text,/BazaarLink: 1 replies, 20 input \/ 15 output tokens at \$0/);
+ assert.match(all.text,/Remaining allowance unknown:.*BazaarLink.*Kilo Gateway.*Requesty.*CLōD.*OrcaRouter/);
+ assert.doesNotMatch(all.text,/\b0 left\b|selectable now/);
+ const only=privateReadTools.groundedCapacity(null,null,{providers:['groq']},now,quotaAtlas,admission);
+ assert(!only.text.includes('BazaarLink'));assert.match(only.text,/Remaining allowance unknown: Groq/);
+ const stale=privateReadTools.groundedCapacity(null,null,{providers:null},now,quotaAtlas,{...admission,observed_at:now-120001,chat_recorded_usage:null});
+ assert(!stale.text.includes('BazaarLink'),'unverified supplemental evidence is not manufactured');
+});
