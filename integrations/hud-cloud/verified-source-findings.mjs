@@ -422,4 +422,17 @@ export const VERIFIED_SOURCE_FINDINGS=Object.freeze([
     "before": "  const addressed=/^(?:(?:hey|hi|hello)\\s+)?(walter|mike|jane|jesse|gale|gus|saul|hank)(?:\\s*[:,]\\s*|\\s+)(.+)$/.exec(q);\n  if(addressed){",
     "objective": "Quality assurance: When was the last employee source improvement deployed?, How long since employees last deployed an improvement?, and What was the longest gap between employee deployments? must return existing private continuity. Insert anchored read before if(addressed). Preserve the surrounding code and STOP."
   }
+,
+  {
+    "check": "audio-extensible-pcm16-wav-v1",
+    "path": "dashboard/command-center/native-v8-9/studio-audio.mjs",
+    "before": "   if(fmt||size<16||v.getUint16(start,true)!==1||v.getUint16(start+14,true)!==16)return null;",
+    "objective": "Quality assurance: valid WAVE_FORMAT_EXTENSIBLE PCM16 files are rejected. Accept tag 0xfffe only with fmt size >=40, cbSize 22..size-18, valid bits 16, exact subtype GUID 00000001-0000-0010-8000-00aa00389b71. Preserve standard PCM, channels, rates, bounds and reject other subtypes."
+  },
+  {
+    "check": "video-qa-subsecond-frame-v1",
+    "path": "tools/video_version_delta_qa.py",
+    "before": "    stride = width * height * 3\n    if not raw or len(raw) % stride:",
+    "objective": "Video quality: real 0.2s clips yield no 1fps frames. Only when raw is empty, decode exactly the first frame of 0:v:0 with the same scale, pixel format and no audio, subtitle or data streams, limit=stride. Preserve normal sampling and invalid frame rejection."
+  }
 ]);

@@ -227,6 +227,25 @@ class DeltaQaTests(unittest.TestCase):
             self.assertEqual(changed['fraction_near_identical'],0.0)
 
     @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'FFmpeg required')
+    def test_subsecond_clips_compare_first_frame_without_changing_normal_samples(self):
+        before='    stride = width * height * 3\n    if not raw or len(raw) % stride:'
+        source=p.read_text()
+        candidate='    stride = width * height * 3\n    if not raw:\n        raw = _execute(["ffmpeg", "-nostdin", "-v", "error", "-i", str(path),\n            "-map", "0:v:0", "-vf", f"scale={width}:{height}:flags=area", "-frames:v", "1",\n            "-an", "-sn", "-dn", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"], limit=stride)\n    if not raw or len(raw) % stride:'
+        with tempfile.TemporaryDirectory() as folder:
+            clips=[]
+            for color,duration in (('red',.2),('green',.2),('red',2.0)):
+                path=Path(folder)/f'{color}-{duration}.mkv'
+                subprocess.run(['ffmpeg','-nostdin','-v','error','-f','lavfi','-i',f'color={color}:s=64x64:r=25:d={duration}','-c:v','ffv1','-threads','1',str(path)],check=True,timeout=30)
+                clips.append(path)
+            if before in source:
+                with self.assertRaisesRegex(ValueError,'invalid raw decoded frames'):video.decode_frames(clips[0])
+                tested={};exec(compile(source.replace(before,candidate),str(p),'exec'),tested)
+            else: tested=vars(video)
+            self.assertEqual(len(tested['decode_frames'](clips[0])),1)
+            self.assertEqual(tested['run'](clips[0],clips[1],audio=False)['frame_delta']['fraction_near_identical'],0.0)
+            self.assertEqual(tested['decode_frames'](clips[2]),video.decode_frames(clips[2]))
+
+    @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'FFmpeg required')
     def test_secondary_audio_stream_changes_are_not_reported_identical(self):
         if '"-select_streams","a:0"' in p.read_text():self.skipTest('exact current source finding awaiting assignment')
         with tempfile.TemporaryDirectory() as folder:
