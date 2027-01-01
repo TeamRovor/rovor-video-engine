@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {boostReplenishmentWhenIdle} from '../integrations/hud-cloud/replenishment-boost.mjs';
+import {boostReplenishmentWhenIdle,nativeAfterProjects} from '../integrations/hud-cloud/replenishment-boost.mjs';
 
 function mockDb(rows) {
   return {
@@ -68,4 +68,32 @@ test('replenishment boost runs discovery without pretending a job was queued', a
   assert.equal(r.boosted, true);
   assert.equal(r.discovery.state, 'not_configured');
   assert.notEqual(r.discovery.assignment_queued, true);
+});
+
+test('post-receipt discovery skips every occupied or uncertain queue', async () => {
+  for (const state of ['queued','running','uncertain']) {
+    const queries=[];
+    const env={DB:{prepare(sql){queries.push(sql);return {async first(){return {state};}};}}};
+    assert.deepEqual(await nativeAfterProjects(env,now),{state:'queue_busy'});
+    assert.equal(queries.length,1);
+    assert.match(queries[0],/state IN \('queued','running','uncertain'\)/);
+  }
+});
+
+test('post-receipt empty project queue uses existing bounded native discovery fallback', async () => {
+  const queries=[];
+  const original=mockDb({control:{enabled:1},series:standing,contact:{id:1}});
+  const env={ROVOR_NATIVE_DISCOVERY_ENABLED:'false',DB:{
+    prepare(sql){
+      queries.push(sql);
+      if(sql.includes('hud_cloud_workforce_jobs'))return {async first(){return null;}};
+      if(sql.includes('hud_project_objective_clock'))return {async first(){return {result_state:'already_attempted'};}};
+      return original.prepare(sql);
+    }
+  }};
+  const result=await nativeAfterProjects(env,now);
+  assert.deepEqual(result,{state:'not_configured',discovery_key:null,replenishment_boosted:true});
+  assert.equal(result.assignment_queued,undefined);
+  assert.ok(queries.some(sql=>sql.includes('hud_cloud_workforce_control')));
+  assert.ok(queries.some(sql=>sql.includes('hud_hosted_worker_contact')));
 });
