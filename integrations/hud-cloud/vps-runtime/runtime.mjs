@@ -61,7 +61,9 @@ export function createVpsHudRuntime({application,environment,filename,edgeSecret
   async fetchInternal(request){const u=new URL(request.url);if(u.origin!==canonical||u.pathname.startsWith(EMPLOYEE_GATEWAY))return deny();return dispatch(request);},
   // Invoked by the single VPS service only AFTER the edge scheduler was
   // disabled during the planned cutover; not an independently active timer.
-  async scheduled(event){if(closed)throw Error('hud_runtime_closed');if(bridge)await bridge.refresh();return application.scheduled(event,env);},
+  // Optional artwork readiness can involve a remote request. The scheduled
+  // artwork lane refreshes it under its own lease; never gate core cron on it.
+  async scheduled(event){if(closed)throw Error('hud_runtime_closed');return application.scheduled(event,env);},
   async close(){closed=true;await Promise.allSettled([...pending]);DB.close();}
  });
 }
