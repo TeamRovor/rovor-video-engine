@@ -4670,3 +4670,82 @@ test('prebranch writer reconciles only superseded protected source with exact ze
   db.close();
  }
 });
+
+test('a verified lost branch acknowledgment permits only the first unattempted PR POST, then read-only receipt recovery',async()=>{
+ const {maintainRepositoryStandingProduct,resumeFirstRepositoryDraft,recoverOpenedRepositoryDraft}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const {VERIFIED_SOURCE_FINDINGS}=await import('../integrations/hud-cloud/verified-source-findings.mjs');
+ const f=VERIFIED_SOURCE_FINDINGS.find(r=>r.check==='explicit-latest-artwork-download-read-v1'),path=f.path,src=f.before+'\n',after=f.before.replace('open|view|find','download|open|view|find')+'\n';
+ for(const scenario of ['success','descendant','descendant_changed','lost_pr_response','branch_recorded','pr_exists','second_pr_exists','wrong_branch','wrong_diff','wrong_bytes','main_moved','no_ci','young','stop']){
+  const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';s.env.ROVOR_HUD_RELEASE_SHA=base;
+  const descendant=scenario.startsWith('descendant');if(descendant)s.env.ROVOR_HUD_RELEASE_SHA=ahead;
+  db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
+  const u=upstream(s,calls,{source:src,expectedSource:after,sourcePath:path});
+  const send=async(url,init)=>{
+   if(url==='https://api.github.com/repos/TeamRovor/rovor-video-engine')return Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'});
+   const response=await u(url,init);
+   if(url.endsWith('/git/refs')&&init.method==='POST')throw Error('branch POST acknowledgement lost');
+   return response;
+  };
+  const q=await maintainRepositoryStandingProduct(s.env,NOW,send);assert.equal(q?.status,202,scenario);
+  const id=q.body.job_id,output=JSON.stringify({version:1,base_commit:base,title:'Retrieve saved artwork',summary:'Use the exact saved-artwork read.',change:{path,blob_sha:blob,before:f.before,after:after.trimEnd()}}),hash=digest(output);
+  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,finished_at=?,actual_model='model' WHERE id=?").run(output,hash,NOW+2,id);
+  db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'groq','groq/model','model',4,5,?,?,0)").run(id,hash,NOW+2,'repo-author');
+  const review=await prepareWalterReview(s.env,id,output,hash,NOW+3);assert.ok(review,scenario);await review.run();
+  const verdict='ACCEPT\nThe exact artwork retrieval remains scoped.',whash=digest(verdict);
+  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,error_code='walter_accepted',finished_at=?,actual_model='model' WHERE id=?").run(verdict,whash,NOW+4,'wr-'+id);
+  db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'gemini','gemini/model','model',4,5,?,?,0)").run('wr-'+id,whash,NOW+4,'repo-walter');
+  assert.equal((await queueGithubPatch(s.env,{job_id:id,output_sha256:hash},NOW+5)).status,202,scenario);
+  assert.equal((await githubPatchTick(s.env,NOW+6,send)).state,'uncertain',scenario);
+  assert(!calls.some(c=>c.method==='POST'&&c.url.endsWith('/pulls')));
+  const before=db.prepare('SELECT * FROM hud_github_patch_jobs WHERE job_id=?').get(id);assert.equal(before.commit_sha,commit);assert.equal(before.pr_number,null);
+  if(scenario==='branch_recorded')db.prepare("INSERT INTO hud_github_patch_events VALUES(?,'branch',?,?)").run(id,before.branch,before.finished_at);
+  const oldEvents=db.prepare('SELECT * FROM hud_github_patch_events WHERE job_id=? ORDER BY step').all(id);
+  let prs=0,main=0,posts=0,exists=false;
+  const pr={number:99,user:{login:'rovor-cloud-workforce[bot]'},state:'open',draft:true,merged:false,changed_files:1,commits:1,head:{sha:commit,ref:before.branch,repo:{full_name:'TeamRovor/rovor-video-engine'}},base:{ref:'main',repo:{full_name:'TeamRovor/rovor-video-engine'}}};
+  const proof=async(url,init)=>{
+   if(url.endsWith('/access_tokens'))return send(url,init);
+   const route=url.split('/rovor-video-engine')[1],doc=v=>Response.json(v);
+   if(init.method==='POST'){assert.equal(route,'/pulls');posts++;assert.equal(JSON.parse(init.body).head,before.branch);assert.equal(JSON.parse(init.body).draft,true);exists=true;if(scenario==='lost_pr_response')throw Error('draft response lost');return Response.json(pr,{status:201});}
+   assert.equal(init.method,'GET');
+   if(route==='')return doc({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'});
+   if(route.startsWith('/pulls?state=all&head=')){prs++;if(scenario==='stop'&&prs===2)await control(s.env.DB,false,null,NOW+10);return doc(exists||scenario==='pr_exists'||scenario==='second_pr_exists'&&prs===2?[pr]:[]);}
+   if(route.startsWith('/pulls?state=open&head='))return doc(exists?[pr]:[]);
+   if(route==='/pulls/99')return doc(pr);
+   if(route==='/pulls/99/files?per_page=2')return doc([{filename:path,status:'modified',sha:'7'.repeat(40)}]);
+   if(route==='/git/ref/heads/'+before.branch)return doc({ref:'refs/heads/'+before.branch,object:{sha:scenario==='wrong_branch'?ahead:commit}});
+   if(route==='/git/ref/heads/main'){main++;return doc({object:{sha:scenario==='main_moved'&&main===2?ahead:descendant?ahead:base}});}
+   if(route==='/git/commits/'+base)return doc({sha:base,tree:{sha:tree}});
+   if(route==='/git/commits/'+commit)return doc({sha:commit,tree:{sha:newTree},parents:[{sha:base}]});
+   if(route==='/git/commits/'+ahead)return doc({sha:ahead,tree:{sha:aheadTree}});
+   if(route==='/git/trees/'+aheadTree+'?recursive=1')return doc({sha:aheadTree,truncated:false,tree:[{path,mode:'100644',type:'blob',sha:scenario==='descendant_changed'?changedBlob:blob}]});
+   if(route==='/compare/'+base+'...'+ahead+'?per_page=1')return doc({status:'ahead',base_commit:{sha:base},merge_base_commit:{sha:base}});
+   if(route==='/git/trees/'+tree+'?recursive=1')return doc({sha:tree,truncated:false,tree:[{path,mode:'100644',type:'blob',sha:blob}]});
+   if(route==='/git/trees/'+newTree+'?recursive=1')return doc({sha:newTree,truncated:false,tree:[{path,mode:'100644',type:'blob',sha:'7'.repeat(40)}]});
+   if(route.startsWith('/git/blobs/')){const sha=route.split('/').at(-1),source=sha===blob?src:scenario==='wrong_bytes'?'wrong':after;return doc({sha,encoding:'base64',size:Buffer.byteLength(source),content:Buffer.from(source).toString('base64')});}
+   if(route==='/compare/'+base+'...'+commit+'?per_page=1')return doc({status:'ahead',base_commit:{sha:base},merge_base_commit:{sha:base},total_commits:1,files:[{filename:path,status:'modified',sha:'7'.repeat(40)},...(scenario==='wrong_diff'?[{filename:'other.md'}]:[])]});
+   if(route==='/actions/runs?event=push&head_sha='+s.env.ROVOR_HUD_RELEASE_SHA+'&per_page=25')return doc({total_count:1,workflow_runs:[{id:1001,workflow_id:398705089,head_sha:s.env.ROVOR_HUD_RELEASE_SHA,head_branch:'main',event:'push',status:'completed',conclusion:scenario==='no_ci'?'failure':'success'}]});
+   throw Error('unexpected '+route);
+  };
+  const at=scenario==='young'?NOW+10:Math.max(Date.now(),before.finished_at)+300001;
+  const expected=['success','descendant','lost_pr_response'].includes(scenario);
+  if(scenario==='lost_pr_response')await assert.rejects(()=>resumeFirstRepositoryDraft(s.env,at,proof),/draft response lost/);
+  else assert.equal(await resumeFirstRepositoryDraft(s.env,at,proof),expected,scenario);
+  assert.equal(posts,expected?1:0,scenario);
+  assert.deepEqual(db.prepare('SELECT * FROM hud_github_patch_events WHERE job_id=? ORDER BY step').all(id),oldEvents,scenario);
+  assert.deepEqual(db.prepare('SELECT * FROM hud_github_patch_jobs WHERE job_id=?').get(id),before,scenario);
+  const claim=db.prepare('SELECT * FROM hud_github_first_draft_continuations WHERE job_id=?').get(id);
+  if(expected){
+   assert.equal(claim.original_finished_at,before.finished_at);assert.equal(claim.commit_sha,commit);assert.equal(claim.tree_sha,newTree);
+   assert.deepEqual((await githubPatchStatus(s.env)).first_draft_continuation,{claimed_at:claim.claimed_at,state:'uncertain',pr_number:null});
+   assert.equal(await resumeFirstRepositoryDraft(s.env,at+1,proof),false);assert.equal(posts,1);
+   assert.equal(await recoverOpenedRepositoryDraft(s.env,at+2,proof),true);
+   const final=db.prepare('SELECT * FROM hud_github_patch_jobs WHERE job_id=?').get(id);
+   assert.equal(final.state,'opened');assert.equal(final.pr_number,99);assert.equal(final.finished_at,before.finished_at);
+   assert.deepEqual((await githubPatchStatus(s.env)).first_draft_continuation,{claimed_at:claim.claimed_at,state:'opened',pr_number:99});
+   assert.deepEqual(db.prepare('SELECT step FROM hud_github_patch_events WHERE job_id=? ORDER BY step').all(id).map(x=>x.step),['commit','draft_pr','tree']);assert.equal(posts,1);
+  }else assert.equal(claim,undefined,scenario);
+  assert.equal(db.prepare('SELECT output FROM hud_cloud_workforce_jobs WHERE id=?').get(id).output,output);
+  db.close();
+ }
+});
