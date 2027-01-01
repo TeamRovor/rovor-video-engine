@@ -25,6 +25,13 @@ export function trustedKeyboardMessage(event,win){
  const d=event.data;
  return d&&d.type===MESSAGE&&typeof d.keyboard==='boolean'?d.keyboard:null;
 }
+// The embedding parent may verify a freshly loaded workspace without
+// asking for any private data. A probe is only a correlated ready signal.
+export function trustedReadyProbe(event,win){
+ if(event.origin!==PARENT||event.source!==win.parent||win.parent===win)return null;
+ const d=event.data;
+ return d&&d.type===MESSAGE&&Number.isSafeInteger(d.ready_probe)&&d.ready_probe>0?d.ready_probe:null;
+}
 export function installChatViewport(host,panel,win=host.ownerDocument.defaultView){
  const doc=host.ownerDocument,root=host.querySelector('.rw');
  const input=panel?.querySelector('form textarea'),log=panel?.querySelector('#rvc-log'),footer=panel?.querySelector('footer');
@@ -118,7 +125,11 @@ export function installChatViewport(host,panel,win=host.ownerDocument.defaultVie
   settleReading(focused,keyboard,true);
  }
  const schedule=()=>{if(frame===null)frame=win.requestAnimationFrame(render);};
- const receive=event=>{const value=trustedKeyboardMessage(event,win);if(value===null)return;parentKeyboard=value;schedule();};
+ const receive=event=>{
+  const probe=trustedReadyProbe(event,win);
+  if(probe!==null){win.parent.postMessage({type:MESSAGE,request:true,ready_probe:probe},PARENT);return;}
+  const value=trustedKeyboardMessage(event,win);if(value===null)return;parentKeyboard=value;schedule();
+ };
  const resume=()=>{
   if(doc.hidden)return;
   if(frame!==null){win.cancelAnimationFrame(frame);frame=null;}

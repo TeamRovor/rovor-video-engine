@@ -283,5 +283,11 @@ export const VERIFIED_SOURCE_FINDINGS=Object.freeze([
     "path": "dashboard/command-center/native-v8-9/studio-audio.mjs",
     "before": "  const m=audioMeta,range=wavRange(m,Number(audioStart.value),Number(audioEnd.value));",
     "objective": "Improve private audio trim input accuracy. In drawAudioWaveform, require both start and end text to be nonblank before converting to Number and calculating existing wavRange. Null range must disable Preview and Prepare WAV; keep valid exact sample bounds, prior export cleanup and entirely local operation."
+  },
+  {
+    "check": "active-source-work-readable-categories-v1",
+    "path": "dashboard/command-center/native-v8-9/workforce-job-detail.mjs",
+    "before": "  const heading=t.split(':',1)[0].trim();\n  return /^(?:Fix|Improve|Keep|Prevent|Restore|Make|Open|Show) [A-Za-z ,]{5,103}$/.test(heading.replace(/\\b[23]D\\b/g,'DD').replace(/([A-Za-z])-(?=[A-Za-z])/g,'$1 '))&&!/[A-Za-z]{24,}|\\b(?:traceback|stack trace)\\b/i.test(heading)?heading:'Engineering maintenance';",
+    "objective": "Branding: after extracting heading, map exact categories Moho 2D animation\u2192Improve Moho animation timing; Blender animation quality\u2192Improve Blender animation quality; Video quality\u2192Improve video quality; Provider utilization\u2192Improve provider usage; Quality assurance\u2192Improve production quality. Preserve all other title guards."
   }
 ]);

@@ -4686,6 +4686,9 @@ export function scopedWorktreeAuthor(scopes,objective){
  const site=scopes?.length===1&&scopes[0].path===WEBSITE_ROOT_PATH?websiteTargetById(scopes[0].target_id):null;
  if(site)return site.selector?'Jane':'Saul';
  const brief=typeof objective==='string'?objective:'';
+ // A branding repair of the job-title presentation describes multiple departments.
+ // Keep those mentioned categories from overriding the exact presentation objective.
+ if(scopes?.length===1&&scopes[0].path==='dashboard/command-center/native-v8-9/workforce-job-detail.mjs'&&/^Fix repository file dashboard\/command-center\/native-v8-9\/workforce-job-detail\.mjs:\d+(?:-\d+)?: Branding:/.test(brief))return 'Saul';
  if(/\b(?:moho|2d animation)\b/i.test(brief))return 'Jesse';
  if(/\b(?:blender|3d animation)\b/i.test(brief))return 'Gale';
  if(/\b(?:video|media|animation|visual design|typography)\b/i.test(brief))return 'Jane';

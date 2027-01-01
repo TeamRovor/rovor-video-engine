@@ -1565,7 +1565,7 @@ test('GitHub execution follow-ups route prior HUD instructions or ask for a targ
 });
 
 
-import {viewportGeometry,nextComposerHeight,trustedKeyboardMessage} from '../dashboard/command-center/native-v8-9/chat-viewport.mjs';
+import {viewportGeometry,nextComposerHeight,trustedKeyboardMessage,trustedReadyProbe} from '../dashboard/command-center/native-v8-9/chat-viewport.mjs';
 test('mobile application layout reads actual offset/height without mistaking zoom for keyboard',()=>{
  assert.deepEqual(viewportGeometry({innerHeight:844,visualViewport:{height:405,offsetTop:23,scale:1}}),{height:405,top:23,layoutHeight:844});
  assert.equal(viewportGeometry({innerHeight:844,visualViewport:{height:405,offsetTop:23,scale:1.3}}),null);
@@ -1582,6 +1582,15 @@ test('only the exact embedding parent can send keyboard visibility, never chat o
  assert.equal(trustedKeyboardMessage({origin:'https://www.rovordigital.com',source:parent,data:{...data,keyboard:1}},win),null);
 });
 
+
+test('fresh iframe readiness probes accept only the exact embedding parent and correlation number',()=>{
+ const parent={},win={parent},data={type:'rovor:employee-viewport:v1',ready_probe:7};
+ assert.equal(trustedReadyProbe({origin:'https://www.rovordigital.com',source:parent,data},win),7);
+ for(const value of [null,'7',0,-1,1.5,Infinity])assert.equal(trustedReadyProbe({origin:'https://www.rovordigital.com',source:parent,data:{...data,ready_probe:value}},win),null);
+ assert.equal(trustedReadyProbe({origin:'https://other.example',source:parent,data},win),null);
+ assert.equal(trustedReadyProbe({origin:'https://www.rovordigital.com',source:{},data},win),null);
+ assert.equal(trustedKeyboardMessage({origin:'https://www.rovordigital.com',source:parent,data},win),null,'readiness cannot alter keyboard state');
+});
 
 test('embedded entrance sizes its real iframe parent to VisualViewport and messages the precise origin only',()=>{
  const src=readFileSync(new URL('../tools/employee_entrance_viewport.js',import.meta.url),'utf8'),props=new Map(),events={},vvEvents={},frameEvents={},messages=[];
@@ -2580,4 +2589,18 @@ test('blank audio trim bounds never silently export from zero',async t=>{
  start.value='';start.events.input();assert.equal(prepare.disabled,true);assert.equal(preview.disabled,true);assert.equal(download.hidden,true);prepare.click();assert.equal(saved.length,1,'blank entry must save nothing');
  start.value='0.25';end.value='0.8';end.events.input();assert.equal(prepare.disabled,false);prepare.click();assert.equal(parsePcmWav(new Uint8Array(await saved[1].arrayBuffer())).frames,4400);
  end.value='';end.events.input();assert.equal(prepare.disabled,true);assert.equal(preview.disabled,true);
+});
+
+test('actual creative and provider source jobs show human-readable work instead of generic maintenance',async t=>{
+ if(unresolvedProductFinding('active-source-work-readable-categories-v1'))return t.skip('exact known source defect awaiting assignment');
+ const {ownerJobTitle}=await import('../dashboard/command-center/native-v8-9/workforce-job-detail.mjs');
+ for(const [title,label] of [
+  ['Moho 2D animation: validated Rhubarb cues may round up by 20ms','Improve Moho animation timing'],
+  ['Blender animation quality: before drawing, parse DAT rows','Improve Blender animation quality'],
+  ['Video quality: probe all audio streams (-select_streams a)','Improve video quality'],
+  ['Provider utilization: all-provider capacity answers include supplemental verified identities','Improve provider usage'],
+  ['Quality assurance: before submitting a new narration, pause any visible old player','Improve production quality']
+ ])assert.equal(ownerJobTitle({id:'gc-patch-src-example',kind:'code_review',title}),label);
+ for(const title of ['constructor: access internal','Fix /tmp/private.js','Fix stack trace'])assert.equal(ownerJobTitle({kind:'code_review',title}),'Engineering maintenance');
+ assert.equal(ownerJobTitle({kind:'code_review',title:'Improve quality of saved clips'}),'Improve quality of saved clips');
 });
