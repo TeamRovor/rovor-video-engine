@@ -344,35 +344,39 @@ export async function preferPatchRoute(db,routes,now){
  if(routes.length<2||!Number.isSafeInteger(now))return routes;
  const score=r=>WORK_AFFINITY[r.route]?.code??0;
  try{
-  const rows=(await db.prepare(`SELECT c.route,c.connection_id,j.state,j.error_code,j.finished_at,o.reason AS source_outcome
+  const rows=(await db.prepare(`SELECT c.route,c.connection_id,j.state,j.error_code,j.finished_at,COALESCE(o.reason,f.error_code) AS source_outcome
    FROM hud_hosted_workforce_claims c JOIN hud_cloud_workforce_jobs j ON j.id=c.job_id
    LEFT JOIN hud_direct_source_attempt_outcomes o ON o.job_id=j.id AND o.output_sha256=j.output_sha256 AND o.observed_at<=?
+   LEFT JOIN hud_github_patch_jobs p ON p.job_id=j.id AND p.output_sha256=j.output_sha256
+   LEFT JOIN hud_github_native_releases f ON f.job_id=j.id AND f.head_sha=p.commit_sha AND f.pr_number=p.pr_number
+    AND f.state='failed' AND f.error_code='source_pr_protected_ci_failed' AND f.finished_at<=?
    WHERE j.employee IN ('Mike','Jane','Saul','Gus','Hank','Gale','Jesse') AND j.id LIKE 'gc-patch-src-%'
     AND c.authorized_at>0 AND c.authorized_at<=j.finished_at AND j.finished_at BETWEEN ? AND ?
     AND (j.state='needs_review' OR (j.state='failed' AND (j.error_code='invalid_receipt' OR j.error_code='walter_closed_unknown_result' AND EXISTS(SELECT 1 FROM hud_hosted_uncertain_closures q WHERE q.job_id=j.id AND q.original_state='uncertain' AND q.original_error_code='chat_upstream_unavailable' AND q.original_finished_at=j.finished_at AND q.original_authorized_at=c.authorized_at AND q.closed_at<=?))
      AND j.output IS NULL AND j.output_sha256 IS NULL
      AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u WHERE u.job_id=j.id)))
-   ORDER BY j.finished_at DESC,j.id DESC LIMIT 48`).bind(now,now-3600000,now,now).all()).results;
+   ORDER BY j.finished_at DESC,j.id DESC LIMIT 48`).bind(now,now,now-3600000,now,now).all()).results;
   // A closed unknown timeout is not a charged or failed inference receipt.
   // Prefer a different admitted account/model for a distinct new change,
   // for 15 minutes only, and never remove the last usable free route.
   const fresh=routes.filter(r=>{const last=rows.find(x=>x.route===r.route&&x.connection_id===r.connection_id);return !(last?.error_code==='walter_closed_unknown_result'&&last.finished_at>=now-900000);});
   if(fresh.length&&fresh.length<routes.length)routes=fresh;
-  routes=preferSourceEditLearnedRoutes(routes,await readSourceEditLearning(db,now));
+  const learning=await readSourceEditLearning(db,now);
+  routes=preferSourceEditLearnedRoutes(routes,learning);
   if(routes.length<2)return routes;
   const best=Math.max(...routes.map(score)),peers=routes.filter(r=>score(r)===best);
   if(!best||peers.length<2)return routes;
-  const clean=peers.filter(r=>{const last=rows.find(x=>x.route===r.route&&x.connection_id===r.connection_id);return last?.source_outcome!=='source_proposal_invalid'&&(last?.state!=='failed'||last.error_code!=='invalid_receipt');});
+  const clean=peers.filter(r=>{const last=rows.find(x=>x.route===r.route&&x.connection_id===r.connection_id);return !['source_proposal_invalid','source_review_preflight_failed','source_pr_protected_ci_failed'].includes(last?.source_outcome)&&(last?.state!=='failed'||last.error_code!=='invalid_receipt');});
   const preferred=clean.length&&clean.length<peers.length?clean:peers;
   // For specialized source changes, prioritize actual zero-cost completed
   // source proposals, especially those whose exact changes reached main.
   // Catalog affinity and historical dispatch load alone can otherwise favor
   // a model that has never successfully produced a source change.
   const evidence=(await db.prepare(`SELECT c.route,c.connection_id,
-    COUNT(CASE WHEN bad.job_id IS NULL THEN 1 END) AS valid_results,
-    COUNT(CASE WHEN bad.job_id IS NULL THEN a.job_id END) AS applied_results,
-    COUNT(bad.job_id) AS invalid_results,
-    AVG(CASE WHEN bad.job_id IS NULL THEN j.finished_at-c.authorized_at END) AS avg_ms
+    COUNT(CASE WHEN bad.job_id IS NULL AND failed.job_id IS NULL THEN 1 END) AS valid_results,
+    COUNT(CASE WHEN bad.job_id IS NULL AND failed.job_id IS NULL THEN a.job_id END) AS applied_results,
+    COUNT(CASE WHEN bad.job_id IS NOT NULL OR failed.job_id IS NOT NULL THEN 1 END) AS invalid_results,
+    AVG(CASE WHEN bad.job_id IS NULL AND failed.job_id IS NULL THEN j.finished_at-c.authorized_at END) AS avg_ms
     FROM hud_hosted_workforce_claims c JOIN hud_cloud_workforce_jobs j ON j.id=c.job_id
     JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.provider=c.provider AND u.requested_model=c.route
      AND u.actual_model=c.actual_model AND u.actual_model=j.actual_model
@@ -380,10 +384,13 @@ export async function preferPatchRoute(db,routes,now){
      AND u.tokens_input>0 AND u.tokens_output>0
     LEFT JOIN hud_github_patch_applied_sources a ON a.job_id=j.id AND a.output_sha256=j.output_sha256 AND a.observed_at<=?
     LEFT JOIN hud_direct_source_attempt_outcomes bad ON bad.job_id=j.id AND bad.output_sha256=j.output_sha256
-      AND bad.reason='source_proposal_invalid' AND bad.observed_at<=?
+      AND bad.reason IN ('source_proposal_invalid','source_review_preflight_failed') AND bad.observed_at<=?
+    LEFT JOIN hud_github_patch_jobs p ON p.job_id=j.id AND p.output_sha256=j.output_sha256
+    LEFT JOIN hud_github_native_releases failed ON failed.job_id=j.id AND failed.head_sha=p.commit_sha AND failed.pr_number=p.pr_number
+      AND failed.state='failed' AND failed.error_code='source_pr_protected_ci_failed' AND failed.finished_at<=?
     WHERE j.id LIKE 'gc-patch-src-%' AND j.state='needs_review' AND c.authorized_at>0
       AND j.finished_at>=c.authorized_at AND j.finished_at BETWEEN ? AND ?
-    GROUP BY c.route,c.connection_id`).bind(now,now,now-DAY,now).all()).results;
+    GROUP BY c.route,c.connection_id`).bind(now,now,now,now-DAY,now).all()).results;
   const proven=preferred.map(r=>({r,e:evidence.find(x=>x.route===r.route&&x.connection_id===r.connection_id)})).filter(x=>x.e?.valid_results>0&&Number.isFinite(x.e.avg_ms)&&x.e.avg_ms>=0);
   if(proven.length){
    const applied=proven.filter(x=>x.e.applied_results>0);
@@ -400,10 +407,10 @@ export async function preferPatchRoute(db,routes,now){
    // balancer to rotate them. Do not impose an inference or daily budget.
    const fastest=Math.min(...pool.map(x=>x.e.avg_ms));
    const speedy=pool.filter(x=>x.e.avg_ms<=Math.max(fastest*3,fastest+5000)).map(x=>x.r);
-   return preferSourceEditLearnedRoutes(speedy,await readSourceEditLearning(db,now));
+   return preferSourceEditLearnedRoutes(speedy,learning);
   }
   const fallback=clean.length&&clean.length<peers.length?clean:routes;
-  return preferSourceEditLearnedRoutes(fallback,await readSourceEditLearning(db,now));
+  return preferSourceEditLearnedRoutes(fallback,learning);
  }catch{return routes;}
 }
 // A selectable route can still reject receipt metering. Do not repeatedly

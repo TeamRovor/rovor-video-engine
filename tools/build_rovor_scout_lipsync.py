@@ -23,7 +23,14 @@ def draw(frame,shape):
   st.material_index=list(materials).index(name);st.cyclic=True;st.fill_opacity=1
   for pt,(x,y) in zip(st.points,points):pt.position=(x,y,0);pt.radius=.01;pt.opacity=1
  d.tag_positions_changed()
-lines=(out/'moho-switch.dat').read_text().splitlines(); assert lines[0]=='MohoSwitch1'; pairs={int(k):s for k,s in (line.split() for line in lines[1:] if line.strip())}; assert pairs and set(pairs.values())<=set(controls)
+lines=(out/'moho-switch.dat').read_text().splitlines()
+if not lines or lines[0]!='MohoSwitch1':raise ValueError('invalid Moho switch header')
+frames=[(int(k),shape) for k,shape in (line.split() for line in lines[1:] if line.strip())]
+switch_receipt=json.loads((out/'receipt.json').read_text())
+switch_fps=switch_receipt.get('fps');switch_duration=switch_receipt.get('duration_seconds');switch_count=switch_receipt.get('switch_frames')
+if type(switch_fps) is not int or switch_fps not in (12,24,25,30,60) or not isinstance(switch_duration,(int,float)) or isinstance(switch_duration,bool) or not 0<switch_duration<=120:raise ValueError('invalid switch timing receipt')
+if type(switch_count) is not int or not frames or len(frames)!=switch_count or frames[0][0]!=1 or frames[-1][1]!='X' or any(shape not in controls or not 1<=frame<=math.ceil(switch_duration*switch_fps)+1 for frame,shape in frames) or any(b[0]<=a[0] for a,b in zip(frames,frames[1:])):raise ValueError('invalid Moho switch frames')
+pairs=dict(frames)
 for frame,shape in sorted(pairs.items()):draw(frame,shape)
 data=json.loads((out/'mouth-cues.json').read_text());receipt=json.loads((out/'receipt.json').read_text())
 fps=receipt.get('fps');duration=receipt.get('duration_seconds');cue_duration=data['metadata']['duration']

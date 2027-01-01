@@ -2334,6 +2334,31 @@ test('source routing weighs repeated exact rejected receipts before speed when a
  assert.deepEqual(await preferPatchRoute(f.DB,[fast,slow],NOW+86400000),[fast,slow],'expired evidence cannot lock out a route');
 });
 
+test('source routing stops rewarding fast preflight and protected-CI rejected proposals as productive',async()=>{
+ const f=setup(),d=f.sqlite,fast={route:'groq/openai/gpt-oss-120b',connection_id:'fast'},slow={route:'gemini/gemini-helium',connection_id:'slow'},rid='e'.repeat(64),at=NOW-7200000;
+ d.prepare("INSERT INTO hud_direct_source_requests VALUES(?,?,?,'repository_source_v1',?,?,?,'waiting',NULL,NULL)").run(rid,'e'.repeat(64),'Public source',NOW-8640000,NOW-8000000,NOW+86400000);
+ function add(letter,r,ms,outcome){
+  const id='gc-patch-src-'+letter.repeat(40),auth=at-ms,hash=letter.repeat(64),[provider,...m]=r.route.split('/'),model=m.join('/');
+  d.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,actual_model,output,output_sha256,human_review) VALUES(?,?,'Jane','code_review','Measured source improvement','Public source',?,'v2',?,?,?,'needs_review',?,?,?,'not_recorded')").run(id,id,'a'.repeat(40),auth-10,auth,at,model,'fixture',hash);
+  d.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(id,letter.repeat(64),at+1,r.route,provider,model,r.connection_id,auth);
+  d.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,?)').run(id,hash,provider,r.route,model,10,20,at,'request-'+letter,0);
+  if(outcome==='applied')d.prepare('INSERT INTO hud_github_patch_applied_sources VALUES(?,?,?,?,?)').run(id,hash,'c'.repeat(40),'d'.repeat(40),at);
+  if(outcome==='preflight')d.prepare('INSERT INTO hud_direct_source_attempt_outcomes VALUES(?,?,?,?,?)').run(id,rid,hash,at+1,'source_review_preflight_failed');
+  if(outcome==='ci'){
+   const head='c'.repeat(40),pr=173;
+   d.prepare("INSERT INTO hud_github_patch_jobs(job_id,output_sha256,base_commit,path,branch,authorized_at,expires_at,state,commit_sha,pr_number) VALUES(?,?,?,?,?,?,?,'opened',?,?)").run(id,hash,'a'.repeat(40),'public.mjs','fixture-ci',at,at+1000,head,pr);
+   d.prepare("INSERT INTO hud_github_native_releases(job_id,head_sha,pr_number,started_at,state,finished_at,error_code) VALUES(?,?,?,?,'failed',?,'source_pr_protected_ci_failed')").run(id,head,pr,at+1,at+2);
+  }
+ }
+ add('a',fast,1200,'applied');add('b',slow,70000,'applied');
+ assert.deepEqual(await preferPatchRoute(f.DB,[fast,slow],NOW),[fast]);
+ add('c',fast,1000,'preflight');
+ assert.deepEqual(await preferPatchRoute(f.DB,[fast,slow],NOW),[fast],'one old rejected source does not outweigh applied work');
+ add('d',fast,1100,'ci');
+ assert.deepEqual(await preferPatchRoute(f.DB,[fast,slow],NOW),[slow],'two deterministic failures count against fast output despite exact positive token receipts');
+ assert.deepEqual(await preferPatchRoute(f.DB,[fast],NOW),[fast],'sole admitted route remains available');
+});
+
 test('high invalid-receipt routes are skipped for later jobs when another free route remains',async()=>{
  const f=setup(),db=f.sqlite,bad={route:'groq/openai/gpt-oss-20b',connection_id:'g1'},good={route:'cloudflare-ai/@cf/qwen/qwen3.8-27b',connection_id:'cf1'};
  for(let i=0;i<6;i++){

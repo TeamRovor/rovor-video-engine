@@ -148,6 +148,7 @@ function day(p){
 // A read ticket can only refresh aggregates. It never grants console access.
 // Both the owner button and the pre-existing cloud scheduler use this same
 // pinned destination, one-use read-only ticket and validated D1 ingestion.
+const USAGE_DOOR_FAILURES=new Set(['native_configuration','native_health','native_login','provider_read','aggregate_publish']);
 async function refreshCounts(db,origin,now,send){
  const ticket=key();
  await db.prepare('DELETE FROM hud_omni_tickets WHERE expires_at<=?').bind(now).run();
@@ -158,10 +159,12 @@ async function refreshCounts(db,origin,now,send){
   // from following an untrusted Location or accepting a redirect as success.
   const r=await send(origin+'/usage-refresh',{method:'POST',headers:{'Content-Type':'text/plain'},
     redirect:'manual',body:ticket,signal:AbortSignal.timeout(55000)});
-  await r.body?.cancel();
-  if(r.status===204)return true;
+  await r.body?.cancel().catch(()=>{});
+  const stage=r.headers.get('X-ROVOR-Usage-Stage');
+  return {accepted:r.status===204,http_status:Number.isSafeInteger(r.status)&&r.status>=100&&r.status<=599?r.status:null,stage:r.status===204?'gateway_acknowledged':
+    USAGE_DOOR_FAILURES.has(stage)?stage:r.status===403?'gateway_denied':r.status===503?'gateway_unavailable':'gateway_unexpected_status'};
  }catch{}
- return false;
+ return {accepted:false,http_status:null,stage:'transport_unconfirmed'};
 }
 // A gateway may persist its authenticated aggregate before a later detail
 // read or HTTP acknowledgement fails. Verify the actual stored report rather
@@ -181,9 +184,9 @@ export async function requestCounts(request,db,owner,now,send=fetch){
  const row=await db.prepare('SELECT origin FROM hud_omni_console WHERE id=1').first();
  if(!trusted(row?.origin))return wantsJson?reply(503,{error:'hosted_reading_unavailable'}):screen(503,'<p>The gateway is unavailable.</p><a href="/usage">Saved usage</a>');
  const before=(await db.prepare('SELECT observed_at FROM hud_omni_hosted WHERE id=1').first())?.observed_at;
- const accepted=await refreshCounts(db,row.origin,now,send);
+ const outcome=await refreshCounts(db,row.origin,now,send);
  const current=await db.prepare('SELECT observed_at,report FROM hud_omni_hosted WHERE id=1').first();
- if(verifiedUsageRead(current,now,before,accepted)){
+ if(verifiedUsageRead(current,now,before,outcome.accepted)){
   if(!wantsJson)return Response.redirect(url.origin+'/usage?view=cloud',303);
   const after=current.observed_at;
   return reply(200,{source:'hosted_omniroute_owner_refresh',state:Number.isSafeInteger(before)&&before===after?'reused':'refreshed',observed_at:after,model_call_started:false});
@@ -231,9 +234,16 @@ export async function scheduledHostedUsage(db,now,send=fetch){
     Number(currentReadingNeeded),USAGE_IDLE_INTERVAL,USAGE_ACTIVE_INTERVAL).run();
  if(claim.meta?.changes!==1)return {state:'not_due'};
  const before=(await db.prepare('SELECT observed_at FROM hud_omni_hosted WHERE id=1').first())?.observed_at;
- const accepted=await refreshCounts(db,row.origin,now,send);
+ const outcome=await refreshCounts(db,row.origin,now,send);
  const current=await db.prepare('SELECT observed_at,report FROM hud_omni_hosted WHERE id=1').first();
- const verified=verifiedUsageRead(current,now,before,accepted);
+ const verified=verifiedUsageRead(current,now,before,outcome.accepted);
+ // Record only this existing scheduled attempt, not a new request, raw
+ // error, private account identity or a changed saved usage timestamp.
+ try{await db.prepare(`INSERT INTO hud_omni_usage_refresh_observation(id,attempted_at,state,stage,http_status)
+ SELECT 1,?,?,?,? WHERE EXISTS(SELECT 1 FROM hud_omni_usage_refresh WHERE id=1 AND attempted_at=?)
+ ON CONFLICT(id) DO UPDATE SET attempted_at=excluded.attempted_at,state=excluded.state,stage=excluded.stage,http_status=excluded.http_status
+ WHERE excluded.attempted_at>=hud_omni_usage_refresh_observation.attempted_at`)
+ .bind(now,verified?'confirmed':'unconfirmed',verified?'reading_confirmed':outcome.accepted?'reading_not_confirmed':outcome.stage,outcome.http_status,now).run();}catch{} // A diagnostics outage cannot undo a confirmed account reading.
  // A verified success grants the idle lease. The registered VPS or a new
  // completed receipt may shorten it; the distinct failed-read lease cannot.
  if(verified)await db.prepare('UPDATE hud_omni_usage_refresh SET next_attempt_at=? WHERE id=1 AND attempted_at=?').bind(now+USAGE_IDLE_INTERVAL,now).run();
@@ -346,6 +356,13 @@ export async function hostedUsageSnapshot(db,now,includeModels=true){
   LEFT JOIN hud_omni_console c ON c.id=anchor.id LEFT JOIN hud_omni_usage_refresh r ON r.id=anchor.id
   LEFT JOIN hud_cloud_workforce_control w ON w.id=anchor.id`).first();
  const refresh=vpsRefreshEvidence(record,now);
+ let diagnostic=null;
+ if(Number.isSafeInteger(refresh?.last_attempt_at))try{
+  const row=await db.prepare('SELECT attempted_at,state,stage,http_status FROM hud_omni_usage_refresh_observation WHERE id=1 AND attempted_at=?').bind(refresh.last_attempt_at).first();
+  if(row&&['confirmed','unconfirmed'].includes(row.state)&&(row.state==='confirmed')===(row.stage==='reading_confirmed')&&
+    (USAGE_DOOR_FAILURES.has(row.stage)||['reading_confirmed','reading_not_confirmed','gateway_denied','gateway_unavailable','gateway_unexpected_status','transport_unconfirmed'].includes(row.stage))&&
+    (row.http_status===null||Number.isSafeInteger(row.http_status)&&row.http_status>=100&&row.http_status<=599))diagnostic={attempted_at:row.attempted_at,state:row.state,stage:row.stage,http_status:row.http_status};
+ }catch{} // Older stored readings remain usable during schema transition.
  let hosted=null;
  try{if(record)hosted=hostedReport(JSON.parse(record.report),now);}catch{}
  const model_details=[];
@@ -370,7 +387,7 @@ export async function hostedUsageSnapshot(db,now,includeModels=true){
  }
  return {source:'hosted_omniroute_saved_usage',window:'retained_current_connections',
   connection_checks_excluded:true,observed_at:hosted?.at??null,
-  providers:hosted?.rows??[],model_details,...(!includeModels?{detail_mode:'summary'}:{}),...(hosted?.inventory?{connection_inventory:hosted.inventory}:{}),...(refresh?{refresh}:{})};
+  providers:hosted?.rows??[],model_details,...(!includeModels?{detail_mode:'summary'}:{}),...(hosted?.inventory?{connection_inventory:hosted.inventory}:{}),...(refresh?{refresh}:{}),...(diagnostic?{refresh_diagnostic:diagnostic}:{})};
 }
 // Display only recent provider-reported balances with consistent arithmetic.
 // Cloudflare estimated neurons, missing data, and elapsed reset windows are
@@ -425,6 +442,9 @@ export async function usageScreen(db,report,now,view){
    refresh?.state==='not_attempted'?'Automatic VPS refresh has not attempted a reading yet.':'Automatic refresh timing unavailable.';
  const nextNote=refresh?.state!=='stopped'&&Number.isSafeInteger(refresh?.next_eligible_at)?
    (refresh.next_eligible_at<=now?' Next scheduled attempt is eligible now; completion is not confirmed.':' Next eligible after '+stamp(refresh.next_eligible_at)+'; actual scheduler timing may vary.'):'';
+ const diagnostic=cloud?snapshot?.refresh_diagnostic:null;
+ const diagnosticLabels={native_configuration:'Gateway configuration incomplete.',native_health:'Gateway health could not be confirmed.',native_login:'Gateway sign-in could not be confirmed.',provider_read:'Provider account reading could not be confirmed.',aggregate_publish:'Saved reading could not be confirmed.',gateway_denied:'Gateway rejected the read request.',gateway_unavailable:'Gateway did not complete the read request.',gateway_unexpected_status:'Gateway returned an unexpected read response.',transport_unconfirmed:'Gateway read response was not received.',reading_not_confirmed:'A new stored reading was not verified.'};
+ const diagnosticNote=diagnostic?.state==='unconfirmed'&&Object.hasOwn(diagnosticLabels,diagnostic.stage)?' '+diagnosticLabels[diagnostic.stage]:'';
  const rows=Object.keys(names).map(id=>{
   const r=saved?.rows.find(x=>x.provider===id);
   const d=current?day(u.providers.find(x=>x.provider===(id==='cloudflare-ai'?'cloudflare':id))):null;
@@ -447,11 +467,14 @@ export async function usageScreen(db,report,now,view){
  const html='<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>API usage · ROVOR</title>'+
  '<style>*{box-sizing:border-box}body{margin:auto;max-width:960px;padding:22px 16px 50px;background:#040b16;color:#edf6ff;font:16px/1.45 system-ui}nav,header,article{display:flex;gap:8px;align-items:center;flex-wrap:wrap}header,article{justify-content:space-between}nav a,header a{display:inline-block;color:#91e6ff;padding:12px 10px;border-radius:12px;text-decoration:none;font-weight:650;font-size:14px}header{border-bottom:1px solid #23354c}article,aside{padding:15px;border-radius:16px;background:#0d1c30;border:1px solid #233950}article div{font-size:14px;color:#b6cbe1}section{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:10px}article{display:grid;grid-template-columns:auto auto}article>*:nth-child(even){text-align:right}a[aria-current],aside{background:#10304a}aside{margin:16px 0}small,strong{color:#7be6ff}p{color:#adc3de;font-size:14px;margin:6px 0 16px}h2{margin:5px 0}h1{margin:22px 0 6px;letter-spacing:-1px}meter{width:100%;height:12px}aside p{margin:5px 0}.allowance{grid-column:1/-1;color:#91e6ff;text-align:left}button{background:#72e4ff;color:#04121b;border:0;font:650 16px system-ui;border-radius:14px;padding:13px 20px;margin-bottom:12px}.connection-directory{margin-top:24px;border:1px solid #314a61;background:#101e31;padding:13px;border-radius:14px}.connection-directory summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:650}.directory-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:8px}.directory-grid a,main a{color:#9fdef5}.verified-usage article{padding:20px;grid-template-columns:minmax(0,1fr) auto}.verified-usage article small{grid-column:1/-1;color:#a7c4da}</style>'+
  '<header><a href="/">‹ HUD</a><a href="/workforce-review.html">Review jobs</a><a href="'+entry+'">OmniRoute ↗</a></header>'+
- '<main><h1>API usage</h1><nav>'+tabs+'</nav><h2>'+title+'</h2><p>'+note+'</p>'+(cloud?'<p>'+refreshNote+nextNote+'</p>':'')+verified+'<h2>'+aggregate+'</h2>'+
+ '<main><h1>API usage</h1><nav>'+tabs+'</nav><h2>'+title+'</h2><p>'+note+'</p>'+(cloud?'<p>'+refreshNote+diagnosticNote+nextNote+'</p>':'')+verified+'<h2>'+aggregate+'</h2>'+
  (cloud?'<form action="/api/hud/owner/omniroute-usage" method="post"><button>Refresh cloud usage</button></form><p>Your signed-in HUD session can request a read-only refresh. Saved totals retain their real reading time. No prompts are sent.</p>':'')+
  '<p>'+(cloud?'Cloud only. Totals cover retained API calls on the current connections. A success is an HTTP 2xx response. This view excludes the earlier Mac history.':(!archive&&count(total('checks'))?fmt(total('checks'))+' connection checks excluded. ':'Connection checks excluded. ')+
  (archive?'One active connection per provider at capture. History includes only matching connection IDs.':'OmniRoute calls grouped by provider. Reload to refresh.'))+'</p>'+
  (cards?'<section>'+cards+'</section>':'<p>No recorded model activity to display.</p>')+directory+balance+'<p>Calls include failed attempts. Tokens are recorded input and output. Missing allowances are not displayed. Provider reset windows can differ from this log.</p></main></html>';
- return new Response(html,{headers:{...headers,'Content-Type':'text/html; charset=utf-8',
+ // The same-origin navigation POST must retain the exact Origin required by
+ // the employee gateway. no-referrer makes Chromium serialize it as null.
+ // Only the origin is shared; existing session/CSRF/form-action gates remain.
+ return new Response(html,{headers:{...headers,...(cloud?{'Referrer-Policy':'origin'}:{}),'Content-Type':'text/html; charset=utf-8',
  'Content-Security-Policy':"default-src 'none'; base-uri 'none'; frame-ancestors 'none'; style-src 'unsafe-inline'; form-action 'self'"}});
 }

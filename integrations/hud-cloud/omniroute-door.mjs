@@ -216,9 +216,14 @@ export function consoleServer(env,send=fetch,clock=Date.now){
   })().finally(()=>{waking=null});
   return waking;
  }
- let refresh=null,lastRead=0;
+ let refresh=null,lastRead=0,lastFailure=null;
  async function sample(){
-  if(!token.test(env.CONSOLE_INITIAL_PASSWORD)||!await awake())return 503;
+  // Fixed diagnostic stages only; available only after a valid read ticket.
+  lastFailure='native_configuration';
+  if(!token.test(env.CONSOLE_INITIAL_PASSWORD))return 503;
+  lastFailure='native_health';
+  if(!await awake())return 503;
+  lastFailure='native_login';
   const login=await send(app+'/api/auth/login',{method:'POST',redirect:'manual',
     headers:{'Content-Type':'application/json',Origin:origin,'X-Forwarded-Proto':'https',
       'X-Forwarded-Host':domain},body:JSON.stringify({password:env.CONSOLE_INITIAL_PASSWORD}),
@@ -232,9 +237,11 @@ export function consoleServer(env,send=fetch,clock=Date.now){
     if(!r.ok)throw Error('read');
     return r.json();
   };
+  lastFailure='provider_read';
   const data=await hostedCounts(read,clock,{includeModels:true,publishAggregate:async aggregate=>{
+   lastFailure='aggregate_publish';
    const status=await contact({action:'hosted',data:aggregate});
-   if(status===204)lastRead=clock();
+   if(status===204){lastRead=clock();lastFailure=null;}
    return status;
   }});
   const result=data.publication;
@@ -259,11 +266,25 @@ export function consoleServer(env,send=fetch,clock=Date.now){
    return refresh;
  }
  async function refreshUsage(request){
+  const length=request.headers.get('content-length');
   if(request.method!=='POST'||request.headers.has('origin')||
-    request.headers.get('content-type')!=='text/plain'||request.headers.get('content-length')!=='64')return plain(403);
-  const ticket=await request.text();
+    request.headers.get('content-type')!=='text/plain'||length!==null&&length!=='64'||!request.body)return plain(403);
+  // A reverse proxy can send an otherwise valid 64-byte ticket in chunked
+  // transport. Check the exact bounded body, not a mandatory length header.
+  const bytes=new Uint8Array(64),reader=request.body.getReader();let offset=0;
+  try{
+   for(;;){const {done,value}=await reader.read();if(done)break;
+    if(offset+value.byteLength>bytes.length)return plain(403);
+    bytes.set(value,offset);offset+=value.byteLength;
+   }
+  }finally{await reader.cancel().catch(()=>{});}
+  if(offset!==bytes.length)return plain(403);
+  let ticket;try{ticket=new TextDecoder('utf-8',{fatal:true}).decode(bytes);}catch{return plain(403);}
   if(!token.test(ticket)||await contact({action:'read-ticket',ticket})!==204)return plain(403);
-  return await update()===204?new Response(null,{status:204}):plain(503);
+  if(await update()===204)return new Response(null,{status:204});
+  const failure=plain(503);
+  if(lastFailure)failure.headers.set('X-ROVOR-Usage-Stage',lastFailure);
+  return failure;
  }
  async function register(){
   if(!configured)return 'unconfigured';

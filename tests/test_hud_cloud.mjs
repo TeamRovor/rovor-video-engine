@@ -1195,3 +1195,61 @@ test('verified provider totals persist before a slow optional model catalog read
  const detail=await hostedUsageSnapshot(env.DB,now);
  assert.equal(detail.observed_at,NOW);assert.equal(detail.model_details[0].catalog.models[0].id,'groq/example');assert.equal(aggregateWrites,1);assert.equal(catalogReads,1);
 });
+
+test('live usage form preserves same-origin navigation POST without relaxing the employee gateway',async()=>{
+ const env=environment(),origin='https://rovor-hud-telemetry.rovordigital.workers.dev',employee='https://employees.rovordigital.com',vps='https://omni.rovordigital.com';
+ const {usageScreen,requestCounts}=await import('../integrations/hud-cloud/omniroute-access.mjs');
+ const {employeeGateway,EMPLOYEE_GATEWAY}=await import('../integrations/hud-cloud/employee-portal-gateway.mjs');
+ const page=await usageScreen(env.DB,null,NOW,'cloud');
+ assert.equal(page.headers.get('Referrer-Policy'),'origin','Chromium navigation POST must preserve exact Origin, not null');
+ assert.match(await page.text(),/<form action="\/api\/hud\/owner\/omniroute-usage" method="post">/);
+ assert.match(page.headers.get('Content-Security-Policy'),/form-action 'self'/);
+ assert.equal((await usageScreen(env.DB,null,NOW,'day')).headers.get('Referrer-Policy'),'no-referrer');
+ await env.DB.prepare('INSERT INTO hud_omni_console(id,origin,registered_at) VALUES(1,?,?)').bind(vps,NOW).run();
+ let calls=0;
+ const request=o=>new Request(origin+EMPLOYEE_GATEWAY+'api/hud/owner/omniroute-usage',{method:'POST',headers:{...(o?{Origin:o}:{}),'Sec-Fetch-Site':'same-origin'}});
+ const dispatch=inner=>requestCounts(inner,env.DB,true,NOW,async(url,opts)=>{
+  calls++;assert.equal(url,vps+'/usage-refresh');assert.match(opts.body,/^[a-f0-9]{64}$/);
+  const report={at:NOW,rows:[{provider:'groq',calls:0,ok:0,tokens:0,limits:[]}]};
+  await env.DB.prepare('INSERT INTO hud_omni_hosted(id,observed_at,report) VALUES(1,?,?)').bind(NOW,JSON.stringify(report)).run();return new Response(null,{status:204});
+ });
+ for(const invalid of ['null','https://www.rovordigital.com',null])assert.equal((await employeeGateway(request(invalid),dispatch)).status,403);
+ assert.equal(calls,0);
+ const result=await employeeGateway(request(employee),dispatch);
+ assert.equal(result.status,303);assert.equal(result.headers.get('Location'),employee+'/usage?view=cloud');assert.equal(calls,1);
+});
+
+test('scheduled usage accepts a bounded chunked ticket and records the exact failure stage without another request',async()=>{
+ const env=environment(),domain='omni.rovordigital.com',origin='https://hud.private.workers.dev',credential='f'.repeat(64);
+ const pin=createHash('sha256').update(credential).digest('hex'),source=fs.readFileSync(new URL('../integrations/hud-cloud/omniroute-access.mjs',import.meta.url),'utf8').replace(/const verifier = '[a-f0-9]{64}'/,"const verifier = '"+pin+"'");
+ const {channel}=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
+ const {scheduledHostedUsage,hostedUsageSnapshot}=await import('../integrations/hud-cloud/omniroute-access.mjs');
+ let now=NOW,loginOK=false,loginCalls=0,requests=0,captured;
+ const send=async(url,opts={})=>{
+  if(url.startsWith(origin))return channel(new Request(url,opts),env.DB,now,r=>r.json());
+  if(url.endsWith('/api/health'))return new Response('ok');
+  if(url.endsWith('/api/auth/login')){loginCalls++;return loginOK?new Response('{}',{headers:{'Set-Cookie':'auth_token=fixture; Path=/'}}):new Response(null,{status:401});}
+  assert.ok(!opts.method||opts.method==='GET');
+  if(url.endsWith('/api/providers'))return Response.json({connections:[{id:'fixture-id',provider:'groq',isActive:true}]});
+  if(url.endsWith('/api/usage/fixture-id'))return Response.json({quotas:{}});
+  if(url.includes('/api/models/catalog'))return Response.json({catalog:{}});
+  return Response.json({rows:[],totals:{count:0,inputTokens:0,outputTokens:0}});
+ };
+ const gate=consoleServer({PRIVATE_HUD_ORIGIN:origin,ROVOR_CONSOLE_DOMAIN:domain,CONSOLE_SERVICE_SECRET:credential,CONSOLE_INITIAL_PASSWORD:'b'.repeat(64)},send,()=>now);
+ assert.equal(await gate.register(),'registered_204');
+ await env.DB.prepare('UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1').run();
+ const call=async(url,opts)=>{requests++;captured=opts.body;const request=new Request(url,{method:'POST',headers:opts.headers,body:new ReadableStream({start(c){const bytes=new TextEncoder().encode(opts.body);c.enqueue(bytes.slice(0,20));c.enqueue(bytes.slice(20));c.close();}}),duplex:'half'});assert.equal(request.headers.get('content-length'),null);return gate.fetch(request);};
+ const bad=await scheduledHostedUsage(env.DB,now,call);
+ assert.equal(bad.state,'unconfirmed');assert.equal(loginCalls,1,'valid chunked read ticket reaches native login');
+ const first=await hostedUsageSnapshot(env.DB,now);
+ assert.equal(first.observed_at,null);assert.deepEqual(first.refresh_diagnostic,{attempted_at:NOW,state:'unconfirmed',stage:'native_login',http_status:503});
+ const replay=await gate.fetch(new Request('https://'+domain+'/usage-refresh',{method:'POST',headers:{'Content-Type':'text/plain'},body:captured}));
+ assert.equal(replay.status,403);assert.equal(replay.headers.get('X-ROVOR-Usage-Stage'),null);assert.equal(loginCalls,1);
+ const oversized=await gate.fetch(new Request('https://'+domain+'/usage-refresh',{method:'POST',headers:{'Content-Type':'text/plain'},body:captured+'a'}));
+ assert.equal(oversized.status,403);assert.equal(loginCalls,1);
+ now+=10*60000;assert.equal((await scheduledHostedUsage(env.DB,now,call)).state,'not_due');assert.equal(requests,1);
+ now+=10*60000;loginOK=true;assert.equal((await scheduledHostedUsage(env.DB,now,call)).state,'refreshed');
+ const second=await hostedUsageSnapshot(env.DB,now);assert.equal(second.observed_at,now);
+ assert.deepEqual(second.refresh_diagnostic,{attempted_at:now,state:'confirmed',stage:'reading_confirmed',http_status:204});
+ assert.equal(requests,2);assert.equal(loginCalls,2);
+});

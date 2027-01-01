@@ -2565,3 +2565,19 @@ test('all-provider capacity includes verified supplemental provider receipts wit
  const stale=privateReadTools.groundedCapacity(null,null,{providers:null},now,quotaAtlas,{...admission,observed_at:now-120001,chat_recorded_usage:null});
  assert(!stale.text.includes('BazaarLink'),'unverified supplemental evidence is not manufactured');
 });
+
+test('blank audio trim bounds never silently export from zero',async t=>{
+ if(unresolvedProductFinding('audio-trim-blank-range-v1'))return t.skip('exact known source defect awaiting assignment');
+ const {mountLocalWavTool,decodedPcmWav,parsePcmWav}=await import('../dashboard/command-center/native-v8-9/studio-audio.mjs');
+ const bytes=decodedPcmWav([new Float32Array(8000)],8000),nodes=[],saved=[];
+ function make(doc,tag,cls='',text=''){const el={tag,textContent:text,value:'',hidden:false,disabled:false,style:{},children:[],events:{},attrs:{},append(...xs){this.children.push(...xs);},setAttribute(k,v){this.attrs[k]=v;},addEventListener(k,fn){this.events[k]=fn;},getContext(){return null;}};nodes.push(el);return el;}
+ const doc={},win={URL:{createObjectURL(blob){saved.push(blob);return 'blob:private';},revokeObjectURL(){}}},creative=make(doc,'div');
+ const button=(doc,label,fn)=>{const el=make(doc,'button','',label);el.click=fn;return el;};
+ mountLocalWavTool({doc,win,creative,group:(doc,a,b)=>make(doc,'section','',b),make,button,linked:(doc,text)=>make(doc,'a','',text),isActive:()=>true,isDestroyed:()=>false});
+ const pick=nodes.find(e=>e.attrs['aria-label']==='Choose audio file');pick.files=[{name:'fixture.wav',size:bytes.length,arrayBuffer:async()=>bytes.buffer}];await pick.events.change();
+ const start=nodes.find(e=>e.attrs['aria-label']==='Start seconds'),end=nodes.find(e=>e.attrs['aria-label']==='End seconds'),preview=nodes.find(n=>n.textContent==='Preview selection'),prepare=nodes.find(n=>n.textContent==='Prepare WAV'),download=nodes.find(n=>n.textContent==='Download trimmed WAV');
+ assert.equal(prepare.disabled,false);prepare.click();assert.equal(saved.length,1);assert.equal(download.hidden,false);
+ start.value='';start.events.input();assert.equal(prepare.disabled,true);assert.equal(preview.disabled,true);assert.equal(download.hidden,true);prepare.click();assert.equal(saved.length,1,'blank entry must save nothing');
+ start.value='0.25';end.value='0.8';end.events.input();assert.equal(prepare.disabled,false);prepare.click();assert.equal(parsePcmWav(new Uint8Array(await saved[1].arrayBuffer())).frames,4400);
+ end.value='';end.events.input();assert.equal(prepare.disabled,true);assert.equal(preview.disabled,true);
+});
