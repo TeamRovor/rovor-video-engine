@@ -5,15 +5,36 @@ import {readWorkforceLearning} from './workforce-receipt-learning.mjs';
 const keys=['version','rss_bytes','heap_used_bytes','uptime_seconds','cpu_millicores','cpu_interval_ms','cgroup_memory_bytes','cgroup_limit_bytes'];
 const cap=2**40,number=(n,max,min=0)=>Number.isSafeInteger(n)&&n>=min&&n<=max;
 const source='registered_railway_worker_process';
+const exact=(v,fields)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===fields.length&&fields.every(k=>Object.hasOwn(v,k));
+const nullable=(v,max,min=0)=>v===null||number(v,max,min);
+export function validKernelPressure(v){
+ const fields=['scope','swappiness','interval_ms','steal_basis_points','swap_in_pages','swap_out_pages','mem_available_kib','swap_total_kib','swap_free_kib'];
+ if(!exact(v,fields)||v.scope!=='container_procfs'||!nullable(v.swappiness,200)||!nullable(v.interval_ms,180000,1000)||
+  !nullable(v.steal_basis_points,10000)||!nullable(v.swap_in_pages,Number.MAX_SAFE_INTEGER)||!nullable(v.swap_out_pages,Number.MAX_SAFE_INTEGER)||
+  !nullable(v.mem_available_kib,cap)||!nullable(v.swap_total_kib,cap)||!nullable(v.swap_free_kib,cap)||
+  v.interval_ms===null&&[v.steal_basis_points,v.swap_in_pages,v.swap_out_pages].some(n=>n!==null)||
+  v.swap_total_kib!==null&&v.swap_free_kib!==null&&v.swap_free_kib>v.swap_total_kib)return null;
+ return Object.fromEntries(fields.map(k=>[k,v[k]]));
+}
+export function validGatewayHeartbeat(v){
+ const fields=['observed_at','endpoint','http_status','latency_ms'];
+ if(!exact(v,fields)||!number(v.observed_at,Number.MAX_SAFE_INTEGER,1)||!['health','models'].includes(v.endpoint)||
+  !nullable(v.http_status,599,100)||!number(v.latency_ms,30000))return null;
+ return Object.fromEntries(fields.map(k=>[k,v[k]]));
+}
+
 export function validHostedRuntime(sample){
- if(!sample||typeof sample!=='object'||Array.isArray(sample)||Object.keys(sample).length!==keys.length||keys.some(k=>!Object.hasOwn(sample,k))||
+ if(!sample||typeof sample!=='object'||Array.isArray(sample)||Object.keys(sample).some(k=>!keys.includes(k)&&!['kernel_pressure','gateway_heartbeat'].includes(k))||keys.some(k=>!Object.hasOwn(sample,k))||
   sample.version!==1||!number(sample.rss_bytes,cap)||!number(sample.heap_used_bytes,cap)||!number(sample.uptime_seconds,315360000)||
   !((sample.cpu_millicores===null&&sample.cpu_interval_ms===null)||(number(sample.cpu_millicores,64000)&&number(sample.cpu_interval_ms,180000,1000)))||
   !((sample.cgroup_memory_bytes===null&&sample.cgroup_limit_bytes===null)||(number(sample.cgroup_memory_bytes,cap)&&number(sample.cgroup_limit_bytes,cap,1))))return null;
- return Object.fromEntries(keys.map(k=>[k,sample[k]]));
+ const pressure=Object.hasOwn(sample,'kernel_pressure')?validKernelPressure(sample.kernel_pressure):null;
+ const gateway=Object.hasOwn(sample,'gateway_heartbeat')?validGatewayHeartbeat(sample.gateway_heartbeat):null;
+ if(Object.hasOwn(sample,'kernel_pressure')&&!pressure||Object.hasOwn(sample,'gateway_heartbeat')&&!gateway)return null;
+ return {...Object.fromEntries(keys.map(k=>[k,sample[k]])),...(pressure?{kernel_pressure:pressure}:{}),...(gateway?{gateway_heartbeat:gateway}:{})};
 }
 export async function recordHostedRuntime(db,sample,now){
- const clean=validHostedRuntime(sample);if(!clean||!number(now,Number.MAX_SAFE_INTEGER,1))return false;
+ const clean=validHostedRuntime(sample);if(!clean||!number(now,Number.MAX_SAFE_INTEGER,1)||clean.gateway_heartbeat?.observed_at>now+5000)return false;
  const json=JSON.stringify(clean);
  const result=await db.prepare(`INSERT INTO hud_hosted_runtime_sample(id,observed_at,sample) VALUES(1,?,?)
    ON CONFLICT(id) DO UPDATE SET observed_at=excluded.observed_at,sample=excluded.sample

@@ -342,6 +342,37 @@ export function hostedRpcTimeout(target,body){
  return target.endsWith('/repo-worktree-claim')||target.endsWith('/bootstrap')&&body?.route===GEMINI_ROUTE||
    target.endsWith('/requesty-bootstrap')&&body?.route===REQUESTY_ROUTE?35000:15000;
 }
+// Idle health is not inference, admission or a new scheduler. The existing
+// VPS companion poll already wakes every 10 seconds; pulse only the exact
+// private gateway, at most once per 45 seconds, with no await in the claim lane.
+export function createIdleGatewayHeartbeat({send=fetch,clock=Date.now,credential=()=>null,log=()=>{}}={}){
+ let last=null,pending=false,receipt=null;
+ return {get receipt(){return receipt;},tick(){
+  const at=clock();
+  if(pending||last!==null&&at-last<45000)return;
+  last=at;pending=true;
+  const key=credential(),endpoint=secret(key)?'models':'health';
+  const path=endpoint==='models'?'/v1/models?prefix=canonical':'/healthz';
+  const began=performance.now();
+  void (async()=>{
+   let status=null;
+   try{
+    const response=await send(OMNI+path,{method:'GET',redirect:'error',signal:AbortSignal.timeout(3000),
+     headers:{Accept:'application/json',...(endpoint==='models'?{Authorization:'Bearer '+key}:{})}});
+    // Drain only bounded bytes to permit socket reuse; never parse/store the
+    // catalog, create/refresh an API key, or treat heartbeat as provider proof.
+    if(!response.body)throw Error('heartbeat_body_unavailable');
+    const reader=response.body.getReader();let bytes=0;
+    try{for(;;){const {done,value}=await reader.read();if(done)break;bytes+=value.byteLength;if(bytes>8*1024*1024)throw Error('heartbeat_body_bounded');}}finally{await reader.cancel().catch(()=>{});}
+    if(Number.isSafeInteger(response.status)&&response.status>=100&&response.status<=599)status=response.status;
+   }catch{}
+   finally{
+    receipt={observed_at:clock(),endpoint,http_status:status,latency_ms:Math.min(30000,Math.max(0,Math.round(performance.now()-began)))};
+    pending=false;log({event:'omniroute_idle_heartbeat',...receipt});
+   }
+  })();
+ }};
+}
 export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sampleRuntime=makeRuntimeSampler(),sandboxCall=sandboxRPC}={}){
  let pythonAvailable=false,pythonRepairAvailable=false,repoWorktreeAvailable=false,repoRetryAt=0,cfBootstrapVerified=false,cfProofCache=null,chatDemand=false,workDemand=null,preferChat=false;
  let routes=new Map(),lastRefresh=0,cookie='',cookieAt=0,rotation=0,busy=false,heldUntil=0,bootstrapAt=0,keyExpires=0,lastBootstrapAttempt=0,stopIdle=null,contactState=null,demandIdle=false;
@@ -350,6 +381,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
  // an employee's separate provider is actually executing.
  let activeEmployee=null,foregroundTask=null,foregroundReservedProvider=null;
  const safeLog=(event,num)=>log({event,...(count(num)?{count:num}:{})});
+ const gatewayHeartbeat=createIdleGatewayHeartbeat({send,clock,log,credential:()=>config.key&&keyExpires>clock()+60000?config.key:null});
  let lastClaimDiagnostic=null;
  const claimStates=new Set(['claimed','stopped_or_disabled','standing_approval_expired','no_verified_free_route','no_verified_free_route_for_job','idle_or_safety_limited','discovery_source_unverified','discovery_no_longer_actionable','artifact_tool_unavailable','employee_claim_unconfirmed','employee_preclaim_unavailable']);
  function claimDiagnostic(state,detail=null){
@@ -1240,7 +1272,8 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
     try{sandboxCaps=config.pythonSandbox===true?await sandboxCapabilities(sandboxCall):{ready:false,repair:false};}
     catch{sandboxCaps={ready:false,repair:false};}
     pythonAvailable=sandboxCaps.ready;pythonRepairAvailable=sandboxCaps.repair;repoWorktreeAvailable=sandboxCaps.worktree===true;
-    const timestamp=clock(),runtime=runtimeRecordedAt===null||timestamp-runtimeRecordedAt>=60000?sampleRuntime():null;
+    const timestamp=clock(),sample=runtimeRecordedAt===null||timestamp-runtimeRecordedAt>=60000?sampleRuntime():null;
+    const runtime=sample?{...sample,...(gatewayHeartbeat.receipt?{gateway_heartbeat:gatewayHeartbeat.receipt}:{})}:null;
     const policyBody={...(runtime?{runtime}:{}),...(config.consoleOrigin==='https://omni.rovordigital.com'?{native_tool_contract:NATIVE_CODE_FORMAT,native_direct_contract:DIRECT_NATIVE_FORMAT,native_terminal_contract:NATIVE_TERMINAL_FORMAT,...(pythonAvailable?{native_python_contract:NATIVE_PYTHON_FORMAT,native_python_image:PYTHON_IMAGE,...(pythonRepairAvailable?{native_python_correction:'csv_stdlib_v1'}:{}),...(repoWorktreeAvailable?{repo_worktree_contract:'rovor.repo_worktree.v1'}:{}),...(sandboxCaps.voice===true?{native_voice_contract:VOICE_FORMAT}:{}),...(sandboxCaps.media===MEDIA_IMAGE?{native_media_contract:MEDIA_FORMAT,native_media_image:MEDIA_IMAGE}:{}),...(sandboxCaps.graphics===GRAPHICS_IMAGE?{native_graphics_contract:GRAPHICS_FORMAT,native_graphics_image:GRAPHICS_IMAGE,...(sandboxCaps.commercial===true?{native_commercial_contract:COMMERCIAL_RECIPE}:{})}:{})}:{})}:{})};
     // Retry only the STOP/policy read. A failed sandbox probe must not hide a
     // verified policy, and an unverified STOP still fails closed.
@@ -1410,6 +1443,10 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
       await refresh(false);
       routes.clear();lastRefresh=0;
      }
+     // STOP and unresolved holds returned above; only the actual VPS worker
+     // may warm its existing private OmniRoute transport. No claims or model
+     // POSTs occur here; an absent/expired key uses the lightweight health route.
+     if(config.hud==='http://rovor-hud-runtime:18332')gatewayHeartbeat.tick();
      if(!demandIdle)safeLog('worker_idle_no_demand');
      demandIdle=true;return {state:'idle_no_demand'};
     }

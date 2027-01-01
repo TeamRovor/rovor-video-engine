@@ -730,3 +730,57 @@ test('Walter continuity reports observed coverage, real gaps, and no fabricated 
  f.sqlite.prepare('DELETE FROM hud_hosted_worker_heartbeat_minutes WHERE observed_at BETWEEN ? AND ?').run(NOW+600000,NOW+960000);
  const gap=(await readWorkerContinuity(f.DB,end)).body;assert.equal(gap.verified_24h_contact,false);assert(gap.largest_worker_gap_ms>180000);
 });
+
+test('VPS idle gateway heartbeat has a bounded free GET cadence and never competes with claim/STOP',async()=>{
+ const {createIdleGatewayHeartbeat}=await import('../integrations/hud-cloud/railway-worker.mjs');
+ const {validGatewayHeartbeat}=await import('../integrations/hud-cloud/hosted-runtime-evidence.mjs');
+ let now=NOW,key=null;const calls=[],log=[];
+ let complete;
+ const heartbeat=createIdleGatewayHeartbeat({clock:()=>now,credential:()=>key,log:x=>log.push(x),send:async(url,opt)=>{
+  calls.push({url,method:opt.method,auth:opt.headers.Authorization,body:opt.body,redirect:opt.redirect});
+  if(calls.length===1)await new Promise(r=>complete=r);
+  return new Response('{}',{status:200});
+ }});
+ heartbeat.tick();heartbeat.tick();assert.equal(calls.length,1);
+ assert.deepEqual(calls[0],{url:'http://omniroute.railway.internal:20128/healthz',method:'GET',auth:undefined,body:undefined,redirect:'error'});
+ now+=45000;heartbeat.tick();assert.equal(calls.length,1,'pending request never overlaps');
+ complete();await new Promise(r=>setImmediate(r));assert.equal(heartbeat.receipt.http_status,200);
+ key='k'.repeat(64);heartbeat.tick();await new Promise(r=>setImmediate(r));
+ assert.equal(calls.length,2);assert.equal(calls[1].url,'http://omniroute.railway.internal:20128/v1/models?prefix=canonical');
+ assert.equal(calls[1].auth,'Bearer '+key);assert.equal(calls[1].method,'GET');assert.equal(calls[1].body,undefined);
+ assert.ok(validGatewayHeartbeat(heartbeat.receipt));assert(!JSON.stringify(log).includes(key));
+ now+=44999;heartbeat.tick();assert.equal(calls.length,2);
+ now++;heartbeat.tick();await new Promise(r=>setImmediate(r));assert.equal(calls.length,3);
+ const f=setup(),cfg=readConfig({ROVOR_AUTO_BOOTSTRAP:'1',WORKER_CONSOLE_SECRET:'c'.repeat(64),WORKER_CONSOLE_ORIGIN:'https://omni.rovordigital.com',OMNIROUTE_MANAGEMENT_PASSWORD:'p'.repeat(64),ALLOWED_ROUTES:'policy',ROVOR_WORKER_INSTANCE_ID:'vps-worker',ROVOR_VPS_HUD_LOCAL:'1'});
+ let open=true,policy=true,gateway=0;
+ const worker=createWorker(cfg,{clock:()=>now,sampleRuntime:()=>null,send:async(url,opt)=>{
+  if(url==='http://omniroute.railway.internal:20128/healthz'){assert.equal(opt.method,'GET');gateway++;return new Response('ok');}
+  assert(url.endsWith('/api/hud/hosted-worker/policy'));assert.equal(opt.method,'POST');
+  if(!policy)return new Response('{}',{status:503});
+  return Response.json({enabled:open,stop_open:open,work_demand:'idle',chat_demand:false,contact_recorded:true});
+ }});
+ assert.equal((await worker.runOnce()).state,'idle_no_demand');await new Promise(r=>setImmediate(r));assert.equal(gateway,1);
+ now+=45000;open=false;assert.equal((await worker.runOnce()).state,'stopped_or_disabled');assert.equal(gateway,1);
+ now+=45000;open=true;policy=false;assert.equal((await worker.runOnce()).state,'policy_unavailable');assert.equal(gateway,1);
+ now+=45000;policy=true;assert.equal((await worker.runOnce()).state,'idle_no_demand');await new Promise(r=>setImmediate(r));assert.equal(gateway,2);
+ f.sqlite.close();
+});
+
+test('kernel pressure samples measure actual procfs steal and swap deltas without guessing host credits',async()=>{
+ const {makeKernelPressureSampler}=await import('../integrations/hud-cloud/hosted-runtime-sample.mjs');
+ const {validKernelPressure,validHostedRuntime}=await import('../integrations/hud-cloud/hosted-runtime-evidence.mjs');
+ let at=0,after=false;const read=path=>({
+  '/proc/stat':after?'cpu 120 0 50 750 10 0 0 20 0 0\n':'cpu 100 0 50 680 10 0 0 10 0 0\n',
+  '/proc/vmstat':after?'pswpin 56\npswpout 25\n':'pswpin 51\npswpout 20\n',
+  '/proc/meminfo':'MemAvailable: 123456 kB\nSwapTotal: 200000 kB\nSwapFree: 190000 kB\n',
+  '/proc/sys/vm/swappiness':'60\n'
+ })[path]??null;
+ const sample=makeKernelPressureSampler({read,monotonic:()=>at});
+ const first=sample();assert.equal(first.steal_basis_points,null);assert.equal(first.swappiness,60);assert.ok(validKernelPressure(first));
+ at=60000;after=true;const next=sample();
+ assert.deepEqual(next,{scope:'container_procfs',swappiness:60,interval_ms:60000,steal_basis_points:1000,swap_in_pages:5,swap_out_pages:5,mem_available_kib:123456,swap_total_kib:200000,swap_free_kib:190000});
+ const baseSample={version:1,rss_bytes:1,heap_used_bytes:1,uptime_seconds:1,cpu_millicores:null,cpu_interval_ms:null,cgroup_memory_bytes:null,cgroup_limit_bytes:null};
+ assert.ok(validHostedRuntime({...baseSample,kernel_pressure:next,gateway_heartbeat:{observed_at:NOW,endpoint:'models',http_status:200,latency_ms:24}}));
+ assert.equal(validHostedRuntime({...baseSample,kernel_pressure:{...next,hostname:'secret'}}),null);
+ assert.equal(validHostedRuntime({...baseSample,gateway_heartbeat:{observed_at:NOW,endpoint:'models',http_status:200,latency_ms:24,key:'secret'}}),null);
+});

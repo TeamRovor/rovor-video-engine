@@ -222,3 +222,15 @@ test('failed exact landing draft reports only allowlisted job transition evidenc
  r=await read();assert.deepEqual(r.landing_draft.failure,{job_state:'failed',job_started:true,claim_authorized:true,reason:null});
  assert(!JSON.stringify(r.landing_draft).includes('private unknown diagnostic'));assert(!JSON.stringify(r.landing_draft).includes(BUSINESS_LANDING_JOB));
 });
+
+test('protected readback exports bounded procfs and local gateway heartbeat evidence only',async()=>{
+ const f=fixture();
+ f.work.hosted_runtime={source:'registered_railway_worker_process',observed_at:now-1000,
+  kernel_pressure:{scope:'container_procfs',swappiness:60,interval_ms:60000,steal_basis_points:14,swap_in_pages:0,swap_out_pages:3,mem_available_kib:12345,swap_total_kib:20000,swap_free_kib:18000},
+  gateway_heartbeat:{observed_at:now-2000,endpoint:'models',http_status:200,latency_ms:15}};
+ const result=await observePrivateHud({token,send:f.send,clock:()=>now});
+ assert.equal(result.registered_worker_procfs.swappiness,60);assert.equal(result.registered_worker_procfs.steal_basis_points,14);
+ assert.deepEqual(result.omniroute_idle_heartbeat,{observed_at:now-2000,endpoint:'models',http_status:200,latency_ms:15,fresh:true});
+ f.work.hosted_runtime.gateway_heartbeat.key='private secret';
+ assert.equal((await observePrivateHud({token,send:f.send,clock:()=>now})).omniroute_idle_heartbeat,null);
+});
