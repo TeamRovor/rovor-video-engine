@@ -3262,16 +3262,20 @@ export async function observeDirectCodeReleases(env,now=Date.now(),send=fetch){
  const db=env.DB;
  if(!ready(env)||!await gate(db)||!await bootstrapMode(db))return 0;
  const rows=(await db.prepare(`SELECT p.job_id,p.commit_sha,p.pr_number,p.branch,p.path,p.base_commit,p.output_sha256,p.authorized_at,p.expires_at,
-  a.id AS direct_request_id,a.target AS request_target,a.request_text,j.prompt,j.output AS job_output,j.source_commit,
+  a.id AS direct_request_id,a.target AS request_target,a.request_text,a.state AS request_state,a.series_approved_at,a.expires_at AS request_expires_at,
+  j.prompt,j.output AS job_output,j.source_commit,s.start_line,s.end_line,
   o.merge_sha,r.state AS worktree_state,r.result_json AS worktree_result
   FROM hud_github_patch_jobs p JOIN hud_direct_source_requests a ON a.job_id=p.job_id
   LEFT JOIN hud_cloud_workforce_jobs j ON j.id=p.job_id AND j.output_sha256=p.output_sha256
+  LEFT JOIN hud_github_patch_task_sources s ON s.job_id=p.job_id AND s.path=p.path AND s.base_commit=p.base_commit
   LEFT JOIN hud_github_direct_release_observations o ON o.job_id=p.job_id
   LEFT JOIN hud_repo_worktrees r ON r.job_id=p.job_id
   LEFT JOIN hud_github_native_releases n ON n.job_id=p.job_id
   WHERE p.state='opened' AND (p.path IN (?,?,?) OR r.state='complete' OR (?=1 AND a.target='repository_source_v1'))
    AND p.finished_at>=? AND o.deployed_at IS NULL AND n.deployed_at IS NULL AND COALESCE(n.state,'')<>'failed'
-  ORDER BY p.finished_at DESC LIMIT 4`).bind(CHAT_CODE,WORKSPACE_CODE,JOB_CODE,repositoryWideEnabled(env)?1:0,now-30*DAY).all()).results||[];
+  ORDER BY CASE WHEN a.target='repository_source_v1' AND a.state='queued' AND a.expires_at>? AND p.expires_at>?
+    AND p.error_code IS NULL AND n.state IS NULL AND a.series_approved_at=(SELECT approved_at FROM hud_cloud_workforce_series WHERE id=1 AND active=1)
+    THEN 0 ELSE 1 END,p.finished_at DESC LIMIT 4`).bind(CHAT_CODE,WORKSPACE_CODE,JOB_CODE,repositoryWideEnabled(env)?1:0,now-30*DAY,now,now).all()).results||[];
  if(!rows.length)return 0;
  const read=client(await mintGithubReadToken(env,now,send),send);let count=0;
  for(const row of rows){
@@ -3304,6 +3308,25 @@ export async function observeDirectCodeReleases(env,now=Date.now(),send=fetch){
       if(fresh.draft===true&&fresh.user?.login==='rovor-cloud-workforce[bot]'&&exactNativePr({...fresh,mergeable:true},row)){
        const series=await db.prepare('SELECT approved_at FROM hud_cloud_workforce_series WHERE id=1').first();
        if(series&&await recordRejectedRepositoryDraft(db,row,packet,series,now,'source_pr_protected_ci_failed',evidence))count++;
+      }
+      continue;
+     }
+     // A newer deterministic guard can exclude an old accepted open draft
+     // from the publisher before it checks the current source. Its immutable
+     // draft receipt must not fence the file forever. Observe exact ancestry
+     // and bytes via the existing read-only token, then use the same guarded
+     // stale-source disposition as the publisher; no PR mutation or inference.
+     const series=await db.prepare('SELECT active,source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1').first();
+     if(validDirectRequestSeries(series,now)&&row.request_state==='queued'&&row.series_approved_at===series.approved_at&&
+       row.request_expires_at>now&&row.expires_at>now&&validRange(row.start_line,row.end_line)){
+      const snapshot=await readSourceSnapshot(env,now,send,read);
+      const entry=snapshot.tree.tree.find(x=>x.path===row.path);
+      if(entry?.type==='blob'&&entry.mode==='100644'&&SHA.test(entry.sha||'')&&entry.sha!==proposal.change.blob_sha&&
+       await nativeBaseAncestor(read,row.source_commit,snapshot.baseCommit)){
+       const source=await readScopedSource(env,row.path,row.start_line,row.end_line,now,send,{includeContent:true,snapshot});
+       const fresh=await read('/pulls/'+row.pr_number);
+       if(fresh.draft===true&&fresh.user?.login==='rovor-cloud-workforce[bot]'&&exactNativePr({...fresh,mergeable:true},row)&&
+        await repinStaleRepositoryDraft(db,row,{source_commit:row.source_commit},packet,source,series,Math.max(now,Date.now())))count++;
       }
      }
      continue;
