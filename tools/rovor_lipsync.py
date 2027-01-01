@@ -41,7 +41,7 @@ def main():
         if not lines or lines[0]!='MohoSwitch1': raise ValueError('invalid Moho switch header')
         frames=[(int(k),s) for k,s in (x.split() for x in lines[1:] if x.strip())]
         if not frames or frames[0][0]!=1 or any(s not in 'ABCDEFGHX' or len(s)!=1 or not 1<=k<=math.ceil(duration*a.fps)+1 for k,s in frames) or any(b[0]<=a[0] for a,b in zip(frames,frames[1:])): raise ValueError('invalid Moho switch frames')
-        data['metadata']['soundFile']='speech.wav';cues.write_text(json.dumps(data,indent=2)+'\n')
+        data['metadata']['soundFile']='speech.wav';data['metadata']['duration']=duration;cues.write_text(json.dumps(data,indent=2)+'\n')
         receipt={'generator':'Rhubarb Lip Sync 1.13.0 / FFmpeg offline','source_sha256':digest(source),'duration_seconds':duration,'fps':a.fps,'mouth_cues':len(items),'switch_frames':len(frames),'files':{f.name:digest(f) for f in (wav,cues,dat)},'network_used':False}
         (root/'receipt.json').write_text(json.dumps(receipt,indent=2)+'\n'); root.rename(a.output)
     print(json.dumps(receipt,indent=2))
