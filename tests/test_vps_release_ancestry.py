@@ -206,6 +206,25 @@ class TestReleaseQueue(unittest.TestCase):
             self.assertTrue((pending/(newer+'.json')).exists())
             self.assertTrue((pending/(unknown+'.json')).exists())
 
+    def test_late_older_protected_run_gets_exact_healthy_descendant_proof(self):
+        from unittest.mock import patch
+        old,live,side=('a'*40,'b'*40,'c'*40)
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)/'root';root.mkdir();(root/'current-hud-release').write_text(live)
+            (root/release.LAST_ACTIVATION).write_text('1000')
+            spool=Path(tmp)/'spool';pending=spool/'pending';pending.mkdir(parents=True)
+            for sha,rid in [(old,1),(side,2)]:
+                (pending/(sha+'.json')).write_text(json.dumps({'sha':sha,'run_id':rid}))
+            statuses=[]
+            with patch.object(release,'ROOT',root),patch.object(release,'SPOOL',spool),patch.object(release,'retain'),patch.object(release,'refresh_installed_deployer'),patch.object(release.time,'time',return_value=1000+release.MIN_DEPLOY_INTERVAL+release.COALESCE_GRACE+1),patch.object(release,'head',return_value=live),patch.object(release,'health',return_value=True),patch.object(release,'ancestor',side_effect=lambda sha,tip:sha==old and tip==live),patch.object(release,'verify',side_effect=release.Fail('superseded_by_main')),patch.object(release,'verify_protected_run') as proof,patch.object(release,'status',side_effect=lambda sha,rid,state,reason=None:statuses.append((sha,state,reason))),patch.object(release,'activate') as activate:
+                release.main()
+                proof.assert_called_once_with(old,1)
+                activate.assert_not_called()
+            self.assertIn((old,'superseded','included_in_live_descendant'),statuses)
+            self.assertIn((side,'superseded','superseded_by_main'),statuses)
+            self.assertFalse((pending/(old+'.json')).exists())
+            self.assertFalse((pending/(side+'.json')).exists())
+
 class TestReleaseRetention(unittest.TestCase):
     def test_retain_keeps_live_mounted_and_newest_rollbacks_only(self):
         original=(release.ROOT, release.command)
