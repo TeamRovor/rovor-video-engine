@@ -76,7 +76,7 @@ def decode_frames(path: Path, *, width=256, height=144) -> list[bytes]:
         raise ValueError("review dimensions outside safe limit")
     # Sampling is deterministic at full-second presentation timestamps.
     raw = _execute(["ffmpeg", "-nostdin", "-v", "error", "-i", str(path),
-        "-vf",f"fps=1,scale={width}:{height}:flags=area", "-an", "-sn", "-dn",
+        "-map", "0:v:0", "-vf",f"fps=1,scale={width}:{height}:flags=area", "-an", "-sn", "-dn",
         "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"])
     stride = width * height * 3
     if not raw or len(raw) % stride:
