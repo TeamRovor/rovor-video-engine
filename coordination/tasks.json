@@ -10493,6 +10493,25 @@
       "next_update": "After native discovery regression, protected release and authenticated readback",
       "next_action": "Implement bounded multiple-candidate hosted evidence admissions and prompt idle rediscovery using existing clock; preserve STOP, explicit work priority, dedup and free-only policy.",
       "acceptance": "One hosted scan buffers verified distinct objectives within existing cap and admits one real queued job; idle scheduler checks each five-minute tick with fresh worker contact, no provider spend or paid fallback; deploy and read production status. Issue #1486."
+    },
+    {
+      "id": "employee-entrance-recovery-20261231",
+      "title": "Recover from a blank embedded employee workspace without changing access",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / ChatGPT production acceptance 20261231",
+      "branch": "fix/employee-entrance-recovery-20261231",
+      "scopes": [
+        "website/public/employees/index.html",
+        "website/public/_headers",
+        "tools/employee_entrance_viewport.js",
+        "tests/test_employee_entrance_pwa.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2027-01-01T00:06:59Z",
+      "next_update": "After exact origin-checked fallback regression and protected production release review",
+      "next_action": "Add a nonblocking direct-workspace recovery action only when the existing trusted viewport handshake has not arrived, retaining the existing iframe, mobile viewport logic, exact CSP hashes and authentication. A clicked direct link is the same canonical employee origin, not an alternate HUD.",
+      "acceptance": "Blank embedded workspace exposes a keyboard-accessible direct-open action after a brief wait; trusted readiness hides it, untrusted messages cannot hide it, and no navigation or secret is sent automatically. Existing standalone manifest, CSP, sandbox and mobile keyboard tests pass; distinguish public source patch and actual production activation."
     }
   ]
 }
