@@ -10572,6 +10572,31 @@
           "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1537"
         }
       ]
+    },
+    {
+      "id": "verified-work-replenishment-20270101",
+      "title": "Replenish autonomous production work with verified video and narration defects",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / ChatGPT workforce replenishment 20270101",
+      "branch": "fix/verified-work-replenishment-20270101",
+      "scopes": [
+        "integrations/hud-cloud/verified-source-findings.mjs",
+        "tests/test_rovor_verified_source_findings_replenishment.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2027-01-01T08:13:55.294Z",
+      "next_update": "After protected safety CI and release readback",
+      "next_action": "Register independent exact source findings: voice submission can be superseded by refresh and duplicate POST; explicit singular saved-video retrieval misses private file routing. Preserve existing source fences, $0 route rules and STOP.",
+      "acceptance": "Two independently reproduced, distinct file defects become bounded standing product work through existing source discovery. Exact anchors expire when corrected; no direct model call or relaxed write authority.",
+      "evidence": [
+        {
+          "platform": "Linux Node 24",
+          "check": "Local source reproduction against 6a9e2cfe258999f2c3fcc8fcd1c559f6df4d4c75",
+          "result": "Refresh during a held voice POST enabled a second POST (2 total); explicit saved, finished and completed singular video phrases classified null.",
+          "reference": "dashboard/command-center/native-v8-9/studio-audio.mjs; dashboard/command-center/native-v8-9/chat-read-intents.mjs"
+        }
+      ]
     }
   ]
 }

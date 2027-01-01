@@ -2018,6 +2018,16 @@
         "hosted-ci"
       ],
       "objective": "reduce-repeat-work"
+    },
+    "verified-work-replenishment-20270101": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "local-exec",
+        "hosted-ci"
+      ],
+      "objective": "reduce-repeat-work"
     }
   }
 }
