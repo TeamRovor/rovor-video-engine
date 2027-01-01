@@ -483,6 +483,15 @@ export function mountContext({el,input,form,repoOptions,getHost,limit,getThread,
       const video=['video/mp4','video/webm','video/quicktime'].includes(file.type);
       const photo=['image/png','image/jpeg','image/webp'].includes(file.type);
       if(!file.size||(!video&&!photo)||file.size>(video?64:24)*1024*1024){label.textContent='Choose a supported photo under 24 MB or video under 64 MB.';return;}
+      if(photo){
+        let valid=false;
+        try{
+          const {photoPredecodeValid}=await import('./studio-image.mjs');
+          valid=photoPredecodeValid(new Uint8Array(await file.arrayBuffer()),file.type);
+        }catch{}
+        if(generation!==token||thread!==getThread())return;
+        if(!valid){thumb.hidden=true;consentLabel.hidden=true;label.textContent='Choose a valid static photo within the supported dimensions.';onImageChange();return;}
+      }
       mediaFile=file;mediaKind=video?'video':'image';
       if(video){
         thumb.hidden=true;consentLabel.hidden=true;label.textContent='Video ready for local editing. Try “trim from 2s to 8s” or “extract a frame at 3s”. Nothing is uploaded.';onImageChange();

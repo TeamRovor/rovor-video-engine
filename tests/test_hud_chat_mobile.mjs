@@ -2520,3 +2520,28 @@ test('Ask ROVOR retrieves the newest private on-device edited photo or clip with
   assert.equal(pending.local_media.id,id(3));assert.equal(finished.unavailable,false);
  }finally{if(previous)Object.defineProperty(globalThis,'indexedDB',previous);else delete globalThis.indexedDB;}
 });
+
+test('new original narration never displays or plays a prior saved clip during an unconfirmed or failed attempt',async t=>{
+ if(unresolvedProductFinding('voice-new-job-stale-playback-v1'))return t.skip('exact known source defect awaiting assignment');
+ const {mountVoiceStudio}=await import('../dashboard/command-center/native-v8-9/studio-audio.mjs');
+ const nodes=[],calls=[],oldId='a'.repeat(32),oldSha='b'.repeat(64),nextSha='c'.repeat(64);let postResolve,postReject,phase='old',pauseCount=0,loadCount=0;
+ function make(doc,tag,cls='',text=''){const el={tag,textContent:text,value:'',open:false,hidden:false,disabled:false,paused:true,style:{},children:[],events:{},append(...x){this.children.push(...x);},setAttribute(k,v){this[k]=v;},getAttribute(k){return this[k]??null;},removeAttribute(k){delete this[k];},addEventListener(n,fn){this.events[n]=fn;},pause(){this.paused=true;pauseCount++;},load(){loadCount++;}};nodes.push(el);return el;}
+ const button=(doc,text,fn)=>{const el=make(doc,'button','',text);el.click=fn;return el;};
+ const doc={},creative=make(doc,'div'),win={crypto:webcrypto,setTimeout:()=>1,clearTimeout(){},fetch:async(url,opts={})=>{
+  calls.push({url,opts});if(opts.method==='POST')return new Promise((resolve,reject)=>{postResolve=resolve;postReject=reject;});
+  const job=phase==='old'?{id:oldId,sha256:oldSha,state:'complete',voice:'Jasper'}:{id:url.split('/').at(-1),state:'failed'};
+  return {ok:true,json:async()=>({ready:true,job})};
+ }};
+ mountVoiceStudio({doc,win,creative,group:(doc,a,b)=>make(doc,'section','',b),make,button,linked:(doc,text)=>make(doc,'a','',text),isActive:()=>true,isDestroyed:()=>false});
+ const details=nodes.find(x=>x.tag==='details'),script=nodes.find(x=>x.tag==='textarea'),generate=nodes.find(x=>x.textContent==='Generate narration'),refresh=nodes.find(x=>x.textContent==='Refresh saved voice'),player=nodes.find(x=>x.tag==='audio'),download=nodes.find(x=>x.tag==='a');
+ const tick=()=>new Promise(resolve=>setImmediate(resolve));
+ details.open=true;details.events.toggle();await tick();assert.equal(player.hidden,false);assert.equal(download.hidden,false);assert(player.src.includes(oldId));player.paused=false;
+ script.value='A different original narration';script.events.input();generate.click();await tick();
+ assert.equal(player.paused,true,'prior audio must stop immediately');assert.equal(pauseCount,1);assert.equal(loadCount,1);assert(!player.src,'prior audio source cleared');assert.equal(player.hidden,true);assert.equal(download.hidden,true);assert(!download.href||download.href==='#');assert(!download.download);
+ assert.equal(calls.filter(x=>x.opts.method==='POST').length,1);
+ postReject(Error('lost response'));await tick();assert.equal(generate.disabled,true);assert.equal(player.hidden,true);assert.equal(download.hidden,true);
+ phase='failed';refresh.click();await tick();assert.equal(generate.disabled,false);assert.equal(player.hidden,true);assert.equal(download.hidden,true);
+ generate.click();await tick();const nextId=JSON.parse(calls.filter(x=>x.opts.method==='POST').at(-1).opts.body).client_id;
+ postResolve({ok:true,json:async()=>({job:{id:nextId,sha256:nextSha,state:'complete',voice:'Luna'}})});await tick();
+ assert.equal(player.hidden,false);assert.equal(download.hidden,false);assert(player.src.includes(nextId));assert(download.href.includes(nextSha));assert(!player.src.includes(oldId));
+});

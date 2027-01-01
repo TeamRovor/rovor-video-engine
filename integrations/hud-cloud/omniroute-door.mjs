@@ -109,7 +109,7 @@ function combineModelUsage(parts){
  if(models.size>MAX_MODEL_SCAN)return null;
  return {coverage:'complete',models:[...models.values()].sort((a,b)=>b.calls-a.calls||a.id.localeCompare(b.id))};
 }
-export async function hostedCounts(read,clock=Date.now,{includeModels=false}={}){
+export async function hostedCounts(read,clock=Date.now,{includeModels=false,publishAggregate=null}={}){
  const {connections}=await read('/api/providers');
  if(!Array.isArray(connections))throw Error('inventory');
  const inventory=connectionInventory(connections);
@@ -162,11 +162,15 @@ export async function hostedCounts(read,clock=Date.now,{includeModels=false}={})
  await Promise.all(Array.from({length:3},()=>readSlot()));
  rows.push(...readings.filter(Boolean));
  if(!rows.length&&!inventory)throw Error('usage unavailable');
- let catalog=null;
- if(includeModels&&rows.length){try{catalog=await read('/api/models/catalog?configuredOnly=1');}catch{}}
- const at=clock();
- if(!includeModels)return {at,rows,...(inventory?{inventory}:{})};
+ // Account counters and allowances have already been read. Persist their
+ // original observation before any optional catalog request can stall.
+ const at=clock(),aggregate={at,rows,...(inventory?{inventory}:{})};
+ const publication=publishAggregate?await publishAggregate(aggregate):null;
+ if(!includeModels)return aggregate;
  const details=[],catalogParts=[];
+ if(publishAggregate&&publication!==204)return {...aggregate,publication,details,catalogParts};
+ let catalog=null;
+ if(rows.length){try{catalog=await read('/api/models/catalog?configuredOnly=1');}catch{}}
  for(const row of rows){
    const full=hostedCatalog(catalog,row.provider);
    const detail=fitModelDetail({at,provider:row.provider,usage:detailByProvider.get(row.provider)??null,
@@ -175,7 +179,7 @@ export async function hostedCounts(read,clock=Date.now,{includeModels=false}={})
    if(full&&detail.catalog.models.length<full.models.length)
      catalogParts.push(...catalogChunks(at,row.provider,full));
  }
- return {at,rows,details,catalogParts,...(inventory?{inventory}:{})};
+ return {...aggregate,details,catalogParts,...(publishAggregate?{publication}:{})};
 }
 
 export function consoleServer(env,send=fetch,clock=Date.now){
@@ -228,8 +232,12 @@ export function consoleServer(env,send=fetch,clock=Date.now){
     if(!r.ok)throw Error('read');
     return r.json();
   };
-  const data=await hostedCounts(read,clock,{includeModels:true});
-  const result=await contact({action:'hosted',data:{at:data.at,rows:data.rows,...(data.inventory?{inventory:data.inventory}:{})}});
+  const data=await hostedCounts(read,clock,{includeModels:true,publishAggregate:async aggregate=>{
+   const status=await contact({action:'hosted',data:aggregate});
+   if(status===204)lastRead=clock();
+   return status;
+  }});
+  const result=data.publication;
   let details=0;
   if(result===204){
    // Publish one small sanitized provider detail per existing registered
@@ -241,7 +249,6 @@ export function consoleServer(env,send=fetch,clock=Date.now){
    // Separate bounded messages preserve full catalogs without raising the
    // Worker's global body cap or resending raw provider data.
    for(let i=0;i<parts.length;i+=4)await Promise.allSettled(parts.slice(i,i+4).map(p=>contact({action:'hosted-catalog-part',data:p})));
-   lastRead=clock();
   }
   console.log('console_start usage_'+result+'_rows_'+data.rows.length+'_limits_'+data.rows.reduce((n,r)=>n+r.limits.length,0)+'_model_detail_'+details);
   return result;

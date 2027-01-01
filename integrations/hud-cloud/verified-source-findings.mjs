@@ -247,5 +247,11 @@ export const VERIFIED_SOURCE_FINDINGS=Object.freeze([
     "path": "dashboard/command-center/native-v8-9/ask-context.mjs",
     "before": "      if(!file.size||(!video&&!photo)||file.size>(video?64:24)*1024*1024){label.textContent='Choose a supported photo under 24 MB or video under 64 MB.';return;}\n      mediaFile=file;mediaKind=video?'video':'image';\n      if(video){",
     "objective": "Fix Ask ROVOR photo attachment before mediaFile assignment: if photo, dynamically import photoPredecodeValid from ./studio-image.mjs, validate Uint8Array(await file.arrayBuffer()) and file.type; honor generation/thread fence after await. On invalid hide consent, leave attachment unset, show useful label. Preserve other attachment types and consent."
+  },
+  {
+    "check": "voice-new-job-stale-playback-v1",
+    "path": "dashboard/command-center/native-v8-9/studio-audio.mjs",
+    "before": " async function generate(){if(!ready||busy||!script.value.trim())return;const e=++epoch;const id=Array.from(win.crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');selected=id;submitting=true;busy=true;update();status.textContent='Sending a private narration job\u2026';try{const r=await win.fetch('/api/hud/tools/voice',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({client_id:id,text:script.value.trim().replace(/\\s+/g,' '),voice:voice.value,speed:Number(speed.value)})});const data=await r.json();if(e!==epoch||isDestroyed()||!isActive())return;if(!r.ok||!data.job)throw Error('unavailable');selected=data.job.id;show({ready:true,job:data.job});}catch{if(e===epoch&&isActive()&&!isDestroyed()){ready=false;busy=false;selected=id;status.textContent='Submission not confirmed. Refresh to recover its status.';update();}}finally{submitting=false;if(e!==epoch&&isActive()&&!isDestroyed())void load();}}",
+    "objective": "Quality assurance: before submitting a new narration, pause any visible old player, remove its src and load to clear it, hide player/download and reset download href/name. Keep existing unique client ID, status recovery, polling, exact receipt checks and no duplicate submit."
   }
 ]);

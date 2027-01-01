@@ -2526,6 +2526,9 @@ async function main(){
   // Real private upload → natural edit → actual PNG and saved in-chat result.
   // No remote model or artifact request may be used for the local file.
   const beforeLocalMedia=submits;
+  await evaluate('const p=document.querySelector("#rvc input[type=file]"),d=new DataTransfer();d.items.add(new File([new Uint8Array([1])],"invalid-photo.webp",{type:"image/webp"}));p.files=d.files;p.dispatchEvent(new Event("change"));return true');
+  await waitFor(()=>evaluate('const c=document.querySelector("#rvc .ask-image-preview");return !c.hidden&&c.textContent.includes("Choose a valid static photo")&&c.querySelector("canvas").hidden&&c.querySelector(".ask-image-consent").hidden'),'malformed supported photo rejected before private attachment preview');
+  assert.equal(submits,beforeLocalMedia,'invalid local attachment never consumes inference');
   await evaluate('const p=document.querySelector("#rvc input[type=file]"),d=new DataTransfer(),c=document.createElement("canvas");c.width=120;c.height=80;const x=c.getContext("2d");x.fillStyle="#a02040";x.fillRect(0,0,120,80);return new Promise(resolve=>c.toBlob(b=>{d.items.add(new File([b],"private-photo.png",{type:"image/png"}));p.files=d.files;p.dispatchEvent(new Event("change"));resolve(true);},"image/png"))');
   await waitFor(()=>evaluate('const c=document.querySelector("#rvc .ask-image-preview");return !c.hidden&&c.textContent.includes("120 × 80")&&!c.querySelector("input[type=checkbox]").checked'),'private attached image ready without external consent');
   await memoryCommand('Crop this photo square');
