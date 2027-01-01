@@ -958,8 +958,11 @@ async function maintainNativeDirectStage(env,series,now,send){
 }
 // Permit two independently grounded, distinct-file source authors to work while retaining the existing single GitHub writer and release fence.
 // Manual/native/multifile work retains the original one-outstanding-source policy.
-function sourceAuthorAdmissionSql(parallel){
- const outstanding=`id LIKE 'gc-patch-src-%' AND (state IN ('queued','running','uncertain') OR (state='needs_review' AND human_review='not_recorded' AND NOT ${patchResolvedSql}))`;
+function sourceAuthorOutstandingSql(){
+ return `id LIKE 'gc-patch-src-%' AND (state IN ('queued','running','uncertain') OR (state='needs_review' AND human_review='not_recorded' AND NOT ${patchResolvedSql}))`;
+}
+function sourceAuthorAdmissionSql(parallel,part='both'){
+ const outstanding=sourceAuthorOutstandingSql();
  // An independently accepted draft is no longer authoring, but its file is
  // still pinned until the exact automatic merge or a definitive failure.
  // Never make another author spend credits on a soon-to-be-stale same file.
@@ -989,12 +992,27 @@ function sourceAuthorAdmissionSql(parallel){
      AND NOT EXISTS(SELECT 1 FROM hud_github_patch_events e WHERE e.job_id=p.job_id))
    )
   ))`;
- if(!parallel)return pendingSameFile+` AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE ${outstanding})`;
- return pendingSameFile+` AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE ${outstanding} AND (state='uncertain' OR instr(prompt,'"repository_source_v1":true')=0 OR NOT EXISTS(SELECT 1 FROM hud_github_patch_task_sources s WHERE s.job_id=hud_cloud_workforce_jobs.id AND s.path<>?))) AND (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE ${outstanding})<2`;
+ const outstandingClear=!parallel?`NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE ${outstanding})`:`NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE ${outstanding} AND (state='uncertain' OR instr(prompt,'"repository_source_v1":true')=0 OR NOT EXISTS(SELECT 1 FROM hud_github_patch_task_sources s WHERE s.job_id=hud_cloud_workforce_jobs.id AND s.path<>?))) AND (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE ${outstanding})<2`;
+ return part==='file'?pendingSameFile:part==='author'?outstandingClear:pendingSameFile+' AND '+outstandingClear;
 }
 async function canAuthorSource(db,path,parallel,now){
  const statement=db.prepare(`SELECT CASE WHEN ${sourceAuthorAdmissionSql(parallel)} THEN 1 ELSE 0 END AS allowed`);
  return (await statement.bind(path??null,now,...(parallel?[path]:[])).first())?.allowed===1;
+}
+// Diagnose exactly which existing admission predicate delayed a standing
+// candidate without weakening either one or disclosing request/worker IDs.
+async function sourceAuthorFence(db,path,now){
+ return db.prepare(`SELECT CASE WHEN ${sourceAuthorAdmissionSql(true,'file')} THEN 1 ELSE 0 END file_clear,
+ CASE WHEN ${sourceAuthorAdmissionSql(true,'author')} THEN 1 ELSE 0 END author_clear`).bind(path,now,path).first();
+}
+async function sourceAuthorFenceCounts(db,series,now,fileBlocked,authorBlocked){
+ const r=await db.prepare(`SELECT COUNT(*) outstanding,
+ COALESCE(SUM(state IN ('queued','running','uncertain')),0) active,
+ COALESCE(SUM(state='needs_review' AND EXISTS(SELECT 1 FROM hud_direct_source_requests a WHERE a.job_id=hud_cloud_workforce_jobs.id AND a.series_approved_at=? AND a.expires_at>?)),0) current_review,
+ COALESCE(SUM(state='needs_review' AND EXISTS(SELECT 1 FROM hud_direct_source_requests a WHERE a.job_id=hud_cloud_workforce_jobs.id)),0) direct_review,
+ COALESCE(SUM(state='needs_review'),0) review
+ FROM hud_cloud_workforce_jobs WHERE ${sourceAuthorOutstandingSql()}`).bind(series.approved_at,now).first();
+ return {file_blocked:fileBlocked,author_blocked:authorBlocked,outstanding:r.outstanding,active:r.active,current_review:r.current_review,prior_or_expired_review:r.direct_review-r.current_review,other_review:r.review-r.direct_review};
 }
 async function exactAutomaticStandingRule(row,target){
  if(target?.id!=='repository_source_v1')return false;
@@ -2028,13 +2046,13 @@ function standingProductRequest(rule,start,end){
 // not a guessed completion. The VPS owns one process; a restart honestly
 // returns null until the next scheduler scan. No prompts or GitHub errors.
 const standingProductObservations=new WeakMap();
-function standingProductState(db,now,state){
+function standingProductState(db,now,state,fence=null){
  if(!db||typeof db!=='object')return;
  const previous=standingProductObservations.get(db);
- if(!previous||previous.observed_at<=now)standingProductObservations.set(db,{observed_at:now,state});
+ if(!previous||previous.observed_at<=now)standingProductObservations.set(db,{observed_at:now,state,...(fence?{source_author_fence:fence}:{})});
 }
 export async function maintainRepositoryStandingProduct(env,now=Date.now(),send=fetch){
- const observe=state=>standingProductState(env?.DB,now,state);
+ const observe=(state,fence)=>standingProductState(env?.DB,now,state,fence);
  try{
   if(!repositoryWideEnabled(env)||!ready(env)||!await gate(env.DB)){observe('disabled_or_stopped');return null;}
   const db=env.DB,series=await db.prepare('SELECT active,source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1').first();
@@ -2044,12 +2062,13 @@ export async function maintainRepositoryStandingProduct(env,now=Date.now(),send=
   // Only requests the current approval can actually dispatch may reserve the
   // queue. Retain older receipts, but never let inactive series block work.
   if(await db.prepare("SELECT id FROM hud_direct_source_requests WHERE state='waiting' AND series_approved_at=? AND expires_at>? LIMIT 1").bind(series.approved_at,now).first()){observe('earlier_source_request');return null;}
-  let snapshot=null,unread=false,remaining=false,busy=false;
+  let snapshot=null,unread=false,remaining=false,busy=false,fileBlocked=0,authorBlocked=0;
   for(const rule of rankedStandingProductRules()){
    const session=await digest(rule.id);
    if(await db.prepare('SELECT id FROM hud_direct_source_requests WHERE session_sha256=? LIMIT 1').bind(session).first())continue;
    remaining=true;
-   if(!await canAuthorSource(db,rule.path,true,now)){busy=true;continue;}
+   const fence=await sourceAuthorFence(db,rule.path,now);
+   if(fence?.file_clear!==1||fence?.author_clear!==1){busy=true;if(fence?.file_clear===0)fileBlocked++;if(fence?.author_clear===0)authorBlocked++;continue;}
    // Do not create work without current public source evidence. The same
    // immutable snapshot can pin the request; intake still independently
    // re-reads current main and checks its commit, blob and excerpt hash.
@@ -2063,7 +2082,8 @@ export async function maintainRepositoryStandingProduct(env,now=Date.now(),send=
    observe(outcome.status===202?(outcome.body?.job_id?'assignment_queued':outcome.body?.state==='blocked'?'request_blocked':'request_waiting'):'request_not_admitted');
    return outcome;
   }
-  observe(unread?'source_read_unavailable':busy?'source_author_fenced':remaining?'no_matching_source':'all_rules_attempted');
+  const evidence=busy?await sourceAuthorFenceCounts(db,series,now,fileBlocked,authorBlocked).catch(()=>null):null;
+  observe(unread?'source_read_unavailable':busy?'source_author_fenced':remaining?'no_matching_source':'all_rules_attempted',evidence);
   return null;
  }catch{observe('discovery_unavailable');return null;}
 }

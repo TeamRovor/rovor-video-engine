@@ -392,9 +392,12 @@ export function createIdleGatewayHeartbeat({send=fetch,clock=Date.now,credential
 // provider/session objects, secret values or raw response content.
 export function gatewayProcessFromHealth(value,observedAt){
  const system=value?.system,mem=system?.memoryUsage??value?.memoryUsage,uptime=system?.uptime??value?.uptime;
- if(!mem||typeof uptime!=='number'||!Number.isFinite(uptime)||uptime<0)return null;
+ // OmniRoute returns a stale-while-revalidate health payload. The timestamp
+ // is generated with the actual process measurements, not when we read it.
+ const measured=typeof value?.timestamp==='string'?Date.parse(value.timestamp):NaN;
+ if(!Number.isSafeInteger(measured)||measured<=0||measured>observedAt+5000||!mem||typeof uptime!=='number'||!Number.isFinite(uptime)||uptime<0)return null;
  const stall=value?.eventLoopStall,hasStall=Number.isSafeInteger(stall?.count)&&stall.count>=0&&typeof stall.maxMs==='number'&&Number.isFinite(stall.maxMs)&&stall.maxMs>=0;
- return validGatewayProcess({observed_at:observedAt,rss_bytes:mem.rss,heap_used_bytes:mem.heapUsed,heap_total_bytes:mem.heapTotal,external_bytes:mem.external,
+ return validGatewayProcess({observed_at:measured,rss_bytes:mem.rss,heap_used_bytes:mem.heapUsed,heap_total_bytes:mem.heapTotal,external_bytes:mem.external,
   uptime_seconds:Math.floor(uptime),event_loop_stalls:hasStall?stall.count:null,max_stall_ms:hasStall?Math.round(stall.maxMs):null});
 }
 export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sampleRuntime=makeRuntimeSampler(),sandboxCall=sandboxRPC}={}){
@@ -406,13 +409,15 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
  let activeEmployee=null,foregroundTask=null,foregroundReservedProvider=null;
  const safeLog=(event,num)=>log({event,...(count(num)?{count:num}:{})});
  const gatewayHeartbeat=createIdleGatewayHeartbeat({send,clock,log,credential:()=>config.key&&keyExpires>clock()+60000?config.key:null});
- let lastGatewayProcessRead=null,gatewayProcessPending=false,gatewayProcess=null;
+ let lastGatewayProcessRead=null,gatewayProcessPending=false,gatewayProcess=null,gatewayRefreshFollowupAt=null;
  function sampleGatewayProcess(){
   const at=clock();
   // Reuse only the existing valid native management session. No additional
   // login, key rotation, deep health check or provider probe is introduced.
-  if(!cookie||at-cookieAt>600000||gatewayProcessPending||lastGatewayProcessRead!==null&&at-lastGatewayProcessRead<300000)return;
-  lastGatewayProcessRead=at;gatewayProcessPending=true;
+  const followup=gatewayRefreshFollowupAt!==null&&at>=gatewayRefreshFollowupAt;
+  if(!cookie||at-cookieAt>600000||gatewayProcessPending||!followup&&lastGatewayProcessRead!==null&&at-lastGatewayProcessRead<300000)return;
+  if(followup)gatewayRefreshFollowupAt=null;else lastGatewayProcessRead=at;
+  gatewayProcessPending=true;
   const session=cookie;
   void (async()=>{
    try{
@@ -420,7 +425,12 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
      headers:{Cookie:session,Accept:'application/json','X-Forwarded-Proto':'https','X-Forwarded-Host':'omni.rovordigital.com'}});
     if(!r.ok){await r.body?.cancel();return;}
     const projected=gatewayProcessFromHealth(await json(r,2*1024*1024),clock());
-    if(projected){gatewayProcess=projected;log({event:'omniroute_process_health',...projected});}
+    if(projected){
+     if(!gatewayProcess||projected.observed_at>gatewayProcess.observed_at){gatewayProcess=projected;log({event:'omniroute_process_health',...projected});}
+     // One bounded follow-up allows the native background refresh to finish.
+     // A stale/failing follow-up does not start an extra polling loop.
+     if(!followup&&clock()-projected.observed_at>45000)gatewayRefreshFollowupAt=clock()+10000;
+    }
    }catch{}finally{gatewayProcessPending=false;}
   })();
  }

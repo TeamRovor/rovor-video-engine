@@ -69,6 +69,10 @@ test('protected readback distinguishes fresh source discovery and release states
  assert(!JSON.stringify(unknown).includes('arbitrary private error'));
  const absent=await observePrivateHud({token,send:f.send,clock:()=>now});
  assert.equal(absent.standing_product_discovery,null);assert.equal(absent.native_release_observation,null);
+ const fence={file_blocked:3,author_blocked:1,outstanding:2,active:0,current_review:1,prior_or_expired_review:0,other_review:1};
+ const diagnosed=await observePrivateHud({token,send:withLanes({state:'source_author_fenced',observed_at:now,source_author_fence:{...fence,private_job:'never export'}},null),clock:()=>now});
+ assert.deepEqual(diagnosed.standing_product_discovery.source_author_fence,fence);
+ assert(!JSON.stringify(diagnosed).includes('never export'));
 });
 test('stale VPS allowance and current inventory evidence remain separate from live free route admission',async()=>{
  const f=fixture();f.usage.observed_at=now-25*60000;
