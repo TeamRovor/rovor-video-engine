@@ -4397,7 +4397,7 @@ test('every maintained product finding passes the actual bounded admission valid
  assert.equal(rules.length,VERIFIED_SOURCE_FINDINGS.length,'no duplicate evidence fingerprints');
 });
 
-test('new provider and MP3 findings both reach the actual distinct-file author queue',async()=>{
+for(const checks of [['bare-provider-official-names-v1','audio-mp3-source-sample-rate-v1'],['latest-saved-audio-retrieval-v1','project-back-focus-selected-v1']])test('verified findings reach distinct-file author queue: '+checks.join(', '),async()=>{
  const {VERIFIED_SOURCE_FINDINGS}=await import('../integrations/hud-cloud/verified-source-findings.mjs');
  const {maintainRepositoryStandingProduct}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
@@ -4405,7 +4405,7 @@ test('new provider and MP3 findings both reach the actual distinct-file author q
  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
  const response=(source,path)=>{const u=upstream(s,calls,{source,sourcePath:path});return (url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):u(url,init);};
  let i=0;const jobs=[];
- for(const check of ['bare-provider-official-names-v1','audio-mp3-source-sample-rate-v1']){
+ for(const check of checks){
   const finding=VERIFIED_SOURCE_FINDINGS.find(r=>r.check===check);assert.ok(finding);
   const result=await maintainRepositoryStandingProduct(s.env,NOW+i++,response(finding.before,finding.path));
   assert.equal(result?.status,202,JSON.stringify(result?.body));

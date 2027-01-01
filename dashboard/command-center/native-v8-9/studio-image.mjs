@@ -212,12 +212,14 @@ export function mountDeviceMediaShelf(host){
 function canvasBlob(canvas,type){
  return new Promise((resolve,reject)=>{try{canvas.toBlob(blob=>blob&&blob.type===type&&blob.size?resolve(blob):reject(Error('media_export')),type,.9);}catch(e){reject(e);}});
 }
-async function photoEdit(file,intent){
+async function photoEdit(file,intent,signal){
  if(!file||file.size>MAX_BYTES||!['image/png','image/jpeg','image/webp'].includes(file.type))throw Error('photo_input');
  // Header-check static formats before allocating decoded pixels.
  if(file.type!=='image/webp'&&!photoHeader(new Uint8Array(await file.arrayBuffer())))throw Error('photo_input');
+ signal?.throwIfAborted();
  const bitmap=await createImageBitmap(file);
  try{
+  signal?.throwIfAborted();
   const w=bitmap.width,h=bitmap.height;
   if(!photoGeometry(w,h,'wide','fit'))throw Error('photo_dimensions');
   const g=intent.preset?photoGeometry(w,h,intent.preset,intent.mode):{sx:0,sy:0,sw:w,sh:h,width:w,height:h};
@@ -231,7 +233,7 @@ async function photoEdit(file,intent){
   if(intent.gray||intent.brightness!==1){if(!('filter' in ctx))throw Error('media_filter_unsupported');ctx.filter=(intent.gray?'grayscale(1) ':'')+'brightness('+intent.brightness+')';}
   ctx.drawImage(bitmap,g.sx,g.sy,g.sw,g.sh,-g.width/2,-g.height/2,g.width,g.height);
   const out=await canvasBlob(canvas,intent.format),name='rovor-edited-photo.'+(out.type==='image/png'?'png':'jpg');
-  return storeChatMedia(out,name,canvas.width,canvas.height,'Edited locally · original unchanged');
+  return storeChatMedia(out,name,canvas.width,canvas.height,'Edited locally · original unchanged',signal);
  }finally{bitmap.close();}
 }
 function mediaEvent(media,event,timeout=12000,signal=null){
@@ -354,10 +356,10 @@ async function videoEdit(file,intent,signal,audioContext){
   }finally{if(recorder?.state!=='inactive')try{recorder.stop();}catch{}release();}
  }finally{video.pause();video.removeAttribute('src');video.load();URL.revokeObjectURL(url);}
 }
-function videoFrameSize(w,h){const scale=Math.min(1,1920/w,1080/h);return {width:Math.max(1,Math.floor(w*scale)),height:Math.max(1,Math.floor(h*scale))};}
+export function videoFrameSize(w,h){const scale=h>w?Math.min(1,1080/w,1920/h):Math.min(1,1920/w,1080/h);return {width:Math.max(1,Math.floor(w*scale)),height:Math.max(1,Math.floor(h*scale))};}
 export async function editLocalChatMedia(file,intent,signal=null,audioContext=null){
  signal?.throwIfAborted();
- if(intent?.kind==='image'&&intent.action==='edit')return photoEdit(file,intent);
+ if(intent?.kind==='image'&&intent.action==='edit')return photoEdit(file,intent,signal);
  if(intent?.kind==='video')return videoEdit(file,intent,signal,audioContext);
  throw Error('media_instruction');
 }
