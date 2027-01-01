@@ -1530,7 +1530,7 @@
           else if(link?.label==='Workforce'&&link.href==='/#workspace=work')openLink(link,'Open workforce',false);
           else if(link?.label==='Open updated HUD'&&link.href==='/#workspace=overview')openLink(link,'Open updated HUD',false);
           else if(meta.local_kind==='artwork'&&/^(?:Open latest saved artwork|Open saved artwork [2-4])$/.test(link?.label||'')&&/^\/api\/hud\/tools\/concept-image\/[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\/[a-f0-9]{64}$/.test(link.href||'')){
-            if(link.label==='Open latest saved artwork'){const preview=el('img',{alt:'Most recent saved ROVOR artwork',loading:'lazy',src:link.href});preview.style.cssText='display:block;max-width:100%;max-height:320px;object-fit:contain;border-radius:12px;margin-top:8px';n.append(preview);}
+            if(link.label==='Open latest saved artwork'){const preview=el('img',{alt:'Most recent saved ROVOR artwork',loading:'lazy',src:link.href});preview.style.cssText='display:block;max-width:100%;max-height:320px;object-fit:contain;border-radius:12px;margin-top:8px';n.append(preview);const dl=el('a',{className:'rvc-copy',href:link.href,download:''});dl.textContent='Download artwork';n.append(dl);}
             openLink(link);
           }else if(meta.local_kind==='artwork'&&link?.label==='Creative Studio'&&link.href==='/#workspace=creative')openLink(link,'Open Creative Studio',false);
           else if(link?.label==='Provider usage and limits'&&link.href==='/usage?view=cloud')openLink(link,'Open provider usage and limits',false);
