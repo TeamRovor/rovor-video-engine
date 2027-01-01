@@ -111,6 +111,10 @@ def run(before:Path, after:Path, *, threshold=0.1, audio=True) -> dict:
     first,second=inspect(before),inspect(after)
     if first['width']!=second['width'] or first['height']!=second['height']:
         raise ValueError("different video dimensions; compare matched orientations")
+    d1=first['duration_seconds']
+    d2=second['duration_seconds']
+    if not(0<d1<float('inf') and 0<d2<float('inf') and abs(d1-d2)<=0.05):
+        raise ValueError('different durations; compare matched timelines')
     delta=compare(decode_frames(before), decode_frames(after), threshold=threshold)
     out={"status":"technical_comparison_only_not_artistic_approval",
          "before":first,"after":second,"frame_delta":delta}
