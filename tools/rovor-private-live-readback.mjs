@@ -25,7 +25,7 @@ const num=x=>Number.isSafeInteger(x)&&x>=0&&x<=1e9;
 const at=(x,now)=>Number.isSafeInteger(x)&&x>0&&x<=now+5000;
 // Project only fixed scheduler outcomes, not private job IDs, raw errors,
 // prompts or payloads. A missing/expired observation is not proof of idle.
-const standingDiscoveryStates=new Set(['disabled_or_stopped','standing_inactive','uncertain_work','earlier_source_request',
+const standingDiscoveryStates=new Set(['disabled_or_stopped','standing_inactive','uncertain_work','earlier_source_request','source_author_fenced',
  'github_read_token_unavailable','github_read_token_auth_denied','github_read_token_rate_limited','github_read_token_scope_invalid',
  'github_public_read_unavailable','github_main_ref_unavailable','github_main_commit_unavailable','github_main_tree_unavailable',
  'github_snapshot_unavailable','assignment_queued','request_blocked','request_waiting','request_not_admitted',

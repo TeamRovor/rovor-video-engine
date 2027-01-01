@@ -1095,9 +1095,9 @@ async function queueDirectHudBatch(env,body,session,now){
    FROM json_each(?) item WHERE NOT EXISTS(SELECT 1 FROM hud_direct_source_requests q WHERE q.id=json_extract(item.value,'$.id'))
    AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
    AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND approved_at=? AND source_commit=? AND expires_at=? AND expires_at>?)
-   AND (SELECT COUNT(*) FROM hud_direct_source_requests WHERE state='waiting' AND expires_at>?) +
+   AND (SELECT COUNT(*) FROM hud_direct_source_requests WHERE state='waiting' AND series_approved_at=? AND expires_at>?) +
     (SELECT COUNT(*) FROM json_each(?) r WHERE NOT EXISTS(SELECT 1 FROM hud_direct_source_requests q WHERE q.id=json_extract(r.value,'$.id')))<=12`)
-   .bind(session,series.approved_at,now,series.expires_at,data,series.approved_at,series.source_commit,series.expires_at,now,now,data).run();
+   .bind(session,series.approved_at,now,series.expires_at,data,series.approved_at,series.source_commit,series.expires_at,now,series.approved_at,now,data).run();
   const recovered=await recoverDirectHudBatch(env,body.text,session,series.approved_at);
   return recovered.status===200?result(202,recovered.body):result(409,{error:'source_request_capacity_unavailable'});
  }catch{return result(503,{error:'source_batch_unconfirmed'});}
@@ -1182,8 +1182,8 @@ export async function queueDirectHudRepair(env,body,session,now=Date.now(),send=
   const inserted=await db.prepare(`INSERT OR IGNORE INTO hud_direct_source_requests(id,session_sha256,request_text,target,series_approved_at,created_at,expires_at,state)
    SELECT ?,?,?,?,?,?,?,'waiting' WHERE (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
    AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND approved_at=? AND expires_at>?)
-   AND (SELECT COUNT(*) FROM hud_direct_source_requests WHERE state='waiting' AND expires_at>?)<12`)
-   .bind(id,session,request_text,target.id,series.approved_at,now,series.expires_at,series.approved_at,now,now).run();
+   AND (SELECT COUNT(*) FROM hud_direct_source_requests WHERE state='waiting' AND series_approved_at=? AND expires_at>?)<12`)
+   .bind(id,session,request_text,target.id,series.approved_at,now,series.expires_at,series.approved_at,now,series.approved_at,now).run();
   if(inserted.meta?.changes!==1){
    const prior=await directSourceRequest(db,id,session);return prior?result(200,directRequestReceipt(prior)):result(409,{error:'source_request_capacity_unavailable'});
   }
@@ -1192,7 +1192,7 @@ export async function queueDirectHudRepair(env,body,session,now=Date.now(),send=
   // The existing isolated patch lane will pin the source and claim work.
   if(queueOnly)return result(202,directRequestReceipt({id,state:'waiting'}));
   // Preserve order; a request is accepted even while an earlier source patch runs.
-  const first=await db.prepare("SELECT id FROM hud_direct_source_requests WHERE state='waiting' AND expires_at>? ORDER BY created_at,id LIMIT 1").bind(now).first();
+  const first=await db.prepare("SELECT id FROM hud_direct_source_requests WHERE state='waiting' AND series_approved_at=? AND expires_at>? ORDER BY created_at,id LIMIT 1").bind(series.approved_at,now).first();
   if(first?.id!==id)return result(202,directRequestReceipt({id,state:'waiting'}));
   const reply=await processDirectHudRequest(env,row,series,now,send,standingSnapshot);
   if(reply.status===202)return reply;
@@ -2041,7 +2041,9 @@ export async function maintainRepositoryStandingProduct(env,now=Date.now(),send=
   if(!validDirectRequestSeries(series,now)){observe('standing_inactive');return null;}
   // Waiting owner requests keep order. Distinct confirmed automatic source findings may author in parallel, never publish concurrently.
   if(await db.prepare("SELECT id FROM hud_cloud_workforce_jobs WHERE state='uncertain' LIMIT 1").first()){observe('uncertain_work');return null;}
-  if(await db.prepare("SELECT id FROM hud_direct_source_requests WHERE state='waiting' AND expires_at>? LIMIT 1").bind(now).first()){observe('earlier_source_request');return null;}
+  // Only requests the current approval can actually dispatch may reserve the
+  // queue. Retain older receipts, but never let inactive series block work.
+  if(await db.prepare("SELECT id FROM hud_direct_source_requests WHERE state='waiting' AND series_approved_at=? AND expires_at>? LIMIT 1").bind(series.approved_at,now).first()){observe('earlier_source_request');return null;}
   let snapshot=null,unread=false,remaining=false,busy=false;
   for(const rule of rankedStandingProductRules()){
    const session=await digest(rule.id);
@@ -2061,7 +2063,7 @@ export async function maintainRepositoryStandingProduct(env,now=Date.now(),send=
    observe(outcome.status===202?(outcome.body?.job_id?'assignment_queued':outcome.body?.state==='blocked'?'request_blocked':'request_waiting'):'request_not_admitted');
    return outcome;
   }
-  observe(unread?'source_read_unavailable':busy?'earlier_source_request':remaining?'no_matching_source':'all_rules_attempted');
+  observe(unread?'source_read_unavailable':busy?'source_author_fenced':remaining?'no_matching_source':'all_rules_attempted');
   return null;
  }catch{observe('discovery_unavailable');return null;}
 }
