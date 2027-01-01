@@ -154,7 +154,7 @@ export function groundedIntent(text,previous=null){
     const employee=q.match(/\b(walter|mike|jane|jesse|gale|gus|saul|hank)\b/)?.[1];
     return {kind:'workforce',employee:employee?employee[0].toUpperCase()+employee.slice(1):null};
   }
-  if(/\b(?:providers?|omniroute|models?|usage|quotas?|tokens? (?:left|remaining)|requests? (?:left|remaining)|groq|gemini|openrouter|cloudflare|mistral|nvidia|huggingface|cohere|sambanova|bazaarlink|kilo|requesty|orca ?router)\b/.test(q)){
+  if(/\b(?:providers?|omniroute|models?|usage|quotas?|tokens? (?:left|remaining)|requests? (?:left|remaining)|groq|gemini|openrouter|cloudflare|mistral|nvidia|huggingface|cohere|sambanova|bazaarlink|kilo|requesty|orca ?router|cl[oō]d(?:free)?)\b/.test(q)){
     if(/\b(?:best|better|recommend|difference between|compare|meaning|choose|which model should)\b/.test(q))return null;
     const named=capacityProviderIds(q);
     return {kind:'providers',...(named?.length===1?{provider:named[0]==='cloudflare'?'cloudflare-ai':named[0]}:{})};
