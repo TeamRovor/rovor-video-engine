@@ -228,7 +228,7 @@ function appRuntime(host,spec,appId,reduce){
    meter.max=Math.max(1,state.rows.length);meter.value=complete;
    summary.textContent=kind==='tasks'?complete+' completed / '+state.rows.length+' tasks':state.rows.length+' leads · '+complete+' won';
   }else if(kind==='inventory')summary.textContent=state.rows.length+' items · '+state.rows.reduce((a,r)=>a+r.quantity,0)+' units';
-  else{const subtotal=state.rows.reduce((a,r)=>a+r.quantity*r.rate,0);summary.textContent='Subtotal '+money(subtotal)+' · Tax '+money(subtotal*state.tax/100)+' · Total '+money(subtotal*(1+state.tax/100));}
+  else{const subtotalCents=state.rows.reduce((a,r)=>a+BigInt(r.quantity)*BigInt(Math.round(r.rate*100)),0n);const taxCents=(subtotalCents*BigInt(Math.round(state.tax*100))+5000n)/10000n;const fmt=c=>money(Number(c/100n)).replace('.00','.'+String(c%100n).padStart(2,'0'));summary.textContent='Subtotal '+fmt(subtotalCents)+' · Tax '+fmt(taxCents)+' · Total '+fmt(subtotalCents+taxCents);};
  }
  const bar=make('div',undefined,'bar');box.append(bar);bar.append(btn('Export entries (JSON)',()=>{
   const object=win.URL.createObjectURL(new win.Blob([JSON.stringify({kind,state},null,2)],{type:'application/json'})),a=doc.createElement('a');a.href=object;a.download='rovor-'+kind+'-entries.json';a.click();win.setTimeout(()=>win.URL.revokeObjectURL(object),1000);
