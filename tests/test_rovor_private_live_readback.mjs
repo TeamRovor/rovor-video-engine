@@ -245,3 +245,20 @@ test('protected readback exports bounded procfs and local gateway heartbeat evid
  f.work.hosted_runtime.gateway_heartbeat.key='private secret';
  assert.equal((await observePrivateHud({token,send:f.send,clock:()=>now})).omniroute_idle_heartbeat,null);
 });
+
+test('readback distinguishes exact recent public source writer holds without IDs or private paths',async()=>{
+ const f=fixture(),path='dashboard/command-center/native-v8-9/chat-private-read-tools.mjs';
+ const rows=[{path,job_id:'never-export-secret',branch:'never-export-branch',state:'uncertain',error_code:'patch_execution_unconfirmed',authorized_at:now-60000,started_at:now-50000,finished_at:now-45000,expires_at:now+60000,commit_sha:'f'.repeat(40),pr_number:null},{path:'private-path.txt',state:'queued',error_code:'private-error',authorized_at:now-20000,expires_at:now+10000},{path, state:'failed',error_code:'untrusted-raw-error',authorized_at:now-120000,expires_at:now-1000,commit_sha:null}];
+ const send=async(url,init)=>{
+  const r=await f.send(url,init);
+  if(new URL(url).pathname!=='/api/hud/workforce/github-patch'||!init.headers.Authorization)return r;
+  return Response.json({...await r.json(),items:rows});
+ };
+ const result=await observePrivateHud({token,send,clock:()=>now});
+ const evidence=result.recent_writer_evidence;
+ assert.deepEqual(evidence,{window:'recent_30_not_total',visible_rows:3,queued:1,running:0,uncertain:1,registered_paths:[
+ {path,state:'uncertain',error:'patch_execution_unconfirmed',authorized_at:now-60000,started_at:now-50000,finished_at:now-45000,expired:false,has_commit:true,pr_number:null},
+ {path,state:'failed',error:null,authorized_at:now-120000,started_at:null,finished_at:null,expired:true,has_commit:false,pr_number:null}
+ ]});
+ for(const value of ['never-export-secret','never-export-branch','private-path.txt','private-error','untrusted-raw-error'])assert(!JSON.stringify(evidence).includes(value));
+});
