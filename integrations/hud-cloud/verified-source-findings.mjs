@@ -31,5 +31,29 @@ export const VERIFIED_SOURCE_FINDINGS=Object.freeze([
     "path": "dashboard/command-center/native-v8-9/ask-context.mjs",
     "before": "  const sec='(\\\\d{1,4}(?:\\\\.\\\\d{1,3})?)';\n  const trim=new RegExp('\\\\b(?:trim|cut)\\\\b.*?\\\\bfrom\\\\s+'+sec+'\\\\s*(?:s|sec(?:onds?)?)?\\\\s+to\\\\s+'+sec+'\\\\s*(?:s|sec(?:onds?)?)?\\\\b').exec(text);\n  const keep=text.match(/^(?:please\\s+)?(?:keep\\s+(?:the\\s+)?first|trim\\s+to(?:\\s+the\\s+first)?)\\s+(\\d{1,4}(?:\\.\\d{1,3})?)\\s*(?:s|sec(?:onds?)?)?(?:,?\\s+please)?[.!]?$/);\n  if(trim||keep)return {kind:'video',action:'trim',start:trim?Number(trim[1]):0,end:trim?Number(trim[2]):Number(keep[1])};\n  const frame=new RegExp('\\\\b(?:extract|capture|export|take|save)\\\\b.*?\\\\b(?:frame|still|screenshot)\\\\b(?:.*?\\\\bat\\\\s+'+sec+'\\\\s*(?:s|sec(?:onds?)?)?)?').exec(text);\n  if(frame)return {kind:'video',action:'frame',at:frame[1]===undefined?0:Number(frame[1])};",
     "objective": "Improve video editing intent. Anchor trim-from/to and frame regexes to one full command; allow please/can you, simple video/clip wording, numeric seconds and punctuation. Compound operations and colon timestamps must stay unsupported, not partially edit or default to zero. Preserve keep, negation and valid edits."
+  },
+  {
+    "check": "named-public-workforce-model-count-v1",
+    "path": "dashboard/command-center/native-v8-9/chat-private-read-tools.mjs",
+    "before": "        n>0?p.workforce_only?'public workforce only · '+(p.output_count_30d||0)+' verified $0 outputs':n+' selectable route'+(n===1?'':'s'):live?'not in current chat catalog':p.state==='awaiting_live_check'&&p.verified_policy_routes>0?'Free route configured; live connection check pending':p.state==='no_current_free_policy'?'No current verified free route':n===null?'selectability unverified':'no verified selectable route';",
+    "objective": "Improve provider utilization output. In the existing workforce-only positive selectable branch, retain public workforce only and verified output count, then append the exact n selectable workforce model(s). Keep STOP, cooldown, chat-only route counts and unknown allowances unchanged."
+  },
+  {
+    "check": "supplemental-bare-usage-intent-v1",
+    "path": "dashboard/command-center/native-v8-9/chat-read-intents.mjs",
+    "before": "  const bareCapacity=/^(?:(?:gemini|groq|openrouter|cloudflare(?: ai)?|mistral|nvidia|cohere|sambanova|hugging ?face|bazaarlink) )?(?:usage|quotas?|allowances?|capacity|rate limits?)$/.test(q);",
+    "objective": "Improve provider utilization: allow exact bare Kilo Gateway, Kilo, Requesty, CLōD/Clod/clodfree and OrcaRouter usage/quota by adding their named alternatives, each with following space, to the existing optional provider regex. Preserve existing groups and anchored read-only grammar."
+  },
+  {
+    "check": "named-bare-provider-model-intent-v1",
+    "path": "dashboard/command-center/native-v8-9/chat-read-intents.mjs",
+    "before": "  const bare=/^(?:(?:my|our|the) )?(?:projects?|milestones?|deadlines?|employees?|workers?|workforce|tasks?|jobs?|reviews?|queue|providers?|models?|usage|quotas?|capacity|allowances?|files?|documents?|deliverables?|artifacts?)$/.test(q);",
+    "objective": "Improve provider utilization by accepting exact bare named-provider model(s) requests. Keep current bare expression; OR an anchored regex for only existing provider names in capacityProviderIds followed by ' model' or ' models'. No generic capability questions, model selection or inference."
+  },
+  {
+    "check": "clod-provider-followup-intent-v1",
+    "path": "dashboard/command-center/native-v8-9/chat-read-intents.mjs",
+    "before": "  if(/\\b(?:providers?|omniroute|models?|usage|quotas?|tokens? (?:left|remaining)|requests? (?:left|remaining)|groq|gemini|openrouter|cloudflare|mistral|nvidia|huggingface|cohere|sambanova|bazaarlink|kilo|requesty|orca ?router)\\b/.test(q)){",
+    "objective": "Improve provider utilization followups. Add cl[oō]d(?:free)? to the existing provider-topic regex alternation, preserving every provider and all guards. 'What about CLōD?' after provider context and 'How is CLōD?' should use existing provider status, never model inference."
   }
 ]);
