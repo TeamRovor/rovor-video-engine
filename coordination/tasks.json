@@ -10521,6 +10521,23 @@
           "reference": "tests/test_employee_entrance_pwa.mjs"
         }
       ]
+    },
+    {
+      "id": "native-discovery-evidence-fairness-20261231",
+      "title": "Prevent stale GitHub failure preflights from starving independently useful workforce discovery",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / ChatGPT continuous workforce repair 20261231",
+      "branch": "fix/discovery-evidence-fairness-20261231",
+      "scopes": [
+        "integrations/hud-cloud/discovery-candidates.mjs",
+        "tests/test_rovor_discovery_fairness.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2027-01-01T00:23:45Z",
+      "next_update": "After focused regression and exact hosted CI",
+      "next_action": "Rotate bounded independent failure preflight windows in the existing discovery clock; preserve no replay, supersession, STOP and maximum GitHub reads.",
+      "acceptance": "Across consecutive idle scans, a still-current failure outside the first three workflow preflights can replenish real discovery work even when earlier candidates are stale; no additional inference, scheduler, duplicate task or paid route."
     }
   ]
 }
