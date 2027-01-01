@@ -909,7 +909,7 @@ CREATE TABLE IF NOT EXISTS hud_hosted_retry_history (
 );
 CREATE INDEX IF NOT EXISTS hosted_retry_time ON hud_hosted_retry_history(rejected_at);
 
--- An invalid independent review has no usable decision. Preserve its exact
+-- A definitively failed independent review has no usable decision. Preserve its exact
 -- closed lease before assigning the same public source to another reviewer.
 -- This is not HTTP 429 evidence and cannot authorize repeating an unknown result.
 CREATE TABLE IF NOT EXISTS hud_source_review_recoveries (
@@ -918,7 +918,7 @@ CREATE TABLE IF NOT EXISTS hud_source_review_recoveries (
  parent_output_sha256 TEXT NOT NULL,
  prior_lease_digest TEXT NOT NULL,
  prior_finished_at INTEGER NOT NULL,
- prior_error_code TEXT NOT NULL CHECK(prior_error_code='invalid_receipt'),
+ prior_error_code TEXT NOT NULL CHECK(prior_error_code IN ('invalid_receipt','chat_upstream_failed')),
  recovered_at INTEGER NOT NULL
 );
 

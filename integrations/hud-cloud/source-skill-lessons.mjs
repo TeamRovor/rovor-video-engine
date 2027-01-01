@@ -46,6 +46,7 @@ const LESSONS={
  python_indent:[['py'],1,'For a multiline Python replacement, start before at the beginning of the line including its indentation and keep that indentation in after.'],
  python_local_import:[['py'],1,'Do not add imports inside a Python function. They may shadow module bindings used earlier in the same function; reuse existing imported modules and helpers.'],
  map_own_key:[['js'],1,'When looking up an arbitrary title in a plain object, use Object.hasOwn before indexing or use a switch; inherited constructor and toString are not string labels.'],
+ regex_optional_separator:[['js'],1,'For optional words in a regular expression, include their separating space inside the optional group. Keep independent optional words outside any optional provider or subject group so the bare phrase still matches.'],
  format_scope:[CODE,1,'When the objective applies to only one format or mode, guard the new behavior with the existing format or mode selector. Preserve explicitly allowed behavior for other formats.'],
  restricted_call:[CODE,1,'Add or remove no fetch, require, import, exec, spawn, open, readFile, writeFile or subprocess call; reuse existing helpers and use .test() for regex checks.'],
  undeclared:[CODE,2,'Declare every new variable before use and reference only names visible in source_excerpt.'],

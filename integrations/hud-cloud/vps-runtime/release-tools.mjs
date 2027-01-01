@@ -26,12 +26,32 @@ function widenCreativeRoles(db,ddl){
   db.prepare('SELECT '+list+' FROM '+pythonTable+' EXCEPT SELECT '+list+' FROM '+temporary+' LIMIT 1').get())throw Error('receipt_loss');
  db.exec('DROP TABLE '+pythonTable+'; ALTER TABLE '+temporary+' RENAME TO '+pythonTable);
 }
+// Preserve the existing one-shot independent-review recovery receipt while
+// admitting a second *definitive* failure reason. Rebuild only the exact
+// known child table in the same protected transaction; no new database.
+const recoveryTable='hud_source_review_recoveries',recoveryTemp='hud_source_review_recoveries_new';
+function widenSourceReviewRecovery(db,ddl){
+ const old=db.prepare("SELECT sql FROM sqlite_schema WHERE type='table' AND name=?").get(recoveryTable)?.sql;
+ if(!old||old.includes("prior_error_code IN ('invalid_receipt','chat_upstream_failed')"))return;
+ const expected=ddl.match(/CREATE TABLE IF NOT EXISTS hud_source_review_recoveries \([\s\S]*?\n\);/);
+ const columns=db.prepare('PRAGMA table_info('+recoveryTable+')').all().map(r=>r.name);
+ if(!expected||!expected[0].includes("prior_error_code IN ('invalid_receipt','chat_upstream_failed')")||
+    !old.includes("CHECK(prior_error_code='invalid_receipt')")||
+    columns.join(',')!=='reviewer_id,parent_job_id,parent_output_sha256,prior_lease_digest,prior_finished_at,prior_error_code,recovered_at'||
+    db.prepare("SELECT 1 FROM sqlite_schema WHERE tbl_name=? AND type IN ('trigger','index') AND sql IS NOT NULL").get(recoveryTable))throw Error('review_recovery_schema_not_recognized');
+ db.exec(expected[0].replace('CREATE TABLE IF NOT EXISTS '+recoveryTable,'CREATE TABLE '+recoveryTemp));
+ const list=columns.join(',');
+ db.exec('INSERT INTO '+recoveryTemp+'('+list+') SELECT '+list+' FROM '+recoveryTable);
+ if(scalar(db,'SELECT count(*) n FROM '+recoveryTemp)!==scalar(db,'SELECT count(*) n FROM '+recoveryTable)||
+    db.prepare('SELECT '+list+' FROM '+recoveryTable+' EXCEPT SELECT '+list+' FROM '+recoveryTemp+' LIMIT 1').get())throw Error('receipt_loss');
+ db.exec('DROP TABLE '+recoveryTable+'; ALTER TABLE '+recoveryTemp+' RENAME TO '+recoveryTable);
+}
 export function schemaUpdate(file,schema){const db=new DatabaseSync(file);try{
  const ddl=readFileSync(schema,'utf8');
  const oldSql=db.prepare("SELECT sql FROM sqlite_schema WHERE type='table' AND name=?").get(pythonTable)?.sql;
  db.exec('PRAGMA foreign_keys='+((oldSql&&!oldSql.includes("'Jane','Jesse','Gale'"))?'OFF':'ON')+'; PRAGMA busy_timeout=5000');
  const old=tables.map(t=>scalar(db,'SELECT count(*) n FROM '+t));
- db.exec('BEGIN IMMEDIATE');try{widenCreativeRoles(db,ddl);db.exec(ddl);integrity(db);if(tables.some((t,i)=>scalar(db,'SELECT count(*) n FROM '+t)<old[i]))throw Error('receipt_loss');db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');throw e;}
+ db.exec('BEGIN IMMEDIATE');try{widenCreativeRoles(db,ddl);widenSourceReviewRecovery(db,ddl);db.exec(ddl);integrity(db);if(tables.some((t,i)=>scalar(db,'SELECT count(*) n FROM '+t)<old[i]))throw Error('receipt_loss');db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');throw e;}
  db.exec('PRAGMA foreign_keys=ON');integrity(db);
  }finally{db.close();}}
 export function activeCount(file){const db=new DatabaseSync(file,{readOnly:true});try{

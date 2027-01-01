@@ -391,6 +391,15 @@ function captionFormatScopeInvalid(c,p){
  return /else\s+if\s*\(\s*lines\.some\s*\(\s*line\s*=>\s*line\.includes\s*\(\s*['"]-->['"]\s*\)\s*\)\s*\)/.test(projected);
 }
 const captionFormatScopeHint='Keep this check exclusive to WebVTT: the visible vtt boolean must guard the new delimiter test, for example else if(vtt&&lines.some(line=>line.includes("-->"))). Literal arrows remain valid in SRT.';
+// Gus's exact failed capacity regex placed api inside the optional provider
+// group and omitted the separating space; bare API usage still fell through.
+function bareApiSeparatorInvalid(c,p){
+ if(c?.path!=='dashboard/command-center/native-v8-9/chat-read-intents.mjs'||!p?.objective?.includes('API usage, API quotas')||
+    typeof p.source_excerpt!=='string'||typeof c.before!=='string'||typeof c.after!=='string'||p.source_excerpt.split(c.before).length!==2)return false;
+ const projected=p.source_excerpt.replace(c.before,()=>c.after);
+ return projected.includes('(?:api)? )?');
+}
+const bareApiSeparatorHint='In bareCapacity, leave the provider group and its optional trailing space unchanged. Insert (?:api )? directly before (?:usage|quotas... outside that optional provider group; both bare API usage and Gemini API usage must match.';
 function repositorySourceChange(c,p){
  const target=repositorySourceTarget(p?.objective);
  return p?.repository_source_v1===true&&!!target&&!!c&&target.path===c.path&&p.path===c.path&&p.blob_sha===c.blob_sha&&
@@ -406,6 +415,7 @@ function repositorySourceChange(c,p){
  !voicePlayerResetContractInvalid(c,p)&&
  !readableCategoryLookupInvalid(c,p)&&
  !captionFormatScopeInvalid(c,p)&&
+ !bareApiSeparatorInvalid(c,p)&&
  // Do not permit a source proposal to introduce external calls, dynamic code,
  // access-control mutations or a credential/security bypass into the branch.
  !/(?:\beval\s*\(|\bnew\s+Function\s*\(|\bchild_process\b|\bprocess\.env\b|\b(?:curl|wget)\s+https?:|\b(?:disable|bypass)\s+(?:STOP|auth|security|review|quota)|-----BEGIN)/i.test(c.after)&&
@@ -1319,7 +1329,7 @@ export async function recoverInvalidDirectSourceReview(db,j,now,alternateVerifie
    JOIN hud_direct_source_requests a ON a.id=? AND a.job_id=p.id AND a.state='queued'
    JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at=a.series_approved_at AND z.approved_at<=? AND z.expires_at>?
    WHERE w.id=? AND p.id=? AND p.output_sha256=? AND a.expires_at>? AND p.state='needs_review' AND p.human_review='not_recorded'
-    AND w.employee='Walter' AND w.kind='code_review' AND w.state='failed' AND w.error_code='invalid_receipt' AND w.human_review='not_recorded'
+    AND w.employee='Walter' AND w.kind='code_review' AND w.state='failed' AND w.error_code IN ('invalid_receipt','chat_upstream_failed') AND w.human_review='not_recorded'
     AND w.output IS NULL AND w.output_sha256 IS NULL AND w.actual_model IS NULL AND w.finished_at BETWEEN c.authorized_at AND ?
     AND c.authorized_at>0 AND c.provider<>u.provider AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0 AND length(u.request_id)>0
     AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
@@ -1339,11 +1349,29 @@ export async function recoverInvalidDirectSourceReview(db,j,now,alternateVerifie
    FROM hud_hosted_workforce_claims c JOIN hud_source_review_recoveries e ON c.job_id=e.reviewer_id AND c.lease_digest=e.prior_lease_digest
    WHERE c.job_id=? AND e.recovered_at=? AND changes()=1`).bind(now,reviewer,now),
   db.prepare(`DELETE FROM hud_hosted_workforce_claims WHERE job_id=? AND lease_digest=(SELECT prior_lease_digest FROM hud_source_review_recoveries WHERE reviewer_id=? AND recovered_at=?) AND changes()=1`).bind(reviewer,reviewer,now),
-  db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='queued',started_at=NULL,finished_at=NULL,error_code=NULL WHERE id=? AND state='failed' AND error_code='invalid_receipt' AND changes()=1`).bind(reviewer)
+  db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='queued',started_at=NULL,finished_at=NULL,error_code=NULL WHERE id=? AND state='failed' AND error_code IN ('invalid_receipt','chat_upstream_failed') AND changes()=1`).bind(reviewer)
  ]);
  if(!results[0]?.meta?.changes)return false;
  if(results.some(r=>r.meta?.changes!==1))throw Error('source_review_recovery_unconfirmed');
  return true;
+}
+// A current failed reviewer can be awaiting a fresh alternate or a busy
+// sibling's settlement. Do not spend a replacement author call in that
+// short interval. A genuinely unknown or already-recovered reviewer never
+// enters this wait, and the existing expiry/correction limits still apply.
+export async function sourceReviewRecoveryPending(db,j,now){
+ if(!Number.isSafeInteger(now)||j?.reviewer_id!=='wr-'+j.job_id)return false;
+ const row=await db.prepare(`SELECT 1 AS pending FROM hud_cloud_workforce_jobs w
+  WHERE w.id=? AND w.task_id=? AND w.revision=? AND w.employee='Walter' AND w.state='failed'
+   AND w.error_code IN ('invalid_receipt','chat_upstream_failed') AND w.human_review='not_recorded'
+   AND w.output IS NULL AND w.output_sha256 IS NULL AND w.actual_model IS NULL AND w.finished_at BETWEEN ? AND ?
+   AND EXISTS(SELECT 1 FROM hud_hosted_workforce_claims c WHERE c.job_id=w.id AND c.authorized_at BETWEEN 1 AND w.finished_at)
+   AND NOT EXISTS(SELECT 1 FROM hud_source_review_recoveries e WHERE e.reviewer_id=w.id)
+   AND NOT EXISTS(SELECT 1 FROM hud_hosted_retry_history h WHERE h.job_id=w.id)
+   AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u WHERE u.job_id=w.id)
+   AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_usage u WHERE u.job_id=w.id)
+   AND NOT EXISTS(SELECT 1 FROM hud_hosted_uncertain_closures q WHERE q.job_id=w.id)`).bind(j.reviewer_id,j.job_id,j.output_sha256,now-300000,now).first();
+ return row?.pending===1;
 }
 // Compile exact public direct source before spending independent review
 // usage. The VPS callbacks parse only; they never execute model-authored code.
@@ -1407,9 +1435,10 @@ export async function reconcileDirectSourceAttempts(env,now,send=fetch){
     const review=await prepareWalterReview(env,j.job_id,j.output,j.output_sha256,now,syntaxVerified);
     if(review){await review.run();continue;}
     reason='source_review_preflight_failed';
-   }else if(!reason&&j.reviewer_state==='failed'&&j.reviewer_error==='invalid_receipt'&&
-    await recoverInvalidDirectSourceReview(db,j,now,await (await import('./hosted-workforce.mjs')).hasSourceReviewAlternate(env,now,j.mike_provider,j.failed_review_provider)))continue;
-   else if(!reason&&(j.reviewer_state==='failed'||j.reviewer_state==='needs_review'&&j.reviewer_error==='walter_accepted'&&j.mike_provider&&j.mike_provider===j.review_provider&&j.wi>0&&j.wo>0))reason='review_attempt_failed';
+   }else if(!reason&&j.reviewer_state==='failed'&&['invalid_receipt','chat_upstream_failed'].includes(j.reviewer_error)){
+    if(await recoverInvalidDirectSourceReview(db,j,now,await (await import('./hosted-workforce.mjs')).hasSourceReviewAlternate(env,now,j.mike_provider,j.failed_review_provider))||await sourceReviewRecoveryPending(db,j,now))continue;
+    reason='review_attempt_failed';
+   }else if(!reason&&(j.reviewer_state==='failed'||j.reviewer_state==='needs_review'&&j.reviewer_error==='walter_accepted'&&j.mike_provider&&j.mike_provider===j.review_provider&&j.wi>0&&j.wo>0))reason='review_attempt_failed';
    else if(!reason&&j.reviewer_state==='needs_review'&&j.reviewer_error==='walter_escalated'&&j.wi>0&&j.wo>0&&
      typeof j.reviewer_output==='string'&&DIGEST.test(j.reviewer_hash||'')&&await digest(j.reviewer_output)===j.reviewer_hash&&walterVerdict(j.reviewer_output)==='walter_escalated')reason='independent_review_escalated';
   }
@@ -1655,6 +1684,7 @@ export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch,{c
        else if(voicePlayerResetContractInvalid(prior.change,{source_excerpt:scope.snippet,objective:body.brief}))correctionFeedback=voicePlayerResetHint;
        else if(readableCategoryLookupInvalid(prior.change,{source_excerpt:scope.snippet,objective:body.brief}))correctionFeedback=readableCategoryLookupHint;
        else if(captionFormatScopeInvalid(prior.change,{source_excerpt:scope.snippet,objective:body.brief}))correctionFeedback=captionFormatScopeHint;
+       else if(bareApiSeparatorInvalid(prior.change,{source_excerpt:scope.snippet,objective:body.brief}))correctionFeedback=bareApiSeparatorHint;
        else if(pythonLocalImportInvalid(prior.change))correctionFeedback=pythonLocalImportHint;
        else if(repositorySourceRestrictedCallsChanged(prior.change))correctionFeedback='The exact prior proposal changed the restricted call signature. Keep existing calls unchanged; use .test() instead of a new regex .exec() for boolean predicates. Preserve original behavior and complete the stated objective without new restricted calls.';
        sourcePreflightFeedback=!!correctionFeedback;
@@ -2895,6 +2925,7 @@ const sourcePreflightLesson=env=>(row,packet)=>{
  if(pythonLocalImportInvalid(c))return 'python_local_import';
  if(readableCategoryLookupInvalid(c,packet))return 'map_own_key';
  if(captionFormatScopeInvalid(c,packet))return 'format_scope';
+ if(bareApiSeparatorInvalid(c,packet))return 'regex_optional_separator';
  if(repositorySourceRestrictedCallsChanged(c))return 'restricted_call';
  return repositorySourceChange(c,packet)&&!safeText(walterSourceReviewPrompt(row,packet,c),4000)?'oversized':null;
 };
