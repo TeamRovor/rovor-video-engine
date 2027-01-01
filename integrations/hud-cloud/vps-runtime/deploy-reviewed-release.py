@@ -196,48 +196,90 @@ def worker_ready():
             if 'worker_contact_confirmed' in log: return True
         time.sleep(2)
     return False
-def mounted_release_dirs():
+def release_mount_path(source):
+    # A file bind (owner-console) is one level deeper than a directory
+    # bind. Walk the full path, not a fixed number of parents.
+    root=(ROOT/'hud-releases').resolve()
+    path=Path(source).resolve()
+    try: parts=path.relative_to(root).parts
+    except ValueError:return None
+    if not parts or not SHA.fullmatch(parts[0]):raise Fail('worker_mount_missing')
+    return root/parts[0]
+def inspect_mount(container,destination):
+    source=command(['docker','inspect','--format','{{range .Mounts}}{{if eq .Destination "'+destination+'"}}{{.Source}}{{end}}{{end}}',container])
+    if not source or not Path(source).is_absolute():raise Fail('worker_mount_missing')
+    return source
+def rollback_containers():
+    rows=command(['docker','ps','-a','--filter','name=rovor-hud-rollback-','--format','{{.CreatedAt}}\t{{.Names}}'])
+    rollback=[]
+    for row in rows.splitlines():
+        created, _, name=row.partition('\t')
+        if re.fullmatch(r'rovor-hud-rollback-[1-9][0-9]*', name):rollback.append((created,name))
+    return [name for _,name in sorted(rollback,reverse=True)]
+def mounted_release_dirs(rollbacks=()):
+    # Unknown inspection results must prevent destructive cleanup. Mounts
+    # may still work inside Docker long after a host path is removed.
     keep=set()
-    for container,dest in ((WORKER,'/app'),(OWNER,'/app/omniroute-door.mjs'),(HUD,'/app')):
-        try: source=command(['docker','inspect','--format','{{range .Mounts}}{{if eq .Destination "'+dest+'"}}{{.Source}}{{end}}{{end}}',container])
-        except Fail: continue
-        if not source: continue
-        path=Path(source).resolve()
-        root=(ROOT/'hud-releases').resolve()
-        for parent in (path, path.parent, path.parent.parent):
-            if parent.parent==root and SHA.fullmatch(parent.name): keep.add(parent)
+    for container,dest in ((WORKER,'/app'),(OWNER,'/app/omniroute-door.mjs'),(HUD,'/app'),*((name,'/app') for name in rollbacks)):
+        release=release_mount_path(inspect_mount(container,dest))
+        if release is not None:keep.add(release)
     return keep
 def retain():
-    # Bound disk growth from protected releases. Never delete the live
-    # checkout, a mounted worker/owner/HUD tree, or the newest rollbacks.
+    # Bound disk growth without deleting any mounted release or retained
+    # rollback. An unconfirmed Docker inspection is not proof of safety.
     releases=ROOT/'hud-releases'
-    if not releases.is_dir(): return
-    keep=mounted_release_dirs()
+    if not releases.is_dir():return
+    rollback=rollback_containers()
+    keep=mounted_release_dirs(rollback[:KEEP_ROLLBACKS])
     marker=ROOT/'current-hud-release'
     if marker.is_file():
         live=marker.read_text().strip()
-        if SHA.fullmatch(live): keep.add(releases/live)
+        if SHA.fullmatch(live):keep.add(releases/live)
     sha_dirs=sorted((p for p in releases.iterdir() if p.is_dir() and not p.is_symlink() and SHA.fullmatch(p.name)), key=lambda p:p.stat().st_mtime, reverse=True)
     keep_names={p.name for p in keep if p.parent==releases.resolve() or p.parent==releases}
+    # Remove expired rollback containers first; if removal is unconfirmed,
+    # keep their source directories as well rather than breaking rollback.
+    for name in rollback[KEEP_ROLLBACKS:]:
+        if not command(['docker','rm','-f',name],timeout=30,check=False):
+            path=release_mount_path(inspect_mount(name,'/app'))
+            if path is not None:keep_names.add(path.name)
     for path in sha_dirs:
         if path.name in keep_names or len(keep_names)<KEEP_RELEASES:
             keep_names.add(path.name)
     for path in sha_dirs:
-        if path.name not in keep_names:
-            shutil.rmtree(path, ignore_errors=True)
-    backups=sorted(releases.glob('pre-*.sqlite'), key=lambda p:p.stat().st_mtime, reverse=True)
+        if path.name not in keep_names:shutil.rmtree(path,ignore_errors=True)
+    backups=sorted(releases.glob('pre-*.sqlite'),key=lambda p:p.stat().st_mtime,reverse=True)
     for path in backups[KEEP_BACKUPS:]:
-        try: path.unlink()
-        except OSError: pass
-    try: rows=command(['docker','ps','-a','--filter','name=rovor-hud-rollback-','--format','{{.CreatedAt}}\t{{.Names}}'])
-    except Fail: rows=''
-    rollback=[]
-    for row in rows.splitlines():
-        created, _, name=row.partition('\t')
-        if re.fullmatch(r'rovor-hud-rollback-[1-9][0-9]*', name): rollback.append((created,name))
-    rollback.sort(reverse=True)
-    for _,name in rollback[KEEP_ROLLBACKS:]:
-        command(['docker','rm','-f',name],timeout=30,check=False)
+        try:path.unlink()
+        except OSError:pass
+def recover_missing_mounted_release(source,entry,reviewed_sha):
+    # Restore only an entirely missing, exact historical release tree from
+    # which an existing protected container is already mounted. Require
+    # independent ancestry; never infer code from a container's output or
+    # overwrite an existing checkout, database, configuration or credential.
+    root=release_mount_path(source)
+    if root is None or root.exists() or root.is_symlink() or Path(source).resolve()!=root/'integrations/hud-cloud':
+        raise Fail('worker_dependency_missing')
+    if not ancestor(root.name,reviewed_sha):raise Fail('worker_dependency_missing')
+    with tempfile.TemporaryDirectory(prefix='restore-mounted-',dir=root.parent) as temp:
+        restored=Path(temp)/'checkout'
+        command(['git','clone','--quiet','--depth','1','--filter=blob:none','--sparse',REPO,str(restored)],timeout=150)
+        if command(['git','-C',str(restored),'rev-parse','HEAD'])!=root.name:
+            command(['git','-C',str(restored),'fetch','--quiet','--depth','1','origin',root.name],timeout=150)
+            command(['git','-C',str(restored),'checkout','--quiet','--detach',root.name],timeout=60)
+        if command(['git','-C',str(restored),'rev-parse','HEAD'])!=root.name:raise Fail('candidate_head_mismatch')
+        command(['git','-C',str(restored),'sparse-checkout','set','integrations/hud-cloud'],timeout=150)
+        graph_digest(restored/'integrations/hud-cloud',entry)
+        command(['chmod','-R','a+rX',str(restored/'integrations/hud-cloud')])
+        if root.exists() or root.is_symlink():raise Fail('worker_dependency_missing')
+        os.rename(restored,root)
+def mounted_graph_digest(container,entry,reviewed_sha):
+    source=mount_source(container)
+    try:return graph_digest(source,entry)
+    except Fail as error:
+        if str(error)!='worker_dependency_missing':raise
+        recover_missing_mounted_release(source,entry,reviewed_sha)
+        return graph_digest(source,entry)
 def install_deployer(release):
     # The protected host runs a stable libexec copy. Refresh it from the
     # exact reviewed release so retention and later deploy fixes stay live.
@@ -255,8 +297,12 @@ def activate(release,sha,rid):
     eligible_release(sha)
     old='rovor-hud-rollback-'+str(rid)
     new_modules=release/'integrations/hud-cloud'
-    changed_worker=graph_digest(mount_source(WORKER),'railway-worker.mjs')!=graph_digest(new_modules,'railway-worker.mjs')
-    changed_door=graph_digest(mount_source('rovor-owner-owner-console-1'),'omniroute-door.mjs')!=graph_digest(new_modules,'omniroute-door.mjs')
+    # Verify the candidate graph before any restoration; never pass an
+    # incomplete candidate or restart a worker merely to discover its source.
+    candidate_worker=graph_digest(new_modules,'railway-worker.mjs')
+    candidate_door=graph_digest(new_modules,'omniroute-door.mjs')
+    changed_worker=mounted_graph_digest(WORKER,'railway-worker.mjs',sha)!=candidate_worker
+    changed_door=mounted_graph_digest(OWNER,'omniroute-door.mjs',sha)!=candidate_door
     paused=stopped=renamed=new=worker_stopped=False; compose_backups={}
     backup=ROOT/'hud-releases'/('pre-'+sha+'-'+str(rid)+'-'+str(time.time_ns())+'.sqlite')
     try:
