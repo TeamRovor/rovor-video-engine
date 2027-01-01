@@ -10508,10 +10508,19 @@
         "tests/test_employee_entrance_pwa.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2027-01-01T00:06:59Z",
-      "next_update": "After exact origin-checked fallback regression and protected production release review",
-      "next_action": "Add a nonblocking direct-workspace recovery action only when the existing trusted viewport handshake has not arrived, retaining the existing iframe, mobile viewport logic, exact CSP hashes and authentication. A clicked direct link is the same canonical employee origin, not an alternate HUD.",
-      "acceptance": "Blank embedded workspace exposes a keyboard-accessible direct-open action after a brief wait; trusted readiness hides it, untrusted messages cannot hide it, and no navigation or secret is sent automatically. Existing standalone manifest, CSP, sandbox and mobile keyboard tests pass; distinguish public source patch and actual production activation."
+      "updated_at": "2027-01-01T00:08:40Z",
+      "next_update": "After protected PR checks and exact live public entrance readback",
+      "next_action": "Implemented delayed direct-workspace recovery with unchanged iframe sandbox and exact CSP hashes. Local Node 24.24.0: three employee entrance/PWA regressions passed. Protected CI and actual public website deployment pending; direct VPS origin timeout remains a separate live availability blocker.",
+      "acceptance": "Blank embedded workspace exposes a keyboard-accessible direct-open action after a brief wait; trusted readiness hides it, untrusted messages cannot hide it, and no navigation or secret is sent automatically. Existing standalone manifest, CSP, sandbox and mobile keyboard tests pass; distinguish public source patch and actual production activation.",
+      "evidence": [
+        {
+          "commit": "5e6652c6e20773c9cfa295cadaef3d7d9896eb24",
+          "platform": "Linux Node 24.24.0",
+          "check": "node --test tests/test_employee_entrance_pwa.mjs",
+          "result": "3 passed; no new inference",
+          "reference": "tests/test_employee_entrance_pwa.mjs"
+        }
+      ]
     }
   ]
 }
