@@ -2587,6 +2587,7 @@ test('blank audio trim bounds never silently export from zero',async t=>{
  const start=nodes.find(e=>e.attrs['aria-label']==='Start seconds'),end=nodes.find(e=>e.attrs['aria-label']==='End seconds'),preview=nodes.find(n=>n.textContent==='Preview selection'),prepare=nodes.find(n=>n.textContent==='Prepare WAV'),download=nodes.find(n=>n.textContent==='Download trimmed WAV');
  assert.equal(prepare.disabled,false);prepare.click();assert.equal(saved.length,1);assert.equal(download.hidden,false);
  start.value='';start.events.input();assert.equal(prepare.disabled,true);assert.equal(preview.disabled,true);assert.equal(download.hidden,true);prepare.click();assert.equal(saved.length,1,'blank entry must save nothing');
+ nodes.find(n=>n.textContent==='Stop preview').click();assert.equal(preview.disabled,true,'stopping preview cannot re-enable a blank range');await preview.click();assert.equal(prepare.disabled,true);
  start.value='0.25';end.value='0.8';end.events.input();assert.equal(prepare.disabled,false);prepare.click();assert.equal(parsePcmWav(new Uint8Array(await saved[1].arrayBuffer())).frames,4400);
  end.value='';end.events.input();assert.equal(prepare.disabled,true);assert.equal(preview.disabled,true);
 });
@@ -2603,4 +2604,11 @@ test('actual creative and provider source jobs show human-readable work instead 
  ])assert.equal(ownerJobTitle({id:'gc-patch-src-example',kind:'code_review',title}),label);
  for(const title of ['constructor: access internal','Fix /tmp/private.js','Fix stack trace'])assert.equal(ownerJobTitle({kind:'code_review',title}),'Engineering maintenance');
  assert.equal(ownerJobTitle({kind:'code_review',title:'Improve quality of saved clips'}),'Improve quality of saved clips');
+});
+
+test('explicit API usage refresh commands stay in the private read-only route',t=>{
+ if(unresolvedProductFinding('explicit-api-usage-refresh-v1'))return t.skip('exact known source defect awaiting assignment');
+ for(const q of ['Refresh API usage','Refresh all API usage','Can you refresh my API usage?','Refresh API provider usage','Recheck API quotas','Refresh OmniRoute API model usage'])assert.deepEqual(naturalUsageRefresh(q),{kind:'capacity',providers:null},q);
+ for(const q of ['Refresh API usage?','What is my API usage?','Refresh API keys','Update API provider settings','Do not refresh API usage','Refresh API usage and enable paid fallback'])assert.equal(naturalUsageRefresh(q),null,q);
+ assert.deepEqual(naturalUsageRefresh('Refresh Groq usage'),{kind:'capacity',providers:['groq']});
 });

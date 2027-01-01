@@ -289,5 +289,11 @@ export const VERIFIED_SOURCE_FINDINGS=Object.freeze([
     "path": "dashboard/command-center/native-v8-9/workforce-job-detail.mjs",
     "before": "  const heading=t.split(':',1)[0].trim();\n  return /^(?:Fix|Improve|Keep|Prevent|Restore|Make|Open|Show) [A-Za-z ,]{5,103}$/.test(heading.replace(/\\b[23]D\\b/g,'DD').replace(/([A-Za-z])-(?=[A-Za-z])/g,'$1 '))&&!/[A-Za-z]{24,}|\\b(?:traceback|stack trace)\\b/i.test(heading)?heading:'Engineering maintenance';",
     "objective": "Branding: after extracting heading, map exact categories Moho 2D animation\u2192Improve Moho animation timing; Blender animation quality\u2192Improve Blender animation quality; Video quality\u2192Improve video quality; Provider utilization\u2192Improve provider usage; Quality assurance\u2192Improve production quality. Preserve all other title guards."
+  },
+  {
+    "check": "explicit-api-usage-refresh-v1",
+    "path": "dashboard/command-center/native-v8-9/chat-read-intents.mjs",
+    "before": "  if(!/^(?:refresh|recheck|update) (?:the |my |our )?(?:all )?(?:(?:hosted |omniroute )?(?:provider |providers['\u2019] |model )?|google gemini |gemini |groq |open ?router |cloudflare(?: workers ai| ai)? |nvidia |mistral |cohere |samba ?nova |hugging ?face |bazaar ?link |kilo(?: gateway)? |requesty |cl[o\u014d]d(?:free)? |orca ?router )(?:usage(?: levels| readings)?|quota(?:s)?|(?:account |provider )?allowances?|rate limits?)(?: now| please)?$/.test(q))return null;",
+    "objective": "Improve provider usage: recognize Refresh API usage, Refresh all API usage, Can you refresh my API usage?, and Refresh API provider usage via naturalUsageRefresh. Add optional api after hosted/omniroute and before provider/model qualifier. Preserve named providers, strict question/command guards and read-only behavior."
   }
 ]);

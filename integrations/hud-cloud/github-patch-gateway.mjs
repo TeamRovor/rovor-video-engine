@@ -290,6 +290,16 @@ function pythonMultilineIndentationInvalid(c,excerpt){
  const at=excerpt.indexOf(c.before);
  return at>=0&&(at>0&&excerpt[at-1]!=='\n'||c.before.match(/^[ \t]*/)[0]!==c.after.match(/^[ \t]*/)[0]);
 }
+// A partial Python body edit must not introduce a new local import. In
+// the real Moho proposal, importing math again made earlier global math
+// references in main() unbound. Existing identical imports remain valid.
+function pythonLocalImportInvalid(c){
+ if(!c?.path?.endsWith('.py')||typeof c.before!=='string'||typeof c.after!=='string')return false;
+ const local=x=>x.match(/^[ \t]+(?:import[ \t]+|from[ \t]+[\w.]+[ \t]+import[ \t]+)[^\r\n]+/gm)||[];
+ const old=local(c.before);
+ return local(c.after).some(line=>{const i=old.indexOf(line);if(i<0)return true;old.splice(i,1);return false;});
+}
+const pythonLocalImportHint='Do not add an import inside the Python function: it can shadow an existing module binding and break earlier statements. Reuse the already imported module and existing helpers. For Moho timing use the real decoded WAV duration, not the rounded cue end.';
 // Known product contract from the real Instagram artwork repair: the private
 // provider rejects combined prompts over 480 characters; a maximum reference
 // brief uses 210 characters plus the fixed 74-character reference prefix.
@@ -366,6 +376,7 @@ function repositorySourceChange(c,p){
  return p?.repository_source_v1===true&&!!target&&!!c&&target.path===c.path&&p.path===c.path&&p.blob_sha===c.blob_sha&&
  typeof p.source_excerpt==='string'&&p.source_excerpt.split(c.before).length===2&&!looksSensitive(c.after)&&
  !pythonMultilineIndentationInvalid(c,p.source_excerpt)&&
+ !pythonLocalImportInvalid(c)&&
  !artworkPromptContractInvalid(c,p.source_excerpt)&&
  !workforceFreshnessContractInvalid(c,p)&&
  !groundedStatusRegexInvalid(c)&&
@@ -1620,6 +1631,7 @@ export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch,{c
        else if(namedIdleBriefContractInvalid(prior.change,{source_excerpt:scope.snippet,objective:body.brief}))correctionFeedback=namedIdleBriefHint;
        else if(workforceFreshnessContractInvalid(prior.change,{source_excerpt:scope.snippet,objective:body.brief}))correctionFeedback=workforceFreshnessHint;
        else if(voicePlayerResetContractInvalid(prior.change,{source_excerpt:scope.snippet,objective:body.brief}))correctionFeedback=voicePlayerResetHint;
+       else if(pythonLocalImportInvalid(prior.change))correctionFeedback=pythonLocalImportHint;
        else if(repositorySourceRestrictedCallsChanged(prior.change))correctionFeedback='The exact prior proposal changed the restricted call signature. Keep existing calls unchanged; use .test() instead of a new regex .exec() for boolean predicates. Preserve original behavior and complete the stated objective without new restricted calls.';
        sourcePreflightFeedback=!!correctionFeedback;
       }
@@ -2856,6 +2868,7 @@ export function walterSourceReviewPrompt(row,packet,c){
 const sourcePreflightLesson=env=>(row,packet)=>{
  const {change:c}=parsePatch(row.output,row.base_commit,env);
  if(pythonMultilineIndentationInvalid(c,packet.source_excerpt))return 'python_indent';
+ if(pythonLocalImportInvalid(c))return 'python_local_import';
  if(repositorySourceRestrictedCallsChanged(c))return 'restricted_call';
  return repositorySourceChange(c,packet)&&!safeText(walterSourceReviewPrompt(row,packet,c),4000)?'oversized':null;
 };
