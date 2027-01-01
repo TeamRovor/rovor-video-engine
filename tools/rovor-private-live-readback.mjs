@@ -18,6 +18,7 @@ import {workforceTimeline,workforceEvidence,verifiedHostedWorkforceReceipt,valid
 import {hostedAdmissionEvidence,deriveHostedAtlas,measuredHostedLimits,boundGeminiProjectLimits,boundGeminiProjectSampleInfo} from '../dashboard/command-center/native-v8-9/mission-atlas.mjs';
 import {websiteLinkEvidence,websitePageEvidence} from '../dashboard/command-center/native-v8-9/studio-web-links.mjs';
 import {artworkFeedbackCategory,ARTWORK_ENVELOPE_CODES} from '../integrations/hud-cloud/artwork-lane.mjs';
+import {isStandingProductPath} from '../integrations/hud-cloud/github-patch-gateway.mjs';
 import {validKernelPressure,validGatewayHeartbeat,validGatewayProcess} from '../integrations/hud-cloud/hosted-runtime-evidence.mjs';
 const ORIGIN='https://rovor-hud-telemetry.rovordigital.workers.dev';
 const SHA=/^[a-f0-9]{40}$/,DIGEST=/^[a-f0-9]{64}$/;
@@ -38,6 +39,15 @@ function laneObservation(value,states,now){
  if(!value||!states.has(value.state)||!at(value.observed_at,now))return null;
  const evidence=value.source_author_fence,fields=['file_blocked','author_blocked','outstanding','active','current_review','prior_or_expired_review','other_review'];
  const fence=value.state==='source_author_fenced'&&evidence&&fields.every(k=>num(evidence[k]))&&evidence.outstanding===evidence.active+evidence.current_review+evidence.prior_or_expired_review+evidence.other_review?Object.fromEntries(fields.map(k=>[k,evidence[k]])):null;
+ if(fence&&Array.isArray(evidence.file_details)&&evidence.file_details.length<=4){
+  const patchStates=new Set(['queued','running','opened','failed','uncertain','no_writer']),releaseStates=new Set(['claimed','uncertain',null]);
+  const errors=new Set(['patch_stopped_or_expired','patch_base_stale','patch_blob_mismatch','patch_anchor_not_unique','patch_file_invalid','reviewed_patch_required','patch_source_scope_mismatch','patch_duplicate_or_superseded','patch_proposal_invalid','patch_execution_unconfirmed','github_operation_denied','github_write_receipt_unconfirmed','source_repin_required','source_scope_invalidated',null]);
+  const details=evidence.file_details.filter(d=>d&&isStandingProductPath(d.path)&&patchStates.has(d.patch_state)&&
+   (d.patch_expired===null||typeof d.patch_expired==='boolean')&&(d.pr_number===null||num(d.pr_number)&&d.pr_number>0)&&
+   errors.has(d.patch_error)&&releaseStates.has(d.release_state)&&typeof d.has_events==='boolean').map(d=>({
+    path:d.path,patch_state:d.patch_state,patch_expired:d.patch_expired,pr_number:d.pr_number,patch_error:d.patch_error,release_state:d.release_state,has_events:d.has_events}));
+  if(details.length)fence.file_details=details;
+ }
  return {state:value.state,observed_at:value.observed_at,fresh:now-value.observed_at<=360000,...(fence?{source_author_fence:fence}:{})};
 }
 

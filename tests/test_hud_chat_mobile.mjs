@@ -2212,3 +2212,35 @@ test('voice studio blocks a duplicate submission until the lost response is reso
  refresh.click();await tick();assert(calls.some(x=>x.url.endsWith('/'+id)));
  assert.equal(generate.disabled,false,'a verified empty result permits a fresh job');
 });
+
+test('local media tools recover from a failed lazy import without reloading the HUD',async t=>{
+ if(unresolvedProductFinding('media-lazy-retry-v1'))return t.skip('exact known source defect awaiting assignment');
+ const {mountLazyMedia}=await import('../dashboard/command-center/native-v8-9/studio-media-loader.mjs');
+ const nodes=[];
+ function make(doc,tag,cls='',text=''){const el={tag,textContent:text,style:{},children:[],append(...xs){this.children.push(...xs);},replaceChildren(...xs){this.children=xs;},setAttribute(){}};nodes.push(el);return el;}
+ const doc={},creative=make(doc,'div'),button=(doc,text,fn)=>{const b=make(doc,'button','',text);b.click=fn;return b;};
+ let loads=0,mounts=0;
+ const studio=mountLazyMedia({doc,creative,make,button,isActive:()=>true,isDestroyed:()=>false},async()=>{if(++loads===1)throw Error('transient');return {mountLocalMediaTools(){mounts++;return {clear(){}};}};});
+ await studio.load();const retry=nodes.find(n=>n.tag==='button'&&/retry/i.test(n.textContent));
+ assert.ok(retry,'a failed import offers a direct retry');
+ retry.click();await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(loads,2);assert.equal(mounts,1);
+ await studio.load();assert.equal(loads,2,'successful mount cannot be repeated');
+});
+
+test('actual downloadable quote app rounds tax to cents and sums the displayed amounts',async t=>{
+ if(unresolvedProductFinding('quote-preview-exact-cent-totals-v1'))return t.skip('exact known source defect awaiting assignment');
+ const {standaloneNativeAppHtml}=await import('../dashboard/command-center/native-v8-9/native-app-preview.mjs');
+ const appId='3ea84269-cce5-4192-8a27-e3801b30dfea',script=standaloneNativeAppHtml('quote',appId).match(/<script>([\s\S]+)<\/script>/)[1];
+ for(const [rows,tax,expected] of [
+  [[{id:1,label:'Example',quantity:1,rate:0.10}],15,'Subtotal $0.10 · Tax $0.02 · Total $0.12'],
+  [[{id:1,label:'Editing',quantity:2,rate:65}],6,'Subtotal $130.00 · Tax $7.80 · Total $137.80'],
+  [[{id:1,label:'Example',quantity:3,rate:0.10},{id:2,label:'Extra',quantity:1,rate:0.05}],7.25,'Subtotal $0.35 · Tax $0.03 · Total $0.38']
+ ]){
+  const all=[],doc={defaultView:{localStorage:{getItem:()=>JSON.stringify({rows,tax}),setItem(){}}}};
+  function element(tag){const el={tag,ownerDocument:doc,textContent:'',style:{},children:[],append(...xs){this.children.push(...xs);},replaceChildren(...xs){this.children=xs;},attachShadow(){return this.shadowRoot=element('shadow');},setAttribute(){},addEventListener(){}};all.push(el);return el;}
+  const host=element('main');doc.createElement=element;doc.getElementById=()=>host;
+  vm.runInNewContext(script,{document:doc,Intl});
+  assert.equal(all.find(x=>x.className==='sum')?.textContent,expected);
+ }
+});
