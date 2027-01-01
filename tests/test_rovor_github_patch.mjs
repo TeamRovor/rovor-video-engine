@@ -4397,7 +4397,7 @@ test('every maintained product finding passes the actual bounded admission valid
  assert.equal(rules.length,VERIFIED_SOURCE_FINDINGS.length,'no duplicate evidence fingerprints');
 });
 
-for(const checks of [['bare-provider-official-names-v1','audio-mp3-source-sample-rate-v1'],['latest-saved-audio-retrieval-v1','project-back-focus-selected-v1'],['ready-audio-exact-type-v1','inline-mp4-single-download-v1']])test('verified findings reach distinct-file author queue: '+checks.join(', '),async()=>{
+for(const checks of [['bare-provider-official-names-v1','audio-mp3-source-sample-rate-v1'],['latest-saved-audio-retrieval-v1','project-back-focus-selected-v1'],['ready-audio-exact-type-v1','inline-mp4-single-download-v1'],['latest-video-download-read-v1','large-queue-live-card-v1']])test('verified findings reach distinct-file author queue: '+checks.join(', '),async()=>{
  const {VERIFIED_SOURCE_FINDINGS}=await import('../integrations/hud-cloud/verified-source-findings.mjs');
  const {maintainRepositoryStandingProduct}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
