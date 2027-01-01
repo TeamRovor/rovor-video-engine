@@ -988,7 +988,7 @@ function sourceAuthorAdmissionSql(parallel,part='both'){
     AND NOT EXISTS(SELECT 1 FROM hud_github_patch_jobs p WHERE p.job_id=j.id AND p.output_sha256=j.output_sha256
      AND p.state='failed' AND p.finished_at IS NOT NULL AND p.commit_sha IS NULL AND p.pr_number IS NULL
      AND p.error_code IN ('patch_base_stale','patch_blob_mismatch','patch_anchor_not_unique','patch_file_invalid',
-       'reviewed_patch_required','patch_source_scope_mismatch','patch_duplicate_or_superseded','patch_proposal_invalid')
+       'reviewed_patch_required','patch_source_scope_mismatch','patch_duplicate_or_superseded','patch_proposal_invalid','patch_stopped_or_expired')
      AND NOT EXISTS(SELECT 1 FROM hud_github_patch_events e WHERE e.job_id=p.job_id))
    )
   ))`;
@@ -2140,6 +2140,7 @@ export async function githubPatchTick(env,now=Date.now(),send=fetch){
   // queue. Each lane is still serialized and has its original STOP checks.
   try{await recoverOpenedRepositoryDraft(env,now,send);}catch{console.warn('repository_draft_receipt_reconciliation_failed');}
   try{await maintainDirectHudRequests(env,now,send);}catch{console.warn('direct_source_request_maintenance_failed');}
+  try{await settleExpiredRepositoryWriter(env,now);}catch{console.warn('expired_repository_writer_reconciliation_failed');}
   try{await maintainDirectCodeDrafts(env,now);}catch{console.warn('direct_code_draft_maintenance_failed');}
   try{await maintainRepositoryStandingProduct(env,now,send);}catch{console.warn('repository_standing_product_maintenance_failed');}
   try{await maintainMultiPatchDrafts(env,now);}catch{console.warn('repo_worktree_draft_maintenance_failed');}
@@ -2850,11 +2851,48 @@ async function acceptedDirectCodeDraft(env,job,now){
  let packet;try{packet=JSON.parse(row.prompt.slice(row.prompt.indexOf('\n')+1));}catch{return false;}
  return (row.target==='repository_source_v1'?repositoryWideEnabled(env)&&repositorySourceChange(c,packet)&&singleSourceAuthorMatches(packet,row.employee,c.path):row.employee==='Mike'&&(safeDirectHudCodeDraft(c)||approvedContinuousCommandAlias(c,packet)))&&packet.objective===row.request_text&&packet.base_commit===job.source_commit&&packet.path===c.path&&packet.blob_sha===c.blob_sha&&packet.source_excerpt===row.snippet&&row.snippet.split(c.before).length===2;
 }
-async function maintainDirectCodeDrafts(env,now){
+// Close only expired, never-started repository writer authorizations. A
+// queued row can never be claimed after its expiry, but previously kept its
+// accepted file fenced indefinitely. Preserve its original receipt and
+// never touch an opened, running, uncertain, or evidence-bearing write.
+export async function settleExpiredRepositoryWriter(env,now){
+ const db=env.DB;
+ if(!ready(env)||!await gate(db)||!await bootstrapMode(db))return false;
+ const row=await db.prepare(`SELECT p.job_id,p.output_sha256,p.expires_at,a.id request_id,a.series_approved_at
+  FROM hud_github_patch_jobs p JOIN hud_direct_source_requests a ON a.job_id=p.job_id
+  JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at=a.series_approved_at
+  WHERE p.state='queued' AND p.expires_at<=? AND p.started_at IS NULL AND p.finished_at IS NULL
+   AND p.commit_sha IS NULL AND p.pr_number IS NULL AND a.state='queued' AND a.target='repository_source_v1'
+   AND a.expires_at>? AND z.expires_at>?
+   AND NOT EXISTS(SELECT 1 FROM hud_github_patch_events e WHERE e.job_id=p.job_id)
+   AND NOT EXISTS(SELECT 1 FROM hud_github_native_releases r WHERE r.job_id=p.job_id)
+  ORDER BY p.expires_at LIMIT 1`).bind(now,now,now).first();
+ if(!row)return false;
+ const result=await db.batch([
+  db.prepare(`UPDATE hud_github_patch_jobs SET state='failed',error_code='patch_stopped_or_expired',finished_at=?
+   WHERE job_id=? AND output_sha256=? AND expires_at=? AND expires_at<=? AND state='queued'
+    AND started_at IS NULL AND finished_at IS NULL AND commit_sha IS NULL AND pr_number IS NULL
+    AND NOT EXISTS(SELECT 1 FROM hud_github_patch_events e WHERE e.job_id=hud_github_patch_jobs.job_id)
+    AND NOT EXISTS(SELECT 1 FROM hud_github_native_releases r WHERE r.job_id=hud_github_patch_jobs.job_id)
+    AND EXISTS(SELECT 1 FROM hud_direct_source_requests a JOIN hud_cloud_workforce_series z ON z.id=1
+     WHERE a.id=? AND a.job_id=hud_github_patch_jobs.job_id AND a.state='queued' AND a.target='repository_source_v1'
+      AND a.series_approved_at=? AND a.expires_at>? AND z.active=1 AND z.approved_at=a.series_approved_at AND z.expires_at>?)
+    AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1`)
+   .bind(now,row.job_id,row.output_sha256,row.expires_at,now,row.request_id,row.series_approved_at,now,now),
+  db.prepare(`UPDATE hud_direct_source_requests SET state='blocked',error_code='patch_stopped_or_expired'
+   WHERE id=? AND job_id=? AND state='queued' AND changes()=1`).bind(row.request_id,row.job_id)
+ ]);
+ return result.every(r=>r.meta?.changes===1);
+}
+// A claimed ACCEPT is not by itself an exact publication authorization.
+// If the deterministic writer preflight explicitly refuses the accepted
+// output before any draft exists, retain a terminal rejection, do not replay
+// the inference or keep that file fenced. Transient errors remain pending.
+export async function maintainDirectCodeDrafts(env,now){
  const db=env.DB;
  const series=await db.prepare('SELECT active,source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1').first();
  if(!validDirectRequestSeries(series,now)||!await gate(db))return;
- const rows=await db.prepare(`SELECT j.id,j.output_sha256 FROM hud_direct_source_requests a
+ const rows=await db.prepare(`SELECT j.id,j.output_sha256,a.id request_id,a.target request_target FROM hud_direct_source_requests a
   JOIN hud_cloud_workforce_jobs j ON j.id=a.job_id JOIN hud_github_patch_task_sources s ON s.job_id=j.id
   JOIN hud_cloud_workforce_jobs w ON w.id='wr-'||j.id AND w.revision=j.output_sha256
   WHERE a.state='queued' AND a.target<>'multi_worktree_v1' AND a.target NOT LIKE 'website_root:%' AND a.expires_at>? AND a.series_approved_at=?
@@ -2862,7 +2900,32 @@ async function maintainDirectCodeDrafts(env,now){
   AND (s.path IN (?,?,?) OR a.target='repository_source_v1') AND NOT EXISTS(SELECT 1 FROM hud_github_patch_jobs p WHERE p.job_id=j.id)
   AND NOT EXISTS(SELECT 1 FROM hud_github_patch_applied_sources r WHERE r.job_id=j.id)
   ORDER BY a.created_at LIMIT 6`).bind(now,series.approved_at,CHAT_CODE,WORKSPACE_CODE,JOB_CODE).all();
- for(const j of rows.results||[]){const saved=await queueGithubPatch(env,{job_id:j.id,output_sha256:j.output_sha256},now);if(saved.status===202)return saved;}
+ for(const j of rows.results||[]){
+  const saved=await queueGithubPatch(env,{job_id:j.id,output_sha256:j.output_sha256},now);
+  if(saved.status===202)return saved;
+  const reason=saved.body?.error==='reviewed_patch_required'?'source_review_preflight_failed':
+   ['patch_proposal_invalid','patch_source_scope_mismatch'].includes(saved.body?.error)?'source_proposal_invalid':null;
+  if(!reason||j.request_target!=='repository_source_v1')continue;
+  await db.batch([
+   db.prepare(`INSERT OR IGNORE INTO hud_direct_source_attempt_outcomes(job_id,request_id,output_sha256,observed_at,reason)
+    SELECT ?,?,?,?,? WHERE (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
+    AND EXISTS(SELECT 1 FROM hud_direct_source_requests a JOIN hud_cloud_workforce_series z ON z.id=1
+     JOIN hud_cloud_workforce_jobs j ON j.id=a.job_id
+     JOIN hud_cloud_workforce_jobs w ON w.id='wr-'||j.id AND w.revision=j.output_sha256
+     WHERE a.id=? AND a.job_id=? AND a.target='repository_source_v1' AND a.state='queued'
+     AND a.series_approved_at=? AND a.expires_at>? AND z.active=1 AND z.approved_at=a.series_approved_at AND z.expires_at>?
+     AND j.state='needs_review' AND j.human_review='not_recorded' AND j.output_sha256=?
+     AND w.state='needs_review' AND w.error_code='walter_accepted')
+    AND NOT EXISTS(SELECT 1 FROM hud_github_patch_jobs p WHERE p.job_id=?)
+    AND NOT EXISTS(SELECT 1 FROM hud_github_patch_events e WHERE e.job_id=?)
+    AND NOT EXISTS(SELECT 1 FROM hud_github_native_releases r WHERE r.job_id=?)
+    AND NOT EXISTS(SELECT 1 FROM hud_github_patch_applied_sources r WHERE r.job_id=? AND r.output_sha256=?
+     UNION ALL SELECT 1 FROM hud_github_all_superseded_sources r WHERE r.job_id=? AND r.output_sha256=?)`)
+    .bind(j.id,j.request_id,j.output_sha256,now,reason,j.request_id,j.id,series.approved_at,now,now,j.output_sha256,j.id,j.id,j.id,j.id,j.output_sha256,j.id,j.output_sha256),
+   db.prepare(`UPDATE hud_direct_source_requests SET state='blocked',error_code=?
+    WHERE id=? AND job_id=? AND state='queued' AND changes()=1`).bind(reason,j.request_id,j.id)
+  ]);
+ }
 }
 async function acceptedCuratedCss(env,job){
  if(job.human_review!=='not_recorded'||!job.id.startsWith('gc-patch-src-'))return false;

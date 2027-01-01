@@ -2186,3 +2186,29 @@ test('editable Scout 2D lip-sync project uses a portable render path before savi
  assert.match(prefix,/scene\.frame_set\(1\)/);assert.match(script,/ROVOR-Scout-Lip-Sync\.blend/);
  assert.match(prefix,/strip\.sound\.pack\(\)/);
 });
+
+test('actual 2D and 3D creative source assignments keep human-readable titles without exposing code',async t=>{
+ if(unresolvedProductFinding('creative-source-title-readable-v1'))return t.skip('exact known source defect awaiting assignment');
+ const {ownerJobTitle}=await import('../dashboard/command-center/native-v8-9/workforce-job-detail.mjs');
+ for(const title of ['Improve Moho-compatible 2D animation project portability','Improve 3D character rendering','Improve lip-sync video quality'])assert.equal(ownerJobTitle({kind:'code_review',title}),title);
+ for(const title of ['Fix source /tmp/private.js','Fix 0123456789abcdef0123456789abcdef','Fix stack trace','Fix 123456789 source','Fix token_secret'])assert.equal(ownerJobTitle({kind:'code_review',title}),'Engineering maintenance');
+});
+test('voice studio blocks a duplicate submission until the lost response is resolved',async t=>{
+ if(unresolvedProductFinding('voice-submit-recover-before-retry-v1'))return t.skip('exact known source defect awaiting assignment');
+ const {mountVoiceStudio}=await import('../dashboard/command-center/native-v8-9/studio-audio.mjs');
+ const nodes=[],calls=[];
+ function make(doc,tag,cls='',text=''){const el={tag,textContent:text,value:'',open:false,hidden:false,disabled:false,style:{},children:[],events:{},append(...x){this.children.push(...x);},setAttribute(){},getAttribute(){return null;},addEventListener(n,fn){this.events[n]=fn;}};nodes.push(el);return el;}
+ const button=(doc,text,fn)=>{const el=make(doc,'button','',text);el.click=fn;return el;};
+ const doc={},creative=make(doc,'div'),win={crypto:webcrypto,setTimeout:()=>1,clearTimeout(){},fetch:async(url,opts={})=>{calls.push({url,opts});if(opts.method==='POST')throw Error('lost response');return {ok:true,json:async()=>({ready:true,job:null})};}};
+ mountVoiceStudio({doc,win,creative,group:(doc,a,b)=>make(doc,'section','',b),make,button,linked:(doc,text)=>make(doc,'a','',text),isActive:()=>true,isDestroyed:()=>false});
+ const details=nodes.find(x=>x.tag==='details'),script=nodes.find(x=>x.tag==='textarea'),generate=nodes.find(x=>x.textContent==='Generate narration'),refresh=nodes.find(x=>x.textContent==='Refresh saved voice');
+ const tick=()=>new Promise(resolve=>setImmediate(resolve));
+ details.open=true;details.events.toggle();await tick();
+ script.value='An original voice line';script.events.input();assert.equal(generate.disabled,false);
+ generate.click();await tick();assert.equal(calls.filter(x=>x.opts.method==='POST').length,1);
+ assert.equal(generate.disabled,true,'unknown submission must require recovery before another job');
+ generate.click();await tick();assert.equal(calls.filter(x=>x.opts.method==='POST').length,1);
+ const id=JSON.parse(calls.find(x=>x.opts.method==='POST').opts.body).client_id;
+ refresh.click();await tick();assert(calls.some(x=>x.url.endsWith('/'+id)));
+ assert.equal(generate.disabled,false,'a verified empty result permits a fresh job');
+});
