@@ -70,13 +70,15 @@ export async function readWorkerContinuity(db,now=Date.now()){
   const first=await db.prepare('SELECT MIN(observed_at) AS first FROM hud_hosted_worker_heartbeat_minutes').first();
   if(!number(first?.first,now,1))return {status:503,body:{error:'continuity_not_yet_observed'}};
   const start=Math.max(now-86400000,first.first);
-  const [heartbeat,ticks,work,quality,control,modelLearning]=await Promise.all([
+  const [heartbeat,ticks,work,quality,control,modelLearning,deployed]=await Promise.all([
    db.prepare('SELECT observed_at FROM hud_hosted_worker_heartbeat_minutes WHERE observed_at BETWEEN ? AND ? ORDER BY observed_at LIMIT 1441').bind(start,now).all(),
    db.prepare('SELECT started_at,result_state,http_status FROM hud_cloud_workforce_native_ticks WHERE started_at BETWEEN ? AND ? ORDER BY started_at LIMIT 2000').bind(start,now).all(),
-   db.prepare(`SELECT COUNT(DISTINCT u.job_id) AS free_receipts,MAX(u.recorded_at) AS last_free_receipt_at FROM hud_hosted_workforce_usage u
+   db.prepare(`WITH exact_receipts AS (SELECT DISTINCT u.job_id,u.recorded_at FROM hud_hosted_workforce_usage u
      JOIN hud_cloud_workforce_jobs j ON j.id=u.job_id AND j.output_sha256=u.output_sha256 AND j.actual_model=u.actual_model AND j.finished_at=u.recorded_at
      JOIN hud_hosted_workforce_claims k ON k.job_id=u.job_id AND k.provider=u.provider AND k.route=u.requested_model AND k.actual_model=u.actual_model AND k.authorized_at BETWEEN 1 AND u.recorded_at
-     WHERE u.recorded_at BETWEEN ? AND ? AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0`).bind(start,now).first(),
+     WHERE u.recorded_at BETWEEN ? AND ? AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0),
+     ordered AS (SELECT recorded_at,LAG(recorded_at,1,?) OVER(ORDER BY recorded_at,job_id) previous FROM exact_receipts)
+     SELECT COUNT(*) AS free_receipts,MAX(recorded_at) AS last_free_receipt_at,MAX(recorded_at-previous) AS receipt_gap FROM ordered`).bind(start,now,start).first(),
    db.prepare(`SELECT SUM(CASE WHEN w.error_code='walter_accepted' AND NOT ${supervisorQualityFindingSql('sr')} THEN 1 ELSE 0 END) AS accepted,
      SUM(CASE WHEN w.error_code='walter_escalated' OR ${supervisorQualityFindingSql('sr')} THEN 1 ELSE 0 END) AS revisions,
      MAX(CASE WHEN w.error_code='walter_accepted' AND NOT ${supervisorQualityFindingSql('sr')} THEN w.finished_at END) AS last_independent_approval_at
@@ -86,7 +88,16 @@ export async function readWorkerContinuity(db,now=Date.now()){
      (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='queued') AS queued,
      (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='running') AS running,
      (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='uncertain') AS uncertain`).first(),
-   readWorkforceLearning(db,now)
+   readWorkforceLearning(db,now),
+   // Protected release evidence, not GitHub draft creation or a model's
+   // self-reported completion. Count only the actual employee source output.
+   db.prepare(`SELECT COUNT(DISTINCT n.job_id) AS deployed,MAX(n.deployed_at) AS last_deployed
+    FROM hud_github_native_releases n JOIN hud_github_patch_jobs p ON p.job_id=n.job_id AND p.pr_number=n.pr_number AND p.commit_sha=n.head_sha
+    JOIN hud_cloud_workforce_jobs j ON j.id=p.job_id AND j.output_sha256=p.output_sha256 AND j.state='needs_review'
+    JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.actual_model=j.actual_model AND u.recorded_at=j.finished_at
+    JOIN hud_hosted_workforce_claims c ON c.job_id=j.id AND c.provider=u.provider AND c.route=u.requested_model AND c.actual_model=u.actual_model AND c.authorized_at BETWEEN 1 AND u.recorded_at
+    WHERE n.state='merged' AND length(n.merge_sha)=40 AND n.deployment_run_id>0 AND n.deployed_at BETWEEN ? AND ?
+     AND n.finished_at<=n.deployed_at AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0`).bind(start,now).first().catch(()=>null)
   ]);
   const contacts=(heartbeat.results||[]).map(r=>r.observed_at),checks=(ticks.results||[]).map(r=>r.started_at);
   if(!contacts.length||contacts.length>1441||checks.length>2000||![...contacts,...checks].every(x=>number(x,now,start)))throw Error('continuity_unverified');
@@ -97,12 +108,16 @@ export async function readWorkerContinuity(db,now=Date.now()){
   const duration=now-start,enabled=control?.enabled===1;
   if(![work?.free_receipts,quality?.accepted??0,quality?.revisions??0,control?.queued,control?.running,control?.uncertain].every(x=>number(x,Number.MAX_SAFE_INTEGER)))throw Error('continuity_unverified');
   const lastFree=work.last_free_receipt_at??null,lastApproval=quality?.last_independent_approval_at??null;
+  const receiptGap=work.free_receipts?Math.max(work.receipt_gap??0,now-(lastFree??start)):duration;
+  const deploymentCount=deployed&&number(deployed.deployed,Number.MAX_SAFE_INTEGER)?deployed.deployed:null,lastDeployment=deployed?.last_deployed??null;
   if((work.free_receipts>0?!number(lastFree,now,start):lastFree!==null)||(quality?.accepted>0?!number(lastApproval,now,start):lastApproval!==null))throw Error('continuity_unverified');
+  if(!number(receiptGap,duration)||work.free_receipts>0&&!number(work.receipt_gap,duration))throw Error('continuity_unverified');
+  const deploymentEvidence=deploymentCount!==null&&(deploymentCount>0?number(lastDeployment,now,start):lastDeployment===null)?{verified_source_deployments:deploymentCount,last_source_deployed_at:lastDeployment}:{};
   return {status:200,body:{source:'private_worker_continuity',observed_at:now,tracking_started_at:first.first,window_started_at:start,tracked_ms:duration,
    observed_minutes:contacts.length,last_contact_at:last,worker_online:now-last<=120000,largest_worker_gap_ms:workerGap,
    scheduler_checks:checks.length,largest_scheduler_gap_ms:schedulerGap,stopped_checks:stopped,unhealthy_checks:unhealthy,
    verified_24h_contact:enabled&&now-last<=120000&&duration>=86400000&&workerGap<=180000&&schedulerGap<=600000&&stopped===0&&unhealthy===0,
-   free_receipts:work.free_receipts,last_free_receipt_at:lastFree,independent_approvals:quality.accepted??0,last_independent_approval_at:lastApproval,independent_revisions:quality.revisions??0,
+   free_receipts:work.free_receipts,last_free_receipt_at:lastFree,largest_free_result_gap_ms:receiptGap,...deploymentEvidence,independent_approvals:quality.accepted??0,last_independent_approval_at:lastApproval,independent_revisions:quality.revisions??0,
    enabled,queued:control.queued,running:control.running,uncertain:control.uncertain,mac_required:false,model_learning:modelLearning}};
  }catch{return {status:503,body:{error:'continuity_unverified'}};}
 }

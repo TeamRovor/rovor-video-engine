@@ -2751,7 +2751,7 @@ test('the exact independently reviewed no-write stale visual patch can be re-pin
  assert.equal(await canRecoverKnownNativePreflight(s.env,scope,series,NOW),false);
 });
 
-for(const prewriteFailure of [false,true])test('repository-wide standing edit pins a public tracked file, assigns its specialist and requires independent review before branch write (prewrite recovery '+prewriteFailure+')',async()=>{
+for(const prewriteFailure of [false,true,'first-merge','first-unverified','known-merge','known-unverified'])test('repository-wide standing edit pins a public tracked file, assigns its specialist and requires independent review before branch write (prewrite recovery '+prewriteFailure+')',async()=>{
  const {repositorySourcePath,repositorySourceTarget,queueDirectHudRepair}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  const s=setup(),db=s.sqlite,calls=[];enable(s);
  db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
@@ -2818,7 +2818,39 @@ for(const prewriteFailure of [false,true])test('repository-wide standing edit pi
  assert.equal((await releaseNativeHudDraft(s.env,NOW+7,releaseSend)).state,'exact_ci_not_green');assert.deepEqual(writes,[]);
  green=true;tampered=true;assert.equal((await releaseNativeHudDraft(s.env,NOW+8,releaseSend)).state,'pr_blob_mismatch');assert.deepEqual(writes,[]);
  tampered=false;
- if(prewriteFailure){
+ if(['first-merge','first-unverified','known-merge','known-unverified'].includes(prewriteFailure)){
+  const known=prewriteFailure.startsWith('known-'),unverified=prewriteFailure.endsWith('unverified');
+  failMerge=!known;
+  if(known){
+   const actual=s.env.DB;let loseSave=true;
+   s.env.DB={...actual,prepare(sql){
+    const stmt=actual.prepare(sql);
+    if(loseSave&&sql.includes("SET state='merged',finished_at=?,merge_sha=?")){
+     loseSave=false;return {...stmt,bind(...args){return {...stmt.bind(...args),run:async()=>({meta:{changes:0}})};}};
+    }
+    return stmt;
+   }};
+  }
+  const publishSend=async(url,init)=>{
+   if(unverified&&merged&&url.endsWith('/pulls/99'))throw Error('read unavailable');
+   return releaseSend(url,init);
+  };
+  const published=await releaseNativeHudDraft(s.env,NOW+9,publishSend);assert.deepEqual(writes,['ready','merge']);
+  if(!unverified){
+   assert.equal(published.state,'merged_pending_protected_deploy',JSON.stringify(published));assert.equal(published.merge_sha,finalSha);
+   assert.equal(db.prepare('SELECT state FROM hud_github_native_releases WHERE job_id=?').get(id).state,'merged');
+   assert.equal(db.prepare('SELECT prior_error_code FROM hud_github_native_release_recoveries WHERE job_id=?').get(id).prior_error_code,'release_unconfirmed');
+  }else{
+   assert.equal(published.state,'release_reconciliation_required');
+   const uncertain=db.prepare('SELECT * FROM hud_github_native_releases WHERE job_id=?').get(id);assert.equal(uncertain.state,'uncertain');
+   assert.equal(uncertain.merge_sha,known?finalSha:null);
+   const next=await releaseNativeHudDraft(s.env,uncertain.finished_at+1,releaseSend);
+   assert.equal(next.state,known?'merged_pending_protected_deploy':'release_reconciliation_required');
+   assert.deepEqual(writes,['ready','merge'],'no second GitHub mutation without independent proof');
+  }
+  db.close();return;
+ }
+ if(prewriteFailure===true){
   let prReads=0;
   const transient=async(url,init)=>{
    const response=await releaseSend(url,init);
@@ -4432,7 +4464,7 @@ test('every maintained product finding passes the actual bounded admission valid
  assert.equal(rules.length,VERIFIED_SOURCE_FINDINGS.length,'no duplicate evidence fingerprints');
 });
 
-for(const checks of [['bare-provider-official-names-v1','audio-mp3-source-sample-rate-v1'],['latest-saved-audio-retrieval-v1','project-back-focus-selected-v1'],['ready-audio-exact-type-v1','inline-mp4-single-download-v1'],['latest-video-download-read-v1','large-queue-live-card-v1'],['explicit-latest-artwork-open-v1','artwork-receipt-direct-download-v1'],['video-qa-all-audio-streams-v1','moho-cue-actual-wave-duration-v1'],['saved-artwork-download-action-v1','saved-commercial-download-read-v1'],['named-video-download-read-v1','qa-matched-timeline-duration-v1'],['qa-matched-timeline-duration-v1','webp-static-predecode-bound-v1'],['webp-static-predecode-bound-v1','qa-preserve-stereo-pcm-v1'],['moho-single-cue-switch-export-v1','blender-scout-receipt-timeline-v1'],['provider-all-model-usage-refresh-v1','voice-new-job-stale-playback-v1'],['voice-new-job-stale-playback-v1','video-qa-all-audio-streams-v1'],['video-qa-all-audio-streams-v1','blender-switch-frame-integrity-v1'],['moho-cue-rounding-terminal-bound-v1','audio-trim-blank-range-v1'],['moho-cue-rounding-terminal-bound-v1','active-source-work-readable-categories-v1'],['explicit-api-usage-refresh-v1','active-source-work-readable-categories-v1'],['webvtt-invalid-cue-payload-v1','explicit-api-usage-refresh-v1'],['workforce-status-get-to-it-continuation-v1','webvtt-invalid-cue-payload-v1'],['blender-terminal-switch-exact-frame-v1','workforce-status-get-to-it-continuation-v1'],['owner-plain-24-hour-continuity-v1','webvtt-late-style-region-v1'],['owner-overview-pending-publication-v1','webvtt-late-style-region-v1'],['bare-api-capacity-read-v1','webvtt-header-delimiter-v1'],['branding-category-readable-v1','bare-api-capacity-read-v1'],['owner-title-source-path-privacy-v1','blender-validate-timeline-before-draw-v1']])test('verified findings reach distinct-file author queue: '+checks.join(', '),async()=>{
+for(const checks of [['bare-provider-official-names-v1','audio-mp3-source-sample-rate-v1'],['latest-saved-audio-retrieval-v1','project-back-focus-selected-v1'],['ready-audio-exact-type-v1','inline-mp4-single-download-v1'],['latest-video-download-read-v1','large-queue-live-card-v1'],['explicit-latest-artwork-open-v1','artwork-receipt-direct-download-v1'],['video-qa-all-audio-streams-v1','moho-cue-actual-wave-duration-v1'],['saved-artwork-download-action-v1','saved-commercial-download-read-v1'],['named-video-download-read-v1','qa-matched-timeline-duration-v1'],['qa-matched-timeline-duration-v1','webp-static-predecode-bound-v1'],['webp-static-predecode-bound-v1','qa-preserve-stereo-pcm-v1'],['moho-single-cue-switch-export-v1','blender-scout-receipt-timeline-v1'],['provider-all-model-usage-refresh-v1','voice-new-job-stale-playback-v1'],['voice-new-job-stale-playback-v1','video-qa-all-audio-streams-v1'],['video-qa-all-audio-streams-v1','blender-switch-frame-integrity-v1'],['moho-cue-rounding-terminal-bound-v1','audio-trim-blank-range-v1'],['moho-cue-rounding-terminal-bound-v1','active-source-work-readable-categories-v1'],['explicit-api-usage-refresh-v1','active-source-work-readable-categories-v1'],['webvtt-invalid-cue-payload-v1','explicit-api-usage-refresh-v1'],['workforce-status-get-to-it-continuation-v1','webvtt-invalid-cue-payload-v1'],['blender-terminal-switch-exact-frame-v1','workforce-status-get-to-it-continuation-v1'],['owner-plain-24-hour-continuity-v1','webvtt-late-style-region-v1'],['owner-overview-pending-publication-v1','webvtt-late-style-region-v1'],['bare-api-capacity-read-v1','webvtt-header-delimiter-v1'],['branding-category-readable-v1','bare-api-capacity-read-v1'],['owner-title-source-path-privacy-v1','blender-validate-timeline-before-draw-v1'],['continuity-followup-work-command-v1','possessive-api-usage-read-v1']])test('verified findings reach distinct-file author queue: '+checks.join(', '),async()=>{
  const {VERIFIED_SOURCE_FINDINGS}=await import('../integrations/hud-cloud/verified-source-findings.mjs');
  const {maintainRepositoryStandingProduct}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
@@ -4472,6 +4504,8 @@ for(const checks of [['bare-provider-official-names-v1','audio-mp3-source-sample
   if(check==='branding-category-readable-v1')assert.equal(job.employee,'Saul');
   if(check==='owner-title-source-path-privacy-v1')assert.equal(job.employee,'Saul');
   if(check==='blender-validate-timeline-before-draw-v1')assert.equal(job.employee,'Gale');
+  if(check==='continuity-followup-work-command-v1')assert.equal(job.employee,'Mike');
+  if(check==='possessive-api-usage-read-v1')assert.equal(job.employee,'Gus');
   assert.deepEqual({...scoped},{path:finding.path,snippet:finding.before});
   jobs.push(result.body.job_id);
   assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+i++,response(finding.before,finding.path)),null,'identical finding does not replay');
@@ -5058,4 +5092,29 @@ test('actual Gus missing optional API separator is declined before another indep
  const retry=await f.tick(NOW+2);assert.equal(retry.status,202,JSON.stringify(retry?.body));
  assert.match(f.job(retry.body.job_id).prompt,/optional provider group/);
  assert.equal(f.job('wr-'+id),undefined);f.db.close();
+});
+
+test('workforce admission counts exact pending publications, not historical or failed drafts',async()=>{
+ const {pendingSourcePublications}=await import('../integrations/hud-cloud/approved-workforce.mjs');
+ const s=setup(),db=s.sqlite;enable(s);
+ const approved=NOW-10000,expiry=NOW+3600000,hash='e'.repeat(64),head='b'.repeat(40),path='public.mjs';
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,approved,expiry);
+ function add(letter,pr,requestExpiry=expiry,patchExpiry=expiry){
+  const id='gc-patch-src-'+letter.repeat(40);
+  db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,finished_at,state,output_sha256,human_review) VALUES(?,?,'Mike','code_review','Public source','Public scope',?,'v2',?,?,'needs_review',?,'not_recorded')").run(id,id,base,NOW-1000,NOW-900,hash);
+  db.prepare("INSERT INTO hud_direct_source_requests VALUES(?,?,?,'repository_source_v1',?,?,?,'queued',?,NULL)").run(letter.repeat(64),'a'.repeat(64),'Public source',approved,NOW-1000,requestExpiry,id);
+  db.prepare("INSERT INTO hud_github_patch_jobs(job_id,output_sha256,base_commit,path,branch,authorized_at,expires_at,state,commit_sha,pr_number) VALUES(?,?,?,?,?,?,?,'opened',?,?)").run(id,hash,base,path,'scope-'+letter,NOW-800,patchExpiry,head,pr);
+  return id;
+ }
+ const first=add('a',100),second=add('b',101),failed=add('c',102),expired=add('d',103,NOW-1),oldPatch=add('f',104,expiry,NOW-1),closed=add('1',105),superseded=add('2',106);
+ const native=(id,pr,state,deployed,error=null)=>db.prepare("INSERT INTO hud_github_native_releases(job_id,head_sha,pr_number,started_at,state,finished_at,error_code,merge_sha,deployed_at) VALUES(?,?,?,?,?,?,?,?,?)").run(id,head,pr,NOW-700,state,NOW-600,error,state==='merged'?'c'.repeat(40):null,deployed);
+ native(second,101,'merged',null);native(failed,102,'failed',null,'source_pr_protected_ci_failed');native(closed,105,'merged',NOW-400);
+ db.prepare('INSERT INTO hud_github_functional_superseded_sources VALUES(?,?,?,?,?,?)').run(superseded,hash,'d'.repeat(40),'c'.repeat(40),'independent_functional_repair',NOW-500);
+ assert.equal(await pendingSourcePublications(s.env.DB,approved,NOW),2,'one draft and one merged awaiting live verification');
+ const read=await workforceStatus(s.env.DB,NOW,true);assert.equal(read.status,200);assert.equal(read.body.admission.source_publications_pending,2);
+ db.prepare('UPDATE hud_github_native_releases SET deployed_at=? WHERE job_id=?').run(NOW-1,second);
+ assert.equal(await pendingSourcePublications(s.env.DB,approved,NOW),1);
+ db.prepare("UPDATE hud_direct_source_requests SET state='blocked' WHERE job_id=?").run(first);
+ assert.equal(await pendingSourcePublications(s.env.DB,approved,NOW),0);
+ assert.equal(await pendingSourcePublications(s.env.DB,approved-1,NOW),0);
 });

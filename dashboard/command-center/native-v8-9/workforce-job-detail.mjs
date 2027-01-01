@@ -229,8 +229,9 @@ export function workforceEvidence(doc,now=Date.now()){
   (a.typed_requests_waiting===0?a.oldest_typed_request_at===null:Number.isSafeInteger(a.oldest_typed_request_at)&&a.oldest_typed_request_at>0&&a.oldest_typed_request_at<=a.observed_at)?a.typed_requests_waiting:null;
  const readiness=r?.source==='read_only_private_D1'&&r.observed_at===a.observed_at&&
   readinessKeys.every(k=>typeof r[k]==='boolean')&&r.stopped===!doc.enabled?r:null;
+ const pendingPublications=numeric(a.source_publications_pending)&&a.source_publications_pending<=1000?a.source_publications_pending:null;
  return {enabled:doc.enabled,observedAt:a.observed_at,queued:a.queued_jobs,running:a.running_or_uncertain,reviews:a.pending_reviews,
-  unknownJobs,activeJobs,queuedJobs,sourceWaiting,typedWaiting,nativeWriter,
+  unknownJobs,activeJobs,queuedJobs,sourceWaiting,typedWaiting,nativeWriter,pendingPublications,publicationEvidence:Object.hasOwn(a,'source_publications_pending')?(pendingPublications===null?'unknown':'verified'):'not_reported',
   reviewLimit:numeric(a.pending_review_limit)&&a.pending_review_limit>0?a.pending_review_limit:null,
   recurring:typeof doc.recurring_execution_authorized==='boolean'?doc.recurring_execution_authorized:null,
   transport,contact,contactAt,readiness,...(attempts?{attempts}:{}),
@@ -247,6 +248,13 @@ export function runtimeEvidence(doc,now=Date.now()){
   !((r.cgroup_memory_bytes===null&&r.cgroup_limit_bytes===null)||(n(r.cgroup_memory_bytes,bytes)&&n(r.cgroup_limit_bytes,bytes,1))))return null;
  return {observedAt:r.observed_at,uptime:r.uptime_seconds,rss:r.rss_bytes,heap:r.heap_used_bytes,cpu:r.cpu_millicores,
   interval:r.cpu_interval_ms,container:r.cgroup_memory_bytes,containerLimit:r.cgroup_limit_bytes};
+}
+// A connected workforce can be between inference and release. The owner
+// must see that distinction without claiming that a provider is running.
+export function workforceBadgeText(ledger,accessLost=false){
+ return ledger?.enabled===false?'STOP active':!ledger||accessLost||ledger.contact!=='fresh'?'Workforce status unknown':
+  ledger.running>0?'Workforce working':ledger.queued>0?'Workforce queued':ledger.pendingPublications>0?'Publication pending':
+  ledger.sourceWaiting>0||ledger.typedWaiting>0?'Work waiting for pickup':ledger.recurring===true&&ledger.publicationEvidence==='unknown'?'Publication status unknown':'Workforce idle';
 }
 /** A next action derived from authoritative evidence, not a dispatch toggle. */
 export function workforceNext(model){
@@ -270,6 +278,7 @@ export function workforceNext(model){
  if(model.recurring!==true)return {title:'Recurring work not confirmed',detail:'STOP is off, but a current recurring authorization is not confirmed.',action:'Open START / STOP'};
  if(model.transport==='hosted_omniroute'&&model.contact!=='fresh')return {
   title:'Worker contact not current',detail:'The hosted worker has not reported fresh private policy contact. Do not assume it is executing.',action:'Check workforce'};
+ if(model.pendingPublications>0&&model.queued===0)return {title:'Changes awaiting publication',detail:model.pendingPublications+' saved change'+(model.pendingPublications===1?' is':'s are')+' still awaiting publication confirmation. The workforce handles the remaining checks; no owner action is needed.',action:'Open workforce',href:'#workspace=work'};
  if(!model.attempts?.providerLimited&&model.attempts?.used>=model.attempts?.limit)return {title:'Workforce attempt limit reached',detail:'Earliest eligible slot '+time(model.attempts.nextAt)+'. Queued work is preserved; provider checks still apply.',action:model.queued>0?'Inspect queue':'Check workforce'};
  if(model.sourceWaiting>0&&model.queued===0)return {title:'Saved source edits waiting for the worker',detail:model.sourceWaiting+' requested change'+(model.sourceWaiting===1?' is':'s are')+' saved in the private queue. They will be picked up automatically when the source lane is available. No repeated instruction or selector is needed.',action:'Open Ask ROVOR',href:'#workspace=ai'};
  if(model.typedWaiting>0&&model.queued===0)return {title:'Saved assignments waiting for the worker',detail:model.typedWaiting+' written assignment'+(model.typedWaiting===1?' is':'s are')+' privately saved for automatic pickup. No repeated instruction is needed.',action:'Open Ask ROVOR',href:'#workspace=ai'};
@@ -281,6 +290,7 @@ export function workforceNext(model){
  if(!model.attempts?.providerLimited&&model.attempts?.priorityReserve&&model.attempts.priorityQueued===0&&Number.isSafeInteger(model.attempts.backgroundNextAt))
   return {title:'Routine work waiting for its next slot',detail:'Background capacity renews '+time(model.attempts.backgroundNextAt)+'. The worker is connected; '+(model.attempts.limit-model.attempts.used)+' attempts remain reserved for explicitly requested work and source repairs, subject to free-route checks.',action:'Open Ask ROVOR',href:'#workspace=ai'};
  if(model.queued>0){const first=model.queuedJobs?.[0];return {title:'Tasks queued',detail:first?first.employee+' · '+first.title+(model.queuedJobs.length>1?' · '+(model.queuedJobs.length-1)+' more queued jobs':'')+'. Waiting for the worker and free-route checks.':'Waiting for the worker and provider admission checks.',action:'Inspect queue'};}
+ if(model.recurring===true&&model.publicationEvidence==='unknown')return {title:'Publication status unknown',detail:'No inference assignment is running or queued, but current publication evidence could not be confirmed.',action:'Open workforce',href:'#workspace=work'};
  if(model.reviews>0)return {title:'Results ready for review',detail:'Actual results are available. Walter handles review and uses accepted work to choose the next assignment.',action:reviewAction};
  return {title:'No tasks running',detail:'Workforce authorized, no tasks queued. Walter is responsible for finding the next useful assignment; no owner action is needed.',action:'Open Ask ROVOR',href:'#workspace=ai'};
 }
@@ -356,4 +366,4 @@ export function mountChatActions({doc,win,root,make,button,time,readWorkforce,re
  return {chatAction,destroy:()=>reportRead?.abort()};
 }
 
-export function workforceAutonomyText(ledger,next=workforceNext(ledger)){return !ledger?'Current worker state unavailable. No activity is assumed.':!ledger.enabled?'STOP is active. You can draft instructions, but work cannot be queued until dispatch is authorized.':ledger.recurring!==true?'Dispatch is enabled, but current recurring authorization is not confirmed.':ledger.running>0||ledger.queued>0?next.detail:(ledger.sourceWaiting>0||ledger.typedWaiting>0)?next.detail:ledger.contact==='fresh'?'Recurring work is authorized and worker contact is current. No task is recorded in flight; the workforce must select its next objective, not ask you for a job.':'Recurring work is authorized; current worker contact is not confirmed.';}
+export function workforceAutonomyText(ledger,next=workforceNext(ledger)){return !ledger?'Current worker state unavailable. No activity is assumed.':!ledger.enabled?'STOP is active. You can draft instructions, but work cannot be queued until dispatch is authorized.':ledger.recurring!==true?'Dispatch is enabled, but current recurring authorization is not confirmed.':ledger.running>0||ledger.queued>0?next.detail:(ledger.sourceWaiting>0||ledger.typedWaiting>0||ledger.pendingPublications>0||ledger.publicationEvidence==='unknown')?next.detail:ledger.contact==='fresh'?'Recurring work is authorized and worker contact is current. No task is recorded in flight; the workforce must select its next objective, not ask you for a job.':'Recurring work is authorized; current worker contact is not confirmed.';}

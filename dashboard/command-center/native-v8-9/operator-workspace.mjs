@@ -6,7 +6,7 @@ import {mountProjectTerminalFiles,projectZipIntent,bindMotionPreview,projectProg
  *  actions and validated authenticated readbacks are injected by the host. */
 import {providerCards,providerLabels,deriveHostedAtlas,mountAtlas,mountHomeRouteReadiness,hostedRouteEvidence,groupLiveProviderRoutes,measuredHostedLimits,directOpenRouterAllowance,boundGeminiProjectLimits,boundGeminiProjectSampleInfo,hostedRefreshSummary,showCount,hostedAdmissionEvidence,appendEmployeeUsage} from './mission-atlas.mjs';
 import {runWebsitePathTool,mountWebsiteLinkChecker,websiteMaintenanceLabel,mountToolReportLibrary,toolReportTitle,toolReportPage} from './studio-web-links.mjs';
-import {mountChatActions,mountWorkforceJobInspector,savedResultProof,sourceWriteEvidence,workforceEvidence,runtimeEvidence,workforceNext,ownerWorkforceNext,workforceAutonomyText,confirmedWorkforceControl,ownerJobTitle,ownerJobState,ownerRoleMark,ownerJobOrder} from './workforce-job-detail.mjs';
+import {mountChatActions,mountWorkforceJobInspector,savedResultProof,sourceWriteEvidence,workforceEvidence,runtimeEvidence,workforceNext,ownerWorkforceNext,workforceAutonomyText,workforceBadgeText,confirmedWorkforceControl,ownerJobTitle,ownerJobState,ownerRoleMark,ownerJobOrder} from './workforce-job-detail.mjs';
 import {mountLazyMedia} from './studio-media-loader.mjs';
 import {drawOfficialMark,conceptExportGeometry} from './creative-brand-frame.mjs';
 import {mountProjectDocumentLinks,validOwnerDocument,conversationArchiveFilename,conversationArchiveTranscript,mountArchiveDraft} from './project-documents.mjs';
@@ -2724,6 +2724,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   box.append(values);
   if(model?.sourceWaiting>0)box.append(make(doc,'p','rw-source',model.sourceWaiting+' saved source requests waiting automatically.'));
   if(model?.typedWaiting>0)box.append(make(doc,'p','rw-source',model.typedWaiting+' saved written assignments waiting automatically.'));
+  if(model?.pendingPublications>0)box.append(make(doc,'p','rw-source',model.pendingPublications+' saved change'+(model.pendingPublications===1?'':'s')+' awaiting publication confirmation.'));
   if(!compact&&model?.attempts){const a=model.attempts;box.append(make(doc,'p','rw-source',a.providerLimited?a.used+' workforce attempts in the last 24 hours · governed by verified free provider availability, not an application daily cap.':a.used+' / '+a.limit+' workforce attempts in the last 24 hours'+(a.nextAt!==null?' · earliest eligible '+time(a.nextAt):'')+(a.backgroundLimit?' · '+a.backgroundLimit+' background limit; additional reserve for real requested/source work':'')+' · separate from provider quota.'));}
   if(model?.transport==='hosted_omniroute'){
    const contact=make(doc,'p','rw-contact',historical?'Last hosted worker contact · current connection unknown':model.contact==='fresh'?'Hosted worker connected':
@@ -2747,9 +2748,9 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   statusPill.textContent=ledger?(ledger.enabled?'Dispatch enabled':'STOP active'):'Status unavailable';
   statusPill.dataset.state=ledger?ledger.enabled?'enabled':'stopped':'unknown';
   readContact.value.textContent=ledger?.contact==='fresh'?'Connected':ledger?.contact==='stale'?'Stale':ledger?.transport==='direct_gemini'?'Cloud':!ledger&&lastVerifiedLedger?.contactAt?'Last seen':'Unknown';
-  readContactSub.textContent=ledger?.contact==='fresh'?(ledger.running>0?'In-flight / uncertain jobs · contact verified':ledger.queued>0?'Connected · queued work':'Connected · no jobs running'):ledger?.contact==='stale'?'Last contact '+time(ledger.contactAt)+' · not current':!ledger&&lastVerifiedLedger?.contactAt?'Private contact '+time(lastVerifiedLedger.contactAt)+' · current state unknown':'No confirmed hosted contact';
+  readContactSub.textContent=ledger?.contact==='fresh'?(ledger.running>0?'In-flight / uncertain jobs · contact verified':ledger.queued>0?'Connected · queued work':ledger.pendingPublications>0?'Connected · publication pending':'Connected · no jobs running'):ledger?.contact==='stale'?'Last contact '+time(ledger.contactAt)+' · not current':!ledger&&lastVerifiedLedger?.contactAt?'Private contact '+time(lastVerifiedLedger.contactAt)+' · current state unknown':'No confirmed hosted contact';
   attention.dataset.state=ledger?ledger.enabled?'enabled':'stopped':'unknown';
-  reviewBadge.hidden=false;reviewBadge.textContent=ledger?.enabled===false?'STOP active':!ledger||ledgerAuthLost||ledger.contact!=='fresh'?'Workforce status unknown':ledger.running>0?'Workforce working':ledger.queued>0?'Workforce queued':'Workforce idle';latestLedger=ledger;if(current==='overview'){if(ledger?.enabled===false||ledgerAuthLost)homeModels.clear(true);homeModels.paint();if(ledger?.enabled!==false&&!ledgerAuthLost)void homeModels.refresh();}assignmentControls();paintControls();renderCapabilities();
+  reviewBadge.hidden=false;reviewBadge.textContent=workforceBadgeText(ledger,ledgerAuthLost);latestLedger=ledger;if(current==='overview'){if(ledger?.enabled===false||ledgerAuthLost)homeModels.clear(true);homeModels.paint();if(ledger?.enabled!==false&&!ledgerAuthLost)void homeModels.refresh();}assignmentControls();paintControls();renderCapabilities();
  }
  function renderEngineering(){
   if(current==='ai')return;

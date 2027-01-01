@@ -742,6 +742,25 @@ export async function recordNativeTick(db,scheduledAt,startedAt,finishedAt,resul
  if(row.meta?.changes!==1)throw Error('native_tick_receipt_unconfirmed');
 }
 
+// Current reviewed repository changes awaiting publication evidence are
+// distinct from model inference and the owner's historical review count.
+// Read all eligible rows, not just the bounded visible activity list.
+export async function pendingSourcePublications(db,approvedAt,now){
+ const row=await db.prepare(`SELECT COUNT(DISTINCT p.pr_number) n
+  FROM hud_github_patch_jobs p JOIN hud_cloud_workforce_jobs j ON j.id=p.job_id AND j.output_sha256=p.output_sha256
+  JOIN hud_direct_source_requests a ON a.job_id=j.id AND a.target='repository_source_v1' AND a.state='queued'
+  LEFT JOIN hud_github_native_releases nr ON nr.job_id=p.job_id AND nr.head_sha=p.commit_sha AND nr.pr_number=p.pr_number
+  WHERE p.state='opened' AND p.pr_number>0 AND p.expires_at>? AND a.expires_at>? AND a.series_approved_at=?
+   AND j.state='needs_review' AND j.human_review<>'failed'
+   AND (nr.job_id IS NULL OR nr.state IN ('claimed','uncertain','merged') AND nr.deployed_at IS NULL)
+   AND NOT EXISTS(SELECT 1 FROM hud_github_all_superseded_sources s WHERE s.job_id=j.id AND s.output_sha256=j.output_sha256)
+   AND NOT EXISTS(SELECT 1 FROM hud_direct_source_attempt_outcomes s WHERE s.job_id=j.id AND s.output_sha256=j.output_sha256)
+   AND NOT EXISTS(SELECT 1 FROM hud_native_source_attempt_outcomes s WHERE s.job_id=j.id AND s.output_sha256=j.output_sha256)
+   AND NOT EXISTS(SELECT 1 FROM hud_functional_repair_rejections s WHERE s.job_id=j.id AND s.output_sha256=j.output_sha256)
+   AND NOT EXISTS(SELECT 1 FROM hud_github_native_releases x WHERE x.job_id=j.id AND (x.head_sha<>p.commit_sha OR x.pr_number<>p.pr_number))
+   AND (nr.state='merged' OR NOT EXISTS(SELECT 1 FROM hud_github_patch_applied_sources s WHERE s.job_id=j.id AND s.output_sha256=j.output_sha256))`).bind(now,now,approvedAt).first();
+ return Number.isSafeInteger(row?.n)&&row.n>=0&&row.n<=1000?row.n:null;
+}
 export async function status(db,now=Date.now(),hosted=false,focusEnv={}){
  const daily=hosted?MAX_HOSTED_DAILY:MAX_DAILY;
  try{
@@ -777,6 +796,7 @@ export async function status(db,now=Date.now(),hosted=false,focusEnv={}){
   // session digest, request body, or individual pending request identifier.
   const sourceWaiting=hosted&&recurring?await db.prepare("SELECT COUNT(*) n,MIN(created_at) oldest FROM hud_direct_source_requests WHERE state='waiting' AND series_approved_at=? AND expires_at>?").bind(plan.approved_at,now).first():{n:0,oldest:null};
   if(!Number.isSafeInteger(sourceWaiting?.n)||sourceWaiting.n<0||sourceWaiting.n>12||!(sourceWaiting.n===0?sourceWaiting.oldest===null:Number.isSafeInteger(sourceWaiting.oldest)&&sourceWaiting.oldest>0&&sourceWaiting.oldest<=now))throw Error('source_waiting_readback_invalid');
+  const publicationWaiting=hosted&&recurring?await pendingSourcePublications(db,plan.approved_at,now).catch(()=>null):null;
   const typedWaiting=hosted&&recurring?await db.prepare("SELECT COUNT(*) n,MIN(created_at) oldest FROM hud_pending_typed_work WHERE state='waiting' AND series_approved_at=? AND expires_at>?").bind(plan.approved_at,now).first():{n:0,oldest:null};
   if(!Number.isSafeInteger(typedWaiting?.n)||typedWaiting.n<0||typedWaiting.n>20||!(typedWaiting.n===0?typedWaiting.oldest===null:Number.isSafeInteger(typedWaiting.oldest)&&typedWaiting.oldest>0&&typedWaiting.oldest<=now))throw Error('typed_waiting_readback_invalid');
 
@@ -893,7 +913,7 @@ export async function status(db,now=Date.now(),hosted=false,focusEnv={}){
 
     admission:{source:'read_only_private_D1',observed_at:now,
       queued_jobs:counts.queued,running_or_uncertain:counts.in_flight,
-      pending_reviews:counts.pending_review,rolling_day_attempts:counts.rolling_attempts,
+      pending_reviews:counts.pending_review,source_publications_pending:publicationWaiting,rolling_day_attempts:counts.rolling_attempts,
       rolling_day_limit:daily,...(hosted?{provider_limited:HOSTED_PROVIDER_LIMITED,background_attempt_limit:HOSTED_BACKGROUND_DAILY,priority_attempt_limit:HOSTED_PRIORITY_DAILY,background_attempts:backgroundAttempts,priority_reserve_active:backgroundAttempts>=HOSTED_BACKGROUND_DAILY&&counts.rolling_attempts<HOSTED_PRIORITY_DAILY,priority_queued_jobs:counts.priority_queued,background_queued_jobs:counts.queued-counts.priority_queued,earliest_background_slot_at:backgroundSlot,source_requests_waiting:sourceWaiting.n,oldest_source_request_at:sourceWaiting.oldest,typed_requests_waiting:typedWaiting.n,oldest_typed_request_at:typedWaiting.oldest}:{}),pending_review_limit:MAX_PENDING_REVIEWS,
       fresh_unattempted_discoveries:fresh.n,
       earliest_rolling_slot_at:nextSlot,
