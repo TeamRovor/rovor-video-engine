@@ -31,7 +31,8 @@ def inspect(path: Path) -> dict:
     vs = next((s for s in data['streams'] if s['codec_type'] == 'video'), None)
     if not vs:
         raise ValueError("no video stream")
-    return {"filename":path.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+    with path.open('rb') as source: digest=hashlib.file_digest(source,'sha256').hexdigest()
+    return {"filename":path.name, "sha256": digest,
             "width":vs['width'], "height":vs['height'], "nominal_fps":vs['r_frame_rate'],
             "average_fps":vs['avg_frame_rate'],"frames":(int(vs['nb_frames']) if str(vs.get('nb_frames','')).isdigit() else None),
             "duration_seconds":float(vs['duration'] if vs.get('duration') not in (None,'','N/A') else data['format']['duration'])}

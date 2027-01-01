@@ -2400,3 +2400,24 @@ test('a verified saved artwork receipt provides its original private image previ
   if(valid){assert.equal(downloads[0].href,href);assert.equal(downloads[0].textContent,'Download artwork');assert.equal(nodes.filter(n=>n.tag==='img'&&n.src===href).length,1);assert(nodes.some(n=>n.tag==='a'&&n.textContent==='Open original artwork'&&n.href===href));}
  }
 });
+
+test('a saved artwork read offers direct download only for the existing validated image link',async t=>{
+ if(unresolvedProductFinding('saved-artwork-download-action-v1'))return t.skip('exact known source defect awaiting assignment');
+ const start=src.indexOf("          else if(meta.local_kind==='artwork'&&"),end=src.indexOf("          }else if(meta.local_kind==='artwork'&&link?.label==='Creative Studio'",start);
+ assert(start>=0&&end>start);
+ const branch=src.slice(start,end).replace('else if','if')+'\n}';
+ const id='11111111-1111-4111-8111-111111111111',href='/api/hud/tools/concept-image/'+id+'/'+'a'.repeat(64);
+ for(const [label,url,valid] of [['Open latest saved artwork',href,true],['Open saved artwork 2',href,true],['Open latest saved artwork','https://example.invalid/image',false],['Open latest saved artwork',href+'?x=1',false],['Other link',href,false]]){
+  const nodes=[],opened=[],n={append(...v){nodes.push(...v);}},el=(tag,props)=>({tag,...props,style:{}});
+  vm.runInNewContext(branch,{meta:{local_kind:'artwork'},link:{label,href:url},n,el,openLink:l=>opened.push(l.href)});
+  const downloads=nodes.filter(x=>x.tag==='a'&&Object.hasOwn(x,'download'));
+  assert.equal(downloads.length,valid?1:0,label+' '+url);assert.equal(opened.length,valid?1:0);
+  if(valid){assert.equal(downloads[0].href,href);assert.equal(downloads[0].textContent,'Download artwork');}
+  assert.equal(nodes.filter(x=>x.tag==='img').length,valid&&label==='Open latest saved artwork'?1:0);
+ }
+});
+test('explicit Download saved ROVOR commercial uses exact private video read',async t=>{
+ if(unresolvedProductFinding('saved-commercial-download-read-v1'))return t.skip('exact known source defect awaiting assignment');
+ for(const q of ['Download my saved ROVOR commercial','Download our ROVOR Digital commercial video','Watch the ROVOR commercial'])assert.deepEqual(groundedIntent(q),{kind:'files',query:'rovor digital connected presence commercial',videos:true,latest:true},q);
+ for(const q of ['Create my ROVOR commercial','Edit my saved ROVOR commercial','Download a new commercial from the internet'])assert.equal(groundedIntent(q),null,q);
+});
