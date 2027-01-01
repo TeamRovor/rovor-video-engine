@@ -51,6 +51,25 @@ function laneObservation(value,states,now){
  return {state:value.state,observed_at:value.observed_at,fresh:now-value.observed_at<=360000,...(fence?{source_author_fence:fence}:{})};
 }
 
+// Recent writer rows are already delivered by the authenticated GET. Keep
+// only public registered paths, fixed error codes and evidence booleans.
+// The 30-row history is not a global claim count, and absence is unknown.
+function recentWriterEvidence(items,now){
+ if(!Array.isArray(items)||items.length>30)return null;
+ const states=new Set(['queued','running','uncertain','opened','failed']);
+ const errors=new Set(['patch_stopped_or_expired','patch_base_stale','patch_blob_mismatch','patch_anchor_not_unique','patch_file_invalid','reviewed_patch_required','patch_source_scope_mismatch','patch_duplicate_or_superseded','patch_proposal_invalid','patch_execution_unconfirmed','github_operation_denied','github_write_receipt_unconfirmed',null]);
+ const visible=items.filter(x=>x&&states.has(x.state));
+ const blocked=visible.filter(x=>['queued','running','uncertain'].includes(x.state));
+ const known=visible.filter(x=>isStandingProductPath(x.path)&&at(x.authorized_at,now)&&Number.isSafeInteger(x.expires_at)&&x.expires_at>=x.authorized_at);
+ const rows=known.sort((a,b)=>b.authorized_at-a.authorized_at).slice(0,8).map(x=>({
+  path:x.path,state:x.state,error:errors.has(x.error_code)?x.error_code:null,
+  authorized_at:x.authorized_at,started_at:at(x.started_at,now)?x.started_at:null,
+  finished_at:at(x.finished_at,now)?x.finished_at:null,expired:x.expires_at<=now,
+  has_commit:SHA.test(x.commit_sha||''),pr_number:num(x.pr_number)&&x.pr_number>0?x.pr_number:null
+ }));
+ return {window:'recent_30_not_total',visible_rows:visible.length,queued:blocked.filter(x=>x.state==='queued').length,running:blocked.filter(x=>x.state==='running').length,uncertain:blocked.filter(x=>x.state==='uncertain').length,registered_paths:rows};
+}
+
 const nativeAreas=new Map([['Improve tool connection status legibility','app_status'],['Make fallback conversation text match focused chat size','chat_messages'],['Improve fallback chat connection status legibility','chat_status'],['Make provider allowance readings easier to read','provider_allowance'],['Make provider model metadata easier to read','provider_model_metadata'],['Improve readability of saved file metadata','file_metadata']]);
 const artStates=['artwork_disabled_or_account_unbound','artwork_entitlement_or_stop_hold','artwork_storage_or_preflight_unavailable','recipe_invalid','brand_reference_invalid','idle_or_safety_limited','artwork_claim_unconfirmed','artwork_generated','failed','uncertain','artwork_result_unconfirmed','review_image_unconfirmed','review_safety_limited','shortlisted','rejected','unconfirmed','review_result_unconfirmed','review_recovered','artwork_tick_unconfirmed'];
 const diagnostics=['accepted','missing_text','empty','review_too_long','label_line_count','duplicate_or_embedded_label','duplicate_label','embedded_label','unexpected_label_or_line','unexpected_intro','unlabeled_after_score_or_verdict','score_missing_or_invalid','reason_missing','verdict_conflict','positive_use_missing','review_schema','score_or_verdict_invalid','reason_length_or_type','use_length_or_type','text_control_characters','response_digest_unconfirmed'];
@@ -448,7 +467,7 @@ export async function observePrivateHud({token,send=fetch,clock=Date.now,expecte
    saved_allowance_count:atlas.source?atlas.rows.reduce((sum,p)=>sum+p.limits.length,0):null,
    current_exact_allowance_count:atlas.source?measuredHostedLimits(atlas,now).length:null,refresh:refresh?{state:refresh.state,last_attempt_at:refresh.last_attempt_at,next_eligible_at:refresh.next_eligible_at}:null},
   gemini_project_limits:{state:gemini?'verified_limits':safeGeminiState==='verified_limits'?'response_unavailable':safeGeminiState,observed_at:gemini?.observedAt??null,exact_ceiling_count:gemini?.rows.length??0,...(geminiStage?{stage:geminiStage}:{}),...(geminiSample?{monitoring_state:geminiSample.monitoringState,monitoring_sample_count:geminiSample.rows.length}:{})},
-  functional_writer_window:functionalState?{state:functionalState,ready:fw.ready}:null,functional_repair:functionalRepair,
+  functional_writer_window:functionalState?{state:functionalState,ready:fw.ready}:null,recent_writer_evidence:recentWriterEvidence(patch.items,now),functional_repair:functionalRepair,
   native_writer_budget:n?{starts:n.starts,writes:n.writes,queued:n.queued,next_at:n.next_at}:null,native_code_agent:nativeCodeAgent,native_public_release_prs:releases,native_readability_repairs:native,public_discoveries:publicDiscoveries,
   registered_worker_procfs:pressure?{observed_at:runtime.observed_at,...pressure}:null,
   omniroute_idle_heartbeat:pulse&&at(pulse.observed_at,now)?{...pulse,fresh:now-pulse.observed_at<=90000}:null,
