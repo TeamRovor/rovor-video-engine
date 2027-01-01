@@ -2421,3 +2421,9 @@ test('explicit Download saved ROVOR commercial uses exact private video read',as
  for(const q of ['Download my saved ROVOR commercial','Download our ROVOR Digital commercial video','Watch the ROVOR commercial'])assert.deepEqual(groundedIntent(q),{kind:'files',query:'rovor digital connected presence commercial',videos:true,latest:true},q);
  for(const q of ['Create my ROVOR commercial','Edit my saved ROVOR commercial','Download a new commercial from the internet'])assert.equal(groundedIntent(q),null,q);
 });
+
+test('explicit download of latest saved generated artwork uses the existing private image read',async t=>{
+ if(unresolvedProductFinding('explicit-latest-artwork-download-read-v1'))return t.skip('exact known source defect awaiting assignment');
+ for(const q of ['Download my latest generated photo','Download our newest saved artwork','Download the last original image','Open the latest artwork'])assert.deepEqual(groundedIntent(q),{kind:'artwork',latest:true},q);
+ for(const q of ['Download a random photo','Download my photo','Create my latest generated photo','Edit my latest generated photo','Do not download my latest generated photo','Download my latest generated photo from the internet'])assert.equal(groundedIntent(q),null,q);
+});

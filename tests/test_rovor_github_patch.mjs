@@ -4602,3 +4602,71 @@ test('registered finding disposition identifies exact blocked evidence without e
  const json=JSON.stringify(reading.standing_finding_outcomes);for(const x of [id,session,'private source text fixture','unrelated private text'])assert(!json.includes(x));
  db.close();
 });
+
+test('prebranch writer reconciles only superseded protected source with exact zero/tree prefix and two absent branch and PR reads',async()=>{
+ const {maintainRepositoryStandingProduct,settleSupersededPrebranchWriter}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const {VERIFIED_SOURCE_FINDINGS}=await import('../integrations/hud-cloud/verified-source-findings.mjs');
+ const finding=VERIFIED_SOURCE_FINDINGS.find(r=>r.check==='saved-commercial-download-read-v1');
+ const path=finding.path,src=finding.before+'\n',after=finding.before.replace('open|view|find)','open|view|find|download)')+'\n';
+ for(const scenario of ['tree_lost','commit_lost','branch_exists','second_branch_exists','pr_exists','second_pr_exists','wrong_tree','bad_event','bad_time','no_ci','unchanged','main_changed','young','stop']){
+  const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
+  db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
+  const raw=upstream(s,calls,{source:src,expectedSource:after,sourcePath:path});
+  const lostTree=scenario==='tree_lost';
+  const send=async(url,init)=>{
+   if(url==='https://api.github.com/repos/TeamRovor/rovor-video-engine')return Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'});
+   const response=await raw(url,init);
+   if(init.method==='POST'&&url.endsWith(lostTree?'/git/trees':'/git/commits'))throw Error('immutable Git object response lost');
+   return response;
+  };
+  const q=await maintainRepositoryStandingProduct(s.env,NOW,send);assert.equal(q?.status,202,scenario);
+  const id=q.body.job_id,output=JSON.stringify({version:1,base_commit:base,title:'Retrieve saved commercial',summary:'Use the existing commercial video read.',change:{path,blob_sha:blob,before:finding.before,after:after.trimEnd()}}),hash=digest(output);
+  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,finished_at=?,actual_model='model' WHERE id=?").run(output,hash,NOW+2,id);
+  db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'groq','groq/model','model',4,5,?,?,0)").run(id,hash,NOW+2,'repo-author');
+  const review=await prepareWalterReview(s.env,id,output,hash,NOW+3);assert.ok(review,scenario);await review.run();
+  const verdict='ACCEPT\nThe exact commercial retrieval remains scoped.',whash=digest(verdict);
+  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,error_code='walter_accepted',finished_at=?,actual_model='model' WHERE id=?").run(verdict,whash,NOW+4,'wr-'+id);
+  db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'gemini','gemini/model','model',4,5,?,?,0)").run('wr-'+id,whash,NOW+4,'repo-walter');
+  assert.equal((await queueGithubPatch(s.env,{job_id:id,output_sha256:hash},NOW+5)).status,202,scenario);
+  assert.equal((await githubPatchTick(s.env,NOW+6,send)).state,'uncertain',scenario);
+  const before=db.prepare('SELECT * FROM hud_github_patch_jobs WHERE job_id=?').get(id);
+  assert.equal(before.commit_sha,null);assert.equal(before.pr_number,null);
+  assert(!calls.some(c=>c.method==='POST'&&(c.url.endsWith('/git/refs')||c.url.endsWith('/pulls'))));
+  if(scenario==='bad_event')db.prepare("INSERT INTO hud_github_patch_events VALUES(?,'commit',?,?)").run(id,commit,before.finished_at);
+  if(scenario==='bad_time')db.prepare("UPDATE hud_github_patch_events SET recorded_at=? WHERE job_id=?").run(before.started_at-1,id);
+  const originalEvents=db.prepare('SELECT * FROM hud_github_patch_events WHERE job_id=? ORDER BY step').all(id);
+  s.env.ROVOR_HUD_RELEASE_SHA=ahead;
+  let refs=0,prs=0,main=0;
+  const proof=async(url,init)=>{
+   if(url.endsWith('/access_tokens'))return send(url,init);
+   assert.equal(init.method,'GET');
+   const route=url.split('/rovor-video-engine')[1],doc=v=>Response.json(v);
+   if(route==='')return doc({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'});
+   if(route.startsWith('/git/matching-refs/heads/')){refs++;return doc(scenario==='branch_exists'||scenario==='second_branch_exists'&&refs===2?[{ref:before.branch,object:{sha:commit}}]:[]);}
+   if(route.startsWith('/pulls?state=all&head=')){prs++;if(scenario==='stop'&&prs===2)await control(s.env.DB,false,null,NOW+10);return doc(scenario==='pr_exists'||scenario==='second_pr_exists'&&prs===2?[{number:99}]:[]);}
+   if(route==='/git/commits/'+base)return doc({sha:base,tree:{sha:tree}});
+   if(route==='/git/commits/'+ahead)return doc({sha:ahead,tree:{sha:aheadTree}});
+   if(route==='/git/trees/'+tree+'?recursive=1')return doc({sha:tree,truncated:false,tree:[{path,mode:'100644',type:'blob',sha:blob}]});
+   if(route==='/git/trees/'+newTree+'?recursive=1')return doc({sha:newTree,truncated:false,tree:[{path,mode:'100644',type:'blob',sha:'7'.repeat(40)}]});
+   if(route==='/git/trees/'+aheadTree+'?recursive=1')return doc({sha:aheadTree,truncated:false,tree:[{path,mode:'100644',type:'blob',sha:changedBlob}]});
+   if(route.startsWith('/git/blobs/')){const sha=route.split('/').at(-1),source=sha===blob?src:sha==='7'.repeat(40)&&scenario==='wrong_tree'?'wrong':sha===changedBlob&&scenario==='unchanged'?src:after;return doc({sha,encoding:'base64',size:Buffer.byteLength(source),content:Buffer.from(source).toString('base64')});}
+   if(route==='/compare/'+base+'...'+ahead+'?per_page=1')return doc({status:'ahead',base_commit:{sha:base},merge_base_commit:{sha:base}});
+   if(route==='/git/ref/heads/main'){main++;return doc({object:{sha:scenario==='main_changed'&&main===2?movedAgain:ahead}});}
+   if(route==='/actions/runs?event=push&head_sha='+ahead+'&per_page=25')return doc({total_count:1,workflow_runs:[{id:1001,workflow_id:398705089,head_sha:ahead,head_branch:'main',event:'push',status:'completed',conclusion:scenario==='no_ci'?'failure':'success'}]});
+   throw Error('unexpected '+route);
+  };
+  const at=scenario==='young'?NOW+10:Math.max(Date.now(),before.finished_at)+300001;
+  const settled=await settleSupersededPrebranchWriter(s.env,at,proof);
+  const expected=['tree_lost','commit_lost'].includes(scenario);assert.equal(settled,expected,scenario);
+  assert.deepEqual(db.prepare('SELECT * FROM hud_github_patch_events WHERE job_id=? ORDER BY step').all(id),originalEvents,scenario);
+  const writer=db.prepare('SELECT * FROM hud_github_patch_jobs WHERE job_id=?').get(id),receipt=db.prepare('SELECT * FROM hud_github_prebranch_writer_dispositions WHERE job_id=?').get(id);
+  if(expected){
+   assert.equal(refs,2);assert.equal(prs,2);assert.deepEqual({...writer},{...before,state:'failed',error_code:'source_scope_invalidated'});
+   assert.equal(receipt.original_finished_at,before.finished_at);assert.equal(receipt.event_count,lostTree?0:1);assert.equal(receipt.tree_sha,lostTree?null:newTree);
+   assert.equal(db.prepare('SELECT state FROM hud_direct_source_requests WHERE job_id=?').get(id).state,'blocked');assert.equal(await settleSupersededPrebranchWriter(s.env,at+1,proof),false);
+  }else{assert.deepEqual(writer,before,scenario);assert.equal(receipt,undefined,scenario);}
+  assert.equal(db.prepare('SELECT output FROM hud_cloud_workforce_jobs WHERE id=?').get(id).output,output);
+  db.close();
+ }
+});

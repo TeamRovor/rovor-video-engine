@@ -193,5 +193,11 @@ export const VERIFIED_SOURCE_FINDINGS=Object.freeze([
     "path": "dashboard/command-center/native-v8-9/chat-read-intents.mjs",
     "before": "  if(/^(?:play|watch|show(?: me)?|open|view|find) (?:the |our |my )?(?:saved )?(?:rovor(?: digital)? )?commercial(?: video)?$/.test(q))return {kind:'files',query:'rovor digital connected presence commercial',videos:true,latest:true};",
     "objective": "Route Download my saved ROVOR commercial to the existing private original commercial video read, not inference. Add download to the existing anchored commercial retrieval leading verbs; retain exact title, videos:true, latest:true and non-retrieval behavior."
+  },
+  {
+    "check": "explicit-latest-artwork-download-read-v1",
+    "path": "dashboard/command-center/native-v8-9/chat-read-intents.mjs",
+    "before": "  if(/^(?:open|view|find|retrieve|show(?: me)?) (?:my |our |the )?(?:latest|last|newest|most recent) (?:(?:saved|generated|original) (?:image|photo|picture|artwork)|artwork)$/.test(q))return {kind:'artwork',latest:true};",
+    "objective": "Route Download my latest generated photo or Download our newest saved artwork to the existing exact private saved artwork read with its verified download action, not inference. Add download to the anchored leading retrieval verbs only; preserve negation/creation/edit/general guards."
   }
 ]);
