@@ -2293,10 +2293,11 @@ test('stopping a private photo edit before save never creates a device-only resu
 test('latest saved audio requests retrieve one ready original result without inference',async t=>{
  if(unresolvedProductFinding('latest-saved-audio-retrieval-v1'))return t.skip('exact known source defect awaiting assignment');
  const {groundedIntent}=await import('../dashboard/command-center/native-v8-9/chat-read-intents.mjs');
- for(const [q,query] of [['Show me my latest narration','narration'],['Listen to the most recent voiceover','narration'],['Download my latest soundtrack','original soundtrack'],['Play the last background music','original soundtrack'],['Find our newest audio track','original soundtrack']]){
+ for(const [q,query] of [['Show me my latest narration','narration'],['Listen to the most recent voiceover','narration'],['Download my latest soundtrack','original soundtrack'],['Play the last background music','original background music'],['Find our newest audio track','original soundtrack']]){
   assert.deepEqual(groundedIntent(q),{kind:'files',query,ready:true,preview:true,latest:true},q);
  }
  assert.deepEqual(groundedIntent('Play the soundtrack'),{kind:'files',query:'original soundtrack',ready:true,preview:true});
+ assert.deepEqual(groundedIntent('Play background music'),{kind:'files',query:'original background music',ready:true,preview:true});
  assert.equal(groundedIntent('Generate my latest narration'),null);assert.equal(groundedIntent('Create background music'),null);
 });
 
@@ -2311,4 +2312,37 @@ test('return to project list focuses selected project instead of first button',a
  mountProjectLayout({},make,rows,editor);const back=editor.children[0];
  back.onclick();selected=false;back.onclick();
  assert.deepEqual(focuses,[['selected',{preventScroll:true}],['first',{preventScroll:true}]]);assert.equal(scrolls,2);
+});
+
+test('ready audio retrieval cannot substitute a text script or another music result',async t=>{
+ if(unresolvedProductFinding('ready-audio-exact-type-v1'))return t.skip('exact known source defect awaiting assignment');
+ const {groundedFiles}=await import('../dashboard/command-center/native-v8-9/chat-private-read-tools.mjs');
+ const now=Date.now(),voice={id:'a'.repeat(32),employee:'ROVOR Voice Studio',title:'Voice studio narration',artifact_type:'voice_wav',bytes:4844,output_sha256:'b'.repeat(64),human_review:'not_recorded',finished_at:now-30};
+ const script={id:'gc-valid-draft',employee:'Gus',title:'Narration script',bytes:50,output_sha256:'c'.repeat(64),human_review:'passed',finished_at:now-1};
+ const soundtrack={...voice,id:'d'.repeat(32),title:'Original soundtrack for Blender product motion',artifact_type:'audio_wav',employee:'ROVOR Audio Studio',bytes:441044,finished_at:now-20};
+ const music={...soundtrack,id:'e'.repeat(32),title:'Original background music',bytes:384044,finished_at:now-10};
+ for(const [query,items,expected,prefix] of [['narration',[script,voice],voice,'voice'],['original soundtrack',[music,soundtrack],soundtrack,'original-audio'],['original background music',[soundtrack,music],music,'original-audio']]){
+  const result=await groundedFiles({source:'private_d1_artifact_index',observed_at:now,query,view:'ready',items,next:null},{kind:'files',query,ready:true,preview:true,latest:true},now,()=>{throw Error('no binary as text');});
+  assert.deepEqual(result.reference.items.map(x=>x.id),[expected.id],query);
+  assert.deepEqual(result.links.map(l=>l.href),['/api/hud/tools/'+prefix+'-file/'+expected.id+'/'+expected.output_sha256,'/api/hud/tools/'+prefix+'-preview/'+expected.id+'/'+expected.output_sha256]);
+ }
+ const empty=await groundedFiles({source:'private_d1_artifact_index',observed_at:now,query:'narration',view:'ready',items:[script],next:null},{kind:'files',query:'narration',ready:true,preview:true},now);
+ assert.deepEqual(empty.links,[]);
+});
+
+test('saved MP4 card avoids duplicate download while retaining source ZIP and video actions',async t=>{
+ if(unresolvedProductFinding('inline-mp4-single-download-v1'))return t.skip('exact known source defect awaiting assignment');
+ const {mountOwnerStatusCards}=await import('../dashboard/command-center/native-v8-9/ask-context.mjs');
+ const path='a'.repeat(32)+'/'+'b'.repeat(64);
+ for(const [kind,withFile,expected] of [['media',true,1],['media',false,1],['terminal',true,2]]){
+  const nodes=[],doc={getElementById:()=>({})};
+  const make=tag=>{const el={tag,ownerDocument:doc,children:[],dataset:{},style:{},textContent:'',classList:{add(){}},setAttribute(){},append(...x){this.children.push(...x)},closest(){return null}};nodes.push(el);return el;};
+  doc.createElement=make;doc.createElementNS=(ns,tag)=>make(tag);
+  const links=withFile?[{href:'/api/hud/tools/'+kind+(kind==='terminal'?'-package/':'-file/')+path,label:kind==='terminal'?'Download source ZIP':'Download commercial'},{href:'/api/hud/tools/'+kind+'-preview/'+path,label:'Play video'}]:[{href:'/api/hud/tools/'+kind+'-preview/'+path,label:'Play video'}];
+  mountOwnerStatusCards(make('div'),'Saved video',false,links,'files');
+  assert.equal(nodes.filter(n=>n.tag==='video').length,1);
+  const downloads=nodes.filter(n=>n.tag==='a'&&Object.hasOwn(n,'download'));
+  assert.equal(downloads.length,expected,kind+' '+withFile);
+  assert.deepEqual(downloads.map(n=>n.href),expected===2?[links[0].href,links[1].href]:[links[0].href]);
+ }
 });

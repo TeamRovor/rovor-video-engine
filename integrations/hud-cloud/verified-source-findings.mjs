@@ -121,5 +121,17 @@ export const VERIFIED_SOURCE_FINDINGS=Object.freeze([
     "path": "dashboard/command-center/native-v8-9/project-terminal-files.mjs",
     "before": " back.type='button';back.onclick=()=>{rows.scrollIntoView({block:'start'});rows.querySelector('[aria-current=true],button')?.focus({preventScroll:true});};",
     "objective": "Improve returning from project details on mobile. The comma selector returns the first button, not the selected project. Focus rows.querySelector('[aria-current=true]') first with rows.querySelector('button') fallback, preserving existing scroll and preventScroll. No query or backend change."
+  },
+  {
+    "check": "ready-audio-exact-type-v1",
+    "path": "dashboard/command-center/native-v8-9/chat-private-read-tools.mjs",
+    "before": " const rows=intent.videos?safe.filter(f=>motion(f)&&(intent.query==='motion clip'||(intent.query==='product motion clip'?['Original Blender product motion clip','Original product animation with soundtrack'].includes(f.title):f.title.toLowerCase().endsWith(intent.query)))):intent.handoff?safe.filter(f=>f.title===handoffs[employee]):safe;",
+    "objective": "Improve actual audio playback. Before existing rows selection add exact ready+preview query cases: narration only voice_wav; original soundtrack only audio_wav titled Original soundtrack for Blender product motion; original background music only audio_wav titled Original background music. Retain all other rows and exact byte/link validation."
+  },
+  {
+    "check": "inline-mp4-single-download-v1",
+    "path": "dashboard/command-center/native-v8-9/ask-context.mjs",
+    "before": "  if(playable){const a=action(preview.href,'Download video','download');a.download='';actions.append(a);}",
+    "objective": "Simplify inline saved MP4 actions. Add fallback Download video only when playable AND (r.kind is not media OR no primary download dl). If exact MP4 file already has its own download, do not duplicate it. Preserve terminal source ZIP plus video downloads, player and preview-only video fallback."
   }
 ]);
