@@ -56,7 +56,9 @@ const LESSONS={
  removed:[ANY,2,'Keep every unrelated statement, condition and alternative from before inside after.'],
  syntax:[ANY,2,'Mentally apply the replacement and confirm brackets, quotes and syntax are still valid.'],
  incomplete:[ANY,2,'Cover every requirement in the objective, including its stated edge cases, in this one replacement.'],
- cosmetic:[CODE,2,'Change the behavior that causes the defect; renaming or restyling alone is not a fix.']
+ cosmetic:[CODE,2,'Change the behavior that causes the defect; renaming or restyling alone is not a fix.'],
+ comment_only:[CODE,1,'Implement the requested executable behavior in after. Merely adding a comment describing the missing behavior does not fix it.'],
+ binary_metadata:[CODE,2,'For binary format validation, use the exact byte offsets, field lengths and complete required subtype signature from the objective. A partial identifier or an unrelated field is not equivalent.']
 };
 export const sourceLesson=id=>Object.hasOwn(LESSONS,id)?LESSONS[id][2]:null;
 
@@ -101,12 +103,14 @@ export function diagnoseInvalidProposal(raw,scope){
 export function classifyEscalation(raw){
  if(walterVerdict(raw)!=='walter_escalated')return null;
  const r=walterReviewReason(raw)||'';
+ if(/\b(?:cbSize|subtype GUID)\b/i.test(r)&&/\boffset\b/i.test(r)&&/\b(?:omits?|incorrect)\b/i.test(r))return 'binary_metadata';
+ if(/\b(?:only|merely) (?:adds?|inserts?) (?:a |an |some )?comments?\b/i.test(r))return 'comment_only';
  if(/\b(?:undeclared|undefined|not (?:defined|declared)|never (?:defined|declared)|ReferenceError|NameError|does(?: not|n't) exist)\b/i.test(r))return 'undeclared';
  if(/\b(?:arity|arguments?|parameters?|signature|units|milliseconds)\b/i.test(r))return 'arity';
  if(/\b(?:syntax|unbalanced|unclosed|unterminated|mismatched (?:braces?|brackets?|parenthes[ie]s|quotes?)|parse error|invalid (?:regex|json|javascript|python))\b/i.test(r))return 'syntax';
  if(/\b(?:cosmetic|superficial|merely renames?|only renames?)\b/i.test(r))return 'cosmetic';
  if(/\b(?:removes?|removed|drops?|dropped|deletes?|deleted|omits?|omitted|loses|lost)\b/i.test(r))return 'removed';
- if(/\b(?:incomplete|partial(?:ly)?|does(?: not|n't) (?:handle|cover|address|satisfy|meet)|fails? to (?:handle|cover|address)|missing)\b/i.test(r))return 'incomplete';
+ if(/\b(?:incomplete|partial(?:ly)?|does(?: not|n't) (?:handle|cover|address|satisfy|meet)|fail(?:s|ed|ing)? to (?:handle|cover|address|implement)|missing)\b/i.test(r))return 'incomplete';
  return null;
 }
 
