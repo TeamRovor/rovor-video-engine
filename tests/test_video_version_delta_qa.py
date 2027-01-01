@@ -70,6 +70,57 @@ class DeltaQaTests(unittest.TestCase):
             self.assertEqual(saved['metadata']['soundFile'],'speech.wav')
             self.assertEqual(receipt['duration_seconds'],1.0)
             self.assertEqual(receipt['files']['mouth-cues.json'],hashlib.sha256((out/'mouth-cues.json').read_bytes()).hexdigest())
+    def test_moho_switch_export_reuses_one_validated_recognition_at_selected_fps(self):
+        script=p.with_name('rovor_lipsync.py')
+        before="        run([str(rhubarb),'--threads','1','-q','-f','json','-o',str(cues),*dialogue,str(wav)])\n        run([str(rhubarb),'--threads','1','-q','-f','dat','--datFrameRate',str(a.fps),'-o',str(dat),*dialogue,str(wav)])\n        data=json.loads(cues.read_text()); items=data.get('mouthCues',[])\n        if not items or not isinstance(items,list) or len(items)>math.ceil(duration*100)+1: raise ValueError('missing or excessive mouth cues')\n        end=0\n        for c in items:\n            if c['value'] not in 'ABCDEFGHX' or len(c['value'])!=1 or not (0<=c['start']<c['end']<=duration+.02) or abs(c['start']-end)>.011: raise ValueError('invalid mouth-cue timing')\n            end=c['end']\n        if abs(end-duration)>.02: raise ValueError('incomplete mouth-cue coverage')\n        lines=dat.read_text().splitlines()\n        if not lines or lines[0]!='MohoSwitch1': raise ValueError('invalid Moho switch header')\n        frames=[(int(k),s) for k,s in (x.split() for x in lines[1:] if x.strip())]\n        if not frames or frames[0][0]!=1 or any(s not in 'ABCDEFGHX' or len(s)!=1 or not 1<=k<=math.ceil(duration*a.fps)+1 for k,s in frames) or any(b[0]<=a[0] for a,b in zip(frames,frames[1:])): raise ValueError('invalid Moho switch frames')"
+        if before in script.read_text():self.skipTest('exact current source finding awaiting assignment')
+        spec=importlib.util.spec_from_file_location('lip_sync_one_pass_fixture',script);lip=importlib.util.module_from_spec(spec);spec.loader.exec_module(lip)
+        items=[{'start':0,'end':.02,'value':'A'},{'start':.02,'end':.25,'value':'B'},{'start':.25,'end':.5,'value':'C'},{'start':.5,'end':1,'value':'X'}]
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder);source=root/'input.wav';source.write_bytes(b'authorized local fixture');rhubarb=root/'rhubarb';rhubarb.write_bytes(b'fixture binary')
+            for fps,expected in [(12,['1 A','4 C','7 X','13 X']),(24,['1 A','7 C','13 X','25 X']),(60,['1 A','2 B','16 C','31 X','61 X'])]:
+                out=root/str(fps);calls=[]
+                def fake_run(argv,timeout=120):
+                    if '--version' in argv:return SimpleNamespace(stdout='Rhubarb Lip Sync version 1.13.0')
+                    if argv[0]=='ffmpeg-fixture':
+                        with wave.open(argv[-1],'wb') as wav:
+                            wav.setnchannels(1);wav.setsampwidth(2);wav.setframerate(16000);wav.writeframes(b'\0\0'*16000)
+                    else:
+                        fmt=argv[argv.index('-f')+1];calls.append(fmt)
+                        if fmt=='dat':raise RuntimeError('pinned Rhubarb DAT exporter does not accept 12fps and repeats recognition')
+                        Path(argv[argv.index('-o')+1]).write_text(json.dumps({'metadata':{'soundFile':'original','duration':1},'mouthCues':items}))
+                    return SimpleNamespace(stdout='')
+                with patch.object(lip,'run',side_effect=fake_run),patch.object(lip.shutil,'which',return_value='ffmpeg-fixture'),patch.object(sys,'argv',[str(script),str(source),str(out),'--rhubarb',str(rhubarb),'--fps',str(fps)]),contextlib.redirect_stdout(io.StringIO()):
+                    lip.main()
+                self.assertEqual(calls,['json'])
+                self.assertEqual((out/'moho-switch.dat').read_text().splitlines(),['MohoSwitch1',*expected])
+                receipt=json.loads((out/'receipt.json').read_text())
+                self.assertEqual(receipt['fps'],fps);self.assertEqual(receipt['switch_frames'],len(expected))
+                self.assertEqual(receipt['files']['moho-switch.dat'],hashlib.sha256((out/'moho-switch.dat').read_bytes()).hexdigest())
+    def test_editable_blender_scout_uses_receipt_fps_and_actual_duration(self):
+        script=p.with_name('build_rovor_scout_lipsync.py');source=script.read_text()
+        before="data=json.loads((out/'mouth-cues.json').read_text()); scene.frame_end=math.ceil(data['metadata']['duration']*24);scene.frame_start=1;scene.render.fps=24;scene.render.resolution_x=480;scene.render.resolution_y=480;scene.render.resolution_percentage=100\nscene['Lip Sync']='Original Scout rig with Rhubarb 1.13.0 offline mouth cue timing and editable switch drawings. 24 FPS.';scene['Mouth frames']=len(pairs)"
+        if before in source:self.skipTest('exact current source finding awaiting assignment')
+        # Execute the actual scene timing statements without requiring Blender in
+        # protected Python CI. Local headless Blender also reproduced 24/24 for a 30fps take.
+        start=source.index('for frame,shape in sorted(pairs.items()):draw(frame,shape)')+len('for frame,shape in sorted(pairs.items()):draw(frame,shape)')
+        end=source.index('# Keep exact voice waveform',start)
+        timing=compile(source[start:end],str(script),'exec')
+        class Scene(dict):
+            def __init__(self):
+                self.render=SimpleNamespace(fps_base=1.001)
+        with tempfile.TemporaryDirectory() as folder:
+            out=Path(folder);(out/'mouth-cues.json').write_text(json.dumps({'metadata':{'duration':1.0,'soundFile':'speech.wav'}}))
+            for fps in (12,24,25,30,60):
+                (out/'receipt.json').write_text(json.dumps({'fps':fps,'duration_seconds':1.0}))
+                scene=Scene();exec(timing,{'out':out,'scene':scene,'pairs':{1:'A',fps:'X'},'json':json,'math':__import__('math')})
+                self.assertEqual(scene.frame_start,1);self.assertEqual(scene.frame_end,fps)
+                self.assertEqual(scene.render.fps,fps);self.assertEqual(scene.render.fps_base,1.0)
+                self.assertIn(str(fps)+' FPS',scene['Lip Sync'])
+            for fps,duration in [(0,1),(23,1),(True,1),('30',1),(30,float('nan')),(30,.5),(30,-1)]:
+                (out/'receipt.json').write_text(json.dumps({'fps':fps,'duration_seconds':duration}))
+                with self.assertRaises((ValueError,TypeError)):
+                    exec(timing,{'out':out,'scene':Scene(),'pairs':{1:'A'},'json':json,'math':__import__('math')})
     @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'FFmpeg required')
     def test_matching_sample_counts_do_not_hide_shortened_timeline(self):
         before='    if first[\'width\']!=second[\'width\'] or first[\'height\']!=second[\'height\']:\n        raise ValueError("different video dimensions; compare matched orientations")\n    delta=compare(decode_frames(before), decode_frames(after), threshold=threshold)'

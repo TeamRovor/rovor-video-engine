@@ -287,6 +287,13 @@ test('protected observation exports only registered public finding disposition, 
  const result=await observePrivateHud({token,send,clock:()=>now});
  assert.deepEqual(result.standing_finding_outcomes,[{check,state:'blocked',error_code:'patch_source_scope_invalid',failed_attempts:0,has_job:false,job_state:null,release_state:null}]);
  assert(!JSON.stringify(result).includes('private finding request'));assert(!JSON.stringify(result).includes('never emit source text'));
+ const retry=async(url,init)=>{
+  if(new URL(url).pathname==='/api/hud/workforce/github-patch'&&init.headers.Authorization){const r=await f.send(url,init),p=await r.json();return Response.json({...p,standing_finding_outcomes:[{...row,state:'queued',error_code:null,failed_attempts:1,has_job:true,job_state:'running',last_attempt:{reason:'worker_attempt_failed',error_code:'invalid_receipt',provider:'groq',private_id:'never emit attempt id'}}]});}
+  return f.send(url,init);
+ };
+ const retried=await observePrivateHud({token,send:retry,clock:()=>now});
+ assert.deepEqual(retried.standing_finding_outcomes,[{check,state:'queued',error_code:null,failed_attempts:1,has_job:true,job_state:'running',release_state:null,last_attempt:{reason:'worker_attempt_failed',error_code:'invalid_receipt',provider:'groq'}}]);
+ assert(!JSON.stringify(retried).includes('never emit attempt id'));
  const bad=async(url,init)=>{
   if(new URL(url).pathname==='/api/hud/workforce/github-patch'&&init.headers.Authorization){const r=await f.send(url,init),p=await r.json();return Response.json({...p,standing_finding_outcomes:[{...row,check:'arbitrary private identifier'}]});}
   return f.send(url,init);

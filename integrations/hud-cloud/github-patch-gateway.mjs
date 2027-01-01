@@ -2015,6 +2015,9 @@ const STANDING_PRODUCT_RULES=Object.freeze([
 // the database. This explains why a still-present finding was not admitted.
 const FINDING_STATES=new Set(['waiting','queued','blocked','expired']);
 const FINDING_ERRORS=new Set(['patch_source_scope_invalid','patch_source_not_public_safe','hud_repair_target_unclear','patch_source_packet_too_large','matching_source_already_attempted','source_retry_budget_exhausted','matching_request_reused','standing_authorization_inactive','source_scope_invalidated','patch_stopped_or_expired','patch_prewrite_failed','source_proposal_invalid','source_review_preflight_failed','independent_review_escalated','review_attempt_failed','worker_attempt_failed','source_pr_protected_ci_failed','source_repin_required','patch_source_unavailable','native_source_attempt_unconfirmed','source_pr_closed_unmerged']);
+const FINDING_ATTEMPT_REASONS=new Set(['worker_attempt_failed','source_proposal_invalid','source_review_preflight_failed','independent_review_escalated','review_attempt_failed']);
+const FINDING_ATTEMPT_ERRORS=new Set(['invalid_receipt','chat_rate_limited','chat_upstream_failed','chat_upstream_unavailable','walter_closed_unknown_result','response_too_large','model_not_available','invalid_request','walter_escalated','walter_accepted']);
+const FINDING_ATTEMPT_PROVIDERS=new Set(['gemini','groq','openrouter','cloudflare-ai','bazaarlink','kilo','requesty','clodfree','orcafree','nvidia','mistral','cohere','sambanova','huggingface']);
 export function standingFindingOutcomeEvidence(rows){
  if(!Array.isArray(rows)||rows.length>64)return null;
  const byCheck=new Set(VERIFIED_SOURCE_FINDINGS.map(r=>r.check)),seen=new Set(),out=[];
@@ -2023,9 +2026,14 @@ export function standingFindingOutcomeEvidence(rows){
      !Number.isSafeInteger(x.failed_attempts)||x.failed_attempts<0||x.failed_attempts>2||
      typeof x.has_job!=='boolean')return null;
   seen.add(x.check);
+  // Current request error clears after requeue; retain only the latest fixed
+  // immutable attempt reason and bounded transport/provider evidence.
+  const last=x.failed_attempts>0&&FINDING_ATTEMPT_REASONS.has(x.last_attempt?.reason)?{
+   reason:x.last_attempt.reason,error_code:FINDING_ATTEMPT_ERRORS.has(x.last_attempt.error_code)?x.last_attempt.error_code:null,
+   provider:FINDING_ATTEMPT_PROVIDERS.has(x.last_attempt.provider)?x.last_attempt.provider:null}:null;
   out.push({check:x.check,state:x.state,error_code:FINDING_ERRORS.has(x.error_code)?x.error_code:null,
    failed_attempts:x.failed_attempts,has_job:x.has_job,job_state:['queued','running','uncertain','failed','needs_review','cancelled'].includes(x.job_state)?x.job_state:null,
-   release_state:['claimed','uncertain','failed','merged'].includes(x.release_state)?x.release_state:null});
+   release_state:['claimed','uncertain','failed','merged'].includes(x.release_state)?x.release_state:null,...(last?{last_attempt:last}:{})});
  }
  return out;
 }
@@ -2035,14 +2043,21 @@ async function registeredFindingOutcomes(db){
  const entries=await Promise.all(rules.map(async r=>[await digest(r.id),r.check])),checks=new Map(entries);
  const ids=[...checks.keys()];
  const rows=(await db.prepare(`SELECT a.session_sha256,a.state,a.error_code,a.job_id IS NOT NULL AS has_job,j.state AS job_state,r.state AS release_state,
-  (SELECT COUNT(*) FROM hud_direct_source_attempt_outcomes o WHERE o.request_id=a.id) failed_attempts
+  (SELECT COUNT(*) FROM hud_direct_source_attempt_outcomes o WHERE o.request_id=a.id) failed_attempts,
+  last.reason AS last_attempt_reason,failed.error_code AS last_attempt_error,COALESCE(u.provider,c.provider) AS last_attempt_provider
   FROM hud_direct_source_requests a LEFT JOIN hud_cloud_workforce_jobs j ON j.id=a.job_id
   LEFT JOIN hud_github_native_releases r ON r.job_id=a.job_id
+  LEFT JOIN hud_direct_source_attempt_outcomes last ON last.job_id=(SELECT o.job_id FROM hud_direct_source_attempt_outcomes o
+   WHERE o.request_id=a.id ORDER BY o.observed_at DESC,o.job_id DESC LIMIT 1)
+  LEFT JOIN hud_cloud_workforce_jobs failed ON failed.id=CASE WHEN last.reason IN ('review_attempt_failed','independent_review_escalated') THEN 'wr-'||last.job_id ELSE last.job_id END
+   AND (last.reason NOT IN ('review_attempt_failed','independent_review_escalated') OR failed.revision=last.output_sha256)
+  LEFT JOIN hud_hosted_workforce_usage u ON u.job_id=failed.id AND u.output_sha256=failed.output_sha256 AND u.cost_usd=0 AND u.recorded_at<=last.observed_at
+  LEFT JOIN hud_hosted_workforce_claims c ON c.job_id=failed.id AND c.authorized_at>0 AND c.authorized_at<=last.observed_at
   WHERE a.session_sha256 IN (${ids.map(()=>'?').join(',')}) ORDER BY a.created_at DESC LIMIT 128`).bind(...ids).all()).results||[];
  const seen=new Set(),latest=[];
  for(const row of rows){
   const check=checks.get(row.session_sha256);if(!check||seen.has(check))continue;
-  seen.add(check);latest.push({check,state:row.state,error_code:row.error_code,failed_attempts:row.failed_attempts,has_job:row.has_job===1,job_state:row.job_state,release_state:row.release_state});
+  seen.add(check);latest.push({check,state:row.state,error_code:row.error_code,failed_attempts:row.failed_attempts,has_job:row.has_job===1,job_state:row.job_state,release_state:row.release_state,last_attempt:{reason:row.last_attempt_reason,error_code:row.last_attempt_error,provider:row.last_attempt_provider}});
  }
  return standingFindingOutcomeEvidence(latest);
 }
@@ -4086,6 +4101,12 @@ async function reconcileMergedNativeRelease(db,read,recovery,row,pr,c,packet,now
  return result[1]?.meta?.changes===1;
 }
 export async function releaseNativeHudDraft(env,now=Date.now(),send=fetch){
+ return releaseNativeHudDraftAttempt(env,now,send,null);
+}
+// One bounded alternative, only behind a definitively CI-blocked exact
+// unpublished repository draft. Full independent proof and atomic release
+// gates are reapplied; neither a recovery nor a same-file draft may skip.
+async function releaseNativeHudDraftAttempt(env,now,send,previous){
  const db=env.DB;
  if(!ready(env)||!pathPolicy(env).some(p=>cssPath(p)||FUNCTIONAL_HUD_REPAIRS.some(x=>x.path===p))||!await gate(db)||!await bootstrapMode(db))return {state:'disabled_or_stopped'};
  const series=await db.prepare('SELECT active,source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1').first();
@@ -4094,8 +4115,8 @@ export async function releaseNativeHudDraft(env,now=Date.now(),send=fetch){
  const active=async()=>await gate(db)&&!!await db.prepare('SELECT 1 ok FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND approved_at=? AND source_commit=? AND expires_at>?').bind(series.approved_at,series.source_commit,Math.max(now,Date.now())).first();
  // A previously merged exact change is observed through the protected push
  // workflow. No write, new model call or inferred live status is involved.
- let sharedRead=null;
- const pendingRows=(await db.prepare("SELECT r.* FROM hud_github_native_releases r WHERE r.state='merged' AND r.deployed_at IS NULL AND NOT EXISTS(SELECT 1 FROM hud_repo_worktrees w WHERE w.job_id=r.job_id) ORDER BY r.finished_at LIMIT 6").all()).results||[];
+ let sharedRead=previous?.read??null;
+ const pendingRows=previous?[]:(await db.prepare("SELECT r.* FROM hud_github_native_releases r WHERE r.state='merged' AND r.deployed_at IS NULL AND NOT EXISTS(SELECT 1 FROM hud_repo_worktrees w WHERE w.job_id=r.job_id) ORDER BY r.finished_at LIMIT 6").all()).results||[];
  if(pendingRows.length){
   try{
    const read=sharedRead??=client(await mintGithubReadToken(env,now,send),send);
@@ -4120,7 +4141,7 @@ export async function releaseNativeHudDraft(env,now=Date.now(),send=fetch){
   .bind(interrupted.job_id,interrupted.head_sha,interrupted.pr_number,interrupted.finished_at,now).first():null;
  const earlyReadOnly=!!interrupted&&!quiet&&SHA.test(observedMerge?.merge_sha||'');
  let recovery=quiet||earlyReadOnly?interrupted:null;
- if(blocking.length&&!recovery)return {state:'release_reconciliation_required'};
+ if(blocking.length&&(!recovery||previous))return {state:'release_reconciliation_required'};
  // Failed release_unconfirmed means the claim ended before any GitHub mutation.
  // Recover one still-open exact repository draft after the quiet fence; preserve its receipt.
  const prewriteRecovery=blocking.length?null:await db.prepare(`SELECT r.* FROM hud_github_native_releases r
@@ -4132,6 +4153,7 @@ export async function releaseNativeHudDraft(env,now=Date.now(),send=fetch){
    AND NOT EXISTS(SELECT 1 FROM hud_repo_worktrees w WHERE w.job_id=r.job_id)
    AND NOT EXISTS(SELECT 1 FROM hud_github_native_release_recoveries x WHERE x.job_id=r.job_id)
    ORDER BY r.finished_at LIMIT 1`).bind(now-300000,now,series.approved_at,now).first();
+ if(previous&&prewriteRecovery)return {state:'no_eligible_draft'};
  const recoveryId=recovery?.job_id??null,prewriteId=prewriteRecovery?.job_id??null;
  if(await db.prepare("SELECT r.job_id FROM hud_github_native_releases r JOIN hud_repo_worktrees w ON w.job_id=r.job_id WHERE r.state='merged' AND r.deployed_at IS NULL LIMIT 1").first())return {state:'scoped_release_pending_publication'};
  const candidates=await db.prepare(`SELECT p.*,j.prompt,j.created_at,s.start_line,s.end_line,a.area AS chat_area,a.authorized_at AS chat_authorized,d.id AS direct_request_id
@@ -4150,10 +4172,12 @@ export async function releaseNativeHudDraft(env,now=Date.now(),send=fetch){
   ORDER BY CASE WHEN p.job_id=? THEN 1 ELSE 0 END,p.authorized_at LIMIT 12`).bind(CHAT_CODE,NATIVE,NATIVE,MOBILE,series.approved_at,CHAT_CODE,series.approved_at,now,series.approved_at,now,recoveryId,recoveryId,recoveryId,prewriteId,series.approved_at,now,prewriteId).all();
  let row=null;
  for(const candidate of candidates.results||[]){
-  if(!SHA.test(candidate.commit_sha||'')||!Number.isSafeInteger(candidate.pr_number)||candidate.pr_number<1)continue;
+  if(!SHA.test(candidate.commit_sha||'')||!Number.isSafeInteger(candidate.pr_number)||candidate.pr_number<1||
+     previous&&(candidate.path===previous.path||!candidate.direct_request_id))continue;
   if(!candidate.chat_area&&!candidate.direct_request_id){row=candidate;break;}
   try{const job=await reviewedJob(db,candidate.job_id,candidate.output_sha256,env,now),proposal=parsePatch(job.output,job.source_commit,env);
    const packet=JSON.parse(candidate.prompt.slice(candidate.prompt.indexOf('\n')+1));
+   if(previous&&packet.repository_source_v1!==true)continue;
    if(candidate.direct_request_id?directPresentationReleaseChange(proposal.change,packet)&&await acceptedDirectCodeDraft(env,job,now):nativeVisualReleaseChange(proposal.change)){row=candidate;break;}}catch{}
  }
  if(!row)return {state:recovery?'release_reconciliation_required':'no_eligible_draft'};
@@ -4203,8 +4227,25 @@ export async function releaseNativeHudDraft(env,now=Date.now(),send=fetch){
    row={...row,commit_sha:pr.head.sha};
   }
   if(!exactNativePr(pr,row))return {state:'pr_not_exact_or_mergeable'};
-  const check=nativeReleaseCheck(await read('/actions/runs?event=pull_request&head_sha='+row.commit_sha+'&per_page=25'),row.commit_sha,'pull_request',row.branch,packet.repository_source_v1===true&&!HUD_BROWSER_PATHS.has(row.path)?[PRIVATE_HUD_CHECK_ID]:NATIVE_REQUIRED_PR_CHECKS);
-  if(!check)return {state:'exact_ci_not_green'};
+  const runs=await read('/actions/runs?event=pull_request&head_sha='+row.commit_sha+'&per_page=25');
+  const required=packet.repository_source_v1===true&&!HUD_BROWSER_PATHS.has(row.path)?[PRIVATE_HUD_CHECK_ID]:NATIVE_REQUIRED_PR_CHECKS;
+  const check=nativeReleaseCheck(runs,row.commit_sha,'pull_request',row.branch,required);
+  if(!check){
+   const latest=latestNativeReleaseRuns(runs,row.commit_sha,'pull_request',row.branch);
+   const knownBlocked=latest&&required.every(id=>latest.has(id))&&[...latest.values()].every(r=>
+    r.status==='completed'&&['success','failure'].includes(r.conclusion)||
+    ['queued','in_progress','waiting','requested','pending'].includes(r.status)&&r.conclusion===null);
+   if(!previous&&!recovery&&!prewriteRecovery&&row.direct_request_id&&packet.repository_source_v1===true&&
+      pr.draft===true&&pr.user?.login==='rovor-cloud-workforce[bot]'&&knownBlocked&&
+      candidates.results?.some(x=>x.job_id!==row.job_id&&x.path!==row.path&&x.direct_request_id)){
+    // No first-draft write or disposition: the normal five-minute observer
+    // still owns any terminal CI settlement. Another exact file can publish
+    // now; this pass will not consider a third draft or a recovery.
+    const alternative=await releaseNativeHudDraftAttempt(env,now,send,{path:row.path,read});
+    if(alternative.state!=='no_eligible_draft')return alternative;
+   }
+   return {state:'exact_ci_not_green'};
+  }
   // Compare the ENTIRE candidate blob to a deterministic one-declaration
   // replacement of the current public main file. The PR file list must be
   // exactly one modified file, never an executable or alternate path.

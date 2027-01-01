@@ -212,10 +212,38 @@ export function mountDeviceMediaShelf(host){
 function canvasBlob(canvas,type){
  return new Promise((resolve,reject)=>{try{canvas.toBlob(blob=>blob&&blob.type===type&&blob.size?resolve(blob):reject(Error('media_export')),type,.9);}catch(e){reject(e);}});
 }
+function staticWebpHeader(bytes){
+ if(bytes.length<26||bytes.length>MAX_BYTES)return false;
+ const v=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),tag=at=>String.fromCharCode(...bytes.subarray(at,at+4)),u24=at=>bytes[at]+256*bytes[at+1]+65536*bytes[at+2];
+ if(tag(0)!=='RIFF'||tag(8)!=='WEBP'||v.getUint32(4,true)+8!==bytes.length)return false;
+ let at=12,frame=null,canvas=null,parts=0;
+ while(at+8<=bytes.length&&parts++<256){
+  const kind=tag(at),n=v.getUint32(at+4,true),s=at+8,end=s+n+(n&1);
+  if(end>bytes.length||kind==='ANIM'||kind==='ANMF')return false;
+  if(kind==='VP8X'){
+   if(at!==12||n!==10||(bytes[s]&2))return false;
+   canvas=[u24(s+4)+1,u24(s+7)+1];
+   if(!photoGeometry(...canvas,'wide','fit'))return false;
+  }else if(kind==='VP8L'||kind==='VP8 '){
+   if(frame)return false;
+   if(kind==='VP8L'){
+    if(n<5||bytes[s]!==47)return false;
+    const bits=v.getUint32(s+1,true);frame=[(bits&16383)+1,((bits>>>14)&16383)+1];
+   }else{
+    if(n<10||(bytes[s]&1)||bytes[s+3]!==157||bytes[s+4]!==1||bytes[s+5]!==42)return false;
+    frame=[v.getUint16(s+6,true)&16383,v.getUint16(s+8,true)&16383];
+   }
+   if(!photoGeometry(...frame,'wide','fit'))return false;
+  }
+  at=end;
+ }
+ return at===bytes.length&&!!frame&&(!canvas||canvas.every((x,i)=>x===frame[i]));
+}
 async function photoEdit(file,intent,signal){
  if(!file||file.size>MAX_BYTES||!['image/png','image/jpeg','image/webp'].includes(file.type))throw Error('photo_input');
  // Header-check static formats before allocating decoded pixels.
- if(file.type!=='image/webp'&&!photoHeader(new Uint8Array(await file.arrayBuffer())))throw Error('photo_input');
+ const bytes=new Uint8Array(await file.arrayBuffer());
+ if(file.type==='image/webp'?!staticWebpHeader(bytes):!photoHeader(bytes))throw Error('photo_input');
  signal?.throwIfAborted();
  const bitmap=await createImageBitmap(file);
  try{

@@ -84,16 +84,19 @@ def compare(a: list[bytes], b: list[bytes], *, threshold=0.1) -> dict:
 def decoded_audio_hash(path:Path) -> dict:
     # Absence is a valid media condition, unlike a failed/corrupt decode.
     probe=json.loads(_execute(["ffprobe","-v","error","-select_streams","a:0",
-        "-show_entries","stream=index","-of","json",str(path)],limit=1_000_000))
+        "-show_entries","stream=index,channels","-of","json",str(path)],limit=1_000_000))
     streams=probe.get('streams') if isinstance(probe,dict) else None
     if not isinstance(streams,list):
         raise ValueError("invalid audio stream metadata")
     if not streams:
         return {"pcm_sha256":None,"pcm_sample_count":0}
+    channels=streams[0].get("channels") if len(streams)==1 and isinstance(streams[0],dict) else None
+    if type(channels) is not int or not 1<=channels<=8:
+        raise ValueError("invalid audio channels")
     pcm=_execute(["ffmpeg","-nostdin","-v","error","-i",str(path),
-                  "-map","0:a:0","-ac","1","-ar","16000",
+                  "-map","0:a:0","-ar","16000",
                   "-f","s16le","pipe:1"],limit=100_000_000)
-    if not pcm or len(pcm) % 2:
+    if not pcm or len(pcm) % (2*channels):
         raise ValueError("invalid decoded PCM samples")
     sample_count = len(pcm) // 2
     peak = sum_sq = 0
@@ -103,7 +106,7 @@ def decoded_audio_hash(path:Path) -> dict:
     for sample in samples:
         peak = max(peak, abs(sample))
         sum_sq += sample * sample
-    return {"pcm_sha256":hashlib.sha256(pcm).hexdigest(),"pcm_sample_count":sample_count,
+    return {"pcm_sha256":hashlib.sha256(pcm).hexdigest(),"pcm_sample_count":sample_count,"pcm_channels":channels,
             "pcm_peak_abs":peak,"pcm_rms":(sum_sq / sample_count) ** 0.5}
 
 
