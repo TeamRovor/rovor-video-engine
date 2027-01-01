@@ -267,10 +267,11 @@ test('orphan reconciliation exposes only a fixed recent proof stage, not private
  const f=fixture(),make=state=>async(url,init)=>{
   const r=await f.send(url,init);
   if(new URL(url).pathname!=='/api/hud/workforce/github-patch'||!init.headers.Authorization)return r;
-  return Response.json({...await r.json(),orphaned_writer_reconciliation:{state,observed_at:now-1000,job_id:'private-orphan-id',raw_error:'never export'}});
+  return Response.json({...await r.json(),orphaned_writer_reconciliation:{state,observed_at:now-1000,job_id:'private-orphan-id',raw_error:'never export',receipt_evidence:{commit_valid:true,deterministic_branch:true,writer_times_valid:true,event_count:2,tree_valid:true,commit_matches:true,branch_recorded:false,branch_matches:false,pr_recorded:false,event_times_valid:true,reference:'private-orphan-event'}}});
  };
  const reading=await observePrivateHud({token,send:make('current_source'),clock:()=>now});
- assert.deepEqual(reading.orphaned_writer_reconciliation,{state:'current_source',observed_at:now-1000,fresh:true});
+ assert.deepEqual(reading.orphaned_writer_reconciliation,{state:'current_source',observed_at:now-1000,fresh:true,receipt_evidence:{commit_valid:true,deterministic_branch:true,writer_times_valid:true,event_count:2,tree_valid:true,commit_matches:true,branch_recorded:false,branch_matches:false,pr_recorded:false,event_times_valid:true}});
+ assert(!JSON.stringify(reading).includes('private-orphan-event'));
  assert(!JSON.stringify(reading).includes('private-orphan-id'));assert(!JSON.stringify(reading).includes('never export'));
  const unknown=await observePrivateHud({token,send:make('private arbitrary failure'),clock:()=>now});
  assert.equal(unknown.orphaned_writer_reconciliation,null);

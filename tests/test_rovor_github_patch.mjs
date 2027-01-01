@@ -4425,12 +4425,18 @@ test('orphaned writer reconciles only exact reviewed branch known superseded on 
  const {VERIFIED_SOURCE_FINDINGS}=await import('../integrations/hud-cloud/verified-source-findings.mjs');
  const finding=VERIFIED_SOURCE_FINDINGS.find(r=>r.check==='latest-saved-audio-retrieval-v1');
  const srcPath=finding.path,src=finding.before+'\n',after='  const employeeAudio = true;\n',replacement='  const independentlyFixedAudio = true;\n';
- for(const scenario of ['exact','descendant','descendant_blob_changed','descendant_diverged','descendant_main_moved','young','missing_event','pr_exists','second_pr_exists','wrong_branch','wrong_tree','wrong_bytes','extra_file','unchanged','no_live','no_ci','main_moved','stop_during_read']){
+ for(const scenario of ['exact','descendant','descendant_blob_changed','descendant_diverged','descendant_main_moved','young','lost_branch_receipt','lost_branch_remote_missing','lost_branch_pr_exists','missing_tree','missing_commit','wrong_branch_event','event_bad_time','unexpected_pr_event','pr_exists','second_pr_exists','wrong_branch','wrong_tree','wrong_bytes','extra_file','unchanged','no_live','no_ci','main_moved','stop_during_read']){
   const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
   db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
   db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
   const u=upstream(s,calls,{source:src,expectedSource:after,sourcePath:srcPath,failPr:true});
-  const send=async(url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'}):u(url,init);
+  const lostBranch=scenario.startsWith('lost_branch_');
+  const send=async(url,init)=>{
+   if(url==='https://api.github.com/repos/TeamRovor/rovor-video-engine')return Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'});
+   const response=await u(url,init);
+   if(lostBranch&&url.endsWith('/git/refs')&&init.method==='POST')throw Error('branch POST response lost after creation');
+   return response;
+  };
   const q=await maintainRepositoryStandingProduct(s.env,NOW,send);assert.equal(q?.status,202,scenario);
   const id=q.body.job_id,output=JSON.stringify({version:1,base_commit:base,title:'Improve stored audio search',summary:'Make saved audio available by its requested kind.',change:{path:srcPath,blob_sha:blob,before:finding.before,after:after.trimEnd()}}),hash=digest(output);
   db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,finished_at=?,actual_model='model' WHERE id=?").run(output,hash,NOW+2,id);
@@ -4443,9 +4449,14 @@ test('orphaned writer reconciles only exact reviewed branch known superseded on 
   assert.equal((await githubPatchTick(s.env,NOW+6,send)).state,'uncertain',scenario);
   const before=db.prepare('SELECT * FROM hud_github_patch_jobs WHERE job_id=?').get(id);
   assert.equal(before.commit_sha,commit,scenario);assert.equal(before.pr_number,null);
-  if(scenario==='missing_event')db.prepare("DELETE FROM hud_github_patch_events WHERE job_id=? AND step='branch'").run(id);
+  if(scenario==='missing_tree')db.prepare("DELETE FROM hud_github_patch_events WHERE job_id=? AND step='tree'").run(id);
+  if(scenario==='missing_commit')db.prepare("DELETE FROM hud_github_patch_events WHERE job_id=? AND step='commit'").run(id);
+  if(scenario==='wrong_branch_event')db.prepare("UPDATE hud_github_patch_events SET reference='wrong' WHERE job_id=? AND step='branch'").run(id);
+  if(scenario==='event_bad_time')db.prepare("UPDATE hud_github_patch_events SET recorded_at=? WHERE job_id=? AND step='tree'").run(before.started_at-1,id);
+  if(scenario==='unexpected_pr_event')db.prepare("INSERT INTO hud_github_patch_events VALUES(?,'draft_pr','99',?)").run(id,before.finished_at);
   if(scenario!=='no_live')s.env.ROVOR_HUD_RELEASE_SHA=ahead;
   const originalEvents=db.prepare('SELECT * FROM hud_github_patch_events WHERE job_id=? ORDER BY step').all(id);
+  if(lostBranch){assert.deepEqual(originalEvents.map(x=>x.step),['commit','tree']);assert(!calls.some(x=>x.url.endsWith('/pulls')&&x.method==='POST'),'no PR attempt after lost branch response');}
   const descendant=scenario.startsWith('descendant'),descendantTree='4'.repeat(40);
   const reads=[];let prReads=0,mainReads=0;
   const proof=async(url,init)=>{
@@ -4454,8 +4465,8 @@ test('orphaned writer reconciles only exact reviewed branch known superseded on 
    const route=url.split('/rovor-video-engine')[1],doc=v=>Response.json(v);
    if(route==='')return doc({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'});
    if(route.startsWith('/pulls?state=all&head=')){prReads++;if(scenario==='stop_during_read'&&prReads===2)await control(s.env.DB,false,null,NOW+10);
-    return doc(scenario==='pr_exists'||scenario==='second_pr_exists'&&prReads===2?[{number:99}]:[]);}
-   if(route==='/git/ref/heads/'+before.branch)return doc({ref:'refs/heads/'+before.branch,object:{sha:scenario==='wrong_branch'?base:commit}});
+    return doc(scenario==='pr_exists'||scenario==='lost_branch_pr_exists'||scenario==='second_pr_exists'&&prReads===2?[{number:99}]:[]);}
+   if(route==='/git/ref/heads/'+before.branch)return doc({ref:'refs/heads/'+before.branch,object:{sha:scenario==='wrong_branch'||scenario==='lost_branch_remote_missing'?base:commit}});
    if(route==='/git/commits/'+commit)return doc({sha:commit,tree:{sha:scenario==='wrong_tree'?tree:newTree},parents:[{sha:base}]});
    if(route==='/git/commits/'+base)return doc({sha:base,tree:{sha:tree}});
    if(route==='/git/commits/'+ahead)return doc({sha:ahead,tree:{sha:aheadTree}});
@@ -4475,14 +4486,17 @@ test('orphaned writer reconciles only exact reviewed branch known superseded on 
   };
   const at=scenario==='young'?NOW+10:Math.max(Date.now(),before.finished_at)+300001;
   const settled=await settleSupersededOrphanedWriter(s.env,at,proof);
-  assert.equal(settled,scenario==='exact'||scenario==='descendant',scenario);
-  if(scenario==='exact'||scenario==='descendant')assert.equal((await githubPatchStatus(s.env)).orphaned_writer_reconciliation?.state,'settled');
+  assert.equal(settled,['exact','descendant','lost_branch_receipt'].includes(scenario),scenario);
+  if(['exact','descendant','lost_branch_receipt'].includes(scenario))assert.equal((await githubPatchStatus(s.env)).orphaned_writer_reconciliation?.state,'settled');
   if(scenario==='descendant_blob_changed')assert.equal((await githubPatchStatus(s.env)).orphaned_writer_reconciliation?.state,'current_source');
   if(scenario==='descendant_diverged')assert.equal((await githubPatchStatus(s.env)).orphaned_writer_reconciliation?.state,'live_ancestry');
+  if(['missing_tree','missing_commit','wrong_branch_event','unexpected_pr_event'].includes(scenario))assert.equal((await githubPatchStatus(s.env)).orphaned_writer_reconciliation?.state,'local_event_prefix');
+  if(scenario==='event_bad_time')assert.equal((await githubPatchStatus(s.env)).orphaned_writer_reconciliation?.state,'local_event_time');
+  if(lostBranch){const d=(await githubPatchStatus(s.env)).orphaned_writer_reconciliation?.receipt_evidence;assert.deepEqual(d,{commit_valid:true,deterministic_branch:true,writer_times_valid:true,event_count:2,tree_valid:true,commit_matches:true,branch_recorded:false,branch_matches:false,pr_recorded:false,event_times_valid:true});}
   assert.deepEqual(db.prepare('SELECT * FROM hud_github_patch_events WHERE job_id=? ORDER BY step').all(id),originalEvents,scenario);
   const writer=db.prepare('SELECT * FROM hud_github_patch_jobs WHERE job_id=?').get(id);
   const receipt=db.prepare('SELECT * FROM hud_github_orphaned_writer_dispositions WHERE job_id=?').get(id);
-  if(scenario==='exact'||scenario==='descendant'){
+  if(['exact','descendant','lost_branch_receipt'].includes(scenario)){
    assert.deepEqual({...writer},{...before,state:'failed',error_code:'source_scope_invalidated'});
    assert.equal(receipt.original_error,'patch_execution_unconfirmed');assert.equal(receipt.original_finished_at,before.finished_at);assert.equal(receipt.branch_commit,commit);assert.equal(receipt.live_commit,ahead);
    assert.equal(db.prepare('SELECT state FROM hud_direct_source_requests WHERE job_id=?').get(id).state,'blocked');

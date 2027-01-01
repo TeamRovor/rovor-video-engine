@@ -31,11 +31,21 @@ const standingDiscoveryStates=new Set(['disabled_or_stopped','standing_inactive'
  'github_public_read_unavailable','github_main_ref_unavailable','github_main_commit_unavailable','github_main_tree_unavailable',
  'github_snapshot_unavailable','assignment_queued','request_blocked','request_waiting','request_not_admitted',
  'source_read_unavailable','no_matching_source','all_rules_attempted','discovery_unavailable']);
-const orphanedWriterStates=new Set(['local_receipt','independent_review','registry_scope','remote_pr','remote_branch','remote_source','remote_diff','live_ancestry','protected_run','live_source','current_source','final_snapshot','atomic_disposition','settled']);
+const orphanedWriterStates=new Set(['local_receipt','local_writer_identity','local_event_prefix','local_event_time','independent_review','registry_scope','remote_pr','remote_branch','remote_source','remote_diff','live_ancestry','protected_run','live_source','current_source','final_snapshot','atomic_disposition','settled']);
 const nativeReleaseStates=new Set(['disabled_or_stopped','standing_inactive','release_reconciliation_required','no_eligible_draft',
  'exact_review_required','exact_native_scope_required','pr_not_exact_or_mergeable','exact_ci_not_green','source_changed','source_repin_queued',
  'source_scope_invalidated','source_pr_closed_unmerged','pr_file_scope_invalid','pr_blob_invalid','pr_blob_mismatch','pr_head_invalid',
  'pr_tree_invalid','stopped_or_expired','release_already_claimed','merged_pending_protected_deploy','release_not_completed','publisher_unconfirmed']);
+function orphanedWriterReading(value,now){
+ const reading=laneObservation(value,orphanedWriterStates,now);
+ if(!reading)return null;
+ const e=value.receipt_evidence,identity=['commit_valid','deterministic_branch','writer_times_valid'],events=['tree_valid','commit_matches','branch_recorded','branch_matches','pr_recorded','event_times_valid'];
+ if(e&&identity.every(k=>typeof e[k]==='boolean')){
+  reading.receipt_evidence=Object.fromEntries(identity.map(k=>[k,e[k]]));
+  if(num(e.event_count)&&e.event_count<=4&&events.every(k=>typeof e[k]==='boolean'))Object.assign(reading.receipt_evidence,{event_count:e.event_count},Object.fromEntries(events.map(k=>[k,e[k]])));
+ }
+ return reading;
+}
 function laneObservation(value,states,now){
  if(!value||!states.has(value.state)||!at(value.observed_at,now))return null;
  const evidence=value.source_author_fence,fields=['file_blocked','author_blocked','outstanding','active','current_review','prior_or_expired_review','other_review'];
@@ -474,7 +484,7 @@ export async function observePrivateHud({token,send=fetch,clock=Date.now,expecte
   omniroute_idle_heartbeat:pulse&&at(pulse.observed_at,now)?{...pulse,fresh:now-pulse.observed_at<=90000}:null,
   omniroute_process:gatewayProcess&&at(gatewayProcess.observed_at,now)?{...gatewayProcess,fresh:now-gatewayProcess.observed_at<=360000}:null,
   standing_product_discovery:laneObservation(patch.standing_product_discovery,standingDiscoveryStates,now),
-  orphaned_writer_reconciliation:laneObservation(patch.orphaned_writer_reconciliation,orphanedWriterStates,now),
+  orphaned_writer_reconciliation:orphanedWriterReading(patch.orphaned_writer_reconciliation,now),
   native_release_observation:laneObservation(patch.native_release_observation,nativeReleaseStates,now),
   website_link:{in_progress:web.in_progress,actor:link?web.receipt.actor:null,state:link?.state??null,http_status:link?.status??null,observed_at:link?.observedAt??null},
   search_discovery:{in_progress:search.inProgress,actor:search.receipt?.actor??null,observed_at:search.receipt?.observedAt??null,files:search.receipt?.files.map(f=>({kind:f.kind,state:f.state,http_status:f.http_status,...(f.kind==="robots"&&f.state==="observed_robots"?{declares_site_sitemap:f.declares_site_sitemap,root_disallow_directive:f.root_disallow_directive}:{}),...(f.kind==="sitemap"&&f.state==="observed_sitemap"?{homepage_listed:f.homepage_listed,location_elements:f.location_elements}:{})}))??[]},
