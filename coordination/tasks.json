@@ -10572,6 +10572,23 @@
           "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1537"
         }
       ]
+    },
+    {
+      "id": "grounded-provider-controls-20270101",
+      "title": "Route named provider reads and explicit allowance refreshes through the authenticated HUD",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / ChatGPT provider efficiency and continuous runtime 20270101",
+      "branch": "fix/grounded-provider-controls-20270101",
+      "scopes": [
+        "dashboard/command-center/native-v8-9/chat-read-intents.mjs",
+        "tests/test_rovor_supplemental_provider_reads.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2027-01-01T08:11:36Z",
+      "next_update": "After focused and protected release checks",
+      "next_action": "Repair reproducible Gemini usage regression and existing verified supplemental provider refresh and named models intent gaps; preserve private GET/read vs refresh distinction, no inference or provider policy changes.",
+      "acceptance": "Gemini usage and exact named-provider model queries use existing private read paths. Explicit supplemental refreshes use existing refresh control only, never a new network/model call. Generic capability questions, negative and hypothetical commands remain unchanged."
     }
   ]
 }
