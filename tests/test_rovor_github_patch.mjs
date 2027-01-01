@@ -3524,6 +3524,37 @@ test('repository-wide observer closes an exact rejected draft even when a newer 
  assert.equal(f.db.prepare('SELECT output_sha256 FROM hud_github_patch_jobs WHERE job_id=?').get(f.id).output_sha256,f.hash);
  assert.equal(await observeDirectCodeReleases(f.s.env,NOW+4,observe),0);assert.deepEqual(writes,[]);
 });
+test('the read-only observer repins an exact stale app draft even when the publisher cannot select it',async()=>{
+ const {observeDirectCodeReleases,releaseNativeHudDraft}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const file='dashboard/command-center/native-v8-9/chat-read-intents.mjs',before='const label="old";',after='const label="new";';
+ const f=await repoObserverFixture(file,before,after),at=NOW+600000;
+ const pr={...f.pr,state:'open',closed_at:null,mergeable:false};
+ const changed=before+'\n// unrelated approved source improvement\n',writes=[];
+ let mode='divergent',prReads=0;
+ const observe=async(url,init)=>{
+  if(url.endsWith('/access_tokens'))return f.send0(url,init);
+  if(init.method!=='GET')writes.push(url);
+  if(url.endsWith('/pulls/99')){prReads++;return Response.json(mode==='head-changed'&&prReads>1?{...pr,head:{...pr.head,sha:'8'.repeat(40)}}:pr);}
+  if(url.includes('/actions/runs?event=pull_request'))return Response.json({total_count:0,workflow_runs:[]});
+  if(url.endsWith('/git/ref/heads/main'))return Response.json({object:{sha:ahead}});
+  if(url.endsWith('/git/commits/'+ahead))return Response.json({sha:ahead,tree:{sha:aheadTree}});
+  if(url.endsWith('/git/trees/'+aheadTree+'?recursive=1'))return Response.json({sha:aheadTree,truncated:false,tree:[{path:file,mode:'100644',type:'blob',sha:mode==='unchanged'?blob:changedBlob}]});
+  if(url.endsWith('/compare/'+base+'...'+ahead+'?per_page=1'))return Response.json({status:'ahead',base_commit:{sha:base},merge_base_commit:{sha:mode==='divergent'?changedBlob:base}});
+  if(url.endsWith('/git/blobs/'+changedBlob))return Response.json({sha:changedBlob,encoding:'base64',size:Buffer.byteLength(changed),content:Buffer.from(changed).toString('base64')});
+  if(url.endsWith('/rovor-video-engine'))return Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'});
+  throw Error('unexpected read '+url);
+ };
+ assert.equal((await releaseNativeHudDraft(f.s.env,at,observe)).state,'no_eligible_draft','publisher declines historical fixture without a current accepted review');
+ for(const invalid of ['divergent','unchanged','head-changed']){mode=invalid;prReads=0;assert.equal(await observeDirectCodeReleases(f.s.env,at,observe),0,invalid);}
+ f.db.exec('UPDATE hud_cloud_workforce_control SET enabled=0');mode='valid';prReads=0;assert.equal(await observeDirectCodeReleases(f.s.env,at,observe),0);enable(f.s);
+ assert.equal(await observeDirectCodeReleases(f.s.env,at,observe),1);
+ const row=f.db.prepare('SELECT state,job_id,error_code FROM hud_direct_source_requests WHERE id=?').get(f.q.body.request_id);
+ assert.deepEqual({...row},{state:'waiting',job_id:null,error_code:'source_repin_required'});
+ const retained=f.db.prepare('SELECT state,commit_sha,pr_number,output_sha256,error_code FROM hud_github_patch_jobs WHERE job_id=?').get(f.id);
+ assert.deepEqual({...retained},{state:'opened',commit_sha:commit,pr_number:99,output_sha256:f.hash,error_code:'source_repin_required'});
+ assert.equal(await observeDirectCodeReleases(f.s.env,at+1,observe),0);
+ assert.deepEqual(writes,[]);f.db.close();
+});
 test('the actual terminal protected safety failure settles the exact app draft and releases the lane without a GitHub write',async()=>{
  const {observeDirectCodeReleases,directHudRequestStatus,releaseNativeHudDraft}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  const {sourceStatusReceipt}=await import('../dashboard/command-center/native-v8-9/chat-private-read-tools.mjs');
