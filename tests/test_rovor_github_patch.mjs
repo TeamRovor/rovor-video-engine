@@ -4379,3 +4379,43 @@ test('failed generic prewrite receipt releases only its exact source after absen
   assert(!calls.some(x=>x.method==='POST'&&!x.url.endsWith('/access_tokens')));db.close();
  }
 });
+
+// The protected registry is an executable admission input, not a list of
+// aspirational tickets. Reject a commit in CI if any authored finding is
+// silently discarded by the exact production validator.
+test('every maintained product finding passes the actual bounded admission validator',async()=>{
+ const {VERIFIED_SOURCE_FINDINGS}=await import('../integrations/hud-cloud/verified-source-findings.mjs');
+ const {reviewedProductRules,standingProductRange}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const rules=reviewedProductRules(VERIFIED_SOURCE_FINDINGS);
+ for(const finding of VERIFIED_SOURCE_FINDINGS){
+  const rule=rules.find(r=>r.path===finding.path&&r.expectedBefore===finding.before);
+  assert.ok(rule, finding.check+' was silently dropped by the production validator');
+  assert.equal(rule.objective,finding.objective);
+  const expected={start:1,end:finding.before.split('\n').length};
+  assert.deepEqual(standingProductRange(rule,finding.before),expected,finding.check);
+ }
+ assert.equal(rules.length,VERIFIED_SOURCE_FINDINGS.length,'no duplicate evidence fingerprints');
+});
+
+test('new provider and MP3 findings both reach the actual distinct-file author queue',async()=>{
+ const {VERIFIED_SOURCE_FINDINGS}=await import('../integrations/hud-cloud/verified-source-findings.mjs');
+ const {maintainRepositoryStandingProduct}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
+ const response=(source,path)=>{const u=upstream(s,calls,{source,sourcePath:path});return (url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):u(url,init);};
+ let i=0;const jobs=[];
+ for(const check of ['bare-provider-official-names-v1','audio-mp3-source-sample-rate-v1']){
+  const finding=VERIFIED_SOURCE_FINDINGS.find(r=>r.check===check);assert.ok(finding);
+  const result=await maintainRepositoryStandingProduct(s.env,NOW+i++,response(finding.before,finding.path));
+  assert.equal(result?.status,202,JSON.stringify(result?.body));
+  const job=db.prepare('SELECT state,prompt,employee FROM hud_cloud_workforce_jobs WHERE id=?').get(result.body.job_id);
+  const scoped=db.prepare('SELECT path,snippet FROM hud_github_patch_task_sources WHERE job_id=?').get(result.body.job_id);
+  assert.equal(job.state,'queued');assert.ok(job.prompt.includes(finding.objective));
+  assert.deepEqual({...scoped},{path:finding.path,snippet:finding.before});
+  jobs.push(result.body.job_id);
+  assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+i++,response(finding.before,finding.path)),null,'identical finding does not replay');
+ }
+ assert.equal(new Set(jobs).size,2);assert.equal(db.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE state='queued' AND id IN (?,?)").get(...jobs).n,2);
+ assert(!calls.some(x=>x.method==='POST'&&!x.url.endsWith('/access_tokens')));db.close();
+});
