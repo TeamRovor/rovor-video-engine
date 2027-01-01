@@ -2015,6 +2015,9 @@ const STANDING_PRODUCT_RULES=Object.freeze([
 // the database. This explains why a still-present finding was not admitted.
 const FINDING_STATES=new Set(['waiting','queued','blocked','expired']);
 const FINDING_ERRORS=new Set(['patch_source_scope_invalid','patch_source_not_public_safe','hud_repair_target_unclear','patch_source_packet_too_large','matching_source_already_attempted','source_retry_budget_exhausted','matching_request_reused','standing_authorization_inactive','source_scope_invalidated','patch_stopped_or_expired','patch_prewrite_failed','source_proposal_invalid','source_review_preflight_failed','independent_review_escalated','review_attempt_failed','worker_attempt_failed','source_pr_protected_ci_failed','source_repin_required','patch_source_unavailable','native_source_attempt_unconfirmed','source_pr_closed_unmerged']);
+const FINDING_ATTEMPT_REASONS=new Set(['worker_attempt_failed','source_proposal_invalid','source_review_preflight_failed','independent_review_escalated','review_attempt_failed']);
+const FINDING_ATTEMPT_ERRORS=new Set(['invalid_receipt','chat_rate_limited','chat_upstream_failed','chat_upstream_unavailable','walter_closed_unknown_result','response_too_large','model_not_available','invalid_request','walter_escalated','walter_accepted']);
+const FINDING_ATTEMPT_PROVIDERS=new Set(['gemini','groq','openrouter','cloudflare-ai','bazaarlink','kilo','requesty','clodfree','orcafree','nvidia','mistral','cohere','sambanova','huggingface']);
 export function standingFindingOutcomeEvidence(rows){
  if(!Array.isArray(rows)||rows.length>64)return null;
  const byCheck=new Set(VERIFIED_SOURCE_FINDINGS.map(r=>r.check)),seen=new Set(),out=[];
@@ -2023,9 +2026,14 @@ export function standingFindingOutcomeEvidence(rows){
      !Number.isSafeInteger(x.failed_attempts)||x.failed_attempts<0||x.failed_attempts>2||
      typeof x.has_job!=='boolean')return null;
   seen.add(x.check);
+  // Current request error clears after requeue; retain only the latest fixed
+  // immutable attempt reason and bounded transport/provider evidence.
+  const last=x.failed_attempts>0&&FINDING_ATTEMPT_REASONS.has(x.last_attempt?.reason)?{
+   reason:x.last_attempt.reason,error_code:FINDING_ATTEMPT_ERRORS.has(x.last_attempt.error_code)?x.last_attempt.error_code:null,
+   provider:FINDING_ATTEMPT_PROVIDERS.has(x.last_attempt.provider)?x.last_attempt.provider:null}:null;
   out.push({check:x.check,state:x.state,error_code:FINDING_ERRORS.has(x.error_code)?x.error_code:null,
    failed_attempts:x.failed_attempts,has_job:x.has_job,job_state:['queued','running','uncertain','failed','needs_review','cancelled'].includes(x.job_state)?x.job_state:null,
-   release_state:['claimed','uncertain','failed','merged'].includes(x.release_state)?x.release_state:null});
+   release_state:['claimed','uncertain','failed','merged'].includes(x.release_state)?x.release_state:null,...(last?{last_attempt:last}:{})});
  }
  return out;
 }
@@ -2035,14 +2043,21 @@ async function registeredFindingOutcomes(db){
  const entries=await Promise.all(rules.map(async r=>[await digest(r.id),r.check])),checks=new Map(entries);
  const ids=[...checks.keys()];
  const rows=(await db.prepare(`SELECT a.session_sha256,a.state,a.error_code,a.job_id IS NOT NULL AS has_job,j.state AS job_state,r.state AS release_state,
-  (SELECT COUNT(*) FROM hud_direct_source_attempt_outcomes o WHERE o.request_id=a.id) failed_attempts
+  (SELECT COUNT(*) FROM hud_direct_source_attempt_outcomes o WHERE o.request_id=a.id) failed_attempts,
+  last.reason AS last_attempt_reason,failed.error_code AS last_attempt_error,COALESCE(u.provider,c.provider) AS last_attempt_provider
   FROM hud_direct_source_requests a LEFT JOIN hud_cloud_workforce_jobs j ON j.id=a.job_id
   LEFT JOIN hud_github_native_releases r ON r.job_id=a.job_id
+  LEFT JOIN hud_direct_source_attempt_outcomes last ON last.job_id=(SELECT o.job_id FROM hud_direct_source_attempt_outcomes o
+   WHERE o.request_id=a.id ORDER BY o.observed_at DESC,o.job_id DESC LIMIT 1)
+  LEFT JOIN hud_cloud_workforce_jobs failed ON failed.id=CASE WHEN last.reason IN ('review_attempt_failed','independent_review_escalated') THEN 'wr-'||last.job_id ELSE last.job_id END
+   AND (last.reason NOT IN ('review_attempt_failed','independent_review_escalated') OR failed.revision=last.output_sha256)
+  LEFT JOIN hud_hosted_workforce_usage u ON u.job_id=failed.id AND u.output_sha256=failed.output_sha256 AND u.cost_usd=0 AND u.recorded_at<=last.observed_at
+  LEFT JOIN hud_hosted_workforce_claims c ON c.job_id=failed.id AND c.authorized_at>0 AND c.authorized_at<=last.observed_at
   WHERE a.session_sha256 IN (${ids.map(()=>'?').join(',')}) ORDER BY a.created_at DESC LIMIT 128`).bind(...ids).all()).results||[];
  const seen=new Set(),latest=[];
  for(const row of rows){
   const check=checks.get(row.session_sha256);if(!check||seen.has(check))continue;
-  seen.add(check);latest.push({check,state:row.state,error_code:row.error_code,failed_attempts:row.failed_attempts,has_job:row.has_job===1,job_state:row.job_state,release_state:row.release_state});
+  seen.add(check);latest.push({check,state:row.state,error_code:row.error_code,failed_attempts:row.failed_attempts,has_job:row.has_job===1,job_state:row.job_state,release_state:row.release_state,last_attempt:{reason:row.last_attempt_reason,error_code:row.last_attempt_error,provider:row.last_attempt_provider}});
  }
  return standingFindingOutcomeEvidence(latest);
 }

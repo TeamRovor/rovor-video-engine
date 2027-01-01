@@ -4817,3 +4817,27 @@ test('an exact CI-blocked repository draft does not delay an independently green
  assert.equal(db.prepare('SELECT state FROM hud_github_native_releases WHERE job_id=?').get(second.job_id).state,'merged');
  db.close();
 });
+
+test('registered source diagnosis retains the last exact failed attempt after a corrective request requeues',async()=>{
+ const {maintainRepositoryStandingProduct,reconcileDirectSourceAttempts,maintainDirectHudRequests}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const {VERIFIED_SOURCE_FINDINGS}=await import('../integrations/hud-cloud/verified-source-findings.mjs');
+ const finding=VERIFIED_SOURCE_FINDINGS.find(x=>x.check==='webp-static-predecode-bound-v1'),s=setup(),db=s.sqlite;enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
+ const up=upstream(s,[],{source:finding.before+'\n',sourcePath:finding.path});
+ const send=(url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):up(url,init);
+ const q=await maintainRepositoryStandingProduct(s.env,NOW,send);assert.equal(q?.status,202);const id=q.body.job_id;
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed',finished_at=?,error_code='invalid_receipt' WHERE id=?").run(NOW+2,id);
+ db.prepare("INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)").run(id,'a'.repeat(64),NOW+5000,'groq/model','groq','model','fixture private connection',NOW+1);
+ await reconcileDirectSourceAttempts(s.env,NOW+3,send);
+ const attempt=db.prepare('SELECT reason FROM hud_direct_source_attempt_outcomes WHERE job_id=?').get(id);assert.equal(attempt.reason,'worker_attempt_failed');
+ await maintainDirectHudRequests(s.env,NOW+4,send);
+ const read=(await githubPatchStatus(s.env)).standing_finding_outcomes.find(x=>x.check===finding.check);
+ assert.equal(read.failed_attempts,1);assert.equal(read.state,'queued');assert.equal(read.error_code,null);assert.equal(read.job_state,'queued');
+ assert.deepEqual(read.last_attempt,{reason:'worker_attempt_failed',error_code:'invalid_receipt',provider:'groq'});
+ assert(!JSON.stringify(read).includes(id));assert(!JSON.stringify(read).includes('fixture private connection'));
+ db.prepare("UPDATE hud_hosted_workforce_claims SET provider='unknown secret fixture' WHERE job_id=?").run(id);
+ const sanitized=(await githubPatchStatus(s.env)).standing_finding_outcomes.find(x=>x.check===finding.check);
+ assert.equal(sanitized.last_attempt.provider,null);assert(!JSON.stringify(sanitized).includes('unknown secret fixture'));
+ db.close();
+});
