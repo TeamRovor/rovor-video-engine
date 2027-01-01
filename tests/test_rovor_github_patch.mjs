@@ -3854,6 +3854,7 @@ test('accepted same-file source draft fences new authoring until merge while dis
  db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,output,output_sha256,error_code) VALUES(?,?,'Walter','code_review','Review','review',?,?,?,'needs_review',?,?,'walter_accepted')").run('wr-'+job,job,base,hash,NOW,verdict,whash);
  assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,response(first+'\n'+second,path)),null,'same file must not spend another author attempt before the accepted draft merges');
  const blocked=(await githubPatchStatus(s.env)).standing_product_discovery.source_author_fence;assert.ok(blocked.file_blocked>0);assert.equal(blocked.author_blocked,0);assert.equal(blocked.outstanding,0);
+ assert.deepEqual(blocked.file_details,[{path,patch_state:'no_writer',patch_expired:null,pr_number:null,patch_error:null,release_state:null,has_events:false}]);
  const distinct=await maintainRepositoryStandingProduct(s.env,NOW+2,response(video.before,video.path));assert.equal(distinct?.status,202,JSON.stringify(distinct?.body));assert.equal(distinct.body.employee,'Jane');
  db.prepare("INSERT INTO hud_github_patch_jobs(job_id,output_sha256,base_commit,path,branch,authorized_at,expires_at,state,commit_sha,pr_number) VALUES(?,?,?,?,?,?,?,'opened',?,99)").run(job,hash,base,path,'fixture-draft',NOW,NOW+60000,commit);
  db.prepare("INSERT INTO hud_github_native_releases(job_id,head_sha,pr_number,started_at,state,finished_at,merge_sha) VALUES(?,?,99,?,'merged',?,?)").run(job,commit,NOW,NOW+3,commit);
@@ -4311,4 +4312,29 @@ test('expired never-started repository writers settle without replay; uncertain 
   }else assert.deepEqual(after,beforeState,kind);
   assert(!calls.some(x=>x.method==='POST'&&!x.url.endsWith('/access_tokens')));db.close();
  }
+});
+
+test('same-file observer reports the exact public writer disposition, not stale unmatched product anchors',async()=>{
+ const {maintainRepositoryStandingProduct,githubPatchStatus}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const {VERIFIED_SOURCE_FINDINGS}=await import('../integrations/hud-cloud/verified-source-findings.mjs');
+ const {before:first,path}=VERIFIED_SOURCE_FINDINGS.find(r=>r.check==='clod-named-capacity-intent-v1');
+ const {before:second}=VERIFIED_SOURCE_FINDINGS.find(r=>r.check==='supplemental-provider-refresh-intent-v1');
+ const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
+ const response=source=>{const u=upstream(s,calls,{source,sourcePath:path});return (url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):u(url,init);};
+ const initial=await maintainRepositoryStandingProduct(s.env,NOW,response(first+'\n'+second));assert.equal(initial?.status,202);
+ const id=initial.body.job_id,output='fixture independent proposal',hash=digest(output),verdict='ACCEPT\nExact fixture acceptance.',whash=digest(verdict);
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=? WHERE id=?").run(output,hash,id);
+ db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,output,output_sha256,error_code) VALUES(?,?,'Walter','code_review','Review','review',?,?,?,'needs_review',?,?,'walter_accepted')").run('wr-'+id,id,base,hash,NOW,verdict,whash);
+ db.prepare("INSERT INTO hud_github_patch_jobs(job_id,output_sha256,base_commit,path,branch,authorized_at,expires_at,state,commit_sha,pr_number) VALUES(?,?,?,?,?,?,?,'opened',?,99)").run(id,hash,base,path,'fixture-draft',NOW,NOW+1,commit);
+ db.prepare("INSERT INTO hud_github_patch_events VALUES(?,'draft_pr','99',?)").run(id,NOW+1);
+ assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+2,response(first+'\n'+second)),null);
+ let d=(await githubPatchStatus(s.env)).standing_product_discovery.source_author_fence;
+ assert.deepEqual(d.file_details,[{path,patch_state:'opened',patch_expired:true,pr_number:99,patch_error:null,release_state:null,has_events:true}]);
+ assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+3,response('const alreadyFixed=true;')),null);
+ d=(await githubPatchStatus(s.env)).standing_product_discovery;
+ assert.equal(d.source_author_fence,undefined,'a known absent anchor is not an outstanding assignment');
+ assert.equal(db.prepare("SELECT state FROM hud_github_patch_jobs WHERE job_id=?").get(id).state,'opened','never modifies the prior draft');
+ db.close();
 });

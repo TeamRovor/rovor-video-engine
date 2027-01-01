@@ -961,8 +961,7 @@ async function maintainNativeDirectStage(env,series,now,send){
 function sourceAuthorOutstandingSql(){
  return `id LIKE 'gc-patch-src-%' AND (state IN ('queued','running','uncertain') OR (state='needs_review' AND human_review='not_recorded' AND NOT ${patchResolvedSql}))`;
 }
-function sourceAuthorAdmissionSql(parallel,part='both'){
- const outstanding=sourceAuthorOutstandingSql();
+function sourceAuthorPendingFileRowsSql(){
  // An independently accepted draft is no longer authoring, but its file is
  // still pinned until the exact automatic merge or a definitive failure.
  // Never make another author spend credits on a soon-to-be-stale same file.
@@ -970,7 +969,7 @@ function sourceAuthorAdmissionSql(parallel,part='both'){
  // rejected receipt, or a definitive pre-write failure. These jobs cannot
  // publish through reviewedJob and must not permanently fence later distinct
  // findings. A live/uncertain write or publication claim still fences.
- const pendingSameFile=`NOT EXISTS(SELECT 1 FROM hud_direct_source_requests a
+ return `FROM hud_direct_source_requests a
   JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at=a.series_approved_at
   JOIN hud_github_patch_task_sources s ON s.job_id=a.job_id
   JOIN hud_cloud_workforce_jobs j ON j.id=a.job_id AND j.state='needs_review' AND j.human_review='not_recorded'
@@ -991,7 +990,11 @@ function sourceAuthorAdmissionSql(parallel,part='both'){
        'reviewed_patch_required','patch_source_scope_mismatch','patch_duplicate_or_superseded','patch_proposal_invalid','patch_stopped_or_expired')
      AND NOT EXISTS(SELECT 1 FROM hud_github_patch_events e WHERE e.job_id=p.job_id))
    )
-  ))`;
+  )`;
+}
+function sourceAuthorAdmissionSql(parallel,part='both'){
+ const outstanding=sourceAuthorOutstandingSql();
+ const pendingSameFile=`NOT EXISTS(SELECT 1 ${sourceAuthorPendingFileRowsSql()})`;
  const outstandingClear=!parallel?`NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE ${outstanding})`:`NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE ${outstanding} AND (state='uncertain' OR instr(prompt,'"repository_source_v1":true')=0 OR NOT EXISTS(SELECT 1 FROM hud_github_patch_task_sources s WHERE s.job_id=hud_cloud_workforce_jobs.id AND s.path<>?))) AND (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE ${outstanding})<2`;
  return part==='file'?pendingSameFile:part==='author'?outstandingClear:pendingSameFile+' AND '+outstandingClear;
 }
@@ -1005,14 +1008,34 @@ async function sourceAuthorFence(db,path,now){
  return db.prepare(`SELECT CASE WHEN ${sourceAuthorAdmissionSql(true,'file')} THEN 1 ELSE 0 END file_clear,
  CASE WHEN ${sourceAuthorAdmissionSql(true,'author')} THEN 1 ELSE 0 END author_clear`).bind(path,now,path).first();
 }
-async function sourceAuthorFenceCounts(db,series,now,fileBlocked,authorBlocked){
+// Only a fixed public repository path and existing writer-state scalars are
+// projected. The query uses the identical pending-file predicate as admission;
+// no private record identifiers, output bytes, credentials, or new authority.
+async function sourceAuthorFenceDetails(db,path,now){
+ const rows=(await db.prepare(`SELECT
+  (SELECT p.state FROM hud_github_patch_jobs p WHERE p.job_id=j.id) patch_state,
+  (SELECT p.error_code FROM hud_github_patch_jobs p WHERE p.job_id=j.id) patch_error,
+  (SELECT p.expires_at FROM hud_github_patch_jobs p WHERE p.job_id=j.id) patch_expires_at,
+  (SELECT p.pr_number FROM hud_github_patch_jobs p WHERE p.job_id=j.id) pr_number,
+  (SELECT r.state FROM hud_github_native_releases r WHERE r.job_id=j.id) release_state,
+  EXISTS(SELECT 1 FROM hud_github_patch_events e WHERE e.job_id=j.id) has_events
+  ${sourceAuthorPendingFileRowsSql()} ORDER BY a.created_at LIMIT 4`).bind(path,now).all()).results||[];
+ const patchStates=new Set(['queued','running','opened','failed','uncertain']),releaseStates=new Set(['claimed','uncertain']);
+ const errors=new Set(['patch_stopped_or_expired','patch_base_stale','patch_blob_mismatch','patch_anchor_not_unique','patch_file_invalid','reviewed_patch_required','patch_source_scope_mismatch','patch_duplicate_or_superseded','patch_proposal_invalid','patch_execution_unconfirmed','github_operation_denied','github_write_receipt_unconfirmed','source_repin_required','source_scope_invalidated']);
+ return rows.map(r=>({path,patch_state:patchStates.has(r.patch_state)?r.patch_state:'no_writer',
+  patch_expired:Number.isSafeInteger(r.patch_expires_at)?r.patch_expires_at<=now:null,
+  pr_number:Number.isSafeInteger(r.pr_number)&&r.pr_number>0?r.pr_number:null,
+  patch_error:errors.has(r.patch_error)?r.patch_error:null,
+  release_state:releaseStates.has(r.release_state)?r.release_state:null,has_events:r.has_events===1}));
+}
+async function sourceAuthorFenceCounts(db,series,now,fileBlocked,authorBlocked,details=[]){
  const r=await db.prepare(`SELECT COUNT(*) outstanding,
  COALESCE(SUM(state IN ('queued','running','uncertain')),0) active,
  COALESCE(SUM(state='needs_review' AND EXISTS(SELECT 1 FROM hud_direct_source_requests a WHERE a.job_id=hud_cloud_workforce_jobs.id AND a.series_approved_at=? AND a.expires_at>?)),0) current_review,
  COALESCE(SUM(state='needs_review' AND EXISTS(SELECT 1 FROM hud_direct_source_requests a WHERE a.job_id=hud_cloud_workforce_jobs.id)),0) direct_review,
  COALESCE(SUM(state='needs_review'),0) review
  FROM hud_cloud_workforce_jobs WHERE ${sourceAuthorOutstandingSql()}`).bind(series.approved_at,now).first();
- return {file_blocked:fileBlocked,author_blocked:authorBlocked,outstanding:r.outstanding,active:r.active,current_review:r.current_review,prior_or_expired_review:r.direct_review-r.current_review,other_review:r.review-r.direct_review};
+ return {file_blocked:fileBlocked,author_blocked:authorBlocked,outstanding:r.outstanding,active:r.active,current_review:r.current_review,prior_or_expired_review:r.direct_review-r.current_review,other_review:r.review-r.direct_review,...(details.length?{file_details:details}: {})};
 }
 async function exactAutomaticStandingRule(row,target){
  if(target?.id!=='repository_source_v1')return false;
@@ -1978,6 +2001,7 @@ const STANDING_PRODUCT_RULES=Object.freeze([
   objective:"Show the verified saved service catalog inside Ask ROVOR. In the existing website if, add &&ordinary.key!=='service-catalog-v1-'+reference.sha.slice(0,32)+reference.sha so only the exact catalog uses the existing byte SHA-256 validation branch. Preserve the ordinary website header check, HTML sanitization, auth and all other behavior."},
  ...reviewedProductRules(VERIFIED_SOURCE_FINDINGS)
 ]);
+export function isStandingProductPath(path){return STANDING_PRODUCT_RULES.some(rule=>rule.path===path);}
 function standingRuleCosmetic(rule){
  const text=(rule?.find||'')+' '+(rule?.objective||'')+' '+(rule?.path||'');
  return /\.css$/i.test(rule?.path||'')||/\b(?:font-size|line-height|letter-spacing|cosmetic|restyle|min-height:\s*32px)\b/i.test(text);
@@ -2062,13 +2086,33 @@ export async function maintainRepositoryStandingProduct(env,now=Date.now(),send=
   // Only requests the current approval can actually dispatch may reserve the
   // queue. Retain older receipts, but never let inactive series block work.
   if(await db.prepare("SELECT id FROM hud_direct_source_requests WHERE state='waiting' AND series_approved_at=? AND expires_at>? LIMIT 1").bind(series.approved_at,now).first()){observe('earlier_source_request');return null;}
-  let snapshot=null,unread=false,remaining=false,busy=false,fileBlocked=0,authorBlocked=0;
+  let snapshot=null,unread=false,remaining=false,busy=false,fileBlocked=0,authorBlocked=0;const details=[],detailPaths=new Set();
   for(const rule of rankedStandingProductRules()){
    const session=await digest(rule.id);
    if(await db.prepare('SELECT id FROM hud_direct_source_requests WHERE session_sha256=? LIMIT 1').bind(session).first())continue;
    remaining=true;
    const fence=await sourceAuthorFence(db,rule.path,now);
-   if(fence?.file_clear!==1||fence?.author_clear!==1){busy=true;if(fence?.file_clear===0)fileBlocked++;if(fence?.author_clear===0)authorBlocked++;continue;}
+   if(fence?.file_clear!==1||fence?.author_clear!==1){
+    // If no author is active, distinguish an actual remaining defect from
+    // an old registry anchor already corrected by a different release.
+    // A missing read cannot clear the existing write fence.
+    if(fence?.file_clear===0&&fence.author_clear===1){
+     if(!snapshot)try{snapshot=await readSourceSnapshot(env,now,send);}catch(e){observe(SNAPSHOT_STAGES.has(e?.message)?e.message:'github_snapshot_unavailable');return null;}
+     const source=await readScopedSource(env,rule.path,1,1,now,send,{includeContent:true,snapshot}).catch(()=>null);
+     if(source&&!standingProductRange(rule,source.content))continue;
+     if(!source)unread=true;
+    }
+    busy=true;
+    if(fence?.file_clear===0){
+     fileBlocked++;
+     if(details.length<4&&!detailPaths.has(rule.path)){
+      detailPaths.add(rule.path);
+      details.push(...(await sourceAuthorFenceDetails(db,rule.path,now).catch(()=>[])).slice(0,4-details.length));
+     }
+    }
+    if(fence?.author_clear===0)authorBlocked++;
+    continue;
+   }
    // Do not create work without current public source evidence. The same
    // immutable snapshot can pin the request; intake still independently
    // re-reads current main and checks its commit, blob and excerpt hash.
@@ -2082,7 +2126,7 @@ export async function maintainRepositoryStandingProduct(env,now=Date.now(),send=
    observe(outcome.status===202?(outcome.body?.job_id?'assignment_queued':outcome.body?.state==='blocked'?'request_blocked':'request_waiting'):'request_not_admitted');
    return outcome;
   }
-  const evidence=busy?await sourceAuthorFenceCounts(db,series,now,fileBlocked,authorBlocked).catch(()=>null):null;
+  const evidence=busy?await sourceAuthorFenceCounts(db,series,now,fileBlocked,authorBlocked,details).catch(()=>null):null;
   observe(unread?'source_read_unavailable':busy?'source_author_fenced':remaining?'no_matching_source':'all_rules_attempted',evidence);
   return null;
  }catch{observe('discovery_unavailable');return null;}

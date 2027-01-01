@@ -73,6 +73,11 @@ test('protected readback distinguishes fresh source discovery and release states
  const diagnosed=await observePrivateHud({token,send:withLanes({state:'source_author_fenced',observed_at:now,source_author_fence:{...fence,private_job:'never export'}},null),clock:()=>now});
  assert.deepEqual(diagnosed.standing_product_discovery.source_author_fence,fence);
  assert(!JSON.stringify(diagnosed).includes('never export'));
+ const detail={path:'dashboard/command-center/native-v8-9/chat-read-intents.mjs',patch_state:'opened',patch_expired:true,pr_number:1520,patch_error:null,release_state:null,has_events:true};
+ const exact=await observePrivateHud({token,send:withLanes({state:'source_author_fenced',observed_at:now,source_author_fence:{...fence,file_details:[{...detail,job_id:'never export'}, {...detail,path:'private-data/secret.txt'}]}},null),clock:()=>now});
+ assert.deepEqual(exact.standing_product_discovery.source_author_fence.file_details,[detail]);
+ assert(!JSON.stringify(exact).includes('never export'));assert(!JSON.stringify(exact).includes('private-data/secret.txt'));
+
 });
 test('stale VPS allowance and current inventory evidence remain separate from live free route admission',async()=>{
  const f=fixture();f.usage.observed_at=now-25*60000;

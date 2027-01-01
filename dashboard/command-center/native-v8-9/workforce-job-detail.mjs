@@ -51,7 +51,7 @@ export function ownerJobTitle(job){
   // Assignment titles may carry a precise source instruction after a colon.
   // Display only the already-validated plain-English objective, never code.
   const heading=t.split(':',1)[0].trim();
-  return /^(?:Fix|Improve|Keep|Prevent|Restore|Make|Open|Show) [A-Za-z ,]{5,103}$/.test(heading)&&!/[A-Za-z]{24,}|\b(?:traceback|stack trace)\b/i.test(heading)?heading:'Engineering maintenance';
+  return /^(?:Fix|Improve|Keep|Prevent|Restore|Make|Open|Show) [A-Za-z ,]{5,103}$/.test(heading.replace(/\b[23]D\b/g,'DD').replace(/([A-Za-z])-(?=[A-Za-z])/g,'$1 '))&&!/[A-Za-z]{24,}|\b(?:traceback|stack trace)\b/i.test(heading)?heading:'Engineering maintenance';
  }
  if(/^Walter: next operational file after /i.test(t))return 'Saved operational worksheet';
  if(/^[a-z][a-z0-9_]*(?:,[a-z][a-z0-9_]*){3,}(?:\s|$)/i.test(t)||/^\s*(?:const|function|import|export)\s+\w+/.test(t))return 'Internal document check';

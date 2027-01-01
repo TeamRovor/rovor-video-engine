@@ -85,5 +85,17 @@ export const VERIFIED_SOURCE_FINDINGS=Object.freeze([
     "path": "dashboard/command-center/native-v8-9/studio-audio.mjs",
     "before": " async function generate(){if(!ready||busy||!script.value.trim())return;const e=++epoch;const id=Array.from(win.crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');busy=true;update();status.textContent='Sending a private narration job…';try{const r=await win.fetch('/api/hud/tools/voice',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({client_id:id,text:script.value.trim().replace(/\\s+/g,' '),voice:voice.value,speed:Number(speed.value)})});const data=await r.json();if(e!==epoch||isDestroyed()||!isActive())return;if(!r.ok||!data.job)throw Error('unavailable');selected=data.job.id;show({ready:true,job:data.job});}catch{if(e===epoch&&isActive()&&!isDestroyed()){busy=false;selected=id;status.textContent='Submission not confirmed. Refresh to recover its status.';update();}}}",
     "objective": "Improve voice studio recovery. On unconfirmed submission in existing generate catch, set ready=false before busy=false and selected=id, so Generate stays disabled until the existing exact-id status refresh confirms availability. Preserve request ID, status message, guards and local voice behavior; do not replay a request automatically."
+  },
+  {
+    "check": "media-lazy-retry-v1",
+    "path": "dashboard/command-center/native-v8-9/studio-media-loader.mjs",
+    "before": "    slot.replaceChildren(status);\n    status.textContent='Local media tools could not load. Refresh the HUD to retry.';",
+    "objective": "Improve local Creative Studio recovery. In the existing load failure branch, create a Retry local media tools button through options.button(doc,label,callback,'rw-button'); callback disables itself and calls existing load(). Render status and retry together, no page refresh, no upload, no new request or duplicate mount."
+  },
+  {
+    "check": "quote-preview-exact-cent-totals-v1",
+    "path": "dashboard/command-center/native-v8-9/native-app-preview.mjs",
+    "before": "  else{const subtotal=state.rows.reduce((a,r)=>a+r.quantity*r.rate,0);summary.textContent='Subtotal '+money(subtotal)+' · Tax '+money(subtotal*state.tax/100)+' · Total '+money(subtotal*(1+state.tax/100));}",
+    "objective": "Improve quote calculator totals. Sum quantity times rounded unit-price cents as BigInt; taxCents=(subtotalCents*BigInt(Math.round(state.tax*100))+5000n)/10000n. Format cents exactly using existing money(c/100n) replacing its .00 with padded c%100n. Display subtotal, rounded tax, and their sum; keep standalone app offline."
   }
 ]);
