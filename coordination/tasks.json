@@ -10617,9 +10617,9 @@
         "tests/test_rovor_verified_source_findings_replenishment.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2027-01-01T08:13:55.294Z",
-      "next_update": "After protected safety CI and release readback",
-      "next_action": "Register independent exact source findings: voice submission can be superseded by refresh and duplicate POST; explicit singular saved-video retrieval misses private file routing. Preserve existing source fences, $0 route rules and STOP.",
+      "updated_at": "2027-01-01T08:30:42.655Z",
+      "next_update": "After the existing batched protected VPS release and a new authenticated workforce observation",
+      "next_action": "PR #1562 merged af692c803b770c9499c5672671cac44d8b3e2abc; protected safety and telemetry checks passed. Await actual source assignment admission and employee completion. Protected readback 08:21 UTC still showed orphan writer hold; Dot owns exact reconciliation; avoid unrelated main churn during the deployed-main equality window.",
       "acceptance": "Two independently reproduced, distinct file defects become bounded standing product work through existing source discovery. Exact anchors expire when corrected; no direct model call or relaxed write authority.",
       "evidence": [
         {
@@ -10627,6 +10627,13 @@
           "check": "Local source reproduction against 6a9e2cfe258999f2c3fcc8fcd1c559f6df4d4c75",
           "result": "Refresh during a held voice POST enabled a second POST (2 total); explicit saved, finished and completed singular video phrases classified null.",
           "reference": "dashboard/command-center/native-v8-9/studio-audio.mjs; dashboard/command-center/native-v8-9/chat-read-intents.mjs"
+        },
+        {
+          "platform": "Linux Node 24 / GitHub protected CI",
+          "check": "Two source reproductions and bounded corrected fixtures; safety and telemetry passed",
+          "result": "2 passed; merged without model calls; new source findings do not themselves fix production",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1562",
+          "commit": "af692c803b770c9499c5672671cac44d8b3e2abc"
         }
       ]
     },
@@ -10643,9 +10650,9 @@
         "tests/test_rovor_jesse_expression_matrix_recovery.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2027-01-01T08:18:31.961Z",
-      "next_update": "After protected CI and authenticated recovery readback",
-      "next_action": "Add one deterministic CSV recovery recipe for the exact approved v2 Jesse task, using existing failed-artifact proof and private file infrastructure. Do not alter failed job, invent approval, rerun inference or bypass STOP.",
+      "updated_at": "2027-01-01T08:30:42.655Z",
+      "next_update": "After batched protected VPS activation and private recovered-file readback",
+      "next_action": "PR #1563 merged 84403314062f7432295e7978af477482de1e0d73 after protected checks; exact SQLite fixture proved two allowed receipt classes, one deterministic CSV, duplicate/STOP/stale/mismatch rejection and unchanged failed parent. Await exact production failure subtype and actual file admission; do not claim worker review or Moho action.",
       "acceptance": "Exact current failed receipt, project revision and standing authorization can save one editable eight-row expression/mouth matrix; mismatching receipts and active leases cannot admit it. Real audio/source/result fields blank; recovery is not a model or review success.",
       "evidence": [
         {
@@ -10653,6 +10660,13 @@
           "check": "2027-01-01T08:09:34Z production objective plus deterministic job-ID recomputation",
           "result": "gc-native-python-18e99ac20c3564a4eae5be2efabc6280 failed, private CSV not verified; exact canonical task v2 ID matched.",
           "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/53111156688/job/164465193166"
+        },
+        {
+          "platform": "Linux Node 24 / current SQLite schema / GitHub protected CI",
+          "check": "Canonical v2 CSV bytes and job identity; actual candidate SQL and guarded insert; protected safety and telemetry",
+          "result": "Passed; 1 fixture recovery, duplicate denied, original failed preserved. Live exact failure subtype not exposed.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1563",
+          "commit": "84403314062f7432295e7978af477482de1e0d73"
         }
       ]
     }
