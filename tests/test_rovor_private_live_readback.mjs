@@ -227,10 +227,12 @@ test('protected readback exports bounded procfs and local gateway heartbeat evid
  const f=fixture();
  f.work.hosted_runtime={source:'registered_railway_worker_process',observed_at:now-1000,
   kernel_pressure:{scope:'container_procfs',swappiness:60,interval_ms:60000,steal_basis_points:14,swap_in_pages:0,swap_out_pages:3,mem_available_kib:12345,swap_total_kib:20000,swap_free_kib:18000},
-  gateway_heartbeat:{observed_at:now-2000,endpoint:'models',http_status:200,latency_ms:15}};
+  gateway_heartbeat:{observed_at:now-2000,endpoint:'models',http_status:200,latency_ms:15},
+  gateway_process:{observed_at:now-100000,rss_bytes:500000000,heap_used_bytes:180000000,heap_total_bytes:300000000,external_bytes:20000000,uptime_seconds:432,event_loop_stalls:3,max_stall_ms:100}};
  const result=await observePrivateHud({token,send:f.send,clock:()=>now});
  assert.equal(result.registered_worker_procfs.swappiness,60);assert.equal(result.registered_worker_procfs.steal_basis_points,14);
  assert.deepEqual(result.omniroute_idle_heartbeat,{observed_at:now-2000,endpoint:'models',http_status:200,latency_ms:15,fresh:true});
+ assert.equal(result.omniroute_process.heap_used_bytes,180000000);assert.equal(result.omniroute_process.event_loop_stalls,3);assert.equal(result.omniroute_process.fresh,true);
  f.work.hosted_runtime.gateway_heartbeat.key='private secret';
  assert.equal((await observePrivateHud({token,send:f.send,clock:()=>now})).omniroute_idle_heartbeat,null);
 });
