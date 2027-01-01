@@ -2289,9 +2289,17 @@ test('a real zero-cost malformed proposal does not earn routing credit or repeat
  d.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(id,'b'.repeat(64),at+1,fast.route,'groq','openai/gpt-oss-120b',fast.connection_id,auth);
  d.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,?)').run(id,hash,'groq',fast.route,'openai/gpt-oss-120b',10,20,at,'actual-receipt',0);
  d.prepare("INSERT INTO hud_direct_source_requests VALUES(?,?,?,'repository_source_v1',?,?,?,'waiting',NULL,NULL)").run(rid,'e'.repeat(64),'Public source',NOW-10000,NOW-5000,NOW+86400000);
- assert.deepEqual(await preferPatchRoute(f.DB,[fast,alt],NOW),[fast],'before verification the receipt is only a candidate');
+ assert.deepEqual(await preferPatchRoute(f.DB,[fast,alt],NOW),[fast,alt],'pending text is not productive source work');
+ const wid='wr-'+id,wHash='e'.repeat(64),reviewAt=at+100;
+ d.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,actual_model,output,output_sha256,error_code,human_review) VALUES(?,?,'Walter','code_review','Independent review','Public source',?,?,?, ?,?,'needs_review',?,?,?,'walter_accepted','not_recorded')").run(wid,id,'a'.repeat(40),hash,at+1,at+2,reviewAt,'gemini-3.8-flash','PASS',wHash);
+ assert.deepEqual(await preferPatchRoute(f.DB,[fast,alt],NOW),[fast,alt],'review label without metered receipt cannot rank a producer');
+ d.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(wid,'a'.repeat(64),reviewAt+1,'gemini/gemini-3.8-flash','gemini','gemini-3.8-flash','gemini-fixture',at+2);
+ d.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,?)').run(wid,wHash,'gemini','gemini/gemini-3.8-flash','gemini-3.8-flash',10,20,reviewAt,'review-receipt',0);
+ assert.deepEqual(await preferPatchRoute(f.DB,[fast,alt],NOW),[fast],'independent exact accepted source is useful routing evidence');
  d.prepare('INSERT INTO hud_direct_source_attempt_outcomes VALUES(?,?,?,?,?)').run(id,rid,hash,NOW,'source_proposal_invalid');
  assert.deepEqual(await preferPatchRoute(f.DB,[fast,alt],NOW),[alt]);
+ d.prepare("UPDATE hud_direct_source_attempt_outcomes SET reason='independent_review_escalated' WHERE job_id=?").run(id);
+ assert.deepEqual(await preferPatchRoute(f.DB,[fast,alt],NOW),[alt],'exact independent rejection is not productive author work');
  assert.deepEqual(await preferPatchRoute(f.DB,[fast],NOW),[fast]);
  assert.deepEqual(await preferPatchRoute(f.DB,[fast,alt],NOW+3600001),[fast,alt],'old bad receipt is not credited as a completed proposal');
 });
@@ -2322,11 +2330,11 @@ test('source routing weighs repeated exact rejected receipts before speed when a
   d.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(id,letter.repeat(64),at+1,r.route,provider,model,r.connection_id,auth);
   d.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,?)').run(id,hash,provider,r.route,model,10,20,at,'request-'+letter,0);
   if(outcome==='applied')d.prepare('INSERT INTO hud_github_patch_applied_sources VALUES(?,?,?,?,?)').run(id,hash,'c'.repeat(40),'d'.repeat(40),at);
-  if(outcome==='invalid')d.prepare('INSERT INTO hud_direct_source_attempt_outcomes VALUES(?,?,?,?,?)').run(id,rid,hash,at+1,'source_proposal_invalid');
+  if(['invalid','escalated'].includes(outcome))d.prepare('INSERT INTO hud_direct_source_attempt_outcomes VALUES(?,?,?,?,?)').run(id,rid,hash,at+1,outcome==='invalid'?'source_proposal_invalid':'independent_review_escalated');
  }
  add('a',fast,1200,'applied');add('b',slow,70000,'applied');add('c',fast,1000,'invalid');
  assert.deepEqual(await preferPatchRoute(f.DB,[fast,slow,unused],NOW),[fast],'one rejection is insufficient');
- add('d',fast,1200,'invalid');add('f',fast,1200,'invalid');
+ add('d',fast,1200,'escalated');add('f',fast,1200,'escalated');
  add('1',fast,1200,'pending');
  assert.deepEqual(await preferPatchRoute(f.DB,[fast,slow,unused],NOW),[slow],'avoid repeated rejected work despite fast response');
  assert.deepEqual(await preferPatchRoute(f.DB,[fast,unused],NOW),[fast],'do not substitute an unproven model for the only applied model');

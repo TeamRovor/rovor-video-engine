@@ -366,17 +366,28 @@ export async function preferPatchRoute(db,routes,now){
   if(routes.length<2)return routes;
   const best=Math.max(...routes.map(score)),peers=routes.filter(r=>score(r)===best);
   if(!best||peers.length<2)return routes;
-  const clean=peers.filter(r=>{const last=rows.find(x=>x.route===r.route&&x.connection_id===r.connection_id);return !['source_proposal_invalid','source_review_preflight_failed','source_pr_protected_ci_failed'].includes(last?.source_outcome)&&(last?.state!=='failed'||last.error_code!=='invalid_receipt');});
+  const clean=peers.filter(r=>{const last=rows.find(x=>x.route===r.route&&x.connection_id===r.connection_id);return !['source_proposal_invalid','source_review_preflight_failed','independent_review_escalated','source_pr_protected_ci_failed'].includes(last?.source_outcome)&&(last?.state!=='failed'||last.error_code!=='invalid_receipt');});
   const preferred=clean.length&&clean.length<peers.length?clean:peers;
   // For specialized source changes, prioritize actual zero-cost completed
-  // source proposals, especially those whose exact changes reached main.
+  // source proposals independently accepted or whose exact changes reached main.
   // Catalog affinity and historical dispatch load alone can otherwise favor
   // a model that has never successfully produced a source change.
+  // An unreviewed text receipt is not a successful change. Credit an
+  // exact applied source or an independently accepted, positive $0 review.
+  const useful=`bad.job_id IS NULL AND failed.job_id IS NULL AND (a.job_id IS NOT NULL OR EXISTS(
+    SELECT 1 FROM hud_cloud_workforce_jobs w
+    JOIN hud_hosted_workforce_usage v ON v.job_id=w.id AND v.output_sha256=w.output_sha256
+     AND v.actual_model=w.actual_model AND v.recorded_at=w.finished_at AND v.provider<>u.provider
+     AND v.cost_usd=0 AND v.tokens_input>0 AND v.tokens_output>0
+    JOIN hud_hosted_workforce_claims q ON q.job_id=w.id AND q.provider=v.provider AND q.route=v.requested_model
+     AND q.actual_model=v.actual_model AND q.authorized_at BETWEEN 1 AND v.recorded_at
+    WHERE w.id='wr-'||j.id AND w.employee='Walter' AND w.task_id=j.id AND w.revision=j.output_sha256
+     AND w.state='needs_review' AND w.error_code='walter_accepted' AND v.recorded_at<=?))`;
   const evidence=(await db.prepare(`SELECT c.route,c.connection_id,
-    COUNT(CASE WHEN bad.job_id IS NULL AND failed.job_id IS NULL THEN 1 END) AS valid_results,
+    COUNT(CASE WHEN ${useful} THEN 1 END) AS valid_results,
     COUNT(CASE WHEN bad.job_id IS NULL AND failed.job_id IS NULL THEN a.job_id END) AS applied_results,
     COUNT(CASE WHEN bad.job_id IS NOT NULL OR failed.job_id IS NOT NULL THEN 1 END) AS invalid_results,
-    AVG(CASE WHEN bad.job_id IS NULL AND failed.job_id IS NULL THEN j.finished_at-c.authorized_at END) AS avg_ms
+    AVG(CASE WHEN ${useful} THEN j.finished_at-c.authorized_at END) AS avg_ms
     FROM hud_hosted_workforce_claims c JOIN hud_cloud_workforce_jobs j ON j.id=c.job_id
     JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.provider=c.provider AND u.requested_model=c.route
      AND u.actual_model=c.actual_model AND u.actual_model=j.actual_model
@@ -384,19 +395,19 @@ export async function preferPatchRoute(db,routes,now){
      AND u.tokens_input>0 AND u.tokens_output>0
     LEFT JOIN hud_github_patch_applied_sources a ON a.job_id=j.id AND a.output_sha256=j.output_sha256 AND a.observed_at<=?
     LEFT JOIN hud_direct_source_attempt_outcomes bad ON bad.job_id=j.id AND bad.output_sha256=j.output_sha256
-      AND bad.reason IN ('source_proposal_invalid','source_review_preflight_failed') AND bad.observed_at<=?
+      AND bad.reason IN ('source_proposal_invalid','source_review_preflight_failed','independent_review_escalated') AND bad.observed_at<=?
     LEFT JOIN hud_github_patch_jobs p ON p.job_id=j.id AND p.output_sha256=j.output_sha256
     LEFT JOIN hud_github_native_releases failed ON failed.job_id=j.id AND failed.head_sha=p.commit_sha AND failed.pr_number=p.pr_number
       AND failed.state='failed' AND failed.error_code='source_pr_protected_ci_failed' AND failed.finished_at<=?
     WHERE j.id LIKE 'gc-patch-src-%' AND j.state='needs_review' AND c.authorized_at>0
       AND j.finished_at>=c.authorized_at AND j.finished_at BETWEEN ? AND ?
-    GROUP BY c.route,c.connection_id`).bind(now,now,now,now-DAY,now).all()).results;
+    GROUP BY c.route,c.connection_id`).bind(now,now,now,now,now,now-DAY,now).all()).results;
   const proven=preferred.map(r=>({r,e:evidence.find(x=>x.route===r.route&&x.connection_id===r.connection_id)})).filter(x=>x.e?.valid_results>0&&Number.isFinite(x.e.avg_ms)&&x.e.avg_ms>=0);
   if(proven.length){
    const applied=proven.filter(x=>x.e.applied_results>0);
    // Fast replies are not useful if the exact source proposal repeatedly
    // fails validation. Count only immutable rejected receipts and actually
-   // applied results; pending proposals and unknown timeouts do not vote.
+   // applied results; unreviewed proposals and unknown timeouts do not vote.
    // For equal-fit applied peers, prefer a route without repeated majority
    // rejection during this rolling day. Never exclude the sole option.
    const repeatedRejection=x=>x.e.invalid_results>=2&&
