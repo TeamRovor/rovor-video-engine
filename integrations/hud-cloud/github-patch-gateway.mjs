@@ -2244,6 +2244,99 @@ export async function recoverOpenedRepositoryDraft(env,now=Date.now(),send=fetch
 // Preserve the original uncertain outcome in the durable disposition table;
 // never create/retry/delete a PR or branch, claim employee success or replay.
 const orphanedWriterObservations=new WeakMap();
+// An acknowledged terminal catch with no commit SHA can only precede
+// branch creation in githubPatchTick. A lost immutable Git object response
+// is not a lost mutable ref acknowledgement. Require the exact zero/tree
+// prefix, independent review, superseding protected live source and two
+// positive absent branch/all-state PR reads; never replay or fabricate events.
+export async function settleSupersededPrebranchWriter(env,now=Date.now(),send=fetch){
+ if(!repositoryWideEnabled(env)||!ready(env)||!await gate(env.DB))return false;
+ const db=env.DB;
+ const observe=state=>{orphanedWriterObservations.set(db,{state,observed_at:now});return false;};
+ const row=await db.prepare(`SELECT p.*,a.id request_id,a.series_approved_at,a.request_text,a.session_sha256
+  FROM hud_github_patch_jobs p JOIN hud_direct_source_requests a ON a.job_id=p.job_id
+  JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at=a.series_approved_at AND z.expires_at>?
+  WHERE p.state='uncertain' AND p.error_code='patch_execution_unconfirmed' AND p.commit_sha IS NULL AND p.pr_number IS NULL
+   AND p.started_at>=p.authorized_at AND p.finished_at>=p.started_at AND p.finished_at<=? AND p.expires_at>?
+   AND a.state='queued' AND a.target='repository_source_v1' AND a.expires_at>?
+   AND NOT EXISTS(SELECT 1 FROM hud_github_native_releases r WHERE r.job_id=p.job_id)
+   AND NOT EXISTS(SELECT 1 FROM hud_github_prebranch_writer_dispositions d WHERE d.job_id=p.job_id)
+  ORDER BY p.started_at LIMIT 1`).bind(now,now-300000,now,now).first();
+ if(!row)return false;
+ observe('local_writer_identity');
+ if(row.branch!=='rovor/patch-'+(await digest(row.job_id)).slice(0,24)||!Number.isSafeInteger(row.started_at)||!Number.isSafeInteger(row.finished_at))return false;
+ observe('local_event_prefix');
+ const events=(await db.prepare('SELECT step,reference,recorded_at FROM hud_github_patch_events WHERE job_id=?').bind(row.job_id).all()).results||[];
+ if(events.length>1||events.some(x=>x.step!=='tree'||!SHA.test(x.reference||'')||!Number.isSafeInteger(x.recorded_at)||x.recorded_at<row.started_at||x.recorded_at>row.finished_at))return false;
+ const treeSha=events[0]?.reference??null;
+ observe('independent_review');
+ const job=await reviewedJob(db,row.job_id,row.output_sha256,env,now),proposal=parsePatch(job.output,row.base_commit,env),c=proposal.change;
+ if(c.path!==row.path||!await acceptedDirectCodeDraft(env,job,now))return false;
+ await verifyApprovedSourceScope(db,job.id,proposal);
+ const matches=[];
+ for(const rule of reviewedProductRules(VERIFIED_SOURCE_FINDINGS))if(rule.path===c.path&&await digest(rule.id)===row.session_sha256)matches.push(rule);
+ const rule=matches.length===1?matches[0]:null;if(!rule)return false;
+ observe('registry_scope');
+ const read=client(await mintGithubReadToken(env,now,send),send),repo=await read('');
+ if(repo.full_name!==REPO||repo.private!==false||repo.visibility!=='public')return false;
+ const absent=async()=>{
+  const refs=await read('/git/matching-refs/heads/'+row.branch);
+  const prs=await read('/pulls?state=all&head='+encodeURIComponent('TeamRovor:'+row.branch)+'&per_page=2');
+  return Array.isArray(refs)&&refs.length===0&&Array.isArray(prs)&&prs.length===0;
+ };
+ observe('remote_branch');if(!await absent())return false;
+ observe('remote_source');
+ if(!await exactGithubSourceBlob(read,row.base_commit,c.path,c.blob_sha))return false;
+ const original=await exactGithubText(read,c.blob_sha,c.path),range=standingProductRange(rule,original);
+ if(!range||standingProductRequest(rule,range.start,range.end)!==row.request_text)return false;
+ const leaf=t=>t?.truncated===false&&Array.isArray(t.tree)&&t.tree.filter(x=>x.path===c.path).length===1?t.tree.find(x=>x.path===c.path&&x.type==='blob'&&x.mode==='100644'&&SHA.test(x.sha||'')):null;
+ if(treeSha){
+  const tree=await read('/git/trees/'+treeSha+'?recursive=1'),changed=tree.sha===treeSha&&leaf(tree);
+  if(!changed||await exactGithubText(read,changed.sha,c.path)!==replaceExact(original,c.before,c.after,c.path))return false;
+ }
+ observe('live_ancestry');
+ const live=env.ROVOR_HUD_RELEASE_SHA,mainSha=(await read('/git/ref/heads/main')).object?.sha;
+ if(!SHA.test(live||'')||!SHA.test(mainSha||'')||!await nativeBaseAncestor(read,row.base_commit,live)||!await nativeBaseAncestor(read,live,mainSha))return false;
+ observe('protected_run');
+ const release=nativeReleaseCheck(await read('/actions/runs?event=push&head_sha='+live+'&per_page=25'),live,'push');
+ if(!release||release.head_branch!=='main')return false;
+ observe('live_source');
+ const liveHead=await read('/git/commits/'+live);
+ if(liveHead.sha!==live||!SHA.test(liveHead.tree?.sha))return false;
+ const liveTree=await read('/git/trees/'+liveHead.tree.sha+'?recursive=1'),current=liveTree.sha===liveHead.tree.sha&&leaf(liveTree);
+ if(!current||current.sha===c.blob_sha)return false;
+ const liveSource=await exactGithubText(read,current.sha,c.path);
+ if(liveSource.includes(rule.expectedBefore)||standingProductRange(rule,liveSource))return false;
+ observe('current_source');
+ if(mainSha!==live&&!await exactGithubSourceBlob(read,mainSha,c.path,current.sha))return false;
+ observe('final_snapshot');
+ if((await read('/git/ref/heads/main')).object?.sha!==mainSha||!await absent())return false;
+ const at=Math.max(now,Date.now());
+ const guard=`EXISTS(SELECT 1 FROM hud_github_patch_jobs p JOIN hud_direct_source_requests a ON a.job_id=p.job_id
+  JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at=a.series_approved_at
+  WHERE p.job_id=? AND p.output_sha256=? AND p.state='uncertain' AND p.error_code='patch_execution_unconfirmed'
+   AND p.commit_sha IS NULL AND p.pr_number IS NULL AND p.started_at=? AND p.finished_at=? AND p.expires_at>?
+   AND p.branch=? AND a.id=? AND a.state='queued' AND a.target='repository_source_v1' AND a.expires_at>? AND z.expires_at>?
+   AND a.request_text=? AND a.session_sha256=?
+   AND NOT EXISTS(SELECT 1 FROM hud_github_native_releases r WHERE r.job_id=p.job_id)
+   AND NOT EXISTS(SELECT 1 FROM hud_github_patch_applied_sources r WHERE r.job_id=p.job_id UNION ALL SELECT 1 FROM hud_github_all_superseded_sources r WHERE r.job_id=p.job_id)
+   AND (SELECT COUNT(*) FROM hud_github_patch_events e WHERE e.job_id=p.job_id)=?
+   AND NOT EXISTS(SELECT 1 FROM hud_github_patch_events e WHERE e.job_id=p.job_id AND (e.step<>'tree' OR e.reference IS NOT ? OR e.recorded_at<p.started_at OR e.recorded_at>p.finished_at)))
+   AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1`;
+ const args=[row.job_id,row.output_sha256,row.started_at,row.finished_at,at,row.branch,row.request_id,at,at,row.request_text,row.session_sha256,events.length,treeSha];
+ observe('atomic_disposition');
+ const result=await db.batch([
+  db.prepare(`INSERT OR IGNORE INTO hud_github_prebranch_writer_dispositions(job_id,output_sha256,original_error,original_finished_at,tree_sha,event_count,live_commit,live_blob,protected_run_id,observed_at)
+  SELECT ?,?,'patch_execution_unconfirmed',?,?,?,?,?,?,? WHERE ${guard}`).bind(row.job_id,row.output_sha256,row.finished_at,treeSha,events.length,live,current.sha,release.id,at,...args),
+  db.prepare(`UPDATE hud_github_patch_jobs SET state='failed',error_code='source_scope_invalidated'
+  WHERE job_id=? AND changes()=1 AND ${guard} AND EXISTS(SELECT 1 FROM hud_github_prebranch_writer_dispositions d WHERE d.job_id=? AND d.observed_at=?)`).bind(row.job_id,...args,row.job_id,at),
+  db.prepare(`UPDATE hud_direct_source_requests SET state='blocked',error_code='source_scope_invalidated'
+   WHERE id=? AND job_id=? AND state='queued' AND changes()=1`).bind(row.request_id,row.job_id)
+ ]);
+ if(!result[0]?.meta?.changes)return false;
+ if(result.some(r=>r.meta?.changes!==1))throw Error('prebranch_writer_disposition_unconfirmed');
+ observe('settled');return true;
+}
 export async function settleSupersededOrphanedWriter(env,now=Date.now(),send=fetch){
  if(!repositoryWideEnabled(env)||!ready(env)||!await gate(env.DB))return false;
  const db=env.DB;
@@ -2374,6 +2467,7 @@ export async function githubPatchTick(env,now=Date.now(),send=fetch){
   // queue. Each lane is still serialized and has its original STOP checks.
   try{await recoverOpenedRepositoryDraft(env,now,send);}catch{console.warn('repository_draft_receipt_reconciliation_failed');}
   try{await settleSupersededOrphanedWriter(env,now,send);}catch{console.warn('orphaned_writer_disposition_unconfirmed');}
+  try{await settleSupersededPrebranchWriter(env,now,send);}catch{console.warn('prebranch_writer_disposition_unconfirmed');}
   try{await maintainDirectHudRequests(env,now,send);}catch{console.warn('direct_source_request_maintenance_failed');}
   try{await settleExpiredRepositoryWriter(env,now);}catch{console.warn('expired_repository_writer_reconciliation_failed');}
   try{await settleFailedRepositoryPrewrite(env,now,send);}catch{console.warn('failed_repository_prewrite_reconciliation_failed');}

@@ -318,6 +318,23 @@ CREATE TABLE IF NOT EXISTS hud_github_orphaned_writer_dispositions (
  observed_at INTEGER NOT NULL
 );
 
+-- A terminal writer lost its immutable tree/commit response before any
+-- branch could be created. The original uncertain receipt stays auditable;
+-- only exact superseded live source and absent branch/PR proof may settle it.
+CREATE TABLE IF NOT EXISTS hud_github_prebranch_writer_dispositions (
+ job_id TEXT PRIMARY KEY REFERENCES hud_github_patch_jobs(job_id),
+ output_sha256 TEXT NOT NULL CHECK(length(output_sha256)=64),
+ original_error TEXT NOT NULL CHECK(original_error='patch_execution_unconfirmed'),
+ original_finished_at INTEGER NOT NULL,
+ tree_sha TEXT CHECK(tree_sha IS NULL OR length(tree_sha)=40),
+ event_count INTEGER NOT NULL CHECK(event_count IN (0,1)),
+ live_commit TEXT NOT NULL CHECK(length(live_commit)=40),
+ live_blob TEXT NOT NULL CHECK(length(live_blob)=40),
+ protected_run_id INTEGER NOT NULL,
+ observed_at INTEGER NOT NULL,
+ CHECK((event_count=0 AND tree_sha IS NULL) OR (event_count=1 AND tree_sha IS NOT NULL))
+);
+
 -- A trusted deterministic native-CSS release is separate from the model's
 -- draft writer. The claim is durable before any GitHub state change; a
 -- lost response never permits a second merge attempt.
