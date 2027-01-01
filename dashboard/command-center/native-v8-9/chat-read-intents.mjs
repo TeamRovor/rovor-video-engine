@@ -71,13 +71,14 @@ export function groundedIntent(text,previous=null){
     return {kind:'files',query:'motion clip',videos:true,latest:true};
   if(/^(?:(?:show(?: me)?|list|open|watch|play|view|find) (?:my |our |the |all )?(?:saved |finished |completed )?(?:videos|video clips|animations)|(?:what|which) (?:saved )?videos (?:have we made|have you made|do we have))$/.test(q))
     return {kind:'files',query:'motion clip',videos:true};
-  if(/^(?:show(?: me)?|open|play|watch|view|find) (?:my |our |the )?(?:saved )?(?:portrait|vertical) (?:product )?(?:animation|video|motion clip)$/.test(q))return {kind:'files',query:'portrait blender product motion clip',videos:true};
-  const video=/^(?:show(?: me)?|open|play|watch|view|find) (?:my |our |the )?(?:saved |original )?(product|(?:rovor )?(?:logo|brand)) (?:animation|video|motion clip)$/.exec(q);
-  if(video)return {kind:'files',query:video[1]==='product'?'product motion clip':'brand motion clip',videos:true};
+  if(/^(?:show(?: me)?|open|play|watch|view|find|download) (?:my |our |the )?(?:saved )?(?:portrait|vertical) (?:product )?(?:animation|video|motion clip)$/.test(q))return {kind:'files',query:'portrait blender product motion clip',videos:true};
+  const video=/^(?:show(?: me)?|open|play|watch|view|find|download) (?:my |our |the )?(?:saved |original )?(product|(?:rovor )?(?:logo|brand)) (?:animation|video|motion clip)$/.exec(q);
+  // A brand motion archive already has an explicit original download route.
+  if(video&&!(q.startsWith('download ')&&/\bbrand motion clip$/.test(q)))return {kind:'files',query:video[1]==='product'?'product motion clip':'brand motion clip',videos:true};
   // Explicit retrieval of the real saved studio version, never creation or editing.
-  if(/^(?:play|show(?: me)?|open|watch|view|find) (?:the |my |our )?(?:latest|last|newest|most recent) (?:rovor )?(?:logo (?:video|animation|motion clip)|studio motion ident)$/.test(q))
+  if(/^(?:play|show(?: me)?|open|watch|view|find|download) (?:the |my |our )?(?:latest|last|newest|most recent) (?:rovor )?(?:logo (?:video|animation|motion clip)|studio motion ident)$/.test(q))
     return {kind:'files',query:'studio motion ident',videos:true,latest:true};
-  if(/^(?:play|show(?: me)?|open|watch|view|find) (?:the |my |our )?revised (?:rovor )?studio motion ident$/.test(q))
+  if(/^(?:play|show(?: me)?|open|watch|view|find|download) (?:the |my |our )?revised (?:rovor )?studio motion ident$/.test(q))
     return {kind:'files',query:'revised rovor studio motion ident',videos:true,latest:true};
   // Retrieve an existing named artifact instead of asking the model to
   // recreate it. Only explicit read/open/download phrasing; edits and general

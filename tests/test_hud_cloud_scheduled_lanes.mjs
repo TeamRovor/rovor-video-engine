@@ -137,8 +137,9 @@ test('VPS lets independent work advance across blocked wakes without retrying in
   assert.equal(calls.workforce,['workforce','record'].includes(blocked)?1:4);
   assert.equal(calls.record||0,blocked==='workforce'?0:blocked==='record'?1:4);
   gate.resolve();await first;
+  assert.equal(calls[blocked],blocked==='patch'?2:1,'only pending patch wakes coalesce after the active pass');
   await run(f);
-  assert.equal(calls[blocked],2);
+  assert.equal(calls[blocked],blocked==='patch'?3:2);
   assert.equal(calls.discover,blocked==='discover'?2:5);
   assert.equal(calls.workforce,['workforce','record'].includes(blocked)?2:5);
   assert.equal(calls.record,calls.workforce);
@@ -194,16 +195,25 @@ test('a failed VPS operation releases only its own lock',async()=>{
  await Promise.all(jobs);
  assert.match(worker,/wakeGithubAfterHostedSourceReceipt\(env,result,body,defer,fetcher\)/);
 });
-test('receipt and cron share a single VPS patch lease',async()=>{
+test('receipt and cron share one VPS patch lease and retain a single fresh follow-up',async()=>{
  const {enableVpsLaneIsolation,runGithubPatchLane,runCloudScheduledLanes:run}=await import('../integrations/hud-cloud/scheduled-lanes.mjs?source-receipt');
  enableVpsLaneIsolation();
- const held=Promise.withResolvers(),entered=Promise.withResolvers();let calls=0;
- const first=runGithubPatchLane(async()=>{calls++;entered.resolve();await held.promise});
+ const held=Promise.withResolvers(),entered=Promise.withResolvers(),secondHeld=Promise.withResolvers(),secondEntered=Promise.withResolvers(),calls=[];
+ const first=runGithubPatchLane(async()=>{calls.push('first');entered.resolve();await held.promise;});
  await entered.promise;
- assert.equal(await runGithubPatchLane(async()=>{calls++}),'scheduled_patch_still_running');
- await assert.rejects(run({...defaultFns(),patch:async()=>{calls++}}),/scheduled_patch_still_running/);
- assert.equal(calls,1);
- held.resolve();await first;
- assert.equal(await runGithubPatchLane(async()=>{calls++}),null);
- assert.equal(calls,2);
+ assert.equal(await runGithubPatchLane(async()=>{calls.push('old receipt');}),'scheduled_patch_still_running');
+ await assert.rejects(run({...defaultFns(),patch:async()=>{calls.push('latest cron');secondEntered.resolve();await secondHeld.promise;}}),/scheduled_patch_still_running/);
+ assert.deepEqual(calls,['first'],'never overlap or replay a live writer');
+ held.resolve();
+ // Allow the original operation to finish and the coalesced pass to begin;
+ // unresolved old code must fail promptly instead of hanging on secondEntered.
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(calls,['first','latest cron'],'a receipt behind a live writer cannot vanish until the five-minute cron');
+ await secondEntered.promise;
+ assert.equal(await runGithubPatchLane(async()=>{calls.push('next receipt');}),'scheduled_patch_still_running');
+ assert.deepEqual(calls,['first','latest cron']);
+ secondHeld.resolve();await first;
+ assert.deepEqual(calls,['first','latest cron','next receipt'],'each real new wake is coalesced behind the same lease');
+ assert.equal(await runGithubPatchLane(async()=>{calls.push('later');}),null);
+ assert.deepEqual(calls,['first','latest cron','next receipt','later']);
 });
