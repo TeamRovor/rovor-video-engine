@@ -12,7 +12,7 @@ export function photoGeometry(w,h,preset,mode){
   return {sx:0,sy:0,sw:w,sh:h,width:Math.max(1,Math.floor(w*scale)),height:Math.max(1,Math.floor(h*scale))};
  }
  const ratio=width/height,sw=Math.min(w,h*ratio),sh=sw/ratio,scale=Math.min(1,width/sw,height/sh);
- return {sx:(w-sw)/2,sy:(h-sh)/2,sw,sh,width:Math.max(1,Math.floor(sw*scale)),height:Math.max(1,Math.floor(sh*scale))};
+ return {sx:(w-sw)/2,sy:(h-sh)/2,sw,sh,width:(sw>=width&&sh>=height)?width:Math.max(1,Math.floor(sw*scale)),height:(sw>=width&&sh>=height)?height:Math.max(1,Math.floor(sh*scale))};
 }
 // Accept only static PNG or common baseline/progressive JPEG, with dimensions
 // checked before allocating the decoded image. APNG is rejected explicitly.
