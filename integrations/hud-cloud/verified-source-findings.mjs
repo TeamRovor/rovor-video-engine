@@ -265,5 +265,11 @@ export const VERIFIED_SOURCE_FINDINGS=Object.freeze([
     "path": "tools/build_rovor_scout_lipsync.py",
     "before": "lines=(out/'moho-switch.dat').read_text().splitlines(); assert lines[0]=='MohoSwitch1'; pairs={int(k):s for k,s in (line.split() for line in lines[1:] if line.strip())}; assert pairs and set(pairs.values())<=set(controls)",
     "objective": "Blender animation quality: before drawing, parse DAT rows as ordered list; verify header, receipt fps and duration, exact switch_frames count, first frame 1, final X, strictly increasing positive frames within ceil(duration*fps)+1 and valid shapes. Only then build pairs dictionary; keep existing draw, receipt timing and portable output."
+  },
+  {
+    "check": "all-provider-usage-includes-supplemental-v1",
+    "path": "dashboard/command-center/native-v8-9/chat-private-read-tools.mjs",
+    "before": "    const providers=Array.isArray(intent.providers)&&intent.providers.length?intent.providers:atlas.PROVIDERS.map(p=>p.id);\n    const known=[],unknown=[],activity=[],historical=[],chatActivity=[],employeeActivity=[],capacityBrief=[];\n    const chat=atlas.recordedChatUsage(admission?.chat_recorded_usage,now),employee=atlas.hostedAdmissionEvidence(admission,now);",
+    "objective": "Provider utilization: all-provider capacity answers include supplemental verified identities bazaarlink,kilo,requesty,clodfree,orcafree when present in validated employee rows or recorded chat map. Move default selection after existing evidence validators. Keep explicit provider selection, unknown allowance, exact $0 receipts and no inference."
   }
 ]);

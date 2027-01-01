@@ -3746,6 +3746,35 @@ test('real restricted-call preflight failure preserves security and supplies exa
 });
 
 
+test('actual rejected narration reset is stopped before consuming Walter review and gets exact correction',async()=>{
+ const {queueDirectHudRepair,prepareWalterReview,maintainDirectHudRequests}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const {VERIFIED_SOURCE_FINDINGS}=await import('../integrations/hud-cloud/verified-source-findings.mjs');
+ const finding=VERIFIED_SOURCE_FINDINGS.find(f=>f.check==='voice-new-job-stale-playback-v1'),srcPath=finding.path,before=finding.before;
+ const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
+ const sender=upstream(s,calls,{source:before+'\n',sourcePath:srcPath});
+ const send=(url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):sender(url,init);
+ const req={confirm:'assign_public_hud_source_v1',text:'Fix repository file '+srcPath+':1: '+finding.objective};
+ const first=await queueDirectHudRepair(s.env,req,'a'.repeat(64),NOW,send);assert.equal(first.status,202);const id=first.body.job_id;
+ const src=db.prepare('SELECT blob_sha,snippet FROM hud_github_patch_task_sources WHERE job_id=?').get(id);
+ const marker='return;const e=++epoch;',bad=before.replace(marker,"return;player.pause();player.src='';player.load();hide();download.href='';download.download='';const e=++epoch;");
+ assert.notEqual(bad,before);
+ const make=after=>JSON.stringify({version:1,base_commit:base,title:'Reset narration player',summary:'Clear old audio before a new request.',change:{path:srcPath,blob_sha:src.blob_sha,before,after}});
+ const prior=make(bad),hash=digest(prior);
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,finished_at=?,actual_model='model' WHERE id=?").run(prior,hash,NOW+1,id);
+ db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'groq','groq/model','model',4,5,?,?,0)").run(id,hash,NOW+1,'actual-source-receipt');
+ assert.equal(await prepareWalterReview(s.env,id,prior,hash,NOW+1),null,'invented hide() must fail preflight, not burn review');
+ const retry=await maintainDirectHudRequests(s.env,NOW+2,send);assert.equal(retry.status,202);assert.notEqual(retry.body.job_id,id);
+ assert.equal(db.prepare('SELECT reason FROM hud_direct_source_attempt_outcomes WHERE job_id=?').get(id).reason,'source_review_preflight_failed');
+ const prompt=db.prepare('SELECT prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(retry.body.job_id).prompt;
+ assert.match(prompt,/hide\(\) does not exist/);assert.match(prompt,/player.hidden=true/);
+ const good=before.replace(marker,"return;if(!player.hidden){player.pause();player.removeAttribute('src');player.load();}player.hidden=true;download.hidden=true;download.href='#';download.download='';const e=++epoch;");
+ const fixed=make(good),fhash=digest(fixed);
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=? WHERE id=?").run(fixed,fhash,retry.body.job_id);
+ const review=await prepareWalterReview(s.env,retry.body.job_id,fixed,fhash,NOW+3);assert.ok(review,'exact complete fix reaches independent review');await review.run();db.close();
+});
+
 test('Python multiline source proposal preserves the full original indentation and corrects partial-line failure before review',async()=>{
  const {queueDirectHudRepair,prepareWalterReview,maintainDirectHudRequests}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
