@@ -373,5 +373,23 @@ export const VERIFIED_SOURCE_FINDINGS=Object.freeze([
     "path": "dashboard/command-center/native-v8-9/chat-read-intents.mjs",
     "before": "  const bareCapacity=/^(?:(?:(?:google ?)?gemini|groq|open ?router|cloudflare(?: workers ai| ai)?|mistral|nvidia|cohere|samba ?nova|hugging ?face|bazaar ?link|kilo gateway|kilo|requesty|cl[o\u014d]d(?:free)?|orca ?router) )?(?:api )?(?:usage|quotas?|allowances?|capacity|rate limits?)$/.test(q);",
     "objective": "Provider utilization: My API usage, Our Gemini API usage and The Groq API quota should read private saved capacity. Add an optional my, our or the prefix before the existing provider group in bareCapacity. Keep exact bare API usage, named providers, commands and ordinary unrelated questions unchanged."
+  },
+  {
+    "check": "continuity-all-assignment-states-v1",
+    "path": "dashboard/command-center/native-v8-9/chat-private-read-tools.mjs",
+    "before": "  const state=d.running?d.running+' assignment'+(d.running===1?' is':'s are')+' running.':d.queued?d.queued+' assignment'+(d.queued===1?' is':'s are')+' queued.':d.uncertain?'An earlier assignment is still being reconciled; no new result is confirmed.':'No assignment is confirmed running.';",
+    "objective": "Quality assurance: show every nonzero running, queued and uncertain count in continuityReading state together, not only the first. Preserve singular/plural, existing one-uncertain reconciliation wording, idle fallback and read-only verification. Do not call inference or change scheduling."
+  },
+  {
+    "check": "explicit-workforce-24-7-operation-command-v1",
+    "path": "dashboard/command-center/native-v8-9/ask-context.mjs",
+    "before": " if(teamDuty||workStatus||correction||selfDirected||broad(q)&&!/\\?\\s*$/.test(String(value||'')))return true;",
+    "objective": "Improve Ask ROVOR: route Make the workforce operational 24/7, Keep the workforce operational 24/7, and My/Our workforce needs to be operational 24/7 through the existing team-duty path. Use anchored non-question grammar; preserve status reads, STOP and negative guards, unrelated stores, and existing authorization."
+  },
+  {
+    "check": "autonomy-live-pending-publication-v1",
+    "path": "dashboard/command-center/native-v8-9/chat-autonomy.mjs",
+    "before": " if(a.queued_jobs>0)return {state:'queued',title:'Ready for pickup',detail:queued?queued.employee+' \u00b7 '+liveWorkTitle(queued.title):'An authorized assignment is saved.',...saved};\n if(result?.state==='complete')return {state:'complete',title:result.recovered?'Recovered file ready':'Latest file ready',detail:result.title+(result.recovered?(result.reviewed?' \u00b7 Independently reviewed by Walter. No assignment is running.':' \u00b7 Saved without another model request. No assignment is running.'):' \u00b7 No other assignment confirmed running.'),result};",
+    "objective": "Quality assurance: after existing active/queued checks, read a.source_publications_pending. For integer 1..1000 return review state with count awaiting publication confirmation, not live. If present but invalid return attention, Publication status unknown. Preserve STOP, stale, active/queued priority, saved links and legacy missing/zero behavior."
   }
 ]);

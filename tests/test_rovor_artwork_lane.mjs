@@ -600,3 +600,20 @@ test('scheduled owner artwork is chosen before older autonomous review once read
  assert.equal((await queueManualArtwork(s.env,{id,prompt:'Owner first Instagram poster',aspect:'square',confirm_public_prompt:'cloudflare_free_brand_artwork_v1'},at,()=>at)).body.state,'waiting');
  const next=await s.run(NOW+61000);assert.equal(next.state,'artwork_generated');assert.equal(next.concept_id,id);assert.deepEqual(s.calls,[ART_GENERATOR,ART_GENERATOR]);
 });
+
+test('isolated artwork observation refreshes bridge first and uses fresh STOP/proof time without inference on failure',async()=>{
+ const s=setup(),held=Promise.withResolvers();let refreshes=0,ready=false;
+ s.env.ROVOR_VPS_ARTWORK_BRIDGE=true;
+ s.env.AI={get ready(){return ready;},refresh:async()=>{refreshes++;return held.promise;},run:async()=>{throw Error('unexpected inference');}};
+ const run=observeArtworkTick(s.env,NOW,()=>NOW+60000);
+ assert.equal(refreshes,1);
+ assert.equal(s.sqlite.prepare("SELECT COUNT(*) n FROM hud_autonomous_lane_observations WHERE lane='artwork'").get().n,0);
+ held.resolve(false);
+ assert.equal((await run).state,'artwork_disabled_or_account_unbound');
+ assert.deepEqual({...s.sqlite.prepare("SELECT observed_at,state FROM hud_autonomous_lane_observations WHERE lane='artwork'").get()},{observed_at:NOW+60000,state:'artwork_disabled_or_account_unbound'});
+ // A later readiness success must still respect current STOP.
+ s.env.AI.refresh=async()=>{ready=true;return true;};
+ s.sqlite.exec('UPDATE hud_cloud_workforce_control SET enabled=0');
+ assert.equal((await observeArtworkTick(s.env,NOW+60001,()=>NOW+60001)).state,'artwork_entitlement_or_stop_hold');
+ assert.equal(s.calls.length,0);
+});

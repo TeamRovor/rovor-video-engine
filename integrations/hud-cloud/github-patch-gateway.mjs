@@ -400,6 +400,16 @@ function bareApiSeparatorInvalid(c,p){
  return projected.includes('(?:api)? )?');
 }
 const bareApiSeparatorHint='In bareCapacity, leave the provider group and its optional trailing space unchanged. Insert (?:api )? directly before (?:usage|quotas... outside that optional provider group; both bare API usage and Gemini API usage must match.';
+// Exact native continuity proposal passed Walter but failed protected CI:
+// its singular unresolved message discarded the count whenever two or more
+// assignments required reconciliation. Reject only that proven bad shape.
+function continuityUncertainCountInvalid(c,p){
+ if(c?.path!=='dashboard/command-center/native-v8-9/chat-private-read-tools.mjs'||!p?.objective?.includes('every nonzero running, queued and uncertain count')||
+    typeof p.source_excerpt!=='string'||typeof c.before!=='string'||typeof c.after!=='string'||p.source_excerpt.split(c.before).length!==2)return false;
+ const projected=p.source_excerpt.replace(c.before,()=>c.after);
+ return (projected.match(/\bd\.uncertain\b/g)||[]).length===1&&/if\s*\(\s*d\.uncertain\s*\)\s*\{\s*[A-Za-z_$][\w$]*\.push\(\s*['"]An earlier assignment is still being reconciled; no new result is confirmed\.['"]\s*\)\s*;?\s*\}/.test(projected);
+}
+const continuityUncertainCountHint='When more than one assignment is uncertain, explicitly include the observed d.uncertain count and plural reconciliation wording. Preserve the existing singular message for exactly one and show running, queued and uncertain together.';
 function repositorySourceChange(c,p){
  const target=repositorySourceTarget(p?.objective);
  return p?.repository_source_v1===true&&!!target&&!!c&&target.path===c.path&&p.path===c.path&&p.blob_sha===c.blob_sha&&
@@ -416,6 +426,7 @@ function repositorySourceChange(c,p){
  !readableCategoryLookupInvalid(c,p)&&
  !captionFormatScopeInvalid(c,p)&&
  !bareApiSeparatorInvalid(c,p)&&
+ !continuityUncertainCountInvalid(c,p)&&
  // Do not permit a source proposal to introduce external calls, dynamic code,
  // access-control mutations or a credential/security bypass into the branch.
  !/(?:\beval\s*\(|\bnew\s+Function\s*\(|\bchild_process\b|\bprocess\.env\b|\b(?:curl|wget)\s+https?:|\b(?:disable|bypass)\s+(?:STOP|auth|security|review|quota)|-----BEGIN)/i.test(c.after)&&
@@ -1685,6 +1696,7 @@ export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch,{c
        else if(readableCategoryLookupInvalid(prior.change,{source_excerpt:scope.snippet,objective:body.brief}))correctionFeedback=readableCategoryLookupHint;
        else if(captionFormatScopeInvalid(prior.change,{source_excerpt:scope.snippet,objective:body.brief}))correctionFeedback=captionFormatScopeHint;
        else if(bareApiSeparatorInvalid(prior.change,{source_excerpt:scope.snippet,objective:body.brief}))correctionFeedback=bareApiSeparatorHint;
+       else if(continuityUncertainCountInvalid(prior.change,{source_excerpt:scope.snippet,objective:body.brief}))correctionFeedback=continuityUncertainCountHint;
        else if(pythonLocalImportInvalid(prior.change))correctionFeedback=pythonLocalImportHint;
        else if(repositorySourceRestrictedCallsChanged(prior.change))correctionFeedback='The exact prior proposal changed the restricted call signature. Keep existing calls unchanged; use .test() instead of a new regex .exec() for boolean predicates. Preserve original behavior and complete the stated objective without new restricted calls.';
        sourcePreflightFeedback=!!correctionFeedback;
@@ -2926,6 +2938,7 @@ const sourcePreflightLesson=env=>(row,packet)=>{
  if(readableCategoryLookupInvalid(c,packet))return 'map_own_key';
  if(captionFormatScopeInvalid(c,packet))return 'format_scope';
  if(bareApiSeparatorInvalid(c,packet))return 'regex_optional_separator';
+ if(continuityUncertainCountInvalid(c,packet))return 'continuity_uncertain_count';
  if(repositorySourceRestrictedCallsChanged(c))return 'restricted_call';
  return repositorySourceChange(c,packet)&&!safeText(walterSourceReviewPrompt(row,packet,c),4000)?'oversized':null;
 };

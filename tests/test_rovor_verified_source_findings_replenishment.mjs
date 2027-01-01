@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {readFile} from 'node:fs/promises';
+import vm from 'node:vm';
+import {continuityReading} from '../dashboard/command-center/native-v8-9/chat-private-read-tools.mjs';
+import {groundedIntent} from '../dashboard/command-center/native-v8-9/chat-read-intents.mjs';
+import {liveAutonomyReading} from '../dashboard/command-center/native-v8-9/chat-autonomy.mjs';
 import {VERIFIED_SOURCE_FINDINGS} from '../integrations/hud-cloud/verified-source-findings.mjs';
 
 const loadModule=source=>import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
@@ -73,4 +77,64 @@ test('voice refresh cannot release a submission fence; bounded correction preser
  const corrected=await loadModule(matching?source.replace(rule.before,correctedRange):source);
  assert.deepEqual(await voiceRace(corrected.mountVoiceStudio),{posts:1,gets:1,disabledDuringRefresh:true,completed:true});
  assert.deepEqual(await voiceRace(corrected.mountVoiceStudio,{reopen:true}),{posts:1,gets:1,disabledDuringRefresh:true,completed:true,recoveredExactClient:true,finalGets:2});
+});
+
+test('continuity reports simultaneous running, queued and unresolved work instead of hiding it',async t=>{
+ if((await readFinding('continuity-all-assignment-states-v1')).matching)return t.skip('exact known source defect awaiting assignment');
+ const now=Date.now(),d={source:'private_worker_continuity',observed_at:now,tracked_ms:1200000,observed_minutes:20,worker_online:true,largest_worker_gap_ms:60000,scheduler_checks:4,largest_scheduler_gap_ms:300000,verified_24h_contact:false,free_receipts:2,independent_approvals:0,independent_revisions:0,enabled:true,queued:2,running:1,uncertain:1,mac_required:false};
+ const state=continuityReading(d,now).state;
+ assert.match(state,/1 assignment is running/);assert.match(state,/2 assignments are queued/);assert.match(state,/earlier assignment is still being reconciled/);
+ const queued=continuityReading({...d,running:0,queued:1,uncertain:2},now).state;
+ assert.match(queued,/1 assignment is queued/);assert.match(queued,/2 .*?(?:reconcil|awaiting confirmation)/i);assert.doesNotMatch(queued,/running\./);
+ assert.match(continuityReading({...d,running:0,queued:0,uncertain:0},now).state,/No assignment is confirmed running/);
+});
+
+test('explicit workforce 24/7 directives use the existing authorized continuation instead of generic chat',async t=>{
+ if((await readFinding('explicit-workforce-24-7-operation-command-v1')).matching)return t.skip('exact known source defect awaiting assignment');
+ const {workforceStatusQuestion,delegatedAutonomyIntent}=await import('../dashboard/command-center/native-v8-9/ask-context.mjs');
+ const src=await readFile(new URL('../dashboard/command-center/native-v8-9/hud-chat.js',import.meta.url),'utf8');
+ const start=src.indexOf('    function resolvedIntent(text)'),end=src.indexOf('    let planFrame=',start);assert(start>=0&&end>start);
+ const context={reviewHost:true,workspaceHost:true,history:[],naturalArtworkIntent:()=>null,window:{ROVOR_OPERATOR_WORKSPACE:{}},groundedIntent,localIntent:()=>null,projectContext:{workforceStatusQuestion,delegationIntent:delegatedAutonomyIntent,memoryIntent:()=>null,followupIntent:()=>null,executionIntent:()=>null}};
+ const decide=vm.runInNewContext(src.slice(start,end)+'\nresolvedIntent',context);
+ for(const q of ['Make the workforce operational 24/7','Keep the workforce operational 24/7','My workforce needs to be operational 24/7','Our workforce needs to be operational 24/7']){assert.equal(delegatedAutonomyIntent(q),true,q);assert.equal(decide(q)[0],'work-evolve',q);}
+ for(const q of ['Is the workforce operational 24/7?','Do not make the workforce operational 24/7','Stop the workforce','Make the store operational 24/7','How can I make the workforce operational 24/7?','Write a dialogue about keeping the workforce operational 24/7','Make the workforce operational 24/7?'])assert.equal(delegatedAutonomyIntent(q),false,q);
+});
+
+test('live autonomous progress reports publication separately from running assignments or old files',async t=>{
+ if((await readFinding('autonomy-live-pending-publication-v1')).matching)return t.skip('exact known source defect awaiting assignment');
+ const now=Date.now(),data={source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,enabled:true,admission:{source:'read_only_private_D1',observed_at:now,queued_jobs:0,running_or_uncertain:0,source_publications_pending:2},hosted_presence:{source:'authenticated_private_hosted_policy',contact_fresh:true,last_contact_at:now},items:[]};
+ const update=part=>liveAutonomyReading({...data,admission:{...data.admission,...part}},now);
+ const pending=update({});assert.equal(pending.state,'review');assert.match(pending.detail,/2 .*?(?:awaiting|pending).*?publication/i);assert.doesNotMatch(pending.detail,/verified live|deployed/i);
+ assert.equal(update({source_publications_pending:1001}).state,'attention');assert.match(update({source_publications_pending:1001}).title,/Publication status unknown/i);
+ assert.equal(update({source_publications_pending:0}).state,'idle');assert.equal(update({queued_jobs:1}).state,'queued');assert.equal(update({running_or_uncertain:1}).state,'attention');
+ assert.equal(liveAutonomyReading({...data,enabled:false},now).state,'paused');assert.equal(liveAutonomyReading({...data,hosted_presence:{...data.hosted_presence,contact_fresh:false}},now).state,'attention');
+ const legacy={...data,admission:{...data.admission}};delete legacy.admission.source_publications_pending;assert.equal(liveAutonomyReading(legacy,now).state,'idle');
+});
+
+test('known native continuity plural omission is rejected before spending an independent review',async()=>{
+ const {rule}=await readFinding('continuity-all-assignment-states-v1');
+ const {directPresentationReleaseChange}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const {sourceLesson}=await import('../integrations/hud-cloud/source-skill-lessons.mjs');
+ const before=rule.before,blob='a'.repeat(40),path=rule.path;
+ // Exact PR 1618 failed the protected >1 unresolved acceptance case.
+ const bad=`  const stateParts=[];
+  if (d.running) {
+    stateParts.push(d.running+' assignment'+(d.running===1?' is':'s are')+' running.');
+  }
+  if (d.queued) {
+    stateParts.push(d.queued+' assignment'+(d.queued===1?' is':'s are')+' queued.');
+  }
+  if (d.uncertain) {
+    stateParts.push('An earlier assignment is still being reconciled; no new result is confirmed.');
+  }
+  if (!stateParts.length) {
+    stateParts.push('No assignment is confirmed running.');
+  }
+  const state=stateParts.join(' ');`;
+ const fixed=bad.replace("stateParts.push('An earlier assignment is still being reconciled; no new result is confirmed.');","stateParts.push(d.uncertain===1?'An earlier assignment is still being reconciled; no new result is confirmed.':d.uncertain+' earlier assignments are still being reconciled; no new result is confirmed.');");
+ const packet={repository_source_v1:true,objective:'Fix repository file '+path+':804: '+rule.objective,path,blob_sha:blob,source_excerpt:before};
+ assert.equal(directPresentationReleaseChange({path,blob_sha:blob,before,after:bad},packet),false);
+ assert.equal(directPresentationReleaseChange({path,blob_sha:blob,before,after:fixed},packet),true);
+ assert.equal(directPresentationReleaseChange({path,blob_sha:blob,before,after:bad},{...packet,objective:'Fix repository file '+path+':804: Improve singular wording only.'}),true,'narrow lesson must not expand other scopes');
+ assert.match(sourceLesson('continuity_uncertain_count'),/actual number with plural wording/);
 });

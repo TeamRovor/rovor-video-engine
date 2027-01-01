@@ -10669,6 +10669,25 @@
           "commit": "84403314062f7432295e7978af477482de1e0d73"
         }
       ]
+    },
+    {
+      "id": "vps-artwork-readiness-isolation-20270101",
+      "title": "Isolate artwork readiness from the authoritative VPS workforce scheduler",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / ChatGPT VPS continuity lane 2027-01-01",
+      "branch": "fix/vps-artwork-readiness-isolation-20270101",
+      "scopes": [
+        "integrations/hud-cloud/vps-runtime/runtime.mjs",
+        "integrations/hud-cloud/artwork-lane.mjs",
+        "tests/test_vps_hud_runtime.mjs",
+        "tests/test_rovor_artwork_lane.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2027-01-01T20:00:49Z",
+      "next_update": "Focused Node 24 regression and protected release",
+      "next_action": "Move remote artwork readiness check into the existing isolated artwork lane, keeping the workforce clock independent. Preserve exact readiness, no new inference/clock/replay/permission; verify regression.",
+      "acceptance": "An unresolved artwork readiness call cannot delay core scheduled workforce checks; artwork still refreshes before its own tick and cannot infer without the existing authorization. Focused regression coverage and protected main release."
     }
   ]
 }
