@@ -2008,6 +2008,16 @@
         "hosted-ci"
       ],
       "objective": "reduce-repeat-work"
+    },
+    "native-discovery-issue-noise-20261231": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "local-exec",
+        "hosted-ci"
+      ],
+      "objective": "reduce-repeat-work"
     }
   }
 }
