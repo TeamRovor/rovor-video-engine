@@ -450,14 +450,9 @@ jobs:
           try:
               if ipaddress.ip_address(host).version!=4: raise ValueError()
           except ValueError: raise SystemExit('release_host_invalid')
-          def main_tip():
-              parts=subprocess.check_output(['git','ls-remote','https://github.com/TeamRovor/rovor-video-engine.git','refs/heads/main'],text=True,timeout=20).split()
-              if len(parts)!=2 or not re.fullmatch(r'[a-f0-9]{40}',parts[0]): raise SystemExit('main_unverified')
-              return parts[0]
-          # Only the VPS knows when a healthy release actually activated.
-          # A skipped GitHub workflow must never restart its activation interval.
-          if batch.decide(sha,main_tip())=='skip':
-              print('Newer main exists; this release is batched into the later deploy.'); raise SystemExit(0)
+          # Do not drop a passed protected run just because main advanced
+          # during CI. The VPS independently verifies exact run identity,
+          # ancestry, current live revision, and the activation interval.
           with tempfile.TemporaryDirectory(prefix='rovor-vps-release-') as tmp:
               p=Path(tmp);identity=p/'ssh';identity.write_text(key.rstrip()+'\n');identity.chmod(0o600)
               hosts=p/'hosts';hosts.write_text(known.rstrip()+'\n');hosts.chmod(0o600)
