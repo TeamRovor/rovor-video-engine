@@ -211,5 +211,17 @@ export const VERIFIED_SOURCE_FINDINGS=Object.freeze([
     "path": "tools/video_version_delta_qa.py",
     "before": "    if first['width']!=second['width'] or first['height']!=second['height']:\n        raise ValueError(\"different video dimensions; compare matched orientations\")\n    delta=compare(decode_frames(before), decode_frames(after), threshold=threshold)",
     "objective": "Quality assurance: before decode_frames, require both duration_seconds positive/finite (0<d<float('inf')) and absolute difference <=0.05 seconds for container rounding. Else raise ValueError('different durations; compare matched timelines'). Avoid misleading identical sample claims. Retain dimension and comparison checks."
+  },
+  {
+    "check": "webp-static-predecode-bound-v1",
+    "path": "dashboard/command-center/native-v8-9/studio-image.mjs",
+    "before": "async function photoEdit(file,intent,signal){\n if(!file||file.size>MAX_BYTES||!['image/png','image/jpeg','image/webp'].includes(file.type))throw Error('photo_input');\n // Header-check static formats before allocating decoded pixels.\n if(file.type!=='image/webp'&&!photoHeader(new Uint8Array(await file.arrayBuffer())))throw Error('photo_input');\n signal?.throwIfAborted();\n const bitmap=await createImageBitmap(file);",
+    "objective": "Improve private photo media safety: validate RIFF WEBP exact size, bounded chunks/padding, VP8/VP8L and optional VP8X dimensions via photoGeometry before createImageBitmap. Reject ANIM/ANMF, animation flag, mismatched canvas/frame, malformed or oversize. Retain static PNG/JPEG, cancellation, valid static WebP; insert helper in scoped range."
+  },
+  {
+    "check": "qa-preserve-stereo-pcm-v1",
+    "path": "tools/video_version_delta_qa.py",
+    "before": "def decoded_audio_hash(path:Path) -> dict:\n    # Absence is a valid media condition, unlike a failed/corrupt decode.\n    probe=json.loads(_execute([\"ffprobe\",\"-v\",\"error\",\"-select_streams\",\"a:0\",\n        \"-show_entries\",\"stream=index\",\"-of\",\"json\",str(path)],limit=1_000_000))\n    streams=probe.get('streams') if isinstance(probe,dict) else None\n    if not isinstance(streams,list):\n        raise ValueError(\"invalid audio stream metadata\")\n    if not streams:\n        return {\"pcm_sha256\":None,\"pcm_sample_count\":0}\n    pcm=_execute([\"ffmpeg\",\"-nostdin\",\"-v\",\"error\",\"-i\",str(path),\n                  \"-map\",\"0:a:0\",\"-ac\",\"1\",\"-ar\",\"16000\",\n                  \"-f\",\"s16le\",\"pipe:1\"],limit=100_000_000)\n    if not pcm or len(pcm) % 2:\n        raise ValueError(\"invalid decoded PCM samples\")\n    sample_count = len(pcm) // 2\n    peak = sum_sq = 0\n    samples = (memoryview(pcm).cast('h') if sys.byteorder == 'little' else\n               (int.from_bytes(pcm[i:i+2], byteorder='little', signed=True)\n                for i in range(0, len(pcm), 2)))\n    for sample in samples:\n        peak = max(peak, abs(sample))\n        sum_sq += sample * sample\n    return {\"pcm_sha256\":hashlib.sha256(pcm).hexdigest(),\"pcm_sample_count\":sample_count,\n            \"pcm_peak_abs\":peak,\"pcm_rms\":(sum_sq / sample_count) ** 0.5}",
+    "objective": "Quality assurance: prevent swapped stereo channels falsely appearing identical. Probe stream=index,channels; require exactly one valid stream and integer channels 1\u20138. Remove -ac 1 downmix; retain 16k PCM and bound, validate frame alignment (2*channels). Add pcm_channels to nonempty result; keep silence, peak/RMS and original sample count."
   }
 ]);
