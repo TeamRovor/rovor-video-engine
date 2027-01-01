@@ -10559,10 +10559,19 @@
         "tests/test_rovor_discovery_issue_isolation.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2027-01-01T02:04:02Z",
-      "next_update": "After exact local regression and protected PR review",
-      "next_action": "Reproduce the live capped issue list hiding unassigned P0 work behind PRs; retain fixed scoped read token, bounded read-only recovery, and existing review-only evidence and STOP gates.",
-      "acceptance": "An eight-row issue feed dominated by open PRs cannot hide a separate actual unassigned priority issue. The existing scheduled discovery can inspect a bounded exact repository issue-only page; unavailable search never invents evidence or replays a write. Existing safety checks remain unchanged."
+      "updated_at": "2027-01-01T02:10:53.613Z",
+      "next_update": "After protected VPS activation and a new authenticated production observation",
+      "next_action": "Merged PR #1537 at 03fd69f0c1200d4736082500f761b923c1c01fa7 after exact protected safety CI success. Existing VPS deployment is pending; verify current release, bounded issue-only discovery response and real new work admission without triggering model canaries. Continue diagnosis if another independent fence remains.",
+      "acceptance": "An eight-row issue feed dominated by open PRs cannot hide a separate actual unassigned priority issue. The existing scheduled discovery can inspect a bounded exact repository issue-only page; unavailable search never invents evidence or replays a write. Existing safety checks remain unchanged.",
+      "evidence": [
+        {
+          "commit": "03fd69f0c1200d4736082500f761b923c1c01fa7",
+          "platform": "Linux Node 24.24.0",
+          "check": "node --test tests/test_rovor_discovery_issue_isolation.mjs tests/test_rovor_discovery_fairness.mjs",
+          "result": "7 passed; originally reproduced hidden issue 1314 behind seven PR rows; protected release safety checks passed; no model calls",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1537"
+        }
+      ]
     }
   ]
 }
