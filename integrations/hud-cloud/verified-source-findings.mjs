@@ -271,5 +271,17 @@ export const VERIFIED_SOURCE_FINDINGS=Object.freeze([
     "path": "dashboard/command-center/native-v8-9/chat-private-read-tools.mjs",
     "before": "    const providers=Array.isArray(intent.providers)&&intent.providers.length?intent.providers:atlas.PROVIDERS.map(p=>p.id);\n    const known=[],unknown=[],activity=[],historical=[],chatActivity=[],employeeActivity=[],capacityBrief=[];\n    const chat=atlas.recordedChatUsage(admission?.chat_recorded_usage,now),employee=atlas.hostedAdmissionEvidence(admission,now);",
     "objective": "Provider utilization: all-provider capacity answers include supplemental verified identities bazaarlink,kilo,requesty,clodfree,orcafree when present in validated employee rows or recorded chat map. Move default selection after existing evidence validators. Keep explicit provider selection, unknown allowance, exact $0 receipts and no inference."
+  },
+  {
+    "check": "moho-cue-rounding-terminal-bound-v1",
+    "path": "tools/rovor_lipsync.py",
+    "before": "        f_map={}\n        for c in items:\n            f=1+(round(c['start']*100)*a.fps)//100\n            if f not in f_map: f_map[f]=c['value']\n        last_f=max(f_map.keys()) if f_map else 0\n        end_f=1+(round(end*100)*a.fps)//100\n        f_map[max(last_f+1,end_f)]='X'\n        frames=sorted(f_map.items())",
+    "objective": "Moho 2D animation: validated Rhubarb cues may round up by 20ms. Derive last playable frame=ceil(actual WAV duration*fps); skip cue starts at or after duration, clamp mapped frames to last playable, preserve first cue per frame, and put terminal X exactly one frame after real clip. Keep single recognition, format, safety and exact receipt."
+  },
+  {
+    "check": "audio-trim-blank-range-v1",
+    "path": "dashboard/command-center/native-v8-9/studio-audio.mjs",
+    "before": "  const m=audioMeta,range=wavRange(m,Number(audioStart.value),Number(audioEnd.value));",
+    "objective": "Improve private audio trim input accuracy. In drawAudioWaveform, require both start and end text to be nonblank before converting to Number and calculating existing wavRange. Null range must disable Preview and Prepare WAV; keep valid exact sample bounds, prior export cleanup and entirely local operation."
   }
 ]);

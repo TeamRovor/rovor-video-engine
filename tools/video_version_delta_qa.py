@@ -11,16 +11,46 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import threading
 
 
 def _execute(argv: list[str], *, limit=140_000_000) -> bytes:
+    if type(limit) is not int or limit<1:
+        raise ValueError("invalid decoder bound")
+    data=bytearray();failure=[]
     try:
-        p = subprocess.run(argv, check=True, capture_output=True, timeout=180)
-    except (OSError, subprocess.SubprocessError) as exc:
+        with subprocess.Popen(argv,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL) as process:
+            def stop():
+                try:process.kill()
+                except ProcessLookupError:pass
+            def drain():
+                try:
+                    while True:
+                        remaining=limit-len(data)
+                        chunk=process.stdout.read(min(65536,remaining+1))
+                        if not chunk:return
+                        if len(chunk)>remaining:
+                            failure.append("limit");stop();return
+                        data.extend(chunk)
+                except OSError:
+                    failure.append("read");stop()
+            # Read concurrently with the fixed deadline; never collect
+            # arbitrary stderr or wait for an oversized raw decode to finish.
+            reader=threading.Thread(target=drain,daemon=True)
+            reader.start()
+            try:process.wait(timeout=180)
+            except subprocess.TimeoutExpired:
+                stop();process.wait();reader.join()
+                raise
+            reader.join()
+            if "limit" in failure:
+                raise ValueError("decoded output over bounded limit")
+            if failure or process.returncode!=0:
+                raise RuntimeError("decoder failed: incomplete or unsuccessful output")
+    except (OSError,subprocess.SubprocessError) as exc:
         raise RuntimeError(f"decoder failed: {type(exc).__name__}") from None
-    if len(p.stdout) > limit:
-        raise ValueError("decoded output over bounded limit")
-    return p.stdout
+    return bytes(data)
 
 
 def inspect(path: Path) -> dict:
@@ -82,32 +112,34 @@ def compare(a: list[bytes], b: list[bytes], *, threshold=0.1) -> dict:
 
 
 def decoded_audio_hash(path:Path) -> dict:
-    # Absence is a valid media condition, unlike a failed/corrupt decode.
-    probe=json.loads(_execute(["ffprobe","-v","error","-select_streams","a:0",
+    # Preserve every original audio stream, not only the primary soundtrack.
+    probe=json.loads(_execute(["ffprobe","-v","error","-select_streams","a",
         "-show_entries","stream=index,channels","-of","json",str(path)],limit=1_000_000))
     streams=probe.get('streams') if isinstance(probe,dict) else None
-    if not isinstance(streams,list):
+    if not isinstance(streams,list) or len(streams)>8:
         raise ValueError("invalid audio stream metadata")
     if not streams:
         return {"pcm_sha256":None,"pcm_sample_count":0}
-    channels=streams[0].get("channels") if len(streams)==1 and isinstance(streams[0],dict) else None
-    if type(channels) is not int or not 1<=channels<=8:
-        raise ValueError("invalid audio channels")
-    pcm=_execute(["ffmpeg","-nostdin","-v","error","-i",str(path),
-                  "-map","0:a:0","-ar","16000",
-                  "-f","s16le","pipe:1"],limit=100_000_000)
-    if not pcm or len(pcm) % (2*channels):
-        raise ValueError("invalid decoded PCM samples")
-    sample_count = len(pcm) // 2
-    peak = sum_sq = 0
-    samples = (memoryview(pcm).cast('h') if sys.byteorder == 'little' else
-               (int.from_bytes(pcm[i:i+2], byteorder='little', signed=True)
-                for i in range(0, len(pcm), 2)))
-    for sample in samples:
-        peak = max(peak, abs(sample))
-        sum_sq += sample * sample
-    return {"pcm_sha256":hashlib.sha256(pcm).hexdigest(),"pcm_sample_count":sample_count,"pcm_channels":channels,
-            "pcm_peak_abs":peak,"pcm_rms":(sum_sq / sample_count) ** 0.5}
+    tracks=[];remaining=100_000_000
+    for index,stream in enumerate(streams):
+        channels=stream.get("channels") if isinstance(stream,dict) else None
+        if type(channels) is not int or not 1<=channels<=8 or remaining<=0:
+            raise ValueError("invalid audio channels or bound")
+        pcm=_execute(["ffmpeg","-nostdin","-v","error","-i",str(path),
+                      "-map",f"0:a:{index}","-ar","16000",
+                      "-f","s16le","pipe:1"],limit=remaining)
+        if not pcm or len(pcm) % (2*channels):
+            raise ValueError("invalid decoded PCM samples")
+        remaining-=len(pcm)
+        sample_count=len(pcm)//2;peak=sum_sq=0
+        samples=(memoryview(pcm).cast('h') if sys.byteorder=='little' else
+                 (int.from_bytes(pcm[i:i+2],byteorder='little',signed=True)
+                 for i in range(0,len(pcm),2)))
+        for sample in samples:
+            peak=max(peak,abs(sample));sum_sq+=sample*sample
+        tracks.append({"pcm_sha256":hashlib.sha256(pcm).hexdigest(),"pcm_sample_count":sample_count,"pcm_channels":channels,
+                       "pcm_peak_abs":peak,"pcm_rms":(sum_sq/sample_count)**0.5})
+    return tracks[0] if len(tracks)==1 else {"pcm_tracks":tracks}
 
 
 def run(before:Path, after:Path, *, threshold=0.1, audio=True) -> dict:

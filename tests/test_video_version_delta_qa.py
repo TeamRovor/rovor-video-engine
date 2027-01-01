@@ -97,6 +97,29 @@ class DeltaQaTests(unittest.TestCase):
                 receipt=json.loads((out/'receipt.json').read_text())
                 self.assertEqual(receipt['fps'],fps);self.assertEqual(receipt['switch_frames'],len(expected))
                 self.assertEqual(receipt['files']['moho-switch.dat'],hashlib.sha256((out/'moho-switch.dat').read_bytes()).hexdigest())
+    def test_moho_terminal_switch_respects_actual_wave_when_cues_round_up(self):
+        script=p.with_name('rovor_lipsync.py')
+        if "end_f=1+(round(end*100)*a.fps)//100" in script.read_text():self.skipTest('exact current source finding awaiting assignment')
+        spec=importlib.util.spec_from_file_location('lip_sync_rounding_fixture',script);lip=importlib.util.module_from_spec(spec);spec.loader.exec_module(lip)
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder);source=root/'input.wav';source.write_bytes(b'authorized local fixture');rhubarb=root/'rhubarb';rhubarb.write_bytes(b'fixture binary')
+            for fsamples,fps,cues,last in [(1600,60,[{'start':0,'end':.09,'value':'A'},{'start':.09,'end':.12,'value':'X'}],7),(16016,24,[{'start':0,'end':1.01,'value':'A'},{'start':1.01,'end':1.02,'value':'B'}],26)]:
+                out=root/str(fps);calls=[]
+                def fake_run(argv,timeout=120):
+                    if '--version' in argv:return SimpleNamespace(stdout='Rhubarb Lip Sync version 1.13.0')
+                    if argv[0]=='ffmpeg-fixture':
+                        with wave.open(argv[-1],'wb') as wav:
+                            wav.setnchannels(1);wav.setsampwidth(2);wav.setframerate(16000);wav.writeframes(b'\0\0'*fsamples)
+                    else:
+                        calls.append(argv[argv.index('-f')+1]);Path(argv[argv.index('-o')+1]).write_text(json.dumps({'metadata':{'duration':cues[-1]['end'],'soundFile':'original'},'mouthCues':cues}))
+                    return SimpleNamespace(stdout='')
+                with patch.object(lip,'run',side_effect=fake_run),patch.object(lip.shutil,'which',return_value='ffmpeg-fixture'),patch.object(sys,'argv',[str(script),str(source),str(out),'--rhubarb',str(rhubarb),'--fps',str(fps)]),contextlib.redirect_stdout(io.StringIO()):
+                    lip.main()
+                self.assertEqual(calls,['json']);frames=(out/'moho-switch.dat').read_text().splitlines()
+                self.assertEqual(frames[-1],f'{last} X');self.assertEqual(frames[1],'1 A')
+                self.assertTrue(all(int(line.split()[0])<=last for line in frames[1:]))
+                if fps==24:self.assertNotIn('B',' '.join(frames[1:]))
+                receipt=json.loads((out/'receipt.json').read_text());self.assertEqual(receipt['duration_seconds'],fsamples/16000)
     def test_editable_blender_scout_uses_receipt_fps_and_actual_duration(self):
         script=p.with_name('build_rovor_scout_lipsync.py');source=script.read_text()
         before="data=json.loads((out/'mouth-cues.json').read_text()); scene.frame_end=math.ceil(data['metadata']['duration']*24);scene.frame_start=1;scene.render.fps=24;scene.render.resolution_x=480;scene.render.resolution_y=480;scene.render.resolution_percentage=100\nscene['Lip Sync']='Original Scout rig with Rhubarb 1.13.0 offline mouth cue timing and editable switch drawings. 24 FPS.';scene['Mouth frames']=len(pairs)"
@@ -179,6 +202,20 @@ class DeltaQaTests(unittest.TestCase):
         with patch.object(video,'_execute',return_value=json.dumps({'streams':[{'index':i,'channels':1} for i in range(9)]}).encode()) as decode:
             with self.assertRaises(ValueError):video.decoded_audio_hash(Path('fixture'))
             self.assertEqual(decode.call_count,1)
+    def test_decoder_terminates_when_bounded_output_is_exceeded(self):
+        # Real child producer writes a completion marker only if allowed to
+        # finish; old capture_output=True waited for all output first.
+        with tempfile.TemporaryDirectory() as folder:
+            marker=Path(folder)/'completed'
+            code="import sys; from pathlib import Path; " \
+                 "[sys.stdout.buffer.write(b'x'*65536) or sys.stdout.buffer.flush() for _ in range(128)]; " \
+                 "sys.stdout.buffer.flush(); Path(sys.argv[1]).write_text('completed')"
+            with self.assertRaisesRegex(ValueError,'bounded limit'):
+                video._execute([sys.executable,'-c',code,str(marker)],limit=4096)
+            self.assertFalse(marker.exists(),'decoder must stop before producing unbounded output')
+            self.assertEqual(video._execute([sys.executable,'-c','import sys;sys.stdout.buffer.write(b"ok")'],limit=2),b'ok')
+            with self.assertRaises(RuntimeError):
+                video._execute([sys.executable,'-c','raise SystemExit(2)'],limit=16)
     def test_identical_frames(self):
         res=video.compare([bytes([10,20,30])]*3,[bytes([10,20,30])]*3)
         self.assertEqual(res['near_identical_samples'],3)

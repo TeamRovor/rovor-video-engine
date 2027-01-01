@@ -338,9 +338,10 @@ export function groundedCapacity(usage,direct,intent,now=Date.now(),atlas=quotaA
     // exclusion validators as the Connection Center. No separate quota math.
     const model=atlas.deriveHostedAtlas(usage,now),limits=atlas.measuredHostedLimits(model,now);
     const open=atlas.directOpenRouterAllowance(direct,now),lastOpen=atlas.lastReportedOpenRouterAllowance(direct,now),lastHosted=atlas.lastReportedHostedLimits(model,now);
-    const providers=Array.isArray(intent.providers)&&intent.providers.length?intent.providers:atlas.PROVIDERS.map(p=>p.id);
     const known=[],unknown=[],activity=[],historical=[],chatActivity=[],employeeActivity=[],capacityBrief=[];
     const chat=atlas.recordedChatUsage(admission?.chat_recorded_usage,now),employee=atlas.hostedAdmissionEvidence(admission,now);
+    const supplemental=['bazaarlink','kilo','requesty','clodfree','orcafree'].filter(id=>employee?.rows.some(r=>r.provider===id)||chat?.has(id));
+    const providers=Array.isArray(intent.providers)&&intent.providers.length?intent.providers:[...atlas.PROVIDERS.map(p=>p.id),...supplemental];
     const number=n=>n.toLocaleString('en-US',{maximumFractionDigits:2});
     for(const id of providers){
       const name=atlas.PROVIDERS.find(p=>p.id===id)?.label||(id==='bazaarlink'?'BazaarLink':id==='kilo'?'Kilo Gateway':id==='requesty'?'Requesty':id==='clodfree'?'CLōD':id==='orcafree'?'OrcaRouter':null);
