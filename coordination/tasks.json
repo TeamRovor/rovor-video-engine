@@ -10585,10 +10585,18 @@
         "tests/test_rovor_supplemental_provider_reads.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2027-01-01T08:11:36Z",
-      "next_update": "After focused and protected release checks",
-      "next_action": "Repair reproducible Gemini usage regression and existing verified supplemental provider refresh and named models intent gaps; preserve private GET/read vs refresh distinction, no inference or provider policy changes.",
-      "acceptance": "Gemini usage and exact named-provider model queries use existing private read paths. Explicit supplemental refreshes use existing refresh control only, never a new network/model call. Generic capability questions, negative and hypothetical commands remain unchanged."
+      "updated_at": "2027-01-01T08:12:45Z",
+      "next_update": "After protected release and authenticated readback",
+      "next_action": "Implemented exact named-provider usage/model reads and supplemental refresh recognition. Verified 18 provider-name forms plus explicit commands and negatives; focused regression 3/3 passed. Await protected release and authenticated readback. No provider calls or policy edits.",
+      "acceptance": "Gemini usage and exact named-provider model queries use existing private read paths. Explicit supplemental refreshes use existing refresh control only, never a new network/model call. Generic capability questions, negative and hypothetical commands remain unchanged.",
+      "evidence": [
+        {
+          "platform": "Linux Node 24",
+          "check": "node --test tests/test_rovor_supplemental_provider_reads.mjs",
+          "result": "3 passed, 18 named forms; no provider calls",
+          "reference": "tests/test_rovor_supplemental_provider_reads.mjs"
+        }
+      ]
     }
   ]
 }
