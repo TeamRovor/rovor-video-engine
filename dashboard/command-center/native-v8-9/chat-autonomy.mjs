@@ -190,7 +190,7 @@ function autonomyArtifact(data,now){
 export function liveAutonomyReading(data,now=Date.now()){
  const a=data?.admission,h=data?.hosted_presence,recent=(v,age=90000)=>Number.isSafeInteger(v)&&v>0&&v>=now-age&&v<=now+5000;
  if(data?.source!=='existing_cloudflare_hud_gemini_workforce'||data.mac_required!==false||typeof data.enabled!=='boolean'||a?.source!=='read_only_private_D1'||!recent(a.observed_at)||
-  ![a.queued_jobs,a.running_or_uncertain].every(x=>Number.isSafeInteger(x)&&x>=0&&x<=100)||!Array.isArray(data.items))return null;
+  ![a.queued_jobs,a.running_or_uncertain].every(x=>Number.isSafeInteger(x)&&x>=0)||!Array.isArray(data.items))return null;
  if(!data.enabled)return {state:'paused',title:'Workforce paused',detail:'STOP is active.'};
  if(h?.source!=='authenticated_private_hosted_policy'||h.contact_fresh!==true||!recent(h.last_contact_at,120000))return {state:'attention',title:'Connection not confirmed',detail:'No live assignment status can be verified.'};
  const result=autonomyArtifact(data,now),previous=recoveredAutonomyArtifact(data.objective_replenishment?.latest_recovery||a.objective_replenishment?.latest_recovery,now);
