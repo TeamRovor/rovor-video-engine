@@ -157,5 +157,17 @@ export const VERIFIED_SOURCE_FINDINGS=Object.freeze([
     "path": "dashboard/command-center/native-v8-9/chat-autonomy.mjs",
     "before": "  ![a.queued_jobs,a.running_or_uncertain].every(x=>Number.isSafeInteger(x)&&x>=0&&x<=100)||!Array.isArray(data.items))return null;",
     "objective": "Keep the live workforce card usable for the owner’s unbounded queue. Remove only the arbitrary x<=100 restriction from the two authenticated nonnegative safe-integer counts; keep all source, observation, STOP, freshness, number and items validation. Do not change admission or schedule."
+  },
+  {
+    "check": "explicit-latest-artwork-open-v1",
+    "path": "dashboard/command-center/native-v8-9/chat-read-intents.mjs",
+    "before": "  if(!q||/^(?:do not|don't|never)\\b/.test(q))return null;\n  if(/^(?:walter[:,]? )?(?:show(?: me)?|open|download|get|give me|view|find|retrieve) (?:the |my |our )?(?:verified |combined |saved )?(?:rovor (?:digital )?)?(?:service|services) (?:catalog|catalogue)(?: file| preview)?$/.test(q))return {kind:'files',serviceCatalog:true};",
+    "objective": "Insert between negation and service catalog guards: anchored Open/View/Find/Retrieve/Show [my/our/the] latest/last/newest/most recent saved/generated/original image/photo/picture/artwork or latest artwork. Return {kind:'artwork',latest:true}. Preserve guards and creation/edit/general commands."
+  },
+  {
+    "check": "artwork-receipt-direct-download-v1",
+    "path": "dashboard/command-center/native-v8-9/ask-context.mjs",
+    "before": "                n.append(previewLink,link,el('a',{className:'rvc-copy',href:'/#workspace=creative',textContent:'See independent review in Creative Studio'}));return;",
+    "objective": "Add one direct Download artwork anchor to the verified saved receipt in Ask ROVOR: href:receipt.href, download:'', textContent:'Download artwork', className:'rvc-copy'. Keep original preview/open/review controls, only use the validated saved receipt, no additional request or generation."
   }
 ]);
