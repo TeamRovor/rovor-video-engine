@@ -169,5 +169,17 @@ export const VERIFIED_SOURCE_FINDINGS=Object.freeze([
     "path": "dashboard/command-center/native-v8-9/ask-context.mjs",
     "before": "                n.append(previewLink,link,el('a',{className:'rvc-copy',href:'/#workspace=creative',textContent:'See independent review in Creative Studio'}));return;",
     "objective": "Add one direct Download artwork anchor to the verified saved receipt in Ask ROVOR: href:receipt.href, download:'', textContent:'Download artwork', className:'rvc-copy'. Keep original preview/open/review controls, only use the validated saved receipt, no additional request or generation."
+  },
+  {
+    "check": "video-qa-stream-source-digest-v1",
+    "path": "tools/video_version_delta_qa.py",
+    "before": "    return {\"filename\":path.name, \"sha256\": hashlib.sha256(path.read_bytes()).hexdigest(),",
+    "objective": "Improve video QA VPS memory efficiency for long original clips. Compute the exact SHA-256 via with path.open('rb') as source: digest=hashlib.file_digest(source,'sha256').hexdigest(); use digest in the existing return. Keep file/symlink guards, metadata and all comparison semantics unchanged."
+  },
+  {
+    "check": "moho-cue-actual-wave-duration-v1",
+    "path": "tools/rovor_lipsync.py",
+    "before": "        data['metadata']['soundFile']='speech.wav';cues.write_text(json.dumps(data,indent=2)+'\\n')",
+    "objective": "Improve Moho lip sync portability. After the existing decoded WAV duration and valid mouth-cue coverage checks, save metadata.duration=duration beside soundFile before rewriting the cue JSON. This makes the editable animation timeline use verified WAV duration, not inconsistent cue metadata. Preserve all timing, safety, hashes and output."
   }
 ]);
