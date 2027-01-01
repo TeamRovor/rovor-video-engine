@@ -2048,6 +2048,15 @@
         "hosted-ci"
       ],
       "objective": "develop-content-engine"
+    },
+    "vps-artwork-readiness-isolation-20270101": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci",
+        "local-exec"
+      ]
     }
   }
 }
