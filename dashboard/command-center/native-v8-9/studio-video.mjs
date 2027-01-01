@@ -43,7 +43,7 @@ export function videoFrameGeometry(width,height){
  if(!Number.isSafeInteger(width)||!Number.isSafeInteger(height)||width<16||height<16||
     width>4096||height>4096||width*height>16777216)return null;
  const scale=height>width?Math.min(1,1080/width,1920/height):Math.min(1,1920/width,1080/height);
- return {width:Math.max(1,Math.floor(width*scale)),height:Math.max(1,Math.floor(height*scale))};
+ return {width:Math.max(1,Math.round(width*scale)),height:Math.max(1,Math.round(height*scale))};
 }
 export function mountLocalVideoTool({doc,win,creative,group,make,button,linked,isActive,isDestroyed}){
  const section=group(doc,'LOCAL MEDIA TOOL','Video frame and caption checks','Open a short video to capture a still or check caption timing. Files stay on this device.');
