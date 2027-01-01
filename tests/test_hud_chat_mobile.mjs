@@ -2244,3 +2244,29 @@ test('actual downloadable quote app rounds tax to cents and sums the displayed a
   assert.equal(all.find(x=>x.className==='sum')?.textContent,expected);
  }
 });
+
+test('private usage questions accept official provider names and spaced aliases',async t=>{
+ if(unresolvedProductFinding('bare-provider-official-names-v1'))return t.skip('exact known source defect awaiting assignment');
+ const {groundedIntent}=await import('../dashboard/command-center/native-v8-9/chat-read-intents.mjs');
+ for(const [q,provider] of [['Cloudflare Workers AI usage','cloudflare'],['orca router allowance','orcafree'],['bazaar link usage','bazaarlink'],['CLōDfree quota','clodfree'],['Google Gemini usage','gemini'],['Groq usage','groq']]){
+  assert.deepEqual(groundedIntent(q),{kind:'capacity',providers:[provider]},q);
+ }
+ for(const q of ['How do I use Gemini?','What is a provider?','Explain Cloudflare Workers AI usage','Compare OpenRouter quota'])assert.equal(groundedIntent(q),null,q);
+});
+
+test('local MP3 import retains verified source sample rate on high-rate hardware',async t=>{
+ if(unresolvedProductFinding('audio-mp3-source-sample-rate-v1'))return t.skip('exact known source defect awaiting assignment');
+ const {mountLocalWavTool,inspectMp3Frames,parsePcmWav}=await import('../dashboard/command-center/native-v8-9/studio-audio.mjs');
+ const frames=new Uint8Array(834);for(const at of [0,417])frames.set([0xff,0xfb,0x90,0x00],at);
+ assert.equal(inspectMp3Frames(frames).rate,44100);
+ const nodes=[],rates=[],saved=[];let closed=0;
+ function make(doc,tag,cls='',text=''){const el={tag,textContent:text,value:'',hidden:false,disabled:false,style:{},children:[],events:{},attrs:{},append(...xs){this.children.push(...xs);},setAttribute(k,v){this.attrs[k]=v;},addEventListener(k,fn){this.events[k]=fn;},getContext(){return null;}};nodes.push(el);return el;}
+ class AudioContext{constructor(opts){this.sampleRate=opts?.sampleRate??96000;rates.push(this.sampleRate);}async decodeAudioData(){const samples=new Float32Array(Math.round(this.sampleRate*2304/44100));return {sampleRate:this.sampleRate,numberOfChannels:2,duration:samples.length/this.sampleRate,getChannelData:()=>samples};}async close(){closed++;}}
+ const doc={},win={AudioContext,URL:{createObjectURL(blob){saved.push(blob);return 'blob:private';},revokeObjectURL(){}}},creative=make(doc,'div');
+ const button=(doc,label,fn)=>{const el=make(doc,'button','',label);el.click=fn;return el;};
+ mountLocalWavTool({doc,win,creative,group:(doc,a,b)=>make(doc,'section','',b),make,button,linked:(doc,text)=>make(doc,'a','',text),isActive:()=>true,isDestroyed:()=>false});
+ const input=nodes.find(e=>e.attrs['aria-label']==='Choose audio file');input.files=[{name:'fixture.mp3',size:frames.length,arrayBuffer:async()=>frames.buffer}];await input.events.change();
+ assert.deepEqual(rates,[44100]);assert.equal(closed,1);
+ const exportButton=nodes.find(n=>n.textContent==='Prepare WAV');assert.equal(exportButton.disabled,false,'a valid MP3 remains editable on 96k hardware');exportButton.click();
+ assert.equal(saved.length,1);const wav=parsePcmWav(new Uint8Array(await saved[0].arrayBuffer()));assert.equal(wav.rate,44100);assert.equal(wav.channels,2);assert.equal(wav.frames,2304);
+});

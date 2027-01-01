@@ -1,3 +1,5 @@
+/employees/manifest.webmanifest
+  Content-Type: application/manifest+json
 /employees/*
   Content-Security-Policy: default-src 'none'; img-src 'self'; manifest-src 'self'; style-src 'unsafe-inline'; script-src 'sha256-sgEmfay/LxwKASdIl1xj3ox+eWDlWsmNn6CPBBv4Y6k='; frame-src https://employees.rovordigital.com; frame-ancestors 'none'; base-uri 'none'; form-action 'none'
   Cache-Control: no-store

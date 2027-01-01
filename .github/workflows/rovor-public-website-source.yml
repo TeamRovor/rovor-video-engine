@@ -3,6 +3,11 @@ on:
   pull_request:
     paths:
       - website/public/index.html
+      - website/public/employees/**
+      - website/public/favicon*
+      - website/public/apple-touch-icon*
+      - website/public/_headers
+      - tests/test_employee_entrance_pwa.mjs
       - integrations/hud-cloud/website-source-tools.mjs
       - tests/test_rovor_website_source.mjs
       - .github/workflows/rovor-public-website-source.yml
@@ -20,7 +25,7 @@ jobs:
         with:
           node-version: '24'
       - name: Verify existing public site scope
-        run: node --test tests/test_rovor_website_source.mjs
+        run: node --test tests/test_rovor_website_source.mjs tests/test_employee_entrance_pwa.mjs
       - name: Verify employee root edit against immutable base
         if: startsWith(github.head_ref, 'rovor/patch-')
         env:
