@@ -2178,7 +2178,8 @@ export async function recoverOpenedRepositoryDraft(env,now=Date.now(),send=fetch
 // Reconcile the exact partially completed write, not an ambiguous absence.
 // A reviewed branch whose original registered defect was independently
 // replaced on protected live main is now ineligible to publish. Only the
-// original tree/commit/branch receipts plus exact remote branch bytes, two
+// original tree/commit receipts and any recorded branch receipt plus exact
+// remote deterministic branch bytes, two
 // all-state PR reads, and a protected live main prove this disposition.
 // Preserve the original uncertain outcome in the durable disposition table;
 // never create/retry/delete a PR or branch, claim employee success or replay.
@@ -2186,7 +2187,8 @@ const orphanedWriterObservations=new WeakMap();
 export async function settleSupersededOrphanedWriter(env,now=Date.now(),send=fetch){
  if(!repositoryWideEnabled(env)||!ready(env)||!await gate(env.DB))return false;
  const db=env.DB;
- const observe=state=>{orphanedWriterObservations.set(db,{state,observed_at:now});return false;};
+ let receiptEvidence=null;
+ const observe=state=>{orphanedWriterObservations.set(db,{state,observed_at:now,...(receiptEvidence?{receipt_evidence:receiptEvidence}:{})});return false;};
  const row=await db.prepare(`SELECT p.*,a.id request_id,a.series_approved_at,a.request_text,a.session_sha256
   FROM hud_github_patch_jobs p JOIN hud_direct_source_requests a ON a.job_id=p.job_id
   JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at=a.series_approved_at AND z.expires_at>?
@@ -2196,13 +2198,27 @@ export async function settleSupersededOrphanedWriter(env,now=Date.now(),send=fet
    AND NOT EXISTS(SELECT 1 FROM hud_github_orphaned_writer_dispositions d WHERE d.job_id=p.job_id)
   ORDER BY p.started_at LIMIT 1`).bind(now,now-300000,now,now).first();
  if(!row)return false;
- observe('local_receipt');
- if(!SHA.test(row.commit_sha||'')||row.branch!=='rovor/patch-'+(await digest(row.job_id)).slice(0,24)||
-  !Number.isSafeInteger(row.started_at)||!Number.isSafeInteger(row.finished_at)||row.started_at<row.authorized_at||row.finished_at<row.started_at)return false;
+ const identity={commit_valid:SHA.test(row.commit_sha||''),deterministic_branch:row.branch==='rovor/patch-'+(await digest(row.job_id)).slice(0,24),
+  writer_times_valid:Number.isSafeInteger(row.started_at)&&Number.isSafeInteger(row.finished_at)&&row.started_at>=row.authorized_at&&row.finished_at>=row.started_at};
+ receiptEvidence=identity;observe('local_writer_identity');
+ if(Object.values(identity).some(x=>x!==true))return false;
+ observe('local_event_prefix');
  const receipts=(await db.prepare('SELECT step,reference,recorded_at FROM hud_github_patch_events WHERE job_id=?').bind(row.job_id).all()).results||[];
  const events=Object.fromEntries(receipts.map(x=>[x.step,x.reference]));
- if(receipts.length!==3||!SHA.test(events.tree||'')||events.commit!==row.commit_sha||events.branch!==row.branch||
-  receipts.some(e=>!Number.isSafeInteger(e.recorded_at)||e.recorded_at<row.started_at||e.recorded_at>row.finished_at))return false;
+ // The deterministic branch POST can succeed before its response arrives.
+ // The actual writer durably records tree and commit before attempting that
+ // POST. Require that exact immutable prefix, or all three receipts. Never
+ // invent the missing branch event: positive exact branch readback below
+ // must independently prove it twice, even when its local event is missing.
+ const branchRecorded=Object.hasOwn(events,'branch');
+ const eventTimesValid=receipts.every(e=>Number.isSafeInteger(e.recorded_at)&&e.recorded_at>=row.started_at&&e.recorded_at<=row.finished_at);
+ receiptEvidence={...identity,event_count:receipts.length,tree_valid:SHA.test(events.tree||''),commit_matches:events.commit===row.commit_sha,
+  branch_recorded:branchRecorded,branch_matches:branchRecorded&&events.branch===row.branch,pr_recorded:Object.hasOwn(events,'draft_pr'),event_times_valid:eventTimesValid};
+ observe('local_event_prefix');
+ if(receipts.length!==(branchRecorded?3:2)||!receiptEvidence.tree_valid||!receiptEvidence.commit_matches||
+  branchRecorded&&!receiptEvidence.branch_matches)return false;
+ observe('local_event_time');
+ if(!eventTimesValid)return false;
  observe('independent_review');
  const job=await reviewedJob(db,row.job_id,row.output_sha256,env,now),proposal=parsePatch(job.output,row.base_commit,env),c=proposal.change;
  if(c.path!==row.path||!await acceptedDirectCodeDraft(env,job,now))return false;
@@ -2267,12 +2283,14 @@ export async function settleSupersededOrphanedWriter(env,now=Date.now(),send=fet
    AND a.id=? AND a.state='queued' AND a.target='repository_source_v1' AND a.expires_at>? AND z.expires_at>?
    AND a.request_text=? AND a.session_sha256=?
    AND NOT EXISTS(SELECT 1 FROM hud_github_native_releases r WHERE r.job_id=p.job_id)
-   AND (SELECT COUNT(*) FROM hud_github_patch_events e WHERE e.job_id=p.job_id)=3
+   AND (SELECT COUNT(*) FROM hud_github_patch_events e WHERE e.job_id=p.job_id)=?
+   AND NOT EXISTS(SELECT 1 FROM hud_github_patch_events e WHERE e.job_id=p.job_id AND (e.recorded_at<p.started_at OR e.recorded_at>p.finished_at))
    AND EXISTS(SELECT 1 FROM hud_github_patch_events e WHERE e.job_id=p.job_id AND e.step='tree' AND e.reference=?)
    AND EXISTS(SELECT 1 FROM hud_github_patch_events e WHERE e.job_id=p.job_id AND e.step='commit' AND e.reference=p.commit_sha)
-   AND EXISTS(SELECT 1 FROM hud_github_patch_events e WHERE e.job_id=p.job_id AND e.step='branch' AND e.reference=p.branch))
+   AND ((?=1 AND EXISTS(SELECT 1 FROM hud_github_patch_events e WHERE e.job_id=p.job_id AND e.step='branch' AND e.reference=p.branch))
+     OR (?=0 AND NOT EXISTS(SELECT 1 FROM hud_github_patch_events e WHERE e.job_id=p.job_id AND e.step='branch'))))
    AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1`;
- const args=[row.job_id,row.output_sha256,row.commit_sha,row.finished_at,at,row.request_id,at,at,row.request_text,row.session_sha256,events.tree];
+ const args=[row.job_id,row.output_sha256,row.commit_sha,row.finished_at,at,row.request_id,at,at,row.request_text,row.session_sha256,receipts.length,events.tree,branchRecorded?1:0,branchRecorded?1:0];
  observe('atomic_disposition');
  const result=await db.batch([
   db.prepare(`INSERT OR IGNORE INTO hud_github_orphaned_writer_dispositions(job_id,output_sha256,original_error,original_finished_at,branch_commit,branch_tree,live_commit,live_blob,protected_run_id,observed_at)
