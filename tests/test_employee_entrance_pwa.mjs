@@ -13,8 +13,11 @@ test('standalone app is scoped to employees, using existing brand icons and exac
  assert.equal(manifest.start_url,'/employees/');
  assert.equal(manifest.scope,'/employees/');
  assert.equal(manifest.display,'standalone');
- assert.deepEqual(manifest.icons.map(icon=>[icon.src,icon.sizes]),[['/apple-touch-icon.png','180x180'],['/favicon.png','512x512']]);
- assert.match(html,/rel="manifest" href="\/employees\/manifest.webmanifest"/);
+ assert.deepEqual(manifest.icons.map(icon=>[icon.src,icon.sizes]),[['/apple-touch-icon.png','180x180'],['/favicon-192.png','192x192'],['/favicon.png','512x512']]);
+ assert.match(html,/rel="manifest" href="\/employees\/manifest.webmanifest" type="application\/manifest\+json"/);
+ assert.match(headers,/\/employees\/manifest\.webmanifest\n  Content-Type: application\/manifest\+json\n/);
+ const icon=readFileSync(new URL('../website/public/favicon-192.png',import.meta.url));
+ assert.equal(icon.readUInt32BE(16),192);assert.equal(icon.readUInt32BE(20),192);
  assert.match(html,/name="apple-mobile-web-app-capable" content="yes"/);
  assert.equal(html.match(/<script>([\s\S]*?)<\/script>/)[1],script);
  const hash=createHash('sha256').update(script).digest('base64');
