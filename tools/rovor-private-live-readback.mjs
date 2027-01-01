@@ -196,7 +196,8 @@ class PrivateReadFailure extends Error {
  constructor(code,route,status,request_id){super(code);this.diagnostic={code,route,status,request_id};}
 }
 const imagePath=/^\/api\/hud\/tools\/concept-image\/[a-f0-9-]{36}\/[a-f0-9]{64}$/;
-export async function observePrivateHud({token,send=fetch,clock=Date.now,expectedRelease=null,pause=delay}={}){
+export async function observePrivateHud({token,send=fetch,clock=Date.now,expectedRelease=null,pause=delay,runtimeOnly=false}={}){
+ if(typeof runtimeOnly!=='boolean'||runtimeOnly&&expectedRelease!==null)throw Error('readback_scope_invalid');
  if(expectedRelease!==null&&!SHA.test(expectedRelease))throw Error('release_expectation_invalid');
  if(typeof token!=='string'||token.length<32||/[\r\n]/.test(token))throw Error('reader_missing');
  const get=async(path,authorized)=>{if(!paths.has(path)&&!imagePath.test(path)&&!docxPath.test(path)&&!archivePath.test(path)&&!packagePath.test(path)&&!previewPath.test(path)&&!projectWebsitePath.test(path)&&!packetPath.test(path)&&!landingPreviewPath.test(path)&&path!==landingReceiptPath&&path!==projectDetail&&path!==clientDetail)throw Error('route_invalid');return send(ORIGIN+path,{method:'GET',redirect:'manual',cache:'no-store',headers:authorized?{Authorization:'Bearer '+token}:{},signal:AbortSignal.timeout(12000)});};
@@ -236,8 +237,8 @@ export async function observePrivateHud({token,send=fetch,clock=Date.now,expecte
  if(terminal?.source!=='private_terminal_summary'||!Array.isArray(terminal.items)||terminal.items.length>12)throw Error('private_terminal_summary_invalid');
  const terminalDeliverables=terminal.items.filter(t=>['brand_asset_kit','website_starter_kit','brand_motion_clip','brand_raster_kit','blender_studio_scene'].includes(t.operation)&&t.state==='complete'&&typeof t.run_url==='string'&&/^https:\/\/github\.com\/TeamRovor\/rovor-video-engine\/actions\/runs\/[1-9][0-9]*$/.test(t.run_url)&&typeof t.artifact_url==='string'&&t.artifact_url.startsWith(t.run_url+'/artifacts/')&&/^[1-9][0-9]*$/.test(t.artifact_url.slice((t.run_url+'/artifacts/').length))&&num(t.artifact_bytes)&&t.artifact_bytes>0&&Number.isSafeInteger(t.expires_at)&&t.expires_at>clock()).map(t=>({operation:t.operation,artifact_url:t.artifact_url,artifact_bytes:t.artifact_bytes,expires_at:t.expires_at}));
  const savedTerminals=terminal.items.filter(t=>['brand_asset_kit','website_starter_kit','brand_motion_clip','brand_raster_kit'].includes(t.operation)&&t.state==='complete'&&archivePath.test(t.archive_url||'')&&num(t.artifact_bytes)&&t.artifact_bytes>=22&&t.artifact_bytes<=131072);
- let archiveSampleVerified=false,previewSampleVerified=false,packageSampleVerified=false;
- if(savedTerminals[0]){
+ let archiveSampleVerified=runtimeOnly?null:false,previewSampleVerified=runtimeOnly?null:false,packageSampleVerified=runtimeOnly?null:false;
+ if(!runtimeOnly&&savedTerminals[0]){
   const sample=savedTerminals[0],denied=await get(sample.archive_url,false);if(denied.status!==401)throw Error('anonymous_terminal_archive_exposed');await denied.body?.cancel().catch(()=>{});
   const reply=await get(sample.archive_url,true),bytes=Buffer.from(await reply.arrayBuffer()),sha=sample.archive_url.split('/').at(-1);
   if(reply.status!==200||reply.headers.get('Content-Type')!=='application/zip'||reply.headers.get('X-ROVOR-Artifact-SHA256')!==sha||bytes.length!==sample.artifact_bytes||createHash('sha256').update(bytes).digest('hex')!==sha)throw Error('terminal_archive_unverified');
@@ -262,7 +263,7 @@ export async function observePrivateHud({token,send=fetch,clock=Date.now,expecte
  // operations packet, not merely listed as a terminal run. No private content
  // is printed, and the reader never requests owner-only attached documents.
  const starter=savedTerminals.find(t=>t.operation==='website_starter_kit');
- if(projects.items.some(p=>p.id===clientProject)){
+ if(!runtimeOnly&&projects.items.some(p=>p.id===clientProject)){
   const d=await read(clientDetail);
   if(d?.source!=='private_d1_project_library'||d.project?.id!==clientProject||!Array.isArray(d.assignments))throw Error('private_client_project_detail_invalid');
   const file=starter&&d.terminal_files?.find(t=>t.operation==='website_starter_kit'&&t.href===starter.archive_url&&t.sha256===starter.archive_url.split('/').at(-1)&&t.bytes===starter.artifact_bytes);
@@ -277,8 +278,8 @@ export async function observePrivateHud({token,send=fetch,clock=Date.now,expecte
    if(proof.client_quote_workbook_verified===true)clientQuotePacket=proof;
   }
  }
- let linkedProjectVerified=false,documentSampleVerified=false,businessProject=null,projectPacket=null,inquiryKit=null,landingDraft=null,socialContentPage=null;
- if(projects.items.some(p=>p.id==='a8c81b20-2dd6-4cf6-a839-881339d22901')){
+ let linkedProjectVerified=runtimeOnly?null:false,documentSampleVerified=runtimeOnly?null:false,businessProject=null,projectPacket=null,inquiryKit=null,landingDraft=null,socialContentPage=null;
+ if(!runtimeOnly&&projects.items.some(p=>p.id==='a8c81b20-2dd6-4cf6-a839-881339d22901')){
   const detail=await read(projectDetail);
   if(detail?.source!=='private_d1_project_library'||!Array.isArray(detail.assignments)||detail.project?.id!=='a8c81b20-2dd6-4cf6-a839-881339d22901')throw Error('private_project_detail_invalid');
   linkedProjectVerified=detail.assignments.some(j=>j.id===detail.project.artifact?.id&&j.output_sha256===detail.project.artifact?.sha256&&j.state==='needs_review'&&DIGEST.test(j.output_sha256||''));
@@ -428,9 +429,9 @@ export async function observePrivateHud({token,send=fetch,clock=Date.now,expecte
  if(!search)throw Error('discovery_evidence_invalid');
  const saved=art.items.filter(x=>x?.state==='saved');
  if(saved.some(x=>!validArtworkProvenance({...x,mime:x.image_mime,feedback_category:x.feedback_category??undefined})||!DIGEST.test(x.image_sha256||'')||!imagePath.test(x.href||'')||!x.href.endsWith('/'+x.image_sha256)||!num(x.size)||!x.size||x.size>512000))throw Error('art_saved_evidence_invalid');
- let sampleVerified=false;
+ let sampleVerified=runtimeOnly?null:false;
  const sample=saved[0];
- if(sample){
+ if(!runtimeOnly&&sample){
   const denied=await get(sample.href,false);if(denied.status!==401)throw Error('anonymous_art_file_exposed');await denied.body?.cancel().catch(()=>{});
   const image=await get(sample.href,true),bytes=await image.arrayBuffer();
   if(!image.ok||bytes.byteLength!==sample.size||createHash('sha256').update(Buffer.from(bytes)).digest('hex')!==sample.image_sha256)throw Error('art_original_invalid');
@@ -474,7 +475,7 @@ export async function observePrivateHud({token,send=fetch,clock=Date.now,expecte
  }).sort((a,b)=>b.created_at-a.created_at).slice(0,3);
 
 
- return {source:'read_only_private_production_observation',observed_at:now,live_release_sha:release.release_sha,mac_required:false,inference_sent:false,repository_written:false,
+ return {source:'read_only_private_production_observation',...(runtimeOnly?{observation_scope:'runtime_status',artifact_samples_checked:false}:{}),observed_at:now,live_release_sha:release.release_sha,mac_required:false,inference_sent:false,repository_written:false,
   projects:{count:projects.items.length,initial_link_verified:linkedProjectVerified,delivery_packet:projectPacket,client_starter_packet:clientStarterPacket,client_quote_packet:clientQuotePacket},document_export_sample_verified:documentSampleVerified,business_project:businessProject,inquiry_kit:inquiryKit,landing_draft:landingDraft,social_content_page:socialContentPage,terminal:{count:terminal.items.length,archive_scan:terminal.archive_scan&&at(terminal.archive_scan.observed_at,now)&&['scanning','no_candidate','reservation_blocked','attempted','saved','failed_before_reservation'].includes(terminal.archive_scan.state)?{state:terminal.archive_scan.state,observed_at:terminal.archive_scan.observed_at}:null,deliverables:terminalDeliverables,archive_evidence:terminal.items.filter(t=>['brand_asset_kit','website_starter_kit','brand_motion_clip','brand_raster_kit','blender_studio_scene'].includes(t.operation)&&num(t.archive_attempts)&&t.archive_attempts<=3&&['pending','saved'].includes(t.archive_state)).map(t=>({operation:t.operation,attempts:t.archive_attempts,state:t.archive_state,stage:['app_token','github_redirect','storage_location','storage_fetch','archive_length','archive_bytes','archive_digest','private_write','saved'].includes(t.archive_stage)?t.archive_stage:null})),archived_count:savedTerminals.length,archive_sample_operation:archiveSampleVerified?savedTerminals[0]?.operation??null:null,archive_sample_verified:archiveSampleVerified,preview_sample_verified:previewSampleVerified,package_sample_verified:packageSampleVerified},
   objective_replenishment:work.objective_replenishment??null,
   gemini_extra_models:Array.isArray(route.gemini_extra_models)?route.gemini_extra_models:null,
@@ -501,5 +502,5 @@ export async function observePrivateHud({token,send=fetch,clock=Date.now,expecte
   artwork:{recent_rejection_categories:feedbackCategories,recent_image_formats:mimeCounts,artwork_count:art.artwork_count,recent_saved:saved.length,recent_reviewed:saved.filter(x=>['shortlisted','rejected'].includes(x.review_state)).length,shortlisted:art.shortlisted_count,attempt_count:art.review_attempt_count,format_failures:art.review_format_failures,recovered_count:art.review_recovered_count,latest_recovered_at:at(art.latest_review_recovered_at,now)?art.latest_review_recovered_at:null,unresolved_content_diagnosis:diagnostics.includes(art.unresolved_content_review_diagnosis)?art.unresolved_content_review_diagnosis:null,latest_review_envelope_diagnosis:ARTWORK_ENVELOPE_CODES.includes(art.latest_review_envelope_diagnosis)?art.latest_review_envelope_diagnosis:null,reservation_estimate:art.reserved_neuron_estimate_today,original_sample_verified:sampleVerified,last_tick_state:artStates.includes(art.last_tick?.state)?art.last_tick.state:null,last_tick_at:at(art.last_tick?.observed_at,now)?art.last_tick.observed_at:null}};
 }
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
- try{console.log(JSON.stringify(await observePrivateHud({token:process.env.ROVOR_HUD_READER_TOKEN,expectedRelease:process.env.ROVOR_EXPECTED_RELEASE_SHA||null})));}catch(error){console.error('private_live_readback_failed');if(error instanceof PrivateReadFailure)console.error(JSON.stringify(error.diagnostic));else if(["private_project_packet_unverified","release_expectation_invalid","reader_missing","route_invalid","private_evidence_invalid","expected_release_not_observed","private_project_evidence_invalid","private_terminal_summary_invalid","anonymous_terminal_archive_exposed","terminal_archive_unverified","anonymous_terminal_package_exposed","terminal_package_unverified","terminal_preview_reference_invalid","anonymous_terminal_preview_exposed","terminal_preview_unverified","private_client_project_detail_invalid","anonymous_project_packet_exposed","private_client_project_packet_unverified","private_project_detail_invalid","social_website_preview_reference_invalid","anonymous_social_website_preview_exposed","social_website_preview_unverified","landing_receipt_invalid","landing_artifact_invalid","anonymous_landing_preview_exposed","landing_preview_unverified","project_website_preview_reference_invalid","anonymous_project_website_preview_exposed","project_website_preview_unverified","anonymous_document_exposed","document_export_unverified","release_changed_during_observation","private_hosted_usage_evidence_invalid","private_provider_catalog_evidence_invalid","private_hosted_refresh_evidence_invalid","patch_evidence_invalid","art_evidence_invalid","website_evidence_invalid","discovery_evidence_invalid","art_saved_evidence_invalid","anonymous_art_file_exposed","art_original_invalid"].includes(error?.message))console.error(JSON.stringify({code:error.message}));process.exitCode=1;}
+ try{console.log(JSON.stringify(await observePrivateHud({token:process.env.ROVOR_HUD_READER_TOKEN,expectedRelease:process.env.ROVOR_EXPECTED_RELEASE_SHA||null,runtimeOnly:process.env.ROVOR_RUNTIME_ONLY==='true'})));}catch(error){console.error('private_live_readback_failed');if(error instanceof PrivateReadFailure)console.error(JSON.stringify(error.diagnostic));else if(["private_project_packet_unverified","release_expectation_invalid","readback_scope_invalid","reader_missing","route_invalid","private_evidence_invalid","expected_release_not_observed","private_project_evidence_invalid","private_terminal_summary_invalid","anonymous_terminal_archive_exposed","terminal_archive_unverified","anonymous_terminal_package_exposed","terminal_package_unverified","terminal_preview_reference_invalid","anonymous_terminal_preview_exposed","terminal_preview_unverified","private_client_project_detail_invalid","anonymous_project_packet_exposed","private_client_project_packet_unverified","private_project_detail_invalid","social_website_preview_reference_invalid","anonymous_social_website_preview_exposed","social_website_preview_unverified","landing_receipt_invalid","landing_artifact_invalid","anonymous_landing_preview_exposed","landing_preview_unverified","project_website_preview_reference_invalid","anonymous_project_website_preview_exposed","project_website_preview_unverified","anonymous_document_exposed","document_export_unverified","release_changed_during_observation","private_hosted_usage_evidence_invalid","private_provider_catalog_evidence_invalid","private_hosted_refresh_evidence_invalid","patch_evidence_invalid","art_evidence_invalid","website_evidence_invalid","discovery_evidence_invalid","art_saved_evidence_invalid","anonymous_art_file_exposed","art_original_invalid"].includes(error?.message))console.error(JSON.stringify({code:error.message}));process.exitCode=1;}
 }

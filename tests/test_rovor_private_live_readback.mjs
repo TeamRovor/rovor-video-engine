@@ -319,3 +319,24 @@ test('protected readback projects only bounded one-shot draft recovery status',a
  assert.deepEqual(result.first_draft_continuation,{claimed_at:now-500,state:'opened',pr_number:1577});
  assert(!JSON.stringify(result).includes('never emit'));
 });
+
+test('runtime-only watchdog keeps exact status while avoiding redundant private artifact reads',async()=>{
+ const f=fixture();
+ const send=async(url,init)=>{
+  if(new URL(url).pathname===href)throw Error('optional artifact endpoint temporarily unavailable');
+  return f.send(url,init);
+ };
+ const result=await observePrivateHud({token,send,clock:()=>now,runtimeOnly:true});
+ assert.equal(result.observation_scope,'runtime_status');assert.equal(result.artifact_samples_checked,false);
+ assert.equal(result.live_release_sha,release);assert.equal(result.workforce.outputs_30d,1);
+ assert.equal(result.provider_usage.current_exact_allowance_count,1);
+ assert.equal(result.native_public_release_prs[0].pr_number,815);
+ assert.equal(result.artwork.original_sample_verified,null);
+ assert.equal(result.document_export_sample_verified,null);assert.equal(result.terminal.archive_sample_verified,null);
+ assert.equal(result.projects.initial_link_verified,null);assert.equal(f.calls.length,24);
+ assert.equal(f.calls.includes(href),false);assert.equal(f.calls.filter(x=>x==='/api/hud/release').length,4);
+ await assert.rejects(()=>observePrivateHud({token,send,clock:()=>now}),/optional artifact endpoint temporarily unavailable/,'full observation still requires exact media bytes');
+ await assert.rejects(()=>observePrivateHud({token,send,clock:()=>now,runtimeOnly:true,expectedRelease:release}),/readback_scope_invalid/);
+ const denied=fixture({expose:'/api/hud/workforce/status'});
+ await assert.rejects(()=>observePrivateHud({token,send:denied.send,clock:()=>now,runtimeOnly:true}),/anonymous_access_not_denied/);
+});
