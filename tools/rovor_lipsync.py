@@ -33,7 +33,6 @@ def main():
         with wave.open(str(wav),'rb') as f: duration=f.getnframes()/f.getframerate()
         if not 0.1<=duration<=a.max_seconds: p.error('speech duration exceeds requested bound or is empty')
         run([str(rhubarb),'--threads','1','-q','-f','json','-o',str(cues),*dialogue,str(wav)])
-        run([str(rhubarb),'--threads','1','-q','-f','dat','--datFrameRate',str(a.fps),'-o',str(dat),*dialogue,str(wav)])
         data=json.loads(cues.read_text()); items=data.get('mouthCues',[])
         if not items or not isinstance(items,list) or len(items)>math.ceil(duration*100)+1: raise ValueError('missing or excessive mouth cues')
         end=0
@@ -41,9 +40,15 @@ def main():
             if c['value'] not in 'ABCDEFGHX' or len(c['value'])!=1 or not (0<=c['start']<c['end']<=duration+.02) or abs(c['start']-end)>.011: raise ValueError('invalid mouth-cue timing')
             end=c['end']
         if abs(end-duration)>.02: raise ValueError('incomplete mouth-cue coverage')
-        lines=dat.read_text().splitlines()
-        if not lines or lines[0]!='MohoSwitch1': raise ValueError('invalid Moho switch header')
-        frames=[(int(k),s) for k,s in (x.split() for x in lines[1:] if x.strip())]
+        f_map={}
+        for c in items:
+            f=1+(round(c['start']*100)*a.fps)//100
+            if f not in f_map: f_map[f]=c['value']
+        last_f=max(f_map.keys()) if f_map else 0
+        end_f=1+(round(end*100)*a.fps)//100
+        f_map[max(last_f+1,end_f)]='X'
+        frames=sorted(f_map.items())
+        dat.write_text('MohoSwitch1\n' + '\n'.join(f'{k} {v}' for k,v in frames))
         if not frames or frames[0][0]!=1 or any(s not in 'ABCDEFGHX' or len(s)!=1 or not 1<=k<=math.ceil(duration*a.fps)+1 for k,s in frames) or any(b[0]<=a[0] for a,b in zip(frames,frames[1:])): raise ValueError('invalid Moho switch frames')
         data['metadata']['soundFile']='speech.wav';data['metadata']['duration']=duration;cues.write_text(json.dumps(data,indent=2)+'\n')
         receipt={'generator':'Rhubarb Lip Sync 1.13.0 / FFmpeg offline','source_sha256':digest(source),'duration_seconds':duration,'fps':a.fps,'mouth_cues':len(items),'switch_frames':len(frames),'files':{f.name:digest(f) for f in (wav,cues,dat)},'network_used':False}
