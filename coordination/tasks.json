@@ -2,6 +2,38 @@
   "version": 1,
   "tasks": [
     {
+      "id": "grounded-provider-controls-20270101",
+      "title": "Route named provider reads and explicit allowance refreshes through the authenticated HUD",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / ChatGPT provider efficiency and continuous runtime 20270101",
+      "branch": "fix/grounded-provider-controls-20270101",
+      "scopes": [
+        "dashboard/command-center/native-v8-9/chat-read-intents.mjs",
+        "tests/test_rovor_supplemental_provider_reads.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2027-01-01T08:20:32Z",
+      "next_update": "After protected CI and production readback",
+      "next_action": "Implemented and locally verified exact named-provider read/refresh routes. Initial 11 hosted checks passed; preserving concurrent coordination claims. Re-run exact protected CI for synchronized branch.",
+      "acceptance": "Gemini usage and exact named-provider model queries use existing private read paths. Explicit supplemental refreshes use existing refresh control only, never a new network/model call. Generic capability questions, negative and hypothetical commands remain unchanged.",
+      "evidence": [
+        {
+          "platform": "Linux Node 24",
+          "check": "node --test tests/test_rovor_supplemental_provider_reads.mjs",
+          "result": "3 passed, 18 named forms; no provider calls",
+          "reference": "tests/test_rovor_supplemental_provider_reads.mjs"
+        },
+        {
+          "platform": "GitHub Actions",
+          "commit": "652f0c2a2dabd277a6cf99b326b4e7419cdb0deb",
+          "check": "PR #1561 protected and coordination workflows",
+          "result": "11 successes",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1561"
+        }
+      ]
+    },
+    {
       "id": "windows-runtime",
       "title": "Validate the existing Windows setup and render workflow",
       "priority": 1,
