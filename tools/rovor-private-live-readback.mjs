@@ -57,7 +57,7 @@ function laneObservation(value,states,now){
 function recentWriterEvidence(items,now){
  if(!Array.isArray(items)||items.length>30)return null;
  const states=new Set(['queued','running','uncertain','opened','failed']);
- const errors=new Set(['patch_stopped_or_expired','patch_base_stale','patch_blob_mismatch','patch_anchor_not_unique','patch_file_invalid','reviewed_patch_required','patch_source_scope_mismatch','patch_duplicate_or_superseded','patch_proposal_invalid','patch_execution_unconfirmed','github_operation_denied','github_write_receipt_unconfirmed',null]);
+ const errors=new Set(['patch_stopped_or_expired','patch_base_stale','patch_blob_mismatch','patch_anchor_not_unique','patch_file_invalid','reviewed_patch_required','patch_source_scope_mismatch','patch_duplicate_or_superseded','patch_proposal_invalid','patch_execution_unconfirmed','github_operation_denied','github_write_receipt_unconfirmed','source_scope_invalidated',null]);
  const visible=items.filter(x=>x&&states.has(x.state));
  const blocked=visible.filter(x=>['queued','running','uncertain'].includes(x.state));
  const known=visible.filter(x=>isStandingProductPath(x.path)&&at(x.authorized_at,now)&&Number.isSafeInteger(x.expires_at)&&x.expires_at>=x.authorized_at);
