@@ -305,11 +305,12 @@ class TestReleaseRetention(unittest.TestCase):
                     if args[:3]==['docker','inspect','--format'] and args[-1]==release.WORKER:
                         return str(releases/mounted/'integrations/hud-cloud')
                     if args[:3]==['docker','inspect','--format']:
-                        return ''
+                        if args[-1]==release.OWNER:return str(root/'bootstrap'/'omniroute-door.mjs')
+                        return str(releases/live/'integrations/hud-cloud')
                     if args[:4]==['docker','ps','-a','--filter']:
                         return '\n'.join(f'2026-12-31 0{n}:00:00 +0000 UTC\trovor-hud-rollback-{n}' for n in range(10,16))
                     if args[:3]==['docker','rm','-f']:
-                        removed.append(args[3]); return ''
+                        removed.append(args[3]); return True
                     raise AssertionError(args)
                 release.command=command
                 release.retain()
@@ -322,6 +323,69 @@ class TestReleaseRetention(unittest.TestCase):
                 self.assertEqual(removed, ['rovor-hud-rollback-12','rovor-hud-rollback-11','rovor-hud-rollback-10'])
         finally:
             release.ROOT, release.command=original
+
+class TestMountedSourceRecovery(unittest.TestCase):
+    def test_retention_keeps_deep_owner_file_and_retained_rollback_mounts(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp); releases=root/'hud-releases';releases.mkdir()
+            old,stale,rollback,worker,live=('a'*40,'b'*40,'c'*40,'d'*40,'e'*40)
+            for i,sha in enumerate((old,stale,rollback,worker,live)):
+                path=releases/sha;path.mkdir();os.utime(path,(i+1,i+1))
+            (root/'current-hud-release').write_text(live)
+            mounts={release.OWNER:releases/old/'integrations/hud-cloud/omniroute-door.mjs',
+                    release.WORKER:releases/worker/'integrations/hud-cloud',
+                    release.HUD:releases/live,
+                    'rovor-hud-rollback-12':releases/rollback}
+            with patch.object(release,'ROOT',root),patch.object(release,'rollback_containers',return_value=['rovor-hud-rollback-12']),patch.object(release,'inspect_mount',side_effect=lambda name,dest:str(mounts[name])):
+                release.retain()
+            for sha in (old,rollback,worker,live):self.assertTrue((releases/sha).is_dir(),sha)
+            self.assertFalse((releases/stale).exists())
+
+    def test_unconfirmed_mount_inspection_does_not_delete_release_or_backup(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);releases=root/'hud-releases';releases.mkdir()
+            dirs=[releases/(str(i)*40) for i in range(1,7)]
+            for path in dirs:path.mkdir()
+            backups=[releases/('pre-'+str(i)+'.sqlite') for i in range(5)]
+            for path in backups:path.write_bytes(b'fixture')
+            with patch.object(release,'ROOT',root),patch.object(release,'rollback_containers',return_value=[]),patch.object(release,'inspect_mount',side_effect=release.Fail('worker_mount_missing')):
+                with self.assertRaises(release.Fail):release.retain()
+            self.assertTrue(all(p.exists() for p in dirs+backups))
+
+    def test_missing_mounted_exact_ancestor_is_restored_without_restart(self):
+        from unittest.mock import patch
+        old,new='a'*40,'b'*40
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);releases=root/'hud-releases';releases.mkdir()
+            source=releases/old/'integrations/hud-cloud'
+            def command(args,timeout=90,check=True):
+                if args[:2]==['git','clone']:
+                    modules=Path(args[-1])/'integrations/hud-cloud';modules.mkdir(parents=True)
+                    (modules/'omniroute-door.mjs').write_text("import {x} from './dependency.mjs';")
+                    (modules/'dependency.mjs').write_text('export const x=1;')
+                if 'rev-parse' in args:return old
+                return ''
+            with patch.object(release,'ROOT',root),patch.object(release,'mount_source',return_value=str(source)),patch.object(release,'ancestor',return_value=True) as ancestor,patch.object(release,'command',side_effect=command) as commands:
+                digest=release.mounted_graph_digest(release.OWNER,'omniroute-door.mjs',new)
+                self.assertEqual(digest,release.graph_digest(source,'omniroute-door.mjs'))
+                ancestor.assert_called_once_with(old,new)
+                self.assertTrue((source/'dependency.mjs').is_file())
+                self.assertFalse(any(c.args[0][0]=='docker' for c in commands.call_args_list))
+                self.assertFalse((releases/old/'.vps-prepared').exists())
+
+    def test_recovery_refuses_unproved_ancestor_and_partial_existing_tree(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);releases=root/'hud-releases';releases.mkdir()
+            old,new='a'*40,'b'*40;source=releases/old/'integrations/hud-cloud'
+            with patch.object(release,'ROOT',root),patch.object(release,'ancestor',return_value=False),patch.object(release,'command') as command:
+                with self.assertRaises(release.Fail):release.recover_missing_mounted_release(str(source),'railway-worker.mjs',new)
+                command.assert_not_called()
+                source.mkdir(parents=True)
+                with self.assertRaises(release.Fail):release.recover_missing_mounted_release(str(source),'railway-worker.mjs',new)
+                command.assert_not_called()
 
 class TestReleaseReceiver(unittest.TestCase):
     def test_pending_retry_cannot_be_confused_with_old_terminal_status(self):
