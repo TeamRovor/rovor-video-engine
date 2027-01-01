@@ -136,10 +136,10 @@ export function mountLocalWavTool({doc,win,creative,group,make,button,linked,isA
    let bytes=new Uint8Array(await file.arrayBuffer());
    if(isDestroyed()||epoch!==audioEpoch||!isActive())return;
    if(mp3){
-    if(!inspectMp3Frames(bytes))throw Error('unsupported_mp3');
+    const metadata=inspectMp3Frames(bytes);if(!metadata)throw Error('unsupported_mp3');
     const AC=win.AudioContext||win.webkitAudioContext;if(!AC)throw Error('decoder_unavailable');
     audioStatus.textContent='Decoding verified bounded MP3 frames locally…';
-    context=new AC();const buffer=await context.decodeAudioData(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength));
+    context=new AC({sampleRate:metadata.rate});const buffer=await context.decodeAudioData(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength));
     if(isDestroyed()||epoch!==audioEpoch||!isActive())return;
     if(![1,2].includes(buffer.numberOfChannels)||buffer.duration>MAX_WAV_SECONDS)throw Error('decoded_audio_limit');
     bytes=decodedPcmWav(Array.from({length:buffer.numberOfChannels},(_,i)=>buffer.getChannelData(i)),buffer.sampleRate);
