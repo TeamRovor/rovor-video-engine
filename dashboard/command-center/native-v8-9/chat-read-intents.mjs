@@ -10,7 +10,7 @@ export function naturalUsageRefresh(text){
   // Explicit refresh, not ordinary "what is my quota" questions or
   // provider reconfiguration. The existing gateway refreshes its full
   // account snapshot; a named provider only narrows the answer.
-  if(!/^(?:refresh|recheck|update) (?:the |my |our )?(?:(?:all |hosted |omniroute |provider |providers' |google gemini |gemini |groq |open ?router |cloudflare(?: workers ai| ai)? |nvidia |mistral |cohere |samba ?nova |hugging ?face |bazaar ?link |kilo(?: gateway)? |requesty |cl[oō]d(?:free)? |orca ?router )?)(?:usage(?: levels| readings)?|quota(?:s)?|(?:account |provider )?allowances?|rate limits?)(?: now| please)?$/.test(q))return null;
+  if(!/^(?:refresh|recheck|update) (?:the |my |our )?(?:all )?(?:(?:hosted |omniroute )?(?:provider |providers['’] |model )?|google gemini |gemini |groq |open ?router |cloudflare(?: workers ai| ai)? |nvidia |mistral |cohere |samba ?nova |hugging ?face |bazaar ?link |kilo(?: gateway)? |requesty |cl[oō]d(?:free)? |orca ?router )(?:usage(?: levels| readings)?|quota(?:s)?|(?:account |provider )?allowances?|rate limits?)(?: now| please)?$/.test(q))return null;
   return {kind:'capacity',providers:capacityProviderIds(q)};
 }
 // Live workspace questions stay within the authenticated HUD. Never attach
@@ -19,6 +19,9 @@ export function groundedIntent(text,previous=null){
   const q=String(text||'').trim().toLowerCase().replace(/[.!?]+$/,'').replace(/\s+/g,' ')
     .replace(/^(?:please\s+|(?:can|could|would) you\s+|i (?:need|want) (?:you to\s+)?)+/,'');
   if(!q||/^(?:do not|don't|never)\b/.test(q))return null;
+  // Local edits are browser-owned artifacts, not generated cloud artwork.
+  const device=/^(?:show(?: me)?|open|view|find|download|retrieve|play|watch) (?:my |our |the )?(?:latest|last|newest|most recent) (?:(?:locally )?edited (photo|image|picture|video|clip)(?: on this device)?|(?:local|device|private) (photo|image|picture|video|clip) edit)$/.exec(q);
+  if(device)return {kind:'device-media',mediaType:['video','clip'].includes(device[1]||device[2])?'video':'image'};
   if(/^(?:open|view|find|retrieve|show(?: me)?|download) (?:my |our |the )?(?:latest|last|newest|most recent) (?:(?:saved|generated|original) (?:image|photo|picture|artwork)|artwork)$/.test(q))return {kind:'artwork',latest:true};
   if(/^(?:walter[:,]? )?(?:show(?: me)?|open|download|get|give me|view|find|retrieve) (?:the |my |our )?(?:verified |combined |saved )?(?:rovor (?:digital )?)?(?:service|services) (?:catalog|catalogue)(?: file| preview)?$/.test(q))return {kind:'files',serviceCatalog:true};
   if(/^(?:walter[:,]? )?(?:show(?: me)?|open|download|get|give me|view|find) (?:the |my |our )?(?:verified |combined )?(?:client )?media (?:handoff )?(?:workbook|excel(?: workbook)?)(?: file)?$/.test(q))return {kind:'files',mediaWorkbook:true};

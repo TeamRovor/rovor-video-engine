@@ -4574,13 +4574,26 @@ test('idle standing discovery reads each unchanged public file once per immutabl
   };
  };
  const count=calls=>calls.filter(c=>c.url.endsWith('/git/blobs/'+blob)).length;
+ const sqlCounts={batches:[],exact:0};const originalDb=s.env.DB;
+ s.env.DB=new Proxy(originalDb,{get(target,key){
+  if(key==='prepare')return sql=>{
+   if(sql.includes('SELECT DISTINCT session_sha256 FROM hud_direct_source_requests'))sqlCounts.batches.push((sql.match(/\?/g)||[]).length);
+   if(sql==='SELECT id FROM hud_direct_source_requests WHERE session_sha256=? LIMIT 1')sqlCounts.exact++;
+   return target.prepare(sql);
+  };
+  const value=Reflect.get(target,key);return typeof value==='function'?value.bind(target):value;
+ }});
  const quiet=[];
  assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,scan('const unrelatedSource = true;',quiet)),null);
  assert.equal(count(quiet),1,'repeated missing rules in the same current file do not download its full blob again');
- const next=[];
+ assert(sqlCounts.batches.length>0&&sqlCounts.batches.every(n=>n>0&&n<=48));
+ assert.equal(sqlCounts.exact,0,'no per-rule exact DB queries for an unchanged scan');
+ sqlCounts.batches=[];const next=[];
  const q=await maintainRepositoryStandingProduct(s.env,NOW+1,scan(rule.before,next));
  assert.equal(q?.status,202,'a new scan must freshly read the file and admit the actual finding');
  assert(count(next)>=2,'intake independently verifies the scoped source after the scan');
+ assert.equal(sqlCounts.exact,1,'only the live matching evidence rechecks exact session before intake');
+ assert(sqlCounts.batches.length>0&&sqlCounts.batches.every(n=>n<=48));
  assert.equal(db.prepare('SELECT snippet FROM hud_github_patch_task_sources WHERE job_id=?').get(q.body.job_id).snippet,rule.before);
  assert(![...quiet,...next].some(x=>x.method==='POST'&&!x.url.endsWith('/access_tokens')));
  db.close();
@@ -4841,5 +4854,30 @@ test('registered source diagnosis retains the last exact failed attempt after a 
  db.prepare("UPDATE hud_hosted_workforce_claims SET provider='unknown secret fixture' WHERE job_id=?").run(id);
  const sanitized=(await githubPatchStatus(s.env)).standing_finding_outcomes.find(x=>x.check===finding.check);
  assert.equal(sanitized.last_attempt.provider,null);assert(!JSON.stringify(sanitized).includes('unknown secret fixture'));
+ db.close();
+});
+
+test('a growing verified backlog retains exact rules and latest bounded private dispositions across database batches',async()=>{
+ const {reviewedProductRules,registeredFindingOutcomes,standingFindingOutcomeEvidence}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ // Test-only synthetic rules; nothing here is admitted as production work.
+ const make=i=>({check:'fixture-capacity-'+i,path:'tools/video_version_delta_qa.py',before:'fixture_value = '+i,objective:'Validate the exact fixture value.'});
+ const findings=Array.from({length:80},(_,i)=>make(i)),rules=reviewedProductRules(findings);
+ assert.equal(rules.length,80,'crossing 64 evidence entries must not disable the entire standing registry');
+ assert.equal(reviewedProductRules(Array.from({length:256},(_,i)=>make(i))).length,256);
+ assert.equal(reviewedProductRules(Array.from({length:257},(_,i)=>make(i))).length,0,'retain a hard upper bound');
+ assert.equal(reviewedProductRules([make(0),{...make(1),check:make(0).check}]).length,1,'duplicate public check labels cannot invalidate all diagnostics');
+ const s=setup(),db=s.sqlite;
+ const insert=db.prepare("INSERT INTO hud_direct_source_requests(id,session_sha256,request_text,target,series_approved_at,created_at,expires_at,state,error_code) VALUES(?,?,?,'repository_source_v1',?,?,?,?,?)");
+ for(const [i,rule] of rules.entries())insert.run(digest('private fixture request '+i),digest(rule.id),'private fixture objective '+i,NOW-1000,NOW+i,NOW+100000,'blocked','patch_source_scope_invalid');
+ insert.run(digest('private newer request'),digest(rules[79].id),'newer private fixture',NOW-1000,NOW+1000,NOW+100000,'waiting',null);
+ const batchSizes=[];const wrapped={prepare(sql){if(sql.includes('a.session_sha256 IN'))batchSizes.push((sql.match(/\?/g)||[]).length);return s.env.DB.prepare(sql);}};
+ const rows=await registeredFindingOutcomes(wrapped,findings);
+ assert.deepEqual(batchSizes,[48,32]);
+ assert.equal(rows.length,64,'protected status keeps latest bounded window, not private history');
+ assert.equal(rows[0].check,'fixture-capacity-79');assert.equal(rows[0].state,'waiting');
+ assert.equal(rows[63].check,'fixture-capacity-16');
+ assert.equal(new Set(rows.map(r=>r.check)).size,64);
+ assert(!JSON.stringify(rows).includes('private fixture'));assert(!JSON.stringify(rows).includes('newer private'));
+ assert.equal(standingFindingOutcomeEvidence(rows),null,'external protected projection still rejects unregistered fixture keys');
  db.close();
 });

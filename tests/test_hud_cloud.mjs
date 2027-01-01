@@ -1163,3 +1163,35 @@ test('slow account usage read does not hold idle slots while preserving the same
  assert.deepEqual(result.rows.map(x=>x.provider),providers,'preserve original deterministic result order');
  assert.equal(new Set(started).size,providers.length,'exact once per provider');
 });
+
+test('verified provider totals persist before a slow optional model catalog read',async()=>{
+ const env=environment(),domain='test-private.up.railway.app',origin='https://hud.private.workers.dev',credential='f'.repeat(64);
+ const pin=createHash('sha256').update(credential).digest('hex'),source=fs.readFileSync(new URL('../integrations/hud-cloud/omniroute-access.mjs',import.meta.url),'utf8').replace(/const verifier = '[a-f0-9]{64}'/,"const verifier = '"+pin+"'");
+ const {channel}=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
+ const {requestCounts,hostedUsageSnapshot}=await import('../integrations/hud-cloud/omniroute-access.mjs');
+ const held=Promise.withResolvers(),entered=Promise.withResolvers();let now=NOW,aggregateWrites=0,catalogReads=0;
+ const send=async(url,opts={})=>{
+  if(url.startsWith(origin)){const data=JSON.parse(opts.body);if(data.action==='hosted')aggregateWrites++;return channel(new Request(url,opts),env.DB,now,r=>r.json());}
+  if(url.endsWith('/api/health'))return new Response('ok');
+  if(url.endsWith('/api/auth/login'))return new Response('{}',{headers:{'Set-Cookie':'auth_token=test; Path=/'}});
+  assert.ok(!opts.method||opts.method==='GET');
+  if(url.endsWith('/api/providers'))return Response.json({connections:[{id:'private-slot',provider:'groq',isActive:true}]});
+  if(url.endsWith('/api/usage/private-slot'))return Response.json({quotas:{requests_per_day:{used:1,total:20,remaining:19}}});
+  if(url.includes('/api/models/catalog')){catalogReads++;entered.resolve();await held.promise;return Response.json({catalog:{groq:{models:[{id:'groq/example',type:'chat'}]}}});}
+  assert.ok(url.includes('/api/usage/call-logs?excludeTests=1'));return Response.json({rows:[],totals:{count:0,inputTokens:0,outputTokens:0}});
+ };
+ const gate=consoleServer({PRIVATE_HUD_ORIGIN:origin,RAILWAY_PUBLIC_DOMAIN:domain,CONSOLE_SERVICE_SECRET:credential,CONSOLE_INITIAL_PASSWORD:'b'.repeat(64)},send,()=>now);
+ assert.equal(await gate.register(),'registered_204');
+ const request=new Request(origin+'/api/hud/owner/omniroute-usage',{method:'POST',headers:{Origin:origin,Accept:'application/json'}});
+ const pending=requestCounts(request,env.DB,true,now,(url,opts)=>gate.fetch(new Request(url,{...opts,headers:{...opts.headers,'Content-Length':'64'}})));
+ await entered.promise;
+ try{
+  const live=await hostedUsageSnapshot(env.DB,now);
+  assert.equal(live.observed_at,NOW,'verified aggregate must persist before an optional catalog can stall');
+  assert.equal(live.providers[0].limits[0].left,19);assert.equal(aggregateWrites,1);
+  now+=20000;
+ }finally{held.resolve();}
+ const result=await pending;assert.equal(result.status,200);assert.equal((await result.json()).observed_at,NOW);
+ const detail=await hostedUsageSnapshot(env.DB,now);
+ assert.equal(detail.observed_at,NOW);assert.equal(detail.model_details[0].catalog.models[0].id,'groq/example');assert.equal(aggregateWrites,1);assert.equal(catalogReads,1);
+});

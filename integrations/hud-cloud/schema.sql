@@ -474,6 +474,7 @@ CREATE TABLE IF NOT EXISTS hud_direct_source_requests (
  job_id TEXT REFERENCES hud_cloud_workforce_jobs(id),error_code TEXT
 );
 CREATE INDEX IF NOT EXISTS hud_direct_source_wait ON hud_direct_source_requests(state,created_at);
+CREATE INDEX IF NOT EXISTS hud_direct_source_session_history ON hud_direct_source_requests(session_sha256,created_at DESC,id DESC);
 CREATE INDEX IF NOT EXISTS hud_direct_source_exact_objective ON hud_direct_source_requests(series_approved_at,target,request_text,created_at,id);
 -- Same exact public-safe objective in the same standing window may be
 -- independently submitted from another signed-in browser. Keep each receipt
