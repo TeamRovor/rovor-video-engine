@@ -302,6 +302,22 @@ CREATE TABLE IF NOT EXISTS hud_github_patch_events (
  reference TEXT NOT NULL,recorded_at INTEGER NOT NULL,PRIMARY KEY(job_id,step)
 );
 
+-- Terminal evidence for an orphaned, exact reviewed source branch whose
+-- authorized excerpt was independently replaced on protected live main.
+-- Keep the original uncertain write and its events auditable; no PR replay.
+CREATE TABLE IF NOT EXISTS hud_github_orphaned_writer_dispositions (
+ job_id TEXT PRIMARY KEY REFERENCES hud_github_patch_jobs(job_id),
+ output_sha256 TEXT NOT NULL CHECK(length(output_sha256)=64),
+ original_error TEXT NOT NULL CHECK(original_error='patch_execution_unconfirmed'),
+ original_finished_at INTEGER NOT NULL,
+ branch_commit TEXT NOT NULL CHECK(length(branch_commit)=40),
+ branch_tree TEXT NOT NULL CHECK(length(branch_tree)=40),
+ live_commit TEXT NOT NULL CHECK(length(live_commit)=40),
+ live_blob TEXT NOT NULL CHECK(length(live_blob)=40),
+ protected_run_id INTEGER NOT NULL,
+ observed_at INTEGER NOT NULL
+);
+
 -- A trusted deterministic native-CSS release is separate from the model's
 -- draft writer. The claim is durable before any GitHub state change; a
 -- lost response never permits a second merge attempt.

@@ -4419,3 +4419,70 @@ for(const checks of [['bare-provider-official-names-v1','audio-mp3-source-sample
  assert.equal(new Set(jobs).size,2);assert.equal(db.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE state='queued' AND id IN (?,?)").get(...jobs).n,2);
  assert(!calls.some(x=>x.method==='POST'&&!x.url.endsWith('/access_tokens')));db.close();
 });
+
+test('orphaned writer reconciles only exact reviewed branch known superseded on protected live main, with immutable original evidence',async()=>{
+ const {maintainRepositoryStandingProduct,settleSupersededOrphanedWriter}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const {VERIFIED_SOURCE_FINDINGS}=await import('../integrations/hud-cloud/verified-source-findings.mjs');
+ const finding=VERIFIED_SOURCE_FINDINGS.find(r=>r.check==='latest-saved-audio-retrieval-v1');
+ const srcPath=finding.path,src=finding.before+'\n',after='  const employeeAudio = true;\n',replacement='  const independentlyFixedAudio = true;\n';
+ for(const scenario of ['exact','young','missing_event','pr_exists','second_pr_exists','wrong_branch','wrong_tree','wrong_bytes','extra_file','unchanged','no_live','no_ci','main_moved','stop_during_read']){
+  const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
+  db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
+  const u=upstream(s,calls,{source:src,expectedSource:after,sourcePath:srcPath,failPr:true});
+  const send=async(url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'}):u(url,init);
+  const q=await maintainRepositoryStandingProduct(s.env,NOW,send);assert.equal(q?.status,202,scenario);
+  const id=q.body.job_id,output=JSON.stringify({version:1,base_commit:base,title:'Improve stored audio search',summary:'Make saved audio available by its requested kind.',change:{path:srcPath,blob_sha:blob,before:finding.before,after:after.trimEnd()}}),hash=digest(output);
+  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,finished_at=?,actual_model='model' WHERE id=?").run(output,hash,NOW+2,id);
+  db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'groq','groq/model','model',4,5,?,?,0)").run(id,hash,NOW+2,'repo-author');
+  const review=await prepareWalterReview(s.env,id,output,hash,NOW+3);assert.ok(review,scenario);await review.run();
+  const verdict='ACCEPT\nThe exact saved audio update matches the scoped request.',whash=digest(verdict);
+  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,error_code='walter_accepted',finished_at=?,actual_model='model' WHERE id=?").run(verdict,whash,NOW+4,'wr-'+id);
+  db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'gemini','gemini/model','model',4,5,?,?,0)").run('wr-'+id,whash,NOW+4,'repo-walter');
+  assert.equal((await queueGithubPatch(s.env,{job_id:id,output_sha256:hash},NOW+5)).status,202,scenario);
+  assert.equal((await githubPatchTick(s.env,NOW+6,send)).state,'uncertain',scenario);
+  const before=db.prepare('SELECT * FROM hud_github_patch_jobs WHERE job_id=?').get(id);
+  assert.equal(before.commit_sha,commit,scenario);assert.equal(before.pr_number,null);
+  if(scenario==='missing_event')db.prepare("DELETE FROM hud_github_patch_events WHERE job_id=? AND step='branch'").run(id);
+  if(scenario!=='no_live')s.env.ROVOR_HUD_RELEASE_SHA=ahead;
+  const originalEvents=db.prepare('SELECT * FROM hud_github_patch_events WHERE job_id=? ORDER BY step').all(id);
+  const reads=[];let prReads=0,mainReads=0;
+  const proof=async(url,init)=>{
+   if(url.endsWith('/access_tokens'))return send(url,init);
+   assert.equal(init.method,'GET');reads.push(url);
+   const route=url.split('/rovor-video-engine')[1],doc=v=>Response.json(v);
+   if(route==='')return doc({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'});
+   if(route.startsWith('/pulls?state=all&head=')){prReads++;if(scenario==='stop_during_read'&&prReads===2)await control(s.env.DB,false,null,NOW+10);
+    return doc(scenario==='pr_exists'||scenario==='second_pr_exists'&&prReads===2?[{number:99}]:[]);}
+   if(route==='/git/ref/heads/'+before.branch)return doc({ref:'refs/heads/'+before.branch,object:{sha:scenario==='wrong_branch'?base:commit}});
+   if(route==='/git/commits/'+commit)return doc({sha:commit,tree:{sha:scenario==='wrong_tree'?tree:newTree},parents:[{sha:base}]});
+   if(route==='/git/commits/'+base)return doc({sha:base,tree:{sha:tree}});
+   if(route==='/git/commits/'+ahead)return doc({sha:ahead,tree:{sha:aheadTree}});
+   if(route==='/git/trees/'+tree+'?recursive=1')return doc({sha:tree,truncated:false,tree:[{path:srcPath,mode:'100644',type:'blob',sha:blob}]});
+   const headBlob='7'.repeat(40);
+   if(route==='/git/trees/'+newTree+'?recursive=1')return doc({sha:newTree,truncated:false,tree:[{path:srcPath,mode:'100644',type:'blob',sha:headBlob}]});
+   if(route==='/git/trees/'+aheadTree+'?recursive=1')return doc({sha:aheadTree,truncated:false,tree:[{path:srcPath,mode:'100644',type:'blob',sha:changedBlob}]});
+   if(route.startsWith('/git/blobs/')){const sha=route.split('/').at(-1),data=sha===blob?src:sha===headBlob?scenario==='wrong_bytes'?'wrong':after:scenario==='unchanged'?src:replacement;return doc({sha,encoding:'base64',size:Buffer.byteLength(data),content:Buffer.from(data).toString('base64')});}
+   if(route==='/compare/'+base+'...'+commit+'?per_page=1')return doc({status:'ahead',base_commit:{sha:base},merge_base_commit:{sha:base},total_commits:1,files:[{filename:srcPath,status:'modified',sha:headBlob},...(scenario==='extra_file'?[{filename:'another.py'}]:[])]});
+   if(route==='/compare/'+base+'...'+ahead+'?per_page=1')return doc({status:'ahead',base_commit:{sha:base},merge_base_commit:{sha:base}});
+   if(route==='/git/ref/heads/main'){mainReads++;return doc({object:{sha:scenario==='main_moved'&&mainReads===2?movedAgain:ahead}});}
+   if(route==='/actions/runs?event=push&head_sha='+ahead+'&per_page=25')return doc({total_count:1,workflow_runs:[{id:1001,workflow_id:398705089,head_sha:ahead,head_branch:'main',event:'push',status:'completed',conclusion:scenario==='no_ci'?'failure':'success'}]});
+   throw Error('unexpected '+route);
+  };
+  const at=scenario==='young'?NOW+10:Math.max(Date.now(),before.finished_at)+300001;
+  const settled=await settleSupersededOrphanedWriter(s.env,at,proof);
+  assert.equal(settled,scenario==='exact',scenario);
+  assert.deepEqual(db.prepare('SELECT * FROM hud_github_patch_events WHERE job_id=? ORDER BY step').all(id),originalEvents,scenario);
+  const writer=db.prepare('SELECT * FROM hud_github_patch_jobs WHERE job_id=?').get(id);
+  const receipt=db.prepare('SELECT * FROM hud_github_orphaned_writer_dispositions WHERE job_id=?').get(id);
+  if(scenario==='exact'){
+   assert.deepEqual({...writer},{...before,state:'failed',error_code:'source_scope_invalidated'});
+   assert.equal(receipt.original_error,'patch_execution_unconfirmed');assert.equal(receipt.original_finished_at,before.finished_at);assert.equal(receipt.branch_commit,commit);assert.equal(receipt.live_commit,ahead);
+   assert.equal(db.prepare('SELECT state FROM hud_direct_source_requests WHERE job_id=?').get(id).state,'blocked');
+   assert.equal(await settleSupersededOrphanedWriter(s.env,at+1,proof),false);
+  }else{assert.deepEqual(writer,before,scenario);assert.equal(receipt,undefined,scenario);}
+  assert.equal(db.prepare('SELECT output FROM hud_cloud_workforce_jobs WHERE id=?').get(id).output,output);
+  assert.equal(db.prepare('SELECT output FROM hud_cloud_workforce_jobs WHERE id=?').get('wr-'+id).output,verdict);
+  db.close();
+ }
+});
