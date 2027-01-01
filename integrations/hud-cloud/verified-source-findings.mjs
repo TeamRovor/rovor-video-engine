@@ -181,5 +181,17 @@ export const VERIFIED_SOURCE_FINDINGS=Object.freeze([
     "path": "tools/rovor_lipsync.py",
     "before": "        data['metadata']['soundFile']='speech.wav';cues.write_text(json.dumps(data,indent=2)+'\\n')",
     "objective": "Improve Moho lip sync portability. After the existing decoded WAV duration and valid mouth-cue coverage checks, save metadata.duration=duration beside soundFile before rewriting the cue JSON. This makes the editable animation timeline use verified WAV duration, not inconsistent cue metadata. Preserve all timing, safety, hashes and output."
+  },
+  {
+    "check": "saved-artwork-download-action-v1",
+    "path": "dashboard/command-center/native-v8-9/hud-chat.js",
+    "before": "            if(link.label==='Open latest saved artwork'){const preview=el('img',{alt:'Most recent saved ROVOR artwork',loading:'lazy',src:link.href});preview.style.cssText='display:block;max-width:100%;max-height:320px;object-fit:contain;border-radius:12px;margin-top:8px';n.append(preview);}\n            openLink(link);",
+    "objective": "Improve saved artwork media retrieval. In the existing validated artwork link branch, retain inline latest preview; immediately before openLink(link) append an anchor with className:'rvc-copy', href:link.href, download:'', textContent:'Download artwork'. Only the existing exact same-origin verified artwork links; never initiate generation."
+  },
+  {
+    "check": "saved-commercial-download-read-v1",
+    "path": "dashboard/command-center/native-v8-9/chat-read-intents.mjs",
+    "before": "  if(/^(?:play|watch|show(?: me)?|open|view|find) (?:the |our |my )?(?:saved )?(?:rovor(?: digital)? )?commercial(?: video)?$/.test(q))return {kind:'files',query:'rovor digital connected presence commercial',videos:true,latest:true};",
+    "objective": "Route Download my saved ROVOR commercial to the existing private original commercial video read, not inference. Add download to the existing anchored commercial retrieval leading verbs; retain exact title, videos:true, latest:true and non-retrieval behavior."
   }
 ]);

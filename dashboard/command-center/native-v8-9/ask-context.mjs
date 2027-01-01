@@ -875,7 +875,7 @@ export function mountArtworkReceipt(n,meta,artworkRequestReceipt,visible,el){
                 preview.style.cssText='display:block;max-width:100%;max-height:320px;object-fit:contain;border-radius:12px;margin-top:8px';
                 const link=el('a',{className:'rvc-copy',href:receipt.href,textContent:'Open original artwork',target:'_blank',rel:'noopener noreferrer'});
                 const previewLink=el('a',{href:receipt.href,target:'_blank',rel:'noopener noreferrer'});previewLink.setAttribute('aria-label','Open full-size artwork');previewLink.append(preview);
-                n.append(previewLink,link,el('a',{className:'rvc-copy',href:'/#workspace=creative',textContent:'See independent review in Creative Studio'}));return;
+                n.append(previewLink,link,el('a',{className:'rvc-copy',href:receipt.href,download:'',textContent:'Download artwork'}),el('a',{className:'rvc-copy',href:'/#workspace=creative',textContent:'See independent review in Creative Studio'}));return;
               }
               if(['cancelled','expired','failed','uncertain'].includes(receipt.state)){
                 statusLine.textContent=receipt.state==='cancelled'?'STOP cancelled the queued artwork request.':receipt.state==='expired'?'Artwork request expired before confirmed generation.':'No confirmed image. No automatic generation retry.';return;

@@ -19,6 +19,7 @@ export function groundedIntent(text,previous=null){
   const q=String(text||'').trim().toLowerCase().replace(/[.!?]+$/,'').replace(/\s+/g,' ')
     .replace(/^(?:please\s+|(?:can|could|would) you\s+|i (?:need|want) (?:you to\s+)?)+/,'');
   if(!q||/^(?:do not|don't|never)\b/.test(q))return null;
+  if(/^(?:open|view|find|retrieve|show(?: me)?) (?:my |our |the )?(?:latest|last|newest|most recent) (?:(?:saved|generated|original) (?:image|photo|picture|artwork)|artwork)$/.test(q))return {kind:'artwork',latest:true};
   if(/^(?:walter[:,]? )?(?:show(?: me)?|open|download|get|give me|view|find|retrieve) (?:the |my |our )?(?:verified |combined |saved )?(?:rovor (?:digital )?)?(?:service|services) (?:catalog|catalogue)(?: file| preview)?$/.test(q))return {kind:'files',serviceCatalog:true};
   if(/^(?:walter[:,]? )?(?:show(?: me)?|open|download|get|give me|view|find) (?:the |my |our )?(?:verified |combined )?(?:client )?media (?:handoff )?(?:workbook|excel(?: workbook)?)(?: file)?$/.test(q))return {kind:'files',mediaWorkbook:true};
   if(/\b(?:walter|rovor|hud|workforce|cloud worker)\b/.test(q)&&(/\b(?:uptime|continuity|around the clock|24\s*[\/ -]?\s*7|all day and night)\b/.test(q)||/\bhow long\b.*\b(?:running|online|working)\b/.test(q))&&/^(?:(?:walter[:,]? )?(?:is|are|has|have|how|what|show|check|tell|verify)\b)/.test(q))return {kind:'continuity'};

@@ -28,7 +28,7 @@ test('explicit saved-video read is independently reproduced and bounded correcti
  assert.deepEqual(corrected.groundedIntent('Play my latest saved video'),{kind:'files',query:'motion clip',videos:true,latest:true});
 });
 
-async function voiceRace(mount){
+async function voiceRace(mount,{reopen=false}={}){
  const nodes=[];
  class El{
   constructor(tag,text=''){this.tag=tag;this.textContent=text;this.children=[];this.style={};this.attrs={};this.events={};this.value='';this.disabled=false;this.paused=true;nodes.push(this);}
@@ -41,22 +41,22 @@ async function voiceRace(mount){
  const make=(_d,tag,_cls,text)=>new El(tag,text);
  const button=(_d,label,fn)=>{const e=new El('button',label);e.events.click=fn;return e;};
  let releasePost;const pending=new Promise(resolve=>releasePost=resolve);
- let posts=0,gets=0;
+ let posts=0,gets=0,saved=null,clientId=null,lastRead=null;
  const result=job=>({ok:true,json:async()=>({ready:true,job})});
  const win={crypto:globalThis.crypto,setTimeout,clearTimeout,fetch:async(_path,init)=>{
-  if(init.method==='POST'){posts++;return pending;}
-  gets++;return result(null);
+  if(init.method==='POST'){posts++;clientId=JSON.parse(init.body).client_id;return pending;}
+  gets++;lastRead=_path;return result(saved);
  }};
- mount({doc:{},win,creative:new El('div'),group:()=>new El('section'),make,button,linked:()=>new El('a'),isActive:()=>true,isDestroyed:()=>false});
+ const studio=mount({doc:{},win,creative:new El('div'),group:()=>new El('section'),make,button,linked:()=>new El('a'),isActive:()=>true,isDestroyed:()=>false});
  const buttonNamed=label=>nodes.find(n=>n.textContent===label);
  const gen=buttonNamed('Generate narration'),refresh=buttonNamed('Refresh saved voice'),script=nodes.find(n=>n.tag==='textarea');
  const tick=()=>new Promise(resolve=>setImmediate(resolve));
  script.value='Original sample line';script.events.input();refresh.click();await tick();
  gen.click();await tick();assert.equal(posts,1);assert.equal(gen.disabled,true);
- refresh.click();await tick();const disabledDuringRefresh=gen.disabled;
+ if(reopen){studio.clear();const details=nodes.find(n=>n.tag==='details');details.open=true;details.events.toggle();}else refresh.click();await tick();const disabledDuringRefresh=gen.disabled;
  gen.click();await tick();const observed={posts,gets,disabledDuringRefresh};
- releasePost(result({id:'a'.repeat(32),sha256:'b'.repeat(64),state:'complete',voice:'Jasper'}));await tick();
- return {...observed,completed:nodes.some(n=>n.textContent.startsWith('Narration saved'))};
+ saved={id:'a'.repeat(32),sha256:'b'.repeat(64),state:'complete',voice:'Jasper'};releasePost(result(saved));await tick();await tick();
+ return {...observed,completed:nodes.some(n=>n.textContent.startsWith('Narration saved')),...(reopen?{recoveredExactClient:lastRead==='/api/hud/tools/voice/'+clientId,finalGets:gets}:{})};
 }
 
 test('voice refresh cannot release a submission fence; bounded correction preserves the actual result',async()=>{
@@ -69,7 +69,8 @@ test('voice refresh cannot release a submission fence; bounded correction preser
  const correctedRange=' let submitting=false;\n'+rule.before
   .replace('async function load(){const e=', 'async function load(){if(submitting)return;const e=')
   .replace('busy=true;update();status.textContent=', 'selected=id;submitting=true;busy=true;update();status.textContent=')
-  .replace("status.textContent='Submission not confirmed. Refresh to recover its status.';update();}}}", "status.textContent='Submission not confirmed. Refresh to recover its status.';update();}}finally{submitting=false;}}");
+  .replace("status.textContent='Submission not confirmed. Refresh to recover its status.';update();}}}", "status.textContent='Submission not confirmed. Refresh to recover its status.';update();}}finally{submitting=false;if(e!==epoch&&isActive()&&!isDestroyed())void load();}}");
  const corrected=await loadModule(matching?source.replace(rule.before,correctedRange):source);
  assert.deepEqual(await voiceRace(corrected.mountVoiceStudio),{posts:1,gets:1,disabledDuringRefresh:true,completed:true});
+ assert.deepEqual(await voiceRace(corrected.mountVoiceStudio,{reopen:true}),{posts:1,gets:1,disabledDuringRefresh:true,completed:true,recoveredExactClient:true,finalGets:2});
 });
