@@ -92,9 +92,12 @@ test('stale VPS allowance and current inventory evidence remain separate from li
  assert.deepEqual((await observePrivateHud({token,send:failed.send,clock:()=>now})).provider_usage.refresh,{state:'refresh_unconfirmed_backoff',last_attempt_at:now-600000,next_eligible_at:now+600000});
  failed.usage.refresh_diagnostic={attempted_at:now-600000,state:'unconfirmed',stage:'native_login',http_status:503};
  assert.deepEqual((await observePrivateHud({token,send:failed.send,clock:()=>now})).provider_usage.refresh_diagnostic,failed.usage.refresh_diagnostic);
+ failed.usage.aggregate_ingress={observed_at:now-1000,state:'stored'};
+ assert.deepEqual((await observePrivateHud({token,send:failed.send,clock:()=>now})).provider_usage.aggregate_ingress,failed.usage.aggregate_ingress);
+ failed.usage.aggregate_ingress={...failed.usage.aggregate_ingress,private_response:'never export'};
  failed.usage.refresh_diagnostic={...failed.usage.refresh_diagnostic,private_response:'never export'};
  const privateFailure=await observePrivateHud({token,send:failed.send,clock:()=>now});
- assert.equal(privateFailure.provider_usage.refresh_diagnostic,undefined);assert(!JSON.stringify(privateFailure).includes('never export'));
+ assert.equal(privateFailure.provider_usage.aggregate_ingress,undefined); assert.equal(privateFailure.provider_usage.refresh_diagnostic,undefined);assert(!JSON.stringify(privateFailure).includes('never export'));
  const malformed=fixture();malformed.usage.connection_inventory[0].enabled_count=2;
  await assert.rejects(()=>observePrivateHud({token,send:malformed.send,clock:()=>now}),/private_hosted_usage_evidence_invalid/);
 });

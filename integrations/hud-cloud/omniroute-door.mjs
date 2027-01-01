@@ -216,9 +216,17 @@ export function consoleServer(env,send=fetch,clock=Date.now){
  const configured=/^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev$/.test(hud)&&
   (portable?domain==='omni.rovordigital.com'&&!env.RAILWAY_PUBLIC_DOMAIN:validDomain.test(domain))&&token.test(env.CONSOLE_SERVICE_SECRET);
  async function contact(body){
+  // The VPS receiver uses a short HTTP/1.1 idle timeout. Native account
+  // reads can take longer between ticket redemption and aggregate delivery.
+  // Use a fresh private socket for each small authenticated control POST:
+  // Bun's keepalive:false (not just Connection: close) prevents reuse.
+  // One aggregate callback has slightly more time; never resend it.
+  const privateTransport=hudTransport!==hud;
   const r=await send(hudTransport+'/api/hud/omniroute/console-channel',{method:'POST',redirect:'error',
-   headers:{'Content-Type':'application/json',Authorization:'Bearer '+env.CONSOLE_SERVICE_SECRET},
-   body:JSON.stringify({...body,origin}),signal:AbortSignal.timeout(12000)});
+   ...(privateTransport?{keepalive:false}:{}),
+   headers:{'Content-Type':'application/json',Authorization:'Bearer '+env.CONSOLE_SERVICE_SECRET,...(privateTransport?{Connection:'close'}:{})},
+   body:JSON.stringify({...body,origin}),signal:AbortSignal.timeout(privateTransport&&body.action==='hosted'?20000:12000)});
+  await r.body?.cancel().catch(()=>{});
   return r.status;
  }
 

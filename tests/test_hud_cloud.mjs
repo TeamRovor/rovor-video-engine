@@ -1287,3 +1287,41 @@ test('scheduled aggregate publication retains its exact rejection or timeout wit
  }
  assert.equal(requests,3);assert.equal(writes,3,'exactly one write attempt per ticket; no automatic retry');
 });
+
+test('VPS account aggregate uses a fresh private socket and records ingress without replay',async()=>{
+ const env=environment(),domain='omni.rovordigital.com',origin='https://hud.private.workers.dev',local='http://rovor-hud-runtime:18332',credential='f'.repeat(64);
+ const pin=createHash('sha256').update(credential).digest('hex'),source=fs.readFileSync(new URL('../integrations/hud-cloud/omniroute-access.mjs',import.meta.url),'utf8').replace(/const verifier = '[a-f0-9]{64}'/,"const verifier = '"+pin+"'");
+ const {channel,scheduledHostedUsage,hostedUsageSnapshot}=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
+ let now=NOW,aggregateRequests=0,tickets=0;
+ const send=async(url,opts={})=>{
+  if(url.startsWith(local)){
+   const body=JSON.parse(opts.body);
+   if(body.action==='hosted'){
+    aggregateRequests++;
+    // Reproduce a stale idle socket on the private control path, not on native inference.
+    if(opts.keepalive!==false||opts.headers.Connection!=='close')throw new DOMException('fixture stale socket','TimeoutError');
+   }
+   if(body.action==='read-ticket')tickets++;
+   return channel(new Request(origin+'/api/hud/omniroute/console-channel',opts),env.DB,now,r=>r.json());
+  }
+  if(url.endsWith('/api/health'))return new Response('ok');
+  if(url.endsWith('/api/auth/login'))return new Response('{}',{headers:{'Set-Cookie':'auth_token=fixture; Path=/'}});
+  if(url.endsWith('/api/providers'))return Response.json({connections:[{id:'fixture-id',provider:'groq',isActive:true}]});
+  if(url.endsWith('/api/usage/fixture-id'))return Response.json({quotas:{}});
+  if(url.includes('/api/models/catalog'))return Response.json({catalog:{}});
+  return Response.json({rows:[],totals:{count:0,inputTokens:0,outputTokens:0}});
+ };
+ const gate=consoleServer({PRIVATE_HUD_ORIGIN:origin,ROVOR_CONSOLE_DOMAIN:domain,ROVOR_VPS_HUD_LOCAL:'1',CONSOLE_SERVICE_SECRET:credential,CONSOLE_INITIAL_PASSWORD:'b'.repeat(64)},send,()=>now);
+ assert.equal(await gate.register(),'registered_204');
+ await env.DB.prepare('UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1').run();
+ const call=(url,opts)=>gate.fetch(new Request(url,{...opts,headers:{...opts.headers,'Content-Length':'64'}}));
+ assert.equal((await scheduledHostedUsage(env.DB,now,call)).state,'refreshed');
+ const first=await hostedUsageSnapshot(env.DB,now,false);
+ assert.equal(first.observed_at,now);assert.deepEqual(first.aggregate_ingress,{observed_at:now,state:'stored'});
+ assert.equal(aggregateRequests,1);assert.equal(tickets,1);
+ now+=1000;
+ const post=(data,authorization=credential)=>channel(new Request(origin+'/api/hud/omniroute/console-channel',{method:'POST',headers:{Authorization:'Bearer '+authorization},body:JSON.stringify({origin:'https://'+domain,action:'hosted',data})}),env.DB,now,r=>r.json());
+ assert.equal((await post({},'a'.repeat(64))).status,401);assert.deepEqual((await hostedUsageSnapshot(env.DB,now,false)).aggregate_ingress,first.aggregate_ingress);
+ assert.equal((await post({})).status,422);assert.deepEqual((await hostedUsageSnapshot(env.DB,now,false)).aggregate_ingress,{observed_at:now,state:'rejected'});
+ assert.equal((await hostedUsageSnapshot(env.DB,now,false)).observed_at,NOW);
+});

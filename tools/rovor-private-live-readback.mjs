@@ -405,6 +405,10 @@ export async function observePrivateHud({token,send=fetch,clock=Date.now,expecte
     [600000,1200000].includes(refresh.next_eligible_at-refresh.last_attempt_at))))throw Error('private_hosted_refresh_evidence_invalid');
 
 
+ const ingress=usage.aggregate_ingress;
+ const usageIngress=ingress&&Object.keys(ingress).sort().join(',')==='observed_at,state'&&at(ingress.observed_at,now)&&
+   now-ingress.observed_at<=3600000&&['received','stored','retained','rejected','unconfirmed'].includes(ingress.state)?
+   {observed_at:ingress.observed_at,state:ingress.state}:null;
  const rawDiagnostic=usage.refresh_diagnostic;
  const usageDiagnostic=rawDiagnostic&&refresh&&Object.keys(rawDiagnostic).sort().join(',')==='attempted_at,http_status,stage,state'&&
    rawDiagnostic.attempted_at===refresh.last_attempt_at&&['confirmed','unconfirmed'].includes(rawDiagnostic.state)&&(rawDiagnostic.state==='confirmed')===(rawDiagnostic.stage==='reading_confirmed')&&
@@ -485,7 +489,7 @@ export async function observePrivateHud({token,send=fetch,clock=Date.now,expecte
    reported_providers:atlas.source?atlas.reported:null,configured_providers:atlas.connectionInventory?.configured??null,
    enabled_providers:atlas.connectionInventory?.enabled??null,unknown_enabled_providers:atlas.connectionInventory?.enabledUnknown??null,
    saved_allowance_count:atlas.source?atlas.rows.reduce((sum,p)=>sum+p.limits.length,0):null,
-   current_exact_allowance_count:atlas.source?measuredHostedLimits(atlas,now).length:null,refresh:refresh?{state:refresh.state,last_attempt_at:refresh.last_attempt_at,next_eligible_at:refresh.next_eligible_at}:null,...(usageDiagnostic?{refresh_diagnostic:usageDiagnostic}:{})},
+   current_exact_allowance_count:atlas.source?measuredHostedLimits(atlas,now).length:null,refresh:refresh?{state:refresh.state,last_attempt_at:refresh.last_attempt_at,next_eligible_at:refresh.next_eligible_at}:null,...(usageDiagnostic?{refresh_diagnostic:usageDiagnostic}:{}),...(usageIngress?{aggregate_ingress:usageIngress}:{})},
   gemini_project_limits:{state:gemini?'verified_limits':safeGeminiState==='verified_limits'?'response_unavailable':safeGeminiState,observed_at:gemini?.observedAt??null,exact_ceiling_count:gemini?.rows.length??0,...(geminiStage?{stage:geminiStage}:{}),...(geminiSample?{monitoring_state:geminiSample.monitoringState,monitoring_sample_count:geminiSample.rows.length}:{})},
   functional_writer_window:functionalState?{state:functionalState,ready:fw.ready}:null,recent_writer_evidence:recentWriterEvidence(patch.items,now),functional_repair:functionalRepair,
   native_writer_budget:n?{starts:n.starts,writes:n.writes,queued:n.queued,next_at:n.next_at}:null,native_code_agent:nativeCodeAgent,native_public_release_prs:releases,native_readability_repairs:native,public_discoveries:publicDiscoveries,
