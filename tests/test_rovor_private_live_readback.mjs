@@ -63,6 +63,9 @@ test('protected readback distinguishes fresh source discovery and release states
  assert.deepEqual(projected.standing_product_discovery,{state:'earlier_source_request',observed_at:now-5000,fresh:true});
  assert.deepEqual(projected.native_release_observation,{state:'source_repin_queued',observed_at:now-361000,fresh:false});
  assert(!JSON.stringify(projected).includes('private-pinned-job'));assert(!JSON.stringify(projected).includes('private-lane-prompt'));
+ const trusted=await observePrivateHud({token,send:withLanes({state:'trusted_source_prerequisite_required',observed_at:now-1000,private_code:'never expose'},null),clock:()=>now});
+ assert.deepEqual(trusted.standing_product_discovery,{state:'trusted_source_prerequisite_required',observed_at:now-1000,fresh:true});
+ assert(!JSON.stringify(trusted).includes('never expose'));
  const unknown=await observePrivateHud({token,send:withLanes(
   {state:'arbitrary private error',observed_at:now},{state:'source_repin_queued',observed_at:now+6000}),clock:()=>now});
  assert.equal(unknown.standing_product_discovery,null);assert.equal(unknown.native_release_observation,null);

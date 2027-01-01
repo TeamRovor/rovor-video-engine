@@ -2081,6 +2081,16 @@ function standingRuleCosmetic(rule){
  const text=(rule?.find||'')+' '+(rule?.objective||'')+' '+(rule?.path||'');
  return /\.css$/i.test(rule?.path||'')||/\b(?:font-size|line-height|letter-spacing|cosmetic|restyle|min-height:\s*32px)\b/i.test(text);
 }
+// The unattended writer may not introduce a restricted call signature.
+// Exact historical findings remain visible, but a new objective that
+// explicitly requires a missing restricted dependency is trusted work,
+// not a model assignment doomed to fail at the existing safety gate.
+export function standingProductTrustedPrerequisite(rule){
+ if(!rule?.check||typeof rule.expectedBefore!=='string'||typeof rule.objective!=='string')return false;
+ const before=rule.expectedBefore,brief=rule.objective;
+ return /\bdynamically import\b/i.test(brief)&&!/\bimport\s*\(/.test(before)||
+        /\bwith\s+[A-Za-z_]\w*\.open\s*\(/.test(brief)&&!/\bopen\s*\(/.test(before);
+}
 function rankedStandingProductRules(){
  return [...STANDING_PRODUCT_RULES].sort((a,b)=>Number(standingRuleCosmetic(a))-Number(standingRuleCosmetic(b)));
 }
@@ -2175,7 +2185,7 @@ export async function maintainRepositoryStandingProduct(env,now=Date.now(),send=
   // Only requests the current approval can actually dispatch may reserve the
   // queue. Retain older receipts, but never let inactive series block work.
   if(await db.prepare("SELECT id FROM hud_direct_source_requests WHERE state='waiting' AND series_approved_at=? AND expires_at>? LIMIT 1").bind(series.approved_at,now).first()){observe('earlier_source_request');return null;}
-  let snapshot=null,unread=false,remaining=false,busy=false,fileBlocked=0,authorBlocked=0;const details=[],detailPaths=new Set();
+  let snapshot=null,unread=false,remaining=false,busy=false,trustedRequired=false,fileBlocked=0,authorBlocked=0;const details=[],detailPaths=new Set();
   // All successful reads here belong to this scan's one immutable tree.
   // Reuse only verified bytes for matching other rules on the same file.
   // Never cache a failure or carry a negative result across scans. Intake
@@ -2229,6 +2239,7 @@ export async function maintainRepositoryStandingProduct(env,now=Date.now(),send=
    if(!source){unread=true;continue;}
    const range=standingProductRange(rule,source.content);
    if(!range)continue;
+   if(standingProductTrustedPrerequisite(rule)){trustedRequired=true;continue;}
    if(await db.prepare('SELECT id FROM hud_direct_source_requests WHERE session_sha256=? LIMIT 1').bind(session).first())continue;
    const outcome=await queueDirectHudRepair(env,{confirm:'assign_public_hud_source_v1',text:standingProductRequest(rule,range.start,range.end)},session,now,send,snapshot);
    if(outcome.status!==202&&outcome.body?.error==='source_retry_budget_exhausted')continue;
@@ -2236,7 +2247,7 @@ export async function maintainRepositoryStandingProduct(env,now=Date.now(),send=
    return outcome;
   }
   const evidence=busy?await sourceAuthorFenceCounts(db,series,now,fileBlocked,authorBlocked,details).catch(()=>null):null;
-  observe(unread?'source_read_unavailable':busy?'source_author_fenced':remaining?'no_matching_source':'all_rules_attempted',evidence);
+  observe(trustedRequired?'trusted_source_prerequisite_required':unread?'source_read_unavailable':busy?'source_author_fenced':remaining?'no_matching_source':'all_rules_attempted',evidence);
   return null;
  }catch{observe('discovery_unavailable');return null;}
 }

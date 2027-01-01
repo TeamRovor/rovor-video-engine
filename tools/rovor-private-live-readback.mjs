@@ -30,7 +30,7 @@ const standingDiscoveryStates=new Set(['disabled_or_stopped','standing_inactive'
  'github_read_token_unavailable','github_read_token_auth_denied','github_read_token_rate_limited','github_read_token_scope_invalid',
  'github_public_read_unavailable','github_main_ref_unavailable','github_main_commit_unavailable','github_main_tree_unavailable',
  'github_snapshot_unavailable','assignment_queued','request_blocked','request_waiting','request_not_admitted',
- 'source_read_unavailable','no_matching_source','all_rules_attempted','discovery_unavailable']);
+ 'source_read_unavailable','trusted_source_prerequisite_required','no_matching_source','all_rules_attempted','discovery_unavailable']);
 const orphanedWriterStates=new Set(['local_receipt','local_writer_identity','local_event_prefix','local_event_time','independent_review','registry_scope','remote_pr','remote_branch','remote_source','remote_diff','live_ancestry','protected_run','live_source','current_source','final_snapshot','atomic_disposition','settled']);
 const nativeReleaseStates=new Set(['disabled_or_stopped','standing_inactive','release_reconciliation_required','no_eligible_draft',
  'exact_review_required','exact_native_scope_required','pr_not_exact_or_mergeable','exact_ci_not_green','source_changed','source_repin_queued',
