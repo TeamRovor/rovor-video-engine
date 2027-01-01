@@ -45,6 +45,7 @@ const LESSONS={
  oversized:[ANY,1,'Replace the smallest unique fragment possible; long before and after strings exceed the review limit.'],
  python_indent:[['py'],1,'For a multiline Python replacement, start before at the beginning of the line including its indentation and keep that indentation in after.'],
  python_local_import:[['py'],1,'Do not add imports inside a Python function. They may shadow module bindings used earlier in the same function; reuse existing imported modules and helpers.'],
+ map_own_key:[['js'],1,'When looking up an arbitrary title in a plain object, use Object.hasOwn before indexing or use a switch; inherited constructor and toString are not string labels.'],
  restricted_call:[CODE,1,'Add or remove no fetch, require, import, exec, spawn, open, readFile, writeFile or subprocess call; reuse existing helpers and use .test() for regex checks.'],
  undeclared:[CODE,2,'Declare every new variable before use and reference only names visible in source_excerpt.'],
  arity:[CODE,2,'Call each existing helper with the same number, order and units of arguments that source_excerpt shows.'],
@@ -108,7 +109,17 @@ export function classifyEscalation(raw){
 const metered=(u,j)=>`JOIN hud_hosted_workforce_usage ${u} ON ${u}.job_id=${j}.id AND ${u}.output_sha256=${j}.output_sha256 AND ${u}.actual_model=${j}.actual_model AND ${u}.recorded_at=${j}.finished_at AND ${u}.cost_usd=0 AND ${u}.tokens_input>0 AND ${u}.tokens_output>0`;
 const failures=`SELECT o.job_id,o.request_id,o.reason,o.observed_at,j.output,j.output_sha256,j.prompt,j.employee,
  s.path,s.base_commit,s.blob_sha,s.snippet,s.snippet_sha256,w.output AS review,w.output_sha256 AS review_sha256
- FROM hud_direct_source_attempt_outcomes o
+ FROM (
+  SELECT job_id,request_id,reason,observed_at,output_sha256 FROM hud_direct_source_attempt_outcomes
+  WHERE reason IN ('source_proposal_invalid','source_review_preflight_failed','independent_review_escalated')
+  UNION ALL
+  SELECT p.job_id,a.id,'source_pr_protected_ci_failed',f.observed_at,p.output_sha256
+  FROM hud_github_native_ci_failures f
+  JOIN hud_github_native_releases r ON r.job_id=f.job_id AND r.state='failed' AND r.error_code='source_pr_protected_ci_failed' AND r.finished_at=f.observed_at
+  JOIN hud_github_patch_jobs p ON p.job_id=r.job_id AND p.state='opened' AND p.commit_sha=r.head_sha AND p.pr_number=r.pr_number
+  JOIN hud_direct_source_requests a ON a.job_id=p.job_id AND a.target='repository_source_v1' AND a.state='blocked' AND a.error_code='source_pr_protected_ci_failed'
+  WHERE f.failed_at<=f.observed_at AND f.workflow_run_id>0 AND f.run_attempt>0 AND f.safety_job_id>0
+ ) o
  JOIN hud_direct_source_requests a ON a.id=o.request_id AND a.target='repository_source_v1'
  JOIN hud_cloud_workforce_jobs j ON j.id=o.job_id AND j.output_sha256=o.output_sha256 AND j.state='needs_review'
  JOIN hud_github_patch_task_sources s ON s.job_id=j.id AND s.base_commit=j.source_commit
@@ -116,7 +127,7 @@ const failures=`SELECT o.job_id,o.request_id,o.reason,o.observed_at,j.output,j.o
  LEFT JOIN hud_cloud_workforce_jobs w ON o.reason='independent_review_escalated' AND w.id='wr-'||j.id AND w.revision=j.output_sha256
   AND w.employee='Walter' AND w.state='needs_review' AND w.error_code='walter_escalated'
   AND EXISTS(SELECT 1 FROM hud_hosted_workforce_usage v WHERE v.job_id=w.id AND v.output_sha256=w.output_sha256 AND v.actual_model=w.actual_model AND v.recorded_at=w.finished_at AND v.cost_usd=0 AND v.tokens_input>0 AND v.tokens_output>0)
- WHERE o.reason IN ('source_proposal_invalid','source_review_preflight_failed','independent_review_escalated')`;
+ WHERE o.reason IN ('source_proposal_invalid','source_review_preflight_failed','independent_review_escalated','source_pr_protected_ci_failed')`;
 
 async function lessonOf(row,preflight,verifiedSyntax=null){
  if(!await verified(row.output,row.output_sha256)||!await verified(row.snippet,row.snippet_sha256))return null;

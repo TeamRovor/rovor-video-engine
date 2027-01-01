@@ -2612,3 +2612,19 @@ test('explicit API usage refresh commands stay in the private read-only route',t
  for(const q of ['Refresh API usage?','What is my API usage?','Refresh API keys','Update API provider settings','Do not refresh API usage','Refresh API usage and enable paid fallback'])assert.equal(naturalUsageRefresh(q),null,q);
  assert.deepEqual(naturalUsageRefresh('Refresh Groq usage'),{kind:'capacity',providers:['groq']});
 });
+
+test('owner Get to it after private ROVOR status continues the existing workforce without generic inference',async t=>{
+ if(unresolvedProductFinding('workforce-status-get-to-it-continuation-v1'))return t.skip('exact known source defect awaiting assignment');
+ const {delegatedAutonomyIntent,workforceStatusQuestion}=await import('../dashboard/command-center/native-v8-9/ask-context.mjs');
+ const history=kind=>[{role:'user',content:'What do we got?'},{role:'assistant',content:'Verified current status',outcome:'local_read',local_kind:kind}];
+ for(const kind of ['overview','workforce']){
+  for(const q of ['Get to it','Get fucking to it','Figure it out'])assert.equal(delegatedAutonomyIntent(q,history(kind)),true,q);
+  for(const q of ['Stop work','Do not assign jobs','Write a message saying get to it'])assert.equal(delegatedAutonomyIntent(q,history(kind)),false,q);
+ }
+ for(const kind of ['files','artwork','providers','capacity'])assert.equal(delegatedAutonomyIntent('Get to it',history(kind)),false,kind);
+ assert.equal(delegatedAutonomyIntent('Get to it',[]),false);
+ const start=src.indexOf('    function resolvedIntent(text)'),end=src.indexOf('    let planFrame=',start);
+ const context={reviewHost:true,workspaceHost:true,history:history('workforce'),naturalArtworkIntent:()=>null,window:{ROVOR_OPERATOR_WORKSPACE:{}},groundedIntent,localIntent:()=>null,projectContext:{workforceStatusQuestion,delegationIntent:delegatedAutonomyIntent,memoryIntent:()=>null,followupIntent:()=>null,executionIntent:()=>null}};
+ const decide=vm.runInNewContext(src.slice(start,end)+'\nresolvedIntent',context);
+ assert.equal(decide('Get to it')[0],'work-evolve');
+});

@@ -79,4 +79,7 @@ jobs:
       - name: Read fixed authenticated production routes, without inference, writes or deployment
         env:
           ROVOR_HUD_READER_TOKEN: ${{ secrets.ROVOR_HUD_READER_TOKEN }}
+          # Routine checks and reruns need current runtime evidence, not another private artifact download.
+          # First release and manual dispatch retain the full independent artifact verification.
+          ROVOR_RUNTIME_ONLY: ${{ github.event_name == 'schedule' || github.run_attempt > 1 }}
         run: node tools/rovor-private-live-readback.mjs

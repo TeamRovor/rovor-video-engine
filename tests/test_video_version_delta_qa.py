@@ -161,6 +161,24 @@ class DeltaQaTests(unittest.TestCase):
                 with self.subTest(rows=rows,count=count),self.assertRaises((ValueError,AssertionError)):parse(rows,count)
             for fps,duration in [(True,1),(23,1),(24,0),(24,float('inf'))]:
                 with self.assertRaises((ValueError,AssertionError)):parse('MohoSwitch1\n1 A\n10 C\n25 X\n',3,fps,duration)
+    def test_blender_terminal_switch_exactly_matches_real_clip(self):
+        script=p.with_name('build_rovor_scout_lipsync.py');source=script.read_text()
+        before="if type(switch_count) is not int or not frames or len(frames)!=switch_count or frames[0][0]!=1 or frames[-1][1]!='X' or any(shape not in controls or not 1<=frame<=math.ceil(switch_duration*switch_fps)+1 for frame,shape in frames) or any(b[0]<=a[0] for a,b in zip(frames,frames[1:])):raise ValueError('invalid Moho switch frames')"
+        if before in source:self.skipTest('exact current source finding awaiting assignment')
+        start=source.index("lines=(out/'moho-switch.dat')")
+        end=source.index('for frame,shape in sorted(pairs.items()):draw(frame,shape)',start)
+        validation=compile(source[start:end],str(script),'exec')
+        with tempfile.TemporaryDirectory() as folder:
+            out=Path(folder);switch=out/'moho-switch.dat';receipt=out/'receipt.json'
+            def parse(last,fps,duration):
+                switch.write_text(f'MohoSwitch1\n1 A\n2 C\n{last} X\n')
+                receipt.write_text(json.dumps({'fps':fps,'duration_seconds':duration,'switch_frames':3}))
+                context={'out':out,'controls':{x:None for x in 'ABCDEFGHX'},'json':json,'math':__import__('math')}
+                exec(validation,context);return context['pairs']
+            for fps,duration,last in [(24,1,25),(60,.1,7),(24,1.001,26)]:
+                self.assertEqual(parse(last,fps,duration)[last],'X')
+                with self.assertRaises(ValueError):parse(last-1,fps,duration)
+                with self.assertRaises(ValueError):parse(last+1,fps,duration)
     @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'FFmpeg required')
     def test_matching_sample_counts_do_not_hide_shortened_timeline(self):
         before='    if first[\'width\']!=second[\'width\'] or first[\'height\']!=second[\'height\']:\n        raise ValueError("different video dimensions; compare matched orientations")\n    delta=compare(decode_frames(before), decode_frames(after), threshold=threshold)'

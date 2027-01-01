@@ -295,5 +295,23 @@ export const VERIFIED_SOURCE_FINDINGS=Object.freeze([
     "path": "dashboard/command-center/native-v8-9/chat-read-intents.mjs",
     "before": "  if(!/^(?:refresh|recheck|update) (?:the |my |our )?(?:all )?(?:(?:hosted |omniroute )?(?:provider |providers['\u2019] |model )?|google gemini |gemini |groq |open ?router |cloudflare(?: workers ai| ai)? |nvidia |mistral |cohere |samba ?nova |hugging ?face |bazaar ?link |kilo(?: gateway)? |requesty |cl[o\u014d]d(?:free)? |orca ?router )(?:usage(?: levels| readings)?|quota(?:s)?|(?:account |provider )?allowances?|rate limits?)(?: now| please)?$/.test(q))return null;",
     "objective": "Improve provider usage: recognize Refresh API usage, Refresh all API usage, Can you refresh my API usage?, and Refresh API provider usage via naturalUsageRefresh. Add optional api after hosted/omniroute and before provider/model qualifier. Preserve named providers, strict question/command guards and read-only behavior."
+  },
+  {
+    "check": "webvtt-invalid-cue-payload-v1",
+    "path": "dashboard/command-center/native-v8-9/studio-video.mjs",
+    "before": "  if(!lines.some(line=>line.trim()))problems.push(label+'caption text is empty.');\n  if(start<priorStart)problems.push(label+'starts out of sequence.');",
+    "objective": "Video quality: WebVTT cue payload must not contain the timing delimiter --> (W3C WebVTT cue block syntax). In inspectCaptionTiming add a problem for a WebVTT payload line containing -->, between empty-text and sequence validation. Keep private text out of report, existing SRT behavior, valid caption timing and overlap checks."
+  },
+  {
+    "check": "workforce-status-get-to-it-continuation-v1",
+    "path": "dashboard/command-center/native-v8-9/ask-context.mjs",
+    "before": " const context=last?.role==='assistant'&&(last.local_kind==='business-autonomy'||/^(?:what (?:would you like me to (?:change|do|work on)|specific (?:task|deliverable))|sure[!\u2014\u2013,: ]*what (?:specific |would you like)|could you (?:provide|specify|tell me).*?(?:jobs|tasks|employees)|which (?:job|task|employee|of (?:the |those )?listed items|of (?:these|those) items))/i.test(last.content||'')||prior?.role==='user'&&broad(normalize(prior.content)));",
+    "objective": "Improve ROVOR status follow-up: after a private local_read assistant reply with local_kind overview or workforce, Get to it or Figure it out should continue existing authorized work. Add those exact local-read kinds to the context guard. Preserve standalone ambiguity, unrelated replies and STOP exclusions."
+  },
+  {
+    "check": "blender-terminal-switch-exact-frame-v1",
+    "path": "tools/build_rovor_scout_lipsync.py",
+    "before": "if type(switch_count) is not int or not frames or len(frames)!=switch_count or frames[0][0]!=1 or frames[-1][1]!='X' or any(shape not in controls or not 1<=frame<=math.ceil(switch_duration*switch_fps)+1 for frame,shape in frames) or any(b[0]<=a[0] for a,b in zip(frames,frames[1:])):raise ValueError('invalid Moho switch frames')",
+    "objective": "Blender animation quality: require the final parsed switch row to equal (ceil(switch_duration*switch_fps)+1, 'X') before drawing. A premature but in-range terminal X currently passes and can close the mouth before the actual clip ends. Preserve all existing receipt, count, bounds, shape and order checks."
   }
 ]);
