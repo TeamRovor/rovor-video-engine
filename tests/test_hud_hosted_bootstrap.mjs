@@ -797,9 +797,12 @@ test('kernel pressure samples measure actual procfs steal and swap deltas withou
 test('OmniRoute protected management health projects its actual Node heap and event loop without private fields',async()=>{
  const {gatewayProcessFromHealth}=await import('../integrations/hud-cloud/railway-worker.mjs');
  const {validHostedRuntime}=await import('../integrations/hud-cloud/hosted-runtime-evidence.mjs');
- const health={status:'healthy',system:{version:'3.8.55',nodeVersion:'v24',pid:123,uptime:432.8,memoryUsage:{rss:500000000,heapUsed:200000000,heapTotal:350000000,external:10000000}},eventLoopStall:{count:3,maxMs:144.2},providerHealth:{secret:'private provider detail'}};
+ const health={status:'healthy',timestamp:new Date(NOW).toISOString(),system:{version:'3.8.55',nodeVersion:'v24',pid:123,uptime:432.8,memoryUsage:{rss:500000000,heapUsed:200000000,heapTotal:350000000,external:10000000}},eventLoopStall:{count:3,maxMs:144.2},providerHealth:{secret:'private provider detail'}};
  const exact={observed_at:NOW,rss_bytes:500000000,heap_used_bytes:200000000,heap_total_bytes:350000000,external_bytes:10000000,uptime_seconds:432,event_loop_stalls:3,max_stall_ms:144};
  assert.deepEqual(gatewayProcessFromHealth(health,NOW),exact);
+ assert.deepEqual(gatewayProcessFromHealth(health,NOW+300000),exact,'re-reading cached health cannot advance its measured timestamp');
+ assert.equal(gatewayProcessFromHealth({...health,timestamp:undefined},NOW),null);
+ assert.equal(gatewayProcessFromHealth({...health,timestamp:new Date(NOW+6000).toISOString()},NOW),null);
  assert.equal(gatewayProcessFromHealth({status:'healthy'},NOW),null,'anonymous health is not a process reading');
  assert.equal(gatewayProcessFromHealth({...health,system:{...health.system,memoryUsage:{...health.system.memoryUsage,heapUsed:999000000}}},NOW),null);
  assert.equal(gatewayProcessFromHealth({...health,eventLoopStall:undefined},NOW).event_loop_stalls,null);

@@ -36,7 +36,9 @@ const nativeReleaseStates=new Set(['disabled_or_stopped','standing_inactive','re
  'pr_tree_invalid','stopped_or_expired','release_already_claimed','merged_pending_protected_deploy','release_not_completed','publisher_unconfirmed']);
 function laneObservation(value,states,now){
  if(!value||!states.has(value.state)||!at(value.observed_at,now))return null;
- return {state:value.state,observed_at:value.observed_at,fresh:now-value.observed_at<=360000};
+ const evidence=value.source_author_fence,fields=['file_blocked','author_blocked','outstanding','active','current_review','prior_or_expired_review','other_review'];
+ const fence=value.state==='source_author_fenced'&&evidence&&fields.every(k=>num(evidence[k]))&&evidence.outstanding===evidence.active+evidence.current_review+evidence.prior_or_expired_review+evidence.other_review?Object.fromEntries(fields.map(k=>[k,evidence[k]])):null;
+ return {state:value.state,observed_at:value.observed_at,fresh:now-value.observed_at<=360000,...(fence?{source_author_fence:fence}:{})};
 }
 
 const nativeAreas=new Map([['Improve tool connection status legibility','app_status'],['Make fallback conversation text match focused chat size','chat_messages'],['Improve fallback chat connection status legibility','chat_status'],['Make provider allowance readings easier to read','provider_allowance'],['Make provider model metadata easier to read','provider_model_metadata'],['Improve readability of saved file metadata','file_metadata']]);

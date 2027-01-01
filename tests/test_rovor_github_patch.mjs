@@ -3808,7 +3808,7 @@ test('inactive-series waiting source receipts cannot block current discovery or 
 });
 
 test('accepted same-file source draft fences new authoring until merge while distinct work continues',async()=>{
- const {maintainRepositoryStandingProduct}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const {maintainRepositoryStandingProduct,githubPatchStatus}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  const {VERIFIED_SOURCE_FINDINGS}=await import('../integrations/hud-cloud/verified-source-findings.mjs');
  const {before:first,path}=VERIFIED_SOURCE_FINDINGS.find(r=>r.check==='clod-named-capacity-intent-v1');
  const {before:second}=VERIFIED_SOURCE_FINDINGS.find(r=>r.check==='supplemental-provider-refresh-intent-v1');
@@ -3822,6 +3822,7 @@ test('accepted same-file source draft fences new authoring until merge while dis
  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=? WHERE id=?").run(output,hash,job);
  db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,output,output_sha256,error_code) VALUES(?,?,'Walter','code_review','Review','review',?,?,?,'needs_review',?,?,'walter_accepted')").run('wr-'+job,job,base,hash,NOW,verdict,whash);
  assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,response(first+'\n'+second,path)),null,'same file must not spend another author attempt before the accepted draft merges');
+ const blocked=(await githubPatchStatus(s.env)).standing_product_discovery.source_author_fence;assert.ok(blocked.file_blocked>0);assert.equal(blocked.author_blocked,0);assert.equal(blocked.outstanding,0);
  const distinct=await maintainRepositoryStandingProduct(s.env,NOW+2,response(video.before,video.path));assert.equal(distinct?.status,202,JSON.stringify(distinct?.body));assert.equal(distinct.body.employee,'Jane');
  db.prepare("INSERT INTO hud_github_patch_jobs(job_id,output_sha256,base_commit,path,branch,authorized_at,expires_at,state,commit_sha,pr_number) VALUES(?,?,?,?,?,?,?,'opened',?,99)").run(job,hash,base,path,'fixture-draft',NOW,NOW+60000,commit);
  db.prepare("INSERT INTO hud_github_native_releases(job_id,head_sha,pr_number,started_at,state,finished_at,merge_sha) VALUES(?,?,99,?,'merged',?,?)").run(job,commit,NOW,NOW+3,commit);
