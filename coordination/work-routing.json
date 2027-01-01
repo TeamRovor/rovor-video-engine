@@ -2028,6 +2028,16 @@
         "hosted-ci"
       ],
       "objective": "reduce-repeat-work"
+    },
+    "jesse-exact-rig-artifact-recovery-20270101": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "local-exec",
+        "hosted-ci"
+      ],
+      "objective": "develop-content-engine"
     }
   }
 }

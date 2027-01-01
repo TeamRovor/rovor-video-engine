@@ -10597,6 +10597,32 @@
           "reference": "dashboard/command-center/native-v8-9/studio-audio.mjs; dashboard/command-center/native-v8-9/chat-read-intents.mjs"
         }
       ]
+    },
+    {
+      "id": "jesse-exact-rig-artifact-recovery-20270101",
+      "title": "Recover exact failed Jesse 2D rig expression matrix as a private useful artifact",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / ChatGPT workforce replenishment 20270101",
+      "branch": "fix/jesse-rig-artifact-recovery-20270101",
+      "scopes": [
+        "integrations/hud-cloud/failed-artifact-recovery.mjs",
+        "integrations/hud-cloud/jesse-expression-matrix-recovery.mjs",
+        "tests/test_rovor_jesse_expression_matrix_recovery.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2027-01-01T08:18:31.961Z",
+      "next_update": "After protected CI and authenticated recovery readback",
+      "next_action": "Add one deterministic CSV recovery recipe for the exact approved v2 Jesse task, using existing failed-artifact proof and private file infrastructure. Do not alter failed job, invent approval, rerun inference or bypass STOP.",
+      "acceptance": "Exact current failed receipt, project revision and standing authorization can save one editable eight-row expression/mouth matrix; mismatching receipts and active leases cannot admit it. Real audio/source/result fields blank; recovery is not a model or review success.",
+      "evidence": [
+        {
+          "platform": "Protected readback / Node 24",
+          "check": "2027-01-01T08:09:34Z production objective plus deterministic job-ID recomputation",
+          "result": "gc-native-python-18e99ac20c3564a4eae5be2efabc6280 failed, private CSV not verified; exact canonical task v2 ID matched.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/53111156688/job/164465193166"
+        }
+      ]
     }
   ]
 }
