@@ -50,7 +50,9 @@ export function ownerJobTitle(job){
  if(['patch','code_review'].includes(job?.kind)){
   // Assignment titles may carry a precise source instruction after a colon.
   // Display only the already-validated plain-English objective, never code.
-  const heading=t.split(':',1)[0].trim();
+  const category=t.split(':',1)[0].trim();
+  const labels={'Moho 2D animation':'Improve Moho animation timing','Blender animation quality':'Improve Blender animation quality','Video quality':'Improve video quality','Provider utilization':'Improve provider usage','Quality assurance':'Improve production quality'};
+  const heading=Object.hasOwn(labels,category)?labels[category]:category;
   return /^(?:Fix|Improve|Keep|Prevent|Restore|Make|Open|Show) [A-Za-z ,]{5,103}$/.test(heading.replace(/\b[23]D\b/g,'DD').replace(/([A-Za-z])-(?=[A-Za-z])/g,'$1 '))&&!/[A-Za-z]{24,}|\b(?:traceback|stack trace)\b/i.test(heading)?heading:'Engineering maintenance';
  }
  if(/^Walter: next operational file after /i.test(t))return 'Saved operational worksheet';
