@@ -2533,6 +2533,10 @@ async function main(){
   assert.equal(submits,beforeLocalMedia,'local photo edit must not call an inference provider');
   await cmd('Page.reload');
   await waitFor(()=>evaluate('const i=document.querySelector("#rvc-log .rvc-local-media img");return i?.complete&&i.naturalWidth===80&&i.naturalHeight===80'),'edited media restored from device storage after reload');
+  await waitFor(()=>evaluate('return !document.querySelector("#rvc form button[type=submit]").disabled'),'device media retrieval composer ready');
+  await memoryCommand('Download my latest edited photo');
+  await waitFor(()=>evaluate('const n=[...document.querySelectorAll("#rvc-log .rvc-bot")].at(-1),i=n?.querySelector(".rvc-local-media img");return i?.complete&&i.naturalWidth===80&&i.naturalHeight===80&&n.querySelector(".rvc-local-media a")?.download==="rovor-edited-photo.png"'),'latest private photo request retrieves actual saved PNG after reload');
+  assert.equal(submits,beforeLocalMedia,'saved local photo retrieval must not call an inference provider');
   // A short local fixture exercises actual frame extraction and video trim.
   // Original 2-second blue-frame and test-tone fixture, generated locally.
   const clip=fs.readFileSync(path.join(__dirname,'fixtures','ask-local-video.webm')).toString('base64');
@@ -2555,6 +2559,10 @@ async function main(){
   await memoryCommand('Trim from 0.2s to 0.8s');
   await waitFor(()=>evaluate('const n=[...document.querySelectorAll("#rvc-log .rvc-bot")].at(-1),v=n?.querySelector(".rvc-local-media video");return v?.readyState>=1&&v.controls&&n.querySelector(".rvc-local-media a")?.download.startsWith("rovor-trimmed-video")'),'actual trimmed video inline and downloadable');
   assert.equal(await evaluate('const v=[...document.querySelectorAll("#rvc-log .rvc-local-media video")].at(-1);return v.captureStream().getAudioTracks().length'),1,'trimmed video preserves the fixture audio track');
+  await waitFor(()=>evaluate('return !document.querySelector("#rvc form button[type=submit]").disabled'),'device video retrieval composer ready');
+  await memoryCommand('Play my newest device video edit');
+  await waitFor(()=>evaluate('const n=[...document.querySelectorAll("#rvc-log .rvc-bot")].at(-1),v=n?.querySelector(".rvc-local-media video");return v?.readyState>=1&&v.controls&&n.querySelector(".rvc-local-media a")?.download.startsWith("rovor-trimmed-video")'),'latest private video request retrieves actual saved playable trim');
+  assert.equal(submits,beforeLocalMedia,'saved local video retrieval must not call an inference provider');
   // Reproduce a browser without HTMLMediaElement.captureStream. Actual
   // canvas-recorded video pixels and decoded source sound must survive,
   // not merely an audio-track label or a mocked result.

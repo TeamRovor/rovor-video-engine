@@ -1841,9 +1841,12 @@ const RETIRED_PRIVATE_READ_RULES=Object.freeze(['standing-product-files-transien
 // source gate without changing its code, scope, scheduler or role selection.
 // The evidence fingerprint excludes title, objective, line number and commit,
 // so an unrelated merge or reworded instruction cannot create repeat work.
+// The public diagnostic window remains 64 rows. The durable acceptance
+// registry is separate; crossing 64 real findings must never disable work.
+const MAX_PRODUCT_FINDINGS=256,FINDING_QUERY_BATCH=48,FINDING_STATUS_WINDOW=64;
 export function reviewedProductRules(findings){
- if(!Array.isArray(findings)||findings.length>64)return [];
- const rules=[],seen=new Set();
+ if(!Array.isArray(findings)||findings.length>MAX_PRODUCT_FINDINGS)return [];
+ const rules=[],seen=new Set(),checks=new Set();
  for(const r of findings){
   if(!r||!exact(r,'before,check,objective,path')||!repositorySourcePath(r.path)||
     typeof r.check!=='string'||!/^[a-z0-9-]{1,80}$/.test(r.check)||
@@ -1852,8 +1855,8 @@ export function reviewedProductRules(findings){
   const lines=r.before.split('\n'),find=lines[0],end=lines.length>1?lines.at(-1):null;
   if(!find.trim()||end!==null&&!end.trim()||!validRange(1,lines.length))continue;
   const id='reviewed-product-finding-v1:'+JSON.stringify([r.path,r.before]);
-  if(seen.has(id))continue;seen.add(id);
-  rules.push({id,path:r.path,find,...(end===null?{}:{endFind:end}),expectedBefore:r.before,objective:r.objective});
+  if(seen.has(id)||checks.has(r.check))continue;seen.add(id);checks.add(r.check);
+  rules.push({id,check:r.check,path:r.path,find,...(end===null?{}:{endFind:end}),expectedBefore:r.before,objective:r.objective});
  }
  return rules;
 }
@@ -2019,8 +2022,11 @@ const FINDING_ATTEMPT_REASONS=new Set(['worker_attempt_failed','source_proposal_
 const FINDING_ATTEMPT_ERRORS=new Set(['invalid_receipt','chat_rate_limited','chat_upstream_failed','chat_upstream_unavailable','walter_closed_unknown_result','response_too_large','model_not_available','invalid_request','walter_escalated','walter_accepted']);
 const FINDING_ATTEMPT_PROVIDERS=new Set(['gemini','groq','openrouter','cloudflare-ai','bazaarlink','kilo','requesty','clodfree','orcafree','nvidia','mistral','cohere','sambanova','huggingface']);
 export function standingFindingOutcomeEvidence(rows){
- if(!Array.isArray(rows)||rows.length>64)return null;
- const byCheck=new Set(VERIFIED_SOURCE_FINDINGS.map(r=>r.check)),seen=new Set(),out=[];
+ return sanitizeFindingOutcomes(rows,new Set(VERIFIED_SOURCE_FINDINGS.map(r=>r.check)));
+}
+function sanitizeFindingOutcomes(rows,byCheck){
+ if(!Array.isArray(rows)||rows.length>FINDING_STATUS_WINDOW)return null;
+ const seen=new Set(),out=[];
  for(const x of rows){
   if(!byCheck.has(x?.check)||seen.has(x.check)||!FINDING_STATES.has(x.state)||
      !Number.isSafeInteger(x.failed_attempts)||x.failed_attempts<0||x.failed_attempts>2||
@@ -2037,12 +2043,16 @@ export function standingFindingOutcomeEvidence(rows){
  }
  return out;
 }
-async function registeredFindingOutcomes(db){
- const rules=VERIFIED_SOURCE_FINDINGS.flatMap(f=>reviewedProductRules([f]).map(r=>({check:f.check,id:r.id})));
- if(!rules.length||rules.length>64)return null;
+// Only the fixed registry is passed by production. The injectable registry
+// is for offline acceptance tests, never a caller-supplied HUD parameter.
+export async function registeredFindingOutcomes(db,findings=VERIFIED_SOURCE_FINDINGS){
+ const rules=reviewedProductRules(findings);
+ if(!rules.length)return null;
  const entries=await Promise.all(rules.map(async r=>[await digest(r.id),r.check])),checks=new Map(entries);
- const ids=[...checks.keys()];
- const rows=(await db.prepare(`SELECT a.session_sha256,a.state,a.error_code,a.job_id IS NOT NULL AS has_job,j.state AS job_state,r.state AS release_state,
+ const ids=[...checks.keys()],rows=[];
+ for(let i=0;i<ids.length;i+=FINDING_QUERY_BATCH){
+  const batch=ids.slice(i,i+FINDING_QUERY_BATCH);
+  const result=await db.prepare(`SELECT a.session_sha256,a.created_at,a.state,a.error_code,a.job_id IS NOT NULL AS has_job,j.state AS job_state,r.state AS release_state,
   (SELECT COUNT(*) FROM hud_direct_source_attempt_outcomes o WHERE o.request_id=a.id) failed_attempts,
   last.reason AS last_attempt_reason,failed.error_code AS last_attempt_error,COALESCE(u.provider,c.provider) AS last_attempt_provider
   FROM hud_direct_source_requests a LEFT JOIN hud_cloud_workforce_jobs j ON j.id=a.job_id
@@ -2053,13 +2063,18 @@ async function registeredFindingOutcomes(db){
    AND (last.reason NOT IN ('review_attempt_failed','independent_review_escalated') OR failed.revision=last.output_sha256)
   LEFT JOIN hud_hosted_workforce_usage u ON u.job_id=failed.id AND u.output_sha256=failed.output_sha256 AND u.cost_usd=0 AND u.recorded_at<=last.observed_at
   LEFT JOIN hud_hosted_workforce_claims c ON c.job_id=failed.id AND c.authorized_at>0 AND c.authorized_at<=last.observed_at
-  WHERE a.session_sha256 IN (${ids.map(()=>'?').join(',')}) ORDER BY a.created_at DESC LIMIT 128`).bind(...ids).all()).results||[];
+  WHERE a.session_sha256 IN (${batch.map(()=>'?').join(',')})
+   AND a.id=(SELECT newest.id FROM hud_direct_source_requests newest WHERE newest.session_sha256=a.session_sha256 ORDER BY newest.created_at DESC,newest.id DESC LIMIT 1)
+  ORDER BY a.created_at DESC,a.session_sha256 LIMIT ${FINDING_QUERY_BATCH}`).bind(...batch).all();
+  rows.push(...(result.results||[]));
+ }
+ rows.sort((a,b)=>b.created_at-a.created_at||a.session_sha256.localeCompare(b.session_sha256));
  const seen=new Set(),latest=[];
- for(const row of rows){
+ for(const row of rows.slice(0,FINDING_STATUS_WINDOW)){
   const check=checks.get(row.session_sha256);if(!check||seen.has(check))continue;
   seen.add(check);latest.push({check,state:row.state,error_code:row.error_code,failed_attempts:row.failed_attempts,has_job:row.has_job===1,job_state:row.job_state,release_state:row.release_state,last_attempt:{reason:row.last_attempt_reason,error_code:row.last_attempt_error,provider:row.last_attempt_provider}});
  }
- return standingFindingOutcomeEvidence(latest);
+ return sanitizeFindingOutcomes(latest,new Set(checks.values()));
 }
 export function isStandingProductPath(path){return STANDING_PRODUCT_RULES.some(rule=>rule.path===path);}
 function standingRuleCosmetic(rule){
@@ -2172,9 +2187,17 @@ export async function maintainRepositoryStandingProduct(env,now=Date.now(),send=
    if(source)verifiedReads.set(path,source);
    return source;
   };
-  for(const rule of rankedStandingProductRules()){
-   const session=await digest(rule.id);
-   if(await db.prepare('SELECT id FROM hud_direct_source_requests WHERE session_sha256=? LIMIT 1').bind(session).first())continue;
+  // Batch only historical session presence for this scan. This avoids
+  // one D1 lookup per completed finding as the verified backlog grows.
+  // A matched live source still rechecks the exact session before intake.
+  const rules=await Promise.all(rankedStandingProductRules().map(async rule=>({rule,session:await digest(rule.id)}))),attempted=new Set();
+  for(let i=0;i<rules.length;i+=FINDING_QUERY_BATCH){
+   const ids=rules.slice(i,i+FINDING_QUERY_BATCH).map(x=>x.session);
+   const found=await db.prepare(`SELECT DISTINCT session_sha256 FROM hud_direct_source_requests WHERE session_sha256 IN (${ids.map(()=>'?').join(',')})`).bind(...ids).all();
+   for(const row of found.results||[])attempted.add(row.session_sha256);
+  }
+  for(const {rule,session} of rules){
+   if(attempted.has(session))continue;
    remaining=true;
    const fence=await sourceAuthorFence(db,rule.path,now);
    if(fence?.file_clear!==1||fence?.author_clear!==1){
@@ -2206,6 +2229,7 @@ export async function maintainRepositoryStandingProduct(env,now=Date.now(),send=
    if(!source){unread=true;continue;}
    const range=standingProductRange(rule,source.content);
    if(!range)continue;
+   if(await db.prepare('SELECT id FROM hud_direct_source_requests WHERE session_sha256=? LIMIT 1').bind(session).first())continue;
    const outcome=await queueDirectHudRepair(env,{confirm:'assign_public_hud_source_v1',text:standingProductRequest(rule,range.start,range.end)},session,now,send,snapshot);
    if(outcome.status!==202&&outcome.body?.error==='source_retry_budget_exhausted')continue;
    observe(outcome.status===202?(outcome.body?.job_id?'assignment_queued':outcome.body?.state==='blocked'?'request_blocked':'request_waiting'):'request_not_admitted');

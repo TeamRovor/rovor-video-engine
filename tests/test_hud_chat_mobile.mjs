@@ -2487,3 +2487,36 @@ test('Ask ROVOR attachment staging never decodes malformed or oversized static p
   assert.equal(decodes,1,'valid static photo reaches existing browser normalization');assert.equal(context.localMediaFile(),valid);
  }finally{for(const [k,desc] of previous){if(desc)Object.defineProperty(globalThis,k,desc);else delete globalThis[k];}}
 });
+
+test('Ask ROVOR retrieves the newest private on-device edited photo or clip without model or network',async()=>{
+ for(const [q,mediaType] of [['Download my latest edited photo','image'],['Show my last local photo edit','image'],['Open my latest locally edited video','video'],['Play my newest device video edit','video']])assert.deepEqual(groundedIntent(q),{kind:'device-media',mediaType},q);
+ for(const q of ['Create my latest edited photo','Edit my latest local photo edit','Do not download my latest edited photo','Download my latest edited photo from the internet'])assert.equal(groundedIntent(q),null,q);
+ assert.deepEqual(groundedIntent('Download my latest generated photo'),{kind:'artwork',latest:true});
+ const now=Date.now(),id=n=>'12345678-1234-4234-8234-'+String(n).padStart(12,'0');
+ const row=(n,type,savedAt)=>({id:id(n),blob:new Blob([new Uint8Array([1,2])],{type}),name:'edit-'+n,detail:'Private local edit',width:64,height:64,savedAt});
+ const records=[row(1,'image/png',now-6000),row(2,'video/mp4',now-1000),row(3,'image/jpeg',now-3000),{...row(4,'image/png',now-100),width:0},row(5,'image/png',0)];
+ const previous=Object.getOwnPropertyDescriptor(globalThis,'indexedDB');
+ const makeDb=()=>({close(){},transaction(){return {objectStore(){return {openCursor(){
+  const req={};let i=0;
+  const step=()=>{req.result=i<records.length?{value:records[i],continue(){i++;queueMicrotask(step);}}:null;req.onsuccess?.();};
+  queueMicrotask(step);return req;
+ }}}}}});
+ Object.defineProperty(globalThis,'indexedDB',{value:{open(){const req={result:makeDb()};queueMicrotask(()=>req.onsuccess?.());return req;}},configurable:true,writable:true});
+ let fetches=0;const noFetch=()=>{fetches++;throw Error('must not access cloud or model');};
+ try{
+  const photo=await privateReadTools.readGroundedWorkspace(groundedIntent('Download my latest edited photo'),noFetch,now);
+  assert.equal(photo.local_media.id,id(3));assert.equal(photo.local_media.type,'image/jpeg');assert.equal(photo.unavailable,false);assert.match(photo.text,/on this device/);
+  const video=await privateReadTools.readGroundedWorkspace(groundedIntent('Play my newest device video edit'),noFetch,now);
+  assert.equal(video.local_media.id,id(2));assert.equal(video.local_media.type,'video/mp4');
+  records.splice(0,records.length,row(6,'image/png',0));
+  const empty=await privateReadTools.readGroundedWorkspace(groundedIntent('Show my last local photo edit'),noFetch,now);
+  assert.equal(empty.unavailable,true);assert.equal(empty.local_media,undefined);assert.equal(fetches,0);
+  const start=src.indexOf('    async function submitGroundedRead(text,intent)'),end=src.indexOf('    async function submitSourceStatus',start);
+  assert(start>=0&&end>start);let captured=null,finished=null;const pending={};
+  const sandbox={stop:{},stateLabel:{},setBusy(){},updatePlan(){},beginPrivateRead(text,kind){captured=kind;return pending;},finishPrivateRead(item,result){finished=result;assert.equal(item,pending);},readGroundedWorkspace:async()=>photo,fetch:noFetch,refreshProof:()=>{throw Error('no catalog');}};
+  const submit=vm.runInNewContext(src.slice(start,end)+'\nsubmitGroundedRead',sandbox);
+  await submit('Download my latest edited photo',groundedIntent('Download my latest edited photo'));
+  assert.equal(captured,'media-edit','use existing actual private inline player and download card');
+  assert.equal(pending.local_media.id,id(3));assert.equal(finished.unavailable,false);
+ }finally{if(previous)Object.defineProperty(globalThis,'indexedDB',previous);else delete globalThis.indexedDB;}
+});

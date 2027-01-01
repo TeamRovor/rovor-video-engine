@@ -19,6 +19,9 @@ export function groundedIntent(text,previous=null){
   const q=String(text||'').trim().toLowerCase().replace(/[.!?]+$/,'').replace(/\s+/g,' ')
     .replace(/^(?:please\s+|(?:can|could|would) you\s+|i (?:need|want) (?:you to\s+)?)+/,'');
   if(!q||/^(?:do not|don't|never)\b/.test(q))return null;
+  // Local edits are browser-owned artifacts, not generated cloud artwork.
+  const device=/^(?:show(?: me)?|open|view|find|download|retrieve|play|watch) (?:my |our |the )?(?:latest|last|newest|most recent) (?:(?:locally )?edited (photo|image|picture|video|clip)(?: on this device)?|(?:local|device|private) (photo|image|picture|video|clip) edit)$/.exec(q);
+  if(device)return {kind:'device-media',mediaType:['video','clip'].includes(device[1]||device[2])?'video':'image'};
   if(/^(?:open|view|find|retrieve|show(?: me)?|download) (?:my |our |the )?(?:latest|last|newest|most recent) (?:(?:saved|generated|original) (?:image|photo|picture|artwork)|artwork)$/.test(q))return {kind:'artwork',latest:true};
   if(/^(?:walter[:,]? )?(?:show(?: me)?|open|download|get|give me|view|find|retrieve) (?:the |my |our )?(?:verified |combined |saved )?(?:rovor (?:digital )?)?(?:service|services) (?:catalog|catalogue)(?: file| preview)?$/.test(q))return {kind:'files',serviceCatalog:true};
   if(/^(?:walter[:,]? )?(?:show(?: me)?|open|download|get|give me|view|find) (?:the |my |our )?(?:verified |combined )?(?:client )?media (?:handoff )?(?:workbook|excel(?: workbook)?)(?: file)?$/.test(q))return {kind:'files',mediaWorkbook:true};

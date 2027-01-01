@@ -2902,9 +2902,11 @@
     async function submitGroundedRead(text,intent){
       setBusy(true,true);stop.hidden=true;
       stateLabel.textContent='Reading the private workspace…';
-      const pending=beginPrivateRead(text,intent.kind,'Reading the private workspace. No result verified yet.');
+      const device=intent.kind==='device-media';
+      const pending=beginPrivateRead(text,device?'media-edit':intent.kind,device?'Checking saved edits on this device…':'Reading the private workspace. No result verified yet.');
       try{
         const result=await readGroundedWorkspace(intent,fetch,null,undefined,()=>refreshProof());
+        if(device&&result.local_media)pending.local_media=result.local_media;
         finishPrivateRead(pending,result);
         stateLabel.textContent=result.unavailable?'Private read unavailable · no inference.':'Private workspace · no inference.';
       }catch{finishPrivateRead(pending,{text:'The private workspace read could not be verified. Nothing was sent to a model.',unavailable:true});stateLabel.textContent='Private read unavailable · nothing sent to a model.';}

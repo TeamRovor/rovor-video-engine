@@ -179,6 +179,12 @@ export async function listDeviceChatMedia(){
  for(const record of ephemeralMedia.values()){const meta=chatMediaMetadata(record,true);if(meta&&!saved.has(meta.id))saved.set(meta.id,meta);}
  return [...saved.values()].sort((a,b)=>b.savedAt-a.savedAt||a.id.localeCompare(b.id));
 }
+// Return only verified local metadata for the newest saved edit of the
+// requested kind. Unknown timestamps cannot be called the latest.
+export async function latestDeviceChatMedia(kind){
+ if(!['image','video'].includes(kind))return null;
+ return (await listDeviceChatMedia()).find(m=>m.savedAt>0&&m.type.startsWith(kind+'/'))??null;
+}
 // A separate, plainly labeled local shelf inside the actual Files workspace.
 // It never treats a browser-only result as a cloud artifact or loses a useful
 // edit just because the user leaves the conversation.

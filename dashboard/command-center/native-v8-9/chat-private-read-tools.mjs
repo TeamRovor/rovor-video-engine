@@ -837,6 +837,15 @@ export function mountContinuityStatus(message,stored,visible=()=>true,fetcher=fe
 
 export async function readGroundedWorkspace(intent,fetcher=fetch,now=null,providers=defaultProviderNames,recoverCatalog=null){
     const suppliedNow=now;now=now??Date.now();
+    if(intent.kind==='device-media'){
+      // Never query cloud files or send a model request for a private device edit.
+      try{
+        const {latestDeviceChatMedia}=await import('./studio-image.mjs');
+        const media=await latestDeviceChatMedia(intent.mediaType);
+        if(media)return {text:'Here is your latest verified '+(intent.mediaType==='video'?'edited video':'edited image')+' on this device. Nothing was uploaded.',local_media:media,links:[],unavailable:false};
+      }catch{}
+      return {text:'No matching saved edit could be verified on this device. Cloud files are separate.',links:[],unavailable:true};
+    }
     const get=async(path,timeout=8000)=>{
       const r=await fetcher(path,{method:'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(timeout)});
       if(!r.ok)throw Object.assign(Error('private_read_unavailable'),{status:r.status});
