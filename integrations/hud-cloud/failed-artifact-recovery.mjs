@@ -15,6 +15,7 @@ import {fetchCanonicalQueue} from '../ghost-cloud/approved-feed.mjs';
 import {objectiveCandidates} from './objective-work.mjs';
 import {bootstrapMode} from './hosted-bootstrap.mjs';
 import {nativePythonPrompt,artifactDownloadName,PYTHON_IMAGE} from './native-python-tools.mjs';
+import {JESSE_RIG_TASK,JESSE_RIG_PROMPT,JESSE_RIG_RECOVERY} from './jesse-expression-matrix-recovery.mjs';
 // Fixed, public, already-approved creative objective. This does not retry
 // inference or turn a failed model receipt into a successful model receipt.
 const TASK='rovor-creative-campaign-brief-20261228',PROJECT='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1',VERSION='v1';
@@ -102,6 +103,7 @@ export function failedArtifactRecipe(taskId,version=VERSION){
  if(version===STUDIO_VERSION&&taskId===STUDIO_TASK)return {title:'Original studio service page · review pending',artifact_type:'html',text:STUDIO_SERVICE_PAGE_HTML,recipe_version:STUDIO_VERSION};
  if(version===COPY_PACK_VERSION&&isWalterContinuation(taskId))return {title:'Website content preparation pack',artifact_type:'html',text:WEBSITE_CONTENT_PACK_HTML,recipe_version:COPY_PACK_VERSION};
  if(version!==VERSION)return null;
+ if(taskId===JESSE_RIG_TASK)return JESSE_RIG_RECOVERY;
  if(taskId===QUOTE_TASK)return {title:'Quote request feedback component',artifact_type:'html',text:QUOTE_FEEDBACK_HTML,recipe_version:VERSION};
  if(taskId===LAUNCH_TASK)return {title:'Website launch decision emails',artifact_type:'html',text:LAUNCH_DECISION_HTML,recipe_version:VERSION};
  if(taskId===QUOTE_MESSAGE_TASK)return {title:'Quote request message kit',artifact_type:'html',text:QUOTE_MESSAGE_HTML,recipe_version:VERSION};
@@ -259,7 +261,7 @@ async function maintainStudioRecovery(env,now,send){
 export async function maintainFailedArtifactRecovery(env,now=Date.now(),send=fetch){
  const db=env.DB,commit=env.ROVOR_HUD_RELEASE_SHA;
  if(!Number.isSafeInteger(now)||now<=0||!COMMIT.test(commit||'')||!await bootstrapMode(db))return {state:'unavailable',saved:false};
- for(const [task,artifactType,employee,prompt,project,terminal,written,upstream] of [[PAGE_TASK,'html','Mike',PAGE_PROMPT,PROJECT,false],[TASK,'csv','Saul',PROMPT,PROJECT,false],[INSPECTION_TASK,'csv','Hank',INSPECTION_PROMPT,PROJECT,false],[SCOPE_TASK,'html','Gus',SCOPE_PROMPT,CLIENT_PROJECT,true],[QUOTE_TASK,'html','Gus',QUOTE_PROMPT,SYSTEM_PROJECT,false,true],[LAUNCH_TASK,'html','Gus',LAUNCH_PROMPT,SYSTEM_PROJECT,false,true],[QUOTE_MESSAGE_TASK,'html','Saul',QUOTE_MESSAGE_PROMPT,SYSTEM_PROJECT,false,true,true]]){
+ for(const [task,artifactType,employee,prompt,project,terminal,written,upstream] of [[JESSE_RIG_TASK,'csv','Jesse',JESSE_RIG_PROMPT,PROJECT,false,false,false],[JESSE_RIG_TASK,'csv','Jesse',JESSE_RIG_PROMPT,PROJECT,false,false,true],[PAGE_TASK,'html','Mike',PAGE_PROMPT,PROJECT,false],[TASK,'csv','Saul',PROMPT,PROJECT,false],[INSPECTION_TASK,'csv','Hank',INSPECTION_PROMPT,PROJECT,false],[SCOPE_TASK,'html','Gus',SCOPE_PROMPT,CLIENT_PROJECT,true],[QUOTE_TASK,'html','Gus',QUOTE_PROMPT,SYSTEM_PROJECT,false,true],[LAUNCH_TASK,'html','Gus',LAUNCH_PROMPT,SYSTEM_PROJECT,false,true],[QUOTE_MESSAGE_TASK,'html','Saul',QUOTE_MESSAGE_PROMPT,SYSTEM_PROJECT,false,true,true]]){
   const candidate=candidateFor(terminal,written,upstream);
   if(await db.prepare('SELECT 1 FROM hud_project_failed_artifact_recoveries WHERE task_id=? AND task_revision=\'v2\' AND project_id=?').bind(task,project).first())continue;
   const jobId=written?'gc-objective-'+(await hash(JSON.stringify([task,'v2']))).slice(0,40):'gc-native-python-'+(await hash(JSON.stringify([task,'v2',artifactType,project]))).slice(0,32);
