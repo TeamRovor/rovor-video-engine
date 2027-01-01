@@ -10,7 +10,9 @@ export function parsePcmWav(bytes){
   const id=str(at,4),size=v.getUint32(at+4,true),start=at+8,end=start+size,next=end+(size&1);
   if(end>bytes.byteLength||next>bytes.byteLength)return null;
   if(id==='fmt '){
-   if(fmt||size<16||v.getUint16(start,true)!==1||v.getUint16(start+14,true)!==16)return null;
+   if(fmt||size<16||v.getUint16(start+14,true)!==16)return null;
+   const tag=v.getUint16(start,true),pcmGuid=[1,0,0,0,0,0,16,0,128,0,0,170,0,56,155,113];
+   if(tag!==1&&!(tag===0xfffe&&size>=40&&v.getUint16(start+16,true)>=22&&v.getUint16(start+16,true)<=size-18&&v.getUint16(start+18,true)===16&&pcmGuid.every((x,i)=>bytes[start+24+i]===x)))return null;
    const channels=v.getUint16(start+2,true),rate=v.getUint32(start+4,true),align=v.getUint16(start+12,true);
    if(![1,2].includes(channels)||rate<8000||rate>48000||align!==channels*2||v.getUint32(start+8,true)!==rate*align)return null;
    fmt={channels,rate,align};

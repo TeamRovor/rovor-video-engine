@@ -41,6 +41,7 @@ export function groundedIntent(text,previous=null){
   // and hypothetical questions to the existing action and conversation paths.
   if(/^(?:what(?:['’]s| is) (?:next(?: for (?:us|rovor))?|blocking (?:us|the team|the workforce))|what (?:needs|requires) (?:my|our) (?:attention|review|approval)|(?:show(?: me)?|give me) (?:the |my |our |a |an )?(?:daily |executive |morning )?brief(?:ing)?|what should (?:i|we) (?:review|prioritize|focus on))(?: today| now| right now| first)?$/.test(q))return {kind:'overview',decisions:true};
   const addressed=/^(?:(?:hey|hi|hello)\s+)?(walter|mike|jane|jesse|gale|gus|saul|hank)(?:\s*[:,]\s*|\s+)(.+)$/.exec(q);
+  if(/^(?:when was the last employee source improvement deployed|how long since employees last deployed an improvement|what was the longest gap between employee deployments)$/.test(q))return {kind:'continuity'};
   if(addressed){
     const employee=addressed[1][0].toUpperCase()+addressed[1].slice(1);
     const question=addressed[2].replace(/^please\s+/,'');

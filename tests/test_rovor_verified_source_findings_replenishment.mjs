@@ -201,3 +201,32 @@ test('valid extensible PCM16 audio is a real supported-format compatibility find
  assert.equal(tested.parsePcmWav(make())?.frames,2);assert.equal(tested.parsePcmWav(make(3)),null);assert.equal(tested.parsePcmWav(make(1,12)),null);assert.equal(tested.parsePcmWav(make(1,16,23)),null);
  const trim=tested.trimPcmWav(make(),0,1/16000);assert.equal(tested.parsePcmWav(trim)?.frames,1);assert.deepEqual([...trim.slice(44)],[1,0,254,255]);
 });
+
+
+test('pending publication questions use the real overview count',async()=>{
+ const {rule,source,matching}=await readFinding('publication-pending-question-read-v1');const phrases=['How many changes are awaiting publication?','How many employee improvements are waiting to deploy?'];
+ if(matching)for(const q of phrases)assert.notEqual(groundedIntent(q)?.kind,'overview',q);
+ const bounded=rule.before.replace('status.test(q)',"/^how many (?:employee )?(?:changes|improvements) are (?:awaiting publication|waiting to deploy)$/.test(q)||status.test(q)");
+ const tested=matching?await loadModule(source.replace(rule.before,bounded)):await loadModule(source);
+ for(const q of phrases)assert.deepEqual(tested.groundedIntent(q),{kind:'overview'},q);
+ for(const q of ['Deploy all pending improvements','How many changes are awaiting publication in a journal?','Do not check changes awaiting publication'])assert.notEqual(tested.groundedIntent(q)?.kind,'overview',q);
+});
+
+test('large story crops preserve the exact preset without upscaling small photos',async()=>{
+ const {rule,source,matching}=await readFinding('photo-crop-exact-preset-dims-v1');
+ // The geometry function is pure; avoid executing the unrelated relative imports in the isolated candidate.
+ const geometry=s=>s.slice(s.indexOf('const PRESETS='),s.indexOf('// Accept only static PNG'));
+ const original=await loadModule(geometry(source));if(matching)assert.equal(original.photoGeometry(1157,2063,'story','crop').height,1919);
+ const bounded=rule.before.replace('width:Math.max','width:sw>=width&&sh>=height?width:Math.max').replace('height:Math.max','height:sw>=width&&sh>=height?height:Math.max');
+ const tested=matching?await loadModule(geometry(source.replace(rule.before,bounded))):original;
+ const g=tested.photoGeometry(1157,2063,'story','crop');assert.equal(g.width,1080);assert.equal(g.height,1920);assert.equal(g.sx,0);assert.equal(g.sw,1157);
+ const small=tested.photoGeometry(100,100,'story','crop');assert(small.width<=100&&small.height<=100);assert.deepEqual(tested.photoGeometry(1157,2063,'story','fit'),original.photoGeometry(1157,2063,'story','fit'));
+});
+
+test('exact portrait ratios produce exact full-HD still dimensions',async()=>{
+ const {rule,source,matching}=await readFinding('video-still-exact-pixel-dims-v1');const original=await loadModule(source);
+ if(matching)assert.deepEqual(original.videoFrameGeometry(1341,2384),{width:1080,height:1919});
+ const tested=matching?await loadModule(source.replace(rule.before,rule.before.replaceAll('Math.floor','Math.round'))):original;
+ for(const k of [120,149,151,176,199,235,256])assert.deepEqual(tested.videoFrameGeometry(k*9,k*16),{width:1080,height:1920});
+ assert.deepEqual(tested.videoFrameGeometry(640,360),{width:640,height:360});assert.equal(tested.videoFrameGeometry(4097,4096),null);
+});

@@ -435,4 +435,23 @@ export const VERIFIED_SOURCE_FINDINGS=Object.freeze([
     "before": "    stride = width * height * 3\n    if not raw or len(raw) % stride:",
     "objective": "Video quality: real 0.2s clips yield no 1fps frames. Only when raw is empty, decode exactly the first frame of 0:v:0 with the same scale, pixel format and no audio, subtitle or data streams, limit=stride. Preserve normal sampling and invalid frame rejection."
   }
+,
+  {
+    "check": "publication-pending-question-read-v1",
+    "path": "dashboard/command-center/native-v8-9/chat-read-intents.mjs",
+    "before": "  if(/^(?:what (?:do )?we got|where (?:are )?we at) rn$/.test(q)||status.test(q)||/^(?:where are we|where do we stand|what are we working on|what's going on|what's new|what did we get done|what did we accomplish|how's (?:the )?progress|update me|give me an update)$/.test(q))return {kind:'overview'};",
+    "objective": "Improve Ask ROVOR: How many changes are awaiting publication? and How many employee improvements are waiting to deploy? should return {kind:'overview'} using the existing count. Append anchored regex alternative before status.test(q); preserve other overview questions and commands."
+  },
+  {
+    "check": "photo-crop-exact-preset-dims-v1",
+    "path": "dashboard/command-center/native-v8-9/studio-image.mjs",
+    "before": " return {sx:(w-sw)/2,sy:(h-sh)/2,sw,sh,width:Math.max(1,Math.floor(sw*scale)),height:Math.max(1,Math.floor(sh*scale))};",
+    "objective": "Branding: sufficiently large 1157x2063 story crop exports 1080x1919 due floating-point floor. When sw>=width && sh>=height return exact preset width and height in the existing object; otherwise retain existing floor. Preserve crop coordinates, fit behavior and no upscaling."
+  },
+  {
+    "check": "video-still-exact-pixel-dims-v1",
+    "path": "dashboard/command-center/native-v8-9/studio-video.mjs",
+    "before": " return {width:Math.max(1,Math.floor(width*scale)),height:Math.max(1,Math.floor(height*scale))};",
+    "objective": "Video quality: 1341x2384 (exact 9:16) video still exports 1080x1919 due floating-point floor. In this return only change both Math.floor calls to Math.round. Preserve scale, orientation bounds and no upscaling."
+  }
 ]);

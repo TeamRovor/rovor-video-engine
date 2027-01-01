@@ -79,6 +79,10 @@ def decode_frames(path: Path, *, width=256, height=144) -> list[bytes]:
         "-map", "0:v:0", "-vf",f"fps=1,scale={width}:{height}:flags=area", "-an", "-sn", "-dn",
         "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"])
     stride = width * height * 3
+    if not raw:
+        raw = _execute(["ffmpeg", "-nostdin", "-v", "error", "-i", str(path),
+            "-map", "0:v:0", "-vf", f"scale={width}:{height}:flags=area", "-frames:v", "1",
+            "-an", "-sn", "-dn", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"], limit=stride)
     if not raw or len(raw) % stride:
         raise ValueError("invalid raw decoded frames")
     return [raw[i:i+stride] for i in range(0,len(raw),stride)]

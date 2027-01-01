@@ -4222,6 +4222,10 @@ test('source lessons name the exact mechanical cause of an invalid proposal',asy
  assert.equal(L.classifyEscalation('ESCALATE\nThe variable keep is undefined in this scope.'),'undeclared');
  assert.equal(L.classifyEscalation('ESCALATE: el() ignores the third argument.'),'arity');
  assert.equal(L.classifyEscalation('ACCEPT\nThe undefined case is handled correctly.'),null);
+ assert.equal(L.classifyEscalation('ESCALATE\nThe proposed change checks cbSize incorrectly against offset start+2 instead of the proper cbSize offset (start+16) and omits the required subtype GUID verification.'),'binary_metadata');
+ assert.equal(L.classifyEscalation('ESCALATE\nThe proposed change only adds explicit inequality to zero for stride check, failing to implement the fallback decoding logic for empty raw data.'),'incomplete');
+ assert.equal(L.classifyEscalation('ESCALATE\nThe change only adds a comment; it does not insert an actual anchored read or modify the logic to preserve private continuity as required.'),'comment_only');
+ assert.match(L.sourceLesson('binary_metadata'),/exact byte offsets/);assert.match(L.sourceLesson('comment_only'),/executable behavior/);
  assert.equal(L.sourceLesson('__proto__'),null);
  const seen=[{id:'python_indent',path:'a.py',employee:'Hank',at:1},{id:'title',path:'a.py',employee:'Hank',at:2},{id:'undeclared',path:'b.js',employee:'Mike',at:3}];
  assert.deepEqual(L.rankSourceLessons(seen,{path:'b.js',employee:'Mike'}),['title'],'language-specific and single review opinions are not reused');
