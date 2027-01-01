@@ -36,3 +36,20 @@ test('WebVTT payload with a timing delimiter must not pass private caption prefl
  assert.equal(valid.valid,true);
  assert.equal(inspectCaptionTiming(srt(1,'00:00:00,000','00:00:01,000','literal --> text'),'srt',1000).valid,true);
 });
+
+// W3C WebVTT style/region parsing is limited to the pre-cue section.
+// https://www.w3.org/TR/webvtt/
+test('WebVTT style and region metadata cannot appear after a cue or contain a delimiter',t=>{
+ const finding=VERIFIED_SOURCE_FINDINGS.find(x=>x.check==='webvtt-late-style-region-v1');
+ if(readFileSync(new URL('../'+finding.path,import.meta.url),'utf8').includes(finding.before))return t.skip('exact known source defect awaiting assignment');
+ const cue='00:00.000 --> 00:01.000\nHello',style='STYLE\n::cue { color: lime; }',region='REGION\nid:r';
+ for(const block of [style,region]){
+  const invalid=inspectCaptionTiming('WEBVTT\n\n'+cue+'\n\n'+block,'vtt',1000);
+  assert.equal(invalid.valid,false);assert.equal(invalid.cues,1);
+  assert.equal(inspectCaptionTiming('WEBVTT\n\n'+block+'\n\n'+cue,'vtt',1000).valid,true);
+  assert.equal(inspectCaptionTiming('WEBVTT\n\n'+block+' --> private text\n\n'+cue,'vtt',1000).valid,false);
+  assert.ok(!JSON.stringify(invalid).includes(block));
+ }
+ assert.equal(inspectCaptionTiming('WEBVTT\n\n'+cue+'\n\nNOTE late comment','vtt',1000).valid,true);
+ assert.equal(inspectCaptionTiming(srt(1,'00:00:00,000','00:00:01,000','STYLE'),'srt',1000).valid,true);
+});

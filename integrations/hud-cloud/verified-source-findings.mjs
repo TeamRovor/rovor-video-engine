@@ -313,5 +313,23 @@ export const VERIFIED_SOURCE_FINDINGS=Object.freeze([
     "path": "tools/build_rovor_scout_lipsync.py",
     "before": "if type(switch_count) is not int or not frames or len(frames)!=switch_count or frames[0][0]!=1 or frames[-1][1]!='X' or any(shape not in controls or not 1<=frame<=math.ceil(switch_duration*switch_fps)+1 for frame,shape in frames) or any(b[0]<=a[0] for a,b in zip(frames,frames[1:])):raise ValueError('invalid Moho switch frames')",
     "objective": "Blender animation quality: require the final parsed switch row to equal (ceil(switch_duration*switch_fps)+1, 'X') before drawing. A premature but in-range terminal X currently passes and can close the mouth before the actual clip ends. Preserve all existing receipt, count, bounds, shape and order checks."
+  },
+  {
+    "check": "owner-plain-24-hour-continuity-v1",
+    "path": "dashboard/command-center/native-v8-9/chat-read-intents.mjs",
+    "before": "  if(/\\b(?:walter|rovor|hud|workforce|cloud worker)\\b/.test(q)&&(/\\b(?:uptime|continuity|around the clock|24\\s*[\\/ -]?\\s*7|all day and night)\\b/.test(q)||/\\bhow long\\b.*\\b(?:running|online|working)\\b/.test(q))&&/^(?:(?:walter[:,]? )?(?:is|are|has|have|how|what|show|check|tell|verify)\\b)/.test(q))return {kind:'continuity'};",
+    "objective": "Improve Ask ROVOR: Are we operational 24/7?, Are we 24/7 operational?, and Is our VPS operational 24/7? should read existing private continuity evidence. Is it running 24/7? may inherit only previous overview or workforce context. Extend the existing continuity if with these anchored checks. Preserve unrelated questions and work commands."
+  },
+  {
+    "check": "webvtt-late-style-region-v1",
+    "path": "dashboard/command-center/native-v8-9/studio-video.mjs",
+    "before": "  if(vtt&&/^(?:NOTE(?:[ \\t]|\\n|$)|(?:STYLE|REGION)(?:\\n|$))/.test(block))continue;",
+    "objective": "Video quality: WebVTT STYLE and REGION blocks are only allowed before the first cue. Keep ignoring NOTE anywhere; if the existing STYLE or REGION block is encountered after count>0, add a generic problem before continuing. Also reject any STYLE or REGION block containing -->. Keep existing SRT behavior, cue count, and no private text in problems."
+  },
+  {
+    "check": "owner-overview-pending-publication-v1",
+    "path": "dashboard/command-center/native-v8-9/chat-private-read-tools.mjs",
+    "before": "    const queueBrief=a.running_or_uncertain===0?(a.queued_jobs?'No employee assignment is running. '+a.queued_jobs+' waiting.':'No employee assignment is running or queued.'):a.running_or_uncertain+' assignment'+(a.running_or_uncertain===1?' is':'s are')+' running or awaiting confirmation'+(a.queued_jobs?'; '+a.queued_jobs+' waiting':'')+'.';",
+    "objective": "Quality assurance: queueBrief also counts distinct positive integer source_write_pr for needs_review, source_write_state opened, groundedTime(source_write_at,now) <= observed_at, no applied_commit, superseded_commit or native_source_resolution. Say changes awaiting publication confirmation, not live/running. Preserve existing counts."
   }
 ]);

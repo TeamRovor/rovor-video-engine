@@ -54,6 +54,10 @@ export async function authenticateConsoleWorker(request,db){
  if(!bearer||await hash(bearer[1])!==verifier||!trusted(origin))return false;
  return (await db.prepare('SELECT origin FROM hud_omni_console WHERE id=1').first())?.origin===origin;
 }
+// Bounded process-local evidence distinguishes a callback that entered the
+// authenticated receiver from one that timed out before delivery. It is not
+// an account reading or an additional scheduler, and contains no payload.
+const aggregateIngress=new WeakMap();
 export async function channel(request,db,now,read){
  if(request.method!=='POST'||request.headers.has('Origin')||new URL(request.url).search)return deny();
  const bearer=/^Bearer ([a-f0-9]{64})$/.exec(request.headers.get('Authorization')||'');
@@ -73,13 +77,17 @@ export async function channel(request,db,now,read){
   return deny(204);
  }
  if(data.action==='hosted'){
-  const clean=hostedReport(data.data,now);
-  if(!clean||clean.at<now-180000)return deny(422);
-  const r=await db.prepare('SELECT origin FROM hud_omni_console WHERE id=1').first();
-  if(r?.origin!==data.origin)return deny();
-  await db.prepare('INSERT INTO hud_omni_hosted(id,observed_at,report) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET observed_at=excluded.observed_at,report=excluded.report WHERE excluded.observed_at>observed_at')
-   .bind(clean.at,JSON.stringify(clean)).run();
-  return deny(204);
+  const record=state=>{if(data.origin==='https://omni.rovordigital.com'&&(aggregateIngress.get(db)?.observed_at??0)<=now)aggregateIngress.set(db,{observed_at:now,state});};
+  record('received');
+  try{
+   const clean=hostedReport(data.data,now);
+   if(!clean||clean.at<now-180000){record('rejected');return deny(422);}
+   const r=await db.prepare('SELECT origin FROM hud_omni_console WHERE id=1').first();
+   if(r?.origin!==data.origin){record('rejected');return deny();}
+   const result=await db.prepare('INSERT INTO hud_omni_hosted(id,observed_at,report) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET observed_at=excluded.observed_at,report=excluded.report WHERE excluded.observed_at>observed_at')
+    .bind(clean.at,JSON.stringify(clean)).run();
+   record(result.meta?.changes===1?'stored':'retained');return deny(204);
+  }catch(e){record('unconfirmed');throw e;}
  }
  if(data.action==='hosted-models'){
   const registered=await db.prepare('SELECT origin FROM hud_omni_console WHERE id=1').first();
@@ -355,7 +363,7 @@ export async function hostedUsageSnapshot(db,now,includeModels=true){
   FROM (SELECT 1 AS id) anchor LEFT JOIN hud_omni_hosted h ON h.id=anchor.id
   LEFT JOIN hud_omni_console c ON c.id=anchor.id LEFT JOIN hud_omni_usage_refresh r ON r.id=anchor.id
   LEFT JOIN hud_cloud_workforce_control w ON w.id=anchor.id`).first();
- const refresh=vpsRefreshEvidence(record,now);
+ const refresh=vpsRefreshEvidence(record,now),ingress=aggregateIngress.get(db);
  let diagnostic=null;
  if(Number.isSafeInteger(refresh?.last_attempt_at))try{
   const row=await db.prepare('SELECT attempted_at,state,stage,http_status FROM hud_omni_usage_refresh_observation WHERE id=1 AND attempted_at=?').bind(refresh.last_attempt_at).first();
@@ -387,7 +395,7 @@ export async function hostedUsageSnapshot(db,now,includeModels=true){
  }
  return {source:'hosted_omniroute_saved_usage',window:'retained_current_connections',
   connection_checks_excluded:true,observed_at:hosted?.at??null,
-  providers:hosted?.rows??[],model_details,...(!includeModels?{detail_mode:'summary'}:{}),...(hosted?.inventory?{connection_inventory:hosted.inventory}:{}),...(refresh?{refresh}:{}),...(diagnostic?{refresh_diagnostic:diagnostic}:{})};
+  providers:hosted?.rows??[],model_details,...(!includeModels?{detail_mode:'summary'}:{}),...(hosted?.inventory?{connection_inventory:hosted.inventory}:{}),...(refresh?{refresh}:{}),...(diagnostic?{refresh_diagnostic:diagnostic}:{}),...(ingress&&ingress.observed_at<=now&&now-ingress.observed_at<=3600000?{aggregate_ingress:ingress}:{})};
 }
 // Display only recent provider-reported balances with consistent arithmetic.
 // Cloudflare estimated neurons, missing data, and elapsed reset windows are
