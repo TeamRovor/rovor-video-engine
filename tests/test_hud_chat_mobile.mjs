@@ -2128,3 +2128,30 @@ test('video editing never silently performs one part of a compound command or de
  assert.deepEqual(localMediaIntent('Could you trim this clip from 2s to 5s?','video'),{kind:'video',action:'trim',start:2,end:5});
  assert.deepEqual(localMediaIntent('Please capture a frame from the video at 2 seconds.','video'),{kind:'video',action:'frame',at:2});
 });
+
+test('supplemental workforce-only provider status includes exact selectable models and preserves output count',t=>{
+ if(unresolvedProductFinding('named-public-workforce-model-count-v1'))return t.skip('exact known source defect awaiting assignment');
+ const now=Date.now(),admission={source:'private_hosted_route_admission',mac_required:false,observed_at:now,providers:[{provider:'requesty',state:'selectable',selectable_routes:2,workforce_only:true,output_count_30d:3}]};
+ const report=privateReadTools.groundedProviders(admission,null,now,null,[],{provider:'requesty'});
+ assert.match(report.brief,/Requesty: public workforce only/);
+ assert.match(report.brief,/3 verified \$0 outputs/);
+ assert.match(report.brief,/2 selectable workforce models/);
+});
+test('bare supplemental usage stays a read-only named capacity request',t=>{
+ if(unresolvedProductFinding('supplemental-bare-usage-intent-v1'))return t.skip('exact known source defect awaiting assignment');
+ for(const [name,id] of [['Kilo Gateway','kilo'],['Requesty','requesty'],['CLōD','clodfree'],['OrcaRouter','orcafree']])
+  assert.deepEqual(groundedIntent(name+' usage'),{kind:'capacity',providers:[id]});
+ assert.equal(groundedIntent('Refresh Requesty usage'),null);
+});
+test('bare named model questions stay a read-only provider request',t=>{
+ if(unresolvedProductFinding('named-bare-provider-model-intent-v1'))return t.skip('exact known source defect awaiting assignment');
+ for(const [name,id] of [['Gemini','gemini'],['Groq','groq'],['Requesty','requesty'],['Kilo Gateway','kilo'],['CLōD','clodfree'],['OrcaRouter','orcafree']])
+  assert.deepEqual(groundedIntent(name+' models'),{kind:'providers',provider:id});
+ assert.equal(groundedIntent('Use Gemini models'),null);
+});
+test('CLōD provider followups use actual current route evidence',t=>{
+ if(unresolvedProductFinding('clod-provider-followup-intent-v1'))return t.skip('exact known source defect awaiting assignment');
+ assert.deepEqual(groundedIntent('What about CLōD?','providers'),{kind:'providers',provider:'clodfree'});
+ assert.deepEqual(groundedIntent('How is CLōD?'),{kind:'providers',provider:'clodfree'});
+ assert.equal(groundedIntent('What about CLōD?'),null);
+});
