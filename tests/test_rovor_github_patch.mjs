@@ -4512,8 +4512,10 @@ test('standing product scan reads the exact registered public range even after a
  const {maintainRepositoryStandingProduct}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  const {VERIFIED_SOURCE_FINDINGS}=await import('../integrations/hud-cloud/verified-source-findings.mjs');
  const rule=VERIFIED_SOURCE_FINDINGS.find(r=>r.check==='large-queue-live-card-v1'),path=rule.path;
- const source=readFileSync(new URL('../'+path,import.meta.url),'utf8');
- assert(Buffer.byteLength(source.split('\n')[0])>2000,'actual public CSS first line exceeds the excerpt limit');
+ // Preserve the pre-repair source condition as a fixture: a successful
+ // employee repair must not invalidate the scanner's positive control.
+ const source=['const unrelatedStyle = '+JSON.stringify('x'.repeat(3090))+';',rule.before,''].join('\n');
+ assert(Buffer.byteLength(source.split('\n')[0])>2000,'unrelated first line exceeds the excerpt limit');
  const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
  db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
