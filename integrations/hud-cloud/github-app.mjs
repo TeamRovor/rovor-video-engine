@@ -119,7 +119,8 @@ async function readMetadataJSON(token,path,send,timeout,errorCode,max=400000){
  for(let attempt=0;attempt<2;attempt++){
   let res;
   try{
-   res=await send(API+'/repos/'+REPO+path,{method:'GET',redirect:'manual',headers:headers(token),signal:AbortSignal.timeout(timeout)});
+   const url=path===DISCOVERY_ISSUE_SEARCH?API+DISCOVERY_ISSUE_SEARCH:API+'/repos/'+REPO+path;
+   res=await send(url,{method:'GET',redirect:'manual',headers:headers(token),signal:AbortSignal.timeout(timeout)});
    if(res.status===200)return await boundedJson(res,max);
   }catch(e){
    if(attempt===0&&(e?.name==='TypeError'||e?.name==='TimeoutError')&&!res?.headers?.has('Retry-After')&&res?.headers?.get('X-RateLimit-Remaining')!=='0')continue;
@@ -134,7 +135,28 @@ async function readMetadataJSON(token,path,send,timeout,errorCode,max=400000){
  }
  throw Error(errorCode);
 }
+const DISCOVERY_PAGE=8;
+const DISCOVERY_ISSUE_SEARCH='/search/issues?q='+encodeURIComponent('repo:'+REPO+' is:issue is:open no:assignee')+'&sort=updated&order=desc&per_page='+DISCOVERY_PAGE;
 const routes=Object.freeze({runs:'/actions/runs?branch=main&status=failure&per_page=8',successes:'/actions/runs?branch=main&event=push&status=success&per_page=8',issues:'/issues?state=open&per_page=8',pulls:'/pulls?state=open&per_page=8'});
+// The issues collection includes pull requests. When its bounded page is
+// crowded, one exact issue-only query prevents a busy PR stream from hiding
+// genuine owner-prioritized issues. Never discard the primary evidence on
+// a refused, incomplete or malformed optional read; review-only intake is
+// still subject to the existing freshness, deduplication and STOP gates.
+async function restoreIssueDiscovery(token,issues,send){
+ if(issues.length!==DISCOVERY_PAGE||!issues.some(row=>row?.pull_request))return issues;
+ try{
+  const result=await readMetadataJSON(token,DISCOVERY_ISSUE_SEARCH,send,12000,'github_discovery_issue_search_unavailable');
+  if(result?.incomplete_results!==false||!Array.isArray(result.items)||result.items.length>DISCOVERY_PAGE)return issues;
+  const exactRepo=API+'/repos/'+REPO;
+  const unassigned=row=>Number.isSafeInteger(row?.number)&&row.number>0&&row.state==='open'&&!row.pull_request&&Array.isArray(row.assignees)&&row.assignees.length===0;
+  const matching=result.items.filter(row=>unassigned(row)&&row.repository_url===exactRepo);
+  if(!matching.length)return issues;
+  const combined=new Map(matching.map(row=>[row.number,row]));
+  for(const row of issues)if(unassigned(row)&&!combined.has(row.number))combined.set(row.number,row);
+  return [...combined.values()].sort((a,b)=>(Date.parse(b.updated_at)||0)-(Date.parse(a.updated_at)||0)||b.number-a.number).slice(0,DISCOVERY_PAGE);
+ }catch{return issues;}
+}
 export async function readGithubDiscovery(token,send=fetch){
  if(typeof token!=='string'||token.length<20)throw Error('github_installation_token_denied');
  const result=await Promise.all(Object.entries(routes).map(async ([key,path])=>{
@@ -143,7 +165,9 @@ export async function readGithubDiscovery(token,send=fetch){
   if(!Array.isArray(rows)||rows.length>8)throw Error('github_discovery_response_invalid');
   return [key,rows];
  }));
- return Object.fromEntries(result);
+ const discovery=Object.fromEntries(result);
+ discovery.issues=await restoreIssueDiscovery(token,discovery.issues,send);
+ return discovery;
 }
 
 // Bounded current-main catch-up: never return commit messages, issue bodies,
