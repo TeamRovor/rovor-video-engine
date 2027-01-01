@@ -262,3 +262,16 @@ test('readback distinguishes exact recent public source writer holds without IDs
  ]});
  for(const value of ['never-export-secret','never-export-branch','private-path.txt','private-error','untrusted-raw-error'])assert(!JSON.stringify(evidence).includes(value));
 });
+
+test('orphan reconciliation exposes only a fixed recent proof stage, not private evidence',async()=>{
+ const f=fixture(),make=state=>async(url,init)=>{
+  const r=await f.send(url,init);
+  if(new URL(url).pathname!=='/api/hud/workforce/github-patch'||!init.headers.Authorization)return r;
+  return Response.json({...await r.json(),orphaned_writer_reconciliation:{state,observed_at:now-1000,job_id:'private-orphan-id',raw_error:'never export'}});
+ };
+ const reading=await observePrivateHud({token,send:make('current_source'),clock:()=>now});
+ assert.deepEqual(reading.orphaned_writer_reconciliation,{state:'current_source',observed_at:now-1000,fresh:true});
+ assert(!JSON.stringify(reading).includes('private-orphan-id'));assert(!JSON.stringify(reading).includes('never export'));
+ const unknown=await observePrivateHud({token,send:make('private arbitrary failure'),clock:()=>now});
+ assert.equal(unknown.orphaned_writer_reconciliation,null);
+});

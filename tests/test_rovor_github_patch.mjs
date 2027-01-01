@@ -4425,7 +4425,7 @@ test('orphaned writer reconciles only exact reviewed branch known superseded on 
  const {VERIFIED_SOURCE_FINDINGS}=await import('../integrations/hud-cloud/verified-source-findings.mjs');
  const finding=VERIFIED_SOURCE_FINDINGS.find(r=>r.check==='latest-saved-audio-retrieval-v1');
  const srcPath=finding.path,src=finding.before+'\n',after='  const employeeAudio = true;\n',replacement='  const independentlyFixedAudio = true;\n';
- for(const scenario of ['exact','young','missing_event','pr_exists','second_pr_exists','wrong_branch','wrong_tree','wrong_bytes','extra_file','unchanged','no_live','no_ci','main_moved','stop_during_read']){
+ for(const scenario of ['exact','descendant','descendant_blob_changed','descendant_diverged','descendant_main_moved','young','missing_event','pr_exists','second_pr_exists','wrong_branch','wrong_tree','wrong_bytes','extra_file','unchanged','no_live','no_ci','main_moved','stop_during_read']){
   const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
   db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
   db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
@@ -4446,6 +4446,7 @@ test('orphaned writer reconciles only exact reviewed branch known superseded on 
   if(scenario==='missing_event')db.prepare("DELETE FROM hud_github_patch_events WHERE job_id=? AND step='branch'").run(id);
   if(scenario!=='no_live')s.env.ROVOR_HUD_RELEASE_SHA=ahead;
   const originalEvents=db.prepare('SELECT * FROM hud_github_patch_events WHERE job_id=? ORDER BY step').all(id);
+  const descendant=scenario.startsWith('descendant'),descendantTree='4'.repeat(40);
   const reads=[];let prReads=0,mainReads=0;
   const proof=async(url,init)=>{
    if(url.endsWith('/access_tokens'))return send(url,init);
@@ -4458,6 +4459,8 @@ test('orphaned writer reconciles only exact reviewed branch known superseded on 
    if(route==='/git/commits/'+commit)return doc({sha:commit,tree:{sha:scenario==='wrong_tree'?tree:newTree},parents:[{sha:base}]});
    if(route==='/git/commits/'+base)return doc({sha:base,tree:{sha:tree}});
    if(route==='/git/commits/'+ahead)return doc({sha:ahead,tree:{sha:aheadTree}});
+   if(route==='/git/commits/'+movedAgain)return doc({sha:movedAgain,tree:{sha:descendantTree}});
+   if(route==='/git/trees/'+descendantTree+'?recursive=1')return doc({sha:descendantTree,truncated:false,tree:[{path:srcPath,mode:'100644',type:'blob',sha:scenario==='descendant_blob_changed'?blob:changedBlob}]});
    if(route==='/git/trees/'+tree+'?recursive=1')return doc({sha:tree,truncated:false,tree:[{path:srcPath,mode:'100644',type:'blob',sha:blob}]});
    const headBlob='7'.repeat(40);
    if(route==='/git/trees/'+newTree+'?recursive=1')return doc({sha:newTree,truncated:false,tree:[{path:srcPath,mode:'100644',type:'blob',sha:headBlob}]});
@@ -4465,17 +4468,21 @@ test('orphaned writer reconciles only exact reviewed branch known superseded on 
    if(route.startsWith('/git/blobs/')){const sha=route.split('/').at(-1),data=sha===blob?src:sha===headBlob?scenario==='wrong_bytes'?'wrong':after:scenario==='unchanged'?src:replacement;return doc({sha,encoding:'base64',size:Buffer.byteLength(data),content:Buffer.from(data).toString('base64')});}
    if(route==='/compare/'+base+'...'+commit+'?per_page=1')return doc({status:'ahead',base_commit:{sha:base},merge_base_commit:{sha:base},total_commits:1,files:[{filename:srcPath,status:'modified',sha:headBlob},...(scenario==='extra_file'?[{filename:'another.py'}]:[])]});
    if(route==='/compare/'+base+'...'+ahead+'?per_page=1')return doc({status:'ahead',base_commit:{sha:base},merge_base_commit:{sha:base}});
-   if(route==='/git/ref/heads/main'){mainReads++;return doc({object:{sha:scenario==='main_moved'&&mainReads===2?movedAgain:ahead}});}
+   if(route==='/compare/'+ahead+'...'+movedAgain+'?per_page=1')return doc({status:scenario==='descendant_diverged'?'diverged':'ahead',base_commit:{sha:ahead},merge_base_commit:{sha:ahead}});
+   if(route==='/git/ref/heads/main'){mainReads++;return doc({object:{sha:scenario==='main_moved'&&mainReads===2?movedAgain:scenario==='descendant_main_moved'&&mainReads===2?base:descendant?movedAgain:ahead}});}
    if(route==='/actions/runs?event=push&head_sha='+ahead+'&per_page=25')return doc({total_count:1,workflow_runs:[{id:1001,workflow_id:398705089,head_sha:ahead,head_branch:'main',event:'push',status:'completed',conclusion:scenario==='no_ci'?'failure':'success'}]});
    throw Error('unexpected '+route);
   };
   const at=scenario==='young'?NOW+10:Math.max(Date.now(),before.finished_at)+300001;
   const settled=await settleSupersededOrphanedWriter(s.env,at,proof);
-  assert.equal(settled,scenario==='exact',scenario);
+  assert.equal(settled,scenario==='exact'||scenario==='descendant',scenario);
+  if(scenario==='exact'||scenario==='descendant')assert.equal((await githubPatchStatus(s.env)).orphaned_writer_reconciliation?.state,'settled');
+  if(scenario==='descendant_blob_changed')assert.equal((await githubPatchStatus(s.env)).orphaned_writer_reconciliation?.state,'current_source');
+  if(scenario==='descendant_diverged')assert.equal((await githubPatchStatus(s.env)).orphaned_writer_reconciliation?.state,'live_ancestry');
   assert.deepEqual(db.prepare('SELECT * FROM hud_github_patch_events WHERE job_id=? ORDER BY step').all(id),originalEvents,scenario);
   const writer=db.prepare('SELECT * FROM hud_github_patch_jobs WHERE job_id=?').get(id);
   const receipt=db.prepare('SELECT * FROM hud_github_orphaned_writer_dispositions WHERE job_id=?').get(id);
-  if(scenario==='exact'){
+  if(scenario==='exact'||scenario==='descendant'){
    assert.deepEqual({...writer},{...before,state:'failed',error_code:'source_scope_invalidated'});
    assert.equal(receipt.original_error,'patch_execution_unconfirmed');assert.equal(receipt.original_finished_at,before.finished_at);assert.equal(receipt.branch_commit,commit);assert.equal(receipt.live_commit,ahead);
    assert.equal(db.prepare('SELECT state FROM hud_direct_source_requests WHERE job_id=?').get(id).state,'blocked');
