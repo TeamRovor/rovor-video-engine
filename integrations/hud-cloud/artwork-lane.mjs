@@ -575,7 +575,14 @@ const ARTWORK_TICK_STATES=new Set(['artwork_disabled_or_account_unbound','artwor
  'recipe_invalid','brand_reference_invalid','idle_or_safety_limited','artwork_claim_unconfirmed','artwork_generated','failed','uncertain','artwork_result_unconfirmed',
  'review_image_unconfirmed','review_safety_limited','shortlisted','rejected','unconfirmed','review_result_unconfirmed','review_recovered']);
 export async function observeArtworkTick(env,now=Date.now(),clock=Date.now){
- const result=await artworkTick(env,now,clock),state=ARTWORK_TICK_STATES.has(result?.state)?result.state:'artwork_tick_unconfirmed';
+ // Refresh the optional VPS bridge only inside the existing artwork lane.
+ // A slow or unavailable remote binding must not hold the core scheduler.
+ let bridgeReady=true;
+ if(env?.ROVOR_VPS_ARTWORK_BRIDGE===true){
+  try{bridgeReady=typeof env.AI?.refresh==='function'&&(await env.AI.refresh())===true;}catch{bridgeReady=false;}
+  now=Math.max(now,clock()); // Re-check authorizations against post-refresh time.
+ }
+ const result=bridgeReady?await artworkTick(env,now,clock):ret('artwork_disabled_or_account_unbound'),state=ARTWORK_TICK_STATES.has(result?.state)?result.state:'artwork_tick_unconfirmed';
  try{await env.DB.prepare(`INSERT INTO hud_autonomous_lane_observations(lane,observed_at,state) VALUES('artwork',?,?)
   ON CONFLICT(lane) DO UPDATE SET observed_at=excluded.observed_at,state=excluded.state
   WHERE hud_autonomous_lane_observations.observed_at<=excluded.observed_at`).bind(now,state).run();}catch{}

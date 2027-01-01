@@ -35,3 +35,15 @@ test('authoritative VPS restores its existing configured read-only discovery, ex
  }
  t.after(()=>rmSync(dir,{recursive:true,force:true}));
 });
+
+test('VPS scheduling starts core application without contacting optional remote artwork readiness',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'hud-artwork-cron-')),file=join(dir,'hud.sqlite');const setup=openHudDatabase(file,{initialize:true});setup.exec(schema);setup.close();
+ let requests=0,called=0;
+ t.mock.method(globalThis,'fetch',async()=>{requests++;throw Error('optional artwork unavailable');});
+ const runtime=createVpsHudRuntime({application:{fetch:()=>new Response(),scheduled:(event,env)=>{
+  called++;assert.equal(event.scheduledTime,1000);assert.equal(env.ROVOR_VPS_ARTWORK_BRIDGE,true);assert.equal(env.AI.ready,false);return {status:'completed'};
+ }},environment:{ROVOR_ARTWORK_ENABLED:'1',ROVOR_ARTWORK_ACCOUNT_SHA256:'a'.repeat(64)},filename:file,edgeSecret:fixture});
+ t.after(async()=>{await runtime.close();rmSync(dir,{recursive:true,force:true});});
+ assert.deepEqual(await runtime.scheduled({scheduledTime:1000}),{status:'completed'});
+ assert.equal(called,1);assert.equal(requests,0);
+});
