@@ -751,18 +751,27 @@ test('VPS idle gateway heartbeat has a bounded free GET cadence and never compet
  assert.ok(validGatewayHeartbeat(heartbeat.receipt));assert(!JSON.stringify(log).includes(key));
  now+=44999;heartbeat.tick();assert.equal(calls.length,2);
  now++;heartbeat.tick();await new Promise(r=>setImmediate(r));assert.equal(calls.length,3);
+ now+=45000;heartbeat.recordCatalog(now,performance.now(),200);
+ heartbeat.tick();assert.equal(calls.length,3,'existing exact catalog read replaces duplicate pulse');
+ assert.equal(heartbeat.receipt.mode,'catalog_read');assert.ok(validGatewayHeartbeat(heartbeat.receipt));
+ now+=44999;heartbeat.tick();assert.equal(calls.length,3);
+ now++;heartbeat.tick();await new Promise(r=>setImmediate(r));assert.equal(calls.length,4);
+ assert.equal(heartbeat.receipt.mode,'idle_probe');
  const f=setup(),cfg=readConfig({ROVOR_AUTO_BOOTSTRAP:'1',WORKER_CONSOLE_SECRET:'c'.repeat(64),WORKER_CONSOLE_ORIGIN:'https://omni.rovordigital.com',OMNIROUTE_MANAGEMENT_PASSWORD:'p'.repeat(64),ALLOWED_ROUTES:'policy',ROVOR_WORKER_INSTANCE_ID:'vps-worker',ROVOR_VPS_HUD_LOCAL:'1'});
- let open=true,policy=true,gateway=0;
+ let open=true,policy=true,gateway=0,workDemand='idle';
  const worker=createWorker(cfg,{clock:()=>now,sampleRuntime:()=>null,send:async(url,opt)=>{
   if(url==='http://omniroute.railway.internal:20128/healthz'){assert.equal(opt.method,'GET');gateway++;return new Response('ok');}
+  if(url==='http://omniroute.railway.internal:20128/api/auth/login')return new Response('{}',{status:503});
   assert(url.endsWith('/api/hud/hosted-worker/policy'));assert.equal(opt.method,'POST');
   if(!policy)return new Response('{}',{status:503});
-  return Response.json({enabled:open,stop_open:open,work_demand:'idle',chat_demand:false,contact_recorded:true});
+  return Response.json({enabled:open,stop_open:open,work_demand:workDemand,chat_demand:false,contact_recorded:true});
  }});
  assert.equal((await worker.runOnce()).state,'idle_no_demand');await new Promise(r=>setImmediate(r));assert.equal(gateway,1);
  now+=45000;open=false;assert.equal((await worker.runOnce()).state,'stopped_or_disabled');assert.equal(gateway,1);
  now+=45000;open=true;policy=false;assert.equal((await worker.runOnce()).state,'policy_unavailable');assert.equal(gateway,1);
  now+=45000;policy=true;assert.equal((await worker.runOnce()).state,'idle_no_demand');await new Promise(r=>setImmediate(r));assert.equal(gateway,2);
+ now+=45000;workDemand='pending';await worker.runOnce();await new Promise(r=>setImmediate(r));assert.equal(gateway,3,'pending source with no executable job still gets the independent safe pulse');
+ now+=45000;open=false;assert.equal((await worker.runOnce()).state,'stopped_or_disabled');assert.equal(gateway,3);
  f.sqlite.close();
 });
 

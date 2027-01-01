@@ -17,9 +17,10 @@ export function validKernelPressure(v){
  return Object.fromEntries(fields.map(k=>[k,v[k]]));
 }
 export function validGatewayHeartbeat(v){
- const fields=['observed_at','endpoint','http_status','latency_ms'];
+ const fields=['observed_at','endpoint','http_status','latency_ms',...(v&&Object.hasOwn(v,'mode')?['mode']:[])];
  if(!exact(v,fields)||!number(v.observed_at,Number.MAX_SAFE_INTEGER,1)||!['health','models'].includes(v.endpoint)||
-  !nullable(v.http_status,599,100)||!number(v.latency_ms,30000))return null;
+  !nullable(v.http_status,599,100)||!number(v.latency_ms,30000)||
+  Object.hasOwn(v,'mode')&&(!['idle_probe','catalog_read'].includes(v.mode)||v.mode==='catalog_read'&&v.endpoint!=='models'))return null;
  return Object.fromEntries(fields.map(k=>[k,v[k]]));
 }
 
