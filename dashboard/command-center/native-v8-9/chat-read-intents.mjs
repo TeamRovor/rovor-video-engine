@@ -52,8 +52,8 @@ export function groundedIntent(text,previous=null){
       return {kind:'workforce',employee,diagnose:true};
   }
   if(/^(?:show|open|view) (?:the |my |our )?(?:rovor )?(?:project )?website (?:preview|draft)$/.test(q))return {kind:'website-preview'};
-  if(/^(?:show(?: me)?|open|play|listen to|find|download) (?:my |our |the )?(?:original |saved )?(?:soundtrack|soundtracks|background music|audio tracks?)$/.test(q))return {kind:'files',query:'original soundtrack',ready:true,preview:true};
-  if(/^(?:show(?: me)?|open|play|listen to|find|download) (?:my |our |the )?(?:original |saved |brand )?(?:narration|voiceover|voice over|voice track)$/.test(q))return {kind:'files',query:'narration',ready:true,preview:true};
+  if(/^(?:show(?: me)?|open|play|listen to|find|download) (?:my |our |the )?(?:latest|last|newest|most recent )?(?:original |saved )?(?:soundtrack|soundtracks|background music|audio tracks?)$/.test(q))return {kind:'files',query:'original soundtrack',ready:true,preview:true,latest:/latest|last|newest|most recent/.test(q)};
+  if(/^(?:show(?: me)?|open|play|listen to|find|download) (?:my |our |the )?(?:latest|last|newest|most recent )?(?:original |saved |brand )?(?:narration|voiceover|voice over|voice track)$/.test(q))return {kind:'files',query:'narration',ready:true,preview:true,latest:/latest|last|newest|most recent/.test(q)};
   if(/^(?:show(?: me)?|open|view|find|download|retrieve) (?:my |our |the )?(?:rovor )?service[- ]fit(?: and project discovery)? guide$/.test(q))return {kind:'files',query:'service fit and project discovery guide',ready:true,preview:true};
   // Explicit retrieval only. Use the same ready view as Files.
   if(/^(?:(?:show(?: me)?|list|open|find|give me) (?:my |our |the |all )?(?:latest )?(?:finished|ready|completed) (?:work|files|results|deliverables)|what(?:'s| is) ready(?: to (?:open|download|review))?|what (?:can i|can we) download)$/.test(q))
