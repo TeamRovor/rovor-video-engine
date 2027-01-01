@@ -2370,3 +2370,33 @@ test('live workforce card accepts authenticated high queue counts without invent
  assert.equal(liveAutonomyReading({...data,admission:{...data.admission,running_or_uncertain:104}},now)?.state,'attention');
  for(const q of [-1,NaN,1.5,Number.MAX_SAFE_INTEGER+1,'145'])assert.equal(liveAutonomyReading({...data,admission:{...data.admission,queued_jobs:q}},now),null);
 });
+
+test('explicit latest artwork Open and View use the actual private saved-image read instead of inference',async t=>{
+ if(unresolvedProductFinding('explicit-latest-artwork-open-v1'))return t.skip('exact known source defect awaiting assignment');
+ for(const q of ['Open my latest generated photo','View my latest saved artwork','Find our newest generated image','Retrieve the most recent original picture','Open the latest artwork','Open the latest saved image']){
+  assert.deepEqual(groundedIntent(q),{kind:'artwork',latest:true},q);
+ }
+ for(const q of ['Open a random photo','Open my photo','Create my latest generated photo','Edit my latest generated photo','Do not open my latest generated photo','Open my latest generated photo from the internet'])assert.equal(groundedIntent(q),null,q);
+ assert.deepEqual(groundedIntent('Open the service catalog'),{kind:'files',serviceCatalog:true});
+});
+
+test('a verified saved artwork receipt provides its original private image preview and direct download',async t=>{
+ if(unresolvedProductFinding('artwork-receipt-direct-download-v1'))return t.skip('exact known source defect awaiting assignment');
+ const source=readFileSync(new URL('../dashboard/command-center/native-v8-9/ask-context.mjs',import.meta.url),'utf8');
+ const start=source.indexOf('export function mountArtworkReceipt('),end=source.indexOf('\n}',start)+2;
+ assert(start>=0&&end>start);
+ const id='11111111-1111-4111-8111-111111111111',href='/api/hud/tools/concept-image/'+id+'/'+'b'.repeat(64);
+ const receiptStart=src.indexOf('  const artworkRequestId='),receiptEnd=src.indexOf('  function naturalWebsiteToolIntent',receiptStart);
+ const receiptValidator=vm.runInNewContext(src.slice(receiptStart,receiptEnd)+'\nartworkRequestReceipt');
+ const value={source:'private_d1_cloudflare_artwork_request',id,state:'saved',item:{id,state:'saved',sha256:'b'.repeat(64),bytes:512,width:384,height:512,artwork:{generator:'@cf/black-forest-labs/flux-2-klein-4b',source_blob:'a'.repeat(40),reference_sha256:'c'.repeat(64),mime:'image/png'}}};
+ for(const valid of [true,false]){
+  const nodes=[],requests=[],el=(tag,props={})=>{const node={tag,...props,style:{},children:[],setAttribute(){},append(...items){this.children.push(...items)}};nodes.push(node);return node;};
+  const host=el('div',{isConnected:true});
+  const mount=vm.runInNewContext(source.slice(start,end).replace('export function','function')+'\nmountArtworkReceipt',{fetch:async url=>{requests.push(url);return {ok:true,json:async()=>valid?value:{...value,id:'invalid'}};},AbortSignal,setTimeout(){}});
+  mount(host,{artwork_request:id},receiptValidator,()=>true,el);await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(requests,['/api/hud/tools/artwork-request/'+id]);
+  const downloads=nodes.filter(n=>n.tag==='a'&&Object.hasOwn(n,'download'));
+  assert.equal(downloads.length,valid?1:0);
+  if(valid){assert.equal(downloads[0].href,href);assert.equal(downloads[0].textContent,'Download artwork');assert.equal(nodes.filter(n=>n.tag==='img'&&n.src===href).length,1);assert(nodes.some(n=>n.tag==='a'&&n.textContent==='Open original artwork'&&n.href===href));}
+ }
+});
