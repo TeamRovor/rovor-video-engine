@@ -99,17 +99,18 @@ export function mountLocalWavTool({doc,win,creative,group,make,button,linked,isA
  const audioActions=make(doc,'div','rw-actions');audioActions.append(audioPreview,audioStop,audioExport,audioDownload);
  const audioDetails=make(doc,'details','rw-audio-tool');audioDetails.append(make(doc,'summary','','Open audio trimmer'),audioPick,audioInfo,audioCanvas,audioControls,audioActions,audioStatus);audioTool.append(audioDetails);creative.append(audioTool);
  let audioData=null,audioMeta=null,audioEpoch=0,audioUrl=null,audioContext=null,audioSource=null,audioPlaying=false;
+ const selectedAudioRange=()=>audioStart.value.trim()&&audioEnd.value.trim()?wavRange(audioMeta,Number(audioStart.value),Number(audioEnd.value)):null;
  function clearAudioExport(){if(audioUrl){win.URL.revokeObjectURL(audioUrl);audioUrl=null;}audioDownload.hidden=true;audioDownload.href='#';audioDownload.download='';}
  function stopAudioPreview(){
   audioPlaying=false;audioStop.disabled=true;
   if(audioSource){const previous=audioSource;audioSource=null;try{previous.stop();}catch{}try{previous.disconnect();}catch{}}
   if(audioContext){const old=audioContext;audioContext=null;void old.close().catch(()=>{});}
-  audioPreview.disabled=!audioMeta||!wavRange(audioMeta,Number(audioStart.value),Number(audioEnd.value));
+  audioPreview.disabled=!selectedAudioRange();
  }
  function clearAudioTool(){audioEpoch++;stopAudioPreview();clearAudioExport();audioData=null;audioMeta=null;audioPick.value='';audioCanvas.hidden=true;audioControls.hidden=true;audioPreview.disabled=audioExport.disabled=true;audioStatus.textContent='';audioInfo.textContent='Maximum 120 seconds. PCM16 WAV or supported MP3, output WAV. MP3 is decoded locally, not losslessly trimmed in its original format.';}
  function drawAudioWaveform(){
   clearAudioExport();stopAudioPreview();
-  const m=audioMeta,range=wavRange(m,Number(audioStart.value),Number(audioEnd.value));
+  const m=audioMeta,range=selectedAudioRange();
   audioExport.disabled=audioPreview.disabled=!range;
   if(!m||!audioData)return;
   const ctx=audioCanvas.getContext('2d');if(ctx){
@@ -152,7 +153,7 @@ export function mountLocalWavTool({doc,win,creative,group,make,button,linked,isA
   finally{if(context)await context.close().catch(()=>{});}
  });
  async function playAudioSelection(){
-  const m=audioMeta,r=wavRange(m,Number(audioStart.value),Number(audioEnd.value));
+  const m=audioMeta,r=selectedAudioRange();
   if(audioPlaying||!r||!audioData)return;const AC=win.AudioContext||win.webkitAudioContext;
   if(!AC){audioStatus.textContent='Audio playback is unavailable in this browser. WAV export still works.';return;}
   const epoch=audioEpoch;audioPlaying=true;audioPreview.disabled=true;audioStop.disabled=false;let context=null;
@@ -166,7 +167,7 @@ export function mountLocalWavTool({doc,win,creative,group,make,button,linked,isA
   }catch{if(epoch===audioEpoch&&(!context||audioContext===context)){stopAudioPreview();audioStatus.textContent='Preview unavailable. WAV export still works.';}}
  }
  function prepareAudioExport(){
-  if(!audioData||audioExport.disabled)return;clearAudioExport();
+  if(!audioData||audioExport.disabled||!selectedAudioRange())return;clearAudioExport();
   try{
    const bytes=trimPcmWav(audioData,Number(audioStart.value),Number(audioEnd.value));if(!bytes)throw Error('range');
    audioUrl=win.URL.createObjectURL(new Blob([bytes],{type:'audio/wav'}));audioDownload.href=audioUrl;audioDownload.download='rovor-trimmed.wav';audioDownload.hidden=false;

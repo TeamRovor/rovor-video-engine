@@ -94,3 +94,23 @@ test('blank embed has an accessible direct recovery path only after waiting for 
  assert.equal(timerCallbacks.size,0);
  wait();assert.equal(recovery.hidden,true,'a stale timer cannot revive the fallback');
 });
+
+test('a later iframe reload re-arms recovery until a fresh origin-checked readiness probe responds',()=>{
+ const sent=[],frameEvents={},frameWindow={postMessage:(body,origin)=>sent.push({body,origin})},frame={contentWindow:frameWindow,addEventListener:(e,fn)=>frameEvents[e]=fn},recovery={hidden:true};
+ const listeners={},timers=new Map();let seq=0;
+ const ctx={document:{querySelector:()=>frame,getElementById:()=>recovery,documentElement:{style:{setProperty(){},removeProperty(){}}}},window:{},matchMedia:()=>({matches:false}),addEventListener:(e,fn)=>listeners[e]=fn,requestAnimationFrame:()=>1,setTimeout:(fn,ms)=>{assert.equal(ms,8000);timers.set(++seq,fn);return seq;},clearTimeout:id=>timers.delete(id)};
+ vm.runInNewContext(script,ctx);
+ const request={type:'rovor:employee-viewport:v1',request:true};
+ const trusted=data=>listeners.message({origin:'https://employees.rovordigital.com',source:frameWindow,data});
+ trusted(request);assert.equal(timers.size,0);assert.equal(recovery.hidden,true);
+ frameEvents.load();assert.equal(timers.size,1,'a later load must get a new readiness deadline');
+ const probe=sent.at(-1).body.ready_probe;assert(Number.isSafeInteger(probe)&&probe>0);
+ trusted(request);assert.equal(timers.size,1,'unrelated readiness cannot cancel the exact reload probe');
+ listeners.message({origin:'https://untrusted.example',source:frameWindow,data:{...request,ready_probe:probe}});
+ trusted({...request,ready_probe:probe-1});assert.equal(timers.size,1);
+ const wait=[...timers.values()][0];wait();assert.equal(recovery.hidden,false,'a blank later load must show useful direct access');
+ trusted({...request,ready_probe:probe});assert.equal(recovery.hidden,true);assert.equal(timers.size,0);
+ frameEvents.load();const next=sent.at(-1).body.ready_probe;assert(next>probe);
+ trusted({...request,ready_probe:probe});assert.equal(timers.size,1);
+ trusted({...request,ready_probe:next});assert.equal(timers.size,0);assert.equal(recovery.hidden,true);
+});

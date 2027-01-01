@@ -4426,7 +4426,7 @@ test('every maintained product finding passes the actual bounded admission valid
  assert.equal(rules.length,VERIFIED_SOURCE_FINDINGS.length,'no duplicate evidence fingerprints');
 });
 
-for(const checks of [['bare-provider-official-names-v1','audio-mp3-source-sample-rate-v1'],['latest-saved-audio-retrieval-v1','project-back-focus-selected-v1'],['ready-audio-exact-type-v1','inline-mp4-single-download-v1'],['latest-video-download-read-v1','large-queue-live-card-v1'],['explicit-latest-artwork-open-v1','artwork-receipt-direct-download-v1'],['video-qa-all-audio-streams-v1','moho-cue-actual-wave-duration-v1'],['saved-artwork-download-action-v1','saved-commercial-download-read-v1'],['named-video-download-read-v1','qa-matched-timeline-duration-v1'],['qa-matched-timeline-duration-v1','webp-static-predecode-bound-v1'],['webp-static-predecode-bound-v1','qa-preserve-stereo-pcm-v1'],['moho-single-cue-switch-export-v1','blender-scout-receipt-timeline-v1'],['provider-all-model-usage-refresh-v1','voice-new-job-stale-playback-v1'],['voice-new-job-stale-playback-v1','video-qa-all-audio-streams-v1'],['video-qa-all-audio-streams-v1','blender-switch-frame-integrity-v1'],['moho-cue-rounding-terminal-bound-v1','audio-trim-blank-range-v1']])test('verified findings reach distinct-file author queue: '+checks.join(', '),async()=>{
+for(const checks of [['bare-provider-official-names-v1','audio-mp3-source-sample-rate-v1'],['latest-saved-audio-retrieval-v1','project-back-focus-selected-v1'],['ready-audio-exact-type-v1','inline-mp4-single-download-v1'],['latest-video-download-read-v1','large-queue-live-card-v1'],['explicit-latest-artwork-open-v1','artwork-receipt-direct-download-v1'],['video-qa-all-audio-streams-v1','moho-cue-actual-wave-duration-v1'],['saved-artwork-download-action-v1','saved-commercial-download-read-v1'],['named-video-download-read-v1','qa-matched-timeline-duration-v1'],['qa-matched-timeline-duration-v1','webp-static-predecode-bound-v1'],['webp-static-predecode-bound-v1','qa-preserve-stereo-pcm-v1'],['moho-single-cue-switch-export-v1','blender-scout-receipt-timeline-v1'],['provider-all-model-usage-refresh-v1','voice-new-job-stale-playback-v1'],['voice-new-job-stale-playback-v1','video-qa-all-audio-streams-v1'],['video-qa-all-audio-streams-v1','blender-switch-frame-integrity-v1'],['moho-cue-rounding-terminal-bound-v1','audio-trim-blank-range-v1'],['moho-cue-rounding-terminal-bound-v1','active-source-work-readable-categories-v1'],['explicit-api-usage-refresh-v1','active-source-work-readable-categories-v1']])test('verified findings reach distinct-file author queue: '+checks.join(', '),async()=>{
  const {VERIFIED_SOURCE_FINDINGS}=await import('../integrations/hud-cloud/verified-source-findings.mjs');
  const {maintainRepositoryStandingProduct}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
@@ -4453,6 +4453,8 @@ for(const checks of [['bare-provider-official-names-v1','audio-mp3-source-sample
   if(check==='voice-new-job-stale-playback-v1')assert.equal(job.employee,'Hank');
   if(check==='moho-cue-rounding-terminal-bound-v1')assert.equal(job.employee,'Jesse');
   if(check==='audio-trim-blank-range-v1')assert.equal(job.employee,'Mike');
+  if(check==='active-source-work-readable-categories-v1')assert.equal(job.employee,'Saul');
+  if(check==='explicit-api-usage-refresh-v1')assert.equal(job.employee,'Gus');
   assert.deepEqual({...scoped},{path:finding.path,snippet:finding.before});
   jobs.push(result.body.job_id);
   assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+i++,response(finding.before,finding.path)),null,'identical finding does not replay');
@@ -4936,4 +4938,24 @@ test('a growing verified backlog retains exact rules and latest bounded private 
  assert(!JSON.stringify(rows).includes('private fixture'));assert(!JSON.stringify(rows).includes('newer private'));
  assert.equal(standingFindingOutcomeEvidence(rows),null,'external protected projection still rejects unregistered fixture keys');
  db.close();
+});
+
+test('actual failed Moho local import is rejected before independent review and teaches the correction',async()=>{
+ const {VERIFIED_SOURCE_FINDINGS}=await import('../integrations/hud-cloud/verified-source-findings.mjs');
+ const finding=VERIFIED_SOURCE_FINDINGS.find(x=>x.check==='moho-cue-rounding-terminal-bound-v1'),before=finding.before;
+ const bad="        import math\n        last_playable = math.ceil(end * a.fps)\n        f_map={}\n        for c in items:\n            if c['start'] < end:\n                f=min(1+(round(c['start']*100)*a.fps)//100, last_playable)\n                if f not in f_map: f_map[f]=c['value']\n        f_map[last_playable + 1] = 'X'\n        frames=sorted(f_map.items())";
+ const fixed="        last_playable=math.ceil(duration*a.fps)\n        f_map={}\n        for c in items:\n            if c['start']>=duration: continue\n            f=min(last_playable,1+(round(c['start']*100)*a.fps)//100)\n            if f not in f_map: f_map[f]=c['value']\n        f_map[last_playable+1]='X'\n        frames=sorted(f_map.items())";
+ const f=await sourceLessonFixture(finding.path,before);
+ const first=await f.ask(finding.objective);assert.equal(first.status,202,JSON.stringify(first.body));
+ const id=first.body.job_id,packet=JSON.parse(f.job(id).prompt.split('\n').at(-1));
+ assert.equal(f.job(id).employee,'Jesse');
+ assert.equal(f.api.directPresentationReleaseChange({path:finding.path,blob_sha:blob,before,after:bad},packet),false);
+ assert.equal(f.api.directPresentationReleaseChange({path:finding.path,blob_sha:blob,before,after:fixed},packet),true);
+ const out=f.draft({after:bad});f.finish(id,out,NOW+1);
+ assert.equal(await f.api.prepareWalterReview(f.s.env,id,out,digest(out),NOW+1),null);
+ const retry=await f.tick(NOW+2);assert.equal(retry.status,202,JSON.stringify(retry?.body));
+ assert.equal(f.db.prepare('SELECT reason FROM hud_direct_source_attempt_outcomes WHERE job_id=?').get(id).reason,'source_review_preflight_failed');
+ assert.match(f.job(retry.body.job_id).prompt,/Do not add an import inside the Python function/);
+ assert.equal(f.job('wr-'+id),undefined,'no independent model review was queued for the known failure');
+ f.db.close();
 });

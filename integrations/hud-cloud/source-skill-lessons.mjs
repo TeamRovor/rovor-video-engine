@@ -44,6 +44,7 @@ const LESSONS={
  anchor_ambiguous:[ANY,1,'Extend before with neighboring text from the same line until it occurs exactly once in source_excerpt.'],
  oversized:[ANY,1,'Replace the smallest unique fragment possible; long before and after strings exceed the review limit.'],
  python_indent:[['py'],1,'For a multiline Python replacement, start before at the beginning of the line including its indentation and keep that indentation in after.'],
+ python_local_import:[['py'],1,'Do not add imports inside a Python function. They may shadow module bindings used earlier in the same function; reuse existing imported modules and helpers.'],
  restricted_call:[CODE,1,'Add or remove no fetch, require, import, exec, spawn, open, readFile, writeFile or subprocess call; reuse existing helpers and use .test() for regex checks.'],
  undeclared:[CODE,2,'Declare every new variable before use and reference only names visible in source_excerpt.'],
  arity:[CODE,2,'Call each existing helper with the same number, order and units of arguments that source_excerpt shows.'],
