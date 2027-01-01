@@ -1,3 +1,4 @@
+import './test_rovor_verified_source_findings_replenishment.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -2326,6 +2327,9 @@ test('ready audio retrieval cannot substitute a text script or another music res
   assert.deepEqual(result.reference.items.map(x=>x.id),[expected.id],query);
   assert.deepEqual(result.links.map(l=>l.href),['/api/hud/tools/'+prefix+'-file/'+expected.id+'/'+expected.output_sha256,'/api/hud/tools/'+prefix+'-preview/'+expected.id+'/'+expected.output_sha256]);
  }
+ const older={...voice,id:'f'.repeat(32),finished_at:now-100};
+ const latest=await groundedFiles({source:'private_d1_artifact_index',observed_at:now,query:'narration',view:'ready',items:[older,script,voice],next:null},{kind:'files',query:'narration',ready:true,preview:true,latest:true},now);
+ assert.deepEqual(latest.reference.items.map(x=>x.id),[voice.id]);
  const empty=await groundedFiles({source:'private_d1_artifact_index',observed_at:now,query:'narration',view:'ready',items:[script],next:null},{kind:'files',query:'narration',ready:true,preview:true},now);
  assert.deepEqual(empty.links,[]);
 });
@@ -2345,4 +2349,24 @@ test('saved MP4 card avoids duplicate download while retaining source ZIP and vi
   assert.equal(downloads.length,expected,kind+' '+withFile);
   assert.deepEqual(downloads.map(n=>n.href),expected===2?[links[0].href,links[1].href]:[links[0].href]);
  }
+});
+
+
+test('downloading an explicit latest video reads saved media instead of requesting inference',async t=>{
+ if(unresolvedProductFinding('latest-video-download-read-v1'))return t.skip('exact known source defect awaiting assignment');
+ const {groundedIntent}=await import('../dashboard/command-center/native-v8-9/chat-read-intents.mjs');
+ for(const q of ['Download my latest video','Download our newest animation','Download the last saved motion clip','Download the video you just made for me']){
+  assert.deepEqual(groundedIntent(q),{kind:'files',query:'motion clip',videos:true,latest:true},q);
+ }
+ assert.equal(groundedIntent('Generate my latest video'),null);
+ assert.equal(groundedIntent('Download a random new video from the internet'),null);
+});
+test('live workforce card accepts authenticated high queue counts without inventing assignments',async t=>{
+ if(unresolvedProductFinding('large-queue-live-card-v1'))return t.skip('exact known source defect awaiting assignment');
+ const {liveAutonomyReading}=await import('../dashboard/command-center/native-v8-9/chat-autonomy.mjs');
+ const now=Date.now(),data={source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,enabled:true,admission:{source:'read_only_private_D1',observed_at:now,queued_jobs:145,running_or_uncertain:0},hosted_presence:{source:'authenticated_private_hosted_policy',contact_fresh:true,last_contact_at:now},items:[]};
+ assert.equal(liveAutonomyReading(data,now)?.state,'queued');
+ assert.equal(liveAutonomyReading({...data,enabled:false},now)?.state,'paused');
+ assert.equal(liveAutonomyReading({...data,admission:{...data.admission,running_or_uncertain:104}},now)?.state,'attention');
+ for(const q of [-1,NaN,1.5,Number.MAX_SAFE_INTEGER+1,'145'])assert.equal(liveAutonomyReading({...data,admission:{...data.admission,queued_jobs:q}},now),null);
 });

@@ -145,5 +145,17 @@ export const VERIFIED_SOURCE_FINDINGS=Object.freeze([
     "path": "dashboard/command-center/native-v8-9/studio-audio.mjs",
     "before": " async function load(){const e=++epoch;try{const r=await win.fetch('/api/hud/tools/voice'+(selected?'/'+selected:''),{credentials:'same-origin',cache:'no-store'});if(!r.ok)throw Error('unavailable');const data=await r.json();if(e!==epoch||isDestroyed()||!isActive())return;show(data);}catch{if(e===epoch&&isActive()&&!isDestroyed()){ready=false;update();status.textContent='Voice status unavailable. Refresh to check the VPS.';}}}\n async function generate(){if(!ready||busy||!script.value.trim())return;const e=++epoch;const id=Array.from(win.crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');busy=true;update();status.textContent='Sending a private narration job…';try{const r=await win.fetch('/api/hud/tools/voice',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({client_id:id,text:script.value.trim().replace(/\\s+/g,' '),voice:voice.value,speed:Number(speed.value)})});const data=await r.json();if(e!==epoch||isDestroyed()||!isActive())return;if(!r.ok||!data.job)throw Error('unavailable');selected=data.job.id;show({ready:true,job:data.job});}catch{if(e===epoch&&isActive()&&!isDestroyed()){ready=false;busy=false;selected=id;status.textContent='Submission not confirmed. Refresh to recover its status.';update();}}}",
     "objective": "Prevent a refresh or details-toggle GET from superseding a pending voice POST. Add local submitting flag; load returns while submitting, generate sets it before await and clears in finally. Retain client ID for recovery before POST, existing epoch/active checks and no auto-resubmit. One pending submission must not allow a second."
+  },
+  {
+    "check": "latest-video-download-read-v1",
+    "path": "dashboard/command-center/native-v8-9/chat-read-intents.mjs",
+    "before": "  const naturalVideo=/^(?:show(?: me)?|open|watch|play|view|find|see|(?:let me|(?:can|could|may) i|to) (?:see|watch|play|view|open)|where(?:['’]s| is| can i (?:find|watch|see))) (?:the |our |my |your )?(?:(latest|last|newest|most recent) )?(?:(?:saved|finished|completed) )?(?:video|animation|clip|motion clip|video clip)(?: ((?:you|we|rovor) (?:have |just |have just )?(?:made|created|finished|produced|completed|rendered)(?: for (?:me|us))?))?(?:,? please)?$/.exec(q);",
+    "objective": "Route explicit Download my latest video or Download our newest animation to the same saved video read as Play, without inference. Add download to the naturalVideo regex leading verb alternatives; retain its existing latest/created qualifiers, anchored grammar, video query and original negative creation/edit behavior."
+  },
+  {
+    "check": "large-queue-live-card-v1",
+    "path": "dashboard/command-center/native-v8-9/chat-autonomy.mjs",
+    "before": "  ![a.queued_jobs,a.running_or_uncertain].every(x=>Number.isSafeInteger(x)&&x>=0&&x<=100)||!Array.isArray(data.items))return null;",
+    "objective": "Keep the live workforce card usable for the owner’s unbounded queue. Remove only the arbitrary x<=100 restriction from the two authenticated nonnegative safe-integer counts; keep all source, observation, STOP, freshness, number and items validation. Do not change admission or schedule."
   }
 ]);
