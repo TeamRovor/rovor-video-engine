@@ -2427,3 +2427,11 @@ test('explicit download of latest saved generated artwork uses the existing priv
  for(const q of ['Download my latest generated photo','Download our newest saved artwork','Download the last original image','Open the latest artwork'])assert.deepEqual(groundedIntent(q),{kind:'artwork',latest:true},q);
  for(const q of ['Download a random photo','Download my photo','Create my latest generated photo','Edit my latest generated photo','Do not download my latest generated photo','Download my latest generated photo from the internet'])assert.equal(groundedIntent(q),null,q);
 });
+
+test('explicit Download of named saved video variants uses the exact existing read',async t=>{
+ if(unresolvedProductFinding('named-video-download-read-v1'))return t.skip('exact known source defect awaiting assignment');
+ for(const [q,expected] of [['Download my latest logo animation',{kind:'files',query:'studio motion ident',videos:true,latest:true}],['Download our revised ROVOR studio motion ident',{kind:'files',query:'revised rovor studio motion ident',videos:true,latest:true}],['Download my saved portrait video',{kind:'files',query:'portrait blender product motion clip',videos:true}],['Download our product animation',{kind:'files',query:'product motion clip',videos:true}],['Play my latest logo animation',{kind:'files',query:'studio motion ident',videos:true,latest:true}]]){
+  assert.deepEqual(groundedIntent(q),expected,q);
+ }
+ for(const q of ['Create my latest logo animation','Edit my saved portrait video','Download a random product animation from the internet','Do not download our product animation'])assert.equal(groundedIntent(q),null,q);
+});
