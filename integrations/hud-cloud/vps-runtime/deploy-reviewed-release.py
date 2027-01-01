@@ -386,6 +386,18 @@ def main():
             status(sha,rid,'waiting_idle',str(e));waiting=True;continue
         except Fail as e:
             reason=str(e)
+            if reason=='superseded_by_main':
+                # A late, independently tested run can arrive after a newer
+                # healthy descendant has already mounted, even outside the
+                # minimum interval. Record inclusion, never a downgrade.
+                try:
+                    mounted=live_sha()
+                    if mounted and mounted!=sha and ancestor(sha,mounted) and health(mounted):
+                        verify_protected_run(sha,rid)
+                        status(sha,rid,'superseded','included_in_live_descendant');path.unlink();continue
+                except Wait as pending_verification:
+                    status(sha,rid,'waiting_idle',str(pending_verification));waiting=True;continue
+                except Fail:pass
             status(sha,rid,'superseded' if reason=='superseded_by_main' else 'failed',reason);path.unlink()
         except Exception:
             status(sha,rid,'failed','unexpected_release_failure');path.unlink()
