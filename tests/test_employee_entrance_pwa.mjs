@@ -40,7 +40,7 @@ test('viewport bridge reports keyboard state without changing authentication or 
  const props=new Map(),events={},vvEvents={},messages=[];
  let raf=null,mobile=true;
  const frame={contentWindow:{postMessage:(body,origin)=>messages.push({body,origin})},addEventListener(){}};
- const document={activeElement:null,querySelector:selector=>selector==='iframe'?frame:null,documentElement:{style:{setProperty:(k,v)=>props.set(k,v),removeProperty:k=>props.delete(k)}}};
+ const document={activeElement:null,querySelector:()=>frame,documentElement:{style:{setProperty:(k,v)=>props.set(k,v),removeProperty:k=>props.delete(k)}}};
  const viewport={height:844,scale:1,offsetTop:0,addEventListener:(e,fn)=>vvEvents[e]=fn};
  const ctx={document,innerWidth:390,innerHeight:844,window:{visualViewport:viewport},matchMedia:()=>({get matches(){return mobile;}}),addEventListener:(e,fn)=>events[e]=fn,requestAnimationFrame:fn=>{raf=fn;return 1;}};
  const flush=()=>{const fn=raf;raf=null;fn();};
@@ -74,7 +74,7 @@ test('viewport bridge reports keyboard state without changing authentication or 
 test('blank embed has an accessible direct recovery path only after waiting for trusted readiness',()=>{
  const frameWindow={postMessage(){}},frame={contentWindow:frameWindow,addEventListener(){}},recovery={hidden:true};
  const listeners={},timerCallbacks=new Map();let nextTimer=0;
- const ctx={document:{querySelector:selector=>selector==='iframe'?frame:selector==='#employee-recovery'?recovery:null,documentElement:{style:{setProperty(){},removeProperty(){}}}},window:{},matchMedia:()=>({matches:false}),addEventListener:(event,fn)=>listeners[event]=fn,requestAnimationFrame:()=>1,setTimeout:(fn,ms)=>{assert.equal(ms,8000);const id=++nextTimer;timerCallbacks.set(id,fn);return id;},clearTimeout:id=>timerCallbacks.delete(id)};
+ const ctx={document:{querySelector:()=>frame,getElementById:id=>id==='employee-recovery'?recovery:null,documentElement:{style:{setProperty(){},removeProperty(){}}}},window:{},matchMedia:()=>({matches:false}),addEventListener:(event,fn)=>listeners[event]=fn,requestAnimationFrame:()=>1,setTimeout:(fn,ms)=>{assert.equal(ms,8000);const id=++nextTimer;timerCallbacks.set(id,fn);return id;},clearTimeout:id=>timerCallbacks.delete(id)};
  vm.runInNewContext(script,ctx);
  assert.equal(recovery.hidden,true,'healthy first paint is not cluttered');
  assert.match(html,/<aside id="employee-recovery" hidden aria-label="Workspace connection recovery">/);

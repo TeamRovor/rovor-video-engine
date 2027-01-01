@@ -5,7 +5,7 @@ const mobile=matchMedia('(max-width:880px), (min-width:881px) and (max-width:102
 let raf=null,closed=0,width=0,keyboard=false;
 // An iframe load event is not proof the cross-origin application is healthy.
 // Offer recovery only while the existing origin-checked handshake is missing.
-const recovery=document.querySelector('#employee-recovery');
+const recovery=document.getElementById?.('employee-recovery');
 let ready=false;
 const recoveryTimer=recovery?setTimeout(()=>{if(!ready)recovery.hidden=false;},8000):null;
 function confirmReady(){
