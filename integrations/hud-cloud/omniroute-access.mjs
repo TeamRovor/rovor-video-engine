@@ -163,6 +163,16 @@ async function refreshCounts(db,origin,now,send){
  }catch{}
  return false;
 }
+// A gateway may persist its authenticated aggregate before a later detail
+// read or HTTP acknowledgement fails. Verify the actual stored report rather
+// than replaying a ticket or treating a stale timestamp as a refresh.
+function verifiedUsageRead(record,now,before,accepted){
+ const at=record?.observed_at;
+ if(!Number.isSafeInteger(at)||at<now-60000||at>now+60000||
+    Number.isSafeInteger(before)&&at<before)return false;
+ let report;try{report=hostedReport(JSON.parse(record.report),now);}catch{return false;}
+ return report?.at===at&&(accepted===true||at>=now&&(!Number.isSafeInteger(before)||at>before));
+}
 export async function requestCounts(request,db,owner,now,send=fetch){
  const url=new URL(request.url);
  if(!owner||request.method!=='POST'||request.headers.get('origin')!==url.origin||url.search)return deny();
@@ -170,14 +180,13 @@ export async function requestCounts(request,db,owner,now,send=fetch){
  const reply=(status,body)=>new Response(JSON.stringify(body),{status,headers:{...headers,'Content-Type':'application/json; charset=utf-8'}});
  const row=await db.prepare('SELECT origin FROM hud_omni_console WHERE id=1').first();
  if(!trusted(row?.origin))return wantsJson?reply(503,{error:'hosted_reading_unavailable'}):screen(503,'<p>The gateway is unavailable.</p><a href="/usage">Saved usage</a>');
- const before=wantsJson?(await db.prepare('SELECT observed_at FROM hud_omni_hosted WHERE id=1').first())?.observed_at:null;
- if(await refreshCounts(db,row.origin,now,send)){
+ const before=(await db.prepare('SELECT observed_at FROM hud_omni_hosted WHERE id=1').first())?.observed_at;
+ const accepted=await refreshCounts(db,row.origin,now,send);
+ const current=await db.prepare('SELECT observed_at,report FROM hud_omni_hosted WHERE id=1').first();
+ if(verifiedUsageRead(current,now,before,accepted)){
   if(!wantsJson)return Response.redirect(url.origin+'/usage?view=cloud',303);
-  // The gateway may reuse a reading from its 60-second cache. Confirm
-  // the matching D1 observation rather than treating HTTP 204 as proof.
-  const after=(await db.prepare('SELECT observed_at FROM hud_omni_hosted WHERE id=1').first())?.observed_at;
-  if(Number.isSafeInteger(after)&&after>=now-60000&&after<=now+60000&&(!Number.isSafeInteger(before)||after>=before))
-   return reply(200,{source:'hosted_omniroute_owner_refresh',state:Number.isSafeInteger(before)&&before===after?'reused':'refreshed',observed_at:after,model_call_started:false});
+  const after=current.observed_at;
+  return reply(200,{source:'hosted_omniroute_owner_refresh',state:Number.isSafeInteger(before)&&before===after?'reused':'refreshed',observed_at:after,model_call_started:false});
  }
  return wantsJson?reply(503,{error:'hosted_reading_unconfirmed'}):screen(503,'<p>The cloud reading could not refresh. Your saved totals are intact.</p><a href="/usage?view=cloud">Last cloud reading</a>');
 }
@@ -221,11 +230,10 @@ export async function scheduledHostedUsage(db,now,send=fetch){
  .bind(now,now+USAGE_BACKOFF,row.origin,now-(currentReadingNeeded?USAGE_ACTIVE_FRESH:USAGE_IDLE_FRESH),
     Number(currentReadingNeeded),USAGE_IDLE_INTERVAL,USAGE_ACTIVE_INTERVAL).run();
  if(claim.meta?.changes!==1)return {state:'not_due'};
+ const before=(await db.prepare('SELECT observed_at FROM hud_omni_hosted WHERE id=1').first())?.observed_at;
  const accepted=await refreshCounts(db,row.origin,now,send);
- // The gateway may report success without a newly persisted reading (for
- // example, a concurrent manual refresh). Require actual recent D1 evidence.
- const current=await db.prepare('SELECT observed_at FROM hud_omni_hosted WHERE id=1').first();
- const verified=accepted&&Number.isSafeInteger(current?.observed_at)&&current.observed_at>=now-60000&&current.observed_at<=now+60000;
+ const current=await db.prepare('SELECT observed_at,report FROM hud_omni_hosted WHERE id=1').first();
+ const verified=verifiedUsageRead(current,now,before,accepted);
  // A verified success grants the idle lease. The registered VPS or a new
  // completed receipt may shorten it; the distinct failed-read lease cannot.
  if(verified)await db.prepare('UPDATE hud_omni_usage_refresh SET next_attempt_at=? WHERE id=1 AND attempted_at=?').bind(now+USAGE_IDLE_INTERVAL,now).run();

@@ -25,8 +25,11 @@ def draw(frame,shape):
  d.tag_positions_changed()
 lines=(out/'moho-switch.dat').read_text().splitlines(); assert lines[0]=='MohoSwitch1'; pairs={int(k):s for k,s in (line.split() for line in lines[1:] if line.strip())}; assert pairs and set(pairs.values())<=set(controls)
 for frame,shape in sorted(pairs.items()):draw(frame,shape)
-data=json.loads((out/'mouth-cues.json').read_text()); scene.frame_end=math.ceil(data['metadata']['duration']*24);scene.frame_start=1;scene.render.fps=24;scene.render.resolution_x=480;scene.render.resolution_y=480;scene.render.resolution_percentage=100
-scene['Lip Sync']='Original Scout rig with Rhubarb 1.13.0 offline mouth cue timing and editable switch drawings. 24 FPS.';scene['Mouth frames']=len(pairs)
+data=json.loads((out/'mouth-cues.json').read_text());receipt=json.loads((out/'receipt.json').read_text())
+fps=receipt.get('fps');duration=receipt.get('duration_seconds');cue_duration=data['metadata']['duration']
+if type(fps) is not int or fps not in (12,24,25,30,60) or not isinstance(duration,(int,float)) or isinstance(duration,bool) or not 0<duration<=120 or not isinstance(cue_duration,(int,float)) or isinstance(cue_duration,bool) or not math.isfinite(cue_duration) or abs(cue_duration-duration)>1e-6:raise ValueError('invalid receipt timeline')
+scene.frame_end=math.ceil(duration*fps);scene.frame_start=1;scene.render.fps=fps;scene.render.fps_base=1.0;scene.render.resolution_x=480;scene.render.resolution_y=480;scene.render.resolution_percentage=100
+scene['Lip Sync']=f'Original Scout rig with Rhubarb 1.13.0 offline mouth cue timing and editable switch drawings. {fps} FPS.';scene['Mouth frames']=len(pairs)
 # Keep exact voice waveform embedded in the editable project so timing remains portable.
 sound=bpy.data.sounds.load(str(out/'speech.wav'),check_existing=True);sound.pack()
 seq=scene.sequence_editor_create();strip=seq.sequences.new_sound(name='Scout original synthetic dialogue',filepath=str(out/'speech.wav'),channel=1,frame_start=1);strip.sound.pack();scene.render.use_sequencer=False

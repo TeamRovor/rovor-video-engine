@@ -1113,3 +1113,53 @@ test('normal authenticated HUD browser saves fixed app descriptors without owner
  assert.equal((await browser(route,{method:'POST',body:{id,kind:'tasks'}})).status,200);
  assert.equal((await browser(route,{method:'POST',body:{id,kind:'quote'}})).status,409);
 });
+
+test('a lost usage refresh response still recognizes only a newly persisted validated account reading',async()=>{
+ const env=environment(),vps='https://omni.rovordigital.com',origin='https://hud.private.workers.dev';
+ const {scheduledHostedUsage,hostedUsageSnapshot,requestCounts}=await import('../integrations/hud-cloud/omniroute-access.mjs');
+ let now=NOW,calls=0,mode='lost-after-publish';
+ const publish=(at,valid=true)=>env.DB.prepare('INSERT INTO hud_omni_hosted(id,observed_at,report) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET observed_at=excluded.observed_at,report=excluded.report').bind(at,JSON.stringify(valid?{at,rows:[{provider:'groq',calls:1,ok:1,tokens:9,limits:[{key:'requests_per_day',used:1,total:20,left:19,reset:null,currency:null}]}]}:{at,rows:[{provider:'unknown'}]})).run();
+ await env.DB.prepare('INSERT INTO hud_omni_console(id,origin,registered_at) VALUES(1,?,?)').bind(vps,now).run();
+ await env.DB.prepare('UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1').run();
+ const send=async(url,opt)=>{
+  assert.equal(url,vps+'/usage-refresh');assert.equal(opt.redirect,'manual');calls++;
+  if(mode==='lost-after-publish'){await publish(now);throw new DOMException('response lost','TimeoutError');}
+  if(mode==='invalid-after-publish'){await publish(now,false);return new Response(null,{status:503});}
+  return new Response(null,{status:503});
+ };
+ assert.equal((await scheduledHostedUsage(env.DB,now,send)).state,'refreshed','fresh D1 reading survives lost HTTP acknowledgement');
+ assert.equal(calls,1,'never replay a ticket after ambiguous response');
+ assert.equal((await hostedUsageSnapshot(env.DB,now)).refresh.state,'last_refresh_confirmed');
+ now+=10*60000;mode='no-publish';assert.equal((await scheduledHostedUsage(env.DB,now,send)).state,'unconfirmed');assert.equal(calls,2);
+ assert.equal((await hostedUsageSnapshot(env.DB,now)).observed_at,NOW);
+ now+=20*60000;mode='invalid-after-publish';assert.equal((await scheduledHostedUsage(env.DB,now,send)).state,'unconfirmed');assert.equal(calls,3);
+ const request=()=>new Request(origin+'/api/hud/owner/omniroute-usage',{method:'POST',headers:{Origin:origin,Accept:'application/json'}});
+ now+=60000;mode='lost-after-publish';const manual=await requestCounts(request(),env.DB,true,now,send);assert.equal(manual.status,200);assert.equal((await manual.json()).observed_at,now);assert.equal(calls,4);
+ mode='no-publish';const stale=await requestCounts(request(),env.DB,true,now+1,send);assert.equal(stale.status,503,'without new evidence do not claim a refresh after lost response');assert.equal(calls,5);
+});
+
+test('slow account usage read does not hold idle slots while preserving the same three-read bound',async()=>{
+ const {hostedCounts}=await import('../integrations/hud-cloud/omniroute-door.mjs');
+ const held=Promise.withResolvers(),entered=Promise.withResolvers();const providers=['openrouter','groq','gemini','nvidia','cloudflare-ai','mistral'];
+ let active=0,maxActive=0;const started=[];
+ const read=async path=>{
+  if(path==='/api/providers')return {connections:providers.map(provider=>({provider,id:provider,isActive:true}))};
+  if(path.startsWith('/api/usage/call-logs?')){
+   const provider=new URL('https://fixture.invalid'+path).searchParams.get('connectionId');started.push(provider);
+   active++;maxActive=Math.max(maxActive,active);
+   try{
+    if(provider==='openrouter'){entered.resolve();await held.promise;}
+    else await new Promise(resolve=>setImmediate(resolve));
+    return {totals:{count:0,inputTokens:0,outputTokens:0}};
+   }finally{active--;}
+  }
+  return {quotas:{}};
+ };
+ const pending=hostedCounts(read,()=>NOW);await entered.promise;
+ for(let i=0;i<4;i++)await new Promise(resolve=>setImmediate(resolve));
+ try{assert(started.includes('nvidia'),'a later readable provider starts while the first read is still pending');assert(maxActive<=3);}
+ finally{held.resolve();}
+ const result=await pending;
+ assert.deepEqual(result.rows.map(x=>x.provider),providers,'preserve original deterministic result order');
+ assert.equal(new Set(started).size,providers.length,'exact once per provider');
+});

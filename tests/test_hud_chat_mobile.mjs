@@ -2456,3 +2456,34 @@ test('private WebP photo editing bounds actual static headers before browser dec
   assert.equal(decodes,3,'actual static lossy, lossless and alpha WebP reach existing decode');
  }finally{if(desc)Object.defineProperty(globalThis,'createImageBitmap',desc);else delete globalThis.createImageBitmap;}
 });
+
+test('explicit all-provider and model usage refreshes remain read-only',t=>{
+ if(unresolvedProductFinding('provider-all-model-usage-refresh-v1'))return t.skip('exact known source defect awaiting assignment');
+ for(const q of ['Refresh all provider usage','Refresh all model usage','Refresh OmniRoute model usage','Refresh all providers’ usage','Recheck all provider quotas','Refresh all usage','Refresh hosted usage'])assert.deepEqual(naturalUsageRefresh(q),{kind:'capacity',providers:null},q);
+ for(const [q,providers] of [['Refresh Gemini quota',['gemini']],['Refresh Cloudflare Workers AI quota',['cloudflare']]])assert.deepEqual(naturalUsageRefresh(q),{kind:'capacity',providers},q);
+ for(const q of ['Refresh all paid provider usage','Update all model settings','What is all provider usage?','Refresh provider usage and enable paid fallback','Do not refresh all provider usage'])assert.equal(naturalUsageRefresh(q),null,q);
+});
+
+test('Ask ROVOR attachment staging never decodes malformed or oversized static photos',async t=>{
+ if(unresolvedProductFinding('ask-attachment-static-predecode-v1'))return t.skip('exact known source defect awaiting assignment');
+ const {mountContext}=await import('../dashboard/command-center/native-v8-9/ask-context.mjs');
+ const normal=Uint8Array.from(Buffer.from('UklGRhwAAABXRUJQVlA4TA8AAAAvD8ACAAcQ/Y/+ByKi/wEA','base64'));
+ const oversized=normal.slice();new DataView(oversized.buffer).setUint32(21,8191|(8191<<14),true);
+ const nodes=[];let decodes=0;
+ function el(tag,props={},...children){const n={tag,...props,children,attrs:{},events:{},setAttribute(k,v){this.attrs[k]=v;},append(...x){this.children.push(...x);},prepend(...x){this.children.unshift(...x);},replaceChildren(...x){this.children=x;},addEventListener(k,v){this.events[k]=v;}};nodes.push(n);return n;}
+ const input=el('textarea'),form=el('form');form.parentNode={insertBefore(){}};
+ const previous=new Map(['document','createImageBitmap'].map(k=>[k,Object.getOwnPropertyDescriptor(globalThis,k)]));
+ Object.defineProperty(globalThis,'document',{value:{createTextNode:s=>s},configurable:true,writable:true});
+ Object.defineProperty(globalThis,'createImageBitmap',{value:async()=>{decodes++;throw Error('decode fixture');},configurable:true,writable:true});
+ try{
+  const context=mountContext({el,input,form,repoOptions:[],getHost:()=>false,limit:12000,getThread:()=>1});
+  const picker=nodes.find(x=>x.tag==='input'&&x.type==='file');
+  for(const bytes of [new Uint8Array([1]),normal.slice(0,-1),oversized]){
+   const file=new Blob([bytes],{type:'image/webp'});picker.files=[file];await picker.onchange();
+   assert.equal(decodes,0,'bad data must not reach browser decoder');assert.equal(context.localMediaFile(),null);
+   assert.equal(context.imageReady(),false);
+  }
+  const valid=new Blob([normal],{type:'image/webp'});picker.files=[valid];await picker.onchange();
+  assert.equal(decodes,1,'valid static photo reaches existing browser normalization');assert.equal(context.localMediaFile(),valid);
+ }finally{for(const [k,desc] of previous){if(desc)Object.defineProperty(globalThis,k,desc);else delete globalThis[k];}}
+});

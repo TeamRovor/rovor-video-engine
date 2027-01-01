@@ -235,5 +235,17 @@ export const VERIFIED_SOURCE_FINDINGS=Object.freeze([
     "path": "tools/build_rovor_scout_lipsync.py",
     "before": "data=json.loads((out/'mouth-cues.json').read_text()); scene.frame_end=math.ceil(data['metadata']['duration']*24);scene.frame_start=1;scene.render.fps=24;scene.render.resolution_x=480;scene.render.resolution_y=480;scene.render.resolution_percentage=100\nscene['Lip Sync']='Original Scout rig with Rhubarb 1.13.0 offline mouth cue timing and editable switch drawings. 24 FPS.';scene['Mouth frames']=len(pairs)",
     "objective": "Blender 3D animation: read FPS and duration from receipt.json, require integer FPS in 12,24,25,30,60 and positive finite duration matching cue metadata. Set scene.frame_end=ceil(duration*fps), render.fps=fps, fps_base=1.0 and truthful FPS label. Keep editable switch shapes, original WAV, resolution and portable render path. Reject bad timing."
+  },
+  {
+    "check": "provider-all-model-usage-refresh-v1",
+    "path": "dashboard/command-center/native-v8-9/chat-read-intents.mjs",
+    "before": "  if(!/^(?:refresh|recheck|update) (?:the |my |our )?(?:(?:all |hosted |omniroute |provider |providers' |google gemini |gemini |groq |open ?router |cloudflare(?: workers ai| ai)? |nvidia |mistral |cohere |samba ?nova |hugging ?face |bazaar ?link |kilo(?: gateway)? |requesty |cl[o\u014d]d(?:free)? |orca ?router )?)(?:usage(?: levels| readings)?|quota(?:s)?|(?:account |provider )?allowances?|rate limits?)(?: now| please)?$/.test(q))return null;",
+    "objective": "Improve provider usage: route explicit Refresh all provider usage, Refresh all model usage, Refresh OmniRoute model usage, Refresh all providers\u2019 usage, Recheck all provider quotas through existing naturalUsageRefresh. Allow optional all + hosted/omniroute + provider(s apostrophe)/model qualifier. Preserve named providers and anchored rejection."
+  },
+  {
+    "check": "ask-attachment-static-predecode-v1",
+    "path": "dashboard/command-center/native-v8-9/ask-context.mjs",
+    "before": "      if(!file.size||(!video&&!photo)||file.size>(video?64:24)*1024*1024){label.textContent='Choose a supported photo under 24 MB or video under 64 MB.';return;}\n      mediaFile=file;mediaKind=video?'video':'image';\n      if(video){",
+    "objective": "Fix Ask ROVOR photo attachment before mediaFile assignment: if photo, dynamically import photoPredecodeValid from ./studio-image.mjs, validate Uint8Array(await file.arrayBuffer()) and file.type; honor generation/thread fence after await. On invalid hide consent, leave attachment unset, show useful label. Preserve other attachment types and consent."
   }
 ]);
