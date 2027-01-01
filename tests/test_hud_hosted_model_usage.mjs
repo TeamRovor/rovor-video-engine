@@ -171,3 +171,41 @@ test('saved history computes the exact input plus output token aggregate',async(
  assert.match(html,/27 model calls · 27 tokens/);
  assert.doesNotMatch(html,/— tokens/);
 });
+
+test('aggregate is saved before model scans and oversized accounts never read futile detailed logs',async()=>{
+ const trace=[];let published=false;
+ const huge={count:446,inputTokens:100,outputTokens:200},small={count:3,inputTokens:6,outputTokens:13};
+ const read=async path=>{
+  trace.push(path);
+  if(path==='/api/providers')return {connections:[{provider:'groq',id:'huge',isActive:true},{provider:'gemini',id:'small',isActive:true}]};
+  if(path.includes('/api/models/catalog'))return {catalog:{groq:{models:[{id:'groq/a',type:'chat'}]}}};
+  if(path==='/api/usage/huge')return {quotas:{}};
+  const q=new URL('https://fixture.invalid'+path).searchParams,large=q.get('connectionId')==='huge',t=large?huge:small;
+  if(q.get('limit')==='250'){
+   assert(published,'large detail scan must wait until the aggregate is durably saved');
+   assert.equal(large,false,'known above-cap account must not request raw detail rows');
+   return {rows:raw.map(x=>({...x,provider:'gemini',connectionId:'small'})),totals:small};
+  }
+  return {rows:[],totals:q.get('status')==='ok'?{...t,count:large?417:2}:t};
+ };
+ const result=await hostedCounts(read,()=>NOW,{includeModels:true,publishAggregate:async aggregate=>{
+  assert.equal(aggregate.rows.find(x=>x.provider==='groq').calls,446);
+  assert(!trace.some(x=>x.includes('limit=250')));published=true;return 204;
+ }});
+ assert.equal(result.publication,204);assert.equal(result.details.find(x=>x.provider==='groq').usage,null);
+ assert.deepEqual(result.details.find(x=>x.provider==='gemini').usage,exactModelUsage(raw.map(x=>({...x,provider:'gemini',connectionId:'small'})),small,2,'gemini','small'));
+ assert.equal(trace.filter(x=>x.includes('limit=250')).length,1);
+});
+
+test('changed detail counters cannot be attached to an earlier saved aggregate',async()=>{
+ let aggregate=null;
+ const read=async path=>{
+  if(path==='/api/providers')return {connections:[{provider:'groq',id:'internal-id',isActive:true}]};
+  if(path==='/api/usage/internal-id')return {quotas:{}};
+  if(path.includes('/api/models/catalog'))return {catalog:{}};
+  if(path.includes('limit=250')){assert(aggregate);return {rows:raw,totals:{...totals,count:4}};}
+  return {rows:[],totals:path.includes('status=ok')?{...totals,count:2}:totals};
+ };
+ const result=await hostedCounts(read,()=>NOW,{includeModels:true,publishAggregate:async value=>{aggregate=value;return 204;}});
+ assert.equal(aggregate.rows[0].calls,3);assert.equal(result.details[0].usage,null);
+});

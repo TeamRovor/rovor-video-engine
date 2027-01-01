@@ -295,5 +295,11 @@ export const VERIFIED_SOURCE_FINDINGS=Object.freeze([
     "path": "dashboard/command-center/native-v8-9/chat-read-intents.mjs",
     "before": "  if(!/^(?:refresh|recheck|update) (?:the |my |our )?(?:all )?(?:(?:hosted |omniroute )?(?:provider |providers['\u2019] |model )?|google gemini |gemini |groq |open ?router |cloudflare(?: workers ai| ai)? |nvidia |mistral |cohere |samba ?nova |hugging ?face |bazaar ?link |kilo(?: gateway)? |requesty |cl[o\u014d]d(?:free)? |orca ?router )(?:usage(?: levels| readings)?|quota(?:s)?|(?:account |provider )?allowances?|rate limits?)(?: now| please)?$/.test(q))return null;",
     "objective": "Improve provider usage: recognize Refresh API usage, Refresh all API usage, Can you refresh my API usage?, and Refresh API provider usage via naturalUsageRefresh. Add optional api after hosted/omniroute and before provider/model qualifier. Preserve named providers, strict question/command guards and read-only behavior."
+  },
+  {
+    "check": "webvtt-invalid-cue-payload-v1",
+    "path": "dashboard/command-center/native-v8-9/studio-video.mjs",
+    "before": "  if(!lines.some(line=>line.trim()))problems.push(label+'caption text is empty.');\n  if(start<priorStart)problems.push(label+'starts out of sequence.');",
+    "objective": "Video quality: WebVTT cue payload must not contain the timing delimiter --> (W3C WebVTT cue block syntax). In inspectCaptionTiming add a problem for a WebVTT payload line containing -->, between empty-text and sequence validation. Keep private text out of report, existing SRT behavior, valid caption timing and overlap checks."
   }
 ]);

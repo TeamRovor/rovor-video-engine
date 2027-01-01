@@ -1253,3 +1253,37 @@ test('scheduled usage accepts a bounded chunked ticket and records the exact fai
  assert.deepEqual(second.refresh_diagnostic,{attempted_at:now,state:'confirmed',stage:'reading_confirmed',http_status:204});
  assert.equal(requests,2);assert.equal(loginCalls,2);
 });
+
+test('scheduled aggregate publication retains its exact rejection or timeout without replaying the ticket',async()=>{
+ const env=environment(),domain='omni.rovordigital.com',origin='https://hud.private.workers.dev',credential='f'.repeat(64);
+ const pin=createHash('sha256').update(credential).digest('hex'),source=fs.readFileSync(new URL('../integrations/hud-cloud/omniroute-access.mjs',import.meta.url),'utf8').replace(/const verifier = '[a-f0-9]{64}'/,"const verifier = '"+pin+"'");
+ const {channel}=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
+ const {scheduledHostedUsage,hostedUsageSnapshot}=await import('../integrations/hud-cloud/omniroute-access.mjs');
+ let now=NOW,mode='reject',writes=0,requests=0;
+ const send=async(url,opts={})=>{
+  if(url.startsWith(origin)){
+   const body=JSON.parse(opts.body);
+   if(body.action==='hosted'){writes++;if(mode==='timeout')throw new DOMException('fixture','TimeoutError');if(mode==='reject')return new Response(null,{status:422});}
+   return channel(new Request(url,opts),env.DB,now,r=>r.json());
+  }
+  if(url.endsWith('/api/health'))return new Response('ok');
+  if(url.endsWith('/api/auth/login'))return new Response('{}',{headers:{'Set-Cookie':'auth_token=fixture; Path=/'}});
+  if(url.endsWith('/api/providers'))return Response.json({connections:[{id:'fixture-id',provider:'groq',isActive:true}]});
+  if(url.endsWith('/api/usage/fixture-id'))return Response.json({quotas:{}});
+  if(url.includes('/api/models/catalog'))return Response.json({catalog:{}});
+  return Response.json({rows:[],totals:{count:0,inputTokens:0,outputTokens:0}});
+ };
+ const gate=consoleServer({PRIVATE_HUD_ORIGIN:origin,ROVOR_CONSOLE_DOMAIN:domain,CONSOLE_SERVICE_SECRET:credential,CONSOLE_INITIAL_PASSWORD:'b'.repeat(64)},send,()=>now);
+ assert.equal(await gate.register(),'registered_204');
+ await env.DB.prepare('UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1').run();
+ const call=(url,opts)=>{requests++;return gate.fetch(new Request(url,{...opts,headers:{...opts.headers,'Content-Length':'64'}}));};
+ for(const [kind,status] of [['reject',422],['timeout',504],['ok',204]]){
+  mode=kind;const result=await scheduledHostedUsage(env.DB,now,call);
+  const verified=kind==='ok';assert.equal(result.state,verified?'refreshed':'unconfirmed');
+  const report=await hostedUsageSnapshot(env.DB,now);
+  assert.deepEqual(report.refresh_diagnostic,{attempted_at:now,state:verified?'confirmed':'unconfirmed',stage:verified?'reading_confirmed':'aggregate_publish',http_status:status});
+  assert.equal(report.observed_at,verified?now:null);
+  now+=20*60000;
+ }
+ assert.equal(requests,3);assert.equal(writes,3,'exactly one write attempt per ticket; no automatic retry');
+});

@@ -113,25 +113,28 @@ export async function hostedCounts(read,clock=Date.now,{includeModels=false,publ
  const {connections}=await read('/api/providers');
  if(!Array.isArray(connections))throw Error('inventory');
  const inventory=connectionInventory(connections);
- const rows=[],detailByProvider=new Map();
+ const rows=[],detailByProvider=new Map(),detailPlans=new Map();
  // Bound concurrent private reads; a single unavailable provider must not
  // hide the other eight. Never fabricate zero usage for an unreadable row.
  async function readProvider(provider){
   const items=connections.filter(c=>c?.provider===provider&&c.isActive!==false);
   if(!items.length||items.length>8||items.some(c=>!/^[a-zA-Z0-9_-]{1,128}$/.test(c.id||''))||new Set(items.map(c=>c.id)).size!==items.length)return null;
-  const limits=[],parts=[];let calls=0,ok=0,tokens=0;
+  const limits=[],plans=[];let calls=0,ok=0,tokens=0;
   try{
    // Multiple currently enabled accounts may belong to one provider. Sum
    // exactly observed call/token logs only when every account read succeeds.
    for(const item of items){
-    const id=item.id,path='/api/usage/call-logs?excludeTests=1&limit='+(includeModels?MAX_MODEL_SCAN:1)+'&includeTotals=1&connectionId='+id;
+    // The aggregate needs counters, not a large raw log response. This
+    // matters for busy accounts above the exact model-scan coverage bound.
+    const id=item.id,path='/api/usage/call-logs?excludeTests=1&limit=1&includeTotals=1&connectionId='+id;
     const sample=await read(path),totals=sample.totals;
     if(![totals?.count,totals?.inputTokens,totals?.outputTokens].every(natural))return null;
     const successes=totals.count?(await read(path.replace(/limit=\d+/,'limit=1')+'&status=ok')).totals.count:0;
     if(!natural(successes)||successes>totals.count)return null;
     calls+=totals.count;ok+=successes;tokens+=totals.inputTokens+totals.outputTokens;
     if(![calls,ok,tokens].every(natural))return null;
-    if(includeModels)parts.push(exactModelUsage(sample.rows,totals,successes,provider,id));
+    if(includeModels)plans.push({id,totals:{count:totals.count,inputTokens:totals.inputTokens,outputTokens:totals.outputTokens},successes,
+     ready:totals.count<=1||totals.count>MAX_MODEL_SCAN,usage:totals.count<=1?exactModelUsage(totals.count===0?[]:sample.rows,totals,successes,provider,id):null});
    }
    // Quotas belong to individual accounts. Never add separate/shared limits
    // or label one account's allowance as a whole multi-account provider.
@@ -148,7 +151,7 @@ export async function hostedCounts(read,clock=Date.now,{includeModels=false,publ
      }
     }catch{} // Missing usage permissions are not an inference failure.
    }
-   if(includeModels)detailByProvider.set(provider,combineModelUsage(parts));
+   if(includeModels)detailPlans.set(provider,plans);
    return {provider,calls,ok,tokens,limits};
   }catch{return null;}
  }
@@ -169,6 +172,27 @@ export async function hostedCounts(read,clock=Date.now,{includeModels=false,publ
  if(!includeModels)return aggregate;
  const details=[],catalogParts=[];
  if(publishAggregate&&publication!==204)return {...aggregate,publication,details,catalogParts};
+ // Only after the account reading has been saved, retrieve the larger
+ // detail evidence where exact coverage is even possible. A changed total
+ // is not the same observation; do not attach it to the saved aggregate.
+ let detailIndex=0;
+ async function detailSlot(){
+  for(;;){
+   const row=rows[detailIndex++];if(!row)return;
+   const plans=detailPlans.get(row.provider)||[],parts=[];
+   if(plans.some(p=>p.ready&&!p.usage)){detailByProvider.set(row.provider,null);continue;}
+   for(const plan of plans){
+    if(plan.ready){parts.push(plan.usage);continue;}
+    try{
+     const sample=await read('/api/usage/call-logs?excludeTests=1&limit='+MAX_MODEL_SCAN+'&includeTotals=1&connectionId='+plan.id);
+     if(!['count','inputTokens','outputTokens'].every(k=>sample.totals?.[k]===plan.totals[k])){parts.push(null);continue;}
+     parts.push(exactModelUsage(sample.rows,plan.totals,plan.successes,row.provider,plan.id));
+    }catch{parts.push(null);}
+   }
+   detailByProvider.set(row.provider,combineModelUsage(parts));
+  }
+ }
+ await Promise.all(Array.from({length:3},()=>detailSlot()));
  let catalog=null;
  if(rows.length){try{catalog=await read('/api/models/catalog?configuredOnly=1');}catch{}}
  for(const row of rows){
@@ -240,7 +264,9 @@ export function consoleServer(env,send=fetch,clock=Date.now){
   lastFailure='provider_read';
   const data=await hostedCounts(read,clock,{includeModels:true,publishAggregate:async aggregate=>{
    lastFailure='aggregate_publish';
-   const status=await contact({action:'hosted',data:aggregate});
+   let status;
+   try{status=await contact({action:'hosted',data:aggregate});}
+   catch(error){status=['AbortError','TimeoutError'].includes(error?.name)?504:502;}
    if(status===204){lastRead=clock();lastFailure=null;}
    return status;
   }});
@@ -281,8 +307,12 @@ export function consoleServer(env,send=fetch,clock=Date.now){
   if(offset!==bytes.length)return plain(403);
   let ticket;try{ticket=new TextDecoder('utf-8',{fatal:true}).decode(bytes);}catch{return plain(403);}
   if(!token.test(ticket)||await contact({action:'read-ticket',ticket})!==204)return plain(403);
-  if(await update()===204)return new Response(null,{status:204});
-  const failure=plain(503);
+  const status=await update();
+  if(status===204)return new Response(null,{status:204});
+  // The ticket is already redeemed. Preserve the actual bounded aggregate
+  // rejection or transport status so scheduled diagnostics are actionable;
+  // never expose an upstream body or retry a possibly committed write.
+  const failure=plain(lastFailure==='aggregate_publish'&&[400,401,403,409,422,429,500,502,503,504].includes(status)?status:503);
   if(lastFailure)failure.headers.set('X-ROVOR-Usage-Stage',lastFailure);
   return failure;
  }
