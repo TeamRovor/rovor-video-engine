@@ -391,5 +391,23 @@ export const VERIFIED_SOURCE_FINDINGS=Object.freeze([
     "path": "dashboard/command-center/native-v8-9/chat-autonomy.mjs",
     "before": " if(a.queued_jobs>0)return {state:'queued',title:'Ready for pickup',detail:queued?queued.employee+' \u00b7 '+liveWorkTitle(queued.title):'An authorized assignment is saved.',...saved};\n if(result?.state==='complete')return {state:'complete',title:result.recovered?'Recovered file ready':'Latest file ready',detail:result.title+(result.recovered?(result.reviewed?' \u00b7 Independently reviewed by Walter. No assignment is running.':' \u00b7 Saved without another model request. No assignment is running.'):' \u00b7 No other assignment confirmed running.'),result};",
     "objective": "Quality assurance: after existing active/queued checks, read a.source_publications_pending. For integer 1..1000 return review state with count awaiting publication confirmation, not live. If present but invalid return attention, Publication status unknown. Preserve STOP, stale, active/queued priority, saved links and legacy missing/zero behavior."
+  },
+  {
+    "check": "api-refresh-timing-read-v1",
+    "path": "dashboard/command-center/native-v8-9/chat-read-intents.mjs",
+    "before": "  if(/^(?:when (?:was|were|did|will|is|are) (?:my |our |the )?(?:(?:hosted|provider|omniroute|vps) )?(?:usage|allowances?|quotas?)(?: (?:last|next))? (?:refresh(?:ed)?|update(?:d)?|read)(?: again)?|when (?:is|was) (?:the )?(?:last|next) (?:(?:hosted|provider|omniroute|vps) )?(?:usage|allowance|quota) refresh)$/.test(q))return {kind:'capacity',refreshStatus:true};",
+    "objective": "Provider utilization: When was my API usage last refreshed?, When is the next API quota refresh?, When did our OmniRoute API usage last refresh? should return existing refreshStatus. Add optional api to both anchored timing alternatives. Preserve provider/VPS qualifiers, ordinary refresh commands and unrelated questions."
+  },
+  {
+    "check": "live-autonomy-source-title-privacy-v1",
+    "path": "dashboard/command-center/native-v8-9/chat-autonomy.mjs",
+    "before": " const t=String(value||'').trim().replace(/^(?:Correct )?(?:Walter|Mike|Jane|Jesse|Gale|Gus|Saul|Hank):\\s*/i,'').replace(/^(?:Create|Build|Prepare|Draft|Write|Produce|Make|Generate|Design) (?:a |an |the )?(?:actual |reusable |editable )*/i,'');\n return t&&!/\\b(?:password|api key|credential|secret|source commit|run id)\\b|[{}<>]|[a-f0-9]{24,}/i.test(t)?t.slice(0,120):'Project assignment';",
+    "objective": "Improve Ask ROVOR live progress: after the existing cleanup of t, use the short label Repository improvement for the anchored Fix repository file prefix, not raw paths or line numbers. Preserve employee name, real status, existing fallback and ordinary creative deliverable titles. No inference."
+  },
+  {
+    "check": "video-qa-first-stream-consistency-v1",
+    "path": "tools/video_version_delta_qa.py",
+    "before": "    raw = _execute([\"ffmpeg\", \"-nostdin\", \"-v\", \"error\", \"-i\", str(path),\n        \"-vf\",f\"fps=1,scale={width}:{height}:flags=area\", \"-an\", \"-sn\", \"-dn\",",
+    "objective": "Video quality: inspect reports the first video stream but decode_frames can choose a different default stream, causing false changes. Insert explicit -map 0:v:0 in the existing decode call before fps/scale. Preserve dimensions, sample times, audio/subtitle exclusion and decoder bounds. Do not add calls."
   }
 ]);

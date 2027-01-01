@@ -211,6 +211,22 @@ class DeltaQaTests(unittest.TestCase):
             with patch.object(video,'inspect',side_effect=[fixture,{**fixture,'duration_seconds':invalid}]),patch.object(video,'decode_frames',side_effect=AssertionError('must reject invalid duration before decode')):
                 with self.assertRaisesRegex(ValueError,'different durations'):video.run(Path('a'),Path('b'),audio=False)
     @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'FFmpeg required')
+    def test_frame_delta_uses_the_same_first_video_stream_as_inspect(self):
+        anchor='    raw = _execute(["ffmpeg", "-nostdin", "-v", "error", "-i", str(path),\n        "-vf",f"fps=1,scale={width}:{height}:flags=area", "-an", "-sn", "-dn",'
+        if anchor in p.read_text():self.skipTest('exact current source finding awaiting assignment')
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            clips=[(root/'first.mkv','red','blue'),(root/'secondary-changed.mkv','red','green'),(root/'primary-changed.mkv','green','blue')]
+            for path,primary,secondary in clips:
+                subprocess.run(['ffmpeg','-nostdin','-v','error','-f','lavfi','-i',f'color=c={primary}:s=64x64:r=5:d=2','-f','lavfi','-i',f'color=c={secondary}:s=128x128:r=5:d=2','-map','0:v','-map','1:v','-disposition:v:0','0','-disposition:v:1','default','-c:v','ffv1','-threads','1',str(path)],check=True,timeout=30)
+            first,secondary,primary=(x[0] for x in clips)
+            self.assertEqual(video.inspect(first)['width'],64)
+            unchanged=video.run(first,secondary,audio=False)['frame_delta']
+            changed=video.run(first,primary,audio=False)['frame_delta']
+            self.assertEqual(unchanged['fraction_near_identical'],1.0)
+            self.assertEqual(changed['fraction_near_identical'],0.0)
+
+    @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'FFmpeg required')
     def test_secondary_audio_stream_changes_are_not_reported_identical(self):
         if '"-select_streams","a:0"' in p.read_text():self.skipTest('exact current source finding awaiting assignment')
         with tempfile.TemporaryDirectory() as folder:
