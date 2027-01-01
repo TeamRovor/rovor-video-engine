@@ -10,7 +10,7 @@ export function naturalUsageRefresh(text){
   // Explicit refresh, not ordinary "what is my quota" questions or
   // provider reconfiguration. The existing gateway refreshes its full
   // account snapshot; a named provider only narrows the answer.
-  if(!/^(?:refresh|recheck|update) (?:the |my |our )?(?:(?:all |hosted |omniroute |provider |providers' |google gemini |gemini |groq |open ?router |cloudflare(?: workers ai| ai)? |nvidia |mistral |cohere |samba ?nova |hugging ?face |bazaar ?link |kilo(?: gateway)? |requesty |cl[oō]d(?:free)? |orca ?router )?)(?:usage(?: levels| readings)?|quota(?:s)?|(?:account |provider )?allowances?|rate limits?)(?: now| please)?$/.test(q))return null;
+  if(!/^(?:refresh|recheck|update) (?:the |my |our )?(?:(?:all |hosted |omniroute |provider |providers' |model |google gemini |gemini |groq |open ?router |cloudflare(?: workers ai| ai)? |nvidia |mistral |cohere |samba ?nova |hugging ?face |bazaar ?link |kilo(?: gateway)? |requesty |cl[oō]d(?:free)? |orca ?router )?)(?:usage(?: levels| readings)?|quota(?:s)?|(?:account |provider )?allowances?|rate limits?)(?: now| please)?$/.test(q))return null;
   return {kind:'capacity',providers:capacityProviderIds(q)};
 }
 // Live workspace questions stay within the authenticated HUD. Never attach
