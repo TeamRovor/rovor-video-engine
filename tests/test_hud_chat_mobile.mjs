@@ -2270,3 +2270,45 @@ test('local MP3 import retains verified source sample rate on high-rate hardware
  const exportButton=nodes.find(n=>n.textContent==='Prepare WAV');assert.equal(exportButton.disabled,false,'a valid MP3 remains editable on 96k hardware');exportButton.click();
  assert.equal(saved.length,1);const wav=parsePcmWav(new Uint8Array(await saved[0].arrayBuffer()));assert.equal(wav.rate,44100);assert.equal(wav.channels,2);assert.equal(wav.frames,2304);
 });
+
+test('stopping a private photo edit before save never creates a device-only result',async()=>{
+ const {editLocalChatMedia}=await import('../dashboard/command-center/native-v8-9/studio-image.mjs');
+ for(const stage of ['decode','encode']){
+  const previous=new Map(['createImageBitmap','document','indexedDB'].map(k=>[k,Object.getOwnPropertyDescriptor(globalThis,k)]));
+  const set=(k,v)=>Object.defineProperty(globalThis,k,{value:v,configurable:true,writable:true});
+  const controller=new AbortController();let closes=0,opens=0,draws=0;
+  const ctx={translate(){},rotate(){},drawImage(){draws++;}};
+  const bitmap={width:100,height:100,close(){closes++;}};
+  set('createImageBitmap',async()=>{if(stage==='decode')controller.abort();return bitmap;});
+  set('document',{createElement:()=>({width:0,height:0,getContext:()=>ctx,toBlob(cb,type){if(stage==='encode')controller.abort();cb(new Blob([new Uint8Array([1])],{type}));}})});
+  set('indexedDB',{open(){opens++;throw Error('fixture unavailable');}});
+  try{
+   const file=new Blob([new Uint8Array([1])],{type:'image/webp'});
+   await assert.rejects(editLocalChatMedia(file,{kind:'image',action:'edit',format:'image/png',brightness:1,gray:false,rotation:0},controller.signal),e=>e?.name==='AbortError',stage);
+   assert.equal(closes,1,stage);assert.equal(opens,0,stage);assert.equal(draws,stage==='decode'?0:1,stage);
+  }finally{for(const [k,descriptor] of previous){if(descriptor)Object.defineProperty(globalThis,k,descriptor);else delete globalThis[k];}}
+ }
+});
+
+test('latest saved audio requests retrieve one ready original result without inference',async t=>{
+ if(unresolvedProductFinding('latest-saved-audio-retrieval-v1'))return t.skip('exact known source defect awaiting assignment');
+ const {groundedIntent}=await import('../dashboard/command-center/native-v8-9/chat-read-intents.mjs');
+ for(const [q,query] of [['Show me my latest narration','narration'],['Listen to the most recent voiceover','narration'],['Download my latest soundtrack','original soundtrack'],['Play the last background music','original soundtrack'],['Find our newest audio track','original soundtrack']]){
+  assert.deepEqual(groundedIntent(q),{kind:'files',query,ready:true,preview:true,latest:true},q);
+ }
+ assert.deepEqual(groundedIntent('Play the soundtrack'),{kind:'files',query:'original soundtrack',ready:true,preview:true});
+ assert.equal(groundedIntent('Generate my latest narration'),null);assert.equal(groundedIntent('Create background music'),null);
+});
+
+test('return to project list focuses selected project instead of first button',async t=>{
+ if(unresolvedProductFinding('project-back-focus-selected-v1'))return t.skip('exact known source defect awaiting assignment');
+ const {mountProjectLayout}=await import('../dashboard/command-center/native-v8-9/project-terminal-files.mjs');
+ const make=(_doc,tag,css,text='')=>({tag,css,text,children:[],append(...x){this.children.push(...x)},prepend(...x){this.children.unshift(...x)}});
+ const rows=make(null,'div','rows'),editor=make(null,'section','editor');let selected=true,scrolls=0,focuses=[];
+ const first={focus:options=>focuses.push(['first',options])},current={focus:options=>focuses.push(['selected',options])};
+ rows.scrollIntoView=opts=>{assert.deepEqual(opts,{block:'start'});scrolls++;};
+ rows.querySelector=selector=>selector==='[aria-current=true]'?(selected?current:null):selector==='button'||selector==='[aria-current=true],button'?first:null;
+ mountProjectLayout({},make,rows,editor);const back=editor.children[0];
+ back.onclick();selected=false;back.onclick();
+ assert.deepEqual(focuses,[['selected',{preventScroll:true}],['first',{preventScroll:true}]]);assert.equal(scrolls,2);
+});

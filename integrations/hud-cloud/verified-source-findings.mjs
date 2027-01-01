@@ -109,5 +109,17 @@ export const VERIFIED_SOURCE_FINDINGS=Object.freeze([
     "path": "dashboard/command-center/native-v8-9/studio-audio.mjs",
     "before": "    if(!inspectMp3Frames(bytes))throw Error('unsupported_mp3');\n    const AC=win.AudioContext||win.webkitAudioContext;if(!AC)throw Error('decoder_unavailable');\n    audioStatus.textContent='Decoding verified bounded MP3 frames locally…';\n    context=new AC();const buffer=await context.decodeAudioData(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength));",
     "objective": "Improve MP3 import. Save inspectMp3Frames(bytes) result as metadata; reject null as before. Construct only decode AudioContext with {sampleRate:metadata.rate} before decodeAudioData. Preserve verified source sample rate, existing PCM/duration limits, cleanup and device-only files."
+  },
+  {
+    "check": "latest-saved-audio-retrieval-v1",
+    "path": "dashboard/command-center/native-v8-9/chat-read-intents.mjs",
+    "before": "  if(/^(?:show(?: me)?|open|play|listen to|find|download) (?:my |our |the )?(?:original |saved )?(?:soundtrack|soundtracks|background music|audio tracks?)$/.test(q))return {kind:'files',query:'original soundtrack',ready:true,preview:true};\n  if(/^(?:show(?: me)?|open|play|listen to|find|download) (?:my |our |the )?(?:original |saved |brand )?(?:narration|voiceover|voice over|voice track)$/.test(q))return {kind:'files',query:'narration',ready:true,preview:true};",
+    "objective": "Improve saved audio retrieval. For the two existing soundtrack/narration read intents, allow optional latest/last/newest/most recent after possessor, set latest:true only when present; keep normal plural/read routes, ready/preview, exact queries and anchored grammar. No creation or inference."
+  },
+  {
+    "check": "project-back-focus-selected-v1",
+    "path": "dashboard/command-center/native-v8-9/project-terminal-files.mjs",
+    "before": " back.type='button';back.onclick=()=>{rows.scrollIntoView({block:'start'});rows.querySelector('[aria-current=true],button')?.focus({preventScroll:true});};",
+    "objective": "Improve returning from project details on mobile. The comma selector returns the first button, not the selected project. Focus rows.querySelector('[aria-current=true]') first with rows.querySelector('button') fallback, preserving existing scroll and preventScroll. No query or backend change."
   }
 ]);
