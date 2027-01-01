@@ -1947,6 +1947,9 @@ const STANDING_PRODUCT_RULES=Object.freeze([
  // missing audio stream is distinct from an unreadable/corrupted audio stream.
  {id:'standing-product-silent-video-qa-v1',path:'tools/video_version_delta_qa.py',
   find:'    pcm=_execute(["ffmpeg","-nostdin","-v","error","-i",str(path),',
+  // The PCM decoder remains after the silent-input fix. Recognize the exact
+  // already-protected guard so a fresh series does not reassign that repair.
+  resolvedFind:'    if not streams:\n        return {"pcm_sha256":None,"pcm_sample_count":0}',
   objective:"Prevent default video QA from crashing on silent clips. Before existing PCM decode, use existing _execute and ffprobe -select_streams a:0 -show_entries stream=index -of json; return {'pcm_sha256':None,'pcm_sample_count':0} only for an empty streams list. Preserve decoder failures and PCM hashes."},
  // Actual admission fixture: valid 1000 dispatches parse, 1500 causes the
  // entire provider dashboard to disappear even though the server validates
@@ -2097,6 +2100,7 @@ export function standingProductFinding(rule,source){
 // Both fixed public anchors must be unique, ordered and wholly within the
 // same existing byte and line limits; no additional source authority.
 export function standingProductRange(rule,source){
+ if(typeof source==='string'&&rule.resolvedFind&&source.split(rule.resolvedFind).length===2)return null;
  const start=standingProductFinding(rule,source);
  if(start===null)return null;
  if(!rule.endFind)return rule.expectedBefore!==undefined&&source.split('\n')[start-1]!==rule.expectedBefore?null:{start,end:start};

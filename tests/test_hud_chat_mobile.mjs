@@ -2284,7 +2284,7 @@ test('stopping a private photo edit before save never creates a device-only resu
   set('document',{createElement:()=>({width:0,height:0,getContext:()=>ctx,toBlob(cb,type){if(stage==='encode')controller.abort();cb(new Blob([new Uint8Array([1])],{type}));}})});
   set('indexedDB',{open(){opens++;throw Error('fixture unavailable');}});
   try{
-   const file=new Blob([new Uint8Array([1])],{type:'image/webp'});
+   const file=new Blob([Buffer.from('UklGRjwAAABXRUJQVlA4IDAAAADQAQCdASoQAAwAAUAmJaACdLoB+AADsAD+8ut//NgVzXPv9//S4P0uD9Lg/9KQAAA=','base64')],{type:'image/webp'});
    await assert.rejects(editLocalChatMedia(file,{kind:'image',action:'edit',format:'image/png',brightness:1,gray:false,rotation:0},controller.signal),e=>e?.name==='AbortError',stage);
    assert.equal(closes,1,stage);assert.equal(opens,0,stage);assert.equal(draws,stage==='decode'?0:1,stage);
   }finally{for(const [k,descriptor] of previous){if(descriptor)Object.defineProperty(globalThis,k,descriptor);else delete globalThis[k];}}
@@ -2434,4 +2434,25 @@ test('explicit Download of named saved video variants uses the exact existing re
   assert.deepEqual(groundedIntent(q),expected,q);
  }
  for(const q of ['Create my latest logo animation','Edit my saved portrait video','Download a random product animation from the internet','Do not download our product animation'])assert.equal(groundedIntent(q),null,q);
+});
+
+test('private WebP photo editing bounds actual static headers before browser decode',async t=>{
+ if(unresolvedProductFinding('webp-static-predecode-bound-v1'))return t.skip('exact known source defect awaiting assignment');
+ const {editLocalChatMedia}=await import('../dashboard/command-center/native-v8-9/studio-image.mjs');
+ const normal=Uint8Array.from(Buffer.from('UklGRjwAAABXRUJQVlA4IDAAAADQAQCdASoQAAwAAUAmJaACdLoB+AADsAD+8ut//NgVzXPv9//S4P0uD9Lg/9KQAAA=','base64'));
+ const lossless=Uint8Array.from(Buffer.from('UklGRhwAAABXRUJQVlA4TA8AAAAvD8ACAAcQ/Y/+ByKi/wEA','base64'));
+ const alpha=Uint8Array.from(Buffer.from('UklGRmAAAABXRUJQVlA4WAoAAAAQAAAADwAACwAAQUxQSAoAAAABB1DAiAhERP8DVlA4IDAAAADQAQCdASoQAAwAAUAmJaACdLoB+AADsAD+8ut//NgVzXPv9//S4P0uD9Lg/9KQAAA=','base64'));
+ const animated=Uint8Array.from(Buffer.from('UklGRtYAAABXRUJQVlA4WAoAAAASAAAADwAACwAAQU5JTQYAAAAAAAAAAABBTk1GXAAAAAAAAAAAAA8AAAsAADIAAAJBTFBICgAAAAEHUMCICERE/wNWUDggMgAAADABAJ0BKhAADAABQCYloAADcAD+8ut///mwP/bz/wR6Af//0uD//pcH//S4P/SkAAAAQU5NRkYAAAAAAAAAAAAPAAALAAAyAAAAVlA4IC4AAAA0AQCdASoQAAwAAAAmJaAAA3AA/vtV4///S4P/+lwf/9Lg/9Lg//rV5Vesq6AA','base64'));
+ const oversized=lossless.slice();new DataView(oversized.buffer).setUint32(21,8191|(8191<<14),true);
+ const oversizedCanvas=alpha.slice();oversizedCanvas.set([255,31,0,255,31,0],24);
+ const corrupt=normal.slice();new DataView(corrupt.buffer).setUint32(16,99999,true);
+ const desc=Object.getOwnPropertyDescriptor(globalThis,'createImageBitmap');let decodes=0;
+ Object.defineProperty(globalThis,'createImageBitmap',{value:async()=>{decodes++;throw Error('decode_fixture');},configurable:true,writable:true});
+ const edit=bytes=>editLocalChatMedia(new Blob([bytes],{type:'image/webp'}),{kind:'image',action:'edit',format:'image/png',brightness:1,gray:false,rotation:0});
+ try{
+  for(const bytes of [new Uint8Array([1]),normal.slice(0,-1),corrupt,oversized,oversizedCanvas,animated])await assert.rejects(edit(bytes),e=>e.message==='photo_input');
+  assert.equal(decodes,0,'invalid, animated and oversized WebP must not reach decoder');
+  for(const bytes of [normal,lossless,alpha])await assert.rejects(edit(bytes),e=>e.message==='decode_fixture');
+  assert.equal(decodes,3,'actual static lossy, lossless and alpha WebP reach existing decode');
+ }finally{if(desc)Object.defineProperty(globalThis,'createImageBitmap',desc);else delete globalThis.createImageBitmap;}
 });

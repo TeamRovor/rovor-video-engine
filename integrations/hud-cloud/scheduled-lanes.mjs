@@ -31,8 +31,29 @@ async function runLane(name,execute){
  }
 }
 // Receipt and cron wake the same isolated patch lane; no overlapping writer.
+// A settled receipt arriving during a live pass used to vanish until cron.
+// Keep only the latest existing wake, never replay the running operation.
+// Each new pass uses its own current STOP/DB/source checks. No timer added.
+let pendingPatch=null;
 export async function runGithubPatchLane(patch){
- return runLane('patch',()=>fail(patch,safeFailure.patch));
+ if(!active)return fail(patch,safeFailure.patch);
+ if(active.has('patch')){pendingPatch=patch;return 'scheduled_patch_still_running';}
+ active.add('patch');
+ const started=Date.now();
+ let next=patch,problem=null;
+ try{
+  while(next){
+   const outcome=await fail(next,safeFailure.patch);
+   if(problem===null)problem=outcome;
+   // Consume at most one coalesced wake per completed pass. Check and
+   // release the lease in the same continuation so a late wake cannot vanish.
+   next=pendingPatch;pendingPatch=null;
+  }
+  return problem;
+ }finally{
+  active.delete('patch');
+  console.log(JSON.stringify({event:'hud_scheduled_lane',lane:'patch',ms:Math.max(0,Date.now()-started)}));
+ }
 }
 export async function runCloudScheduledLanes({maintain,discover,workforce,record,refreshCatalogs,patch,artwork=null,terminal=null,clock=Date.now}={}){
  if([maintain,discover,workforce,record,refreshCatalogs,patch,clock].some(fn=>typeof fn!=='function'))
