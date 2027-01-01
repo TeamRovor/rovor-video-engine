@@ -4397,7 +4397,7 @@ test('every maintained product finding passes the actual bounded admission valid
  assert.equal(rules.length,VERIFIED_SOURCE_FINDINGS.length,'no duplicate evidence fingerprints');
 });
 
-for(const checks of [['bare-provider-official-names-v1','audio-mp3-source-sample-rate-v1'],['latest-saved-audio-retrieval-v1','project-back-focus-selected-v1'],['ready-audio-exact-type-v1','inline-mp4-single-download-v1'],['latest-video-download-read-v1','large-queue-live-card-v1'],['explicit-latest-artwork-open-v1','artwork-receipt-direct-download-v1'],['video-qa-stream-source-digest-v1','moho-cue-actual-wave-duration-v1'],['saved-artwork-download-action-v1','saved-commercial-download-read-v1'],['named-video-download-read-v1','qa-matched-timeline-duration-v1'],['qa-matched-timeline-duration-v1','webp-static-predecode-bound-v1'],['webp-static-predecode-bound-v1','qa-preserve-stereo-pcm-v1']])test('verified findings reach distinct-file author queue: '+checks.join(', '),async()=>{
+for(const checks of [['bare-provider-official-names-v1','audio-mp3-source-sample-rate-v1'],['latest-saved-audio-retrieval-v1','project-back-focus-selected-v1'],['ready-audio-exact-type-v1','inline-mp4-single-download-v1'],['latest-video-download-read-v1','large-queue-live-card-v1'],['explicit-latest-artwork-open-v1','artwork-receipt-direct-download-v1'],['video-qa-stream-source-digest-v1','moho-cue-actual-wave-duration-v1'],['saved-artwork-download-action-v1','saved-commercial-download-read-v1'],['named-video-download-read-v1','qa-matched-timeline-duration-v1'],['qa-matched-timeline-duration-v1','webp-static-predecode-bound-v1'],['webp-static-predecode-bound-v1','qa-preserve-stereo-pcm-v1'],['moho-single-cue-switch-export-v1','blender-scout-receipt-timeline-v1']])test('verified findings reach distinct-file author queue: '+checks.join(', '),async()=>{
  const {VERIFIED_SOURCE_FINDINGS}=await import('../integrations/hud-cloud/verified-source-findings.mjs');
  const {maintainRepositoryStandingProduct}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
@@ -4418,6 +4418,8 @@ for(const checks of [['bare-provider-official-names-v1','audio-mp3-source-sample
   if(check==='qa-matched-timeline-duration-v1')assert.equal(job.employee,'Hank');
   if(check==='webp-static-predecode-bound-v1')assert.equal(job.employee,'Jane');
   if(check==='qa-preserve-stereo-pcm-v1')assert.equal(job.employee,'Hank');
+  if(check==='moho-single-cue-switch-export-v1')assert.equal(job.employee,'Jesse');
+  if(check==='blender-scout-receipt-timeline-v1')assert.equal(job.employee,'Gale');
   assert.deepEqual({...scoped},{path:finding.path,snippet:finding.before});
   jobs.push(result.body.job_id);
   assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+i++,response(finding.before,finding.path)),null,'identical finding does not replay');
@@ -4752,4 +4754,66 @@ test('a verified lost branch acknowledgment permits only the first unattempted P
   assert.equal(db.prepare('SELECT output FROM hud_cloud_workforce_jobs WHERE id=?').get(id).output,output);
   db.close();
  }
+});
+
+test('an exact CI-blocked repository draft does not delay an independently green different-file draft',async()=>{
+ const {queueDirectHudRepair,releaseNativeHudDraft}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const s=setup(),db=s.sqlite;enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
+ const before='frames = 12',after='frames = 24',src=before+'\n',outputSource=after+'\n',rows=[];
+ for(const [i,path,role] of [[0,'tools/creative/animation_scene.py','video'],[1,'tools/video_version_delta_qa.py','quality assurance']]){
+  const upstream0=upstream(s,[],{source:src,sourcePath:path});
+  const send=(url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):upstream0(url,init);
+  const at=NOW+i*100,session=String(i+1).repeat(64),q=await queueDirectHudRepair(s.env,{confirm:'assign_public_hud_source_v1',text:'Fix repository file '+path+':1: Improve '+role+' frame count.'},session,at,send);
+  assert.equal(q.status,202,JSON.stringify(q.body));const id=q.body.job_id;assert.ok(id);
+  const jobOutput=JSON.stringify({...proposal,title:'Improve '+role+' frame count',summary:'Use the requested count.',change:{path,blob_sha:blob,before,after}}),hash=digest(jobOutput),verdict='ACCEPT\nThe scoped change matches the objective.',whash=digest(verdict);
+  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,finished_at=?,actual_model='model' WHERE id=?").run(jobOutput,hash,at+1,id);
+  db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'groq','groq/model','model',4,5,?,?,0)").run(id,hash,at+1,'fair-author-'+i);
+  const review=await prepareWalterReview(s.env,id,jobOutput,hash,at+2);assert.ok(review);await review.run();
+  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,error_code='walter_accepted',finished_at=?,actual_model='model' WHERE id=?").run(verdict,whash,at+3,'wr-'+id);
+  db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'gemini','gemini/model','model',4,5,?,?,0)").run('wr-'+id,whash,at+3,'fair-review-'+i);
+  assert.equal((await queueGithubPatch(s.env,{job_id:id,output_sha256:hash},at+4)).status,202);
+  const head=String(i+4).repeat(40),number=95+i;
+  db.prepare("UPDATE hud_github_patch_jobs SET state='opened',started_at=?,finished_at=?,commit_sha=?,pr_number=? WHERE job_id=?").run(at+5,at+6,head,number,id);
+  const row={...db.prepare('SELECT * FROM hud_github_patch_jobs WHERE job_id=?').get(id),head,number,path,upstream0};rows.push(row);
+ }
+ const [first,second]=rows,protectedId=398705089,headBlob='7'.repeat(40),outTree='8'.repeat(40),finalSha='9'.repeat(40);
+ let mode='malformed',draft=true,merged=false,writes=[];const readFirst=[];
+ const releaseSend=async(url,init)=>{
+  const doc=x=>Response.json(x),route=url.split('/rovor-video-engine')[1];
+  if(url.endsWith('/access_tokens'))return first.upstream0(url,init);
+  if(url==='https://api.github.com/graphql'){writes.push('ready');assert.equal(mode,'green');draft=false;return doc({data:{markPullRequestReadyForReview:{pullRequest:{id:'PR_second123',number:second.number,isDraft:false,headRefOid:second.head,baseRefName:'main'}}}});}
+  if(route==='')return doc({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'});
+  const row=rows.find(x=>route==='/pulls/'+x.number);
+  if(row){if(row===first)readFirst.push(row.number);return doc({user:{login:'rovor-cloud-workforce[bot]'},node_id:row===first?'PR_first123':'PR_second123',number:row.number,state:row===second&&merged?'closed':'open',merged:row===second&&merged,merge_commit_sha:row===second&&merged?finalSha:null,draft:row===first?true:draft,mergeable:true,changed_files:1,commits:1,head:{sha:row.head,ref:row.branch,repo:{full_name:'TeamRovor/rovor-video-engine'}},base:{sha:base,ref:'main',repo:{full_name:'TeamRovor/rovor-video-engine'}}});}
+  const checkRow=rows.find(x=>route==='/actions/runs?event=pull_request&head_sha='+x.head+'&per_page=25');
+  if(checkRow){
+   const good=checkRow===second&&mode!=='both-pending';
+   return doc({total_count:1,workflow_runs:[{id:checkRow.number+100,workflow_id:protectedId,head_sha:checkRow===first&&mode==='malformed'?'f'.repeat(40):checkRow.head,head_branch:checkRow.branch,event:'pull_request',status:good?'completed':checkRow===first?'completed':'in_progress',conclusion:good?'success':checkRow===first?'failure':null}]});
+  }
+  if(route==='/git/ref/heads/main')return doc({object:{sha:merged?finalSha:base}});
+  if(route==='/git/commits/'+base)return doc({sha:base,tree:{sha:tree}});
+  if(route==='/git/commits/'+second.head)return doc({sha:second.head,tree:{sha:outTree},parents:[{sha:base}]});
+  if(route==='/git/commits/'+finalSha)return doc({sha:finalSha,tree:{sha:outTree},parents:[{sha:base}]});
+  if(route==='/git/trees/'+tree+'?recursive=1')return doc({sha:tree,truncated:false,tree:rows.map(x=>({path:x.path,mode:'100644',type:'blob',sha:blob}))});
+  if(route==='/git/trees/'+outTree+'?recursive=1')return doc({sha:outTree,truncated:false,tree:rows.map(x=>({path:x.path,mode:'100644',type:'blob',sha:x===second?headBlob:blob}))});
+  if(route==='/git/blobs/'+blob||route==='/git/blobs/'+headBlob){const data=route.endsWith(blob)?src:mode==='tampered'?outputSource+'# injected':outputSource;return doc({sha:route.endsWith(blob)?blob:headBlob,encoding:'base64',size:Buffer.byteLength(data),content:Buffer.from(data).toString('base64')});}
+  if(route==='/pulls/'+second.number+'/files?per_page=2')return doc([{filename:second.path,status:'modified',sha:headBlob}]);
+  if(route==='/pulls/'+second.number+'/merge'){assert.equal(init.method,'PUT');writes.push('merge');assert.equal(mode,'green');assert.equal(draft,false);merged=true;return doc({merged:true,sha:finalSha});}
+  throw Error('unexpected fair-release read '+route);
+ };
+ const at=NOW+300000;
+ assert.equal((await releaseNativeHudDraft(s.env,at,releaseSend)).state,'exact_ci_not_green','unknown exact-head check does not select another draft');
+ assert.deepEqual(writes,[]);
+ mode='both-pending';assert.equal((await releaseNativeHudDraft(s.env,at+1,releaseSend)).state,'exact_ci_not_green');assert.deepEqual(writes,[]);
+ mode='tampered';assert.equal((await releaseNativeHudDraft(s.env,at+2,releaseSend)).state,'pr_blob_mismatch','next draft retains its full byte verification');assert.deepEqual(writes,[]);
+ db.exec('UPDATE hud_cloud_workforce_control SET enabled=0');mode='green';assert.equal((await releaseNativeHudDraft(s.env,at+3,releaseSend)).state,'disabled_or_stopped');enable(s);
+ const completed=await releaseNativeHudDraft(s.env,at+4,releaseSend);
+ assert.equal(completed.state,'merged_pending_protected_deploy',JSON.stringify(completed));
+ assert.equal(completed.pr_number,second.number);assert.deepEqual(writes,['ready','merge']);
+ assert.equal(db.prepare('SELECT state FROM hud_github_patch_jobs WHERE job_id=?').get(first.job_id).state,'opened');
+ assert.equal(db.prepare('SELECT 1 FROM hud_github_native_releases WHERE job_id=?').get(first.job_id),undefined,'do not overwrite or settle first receipt');
+ assert.equal(db.prepare('SELECT state FROM hud_github_native_releases WHERE job_id=?').get(second.job_id).state,'merged');
+ db.close();
 });
