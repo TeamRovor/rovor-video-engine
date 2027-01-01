@@ -275,7 +275,8 @@ export function delegatedAutonomyIntent(value,history=[]){
  const correction=/\b(?:not my job|shouldn't have to|should not have to|don't ask me|do not ask me)\b.{0,160}\b(?:tell|give|find|assign|provide|what to work on|what you should)\b.{0,240}\b(?:work|task|job|assignment|what you have to do)\b/.test(q);
  const selfDirected=/\b(?:you|walter|the (?:workforce|employees)) (?:are supposed to|should|must|need to|have to) (?:actively |automatically |independently |always |continuously ){0,5}(?:look for|find|discover|choose|identify|assign|keep finding) (?:your own |new |useful |meaningful |more )?(?:work|tasks?|jobs?|assignments?)\b/.test(q);
  const teamDuty=/^(?:everybody|everyone|all of them|(?:all|each|every) (?:employees?|workers?)) (?:must|should|needs? to|have to) (?:be |keep |stay )?(?:work(?:ing)?|busy)(?: now| at all times)?$/.test(q);
- if(teamDuty||workStatus||correction||selfDirected||broad(q)&&!/\?\s*$/.test(String(value||'')))return true;
+ const continuousDuty=/^(?:(?:make|keep) the workforce operational 24\/7|(?:my|our) workforce needs to be operational 24\/7)$/.test(q)&&!/\?\s*$/.test(String(value||''));
+ if(continuousDuty||teamDuty||workStatus||correction||selfDirected||broad(q)&&!/\?\s*$/.test(String(value||'')))return true;
  const last=history.at(-1),prior=history.at(-2);
  const context=last?.role==='assistant'&&(last.local_kind==='business-autonomy'||last.outcome==='local_read'&&['overview','workforce','continuity'].includes(last.local_kind)||/^(?:what (?:would you like me to (?:change|do|work on)|specific (?:task|deliverable))|sure[!—–,: ]*what (?:specific |would you like)|could you (?:provide|specify|tell me).*?(?:jobs|tasks|employees)|which (?:job|task|employee|of (?:the |those )?listed items|of (?:these|those) items))/i.test(last.content||'')||prior?.role==='user'&&broad(normalize(prior.content)));
  if(!context)return false;

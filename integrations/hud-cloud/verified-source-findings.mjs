@@ -409,5 +409,11 @@ export const VERIFIED_SOURCE_FINDINGS=Object.freeze([
     "path": "tools/video_version_delta_qa.py",
     "before": "    raw = _execute([\"ffmpeg\", \"-nostdin\", \"-v\", \"error\", \"-i\", str(path),\n        \"-vf\",f\"fps=1,scale={width}:{height}:flags=area\", \"-an\", \"-sn\", \"-dn\",",
     "objective": "Video quality: inspect reports the first video stream but decode_frames can choose a different default stream, causing false changes. Insert explicit -map 0:v:0 in the existing decode call before fps/scale. Preserve dimensions, sample times, audio/subtitle exclusion and decoder bounds. Do not add calls."
+  },
+  {
+    "check": "saved-workforce-result-recency-read-v1",
+    "path": "dashboard/command-center/native-v8-9/chat-read-intents.mjs",
+    "before": "  if(/^(?:are we (?:operational 24\\/7|24\\/7 operational)|is our vps operational 24\\/7)$/.test(q)||['overview','workforce'].includes(previous)&&/^is it running 24\\/7$/.test(q)||/\\b(?:walter|rovor|hud|workforce|cloud worker)\\b/.test(q)&&(/\\b(?:uptime|continuity|around the clock|24\\s*[\\/ -]?\\s*7|all day and night)\\b/.test(q)||/\\bhow long\\b.*\\b(?:running|online|working)\\b/.test(q))&&/^(?:(?:walter[:,]? )?(?:is|are|has|have|how|what|show|check|tell|verify)\\b)/.test(q))return {kind:'continuity'};",
+    "objective": "Quality assurance: When was the last saved workforce result?, How long since the last saved workforce result?, and How long since the workforce last saved a result? must use existing private continuity read for actual saved receipts. Add anchored read-only alternatives; preserve generic questions, work directives, STOP and existing status phrasing."
   }
 ]);
