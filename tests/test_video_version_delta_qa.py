@@ -70,6 +70,22 @@ class DeltaQaTests(unittest.TestCase):
             self.assertEqual(saved['metadata']['soundFile'],'speech.wav')
             self.assertEqual(receipt['duration_seconds'],1.0)
             self.assertEqual(receipt['files']['mouth-cues.json'],hashlib.sha256((out/'mouth-cues.json').read_bytes()).hexdigest())
+    @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'FFmpeg required')
+    def test_matching_sample_counts_do_not_hide_shortened_timeline(self):
+        before='    if first[\'width\']!=second[\'width\'] or first[\'height\']!=second[\'height\']:\n        raise ValueError("different video dimensions; compare matched orientations")\n    delta=compare(decode_frames(before), decode_frames(after), threshold=threshold)'
+        if before in p.read_text():self.skipTest('exact current source finding awaiting assignment')
+        with tempfile.TemporaryDirectory() as folder:
+            original=Path(folder)/'original.webm';shorter=Path(folder)/'shorter.webm'
+            for path,duration in ((original,2),(shorter,1.75)):
+                subprocess.run(['ffmpeg','-nostdin','-v','error','-f','lavfi','-i',f'color=red:s=64x64:r=24:d={duration}','-c:v','libvpx-vp9','-an','-threads','1',str(path)],check=True,timeout=30)
+            self.assertEqual(len(video.decode_frames(original)),len(video.decode_frames(shorter)))
+            with self.assertRaisesRegex(ValueError,'different durations'):
+                video.run(original,shorter,audio=False)
+            self.assertEqual(video.run(original,original,audio=False)['frame_delta']['fraction_near_identical'],1.0)
+        fixture={'width':64,'height':64,'duration_seconds':2.0}
+        for invalid in (float('nan'),float('inf'),0,-1):
+            with patch.object(video,'inspect',side_effect=[fixture,{**fixture,'duration_seconds':invalid}]),patch.object(video,'decode_frames',side_effect=AssertionError('must reject invalid duration before decode')):
+                with self.assertRaisesRegex(ValueError,'different durations'):video.run(Path('a'),Path('b'),audio=False)
     def test_identical_frames(self):
         res=video.compare([bytes([10,20,30])]*3,[bytes([10,20,30])]*3)
         self.assertEqual(res['near_identical_samples'],3)

@@ -199,5 +199,17 @@ export const VERIFIED_SOURCE_FINDINGS=Object.freeze([
     "path": "dashboard/command-center/native-v8-9/chat-read-intents.mjs",
     "before": "  if(/^(?:open|view|find|retrieve|show(?: me)?) (?:my |our |the )?(?:latest|last|newest|most recent) (?:(?:saved|generated|original) (?:image|photo|picture|artwork)|artwork)$/.test(q))return {kind:'artwork',latest:true};",
     "objective": "Route Download my latest generated photo or Download our newest saved artwork to the existing exact private saved artwork read with its verified download action, not inference. Add download to the anchored leading retrieval verbs only; preserve negation/creation/edit/general guards."
+  },
+  {
+    "check": "named-video-download-read-v1",
+    "path": "dashboard/command-center/native-v8-9/chat-read-intents.mjs",
+    "before": "  if(/^(?:show(?: me)?|open|play|watch|view|find) (?:my |our |the )?(?:saved )?(?:portrait|vertical) (?:product )?(?:animation|video|motion clip)$/.test(q))return {kind:'files',query:'portrait blender product motion clip',videos:true};\n  const video=/^(?:show(?: me)?|open|play|watch|view|find) (?:my |our |the )?(?:saved |original )?(product|(?:rovor )?(?:logo|brand)) (?:animation|video|motion clip)$/.exec(q);\n  if(video)return {kind:'files',query:video[1]==='product'?'product motion clip':'brand motion clip',videos:true};\n  // Explicit retrieval of the real saved studio version, never creation or editing.\n  if(/^(?:play|show(?: me)?|open|watch|view|find) (?:the |my |our )?(?:latest|last|newest|most recent) (?:rovor )?(?:logo (?:video|animation|motion clip)|studio motion ident)$/.test(q))\n    return {kind:'files',query:'studio motion ident',videos:true,latest:true};\n  if(/^(?:play|show(?: me)?|open|watch|view|find) (?:the |my |our )?revised (?:rovor )?studio motion ident$/.test(q))\n    return {kind:'files',query:'revised rovor studio motion ident',videos:true,latest:true};",
+    "objective": "Enable Download for existing named portrait/vertical, product/logo/brand, latest logo animation/studio motion ident, and revised studio motion ident retrieval. Add download to the four anchored leading verb groups only; preserve exact queries, latest flags, existing Play/Open and creation/edit boundaries."
+  },
+  {
+    "check": "qa-matched-timeline-duration-v1",
+    "path": "tools/video_version_delta_qa.py",
+    "before": "    if first['width']!=second['width'] or first['height']!=second['height']:\n        raise ValueError(\"different video dimensions; compare matched orientations\")\n    delta=compare(decode_frames(before), decode_frames(after), threshold=threshold)",
+    "objective": "Quality assurance: before decode_frames, require both duration_seconds positive/finite (0<d<float('inf')) and absolute difference <=0.05 seconds for container rounding. Else raise ValueError('different durations; compare matched timelines'). Avoid misleading identical sample claims. Retain dimension and comparison checks."
   }
 ]);
