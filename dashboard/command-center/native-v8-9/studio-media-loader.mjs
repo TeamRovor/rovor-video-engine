@@ -16,8 +16,9 @@ export function mountLazyMedia(options,loadModule=()=>import('./studio-image.mjs
    tools=module.mountLocalMediaTools({...options,creative:slot});
   }).catch(()=>{
    if(!isDestroyed()&&isActive()){
-    slot.replaceChildren(status);
-    status.textContent='Local media tools could not load. Refresh the HUD to retry.';
+    status.textContent='Local media tools could not load.';
+    var retry=options.button(doc,'Retry local media tools',function(){retry.disabled=true;load();},'rw-button');
+    slot.replaceChildren(status,retry);
    }
   }).finally(()=>{pending=null;});
   return pending;
