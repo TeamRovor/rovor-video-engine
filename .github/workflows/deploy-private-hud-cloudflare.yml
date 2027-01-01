@@ -229,6 +229,7 @@ jobs:
           node --check integrations/hud-cloud/vps-runtime/release-tools.mjs
           python3 -c 'from pathlib import Path; [compile(Path(p).read_text(),p,"exec") for p in ("integrations/hud-cloud/vps-runtime/release-receiver.py","integrations/hud-cloud/vps-runtime/deploy-reviewed-release.py","integrations/hud-cloud/vps-runtime/release-batch.py")]'
           python3 tests/test_vps_release_batch.py
+          python3 tests/test_vps_mount_repair_once.py
 
   deploy:
     needs: safety-tests
