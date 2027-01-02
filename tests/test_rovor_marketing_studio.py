@@ -1,5 +1,5 @@
 """Actual editable vector exports and fail-closed brief/output handling."""
-import hashlib,importlib.util,json,os,runpy,shutil,struct,subprocess,sys,tempfile,unittest,wave
+import argparse,ast,hashlib,math,importlib.util,json,os,runpy,shutil,struct,subprocess,sys,tempfile,unittest,wave
 from xml.etree import ElementTree as ET
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
@@ -86,6 +86,44 @@ class MarketingStudio(unittest.TestCase):
    m=json.loads((audio/"audio-lite-manifest.json").read_text());self.assertFalse(m["imported_recordings"]);self.assertFalse(m["inference_used"])
    with wave.open(str(audio/"ROVOR-Original-Backdrop.wav")) as w:self.assertEqual(w.getnframes(),132300);self.assertEqual(w.getnchannels(),2)
    for f in m["files"]:self.assertEqual(hashlib.sha256((audio/f["filename"]).read_bytes()).hexdigest(),f["sha256"])
+ def test_marketing_audio_output_preflight_rejects_root_and_child_symlinks(self):
+  # Execute the actual CLI argument and output checks, but stop before any
+  # audio synthesis, dependency import, FFmpeg call or file output.
+  tree=ast.parse((ROOT/"tools"/"rovor_marketing_audio.py").read_text())
+  main=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=="main")
+  end=next(i for i,n in enumerate(main.body) if isinstance(n,ast.Assign) and isinstance(n.targets[0],ast.Name) and n.targets[0].id=="rng")
+  main.body=main.body[:end]
+  env={"argparse":argparse,"Path":Path,"math":math,"STYLES":["studio"],"shutil":shutil}
+  exec(compile(ast.Module(body=[main],type_ignores=[]),"<audio-preflight>","exec"),env)
+  def run(dest):
+   from unittest.mock import patch
+   with patch.object(sys,"argv",["rovor_marketing_audio.py","--output",str(dest)]):
+    env["main"]()
+  with tempfile.TemporaryDirectory() as tmp:
+   root=Path(tmp);target=root/"target";target.mkdir();missing=root/"missing"
+   linked=root/"linked";dangling=root/"dangling"
+   try:
+    linked.symlink_to(target,target_is_directory=True)
+    dangling.symlink_to(missing,target_is_directory=True)
+   except (OSError,NotImplementedError) as e:self.skipTest("Directory symlinks unavailable: "+str(e))
+   for link in (linked,dangling):
+    with self.subTest(output=link.name):
+     with self.assertRaisesRegex(SystemExit,"Refusing to overwrite existing audio output"):run(link)
+     self.assertTrue(link.is_symlink())
+   self.assertEqual(list(target.iterdir()),[]);self.assertFalse(missing.exists())
+   empty=root/"empty";empty.mkdir()
+   for dest in (root/"fresh",empty):
+    run(dest);self.assertTrue(dest.is_dir());self.assertEqual(list(dest.iterdir()),[])
+   for name in ("ROVOR-Original-Backdrop.wav","ROVOR-Scout-SFX.wav","ROVOR-Scout-Original-Mix.wav","audio-manifest.json","ROVOR-SFX-whoosh.wav"):
+    for state in ("regular","link","dangling"):
+     with self.subTest(name=name,state=state):
+      dest=root/(name+"-"+state);dest.mkdir();child=dest/name
+      if state=="regular":child.write_bytes(b"unchanged")
+      else:child.symlink_to(target if state=="link" else missing)
+      with self.assertRaisesRegex(SystemExit,"Refusing to overwrite existing audio output"):run(dest)
+      if state=="regular":self.assertEqual(child.read_bytes(),b"unchanged")
+      else:self.assertTrue(child.is_symlink())
+   self.assertEqual(list(target.iterdir()),[]);self.assertFalse(missing.exists())
  @unittest.skipUnless(importlib.util.find_spec("numpy") and importlib.util.find_spec("scipy"),"Audio synthesis dependencies not installed")
  def test_original_audio_styles_and_effects(self):
   with tempfile.TemporaryDirectory() as tmp:

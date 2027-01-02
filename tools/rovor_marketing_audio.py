@@ -103,7 +103,9 @@ def main():
  p.add_argument("--mp3",action="store_true")
  a=p.parse_args()
  if not 0<=a.seed<2**32 or not math.isfinite(a.seconds) or not 3<=a.seconds<=60:raise SystemExit("Use a 32-bit unsigned seed and 3–60-second clip")
- out=a.output;out.mkdir(parents=True,exist_ok=True)
+ out=a.output
+ if out.is_symlink():raise SystemExit("Refusing to overwrite existing audio output")
+ out.mkdir(parents=True,exist_ok=True)
  names=["ROVOR-Original-Backdrop.wav","ROVOR-Scout-SFX.wav","ROVOR-Scout-Original-Mix.wav","audio-manifest.json"]+["ROVOR-SFX-"+k+".wav" for k in ("whoosh","sparkle","impact","click","rise")]
  if a.mp3:names.append("ROVOR-Original-Backdrop.mp3")
  if any((out/n).exists() or (out/n).is_symlink() for n in names):raise SystemExit("Refusing to overwrite existing audio output")
