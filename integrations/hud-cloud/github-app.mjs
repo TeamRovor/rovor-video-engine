@@ -311,9 +311,16 @@ async function executedObservation(token,run,target,send,now){
  if(!validEvidenceId(check)||job.check_run_url!==prefix+check)throw invalidEvidence();
  return {outcome:step.conclusion,job_id:job.id,check_run_id:check,completed_at:Date.parse(step.completed_at)};
 }
-async function latestExecutedObservation(token,run,target,send,now,knownOriginal=undefined){
- const page=await getEvidenceJSON(token,'/actions/workflows/'+run.workflow_id+'/runs?branch=main&event='+run.event+'&status=completed&per_page='+verifiedRunPage,send);
+async function latestExecutedObservation(token,run,target,send,now,knownOriginal=undefined,requireCompleteHead=false){
+ // Review-only history is deliberately bounded. Executable proof is stronger:
+ // an older-created rerun may complete later yet lie beyond the first page.
+ // Scope to the exact candidate head, reject any overflow or foreign head,
+ // and recheck current main after the completed comparison.
+ const route='/actions/workflows/'+run.workflow_id+'/runs?branch=main&event='+run.event+'&status=completed&per_page='+verifiedRunPage+
+  (requireCompleteHead?'&head_sha='+run.head_sha:'');
+ const page=await getEvidenceJSON(token,route,send);
  const rows=exactPage(page,'workflow_runs',verifiedRunPage);
+ if(requireCompleteHead&&(page.total_count>verifiedRunPage||rows.some(r=>r?.head_sha!==run.head_sha)))throw invalidEvidence();
  if(new Set(rows.map(r=>r?.id)).size!==rows.length||rows.some(r=>!trustedRun(r,target,now)||!completedRun(r))||
    rows.some((r,i)=>i>0&&runOrder(rows[i-1],r)>0))throw invalidEvidence();
  const latestIndex=rows.findIndex(r=>sameAttempt(r,run));
@@ -372,7 +379,7 @@ export async function readTrustedMainCheckFailure(token,key,registration,send=fe
  try{
   const run=await getEvidenceJSON(token,'/actions/runs/'+parsed[2],send);
   if(run?.id!==Number(parsed[2])||!recentTrustedRun(run,registration,now)||!completedRun(run)||run.conclusion!=='failure')return null;
-  const latest=await latestExecutedObservation(token,run,registration,send,now);
+  const latest=await latestExecutedObservation(token,run,registration,send,now,undefined,true);
   if(latest.run.id!==run.id||latest.run.run_attempt!==run.run_attempt||latest.observation?.outcome!=='failure')return null;
   const ref=await getEvidenceJSON(token,'/git/ref/heads/main',send);
   if(ref?.ref!=='refs/heads/main'||ref.object?.type!=='commit'||ref.object.sha!==run.head_sha)return null;
