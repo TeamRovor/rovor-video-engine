@@ -1,6 +1,16 @@
 {
   "version": 1,
   "tasks": {
+    "vps-native-discovery-cursor-migration-20270102": {
+      "lane": "operations",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci",
+        "local-exec"
+      ],
+      "objective": "reduce-repeat-work"
+    },
     "grounded-provider-controls-20270101": {
       "lane": "integration",
       "requires": [

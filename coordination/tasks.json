@@ -2,6 +2,27 @@
   "version": 1,
   "tasks": [
     {
+      "id": "vps-native-discovery-cursor-migration-20270102",
+      "title": "Preserve Walter’s native discovery page cursor through protected VPS SQLite releases",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / ChatGPT Priority Zero cursor migration 20270102",
+      "branch": "fix/vps-native-discovery-cursor-migration-20270102",
+      "scopes": [
+        "integrations/hud-cloud/vps-runtime/release-tools.mjs",
+        "tests/test_vps_hud_sqlite.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2027-01-02T05:06:53.027Z",
+      "next_update": "After canonical scope integration and coordinated schema contract; focused idempotent legacy SQLite migration and receipt-preservation proof.",
+      "next_action": "Evan’s #1677 productive scan uses process-local WeakMap page rotation; a cold wrapper can revisit page 1 inside the same 5-minute UTC bucket. Coordinate exact nullable last_stale_page and stale_page_count schema contract with existing schema/D1 owner; use only the existing protected VPS release-tools transaction to add missing columns on old SQLite schema, preserve every discovery clock/receipt value, and handle repeated and partially applied schema safely. No source edit before this claim merges; no schema.sql, Cloudflare workflow, discovery worker or scheduler edits in this scope.",
+      "acceptance": "Protected VPS schema update supports a legacy database and already-upgraded database idempotently, preserving exact clock row and immutable records; nullable cursor fields usable by Evan’s later scoped code after compatible schema deployment; no live migration, inference, credential, STOP, budget or release-guard bypass. Test old, repeat, partial, invalid values, no-row cases and downstream compatibility. Independently reviewed protected release and live readback required.",
+      "links": [
+        "https://github.com/TeamRovor/rovor-video-engine/issues/1646#issuecomment-8299381401",
+        "https://github.com/TeamRovor/rovor-video-engine/pull/1677"
+      ]
+    },
+    {
       "id": "live-repo-catchup-number-integrity-20270101",
       "title": "Preserve actual issue and PR identities in native workforce catch-up",
       "priority": 1,
