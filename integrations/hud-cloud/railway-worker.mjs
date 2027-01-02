@@ -94,6 +94,38 @@ export function readConfig(env) {
   key:env.ROVOR_BAZAARLINK_API_KEY,label:env.ROVOR_BAZAARLINK_KEY_LABEL,connectionId:env.ROVOR_BAZAARLINK_CONNECTION_ID,marker:env.ROVOR_BAZAARLINK_KEY_MARKER_SHA256}:null;
  return {orca,pythonSandbox:bootstrap&&portable&&env.ROVOR_PYTHON_SANDBOX_ENABLED==='1',bazaar,cfAccount,cfBilling,hud:hudTransport,writer:bootstrap?env.WORKER_CONSOLE_SECRET:env.HUD_WRITER_TOKEN,key:env.OMNIROUTE_API_KEY,password:env.OMNIROUTE_MANAGEMENT_PASSWORD,keyId:env.OMNIROUTE_API_KEY_ID,poll,routes:new Set(routes),usePolicy,rotate:env.AUTO_FALLBACK!=='0',bootstrap,consoleOrigin,serviceId};
 }
+// Only supported text chat and JSON function/tool envelopes may cross
+// the private gateway inference boundary. No multimodal parts or media
+// modalities, attachments, binary buffers or base64 media data URIs.
+const GATEWAY_FIELDS=new Set(['model','messages','stream','max_tokens','temperature','tools','tool_choice','parallel_tool_calls','reasoning_effort','response_format','provider']);
+const MEDIA_DATA=/data:(?:(?:image|audio|video)\/[a-zA-Z0-9.+-]+|application\/octet-stream)(?:;[^;,]{1,100})*;base64,\s*[a-zA-Z0-9+/]{16,}/i;
+const MEDIA_MAGIC=/(?:^|[^A-Za-z0-9+/])(?:\/9j\/|iVBORw0KGgo|R0lGOD|UklGR|SUQz|T2dnUw)[A-Za-z0-9+/]{60,}/;
+const OPAQUE_BASE64=/(?:^|[^A-Za-z0-9+/])[A-Za-z0-9+/]{256,}={0,2}(?:$|[^A-Za-z0-9+/])/;
+const textValue=v=>typeof v==='string'&&!MEDIA_DATA.test(v)&&!MEDIA_MAGIC.test(v)&&!OPAQUE_BASE64.test(v);
+const record=v=>v&&typeof v==='object'&&!Array.isArray(v)&&[Object.prototype,null].includes(Object.getPrototypeOf(v));
+function textTree(v,depth=0){
+ if(depth>32)return false;
+ if(typeof v==='string')return textValue(v);
+ if(v===null||typeof v==='boolean'||typeof v==='number'&&Number.isFinite(v))return true;
+ if(Array.isArray(v))return !(v.length>=32&&v.every(x=>Number.isInteger(x)&&x>=0&&x<=255))&&v.every(x=>textTree(x,depth+1));
+ return !!record(v)&&Object.entries(v).every(([k,x])=>textValue(k)&&textTree(x,depth+1));
+}
+export function omniTextOnly(body){
+ if(!record(body)||Object.keys(body).some(k=>!GATEWAY_FIELDS.has(k))||!textValue(body.model)||body.stream!==false||
+    !Array.isArray(body.messages)||!body.messages.length||
+    Object.entries(body).some(([k,v])=>k!=='messages'&&!textTree(v))||
+    body.tools!==undefined&&(!Array.isArray(body.tools)||body.tools.some(t=>!record(t)||t.type!=='function'||!record(t.function)))||
+    body.response_format!==undefined&&(!record(body.response_format)||!['text','json_object','json_schema'].includes(body.response_format.type)))return false;
+ return body.messages.every(m=>{
+  if(!record(m)||!['system','user','assistant','tool'].includes(m.role)||Object.keys(m).some(k=>!['role','content','tool_calls','tool_call_id'].includes(k)))return false;
+  if(m.role==='assistant'&&m.tool_calls!==undefined){
+   return !Object.hasOwn(m,'tool_call_id')&&(m.content===null||textValue(m.content))&&Array.isArray(m.tool_calls)&&m.tool_calls.length>0&&m.tool_calls.every(c=>
+    record(c)&&Object.keys(c).every(k=>['id','type','function'].includes(k))&&c.type==='function'&&textValue(c.id)&&record(c.function)&&
+    Object.keys(c.function).every(k=>['name','arguments'].includes(k))&&textValue(c.function.name)&&textValue(c.function.arguments));
+  }
+  return textValue(m.content)&&m.tool_calls===undefined&&(m.role==='tool'?textValue(m.tool_call_id):m.tool_call_id===undefined);
+ });
+}
 async function json(r,max=1024*1024){
  if(!r.body)throw Error('empty_response');
  const reader=r.body.getReader(),chunks=[];let size=0;
@@ -340,7 +372,7 @@ export function exactVisionKeyPolicy(k,key,connectionId,now,exactRoute=VISION_RO
 // independent public read before the controller can confirm their receipt.
 // No inference or mutation is retried; ordinary RPC deadlines stay unchanged.
 export function hostedRpcTimeout(target,body){
- return target.endsWith('/repo-worktree-claim')||target.endsWith('/bootstrap')&&body?.route===GEMINI_ROUTE||
+ return target.endsWith('/chat-vision')?45000:target.endsWith('/repo-worktree-claim')||target.endsWith('/bootstrap')&&body?.route===GEMINI_ROUTE||
    target.endsWith('/requesty-bootstrap')&&body?.route===REQUESTY_ROUTE?35000:15000;
 }
 // Idle health is not inference, admission or a new scheduler. The existing
@@ -468,6 +500,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
  };
  const policyReadRetryable=category=>category==='timeout'||category==='transport'||category==='empty_response'||category==='invalid_json'||category==='http_502'||category==='http_503'||category==='http_504';
  const native=(path,body,extra={},timeout=10000,credential=config.key)=>{
+  if(body!==undefined&&(path!=='/v1/chat/completions'||!omniTextOnly(body)))throw Error('omniroute_text_only');
   const isCatalog=config.consoleOrigin==='https://omni.rovordigital.com'&&body===undefined&&path==='/v1/models?prefix=canonical';
   const started=clock(),began=performance.now();
   const request=send(OMNI+path,{method:body===undefined?'GET':'POST',redirect:'error',signal:AbortSignal.timeout(timeout),headers:{Authorization:'Bearer '+credential,Accept:'application/json',...(body===undefined?{}:{'Content-Type':'application/json'}),...extra},...(body===undefined?{}:{body:JSON.stringify(body)})});
@@ -515,25 +548,8 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
    k.allowAutoCombos===false&&k.autoResolve===false&&Array.isArray(k.allowedCombos)&&!k.allowedCombos.length&&!k.forcedModel&&
    (!Array.isArray(k.scopes)||!k.scopes.some(x=>x==='manage'||x==='admin'))?k:null;
  }
- // The pinned gateway can attempt an emergency fallback independently of the
- // explicit connection header. Never use its ordinary multi-model key for a
- // private image. A new short-lived exact key is independently read back;
- // even an emergency alternate model/connection is outside its privileges.
+ // Requesty and Orca still require short-lived exact text inference keys.
  async function retireVisionKey(id){if(CONNECTION.test(id||''))try{await management('/api/keys/'+encodeURIComponent(id),'DELETE');}catch{safeLog('vision_key_retirement_unconfirmed');}}
- async function privateVisionKey(route){
-  if(!config.bootstrap||route.route!==VISION_ROUTE||route.provider!=='gemini'||route.actual_model!==GEMINI_MODEL||!CONNECTION.test(route.connection_id||''))return null;
-  let id=null;
-  try{
-   const models=[VISION_ROUTE],bound=[route.connection_id],expiresAt=new Date(clock()+600000).toISOString();
-   const created=await management('/api/keys','POST',{name:'rovor-private-vision-'+clock(),modelAccessMode:'restricted',allowedModels:models,allowedCombos:[],allowedConnections:bound,scopes:['inference'],noLog:true,expiresAt});
-   if(!CONNECTION.test(created?.id||''))return null;id=created.id;
-   if(!secret(created?.key))throw Error('vision_key_unconfirmed');
-   await management('/api/keys/'+encodeURIComponent(id),'PATCH',{modelAccessMode:'restricted',allowedModels:models,connectionAccessMode:'restricted',allowedConnections:bound,allowAutoCombos:false,autoResolve:false,allowedCombos:[],noLog:true,forcedModel:null});
-   const verified=await management('/api/keys/'+encodeURIComponent(id));
-   if(!exactVisionKeyPolicy(verified,created.key,route.connection_id,clock()))throw Error('vision_key_policy_unverified');
-   return {id,key:created.key};
-  }catch{await retireVisionKey(id);return null;}
- }
  async function freshCloudflare(connectionId=null){
   cfProofCache=null;
   if(!config.bootstrap||!config.cfAccount||!config.cfBilling)return null;
@@ -1063,7 +1079,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
     log({event:'bootstrap_blocked',reason});
    }else safeLog('admission_unavailable');}
  }
- async function execute(route,request,timeout=75000,mode=null,interactive=false,visionKey=null){
+ async function execute(route,request,timeout=75000,mode=null,interactive=false){
   const compactPublicCampaign=mode?.kind==='native_python_text'&&mode.artifact_type==='html'&&['landing','discovery','handoff','edit','rig','scene','website','quality'].includes(mode.service_content);
   // Preserve the exact upstream metering tuple and request identity. Only
   // after independently verifying the raw provider response, render its
@@ -1078,16 +1094,17 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
   if(route.route===CLOD_ROUTE){if(!clodRequestAllowed(request,compactPublicCampaign?null:mode,interactive))return failure('invalid_request');request=clodRequest(request);}
   let r,phase='request_or_headers';const requestStarted=clock(),monotonicStarted=performance.now();
   try{
-   if(mode?.kind==='vision'&&!visionKey)return failure('model_not_available');
+   if(mode?.kind==='vision')return failure('model_not_available');
    if(route.route===REQUESTY_ROUTE&&(interactive||mode!==null&&!compactPublicCampaign||requestyKey?.id!==route.key_id||!requestyKey?.key||requestyKey.expiresAt<=clock()+timeout))return failure('model_not_available');
    const adjusted=providerRequest(route,request,interactive,mode);
    const spec=openRouterExtraSpec(route.route);
    const payload=spec?{...adjusted,provider:{only:[spec.tag],allow_fallbacks:false,max_price:{prompt:0,completion:0}}}:config.bootstrap&&route.route===BOOTSTRAP_ROUTE?{...adjusted,provider:{only:['google-ai-studio'],allow_fallbacks:false,max_price:{prompt:0,completion:0}}}:adjusted;
+   if(!omniTextOnly(payload))return failure('invalid_receipt');
    // Keep the existing lease budget. Reserve time for exact upstream receipt
    // lookup before sending BazaarLink inference; no started inference is replayed.
    const inferenceTimeout=route.route===BAZAAR_ROUTE?timeout-BAZAAR_RECEIPT_LOOKUP_MS:orcaRoute(route.route)?timeout-12000:timeout;
    if(inferenceTimeout<1000){if(route.route===BAZAAR_ROUTE)log({event:'receipt_contract_rejected',provider:BAZAAR_PROVIDER,reason:'bazaar_receipt_budget_exhausted'});return failure('chat_upstream_failed');}
-   r=await native('/v1/chat/completions',payload,{'x-omniroute-connection':route.connection_id,'X-OmniRoute-No-Cache':'true','x-omniroute-no-memory':'true','x-omniroute-no-log':'true'},inferenceTimeout,route.route===REQUESTY_ROUTE?requestyKey.key:orcaRoute(route.route)?orcaKeys.get(route.route).key:visionKey?.key??config.key);
+   r=await native('/v1/chat/completions',payload,{'x-omniroute-connection':route.connection_id,'X-OmniRoute-No-Cache':'true','x-omniroute-no-memory':'true','x-omniroute-no-log':'true'},inferenceTimeout,route.route===REQUESTY_ROUTE?requestyKey.key:orcaRoute(route.route)?orcaKeys.get(route.route).key:config.key);
    phase='response_body';
    if(!r.ok){
     if(r.status===429){
@@ -1255,25 +1272,30 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
   if(result?.job===null)return 'idle';
   const j=result?.job,r=eligible.get(j?.model);
   if(!UUID.test(j?.id||'')||!TOKEN.test(j?.lease_token||'')||!r||(r.provider===KILO_PROVIDER||r.provider===REQUESTY_PROVIDER||r.provider===CLOD_PROVIDER||r.provider===ORCA_PROVIDER||isOpenRouterExtraRoute(r.route))||j.route?.connection_id!==r.connection_id){heldUntil=clock()+120000;return 'chat_claim_unconfirmed';}
-  const lease={job_id:j.id,lease_token:j.lease_token},req=validatedRequest(j);
-  const vision=j.request?.image_attachment,mode=vision&&req&&!req.error?{kind:'vision',sha256:vision.sha256}:workspaceMode(j,req);
-  let proof=null,visionKey=null;
-  try{
-   // Complete temporary privacy-key preparation before the final durable
-   // STOP/account authorization. No new provider call after a denied gate.
-   if(req&&!req.error)try{
-    if(mode?.kind==='vision')visionKey=await privateVisionKey(r);
-    if(mode?.kind!=='vision'||visionKey)proof=await connectionProof(r);
-   }catch{}
-   let auth;try{auth=await rpc(PRIVATE+'chat-authorize',{...lease,proof});}catch{heldUntil=clock()+120000;return 'chat_authorization_unconfirmed';}
-   if(auth.authorized!==true)return 'chat_not_authorized';
-   // Never replay an uncertain response, silently switch models or forward source files.
-   const answer=req&&!req.error?await execute(r,req,75000,mode,true,visionKey):failure('model_not_available');
-   try{const done=await rpc(PRIVATE+'chat-result',{...lease,...answer});if(done.accepted!==true)throw Error('unconfirmed');}
+  const lease={job_id:j.id,lease_token:j.lease_token};
+  if(Object.hasOwn(j.request||{},'image_attachment')){
+   // No temporary gateway key, image URL or base64 media enters OmniRoute.
+   // The registered HUD reads the existing exact leased image itself,
+   // atomically authorizes against its current account proof and saves the
+   // result directly. Never retry a lost direct-vision acknowledgement.
+   let proof=null;try{proof=await connectionProof(r);}catch{}
+   let done;try{done=await rpc(PRIVATE+'chat-vision',{...lease,proof});}
    catch{heldUntil=clock()+120000;return 'chat_result_unconfirmed';}
-   if(answer.state!=='complete')lastRefresh=0;else if(proof)r.proof=proof;rotation++;safeLog(answer.state==='complete'?'hosted_chat_completed':'hosted_chat_failed');
-   return answer.state==='complete'?'chat_complete':'chat_failed';
-  }finally{if(visionKey)await retireVisionKey(visionKey.id);}
+   if(done.accepted!==true&&done.authorized!==false){heldUntil=clock()+120000;return 'chat_result_unconfirmed';}
+   lastRefresh=0;rotation++;
+   safeLog(done.state==='complete'?'hosted_chat_completed':'hosted_chat_failed');
+   return done.state==='complete'?'chat_complete':'chat_failed';
+  }
+  const req=validatedRequest(j),mode=workspaceMode(j,req);
+  let proof=null;if(req&&!req.error)try{proof=await connectionProof(r);}catch{}
+  let auth;try{auth=await rpc(PRIVATE+'chat-authorize',{...lease,proof});}catch{heldUntil=clock()+120000;return 'chat_authorization_unconfirmed';}
+  if(auth.authorized!==true)return 'chat_not_authorized';
+  // Never replay an uncertain response, silently switch models or forward source files.
+  const answer=req&&!req.error?await execute(r,req,75000,mode,true):failure('model_not_available');
+  try{const done=await rpc(PRIVATE+'chat-result',{...lease,...answer});if(done.accepted!==true)throw Error('unconfirmed');}
+  catch{heldUntil=clock()+120000;return 'chat_result_unconfirmed';}
+  if(answer.state!=='complete')lastRefresh=0;else if(proof)r.proof=proof;rotation++;safeLog(answer.state==='complete'?'hosted_chat_completed':'hosted_chat_failed');
+  return answer.state==='complete'?'chat_complete':'chat_failed';
  }
  // Foreground polling never starts a second worker, a new employee, or a
  // provider request without an existing owner chat lease. Restrict it to
