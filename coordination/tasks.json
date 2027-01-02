@@ -2,6 +2,25 @@
   "version": 1,
   "tasks": [
     {
+      "id": "marketing-audio-root-directory-link-20270102",
+      "title": "Reject supplied marketing audio directory symlink before mkdir",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Dot verified production correction 20270102",
+      "branch": "fix/marketing-audio-root-link-20270102",
+      "scopes": [
+        "tools/rovor_marketing_audio.py"
+      ],
+      "depends_on": [],
+      "updated_at": "2027-01-02T11:44:00Z",
+      "next_update": "After independent scope acceptance, actual source regression and protected deployment.",
+      "next_action": "Actual native marketing-audio supplied directory source task terminal-rejected on exact formatting; do not replay. Independently reproduced current a7ea4fbf AST preflight permits an existing empty target directory symlink and fails to deliberately refuse dangling link. Direct exact original-path guard before mkdir, keep all child guards and ordinary behavior. Existing test file tests/test_rovor_marketing_studio.py already exclusively owned by same Dot under marketing-studio-unresolved-output-link-20270102; preserve that claim, no scope overlap or new inference.",
+      "acceptance": "Existing-empty and dangling original output directory symlinks rejected before mkdir/synthesis; ordinary fresh/empty and all existing/dangling child guard behavior preserved. Preflight-only regression with no audio generation and protected checks pass. No historical receipt mutation or replay.",
+      "links": [
+        "https://github.com/TeamRovor/rovor-video-engine/pull/1734"
+      ]
+    },
+    {
       "id": "marketing-studio-unresolved-output-link-20270102",
       "title": "Reject the supplied marketing studio symlink before resolving the output",
       "priority": 1,
