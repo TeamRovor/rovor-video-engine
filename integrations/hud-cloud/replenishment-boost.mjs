@@ -29,8 +29,8 @@ export async function boostReplenishmentWhenIdle(env, now, lastState) {
   try {
     const result = await nativeDiscoveryTick(env, now);
     return {boosted: true, discovery: result};
-  } catch (e) {
-    return {boosted: false, reason: 'discovery_error', error: String(e && e.message || e)};
+  } catch {
+    return {boosted: false, reason: 'discovery_error'};
   }
 }
 
@@ -38,11 +38,15 @@ export async function boostReplenishmentWhenIdle(env, now, lastState) {
 // discovery lane when project maintenance leaves the queue empty. The
 // existing idle clock, freshness, STOP and source-evidence gates still apply.
 // When objective replenishment reports already_attempted or no_fresh_approved_objective,
-// try one inline discovery boost before falling through to the normal tick.
+// try one inline discovery boost; only a skipped boost falls through.
 export async function nativeAfterProjects(env,now){
  if(await env.DB.prepare("SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain') LIMIT 1").first())return {state:'queue_busy'}
  const last=await env.DB.prepare('SELECT result_state FROM hud_project_objective_clock WHERE id=1').first()
  const attempt=await boostReplenishmentWhenIdle(env,now,last?.result_state)
+ // A failed tick may already have committed an admission. Preserve the
+ // existing caller's unconfirmed diagnostic; only a later independent wake
+ // may re-enter the guarded native lane, not this same invocation.
+ if(attempt?.reason==='discovery_error')throw Error('native_discovery_unconfirmed')
  // A boost only means discovery was attempted. Queue state stays on the tick
  // result, so an empty scan is not reported as a new assignment.
  if(attempt?.boosted===true){
