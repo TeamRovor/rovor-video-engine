@@ -152,6 +152,42 @@ const ownerWaiting=(at)=>`(EXISTS(SELECT 1 FROM hud_pending_typed_work a JOIN hu
  OR EXISTS(SELECT 1 FROM hud_native_python_requests n JOIN hud_cloud_workforce_jobs j ON j.id=n.job_id AND j.state='queued' JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at=n.series_approved_at WHERE n.expires_at>${at} AND z.expires_at>${at} AND j.id<>'${BUSINESS_LANDING_JOB}' AND NOT EXISTS(SELECT 1 FROM hud_project_objective_assignments a WHERE a.job_id=j.id) AND NOT ${supervisorCorrectionJobSql('j.id')}))`;
 export const objectiveDispatchSql=(id,now)=>`(NOT ${objectiveJobSql(id)} OR NOT ${ownerWaiting(Number.isSafeInteger(now)?now:0)})`;
 
+// The first concurrent pilot is deliberately narrower than the regular
+// scheduler: independently approved ordinary public objective text only.
+// Exact identity/receipt, no native tool, source writer or owner assignment.
+export const parallelObjectiveSql=j=>`(${j}.id LIKE 'gc-objective-%' AND length(${j}.id)=53
+ AND substr(${j}.id,14) NOT GLOB '*[^a-f0-9]*'
+ AND ${j}.employee IN ('Jane','Jesse','Gale','Gus','Saul','Hank')
+ AND ${j}.kind IN ('research','plan','checklist')
+ AND ${j}.human_review='not_recorded' AND ${j}.output IS NULL AND ${j}.output_sha256 IS NULL AND ${j}.actual_model IS NULL
+ AND EXISTS(SELECT 1 FROM hud_project_objective_assignments a WHERE a.job_id=${j}.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_owner_canonical_assignments a WHERE a.job_id=${j}.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_chat_work_assignments a WHERE a.job_id=${j}.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_github_patch_task_sources a WHERE a.job_id=${j}.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_github_patch_jobs a WHERE a.job_id=${j}.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_direct_source_requests a WHERE a.job_id=${j}.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_repo_worktrees a WHERE a.job_id=${j}.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_native_python_requests a WHERE a.job_id=${j}.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_native_terminal_requests_v2 a WHERE a.job_id=${j}.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_supervisor_reviews a WHERE a.reviewer_id=${j}.id))`;
+// One explicit, already-authorized primary is necessary. This guard is
+// reused by producer and claim selection; no worker capability is persisted
+// or inferred from ordinary cron/owner calls.
+export const parallelChatFreeSql="NOT EXISTS(SELECT 1 FROM hud_hosted_chat_jobs WHERE state IN ('queued','running'))";
+export const parallelUnknownFreeSql="NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state='uncertain')";
+export async function parallelPrimary(db,now){
+ return db.prepare(`SELECT j.id,j.employee,c.provider,c.connection_id FROM hud_cloud_workforce_jobs j
+  JOIN hud_hosted_workforce_claims c ON c.job_id=j.id
+  WHERE j.state='running' AND c.authorized_at>0 AND c.expires_at>?
+  AND ${parallelObjectiveSql('j')}
+  AND (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='running')=1
+  AND ${parallelUnknownFreeSql} AND ${parallelChatFreeSql}
+  AND EXISTS(SELECT 1 FROM hud_hosted_worker_contact WHERE id=1 AND observed_at BETWEEN ? AND ?)
+  AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND approved_at<=? AND expires_at>?)`).bind(now,now-120000,now,now,now).first();
+}
+const samePrimary=(a,b)=>a&&b&&a.id===b.id&&a.employee===b.employee&&a.provider===b.provider&&a.connection_id===b.connection_id;
+const parallelOrdinaryJob=(j,primary)=>/^gc-objective-[a-f0-9]{40}$/.test(j?.id||'')&&
+ ['Jane','Jesse','Gale','Gus','Saul','Hank'].includes(j.employee)&&j.employee!==primary.employee&&['research','plan','checklist'].includes(j.kind);
 const STATES=new Set(['stopped','standing_inactive','worker_contact_stale','queue_busy','owner_request_waiting','background_capacity_exhausted','project_inactive','project_link_capacity','source_unavailable','no_fresh_approved_objective','already_attempted','objective_queued','admission_changed','artifact_tool_unavailable','artifact_execution_pending']);
 async function record(db,now,state,queued=false,sourceCommit=null,seriesApprovedAt=null){
  if(!STATES.has(state))throw Error('objective_state_invalid');
@@ -160,13 +196,15 @@ async function record(db,now,state,queued=false,sourceCommit=null,seriesApproved
  return {state,queued};
 }
 const attemptsSql=attemptCount();
-export async function maintainObjectiveWork(env,now=Date.now(),backgroundLimit=HOSTED_BACKGROUND_DAILY,send=fetch,clock=null){
+export async function maintainObjectiveWork(env,now=Date.now(),backgroundLimit=HOSTED_BACKGROUND_DAILY,send=fetch,clock=null,parallel=null){
  const db=env.DB;if(!safeTime(now)||!Number.isSafeInteger(backgroundLimit)||backgroundLimit<1||backgroundLimit>HOSTED_BACKGROUND_DAILY)return {state:'invalid_context',queued:false};
  // Never revive a queued task after the project/series changed. No started,
  // authorized, uncertain or saved result is touched.
  await db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='failed',finished_at=?,error_code='objective_scope_changed'
  WHERE ${objectiveJobSql('hud_cloud_workforce_jobs.id')} AND state='queued' AND started_at IS NULL AND NOT ${objectiveAdmissionSql('hud_cloud_workforce_jobs.id',now)}`).bind(now).run();
- const done=(s,q=false)=>record(db,now,s,q);
+ // Parallel scans have a narrower candidate set. Do not overwrite the
+ // normal scheduler's cached negative result or truthfully active status.
+ const done=(s,q=false)=>parallel?{state:s,queued:q}:record(db,now,s,q);
  if(!await bootstrapMode(db)||(await db.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first())?.enabled!==1)return done('stopped');
  const z=await db.prepare('SELECT source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND approved_at<=? AND expires_at>?').bind(now,now).first();
  if(!z||!SHA.test(z.source_commit||''))return done('standing_inactive');
@@ -210,7 +248,10 @@ export async function maintainObjectiveWork(env,now=Date.now(),backgroundLimit=H
      WHERE j.id=hud_project_objective_assignments.job_id AND j.state='failed' AND j.error_code='chat_rate_limited' AND j.output IS NULL AND j.output_sha256 IS NULL AND c.authorized_at IS NOT NULL AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u WHERE u.job_id=j.id))`).bind(commit,row.job_id,row.validated_release_sha,z.approved_at).run();
   }
  }
- if(await db.prepare(`SELECT 1 FROM hud_cloud_workforce_jobs j WHERE state IN ('running','uncertain') OR (state='queued' AND NOT ${supervisorReviewJobSql('j.id')} AND NOT ${supervisorCorrectionJobSql('j.id')}) LIMIT 1`).first())return done('queue_busy');
+ if(parallel){
+  if(!samePrimary(await parallelPrimary(db,now),parallel)||
+    await db.prepare("SELECT 1 FROM hud_cloud_workforce_jobs WHERE state='queued' LIMIT 1").first())return done('queue_busy');
+ }else if(await db.prepare(`SELECT 1 FROM hud_cloud_workforce_jobs j WHERE state IN ('running','uncertain') OR (state='queued' AND NOT ${supervisorReviewJobSql('j.id')} AND NOT ${supervisorCorrectionJobSql('j.id')}) LIMIT 1`).first())return done('queue_busy');
  if(await db.prepare('SELECT 1 WHERE '+ownerWaiting(now)).first())return done('owner_request_waiting');
  // A model tool call is not a delivered file. Give the existing sandbox the
  // next slot and do not cache an exhausted backlog before its receipt exists.
@@ -236,7 +277,7 @@ export async function maintainObjectiveWork(env,now=Date.now(),backgroundLimit=H
  if(freshNegativeScan&&['no_fresh_approved_objective','already_attempted'].includes(last?.result_state)&&!await db.prepare(`SELECT 1 WHERE EXISTS(SELECT 1 FROM hud_native_python_effective_attempts x JOIN hud_native_python_requests n ON n.id=x.id JOIN hud_project_objective_assignments a ON a.job_id=n.job_id WHERE x.state IN ('complete','failed') AND x.finished_at>=?) OR EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j WHERE j.state IN ('needs_review','failed') AND j.finished_at>?) OR EXISTS(SELECT 1 FROM hud_project_recovered_templates r WHERE r.saved_at>=?) OR ${walterContinuationChangedSql} OR ${visualStudyChangedSql} OR ${serviceCoverageChangedSql} OR ${serviceCatalogFollowthroughChangedSql}`).bind(last.observed_at,last.observed_at,last.observed_at,last.observed_at,last.observed_at,last.observed_at,last.observed_at,last.observed_at,last.observed_at).first())return {state:last.result_state,queued:false};
  let candidates,verified;
  const started=Date.now();
- try{const {tasks,routing}=await fetchCanonicalQueue(commit,send);verified=await verifiedNativeObjectives(env,tasks,routing,commit,now);candidates=await objectiveCandidates(tasks,routing,commit,z.approved_at,now,verified,z.expires_at);}catch{return done('source_unavailable');}
+ try{const {tasks,routing}=await fetchCanonicalQueue(commit,send);verified=parallel?new Map():await verifiedNativeObjectives(env,tasks,routing,commit,now);candidates=await objectiveCandidates(tasks,routing,commit,z.approved_at,now,verified,z.expires_at);}catch{return done('source_unavailable');}
  // Recheck live time and all mutable prerequisites in the *same atomic batch*
  // that inserts the existing job, project link and authorization receipt.
  const at=Math.max(now+Math.max(0,Date.now()-started),typeof clock==='function'?clock():now);
@@ -253,7 +294,8 @@ export async function maintainObjectiveWork(env,now=Date.now(),backgroundLimit=H
  // another project. Every generated candidate still passes its own exact
  // project, route, tool, owner-priority and atomic admission checks.
  async function* ordered(){
-  yield* candidates.filter(c=>!c.anchor_only);
+  yield* candidates.filter(c=>!c.anchor_only&&(!parallel||!c.artifact_type&&!c.dependencies?.length&&parallelOrdinaryJob(c.job,parallel)));
+  if(parallel)return;
   if(!await db.prepare("SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain') LIMIT 1").first()&&!await pythonDemand(db,at,true)){
    const c=await walterContinuationCandidate(env,projects,candidates,verified,z,commit,at);
    if(c)yield c;
@@ -294,14 +336,20 @@ export async function maintainObjectiveWork(env,now=Date.now(),backgroundLimit=H
     AND EXISTS(SELECT 1 FROM hud_hosted_worker_contact WHERE id=1 AND observed_at BETWEEN ? AND ?)
     AND EXISTS(SELECT 1 FROM hud_project_revisions WHERE id=? AND revision=? AND stage='active' AND revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=?))
     AND (${projectCapacityLinksSql})<${c.artifact_type?11:12}
-    AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j WHERE state IN ('running','uncertain') OR (state='queued' AND NOT ${supervisorReviewJobSql('j.id')} AND NOT ${supervisorCorrectionJobSql('j.id')}))
+    ${parallel?`AND ${parallelUnknownFreeSql} AND ${parallelChatFreeSql}
+     AND (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='running')=1
+     AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state='queued')
+     AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs primary_job JOIN hud_hosted_workforce_claims cl ON cl.job_id=primary_job.id
+      WHERE primary_job.id=? AND primary_job.employee<>? AND primary_job.state='running'
+      AND cl.provider=? AND cl.connection_id=? AND cl.authorized_at>0 AND cl.expires_at>?
+      AND ${parallelObjectiveSql('primary_job')})`:`AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j WHERE state IN ('running','uncertain') OR (state='queued' AND NOT ${supervisorReviewJobSql('j.id')} AND NOT ${supervisorCorrectionJobSql('j.id')}))`}
     AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE id IN (?,?) OR (task_id=? AND revision=?))
     AND NOT ${ownerWaiting(at)}
     ${c.artifact_type?'AND '+artifactReady(at,isStaticNativePythonJob(j),isBazaarNativePythonJob(j)):''}
     ${continuationGuard?'AND '+continuationGuard.sql:''}
     ${c.dependencies?.length?`AND NOT EXISTS(SELECT 1 FROM json_each(?) dep WHERE NOT ${objectiveDependencyProofSql('dep',"'"+project+"'",p.revision,z.approved_at)})`:''}
     AND ${attemptsSql}<?`)
-   .bind(j.id,j.task_id,j.employee,j.kind,j.title,j.prompt,j.source_commit,c.revision,at,z.source_commit,z.approved_at,z.expires_at,at,at-120000,at,project,p.revision,project,project,j.id,c.canonical_job_id,j.task_id,c.revision,...(continuationGuard?.args||[]),...(c.dependencies?.length?[JSON.stringify(c.dependencies)]:[]),at-DAY,at-DAY,backgroundLimit);
+   .bind(j.id,j.task_id,j.employee,j.kind,j.title,j.prompt,j.source_commit,c.revision,at,z.source_commit,z.approved_at,z.expires_at,at,at-120000,at,project,p.revision,project,project,...(parallel?[parallel.id,j.employee,parallel.provider,parallel.connection_id,at]:[]),j.id,c.canonical_job_id,j.task_id,c.revision,...(continuationGuard?.args||[]),...(c.dependencies?.length?[JSON.stringify(c.dependencies)]:[]),at-DAY,at-DAY,backgroundLimit);
   const receipt=db.prepare(`INSERT INTO hud_project_objective_assignments(job_id,project_id,project_revision,series_approved_at,objective,task_id,task_revision,source_commit,canonical_job_id,validated_release_sha,queued_at)
     SELECT ?,?,?,?,?,?,?,?,?,?,? WHERE changes()=1`).bind(j.id,project,p.revision,z.approved_at,c.objective,j.task_id,c.revision,j.source_commit,c.canonical_job_id,commit,at);
   const link=db.prepare('INSERT INTO hud_project_assignment_links(project_id,job_id,linked_at) SELECT ?,?,? WHERE changes()=1').bind(project,j.id,at);
@@ -318,7 +366,7 @@ export async function maintainObjectiveWork(env,now=Date.now(),backgroundLimit=H
   if(rows.slice(1).some(r=>r?.meta?.changes!==1))throw Error('objective_receipt_unconfirmed');
   return record(db,at,'objective_queued',true,commit,z.approved_at);
  }
- return unavailable?done('artifact_tool_unavailable'):capacity?done('project_link_capacity'):record(db,now,candidates.length?'already_attempted':'no_fresh_approved_objective',false,commit,z.approved_at);
+ return unavailable?done('artifact_tool_unavailable'):capacity?done('project_link_capacity'):parallel?done('no_fresh_approved_objective'):record(db,now,candidates.length?'already_attempted':'no_fresh_approved_objective',false,commit,z.approved_at);
 }
 
 // A valid file digest is not independent approval. Only Walter's exact

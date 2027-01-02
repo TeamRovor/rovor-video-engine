@@ -8,7 +8,7 @@ import {publicCampaignReviewScopeSql,PUBLIC_INTAKE_CORRECTION,supervisorAdmissio
 import {ROVOR_EMPLOYEE_ROLES} from './model-operating-profile.mjs';
 import {supervisorStatus} from './supervisor.mjs';
 import {attemptCount,backgroundEvents,HOSTED_PROVIDER_LIMITED,HOSTED_BACKGROUND_DAILY,HOSTED_PRIORITY_DAILY} from './attempt-budget.mjs';
-import {objectiveAdmissionSql,objectiveDispatchSql,objectiveWorkStatus} from './objective-work.mjs';
+import {objectiveAdmissionSql,objectiveDispatchSql,objectiveWorkStatus,parallelObjectiveSql} from './objective-work.mjs';
 import {websiteQualityScopeSql,websiteQualityIndependentSql} from './website-copy-quality.mjs';
 import {CLIENT_OPERATIONS_JOB_IDS} from './client-operations-next.mjs';
 import {nativePythonAdmissionSql,pythonExecutionIdleSql,BUSINESS_LANDING_JOB,nativeStaticJobSql,nativeBazaarJobSql,nativeStaticAlternativeRouteSql,campaignNativeJobSql} from './native-python-tools.mjs';
@@ -1012,7 +1012,7 @@ export async function review(db,body,now=Date.now()){
 
 // Independently testable bounded D1 discovery selection. Freshness checks are
 // supplied by the server, never by a model or browser. No inference runs here.
-export async function selectPreflightJob(db,plan,now,checkFreshness,daily=MAX_DAILY,hostedRoutes=null,priorityDaily=daily,nativeToolWorker=false,nativeDirectWorker=false,nativeTerminalWorker=false,nativePythonWorker=false,objectiveRelease=null){
+export async function selectPreflightJob(db,plan,now,checkFreshness,daily=MAX_DAILY,hostedRoutes=null,priorityDaily=daily,nativeToolWorker=false,nativeDirectWorker=false,nativeTerminalWorker=false,nativePythonWorker=false,objectiveRelease=null,parallelSlot=false){
  const deadline=Number.isSafeInteger(now)&&now>0;
  if(!deadline||!Number.isSafeInteger(priorityDaily)||priorityDaily<daily||typeof checkFreshness!=='function'||(hostedRoutes!==null&&(!Array.isArray(hostedRoutes)||hostedRoutes.length<1||hostedRoutes.length>100)))throw Error('invalid_preflight_context');
  // Only the hosted caller supplies already verified server-side route identities.
@@ -1040,7 +1040,12 @@ export async function selectPreflightJob(db,plan,now,checkFreshness,daily=MAX_DA
     AND ${supervisorAdmissionSql('j.id',now)}
     AND ${supervisorDispatchSql('j.id',now)}
     AND ${clientOperationsDispatchSql('j.id',now)}
-    AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('running','uncertain'))
+     ${parallelSlot&&routeJSON!==null?`AND ${parallelObjectiveSql('j')}
+     AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state='uncertain')
+     AND (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='running')=1
+     AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs primary_job JOIN hud_hosted_workforce_claims primary_claim ON primary_claim.job_id=primary_job.id
+       WHERE primary_job.state='running' AND primary_job.employee<>j.employee AND primary_claim.authorized_at>0 AND primary_claim.expires_at>${now} AND ${parallelObjectiveSql('primary_job')})
+     AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_jobs WHERE state IN ('queued','running'))`:"AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('running','uncertain'))"}
     AND ${routeJSON!==null&&priorityDaily-daily===24?attemptCount(hostedPriorityJobSql('j.id')):`((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))`}<${budgetLimit}`;
  const routeFilter=` AND EXISTS(SELECT 1 FROM json_each(?) AS candidate_route
     WHERE (NOT ${requiresNative} OR json_extract(candidate_route.value,'$.route')='groq/openai/gpt-oss-20b' OR (${nativeStaticJobSql('j')} AND ${nativeStaticAlternativeRouteSql("json_extract(candidate_route.value,'$.route')",nativeBazaarJobSql("j"),campaignNativeJobSql("j"))}))
@@ -1073,7 +1078,7 @@ export async function selectPreflightJob(db,plan,now,checkFreshness,daily=MAX_DA
  for(let check=0;check<MAX_DISCOVERY_PREFLIGHTS_PER_TICK;check++){
   // Refill would refuse an occupied queue anyway; skip the extra discovery
   // scan before selecting an already-durable business assignment.
-  if(plan?.active===1&&!await db.prepare("SELECT id FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain') LIMIT 1").first())await refillDiscovery(db,plan,now,daily);
+  if(!parallelSlot&&plan?.active===1&&!await db.prepare("SELECT id FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain') LIMIT 1").first())await refillDiscovery(db,plan,now,daily);
   const candidate=await db.prepare(baseQuery+(routeJSON===null?'':routeFilter)+ordered)
    .bind(...args,...(routeJSON===null?[]:[routeJSON,now])).first();
   if(!candidate){
