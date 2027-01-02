@@ -1416,8 +1416,12 @@ export async function sourceReviewRecoveryPending(db,j,now){
 }
 // Compile exact public direct source before spending independent review
 // usage. The VPS callbacks parse only; they never execute model-authored code.
-const sourceSyntaxCheck=(env,path)=>path===CHAT_CODE&&typeof env.ROVOR_VPS_SCRIPT_SYNTAX_CHECK==='function'?env.ROVOR_VPS_SCRIPT_SYNTAX_CHECK:
- repositorySourcePath(path)&&path.endsWith('.mjs')&&typeof env.ROVOR_VPS_MODULE_SYNTAX_CHECK==='function'?env.ROVOR_VPS_MODULE_SYNTAX_CHECK:null;
+const syntaxCheckFor=path=>path.endsWith('.mjs')?'ROVOR_VPS_MODULE_SYNTAX_CHECK':/\.c?js$/.test(path)?'ROVOR_VPS_JS_SYNTAX_CHECK':null;
+const sourceSyntaxCheck=(env,path)=>{
+ if(path===CHAT_CODE&&typeof env.ROVOR_VPS_SCRIPT_SYNTAX_CHECK==='function')return env.ROVOR_VPS_SCRIPT_SYNTAX_CHECK;
+ const check=repositorySourcePath(path)?env[syntaxCheckFor(path)]:null;
+ return typeof check==='function'?check:null;
+};
 async function preflightDirectHudScript(env,proposal,now,send){
  let original;
  try{const read=client(await mintGithubReadToken(env,now,send),send);original=await exactGithubText(read,proposal.change.blob_sha,proposal.change.path);}

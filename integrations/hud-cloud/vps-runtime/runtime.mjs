@@ -25,13 +25,26 @@ export function validateHudModuleSyntax(source){
  if(checked.status===0)return true;
  return checked.status===1&&typeof checked.stderr==='string'&&checked.stderr.includes('SyntaxError:')?false:null;
 }
+// Plain .js/.cjs files may be classic scripts, ES modules or CommonJS. Reject
+// only a replacement that parses as none of them. Nothing is executed.
+export function validateHudScriptSyntax(source){
+ if(typeof source!=='string'||!source.length)return false;
+ try{new Script(source);return true;}catch(error){if(!(error instanceof SyntaxError))throw error;}
+ const module=validateHudModuleSyntax(source);
+ if(module!==false)return module;
+ const checked=spawnSync(process.execPath,['--check','--input-type=commonjs'],{input:source,encoding:'utf8',timeout:3000,maxBuffer:1_000_000,env:{},stdio:['pipe','ignore','pipe']});
+ if(checked.error||checked.signal)return null;
+ if(checked.status===0)return true;
+ return checked.status===1&&checked.stderr.includes('SyntaxError:')?false:null;
+}
+// No Python check: the pinned production image has no python3.
 export function createVpsHudRuntime({application,environment,filename,edgeSecret,clock=Date.now}){
  if(typeof application?.fetch!=='function')throw Error('hud_application_missing');
  // The authoritative VPS migration retained the approved GitHub App but
  // omitted its former Worker discovery flag. Restore read-only discovery on
  // this single scheduler if configuration is present; explicit false wins.
  const discovery=environment?.ROVOR_NATIVE_DISCOVERY_ENABLED===undefined&&githubAppConfigured(environment)?{ROVOR_NATIVE_DISCOVERY_ENABLED:'true'}:{};
- const verify=createEdgeVerifier(edgeSecret,{clock}),DB=openHudDatabase(filename),env={...environment,...discovery,DB,ROVOR_VPS_PACKET_CAPACITY:true,ROVOR_VPS_SCRIPT_SYNTAX_CHECK:validateHudClassicScript,ROVOR_VPS_MODULE_SYNTAX_CHECK:validateHudModuleSyntax};
+ const verify=createEdgeVerifier(edgeSecret,{clock}),DB=openHudDatabase(filename),env={...environment,...discovery,DB,ROVOR_VPS_PACKET_CAPACITY:true,ROVOR_VPS_SCRIPT_SYNTAX_CHECK:validateHudClassicScript,ROVOR_VPS_JS_SYNTAX_CHECK:validateHudScriptSyntax,ROVOR_VPS_MODULE_SYNTAX_CHECK:validateHudModuleSyntax};
  const bridge=environment?.ROVOR_ARTWORK_ENABLED==='1'?createVpsArtworkBridge({account:environment.ROVOR_ARTWORK_ACCOUNT_SHA256,secret:edgeSecret,clock}):null;
  if(bridge){env.AI=bridge;env.ROVOR_VPS_ARTWORK_BRIDGE=true;}
  let closed=false;const pending=new Set();
