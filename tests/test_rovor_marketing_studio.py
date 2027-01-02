@@ -18,6 +18,37 @@ class MarketingStudio(unittest.TestCase):
    self.assertIn("One connected",src)
    self.assertNotIn("<script",src.lower())
    self.assertIn("viewBox=\"0 0 837 601\"",src)
+ def test_editable_only_output_rejects_symlinks_and_preserves_ordinary_directories(self):
+  with tempfile.TemporaryDirectory() as tmp:
+   root=Path(tmp)
+   empty_target=root/"empty-target";empty_target.mkdir()
+   missing_target=root/"missing-target"
+   existing_link=root/"existing-link";dangling_link=root/"dangling-link"
+   try:
+    existing_link.symlink_to(empty_target,target_is_directory=True)
+    dangling_link.symlink_to(missing_target,target_is_directory=True)
+   except (OSError,NotImplementedError) as e:self.skipTest("Directory symlinks unavailable: "+str(e))
+   def run(dest):
+    return subprocess.run([sys.executable,str(SCRIPT),"--brief",str(BRIEF),"--output",str(dest),"--editable-only"],capture_output=True,text=True)
+   for link in (existing_link,dangling_link):
+    with self.subTest(output=link.name):
+     result=run(link)
+     self.assertNotEqual(result.returncode,0,result.stdout)
+     self.assertIn("Refusing to overwrite",result.stderr)
+     self.assertTrue(link.is_symlink())
+   self.assertEqual(list(empty_target.iterdir()),[])
+   self.assertFalse(missing_target.exists())
+   fresh=root/"fresh";ordinary_empty=root/"ordinary-empty";ordinary_empty.mkdir()
+   for dest in (fresh,ordinary_empty):
+    with self.subTest(output=dest.name):
+     result=run(dest);self.assertEqual(result.returncode,0,result.stderr)
+     manifest=json.loads((dest/"manifest.json").read_text())
+     self.assertTrue(manifest["editable_only"]);self.assertIsNone(manifest["motion"])
+     self.assertFalse(manifest["inference_used"]);self.assertFalse(manifest["publication"])
+     self.assertTrue((dest/"ROVOR-story.svg").is_file())
+     snapshot={p.name:p.read_bytes() for p in dest.iterdir()}
+     overwrite=run(dest);self.assertNotEqual(overwrite.returncode,0)
+     self.assertEqual({p.name:p.read_bytes() for p in dest.iterdir()},snapshot)
  def test_media_layout_is_editable_and_local(self):
   sys.path.insert(0,str(ROOT/"tools"))
   module=runpy.run_path(str(ROOT/"tools"/"rovor_marketing_media.py"))

@@ -2,6 +2,26 @@
   "version": 1,
   "tasks": [
     {
+      "id": "marketing-studio-unresolved-output-link-20270102",
+      "title": "Reject the supplied marketing studio symlink before resolving the output",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Dot verified production correction 20270102",
+      "branch": "fix/studio-guard-unresolved-output-link-20270102",
+      "scopes": [
+        "tools/rovor_marketing_studio.py",
+        "tests/test_rovor_marketing_studio.py"
+      ],
+      "depends_on": [],
+      "updated_at": "2027-01-02T10:37:15Z",
+      "next_update": "After verified scope claim and exact focused regression, protected release review.",
+      "next_action": "Native #1727 merged caa49199 but actual guard checks out.is_symlink only after Path.resolve; independent disposable AST test confirms both empty-directory symlink and dangling link still allowed. Correct original args.output check, preserve ordinary fresh/empty and nonempty protection; add deterministic editable-only regression. No infrastructure or new inference, no scope expansion, no claim that #1727 accomplished this correction.",
+      "acceptance": "Existing CLI refuses symlink-to-empty and dangling supplied output paths without writing any target content or creating missing target. Fresh and existing empty real paths work, nonempty refusal preserved. Existing editable-only tests and protected checks pass.",
+      "links": [
+        "https://github.com/TeamRovor/rovor-video-engine/pull/1727"
+      ]
+    },
+    {
       "id": "dot-1712-temporary-fixture-handoff-20270102",
       "title": "Apply owner-authorized #1712 fixture corrections only",
       "priority": 1,

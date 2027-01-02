@@ -33,7 +33,7 @@ const standingDiscoveryStates=new Set(['disabled_or_stopped','standing_inactive'
  'source_read_unavailable','trusted_source_prerequisite_required','standing_code_route_unavailable','standing_code_route_cooldown','no_matching_source','all_rules_attempted','discovery_unavailable']);
 const orphanedWriterStates=new Set(['local_receipt','local_writer_identity','local_event_prefix','local_event_time','independent_review','registry_scope','remote_pr','remote_branch','remote_source','remote_diff','live_ancestry','protected_run','live_source','current_source','final_snapshot','atomic_disposition','settled']);
 const nativeReleaseStates=new Set(['disabled_or_stopped','standing_inactive','release_reconciliation_required','no_eligible_draft',
- 'exact_review_required','exact_native_scope_required','pr_not_exact_or_mergeable','exact_ci_not_green','source_changed','source_repin_queued',
+ 'exact_review_required','external_review_changes_requested','external_review_unavailable','exact_native_scope_required','pr_not_exact_or_mergeable','exact_ci_not_green','source_changed','source_repin_queued',
  'source_scope_invalidated','source_pr_closed_unmerged','pr_file_scope_invalid','pr_blob_invalid','pr_blob_mismatch','pr_head_invalid',
  'pr_tree_invalid','stopped_or_expired','release_already_claimed','merged_pending_protected_deploy','release_not_completed','publisher_unconfirmed']);
 function orphanedWriterReading(value,now){

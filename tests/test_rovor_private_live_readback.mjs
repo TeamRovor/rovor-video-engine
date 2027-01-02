@@ -76,6 +76,11 @@ test('protected readback distinguishes fresh source discovery and release states
   const rejected=await observePrivateHud({token,send:withLanes({state:'standing_code_route_cooldown',observed_at:now,next_eligible_at:bad},null),clock:()=>now});
   assert.deepEqual(rejected.standing_product_discovery,{state:'standing_code_route_cooldown',observed_at:now,fresh:true});
  }
+ for(const state of ['external_review_changes_requested','external_review_unavailable']){
+  const veto=await observePrivateHud({token,send:withLanes(null,{state,observed_at:now-1000,reviewer:'never expose',review_text:'private human review',next_eligible_at:now+60000}),clock:()=>now});
+  assert.deepEqual(veto.native_release_observation,{state,observed_at:now-1000,fresh:true});
+  assert(!JSON.stringify(veto).includes('never expose'));assert(!JSON.stringify(veto).includes('private human review'));
+ }
  const unknown=await observePrivateHud({token,send:withLanes(
   {state:'arbitrary private error',observed_at:now},{state:'source_repin_queued',observed_at:now+6000}),clock:()=>now});
  assert.equal(unknown.standing_product_discovery,null);assert.equal(unknown.native_release_observation,null);

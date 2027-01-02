@@ -438,6 +438,23 @@ function providerLimitedScopeInvalid(c,p){
  return /\$\{\s*(?:hosted\s*&&\s*)?admission\.provider_limited\s*\?/.test(c.after)||/\$\{\s*admission\.provider_limited\s*===\s*true\s*\?/.test(c.after);
 }
 const providerLimitedScopeHint='Use the existing hosted flag AND admission.provider_limited===true together. Only that case omits the internal rolling_day_limit sentinel; preserve the ordinary count/limit wording in all other cases.';
+// The marketing studio resolves args.output before testing the existing
+// nonempty-directory guard. Path.resolve() dereferences the original link.
+// This exact reviewed contract must inspect the original args.output, not
+// the resolved out path. Preserve the existing guard and refusal message.
+const STUDIO_OUTPUT_GUARD='if out.exists() and any(out.iterdir()):raise SystemExit("Refusing to overwrite a nonempty campaign directory")';
+const STUDIO_RESOLVED_LINK_GUARD='if out.is_symlink() or (out.exists() and any(out.iterdir())):raise SystemExit("Refusing to overwrite a nonempty campaign directory")';
+const STUDIO_ORIGINAL_LINK_GUARD='if args.output.is_symlink() or (out.exists() and any(out.iterdir())):raise SystemExit("Refusing to overwrite a nonempty campaign directory")';
+const studioOutputSymlinkHint='out was already assigned args.output.resolve(), which dereferences links. Check the ORIGINAL args.output.is_symlink() in the existing guard, OR (out.exists() and any(out.iterdir())); keep the refusal message exactly.';
+function studioOutputSymlinkInvalid(c,p){
+ if(c?.path!=='tools/rovor_marketing_studio.py'||typeof p?.source_excerpt!=='string'||typeof c.before!=='string'||typeof c.after!=='string'||p.source_excerpt.split(c.before).length!==2)return false;
+ const prior=p.source_excerpt.split('\n').find(line=>[STUDIO_OUTPUT_GUARD,STUDIO_RESOLVED_LINK_GUARD].includes(line.trim()));
+ if(!prior)return false;
+ const projected=p.source_excerpt.replace(c.before,()=>c.after);
+ // Do not change an unrelated authorized edit elsewhere in the excerpt.
+ if(projected.split('\n').includes(prior)&&!/\bsymlink\b|\bsymlinked\b/i.test(p.objective||''))return false;
+ return projected.split('\n').filter(line=>line.trim()===STUDIO_ORIGINAL_LINK_GUARD).length!==1||projected.split('\n').some(line=>[STUDIO_OUTPUT_GUARD,STUDIO_RESOLVED_LINK_GUARD].includes(line.trim()));
+}
 function repositorySourceChange(c,p){
  const target=repositorySourceTarget(p?.objective);
  return p?.repository_source_v1===true&&!!target&&!!c&&target.path===c.path&&p.path===c.path&&p.blob_sha===c.blob_sha&&
@@ -458,6 +475,7 @@ function repositorySourceChange(c,p){
  !liveSourceTitleSentinelInvalid(c,p)&&
  !reviewGuidanceFieldsInvalid(c,p)&&
  !providerLimitedScopeInvalid(c,p)&&
+ !studioOutputSymlinkInvalid(c,p)&&
  // Do not permit a source proposal to introduce external calls, dynamic code,
  // access-control mutations or a credential/security bypass into the branch.
  !/(?:\beval\s*\(|\bnew\s+Function\s*\(|\bchild_process\b|\bprocess\.env\b|\b(?:curl|wget)\s+https?:|\b(?:disable|bypass)\s+(?:STOP|auth|security|review|quota)|-----BEGIN)/i.test(c.after)&&
@@ -1179,7 +1197,7 @@ async function standingSourceCodeDeferral(env,now){
  const next=Number.isSafeInteger(a?.next_eligible_at)&&a.next_eligible_at>now?a.next_eligible_at:null;
  return result(409,{error:next===null?'standing_code_route_unavailable':'standing_code_route_cooldown',next_eligible_at:next});
 }
-async function processDirectHudRequest(env,row,series,now,send,standingSnapshot=null){
+async function processDirectHudRequest(env,row,series,now,send,standingSnapshot=null,clock=()=>now){
  const deltaRule=await deltaRuleBySession(row.session_sha256);
  if(deltaRule&&row.target!=='repository_source_v1')return result(409,{error:'patch_source_scope_invalid'});
  if(row.target==='multi_worktree_v1')return processCoordinatedHudRequest(env,row,series,now,send);
@@ -1193,7 +1211,7 @@ async function processDirectHudRequest(env,row,series,now,send,standingSnapshot=
  try{
   // Preserve the one-source rule except for exact automatic findings on distinct files. Repeat the predicate atomically at intake.
   const parallelStanding=await exactAutomaticStandingRule(row,target);
-  if(parallelStanding){const defer=await standingSourceCodeDeferral(env,now);if(defer)return defer;}
+  if(parallelStanding){now=Math.max(now,clock());if(!validDirectRequestSeries(series,now))return result(409,{error:'standing_authorization_inactive'});const defer=await standingSourceCodeDeferral(env,now);if(defer)return defer;}
   if(deltaRule&&!parallelStanding)return result(409,{error:'patch_source_scope_invalid'});
   if(!await canAuthorSource(env.DB,target.path,parallelStanding,now))return result(409,{error:'patch_task_duplicate_or_queue_busy'});
   // An already admitted delta session can wait across catch-up intervals, but
@@ -1229,7 +1247,7 @@ async function processDirectHudRequest(env,row,series,now,send,standingSnapshot=
   const priorNative=await env.DB.prepare('SELECT stage_job_id FROM hud_native_direct_source_stages WHERE request_id=? AND attempt=?').bind(row.id,attempts.n).first();
   if(target.id!=='repository_source_v1'&&!priorNative&&Number.isSafeInteger(contact?.observed_at)&&contact.observed_at>=now-120000&&contact.observed_at<=now&&(await directSourceModes(env,now)).native)
    return queueNativeDirectStage(env,row,series,scope,attempts.n,now);
-  const reply=await queueGithubPatchTask(env,{path,base_commit,blob_sha,start_line,end_line,snippet_sha256,brief:row.request_text,confirm:'authorize_public_safe_patch_inference'},now,send,{directSeries:series,directRequest:row.id,directAttempt:attempts.n,parallelStanding,...(target.area?{chatArea:target.area,session:row.session_sha256}:{})});
+  const reply=await queueGithubPatchTask(env,{path,base_commit,blob_sha,start_line,end_line,snippet_sha256,brief:row.request_text,confirm:'authorize_public_safe_patch_inference'},now,send,{directSeries:series,directRequest:row.id,directAttempt:attempts.n,parallelStanding,standingClock:clock,...(target.area?{chatArea:target.area,session:row.session_sha256}:{})});
   if(reply.status!==202){
    // The other browser may have won the exact source insertion while this
    // request was pinning the current public excerpt. Join its same-window
@@ -1407,7 +1425,7 @@ const standingSourceBackoffSql=()=>`(WITH registered AS (
 export async function standingSourceSessionHashes(){
  return Promise.all(automaticStandingRules().map(rule=>digest(rule.id)));
 }
-export async function queueDirectHudRepair(env,body,session,now=Date.now(),send=fetch,standingSnapshot=null,queueOnly=false,deltaCandidate=null){
+export async function queueDirectHudRepair(env,body,session,now=Date.now(),send=fetch,standingSnapshot=null,queueOnly=false,deltaCandidate=null,clock=()=>now){
  const website=websiteRepairTarget(body?.text);
  if(website===false)return result(409,{error:'hud_repair_target_unclear'});
  const coordinated=directCoordinatedHudParts(body?.text);
@@ -1429,6 +1447,8 @@ export async function queueDirectHudRepair(env,body,session,now=Date.now(),send=
   if(existing)return result(200,directRequestReceipt(existing));
   const row={id,request_text,target:target.id,session_sha256:session};
   const standing=!!standingSnapshot;
+  let deltaRequiresCatchup=false;
+  if(standing){now=Math.max(now,clock());if(!validDirectRequestSeries(series,now))return result(409,{error:'standing_authorization_inactive'});}
   const deltaRule=await deltaRuleBySession(session);
   if(deltaRule){
    // Only an internal scan creates a verified evidence object; callers cannot
@@ -1438,16 +1458,22 @@ export async function queueDirectHudRepair(env,body,session,now=Date.now(),send=
     deltaCandidate.standing_rule_id!==deltaRule.id||deltaCandidate.base_commit!==standingSnapshot.baseCommit||
     deltaCandidate.path!==target.path||deltaCandidate.start_line!==target.start_line||deltaCandidate.end_line!==target.end_line||
     deltaCandidate.before!==deltaRule.expectedBefore||!SHA.test(deltaCandidate.blob_sha||''))return result(409,{error:'patch_source_scope_invalid'});
-   if(proof.seed!==true||!VERIFIED_DELTA_SEEDS.has(deltaRule.id)){
-    const catchup=await db.prepare('SELECT observed_at,state,snapshot FROM hud_native_repo_catchup WHERE id=1').first();
-    if(!sourceDeltaCatchupPaths(catchup,now,standingSnapshot.baseCommit).includes(target.path))return result(409,{error:'patch_source_scope_invalid'});
-   }
+   deltaRequiresCatchup=proof.seed!==true||!VERIFIED_DELTA_SEEDS.has(deltaRule.id);
   }
   if(standing&&!await exactAutomaticStandingRule(row,target))return result(409,{error:'patch_source_scope_invalid'});
-  if(standing){const defer=await standingSourceCodeDeferral(env,now);if(defer)return defer;}
+  if(standing){now=Math.max(now,clock());if(!validDirectRequestSeries(series,now))return result(409,{error:'standing_authorization_inactive'});const defer=await standingSourceCodeDeferral(env,now);if(defer)return defer;}
   // The existing internal standing scanner is the only caller with an
   // immutable standing snapshot. Keep ordinary owner requests unaffected.
-  const scopeArgs=standing?[series.approved_at,now,JSON.stringify(await standingSourceSessionHashes()),now,now]:[];
+  const sessions=standing?JSON.stringify(await standingSourceSessionHashes()):null;
+  // A changed-path proof must still be current at the actual reservation,
+  // after all asynchronous capability and membership reads.
+  const catchup=deltaRequiresCatchup?await db.prepare('SELECT observed_at,state,snapshot FROM hud_native_repo_catchup WHERE id=1').first():null;
+  if(standing){
+   now=Math.max(now,clock());
+   if(!validDirectRequestSeries(series,now))return result(409,{error:'standing_authorization_inactive'});
+   if(deltaRequiresCatchup&&!sourceDeltaCatchupPaths(catchup,now,standingSnapshot.baseCommit).includes(target.path))return result(409,{error:'patch_source_scope_invalid'});
+  }
+  const scopeArgs=standing?[series.approved_at,now,sessions,now,now]:[];
   const capArgs=standing?[session,...scopeArgs,...scopeArgs,now,now]:[];
   // One exact standing finding is admitted at most once across source-line
   // shifts, concurrent scans and approval renewals. The stable rule digest
@@ -1471,7 +1497,7 @@ export async function queueDirectHudRepair(env,body,session,now=Date.now(),send=
   // Preserve order; a request is accepted even while an earlier source patch runs.
   const first=await db.prepare("SELECT id FROM hud_direct_source_requests WHERE state='waiting' AND series_approved_at=? AND expires_at>? ORDER BY created_at,id LIMIT 1").bind(series.approved_at,now).first();
   if(first?.id!==id)return result(202,directRequestReceipt({id,state:'waiting'}));
-  const reply=await processDirectHudRequest(env,row,series,now,send,standingSnapshot);
+  const reply=await processDirectHudRequest(env,row,series,now,send,standingSnapshot,clock);
   if(reply.status===202)return reply;
   if(['patch_source_scope_invalid','patch_source_not_public_safe','hud_repair_target_unclear','patch_source_packet_too_large','matching_source_already_attempted','source_retry_budget_exhausted'].includes(reply.body.error)){
    await db.prepare("UPDATE hud_direct_source_requests SET state='blocked',error_code=? WHERE id=? AND state='waiting'").bind(reply.body.error,id).run();
@@ -1629,7 +1655,7 @@ export async function reconcileDirectSourceAttempts(env,now,send=fetch){
   if(results.some(r=>r.meta?.changes!==1))continue;
  }
 }
-export async function maintainDirectHudRequests(env,now,send=fetch){
+export async function maintainDirectHudRequests(env,now,send=fetch,clock=Date.now){
  const db=env.DB;
  if(!ready(env)||!await gate(db)||!await bootstrapMode(db))return;
  const series=await db.prepare('SELECT active,source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1').first();
@@ -1649,7 +1675,7 @@ export async function maintainDirectHudRequests(env,now,send=fetch){
    .bind(now,series.approved_at,JSON.stringify(await standingSourceSessionHashes())).first();
   if(!row)return;
   if(await coalesceDirectSourceRequest(db,row.id,row.session_sha256,series,now))continue;
-  const reply=await processDirectHudRequest(env,row,series,now,send);
+  const reply=await processDirectHudRequest(env,row,series,now,send,null,clock);
   // No failed attempt or terminal outcome for unavailable matching routes:
   // this same durable waiting row will be reconsidered by the existing tick.
   if(['standing_code_route_cooldown','standing_code_route_unavailable'].includes(reply.body?.error)){
@@ -1758,7 +1784,7 @@ export async function canRecoverKnownNativePreflight(env,scope,series,now){
   return packet.autonomous_native===true&&p.change.before===scope.snippet&&p.change.blob_sha===row.blob_sha&&matchesNativeStanding(packet,p.change);
  }catch{return false;}
 }
-export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch,{chatArea=null,session=null,standingSeries=null,directSeries=null,directRequest=null,directAttempt=0,functionalCorrection=null,nativeToolCall=null,nativeToolLease=null,nativeDirectStage=null,nativePreflightRecovery=false,parallelStanding=false}={}){
+export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch,{chatArea=null,session=null,standingSeries=null,directSeries=null,directRequest=null,directAttempt=0,functionalCorrection=null,nativeToolCall=null,nativeToolLease=null,nativeDirectStage=null,nativePreflightRecovery=false,parallelStanding=false,standingClock=()=>now}={}){
  if(chatArea!==null&&(!Object.hasOwn(HUD_EDIT_AREAS,chatArea)||body?.path!==areaPath(chatArea)||!DIGEST.test(session||'')))return result(400,{error:'invalid_hud_edit_area'});
  if(!ready(env))return result(503,{error:'github_patch_not_enabled'});
  const withProject=Object.hasOwn(body||{},'project');
@@ -1872,6 +1898,7 @@ export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch,{c
        else if(liveSourceTitleSentinelInvalid(prior.change,{source_excerpt:scope.snippet,objective:body.brief}))correctionFeedback=liveSourceTitleSentinelHint;
        else if(reviewGuidanceFieldsInvalid(prior.change,{source_excerpt:scope.snippet,objective:body.brief}))correctionFeedback=reviewGuidanceFieldsHint;
        else if(providerLimitedScopeInvalid(prior.change,{source_excerpt:scope.snippet,objective:body.brief}))correctionFeedback=providerLimitedScopeHint;
+       else if(studioOutputSymlinkInvalid(prior.change,{source_excerpt:scope.snippet,objective:body.brief}))correctionFeedback=studioOutputSymlinkHint;
        else if(pythonLocalImportInvalid(prior.change))correctionFeedback=pythonLocalImportHint;
        else if(repositorySourceRestrictedCallsChanged(prior.change))correctionFeedback='The exact prior proposal changed the restricted call signature. Keep existing calls unchanged; use .test() instead of a new regex .exec() for boolean predicates. Preserve original behavior and complete the stated objective without new restricted calls.';
        sourcePreflightFeedback=!!correctionFeedback;
@@ -1956,6 +1983,11 @@ export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch,{c
   // for public-model processing. No raw private-repository auto-disclosure.
   // The job and source authorization commit in one D1 transaction. One
   // outstanding source-patch job, no duplicate task or attempted job replay.
+  if(parallelAuthor){
+   now=Math.max(now,standingClock());
+   if(!validDirectRequestSeries(directSeries,now))return result(409,{error:'standing_authorization_inactive'});
+   const defer=await standingSourceCodeDeferral(env,now);if(defer)return defer;
+  }
   const statements=[
    db.prepare(`INSERT OR IGNORE INTO hud_cloud_workforce_jobs
     (id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review)
@@ -2095,7 +2127,7 @@ async function event(db,job,step,reference,now){
  if(r.meta?.changes!==1)throw Error('github_write_receipt_unconfirmed');
 }
 const NATIVE_RELEASE_STATES=new Set(['disabled_or_stopped','standing_inactive','release_reconciliation_required','no_eligible_draft',
- 'exact_review_required','exact_native_scope_required','pr_not_exact_or_mergeable','exact_ci_not_green','source_changed','source_repin_queued','source_scope_invalidated','source_pr_closed_unmerged','pr_file_scope_invalid','pr_blob_invalid','pr_blob_mismatch','pr_head_invalid','pr_tree_invalid','stopped_or_expired','release_already_claimed','merged_pending_protected_deploy','release_not_completed']);
+ 'exact_review_required','external_review_changes_requested','external_review_unavailable','exact_native_scope_required','pr_not_exact_or_mergeable','exact_ci_not_green','source_changed','source_repin_queued','source_scope_invalidated','source_pr_closed_unmerged','pr_file_scope_invalid','pr_blob_invalid','pr_blob_mismatch','pr_head_invalid','pr_tree_invalid','stopped_or_expired','release_already_claimed','merged_pending_protected_deploy','release_not_completed']);
 async function observeNativeRelease(db,now,result){
  const state=NATIVE_RELEASE_STATES.has(result?.state)?result.state:'publisher_unconfirmed';
  await db.prepare(`INSERT INTO hud_autonomous_lane_observations(lane,observed_at,state) VALUES('native_release',?,?)
@@ -2444,9 +2476,6 @@ const standingProductObservations=new WeakMap();
 function standingProductState(db,now,state,fence=null,nextEligibleAt=null){
  if(!db||typeof db!=='object')return;
  const previous=standingProductObservations.get(db);
- // The same tick's scanner sees the deferred waiting row after maintenance.
- // Do not replace its exact capacity reason with a generic waiting label.
- if(previous?.observed_at===now&&state==='earlier_source_request'&&['standing_code_route_cooldown','standing_code_route_unavailable'].includes(previous.state))return;
  if(!previous||previous.observed_at<=now)standingProductObservations.set(db,{observed_at:now,state,...(fence?{source_author_fence:fence}:{}),...(Number.isSafeInteger(nextEligibleAt)&&nextEligibleAt>now?{next_eligible_at:nextEligibleAt}:{})});
 }
 // Standing discovery needs the bounded public blob to locate a known exact
@@ -2517,8 +2546,8 @@ async function readDeltaClaimBlocks(snapshot){
  }catch{return null;}
 }
 const deltaCandidateSnapshots=new WeakMap();
-export async function maintainRepositoryStandingProduct(env,now=Date.now(),send=fetch){
- const observe=(state,fence,nextEligibleAt)=>standingProductState(env?.DB,now,state,fence,nextEligibleAt);
+export async function maintainRepositoryStandingProduct(env,now=Date.now(),send=fetch,clock=()=>now){
+ const observe=(state,fence,nextEligibleAt)=>standingProductState(env?.DB,Math.max(now,clock()),state,fence,nextEligibleAt);
  try{
   if(!repositoryWideEnabled(env)||!ready(env)||!await gate(env.DB)){observe('disabled_or_stopped');return null;}
   const db=env.DB,series=await db.prepare('SELECT active,source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1').first();
@@ -2527,7 +2556,34 @@ export async function maintainRepositoryStandingProduct(env,now=Date.now(),send=
   if(await db.prepare("SELECT id FROM hud_cloud_workforce_jobs WHERE state='uncertain' LIMIT 1").first()){observe('uncertain_work');return null;}
   // Only requests the current approval can actually dispatch may reserve the
   // queue. Retain older receipts, but never let inactive series block work.
-  if(await db.prepare("SELECT id FROM hud_direct_source_requests WHERE state='waiting' AND series_approved_at=? AND expires_at>? LIMIT 1").bind(series.approved_at,now).first()){observe('earlier_source_request');return null;}
+  now=Math.max(now,clock());
+  if(!validDirectRequestSeries(series,now)){observe('standing_inactive');return null;}
+  if(await db.prepare("SELECT id FROM hud_direct_source_requests WHERE state='waiting' AND series_approved_at=? AND expires_at>? LIMIT 1").bind(series.approved_at,now).first()){
+   // Re-read the same owner-first waiting row that maintenance would select.
+   // A fresh capacity proof describes this exact registered waiting request;
+   // never carry forward a stale previous wake's diagnostic or infer a reason
+   // for an ordinary owner request.
+   const sessions=JSON.stringify(await standingSourceSessionHashes());
+   now=Math.max(now,clock());
+   if(!validDirectRequestSeries(series,now)){observe('standing_inactive');return null;}
+   const waiting=await db.prepare(`SELECT id,request_text,target,session_sha256 FROM hud_direct_source_requests
+    WHERE state='waiting' AND expires_at>? AND series_approved_at=?
+    ORDER BY CASE WHEN session_sha256 IN (SELECT value FROM json_each(?)) THEN 1 ELSE 0 END,created_at,id LIMIT 1`)
+    .bind(now,series.approved_at,sessions).first();
+   if(waiting){
+    const target=directHudRepairTarget(waiting.request_text);
+    if(target?.id===waiting.target&&await exactAutomaticStandingRule(waiting,target)){
+     now=Math.max(now,clock());
+     if(!validDirectRequestSeries(series,now)){observe('standing_inactive');return null;}
+     const deferred=await standingSourceCodeDeferral(env,now);
+     if(!await gate(db)){observe('disabled_or_stopped');return null;}
+     if(deferred){observe(deferred.body.error,null,deferred.body.next_eligible_at);return null;}
+    }
+    observe('earlier_source_request');return null;
+   }
+  }
+  now=Math.max(now,clock());
+  if(!validDirectRequestSeries(series,now)){observe('standing_inactive');return null;}
   const defer=await standingSourceCodeDeferral(env,now);
   if(defer){observe(defer.body.error,null,defer.body.next_eligible_at);return null;}
   let snapshot=null,unread=false,remaining=false,busy=false,trustedRequired=false,fileBlocked=0,authorBlocked=0;const details=[],detailPaths=new Set();
@@ -2609,7 +2665,7 @@ export async function maintainRepositoryStandingProduct(env,now=Date.now(),send=
    }
    if(standingProductTrustedPrerequisite(rule)){trustedRequired=true;continue;}
    if(await db.prepare('SELECT id FROM hud_direct_source_requests WHERE session_sha256=? LIMIT 1').bind(session).first())continue;
-   const outcome=await queueDirectHudRepair(env,{confirm:'assign_public_hud_source_v1',text:standingProductRequest(rule,range.start,range.end)},session,now,send,snapshot,false,deltaCandidate);
+   const outcome=await queueDirectHudRepair(env,{confirm:'assign_public_hud_source_v1',text:standingProductRequest(rule,range.start,range.end)},session,Math.max(now,clock()),send,snapshot,false,deltaCandidate,clock);
    if(outcome.status!==202&&['source_retry_budget_exhausted','matching_source_already_attempted'].includes(outcome.body?.error))continue;
    if(['standing_code_route_cooldown','standing_code_route_unavailable'].includes(outcome.body?.error)){
     observe(outcome.body.error,null,outcome.body.next_eligible_at);return outcome;
@@ -2646,7 +2702,7 @@ export async function maintainRepositoryStandingProduct(env,now=Date.now(),send=
      if(!candidate)continue;
      if(await db.prepare('SELECT id FROM hud_direct_source_requests WHERE session_sha256=? LIMIT 1').bind(session).first())continue;
      Object.freeze(candidate);deltaCandidateSnapshots.set(candidate,{snapshot,seed});
-     const outcome=await queueDirectHudRepair(env,{confirm:'assign_public_hud_source_v1',text:standingProductRequest(rule,candidate.start_line,candidate.end_line)},session,now,send,snapshot,false,candidate);
+     const outcome=await queueDirectHudRepair(env,{confirm:'assign_public_hud_source_v1',text:standingProductRequest(rule,candidate.start_line,candidate.end_line)},session,Math.max(now,clock()),send,snapshot,false,candidate,clock);
      if(outcome.status!==202&&['source_retry_budget_exhausted','matching_source_already_attempted'].includes(outcome.body?.error))continue;
      if(['standing_code_route_cooldown','standing_code_route_unavailable'].includes(outcome.body?.error)){observe(outcome.body.error,null,outcome.body.next_eligible_at);return outcome;}
      observe(outcome.status===202?(outcome.body?.job_id?'assignment_queued':outcome.body?.state==='blocked'?'request_blocked':'request_waiting'):'request_not_admitted');return outcome;
@@ -3015,7 +3071,8 @@ export async function settleSupersededOrphanedWriter(env,now=Date.now(),send=fet
  observe('settled');
  return true;
 }
-export async function githubPatchTick(env,now=Date.now(),send=fetch){
+export async function githubPatchTick(env,now=Date.now(),send=fetch,clock=Date.now){
+ const fresh=()=>Math.max(now,clock());
  if(!ready(env))return {state:'not_configured'};
  const db=env.DB;
  if(!await gate(db))return {state:'stopped'};
@@ -3026,12 +3083,12 @@ export async function githubPatchTick(env,now=Date.now(),send=fetch){
   try{await resumeFirstRepositoryDraft(env,now,send);}catch{console.warn('first_repository_draft_unconfirmed');}
   try{await settleSupersededOrphanedWriter(env,now,send);}catch{console.warn('orphaned_writer_disposition_unconfirmed');}
   try{await settleSupersededPrebranchWriter(env,now,send);}catch{console.warn('prebranch_writer_disposition_unconfirmed');}
-  try{await maintainDirectHudRequests(env,now,send);}catch{console.warn('direct_source_request_maintenance_failed');}
+  try{await maintainDirectHudRequests(env,now,send,fresh);}catch{console.warn('direct_source_request_maintenance_failed');}
   try{await settleExpiredRepositoryWriter(env,now);}catch{console.warn('expired_repository_writer_reconciliation_failed');}
   try{await settleFailedRepositoryPrewrite(env,now,send);}catch{console.warn('failed_repository_prewrite_reconciliation_failed');}
   try{await settleUnpublishedStandingSource(env,now,send);}catch{console.warn('standing_unpublished_reconciliation_failed');}
   try{await maintainDirectCodeDrafts(env,now);}catch{console.warn('direct_code_draft_maintenance_failed');}
-  try{await maintainRepositoryStandingProduct(env,now,send);}catch{console.warn('repository_standing_product_maintenance_failed');}
+  try{await maintainRepositoryStandingProduct(env,fresh(),send,fresh);}catch{console.warn('repository_standing_product_maintenance_failed');}
   try{await maintainMultiPatchDrafts(env,now);}catch{console.warn('repo_worktree_draft_maintenance_failed');}
   try{await maintainFunctionalDraft(env,now,send);}catch{console.warn('functional_draft_maintenance_failed');}
   try{await observeDirectCodeReleases(env,now,send);}catch{console.warn('direct_release_observation_failed');}
@@ -3041,7 +3098,7 @@ export async function githubPatchTick(env,now=Date.now(),send=fetch){
   try{if(pathPolicy(env).includes(MOBILE)){await maintainStandingHeaderApplied(env,now,send);await maintainStandingDrawerApplied(env,now,send);await maintainStandingFootnoteApplied(env,now,send);await maintainMobileDraft(env,now,send);}}catch{console.warn('mobile_draft_maintenance_failed');}
   try{if(pathPolicy(env).includes(NATIVE))await maintainNativeDraft(env,now,send);}catch{console.warn('native_draft_maintenance_failed');}
   try{await maintainHudChatReview(env,now,send);await maintainHudChatDraft(env,now);}catch{console.warn('hud_chat_draft_maintenance_failed');}
-  try{if(pathPolicy(env).some(cssPath)||pathPolicy(env).includes(CHAT_CODE)){const release=await releaseNativeHudDraft(env,now,send);await observeNativeRelease(db,now,release);if(release.state==='source_repin_queued')await maintainDirectHudRequests(env,Math.max(now,Date.now()),send);}}catch{console.warn('native_release_maintenance_failed');try{await observeNativeRelease(db,now,null);}catch{}}
+  try{if(pathPolicy(env).some(cssPath)||pathPolicy(env).includes(CHAT_CODE)){const release=await releaseNativeHudDraft(env,now,send);await observeNativeRelease(db,now,release);if(release.state==='source_repin_queued')await maintainDirectHudRequests(env,fresh(),send,fresh);}}catch{console.warn('native_release_maintenance_failed');try{await observeNativeRelease(db,now,null);}catch{}}
  }
  // Interrupted claims never replay; unresolved external effects block new
  // writes until reconciled. Keep one generic draft per day, three exact
@@ -4333,6 +4390,35 @@ export async function verifiedWebsiteRelease(merged,change,send=fetch){
  return exact(marker,'bytes,commit,root_blob_sha,root_sha256,source')&&marker.source==='rovor_netlify_public_website'&&marker.commit===merged&&marker.root_blob_sha===change.new_blob_sha&&marker.root_sha256===change.sha256&&Number.isSafeInteger(marker.bytes)&&marker.bytes>0&&marker.bytes<=300000;
  }catch{return false;}
 }
+// GitHub review decision is a separate veto in addition to the existing
+// independently verified native worker review. Only trusted human reviews
+// can veto across rebases, and a stale or another user's
+// approval cannot erase a current request for changes. Bounded list only;
+// a malformed, full (possibly truncated), or unavailable read fails closed.
+export function nativeExternalReviewDecision(reviews,head){
+ if(!SHA.test(head||'')||!Array.isArray(reviews)||reviews.length>=100)return 'external_review_unavailable';
+ const trusted=new Set(['OWNER','MEMBER','COLLABORATOR']),associations=new Set([...trusted,'CONTRIBUTOR','FIRST_TIMER','FIRST_TIME_CONTRIBUTOR','NONE','MANNEQUIN']),decisions=new Map(),ids=new Set();
+ for(const r of reviews){
+  if(!r||!Number.isSafeInteger(r.id)||r.id<=0||ids.has(r.id)||!['APPROVED','CHANGES_REQUESTED','COMMENTED','DISMISSED','PENDING'].includes(r.state))return 'external_review_unavailable';
+  ids.add(r.id);
+  // Dismissal is a state on the review itself, not an approval that can
+  // erase a separate unresolved changes request from the same reviewer.
+  if(['PENDING','COMMENTED','DISMISSED'].includes(r.state))continue;
+  if(!SHA.test(r.commit_id||'')||!associations.has(r.author_association))return 'external_review_unavailable';
+  if(!trusted.has(r.author_association)||r.state==='APPROVED'&&r.commit_id!==head)continue;
+  if(!r.user||typeof r.user.type!=='string')return 'external_review_unavailable';
+  if(r.user.type==='Bot')continue;
+  if(r.user.type!=='User'||!Number.isSafeInteger(r.user.id)||r.user.id<=0||typeof r.user.login!=='string'||!r.user.login)return 'external_review_unavailable';
+  const at=Date.parse(r.submitted_at||'');if(!Number.isSafeInteger(at)||at<=0)return 'external_review_unavailable';
+  const prior=decisions.get(r.user.id);
+  if(!prior||at>prior.at||at===prior.at&&r.id>prior.id)decisions.set(r.user.id,{id:r.id,at,state:r.state});
+ }
+ return [...decisions.values()].some(r=>r.state==='CHANGES_REQUESTED')?'external_review_changes_requested':'clear';
+}
+async function readNativeExternalReview(read,number,head){
+ if(!Number.isSafeInteger(number)||number<=0||!SHA.test(head||''))return 'external_review_unavailable';
+ try{return nativeExternalReviewDecision(await read('/pulls/'+number+'/reviews?per_page=100'),head);}catch{return 'external_review_unavailable';}
+}
 // Publish only a previously owner-directed, independently reviewed and
 // actually executed isolated worktree. Do not accept generic source worktrees,
 // unrelated main advances, rebases, or unobserved external writes.
@@ -4378,6 +4464,7 @@ export async function releaseScopedWorktreeDraft(env,now=Date.now(),send=fetch){
   const exactPr=p=>p?.number===row.pr_number&&p.state==='open'&&p.merged===false&&typeof p.draft==='boolean'&&p.mergeable===true&&p.changed_files===scopes.length&&p.commits===1&&p.head?.sha===row.commit_sha&&p.head?.ref===row.branch&&p.head?.repo?.full_name===REPO&&p.base?.sha===base&&p.base?.ref==='main'&&p.base?.repo?.full_name===REPO;
   const pr=await read('/pulls/'+row.pr_number);
   if(!exactPr(pr))return {state:'pr_not_exact_or_mergeable'};
+  const externalReview=await readNativeExternalReview(read,row.pr_number,row.commit_sha);if(externalReview!=='clear')return {state:externalReview};
   const check=nativeReleaseCheck(await read('/actions/runs?event=pull_request&head_sha='+row.commit_sha+'&per_page=25'),row.commit_sha,'pull_request',row.branch,website?[PUBLIC_WEBSITE_CHECK_ID]:NATIVE_REQUIRED_PR_CHECKS,website?PUBLIC_WEBSITE_CHECK_ID:PRIVATE_HUD_CHECK_ID);
   if(!check)return {state:'exact_ci_not_green'};
   const files=await read('/pulls/'+row.pr_number+'/files?per_page='+(scopes.length+1));
@@ -4409,6 +4496,8 @@ export async function releaseScopedWorktreeDraft(env,now=Date.now(),send=fetch){
   };
   if(!await active())return {state:'stopped_or_expired'};
   const writeToken=await mintGithubPatchToken(env,now,send),write=client(writeToken,send);
+  const preclaimReview=await readNativeExternalReview(read,row.pr_number,row.commit_sha);if(preclaimReview!=='clear')return {state:preclaimReview};
+  if(!await active())return {state:'stopped_or_expired'};
   const inserted=await db.prepare(`INSERT OR IGNORE INTO hud_github_native_releases(job_id,head_sha,pr_number,started_at,state)
    SELECT ?,?,?,?,'claimed' WHERE (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
    AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND approved_at=? AND source_commit=? AND expires_at>?)
@@ -4419,11 +4508,16 @@ export async function releaseScopedWorktreeDraft(env,now=Date.now(),send=fetch){
   if(!await active())throw Error('native_release_stopped');
   const latest=await read('/pulls/'+row.pr_number);
   if(!exactPr(latest))throw Error('native_release_pr_changed');
-  if(latest.draft){wrote=true;await markNativeReady(writeToken,latest,send);}
+  if(latest.draft){
+   if(await readNativeExternalReview(read,row.pr_number,row.commit_sha)!=='clear')throw Error('native_release_external_review_changed');
+   if(!await active())throw Error('native_release_stopped');
+   wrote=true;await markNativeReady(writeToken,latest,send);
+  }
   if(!await active())throw Error('native_release_stopped');
   const final=await read('/pulls/'+row.pr_number),main=await read('/git/ref/heads/main');
   if(!exactPr(final)||final.draft!==false||main.object?.sha!==base)throw Error('native_release_pr_changed');
   if(!nativeReleaseCheck(await read('/actions/runs?event=pull_request&head_sha='+row.commit_sha+'&per_page=25'),row.commit_sha,'pull_request',row.branch,website?[PUBLIC_WEBSITE_CHECK_ID]:NATIVE_REQUIRED_PR_CHECKS,website?PUBLIC_WEBSITE_CHECK_ID:PRIVATE_HUD_CHECK_ID))throw Error('native_release_pr_changed');
+  if(await readNativeExternalReview(read,row.pr_number,row.commit_sha)!=='clear')throw Error('native_release_external_review_changed');
   if(!await active())throw Error('native_release_stopped');
   wrote=true;
   const merged=await write('/pulls/'+row.pr_number+'/merge','PUT',{sha:row.commit_sha,merge_method:'squash',commit_title:'ROVOR reviewed scoped improvement (#'+row.pr_number+')'});
@@ -4865,6 +4959,7 @@ async function releaseNativeHudDraftAttempt(env,now,send,previous){
    row={...row,commit_sha:pr.head.sha};
   }
   if(!exactNativePr(pr,row))return {state:'pr_not_exact_or_mergeable'};
+  const externalReview=await readNativeExternalReview(read,row.pr_number,row.commit_sha);if(externalReview!=='clear')return {state:externalReview};
   const runs=await read('/actions/runs?event=pull_request&head_sha='+row.commit_sha+'&per_page=25');
   const required=packet.repository_source_v1===true&&!HUD_BROWSER_PATHS.has(row.path)?[PRIVATE_HUD_CHECK_ID]:NATIVE_REQUIRED_PR_CHECKS;
   const check=nativeReleaseCheck(runs,row.commit_sha,'pull_request',row.branch,required);
@@ -4911,6 +5006,8 @@ async function releaseNativeHudDraftAttempt(env,now,send,previous){
   if(tree.sha!==head.tree.sha||tree.truncated!==false||!Array.isArray(tree.tree)||!tree.tree.some(x=>x.path===row.path&&x.mode==='100644'&&x.type==='blob'&&x.sha===files[0].sha))return {state:'pr_tree_invalid'};
   if(!await active()||!await requestActive())return {state:'stopped_or_expired'};
   const writeToken=await mintGithubPatchToken(env,now,send),write=client(writeToken,send);
+  const preclaimReview=await readNativeExternalReview(read,row.pr_number,row.commit_sha);if(preclaimReview!=='clear')return {state:preclaimReview};
+  if(!await active()||!await requestActive())return {state:'stopped_or_expired'};
   if(recovery){
    // Archive the original release receipt and reclaim the same exact job once.
    // Only a proved before-write failure can mark the original draft ready.
@@ -4943,10 +5040,15 @@ async function releaseNativeHudDraftAttempt(env,now,send,previous){
   if(!await active()||!await requestActive())throw Error('native_release_stopped');
   const latest=await read('/pulls/'+row.pr_number);
   if(!exactNativePr(latest,row)||!baseStillCompatible(latest)||recovery&&(latest.draft!==beforeWrite||latest.user?.login!=='rovor-cloud-workforce[bot]'))throw Error('native_release_pr_changed');
-  if(latest.draft){wrote=true;await markNativeReady(writeToken,latest,send);}
+  if(latest.draft){
+   if(await readNativeExternalReview(read,row.pr_number,row.commit_sha)!=='clear')throw Error('native_release_external_review_changed');
+   if(!await active()||!await requestActive())throw Error('native_release_stopped');
+   wrote=true;await markNativeReady(writeToken,latest,send);
+  }
   if(!await active()||!await requestActive())throw Error('native_release_stopped');
   const final=await read('/pulls/'+row.pr_number),main=await read('/git/ref/heads/main');
   if(!exactNativePr(final,row)||final.draft!==false||!baseStillCompatible(final)||main.object?.sha!==source.base_commit)throw Error('native_release_pr_changed');
+  if(await readNativeExternalReview(read,row.pr_number,row.commit_sha)!=='clear')throw Error('native_release_external_review_changed');
   if(!await active()||!await requestActive())throw Error('native_release_stopped');
   wrote=true;
   // Capture the exact reviewed read proof only for this first actual merge.
