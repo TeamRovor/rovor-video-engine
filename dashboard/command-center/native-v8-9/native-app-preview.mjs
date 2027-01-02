@@ -22,7 +22,7 @@ function everydayAppKind(subject){
   const forms=[noun+' '+tool+' '+app,noun+' '+app,app+' (?:to|that can|that lets (?:me|us)|that helps (?:me|us)) '+verb+' '+object,app+' for '+gerund+' '+object,app+' for '+object];
   if(kind==='quote')forms.push(noun+' calculator',app+' that calculates '+object);
   else forms.push(app+' that (?:tracks|manages|organi[sz]es|keeps track of) '+object);
-  if(kind==='tasks'||kind==='inventory')forms.push(noun+' tracker');
+  if(kind==='tasks'||kind==='inventory'||kind==='leads')forms.push(noun+' tracker');
   if(new RegExp('^(?:'+forms.join('|')+')$').test(subject))return kind;
  }
  return null;
