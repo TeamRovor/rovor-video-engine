@@ -1180,6 +1180,7 @@ function deltaOnlyStandingRules(){const curated=new Set(STANDING_PRODUCT_RULES.m
 // future rules or unknown source. Their exact curated-compatible IDs cannot
 // match a changed guard. Audio already belongs to the ordinary registry.
 const VERIFIED_DELTA_SEEDS=new Set([
+ 'reviewed-product-finding-v1:'+JSON.stringify(["dashboard/command-center/native-v8-9/studio-video.mjs", "  if(vtt&&/^NOTE(?:[ \\t]|\\n|$)/.test(block))continue;"]),
  'reviewed-product-finding-v1:'+JSON.stringify(["dashboard/command-center/native-v8-9/native-app-preview.mjs", "  if(kind==='tasks'||kind==='inventory')forms.push(noun+' tracker');"]),
  'reviewed-product-finding-v1:'+JSON.stringify(["tools/rovor_campaign_assemble.py", "  if not RATE*.5<=count<=RATE*15:raise ValueError('invalid narration duration')"]),
  'reviewed-product-finding-v1:'+JSON.stringify(["tools/rovor_marketing_media.py", " if t[\"width\"]!=1080 or t[\"height\"]!=1920 or abs(float(result[\"format\"][\"duration\"])-duration)>.08:raise ValueError(\"output media mismatch\")"]),
