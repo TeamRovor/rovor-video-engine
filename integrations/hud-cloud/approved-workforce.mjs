@@ -66,7 +66,6 @@ const MAX_PENDING_REVIEWS=3;
 const providerGovernedOwnerReviewSql=HOSTED_PROVIDER_LIMITED?`(EXISTS(SELECT 1 FROM hud_hosted_bootstrap_route WHERE id=1 AND typeof(activated_at)='integer' AND activated_at BETWEEN 1 AND 9007199254740991)
  OR EXISTS(SELECT 1 FROM hud_hosted_cf_bootstrap_route WHERE id=1 AND typeof(activated_at)='integer' AND activated_at BETWEEN 1 AND 9007199254740991))`:'0';
 
-const MAX_DISCOVERY_PREFLIGHTS_PER_TICK=3;
 const DISCOVERY_KEY=/^(run|issue|pr)-[1-9][0-9]{0,11}$/;
 const DISCOVERY_MAX_AGE=36*3600000;
 const REPO='https://github.com/TeamRovor/rovor-video-engine';
@@ -663,39 +662,64 @@ export async function freshDiscovery(db,now){
      priority DESC,${discoveryEvidenceAt} DESC,discovery_key LIMIT 1`)
   .bind(now-DISCOVERY_MAX_AGE,now).first();
 }
+// Numeric findings are evidence, not executable assignments. The previous
+// refill produced only a written investigation plan without source access.
+// Keep the metadata inbox/reader and immutable receipts, but do not spend
+// even free inference on these automatic reports.
 export async function refillDiscovery(db,series,now,daily=MAX_DAILY){
  if(!activeDiscoverySeries(series,now))
   return {queued:false,reason:'standing_approval_inactive'};
- const row=await freshDiscovery(db,now);
- if(!row)return {queued:false,reason:'no_fresh_unattempted_discovery'};
- if(!DISCOVERY_KEY.test(row.discovery_key||'')||!Number.isInteger(row.priority)||
-    row.priority<1||row.priority>100)
-  return {queued:false,reason:'invalid_discovery_evidence'};
- const key=row.discovery_key,taskId='cloud-discovery-'+key;
- const job=validateJob({
-  id:'gc-rec-'+(await digest('rovor-discovery-v2:'+key)).slice(0,48),
-  task_id:taskId,employee:'Mike',kind:'code_review',
-  title:'Investigate verified GitHub discovery '+key,
-  prompt:discoveryPrompt(key,row.priority),source_commit:series.source_commit,
-  data_class:'public_repository'
- });
- const saved=await db.prepare(`INSERT OR IGNORE INTO hud_cloud_workforce_jobs
-   (id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review)
-   SELECT ?,?,?,?,?,?,?,?,?,'queued','not_recorded'
-   WHERE (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
-   AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1
-     AND active=1 AND approved_at=? AND source_commit=? AND expires_at>?)
-   AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain'))
-   AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE task_id=?)
-   AND EXISTS(SELECT 1 FROM hud_auto_discovery_inbox d WHERE d.discovery_key=? AND d.priority=? AND ${discoveryEvidenceAt} BETWEEN ? AND ?)
-   AND NOT EXISTS(SELECT 1 FROM hud_pending_typed_work a JOIN hud_cloud_workforce_series z ON z.id=1 AND z.approved_at=a.series_approved_at WHERE a.state='waiting' AND a.expires_at>?)
-   AND NOT EXISTS(SELECT 1 FROM hud_direct_source_requests a JOIN hud_cloud_workforce_series z ON z.id=1 AND z.approved_at=a.series_approved_at WHERE a.state='waiting' AND a.expires_at>?)
-   AND (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='needs_review'
-      AND human_review='not_recorded' AND id NOT LIKE 'wr-%' AND NOT ${patchResolvedSql} AND NOT ${businessResolvedSql} AND NOT ((id='gc-agent-code-tool-v1' OR id LIKE 'gc-native-src-%' OR id LIKE 'gc-native-terminal-%' OR id LIKE 'gc-native-python-%') AND error_code='native_tool_call_recorded'))<?
-   AND ${daily>MAX_DAILY?attemptCount():`((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))`}<?`)
-  .bind(job.id,job.task_id,job.employee,job.kind,job.title,job.prompt,job.source_commit,'v2',now,
-   series.approved_at,series.source_commit,now,job.task_id,key,row.priority,now-DISCOVERY_MAX_AGE,now,now,now,daily>MAX_DAILY?2147483647:MAX_PENDING_REVIEWS,now-DAY,now-DAY,daily).run();
- return {queued:saved.meta.changes===1,reason:saved.meta.changes===1?'fresh_discovery_queued':'queue_or_review_limit'};
+ return {queued:false,reason:'owner_focus_plan_only'};
+}
+
+// Only an exact never-attempted legacy numeric report can be retired.
+// Keep the existing row and evidence, never delete/replay, and repeat all
+// predicates atomically so a concurrent claim or STOP wins.
+const queuedDiscoveryPlanSql=`${queuedOwnerCancellationSql}
+ AND j.id LIKE 'gc-rec-%' AND length(j.id)=55 AND j.employee='Mike' AND j.kind='code_review' AND j.revision='v2'
+ AND j.error_code IS NULL AND j.created_at<=?
+ AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
+ AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_rejections r WHERE r.job_id=j.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_hosted_retry_history r WHERE r.job_id=j.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_github_patch_task_sources a WHERE a.job_id=j.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_github_patch_events a WHERE a.job_id=j.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_github_native_releases a WHERE a.job_id=j.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_repo_worktrees a WHERE a.job_id=j.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_owner_canonical_assignments a WHERE a.job_id=j.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_chat_work_assignments a WHERE a.job_id=j.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_project_objective_assignments a WHERE a.job_id=j.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_direct_source_requests a WHERE a.job_id=j.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_native_python_requests a WHERE a.job_id=j.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_native_terminal_requests_v2 a WHERE a.job_id=j.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_supervisor_reviews a WHERE a.parent_job_id=j.id OR a.reviewer_id=j.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_hosted_uncertain_closures a WHERE a.job_id=j.id)`;
+async function* queuedDiscoveryPlans(db,now){
+ if(!Number.isSafeInteger(now)||now<=0)return;
+ const {results=[]}=await db.prepare(`SELECT j.id,j.prompt,j.title,d.discovery_key,d.priority
+  FROM hud_cloud_workforce_jobs j JOIN hud_auto_discovery_inbox d ON j.task_id='cloud-discovery-'||d.discovery_key
+  WHERE ${queuedDiscoveryPlanSql} ORDER BY j.created_at,j.id LIMIT 16`).bind(now).all();
+ for(const r of results){
+  if(!DISCOVERY_KEY.test(r.discovery_key||'')||!Number.isInteger(r.priority)||r.priority<1||r.priority>100||
+    r.id!=='gc-rec-'+(await digest('rovor-discovery-v2:'+r.discovery_key)).slice(0,48)||
+    r.title!=='Investigate verified GitHub discovery '+r.discovery_key||r.prompt!==discoveryPrompt(r.discovery_key,r.priority))continue;
+  yield r;
+ }
+}
+export async function hasQueuedDiscoveryPlan(db,now){
+ for await(const _ of queuedDiscoveryPlans(db,now))return true;
+ return false;
+}
+export async function retireQueuedDiscoveryPlans(db,now){
+ let retired=0;
+ for await(const r of queuedDiscoveryPlans(db,now)){
+  const result=await db.prepare(`UPDATE hud_cloud_workforce_jobs AS j
+   SET state='failed',finished_at=?,error_code='owner_focus_plan_only'
+   WHERE j.id=? AND j.prompt=? AND j.title=? AND j.task_id=? AND ${queuedDiscoveryPlanSql}
+   AND EXISTS(SELECT 1 FROM hud_auto_discovery_inbox d WHERE d.discovery_key=? AND d.priority=?)`)
+   .bind(now,r.id,r.prompt,r.title,'cloud-discovery-'+r.discovery_key,now,r.discovery_key,r.priority).run();
+  retired+=result.meta.changes;
+ }
+ return retired;
 }
 
 // One specifically authorized business deliverable, not repetitive discovery.
@@ -1031,12 +1055,14 @@ export async function selectPreflightJob(db,plan,now,checkFreshness,daily=MAX_DA
  // Only the hosted caller supplies already verified server-side route identities.
  // Keep direct Gemini selection unchanged and preserve review priority among
  // runnable jobs. A blocked job stays queued rather than consuming an attempt.
- const routeJSON=hostedRoutes===null?null:JSON.stringify(hostedRoutes.map(({route,provider,connection_id})=>({route,provider,connection_id})));
+ const capabilityAware=hostedRoutes!==null&&hostedRoutes.every(r=>Array.isArray(r.capability_kinds));
+ const routeJSON=hostedRoutes===null?null:JSON.stringify(hostedRoutes.map(({route,provider,connection_id,capability_kinds})=>({route,provider,connection_id,capability_kinds})));
+ const taskKindSql=`CASE WHEN j.employee='Walter' AND j.id LIKE 'wr-%' THEN 'review' WHEN j.kind='code_review' OR j.employee='Mike' THEN 'code' WHEN j.employee IN ('Jane','Jesse','Gale','Saul') THEN 'creative' WHEN j.kind='research' THEN 'research' ELSE 'plan' END`;
  const budgetLimit=routeJSON===null?'?':`(CASE WHEN ${hostedPriorityJobSql('j.id')} THEN ? ELSE ? END)`;
  const requiresDirect="(j.id LIKE 'gc-native-src-%' OR (j.id LIKE 'gc-patch-src-%' AND instr(j.prompt,'\"native_direct_source_v2\":true')>0))";
  const requiresNative="(j.id LIKE 'gc-native-python-%' OR j.id LIKE 'gc-native-terminal-%' OR j.id LIKE 'gc-native-src-%' OR j.id='gc-agent-code-tool-v1' OR (j.id LIKE 'gc-patch-src-%' AND instr(j.prompt,'\"native_tool_call\":')>0))";
  const baseQuery=`SELECT j.id,j.task_id FROM hud_cloud_workforce_jobs j
-    WHERE j.state='queued'
+    WHERE j.state='queued' AND j.id NOT LIKE 'gc-rec-%'
     ${routeJSON===null?"AND j.id NOT LIKE 'gc-objective-%' AND NOT "+supervisorReviewJobSql('j.id')+" AND NOT "+supervisorCorrectionJobSql('j.id')+" AND NOT "+recoveredServiceReviewJobSql('j.id'):''}
     ${nativeToolWorker&&routeJSON!==null?'':`AND NOT ${requiresNative}`}
     ${nativeDirectWorker&&routeJSON!==null?'':`AND NOT ${requiresDirect}`}
@@ -1062,6 +1088,9 @@ export async function selectPreflightJob(db,plan,now,checkFreshness,daily=MAX_DA
     AND ${routeJSON!==null&&priorityDaily-daily===24?attemptCount(hostedPriorityJobSql('j.id')):`((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))`}<${budgetLimit}`;
  const routeFilter=` AND EXISTS(SELECT 1 FROM json_each(?) AS candidate_route
     WHERE (NOT ${requiresNative} OR json_extract(candidate_route.value,'$.route')='groq/openai/gpt-oss-20b' OR (${nativeStaticJobSql('j')} AND ${nativeStaticAlternativeRouteSql("json_extract(candidate_route.value,'$.route')",nativeBazaarJobSql("j"),campaignNativeJobSql("j"))}))
+    ${capabilityAware?`AND (${requiresNative} OR EXISTS(SELECT 1 FROM json_each(json_extract(candidate_route.value,'$.capability_kinds')) WHERE value=(${taskKindSql})))
+    AND (NOT (j.employee='Walter' AND j.id LIKE 'wr-%' AND (j.id LIKE 'wr-gc-patch-src-%' OR EXISTS(SELECT 1 FROM hud_repo_worktrees ow WHERE ow.job_id=j.task_id)))
+      OR EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u JOIN hud_cloud_workforce_jobs parent ON parent.id=u.job_id WHERE parent.id=j.task_id AND parent.output_sha256=u.output_sha256 AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0 AND u.provider<>json_extract(candidate_route.value,'$.provider')))` :''}
     AND ((json_extract(candidate_route.value,'$.provider')<>'${CLOD_PROVIDER}' AND json_extract(candidate_route.value,'$.route') NOT IN (${OPENROUTER_EXTRA_SQL})) OR (json_extract(candidate_route.value,'$.route')<>'${OPENROUTER_GLM_ROUTE}' AND (${clodPublicJobSql('j.id')} OR ${campaignNativeJobSql('j')})) OR ${publicCampaignReviewScopeSql('j.id')})
      ${hostedRoutes?.some(r=>r.provider===ORCA_PROVIDER)?`AND (json_extract(candidate_route.value,'$.provider')<>'${ORCA_PROVIDER}' OR ${orcaPinnedSourceJobSql('j.id')})`:''}
     AND ${websiteQualityIndependentSql('j.id',"json_extract(candidate_route.value,'$.provider')")}
@@ -1087,36 +1116,12 @@ export async function selectPreflightJob(db,plan,now,checkFreshness,daily=MAX_DA
    WHEN j.id LIKE 'gc-patch-src-%' OR j.id='gc-agent-code-tool-v1' THEN 3
    WHEN j.id LIKE 'gc-rec-%' THEN 5 ELSE 4 END,j.created_at,j.id LIMIT 1`;
  const args=[now-DAY,now-DAY,...(routeJSON===null?[daily]:[priorityDaily,daily])];
- let next=null,staleDiscarded=0,lastStaleId=null;
- for(let check=0;check<MAX_DISCOVERY_PREFLIGHTS_PER_TICK;check++){
-  // Refill would refuse an occupied queue anyway; skip the extra discovery
-  // scan before selecting an already-durable business assignment.
-  if(!parallelSlot&&plan?.active===1&&!await db.prepare("SELECT id FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain') LIMIT 1").first())await refillDiscovery(db,plan,now,daily);
-  const candidate=await db.prepare(baseQuery+(routeJSON===null?'':routeFilter)+ordered)
-   .bind(...args,...(routeJSON===null?[]:[routeJSON,now])).first();
-  if(!candidate){
-   if(routeJSON!==null&&await db.prepare(baseQuery+ordered).bind(...args).first())
-    return {next:null,staleDiscarded,blocked:{state:'no_verified_free_route_for_job',dispatched:0,inference_completed:false,stale_discarded:staleDiscarded}};
-   break;
-  }
-  if(!candidate.id.startsWith('gc-rec-')){next=candidate;break;}
-  const evidence=await checkFreshness(candidate.task_id);
-  if(evidence?.state==='unavailable')return {next:null,staleDiscarded,blocked:{
-   state:'discovery_source_unverified',dispatched:0,inference_completed:false,
-   stale_discarded:staleDiscarded}};
-  if(evidence?.state==='actionable'){next=candidate;break;}
-  const removed=await db.prepare(`UPDATE hud_cloud_workforce_jobs
-   SET state='failed',finished_at=?,error_code='discovery_no_longer_actionable'
-   WHERE id=? AND state='queued'`).bind(now,candidate.id).run();
-  if(removed.meta?.changes!==1)return {next:null,staleDiscarded,blocked:{
-   state:'idle_or_safety_limited',dispatched:0}};
-  staleDiscarded++;lastStaleId=candidate.id;
- }
- if(!next)return {next:null,staleDiscarded,blocked:staleDiscarded?{
-  state:'discovery_no_longer_actionable',dispatched:0,id:lastStaleId,
-  inference_completed:false,stale_discarded:staleDiscarded}:{
-  state:'idle_or_safety_limited',dispatched:0}};
- return {next,staleDiscarded,blocked:null};
+ const next=await db.prepare(baseQuery+(routeJSON===null?'':routeFilter)+ordered)
+  .bind(...args,...(routeJSON===null?[]:[routeJSON,now])).first();
+ if(next)return {next,staleDiscarded:0,blocked:null};
+ if(routeJSON!==null&&await db.prepare(baseQuery+ordered).bind(...args).first())
+  return {next:null,staleDiscarded:0,blocked:{state:'no_verified_free_route_for_job',dispatched:0,inference_completed:false,stale_discarded:0}};
+ return {next:null,staleDiscarded:0,blocked:{state:'idle_or_safety_limited',dispatched:0}};
 }
 
 export async function tick(env,now=Date.now(),send=fetch){
@@ -1130,6 +1135,7 @@ export async function tick(env,now=Date.now(),send=fetch){
    const closed=await control(db,false);
    return {status:closed.status,body:{state:closed.status===200?'standing_approval_expired':'stop_receipt_unconfirmed',dispatched:0}};
   }
+  await retireQueuedDiscoveryPlans(db,now);
   if(env.ROVOR_HOSTED_WORKFORCE==='1'||await bootstrapMode(db)){await maintainPendingTypedWork(env,now);return {status:200,body:{state:'hosted_worker_managed',dispatched:0}};}
   if(env.ROVOR_GEMINI_FREE_TIER_VERIFIED!=='confirmed'||!env.GEMINI_API_KEY)
    return {status:200,body:{state:'free_tier_not_attested',dispatched:0}};
@@ -1146,7 +1152,7 @@ export async function tick(env,now=Date.now(),send=fetch){
   if(picked.blocked)return {status:200,body:picked.blocked};
   const next=picked.next,staleDiscarded=picked.staleDiscarded;
   const claim=await db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='running',started_at=?
-    WHERE id=? AND state='queued'
+    WHERE id=? AND state='queued' AND id NOT LIKE 'gc-rec-%'
     AND (id NOT LIKE 'gc-patch-src-%' OR EXISTS(SELECT 1 FROM hud_github_patch_task_sources s WHERE s.job_id=hud_cloud_workforce_jobs.id))
     AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
     AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('running','uncertain'))
