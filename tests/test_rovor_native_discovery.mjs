@@ -818,3 +818,35 @@ test('durable stale PR cursor uses UTC fallback for either missing independent f
    {last_stale_page:stalePullPage(NOW),stale_page_count:8});
  }
 });
+
+test('durable stale PR cursor preserves the prior examined page if STOP interrupts a search or precedes it',async()=>{
+ const {env,sqlite}=setup();arm(sqlite);enableHostedIdle(sqlite,NOW);
+ sqlite.prepare("INSERT INTO hud_native_discovery_clock(id,started_at,finished_at,result_state,last_stale_page,stale_page_count) VALUES(1,?,?,'no_new_evidence_backed_work',2,8)").run(NOW-300000,NOW-300000);
+ const pages=[],calls=[],base=upstream(calls);
+ let stopAt='search';
+ const send=async(url,init)=>{
+  if(url.includes('/search/issues?')){
+   pages.push(Number(new URL(url).searchParams.get('page')));
+   if(stopAt==='search')sqlite.exec('UPDATE hud_cloud_workforce_control SET enabled=0');
+   return Response.json({total_count:64,incomplete_results:false,items:[]});
+  }
+  if(url.includes('/pulls?')||url.includes('/issues?'))return Response.json([]);
+  if(url.includes('/actions/runs?')){
+   if(stopAt==='list')sqlite.exec('UPDATE hud_cloud_workforce_control SET enabled=0');
+   return Response.json({workflow_runs:[]});
+  }
+  return base(url,init);
+ };
+ const cursor=()=>({...sqlite.prepare('SELECT last_stale_page,stale_page_count FROM hud_native_discovery_clock').get()});
+ assert.equal((await nativeDiscoveryTick(env,NOW,send)).state,'stopped');
+ assert.deepEqual(pages,[3]);assert.deepEqual(cursor(),{last_stale_page:2,stale_page_count:8});
+ stopAt=null;sqlite.exec('UPDATE hud_cloud_workforce_control SET enabled=1');
+ sqlite.prepare('UPDATE hud_hosted_worker_contact SET observed_at=? WHERE id=1').run(NOW+300000);
+ assert.equal((await nativeDiscoveryTick({...env,DB:{...env.DB}},NOW+300000,send)).state,'no_new_evidence_backed_work');
+ assert.deepEqual(pages,[3,3]);assert.deepEqual(cursor(),{last_stale_page:3,stale_page_count:8});
+ stopAt='list';sqlite.prepare('UPDATE hud_hosted_worker_contact SET observed_at=? WHERE id=1').run(NOW+600000);
+ assert.equal((await nativeDiscoveryTick(env,NOW+600000,send)).state,'stopped');
+ assert.deepEqual(pages,[3,3]);assert.deepEqual(cursor(),{last_stale_page:3,stale_page_count:8});
+ assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,0);
+ assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_claims').get().n,0);
+});
