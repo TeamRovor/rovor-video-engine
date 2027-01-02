@@ -11310,6 +11310,27 @@
       "links": [
         "https://github.com/TeamRovor/rovor-video-engine/issues/1646#issuecomment-8299889991"
       ]
+    },
+    {
+      "id": "direct-media-output-safety-20270102",
+      "title": "Directly protect original video and audio output paths without model credits",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Dot direct engineering 20270102",
+      "branch": "fix/direct-media-output-safety-20270102",
+      "scopes": [
+        "tools/video_version_delta_qa.py",
+        "tools/rovor_audio_lite.py",
+        "tests/test_video_version_delta_qa.py"
+      ],
+      "depends_on": [],
+      "updated_at": "2027-01-02T07:17:00.000Z",
+      "next_update": "After independent scope acceptance, direct code fixes and protected deployment.",
+      "next_action": "Owner explicitly rejected consuming model credits for repair drafts. #1704 source-rule proposal closed; actual disposable FFmpeg QA overwrote original input when --out aliases it, actual audio-lite CLI followed dangling named output symlink outside selected folder. Direct code fixes only in three unclaimed files, preserve ordinary valid output and exact protected checks.",
+      "acceptance": "Reject identical/resolved-link/hardlink video report alias without writing any original; reject existing and dangling fixed audio output symlinks before synthesis. Preserve valid distinct output and existing artifact format. Actual tool regression under existing protected video QA suite, no model calls, no change to scheduler, permissions, STOP, or cost policy.",
+      "links": [
+        "https://github.com/TeamRovor/rovor-video-engine/pull/1704"
+      ]
     }
   ]
 }
