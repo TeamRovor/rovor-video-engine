@@ -10854,9 +10854,9 @@
       "depends_on": [
         "rovor-source-review-reject-malformed-20270101"
       ],
-      "updated_at": "2027-01-02T00:47:54.140Z",
-      "next_update": "After PR #1637 protected safety CI",
-      "next_action": "PR #1637 open. Condensed fixed review system 1864 -> 1457 UTF-8 bytes; real projected review fixture 6072 -> 5665 encoded message bytes; both Orca transports accept under unchanged cap; full native worker suite 16/16. Merge after protected safety CI, then inspect exact VPS release readback. No live provider receipt claimed.",
+      "updated_at": "2027-01-02T00:51:32.439Z",
+      "next_update": "After exact automatic protected VPS release readback",
+      "next_action": "Merged PR #1637 (03b2cf41c6f9448bb63524cfb6db91d52c36cf6f) after protected safety and telemetry CI success. Automatic release 53225521019 in_progress. Verify exact activation or healthy descendant; measure real eligible Orca source review receipts without synthetic work. At fresh production observation 2027-01-02T00:51:32.248Z: 8 selectable providers, 21 routes, 841 verified saved free outputs, 0 queued/0 running or uncertain; existing refill scopes remain with their current owners.",
       "acceptance": "New fixed reviewer system is about 20% shorter without losing explicit verdict, source scope, exact examples, conditional guards, read-only bindings or safety instructions. Existing native worker suite and bounded large-packet regression pass. No change to price proofs, request cap, token output budgets, STOP, dispatch or admission.",
       "evidence": [
         {
@@ -10872,6 +10872,13 @@
           "check": "project_loop.py check and task_routing_pair.py",
           "result": "299-task paired claim validated",
           "reference": "coordination/tasks.json"
+        },
+        {
+          "commit": "03b2cf41c6f9448bb63524cfb6db91d52c36cf6f",
+          "platform": "GitHub Actions",
+          "check": "PR #1637 protected safety and telemetry CI",
+          "result": "Passed and merged; automatic VPS release pending",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/53225141973"
         }
       ]
     }
