@@ -126,7 +126,12 @@ test('actual source reviewer envelopes receive the same independent verdict cont
  const {OPENROUTER_GLM_ROUTE}=await import('../integrations/hud-cloud/hosted-bootstrap.mjs');
  assert.equal(await employeeNativeRequest(jobs[0],{provider:'openrouter',route:OPENROUTER_GLM_ROUTE,actual_model:OPENROUTER_GLM_ROUTE.slice('openrouter/'.length)}),null);
  const malformed=[{...jobs[0],employee:'Mike'},{...jobs[0],id:'wr-gc-other'},{...jobs[0],prompt:'Review this '+JSON.stringify(one)},job(singlePrefix('HUD CSS'),{...one,source:'No match'}),job(singlePrefix('documentation'),{...one,after:one.before}),job(singlePrefix('documentation'),{...one,command:'unapproved'}),job(multiPrefix,{objective:'Change both',changes:[oneChange,oneChange]}),job(multiPrefix,{objective:'Change both',changes:[oneChange]}),job(multiPrefix,{objective:'Change both',changes:[{...oneChange,path:'tools/../private'},changes[1]]}),job(multiPrefix,{objective:'Change both',changes:[{...oneChange,blob_sha:'invalid'},changes[1]]}),{...jobs[0],prompt:singlePrefix('HUD CSS')+'{"objective":"Duplicate",'+JSON.stringify(one).slice(1)}];
- for(const j of malformed){const r=await employeeNativeRequest(j,route);assert.doesNotMatch(r.request.messages[0].content,/independent ROVOR Digital source-change reviewer/);assert.equal(r.request.response_format,undefined);assert.equal(r.request.tools,undefined);}
+ for(const j of malformed){
+  const r=await employeeNativeRequest(j,route);
+  if(j.id.startsWith('wr-gc-patch-src-'))assert.equal(r,null,'malformed source-review identity must not consume inference');
+  else{assert.doesNotMatch(r.request.messages[0].content,/independent ROVOR Digital source-change reviewer/);assert.equal(r.request.response_format,undefined);assert.equal(r.request.tools,undefined);}
+ }
+ const refused=await wire(malformed[3]);assert.equal(refused.state,'employee_failed');assert.equal(refused.requests.length,0);assert.equal(refused.results[0].error,'invalid_receipt');
  for(const output of ['ACCEPT\nThe exact edit preserves navigation and avoids the empty-row failure.','ESCALATE\nThe proposed edit fails to preserve the existing refresh behavior.']){
   const sent=await wire(jobs[0],{...doc(),choices:[{finish_reason:'stop',message:{content:output}}]});
   assert.equal(sent.state,'employee_complete');assert.equal(sent.requests.length,1);assert.equal(sent.results[0].output,output);assert.match(sent.requests[0].messages[0].content,/independent ROVOR Digital source-change reviewer/);
@@ -151,7 +156,7 @@ test('actual gateway projected-source review reaches the specialized transport a
  }
  const changed={...job,prompt:prefix+JSON.stringify({...packet,projected_source:'fabricated source'})};
  const invalid=await employeeNativeRequest(changed,route);
- assert.doesNotMatch(invalid.request.messages[0].content,/independent ROVOR Digital source-change reviewer/);
+ assert.equal(invalid,null,'fabricated projected source must not reach a provider');
 });
 test('known structured transports get a pinned coordinated worktree schema; other models retain the exact public packet',async()=>{
  const base='a'.repeat(40),scope=(path,snippet,blob='b')=>({path,base_commit:base,blob_sha:blob.repeat(40),snippet,snippet_sha256:sha(snippet),start_line:7,end_line:7});

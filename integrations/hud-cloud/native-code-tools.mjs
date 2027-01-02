@@ -195,6 +195,9 @@ export async function employeeNativeRequest(job,route){
  }
  if(route.route===OPENROUTER_GLM_ROUTE)return null;
  if(sourceReviewContract(job))return {mode:null,request:{model:route.route,stream:false,max_tokens:2048,messages:[{role:'system',content:sourceReviewSystem},{role:'user',content:job.prompt}]}};
+ // A canonical source-review lease is a verdict, never a general author job.
+ // Invalid envelopes must not spend free inference or produce a draft instead.
+ if(/^wr-gc-patch-src-[a-f0-9]{40}$/.test(job.id||''))return null;
  // The four-service catalog is background, not a four-panel requirement
  // for each individual service card. Keep the immutable review envelope
  // and artifact bytes verbatim; clarify the exact scoped review in system.
