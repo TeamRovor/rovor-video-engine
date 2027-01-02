@@ -158,6 +158,29 @@ test('actual gateway projected-source review reaches the specialized transport a
  const invalid=await employeeNativeRequest(changed,route);
  assert.equal(invalid,null,'fabricated projected source must not reach a provider');
 });
+test('compact independent review fits an otherwise over-budget projected source packet on both exact Orca routes',async()=>{
+ const {walterSourceReviewPrompt}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const {sourceReviewPrefix}=await import('../integrations/hud-cloud/native-code-tools.mjs');
+ const {ORCA_ROUTES,ORCA_MODELS,orcaRequest}=await import('../integrations/hud-cloud/hosted-orca-free.mjs');
+ const path='tools/scope-fixture.mjs',source='const label="old";\n'+'// Quoted "\\\\path" example.\n'.repeat(40);
+ const before='label="old"',after='label="new"',objective='Change the exact label without altering neighboring examples.';
+ const prompt=walterSourceReviewPrompt({path,snippet:source},{objective,repository_source_v1:true},{before,after});
+ const packet=JSON.parse(prompt.slice(sourceReviewPrefix('public repository source').length));
+ assert.equal(packet.projected_source,source.replace(before,after));
+ const job={id:'wr-gc-patch-src-'+'b'.repeat(40),employee:'Walter',prompt};
+ for(let i=0;i<ORCA_ROUTES.length;i++){
+  const peer={provider:'orcafree',route:ORCA_ROUTES[i],actual_model:ORCA_MODELS[i]};
+  const prepared=await employeeNativeRequest(job,peer),req=prepared.request;
+  assert.equal(req.messages[1].content,prompt,'retain exact immutable review packet bytes');
+  assert.ok(new TextEncoder().encode(req.messages[0].content).length<1500,'keep the independent review instruction compact');
+  const wireBytes=new TextEncoder().encode(JSON.stringify(req.messages)).length;
+  assert.ok(wireBytes>5000&&wireBytes<=6000,'real projected source packet fits existing transport cap');
+  const bounded=orcaRequest(req,peer,prepared.mode,false);
+  assert.equal(bounded.max_tokens,1200);
+  assert.deepEqual(bounded.messages,req.messages);
+  assert.equal(orcaRequest({...req,messages:[req.messages[0],{...req.messages[1],content:prompt+'x'.repeat(900)}]},peer,prepared.mode,false),null,'oversized packets still fail closed');
+ }
+});
 test('known structured transports get a pinned coordinated worktree schema; other models retain the exact public packet',async()=>{
  const base='a'.repeat(40),scope=(path,snippet,blob='b')=>({path,base_commit:base,blob_sha:blob.repeat(40),snippet,snippet_sha256:sha(snippet),start_line:7,end_line:7});
  const scopes=[scope('dashboard/command-center/native-v8-9/hud-mobile.css','.panel{padding:8px}'),scope('dashboard/command-center/native-v8-9/operator-workspace.mjs','const width=320;','c')];
