@@ -10586,20 +10586,22 @@
       "priority": 1,
       "status": "active",
       "owner": "Evan / Dot Priority Zero discovery 20270102",
-      "branch": "fix/expired-discovery-mixed-window-20270102",
+      "branch": "fix/native-stale-pr-backlog-20270102",
       "scopes": [
         "integrations/hud-cloud/native-github-discovery.mjs",
-        "tests/test_rovor_native_discovery.mjs"
+        "tests/test_rovor_native_discovery.mjs",
+        "integrations/hud-cloud/github-app.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2027-01-02T03:01:47.934Z",
+      "updated_at": "2027-01-02T03:52:00.000Z",
       "next_update": "Independent focused regression and protected PR; current #1654 release first.",
-      "next_action": "Transferred exact two-file discovery scope from Amar / ChatGPT production workforce repair 20261231 via verified TeamRovor handoff #1646 comment 8297360971. Following #1654 merge 15149361fb1a7d3eb39f5799d41ab33378699829, correct mixed-capacity rotation: with 5 current picks and 12 expired keys fixed six-step windows revisit only 2/12. Preserve original approval, STOP, dedup, current source checks and six total scan bound. Keep current protected deployment intact.",
+      "next_action": "Transferred exact two-file discovery scope from Amar / ChatGPT production workforce repair 20261231 via verified TeamRovor handoff #1646 comment 8297360971. Following #1654 merge 15149361fb1a7d3eb39f5799d41ab33378699829, correct mixed-capacity rotation: with 5 current picks and 12 expired keys fixed six-step windows revisit only 2/12. Preserve original approval, STOP, dedup, current source checks and six total scan bound. Keep current protected deployment intact. Following merged #1661 and #1664 source repairs, current live starvation is no fresh unattempted evidence. Exact github-app.mjs scope transferred per 8298203185 to add one bounded existing-scan stale-open PR evidence window hidden by newest-eight default; retain all token/permission/HTTP restrictions, exact repository/status/age/ownership checks, uncertainty, immutable dedup and six pending cap. No branch edit of newly transferred file until this canonical transfer integrates.",
       "acceptance": "One hosted scan buffers verified distinct objectives within existing cap and admits one real queued job; idle scheduler checks each five-minute tick with fresh worker contact, no provider spend or paid fallback; deploy and read production status. Issue #1486. Additionally, repeated idle scans with mixed current and expired candidates visit every expired key with available scan capacity (e.g. 5 current picks, 12 expired keys, 12 scans); closed/assigned/stale/unavailable/already-attempted sources never queue, no additional model calls or write replay.",
       "links": [
         "https://github.com/TeamRovor/rovor-video-engine/issues/1646#issuecomment-8297360971",
         "https://github.com/TeamRovor/rovor-video-engine/pull/1654",
-        "https://github.com/TeamRovor/rovor-video-engine/issues/1486"
+        "https://github.com/TeamRovor/rovor-video-engine/issues/1486",
+        "https://github.com/TeamRovor/rovor-video-engine/issues/1646#issuecomment-8298203185"
       ]
     },
     {
@@ -10663,13 +10665,12 @@
       "owner": "Amar / ChatGPT 24-hour workforce execution 20261231",
       "branch": "fix/native-discovery-issue-noise-20261231",
       "scopes": [
-        "integrations/hud-cloud/github-app.mjs",
         "tests/test_rovor_discovery_issue_isolation.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2027-01-01T02:10:53.613Z",
+      "updated_at": "2027-01-02T03:52:00.000Z",
       "next_update": "After protected VPS activation and a new authenticated production observation",
-      "next_action": "Merged PR #1537 at 03fd69f0c1200d4736082500f761b923c1c01fa7 after exact protected safety CI success. Existing VPS deployment is pending; verify current release, bounded issue-only discovery response and real new work admission without triggering model canaries. Continue diagnosis if another independent fence remains.",
+      "next_action": "Merged PR #1537 at 03fd69f0c1200d4736082500f761b923c1c01fa7 after exact protected safety CI success. Existing VPS deployment is pending; verify current release, bounded issue-only discovery response and real new work admission without triggering model canaries. Continue diagnosis if another independent fence remains. Exact github-app.mjs transferred per verified TeamRovor handoff 8298203185 to Evan existing native-workforce-continuous-replenishment-20261231; retain issue-isolation test ownership and earlier evidence.",
       "acceptance": "An eight-row issue feed dominated by open PRs cannot hide a separate actual unassigned priority issue. The existing scheduled discovery can inspect a bounded exact repository issue-only page; unavailable search never invents evidence or replays a write. Existing safety checks remain unchanged.",
       "evidence": [
         {
@@ -10679,6 +10680,9 @@
           "result": "7 passed; originally reproduced hidden issue 1314 behind seven PR rows; protected release safety checks passed; no model calls",
           "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1537"
         }
+      ],
+      "links": [
+        "https://github.com/TeamRovor/rovor-video-engine/issues/1646#issuecomment-8298203185"
       ]
     },
     {
