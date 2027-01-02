@@ -2,6 +2,26 @@
   "version": 1,
   "tasks": [
     {
+      "id": "walter-native-direct-receipt-exact-path-20270102",
+      "title": "Reject invalid native source-tool path receipts before a continuation can run",
+      "priority": 1,
+      "status": "active",
+      "owner": "Evan / ChatGPT Walter receipt integrity 20270102-1210Z",
+      "branch": "fix/walter-native-direct-receipt-exact-path-20270102",
+      "scopes": [
+        "integrations/hud-cloud/native-direct-source.mjs",
+        "tests/test_walter_native_direct_receipt.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2027-01-02T12:10:00Z",
+      "next_update": "After exact claim integration, focused native receipt regression and independent review; protected deployment.",
+      "next_action": "Current main 330867c4 exact helper blob 030727c4 accepts a wrong JSON path containing an embedded space, and even malformed literal newline, due to removing whitespace from raw arguments before comparison. Fix only nativeDirectReceiptEnvelope's exact one-key authorized path comparison; preserve valid JSON structural whitespace and exact canonical receipt, reject duplicate fields, malformed input and embedded whitespace. No inference, route, STOP, standing authority, scheduler, DB, gateway, worker or shared test change. Coordinate root's protected suite inclusion. #1646 comment8306496123.",
+      "acceptance": "Actual exported envelope accepts exact literal path and ordinary valid JSON formatting; rejects wrong path with space/Unicode whitespace, literal invalid newline/tab, extra/duplicate keys, malformed JSON, existing invalid finish/tool shapes; original valid canonical bytes preserved. Node 24 focused before/after, existing native direct flow protected checks, independent review and live release verification.",
+      "links": [
+        "https://github.com/TeamRovor/rovor-video-engine/issues/1646#issuecomment-8306496123"
+      ]
+    },
+    {
       "id": "marketing-audio-root-directory-link-20270102",
       "title": "Reject supplied marketing audio directory symlink before mkdir",
       "priority": 1,
@@ -11348,7 +11368,7 @@
       "id": "walter-correction-feedback-boundary-20270102",
       "title": "Reject malformed correction feedback before Walter spends another inference attempt",
       "priority": 1,
-      "status": "active",
+      "status": "done",
       "owner": "Evan / ChatGPT Walter correction quality 20270102-0514Z",
       "branch": "fix/walter-correction-feedback-boundary-20270102",
       "scopes": [
@@ -11356,10 +11376,26 @@
         "tests/test_walter_review_feedback.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2027-01-02T05:14:43Z",
-      "next_update": "After exact focused Node 24 regression and protected review; verify normal protected release",
-      "next_action": "Exact current source 9a6e1128ac1bd9dad014329c6b0f319a631e4a1d classifies ESCALATE followed by redo, ACCEPT the deliverable, or 801 characters as explicit escalation, unlike identical single-line forms. supervisor.mjs uses this classifier to authorize correction staging. Share one bounded reason validation across both transport forms; preserve valid verdicts, immutable hashes, STOP, correct dependency and $0 admission. No changes to Dot or Evan discovery, scheduler, review gateway or runtime claims.",
-      "acceptance": "Node 24 exact source regression demonstrates malformed two-line and single-line feedback both remain escalated but cannot authorize explicit correction staging; valid concrete feedback including CRLF and whitespace remains normalized; acceptance semantics remain unchanged. Focused existing tests and protected CI, then release readback."
+      "updated_at": "2027-01-02T12:10:00Z",
+      "next_update": "Narrow correction feedback production release verified; subsequent actual correction outcome remains separate.",
+      "next_action": "PR #1686 merged exact source and tests, normal protected safety and VPS deployment succeeded with exact live employee-domain readback. No fabricated correction job or inference probe; broader continuous native workload is separate.",
+      "acceptance": "Node 24 exact source regression demonstrates malformed two-line and single-line feedback both remain escalated but cannot authorize explicit correction staging; valid concrete feedback including CRLF and whitespace remains normalized; acceptance semantics remain unchanged. Focused existing tests and protected CI, then release readback.",
+      "evidence": [
+        {
+          "commit": "57f456c0388e3d684a08cc5b387a8f1f70c0964b",
+          "platform": "Linux Node 24.24 / independent protected CI",
+          "check": "Focused Walter review feedback and exact supervisor predicate; independent hosted regression",
+          "result": "4/4 focused tests, 7/7 with source learning, independent 143/143; protected PR safety and telemetry green.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1686"
+        },
+        {
+          "commit": "032d2483373d4b25668c81834e97bf0135ae1b43",
+          "platform": "GitHub protected VPS deployment",
+          "check": "Post-merge safety and exact protected live release verification",
+          "result": "Passed; live protected readback confirmed exact approved release 2027-01-02 05:35 UTC. Continuous production not asserted.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1686"
+        }
+      ]
     },
     {
       "id": "real-multifile-worktree-capacity-20270102",
