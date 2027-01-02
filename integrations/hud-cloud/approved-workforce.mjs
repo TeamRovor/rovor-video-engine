@@ -600,9 +600,7 @@ export function activeDiscoverySeries(series,now){
 // A numeric GitHub discovery report is a prompt-only task, never a tool
 // execution or source edit. Once its exact authorized lease has expired,
 // preserve an unknown outcome and release the queue without replaying it.
-export async function quarantineExpiredDiscoveryReport(db,now){
- if(!Number.isSafeInteger(now)||now<=0)return false;
- const match=`FROM hud_cloud_workforce_jobs j JOIN hud_auto_discovery_inbox d ON j.task_id='cloud-discovery-'||d.discovery_key
+const expiredDiscoveryMatch=`FROM hud_cloud_workforce_jobs j JOIN hud_auto_discovery_inbox d ON j.task_id='cloud-discovery-'||d.discovery_key
   JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND j.source_commit=z.source_commit
   JOIN hud_cloud_workforce_control g ON g.id=1 AND g.enabled=1
   JOIN hud_hosted_workforce_claims c ON c.job_id=j.id
@@ -623,15 +621,30 @@ export async function quarantineExpiredDiscoveryReport(db,now){
   AND NOT EXISTS(SELECT 1 FROM hud_native_terminal_requests_v2 n WHERE n.job_id=j.id)
   AND NOT EXISTS(SELECT 1 FROM hud_supervisor_reviews r WHERE r.parent_job_id=j.id OR r.reviewer_id=j.id)
   AND NOT EXISTS(SELECT 1 FROM hud_hosted_uncertain_closures r WHERE r.job_id=j.id)`;
- const {results=[]}=await db.prepare('SELECT j.id,j.prompt,j.title,d.discovery_key,d.priority '+match+' ORDER BY j.finished_at,j.id LIMIT 16').bind(now,now,now,now).all();
+// Use the identical immutable evidence and exact prompt/identity check for
+// the hosted reconcile hint and the real closure transaction. Never wake
+// a reconcile loop for an unrelated or still-live uncertain assignment.
+async function* eligibleExpiredDiscoveryReports(db,now){
+ if(!Number.isSafeInteger(now)||now<=0)return;
+ const {results=[]}=await db.prepare('SELECT j.id,j.prompt,j.title,d.discovery_key,d.priority '+expiredDiscoveryMatch+' ORDER BY j.finished_at,j.id LIMIT 16').bind(now,now,now,now).all();
  for(const r of results){
   const key=r.discovery_key;
   if(!DISCOVERY_KEY.test(key||'')||!Number.isInteger(r.priority)||r.priority<1||r.priority>100||
     r.id!=='gc-rec-'+(await digest('rovor-discovery-v2:'+key)).slice(0,48)||
     r.title!=='Investigate verified GitHub discovery '+key||r.prompt!==discoveryPrompt(key,r.priority))continue;
+  yield r;
+ }
+}
+export async function hasExpiredDiscoveryReport(db,now){
+ for await(const _ of eligibleExpiredDiscoveryReports(db,now))return true;
+ return false;
+}
+export async function quarantineExpiredDiscoveryReport(db,now){
+ for await(const r of eligibleExpiredDiscoveryReports(db,now)){
+  const key=r.discovery_key;
   const audit=db.prepare(`INSERT INTO hud_hosted_uncertain_closures
    (job_id,closed_at,original_state,original_error_code,original_finished_at,original_authorized_at)
-   SELECT j.id,?,j.state,j.error_code,j.finished_at,c.authorized_at ${match} AND j.id=? AND j.prompt=? AND j.title=? AND d.discovery_key=? AND d.priority=?`)
+   SELECT j.id,?,j.state,j.error_code,j.finished_at,c.authorized_at ${expiredDiscoveryMatch} AND j.id=? AND j.prompt=? AND j.title=? AND d.discovery_key=? AND d.priority=?`)
    .bind(now,now,now,now,now,r.id,r.prompt,r.title,key,r.priority);
   const settle=db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='failed',error_code='walter_closed_unknown_result'
    WHERE id=? AND state='uncertain' AND changes()=1 AND EXISTS(SELECT 1 FROM hud_hosted_uncertain_closures WHERE job_id=? AND closed_at=?)`).bind(r.id,r.id,now);
