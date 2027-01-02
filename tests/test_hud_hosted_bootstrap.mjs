@@ -465,7 +465,7 @@ test('provider-governed hint preserves reroute history and separate Ask AI deman
  assert.equal(db.prepare("SELECT state FROM hud_cloud_workforce_jobs WHERE id='gc-cap-wait'").get().state,'queued');
 });
 
-test('idle demand is read-only, wakes for fresh discovery or queued work, reconciles expired leases independently',async()=>{
+test('idle demand is read-only, ignores raw discovery, wakes for queued work and reconciles expired leases independently',async()=>{
  const f=setup(),db=f.sqlite;
  await prepareBootstrap(f.env,proof,NOW,price());
  await activateBootstrap(f.env,{...proof,key_id:id,restricted_key_verified:true},NOW);
@@ -474,9 +474,11 @@ test('idle demand is read-only, wakes for fresh discovery or queued work, reconc
  db.prepare("INSERT INTO hud_auto_discovery_inbox(id,discovery_key,day_id,created_at,content,priority) VALUES('old','issue-1',1,?,'{}',1),('new','issue-2',1,?,'{}',1)").run(NOW-37*3600000,NOW);
  assert.equal(await hostedDemand(f.DB,NOW),'idle');
  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=?').run('a'.repeat(40),NOW-1000,NOW+3600000);
- assert.equal(await hostedDemand(f.DB,NOW),'pending');
+ assert.equal(await hostedDemand(f.DB,NOW),'idle','standing approval and raw inbox evidence alone are not executable work');
+ assert.equal((await policyResponse(f.env,NOW)).body.work_demand,'idle');
  assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,0);
- db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state) VALUES('gc-hint-test','cloud-discovery-issue-2','Hank','research','Public test','Draft',?,'v2',?,'queued')").run('a'.repeat(40),NOW);
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_auto_discovery_inbox').get().n,2,'raw evidence remains intact');
+ db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state) VALUES('gc-hint-test','owner-work-hint','Hank','research','Incident root-cause fix','Investigate the supplied failure and implement its correction',?,'v2',?,'queued')").run('a'.repeat(40),NOW);
  assert.equal(await hostedDemand(f.DB,NOW),'pending');
  db.exec("UPDATE hud_cloud_workforce_jobs SET state='running'");
  db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run('gc-hint-test','a'.repeat(64),NOW+1000,BOOTSTRAP_ROUTE,'openrouter',MODEL,connection,NOW);
