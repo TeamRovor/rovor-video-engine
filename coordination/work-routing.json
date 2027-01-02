@@ -2113,6 +2113,15 @@
       ],
       "objective": "reduce-repeat-work"
     },
+    "hank-private-readback-safe-failure-20270102": {
+      "lane": "operations",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci",
+        "local-exec"
+      ]
+    },
     "ask-independent-web-evidence-failure-20270102": {
       "lane": "integration",
       "requires": [
