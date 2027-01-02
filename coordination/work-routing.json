@@ -2217,6 +2217,15 @@
         "hosted-ci",
         "local-exec"
       ]
+    },
+    "walter-coalesce-project-maintenance-wakes-20270102": {
+      "lane": "operations",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci",
+        "local-exec"
+      ]
     }
   }
 }
