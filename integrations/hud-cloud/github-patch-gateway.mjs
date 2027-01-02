@@ -1197,7 +1197,7 @@ async function standingSourceCodeDeferral(env,now){
  const next=Number.isSafeInteger(a?.next_eligible_at)&&a.next_eligible_at>now?a.next_eligible_at:null;
  return result(409,{error:next===null?'standing_code_route_unavailable':'standing_code_route_cooldown',next_eligible_at:next});
 }
-async function processDirectHudRequest(env,row,series,now,send,standingSnapshot=null){
+async function processDirectHudRequest(env,row,series,now,send,standingSnapshot=null,clock=()=>now){
  const deltaRule=await deltaRuleBySession(row.session_sha256);
  if(deltaRule&&row.target!=='repository_source_v1')return result(409,{error:'patch_source_scope_invalid'});
  if(row.target==='multi_worktree_v1')return processCoordinatedHudRequest(env,row,series,now,send);
@@ -1211,7 +1211,7 @@ async function processDirectHudRequest(env,row,series,now,send,standingSnapshot=
  try{
   // Preserve the one-source rule except for exact automatic findings on distinct files. Repeat the predicate atomically at intake.
   const parallelStanding=await exactAutomaticStandingRule(row,target);
-  if(parallelStanding){const defer=await standingSourceCodeDeferral(env,now);if(defer)return defer;}
+  if(parallelStanding){now=Math.max(now,clock());if(!validDirectRequestSeries(series,now))return result(409,{error:'standing_authorization_inactive'});const defer=await standingSourceCodeDeferral(env,now);if(defer)return defer;}
   if(deltaRule&&!parallelStanding)return result(409,{error:'patch_source_scope_invalid'});
   if(!await canAuthorSource(env.DB,target.path,parallelStanding,now))return result(409,{error:'patch_task_duplicate_or_queue_busy'});
   // An already admitted delta session can wait across catch-up intervals, but
@@ -1247,7 +1247,7 @@ async function processDirectHudRequest(env,row,series,now,send,standingSnapshot=
   const priorNative=await env.DB.prepare('SELECT stage_job_id FROM hud_native_direct_source_stages WHERE request_id=? AND attempt=?').bind(row.id,attempts.n).first();
   if(target.id!=='repository_source_v1'&&!priorNative&&Number.isSafeInteger(contact?.observed_at)&&contact.observed_at>=now-120000&&contact.observed_at<=now&&(await directSourceModes(env,now)).native)
    return queueNativeDirectStage(env,row,series,scope,attempts.n,now);
-  const reply=await queueGithubPatchTask(env,{path,base_commit,blob_sha,start_line,end_line,snippet_sha256,brief:row.request_text,confirm:'authorize_public_safe_patch_inference'},now,send,{directSeries:series,directRequest:row.id,directAttempt:attempts.n,parallelStanding,...(target.area?{chatArea:target.area,session:row.session_sha256}:{})});
+  const reply=await queueGithubPatchTask(env,{path,base_commit,blob_sha,start_line,end_line,snippet_sha256,brief:row.request_text,confirm:'authorize_public_safe_patch_inference'},now,send,{directSeries:series,directRequest:row.id,directAttempt:attempts.n,parallelStanding,standingClock:clock,...(target.area?{chatArea:target.area,session:row.session_sha256}:{})});
   if(reply.status!==202){
    // The other browser may have won the exact source insertion while this
    // request was pinning the current public excerpt. Join its same-window
@@ -1425,7 +1425,7 @@ const standingSourceBackoffSql=()=>`(WITH registered AS (
 export async function standingSourceSessionHashes(){
  return Promise.all(automaticStandingRules().map(rule=>digest(rule.id)));
 }
-export async function queueDirectHudRepair(env,body,session,now=Date.now(),send=fetch,standingSnapshot=null,queueOnly=false,deltaCandidate=null){
+export async function queueDirectHudRepair(env,body,session,now=Date.now(),send=fetch,standingSnapshot=null,queueOnly=false,deltaCandidate=null,clock=()=>now){
  const website=websiteRepairTarget(body?.text);
  if(website===false)return result(409,{error:'hud_repair_target_unclear'});
  const coordinated=directCoordinatedHudParts(body?.text);
@@ -1447,6 +1447,8 @@ export async function queueDirectHudRepair(env,body,session,now=Date.now(),send=
   if(existing)return result(200,directRequestReceipt(existing));
   const row={id,request_text,target:target.id,session_sha256:session};
   const standing=!!standingSnapshot;
+  let deltaRequiresCatchup=false;
+  if(standing){now=Math.max(now,clock());if(!validDirectRequestSeries(series,now))return result(409,{error:'standing_authorization_inactive'});}
   const deltaRule=await deltaRuleBySession(session);
   if(deltaRule){
    // Only an internal scan creates a verified evidence object; callers cannot
@@ -1456,16 +1458,22 @@ export async function queueDirectHudRepair(env,body,session,now=Date.now(),send=
     deltaCandidate.standing_rule_id!==deltaRule.id||deltaCandidate.base_commit!==standingSnapshot.baseCommit||
     deltaCandidate.path!==target.path||deltaCandidate.start_line!==target.start_line||deltaCandidate.end_line!==target.end_line||
     deltaCandidate.before!==deltaRule.expectedBefore||!SHA.test(deltaCandidate.blob_sha||''))return result(409,{error:'patch_source_scope_invalid'});
-   if(proof.seed!==true||!VERIFIED_DELTA_SEEDS.has(deltaRule.id)){
-    const catchup=await db.prepare('SELECT observed_at,state,snapshot FROM hud_native_repo_catchup WHERE id=1').first();
-    if(!sourceDeltaCatchupPaths(catchup,now,standingSnapshot.baseCommit).includes(target.path))return result(409,{error:'patch_source_scope_invalid'});
-   }
+   deltaRequiresCatchup=proof.seed!==true||!VERIFIED_DELTA_SEEDS.has(deltaRule.id);
   }
   if(standing&&!await exactAutomaticStandingRule(row,target))return result(409,{error:'patch_source_scope_invalid'});
-  if(standing){const defer=await standingSourceCodeDeferral(env,now);if(defer)return defer;}
+  if(standing){now=Math.max(now,clock());if(!validDirectRequestSeries(series,now))return result(409,{error:'standing_authorization_inactive'});const defer=await standingSourceCodeDeferral(env,now);if(defer)return defer;}
   // The existing internal standing scanner is the only caller with an
   // immutable standing snapshot. Keep ordinary owner requests unaffected.
-  const scopeArgs=standing?[series.approved_at,now,JSON.stringify(await standingSourceSessionHashes()),now,now]:[];
+  const sessions=standing?JSON.stringify(await standingSourceSessionHashes()):null;
+  // A changed-path proof must still be current at the actual reservation,
+  // after all asynchronous capability and membership reads.
+  const catchup=deltaRequiresCatchup?await db.prepare('SELECT observed_at,state,snapshot FROM hud_native_repo_catchup WHERE id=1').first():null;
+  if(standing){
+   now=Math.max(now,clock());
+   if(!validDirectRequestSeries(series,now))return result(409,{error:'standing_authorization_inactive'});
+   if(deltaRequiresCatchup&&!sourceDeltaCatchupPaths(catchup,now,standingSnapshot.baseCommit).includes(target.path))return result(409,{error:'patch_source_scope_invalid'});
+  }
+  const scopeArgs=standing?[series.approved_at,now,sessions,now,now]:[];
   const capArgs=standing?[session,...scopeArgs,...scopeArgs,now,now]:[];
   // One exact standing finding is admitted at most once across source-line
   // shifts, concurrent scans and approval renewals. The stable rule digest
@@ -1489,7 +1497,7 @@ export async function queueDirectHudRepair(env,body,session,now=Date.now(),send=
   // Preserve order; a request is accepted even while an earlier source patch runs.
   const first=await db.prepare("SELECT id FROM hud_direct_source_requests WHERE state='waiting' AND series_approved_at=? AND expires_at>? ORDER BY created_at,id LIMIT 1").bind(series.approved_at,now).first();
   if(first?.id!==id)return result(202,directRequestReceipt({id,state:'waiting'}));
-  const reply=await processDirectHudRequest(env,row,series,now,send,standingSnapshot);
+  const reply=await processDirectHudRequest(env,row,series,now,send,standingSnapshot,clock);
   if(reply.status===202)return reply;
   if(['patch_source_scope_invalid','patch_source_not_public_safe','hud_repair_target_unclear','patch_source_packet_too_large','matching_source_already_attempted','source_retry_budget_exhausted'].includes(reply.body.error)){
    await db.prepare("UPDATE hud_direct_source_requests SET state='blocked',error_code=? WHERE id=? AND state='waiting'").bind(reply.body.error,id).run();
@@ -1647,7 +1655,7 @@ export async function reconcileDirectSourceAttempts(env,now,send=fetch){
   if(results.some(r=>r.meta?.changes!==1))continue;
  }
 }
-export async function maintainDirectHudRequests(env,now,send=fetch){
+export async function maintainDirectHudRequests(env,now,send=fetch,clock=Date.now){
  const db=env.DB;
  if(!ready(env)||!await gate(db)||!await bootstrapMode(db))return;
  const series=await db.prepare('SELECT active,source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1').first();
@@ -1667,7 +1675,7 @@ export async function maintainDirectHudRequests(env,now,send=fetch){
    .bind(now,series.approved_at,JSON.stringify(await standingSourceSessionHashes())).first();
   if(!row)return;
   if(await coalesceDirectSourceRequest(db,row.id,row.session_sha256,series,now))continue;
-  const reply=await processDirectHudRequest(env,row,series,now,send);
+  const reply=await processDirectHudRequest(env,row,series,now,send,null,clock);
   // No failed attempt or terminal outcome for unavailable matching routes:
   // this same durable waiting row will be reconsidered by the existing tick.
   if(['standing_code_route_cooldown','standing_code_route_unavailable'].includes(reply.body?.error)){
@@ -1776,7 +1784,7 @@ export async function canRecoverKnownNativePreflight(env,scope,series,now){
   return packet.autonomous_native===true&&p.change.before===scope.snippet&&p.change.blob_sha===row.blob_sha&&matchesNativeStanding(packet,p.change);
  }catch{return false;}
 }
-export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch,{chatArea=null,session=null,standingSeries=null,directSeries=null,directRequest=null,directAttempt=0,functionalCorrection=null,nativeToolCall=null,nativeToolLease=null,nativeDirectStage=null,nativePreflightRecovery=false,parallelStanding=false}={}){
+export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch,{chatArea=null,session=null,standingSeries=null,directSeries=null,directRequest=null,directAttempt=0,functionalCorrection=null,nativeToolCall=null,nativeToolLease=null,nativeDirectStage=null,nativePreflightRecovery=false,parallelStanding=false,standingClock=()=>now}={}){
  if(chatArea!==null&&(!Object.hasOwn(HUD_EDIT_AREAS,chatArea)||body?.path!==areaPath(chatArea)||!DIGEST.test(session||'')))return result(400,{error:'invalid_hud_edit_area'});
  if(!ready(env))return result(503,{error:'github_patch_not_enabled'});
  const withProject=Object.hasOwn(body||{},'project');
@@ -1975,6 +1983,11 @@ export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch,{c
   // for public-model processing. No raw private-repository auto-disclosure.
   // The job and source authorization commit in one D1 transaction. One
   // outstanding source-patch job, no duplicate task or attempted job replay.
+  if(parallelAuthor){
+   now=Math.max(now,standingClock());
+   if(!validDirectRequestSeries(directSeries,now))return result(409,{error:'standing_authorization_inactive'});
+   const defer=await standingSourceCodeDeferral(env,now);if(defer)return defer;
+  }
   const statements=[
    db.prepare(`INSERT OR IGNORE INTO hud_cloud_workforce_jobs
     (id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review)
@@ -2536,8 +2549,8 @@ async function readDeltaClaimBlocks(snapshot){
  }catch{return null;}
 }
 const deltaCandidateSnapshots=new WeakMap();
-export async function maintainRepositoryStandingProduct(env,now=Date.now(),send=fetch){
- const observe=(state,fence,nextEligibleAt)=>standingProductState(env?.DB,now,state,fence,nextEligibleAt);
+export async function maintainRepositoryStandingProduct(env,now=Date.now(),send=fetch,clock=()=>now){
+ const observe=(state,fence,nextEligibleAt)=>standingProductState(env?.DB,Math.max(now,clock()),state,fence,nextEligibleAt);
  try{
   if(!repositoryWideEnabled(env)||!ready(env)||!await gate(env.DB)){observe('disabled_or_stopped');return null;}
   const db=env.DB,series=await db.prepare('SELECT active,source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1').first();
@@ -2547,6 +2560,8 @@ export async function maintainRepositoryStandingProduct(env,now=Date.now(),send=
   // Only requests the current approval can actually dispatch may reserve the
   // queue. Retain older receipts, but never let inactive series block work.
   if(await db.prepare("SELECT id FROM hud_direct_source_requests WHERE state='waiting' AND series_approved_at=? AND expires_at>? LIMIT 1").bind(series.approved_at,now).first()){observe('earlier_source_request');return null;}
+  now=Math.max(now,clock());
+  if(!validDirectRequestSeries(series,now)){observe('standing_inactive');return null;}
   const defer=await standingSourceCodeDeferral(env,now);
   if(defer){observe(defer.body.error,null,defer.body.next_eligible_at);return null;}
   let snapshot=null,unread=false,remaining=false,busy=false,trustedRequired=false,fileBlocked=0,authorBlocked=0;const details=[],detailPaths=new Set();
@@ -2628,7 +2643,7 @@ export async function maintainRepositoryStandingProduct(env,now=Date.now(),send=
    }
    if(standingProductTrustedPrerequisite(rule)){trustedRequired=true;continue;}
    if(await db.prepare('SELECT id FROM hud_direct_source_requests WHERE session_sha256=? LIMIT 1').bind(session).first())continue;
-   const outcome=await queueDirectHudRepair(env,{confirm:'assign_public_hud_source_v1',text:standingProductRequest(rule,range.start,range.end)},session,now,send,snapshot,false,deltaCandidate);
+   const outcome=await queueDirectHudRepair(env,{confirm:'assign_public_hud_source_v1',text:standingProductRequest(rule,range.start,range.end)},session,Math.max(now,clock()),send,snapshot,false,deltaCandidate,clock);
    if(outcome.status!==202&&['source_retry_budget_exhausted','matching_source_already_attempted'].includes(outcome.body?.error))continue;
    if(['standing_code_route_cooldown','standing_code_route_unavailable'].includes(outcome.body?.error)){
     observe(outcome.body.error,null,outcome.body.next_eligible_at);return outcome;
@@ -2665,7 +2680,7 @@ export async function maintainRepositoryStandingProduct(env,now=Date.now(),send=
      if(!candidate)continue;
      if(await db.prepare('SELECT id FROM hud_direct_source_requests WHERE session_sha256=? LIMIT 1').bind(session).first())continue;
      Object.freeze(candidate);deltaCandidateSnapshots.set(candidate,{snapshot,seed});
-     const outcome=await queueDirectHudRepair(env,{confirm:'assign_public_hud_source_v1',text:standingProductRequest(rule,candidate.start_line,candidate.end_line)},session,now,send,snapshot,false,candidate);
+     const outcome=await queueDirectHudRepair(env,{confirm:'assign_public_hud_source_v1',text:standingProductRequest(rule,candidate.start_line,candidate.end_line)},session,Math.max(now,clock()),send,snapshot,false,candidate,clock);
      if(outcome.status!==202&&['source_retry_budget_exhausted','matching_source_already_attempted'].includes(outcome.body?.error))continue;
      if(['standing_code_route_cooldown','standing_code_route_unavailable'].includes(outcome.body?.error)){observe(outcome.body.error,null,outcome.body.next_eligible_at);return outcome;}
      observe(outcome.status===202?(outcome.body?.job_id?'assignment_queued':outcome.body?.state==='blocked'?'request_blocked':'request_waiting'):'request_not_admitted');return outcome;
@@ -3034,7 +3049,8 @@ export async function settleSupersededOrphanedWriter(env,now=Date.now(),send=fet
  observe('settled');
  return true;
 }
-export async function githubPatchTick(env,now=Date.now(),send=fetch){
+export async function githubPatchTick(env,now=Date.now(),send=fetch,clock=Date.now){
+ const fresh=()=>Math.max(now,clock());
  if(!ready(env))return {state:'not_configured'};
  const db=env.DB;
  if(!await gate(db))return {state:'stopped'};
@@ -3045,12 +3061,12 @@ export async function githubPatchTick(env,now=Date.now(),send=fetch){
   try{await resumeFirstRepositoryDraft(env,now,send);}catch{console.warn('first_repository_draft_unconfirmed');}
   try{await settleSupersededOrphanedWriter(env,now,send);}catch{console.warn('orphaned_writer_disposition_unconfirmed');}
   try{await settleSupersededPrebranchWriter(env,now,send);}catch{console.warn('prebranch_writer_disposition_unconfirmed');}
-  try{await maintainDirectHudRequests(env,now,send);}catch{console.warn('direct_source_request_maintenance_failed');}
+  try{await maintainDirectHudRequests(env,now,send,fresh);}catch{console.warn('direct_source_request_maintenance_failed');}
   try{await settleExpiredRepositoryWriter(env,now);}catch{console.warn('expired_repository_writer_reconciliation_failed');}
   try{await settleFailedRepositoryPrewrite(env,now,send);}catch{console.warn('failed_repository_prewrite_reconciliation_failed');}
   try{await settleUnpublishedStandingSource(env,now,send);}catch{console.warn('standing_unpublished_reconciliation_failed');}
   try{await maintainDirectCodeDrafts(env,now);}catch{console.warn('direct_code_draft_maintenance_failed');}
-  try{await maintainRepositoryStandingProduct(env,now,send);}catch{console.warn('repository_standing_product_maintenance_failed');}
+  try{await maintainRepositoryStandingProduct(env,fresh(),send,fresh);}catch{console.warn('repository_standing_product_maintenance_failed');}
   try{await maintainMultiPatchDrafts(env,now);}catch{console.warn('repo_worktree_draft_maintenance_failed');}
   try{await maintainFunctionalDraft(env,now,send);}catch{console.warn('functional_draft_maintenance_failed');}
   try{await observeDirectCodeReleases(env,now,send);}catch{console.warn('direct_release_observation_failed');}
@@ -3060,7 +3076,7 @@ export async function githubPatchTick(env,now=Date.now(),send=fetch){
   try{if(pathPolicy(env).includes(MOBILE)){await maintainStandingHeaderApplied(env,now,send);await maintainStandingDrawerApplied(env,now,send);await maintainStandingFootnoteApplied(env,now,send);await maintainMobileDraft(env,now,send);}}catch{console.warn('mobile_draft_maintenance_failed');}
   try{if(pathPolicy(env).includes(NATIVE))await maintainNativeDraft(env,now,send);}catch{console.warn('native_draft_maintenance_failed');}
   try{await maintainHudChatReview(env,now,send);await maintainHudChatDraft(env,now);}catch{console.warn('hud_chat_draft_maintenance_failed');}
-  try{if(pathPolicy(env).some(cssPath)||pathPolicy(env).includes(CHAT_CODE)){const release=await releaseNativeHudDraft(env,now,send);await observeNativeRelease(db,now,release);if(release.state==='source_repin_queued')await maintainDirectHudRequests(env,Math.max(now,Date.now()),send);}}catch{console.warn('native_release_maintenance_failed');try{await observeNativeRelease(db,now,null);}catch{}}
+  try{if(pathPolicy(env).some(cssPath)||pathPolicy(env).includes(CHAT_CODE)){const release=await releaseNativeHudDraft(env,now,send);await observeNativeRelease(db,now,release);if(release.state==='source_repin_queued')await maintainDirectHudRequests(env,fresh(),send,fresh);}}catch{console.warn('native_release_maintenance_failed');try{await observeNativeRelease(db,now,null);}catch{}}
  }
  // Interrupted claims never replay; unresolved external effects block new
  // writes until reconciled. Keep one generic draft per day, three exact
