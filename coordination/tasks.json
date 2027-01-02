@@ -10688,6 +10688,23 @@
       "next_update": "Focused Node 24 regression and protected release",
       "next_action": "Move remote artwork readiness check into the existing isolated artwork lane, keeping the workforce clock independent. Preserve exact readiness, no new inference/clock/replay/permission; verify regression.",
       "acceptance": "An unresolved artwork readiness call cannot delay core scheduled workforce checks; artwork still refreshes before its own tick and cannot infer without the existing authorization. Focused regression coverage and protected main release."
+    },
+    {
+      "id": "rovor-source-coaching-distinct-evidence-20270101",
+      "title": "Improve source worker coaching with distinct verified failure evidence",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / ChatGPT source coaching efficiency 20270101-2358",
+      "branch": "fix/source-coaching-distinct-evidence-20270101",
+      "scopes": [
+        "integrations/hud-cloud/source-skill-lessons.mjs",
+        "tests/test_source_skill_lessons.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2027-01-02T00:01:13.721Z",
+      "next_update": "After focused local regression checks and protected PR CI",
+      "next_action": "Deduplicate failure evidence by exact job and source request per lesson, suppress repeated coaching text, and test bounded ranking without new inference.",
+      "acceptance": "Duplicate job/outcome rows and retry copies of the same request cannot inflate cross-task lesson confidence; specialized recent verified lessons still rank, coaching preserves prompt transport and existing source authorization. Focused Node tests pass."
     }
   ]
 }

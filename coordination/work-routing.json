@@ -2057,6 +2057,15 @@
         "hosted-ci",
         "local-exec"
       ]
+    },
+    "rovor-source-coaching-distinct-evidence-20270101": {
+      "lane": "efficiency",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci",
+        "local-exec"
+      ]
     }
   }
 }
