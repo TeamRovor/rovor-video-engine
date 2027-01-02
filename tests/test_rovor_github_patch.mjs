@@ -3965,7 +3965,10 @@ test('accepted same-file source draft fences new authoring until merge while dis
  const distinct=await maintainRepositoryStandingProduct(s.env,NOW+2,response(video.before,video.path));assert.equal(distinct?.status,202,JSON.stringify(distinct?.body));assert.equal(distinct.body.employee,'Jane');
  db.prepare("INSERT INTO hud_github_patch_jobs(job_id,output_sha256,base_commit,path,branch,authorized_at,expires_at,state,commit_sha,pr_number) VALUES(?,?,?,?,?,?,?,'opened',?,99)").run(job,hash,base,path,'fixture-draft',NOW,NOW+60000,commit);
  db.prepare("INSERT INTO hud_github_native_releases(job_id,head_sha,pr_number,started_at,state,finished_at,merge_sha) VALUES(?,?,99,?,'merged',?,?)").run(job,commit,NOW,NOW+3,commit);
- const later=await maintainRepositoryStandingProduct(s.env,NOW+4,response('const alreadyApplied=true;\n'+second,path));assert.equal(later?.status,202,JSON.stringify(later?.body));assert.equal(later.body.employee,'Gus');
+ const pending=await maintainRepositoryStandingProduct(s.env,NOW+4,response('const alreadyApplied=true;\n'+second,path));assert.equal(pending?.status,409,'bare merge does not free outstanding standing capacity');
+ db.prepare('INSERT INTO hud_github_patch_applied_sources VALUES(?,?,?,?,?)').run(job,hash,commit,blob,NOW+4);
+ db.prepare('UPDATE hud_github_native_releases SET deployed_at=?,deployment_run_id=10 WHERE job_id=?').run(NOW+5,job);
+ const later=await maintainRepositoryStandingProduct(s.env,NOW+6,response('const alreadyApplied=true;\n'+second,path));assert.equal(later?.status,202,JSON.stringify(later?.body));assert.equal(later.body.employee,'Gus');
  assert.equal(db.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE state='queued'").get().n,2);
  assert(!calls.some(x=>x.method==='POST'&&!x.url.endsWith('/access_tokens')));db.close();
 });
@@ -4389,7 +4392,8 @@ test('accepted repository source refused by deterministic writer preflight does 
  assert.equal(db.prepare('SELECT output FROM hud_cloud_workforce_jobs WHERE id=?').get(id).output,output);
  assert.equal(db.prepare('SELECT output FROM hud_cloud_workforce_jobs WHERE id=?').get('wr-'+id).output,verdict);
  assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_github_patch_jobs WHERE job_id=?').get(id).n,0);
- const next=await maintainRepositoryStandingProduct(s.env,NOW+3,response(first+'\n'+second));assert.equal(next?.status,202);assert.notEqual(next.body.job_id,id);
+ const cooldown=await maintainRepositoryStandingProduct(s.env,NOW+3,response(first+'\n'+second));assert.equal(cooldown?.status,409,'actual invalid source failure backs off before another admission');
+ const next=await maintainRepositoryStandingProduct(s.env,NOW+2+900000,response(first+'\n'+second));assert.equal(next?.status,202);assert.notEqual(next.body.job_id,id);
  assert(!calls.some(x=>x.method==='POST'&&!x.url.endsWith('/access_tokens')));db.close();
 });
 
@@ -5161,4 +5165,241 @@ test('workforce admission counts exact pending publications, not historical or f
  db.prepare("UPDATE hud_direct_source_requests SET state='blocked' WHERE job_id=?").run(first);
  assert.equal(await pendingSourcePublications(s.env.DB,approved,NOW),0);
  assert.equal(await pendingSourcePublications(s.env.DB,approved-1,NOW),0);
+});
+
+
+test('registered standing admission atomically caps two unresolved requests until exact deployed artifact or terminal settlement',async()=>{
+ const {queueDirectHudRepair,reviewedProductRules}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const s=setup(),db=s.sqlite;enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
+ const {VERIFIED_SOURCE_FINDINGS}=await import('../integrations/hud-cloud/verified-source-findings.mjs');
+ const unique=new Map();for(const r of reviewedProductRules(VERIFIED_SOURCE_FINDINGS))if(!unique.has(r.path))unique.set(r.path,r);
+ const rules=[...unique.values()].slice(0,5);assert.equal(rules.length,5);
+ const enqueue=(r,at=NOW,snapshot={},session=digest(r.id))=>queueDirectHudRepair(s.env,{confirm:'assign_public_hud_source_v1',text:'Fix repository file '+r.path+':1: '+r.objective},session,at,()=>{throw Error('unexpected network');},snapshot,true);
+ assert.equal((await enqueue(rules[0],NOW,{},digest('unregistered snapshot'))).status,409,'internal snapshot fails closed');
+ assert.equal((await enqueue(rules[0])).status,202);
+ assert.equal((await enqueue(rules[1],NOW+1)).status,202);
+ assert.equal((await enqueue(rules[2],NOW+2)).status,409);
+ // Ordinary requests remain outside this internal automation capacity.
+ assert.equal((await enqueue(rules[4],NOW+3,null,digest('owner fixture'))).status,202);
+ const existing=s.body.job_id,hash=s.body.output_sha256;
+ db.prepare("UPDATE hud_direct_source_requests SET state='queued',job_id=? WHERE session_sha256=?").run(existing,digest(rules[0].id));
+ db.prepare("INSERT INTO hud_github_patch_jobs(job_id,output_sha256,base_commit,path,branch,authorized_at,expires_at,state,commit_sha,pr_number) VALUES(?,?,?,?,?,?,?,'opened',?,99)").run(existing,hash,base,path,'fixture',NOW,NOW+60000,commit);
+ db.prepare("INSERT INTO hud_github_native_releases(job_id,head_sha,pr_number,started_at,state,finished_at,merge_sha) VALUES(?,?,99,?,'merged',?,?)").run(existing,commit,NOW,NOW+4,ahead);
+ assert.equal((await enqueue(rules[2],NOW+5)).status,409,'merge is not deployment');
+ db.prepare("UPDATE hud_github_native_releases SET deployed_at=?,deployment_run_id=10 WHERE job_id=?").run(NOW+6,existing);
+ assert.equal((await enqueue(rules[2],NOW+7)).status,409,'deployment alone does not prove exact output');
+ db.prepare('INSERT INTO hud_github_patch_applied_sources VALUES(?,?,?,?,?)').run(existing,hash,ahead,blob,NOW+5);
+ assert.equal((await enqueue(rules[2],NOW+8)).status,202,'exact matched deployment opens one slot');
+ assert.equal((await enqueue(rules[3],NOW+9)).status,409);
+ db.prepare("UPDATE hud_direct_source_requests SET state='blocked',error_code='source_retry_budget_exhausted' WHERE session_sha256=?").run(digest(rules[1].id));
+ assert.equal((await enqueue(rules[3],NOW+10)).status,202,'bounded terminal failure releases the slot');
+ db.close();
+});
+
+
+test('standing source terminal implementation cooldown persists at 15 30 and 60 minutes without throttling provider failure',async()=>{
+ const {queueDirectHudRepair,reviewedProductRules}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const {VERIFIED_SOURCE_FINDINGS}=await import('../integrations/hud-cloud/verified-source-findings.mjs');
+ const s=setup(),db=s.sqlite;enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
+ const unique=new Map();for(const r of reviewedProductRules(VERIFIED_SOURCE_FINDINGS))if(!unique.has(r.path))unique.set(r.path,r);
+ const rules=[...unique.values()].slice(0,5);
+ const enqueue=(r,at)=>queueDirectHudRepair(s.env,{confirm:'assign_public_hud_source_v1',text:'Fix repository file '+r.path+':1: '+r.objective},digest(r.id),at,()=>{throw Error('unexpected network');},{},true);
+ const terminal=(r,at,reason,index)=>{
+  const id='fixture-attempt-'+index,request=db.prepare('SELECT id FROM hud_direct_source_requests WHERE session_sha256=?').get(digest(r.id)).id;
+  db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,finished_at) VALUES(?,?,'Mike','code_review','Fixture','Fixture',?,? ,?,'failed',?)").run(id,id,base,'fixture',at,at);
+  db.prepare('INSERT INTO hud_direct_source_attempt_outcomes VALUES(?,?,NULL,?,?)').run(id,request,at,reason);
+  db.prepare("UPDATE hud_direct_source_requests SET state='blocked',error_code=? WHERE id=?").run(reason,request);
+ };
+ let at=NOW;
+ assert.equal((await enqueue(rules[0],at)).status,202);
+ terminal(rules[0],++at,'worker_attempt_failed',0);
+ assert.equal((await enqueue(rules[1],++at)).status,202,'provider failure is not implementation backoff');
+ for(const [i,minutes] of [[1,15],[2,30],[3,60]]){
+  terminal(rules[i],++at,i===3?'independent_review_escalated':'source_proposal_invalid',i);
+  assert.equal((await enqueue(rules[i+1],at+minutes*60000-1)).status,409);
+  at+=minutes*60000;
+  assert.equal((await enqueue(rules[i+1],at)).status,202);
+ }
+ db.close();
+});
+
+
+async function standingUnpublishedScenarios(scenarios){
+ const {maintainRepositoryStandingProduct,settleUnpublishedStandingSource,queueDirectHudRepair,reviewedProductRules}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const {VERIFIED_SOURCE_FINDINGS}=await import('../integrations/hud-cloud/verified-source-findings.mjs');
+ for(const scenario of scenarios){
+  const f=VERIFIED_SOURCE_FINDINGS.find(r=>r.check===(scenario.startsWith('failed_prewrite_')?'supplemental-provider-refresh-intent-v1':'clod-named-capacity-intent-v1'));
+  const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
+  const old=NOW-4*3600000,accepted=NOW-3*3600000-1;
+  db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),old,old,'fixture-key');
+  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,old-1000,253402214399999);
+  const remote=upstream(s,calls,{source:f.before,sourcePath:f.path});
+  const opened=scenario.startsWith('opened_')&&scenario!=='opened_pr';
+  let branch=null,observedJob=null,prReads=0;const graphQueries=[];
+  const send=(url,init)=>{
+   if(url==='https://api.github.com/repos/TeamRovor/rovor-video-engine')return Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'}));
+   if(url.includes('/git/matching-refs/heads/'))return Promise.resolve(scenario==='remote_unavailable'?new Response('unavailable',{status:503}):Response.json(opened?[{ref:'refs/heads/'+branch,object:{type:'commit',sha:scenario==='opened_remote_ref_mismatch'?ahead:commit}}]:['remote_branch','failed_prewrite_remote_branch'].includes(scenario)?[{}]:[]));
+   if(url.includes('/pulls?state=all&head='))return Promise.resolve(Response.json(opened?[{number:99,head:{sha:commit,ref:branch}}]:['remote_pr','failed_prewrite_remote_pr'].includes(scenario)?[{}]:[]));
+   if(opened&&url.endsWith('/pulls/99')){
+    prReads++;
+    if(scenario==='opened_claim_race'&&prReads===2)db.prepare("INSERT INTO hud_github_native_releases(job_id,head_sha,pr_number,started_at,state) VALUES(?,?,99,?,'claimed')").run(observedJob,commit,NOW);
+    return Promise.resolve(Response.json({number:99,state:'open',merged:false,merged_at:null,draft:true,mergeable:true,auto_merge:null,changed_files:1,commits:1,
+     node_id:'fixture-pr',updated_at:new Date(accepted+(scenario==='opened_final_changed'&&prReads>1?1:0)).toISOString(),user:{login:'rovor-cloud-workforce[bot]'},head:{sha:commit,ref:branch,repo:{full_name:'TeamRovor/rovor-video-engine'}},
+     base:{sha:base,ref:'main',repo:{full_name:'TeamRovor/rovor-video-engine'}}}));
+   }
+   if(scenario.startsWith('failed_prewrite_')&&url.includes('/actions/runs?branch=')){
+    assert(url.includes(encodeURIComponent(branch)));
+    if(scenario==='failed_prewrite_workflow_unknown')return Promise.resolve(Response.json({workflow_runs:[]}));
+    const workflow_runs=scenario==='failed_prewrite_active_workflow'?[{status:'in_progress'}]:scenario==='failed_prewrite_old_workflow'?[{status:'completed'}]:[];
+    return Promise.resolve(Response.json({total_count:workflow_runs.length,workflow_runs}));
+   }
+   if(opened&&url.includes('/actions/runs?head_sha=')){
+    const ids=scenario==='opened_missing_required'?[123]:[398705089,393717671,393727147],time=new Date(scenario==='opened_recent_workflow'?NOW-1000:accepted).toISOString();
+    const workflow_runs=ids.map((workflow_id,i)=>({id:i+10,workflow_id,event:'pull_request',head_sha:commit,head_branch:branch,
+     status:scenario==='opened_active_run'?'in_progress':scenario==='opened_queued_run'?'queued':'completed',
+     conclusion:scenario==='opened_terminal_failed'?'failure':'success',updated_at:time,pull_requests:[{number:99,head:{sha:commit},base:{sha:base,ref:'main'}}]}));
+    if(scenario==='opened_newer_other_base')workflow_runs.push({...workflow_runs[0],id:99,pull_requests:[{number:99,head:{sha:commit},base:{sha:ahead,ref:'main'}}]});
+    return Promise.resolve(Response.json({total_count:workflow_runs.length,workflow_runs}));
+   }
+   if(opened&&url==='https://api.github.com/graphql'){
+    const q=JSON.parse(init.body);graphQueries.push(q);assert.match(q.query,/^query StandingPrActivity/);assert.equal(/mutation/i.test(q.query),false);assert.deepEqual(q.variables,{number:99});
+    if(scenario==='opened_graph_error')return Promise.resolve(Response.json({errors:[{message:'permission'}]}));
+    const conn=nodes=>({totalCount:nodes.length,pageInfo:{hasNextPage:false},nodes});
+    const conclusion=scenario==='opened_terminal_failed'?'FAILURE':'SUCCESS',status=scenario==='opened_check_pending'?'IN_PROGRESS':'COMPLETED';
+    const activity=oid=>({oid,checkSuites:conn([{status,conclusion}]),deployments:conn(scenario==='opened_deploy_pending'?[{state:'PENDING'}]:scenario==='opened_real_deploy'?[{state:'SUCCESS'}]:[]),
+     statusCheckRollup:{state:conclusion,contexts:conn([{__typename:'CheckRun',status,conclusion}])}});
+    return Promise.resolve(Response.json({data:{repository:{pullRequest:{id:'fixture-pr',number:99,state:'OPEN',merged:false,mergedAt:null,isDraft:true,
+     headRefOid:scenario==='opened_stale_head'?ahead:commit,baseRefOid:base,baseRefName:'main',
+     autoMergeRequest:scenario==='opened_auto_merge'?{}:null,mergeQueueEntry:scenario==='opened_graph_missing_fields'?undefined:scenario==='opened_merge_queue'?{}:null,
+     commits:{nodes:[{commit:activity(commit)}]},potentialMergeCommit:activity(ahead)}}}}));
+   }
+   return remote(url,init);
+  };
+  const initial=await maintainRepositoryStandingProduct(s.env,NOW,send);assert.equal(initial?.status,202,scenario);const job=initial.body.job_id,review='wr-'+job;observedJob=job;
+  db.prepare('UPDATE hud_direct_source_requests SET created_at=? WHERE job_id=?').run(old,job);
+  db.prepare('UPDATE hud_cloud_workforce_jobs SET created_at=? WHERE id=?').run(old,job);
+  const output='exact accepted saved fixture',hash=digest(output),verdict='ACCEPT\nExact fixture acceptance.',whash=digest(verdict);
+  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,finished_at=? WHERE id=?").run(output,hash,old+100,job);
+  const finished=scenario==='young_acceptance'?accepted+2:accepted;
+  db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,output,output_sha256,error_code,finished_at) VALUES(?,?,'Walter','code_review','Review','review',?,?,?,'needs_review',?,?,'walter_accepted',?)").run(review,job,base,hash,old+101,verdict,scenario==='review_digest_mismatch'?digest('wrong'):whash,finished);
+  db.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,0)').run(job,hash,'groq','fixture','fixture',10,10,old+100,'author-'+scenario);
+  db.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,0)').run(review,scenario==='review_digest_mismatch'?digest('wrong'):whash,'gemini','fixture','fixture',10,10,finished,'review-'+scenario);
+  if(scenario==='owner')db.prepare('UPDATE hud_direct_source_requests SET session_sha256=? WHERE job_id=?').run(digest('owner'),job);
+  if(scenario==='owner_starvation')for(let i=0;i<9;i++){
+   const ownerId='gc-patch-src-owner-'+i,ownerReview='wr-'+ownerId,ownerAccepted=accepted-1000-i;
+   db.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,finished_at,state,output,output_sha256)
+    SELECT ?,?,employee,kind,title,prompt,source_commit,revision,created_at,finished_at,state,output,output_sha256 FROM hud_cloud_workforce_jobs WHERE id=?`).run(ownerId,ownerId,job);
+   db.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,finished_at,state,output,output_sha256,error_code)
+    SELECT ?,?,employee,kind,title,prompt,source_commit,revision,created_at,?,state,output,output_sha256,error_code FROM hud_cloud_workforce_jobs WHERE id=?`).run(ownerReview,ownerId,ownerAccepted,review);
+   db.prepare(`INSERT INTO hud_github_patch_task_sources SELECT ?,path,base_commit,blob_sha,snippet_sha256,snippet,start_line,end_line,authorized_at
+    FROM hud_github_patch_task_sources WHERE job_id=?`).run(ownerId,job);
+   db.prepare(`INSERT INTO hud_direct_source_requests(id,session_sha256,request_text,target,series_approved_at,created_at,expires_at,state,job_id)
+    SELECT ?,?,request_text,target,series_approved_at,created_at,expires_at,state,? FROM hud_direct_source_requests WHERE job_id=?`).run(digest(ownerId),digest('session-'+ownerId),ownerId,job);
+   db.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,0)').run(ownerId,hash,'groq','fixture','fixture',10,10,old+100,'author-'+ownerId);
+   db.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,0)').run(ownerReview,whash,'gemini','fixture','fixture',10,10,ownerAccepted,'review-'+ownerId);
+  }
+  if(scenario==='active_claim')db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(review,digest('lease'),NOW+60000,'fixture','gemini','fixture','fixture',accepted);
+  if(opened||['queued_writer','uncertain_writer','opened_pr'].includes(scenario)){
+   const state=scenario==='queued_writer'?'queued':scenario==='uncertain_writer'?'uncertain':'opened';branch='rovor/patch-'+digest(job).slice(0,24);
+   db.prepare('INSERT INTO hud_github_patch_jobs(job_id,output_sha256,base_commit,path,branch,authorized_at,expires_at,state,started_at,finished_at,commit_sha,pr_number) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)').run(job,hash,base,f.path,branch,accepted,NOW+60000,state,state==='queued'?null:accepted,state==='opened'?accepted:null,state==='opened'?commit:null,state==='opened'?99:null);
+   if(opened)for(const [step,reference] of [['tree',tree],['commit',commit],['branch',branch],['draft_pr','99']])db.prepare('INSERT INTO hud_github_patch_events VALUES(?,?,?,?)').run(job,step,reference,accepted);
+   if(scenario==='opened_local_live_release')db.prepare("INSERT INTO hud_github_native_releases(job_id,head_sha,pr_number,started_at,state) VALUES(?,?,99,?,'claimed')").run(job,commit,accepted);
+  }
+  if(scenario.startsWith('failed_prewrite_')){
+   branch='rovor/patch-'+digest(job).slice(0,24);
+   db.prepare(`INSERT INTO hud_github_patch_jobs(job_id,output_sha256,base_commit,path,branch,authorized_at,expires_at,state,started_at,finished_at,error_code)
+    VALUES(?,?,?,?,?,?,?,'failed',?,?,?)`).run(job,hash,scenario==='failed_prewrite_wrong_base'?ahead:base,f.path,branch,accepted,NOW+60000,accepted,scenario==='failed_prewrite_recent'?NOW-15*60000+1:scenario==='failed_prewrite_grace_boundary'?NOW-15*60000:accepted,scenario==='failed_prewrite_wrong_error'?'patch_execution_unconfirmed':'patch_duplicate_or_superseded');
+   if(scenario==='failed_prewrite_event')db.prepare('INSERT INTO hud_github_patch_events VALUES(?,?,?,?)').run(job,'tree',tree,accepted);
+  }
+  if(scenario==='applied')db.prepare('INSERT INTO hud_github_patch_applied_sources VALUES(?,?,?,?,?)').run(job,hash,commit,blob,accepted);
+  if(scenario==='stop')db.exec('UPDATE hud_cloud_workforce_control SET enabled=0');
+  const shouldRetire=['never_started','queued_writer','opened_abandoned','opened_terminal_failed','owner_starvation','failed_prewrite_duplicate','failed_prewrite_grace_boundary'].includes(scenario);
+  assert.equal(await settleUnpublishedStandingSource(s.env,NOW,send),shouldRetire,scenario);
+  assert.equal(db.prepare('SELECT state FROM hud_direct_source_requests WHERE job_id=?').get(job).state,shouldRetire?'blocked':'queued',scenario);
+  assert.equal(db.prepare('SELECT output FROM hud_cloud_workforce_jobs WHERE id=?').get(job).output,output);
+  assert.equal(db.prepare('SELECT output FROM hud_cloud_workforce_jobs WHERE id=?').get(review).output,verdict);
+  if(scenario==='owner_starvation')assert.equal(db.prepare("SELECT COUNT(*) n FROM hud_direct_source_requests WHERE job_id LIKE 'gc-patch-src-owner-%' AND state='queued'").get().n,9,'older owner requests remain untouched and cannot starve exact standing TTL');
+  if(shouldRetire){
+   assert.equal(db.prepare('SELECT error_code FROM hud_direct_source_requests WHERE job_id=?').get(job).error_code,scenario.startsWith('failed_prewrite_')?'patch_duplicate_or_superseded':'standing_unpublished_timeout');
+   assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,send),null,'retired exact session is never replayed');
+   if(scenario==='queued_writer')assert.equal(db.prepare('SELECT state FROM hud_github_patch_jobs WHERE job_id=?').get(job).state,'failed');
+   if(scenario.startsWith('failed_prewrite_')){
+    const writer=db.prepare('SELECT state,error_code,started_at,finished_at,commit_sha,pr_number FROM hud_github_patch_jobs WHERE job_id=?').get(job);
+    assert.deepEqual({...writer},{state:'failed',error_code:'patch_duplicate_or_superseded',started_at:accepted,finished_at:scenario==='failed_prewrite_grace_boundary'?NOW-15*60000:accepted,commit_sha:null,pr_number:null});
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_github_native_releases WHERE job_id=?').get(job).n,0);
+    const distinct=new Map();for(const r of reviewedProductRules(VERIFIED_SOURCE_FINDINGS))if(r.path!==f.path&&!distinct.has(r.path))distinct.set(r.path,r);
+    const next=[...distinct.values()].slice(0,3);
+    const enqueue=r=>queueDirectHudRepair(s.env,{confirm:'assign_public_hud_source_v1',text:'Fix repository file '+r.path+':1: '+r.objective},digest(r.id),NOW+2,()=>{throw Error('unexpected network');},{},true);
+    assert.equal((await enqueue(next[0])).status,202,'old terminal fingerprint does not occupy first slot');
+    assert.equal((await enqueue(next[1])).status,202,'second independent slot remains available');
+    assert.equal((await enqueue(next[2])).status,409,'two-slot cap is still enforced');
+   }
+   if(opened){
+    assert.deepEqual(db.prepare('SELECT state,error_code,merge_sha FROM hud_github_native_releases WHERE job_id=?').get(job),Object.assign(Object.create(null),{state:'failed',error_code:'standing_unpublished_timeout',merge_sha:null}));
+    assert.equal(db.prepare('SELECT state FROM hud_github_patch_jobs WHERE job_id=?').get(job).state,'opened');
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_github_patch_events WHERE job_id=?').get(job).n,4);
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_github_native_ci_failures WHERE job_id=?').get(job).n,0);
+    assert.equal(graphQueries.length,1);
+   }
+  }
+  assert(!calls.some(x=>x.method==='POST'&&!x.url.endsWith('/access_tokens')),scenario);
+  db.close();
+ }
+}
+test('standing unpublished TTL is anchored to exact independent Walter acceptance and proves no external write before retiring',()=>standingUnpublishedScenarios(['never_started','queued_writer','young_acceptance','owner','active_claim','uncertain_writer','opened_pr','remote_branch','remote_pr','remote_unavailable','applied','review_digest_mismatch','stop','opened_abandoned','opened_terminal_failed','opened_active_run','opened_queued_run','opened_merge_queue','opened_auto_merge','opened_deploy_pending','opened_stale_head','opened_graph_error','opened_check_pending','opened_recent_workflow','opened_missing_required','opened_remote_ref_mismatch','opened_local_live_release','opened_final_changed','opened_real_deploy','opened_claim_race','opened_graph_missing_fields','opened_newer_other_base','owner_starvation']));
+test('terminal duplicate-or-superseded writer retires only after 15-minute grace and no remote branch, PR, workflow or local writer events',()=>standingUnpublishedScenarios(['failed_prewrite_duplicate','failed_prewrite_wrong_error','failed_prewrite_event','failed_prewrite_remote_branch','failed_prewrite_remote_pr','failed_prewrite_recent','failed_prewrite_grace_boundary','failed_prewrite_wrong_base','failed_prewrite_active_workflow','failed_prewrite_old_workflow','failed_prewrite_workflow_unknown']));
+
+
+test('standing intake atomically deduplicates a finding across changed source ranges and approval renewals',async()=>{
+ const {queueDirectHudRepair,reviewedProductRules}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const {VERIFIED_SOURCE_FINDINGS}=await import('../integrations/hud-cloud/verified-source-findings.mjs');
+ const rules=reviewedProductRules(VERIFIED_SOURCE_FINDINGS),r=rules[0],other=rules.find(x=>x.path!==r.path);
+ for(const state of ['waiting','queued','blocked','expired']){
+  const s=setup(),db=s.sqlite;enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
+  db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
+  const enqueue=(rule,line,at)=>queueDirectHudRepair(s.env,{confirm:'assign_public_hud_source_v1',text:'Fix repository file '+rule.path+':'+line+': '+rule.objective},digest(rule.id),at,()=>{throw Error('unexpected network');},{},true);
+  assert.equal((await enqueue(r,1,NOW)).status,202);
+  db.prepare('UPDATE hud_direct_source_requests SET state=? WHERE session_sha256=?').run(state,digest(r.id));
+  // Same rule in two independently pinned ranges: IDs differ, fingerprint does not.
+  const duplicate=await enqueue(r,2,NOW+1);assert.equal(duplicate.status,409,state);assert.equal(duplicate.body.error,'matching_source_already_attempted');
+  db.prepare('UPDATE hud_cloud_workforce_series SET approved_at=? WHERE id=1').run(NOW+2);
+  const renewed=await enqueue(r,3,NOW+3);assert.equal(renewed.status,409,state);assert.equal(renewed.body.error,'matching_source_already_attempted');
+  assert.equal((await enqueue(other,1,NOW+4)).status,202,'a distinct finding still replenishes');
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_direct_source_requests WHERE session_sha256=?').get(digest(r.id)).n,1);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE state='queued'").get().n,0);
+  db.close();
+ }
+});
+
+
+test('recoverable or inconsistent failed publication cannot free a registered standing slot before atomic request disposition',async()=>{
+ const {queueDirectHudRepair,reviewedProductRules}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const {VERIFIED_SOURCE_FINDINGS}=await import('../integrations/hud-cloud/verified-source-findings.mjs');
+ for(const failure of ['release_unconfirmed','stopped','source_pr_protected_ci_failed','source_pr_closed_unmerged','standing_unpublished_timeout']){
+  const s=setup(),db=s.sqlite;enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';const approval=NOW-600000;
+  db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,approval,253402214399999);
+  const distinct=new Map();for(const r of reviewedProductRules(VERIFIED_SOURCE_FINDINGS))if(!distinct.has(r.path))distinct.set(r.path,r);
+  const rules=[...distinct.values()].slice(0,3);
+  const enqueue=(r,at)=>queueDirectHudRepair(s.env,{confirm:'assign_public_hud_source_v1',text:'Fix repository file '+r.path+':1: '+r.objective},digest(r.id),at,()=>{throw Error('unexpected network');},{},true);
+  assert.equal((await enqueue(rules[0],NOW)).status,202);
+  assert.equal((await enqueue(rules[1],NOW+1)).status,202);
+  const id=s.body.job_id,hash=s.body.output_sha256;
+  db.prepare("UPDATE hud_direct_source_requests SET state='queued',job_id=? WHERE session_sha256=?").run(id,digest(rules[0].id));
+  db.prepare("INSERT INTO hud_github_patch_jobs(job_id,output_sha256,base_commit,path,branch,authorized_at,expires_at,state,commit_sha,pr_number) VALUES(?,?,?,?,?,?,?,'opened',?,99)").run(id,hash,base,path,'fixture',NOW+2,NOW+600000,commit);
+  const failedAt=NOW+3,recoveryAt=failedAt+300001;
+  db.prepare("INSERT INTO hud_github_native_releases(job_id,head_sha,pr_number,started_at,state,finished_at,error_code) VALUES(?,?,99,?,'failed',?,?)").run(id,commit,NOW+2,failedAt,failure);
+  assert.equal((await enqueue(rules[2],failedAt+1)).status,409,failure+' alone is not an exact terminal request disposition');
+  assert.equal((await enqueue(rules[2],recoveryAt)).status,409,'slot remains occupied after release recovery grace: '+failure);
+  // In production this transition is performed atomically by the existing
+  // exact rejected-draft or unpublished reconciliation, not by raw receipt.
+  db.prepare("UPDATE hud_direct_source_requests SET state='blocked',error_code=? WHERE session_sha256=?").run(failure,digest(rules[0].id));
+  assert.equal((await enqueue(rules[2],recoveryAt+1)).status,202,'definitive blocked request releases exactly one slot');
+  db.close();
+ }
 });
