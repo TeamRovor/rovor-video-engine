@@ -10918,6 +10918,26 @@
           "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/53225141973"
         }
       ]
+    },
+    {
+      "id": "hank-private-readback-safe-failure-20270102",
+      "title": "Make Hank private production readback failures actionable without exposing private evidence",
+      "priority": 1,
+      "status": "active",
+      "owner": "Evan / Dot GitHub execution 20270102",
+      "branch": "fix/hank-private-readback-safe-failure-20270102",
+      "scopes": [
+        "tools/rovor-private-live-readback.mjs",
+        "tests/test_rovor_private_live_readback.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2027-01-02T02:16:13.915Z",
+      "next_update": "Focused fixture regression and isolated review PR with exact CI evidence.",
+      "next_action": "Repeated Hank observe failure at runs 53232268220 and earlier; audit passes but CLI logs only private_live_readback_failed, leaving the failing observation unidentifiable. Preserve error privacy and fail-closed gates while adding fixed stage/code for uncaught transport/validation errors; verify through mocked observer.",
+      "acceptance": "Every unexpected failed private readback emits one fixed stage and bounded error category without raw URLs, identifiers, response body, message, stack, token, or credential; expected errors retain existing codes and fail; no added requests, no inference, no production writes. Focused existing observer regression passes.",
+      "links": [
+        "https://github.com/TeamRovor/rovor-video-engine/actions/runs/53232268220"
+      ]
     }
   ]
 }
