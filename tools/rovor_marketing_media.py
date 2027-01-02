@@ -67,7 +67,7 @@ def main():
  subprocess.run(["ffmpeg","-v","error","-loop","1","-framerate","24","-i",str(bg),"-i",str(video),"-filter_complex",filters,"-map","[out]","-map","1:a:0?","-c:v","libx264","-crf","18","-pix_fmt","yuv420p","-c:a","aac","-b:a","192k","-r","24","-t",str(duration),"-movflags","+faststart",str(target)],check=True)
  subprocess.run(["ffmpeg","-v","error","-i",str(target),"-f","null","-"],check=True)
  result=ffprobe(target);t=next(q for q in result["streams"] if q["codec_type"]=="video")
- if t["width"]!=1080 or t["height"]!=1920 or abs(float(result["format"]["duration"])-duration)>.08:raise ValueError("output media mismatch")
+ if sorted(q["codec_type"] for q in result["streams"])!=["audio"]*len(aud)+["video"] or t["width"]!=1080 or t["height"]!=1920 or abs(float(result["format"]["duration"])-duration)>.08:raise ValueError("output media mismatch")
  poster=out/"ROVOR-motion-ad-poster.png"
  subprocess.run(["ffmpeg","-v","error","-ss",str(duration/2),"-i",str(target),"-frames:v","1",str(poster)],check=True)
  bg.unlink()
