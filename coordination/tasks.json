@@ -10705,6 +10705,23 @@
       "next_update": "After focused local regression checks and protected PR CI",
       "next_action": "Deduplicate failure evidence by exact job and source request per lesson, suppress repeated coaching text, and test bounded ranking without new inference.",
       "acceptance": "Duplicate job/outcome rows and retry copies of the same request cannot inflate cross-task lesson confidence; specialized recent verified lessons still rank, coaching preserves prompt transport and existing source authorization. Focused Node tests pass."
+    },
+    {
+      "id": "vps-coalesce-overdue-workforce-wakes-20270101",
+      "title": "Resume one overdue workforce and discovery wake immediately after a busy VPS lane settles",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / ChatGPT 24-hour continuity 20270101",
+      "branch": "fix/vps-coalesced-workforce-wakes-20270101",
+      "scopes": [
+        "integrations/hud-cloud/scheduled-lanes.mjs",
+        "tests/test_hud_cloud_scheduled_lanes.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2027-01-02T00:02:13.217Z",
+      "next_update": "After focused Node regressions and exact protected CI",
+      "next_action": "Keep one latest pending workforce or discovery wake while that lane is occupied, then run it under the same lease on settlement. No replay, new clock, concurrency, provider admission or STOP changes.",
+      "acceptance": "When an independent scheduled workforce or discovery wake arrives during a held pass, no effect overlaps and only the latest distinct wake executes immediately once the previous pass settles. Preserve exact receipt pairing, original error and stateless ordering."
     }
   ]
 }
