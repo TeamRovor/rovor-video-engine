@@ -1174,8 +1174,20 @@ async function directPrimaryCoreStillCurrent(env,primary,now){
 // Materialize current trusted dynamic account/activation proof for each
 // independently authorized route; no raw credentials, no provider call.
 // The snapshot is then rechecked in the same batch as the source claim.
-async function captureDirectCoreRoute(db,r,now){
+async function captureDirectCoreRoute(env,r,now){
  if(!r||!parallelCoreRoute(r))return null;
+ const db=env.DB;
+ if(r.provider==='groq'){
+  // effectivePolicies admits the configured binding only when no static
+  // Groq policy exists. Static routes are independent of this mutable row.
+  const staticGroq=routePolicies(env).filter(p=>p.provider==='groq');
+  if(staticGroq.length)return staticGroq.some(p=>p.route===r.route&&p.actual_model===r.actual_model&&p.connection_id===r.connection_id&&p.connection_key_marker_sha256===r.connection_key_marker_sha256)?{route:r}:null;
+  if(!groqConfigured(env)||!(r.route==='groq/openai/gpt-oss-20b'||env.ROVOR_HOSTED_GROQ_EXTRA_MODELS==='1'&&GROQ_EXTRA_ROUTES.includes(r.route))||!TOKEN.test(r.connection_key_marker_sha256||''))return null;
+  const bound=await db.prepare('SELECT bound_at FROM hud_hosted_groq_binding WHERE id=1 AND connection_id=? AND marker=?')
+   .bind(r.connection_id,r.connection_key_marker_sha256).first();
+  if(!Number.isSafeInteger(bound?.bound_at)||bound.bound_at<=0||bound.bound_at>now)return null;
+  return {route:r,groq_bound_at:bound.bound_at};
+ }
  if(cfAccountRoute(r.route)){
   if(!TOKEN.test(r.account_sha256||'')||!TOKEN.test(r.connection_key_marker_sha256||'')||!Number.isSafeInteger(r.verified_at)||r.verified_at<=0||r.verified_at>now)return null;
   const row=await db.prepare(`SELECT activated_at FROM hud_hosted_cf_bootstrap_route WHERE id=1 AND connection_id=? AND marker=? AND account_sha256=? AND verified_at=?`)
@@ -1199,6 +1211,9 @@ async function captureDirectCoreRoute(db,r,now){
 function directCoreRouteBatchGate(snapshot,now){
  const r=snapshot.route;
  const pause='NOT EXISTS(SELECT 1 FROM hud_hosted_provider_pause_state p WHERE p.provider=?)';
+ if(snapshot.groq_bound_at!==undefined)return {sql:pause+
+  ' AND EXISTS(SELECT 1 FROM hud_hosted_groq_binding g WHERE g.id=1 AND g.connection_id=? AND g.marker=? AND g.bound_at=? AND g.bound_at BETWEEN 1 AND ?)',
+  args:[r.provider,r.connection_id,r.connection_key_marker_sha256,snapshot.groq_bound_at,now]};
  if(cfAccountRoute(r.route))return {sql:pause+cloudflareAuthorizeSql+
   ' AND EXISTS(SELECT 1 FROM hud_hosted_cf_bootstrap_route cf WHERE cf.id=1 AND cf.activated_at=?)',
   args:[r.provider,...cloudflareAuthorizeArgs(r,now),snapshot.activated_at]};
@@ -1212,7 +1227,7 @@ async function materializeDirectCoreRoutes(env,secondary,primary,route,now){
  try{
   const primaryPolicy=secondary?await directPrimaryCoreStillCurrent(env,primary,now):null;
   if(secondary&&!primaryPolicy)return null;
-  const snapshots=await Promise.all([route,...(secondary?[primaryPolicy]:[])].map(r=>captureDirectCoreRoute(env.DB,r,now)));
+  const snapshots=await Promise.all([route,...(secondary?[primaryPolicy]:[])].map(r=>captureDirectCoreRoute(env,r,now)));
   return snapshots.every(Boolean)?snapshots:null;
  }catch{return null;}
 }

@@ -6149,3 +6149,47 @@ test('combined direct optional primary bootstrap revocation removes attestation 
   }finally{f.db.close();}
  }
 });
+
+test('combined exact dynamic Groq binding survives last-instant claim and authorization races for both authors',async()=>{
+ for(const stage of ['claim','authorize'])for(const placement of ['primary','secondary'])for(const mutation of ['deleted','connection_changed','marker_changed','epoch_changed','static_independent']){
+  const f=await combinedDirectFixture();try{
+   const {env,db,at,hosted,cap,proof,groq,cf}=f;
+   const staticRoute=mutation==='static_independent';
+   env.GROQ_HUD_API_KEY='gsk_'+'x'.repeat(32);
+   env.ROVOR_HOSTED_GROQ_MODEL='openai/gpt-oss-20b';
+   groq.connection_key_marker_sha256=digest(env.GROQ_HUD_API_KEY.slice(0,8)+'****'+env.GROQ_HUD_API_KEY.slice(-4));
+   env.ROVOR_HOSTED_ROUTE_POLICY=JSON.stringify(staticRoute?[groq,cf]:[cf]);
+   db.prepare('INSERT INTO hud_hosted_groq_binding VALUES(1,?,?,?)').run(groq.connection_id,groq.connection_key_marker_sha256,NOW);
+   const first=placement==='primary'?groq:cf,second=placement==='primary'?cf:groq;
+   const a=(await hosted.claimHosted(env,{...cap,proofs:[proof(first,at)]},at,f.send)).body.job;assert(a?.parallel_direct_author_v1);
+   const auth=await hosted.authorizeHosted(env,{job_id:a.id,lease_token:a.lease_token,proof:proof(first,at+1000),parallel_direct_author_v1:true},at+1000,f.send);
+   assert.equal(auth.body.parallel_direct_author_v1,true);
+   const body={...cap,parallel_slot:true,proofs:[proof(second,at+2000)]};
+   let b=null;if(stage==='authorize'){b=(await hosted.claimHosted(env,body,at+2000,f.send)).body.job;assert(b?.parallel_direct_author_v1);}
+   const context=stage+' Groq '+placement+' '+mutation;let armed=false,mutated=false;
+   f.resetRefReads();f.setMutation(()=>{armed=true;});
+   const originalBatch=env.DB.batch;
+   env.DB.batch=async statements=>{
+    if(armed){armed=false;mutated=true;
+     if(mutation==='deleted'||staticRoute)db.exec('DELETE FROM hud_hosted_groq_binding');
+     if(mutation==='connection_changed')db.exec("UPDATE hud_hosted_groq_binding SET connection_id='changed-groq-fixture'");
+     if(mutation==='marker_changed')db.prepare('UPDATE hud_hosted_groq_binding SET marker=?').run(digest('changed Groq marker'));
+     if(mutation==='epoch_changed')db.exec('UPDATE hud_hosted_groq_binding SET bound_at=bound_at+1');
+    }
+    return originalBatch(statements);
+   };
+   if(stage==='claim'){
+    const r=await hosted.claimHosted(env,body,at+2000,f.send);assert(mutated,context);
+    if(staticRoute)assert(r.body.job?.parallel_direct_author_v1,context+' '+JSON.stringify(r));
+    else{assert.equal(r.body.job,null,context+' '+JSON.stringify(r));assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_claims WHERE job_id=?').get(f.ids[1]).n,0,context);}
+   }else{
+    const r=await hosted.authorizeHosted(env,{job_id:b.id,lease_token:b.lease_token,proof:proof(second,at+3000),parallel_slot:true,parallel_direct_author_v1:true},at+3000,f.send);assert(mutated,context);
+    assert.equal(r.body.authorized,staticRoute,context+' '+JSON.stringify(r));
+    if(staticRoute)assert.equal(r.body.parallel_direct_author_v1,true);
+    else assert.equal(db.prepare('SELECT authorized_at FROM hud_hosted_workforce_claims WHERE job_id=?').get(b.id).authorized_at,null,context);
+   }
+   assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_batch_checks').get().n,0,context);
+   assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage').get().n,0,context);
+  }finally{f.db.close();}
+ }
+});
