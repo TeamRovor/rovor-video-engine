@@ -2557,7 +2557,8 @@ async function parallelObjectiveFixture(){
 test('parallel pilot requires opt-in and atomically admits an ordinary distinct public objective on a distinct free route',async()=>{
  const f=await parallelObjectiveFixture(),at=f.at;
  const {policyResponse}=await import('../integrations/hud-cloud/hosted-workforce.mjs');
- const hint=(await policyResponse(f.env,at)).body;
+ assert.equal((await policyResponse(f.env,at)).body.employee_parallel_limit,undefined,'legacy policy observer remains unchanged');
+ const hint=(await policyResponse(f.env,at,{employee_parallel_limit:2})).body;
  assert.equal(hint.employee_parallel_limit,2);
  assert.equal(hint.parallel_work_demand,true);
  const old=await claimObjective(f.env,{proofs:[proof(rule2,at)]},at);
@@ -2625,4 +2626,70 @@ test('primary rate refusal while second employee runs never rotates into its res
  assert.equal(d.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(b.id).state,'running');
  assert.equal(d.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(f.a.id).state,'failed');
  assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_rejections WHERE job_id=? AND rerouted=0').get(f.a.id).n,1);
+});
+
+test('negotiated auxiliary claim invokes the existing objective producer for a distinct real job, while legacy stays serial',async()=>{
+ const f=objectiveFixture(),d=f.sqlite;
+ const next={...f.packet,id:'parallel-native-producer-second',title:'Separate public operations research',scopes:['subsystem:public-operations'],cloud_inference:{...f.packet.cloud_inference,employee:'Gus',kind:'research',prompt:'Draft a concrete approved public operations research checklist.'}};
+ f.tasks.tasks.push(next);f.routing.tasks[next.id]={lane:'sales',requires:[],objective:'win-qualified-clients'};
+ assert.equal((await maintainObjectiveWork(f.env,NOW,24,f.send)).queued,true);
+ const at=NOW+2000,primary=(await claimObjective(f.env,{proofs:[proof(rule,at)],employee_parallel_limit:2},at,f.send)).body.job;
+ assert.equal(primary.employee,'Saul');
+ assert.equal((await authorizeObjective(f.env,{job_id:primary.id,lease_token:primary.lease_token,proof:proof(rule,at)},at)).body.authorized,true);
+ assert.equal(d.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs").get().n,1);
+ const legacy=await claimObjective(f.env,{proofs:[proof(rule2,at)]},at,f.send);
+ assert.equal(legacy.body.job,null);
+ assert.equal(d.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs").get().n,1);
+ const {policyResponse}=await import('../integrations/hud-cloud/hosted-workforce.mjs');
+ assert.equal((await policyResponse(f.env,at,{employee_parallel_limit:2})).body.parallel_work_demand,true,'qualified primary and potential distinct capacity can wake existing producer');
+ const secondary=(await claimObjective(f.env,{proofs:[proof(rule2,at)],employee_parallel_limit:2,parallel_slot:true},at,f.send)).body.job;
+ assert.equal(secondary?.employee,'Gus');
+ assert.equal(secondary?.parallel_slot,true);
+ assert.equal(d.prepare('SELECT task_id FROM hud_cloud_workforce_jobs WHERE id=?').get(secondary.id).task_id,next.id);
+ assert.equal((await authorizeObjective(f.env,{job_id:secondary.id,lease_token:secondary.lease_token,proof:proof(rule2,at)},at)).body.authorized,true);
+ assert.equal(d.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE state='running'").get().n,2);
+ assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_project_objective_assignments').get().n,2);
+});
+
+test('negotiated producer exhaustion checks canonical evidence once per authorized primary, without filler or repeated reads',async()=>{
+ const f=objectiveFixture(),d=f.sqlite;
+ assert.equal((await maintainObjectiveWork(f.env,NOW,24,f.send)).queued,true);
+ const at=NOW+2000,primary=(await claimObjective(f.env,{proofs:[proof(rule,at)],employee_parallel_limit:2},at,f.send)).body.job;
+ assert.equal((await authorizeObjective(f.env,{job_id:primary.id,lease_token:primary.lease_token,proof:proof(rule,at)},at)).body.authorized,true);
+ const before=f.reads(),body={proofs:[proof(rule2,at)],employee_parallel_limit:2,parallel_slot:true};
+ const first=await claimObjective(f.env,body,at,f.send);
+ assert.equal(first.body.job,null);
+ assert.equal(f.reads(),before+2,'one bounded exact source scan');
+ const second=await claimObjective(f.env,body,at+100,f.send);
+ assert.equal(second.body.job,null);
+ assert.equal(f.reads(),before+2,'no repeated model/source scan on same exhausted primary');
+ assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,1);
+ const {policyResponse}=await import('../integrations/hud-cloud/hosted-workforce.mjs');
+ assert.equal((await policyResponse(f.env,at+100,{employee_parallel_limit:2})).body.parallel_work_demand,undefined);
+});
+
+test('secondary producer preserves exact atomic primary, STOP and foreground guards during a slow canonical read',async()=>{
+ for(const condition of ['stop','uncertain','owner-chat','changed-primary','primary-finished']){
+  const f=objectiveFixture(),d=f.sqlite;
+  const next={...f.packet,id:'guarded-independent-output',title:'Distinct public operations draft',scopes:['subsystem:independent-operations'],cloud_inference:{...f.packet.cloud_inference,employee:'Gus',kind:'research',prompt:'Produce the approved distinct public research draft.'}};
+  f.tasks.tasks.push(next);f.routing.tasks[next.id]={lane:'sales',requires:[],objective:'win-qualified-clients'};
+  assert.equal((await maintainObjectiveWork(f.env,NOW,24,f.send)).queued,true);
+  const at=NOW+2000,primary=(await claimObjective(f.env,{proofs:[proof(rule,at)],employee_parallel_limit:2},at,f.send)).body.job;
+  assert.equal((await authorizeObjective(f.env,{job_id:primary.id,lease_token:primary.lease_token,proof:proof(rule,at)},at)).body.authorized,true);
+  let modified=false;
+  const send=async(url,opts)=>{
+   if(!modified){modified=true;
+    if(condition==='stop')d.exec('UPDATE hud_cloud_workforce_control SET enabled=0');
+    if(condition==='uncertain')d.prepare("UPDATE hud_cloud_workforce_jobs SET state='uncertain' WHERE id=?").run(primary.id);
+    if(condition==='owner-chat')d.prepare("INSERT INTO hud_hosted_chat_jobs(id,state,model,request_body,created_at) VALUES('foreground','queued',?,'{}',?)").run(rule.route,at);
+    if(condition==='changed-primary')d.prepare("UPDATE hud_hosted_workforce_claims SET connection_id='changed' WHERE job_id=?").run(primary.id);
+    if(condition==='primary-finished')d.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review' WHERE id=?").run(primary.id);
+   }
+   return f.send(url,opts);
+  };
+  const r=await claimObjective(f.env,{proofs:[proof(rule2,at)],employee_parallel_limit:2,parallel_slot:true},at,send);
+  assert(modified,condition);assert.equal(r.body.job,null,condition);
+  assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE task_id=?').get(next.id).n,0,condition);
+  assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_claims').get().n,1,condition);
+ }
 });

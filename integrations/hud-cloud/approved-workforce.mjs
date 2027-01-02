@@ -8,7 +8,7 @@ import {publicCampaignReviewScopeSql,PUBLIC_INTAKE_CORRECTION,supervisorAdmissio
 import {ROVOR_EMPLOYEE_ROLES} from './model-operating-profile.mjs';
 import {supervisorStatus} from './supervisor.mjs';
 import {attemptCount,backgroundEvents,HOSTED_PROVIDER_LIMITED,HOSTED_BACKGROUND_DAILY,HOSTED_PRIORITY_DAILY} from './attempt-budget.mjs';
-import {objectiveAdmissionSql,objectiveDispatchSql,objectiveWorkStatus} from './objective-work.mjs';
+import {objectiveAdmissionSql,objectiveDispatchSql,objectiveWorkStatus,parallelObjectiveSql} from './objective-work.mjs';
 import {websiteQualityScopeSql,websiteQualityIndependentSql} from './website-copy-quality.mjs';
 import {CLIENT_OPERATIONS_JOB_IDS} from './client-operations-next.mjs';
 import {nativePythonAdmissionSql,pythonExecutionIdleSql,BUSINESS_LANDING_JOB,nativeStaticJobSql,nativeBazaarJobSql,nativeStaticAlternativeRouteSql,campaignNativeJobSql} from './native-python-tools.mjs';
@@ -1012,24 +1012,6 @@ export async function review(db,body,now=Date.now()){
 
 // Independently testable bounded D1 discovery selection. Freshness checks are
 // supplied by the server, never by a model or browser. No inference runs here.
-// The first concurrent pilot is deliberately narrower than the regular
-// scheduler: independently approved ordinary public objective text only.
-// Exact identity/receipt, no native tool, source writer or owner assignment.
-export const parallelObjectiveSql=j=>`(${j}.id LIKE 'gc-objective-%' AND length(${j}.id)=53
- AND substr(${j}.id,14) NOT GLOB '*[^a-f0-9]*'
- AND ${j}.employee IN ('Jane','Jesse','Gale','Gus','Saul','Hank')
- AND ${j}.kind IN ('research','plan','checklist')
- AND ${j}.human_review='not_recorded' AND ${j}.output IS NULL AND ${j}.output_sha256 IS NULL AND ${j}.actual_model IS NULL
- AND EXISTS(SELECT 1 FROM hud_project_objective_assignments a WHERE a.job_id=${j}.id)
- AND NOT EXISTS(SELECT 1 FROM hud_owner_canonical_assignments a WHERE a.job_id=${j}.id)
- AND NOT EXISTS(SELECT 1 FROM hud_chat_work_assignments a WHERE a.job_id=${j}.id)
- AND NOT EXISTS(SELECT 1 FROM hud_github_patch_task_sources a WHERE a.job_id=${j}.id)
- AND NOT EXISTS(SELECT 1 FROM hud_github_patch_jobs a WHERE a.job_id=${j}.id)
- AND NOT EXISTS(SELECT 1 FROM hud_direct_source_requests a WHERE a.job_id=${j}.id)
- AND NOT EXISTS(SELECT 1 FROM hud_repo_worktrees a WHERE a.job_id=${j}.id)
- AND NOT EXISTS(SELECT 1 FROM hud_native_python_requests a WHERE a.job_id=${j}.id)
- AND NOT EXISTS(SELECT 1 FROM hud_native_terminal_requests_v2 a WHERE a.job_id=${j}.id)
- AND NOT EXISTS(SELECT 1 FROM hud_supervisor_reviews a WHERE a.reviewer_id=${j}.id))`;
 export async function selectPreflightJob(db,plan,now,checkFreshness,daily=MAX_DAILY,hostedRoutes=null,priorityDaily=daily,nativeToolWorker=false,nativeDirectWorker=false,nativeTerminalWorker=false,nativePythonWorker=false,objectiveRelease=null,parallelSlot=false){
  const deadline=Number.isSafeInteger(now)&&now>0;
  if(!deadline||!Number.isSafeInteger(priorityDaily)||priorityDaily<daily||typeof checkFreshness!=='function'||(hostedRoutes!==null&&(!Array.isArray(hostedRoutes)||hostedRoutes.length<1||hostedRoutes.length>100)))throw Error('invalid_preflight_context');

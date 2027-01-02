@@ -2723,3 +2723,28 @@ test('existing failed SVG correction can recover one distinct static hatch lease
  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage').get().n,1);assert.equal((await claimNativePython(s.env,repairReq,NOW+12)).body.job,null);
  const file=await nativePythonFile(s.env.DB,q.body.task_id,H(b));assert.equal(file.status,200);assert.equal(H(Buffer.from(await file.arrayBuffer())),H(b));
 });
+
+test('negotiated second public-text objective never promotes native artifacts or their dependencies',async()=>{
+ const s=artifactObjectiveFixture(),d=s.db;
+ const artifact={...s.packet,cloud_inference:{...s.packet.cloud_inference,employee:'Jane'}};
+ const primaryPacket={...s.packet,id:'ordinary-primary',title:'Approved primary public plan',cloud_inference:{...s.packet.cloud_inference,employee:'Saul',kind:'plan',prompt:'Draft a public operations plan.'}};
+ s.tasks.tasks.splice(0,1,primaryPacket);s.routing.tasks[primaryPacket.id]={lane:'efficiency',requires:[],objective:'reduce-repeat-work'};
+ assert.equal((await maintainObjectiveWork(s.env,NOW,24,s.send)).queued,true);
+ const id=d.prepare("SELECT id FROM hud_cloud_workforce_jobs WHERE state='queued'").get().id;
+ d.prepare("UPDATE hud_cloud_workforce_jobs SET state='running',started_at=? WHERE id=?").run(NOW+1,id);
+ d.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(id,'a'.repeat(64),NOW+90000,route.route,route.provider,route.actual_model,route.connection_id,NOW+2);
+ const primary={id,employee:'Saul',provider:route.provider,connection_id:route.connection_id};
+ s.tasks.tasks.push(artifact);
+ const exhausted=await maintainObjectiveWork(s.env,NOW+10,24,s.send,null,primary);
+ assert.equal(exhausted.queued,false);
+ assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_native_python_requests').get().n,0);
+ assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,1);
+ assert.equal(d.prepare('SELECT result_state FROM hud_project_objective_clock WHERE id=1').get().result_state,'objective_queued','parallel-only negative does not poison normal objective clock');
+ const text={...primaryPacket,id:'ordinary-secondary',title:'Separate public checklist',priority:2,cloud_inference:{...primaryPacket.cloud_inference,employee:'Gus',kind:'checklist',prompt:'Prepare a distinct public onboarding checklist.'}};
+ s.tasks.tasks.push(text);s.routing.tasks[text.id]={lane:'efficiency',requires:[],objective:'reduce-repeat-work'};
+ const next=await maintainObjectiveWork(s.env,NOW+20,24,s.send,null,primary);
+ assert.equal(next.queued,true);
+ assert.equal(d.prepare("SELECT task_id FROM hud_cloud_workforce_jobs WHERE state='queued'").get().task_id,text.id);
+ assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_native_python_requests').get().n,0);
+ assert.equal((await maintainObjectiveWork(s.env,NOW+21,24,s.send,null,primary)).queued,false);
+});

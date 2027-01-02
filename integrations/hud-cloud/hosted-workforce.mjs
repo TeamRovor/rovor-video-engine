@@ -4,7 +4,7 @@ import {STRUCTURED_CAMPAIGN_REPAIR_ID} from './service-campaign-opportunities.mj
 import {CLOD_PROVIDER,CLOD_ROUTE,clodPublicJob,exactClodPolicy,recordClodReadiness} from './hosted-clod-free.mjs';
 import {publicCampaignReviewId,publicCampaignReviewScopeSql,supervisorAdmissionSql,supervisorDispatchSql,supervisorIndependentSql,supervisorReviewJobSql,supervisorReviewProofSql,supervisorRequiresCorrectionSql} from './supervisor-policy.mjs';
 import {attemptCount} from './attempt-budget.mjs';
-import {objectiveAdmissionSql,objectiveDispatchSql} from './objective-work.mjs';
+import {objectiveAdmissionSql,objectiveDispatchSql,maintainObjectiveWork,parallelObjectiveSql,parallelPrimary,parallelChatFreeSql,parallelUnknownFreeSql} from './objective-work.mjs';
 import {WEBSITE_QUALITY_REVIEW_IDS,websiteQualityReviewIdsSql,websiteQualityIndependentSql} from './website-copy-quality.mjs';
 import {NATIVE_PYTHON_JOB,NATIVE_PYTHON_FORMAT,PYTHON_IMAGE,parseNativePythonPrompt,parseNativePythonReceipt,nativePythonAdmissionSql,pythonExecutionIdleSql,isStaticNativePythonJob,isCampaignNativePythonJob,isPublicCampaignNativeJobId,nativeStaticJobSql,nativeBazaarJobSql,nativePythonRouteAllowed,nativePythonReceiptRouteAllowed} from './native-python-tools.mjs';
 import {NATIVE_TERMINAL_JOB,NATIVE_TERMINAL_FORMAT,parseNativeTerminalPrompt,parseNativeTerminalReceipt,nativeTerminalAdmissionSql} from './native-terminal-tools.mjs';
@@ -15,7 +15,7 @@ import {walterVerdict,walterReviewFormat} from './walter-review-format.mjs';
 import {GEMINI_ROUTE,GEMINI_EVIDENCE,GEMINI_EXTRA_ROUTES,GEMINI_ALL_EXTRA_ROUTES,GEMINI_UNATTESTED_ROUTES,geminiExtrasEnabled,geminiExtraBindings,geminiConfigured,geminiBinding,geminiSetupSummary,geminiAuthorizeSql,geminiAuthorizeArgs} from './hosted-gemini-free.mjs';
 import {normalizeHostedRateLimit} from './hosted-rate-limit.mjs';
 // Same private D1 workforce ledger; a separate transport, not a second queue.
-import {control,selectPreflightJob,activeDiscoverySeries,freshDiscovery,HOSTED_BACKGROUND_DAILY,HOSTED_PRIORITY_DAILY,hostedPriorityJobSql,hostedPriorityJob,initialBusinessProjectSql,clientOperationsDispatchSql,parallelObjectiveSql} from './approved-workforce.mjs';
+import {control,selectPreflightJob,activeDiscoverySeries,freshDiscovery,HOSTED_BACKGROUND_DAILY,HOSTED_PRIORITY_DAILY,hostedPriorityJobSql,hostedPriorityJob,initialBusinessProjectSql,clientOperationsDispatchSql} from './approved-workforce.mjs';
 import {prepareWalterReview,patchResolvedSql,RETIRED_MOBILE_MATRIX_OBJECTIVE} from './github-patch-gateway.mjs';
 import {groqConfigured,groqBinding,groqExtraBindings,GROQ_EXTRA_ROUTES,GROQ_PREVIEW_ONLY_ROUTES,bootstrapPolicy,bootstrapMode,BOOTSTRAP_ROUTE,OPENROUTER_GLM_ROUTE,OPENROUTER_TRIAL_ONLY_ROUTES,isOpenRouterExtraRoute,openRouterExtraReadiness,recordOpenRouterExtraReadiness,openRouterReady} from './hosted-bootstrap.mjs';
 import {CF_ROUTE,CF_EVIDENCE,CF_EXTRA_ROUTES,cfAccountRoute} from './hosted-cloudflare-proof.mjs';
@@ -959,29 +959,34 @@ export async function hostedDemand(db,now,release=null){
 // No new lease table: the existing exact running job and authorized
 // provider/account claim are the reservation. The hint never grants authority.
 const parallelCoreRoute=r=>r?.workforce_only!==true&&ORIGINAL_PROVIDERS.includes(r?.provider)&&!isOpenRouterExtraRoute(r?.route)&&r?.route!==OPENROUTER_GLM_ROUTE;
-const parallelChatFreeSql="NOT EXISTS(SELECT 1 FROM hud_hosted_chat_jobs WHERE state IN ('queued','running'))";
-const parallelUnknownFreeSql="NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state='uncertain')";
-async function parallelPrimary(db,now){
- return db.prepare(`SELECT j.id,j.employee,c.provider,c.connection_id FROM hud_cloud_workforce_jobs j
-  JOIN hud_hosted_workforce_claims c ON c.job_id=j.id
-  WHERE j.state='running' AND c.authorized_at>0 AND c.expires_at>?
-  AND ${parallelObjectiveSql('j')}
-  AND (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='running')=1
-  AND ${parallelUnknownFreeSql} AND ${parallelChatFreeSql}
-  AND EXISTS(SELECT 1 FROM hud_hosted_worker_contact WHERE id=1 AND observed_at BETWEEN ? AND ?)
-  AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND approved_at<=? AND expires_at>?)`).bind(now,now-120000,now,now,now).first();
-}
 const distinctParallelRoutes=(routes,primary)=>primary?routes.filter(r=>parallelCoreRoute(r)&&r.provider!==primary.provider&&r.connection_id!==primary.connection_id):[];
+// An opt-in claim may wake one bounded read-only scan behind a real primary.
+// Coalesce repeated auxiliary polls per primary in the existing process;
+// the durable D1 insert still fences duplicate callers and restarts.
+const parallelProducerAttempts=new WeakMap();
+const producerDue=(db,primary,now)=>{
+ const last=parallelProducerAttempts.get(db);
+ return !last||last.id!==primary.id||now>=last.retryAt;
+};
 async function parallelDemand(env,now,routes){
  try{
   const db=env.DB,primary=await parallelPrimary(db,now),eligible=distinctParallelRoutes(routes,primary);
-  if(!eligible.length||!await db.prepare(`SELECT 1 FROM hud_cloud_workforce_jobs j WHERE j.state='queued' AND j.employee<>? AND ${parallelObjectiveSql('j')} LIMIT 1`).bind(primary.employee).first())return false;
+  if(!eligible.length)return false;
   const plan=await db.prepare('SELECT active,source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1').first();
+  const queued=await db.prepare("SELECT 1 FROM hud_cloud_workforce_jobs WHERE state='queued' LIMIT 1").first();
+  if(!queued){
+   // A hint permits only the existing producer to check the exact approved
+   // canonical feed. It neither promises an assignment nor authorizes inference.
+   const budget=await hostedAttemptBudget(db,now,false);
+   return Number.isSafeInteger(budget?.n)&&budget.n<MAX_DAILY&&producerDue(db,primary,now)&&
+     !!await db.prepare("SELECT 1 WHERE "+objectiveDispatchSql("'gc-objective-pilot'",now)).first()&&
+     /^[a-f0-9]{40}$/.test(env.ROVOR_HUD_RELEASE_SHA||'');
+  }
   const picked=await selectPreflightJob(db,plan,now,async()=>({state:'unavailable'}),MAX_DAILY,eligible,PRIORITY_DAILY,false,false,false,false,env.ROVOR_HUD_RELEASE_SHA||'',true);
   return !!picked.next&&!picked.blocked;
  }catch{return false;}
 }
-export async function policyResponse(env,now=Date.now()){
+export async function policyResponse(env,now=Date.now(),capability={}){
  // Keep the exact verified key-policy pool stable. Railway validates all
  // allowed key routes against this inventory and may rotate credentials if
  // entries disappear. Owner dispatch holds are enforced by availableRoutes
@@ -1022,7 +1027,7 @@ export async function policyResponse(env,now=Date.now()){
  const work=interactiveFirst?'idle':art?'pending':textWork;
  // Old workers ignore the optional hint; only an explicit negotiated claim
  // can use it. No extra preflight when there is no active authorized lane.
- const parallel=active&&enabled&&open&&textWork==='idle'&&chatWaiting===false&&!art&&
+ const parallel=capability?.employee_parallel_limit===2&&active&&enabled&&open&&textWork==='idle'&&chatWaiting===false&&!art&&
    await parallelDemand(env,now,routes.filter(r=>!paused.has(r.provider)&&!blocked.some(b=>b.connection_id===r.connection_id)));
  // Existing VPS binds at most once per 60 seconds. Request the next
  // read-only Gemini refresh before its 90-second proof expires, rather
@@ -1155,7 +1160,7 @@ export async function claimHosted(env,body,now=Date.now(),send=fetch){
   if(plan?.active===1&&plan.expires_at<=now){await control(db,false,null,now);return value(200,{job:null,state:'standing_approval_expired'});}
   phase='route_proof';
   let eligible=await availableRoutes(db,env,body?.proofs,now);await recordClodReadiness(db,eligible,now);await recordOrcaReadiness(db,eligible,now,body?.proofs);
-  const primary=secondary&&await bootstrapMode(db)?await parallelPrimary(db,now):null;
+  let primary=secondary&&await bootstrapMode(db)?await parallelPrimary(db,now):null;
   if(secondary)eligible=distinctParallelRoutes(eligible,primary);
   if(!eligible.length)return value(200,{job:null,state:'no_verified_free_route'});
   phase='review_cleanup';
@@ -1169,6 +1174,21 @@ export async function claimHosted(env,body,now=Date.now(),send=fetch){
    await retryScopedRejection(db,now,plan.approved_at,eligible,env.ROVOR_HUD_RELEASE_SHA||null);
   await retireQueuedCatalogWork(env,now);
   phase='select';
+  if(secondary&&!await db.prepare("SELECT 1 FROM hud_cloud_workforce_jobs WHERE state='queued' LIMIT 1").first()&&producerDue(db,primary,now)){
+   // Bound the existing GitHub metadata read below the worker claim deadline.
+   // An unconfirmed read leaves no new inference lease or replay.
+   const before=Date.now(),start=now,clock=()=>start+Math.max(0,Date.now()-before);
+   const marker={id:primary.id,retryAt:now+300000};parallelProducerAttempts.set(db,marker);
+   const boundedSend=(url,init)=>send(url,{...init,signal:AbortSignal.any([init.signal,AbortSignal.timeout(5000)])});
+   try{
+    const produced=await maintainObjectiveWork(env,now,MAX_DAILY,boundedSend,clock,primary);
+    if(produced?.state==='source_unavailable'&&parallelProducerAttempts.get(db)===marker)marker.retryAt=clock()+30000;
+   }catch{if(parallelProducerAttempts.get(db)===marker)marker.retryAt=clock()+30000;}
+   now=clock();
+   primary=await parallelPrimary(db,now);
+   eligible=distinctParallelRoutes(await availableRoutes(db,env,body?.proofs,now),primary);
+   if(!eligible.length)return value(200,{job:null,state:'no_verified_free_route'});
+  }
   const picked=await selectPreflightJob(db,plan,now,taskId=>verifyDiscoveryJobFreshness(env,taskId,now,send),MAX_DAILY,eligible,PRIORITY_DAILY,body?.native_tool_contract==='rovor.native_tool_call.v1',body?.native_direct_contract==='rovor.native_direct_source.v2',body?.native_terminal_contract===NATIVE_TERMINAL_FORMAT,body?.native_python_contract===NATIVE_PYTHON_FORMAT&&body?.native_python_image===PYTHON_IMAGE,env.ROVOR_HUD_RELEASE_SHA||'',secondary);
   if(picked.blocked)return value(200,{job:null,state:picked.blocked.state});
   phase='job_route';
