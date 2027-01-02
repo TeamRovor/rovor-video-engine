@@ -122,7 +122,7 @@ def main():
  required=([] if args.editable_only else ["inkscape"])+(["ffmpeg","ffprobe"] if args.motion else [])
  if any(not shutil.which(c) for c in required):raise SystemExit("Required creative tool missing: "+", ".join(c for c in required if not shutil.which(c)))
  b=load_brief(args.brief);out=args.output.resolve()
- if out.exists() and any(out.iterdir()):raise SystemExit("Refusing to overwrite a nonempty campaign directory")
+ if out.is_symlink() or (out.exists() and any(out.iterdir())):raise SystemExit("Refusing to overwrite a nonempty campaign directory")
  out.mkdir(parents=True,exist_ok=True)
  for fmt,size in FORMATS.items():
   if args.editable_only:
