@@ -248,14 +248,143 @@ const hasDiscoveryIssueEvidence=row=>hasDefectLabel(row)||titlePriority(row?.tit
 async function getEvidenceJSON(token,route,send){
  return readMetadataJSON(token,route,send,10000,'github_evidence_unavailable');
 }
+// The fixed recurring production observation is review evidence, never an
+// automatic source repair. Pin ID AND maintained workflow path; a same-name
+// foreign workflow or an upstream-gated skipped success is not comparable.
+const HANK_WORKFLOW_ID=394770180,HANK_WORKFLOW_PATH='.github/workflows/hank-cloud-watchdog.yml';
+const HANK_OBSERVE_STEP='Read fixed authenticated production routes, without inference, writes or deployment';
+const recurringEvents=new Set(['workflow_run','schedule']);
+const trustedAutoEvents=new Set(['push',...recurringEvents]);
+const trustedRunAge=36*3600000,verifiedRunPage=8,verifiedJobPage=8;
+const validSha=x=>typeof x==='string'&&/^[a-f0-9]{40}$/.test(x);
+const stableKey=x=>typeof x==='string'&&/^[a-z0-9-]{1,80}$/.test(x);
+const workflowPath=x=>typeof x==='string'&&/^\.github\/workflows\/[a-zA-Z0-9._-]{1,150}\.ya?ml$/.test(x);
+const jobLabel=x=>typeof x==='string'&&x.length>0&&x.length<=160&&x===x.trim()&&!/[\u0000-\u001f\u007f]/.test(x);
+const invalidEvidence=()=>Error('github_evidence_invalid');
+const timed=(x,now)=>typeof x==='string'&&Number.isFinite(Date.parse(x))&&Date.parse(x)<=now;
+const trustedRun=(r,target,now)=>r&&validEvidenceId(r.id)&&validEvidenceId(r.run_attempt)&&
+ r.workflow_id===target.workflow_id&&r.path===target.workflow_path&&r.event===target.event&&
+ r.head_branch==='main'&&r.repository?.full_name===REPO&&r.head_repository?.full_name===REPO&&
+ validSha(r.head_sha)&&Number.isSafeInteger(now)&&now>=0&&timed(r.created_at,now)&&timed(r.updated_at,now)&&
+ Date.parse(r.created_at)<=Date.parse(r.updated_at);
+const recentTrustedRun=(r,target,now)=>trustedRun(r,target,now)&&now-Date.parse(r.created_at)<=trustedRunAge;
+const knownRecurringTarget=event=>({workflow_id:HANK_WORKFLOW_ID,workflow_path:HANK_WORKFLOW_PATH,
+ event,job_name:'observe',step_name:HANK_OBSERVE_STEP});
+const completedRun=r=>r.status==='completed'&&typeof r.conclusion==='string';
+const sameAttempt=(a,b)=>a.id===b.id&&a.run_attempt===b.run_attempt&&a.head_sha===b.head_sha&&
+ a.created_at===b.created_at&&a.status===b.status&&a.conclusion===b.conclusion;
+const runOrder=(a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at)||b.id-a.id;
+function exactPage(data,field,max){
+ if(!Array.isArray(data?.[field])||!Number.isSafeInteger(data.total_count)||data.total_count<0||
+   data[field].length!==Math.min(data.total_count,max))throw invalidEvidence();
+ return data[field];
+}
+// Do not infer step execution from the parent workflow conclusion. Read jobs
+// for the exact run attempt; absent/truncated/malformed evidence is not trust.
+// Some documented job responses omit redundant run_attempt; the fixed
+// attempt-specific endpoint binds it, and an explicit mismatch is rejected.
+async function executedObservation(token,run,target,send,now){
+ const page=await getEvidenceJSON(token,'/actions/runs/'+run.id+'/attempts/'+run.run_attempt+'/jobs?per_page='+verifiedJobPage,send);
+ const jobs=exactPage(page,'jobs',verifiedJobPage);
+ if(page.total_count>verifiedJobPage||new Set(jobs.map(j=>j?.id)).size!==jobs.length||
+    jobs.some(j=>!validEvidenceId(j?.id)||j.run_id!==run.id||j.head_sha!==run.head_sha||
+      (j.run_attempt!==undefined&&j.run_attempt!==run.run_attempt)||
+      (j.run_url!==undefined&&j.run_url!==API+'/repos/'+REPO+'/actions/runs/'+run.id)||
+      (j.head_branch!==undefined&&j.head_branch!=='main')))throw invalidEvidence();
+ const matching=jobs.filter(j=>j.name===target.job_name);
+ if(matching.length!==1||matching[0].status!=='completed')throw invalidEvidence();
+ const job=matching[0];
+ if(['skipped','cancelled'].includes(job.conclusion)||['skipped','cancelled'].includes(run.conclusion))return null;
+ if(!Array.isArray(job.steps)||job.steps.length>64||job.steps.length<1)throw invalidEvidence();
+ const steps=job.steps.filter(s=>s?.name===target.step_name);
+ if(steps.length!==1||!validEvidenceId(steps[0].number)||steps[0].status!=='completed')throw invalidEvidence();
+ const step=steps[0];
+ if(['skipped','cancelled'].includes(step.conclusion))return null;
+ if(!['success','failure'].includes(step.conclusion)||step.conclusion!==job.conclusion||
+   (step.conclusion==='failure'&&run.conclusion!=='failure')||
+   !timed(job.started_at,now)||!timed(job.completed_at,now)||!timed(step.started_at,now)||!timed(step.completed_at,now)||
+   Date.parse(run.created_at)>Date.parse(job.started_at)||Date.parse(job.started_at)>Date.parse(step.started_at)||
+   Date.parse(step.started_at)>Date.parse(step.completed_at)||Date.parse(step.completed_at)>Date.parse(job.completed_at)||
+   Date.parse(job.completed_at)>Date.parse(run.updated_at))throw invalidEvidence();
+ const prefix=API+'/repos/'+REPO+'/check-runs/';
+ const check=typeof job.check_run_url==='string'&&job.check_run_url.startsWith(prefix)?Number(job.check_run_url.slice(prefix.length)):null;
+ if(!validEvidenceId(check)||job.check_run_url!==prefix+check)throw invalidEvidence();
+ return {outcome:step.conclusion,job_id:job.id,check_run_id:check,completed_at:Date.parse(step.completed_at)};
+}
+async function latestExecutedObservation(token,run,target,send,now,knownOriginal=undefined){
+ const page=await getEvidenceJSON(token,'/actions/workflows/'+run.workflow_id+'/runs?branch=main&event='+run.event+'&status=completed&per_page='+verifiedRunPage,send);
+ const rows=exactPage(page,'workflow_runs',verifiedRunPage);
+ if(new Set(rows.map(r=>r?.id)).size!==rows.length||rows.some(r=>!trustedRun(r,target,now)||!completedRun(r))||
+   rows.some((r,i)=>i>0&&runOrder(rows[i-1],r)>0))throw invalidEvidence();
+ const latestIndex=rows.findIndex(r=>sameAttempt(r,run));
+ // This original exact attempt must be present in the bounded current list;
+ // an absent or replaced attempt cannot attest that no newer result exists.
+ if(latestIndex<0)throw invalidEvidence();
+ for(const candidate of rows.slice(0,latestIndex)){
+  const observation=await executedObservation(token,candidate,target,send,now);
+  if(observation)return {run:candidate,observation};
+ }
+ const observation=knownOriginal===undefined?await executedObservation(token,run,target,send,now):knownOriginal;
+ return {run,observation};
+}
+async function reviewRecurringFailure(token,run,send,now){
+ const target=knownRecurringTarget(run.event),title=titleOf(run.name);
+ if(!recentTrustedRun(run,target,now))throw invalidEvidence();
+ if(run.status!=='completed')return {state:'check_in_progress',title,related_id:null};
+ if(!completedRun(run))throw invalidEvidence();
+ // Check the original actual observation too. A skipped original cannot be
+ // reclassified by an unrelated subsequent success/failure.
+ const original=await executedObservation(token,run,target,send,now);
+ if(!original)return {state:'check_other_outcome',title,related_id:null};
+ if(original.outcome==='success')return {state:'check_passed_now',title,related_id:null};
+ const latest=await latestExecutedObservation(token,run,target,send,now,original);
+ if(!latest.observation)throw invalidEvidence();
+ if(latest.run.id!==run.id)return {state:latest.observation.outcome==='success'?'newer_check_passed':'newer_check_failed',title,related_id:latest.run.id};
+ if(latest.observation.outcome!=='failure')throw invalidEvidence();
+ return {state:'check_failed',title,related_id:null};
+}
+// Internal gateway input must be a fixed protected maintainer registration,
+// never owner/model/issue/log text or a run-supplied filename. Generic Hank
+// live readback is deliberately excluded from executable source proof.
+function sourceRegistration(r){
+ return r?.kind==='verified_main_check_registration_v1'&&r.repository===REPO&&
+  validEvidenceId(r.workflow_id)&&workflowPath(r.workflow_path)&&trustedAutoEvents.has(r.event)&&
+  jobLabel(r.job_name)&&jobLabel(r.step_name)&&stableKey(r.job_key)&&stableKey(r.check_key)&&stableKey(r.failure_key)&&
+  stableKey(r.rule_check)&&typeof r.rule_session_sha256==='string'&&/^[a-f0-9]{64}$/.test(r.rule_session_sha256)&&
+  !((r.workflow_id===HANK_WORKFLOW_ID||r.workflow_path===HANK_WORKFLOW_PATH)&&
+    (r.job_name==='observe'||r.step_name===HANK_OBSERVE_STEP));
+}
+// Read-only typed proof for the separately authorized existing mapper/gateway.
+// Manual dispatches may have distinct inputs; never equate them here.
+export async function readTrustedMainCheckFailure(token,key,registration,send=fetch,now=Date.now()){
+ const parsed=evidenceKey.exec(key||'');
+ if(!parsed||parsed[1]!=='run'||!sourceRegistration(registration)||typeof token!=='string'||token.length<20)return null;
+ try{
+  const run=await getEvidenceJSON(token,'/actions/runs/'+parsed[2],send);
+  if(run?.id!==Number(parsed[2])||!recentTrustedRun(run,registration,now)||!completedRun(run)||run.conclusion!=='failure')return null;
+  const latest=await latestExecutedObservation(token,run,registration,send,now);
+  if(latest.run.id!==run.id||latest.run.run_attempt!==run.run_attempt||latest.observation?.outcome!=='failure')return null;
+  const ref=await getEvidenceJSON(token,'/git/ref/heads/main',send);
+  if(ref?.ref!=='refs/heads/main'||ref.object?.type!=='commit'||ref.object.sha!==run.head_sha)return null;
+  const actual=latest.observation;
+  return {kind:'verified_main_check_failure_v1',repository:REPO,branch:'main',head_repository:REPO,
+   workflow_id:run.workflow_id,workflow_path:run.path,event:run.event,run_id:run.id,run_attempt:run.run_attempt,
+   job_id:actual.job_id,check_run_id:actual.check_run_id,job_key:registration.job_key,check_key:registration.check_key,
+   failure_key:registration.failure_key,head_sha:run.head_sha,current_main_sha:ref.object.sha,status:'completed',
+   conclusion:'failure',check_conclusion:'failure',latest_comparable_run_id:latest.run.id,
+   latest_comparable_run_attempt:latest.run.run_attempt,latest_comparable_status:'completed',
+   latest_comparable_conclusion:'failure',observed_at:now,completed_at:actual.completed_at};
+ }catch{return null;}
+}
 export async function readGithubReviewEvidence(token,key,send=fetch,now=Date.now(),strictStalePull=false){
  const parsed=evidenceKey.exec(key||'');
  if(!parsed||typeof token!=='string'||token.length<20)throw Error('github_evidence_invalid');
  const [,kind,num]=parsed,id=Number(num);
  if(kind==='run'){
   const run=await getEvidenceJSON(token,'/actions/runs/'+num,send);
-  if(run?.id!==id||run.head_branch!=='main'||!['push','workflow_dispatch'].includes(run.event))
-   throw Error('github_evidence_invalid');
+  if(run?.id!==id||run.head_branch!=='main')throw invalidEvidence();
+  if(recurringEvents.has(run.event))return reviewRecurringFailure(token,run,send,now);
+  if(!['push','workflow_dispatch'].includes(run.event))throw invalidEvidence();
   const title=titleOf(run.name);
   if(run.conclusion==='success')return {state:'check_passed_now',title,related_id:null};
   if(run.status!=='completed')return {state:'check_in_progress',title,related_id:null};
