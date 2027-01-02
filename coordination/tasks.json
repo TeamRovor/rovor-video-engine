@@ -11135,14 +11135,17 @@
         "tests/test_rovor_discovery_history_fairness.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2027-01-02T05:10:48.914Z",
-      "next_update": "After exact focused Node SQLite regression and protected CI; verify current live discovery reserve",
-      "next_action": "Separate expired unattempted evidence selection from newest-500 receipt history; provide bounded deterministic rotation so unrelated historic receipts cannot conceal actionable source evidence. Coordinate with Evan #1675; no edits to native discovery, shared candidate ranking or GitHub app. Preserve immutable attempts, revalidation proof and six pending cap.",
+      "updated_at": "2027-01-02T05:14:38.441Z",
+      "next_update": "Protected exact-head CI and independent Evan review; then existing production deployment/readback.",
+      "next_action": "PR #1682 open at exact head 0fc5fb53199b86fb4d33adfd0cf24f2bf9b28bc2: local Node 24.22.0 syntax and real SQLite regression 2/2 passed. Existing protected test completed successfully, safety-tests running; independent EvanH14452 review requested. Await exact-head checks and review before merge; new regression not yet included in the claimed protected-workflow test list (asked owner in #1646). Then verify sustained real queue admission and $0 receipts across discovery cycles. Separate recurring workflow_run/schedule failure source requested from the existing GitHub app and ranking owners; this intake PR does not implement that expansion.",
       "acceptance": "With more than 500 newer attempted discovery receipts, an older unattempted key remains visible for existing exact GitHub revalidation; larger expired queues rotate within a bounded independent window; attempted keys remain excluded; recent_keys and fresh count preserve API and cap; no scheduler, provider or STOP changes. Focused SQLite regression and protected CI.",
       "links": [
         "https://github.com/TeamRovor/rovor-video-engine/issues/1646#issuecomment-8299511162",
         "https://github.com/TeamRovor/rovor-video-engine/pull/1675#issuecomment-8299500233",
-        "https://github.com/TeamRovor/rovor-video-engine/issues/1486"
+        "https://github.com/TeamRovor/rovor-video-engine/issues/1486",
+        "https://github.com/TeamRovor/rovor-video-engine/pull/1682",
+        "https://github.com/TeamRovor/rovor-video-engine/actions/runs/53252765679",
+        "https://github.com/TeamRovor/rovor-video-engine/issues/1646#issuecomment-8299567334"
       ]
     }
   ]
