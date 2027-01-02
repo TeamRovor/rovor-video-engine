@@ -15,7 +15,7 @@ import {walterVerdict,walterReviewFormat} from './walter-review-format.mjs';
 import {GEMINI_ROUTE,GEMINI_EVIDENCE,GEMINI_EXTRA_ROUTES,GEMINI_ALL_EXTRA_ROUTES,GEMINI_UNATTESTED_ROUTES,geminiExtrasEnabled,geminiExtraBindings,geminiConfigured,geminiBinding,geminiSetupSummary,geminiAuthorizeSql,geminiAuthorizeArgs} from './hosted-gemini-free.mjs';
 import {normalizeHostedRateLimit} from './hosted-rate-limit.mjs';
 // Same private D1 workforce ledger; a separate transport, not a second queue.
-import {control,selectPreflightJob,activeDiscoverySeries,freshDiscovery,HOSTED_BACKGROUND_DAILY,HOSTED_PRIORITY_DAILY,hostedPriorityJobSql,hostedPriorityJob,initialBusinessProjectSql,clientOperationsDispatchSql} from './approved-workforce.mjs';
+import {control,selectPreflightJob,activeDiscoverySeries,freshDiscovery,hasExpiredDiscoveryReport,quarantineExpiredDiscoveryReport,HOSTED_BACKGROUND_DAILY,HOSTED_PRIORITY_DAILY,hostedPriorityJobSql,hostedPriorityJob,initialBusinessProjectSql,clientOperationsDispatchSql} from './approved-workforce.mjs';
 import {prepareWalterReview,patchResolvedSql,RETIRED_MOBILE_MATRIX_OBJECTIVE} from './github-patch-gateway.mjs';
 import {groqConfigured,groqBinding,groqExtraBindings,GROQ_EXTRA_ROUTES,GROQ_PREVIEW_ONLY_ROUTES,bootstrapPolicy,bootstrapMode,BOOTSTRAP_ROUTE,OPENROUTER_GLM_ROUTE,OPENROUTER_TRIAL_ONLY_ROUTES,isOpenRouterExtraRoute,openRouterExtraReadiness,recordOpenRouterExtraReadiness,openRouterReady} from './hosted-bootstrap.mjs';
 import {CF_ROUTE,CF_EVIDENCE,CF_EXTRA_ROUTES,cfAccountRoute} from './hosted-cloudflare-proof.mjs';
@@ -940,8 +940,8 @@ export async function hostedDemand(db,now,release=null){
   const expired=await db.prepare(`SELECT 1 AS found FROM hud_hosted_workforce_claims c
     JOIN hud_cloud_workforce_jobs j ON j.id=c.job_id WHERE j.state='running' AND c.expires_at<=? LIMIT 1`).bind(now).first();
   if(expired)return 'reconcile';
-  const blocked=await db.prepare("SELECT 1 AS found FROM hud_cloud_workforce_jobs WHERE state IN ('running','uncertain') LIMIT 1").first();
-  if(blocked)return 'idle';
+  const blocked=await db.prepare("SELECT state FROM hud_cloud_workforce_jobs WHERE state IN ('running','uncertain') ORDER BY CASE WHEN state='uncertain' THEN 0 ELSE 1 END LIMIT 1").first();
+  if(blocked)return blocked.state==='uncertain'&&await bootstrapMode(db)&&await hasExpiredDiscoveryReport(db,now)?'reconcile':'idle';
   let pending=!!await db.prepare("SELECT 1 AS found FROM hud_cloud_workforce_jobs WHERE state='queued' LIMIT 1").first();
   let priority=!!await db.prepare(`SELECT j.id FROM hud_cloud_workforce_jobs j WHERE j.state='queued' AND ${hostedPriorityJobSql('j.id')} LIMIT 1`).first();
   if(!pending&&plan?.active===1&&plan.expires_at>now){
@@ -1158,6 +1158,12 @@ export async function claimHosted(env,body,now=Date.now(),send=fetch){
   phase='standing';
   const plan=await db.prepare('SELECT active,source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1').first();
   if(plan?.active===1&&plan.expires_at<=now){await control(db,false,null,now);return value(200,{job:null,state:'standing_approval_expired'});}
+  // A previous provider request can become uncertain before its lease
+  // expires. The existing worker reconcile path may now settle precisely
+  // eligible expired discovery evidence without waiting for the scheduled
+  // business lane or requiring any live route proof. No replay or retry.
+  phase='discovery_recovery';
+  if(!secondary&&await bootstrapMode(db))await quarantineExpiredDiscoveryReport(db,now);
   phase='route_proof';
   let eligible=await availableRoutes(db,env,body?.proofs,now);await recordClodReadiness(db,eligible,now);await recordOrcaReadiness(db,eligible,now,body?.proofs);
   let primary=secondary&&await bootstrapMode(db)?await parallelPrimary(db,now):null;
