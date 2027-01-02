@@ -11058,6 +11058,26 @@
           "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/53236780315"
         }
       ]
+    },
+    {
+      "id": "creative-handoff-preserve-cell-values-20270102",
+      "title": "Preserve exact filled CSV cells when preparing Moho and Blender handoff copies",
+      "priority": 1,
+      "status": "active",
+      "owner": "Evan / Dot creative execution 20270102",
+      "branch": "fix/creative-handoff-preserve-cell-values-20270102",
+      "scopes": [
+        "dashboard/command-center/native-v8-9/creative-preflight.mjs",
+        "tests/test_rovor_creative_preflight.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2027-01-02T02:42:34.384Z",
+      "next_update": "Reproduce exact-cell data drift and publish isolated protected PR.",
+      "next_action": "Existing handoff formatting code trims all fields and normalizes embedded newlines globally, altering filled quoted references and notes while promising they are untouched. Separate validation normalization from export values; retain intentional blank-column and placeholder corrections.",
+      "acceptance": "When preparing an independently validated copy of a Moho or Blender CSV, exact populated cell text (including quoted edge spaces, commas, escaped quotes and embedded CRLF) survives unchanged. Known blank-template repairs, bounds and formula rejection remain intact. No native render, additional inference, private file publication or source changes.",
+      "links": [
+        "https://github.com/TeamRovor/rovor-video-engine/issues/1646"
+      ]
     }
   ]
 }

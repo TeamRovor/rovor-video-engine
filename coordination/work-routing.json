@@ -2148,6 +2148,15 @@
         "hosted-ci",
         "local-exec"
       ]
+    },
+    "creative-handoff-preserve-cell-values-20270102": {
+      "lane": "delivery",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci",
+        "local-exec"
+      ]
     }
   }
 }
