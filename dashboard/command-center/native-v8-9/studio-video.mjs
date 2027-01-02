@@ -31,6 +31,7 @@ export function inspectCaptionTiming(text,format,durationMs=null){
   if(!match||start===null||end===null||(!vtt&&match[3].trim())||end<=start){problems.push(label+'invalid start or end time.');continue;}
   if(!lines.some(line=>line.trim()))problems.push(label+'caption text is empty.');
   else if(vtt&&lines.some(line=>line.includes('-->')))problems.push(label+'payload contains timing delimiter.');
+  else if(!vtt&&lines.some((line,i)=>i>0&&/^\d{1,9}$/.test(lines[i-1])&&/^\d{2,4}:[0-5]\d:[0-5]\d,\d{3}[ \t]+-->[ \t]+\d{2,4}:[0-5]\d:[0-5]\d,\d{3}[ \t]*$/.test(line)))problems.push(label+'missing blank separator between SRT cues.');
   if(start<priorStart)problems.push(label+'starts out of sequence.');
   if(start<latestEnd)warnings.push(label+'overlaps an earlier cue; confirm if intentional.');
   if(durationMs!==null&&end>durationMs)problems.push(label+'ends beyond the selected video.');
