@@ -15,7 +15,7 @@ import {validGatewayProcess} from './hosted-runtime-evidence.mjs';
 import {CF_ROUTE,CF_MODEL,CF_EVIDENCE,cloudflareProof,cloudflareBinding,cfAccountRoute,CF_EXTRA_ROUTES,cloudflareCatalogListed} from './hosted-cloudflare-proof.mjs';
 import {BAZAAR_ROUTE,BAZAAR_PROVIDER,BAZAAR_MODEL,BAZAAR_RECEIPT_LOOKUP_MS,bazaarReceiptBudget,exactBazaarNativeBinding,bazaarReadOnlyProof,bazaarReceiptEvidence} from './hosted-bazaarlink-proof.mjs';
 import {BAZAAR_EVIDENCE} from './hosted-bazaarlink-bootstrap.mjs';
-import {REQUESTY_ROUTE,REQUESTY_PROVIDER,REQUESTY_MODEL,REQUESTY_EVIDENCE,requestyConnectionBinding,exactRequestyNativeDiscovery,requestyPublicPriceVerified,requestyReadOnlyRetry,requestyPublicJob,requestyAdmissionWindow,requestyCompletionReceipt} from './hosted-requesty-free.mjs';
+import {REQUESTY_ROUTE,REQUESTY_PROVIDER,REQUESTY_MODEL,REQUESTY_EVIDENCE,requestyConnectionBinding,exactRequestyNativeDiscovery,requestyPublicPriceEvidence,requestyAdmissionRecheckDelay,requestyReadOnlyRetry,requestyPublicJob,requestyAdmissionWindow,requestyCompletionReceipt} from './hosted-requesty-free.mjs';
 import {KILO_ROUTE,KILO_PROVIDER,KILO_MODEL,KILO_ENDPOINT,KILO_EVIDENCE,kiloConnectionBinding,kiloPublicJob,kiloCompletionReceipt,kiloCompletionReceiptProblem} from './hosted-kilo-free.mjs';
 /** ROVOR persistent private Railway worker. One replica. No public server.
  * bun integrations/hud-cloud/railway-worker.mjs
@@ -456,7 +456,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
   const target=config.bootstrap&&path.startsWith(PREFIX)?PRIVATE+path.slice(PREFIX.length):path;
   return send(config.hud+target,{method:'POST',redirect:'error',signal:AbortSignal.timeout(hostedRpcTimeout(target,body)),headers:{Authorization:'Bearer '+config.writer,'Content-Type':'application/json',Accept:'application/json',...(config.bootstrap?{'X-ROVOR-Console-Origin':config.consoleOrigin}:{})},body:JSON.stringify(body)});
  };
- async function rpc(path,body){const r=await hud(path,body);if(!r.ok){const op=path.split('/').at(-1);if(config.bootstrap&&op==='bootstrap'){let code;try{code=(await json(r,4096))?.error;}catch{};if(['bootstrap_price_transport_unavailable','bootstrap_store_unavailable','private_worker_unavailable','exact_public_free_price_unavailable','bootstrap_connection_changed','bootstrap_candidate_invalid'].includes(code))throw Error(code);}else await r.body?.cancel();throw Error('hud_'+(['bootstrap','activate','policy','claim','authorize','retry','result','bridge','python-claim','python-result'].includes(op)?op:'request')+'_'+r.status);}return json(r,path.endsWith('/media-claim')?2100000:path.endsWith('/repo-worktree-claim')?910000:512*1024);}
+ async function rpc(path,body){const r=await hud(path,body);if(!r.ok){const op=path.split('/').at(-1);if(config.bootstrap&&op==='bootstrap'){let code;try{code=(await json(r,4096))?.error;}catch{};if(['bootstrap_price_transport_unavailable','bootstrap_store_unavailable','private_worker_unavailable','exact_public_free_price_unavailable','bootstrap_connection_changed','bootstrap_candidate_invalid'].includes(code))throw Error(code);}else if(op==='requesty-bootstrap'){let code;try{code=(await json(r,4096))?.error;}catch{};if(r.status===503&&code==='requesty_price_transport_unavailable')throw Error(code);}else await r.body?.cancel();throw Error('hud_'+(['bootstrap','activate','policy','claim','authorize','retry','result','bridge','python-claim','python-result'].includes(op)?op:'request')+'_'+r.status);}return json(r,path.endsWith('/media-claim')?2100000:path.endsWith('/repo-worktree-claim')?910000:512*1024);}
  const policyReadCategory=error=>{
   const name=typeof error?.name==='string'?error.name:'',message=typeof error?.message==='string'?error.message:'';
   if(name==='TimeoutError'||name==='AbortError')return 'timeout';
@@ -604,7 +604,8 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
    stage='connection_binding';
    if(!await requestyConnectionBinding(connections,candidate,proxy,true))throw Error('binding');
    stage='public_price';
-   if(!await requestyPublicPriceVerified(send))throw Error('price');
+   const price=await requestyPublicPriceEvidence(send);
+   if(price!=='verified')throw Error(price==='transport_unavailable'?'requesty_price_transport_unavailable':'price');
    if(!connections.find(c=>c.id===candidate.connection_id)?.isActive){
     stage='connection_enable';
     await management(path,'PATCH',{isActive:true});
@@ -645,9 +646,9 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
    if(activated.activated!==true||activated.stop_unchanged!==true)throw Error('activation');
    return {...r,key_id:requestyKey.id,proof:{route:r.route,connection_id:r.connection_id,connection_key_marker_sha256:r.connection_key_marker_sha256,observed_at:r.verified_at,evidence:REQUESTY_EVIDENCE,key_id:requestyKey.id,exact_account_catalog:true,raw_zero_pricing:true},catalog_verified_at:clock()};
   }catch(e){
-    requestySuppressedUntil=clock()+300000;await clearRequesty(candidate);
+    requestySuppressedUntil=clock()+requestyAdmissionRecheckDelay(stage,e);await clearRequesty(candidate);
     // Only closed diagnostic labels are emitted, never upstream response text.
-    const reason=['TimeoutError','AbortError'].includes(e?.name)?'timeout':typeof e?.message==='string'&&/^(?:binding|price|account_catalog|proof|key_creation|key_policy|key_catalog|activation|native_(?:login|keys|providers|read)_[45][0-9]{2}|hud_request_[45][0-9]{2})$/.test(e.message)?e.message:'transport_or_unexpected_response';
+    const reason=['TimeoutError','AbortError'].includes(e?.name)?'timeout':typeof e?.message==='string'&&/^(?:binding|price|requesty_price_transport_unavailable|account_catalog|proof|key_creation|key_policy|key_catalog|activation|native_(?:login|keys|providers|read)_[45][0-9]{2}|hud_request_[45][0-9]{2})$/.test(e.message)?e.message:'transport_or_unexpected_response';
     log({event:'requesty_optional_admission_unconfirmed',reason,stage});return null;
    }
  }

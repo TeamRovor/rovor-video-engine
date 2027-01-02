@@ -8,7 +8,7 @@ import {
  REQUESTY_ROUTE,REQUESTY_PROVIDER,REQUESTY_MODEL,REQUESTY_EVIDENCE,
  exactRequestyPriceCatalog,exactRequestyNativeDiscovery,requestyConnectionBinding,
  requestyProofMatches,requestyStaticPolicyAllowed,requestyCompletionReceipt,
- validRequestyResult,requestyPublicJob,requestyPublicPriceVerified,requestyAdmissionWindow,requestyReadOnlyRetry,requestyAuthorizeSqlFor,requestyAuthorizeArgs
+ validRequestyResult,requestyPublicJob,requestyPublicPriceVerified,requestyPublicPriceEvidence,requestyAdmissionRecheckDelay,requestyAdmissionWindow,requestyReadOnlyRetry,requestyAuthorizeSqlFor,requestyAuthorizeArgs
 } from '../integrations/hud-cloud/hosted-requesty-free.mjs';
 test('exact Requesty controller zero-price proof has its own bounded deadline, not an inference retry',()=>{
  assert.equal(hostedRpcTimeout('/api/hud/private/requesty-bootstrap',{route:REQUESTY_ROUTE}),35000);
@@ -171,4 +171,20 @@ test('Requesty public exact-price proof recovers one read-only transport interru
   let calls=0;assert.equal(await requestyPublicPriceVerified(async()=>{calls++;return response();}),false);assert.equal(calls,1);
  }
  let calls=0;assert.equal(await requestyPublicPriceVerified(async()=>{calls++;throw new DOMException('timeout','TimeoutError');}),false);assert.equal(calls,2);
+});
+
+test('Requesty short recheck is only for independently classified metadata transport interruption',async()=>{
+ for(const error of [new DOMException('timeout','TimeoutError'),new TypeError('fetch failed')]){
+  assert.equal(await requestyPublicPriceEvidence(async()=>{throw error;}),'transport_unavailable');
+  assert.equal(requestyAdmissionRecheckDelay('account_catalog',error),90000);
+  assert.equal(requestyAdmissionRecheckDelay('key_create',error),300000);
+  assert.equal(requestyAdmissionRecheckDelay('activation',error),300000);
+ }
+ assert.equal(requestyAdmissionRecheckDelay('controller_price_proof',Error('requesty_price_transport_unavailable')),90000);
+ assert.equal(requestyAdmissionRecheckDelay('controller_price_proof',Error('hud_request_503')),300000);
+ for(const response of [()=>new Response('',{status:429}),()=>new Response('',{status:401}),()=>new Response('bad JSON'),()=>Response.json(list({...price,output_price:1}))]){
+  assert.equal(await requestyPublicPriceEvidence(async()=>response()),'unconfirmed');
+ }
+ assert.equal(requestyAdmissionRecheckDelay('public_price',Error('price')),300000);
+ assert.equal(await requestyPublicPriceEvidence(async()=>Response.json(list(price))),'verified');
 });
