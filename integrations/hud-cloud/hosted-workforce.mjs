@@ -4,7 +4,7 @@ import {STRUCTURED_CAMPAIGN_REPAIR_ID} from './service-campaign-opportunities.mj
 import {CLOD_PROVIDER,CLOD_ROUTE,clodPublicJob,exactClodPolicy,recordClodReadiness} from './hosted-clod-free.mjs';
 import {publicCampaignReviewId,publicCampaignReviewScopeSql,supervisorAdmissionSql,supervisorDispatchSql,supervisorIndependentSql,supervisorReviewJobSql,supervisorReviewProofSql,supervisorRequiresCorrectionSql} from './supervisor-policy.mjs';
 import {attemptCount} from './attempt-budget.mjs';
-import {objectiveAdmissionSql,objectiveDispatchSql,maintainObjectiveWork,parallelObjectiveSql,parallelPrimary,parallelChatFreeSql,parallelUnknownFreeSql} from './objective-work.mjs';
+import {objectiveAdmissionSql,objectiveDispatchSql,maintainObjectiveWork,parallelObjectiveSql,parallelPrimary,parallelChatFreeSql,parallelUnknownFreeSql,directParallelHint,materializeDirectAuthority,directAuthorAttestation,directAuthorityBatchChecks,directAuthorityFresh} from './objective-work.mjs';
 import {WEBSITE_QUALITY_REVIEW_IDS,websiteQualityReviewIdsSql,websiteQualityIndependentSql} from './website-copy-quality.mjs';
 import {NATIVE_PYTHON_JOB,NATIVE_PYTHON_FORMAT,PYTHON_IMAGE,parseNativePythonPrompt,parseNativePythonReceipt,nativePythonAdmissionSql,pythonExecutionIdleSql,isStaticNativePythonJob,isCampaignNativePythonJob,isPublicCampaignNativeJobId,nativeStaticJobSql,nativeBazaarJobSql,nativePythonRouteAllowed,nativePythonReceiptRouteAllowed} from './native-python-tools.mjs';
 import {NATIVE_TERMINAL_JOB,NATIVE_TERMINAL_FORMAT,parseNativeTerminalPrompt,parseNativeTerminalReceipt,nativeTerminalAdmissionSql} from './native-terminal-tools.mjs';
@@ -16,7 +16,7 @@ import {GEMINI_ROUTE,GEMINI_EVIDENCE,GEMINI_EXTRA_ROUTES,GEMINI_ALL_EXTRA_ROUTES
 import {normalizeHostedRateLimit} from './hosted-rate-limit.mjs';
 // Same private D1 workforce ledger; a separate transport, not a second queue.
 import {control,selectPreflightJob,hasQueuedDiscoveryPlan,retireQueuedDiscoveryPlans,hasExpiredDiscoveryReport,quarantineExpiredDiscoveryReport,HOSTED_BACKGROUND_DAILY,HOSTED_PRIORITY_DAILY,hostedPriorityJobSql,hostedPriorityJob,initialBusinessProjectSql,clientOperationsDispatchSql} from './approved-workforce.mjs';
-import {prepareWalterReview,patchResolvedSql,RETIRED_MOBILE_MATRIX_OBJECTIVE} from './github-patch-gateway.mjs';
+import {prepareWalterReview,patchResolvedSql,RETIRED_MOBILE_MATRIX_OBJECTIVE,verifyParallelStandingSources} from './github-patch-gateway.mjs';
 import {groqConfigured,groqBinding,groqExtraBindings,GROQ_EXTRA_ROUTES,GROQ_PREVIEW_ONLY_ROUTES,bootstrapPolicy,bootstrapMode,BOOTSTRAP_ROUTE,OPENROUTER_GLM_ROUTE,OPENROUTER_TRIAL_ONLY_ROUTES,isOpenRouterExtraRoute,openRouterExtraReadiness,recordOpenRouterExtraReadiness,openRouterReady} from './hosted-bootstrap.mjs';
 import {CF_ROUTE,CF_EVIDENCE,CF_EXTRA_ROUTES,cfAccountRoute} from './hosted-cloudflare-proof.mjs';
 import {cloudflareAuthorizeSql,cloudflareAuthorizeArgs} from './hosted-cloudflare-bootstrap.mjs';
@@ -95,6 +95,10 @@ const value=(status,body)=>({status,body});
 const n=x=>Number.isSafeInteger(x)&&x>=0;
 const hash=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))),v=>v.toString(16).padStart(2,'0')).join('');
 const token=()=>Array.from(crypto.getRandomValues(new Uint8Array(32)),v=>v.toString(16).padStart(2,'0')).join('');
+// The existing lease digest also commits to the negotiated direct-secondary
+// class. Domain separation preserves the entire random token and requires
+// no new table, schema, or caller-controlled authorization bit.
+const directSecondaryLeaseDigest=leaseToken=>hash('parallel_direct_author_v1:'+leaseToken);
 export function routePolicies(env){
  if(env.ROVOR_HOSTED_WORKFORCE!=='1')return [];
  let rows;try{rows=JSON.parse(env.ROVOR_HOSTED_ROUTE_POLICY||'[]');}catch{return [];}
@@ -1189,6 +1193,25 @@ async function parallelDemand(env,now,routes){
   return !!picked.next&&!picked.blocked;
  }catch{return false;}
 }
+async function directParallelDemand(env,now,routes){
+ try{
+  const db=env.DB,hint=await directParallelHint(db,now),eligible=distinctParallelRoutes(routes,hint);
+  if(!eligible.length)return false;
+  const plan=await db.prepare('SELECT active,source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1').first();
+  const picked=await selectPreflightJob(db,plan,now,async()=>({state:'unavailable'}),MAX_DAILY,capabilityTaggedRoutes(eligible),PRIORITY_DAILY,false,false,false,false,env.ROVOR_HUD_RELEASE_SHA||'',true,hint);
+  return picked.next?.id===hint.candidateId&&!picked.blocked;
+ }catch{return false;}
+}
+async function readDirectAuthority(env,phase,primaryJobId,candidateJobId,now,send,clock){
+ try{
+  const proof=await verifyParallelStandingSources(env,{primaryJobId,candidateJobId,phase,now},send,clock);
+  if(!proof||proof.candidate?.job_id!==candidateJobId||(proof.primary?.job_id??null)!==primaryJobId)return null;
+  const secondary=phase==='claim'||phase==='authorize',claim=phase==='claim'||phase==='primary_claim';
+  if(secondary!==!!proof.primary||proof.candidate.job_state!==(claim?'queued':'running')||proof.candidate.authorized_at!==null||
+    secondary&&(proof.primary.job_state!=='running'||!Number.isSafeInteger(proof.primary.authorized_at)||proof.primary.authorized_at<=0))return null;
+  return await materializeDirectAuthority(env.DB,proof,clock());
+ }catch{return null;}
+}
 export async function policyResponse(env,now=Date.now(),capability={}){
  // Keep the exact verified key-policy pool stable. Railway validates all
  // allowed key routes against this inventory and may rotate credentials if
@@ -1232,6 +1255,9 @@ export async function policyResponse(env,now=Date.now(),capability={}){
  // can use it. No extra preflight when there is no active authorized lane.
  const parallel=capability?.employee_parallel_limit===2&&active&&enabled&&open&&textWork==='idle'&&chatWaiting===false&&!art&&
    await parallelDemand(env,now,routes.filter(r=>!paused.has(r.provider)&&!blocked.some(b=>b.connection_id===r.connection_id)));
+ const directCap=capability?.employee_parallel_limit===2&&capability?.parallel_direct_author_v1===true&&active&&enabled&&open;
+ const directDemand=directCap&&textWork==='idle'&&chatWaiting===false&&!art&&!parallel&&
+   await directParallelDemand(env,now,routes.filter(r=>!paused.has(r.provider)&&!blocked.some(b=>b.connection_id===r.connection_id)));
  // Existing VPS binds at most once per 60 seconds. Request the next
  // read-only Gemini refresh before its 90-second proof expires, rather
  // than waiting for a user-visible gap. Authorization freshness is unchanged.
@@ -1242,6 +1268,7 @@ export async function policyResponse(env,now=Date.now(),capability={}){
   ...(active&&open&&groqConfigured(env)&&!routes.some(r=>r.provider==='groq')?{bind_groq:true}:{}),blocked_connections:blocked.map(r=>r.connection_id),
   ...(active&&open&&!paused.has('gemini')&&geminiConfigured(env)&&geminiRefreshDue&&(work==='pending'||chat)?{bind_gemini:true}:{}),
   ...(parallel?{employee_parallel_limit:2,parallel_work_demand:true}:{}),
+  ...(directCap?{employee_parallel_limit:2,parallel_direct_author_v1:true,...(directDemand?{parallel_direct_author_demand:true}:{})}:{}),
   ...(active&&enabled&&open?{work_demand:work,chat_demand:chat,chat_waiting:chatWaiting,chat_waiting_model:chatWaitingModel,chat_visible:chatVisible,...(art?{artwork_proof_demand:true}:{})}:{chat_demand:false,chat_waiting:false,chat_visible:false})});
 }
 // Owner workspace read-only aggregate. Never return a connection ID, key
@@ -1335,6 +1362,8 @@ async function gate(db){return (await db.prepare('SELECT enabled FROM hud_cloud_
 export async function claimHosted(env,body,now=Date.now(),send=fetch){
  const db=env.DB;let phase='control';
  const secondary=body?.parallel_slot===true&&body?.employee_parallel_limit===2;
+ const directSupport=body?.employee_parallel_limit===2&&body?.parallel_direct_author_v1===true;
+ const directSecondary=secondary&&directSupport;
  if(body?.parallel_slot===true&&!secondary)return value(200,{job:null,state:'idle_or_safety_limited'});
  try{
   if((env.ROVOR_HOSTED_WORKFORCE!=='1'&&!await bootstrapMode(db))||!await gate(db))return value(200,{job:null,state:'stopped_or_disabled'});
@@ -1372,7 +1401,8 @@ export async function claimHosted(env,body,now=Date.now(),send=fetch){
   }
   phase='route_proof';
   let eligible=await availableRoutes(db,env,body?.proofs,now);await recordClodReadiness(db,eligible,now);await recordOrcaReadiness(db,eligible,now,body?.proofs);
-  let primary=secondary&&await bootstrapMode(db)?await parallelPrimary(db,now):null;
+  const directHint=directSecondary&&await bootstrapMode(db)?await directParallelHint(db,now):null;
+  let primary=directSecondary?directHint:secondary&&await bootstrapMode(db)?await parallelPrimary(db,now):null;
   if(secondary)eligible=distinctParallelRoutes(eligible,primary);
   if(!eligible.length)return value(200,{job:null,state:'no_verified_free_route'});
   phase='review_cleanup';
@@ -1386,7 +1416,7 @@ export async function claimHosted(env,body,now=Date.now(),send=fetch){
    await retryScopedRejection(db,now,plan.approved_at,eligible,env.ROVOR_HUD_RELEASE_SHA||null);
   await retireQueuedCatalogWork(env,now);
   phase='select';
-  if(secondary&&!await db.prepare("SELECT 1 FROM hud_cloud_workforce_jobs WHERE state='queued' LIMIT 1").first()&&producerDue(db,primary,now)){
+  if(secondary&&!directSecondary&&!await db.prepare("SELECT 1 FROM hud_cloud_workforce_jobs WHERE state='queued' LIMIT 1").first()&&producerDue(db,primary,now)){
    // Bound the existing GitHub metadata read below the worker claim deadline.
    // An unconfirmed read leaves no new inference lease or replay.
    const before=Date.now(),start=now,clock=()=>start+Math.max(0,Date.now()-before);
@@ -1401,7 +1431,7 @@ export async function claimHosted(env,body,now=Date.now(),send=fetch){
    eligible=distinctParallelRoutes(await availableRoutes(db,env,body?.proofs,now),primary);
    if(!eligible.length)return value(200,{job:null,state:'no_verified_free_route'});
   }
-  const picked=await selectPreflightJob(db,plan,now,taskId=>verifyDiscoveryJobFreshness(env,taskId,now,send),MAX_DAILY,capabilityTaggedRoutes(eligible),PRIORITY_DAILY,body?.native_tool_contract==='rovor.native_tool_call.v1',body?.native_direct_contract==='rovor.native_direct_source.v2',body?.native_terminal_contract===NATIVE_TERMINAL_FORMAT,body?.native_python_contract===NATIVE_PYTHON_FORMAT&&body?.native_python_image===PYTHON_IMAGE,env.ROVOR_HUD_RELEASE_SHA||'',secondary);
+  const picked=await selectPreflightJob(db,plan,now,taskId=>verifyDiscoveryJobFreshness(env,taskId,now,send),MAX_DAILY,capabilityTaggedRoutes(eligible),PRIORITY_DAILY,body?.native_tool_contract==='rovor.native_tool_call.v1',body?.native_direct_contract==='rovor.native_direct_source.v2',body?.native_terminal_contract===NATIVE_TERMINAL_FORMAT,body?.native_python_contract===NATIVE_PYTHON_FORMAT&&body?.native_python_image===PYTHON_IMAGE,env.ROVOR_HUD_RELEASE_SHA||'',secondary,directHint);
   if(picked.blocked)return value(200,{job:null,state:picked.blocked.state});
   phase='job_route';
   const id=picked.next.id,jobDaily=await hostedPriorityJob(db,id)?PRIORITY_DAILY:MAX_DAILY;
@@ -1413,7 +1443,17 @@ export async function claimHosted(env,body,now=Date.now(),send=fetch){
   const capJob=await loadRouteJob(db,id);
   if(!p||!await exactJobRouteCapability(db,capJob,p,now))return value(200,{job:null,state:'no_verified_free_route_for_job'});
   phase='prepare_claim';
-  const leaseToken=token(),digest=await hash(leaseToken),expires=now+LEASE;
+  let directAuthority=null;
+  if(directSupport&&(directSecondary||/^gc-patch-src-[a-f0-9]{40}$/.test(id))){
+   const start=now,wall=Date.now(),clock=()=>start+Math.max(0,Date.now()-wall);
+   directAuthority=await readDirectAuthority(env,directSecondary?'claim':'primary_claim',directSecondary?directHint.primaryId:null,id,now,send,clock);
+   now=clock();
+   if(directAuthority&&!directAuthorityFresh(directAuthority,now))directAuthority=null;
+   if(directSecondary&&(!directAuthority||directAuthority.primary.provider===p.provider||directAuthority.primary.connection_id===p.connection_id))return value(200,{job:null,state:'idle_or_safety_limited'});
+   const stillVerified=(await availableRoutes(db,env,body?.proofs,now,id)).find(r=>r.route===p.route&&r.provider===p.provider&&r.connection_id===p.connection_id&&r.actual_model===p.actual_model);
+   if(!stillVerified||!await exactJobRouteCapability(db,capJob,stillVerified,now))return value(200,{job:null,state:'no_verified_free_route_for_job'});
+  }
+  const leaseToken=token(),digest=await (directSecondary?directSecondaryLeaseDigest(leaseToken):hash(leaseToken)),expires=now+LEASE;
   // D1 rejects the full SQL expression (including a CTE rewrite) in
   // production. Execute each exact admission guard independently inside
   // the existing D1 transactional batch. Only all gate receipts in THAT
@@ -1440,7 +1480,8 @@ export async function claimHosted(env,body,now=Date.now(),send=fetch){
   if(p.provider===REQUESTY_PROVIDER)checks.push(db.prepare(`INSERT INTO hud_hosted_workforce_batch_checks(batch_id,gate_no)
    SELECT ?,? FROM hud_cloud_workforce_jobs candidate_job WHERE candidate_job.id=? ${requestyAuthorizeSqlFor('candidate_job.id')}`)
    .bind(digest,checks.length,id,...requestyAuthorizeArgs(p,now)));
-  if(secondary)checks.push(db.prepare(`INSERT INTO hud_hosted_workforce_batch_checks(batch_id,gate_no)
+  if(directSecondary)checks.push(...directAuthorityBatchChecks(db,digest,checks.length,directAuthority,now,{secondary:true,phase:'claim'}));
+  if(secondary&&!directSecondary)checks.push(db.prepare(`INSERT INTO hud_hosted_workforce_batch_checks(batch_id,gate_no)
    SELECT ?,? FROM hud_cloud_workforce_jobs candidate_job WHERE candidate_job.id=? AND ${parallelObjectiveSql('candidate_job')}
    AND ${parallelUnknownFreeSql} AND ${parallelChatFreeSql}
    AND (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='running')=1
@@ -1474,11 +1515,13 @@ export async function claimHosted(env,body,now=Date.now(),send=fetch){
    WHERE id=? AND state='running' AND started_at=? AND changes()=1 AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_claims WHERE job_id=?)`)
    .bind(digest,expires,p.route,p.provider,p.actual_model,p.connection_id,id,now,id);
   phase='claim_write';
-  const results=await db.batch([...checks,a,b,db.prepare('DELETE FROM hud_hosted_workforce_batch_checks WHERE batch_id=?').bind(digest)]);
+  const optionalDirect=directAuthority&&!directSecondary?directAuthorityBatchChecks(db,digest,checks.length,directAuthority,now,{expected:{job_state:'running',job_started_at:now,lease_digest:digest,lease_expires_at:expires,authorized_at:null,route:p.route,provider:p.provider,connection_id:p.connection_id,actual_model:p.actual_model}}):[];
+  const results=await db.batch([...checks,a,b,...optionalDirect,db.prepare('DELETE FROM hud_hosted_workforce_batch_checks WHERE batch_id=?').bind(digest)]);
+  const directAttested=directSecondary||optionalDirect.length>0&&optionalDirect.every((_,i)=>results[checks.length+2+i]?.meta?.changes===1);
   if(results[checks.length].meta?.changes!==1||results[checks.length+1].meta?.changes!==1)return value(200,{job:null,state:'idle_or_safety_limited'});
   const claimed=await db.prepare('SELECT prompt,employee,kind FROM hud_cloud_workforce_jobs WHERE id=? AND state=\'running\'').bind(id).first();
   if(!claimed)return value(503,{error:'claim_unconfirmed'});
-  return value(200,{job:{id,employee:claimed.employee,...(secondary?{parallel_slot:true,kind:claimed.kind}:{}),prompt:claimed.prompt,lease_token:leaseToken,route:p,expires_at:expires},state:'claimed'});
+  return value(200,{job:{id,employee:claimed.employee,...(secondary?{parallel_slot:true}:{}),...(secondary||directAttested?{kind:claimed.kind}:{}),...(directAttested?{parallel_direct_author_v1:directAuthorAttestation(directAuthority.candidate)}:{}),prompt:claimed.prompt,lease_token:leaseToken,route:p,expires_at:expires},state:'claimed'});
  }catch(e){
   // Before the atomic claim write no new lease exists. Do not hold the
   // unrelated foreground chat for 120 seconds on a definitive preclaim error.
@@ -1491,10 +1534,17 @@ export async function claimHosted(env,body,now=Date.now(),send=fetch){
 }
 async function findLease(db,body,now){
  if(!ID.test(body?.job_id||'')||!TOKEN.test(body?.lease_token||''))return null;
- return db.prepare(`SELECT c.*,j.state FROM hud_hosted_workforce_claims c JOIN hud_cloud_workforce_jobs j ON j.id=c.job_id
-   WHERE c.job_id=? AND c.lease_digest=? AND c.expires_at>? AND j.state='running'`).bind(body.job_id,await hash(body.lease_token),now).first();
+ const [ordinary,direct]=await Promise.all([hash(body.lease_token),directSecondaryLeaseDigest(body.lease_token)]);
+ const c=await db.prepare(`SELECT c.*,j.state FROM hud_hosted_workforce_claims c JOIN hud_cloud_workforce_jobs j ON j.id=c.job_id
+   WHERE c.job_id=? AND c.lease_digest IN (?,?) AND c.expires_at>? AND j.state='running'`).bind(body.job_id,ordinary,direct,now).first();
+ return c?{...c,parallel_direct_lease:c.lease_digest===direct}:null;
 }
-export async function authorizeHosted(env,body,now=Date.now()){
+async function denyDirectUnstarted(db,c,now){
+ await db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='failed',finished_at=?,error_code='stopped_or_admission_revoked'
+    WHERE id=? AND state='running' AND EXISTS(SELECT 1 FROM hud_hosted_workforce_claims WHERE job_id=? AND lease_digest=? AND authorized_at IS NULL)`).bind(now,c.job_id,c.job_id,c.lease_digest).run();
+ return value(200,{authorized:false,state:'parallel_direct_author_unverified'});
+}
+export async function authorizeHosted(env,body,now=Date.now(),send=fetch){
  try{
   const db=env.DB,c=await findLease(db,body,now);
   if(!c||c.authorized_at!==null)return value(409,{authorized:false,error:'lease_expired_or_authorized'});
@@ -1513,6 +1563,22 @@ export async function authorizeHosted(env,body,now=Date.now()){
   // Every gate is evaluated for this exact still-unstarted lease, not a
   // mutable route lookup from an earlier query. Final CAS retains its lease
   // digest, expiry, provider, STOP and exact per-provider proof conditions.
+  const directSupport=body?.parallel_direct_author_v1===true;
+  const directSecondary=directSupport&&body?.parallel_slot===true;
+  if(c.parallel_direct_lease!==directSecondary)return denyDirectUnstarted(db,c,now);
+  let directAuthority=null;
+  if(directSupport&&/^gc-patch-src-[a-f0-9]{40}$/.test(c.job_id)){
+   const hint=directSecondary?await directParallelHint(db,now,'authorize',c.job_id):null;
+   if(!directSecondary||hint){
+    const start=now,wall=Date.now(),clock=()=>start+Math.max(0,Date.now()-wall);
+    directAuthority=await readDirectAuthority(env,directSecondary?'authorize':'primary_authorize',directSecondary?hint.primaryId:null,c.job_id,now,send,clock);
+    now=clock();
+    if(directAuthority&&(!directAuthorityFresh(directAuthority,now)||directAuthority.candidate.lease_digest!==c.lease_digest||directAuthority.candidate.route!==p.route||directAuthority.candidate.connection_id!==p.connection_id))directAuthority=null;
+   }
+   const stillVerified=(await availableRoutes(db,env,[body.proof],now,c.job_id)).find(r=>r.route===p.route&&r.provider===p.provider&&r.connection_id===p.connection_id&&r.actual_model===p.actual_model);
+   if(!stillVerified||!await exactJobRouteCapability(db,capJob,stillVerified,now,c))return denyDirectUnstarted(db,c,now);
+  }
+  if(directSecondary&&(!directAuthority||directAuthority.primary.provider===p.provider||directAuthority.primary.connection_id===p.connection_id))return denyDirectUnstarted(db,c,now);
   const batchId=await hash(token());
   const predicates=[
    ...((p.provider===CLOD_PROVIDER||isOpenRouterExtraRoute(p.route))&&publicCampaignReviewId(c.job_id)?[publicCampaignReviewScopeSql('candidate_claim.job_id')]:[]),
@@ -1541,7 +1607,8 @@ export async function authorizeHosted(env,body,now=Date.now()){
    SELECT ?,? FROM hud_hosted_workforce_claims candidate_claim WHERE candidate_claim.job_id=? AND candidate_claim.lease_digest=?
    AND candidate_claim.authorized_at IS NULL AND candidate_claim.expires_at>? ${requestyAuthorizeSql}`)
    .bind(batchId,checks.length,c.job_id,c.lease_digest,now,...requestyAuthorizeArgs(p,now)));
-  checks.push(db.prepare(`INSERT INTO hud_hosted_workforce_batch_checks(batch_id,gate_no)
+  if(directSecondary)checks.push(...directAuthorityBatchChecks(db,batchId,checks.length,directAuthority,now,{secondary:true,phase:'authorize'}));
+  else checks.push(db.prepare(`INSERT INTO hud_hosted_workforce_batch_checks(batch_id,gate_no)
    SELECT ?,? FROM hud_hosted_workforce_claims candidate_claim JOIN hud_cloud_workforce_jobs candidate_job ON candidate_job.id=candidate_claim.job_id
    WHERE candidate_claim.job_id=? AND candidate_claim.lease_digest=? AND candidate_claim.authorized_at IS NULL AND candidate_claim.expires_at>?
    AND ${parallelUnknownFreeSql}
@@ -1571,8 +1638,10 @@ export async function authorizeHosted(env,body,now=Date.now()){
     ${bazaarAuthorizeSql}
     ${kiloAuthorizeSql}`)
     .bind(now,now+LEASE,c.job_id,c.provider,c.lease_digest,now,batchId,checks.length,c.job_id,c.connection_id,now,now,now,now,now,...geminiAuthorizeArgs(p,now),...cloudflareAuthorizeArgs(p,now),...bazaarAuthorizeArgs(p,now),...kiloAuthorizeArgs(p,now));
-  const result=await db.batch([...checks,authorize,db.prepare('DELETE FROM hud_hosted_workforce_batch_checks WHERE batch_id=?').bind(batchId)]);
-  if(result[checks.length].meta?.changes===1)return value(200,{authorized:true});
+  const optionalDirect=directAuthority&&!directSecondary?directAuthorityBatchChecks(db,batchId,checks.length,directAuthority,now,{expected:{authorized_at:now,lease_expires_at:now+LEASE}}):[];
+  const result=await db.batch([...checks,authorize,...optionalDirect,db.prepare('DELETE FROM hud_hosted_workforce_batch_checks WHERE batch_id=?').bind(batchId)]);
+  const directAttested=directSecondary||optionalDirect.length>0&&optionalDirect.every((_,i)=>result[checks.length+1+i]?.meta?.changes===1);
+  if(result[checks.length].meta?.changes===1)return value(200,{authorized:true,...(directAttested?{parallel_direct_author_v1:true,parallel_direct_author_proof:directAuthorAttestation(directAuthority.candidate)}:{})});
   // An expired standing window must fail an unstarted claim without making
   // it look like an uncertain provider call. Never touch a newer lease.
   await db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='failed',finished_at=?,error_code='standing_approval_expired'
@@ -1602,9 +1671,9 @@ export async function retryHosted(env,body,now=Date.now()){
   const eligible=(await availableRoutes(db,env,body.proofs,now,c.job_id)).filter(p=>p.provider!==c.provider&&p.connection_id!==c.connection_id&&!occupied.some(o=>o.provider===p.provider||o.connection_id===p.connection_id));
   const plan=await db.prepare('SELECT active,expires_at FROM hud_cloud_workforce_series WHERE id=1').first();
   const jobDaily=await hostedPriorityJob(db,c.job_id)?PRIORITY_DAILY:MAX_DAILY,budget=await hostedAttemptBudget(db,now,jobDaily===PRIORITY_DAILY);
-  const next=(env.ROVOR_HOSTED_WORKFORCE==='1'||await bootstrapMode(db))&&await gate(db)&&!(plan?.active===1&&plan.expires_at<=now)&&budget?.n<jobDaily?await chooseVerifiedJobRoute(db,c.job_id,eligible,now):null;
+  const next=!c.parallel_direct_lease&&(env.ROVOR_HOSTED_WORKFORCE==='1'||await bootstrapMode(db))&&await gate(db)&&!(plan?.active===1&&plan.expires_at<=now)&&budget?.n<jobDaily?await chooseVerifiedJobRoute(db,c.job_id,eligible,now):null;
   const nextToken=next?token():null,nextDigest=nextToken?await hash(nextToken):null,expires=now+LEASE;
-  const oldDigest=await hash(body.lease_token);
+  const oldDigest=c.lease_digest;
   const evidence=normalizeHostedRateLimit(body.rate_limit,c.provider,now);
   // Actual refusal, not a guessed provider quota. Honor explicit reset;
   // repeated headerless refusals back off this exact connection instead

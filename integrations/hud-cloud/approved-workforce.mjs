@@ -1049,12 +1049,15 @@ export async function review(db,body,now=Date.now()){
 
 // Independently testable bounded D1 discovery selection. Freshness checks are
 // supplied by the server, never by a model or browser. No inference runs here.
-export async function selectPreflightJob(db,plan,now,checkFreshness,daily=MAX_DAILY,hostedRoutes=null,priorityDaily=daily,nativeToolWorker=false,nativeDirectWorker=false,nativeTerminalWorker=false,nativePythonWorker=false,objectiveRelease=null,parallelSlot=false){
+export async function selectPreflightJob(db,plan,now,checkFreshness,daily=MAX_DAILY,hostedRoutes=null,priorityDaily=daily,nativeToolWorker=false,nativeDirectWorker=false,nativeTerminalWorker=false,nativePythonWorker=false,objectiveRelease=null,parallelSlot=false,directPair=null){
  const deadline=Number.isSafeInteger(now)&&now>0;
  if(!deadline||!Number.isSafeInteger(priorityDaily)||priorityDaily<daily||typeof checkFreshness!=='function'||(hostedRoutes!==null&&(!Array.isArray(hostedRoutes)||hostedRoutes.length<1||hostedRoutes.length>100)))throw Error('invalid_preflight_context');
  // Only the hosted caller supplies already verified server-side route identities.
  // Keep direct Gemini selection unchanged and preserve review priority among
  // runnable jobs. A blocked job stays queued rather than consuming an attempt.
+ const directId=v=>typeof v==='string'&&/^gc-patch-src-[a-f0-9]{40}$/.test(v);
+ if(directPair!==null&&(!parallelSlot||hostedRoutes===null||!directId(directPair.primaryId)||!directId(directPair.candidateId)||directPair.primaryId===directPair.candidateId))throw Error('invalid_direct_parallel_context');
+ const directParallel=directPair!==null;
  const capabilityAware=hostedRoutes!==null&&hostedRoutes.every(r=>Array.isArray(r.capability_kinds));
  const routeJSON=hostedRoutes===null?null:JSON.stringify(hostedRoutes.map(({route,provider,connection_id,capability_kinds})=>({route,provider,connection_id,capability_kinds})));
  const taskKindSql=`CASE WHEN j.employee='Walter' AND j.id LIKE 'wr-%' THEN 'review' WHEN j.kind='code_review' OR j.employee='Mike' THEN 'code' WHEN j.employee IN ('Jane','Jesse','Gale','Saul') THEN 'creative' WHEN j.kind='research' THEN 'research' ELSE 'plan' END`;
@@ -1079,7 +1082,12 @@ export async function selectPreflightJob(db,plan,now,checkFreshness,daily=MAX_DA
     AND ${supervisorAdmissionSql('j.id',now)}
     AND ${supervisorDispatchSql('j.id',now)}
     AND ${clientOperationsDispatchSql('j.id',now)}
-     ${parallelSlot&&routeJSON!==null?`AND ${parallelObjectiveSql('j')}
+     ${directParallel?`AND j.id=?
+     AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state='uncertain')
+     AND (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='running')=1
+     AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs primary_job JOIN hud_hosted_workforce_claims primary_claim ON primary_claim.job_id=primary_job.id
+       WHERE primary_job.id=? AND primary_job.state='running' AND primary_job.employee<>j.employee AND primary_claim.authorized_at>0 AND primary_claim.expires_at>${now})
+     AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_jobs WHERE state IN ('queued','running'))`:parallelSlot&&routeJSON!==null?`AND ${parallelObjectiveSql('j')}
      AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state='uncertain')
      AND (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='running')=1
      AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs primary_job JOIN hud_hosted_workforce_claims primary_claim ON primary_claim.job_id=primary_job.id
@@ -1115,7 +1123,7 @@ export async function selectPreflightJob(db,plan,now,checkFreshness,daily=MAX_DA
    WHEN j.id IN ${clientOperationsIdsSql} THEN 2
    WHEN j.id LIKE 'gc-patch-src-%' OR j.id='gc-agent-code-tool-v1' THEN 3
    WHEN j.id LIKE 'gc-rec-%' THEN 5 ELSE 4 END,j.created_at,j.id LIMIT 1`;
- const args=[now-DAY,now-DAY,...(routeJSON===null?[daily]:[priorityDaily,daily])];
+ const args=[...(directParallel?[directPair.candidateId,directPair.primaryId]:[]),now-DAY,now-DAY,...(routeJSON===null?[daily]:[priorityDaily,daily])];
  const next=await db.prepare(baseQuery+(routeJSON===null?'':routeFilter)+ordered)
   .bind(...args,...(routeJSON===null?[]:[routeJSON,now])).first();
  if(next)return {next,staleDiscarded:0,blocked:null};

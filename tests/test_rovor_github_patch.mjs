@@ -5700,7 +5700,7 @@ async function parallelStandingSourceFixture(){
   const isPrimary=id===ids[0];db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(id,digest(id),NOW+120000,isPrimary?'groq/openai/gpt-oss-20b':'gemini/gemini-3.5-flash-lite',isPrimary?'groq':'gemini','fixture-model',isPrimary?'primary-connection':'candidate-connection',authorized);
  };
  const proof=async(phase='claim',at=NOW+5,clock=()=>at)=>{refReads=0;return api.verifyParallelStandingSources(s.env,{primaryJobId:phase.startsWith('primary_')?null:ids[0],candidateJobId:phase.startsWith('primary_')?ids[0]:ids[1],phase,now:at},send,clock);};
- return {api,s,db,ids,sources,calls,lease,proof,setCatchup,clearClaims,rule,setClaims:v=>claims=v,setHead:v=>head=v,setMutation:v=>{mutation=v;},setSourceTamper:v=>sourceTamper=v,resetRefReads:()=>{refReads=0;}};
+ return {api,s,db,ids,sources,calls,lease,proof,send,setCatchup,clearClaims,rule,setClaims:v=>claims=v,setHead:v=>head=v,setMutation:v=>{mutation=v;},setSourceTamper:v=>sourceTamper=v,resetRefReads:()=>{refReads=0;}};
 }
 
 test('exact registered source authority proves primary and distinct source pair phases without exposing source or worker authority',async()=>{
@@ -5752,4 +5752,189 @@ test('parallel source authority fails closed for current-head, claims, stale pin
   save('UPDATE hud_hosted_workforce_claims SET authorized_at=? WHERE job_id=?',NOW+7,c);assert.equal(await f.proof('authorize',NOW+8),null,'cannot authorize a second time');
   assert.equal(f.db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage').get().n,0);assert(!f.calls.some(x=>x.method!=='GET'&&!x.url.endsWith('/access_tokens')));
  }finally{f.db.close();}
+});
+
+test('combined exact gateway and hosted direct-source primary/secondary claim and authorization with real D1 gates',async()=>{
+ const f=await parallelStandingSourceFixture();try{
+  const {claimHosted,authorizeHosted,policyResponse}=await import('../integrations/hud-cloud/hosted-workforce.mjs');
+  const {CF_ROUTE,CF_MODEL}=await import('../integrations/hud-cloud/hosted-cloudflare-proof.mjs');
+  const env=f.s.env,db=f.db,at=NOW+5;
+  const groq=JSON.parse(env.ROVOR_HOSTED_ROUTE_POLICY)[0];
+  const cf={...groq,route:CF_ROUTE,provider:'cloudflare-ai',actual_model:CF_MODEL,connection_id:'standing-cf-fixture',connection_key_marker_sha256:digest('standing-cf-fixture'),account_sha256:'a'.repeat(64),verified_at:NOW};
+  env.ROVOR_HOSTED_ROUTE_POLICY=JSON.stringify([groq,cf]);
+  db.prepare('INSERT INTO hud_hosted_cf_bootstrap_route VALUES(1,?,?,?,?,?,?)').run(cf.connection_id,cf.connection_key_marker_sha256,cf.account_sha256,NOW,NOW,'fixture-cf-key');
+  db.prepare('INSERT INTO hud_hosted_worker_contact VALUES(1,?)').run(NOW);
+  db.prepare('UPDATE hud_hosted_chat_presence SET models=? WHERE id=1').run(JSON.stringify([groq.route,cf.route]));
+  const proof=(r,now)=>({route:r.route,connection_id:r.connection_id,connection_key_marker_sha256:r.connection_key_marker_sha256,observed_at:r===cf?NOW:now,...(r===cf?{account_sha256:cf.account_sha256,evidence:'cloudflare_default_free_no_subscriptions_v1'}:{})});
+  const cap={employee_parallel_limit:2,parallel_direct_author_v1:true};
+  const ares=await claimHosted(env,{...cap,proofs:[proof(groq,at)]},at,f.send);
+  assert.equal(ares.body.job?.id,f.ids[0],JSON.stringify(ares));
+  const a=ares.body.job;assert.equal(a.parallel_direct_author_v1?.stage,'source_author',JSON.stringify(ares));
+  const auth=await authorizeHosted(env,{job_id:a.id,lease_token:a.lease_token,proof:proof(groq,at+1000),parallel_direct_author_v1:true},at+1000,f.send);
+  assert.equal(auth.body.authorized,true,JSON.stringify(auth));assert.equal(auth.body.parallel_direct_author_v1,true,JSON.stringify(auth));
+  assert.deepEqual(auth.body.parallel_direct_author_proof,a.parallel_direct_author_v1);
+  const hint=await policyResponse(env,at+2000,cap);assert.equal(hint.body.parallel_direct_author_demand,true,JSON.stringify(hint));
+  assert.equal((await claimHosted(env,{...cap,parallel_slot:true,proofs:[proof(groq,at+3000)]},at+3000,f.send)).body.job,null);
+  const bres=await claimHosted(env,{...cap,parallel_slot:true,proofs:[proof(cf,at+4000)]},at+4000,f.send);
+  const b=bres.body.job;assert.equal(b?.id,f.ids[1],JSON.stringify(bres));assert.equal(b.parallel_slot,true);assert.equal(b.parallel_direct_author_v1?.stage,'source_author');
+  const bauth=await authorizeHosted(env,{job_id:b.id,lease_token:b.lease_token,proof:proof(cf,at+5000),parallel_direct_author_v1:true,parallel_slot:true},at+5000,f.send);
+  assert.equal(bauth.body.authorized,true,JSON.stringify(bauth));assert.deepEqual(bauth.body.parallel_direct_author_proof,b.parallel_direct_author_v1);
+  const rows=db.prepare("SELECT j.id,c.provider,c.connection_id,c.authorized_at FROM hud_cloud_workforce_jobs j JOIN hud_hosted_workforce_claims c ON c.job_id=j.id WHERE j.state='running'").all();
+  assert.equal(rows.length,2);assert.equal(new Set(rows.map(r=>r.provider)).size,2);assert.equal(new Set(rows.map(r=>r.connection_id)).size,2);assert(rows.every(r=>r.authorized_at>0));
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_batch_checks').get().n,0);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage').get().n,0);
+  assert(!f.calls.some(x=>x.method!=='GET'&&!x.url.endsWith('/access_tokens')));
+ }finally{f.db.close();}
+});
+
+async function combinedDirectFixture(){
+ const f=await parallelStandingSourceFixture();
+ const hosted=await import('../integrations/hud-cloud/hosted-workforce.mjs');
+ const {CF_ROUTE,CF_MODEL}=await import('../integrations/hud-cloud/hosted-cloudflare-proof.mjs');
+ const env=f.s.env,db=f.db,at=NOW+5,groq=JSON.parse(env.ROVOR_HOSTED_ROUTE_POLICY)[0];
+ const cf={...groq,route:CF_ROUTE,provider:'cloudflare-ai',actual_model:CF_MODEL,connection_id:'standing-cf-fixture',connection_key_marker_sha256:digest('standing-cf-fixture'),account_sha256:'a'.repeat(64),verified_at:NOW};
+ env.ROVOR_HOSTED_ROUTE_POLICY=JSON.stringify([groq,cf]);
+ db.prepare('INSERT INTO hud_hosted_cf_bootstrap_route VALUES(1,?,?,?,?,?,?)').run(cf.connection_id,cf.connection_key_marker_sha256,cf.account_sha256,NOW,NOW,'fixture-cf-key');
+ db.prepare('INSERT INTO hud_hosted_worker_contact VALUES(1,?)').run(NOW);
+ db.prepare('UPDATE hud_hosted_chat_presence SET models=? WHERE id=1').run(JSON.stringify([groq.route,cf.route]));
+ const proof=(r,now)=>({route:r.route,connection_id:r.connection_id,connection_key_marker_sha256:r.connection_key_marker_sha256,observed_at:r===cf?NOW:now,...(r===cf?{account_sha256:cf.account_sha256,evidence:'cloudflare_default_free_no_subscriptions_v1'}:{})});
+ const cap={employee_parallel_limit:2,parallel_direct_author_v1:true};
+ return {...f,hosted,env,at,groq,cf,proof,cap,primary:async()=>{const a=(await hosted.claimHosted(env,{...cap,proofs:[proof(groq,at)]},at,f.send)).body.job;assert(a?.parallel_direct_author_v1);const auth=await hosted.authorizeHosted(env,{job_id:a.id,lease_token:a.lease_token,proof:proof(groq,at+1000),parallel_direct_author_v1:true},at+1000,f.send);assert.equal(auth.body.parallel_direct_author_v1,true);return a;}};
+}
+test('combined direct secondary races in D1 fail closed and optional primary attestation never blocks serial claim',async()=>{
+ for(const kind of ['candidate_prompt','primary_prompt','catchup','STOP','legacy','optional_primary']){
+  const f=await combinedDirectFixture();try{
+   const {env,db,at,hosted,cap,proof,groq,cf}=f,secondary=kind!=='optional_primary';
+   if(secondary)await f.primary();
+   if(kind==='legacy'){
+    assert.equal((await hosted.claimHosted(env,{employee_parallel_limit:2,parallel_slot:true,proofs:[proof(cf,at+2000)]},at+2000,f.send)).body.job,null);continue;
+   }
+   let armed=false;f.resetRefReads();f.setMutation(()=>{armed=true;});
+   const originalBatch=env.DB.batch;
+   env.DB.batch=async(stmts)=>{
+    if(armed){armed=false;
+     if(kind==='candidate_prompt')db.prepare("UPDATE hud_cloud_workforce_jobs SET prompt=prompt||'changed' WHERE id=?").run(f.ids[1]);
+     if(kind==='primary_prompt')db.prepare("UPDATE hud_cloud_workforce_jobs SET prompt=prompt||'changed' WHERE id=?").run(f.ids[0]);
+     if(kind==='catchup'||kind==='optional_primary')db.exec('UPDATE hud_native_repo_catchup SET checked_at=checked_at+1');
+     if(kind==='STOP')db.exec('UPDATE hud_cloud_workforce_control SET enabled=0');
+    }
+    return originalBatch(stmts);
+   };
+   const r=await hosted.claimHosted(env,{...cap,...(secondary?{parallel_slot:true}:{}),proofs:[proof(secondary?cf:groq,at+2000)]},at+2000,f.send);
+   if(secondary){assert.equal(r.body.job,null,kind+' '+JSON.stringify(r));assert.equal(db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(f.ids[1]).state,'queued');assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_claims WHERE job_id=?').get(f.ids[1]).n,0);}
+   else{assert.equal(r.body.job?.id,f.ids[0],JSON.stringify(r));assert.equal(r.body.job.parallel_direct_author_v1,undefined);}
+   assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_batch_checks').get().n,0);
+  }finally{f.db.close();}
+ }
+});
+test('combined explicit secondary cannot authorize after primary changes or falls out of active pair',async()=>{
+ for(const mode of ['primary_settled','source_pin','legacy','stop']){
+  const f=await combinedDirectFixture();try{
+   const {env,db,at,hosted,cap,proof,cf}=f;await f.primary();
+   const b=(await hosted.claimHosted(env,{...cap,parallel_slot:true,proofs:[proof(cf,at+2000)]},at+2000,f.send)).body.job;assert(b?.parallel_direct_author_v1);
+   if(mode==='primary_settled')db.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed' WHERE id=?").run(f.ids[0]);
+   if(mode==='source_pin')db.prepare("UPDATE hud_github_patch_task_sources SET snippet=snippet||'changed' WHERE job_id=?").run(f.ids[1]);
+   if(mode==='stop')db.exec('UPDATE hud_cloud_workforce_control SET enabled=0');
+   const r=await hosted.authorizeHosted(env,{job_id:b.id,lease_token:b.lease_token,proof:proof(cf,at+3000),...(mode==='legacy'?{}:{parallel_slot:true,parallel_direct_author_v1:true})},at+3000,f.send);
+   assert.equal(r.body.authorized,false,mode+' '+JSON.stringify(r));assert.equal(db.prepare('SELECT authorized_at FROM hud_hosted_workforce_claims WHERE job_id=?').get(b.id).authorized_at,null);
+  }finally{f.db.close();}
+ }
+});
+test('combined direct-secondary lease cannot downgrade after primary settles; marked lease supports exact final receipt and definitive 429 only',async()=>{
+ for(const mode of ['legacy_after_primary_settled','valid_completion','definitive_429']){
+  const f=await combinedDirectFixture();try{
+   const {env,db,at,hosted,cap,proof,groq,cf}=f,a=await f.primary();
+   const b=(await hosted.claimHosted(env,{...cap,parallel_slot:true,proofs:[proof(cf,at+2000)]},at+2000,f.send)).body.job;assert(b?.parallel_direct_author_v1);
+   assert.equal(db.prepare('SELECT lease_digest FROM hud_hosted_workforce_claims WHERE job_id=?').get(a.id).lease_digest,digest(a.lease_token));
+   assert.equal(db.prepare('SELECT lease_digest FROM hud_hosted_workforce_claims WHERE job_id=?').get(b.id).lease_digest,digest('parallel_direct_author_v1:'+b.lease_token));
+   if(mode==='legacy_after_primary_settled'){
+    db.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed' WHERE id=?").run(a.id);
+    const r=await hosted.authorizeHosted(env,{job_id:b.id,lease_token:b.lease_token,proof:proof(cf,at+3000)},at+3000,f.send);
+    assert.equal(r.body.authorized,false);assert.equal(db.prepare('SELECT authorized_at FROM hud_hosted_workforce_claims WHERE job_id=?').get(b.id).authorized_at,null);assert.equal(db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(b.id).state,'failed');continue;
+   }
+   const r=await hosted.authorizeHosted(env,{job_id:b.id,lease_token:b.lease_token,proof:proof(cf,at+3000),parallel_slot:true,parallel_direct_author_v1:true},at+3000,f.send);assert.equal(r.body.authorized,true,JSON.stringify(r));
+   if(mode==='definitive_429'){
+    db.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed' WHERE id=?").run(a.id);
+    const retry=await hosted.retryHosted(env,{job_id:b.id,lease_token:b.lease_token,http_status:429,error:'chat_rate_limited',proofs:[proof(groq,at+4000)]},at+4000);
+    assert.deepEqual(retry.body,{job:null,state:'rate_limited'});assert.equal(db.prepare('SELECT rerouted FROM hud_hosted_workforce_rejections WHERE job_id=?').get(b.id).rerouted,0);assert.equal(db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(b.id).state,'failed');
+   }else{
+    const packet=JSON.parse(b.prompt.slice(b.prompt.indexOf('\n')+1)),before=packet.source_excerpt;
+    const after=' out=a.output\n if out.is_symlink():raise SystemExit("Refusing to overwrite existing audio output")\n out.mkdir(parents=True,exist_ok=True)';
+    const output=JSON.stringify({version:1,base_commit:packet.base_commit,title:'Protect motion audio output',summary:'Retain existing output guard.',change:{path:packet.path,blob_sha:packet.blob_sha,before,after}});
+    const done=await hosted.finishHosted(env,{job_id:b.id,lease_token:b.lease_token,state:'complete',provider:cf.provider,actual_model:cf.actual_model,requested_model:cf.route,tokens_input:12,tokens_output:8,cost_usd:0,request_id:'fixture-marked-source',output},at+4000);
+    assert.equal(done.body.accepted,true,JSON.stringify(done));assert.equal(db.prepare('SELECT cost_usd FROM hud_hosted_workforce_usage WHERE job_id=?').get(b.id).cost_usd,0);assert.equal(db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(b.id).state,'needs_review');
+   }
+  }finally{f.db.close();}
+ }
+});
+
+test('combined real worker, HTTP hosted router, exact gateway and D1 authorize two overlapping mock provider requests',async()=>{
+ const f=await parallelStandingSourceFixture(),db=f.db,env=f.s.env;
+ let releasePrimary,enteredPrimary;const primaryGate=new Promise(r=>releasePrimary=r),primaryEntered=new Promise(r=>enteredPrimary=r);
+ try{
+  const {createWorker,readConfig}=await import('../integrations/hud-cloud/railway-worker.mjs');
+  const {CF_ROUTE,CF_MODEL}=await import('../integrations/hud-cloud/hosted-cloudflare-proof.mjs');
+  const {prepareCloudflareBootstrap,activateCloudflareBootstrap}=await import('../integrations/hud-cloud/hosted-cloudflare-bootstrap.mjs');
+  const {verifiedHostedChatRoutes}=await import('../integrations/hud-cloud/hosted-workforce.mjs');
+  const {recordHostedContact}=await import('../integrations/hud-cloud/hosted-bootstrap.mjs');
+  const {publishHostedChat,claimHostedChat}=await import('../integrations/hud-cloud/hosted-chat-relay.mjs');
+  const account='a'.repeat(32),billing='b'.repeat(40),groqMask='12345678****abcd',cfMask='87654321****dcba',key='k'.repeat(48),keyId='fixture-worker-key';
+  const groq={...JSON.parse(env.ROVOR_HOSTED_ROUTE_POLICY)[0],connection_key_marker_sha256:digest(groqMask)};
+  const cf={...groq,route:CF_ROUTE,provider:'cloudflare-ai',actual_model:CF_MODEL,connection_id:'worker-cf-fixture',connection_key_marker_sha256:digest(cfMask)};
+  env.ROVOR_HOSTED_ROUTE_POLICY=JSON.stringify([groq]);db.prepare('DELETE FROM hud_hosted_bootstrap_route').run();
+  const wallOrigin=Date.now(),clock=()=>NOW+2000+Math.max(0,Date.now()-wallOrigin);
+  const cfg=readConfig({ROVOR_AUTO_BOOTSTRAP:'1',WORKER_CONSOLE_SECRET:'d'.repeat(64),WORKER_CONSOLE_ORIGIN:'https://fixture.up.railway.app',OMNIROUTE_MANAGEMENT_PASSWORD:'p'.repeat(64),ALLOWED_ROUTES:'policy',RAILWAY_SERVICE_ID:'fixture-service-123',ROVOR_CF_ACCOUNT_ID:account,ROVOR_CF_BILLING_READ_TOKEN:billing});
+  const routes=[groq,cf],connections=[{id:groq.connection_id,provider:'groq',isActive:true,apiKey:groqMask},{id:cf.connection_id,provider:'cloudflare-ai',isActive:true,authType:'apikey',apiKey:cfMask,proxyEnabled:true,perKeyProxyEnabled:false,providerSpecificData:{accountId:account}}];
+  const logs=[],posts=[],rpcLog=[];let boundModels=[],boundConnections=[];
+  const send=async(url,opt)=>{
+   if(url.startsWith('https://api.cloudflare.com/'))return Response.json({success:true,errors:[],messages:[],result:[],result_info:{page:1,per_page:50}});
+   if(url.includes('/api/hud/hosted-worker/')){
+    const op=url.split('/').at(-1),body=JSON.parse(opt.body),now=clock();let out;
+    if(op==='cf-bootstrap')out=await prepareCloudflareBootstrap(env,body,now);
+    else if(op==='cf-activate')out=await activateCloudflareBootstrap(env,body,now);
+    else if(op==='chat-bridge')out=await publishHostedChat(env.DB,await verifiedHostedChatRoutes(env,body.proofs,now),now);
+    else if(op==='chat-claim')out=await claimHostedChat(env.DB,await verifiedHostedChatRoutes(env,body.proofs,now),now);
+    else if(['policy','claim','authorize','retry','result'].includes(op)){
+     const req=new Request('https://rovor-hud-telemetry.rovordigital.workers.dev/api/hud/workforce/hosted/'+op,{method:'POST',headers:{Authorization:'Bearer '+W,'Content-Type':'application/json'},body:JSON.stringify(body)});
+     const res=await handle(req,env,now,f.send);const value=await res.json();
+     if(op==='policy'){value.contact_recorded=await recordHostedContact(env.DB,now);}
+     rpcLog.push({op,secondary:body.parallel_slot===true,direct:body.parallel_direct_author_v1===true,state:value.state,authorized:value.authorized,kind:value.job?.kind,attested:!!value.job?.parallel_direct_author_v1,authAttested:value.parallel_direct_author_v1===true&&!!value.parallel_direct_author_proof,hint:value.parallel_direct_author_demand,error:value.error});
+     return Response.json(value,{status:res.status});
+    }else throw Error('unexpected private '+op);
+    return Response.json(out.body,{status:out.status});
+   }
+   if(url.endsWith('/api/auth/login'))return new Response('{}',{status:200,headers:{'Set-Cookie':'auth_token=fixture; Path=/'}});
+   if(url.endsWith('/api/providers'))return Response.json({connections});
+   if(url.includes('/api/models/catalog?'))return Response.json({catalog:{groq:{models:[{id:groq.actual_model,type:'chat'}]},'cloudflare-ai':{models:[{id:CF_ROUTE,type:'chat'}]}}});
+   if(url.includes('/api/settings/proxy?resolve='))return Response.json({proxy:null,level:'direct',levelId:null});
+   if(url.endsWith('/api/keys')&&opt.method==='POST'){const body=JSON.parse(opt.body);boundModels=body.allowedModels;boundConnections=body.allowedConnections;return Response.json({key,id:keyId});}
+   if(url.endsWith('/api/keys/'+keyId)&&opt.method==='PATCH')return Response.json({});
+   if(url.endsWith('/api/keys/'+keyId)&&opt.method==='GET')return Response.json({key:key.slice(0,8)+'****'+key.slice(-4),isActive:true,modelAccessMode:'restricted',allowedModels:boundModels,allowedConnections:boundConnections,allowAutoCombos:false,autoResolve:false,allowedCombos:[],forcedModel:null,scopes:['inference']});
+   if(url.endsWith('/v1/models?prefix=canonical'))return Response.json({data:routes.filter(r=>boundModels.includes(r.route)).map(r=>({id:r.route,owned_by:r.provider,type:'chat'}))});
+   if(url.endsWith('/v1/chat/completions')){
+    const body=JSON.parse(opt.body),r=routes.find(x=>x.route===body.model);assert(r);assert.equal(opt.headers['x-omniroute-connection'],r.connection_id);
+    const packet=JSON.parse(body.messages[1].content.slice(body.messages[1].content.lastIndexOf('\n')+1)),index=posts.length;
+    posts.push({route:r.route,provider:r.provider,connection:r.connection_id,path:packet.path,employee:packet.author,started:Date.now()});
+    const active=db.prepare("SELECT j.id,c.authorized_at FROM hud_cloud_workforce_jobs j JOIN hud_hosted_workforce_claims c ON c.job_id=j.id WHERE j.state='running' AND c.authorized_at IS NOT NULL").all();
+    assert.equal(active.length,index===0?1:2);
+    if(index===0){enteredPrimary();await primaryGate;}
+    const before=packet.source_excerpt,after=packet.path==='tools/rovor_marketing_audio.py'?' out=a.output\n if out.is_symlink():raise SystemExit("Refusing to overwrite existing audio output")\n out.mkdir(parents=True,exist_ok=True)':before.replace("'View work'","'View model usage'");
+    const output=JSON.stringify({version:1,base_commit:packet.base_commit,title:'Bounded source fixture improvement',summary:'Proposed exact scoped source change.',change:{path:packet.path,blob_sha:packet.blob_sha,before,after}});
+    posts[index].finished=Date.now();
+    return Response.json({model:r.actual_model,usage:{prompt_tokens:7,completion_tokens:5},choices:[{message:{content:output}}]},{headers:{'X-OmniRoute-Provider':r.provider,'X-OmniRoute-Model':r.actual_model,'X-OmniRoute-Tokens-In':'7','X-OmniRoute-Tokens-Out':'5','X-OmniRoute-Response-Cost':'0.0000000000','X-OmniRoute-Cache':'MISS','X-OmniRoute-Request-Id':'fixture-combined-'+index}});
+   }
+   throw Error('unexpected fixture transport '+url);
+  };
+  const w=createWorker(cfg,{send:async(url,opt)=>{try{return await send(url,opt);}catch(e){logs.push({fixture_error:String(e),url});throw e;}},clock,log:x=>logs.push(x)});
+  assert.equal((await w.listEligible()).length,2,JSON.stringify({logs,rpcLog,boundModels}));
+  const main=w.runOnce();
+  try{await Promise.race([primaryEntered,main.then(x=>{throw Error('primary failed before provider: '+JSON.stringify({x,logs,rpcLog}));})]);
+   const extra=await w.serviceForeground();assert.equal(extra,'employee_complete',JSON.stringify({extra,logs,rpcLog,posts}));
+   assert.equal(posts.length,2);assert.notEqual(posts[0].provider,posts[1].provider);assert.notEqual(posts[0].connection,posts[1].connection);assert.notEqual(posts[0].employee,posts[1].employee);assert.notEqual(posts[0].path,posts[1].path);assert.equal(posts[0].finished,undefined);
+  }finally{releasePrimary();}
+  assert.equal((await main).state,'employee_complete',JSON.stringify({logs,rpcLog}));
+  assert(posts[1].started<=posts[0].finished);const receipts=db.prepare('SELECT provider,cost_usd,tokens_input,tokens_output FROM hud_hosted_workforce_usage').all();
+  assert.equal(receipts.length,2);assert(receipts.every(r=>r.cost_usd===0&&r.tokens_input>0&&r.tokens_output>0));assert.equal(new Set(receipts.map(r=>r.provider)).size,2);
+  assert(rpcLog.some(x=>x.op==='claim'&&!x.secondary&&x.kind==='code_review'&&x.attested));assert(rpcLog.some(x=>x.op==='claim'&&x.secondary&&x.kind==='code_review'&&x.attested));
+ }finally{releasePrimary();db.close();}
 });
