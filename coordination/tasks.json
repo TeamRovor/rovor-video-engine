@@ -7022,7 +7022,8 @@
         "integrations/hud-cloud/media-binary-upload-client.mjs",
         "tests/test_hud_media_binary_upload_client.mjs",
         "integrations/hud-cloud/python-sandbox-client.mjs",
-        "integrations/hud-cloud/vps-sandbox/rovor-python-sandbox.service"
+        "integrations/hud-cloud/vps-sandbox/rovor-python-sandbox.service",
+        "integrations/hud-cloud/native-media.mjs"
       ],
       "depends_on": [
         "hud-hosted-exact-model-usage-20261222"
