@@ -164,6 +164,13 @@ def run(before:Path, after:Path, *, threshold=0.1, audio=True) -> dict:
     return out
 
 
+def validate_report_destination(out:Path, before:Path, after:Path) -> None:
+    # Never let the JSON report overwrite either original, including aliases.
+    for source in (before, after):
+        if out.resolve() == source.resolve() or (out.exists() and source.exists() and out.samefile(source)):
+            raise ValueError("report destination aliases a video input; choose a separate file")
+
+
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--before',required=True,type=Path)
@@ -172,9 +179,12 @@ def main(argv=None):
     p.add_argument('--threshold',type=float,default=0.1)
     p.add_argument('--skip-audio',action='store_true')
     a=p.parse_args(argv)
+    if a.out:
+        validate_report_destination(a.out,a.before,a.after)
     result=run(a.before,a.after,threshold=a.threshold,audio=not a.skip_audio)
     rendered=json.dumps(result,indent=2,sort_keys=True)+'\n'
     if a.out:
+        validate_report_destination(a.out,a.before,a.after)
         a.out.write_text(rendered,encoding='utf-8')
     else:
         print(rendered,end='')

@@ -9,6 +9,7 @@ import hashlib
 import json
 import io
 import sys
+import os
 import wave
 import contextlib
 from types import SimpleNamespace
@@ -398,6 +399,58 @@ class DeltaQaTests(unittest.TestCase):
                 video.decoded_audio_hash(Path('fixture.webm'))
         with patch.object(video,'_execute',side_effect=[b'{"streams":[{"index":1,"channels":2}]}',b'\x00\x00']),self.assertRaises(ValueError):
             video.decoded_audio_hash(Path('fixture.webm'))
+    def test_report_refuses_both_originals_and_aliases(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            before,after=root/'before.mp4',root/'after.mp4'
+            before.write_bytes(b'original-before')
+            after.write_bytes(b'original-after')
+            sym,hard=root/'symbolic.json',root/'hard.json'
+            sym.symlink_to(before)
+            os.link(after,hard)
+            for out in (before,after,sym,hard):
+                with self.subTest(out=out),patch.object(video,'run') as run:
+                    with self.assertRaisesRegex(ValueError,'aliases a video input'):
+                        video.main(['--before',str(before),'--after',str(after),'--out',str(out)])
+                    run.assert_not_called()
+            self.assertEqual(before.read_bytes(),b'original-before')
+            self.assertEqual(after.read_bytes(),b'original-after')
+
+    def test_report_destination_rechecked_after_comparison(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            before,after,out=root/'before.mp4',root/'after.mp4',root/'report.json'
+            before.write_bytes(b'original-before')
+            after.write_bytes(b'original-after')
+            def compare(*args,**kwargs):
+                out.symlink_to(before)
+                return {'status':'complete'}
+            with patch.object(video,'run',side_effect=compare):
+                with self.assertRaisesRegex(ValueError,'aliases a video input'):
+                    video.main(['--before',str(before),'--after',str(after),'--out',str(out)])
+            self.assertEqual(before.read_bytes(),b'original-before')
+
+    def test_report_accepts_distinct_file(self):
+        with tempfile.TemporaryDirectory() as folder:
+            before,after,out=(Path(folder)/name for name in ('before.mp4','after.mp4','report.json'))
+            before.write_bytes(b'before')
+            after.write_bytes(b'after')
+            with patch.object(video,'run',return_value={'status':'complete'}):
+                self.assertEqual(video.main(['--before',str(before),'--after',str(after),'--out',str(out)]),0)
+            self.assertEqual(json.loads(out.read_text()),{'status':'complete'})
+            self.assertEqual(before.read_bytes(),b'before')
+            self.assertEqual(after.read_bytes(),b'after')
+
+    def test_audio_refuses_dangling_output_symlink(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder);out=root/'audio';out.mkdir()
+            outside=root/'outside.wav'
+            (out/'ROVOR-Original-Backdrop.wav').symlink_to(outside)
+            result=subprocess.run([sys.executable,str(p.with_name('rovor_audio_lite.py')),'--output',str(out),'--seconds','3'],capture_output=True,timeout=30)
+            self.assertNotEqual(result.returncode,0)
+            self.assertIn(b'Refusing to overwrite audio output',result.stderr)
+            self.assertFalse(outside.exists())
+
     def test_no_false_assertions(self):
         self.assertEqual(round(video.frame_mae(b'\0\0',b'\x01\0'),3),0.5)
 
