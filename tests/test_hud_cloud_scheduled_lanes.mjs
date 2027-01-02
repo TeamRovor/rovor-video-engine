@@ -137,7 +137,7 @@ test('VPS lets independent work advance across blocked wakes without retrying in
   assert.equal(calls.workforce,['workforce','record'].includes(blocked)?1:4);
   assert.equal(calls.record||0,blocked==='workforce'?0:blocked==='record'?1:4);
   gate.resolve();await first;
-  const coalesced=['patch','workforce','record','discover'].includes(blocked);
+  const coalesced=['patch','workforce','record','discover','maintain'].includes(blocked);
   assert.equal(calls[blocked],coalesced?2:1,'only pending productive wakes coalesce after the active pass');
   await run(f);
   assert.equal(calls[blocked],coalesced?3:2);
@@ -201,6 +201,42 @@ test('VPS workforce coalesces only the latest distinct wake and saves its own re
  assert.deepEqual(receipts,[{id:1,start:1000,finish:1000,status:503},{id:3,start:3000,finish:3000,status:200}]);
  await run(make(4));
  assert.deepEqual(running,[[1,1000],[3,3000],[4,4000]]);
+});
+test('VPS project maintenance retains only the latest actual wake and fresh checks after settlement',async()=>{
+ const {enableVpsLaneIsolation,runCloudScheduledLanes:run}=await import('../integrations/hud-cloud/scheduled-lanes.mjs?maintenance-coalesced');
+ enableVpsLaneIsolation();
+ for(const failedWake of [null,1,3]){
+  const gate=Promise.withResolvers(),entered=Promise.withResolvers();
+  const calls=[],work=[],checks=[];let inFlight=0,stopOpen=true;
+  const make=(id,hold=false)=>({...defaultFns(),
+   maintain:async()=>{
+    assert.equal(++inFlight,1,'never overlap existing business maintenance');
+    calls.push(id);
+    try{
+     if(hold){entered.resolve();await gate.promise;}
+     // A newly observed wake gets a fresh admission check, not the old
+     // wake's result or a replay of previously authorized work.
+     checks.push([id,stopOpen]);
+     if(id===failedWake)throw Error('private fixture');
+    }finally{inFlight--;}
+   },
+   workforce:async()=>{work.push(id);return {status:200,body:{dispatched:0}};}
+  });
+  const first=run(make(1,true));
+  const settled=failedWake===null?first:assert.rejects(first,e=>e.message==='scheduled_chat_maintenance_failed');
+  await entered.promise;
+  await new Promise(resolve=>setImmediate(resolve));
+  await assert.rejects(run(make(2)),/scheduled_maintenance_still_running/);
+  await assert.rejects(run(make(3)),/scheduled_maintenance_still_running/);
+  assert.deepEqual(calls,[1]);assert.deepEqual(work,[1,2,3]);
+  stopOpen=false;gate.resolve();await settled;
+  assert.deepEqual(calls,[1,3],'only the latest real waiting wake runs immediately');
+  assert.deepEqual(checks,[[1,false],[3,false]],'follow-up observes current STOP, not stale state');
+  await run(make(4));
+  assert.deepEqual(calls,[1,3,4],'ordinary wake runs once with no phantom follow-up');
+  assert.deepEqual(work,[1,2,3,4]);
+  assert.equal(inFlight,0);
+ }
 });
 test('a failed VPS operation releases only its own lock',async()=>{
  const {enableVpsLaneIsolation,runCloudScheduledLanes:run}=await import('../integrations/hud-cloud/scheduled-lanes.mjs?recovery');
