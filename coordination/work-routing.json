@@ -1,6 +1,15 @@
 {
   "version": 1,
   "tasks": {
+    "walter-verified-discovery-source-map-20270102": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci",
+        "local-exec"
+      ]
+    },
     "vps-native-discovery-cursor-migration-20270102": {
       "lane": "operations",
       "requires": [

@@ -2,6 +2,26 @@
   "version": 1,
   "tasks": [
     {
+      "id": "walter-verified-discovery-source-map-20270102",
+      "title": "Map trusted GitHub workflow defect evidence to exact authorized Walter source repair candidates",
+      "priority": 1,
+      "status": "active",
+      "owner": "Evan / ChatGPT Walter source evidence 20270102-0532Z",
+      "branch": "fix/walter-verified-discovery-source-map-20270102",
+      "scopes": [
+        "integrations/hud-cloud/verified-discovery-source-map.mjs",
+        "tests/test_rovor_verified_discovery_source_map.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2027-01-02T05:32:00Z",
+      "next_update": "After canonical integration, focused deterministic proof tests and exact independent gateway interface review",
+      "next_action": "TeamRovor #1646 explicit helper handoff 8299764924 acknowledgement at 05:30:43Z. Implement pure deterministic helper + tests only. Accept only trusted exact current failed main workflow/check identity, protected maintainer check-to-existing-rule mapping, exact verified current commit/blob/path/unique unmodified expected anchor, no resolved anchor, and already-authorized current owner scope. Deny ambiguous, obsolete, foreign, unbound, already attempted or uncertain work; no raw issue/log text or inferred filename. Maintain stable defect identity independent of run ID/commit-only churn; only verified changed source revision or proved resolved/reintroduced regression may become new work. Existing gateway retains independent reviewedProductRules, standingProductRange, queueDirectHudRepair and STOP/$0 authority. No consumer, scheduler, provider, database, queue or write changes.",
+      "acceptance": "Offline regression covers exact authorized active failure candidate, stale/foreign/untrusted/incorrect workflow/check/run/source/scope identities, duplicate run IDs vs unchanged source, actual verified distinct source revision, resolved/ambiguous anchor, prior attempt/uncertainty and fail-closed input shapes. Candidate emits bounded fixed metadata only, no model/issue/log content or executable mutation. Integration requires gateway owner's exact reviewed consumer and protected tests/live verification; helper alone is not production completion.",
+      "links": [
+        "https://github.com/TeamRovor/rovor-video-engine/issues/1646#issuecomment-8299764924"
+      ]
+    },
+    {
       "id": "vps-native-discovery-cursor-migration-20270102",
       "title": "Preserve Walter’s native discovery page cursor through protected VPS SQLite releases",
       "priority": 1,
