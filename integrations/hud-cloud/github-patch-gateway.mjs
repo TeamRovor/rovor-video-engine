@@ -7,7 +7,7 @@ import {nativeDirectInitialPrompt,parseNativeDirectInitial,parseNativeDirectRece
 import {walterVerdict} from './walter-review-format.mjs';
 import {sourceCorrectionLesson,learnedSourceLessons,withSourceLessons,withoutSourceLessons,sourceCoachingFits,learnedMergedSourceExample,withMergedSourceExample} from './source-skill-lessons.mjs';
 import {VERIFIED_SOURCE_FINDINGS} from './verified-source-findings.mjs';
-import {auditChangedCreativeSources,sourceDeltaStandingRules,SOURCE_DELTA_AUDIT_PATHS,rootDirectorySourceGuardInvalid,rootDirectorySourceGuardHint} from './source-delta-audit.mjs';
+import {auditChangedCreativeSources,sourceDeltaStandingRules,SOURCE_DELTA_AUDIT_PATHS,rootDirectorySourceGuardInvalid,rootDirectorySourceGuardHint,nativeMediaSourceGuardInvalid,nativeMediaSourceGuardHint} from './source-delta-audit.mjs';
 import {NATIVE_TOOL_JOB_ID,NATIVE_TOOL_PATH,NATIVE_CODE_INITIAL,parseNativeToolCall,sourceReviewPrefix,GROUNDED_WORK_READ_CONTEXT,GROUNDED_WORK_PATH,ARTIFACT_LIBRARY_PATH,ARTIFACT_LIBRARY_VIEW_CONTEXT,ARTIFACT_LIBRARY_SQL_CONTEXT,ARTIFACT_LIBRARY_READ_CONTEXT,WORKSPACE_ROUTE_PATH,WORKSPACE_ROUTE_BINDINGS,WORKSPACE_ROUTE_READ_CONTEXT,validSourceReadContext} from './native-code-tools.mjs';
 // ROVOR's first real independent write tool. A model may propose an exact
 // one-file text replacement; only separately authorized, human-PASS'd output
@@ -477,6 +477,7 @@ function repositorySourceChange(c,p){
  !providerLimitedScopeInvalid(c,p)&&
  !studioOutputSymlinkInvalid(c,p)&&
  !rootDirectorySourceGuardInvalid(c,p)&&
+ !nativeMediaSourceGuardInvalid(c,p)&&
  // Do not permit a source proposal to introduce external calls, dynamic code,
  // access-control mutations or a credential/security bypass into the branch.
  !/(?:\beval\s*\(|\bnew\s+Function\s*\(|\bchild_process\b|\bprocess\.env\b|\b(?:curl|wget)\s+https?:|\b(?:disable|bypass)\s+(?:STOP|auth|security|review|quota)|-----BEGIN)/i.test(c.after)&&
@@ -1179,6 +1180,8 @@ function deltaOnlyStandingRules(){const curated=new Set(STANDING_PRODUCT_RULES.m
 // future rules or unknown source. Their exact curated-compatible IDs cannot
 // match a changed guard. Audio already belongs to the ordinary registry.
 const VERIFIED_DELTA_SEEDS=new Set([
+ 'reviewed-product-finding-v1:'+JSON.stringify(['dashboard/command-center/native-v8-9/studio-video.mjs',"  else if(vtt&&lines.some(line=>line.includes('-->')))problems.push(label+'payload contains timing delimiter.');"]),
+ 'reviewed-product-finding-v1:'+JSON.stringify(['dashboard/command-center/native-v8-9/studio-audio.mjs',"  ready=result.ready===true;const j=result.job;busy=j?.state==='queued'||j?.state==='running';\n  if(j?.state==='complete'&&/^[a-f0-9]{32}$/.test(j.id)&&/^[a-f0-9]{64}$/.test(j.sha256)){"]),
  'reviewed-product-finding-v1:'+JSON.stringify(['tools/rovor_marketing_audio.py',' out=a.output;out.mkdir(parents=True,exist_ok=True)']),
  'reviewed-product-finding-v1:'+JSON.stringify(['tools/build_rovor_2d_scout.py','out.mkdir(parents=True,exist_ok=True)']),
  'reviewed-product-finding-v1:'+JSON.stringify(['tools/rovor_marketing_studio.py',' if out.exists() and any(out.iterdir()):raise SystemExit("Refusing to overwrite a nonempty campaign directory")']),
@@ -1903,6 +1906,7 @@ export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch,{c
        else if(providerLimitedScopeInvalid(prior.change,{source_excerpt:scope.snippet,objective:body.brief}))correctionFeedback=providerLimitedScopeHint;
        else if(studioOutputSymlinkInvalid(prior.change,{source_excerpt:scope.snippet,objective:body.brief}))correctionFeedback=studioOutputSymlinkHint;
        else if(rootDirectorySourceGuardInvalid(prior.change,{source_excerpt:scope.snippet,objective:body.brief}))correctionFeedback=rootDirectorySourceGuardHint(prior.change,{source_excerpt:scope.snippet,objective:body.brief});
+       else if(nativeMediaSourceGuardInvalid(prior.change,{source_excerpt:scope.snippet,objective:body.brief}))correctionFeedback=nativeMediaSourceGuardHint(prior.change,{source_excerpt:scope.snippet,objective:body.brief});
        else if(pythonLocalImportInvalid(prior.change))correctionFeedback=pythonLocalImportHint;
        else if(repositorySourceRestrictedCallsChanged(prior.change))correctionFeedback='The exact prior proposal changed the restricted call signature. Keep existing calls unchanged; use .test() instead of a new regex .exec() for boolean predicates. Preserve original behavior and complete the stated objective without new restricted calls.';
        sourcePreflightFeedback=!!correctionFeedback;
@@ -3092,7 +3096,16 @@ export async function githubPatchTick(env,now=Date.now(),send=fetch,clock=Date.n
   try{await settleFailedRepositoryPrewrite(env,now,send);}catch{console.warn('failed_repository_prewrite_reconciliation_failed');}
   try{await settleUnpublishedStandingSource(env,now,send);}catch{console.warn('standing_unpublished_reconciliation_failed');}
   try{await maintainDirectCodeDrafts(env,now);}catch{console.warn('direct_code_draft_maintenance_failed');}
-  try{await maintainRepositoryStandingProduct(env,fresh(),send,fresh);}catch{console.warn('repository_standing_product_maintenance_failed');}
+  try{
+   const first=await maintainRepositoryStandingProduct(env,fresh(),send,fresh);
+   // The existing durable two-slot cap is authoritative. If this wake
+   // actually queued an exact source author, allow one distinct natural
+   // scan to fill the other slot without waiting for the next wake. Never
+   // scan again for a waiting, deferred, failed or unconfirmed result.
+   if(first?.status===202&&first.body?.state==='queued'&&ID.test(first.body.job_id||'')&&first.body.job_id.startsWith('gc-patch-src-')&&
+      first.body.provider_called===false&&first.body.github_written===false&&SHA.test(first.body.source_commit||'')&&DIGEST.test(first.body.snippet_sha256||''))
+    await maintainRepositoryStandingProduct(env,fresh(),send,fresh);
+  }catch{console.warn('repository_standing_product_maintenance_failed');}
   try{await maintainMultiPatchDrafts(env,now);}catch{console.warn('repo_worktree_draft_maintenance_failed');}
   try{await maintainFunctionalDraft(env,now,send);}catch{console.warn('functional_draft_maintenance_failed');}
   try{await observeDirectCodeReleases(env,now,send);}catch{console.warn('direct_release_observation_failed');}

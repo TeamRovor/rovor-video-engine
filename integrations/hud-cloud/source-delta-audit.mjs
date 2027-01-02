@@ -109,27 +109,82 @@ const ROOT_RULES=Object.freeze([
   acceptance:'A supplied directory symlink to an existing empty or missing target aborts before mkdir; ordinary directories retain the existing child-output guard and normal behavior.'
  })
 ]);
-const allRules=Object.freeze([...RULES,...ROOT_RULES]);
+// These exact reviewed public JavaScript blobs exhibit independently
+// reproduced native media defects. Their authorized replacements are fixed
+// complete statements; no general JavaScript whitespace or grammar rewrite.
+const SRT_BEFORE="  else if(vtt&&lines.some(line=>line.includes('-->')))problems.push(label+'payload contains timing delimiter.');";
+const SRT_NEW=String.raw`  else if(!vtt&&lines.some((line,i)=>i>0&&/^\d{1,9}$/.test(lines[i-1])&&/^\d{2,4}:[0-5]\d:[0-5]\d,\d{3}[ \t]+-->[ \t]+\d{2,4}:[0-5]\d:[0-5]\d,\d{3}[ \t]*$/.test(line)))problems.push(label+'missing blank separator between SRT cues.');`;
+const VOICE_STATE="  ready=result.ready===true;const j=result.job;busy=j?.state==='queued'||j?.state==='running';";
+const VOICE_BRANCH="  if(j?.state==='complete'&&/^[a-f0-9]{32}$/.test(j.id)&&/^[a-f0-9]{64}$/.test(j.sha256)){";
+const VOICE_VERIFIED="  const verified=j?.state==='complete'&&typeof j.id==='string'&&typeof j.sha256==='string'&&/^[a-f0-9]{32}$/.test(j.id)&&/^[a-f0-9]{64}$/.test(j.sha256);";
+const VOICE_RESET="  if(!verified){if(player.getAttribute('src')){player.pause();player.removeAttribute('src');player.load();}player.hidden=true;download.hidden=true;download.href='#';download.download='';}";
+const MEDIA_RULES=Object.freeze([
+ Object.freeze({id:'srt-missing-blank-cue-separator-v1',path:'dashboard/command-center/native-v8-9/studio-video.mjs',reviewedBlob:'e8d48ff70073fda6dda91401b8824f99bf9356b8',language:'js',
+  before:SRT_BEFORE,entry:'export function inspectCaptionTiming(text,format,durationMs=null){',
+  context:"  if(!lines.some(line=>line.trim()))problems.push(label+'caption text is empty.');\n"+SRT_BEFORE+"\n  if(start<priorStart)problems.push(label+'starts out of sequence.');",
+  requiredAfter:SRT_BEFORE+'\n'+SRT_NEW,
+  alternates:[SRT_BEFORE+'\n'+SRT_NEW.replace('else if(','else if (').replace(')))problems.push','))) problems.push')],
+  objective:'Keep VTT line; append '+SRT_NEW.trim()+' Preserve ordinary arrows and existing timing logic.',
+  acceptance:'Malformed consecutive numeric SRT cues without a blank separator fail, even if later cue exceeds clip duration; legitimate payload arrows, valid SRT and VTT behavior unchanged.'
+ }),
+ Object.freeze({id:'voice-status-stale-saved-player-v1',path:'dashboard/command-center/native-v8-9/studio-audio.mjs',reviewedBlob:'026d128b9af84b27265a09195076b4116d26b87b',language:'js',
+  before:VOICE_STATE+'\n'+VOICE_BRANCH,entry:'export function mountVoiceStudio({doc,win,creative,group,make,button,linked,isActive,isDestroyed}){',
+  context:' function show(result){\n'+VOICE_STATE+'\n'+VOICE_BRANCH+"\n   const p='/api/hud/tools/voice-preview/'+j.id+'/'+j.sha256,d='/api/hud/tools/voice-file/'+j.id+'/'+j.sha256;",
+  requiredAfter:[VOICE_STATE,VOICE_VERIFIED,VOICE_RESET,'  if(verified){'].join('\n'),
+  alternates:[[VOICE_STATE,VOICE_VERIFIED,"  if(!verified){\n   if(player.getAttribute('src')){player.pause();player.removeAttribute('src');player.load();}\n   player.hidden=true;download.hidden=true;download.href='#';download.download='';\n  }",'  if(verified){'].join('\n')],
+  objective:"Keep ready/busy line. Define const verified from old predicate plus typeof j.id/j.sha256 string checks. Insert if(!verified){if(player.getAttribute('src')){player.pause();player.removeAttribute('src');player.load();}player.hidden=true;download.hidden=true;download.href='#';download.download='';} then if(verified){. Preserve polling/POST and IDs.",
+  acceptance:'After a verified saved narration, later failed, queued, running, absent or invalid-complete GET clears previous media and download and stops playback; verified complete GET still shows its exact saved file.'
+ })
+]);
+const allRules=Object.freeze([...RULES,...ROOT_RULES,...MEDIA_RULES]);
 const byPath=new Map();
 for(const rule of allRules){const rows=byPath.get(rule.path)||[];rows.push(rule);byPath.set(rule.path,rows);}
-// Only these exact new registered objectives require the exact whole-line
-// pre-mkdir guard. Do not relax other source proposal validation.
+// Only these exact new registered objectives permit equivalent formatting
+// of the one reviewed guard statement. Enumerate a bounded set of ASCII
+// spaces after its colon or a strictly deeper one-statement suite. All
+// other text (assignment, condition, message, mkdir, order, indentation)
+// must match the pinned canonical replacement byte for byte.
+function rootGuardReplacementMatches(rule,projected){
+ if(projected===rule.requiredAfter)return true;
+ const guard=rule.requiredAfter.split('\n').find(line=>line.trimStart().startsWith('if out.is_symlink():raise SystemExit('));
+ if(!guard)return false;
+ const indent=guard.length-guard.trimStart().length;
+ for(let n=1;n<=8;n++){
+  if(projected===rule.requiredAfter.replace(':raise SystemExit',':'+ ' '.repeat(n)+'raise SystemExit')||
+     projected===rule.requiredAfter.replace(':raise SystemExit',':\n'+' '.repeat(indent+n)+'raise SystemExit'))return true;
+ }
+ return false;
+}
 export function rootDirectorySourceGuardInvalid(change,packet){
  const rule=ROOT_RULES.find(r=>r.path===change?.path&&typeof packet?.objective==='string'&&packet.objective.endsWith(': '+r.objective));
  if(!rule)return false;
  return packet.blob_sha!==rule.reviewedBlob||packet.source_excerpt!==rule.before||typeof change.before!=='string'||!change.before||
   typeof change.after!=='string'||packet.source_excerpt.split(change.before).length!==2||
-  packet.source_excerpt.replace(change.before,()=>change.after)!==rule.requiredAfter;
+  !rootGuardReplacementMatches(rule,packet.source_excerpt.replace(change.before,()=>change.after));
 }
 export function rootDirectorySourceGuardHint(change,packet){
- return rootDirectorySourceGuardInvalid(change,packet)?ROOT_RULES.find(r=>r.path===change.path&&packet.objective.endsWith(': '+r.objective)).objective:null;
+ return rootDirectorySourceGuardInvalid(change,packet)?ROOT_RULES.find(r=>r.path===change.path&&packet.objective.endsWith(': '+r.objective)).objective+' Use the exact guard as one line or a single properly indented raise block; do not add or reorder statements.':null;
+}
+// Only the exact pinned native objectives have these extra guards. Compare
+// whole projected excerpts against the canonical or explicitly reviewed
+// formatting forms; do not strip or normalize arbitrary tokens.
+export function nativeMediaSourceGuardInvalid(change,packet){
+ const rule=MEDIA_RULES.find(r=>r.path===change?.path&&typeof packet?.objective==='string'&&packet.objective.endsWith(': '+r.objective));
+ if(!rule)return false;
+ if(packet.blob_sha!==rule.reviewedBlob||packet.source_excerpt!==rule.before||typeof change.before!=='string'||!change.before||
+    typeof change.after!=='string'||packet.source_excerpt.split(change.before).length!==2)return true;
+ const projected=packet.source_excerpt.replace(change.before,()=>change.after);
+ return ![rule.requiredAfter,...rule.alternates].includes(projected);
+}
+export function nativeMediaSourceGuardHint(change,packet){
+ return nativeMediaSourceGuardInvalid(change,packet)?'Use this exact replacement, preserving all surrounding code: '+MEDIA_RULES.find(r=>r.path===change.path&&packet.objective.endsWith(': '+r.objective)).requiredAfter:null;
 }
 const standingId=rule=>rule.legacy_rule_id||'reviewed-product-finding-v1:'+JSON.stringify([rule.path,rule.before]);
 // Fixed descriptors support existing durable session membership/history only.
 // They are not new-intake evidence; new candidates must come from the exact
 // verified delta audit below (and the existing source admission gate).
 const standingRules=Object.freeze(allRules.map(rule=>Object.freeze({
- id:standingId(rule),check:rule.id,path:rule.path,find:rule.before,expectedBefore:rule.before,
+ id:standingId(rule),check:rule.id,path:rule.path,find:rule.before.split('\n')[0],...(rule.before.includes('\n')?{endFind:rule.before.split('\n').at(-1)}:{}),expectedBefore:rule.before,
  objective:rule.objective,acceptance_check:rule.acceptance
 })));
 export function sourceDeltaStandingRules(){return standingRules;}
@@ -138,6 +193,11 @@ export const SOURCE_DELTA_AUDIT_PATHS=Object.freeze([...byPath.keys()]);
 function matches(rule,text){
  // Do not recognize a dormant or duplicated snippet, multiline-string
  // insertion, ambiguous alternate guard, or unfamiliar entry control flow.
+ if(rule.language==='js'){
+  if(text.includes('\r')||text.includes('\0')||count(text,rule.entry)!==1||count(text,rule.context)!==1||count(text,rule.before)!==1)return false;
+  const at=text.indexOf(rule.before),end=at+rule.before.length;
+  return (at===0||text[at-1]==='\n')&&(end===text.length||text[end]==='\n');
+ }
  if(text.includes('\r')||text.includes('\0')||count(text,'"""')!==rule.tripleQuotes||text.includes("'''"))return false;
  const guardFree=rule.siblingGuard?text.replace(rule.siblingGuard,''):text;
  if(rule.siblingGuard&&count(text,rule.siblingGuard)!==1)return false;
@@ -179,7 +239,7 @@ export async function auditChangedCreativeSources(input){
   const defect_fingerprint=await sha256(JSON.stringify([SOURCE_TYPE,rule.path,rule.id,rule.before]));
   const candidate_fingerprint=await sha256(JSON.stringify([SOURCE_TYPE,rule.path,rule.id,file.blob_sha]));
   candidates.push({source_type:SOURCE_TYPE,rule_id:rule.id,standing_rule_id:standingId(rule),path,base_commit:commit,blob_sha:file.blob_sha,
-   start_line,end_line:start_line,before:rule.before,snippet_sha256:await sha256(rule.before),
+   start_line,end_line:start_line+rule.before.split('\n').length-1,before:rule.before,snippet_sha256:await sha256(rule.before),
    objective:rule.objective,acceptance_check:rule.acceptance,candidate_fingerprint,defect_fingerprint,
    ...(rule.legacy_rule_id?{legacy_rule_id:rule.legacy_rule_id}:{})});
   }
