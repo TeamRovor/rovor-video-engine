@@ -106,7 +106,7 @@ def main():
  out=a.output;out.mkdir(parents=True,exist_ok=True)
  names=["ROVOR-Original-Backdrop.wav","ROVOR-Scout-SFX.wav","ROVOR-Scout-Original-Mix.wav","audio-manifest.json"]+["ROVOR-SFX-"+k+".wav" for k in ("whoosh","sparkle","impact","click","rise")]
  if a.mp3:names.append("ROVOR-Original-Backdrop.mp3")
- if any((out/n).exists() for n in names):raise SystemExit("Refusing to overwrite existing audio output")
+ if any((out/n).exists() or (out/n).is_symlink() for n in names):raise SystemExit("Refusing to overwrite existing audio output")
  if a.mp3 and not shutil.which("ffmpeg"):raise SystemExit("MP3 export requires FFmpeg")
  rng=np.random.default_rng(a.seed)
  music=wave_write(out/names[0],build_bed(a.style,a.seconds,rng),.70)
