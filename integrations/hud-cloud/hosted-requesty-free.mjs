@@ -98,18 +98,21 @@ export function exactRequestyNativeDiscovery(doc,connectionId){
 // Bounded recovery for read-only admission metadata. Only a transport
 // interruption can retry the same read once; HTTP refusal, malformed
 // response, price mismatch, mutation, and inference are never retried here.
+export function requestyReadInterrupted(e){
+ return ['TimeoutError','AbortError'].includes(e?.name)||(e?.name==='TypeError'&&e?.message==='fetch failed');
+}
 export async function requestyReadOnlyRetry(read){
  try{return await read();}
  catch(e){
-  if(!['TimeoutError','AbortError'].includes(e?.name)&&!(e?.name==='TypeError'&&e?.message==='fetch failed'))throw e;
+  if(!requestyReadInterrupted(e))throw e;
   return read();
  }
 }
-export async function requestyPublicPriceVerified(send=fetch){
+export async function requestyPublicPriceEvidence(send=fetch){
  // Recover a transient read interruption on the exact public catalog only.
  // Both independent zero-price proofs remain mandatory; refusal, nonzero
  // pricing, malformed data, and all mutations still fail closed.
- try{return await requestyReadOnlyRetry(async()=>{
+ try{return (await requestyReadOnlyRetry(async()=>{
   const r=await send(REQUESTY_CATALOG,{method:'GET',redirect:'manual',cache:'no-store',headers:{Accept:'application/json'},signal:AbortSignal.timeout(10000)});
   if(r.status!==200||r.redirected||!r.body){await r.body?.cancel().catch(()=>{});return false;}
   const parts=[],reader=r.body.getReader();let length=0;
@@ -118,7 +121,15 @@ export async function requestyPublicPriceVerified(send=fetch){
   }finally{await reader.cancel().catch(()=>{});}
   const bytes=new Uint8Array(length);let i=0;for(const p of parts){bytes.set(p,i);i+=p.length;}
   return exactRequestyPriceCatalog(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes)));
- });}catch{return false;}
+ }))?'verified':'unconfirmed';}catch(e){return requestyReadInterrupted(e)?'transport_unavailable':'unconfirmed';}
+}
+export async function requestyPublicPriceVerified(send=fetch){return (await requestyPublicPriceEvidence(send))==='verified';}
+// Only interrupted read-only proof receives an earlier recheck. Refusals,
+// changed bindings, mutations, and uncertain inference retain normal holds.
+export function requestyAdmissionRecheckDelay(stage,error){
+ return (['proxy_read','public_price','account_catalog','connection_reread','key_policy','key_catalog'].includes(stage)&&requestyReadInterrupted(error))||
+ (stage==='public_price'&&error?.message==='requesty_price_transport_unavailable')||
+ (stage==='controller_price_proof'&&error?.message==='requesty_price_transport_unavailable')?90000:300000;
 }
 export function requestyProofMatches(policy,proof,now){
  return policy?.route===REQUESTY_ROUTE&&policy.provider===REQUESTY_PROVIDER&&policy.actual_model===REQUESTY_MODEL&&policy.workforce_only===true&&
@@ -192,7 +203,8 @@ export async function prepareRequesty(env,b,now,send=fetch){
   b.exact_account_catalog!==true||b.inference_sent!==false||!goodTime(b.observed_at)||
   b.observed_at>now+5000||now-b.observed_at>REQUESTY_FRESH)return ret(400,{error:'requesty_binding_invalid'});
  try{
-  if(!await requestyPublicPriceVerified(send)){await revokeRequesty(env,b);return ret(409,{error:'requesty_exact_zero_price_unconfirmed'});}
+  const price=await requestyPublicPriceEvidence(send);
+  if(price!=='verified'){await revokeRequesty(env,b);return price==='transport_unavailable'?ret(503,{error:'requesty_price_transport_unavailable'}):ret(409,{error:'requesty_exact_zero_price_unconfirmed'});}
   const at=Math.min(now,b.observed_at);
   const r=await env.DB.prepare('INSERT INTO hud_hosted_requesty_binding(id,connection_id,marker,verified_at) VALUES(1,?,?,?) ON CONFLICT(id) DO UPDATE SET verified_at=excluded.verified_at,activated_at=NULL,key_id=NULL WHERE connection_id=excluded.connection_id AND marker=excluded.marker AND verified_at<=excluded.verified_at')
    .bind(b.connection_id,b.connection_key_marker_sha256,at).run();
