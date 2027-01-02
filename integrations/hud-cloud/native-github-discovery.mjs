@@ -6,12 +6,12 @@ import {recordRepoCatchup} from './repo-catchup.mjs';
 import {submitDiscovery,discoveryStatus,canRevalidateDiscovery,recordDiscoveryRevalidation,DAILY_AUTOMATED_LIMIT,HOSTED_PENDING_DISCOVERY_LIMIT} from './discovery-inbox.mjs';
 import {bootstrapMode} from './hosted-bootstrap.mjs';
 import {freshDiscovery,refillDiscovery,HOSTED_BACKGROUND_DAILY,HOSTED_PROVIDER_LIMITED} from './approved-workforce.mjs';
-const HOUR=3600000,IDLE_SCAN=5*60000,DAY=86400000;
-// Cache only the bounded page count. The UTC scan index chooses the page,
-// rather than restarting a cursor at page one after every VPS deployment.
-// A cold process starts with an eight-page estimate, then adapts to the
-// exact source count; the durable inbox still owns dedup across restarts.
-const stalePullPages=new WeakMap();
+const HOUR=3600000,IDLE_SCAN=5*60000,PRODUCTIVE_SCAN=2*60000,DAY=86400000;
+// Cache only the bounded page count and last examined page. A cold process
+// starts at a UTC-rotated eight-page estimate, not page one after every VPS
+// deployment. Each successful window advances even inside a five-minute UTC
+// bucket; the durable inbox still owns immutable dedup across restarts.
+const stalePullWindows=new WeakMap();
 export function stalePullPage(now,pages=8){
  if(!Number.isSafeInteger(now)||now<0||!Number.isSafeInteger(pages)||pages<1||pages>125)return 1;
  return Math.floor(now/IDLE_SCAN)%pages+1;
@@ -78,10 +78,21 @@ export async function nativeDiscoveryTick(env,now=Date.now(),send=fetch){
  // Keep a small evidence buffer while productive work is active, without
  // admitting another job or relaxing the existing STOP/standing/budget gates.
  const lowBuffer=!idle&&!draftBudgetReached&&hostedPending&&record.body.fresh_unattempted<2&&!!await idleHostedSeries(db,now,true);
+ // A proven productive scan may drain its buffer faster than five minutes.
+ // Only shorten the existing atomic clock when the hosted reserve is truly
+ // low, the prior scan finished and admitted distinct evidence, and the
+ // original hosted/standing/contact/uncertainty gates already passed. An
+ // empty, unavailable or unfinished scan retains the ordinary backoff.
+ const productiveLowWater=hostedPending&&(idle||lowBuffer)&&record.body.fresh_unattempted<2;
  const lease=await db.prepare(`INSERT INTO hud_native_discovery_clock(id,started_at,result_state)
   VALUES(1,?,'checking') ON CONFLICT(id) DO UPDATE SET started_at=excluded.started_at,
   finished_at=NULL,result_state='checking',discovery_key=NULL
-  WHERE hud_native_discovery_clock.started_at<=? RETURNING id`).bind(now,now-((idle||lowBuffer)?IDLE_SCAN:HOUR)).first();
+  WHERE hud_native_discovery_clock.started_at<=? OR (?=1
+   AND hud_native_discovery_clock.result_state='owner_review_draft_queued'
+   AND hud_native_discovery_clock.discovery_key IS NOT NULL
+   AND hud_native_discovery_clock.finished_at>=hud_native_discovery_clock.started_at
+   AND hud_native_discovery_clock.finished_at<=?) RETURNING id`)
+  .bind(now,now-((idle||lowBuffer)?IDLE_SCAN:HOUR),productiveLowWater?1:0,now-PRODUCTIVE_SCAN).first();
  if(!lease)return {state:'interval_not_due'};
  let state='github_read_unavailable',key=null,assignmentQueued=false,stage='read_token';
  try{
@@ -109,11 +120,12 @@ export async function nativeDiscoveryTick(env,now=Date.now(),send=fetch){
    let rejectedBacklogProbes=0,backlogUnavailable=false;
    const verifiedBacklog=new Map(),examinedBacklog=new Set();
    if(hostedPending&&!draftBudgetReached&&(idle||lowBuffer)&&record.body.fresh_unattempted<2&&picks.length===0){
-    const page=stalePullPage(now,stalePullPages.get(db)||8);
+    const prior=stalePullWindows.get(db);
+    const page=prior?prior.lastPage%prior.pages+1:stalePullPage(now);
     let window;
     try{window=await readGithubStalePullWindow(token,now,page,send);}catch{backlogUnavailable=true;}
     if(window){
-     stalePullPages.set(db,window.pages);
+     stalePullWindows.set(db,{pages:window.pages,lastPage:page});
      const extra=await currentDiscoveryCandidates({runs:[],successes:[],issues:[],pulls:window.pulls},now,seen,async()=>null);
      for(const pick of extra.slice(0,6)){
       if(await stopped(db,Math.max(now,Date.now())))break;
