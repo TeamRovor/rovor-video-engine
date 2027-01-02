@@ -144,7 +144,7 @@ export function verifiedHostedWorkforceReceipt(row,now=Date.now()){
 function nativeToolStage(x){return x?.state==='needs_review'&&x.error_code==='native_tool_call_recorded'&&activityHash.test(x.output_sha256||'')&&(x.id==='gc-agent-code-tool-v1'||/^gc-native-src-[a-f0-9]{40}$/.test(x.id)||/^gc-native-(?:terminal|python)-[a-f0-9]{32}$/.test(x.id));}
 export function workforceTimeline(doc,now=Date.now()){
  if(!workforceEvidence(doc,now)||!observedTime(doc.admission.observed_at,now)||!Array.isArray(doc.items)||doc.items.length>50)return null;
- const seen=new Set(),rows=[];let hostedCount=0,hostedApplied=0;
+ const seen=new Set(),rows=[],linkedWalter=new Set();let hostedCount=0,hostedApplied=0;
  for(const x of doc.items){
   if(!x||typeof x.id!=='string'||!activityId.test(x.id)||seen.has(x.id)||typeof x.title!=='string'||!x.title.trim()||x.title.length>180||
    typeof x.employee!=='string'||!x.employee.trim()||x.employee.length>50||!activityStates.has(x.state)||
@@ -161,6 +161,12 @@ export function workforceTimeline(doc,now=Date.now()){
    observedTime(x.finished_at,now)&&x.superseded_at>=x.finished_at;
   const verifiedHosted=verifiedHostedWorkforceReceipt(x,now),toolStage=verifiedHosted&&nativeToolStage(x);
   if(verifiedHosted){hostedCount++;if(sourceApplied)hostedApplied++;}
+  // Completed Walter jobs are deliberately omitted from the bounded ledger,
+  // but the exact linked review and positive token receipt remain on each author.
+  if(verifiedHosted&&x.employee!=='Walter'&&x.walter_id==='wr-'+x.id&&activityId.test(x.walter_id)&&
+   x.walter_state==='needs_review'&&['walter_accepted','walter_escalated'].includes(x.walter_verdict)&&
+   typeof x.walter_model==='string'&&/^[A-Za-z0-9@][A-Za-z0-9._:/+@-]{0,199}$/.test(x.walter_model)&&
+   numeric(x.walter_input)&&x.walter_input>0&&numeric(x.walter_output)&&x.walter_output>0)linkedWalter.add(x.walter_id);
   const functionalRejected=verifiedHosted&&saved&&['unsupported_proposal','unsafe_metadata'].includes(x.functional_rejection)&&observedTime(x.functional_rejected_at,now)&&x.functional_rejected_at>=x.finished_at&&!sourceApplied&&!sourceSuperseded;
   const correction=functionalRejected&&/^gc-patch-src-[a-f0-9]{40}$/.test(x.functional_corrective_job_id||'')?x.functional_corrective_job_id:null;
   const nativeResolved=verifiedHosted&&saved&&['proposal_invalid','review_preflight_failed','review_attempt_failed','independent_review_escalated','protected_ci_failed','closed_unmerged'].includes(x.native_source_resolution)&&observedTime(x.native_source_resolved_at,now)&&x.native_source_resolved_at>=x.finished_at&&!sourceApplied&&!sourceSuperseded;
@@ -196,7 +202,7 @@ export function workforceTimeline(doc,now=Date.now()){
    at:Math.max(x.created_at,x.started_at||0,x.finished_at||0,x.reviewed_at||0)});
  }
  const supervisor=doc.supervisor?.source==='walter_internal_supervisor'&&['accepted','needs_revision','reviewing','unconfirmed'].every(k=>numeric(doc.supervisor[k]))?doc.supervisor:null;
- return {supervisor,observedAt:doc.admission.observed_at,hostedOutputs:{count:hostedCount,applied:hostedApplied,visibleJobs:rows.length},rows:rows.sort((a,b)=>b.at-a.at||a.id.localeCompare(b.id))};
+ return {supervisor,observedAt:doc.admission.observed_at,hostedOutputs:{count:hostedCount,applied:hostedApplied,visibleJobs:rows.length},linkedWalterChecks:linkedWalter.size,truncated:doc.status_items_truncated===true,rows:rows.sort((a,b)=>b.at-a.at||a.id.localeCompare(b.id))};
 }
 
 // Validate authenticated index and exact immutable file paths.
@@ -236,9 +242,12 @@ export const workforceRoles=Object.freeze([
 export function roleWorkSummary(model,name){
  if(!model)return 'Recent activity unavailable';
  const jobs=model.rows.filter(x=>x.employee===name);
- if(!jobs.length)return 'No recent work recorded';
  const active=jobs.filter(x=>x.category==='active').length,review=jobs.filter(x=>x.category==='review').length;
- return active?active+' active or queued':review?review+' in internal checks':ownerJobState(ownerResultLabel(jobs[0]));
+ if(active)return active+' active or queued';
+ if(review)return review+' in internal checks';
+ if(name==='Walter'&&numeric(model.linkedWalterChecks)&&model.linkedWalterChecks>0)return model.linkedWalterChecks+' check'+(model.linkedWalterChecks===1?'':'s')+' linked to visible work';
+ if(!jobs.length)return name==='Walter'?'No checks shown in this view':model.truncated?'Not shown in current activity':'No recent work recorded';
+ return ownerJobState(ownerResultLabel(jobs[0]));
 }
 const navItems=[
  ['overview','Overview','M3 10 12 3l9 7v10h-6v-6H9v6H3z','Workspace'],
