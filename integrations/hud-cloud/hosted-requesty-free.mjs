@@ -106,7 +106,10 @@ export async function requestyReadOnlyRetry(read){
  }
 }
 export async function requestyPublicPriceVerified(send=fetch){
- try{
+ // Recover a transient read interruption on the exact public catalog only.
+ // Both independent zero-price proofs remain mandatory; refusal, nonzero
+ // pricing, malformed data, and all mutations still fail closed.
+ try{return await requestyReadOnlyRetry(async()=>{
   const r=await send(REQUESTY_CATALOG,{method:'GET',redirect:'manual',cache:'no-store',headers:{Accept:'application/json'},signal:AbortSignal.timeout(10000)});
   if(r.status!==200||r.redirected||!r.body){await r.body?.cancel().catch(()=>{});return false;}
   const parts=[],reader=r.body.getReader();let length=0;
@@ -115,7 +118,7 @@ export async function requestyPublicPriceVerified(send=fetch){
   }finally{await reader.cancel().catch(()=>{});}
   const bytes=new Uint8Array(length);let i=0;for(const p of parts){bytes.set(p,i);i+=p.length;}
   return exactRequestyPriceCatalog(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes)));
- }catch{return false;}
+ });}catch{return false;}
 }
 export function requestyProofMatches(policy,proof,now){
  return policy?.route===REQUESTY_ROUTE&&policy.provider===REQUESTY_PROVIDER&&policy.actual_model===REQUESTY_MODEL&&policy.workforce_only===true&&

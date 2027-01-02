@@ -156,3 +156,19 @@ test('Requesty read-only metadata retries one transport interruption but never r
  }
  let reads=0; const denied=new Response('',{status:429});assert.equal(await requestyReadOnlyRetry(async()=>{reads++;return denied;}),denied);assert.equal(reads,1);
 });
+
+test('Requesty public exact-price proof recovers one read-only transport interruption without retrying refusal or pricing mismatch',async()=>{
+ for(const failure of [new DOMException('timeout','TimeoutError'),new TypeError('fetch failed')]){
+  let calls=0;
+  const verified=await requestyPublicPriceVerified(async(url,options)=>{
+   assert.equal(options.method,'GET');assert.equal(options.redirect,'manual');
+   if(++calls===1)throw failure;
+   return Response.json(list(price));
+  });
+  assert.equal(verified,true);assert.equal(calls,2);
+ }
+ for(const response of [()=>new Response('',{status:429}),()=>new Response('bad JSON'),()=>Response.json(list({...price,output_price:1}))]){
+  let calls=0;assert.equal(await requestyPublicPriceVerified(async()=>{calls++;return response();}),false);assert.equal(calls,1);
+ }
+ let calls=0;assert.equal(await requestyPublicPriceVerified(async()=>{calls++;throw new DOMException('timeout','TimeoutError');}),false);assert.equal(calls,2);
+});
