@@ -10948,9 +10948,9 @@
         "tests/test_rovor_private_live_readback.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2027-01-02T02:19:10.778Z",
-      "next_update": "After exact protected PR checks and review; TeamRovor owns any production observer rollout/readback.",
-      "next_action": "PR #1648 opened; focused local observer regression and Hank watchdog pass, hosted Hank QA and HUD telemetry green. Protected HUD safety CI pending. Request independent review, then TeamRovor verifies protected authenticated readback after approved merge; no assertion of underlying production repair. Evan Dot now focuses separate Ask ROVOR track.",
+      "updated_at": "2027-01-02T02:37:27.210Z",
+      "next_update": "Independent review and TeamRovor decision on diagnostic PR release.",
+      "next_action": "Exact #1648 protected safety, Hank QA and HUD telemetry PR checks passed. Latest existing authenticated Hank observation succeeded before this diagnostic PR was merged, so the prior failure is not presently reproduced. Keep diagnostic improvement reviewable; no production deployment by Evan Dot.",
       "acceptance": "Every unexpected failed private readback emits one fixed stage and bounded error category without raw URLs, identifiers, response body, message, stack, token, or credential; expected errors retain existing codes and fail; no added requests, no inference, no production writes. Focused existing observer regression passes.",
       "links": [
         "https://github.com/TeamRovor/rovor-video-engine/actions/runs/53232268220",
@@ -10972,6 +10972,13 @@
           "check": "Hank unattended QA and HUD persistent telemetry PR workflows",
           "result": "success; protected HUD safety pending",
           "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/53234810899"
+        },
+        {
+          "commit": "b9d1c0456c03e02ebe7619fd781b833b5ff5c721",
+          "platform": "GitHub Actions",
+          "check": "Protected PR safety-tests",
+          "result": "success; production deploy jobs skipped",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/53234810953"
         }
       ]
     },
@@ -10987,9 +10994,9 @@
         "tests/test_ask_rovor_viewport_stability.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2027-01-02T02:26:26.697Z",
-      "next_update": "Exact protected PR CI, independent review and real embedded iPhone/Safari rotation verification after approved release.",
-      "next_action": "PR #1649 fixes source-reproduced rotation double shrink (240px vs allocated 520px); 217 local focused tests pass. Wait for protected CI and independent review. Do not claim live or real iPhone validation yet.",
+      "updated_at": "2027-01-02T02:37:27.210Z",
+      "next_update": "Independent review, approved release and actual iPhone/Safari validation.",
+      "next_action": "Exact #1649 protected safety, HUD live data and quota PR checks passed. Source reproduction and 217 focused tests remain verified; actual embedded phone behavior still unverified. Ready for independent review.",
       "acceptance": "After trusted parent signal, rotating an embedded chat uses physically allocated iframe height before the next parent reply, retains correct scroll behavior, requests fresh keyboard state and still rejects spoofed/untrusted parent messages. Standalone visual viewport and zoom behavior remain intact. No added provider calls, network requests or infrastructure.",
       "links": [
         "https://github.com/TeamRovor/rovor-video-engine/issues/309",
@@ -11003,6 +11010,13 @@
           "check": "new embedded orientation fixture before and after; node --test tests/test_ask_rovor_viewport_stability.mjs tests/test_chat_continuity.mjs tests/test_hud_chat_mobile.mjs; git diff --check",
           "result": "baseline new fixture failed 240 vs 520 px; fixed 217/217 pass; no real phone or deployment verified",
           "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1649"
+        },
+        {
+          "commit": "d754a9389b85ffd8c5edb847f69ac261b53fb22a",
+          "platform": "GitHub Actions",
+          "check": "Protected PR safety, HUD live data and Command Center quota",
+          "result": "all passed; no deployed phone result",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/53235674390"
         }
       ]
     },
@@ -11018,13 +11032,31 @@
         "tests/test_ask_rovor_private_document_preview.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2027-01-02T02:35:19.392Z",
-      "next_update": "Reproduce lost-response unlink and submit isolated protected PR.",
-      "next_action": "Current attachment mutation catch leaves ready and existing links/candidates intact even when POST might already have succeeded. Reproduce a dropped response after an unlink, invalidate stale mutation controls and expose explicit read-only refresh before allowing additional changes.",
+      "updated_at": "2027-01-02T02:37:27.210Z",
+      "next_update": "After exact protected PR CI and independent review; deployed flow remains unverified.",
+      "next_action": "PR #1652 repairs source-reproduced stale private attachment mutation controls after a lost POST response. 213/213 local tests pass; two hosted checks passed, protected safety pending. Await independent review and approved release; verify explicit refresh and new selection behavior.",
       "acceptance": "A lost or unverified attachment POST never leaves usable stale reference controls or permits replay; existing project and original file remain unchanged locally, read-only Refresh attachments reconciles exact owner-scoped references, then normal mutation is allowed. No automatic retry, model calls, extra writes or access changes.",
       "links": [
         "https://github.com/TeamRovor/rovor-video-engine/issues/309",
-        "https://github.com/TeamRovor/rovor-video-engine/issues/1646"
+        "https://github.com/TeamRovor/rovor-video-engine/issues/1646",
+        "https://github.com/TeamRovor/rovor-video-engine/pull/1652",
+        "https://github.com/TeamRovor/rovor-video-engine/actions/runs/53236780355"
+      ],
+      "evidence": [
+        {
+          "commit": "7a620222ab3bf06ec6362c748bc1036a1d07bbcc",
+          "platform": "Linux Node 24",
+          "check": "node --test tests/test_ask_rovor_private_document_preview.mjs tests/test_hud_chat_mobile.mjs; git diff --check",
+          "result": "new dropped-response regression failed before repair; after repair 213/213 pass, no stale replay; read-only refresh before new explicit link",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1652"
+        },
+        {
+          "commit": "7a620222ab3bf06ec6362c748bc1036a1d07bbcc",
+          "platform": "GitHub Actions",
+          "check": "HUD live data and Command Center quota PR checks",
+          "result": "both success; protected safety pending",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/53236780315"
+        }
       ]
     }
   ]
