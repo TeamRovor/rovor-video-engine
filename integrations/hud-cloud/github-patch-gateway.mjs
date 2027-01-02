@@ -1307,6 +1307,9 @@ async function processWebsiteSourceRequest(env,row,series,now,send){
 // Registered standing requests occupy one capacity slot until the existing
 // publishing path proves the exact output deployed, or bounded recovery
 // explicitly stops the request. A review/model receipt alone never clears it.
+// A failed native release can still be eligible for prewrite recovery
+// (release_unconfirmed); only the atomic terminal disposition of its request
+// exits waiting/queued, never the failed release receipt alone.
 // JSON membership keeps the fixed registry independent of D1's bind ceiling.
 const standingSourceExactDeploymentSql=()=>`r.state='merged' AND r.finished_at IS NOT NULL
  AND r.head_sha=p.commit_sha AND r.pr_number=p.pr_number
@@ -1326,8 +1329,6 @@ export const standingSourceCapacitySql=()=>`(SELECT COUNT(DISTINCT a.session_sha
  AND NOT EXISTS(SELECT 1 FROM hud_github_native_releases r
   JOIN hud_github_patch_jobs p ON p.job_id=r.job_id AND p.output_sha256=j.output_sha256
   WHERE r.job_id=j.id AND ${standingSourceExactDeploymentSql()})
- AND NOT EXISTS(SELECT 1 FROM hud_github_native_releases r WHERE r.job_id=j.id
-  AND r.state='failed' AND r.finished_at IS NOT NULL AND r.merge_sha IS NULL)
  )<2`;
 // Derive a durable but bounded admission delay from actual terminal source
 // implementation failures. Provider errors, unavailable routes, review

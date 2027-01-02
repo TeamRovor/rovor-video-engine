@@ -5371,3 +5371,31 @@ test('standing intake atomically deduplicates a finding across changed source ra
   db.close();
  }
 });
+
+
+test('recoverable or inconsistent failed publication cannot free a registered standing slot before atomic request disposition',async()=>{
+ const {queueDirectHudRepair,reviewedProductRules}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const {VERIFIED_SOURCE_FINDINGS}=await import('../integrations/hud-cloud/verified-source-findings.mjs');
+ for(const failure of ['release_unconfirmed','stopped','source_pr_protected_ci_failed','source_pr_closed_unmerged','standing_unpublished_timeout']){
+  const s=setup(),db=s.sqlite;enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';const approval=NOW-600000;
+  db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,approval,253402214399999);
+  const distinct=new Map();for(const r of reviewedProductRules(VERIFIED_SOURCE_FINDINGS))if(!distinct.has(r.path))distinct.set(r.path,r);
+  const rules=[...distinct.values()].slice(0,3);
+  const enqueue=(r,at)=>queueDirectHudRepair(s.env,{confirm:'assign_public_hud_source_v1',text:'Fix repository file '+r.path+':1: '+r.objective},digest(r.id),at,()=>{throw Error('unexpected network');},{},true);
+  assert.equal((await enqueue(rules[0],NOW)).status,202);
+  assert.equal((await enqueue(rules[1],NOW+1)).status,202);
+  const id=s.body.job_id,hash=s.body.output_sha256;
+  db.prepare("UPDATE hud_direct_source_requests SET state='queued',job_id=? WHERE session_sha256=?").run(id,digest(rules[0].id));
+  db.prepare("INSERT INTO hud_github_patch_jobs(job_id,output_sha256,base_commit,path,branch,authorized_at,expires_at,state,commit_sha,pr_number) VALUES(?,?,?,?,?,?,?,'opened',?,99)").run(id,hash,base,path,'fixture',NOW+2,NOW+600000,commit);
+  const failedAt=NOW+3,recoveryAt=failedAt+300001;
+  db.prepare("INSERT INTO hud_github_native_releases(job_id,head_sha,pr_number,started_at,state,finished_at,error_code) VALUES(?,?,99,?,'failed',?,?)").run(id,commit,NOW+2,failedAt,failure);
+  assert.equal((await enqueue(rules[2],failedAt+1)).status,409,failure+' alone is not an exact terminal request disposition');
+  assert.equal((await enqueue(rules[2],recoveryAt)).status,409,'slot remains occupied after release recovery grace: '+failure);
+  // In production this transition is performed atomically by the existing
+  // exact rejected-draft or unpublished reconciliation, not by raw receipt.
+  db.prepare("UPDATE hud_direct_source_requests SET state='blocked',error_code=? WHERE session_sha256=?").run(failure,digest(rules[0].id));
+  assert.equal((await enqueue(rules[2],recoveryAt+1)).status,202,'definitive blocked request releases exactly one slot');
+  db.close();
+ }
+});
