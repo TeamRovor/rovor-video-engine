@@ -7,6 +7,7 @@ import {nativeDirectInitialPrompt,parseNativeDirectInitial,parseNativeDirectRece
 import {walterVerdict} from './walter-review-format.mjs';
 import {sourceCorrectionLesson,learnedSourceLessons,withSourceLessons,withoutSourceLessons,sourceCoachingFits,learnedMergedSourceExample,withMergedSourceExample} from './source-skill-lessons.mjs';
 import {VERIFIED_SOURCE_FINDINGS} from './verified-source-findings.mjs';
+import {auditChangedCreativeSources,sourceDeltaStandingRules,SOURCE_DELTA_AUDIT_PATHS} from './source-delta-audit.mjs';
 import {NATIVE_TOOL_JOB_ID,NATIVE_TOOL_PATH,NATIVE_CODE_INITIAL,parseNativeToolCall,sourceReviewPrefix,GROUNDED_WORK_READ_CONTEXT,GROUNDED_WORK_PATH,ARTIFACT_LIBRARY_PATH,ARTIFACT_LIBRARY_VIEW_CONTEXT,ARTIFACT_LIBRARY_SQL_CONTEXT,ARTIFACT_LIBRARY_READ_CONTEXT,WORKSPACE_ROUTE_PATH,WORKSPACE_ROUTE_BINDINGS,WORKSPACE_ROUTE_READ_CONTEXT,validSourceReadContext} from './native-code-tools.mjs';
 // ROVOR's first real independent write tool. A model may propose an exact
 // one-file text replacement; only separately authorized, human-PASS'd output
@@ -262,7 +263,7 @@ function pathPolicy(env){
 // a token handed to an inference provider. Regular tracked text blobs can be
 // edited on a branch through the same exact source and independent review gate.
 export function repositorySourcePath(path){
- return typeof path==='string'&&path!=='integrations/hud-cloud/verified-source-findings.mjs'&&path.length<=180&&/^[A-Za-z0-9][A-Za-z0-9_./-]+$/.test(path)&&
+ return typeof path==='string'&&!['integrations/hud-cloud/verified-source-findings.mjs','integrations/hud-cloud/source-delta-audit.mjs'].includes(path)&&path.length<=180&&/^[A-Za-z0-9][A-Za-z0-9_./-]+$/.test(path)&&
  !path.split('/').some(s=>!s||s==='.'||s==='..'||s.startsWith('.'))&&
  /\.(?:mjs|cjs|js|jsx|ts|tsx|py|css|html|md|txt|json|svg)$/.test(path)&&
  // The owner approved repository source, not rewriting the enforcement plane.
@@ -637,7 +638,7 @@ async function bounded(response,max=500000){
  return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(data));
 }
 function client(token,send){
- return async(path,method='GET',body=null)=>{
+ return async(path,method='GET',body=null,claimsBlob=false)=>{
   if(!token&&method!=='GET')throw Error('github_operation_denied');
   // An idempotent source read may briefly time out while the VPS's other
   // scheduled lanes are active. Retry that read once, never a write, a quota
@@ -653,7 +654,7 @@ function client(token,send){
      const retry=attempt+1<attempts&&[502,503,504].includes(r.status)&&!r.headers.has('Retry-After');
      await r.body?.cancel();if(retry)continue;throw Error('github_operation_denied');
     }
-    return await bounded(r,method==='GET'&&/^\/git\/blobs\/[a-f0-9]{40}$/.test(path)?600000:500000);
+    return await bounded(r,method==='GET'&&/^\/git\/blobs\/[a-f0-9]{40}$/.test(path)?claimsBlob===true?2100000:600000:500000);
    }catch(e){
     if(attempt+1>=attempts||!['TimeoutError','AbortError'].includes(e?.name)&&!(e instanceof TypeError&&e.message==='fetch failed'))throw e;
    }
@@ -1142,12 +1143,45 @@ async function sourceAuthorFenceCounts(db,series,now,fileBlocked,authorBlocked,d
  FROM hud_cloud_workforce_jobs WHERE ${sourceAuthorOutstandingSql()}`).bind(series.approved_at,now).first();
  return {file_blocked:fileBlocked,author_blocked:authorBlocked,outstanding:r.outstanding,active:r.active,current_review:r.current_review,prior_or_expired_review:r.direct_review-r.current_review,other_review:r.review-r.direct_review,...(details.length?{file_details:details}: {})};
 }
+// Delta descriptors retain exact historical objective and full audit authority
+// even if a later curated registry adds the same identity. Only the original
+// legacy audio finding stays ordinary curated. A duplicate curated entry keeps
+// its position, not a second session or a less restrictive authority.
+const LEGACY_DELTA_AUDIO='standing-product-marketing-audio-output-link-v1';
+const protectedDeltaStandingRules=()=>sourceDeltaStandingRules().filter(r=>r.id!==LEGACY_DELTA_AUDIO);
+export function mergeAutomaticStandingRules(curated,delta=protectedDeltaStandingRules()){
+ const protectedById=new Map(delta.filter(r=>r.id!==LEGACY_DELTA_AUDIO).map(r=>[r.id,r])),seen=new Set(),rules=[];
+ for(const rule of curated){if(seen.has(rule.id))continue;seen.add(rule.id);rules.push(protectedById.get(rule.id)||rule);}
+ for(const rule of protectedById.values()){if(seen.has(rule.id))continue;seen.add(rule.id);rules.push(rule);}
+ return rules;
+}
+function deltaOnlyStandingRules(){const curated=new Set(STANDING_PRODUCT_RULES.map(r=>r.id));return protectedDeltaStandingRules().filter(r=>!curated.has(r.id));}
+// Separately reproduced initial creative defects, not an exemption for
+// future rules or unknown source. Their exact curated-compatible IDs cannot
+// match a changed guard. Audio already belongs to the ordinary registry.
+const VERIFIED_DELTA_SEEDS=new Set([
+ 'reviewed-product-finding-v1:'+JSON.stringify(['tools/rovor_marketing_studio.py',' if out.exists() and any(out.iterdir()):raise SystemExit("Refusing to overwrite a nonempty campaign directory")']),
+ 'reviewed-product-finding-v1:'+JSON.stringify(['tools/build_rovor_2d_scout.py',"if (out/'ROVOR-Studio-Scout-2D.blend').exists() or (out/'scout-poster.png').exists():raise SystemExit('Use a fresh output directory')"])
+]);
+function automaticStandingRules(){return mergeAutomaticStandingRules(STANDING_PRODUCT_RULES);}
+async function deltaRuleBySession(session){for(const rule of protectedDeltaStandingRules())if(session===await digest(rule.id))return rule;return null;}
 async function exactAutomaticStandingRule(row,target){
  if(target?.id!=='repository_source_v1')return false;
- for(const rule of STANDING_PRODUCT_RULES)if(rule.path===target.path&&row.session_sha256===await digest(rule.id)&&row.request_text===standingProductRequest(rule,target.start_line,target.end_line))return true;
+ for(const rule of automaticStandingRules())if(rule.path===target.path&&row.session_sha256===await digest(rule.id)&&row.request_text===standingProductRequest(rule,target.start_line,target.end_line))return true;
  return false;
 }
+// Reuse the server's exact positive code-fit/free-provider policy, never
+// aggregate provider_limited or the owner chat catalog. A stale/absent
+// helper result fails closed for automatic standing work only.
+async function standingSourceCodeDeferral(env,now){
+ let a;try{a=await (await import('./hosted-workforce.mjs')).hostedStandingCodeAvailability(env,now);}catch{}
+ if(a?.eligible===true)return null;
+ const next=Number.isSafeInteger(a?.next_eligible_at)&&a.next_eligible_at>now?a.next_eligible_at:null;
+ return result(409,{error:next===null?'standing_code_route_unavailable':'standing_code_route_cooldown',next_eligible_at:next});
+}
 async function processDirectHudRequest(env,row,series,now,send,standingSnapshot=null){
+ const deltaRule=await deltaRuleBySession(row.session_sha256);
+ if(deltaRule&&row.target!=='repository_source_v1')return result(409,{error:'patch_source_scope_invalid'});
  if(row.target==='multi_worktree_v1')return processCoordinatedHudRequest(env,row,series,now,send);
  if(row.target.startsWith('website_root:'))return processWebsiteSourceRequest(env,row,series,now,send);
  const target=directHudRepairTarget(row.request_text,{visual:row.target.startsWith('visual_')});
@@ -1159,17 +1193,33 @@ async function processDirectHudRequest(env,row,series,now,send,standingSnapshot=
  try{
   // Preserve the one-source rule except for exact automatic findings on distinct files. Repeat the predicate atomically at intake.
   const parallelStanding=await exactAutomaticStandingRule(row,target);
+  if(parallelStanding){const defer=await standingSourceCodeDeferral(env,now);if(defer)return defer;}
+  if(deltaRule&&!parallelStanding)return result(409,{error:'patch_source_scope_invalid'});
   if(!await canAuthorSource(env.DB,target.path,parallelStanding,now))return result(409,{error:'patch_task_duplicate_or_queue_busy'});
+  // An already admitted delta session can wait across catch-up intervals, but
+  // every dispatch must verify the full current contract and external claim.
+  let deltaEvidence=null;
+  if(deltaRule){
+   standingSnapshot=standingSnapshot||await readSourceSnapshot(env,now,send);
+   const claims=await readDeltaClaimBlocks(standingSnapshot);
+   if(claims===null)return result(409,{error:'patch_source_unavailable'});
+   if(claims.includes(target.path))return result(409,{error:'patch_task_duplicate_or_queue_busy'});
+   const source=await readStandingProductSource(env,target.path,standingSnapshot);
+   const exactCandidates=await auditChangedCreativeSources({commit:standingSnapshot.baseCommit,files:[source]});
+   deltaEvidence=exactCandidates.find(c=>c.standing_rule_id===deltaRule.id&&c.start_line===target.start_line&&c.end_line===target.end_line);
+   if(!deltaEvidence)return result(409,{error:'patch_source_scope_invalid'});
+  }
   const scope=target.id==='repository_source_v1'?await readScopedSource(env,target.path,target.start_line,target.end_line,now,send,{snapshot:standingSnapshot}):target.id==='search'?await searchDirectHudSource(env,row.request_text,now,send,row.id):await readScopedSource(env,target.path,1,1,now,send,target.anchor?{anchor:target.anchor}:{span:target});
   // A standing finding can become stale between discovery and admission.
   // Never spend inference on a different line after a concurrent merge.
   if(target.id==='repository_source_v1'){
-   for(const rule of STANDING_PRODUCT_RULES)if(row.session_sha256===await digest(rule.id)){
+   for(const rule of automaticStandingRules())if(row.session_sha256===await digest(rule.id)){
     const found=standingProductRange(rule,scope.snippet);
     if(scope.path!==rule.path||!found||found.start!==1||found.end!==scope.snippet.split('\n').length)return result(409,{error:'patch_source_scope_invalid'});
    }
   }
   const {path,base_commit,blob_sha,start_line,end_line,snippet_sha256}=scope;
+  if(deltaEvidence&&(deltaEvidence.blob_sha!==blob_sha||deltaEvidence.base_commit!==base_commit||deltaEvidence.snippet_sha256!==snippet_sha256||deltaEvidence.before!==scope.snippet))return result(409,{error:'patch_source_scope_invalid'});
   const attempts=await env.DB.prepare('SELECT COUNT(*) n FROM hud_direct_source_attempt_outcomes WHERE request_id=?').bind(row.id).first();
   if(!Number.isSafeInteger(attempts?.n)||attempts.n<0||attempts.n>1)return result(409,{error:'source_retry_budget_exhausted'});
   if(await repeatedSameCauseFailure(env.DB,row,now,blob_sha))return result(409,{error:'source_retry_budget_exhausted'});
@@ -1354,10 +1404,10 @@ const standingSourceBackoffSql=()=>`(WITH registered AS (
  SELECT CASE WHEN COUNT(*)=0 THEN 1 ELSE
   MAX(at)+CASE COUNT(*) WHEN 1 THEN 900000 WHEN 2 THEN 1800000 ELSE 3600000 END<=? END
  FROM terminal WHERE at>(SELECT at FROM last_success) AND at<=?)=1`;
-async function standingSourceSessionHashes(){
- return Promise.all(STANDING_PRODUCT_RULES.map(rule=>digest(rule.id)));
+export async function standingSourceSessionHashes(){
+ return Promise.all(automaticStandingRules().map(rule=>digest(rule.id)));
 }
-export async function queueDirectHudRepair(env,body,session,now=Date.now(),send=fetch,standingSnapshot=null,queueOnly=false){
+export async function queueDirectHudRepair(env,body,session,now=Date.now(),send=fetch,standingSnapshot=null,queueOnly=false,deltaCandidate=null){
  const website=websiteRepairTarget(body?.text);
  if(website===false)return result(409,{error:'hud_repair_target_unclear'});
  const coordinated=directCoordinatedHudParts(body?.text);
@@ -1379,7 +1429,22 @@ export async function queueDirectHudRepair(env,body,session,now=Date.now(),send=
   if(existing)return result(200,directRequestReceipt(existing));
   const row={id,request_text,target:target.id,session_sha256:session};
   const standing=!!standingSnapshot;
+  const deltaRule=await deltaRuleBySession(session);
+  if(deltaRule){
+   // Only an internal scan creates a verified evidence object; callers cannot
+   // turn a static descriptor, forged hash or old snapshot into new intake.
+   const proof=deltaCandidate&&deltaCandidateSnapshots.get(deltaCandidate);
+   if(!standing||!proof||proof.snapshot!==standingSnapshot||
+    deltaCandidate.standing_rule_id!==deltaRule.id||deltaCandidate.base_commit!==standingSnapshot.baseCommit||
+    deltaCandidate.path!==target.path||deltaCandidate.start_line!==target.start_line||deltaCandidate.end_line!==target.end_line||
+    deltaCandidate.before!==deltaRule.expectedBefore||!SHA.test(deltaCandidate.blob_sha||''))return result(409,{error:'patch_source_scope_invalid'});
+   if(proof.seed!==true||!VERIFIED_DELTA_SEEDS.has(deltaRule.id)){
+    const catchup=await db.prepare('SELECT observed_at,state,snapshot FROM hud_native_repo_catchup WHERE id=1').first();
+    if(!sourceDeltaCatchupPaths(catchup,now,standingSnapshot.baseCommit).includes(target.path))return result(409,{error:'patch_source_scope_invalid'});
+   }
+  }
   if(standing&&!await exactAutomaticStandingRule(row,target))return result(409,{error:'patch_source_scope_invalid'});
+  if(standing){const defer=await standingSourceCodeDeferral(env,now);if(defer)return defer;}
   // The existing internal standing scanner is the only caller with an
   // immutable standing snapshot. Keep ordinary owner requests unaffected.
   const scopeArgs=standing?[series.approved_at,now,JSON.stringify(await standingSourceSessionHashes()),now,now]:[];
@@ -1575,10 +1640,21 @@ export async function maintainDirectHudRequests(env,now,send=fetch){
  // Old identical waiting rows can be coalesced in the same tick; they
  // never consume another source or model slot or block a distinct request.
  for(let i=0;i<12;i++){
-  const row=await db.prepare("SELECT id,request_text,target,session_sha256 FROM hud_direct_source_requests WHERE state='waiting' AND expires_at>? AND series_approved_at=? ORDER BY created_at,id LIMIT 1").bind(now,series.approved_at).first();
+  // A previously admitted corrective standing request may be cooling.
+  // Preserve FIFO among owners, and do not let it block a later explicit
+  // owner request. Existing standing capacity and fingerprints stay intact.
+  const row=await db.prepare(`SELECT id,request_text,target,session_sha256 FROM hud_direct_source_requests
+    WHERE state='waiting' AND expires_at>? AND series_approved_at=?
+    ORDER BY CASE WHEN session_sha256 IN (SELECT value FROM json_each(?)) THEN 1 ELSE 0 END,created_at,id LIMIT 1`)
+   .bind(now,series.approved_at,JSON.stringify(await standingSourceSessionHashes())).first();
   if(!row)return;
   if(await coalesceDirectSourceRequest(db,row.id,row.session_sha256,series,now))continue;
   const reply=await processDirectHudRequest(env,row,series,now,send);
+  // No failed attempt or terminal outcome for unavailable matching routes:
+  // this same durable waiting row will be reconsidered by the existing tick.
+  if(['standing_code_route_cooldown','standing_code_route_unavailable'].includes(reply.body?.error)){
+   standingProductState(db,now,reply.body.error,null,reply.body.next_eligible_at);return reply;
+  }
   if(reply.status!==202&&['patch_source_scope_invalid','patch_source_not_public_safe','hud_repair_target_unclear','patch_source_packet_too_large','matching_source_already_attempted','source_retry_budget_exhausted'].includes(reply.body.error)){
    await db.prepare("UPDATE hud_direct_source_requests SET state='blocked',error_code=? WHERE id=? AND state='waiting'").bind(reply.body.error,row.id).run();
    if(reply.body.error==='matching_source_already_attempted')continue;
@@ -2219,8 +2295,18 @@ const FINDING_ERRORS=new Set(['standing_unpublished_timeout','patch_duplicate_or
 const FINDING_ATTEMPT_REASONS=new Set(['worker_attempt_failed','source_proposal_invalid','source_review_preflight_failed','independent_review_escalated','review_attempt_failed']);
 const FINDING_ATTEMPT_ERRORS=new Set(['invalid_receipt','chat_rate_limited','chat_upstream_failed','chat_upstream_unavailable','walter_closed_unknown_result','response_too_large','model_not_available','invalid_request','walter_escalated','walter_accepted']);
 const FINDING_ATTEMPT_PROVIDERS=new Set(['gemini','groq','openrouter','cloudflare-ai','bazaarlink','kilo','requesty','clodfree','orcafree','nvidia','mistral','cohere','sambanova','huggingface']);
+function namedStandingFindingRules(findings=VERIFIED_SOURCE_FINDINGS){
+ const reviewed=reviewedProductRules(findings);
+ if(findings!==VERIFIED_SOURCE_FINDINGS)return reviewed;
+ const named=mergeAutomaticStandingRules(reviewed);
+ // The legacy marketing-audio seed is already a curated static session;
+ // include its fixed public check name in telemetry only, not a new rule.
+ const legacy=sourceDeltaStandingRules().find(r=>r.id===LEGACY_DELTA_AUDIO);
+ if(legacy&&!named.some(r=>r.id===legacy.id))named.push(legacy);
+ return named;
+}
 export function standingFindingOutcomeEvidence(rows){
- return sanitizeFindingOutcomes(rows,new Set(VERIFIED_SOURCE_FINDINGS.map(r=>r.check)));
+ return sanitizeFindingOutcomes(rows,new Set(namedStandingFindingRules().map(r=>r.check)));
 }
 function sanitizeFindingOutcomes(rows,byCheck){
  if(!Array.isArray(rows)||rows.length>FINDING_STATUS_WINDOW)return null;
@@ -2244,7 +2330,7 @@ function sanitizeFindingOutcomes(rows,byCheck){
 // Only the fixed registry is passed by production. The injectable registry
 // is for offline acceptance tests, never a caller-supplied HUD parameter.
 export async function registeredFindingOutcomes(db,findings=VERIFIED_SOURCE_FINDINGS){
- const rules=reviewedProductRules(findings);
+ const rules=namedStandingFindingRules(findings);
  if(!rules.length)return null;
  const entries=await Promise.all(rules.map(async r=>[await digest(r.id),r.check])),checks=new Map(entries);
  const ids=[...checks.keys()],rows=[];
@@ -2274,7 +2360,7 @@ export async function registeredFindingOutcomes(db,findings=VERIFIED_SOURCE_FIND
  }
  return sanitizeFindingOutcomes(latest,new Set(checks.values()));
 }
-export function isStandingProductPath(path){return STANDING_PRODUCT_RULES.some(rule=>rule.path===path);}
+export function isStandingProductPath(path){return automaticStandingRules().some(rule=>rule.path===path);}
 function standingRuleCosmetic(rule){
  const text=(rule?.find||'')+' '+(rule?.objective||'')+' '+(rule?.path||'');
  return /\.css$/i.test(rule?.path||'')||/\b(?:font-size|line-height|letter-spacing|cosmetic|restyle|min-height:\s*32px)\b/i.test(text);
@@ -2290,7 +2376,8 @@ export function standingProductTrustedPrerequisite(rule){
         /\bwith\s+[A-Za-z_]\w*\.open\s*\(/.test(brief)&&!/\bopen\s*\(/.test(before);
 }
 function rankedStandingProductRules(){
- return [...STANDING_PRODUCT_RULES].sort((a,b)=>Number(standingRuleCosmetic(a))-Number(standingRuleCosmetic(b)));
+ const curated=new Set(STANDING_PRODUCT_RULES.map(r=>r.id));
+ return automaticStandingRules().filter(r=>curated.has(r.id)).sort((a,b)=>Number(standingRuleCosmetic(a))-Number(standingRuleCosmetic(b)));
 }
 const DEFINITIVE_SOURCE_FAILURES=new Set(['source_proposal_invalid','source_review_preflight_failed','independent_review_escalated']);
 async function repeatedSameCauseFailure(db,row,now,blobSha=null){
@@ -2354,10 +2441,13 @@ function standingProductRequest(rule,start,end){
 // not a guessed completion. The VPS owns one process; a restart honestly
 // returns null until the next scheduler scan. No prompts or GitHub errors.
 const standingProductObservations=new WeakMap();
-function standingProductState(db,now,state,fence=null){
+function standingProductState(db,now,state,fence=null,nextEligibleAt=null){
  if(!db||typeof db!=='object')return;
  const previous=standingProductObservations.get(db);
- if(!previous||previous.observed_at<=now)standingProductObservations.set(db,{observed_at:now,state,...(fence?{source_author_fence:fence}:{})});
+ // The same tick's scanner sees the deferred waiting row after maintenance.
+ // Do not replace its exact capacity reason with a generic waiting label.
+ if(previous?.observed_at===now&&state==='earlier_source_request'&&['standing_code_route_cooldown','standing_code_route_unavailable'].includes(previous.state))return;
+ if(!previous||previous.observed_at<=now)standingProductObservations.set(db,{observed_at:now,state,...(fence?{source_author_fence:fence}:{}),...(Number.isSafeInteger(nextEligibleAt)&&nextEligibleAt>now?{next_eligible_at:nextEligibleAt}:{})});
 }
 // Standing discovery needs the bounded public blob to locate a known exact
 // evidence range, not approval of the unrelated first line as an excerpt.
@@ -2370,10 +2460,65 @@ async function readStandingProductSource(env,path,snapshot){
  if(!pathPolicy(env).includes(path)){const repo=await api('');if(repo.full_name!==REPO||repo.private!==false||repo.visibility!=='public')throw Error('patch_source_not_public_safe');}
  const entries=tree.tree.filter(x=>x.path===path),entry=entries[0];
  if(entries.length!==1||entry.type!=='blob'||entry.mode!=='100644'||!SHA.test(entry.sha||''))throw Error('patch_blob_mismatch');
- return {content:await exactGithubText(api,entry.sha,path)};
+ return {path,blob_sha:entry.sha,mode:entry.mode,content:await exactGithubText(api,entry.sha,path)};
 }
+// The existing verified catch-up is a bounded metadata shortlist only. Do
+// not mint a new token merely to read unrelated or already attempted paths.
+export function sourceDeltaCatchupPaths(row,now,expectedHead=null){
+ if(row?.state!=='ready'||!Number.isSafeInteger(now)||!Number.isSafeInteger(row.observed_at)||row.observed_at>now||row.observed_at<now-900000||typeof row.snapshot!=='string'||row.snapshot.length>12000)return [];
+ let s;try{s=JSON.parse(row.snapshot);}catch{return [];}
+ if(typeof s?.head_sha!=='string'||!SHA.test(s.head_sha)||expectedHead!==null&&s.head_sha!==expectedHead||
+  !Array.isArray(s.recent_commit_shas)||s.recent_commit_shas.length<1||s.recent_commit_shas.length>4||s.recent_commit_shas[0]!==s.head_sha||
+  s.recent_commit_shas.some(x=>typeof x!=='string'||!SHA.test(x))||new Set(s.recent_commit_shas).size!==s.recent_commit_shas.length||
+  (Object.hasOwn(s,'scanned_commit_count')&&s.scanned_commit_count!==s.recent_commit_shas.length)||
+  (Object.hasOwn(s,'changed_paths_truncated')&&typeof s.changed_paths_truncated!=='boolean')||
+  !Array.isArray(s.changed_paths)||s.changed_paths.length>24||new Set(s.changed_paths).size!==s.changed_paths.length||
+  s.changed_paths.some(p=>typeof p!=='string'||p.length<1||p.length>200||/[\\\x00-\x1f\x7f]/.test(p)||p.split('/').some(part=>!part||part==='.'||part==='..')))return [];
+ return SOURCE_DELTA_AUDIT_PATHS.filter(p=>s.changed_paths.includes(p));
+}
+const CLAIMS_BYTE_LIMIT=1500000;
+// Parse only canonical task statuses and normalized scopes, never messages,
+// instructions or owner details. Independently verify the exact Git blob.
+export async function sourceDeltaClaimBlocks(content,blobSha){
+ if(typeof content!=='string'||!content.length||content.length>CLAIMS_BYTE_LIMIT||typeof blobSha!=='string'||!SHA.test(blobSha))return null;
+ const bytes=utf8.encode(content);if(bytes.length>CLAIMS_BYTE_LIMIT||new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes)!==content)return null;
+ const header=utf8.encode('blob '+bytes.length+'\0'),input=new Uint8Array(header.length+bytes.length);input.set(header);input.set(bytes,header.length);
+ const actual=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-1',input)),b=>b.toString(16).padStart(2,'0')).join('');
+ if(actual!==blobSha)return null;
+ let data;try{data=JSON.parse(content);}catch{return null;}
+ if(data?.version!==1||!Array.isArray(data.tasks)||data.tasks.length<1||data.tasks.length>1200)return null;
+ const active=new Set();
+ for(const task of data.tasks){
+  if(!task||!['ready','active','blocked','done'].includes(task.status)||!Array.isArray(task.scopes)||task.scopes.length<1||task.scopes.length>128)return null;
+  for(const scope of task.scopes){
+   if(typeof scope!=='string'||scope.length<1||scope.length>240||/[\\\x00-\x1f\x7f]/.test(scope)||
+    (scope.startsWith('subsystem:')?scope.length===10||scope.includes('/')||scope.slice(10).includes(':'):scope.includes(':')||scope.split('/').some(p=>!p||p==='.'||p==='..')))return null;
+   if((task.status==='active'||task.status==='blocked')&&!scope.startsWith('subsystem:'))for(const path of SOURCE_DELTA_AUDIT_PATHS)
+    if(path===scope||path.startsWith(scope+'/')||scope.startsWith(path+'/'))active.add(path);
+  }
+ }
+ return Object.freeze([...active].sort());
+}
+// One bounded process-local cache of the blocked set, keyed by exact verified
+// claims blob. Never cache contents or invalid responses, never persist them.
+let deltaClaimsCache=null;
+async function readDeltaClaimBlocks(snapshot){
+ try{
+  const entries=snapshot.tree.tree.filter(x=>x.path==='coordination/tasks.json'),entry=entries[0];
+  if(entries.length!==1||entry.type!=='blob'||entry.mode!=='100644'||!SHA.test(entry.sha||''))return null;
+  if(deltaClaimsCache?.sha===entry.sha)return deltaClaimsCache.blocked;
+  const b=await snapshot.api('/git/blobs/'+entry.sha,'GET',null,true);
+  if(b.sha!==entry.sha||b.encoding!=='base64'||typeof b.content!=='string'||!Number.isSafeInteger(b.size)||b.size<1||b.size>CLAIMS_BYTE_LIMIT)return null;
+  const bytes=Uint8Array.from(atob(b.content.replace(/\s/g,'')),v=>v.charCodeAt(0));
+  if(bytes.length!==b.size)return null;
+  const content=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes),blocked=await sourceDeltaClaimBlocks(content,entry.sha);
+  if(blocked===null)return null;
+  deltaClaimsCache={sha:entry.sha,blocked};return blocked;
+ }catch{return null;}
+}
+const deltaCandidateSnapshots=new WeakMap();
 export async function maintainRepositoryStandingProduct(env,now=Date.now(),send=fetch){
- const observe=(state,fence)=>standingProductState(env?.DB,now,state,fence);
+ const observe=(state,fence,nextEligibleAt)=>standingProductState(env?.DB,now,state,fence,nextEligibleAt);
  try{
   if(!repositoryWideEnabled(env)||!ready(env)||!await gate(env.DB)){observe('disabled_or_stopped');return null;}
   const db=env.DB,series=await db.prepare('SELECT active,source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1').first();
@@ -2383,6 +2528,8 @@ export async function maintainRepositoryStandingProduct(env,now=Date.now(),send=
   // Only requests the current approval can actually dispatch may reserve the
   // queue. Retain older receipts, but never let inactive series block work.
   if(await db.prepare("SELECT id FROM hud_direct_source_requests WHERE state='waiting' AND series_approved_at=? AND expires_at>? LIMIT 1").bind(series.approved_at,now).first()){observe('earlier_source_request');return null;}
+  const defer=await standingSourceCodeDeferral(env,now);
+  if(defer){observe(defer.body.error,null,defer.body.next_eligible_at);return null;}
   let snapshot=null,unread=false,remaining=false,busy=false,trustedRequired=false,fileBlocked=0,authorBlocked=0;const details=[],detailPaths=new Set();
   // All successful reads here belong to this scan's one immutable tree.
   // Reuse only verified bytes for matching other rules on the same file.
@@ -2395,17 +2542,26 @@ export async function maintainRepositoryStandingProduct(env,now=Date.now(),send=
    if(source)verifiedReads.set(path,source);
    return source;
   };
+  const protectedIds=new Set(protectedDeltaStandingRules().map(r=>r.id));
+  let deltaCatchup=null,deltaCatchupLoaded=false;
+  const catchupFor=async()=>{
+   if(!deltaCatchupLoaded){deltaCatchup=await db.prepare('SELECT observed_at,state,snapshot FROM hud_native_repo_catchup WHERE id=1').first();deltaCatchupLoaded=true;}
+   return deltaCatchup;
+  };
   // Batch only historical session presence for this scan. This avoids
   // one D1 lookup per completed finding as the verified backlog grows.
   // A matched live source still rechecks the exact session before intake.
   const rules=await Promise.all(rankedStandingProductRules().map(async rule=>({rule,session:await digest(rule.id)}))),attempted=new Set();
-  for(let i=0;i<rules.length;i+=FINDING_QUERY_BATCH){
-   const ids=rules.slice(i,i+FINDING_QUERY_BATCH).map(x=>x.session);
+  const deltaRules=await Promise.all(deltaOnlyStandingRules().map(async rule=>({rule,session:await digest(rule.id)}))),membership=[...rules,...deltaRules];
+  for(let i=0;i<membership.length;i+=FINDING_QUERY_BATCH){
+   const ids=membership.slice(i,i+FINDING_QUERY_BATCH).map(x=>x.session);
    const found=await db.prepare(`SELECT DISTINCT session_sha256 FROM hud_direct_source_requests WHERE session_sha256 IN (${ids.map(()=>'?').join(',')})`).bind(...ids).all();
    for(const row of found.results||[])attempted.add(row.session_sha256);
   }
   for(const {rule,session} of rules){
    if(attempted.has(session))continue;
+   const protectedDelta=protectedIds.has(rule.id),seed=protectedDelta&&VERIFIED_DELTA_SEEDS.has(rule.id);
+   if(protectedDelta&&!seed&&!sourceDeltaCatchupPaths(await catchupFor(),now,snapshot?.baseCommit??null).includes(rule.path))continue;
    remaining=true;
    const fence=await sourceAuthorFence(db,rule.path,now);
    if(fence?.file_clear!==1||fence?.author_clear!==1){
@@ -2433,16 +2589,69 @@ export async function maintainRepositoryStandingProduct(env,now=Date.now(),send=
    // immutable snapshot can pin the request; intake still independently
    // re-reads current main and checks its commit, blob and excerpt hash.
    if(!snapshot)try{snapshot=await readSourceSnapshot(env,now,send);}catch(e){observe(SNAPSHOT_STAGES.has(e?.message)?e.message:'github_snapshot_unavailable');return null;}
-   const source=await sourceFor(rule.path);
-   if(!source){unread=true;continue;}
-   const range=standingProductRange(rule,source.content);
-   if(!range)continue;
+   let deltaCandidate=null,range=null;
+   if(protectedDelta){
+    if(!seed&&!sourceDeltaCatchupPaths(await catchupFor(),now,snapshot.baseCommit).includes(rule.path))continue;
+    const claims=await readDeltaClaimBlocks(snapshot);
+    if(claims===null){unread=true;continue;}
+    if(claims.includes(rule.path)){busy=true;fileBlocked++;continue;}
+    const source=await sourceFor(rule.path);if(!source){unread=true;continue;}
+    const candidates=await auditChangedCreativeSources({commit:snapshot.baseCommit,files:[source]});
+    deltaCandidate=candidates.find(c=>c.standing_rule_id===rule.id);
+    if(!deltaCandidate)continue;
+    range={start:deltaCandidate.start_line,end:deltaCandidate.end_line};
+    Object.freeze(deltaCandidate);deltaCandidateSnapshots.set(deltaCandidate,{snapshot,seed});
+   }else{
+    const source=await sourceFor(rule.path);
+    if(!source){unread=true;continue;}
+    range=standingProductRange(rule,source.content);
+    if(!range)continue;
+   }
    if(standingProductTrustedPrerequisite(rule)){trustedRequired=true;continue;}
    if(await db.prepare('SELECT id FROM hud_direct_source_requests WHERE session_sha256=? LIMIT 1').bind(session).first())continue;
-   const outcome=await queueDirectHudRepair(env,{confirm:'assign_public_hud_source_v1',text:standingProductRequest(rule,range.start,range.end)},session,now,send,snapshot);
+   const outcome=await queueDirectHudRepair(env,{confirm:'assign_public_hud_source_v1',text:standingProductRequest(rule,range.start,range.end)},session,now,send,snapshot,false,deltaCandidate);
    if(outcome.status!==202&&['source_retry_budget_exhausted','matching_source_already_attempted'].includes(outcome.body?.error))continue;
+   if(['standing_code_route_cooldown','standing_code_route_unavailable'].includes(outcome.body?.error)){
+    observe(outcome.body.error,null,outcome.body.next_eligible_at);return outcome;
+   }
    observe(outcome.status===202?(outcome.body?.job_id?'assignment_queued':outcome.body?.state==='blocked'?'request_blocked':'request_waiting'):'request_not_admitted');
    return outcome;
+  }
+  // After ordinary curated work, run the two independently reproduced seed
+  // rules once. Future delta rules require the fresh verified changed paths;
+  // no new network read for stale, unrelated or already attempted candidates.
+  // Both branches share the same exact source audit, external claim and cap.
+  const catchup=await catchupFor();
+  const changed=sourceDeltaCatchupPaths(catchup,now,snapshot?.baseCommit??null),eligible=[];
+  for(const item of deltaRules){
+   const seed=VERIFIED_DELTA_SEEDS.has(item.rule.id);
+   if(attempted.has(item.session)||(!seed&&!changed.includes(item.rule.path))||!sourcePathAllowed(env,item.rule.path))continue;
+   remaining=true;
+   const fence=await sourceAuthorFence(db,item.rule.path,now);
+   if(fence?.file_clear!==1||fence?.author_clear!==1){busy=true;if(fence?.file_clear===0)fileBlocked++;if(fence?.author_clear===0)authorBlocked++;continue;}
+   eligible.push({...item,seed});
+  }
+  if(eligible.length){
+   if(!snapshot)try{snapshot=await readSourceSnapshot(env,now,send);}catch(e){observe(SNAPSHOT_STAGES.has(e?.message)?e.message:'github_snapshot_unavailable');return null;}
+   const currentPaths=sourceDeltaCatchupPaths(catchup,now,snapshot.baseCommit);
+   const current=eligible.filter(x=>x.seed||currentPaths.includes(x.rule.path)).sort((a,b)=>Number(b.seed)-Number(a.seed));
+   if(current.length){
+    const claims=await readDeltaClaimBlocks(snapshot);
+    if(claims===null)unread=true;
+    else for(const {rule,session,seed} of current){
+     if(claims.includes(rule.path)){busy=true;fileBlocked++;continue;}
+     const source=await sourceFor(rule.path);if(!source){unread=true;continue;}
+     const candidates=await auditChangedCreativeSources({commit:snapshot.baseCommit,files:[source]});
+     const candidate=candidates.find(c=>c.standing_rule_id===rule.id);
+     if(!candidate)continue;
+     if(await db.prepare('SELECT id FROM hud_direct_source_requests WHERE session_sha256=? LIMIT 1').bind(session).first())continue;
+     Object.freeze(candidate);deltaCandidateSnapshots.set(candidate,{snapshot,seed});
+     const outcome=await queueDirectHudRepair(env,{confirm:'assign_public_hud_source_v1',text:standingProductRequest(rule,candidate.start_line,candidate.end_line)},session,now,send,snapshot,false,candidate);
+     if(outcome.status!==202&&['source_retry_budget_exhausted','matching_source_already_attempted'].includes(outcome.body?.error))continue;
+     if(['standing_code_route_cooldown','standing_code_route_unavailable'].includes(outcome.body?.error)){observe(outcome.body.error,null,outcome.body.next_eligible_at);return outcome;}
+     observe(outcome.status===202?(outcome.body?.job_id?'assignment_queued':outcome.body?.state==='blocked'?'request_blocked':'request_waiting'):'request_not_admitted');return outcome;
+    }
+   }
   }
   const evidence=busy?await sourceAuthorFenceCounts(db,series,now,fileBlocked,authorBlocked,details).catch(()=>null):null;
   observe(trustedRequired?'trusted_source_prerequisite_required':unread?'source_read_unavailable':busy?'source_author_fenced':remaining?'no_matching_source':'all_rules_attempted',evidence);
