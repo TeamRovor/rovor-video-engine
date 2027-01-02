@@ -1988,6 +1988,13 @@ export function reviewedProductRules(findings){
  return rules;
 }
 const STANDING_PRODUCT_RULES=Object.freeze([
+ // Verified against actual FFmpeg QA on disposable matching video versions:
+ // --out equal to an input replaced the original MP4 with JSON. Protect
+ // original client media before decoding or writing; no new tool authority.
+ {id:'standing-product-video-qa-output-alias-v1',path:'tools/video_version_delta_qa.py',
+  find:'    a=p.parse_args(argv)',endFind:'    result=run(a.before,a.after,threshold=a.threshold,audio=not a.skip_audio)',
+  expectedBefore:'    a=p.parse_args(argv)\n    result=run(a.before,a.after,threshold=a.threshold,audio=not a.skip_audio)',
+  objective:"Protect original videos before run. If a.out is set and for either src in (a.before,a.after), a.out.resolve()==src.resolve() or (a.out.exists() and src.exists() and a.out.samefile(src)), raise ValueError('output aliases input'). Reject identical, symlink and hardlink aliases, fail closed on errors. No new imports or changes to normal output."},
  // Reproduced with current decoder metadata: stream duration is valid,
  // container duration missing, but Python eagerly evaluates dict.get default.
  {id:'standing-product-video-stream-duration-v1',path:'tools/video_version_delta_qa.py',

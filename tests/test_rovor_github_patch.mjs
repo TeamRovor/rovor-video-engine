@@ -5158,3 +5158,36 @@ test('workforce admission counts exact pending publications, not historical or f
  assert.equal(await pendingSourcePublications(s.env.DB,approved,NOW),0);
  assert.equal(await pendingSourcePublications(s.env.DB,approved-1,NOW),0);
 });
+
+
+test('standing discovery admits genuine exact video QA original-file protection, not a resolved or repeated anchor',async()=>{
+ const {maintainRepositoryStandingProduct}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const sourcePath='tools/video_version_delta_qa.py',source=readFileSync(new URL('../'+sourcePath,import.meta.url),'utf8');
+ const anchor='    a=p.parse_args(argv)\n    result=run(a.before,a.after,threshold=a.threshold,audio=not a.skip_audio)';
+ assert.equal(source.split(anchor).length,2);
+ const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
+ const upstreamRead=upstream(s,calls,{source,sourcePath});
+ const send=(url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):upstreamRead(url,init);
+ const admitted=await maintainRepositoryStandingProduct(s.env,NOW,send);
+ assert.equal(admitted?.status,202,JSON.stringify(admitted?.body));
+ const request=db.prepare('SELECT request_text,session_sha256 FROM hud_direct_source_requests').get();
+ assert.match(request.request_text,/Fix repository file tools\/video_version_delta_qa.py:\d+-\d+: Protect original videos/);
+ assert.match(request.request_text,/samefile/);
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_direct_source_requests').get().n,1);
+ assert(!calls.some(x=>x.method==='POST'&&!x.url.endsWith('/access_tokens')));
+ // The exact current request ledger, not a new repeated task, owns this repair.
+ await maintainRepositoryStandingProduct(s.env,NOW+1,send);
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_direct_source_requests').get().n,1);
+ db.close();
+ const fixed=setup(),fixedDb=fixed.sqlite,fixedCalls=[];enable(fixed);fixed.env.ROVOR_GITHUB_REPO_WIDE='true';
+ fixedDb.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ fixedDb.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
+ const corrected=source.replace(anchor,"    a=p.parse_args(argv)\n    if a.out is not None and any(a.out.resolve()==src.resolve() or (a.out.exists() and src.exists() and a.out.samefile(src)) for src in (a.before,a.after)):\n        raise ValueError('output aliases input')\n    result=run(a.before,a.after,threshold=a.threshold,audio=not a.skip_audio)");
+ const fixedRead=upstream(fixed,fixedCalls,{source:corrected,sourcePath});
+ const fixedSend=(url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):fixedRead(url,init);
+ await maintainRepositoryStandingProduct(fixed.env,NOW,fixedSend);
+ assert.equal(fixedDb.prepare('SELECT COUNT(*) n FROM hud_direct_source_requests WHERE session_sha256=?').get(request.session_sha256).n,0);
+ fixedDb.close();
+});
