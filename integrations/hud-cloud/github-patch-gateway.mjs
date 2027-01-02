@@ -2127,7 +2127,7 @@ async function event(db,job,step,reference,now){
  if(r.meta?.changes!==1)throw Error('github_write_receipt_unconfirmed');
 }
 const NATIVE_RELEASE_STATES=new Set(['disabled_or_stopped','standing_inactive','release_reconciliation_required','no_eligible_draft',
- 'exact_review_required','exact_native_scope_required','pr_not_exact_or_mergeable','exact_ci_not_green','source_changed','source_repin_queued','source_scope_invalidated','source_pr_closed_unmerged','pr_file_scope_invalid','pr_blob_invalid','pr_blob_mismatch','pr_head_invalid','pr_tree_invalid','stopped_or_expired','release_already_claimed','merged_pending_protected_deploy','release_not_completed']);
+ 'exact_review_required','external_review_changes_requested','external_review_unavailable','exact_native_scope_required','pr_not_exact_or_mergeable','exact_ci_not_green','source_changed','source_repin_queued','source_scope_invalidated','source_pr_closed_unmerged','pr_file_scope_invalid','pr_blob_invalid','pr_blob_mismatch','pr_head_invalid','pr_tree_invalid','stopped_or_expired','release_already_claimed','merged_pending_protected_deploy','release_not_completed']);
 async function observeNativeRelease(db,now,result){
  const state=NATIVE_RELEASE_STATES.has(result?.state)?result.state:'publisher_unconfirmed';
  await db.prepare(`INSERT INTO hud_autonomous_lane_observations(lane,observed_at,state) VALUES('native_release',?,?)
@@ -2476,9 +2476,6 @@ const standingProductObservations=new WeakMap();
 function standingProductState(db,now,state,fence=null,nextEligibleAt=null){
  if(!db||typeof db!=='object')return;
  const previous=standingProductObservations.get(db);
- // The same tick's scanner sees the deferred waiting row after maintenance.
- // Do not replace its exact capacity reason with a generic waiting label.
- if(previous?.observed_at===now&&state==='earlier_source_request'&&['standing_code_route_cooldown','standing_code_route_unavailable'].includes(previous.state))return;
  if(!previous||previous.observed_at<=now)standingProductObservations.set(db,{observed_at:now,state,...(fence?{source_author_fence:fence}:{}),...(Number.isSafeInteger(nextEligibleAt)&&nextEligibleAt>now?{next_eligible_at:nextEligibleAt}:{})});
 }
 // Standing discovery needs the bounded public blob to locate a known exact
@@ -2559,7 +2556,32 @@ export async function maintainRepositoryStandingProduct(env,now=Date.now(),send=
   if(await db.prepare("SELECT id FROM hud_cloud_workforce_jobs WHERE state='uncertain' LIMIT 1").first()){observe('uncertain_work');return null;}
   // Only requests the current approval can actually dispatch may reserve the
   // queue. Retain older receipts, but never let inactive series block work.
-  if(await db.prepare("SELECT id FROM hud_direct_source_requests WHERE state='waiting' AND series_approved_at=? AND expires_at>? LIMIT 1").bind(series.approved_at,now).first()){observe('earlier_source_request');return null;}
+  now=Math.max(now,clock());
+  if(!validDirectRequestSeries(series,now)){observe('standing_inactive');return null;}
+  if(await db.prepare("SELECT id FROM hud_direct_source_requests WHERE state='waiting' AND series_approved_at=? AND expires_at>? LIMIT 1").bind(series.approved_at,now).first()){
+   // Re-read the same owner-first waiting row that maintenance would select.
+   // A fresh capacity proof describes this exact registered waiting request;
+   // never carry forward a stale previous wake's diagnostic or infer a reason
+   // for an ordinary owner request.
+   const sessions=JSON.stringify(await standingSourceSessionHashes());
+   now=Math.max(now,clock());
+   if(!validDirectRequestSeries(series,now)){observe('standing_inactive');return null;}
+   const waiting=await db.prepare(`SELECT id,request_text,target,session_sha256 FROM hud_direct_source_requests
+    WHERE state='waiting' AND expires_at>? AND series_approved_at=?
+    ORDER BY CASE WHEN session_sha256 IN (SELECT value FROM json_each(?)) THEN 1 ELSE 0 END,created_at,id LIMIT 1`)
+    .bind(now,series.approved_at,sessions).first();
+   if(waiting){
+    const target=directHudRepairTarget(waiting.request_text);
+    if(target?.id===waiting.target&&await exactAutomaticStandingRule(waiting,target)){
+     now=Math.max(now,clock());
+     if(!validDirectRequestSeries(series,now)){observe('standing_inactive');return null;}
+     const deferred=await standingSourceCodeDeferral(env,now);
+     if(!await gate(db)){observe('disabled_or_stopped');return null;}
+     if(deferred){observe(deferred.body.error,null,deferred.body.next_eligible_at);return null;}
+    }
+    observe('earlier_source_request');return null;
+   }
+  }
   now=Math.max(now,clock());
   if(!validDirectRequestSeries(series,now)){observe('standing_inactive');return null;}
   const defer=await standingSourceCodeDeferral(env,now);

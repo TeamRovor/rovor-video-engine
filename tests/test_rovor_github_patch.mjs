@@ -1234,6 +1234,18 @@ for(const [rebased,reviewVariant] of [[false,'clear'],[true,'clear'],[true,'reba
  };
  reviewMode='changes';assert.equal((await releaseNativeHudDraft(s.env,NOW+1,send)).state,'external_review_changes_requested');
  reviewMode='unavailable';assert.equal((await releaseNativeHudDraft(s.env,NOW+1,send)).state,'external_review_unavailable');
+ // Actual scheduler observation must preserve safe fixed review reasons,
+ // not report a generic publisher failure or leak external review details.
+ if(!rebased&&reviewVariant==='clear'){
+  for(const [mode,state] of [['changes','external_review_changes_requested'],['unavailable','external_review_unavailable']]){
+   reviewMode=mode;
+   await githubPatchTick(s.env,NOW+1,send,()=>NOW+1);
+   const observed=(await githubPatchStatus(s.env)).native_release_observation;
+   assert.deepEqual({...observed},{observed_at:NOW+1,state});
+   assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_github_native_releases').get().n,0);
+   assert(!calls.some(x=>x.url.endsWith('/merge')||x.url.endsWith('/graphql')));
+  }
+ }
  assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_github_native_releases').get().n,0);
  assert(!calls.some(x=>x.url.endsWith('/merge')||x.url.endsWith('/graphql')));
  reviewMode='clear';assert.equal((await releaseNativeHudDraft(s.env,NOW+1,send)).state,'exact_ci_not_green');
@@ -5484,15 +5496,31 @@ test('standing replenishment defers only matching code route cooldown without sp
  db.prepare('UPDATE hud_hosted_chat_holds SET cooldown_until=?').run(cooled+120000);
  const deferred=await maintainDirectHudRequests(s.env,cooled+1,noNetwork,()=>cooled+1);
  assert.equal(deferred.body.error,'standing_code_route_cooldown');
+ assert.equal(await maintainRepositoryStandingProduct(s.env,cooled+100,noNetwork,()=>cooled+101),null);
+ const observed=(await githubPatchStatus(s.env)).standing_product_discovery;
+ assert.equal(observed.state,'standing_code_route_cooldown');
+ assert.equal(observed.next_eligible_at,cooled+120000);
+ // An expired hold is not sticky. The next scan uses current presence and
+ // reports the waiting row, rather than the previous wake's cooldown.
+ db.prepare('UPDATE hud_hosted_chat_holds SET cooldown_until=?').run(cooled+102);
+ db.prepare('UPDATE hud_hosted_chat_presence SET updated_at=?,demand_until=?').run(cooled+103,cooled+60103);
+ assert.equal(await maintainRepositoryStandingProduct(s.env,cooled+103,noNetwork,()=>cooled+104),null);
+ const recovered=(await githubPatchStatus(s.env)).standing_product_discovery;
+ assert.equal(recovered.state,'earlier_source_request');assert(!Object.hasOwn(recovered,'next_eligible_at'));
+ db.prepare('UPDATE hud_hosted_chat_holds SET cooldown_until=?').run(cooled+120000);
  assert.equal(db.prepare('SELECT state FROM hud_direct_source_requests WHERE session_sha256=?').get(digest(rule.id)).state,'waiting');
  assert.equal(attemptCount(),0);
  // Identical owner request coalesces with the existing exact standing
  // request; a truly distinct owner request still enters despite the hold.
- assert.equal((await queueDirectHudRepair(s.env,request,digest('explicit owner same'),cooled+2,noNetwork,null,true)).status,200);
+ assert.equal((await queueDirectHudRepair(s.env,request,digest('explicit owner same'),cooled+105,noNetwork,null,true)).status,200);
  const ownerRequest={confirm:'assign_public_hud_source_v1',text:'Fix repository file tools/video_version_delta_qa.py:1: Improve exact video metadata handling.'};
- assert.equal((await queueDirectHudRepair(s.env,ownerRequest,digest('explicit owner'),cooled+2,noNetwork,null,true)).status,202,'distinct ordinary owner intake is not rejected by automatic gate');
+ assert.equal((await queueDirectHudRepair(s.env,ownerRequest,digest('explicit owner'),cooled+105,noNetwork,null,true)).status,202,'distinct ordinary owner intake is not rejected by automatic gate');
+ assert.equal(await maintainRepositoryStandingProduct(s.env,cooled+106,noNetwork,()=>cooled+107),null);
+ assert.equal((await githubPatchStatus(s.env)).standing_product_discovery.state,'earlier_source_request');
  db.exec('UPDATE hud_cloud_workforce_control SET enabled=0');
- assert.equal((await auto(cooled+3)).body.error,'workforce_stopped');
+ assert.equal(await maintainRepositoryStandingProduct(s.env,cooled+108,noNetwork,()=>cooled+109),null);
+ assert.equal((await githubPatchStatus(s.env)).standing_product_discovery.state,'disabled_or_stopped');
+ assert.equal((await auto(cooled+110)).body.error,'workforce_stopped');
  assert.equal(attemptCount(),0);db.close();
 });
 
