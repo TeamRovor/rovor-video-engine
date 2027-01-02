@@ -454,4 +454,95 @@ class TestReleaseReceiver(unittest.TestCase):
             file.write_text(json.dumps({'sha':sha,'run_id':10,'state':'staging'}));self.assertEqual(status()['state'],'staging')
             file.write_text(json.dumps({'sha':sha,'run_id':10,'state':'complete'}));pending.unlink();self.assertEqual(status()['state'],'complete')
 
+
+
+class TestOmniRouteHostRecovery(unittest.TestCase):
+    def setUp(self):
+        from unittest.mock import patch
+        self.patch=patch
+        self.temp=tempfile.TemporaryDirectory()
+        self.state=Path(self.temp.name)/'health.json'
+        self.cid='a'*64
+        self.started='2027-01-02T04:00:00.123456789Z'
+        self.sample=(self.cid,self.started)
+        self.ext=patch.object(release,'external_omniroute_guard',return_value=False)
+        self.read=patch.object(release,'unhealthy_omniroute',side_effect=lambda:self.sample)
+        self.cmd=patch.object(release,'command',return_value='')
+        self.external=self.ext.start()
+        self.reads=self.read.start()
+        self.calls=self.cmd.start()
+        self.addCleanup(self.cmd.stop);self.addCleanup(self.read.stop);self.addCleanup(self.ext.stop);self.addCleanup(self.temp.cleanup)
+    def tick(self,at):
+        return release.omniroute_recovery_tick(self.state,at)
+    def test_sustained_same_generation_and_cooldown(self):
+        for at in (100,130,160,190):
+            self.assertEqual(self.tick(at),'observing')
+        self.calls.assert_not_called()
+        self.assertEqual(self.tick(220),'restart_requested')
+        self.calls.assert_called_once_with(['docker','restart','--time','10',self.cid],timeout=25)
+        self.assertEqual(json.loads(self.state.read_text())['attempt'],220)
+        self.assertEqual(self.tick(250),'cooldown')
+        self.assertEqual(self.calls.call_count,1)
+    def test_no_restart_on_healthy_unknown_starting_or_stopped_and_gap(self):
+        self.assertEqual(self.tick(100),'observing')
+        self.sample=None
+        self.assertEqual(self.tick(130),'not_unhealthy')
+        self.sample=(self.cid,self.started)
+        self.assertEqual(self.tick(160),'observing')
+        self.assertEqual(self.tick(280),'observing') # missed timer: not continuous evidence
+        self.calls.assert_not_called()
+    def test_generation_change_and_final_read_race_never_restart(self):
+        for at in (100,130,160,190):self.tick(at)
+        self.sample=('b'*64,self.started)
+        self.assertEqual(self.tick(220),'observing')
+        for at in (250,280,310):self.tick(at)
+        self.reads.side_effect=[self.sample,None]
+        self.assertEqual(self.tick(340),'changed')
+        self.calls.assert_not_called()
+    def test_external_guard_prevents_duplicate_and_corrupt_state_cools_down(self):
+        self.external.return_value=True
+        self.assertEqual(self.tick(100),'external_guard')
+        self.reads.assert_not_called()
+        self.external.return_value=False
+        self.state.write_text('not json')
+        for at in (100,130,160,190):self.tick(at)
+        self.assertEqual(self.tick(220),'cooldown')
+        self.calls.assert_not_called()
+    def test_failed_restart_is_recorded_and_not_replayed(self):
+        for at in (100,130,160,190):self.tick(at)
+        self.calls.side_effect=release.Fail('command_unavailable')
+        self.assertEqual(self.tick(220),'restart_unconfirmed')
+        self.assertEqual(self.tick(250),'cooldown')
+        self.assertEqual(self.calls.call_count,1)
+    def test_exact_docker_health_contract(self):
+        self.read.stop()
+        expected=self.cid+'|'+self.started+'|running|unhealthy|8|unless-stopped'
+        for response in (expected.replace('unhealthy','healthy'),expected.replace('running','exited'),
+                         expected.replace('unhealthy','starting'),expected.replace('|8|','|7|'),
+                         expected.replace('unless-stopped','no'),expected.replace(self.cid,'invalid'),'', 'malformed'):
+            self.calls.return_value=response
+            self.assertIsNone(release.unhealthy_omniroute())
+        self.calls.return_value=expected
+        self.assertEqual(release.unhealthy_omniroute(),(self.cid,self.started))
+        self.calls.assert_called_with(['docker','inspect','--format', '{{.Id}}|{{.State.StartedAt}}|{{.State.Status}}|{{.State.Health.Status}}|{{.State.Health.FailingStreak}}|{{.HostConfig.RestartPolicy.Name}}',release.OMNIROUTE_CONTAINER],timeout=5)
+
+
+class TestOmniRouteRecoveryEntryPoint(unittest.TestCase):
+    def test_external_guard_presence_and_unknown_inspection(self):
+        from unittest.mock import patch
+        with patch.object(release.os,'access',return_value=False),patch.object(release,'command') as command:
+            self.assertFalse(release.external_omniroute_guard());command.assert_not_called()
+        with patch.object(release.os,'access',return_value=True),patch.object(release,'command') as command:
+            command.return_value='{ path='+release.OMNIROUTE_EXTERNAL_GUARD+' ; }'
+            self.assertTrue(release.external_omniroute_guard())
+            command.return_value='';self.assertFalse(release.external_omniroute_guard())
+            command.side_effect=release.Fail('command_unavailable');self.assertTrue(release.external_omniroute_guard())
+    def test_recovery_exception_does_not_block_existing_release_cycle(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);(root/'pending').mkdir()
+            with patch.object(release,'ROOT',Path('/opt/rovor/runtime')),patch.object(release,'SPOOL',root),patch.object(release,'omniroute_recovery_tick',side_effect=OSError('fixture')) as guard,patch.object(release,'retain') as retain,patch.object(release,'refresh_installed_deployer') as refresh,patch.object(release,'live_sha',return_value=None):
+                release.main()
+                guard.assert_called_once();retain.assert_called_once();refresh.assert_called_once()
+
 if __name__=='__main__':unittest.main()

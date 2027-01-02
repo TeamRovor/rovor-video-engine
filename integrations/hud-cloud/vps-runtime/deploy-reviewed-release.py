@@ -416,7 +416,88 @@ def verified_tip_pending(sha,tip):
 def refresh_installed_deployer():
     live=live_sha()
     if live: install_deployer(ROOT/'hud-releases'/live)
+# Docker's restart policy covers process exit, not a running unhealthy gateway.
+# The already-installed host timer invokes this before any GitHub/release work.
+# No new service, network request, inference, DB access or owner dependency.
+OMNIROUTE_CONTAINER='rovor-private-omniroute-1'
+OMNIROUTE_HEALTH_STATE=Path('/run/rovor-omniroute-deployer-recovery.json')
+OMNIROUTE_OBSERVE=120
+OMNIROUTE_MAX_OBSERVATION_GAP=90
+OMNIROUTE_COOLDOWN=600
+OMNIROUTE_EXTERNAL_GUARD='/usr/local/sbin/rovor-omniroute-health-guard'
+def external_omniroute_guard():
+    # A separately installed, already loaded ExecStartPre guard takes
+    # precedence; never have two watchdogs independently restart a gateway.
+    if not os.access(OMNIROUTE_EXTERNAL_GUARD,os.X_OK):return False
+    try:
+        loaded=command(['systemctl','show','rovor-hud-release.service','--property=ExecStartPre','--value'],timeout=3)
+        return OMNIROUTE_EXTERNAL_GUARD in loaded
+    except Exception:return True
+def unhealthy_omniroute():
+    fmt='{{.Id}}|{{.State.StartedAt}}|{{.State.Status}}|{{.State.Health.Status}}|{{.State.Health.FailingStreak}}|{{.HostConfig.RestartPolicy.Name}}'
+    try:
+        fields=command(['docker','inspect','--format',fmt,OMNIROUTE_CONTAINER],timeout=5).split('|')
+        if len(fields)!=6:return None
+        cid,started,status,health,failures,policy=fields
+        if not re.fullmatch(r'[a-f0-9]{64}',cid) or not re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}(?:\.[0-9]{1,9})?Z',started):return None
+        if status!='running' or health!='unhealthy' or policy!='unless-stopped' or not failures.isdigit() or int(failures)<8:return None
+        return cid,started
+    except Exception:return None
+def omniroute_recovery_tick(state_path=OMNIROUTE_HEALTH_STATE,now=None):
+    if external_omniroute_guard():return 'external_guard'
+    now=time.monotonic() if now is None else now
+    if not isinstance(now,(int,float)) or not 0<=now<float('inf'):return 'unknown'
+    state={}
+    try:
+        if state_path.is_symlink() or not state_path.is_file():
+            if state_path.exists() or state_path.is_symlink():return 'state_unavailable'
+        else:
+            if state_path.stat().st_size>512:raise ValueError()
+            state=json.loads(state_path.read_text())
+            if not isinstance(state,dict):raise ValueError()
+            for key in ('first','last','attempt'):
+                value=state.get(key)
+                if value is not None and (type(value) not in (int,float) or not 0<=value<=now):raise ValueError()
+    except (OSError,ValueError,TypeError):
+        # Corrupt or clock-inconsistent state never grants an immediate retry.
+        state={'attempt':now}
+    sample=unhealthy_omniroute()
+    attempt=state.get('attempt')
+    if sample is None:
+        # Healthy, starting, stopped, unknown and failed inspect all break
+        # continuous unhealthy observation. Keep a known restart cooldown.
+        if state.get('id') or state.get('first') is not None:atomic_text(state_path,json.dumps({'attempt':attempt}))
+        return 'not_unhealthy'
+    cid,started=sample
+    same=state.get('id')==cid and state.get('started')==started
+    first,last=state.get('first'),state.get('last')
+    if not same or first is None or last is None or not first<=last<=now or now-last>OMNIROUTE_MAX_OBSERVATION_GAP:
+        first=now
+    observed={'id':cid,'started':started,'first':first,'last':now,'attempt':attempt}
+    atomic_text(state_path,json.dumps(observed))
+    if now-first<OMNIROUTE_OBSERVE:return 'observing'
+    if attempt is not None and now-attempt<OMNIROUTE_COOLDOWN:return 'cooldown'
+    # Recheck exact generation immediately before the bounded recovery. Save
+    # attempt before the external action; an uncertain restart stays cooled down.
+    if unhealthy_omniroute()!=sample:
+        atomic_text(state_path,json.dumps({'attempt':attempt}))
+        return 'changed'
+    observed['attempt']=now
+    atomic_text(state_path,json.dumps(observed))
+    try:
+        command(['docker','restart','--time','10',cid],timeout=25)
+        print('omniroute_host_recovery_requested',flush=True)
+        return 'restart_requested'
+    except Exception:
+        print('omniroute_host_recovery_unconfirmed',flush=True)
+        return 'restart_unconfirmed'
+
 def main():
+    # An unhealthy gateway must recover even if no release or model job is
+    # queued. Host recovery is best-effort and cannot block the release lane.
+    if ROOT==Path('/opt/rovor/runtime'):
+        try: omniroute_recovery_tick()
+        except Exception: print('omniroute_host_recovery_unavailable',flush=True)
     # Newest pending first. A newer SHA whose safety checks are still running
     # must not block an older already-tested ancestor from activating.
     try: retain()
