@@ -22,7 +22,7 @@ const P='a8c81b20-2dd6-4cf6-a839-881339d22901';
 const ret=(status,body)=>({status,body});
 // Fixed stage labels only: never emit D1 SQL, output, request/session IDs,
 // credentials or arbitrary exception text. Keep separate successful work.
-export async function maintainBusinessLanes(env,now=Date.now(),clock=null,afterReceipt=false){
+export async function maintainBusinessLanes(env,now=Date.now(),clock=null,continueDiscovery=false){
  const db=env.DB,errors=[],results={}
  const stages=[
   ['system_project',()=>ensureRovorProjectFromVerifiedWork(db,now)],
@@ -48,10 +48,12 @@ export async function maintainBusinessLanes(env,now=Date.now(),clock=null,afterR
  ];
  const ordered=await prioritizeActions(db,stages).catch(()=>stages);
  for(const [stage,execute] of ordered){try{results[stage]=await execute();if(stage==='motion_portfolio'&&results[stage]?.state==='unconfirmed')errors.push('motion_portfolio_unconfirmed');if(stage==='client_operations'&&CLIENT_OPERATIONS_ERRORS.includes(results[stage]?.stage_error)){errors.push(results[stage].stage_error);console.warn('business_lane_unconfirmed:'+results[stage].stage_error);}}catch{errors.push(stage+'_unconfirmed');console.warn('business_lane_unconfirmed:'+stage);}}
- // The existing settled-receipt continuation has permission to use the
- // same guarded fallback as the owner command. Other callers retain their
- // original behavior, including the independent scheduled discovery lane.
- if(afterReceipt)try{results.native_discovery=await nativeAfterProjects(env,typeof clock==='function'?Math.max(now,clock()):now);}catch{errors.push('native_discovery_unconfirmed');console.warn('business_lane_unconfirmed:native_discovery');}
+ // A newly settled exact unknown discovery report has released its lane.
+ // The independent scheduled discovery lane may have checked while it was
+ // still occupied. Reuse the guarded continuation in this same wake; never
+ // replay the unknown request or manufacture a claim. Owner/receipt callers
+ // explicitly request this same continuation, so it runs at most once here.
+ if(continueDiscovery||results.discovery_recovery===true)try{results.native_discovery=await nativeAfterProjects(env,typeof clock==='function'?Math.max(now,clock()):now);}catch{errors.push('native_discovery_unconfirmed');console.warn('business_lane_unconfirmed:native_discovery');}
  return {results,errors}
 }
 // Report real locally tracked terminal work separately from model employees.
@@ -100,14 +102,13 @@ export async function requestBusinessWork(env,body,now=Date.now(),defer=null){
    const started=Date.now(),clock=()=>now+Math.max(0,Date.now()-started)
    if(requested)defer((async()=>{
     if(!await bootstrapMode(db)||(await db.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first())?.enabled!==1)return
-    await maintainBusinessLanes(env,clock(),clock)
-    await nativeAfterProjects(env,clock())
+    await maintainBusinessLanes(env,clock(),clock,true)
    })().catch(()=>console.warn('interactive_business_continuation_unconfirmed')))
    return ret(200,{source:'authorized_business_autonomy',state:stats.executing||terminalWork?.running?'already_working':stats.queued||terminalWork?.queued?'queued':'waiting',project_present:null,active_jobs:active<=100?active:null,active_terminal:terminals,saved_project_results:null,work_counts:stats,terminal_work:terminalWork,background_requested:requested,inference_started:false,mac_required:false,stage_errors:terminalWork?[]:['terminal_status_unconfirmed']})
   }catch{/* Keep the existing synchronous action if the fast snapshot cannot be confirmed. */}
  }
- const {results,errors}=await maintainBusinessLanes(env,now)
- let discovery=null;try{discovery=await nativeAfterProjects(env,now);}catch{errors.push('native_discovery_unconfirmed')}
+ const {results,errors}=await maintainBusinessLanes(env,now,null,true)
+ const discovery=results.native_discovery??null
  let project=null,operations=null,counts=null,reviews=null,terminals=null,global=null
  const integer=n=>Number.isSafeInteger(n)&&n>=0
  try{const rows=await db.prepare(`SELECT id FROM hud_project_revisions p WHERE id IN (?,?) AND stage<>'closed' AND revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id)`).bind(P,CLIENT_OPERATIONS_PROJECT).all()

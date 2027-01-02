@@ -196,3 +196,90 @@ test('temporary project-priority read failure retains recovery, review and objec
  for(const name of ['research_next','motion_portfolio','original_audio','project_actions'])assert(order.indexOf('objective_replenishment')>=0&&order.indexOf('objective_replenishment')<order.indexOf(name));
  assert.equal(new Set(order).size,order.length);
 });
+
+// The cron’s independent discovery lane may already have returned queue_busy
+// while maintenance was still closing an expired unknown report. Use a real
+// D1-shaped SQLite fixture and an existing distinct evidence item: recovery
+// must produce that assignment without another scheduler wake or model call.
+async function recoveryFixture(at){
+ const sqlite=new DatabaseSync(':memory:');sqlite.exec(readFileSync(new URL('../integrations/hud-cloud/schema.sql',import.meta.url),'utf8'));
+ const DB={prepare(sql){const stmt=sqlite.prepare(sql),wrap=(...args)=>({
+  bind:wrap,first:()=>stmt.get(...args)??null,all:()=>({results:stmt.all(...args)}),run:()=>({meta:{changes:stmt.run(...args).changes}})
+ });return wrap();}};
+ DB.batch=rows=>{sqlite.exec('BEGIN');try{const result=rows.map(row=>row.run());sqlite.exec('COMMIT');return result;}catch(e){sqlite.exec('ROLLBACK');throw e;}};
+ sqlite.exec("UPDATE hud_cloud_workforce_control SET enabled=1");
+ sqlite.prepare("UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=?").run(source,at-60000,at+3600000);
+ sqlite.prepare("INSERT INTO hud_hosted_bootstrap_route(id,connection_id,marker,verified_at,activated_at) VALUES(1,?,?,?,?)").run('fixture-route','c'.repeat(64),at,at);
+ sqlite.prepare("INSERT INTO hud_hosted_worker_contact(id,observed_at) VALUES(1,?)").run(at);
+ const previous='issue-700',next='issue-701',id='gc-rec-'+createHash('sha256').update('rovor-discovery-v2:'+previous).digest('hex').slice(0,48);
+ const insert=sqlite.prepare("INSERT INTO hud_auto_discovery_inbox(id,discovery_key,day_id,created_at,content,priority,state) VALUES(?,?,?,?,?,?,'pending_review')");
+ insert.run('old-evidence',previous,Math.floor(at/86400000),at-20000,'Verified prior public defect',95);
+ const {refillDiscovery}=await import('../integrations/hud-cloud/approved-workforce.mjs');
+ const series=sqlite.prepare('SELECT active,source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1').get();
+ assert.equal((await refillDiscovery(DB,series,at-15000)).queued,true);
+ sqlite.prepare("UPDATE hud_cloud_workforce_jobs SET state='uncertain',started_at=?,finished_at=?,error_code='chat_upstream_unavailable' WHERE id=?").run(at-14000,at-10000,id);
+ sqlite.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(id,'a'.repeat(64),at-1000,'gemini/model','gemini','model','fixture',at-13000);
+ insert.run('new-evidence',next,Math.floor(at/86400000),at-500,'Distinct verified public defect',90);
+ sqlite.prepare("INSERT INTO hud_native_discovery_clock(id,started_at,finished_at,result_state) VALUES(1,?,?,'no_new_evidence_backed_work')").run(at-100,at-100);
+ return {sqlite,env:{DB,ROVOR_NATIVE_DISCOVERY_ENABLED:'true',ROVOR_GITHUB_APP_ID:'123',ROVOR_GITHUB_INSTALLATION_ID:'456',ROVOR_GITHUB_APP_PRIVATE_KEY:'-----BEGIN PRIVATE KEY-----\n'+'A'.repeat(600)+'\n-----END PRIVATE KEY-----'},id,previous,next};
+}
+test('scheduled maintenance immediately reuses distinct evidence after an exact expired-report closure',async t=>{
+ const at=Date.now(),{env,sqlite,id,next,previous}=await recoveryFixture(at);
+ const {maintainBusinessLanes}=await import('../integrations/hud-cloud/business-autonomy.mjs');
+ const deny=t.mock.method(globalThis,'fetch',async()=>{throw Error('network is not needed for existing verified evidence')});
+ const result=await maintainBusinessLanes(env,at);
+ assert.equal(result.results.discovery_recovery,true);
+ assert.equal(result.results.native_discovery?.state,'hosted_assignment_queued');
+ assert.equal(result.results.native_discovery?.assignment_queued,true);
+ assert.equal(sqlite.prepare("SELECT task_id FROM hud_cloud_workforce_jobs WHERE state='queued'").get()?.task_id,'cloud-discovery-'+next);
+ assert.deepEqual({...sqlite.prepare('SELECT state,error_code,output,actual_model FROM hud_cloud_workforce_jobs WHERE id=?').get(id)},{state:'failed',error_code:'walter_closed_unknown_result',output:null,actual_model:null});
+ assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE task_id=?").get('cloud-discovery-'+previous).n,1);
+ assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_uncertain_closures WHERE job_id=?').get(id).n,1);
+ assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_claims').get().n,1);
+ assert.equal(deny.mock.callCount(),0);
+ const repeat=await maintainBusinessLanes(env,at+1);
+ assert.equal(repeat.results.discovery_recovery,false);assert.equal(repeat.results.native_discovery,undefined);
+ assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE state='queued'").get().n,1);
+ sqlite.close();
+});
+
+test('same-wake recovery never starts discovery on STOP or a merely unconfirmed closure, and other occupied work still blocks dispatch',async t=>{
+ const {maintainBusinessLanes}=await import('../integrations/hud-cloud/business-autonomy.mjs');
+ const deny=t.mock.method(globalThis,'fetch',async()=>{throw Error('network not expected')});
+ for(const reason of ['stopped','standing-expired','unexpired','closure-error','other-uncertain','other-queued']){
+  const at=Date.now(),{env,sqlite,id}=await recoveryFixture(at);
+  if(reason==='stopped')sqlite.exec('UPDATE hud_cloud_workforce_control SET enabled=0');
+  if(reason==='standing-expired')sqlite.prepare('UPDATE hud_cloud_workforce_series SET expires_at=?').run(at);
+  if(reason==='closure-error')env.DB.batch=()=>{throw Error('unconfirmed fixture batch');};
+  if(reason==='unexpired')sqlite.prepare('UPDATE hud_hosted_workforce_claims SET expires_at=? WHERE job_id=?').run(at+1000,id);
+  if(reason.startsWith('other-'))sqlite.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state) VALUES(?,?,'Jane','plan','Existing distinct work','Public plan',?,'v2',?,?)").run('other-job','other-task',source,at-2000,reason.slice(6));
+  const result=await maintainBusinessLanes(env,at);
+  const closed=reason.startsWith('other-');
+  assert.equal(result.results.discovery_recovery,reason==='closure-error'?undefined:closed,reason);
+  if(reason==='closure-error')assert(result.errors.includes('discovery_recovery_unconfirmed'));
+  assert.equal(result.results.native_discovery?.state,closed?'queue_busy':undefined,reason);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_uncertain_closures').get().n,closed?1:0,reason);
+  assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE task_id='cloud-discovery-issue-701'").get().n,0,reason);
+  sqlite.close();
+ }
+ assert.equal(deny.mock.callCount(),0);
+});
+
+test('explicit continuation shares the same guarded recovery once in synchronous and deferred paths',async t=>{
+ const {requestBusinessWork}=await import('../integrations/hud-cloud/business-autonomy.mjs');
+ const body={confirm:'continue_public_business_work_v1'};
+ const deny=t.mock.method(globalThis,'fetch',async()=>{throw Error('network not expected')});
+ for(const deferred of [false,true]){
+  const at=Date.now(),{env,sqlite,id,next}=await recoveryFixture(at);
+  let work=null;
+  const response=await requestBusinessWork(env,body,at,deferred?p=>{assert.equal(work,null);work=p;}:null);
+  assert.equal(response.status,200);
+  if(deferred){assert.equal(response.body.background_requested,true);assert(work);await work;}
+  else{assert.equal(response.body.native_discovery_state,'hosted_assignment_queued');assert.equal(response.body.state,'queued');assert.equal(response.body.work_counts.queued,1);}
+  assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_uncertain_closures WHERE job_id=?').get(id).n,1);
+  assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE task_id=? AND state='queued'").get('cloud-discovery-'+next).n,1);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_claims').get().n,1);
+  sqlite.close();
+ }
+ assert.equal(deny.mock.callCount(),0);
+});
