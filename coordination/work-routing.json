@@ -2036,6 +2036,16 @@
       ],
       "objective": "reduce-repeat-work"
     },
+    "trusted-recurring-main-reader-20270102": {
+      "lane": "operations",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci",
+        "local-exec"
+      ],
+      "objective": "reduce-repeat-work"
+    },
     "ask-rovor-app-preview-finish-20261231": {
       "lane": "integration",
       "requires": [
