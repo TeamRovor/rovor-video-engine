@@ -503,7 +503,12 @@ export async function preferStaticNativePythonRoute(db,job,routes,now){
   const structured=eligible.find(r=>r.provider==='groq'&&r.route==='groq/openai/gpt-oss-120b'&&r.actual_model==='openai/gpt-oss-120b')||eligible.find(r=>r.provider==='groq'&&r.route==='groq/openai/gpt-oss-20b'&&r.actual_model==='openai/gpt-oss-20b');
   if(structured)return structured;
  }
+ // The static path returns before the shared job-route selector. Apply
+ // the same bounded exact-account transport recovery here. A source-format
+ // invalid receipt alone is not evidence against a different artifact.
+ eligible=await preferRecentlyResponsiveRoutes(db,eligible,now);
  eligible=await preferRecentlyRateResponsiveRoutes(db,eligible,now);
+ eligible=await preferRecentlyDefinitiveResponsiveRoutes(db,eligible,now,{transportOnly:true});
  if(eligible.length<2||!Number.isSafeInteger(now))return eligible[0]??null;
  const kind=parseNativePythonPrompt(job.prompt)?.artifact_type;if(!['html','svg'].includes(kind))return eligible[0];
  try{
@@ -730,12 +735,12 @@ export async function preferRecentlyRateResponsiveRoutes(db,routes,now){
 // the rolling day after three unresolved exact failures. A newer exact
 // positive free receipt restores preference. Do not alter admission,
 // replay the failed request, or exclude the last eligible route.
-export async function preferRecentlyDefinitiveResponsiveRoutes(db,routes,now){
+export async function preferRecentlyDefinitiveResponsiveRoutes(db,routes,now,{transportOnly=false}={}){
  if(routes.length<2||!n(now))return routes;
  try{
   const {results=[]}=await db.prepare(`SELECT c.route,c.provider,c.connection_id,c.actual_model,COUNT(DISTINCT j.id) AS failures,MAX(j.finished_at) AS last_failure
    FROM hud_hosted_workforce_claims c JOIN hud_cloud_workforce_jobs j ON j.id=c.job_id
-   WHERE j.state='failed' AND j.error_code IN ('chat_upstream_failed','invalid_receipt') AND j.output IS NULL AND j.output_sha256 IS NULL AND j.actual_model IS NULL
+   WHERE j.state='failed' AND ${transportOnly===true?"j.error_code='chat_upstream_failed'":"j.error_code IN ('chat_upstream_failed','invalid_receipt')"} AND j.output IS NULL AND j.output_sha256 IS NULL AND j.actual_model IS NULL
     AND j.finished_at BETWEEN ? AND ? AND c.authorized_at BETWEEN j.started_at AND j.finished_at AND c.authorized_at>0
     AND NOT EXISTS(SELECT 1 FROM hud_hosted_uncertain_closures q WHERE q.job_id=j.id)
     AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u WHERE u.job_id=j.id)
