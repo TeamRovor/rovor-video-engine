@@ -10693,7 +10693,7 @@
       "id": "rovor-source-coaching-distinct-evidence-20270101",
       "title": "Improve source worker coaching with distinct verified failure evidence",
       "priority": 1,
-      "status": "active",
+      "status": "done",
       "owner": "Amar / ChatGPT source coaching efficiency 20270101-2358",
       "branch": "fix/source-coaching-distinct-evidence-20270101",
       "scopes": [
@@ -10701,9 +10701,9 @@
         "tests/test_source_skill_lessons.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2027-01-02T00:13:28.101Z",
-      "next_update": "After exact protected VPS release readback and evidence of subsequent real source jobs",
-      "next_action": "Merged PR #1631 (97018aa8ff496164a8af94751077d11aa3178983); PR and post-merge production safety CI passed. VPS release run 53220722393 deploy-vps in_progress. Inspect exact release readback; only then mark deployed. Continue real receipt-driven coaching and route utilization, no synthetic inference or duplicate dispatch.",
+      "updated_at": "2027-01-02T00:25:04.846Z",
+      "next_update": "After new real reviewed source receipts are available",
+      "next_action": "Protected VPS release 53220722393 completed successfully: superseded included_in_live_descendant; verified healthy descendant includes the approved release (no separate activation). Focused coaching implementation and deployment scope complete; measure actual saved-token/acceptance changes only from subsequent real reviewed receipts.",
       "acceptance": "Duplicate job/outcome rows and retry copies of the same request cannot inflate cross-task lesson confidence; specialized recent verified lessons still rank, coaching preserves prompt transport and existing source authorization. Focused Node tests pass.",
       "evidence": [
         {
@@ -10726,6 +10726,13 @@
           "check": "Protected PR and post-merge safety-tests",
           "result": "Both passed; PR #1631 merged; VPS release readback pending",
           "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/53220722393"
+        },
+        {
+          "commit": "97018aa8ff496164a8af94751077d11aa3178983",
+          "platform": "Protected VPS live production readback",
+          "check": "Release deploy-vps job 164811406416",
+          "result": "Success; 2027-01-02T00:24:05Z verified healthy live descendant includes approved release",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/53220722393/job/164811406416"
         }
       ]
     },
@@ -10774,9 +10781,9 @@
         "tests/test_hud_native_code_tools.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2027-01-02T00:21:25.254Z",
-      "next_update": "After PR #1634 protected CI",
-      "next_action": "PR #1634 open. Exact canonical malformed review now returns invalid_receipt without provider inference; all valid contracts preserved. 15/15 native code tools tests, 16 direct assertions passed. Merge after protected safety CI; inspect release readback and real review receipts.",
+      "updated_at": "2027-01-02T00:25:04.846Z",
+      "next_update": "After automatic protected VPS release 53222568454 readback",
+      "next_action": "Merged PR #1634 (a3f19eb52f6fe0b845736d2c261545300e4cba87) after protected safety CI passed; automatic production workflow 53222568454 running. Verify exact activation or verified healthy live descendant; no paid inference. Live read showed 7 selectable providers, 20 routes, 840 verified stored free outputs, fresh worker contact, no queued/running work and 13 pending reviews; current replenishment already_attempted remains with the existing production owners.",
       "acceptance": "A malformed canonical wr-gc-patch-src review cannot send a provider request; valid single/multi legacy and projected review prompts retain exact bytes and current route-specific budgets; unrelated drafts/reviews unchanged.",
       "evidence": [
         {
@@ -10792,6 +10799,13 @@
           "check": "project_loop.py check and task_routing_pair.py",
           "result": "297-task pair valid; independent claim re-read",
           "reference": "coordination/tasks.json"
+        },
+        {
+          "commit": "a3f19eb52f6fe0b845736d2c261545300e4cba87",
+          "platform": "GitHub Actions",
+          "check": "PR #1634 protected safety-tests",
+          "result": "Passed and merged; automatic main release pending",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/53222195570"
         }
       ]
     }
