@@ -480,3 +480,126 @@ export async function objectiveTeamPlan(env,now=Date.now(),send=fetch){
  }
  return {source:'reviewed_canonical_team_plan',project_id:CREATIVE_PROJECT,release_sha:commit,observed_at:now,assignments:plan};
 }
+const directHex=(value,len)=>typeof value==='string'&&value.length===len&&/^[a-f0-9]+$/.test(value);
+const directTime=value=>Number.isSafeInteger(value)&&value>0;
+const directDigest=async value=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value))),x=>x.toString(16).padStart(2,'0')).join('');
+const directRole=value=>['Mike','Jane','Jesse','Gale','Gus','Saul','Hank'].includes(value);
+const safePath=value=>typeof value==='string'&&value.length>0&&value.length<=200&&!/[\\\x00-\x1f\x7f]/.test(value)&&value.split('/').every(x=>x&&x!=='.'&&x!=='..');
+export function directAuthorityFresh(p,now){
+ return !!p&&directTime(now)&&directHex(p.currentHead,40)&&directTime(p.observedAt)&&directTime(p.checkedAt)&&directTime(p.catchupCheckedAt)&&directTime(p.proofExpiresAt)&&
+ p.observedAt<=p.catchupCheckedAt&&p.catchupCheckedAt<=p.checkedAt&&p.checkedAt<=now&&now-p.observedAt<=45000&&p.proofExpiresAt>now&&p.proofExpiresAt<=p.checkedAt+10000&&p.proofExpiresAt<=p.observedAt+45000;
+}
+export async function materializeDirectAuthority(db,proof,now){
+ if(!directAuthorityFresh(proof,now))return null;
+ const load=async tuple=>{
+  if(!tuple||!/^gc-patch-src-[a-f0-9]{40}$/.test(tuple.job_id??'')||tuple.task_id!=='patch-'+tuple.job_id.slice(13)||
+    !directHex(tuple.request_id,64)||!directHex(tuple.session_sha256,64)||!safePath(tuple.path)||tuple.base_commit!==proof.currentHead||
+    !directHex(tuple.blob_sha,40)||!directHex(tuple.snippet_sha256,64)||!directHex(tuple.prompt_sha256,64)||!directHex(tuple.series_source_commit,40)||
+    !Number.isSafeInteger(tuple.start_line)||tuple.start_line<1||!Number.isSafeInteger(tuple.end_line)||tuple.end_line<tuple.start_line||
+    !directRole(tuple.employee)||tuple.kind!=='code_review'||tuple.job_actual_model!==null||!['queued','running'].includes(tuple.job_state)||
+    !directTime(tuple.series_approved_at)||!directTime(tuple.series_expires_at)||tuple.series_approved_at>now||tuple.series_expires_at<=now||
+    !directTime(tuple.request_created_at)||!directTime(tuple.request_expires_at)||tuple.request_created_at>now||tuple.request_expires_at<=now||
+    !directTime(tuple.source_authorized_at)||tuple.source_authorized_at!==tuple.job_created_at||tuple.job_created_at>now||
+    tuple.source_authorized_at<tuple.series_approved_at)return null;
+  const leaseFields=['job_started_at','lease_digest','lease_expires_at','authorized_at','route','provider','connection_id','actual_model'];
+  if(tuple.job_state==='queued'&&leaseFields.some(k=>tuple[k]!==null))return null;
+  if(tuple.job_state==='running'&&(!directTime(tuple.job_started_at)||tuple.job_started_at>now||!directHex(tuple.lease_digest,64)||!directTime(tuple.lease_expires_at)||tuple.lease_expires_at<=now||
+     (tuple.authorized_at!==null&&(!directTime(tuple.authorized_at)||tuple.authorized_at<tuple.job_started_at||tuple.authorized_at>now))||
+     ![tuple.route,tuple.provider,tuple.connection_id,tuple.actual_model].every(v=>typeof v==='string'&&v.length>0)||tuple.route!==tuple.provider+'/'+tuple.actual_model))return null;
+  const row=await db.prepare("SELECT j.prompt,s.snippet,r.request_text FROM hud_cloud_workforce_jobs j JOIN hud_github_patch_task_sources s ON s.job_id=j.id JOIN hud_direct_source_requests r ON r.job_id=j.id AND r.id=? WHERE j.id=?").bind(tuple.request_id,tuple.job_id).first();
+  if(!row||typeof row.prompt!=='string'||row.prompt.length>4000||typeof row.snippet!=='string'||!row.snippet||typeof row.request_text!=='string'||!row.request_text||
+     await directDigest(row.prompt)!==tuple.prompt_sha256||await directDigest(row.snippet)!==tuple.snippet_sha256)return null;
+  let packet;try{const at=row.prompt.indexOf('\n');if(at<0)return null;packet=JSON.parse(row.prompt.slice(at+1));}catch{return null;}
+  if(packet?.repository_source_v1!==true||packet.path!==tuple.path||packet.base_commit!==tuple.base_commit||packet.blob_sha!==tuple.blob_sha||
+    packet.source_excerpt!==row.snippet||packet.objective!==row.request_text||packet.author!==tuple.employee||
+    ['native_tool_call','native_direct_source_v2','autonomous_native','autonomous_functional','functional_corrective','corrective_attempt'].some(k=>Object.hasOwn(packet,k)))return null;
+  return Object.freeze({...tuple,job_prompt:row.prompt,source_excerpt:row.snippet,request_text:row.request_text});
+ };
+ try{
+  const candidate=await load(proof.candidate),primary=proof.primary===null?null:await load(proof.primary);
+  if(!candidate||proof.primary!==null&&!primary||primary&&(primary.job_id===candidate.job_id||primary.request_id===candidate.request_id||primary.employee===candidate.employee||primary.path===candidate.path))return null;
+  return Object.freeze({...proof,candidate,primary});
+ }catch{return null;}
+}
+export const directAuthorAttestation=t=>({stage:'source_author',request_id:t.request_id,source_path:t.path,base_commit:t.base_commit,blob_sha:t.blob_sha,snippet_sha256:t.snippet_sha256});
+// Bounded SQL fragment, only internal materialized authority with known exact tuple.
+// Expected row lease overrides used only for optional primary postclaim/postauth.
+export function directAuthorRowGate(alias,t,now,expected={}){
+ if(!['candidate_job','primary_job','j','other'].includes(alias)||!t?.job_prompt||!directTime(now))throw Error('parallel_direct_gate_invalid');
+ const a=alias,e={...t,...expected},lease=e.job_state==='running';
+ const sql=a+".id=? AND "+a+".task_id=? AND "+a+".employee=? AND "+a+".kind=? AND "+a+".prompt=? AND "+a+".source_commit=? AND "+a+".created_at=? AND "+a+".started_at IS ? AND "+a+".state=? AND "+a+".human_review='not_recorded' AND "+a+".actual_model IS NULL AND "+a+".output IS NULL AND "+a+".output_sha256 IS NULL AND "+a+".finished_at IS NULL AND "+a+".error_code IS NULL AND "+a+".reviewed_at IS NULL"+
+ " AND EXISTS(SELECT 1 FROM hud_github_patch_task_sources s JOIN hud_direct_source_requests r ON r.job_id=s.job_id JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 WHERE s.job_id="+a+".id AND s.path=? AND s.base_commit=? AND s.blob_sha=? AND s.snippet_sha256=? AND s.snippet=? AND s.start_line=? AND s.end_line=? AND s.authorized_at=? AND r.id=? AND r.session_sha256=? AND r.target='repository_source_v1' AND r.request_text=? AND r.state='queued' AND r.error_code IS NULL AND r.series_approved_at=? AND r.created_at=? AND r.expires_at=? AND r.expires_at>? AND z.approved_at=r.series_approved_at AND z.source_commit=? AND z.expires_at=? AND z.expires_at>? AND NOT EXISTS(SELECT 1 FROM hud_direct_source_request_aliases u WHERE u.request_id=r.id))"+
+ " AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u WHERE u.job_id="+a+".id) AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_usage u WHERE u.job_id="+a+".id) AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_rejections u WHERE u.job_id="+a+".id) AND NOT EXISTS(SELECT 1 FROM hud_hosted_retry_history u WHERE u.job_id="+a+".id) AND NOT EXISTS(SELECT 1 FROM hud_direct_source_attempt_outcomes u WHERE u.job_id="+a+".id OR u.request_id=?) AND NOT EXISTS(SELECT 1 FROM hud_native_source_attempt_outcomes u WHERE u.job_id="+a+".id)"+
+ (lease?" AND EXISTS(SELECT 1 FROM hud_hosted_workforce_claims c WHERE c.job_id="+a+".id AND c.lease_digest=? AND c.expires_at=? AND c.expires_at>? AND c.authorized_at IS ? AND c.route=? AND c.provider=? AND c.connection_id=? AND c.actual_model=?)":" AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_claims c WHERE c.job_id="+a+".id)");
+ const args=[t.job_id,t.task_id,t.employee,t.kind,t.job_prompt,t.base_commit,t.job_created_at,e.job_started_at,e.job_state,t.path,t.base_commit,t.blob_sha,t.snippet_sha256,t.source_excerpt,t.start_line,t.end_line,t.source_authorized_at,t.request_id,t.session_sha256,t.request_text,t.series_approved_at,t.request_created_at,t.request_expires_at,now,t.series_source_commit,t.series_expires_at,now,t.request_id,...(lease?[e.lease_digest,e.lease_expires_at,now,e.authorized_at,e.route,e.provider,e.connection_id,e.actual_model]:[])];
+ return {sql,args};
+}
+export function directCurrentGate(p,now){
+ return {sql:"EXISTS(SELECT 1 FROM hud_native_repo_catchup c WHERE c.id=1 AND c.state='ready' AND c.observed_at=? AND c.checked_at=? AND CASE WHEN json_valid(c.snapshot) THEN json_extract(c.snapshot,'$.head_sha') END=? AND c.observed_at BETWEEN ? AND ?) AND ? > ?",
+ args:[p.observedAt,p.catchupCheckedAt,p.currentHead,now-45000,now,p.proofExpiresAt,now]};
+}
+// Cheap hint only. No inference or GitHub calls from policy polling.
+export async function directParallelHint(db,now,phase='claim',candidateId=null){
+ const running=phase==='authorize'?2:1;
+ const global=await db.prepare(`SELECT 1 AS ready WHERE
+  (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
+  AND (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='running')=?
+  AND ${directPairIdleSql}
+  AND EXISTS(SELECT 1 FROM hud_hosted_worker_contact WHERE id=1 AND observed_at BETWEEN ? AND ?)
+  AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND approved_at<=? AND expires_at>?)`).bind(running,now,now,now-120000,now,now,now).first();
+ if(!global)return null;
+ const secondary=phase==='authorize';
+ return db.prepare(`SELECT p.id AS primaryId,p.employee AS employee,pc.provider,pc.connection_id,q.id AS candidateId
+  FROM hud_cloud_workforce_jobs p JOIN hud_hosted_workforce_claims pc ON pc.job_id=p.id
+  JOIN hud_github_patch_task_sources ps ON ps.job_id=p.id
+  JOIN hud_cloud_workforce_jobs q ON q.id<>p.id AND q.employee<>p.employee
+  JOIN hud_github_patch_task_sources qs ON qs.job_id=q.id AND qs.path<>ps.path AND qs.base_commit=ps.base_commit
+  WHERE p.state='running' AND q.state=? AND pc.authorized_at>0 AND pc.expires_at>?
+  AND p.id GLOB 'gc-patch-src-*' AND q.id GLOB 'gc-patch-src-*' AND length(p.id)=53 AND length(q.id)=53
+  AND p.kind='code_review' AND q.kind='code_review'
+  AND (p.employee IN ('Mike','Jane','Jesse','Gale','Gus','Saul','Hank')) AND (q.employee IN ('Mike','Jane','Jesse','Gale','Gus','Saul','Hank'))
+  AND (? IS NULL OR q.id=?) ORDER BY q.created_at,q.id LIMIT 1`).bind(secondary?'running':'queued',now,candidateId,candidateId).first();
+}
+export const directPairIdleSql=`NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state='uncertain' OR (id LIKE 'wr-%' AND state IN ('queued','running')))
+ AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_jobs WHERE state IN ('queued','running'))
+ AND NOT EXISTS(SELECT 1 FROM hud_pending_typed_work WHERE state='waiting' AND expires_at>?)
+ AND NOT EXISTS(SELECT 1 FROM hud_direct_source_requests WHERE state='waiting' AND expires_at>?)
+ AND NOT EXISTS(SELECT 1 FROM hud_github_patch_jobs WHERE state IN ('queued','running','uncertain'))
+ AND NOT EXISTS(SELECT 1 FROM hud_github_native_releases WHERE state IN ('claimed','uncertain'))`;
+export function directAuthorExclusiveSql(a){
+ if(!['candidate_job','primary_job','j','other'].includes(a))throw Error('parallel_direct_alias_invalid');
+ return `${a}.revision='v2'
+ AND (SELECT COUNT(*) FROM hud_direct_source_requests r WHERE r.job_id=${a}.id AND r.state='queued' AND r.target='repository_source_v1' AND NOT EXISTS(SELECT 1 FROM hud_direct_source_request_aliases x WHERE x.request_id=r.id))=1
+ AND NOT EXISTS(SELECT 1 FROM hud_hosted_rate_limit_evidence x WHERE x.job_id=${a}.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_github_patch_chat_edits x WHERE x.job_id=${a}.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_owner_canonical_assignments x WHERE x.job_id=${a}.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_chat_work_assignments x WHERE x.job_id=${a}.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_project_objective_assignments x WHERE x.job_id=${a}.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_native_direct_source_stages x WHERE x.stage_job_id=${a}.id OR x.continuation_job_id=${a}.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_repo_worktrees x WHERE x.job_id=${a}.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_github_patch_jobs x WHERE x.job_id=${a}.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_native_python_requests x WHERE x.job_id=${a}.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_native_terminal_requests_v2 x WHERE x.job_id=${a}.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_supervisor_reviews x WHERE x.reviewer_id=${a}.id)`;
+}
+export function directAuthorityBatchChecks(db,batchId,start,proof,now,{expected={},secondary=false,phase='claim',routeChecks=[]}={}){
+ if(!Array.isArray(routeChecks)||routeChecks.length!==(secondary?2:1)||routeChecks.some(g=>!g||typeof g.sql!=='string'||!Array.isArray(g.args)))throw Error('parallel_direct_route_authority_invalid');
+ const checks=[];
+ function add(sql,args){checks.push(db.prepare('INSERT INTO hud_hosted_workforce_batch_checks(batch_id,gate_no) SELECT ?,? '+sql).bind(batchId,start+checks.length,...args));}
+ const current=directCurrentGate(proof,now);
+ add('WHERE '+current.sql,current.args);
+ // Bootstrap is the durable registration authority. Match bootstrapMode
+ // in this same atomic batch, rather than inheriting its earlier read.
+ add(`WHERE EXISTS(SELECT 1 FROM hud_hosted_bootstrap_route b WHERE b.id=1 AND typeof(b.activated_at)='integer' AND b.activated_at BETWEEN 1 AND 9007199254740991)
+  OR EXISTS(SELECT 1 FROM hud_hosted_cf_bootstrap_route b WHERE b.id=1 AND typeof(b.activated_at)='integer' AND b.activated_at BETWEEN 1 AND 9007199254740991)`,[]);
+ for(const gate of routeChecks)add('WHERE '+gate.sql,gate.args);
+ const currentRunning=secondary?(phase==='authorize'?2:1):1;
+ add(`WHERE (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1 AND (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='running')=? AND ${directPairIdleSql} AND EXISTS(SELECT 1 FROM hud_hosted_worker_contact WHERE id=1 AND observed_at BETWEEN ? AND ?)`,[currentRunning,now,now,now-120000,now]);
+ const rows=[['candidate_job',proof.candidate,expected],...(secondary?[['primary_job',proof.primary,{}]]:[])];
+ for(const [a,tuple,override] of rows){
+  const gate=directAuthorRowGate(a,tuple,now,override);
+  add('FROM hud_cloud_workforce_jobs '+a+' WHERE '+gate.sql,gate.args);
+  add('FROM hud_cloud_workforce_jobs '+a+' WHERE '+a+'.id=? AND '+directAuthorExclusiveSql(a),[tuple.job_id]);
+ }
+ return checks;
+}
