@@ -10854,10 +10854,26 @@
       "depends_on": [
         "rovor-source-review-reject-malformed-20270101"
       ],
-      "updated_at": "2027-01-02T00:45:35.942Z",
-      "next_update": "After local real transport tests and protected CI",
-      "next_action": "Condense the fixed source reviewer conditioning across existing admitted text routes. Preserve all exact user packet bytes, acceptance, independence, safety and budget rules; prove a valid projected source review can fit within the existing 6000-byte Orca bound.",
-      "acceptance": "New fixed reviewer system is about 20% shorter without losing explicit verdict, source scope, exact examples, conditional guards, read-only bindings or safety instructions. Existing native worker suite and bounded large-packet regression pass. No change to price proofs, request cap, token output budgets, STOP, dispatch or admission."
+      "updated_at": "2027-01-02T00:47:54.140Z",
+      "next_update": "After PR #1637 protected safety CI",
+      "next_action": "PR #1637 open. Condensed fixed review system 1864 -> 1457 UTF-8 bytes; real projected review fixture 6072 -> 5665 encoded message bytes; both Orca transports accept under unchanged cap; full native worker suite 16/16. Merge after protected safety CI, then inspect exact VPS release readback. No live provider receipt claimed.",
+      "acceptance": "New fixed reviewer system is about 20% shorter without losing explicit verdict, source scope, exact examples, conditional guards, read-only bindings or safety instructions. Existing native worker suite and bounded large-packet regression pass. No change to price proofs, request cap, token output budgets, STOP, dispatch or admission.",
+      "evidence": [
+        {
+          "commit": "66ed89dd6aa747f7361930481fc7840fd76a4526",
+          "platform": "macOS Node 24.22.0",
+          "check": "node --test tests/test_hud_native_code_tools.mjs",
+          "result": "16 passed; exact pinned dependencies verified by Git blob hash; 21.8% smaller reviewer system; 407 byte reduction for fixture; no live inference",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1637"
+        },
+        {
+          "commit": "772d36b466674ce95105a26fdf58424baa80bd5d",
+          "platform": "macOS Python 3.9.6",
+          "check": "project_loop.py check and task_routing_pair.py",
+          "result": "299-task paired claim validated",
+          "reference": "coordination/tasks.json"
+        }
+      ]
     }
   ]
 }
