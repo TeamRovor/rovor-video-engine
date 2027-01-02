@@ -1,0 +1,13 @@
+name: Probe pinned HUD image for python3
+on:
+  push:
+    branches: [claude/probe-vps-image]
+permissions: {}
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          docker run --rm --network none node@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 \
+            sh -c 'node --version; . /etc/os-release; echo "$PRETTY_NAME"; if command -v python3; then python3 --version; else echo PYTHON3_ABSENT; fi'
