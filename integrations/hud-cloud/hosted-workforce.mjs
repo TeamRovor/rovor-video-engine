@@ -137,6 +137,9 @@ async function effectivePolicies(env,now){
  return [...(groq?[groq,...groqExtraBindings(env,groq)]:[]),...(gemini?[gemini]:[]),...gemma,...dynamic,...bazaar,...kilo,...requesty,...other];
 }
 // Exact, already verified route capabilities match the native Smart selector.
+// Gemma authoring is not proven by an independent review or routine text
+// receipt. Keep exact code=0 for unproven Gemma author models while positive
+// review/routine capability and scoped native artifact transport remain.
 // Prefer the least recently authorized provider among equally capable routes.
 // With no reliable history or equal counts, retain the worker's rotated order.
 // Local activity is not a provider quota or a new admission proof.
@@ -145,7 +148,7 @@ const WORK_AFFINITY=Object.freeze({
  'groq/openai/gpt-oss-120b':{code:3,review:3,research:3,creative:3,plan:3},
  [GEMINI_ROUTE]:{code:2,review:3,research:3,creative:2,plan:3},
  [CF_ROUTE]:{code:3,review:3,research:2,creative:2,plan:2},
- 'cloudflare-ai/@cf/google/gemma-4-26b-a4b-it':{code:2,review:3,research:3,creative:3,plan:3},
+ 'cloudflare-ai/@cf/google/gemma-4-26b-a4b-it':{code:0,review:3,research:3,creative:3,plan:3},
  'cloudflare-ai/@cf/qwen/qwen2.5-coder-32b-instruct':{code:3,review:2,research:1,creative:1,plan:1},
  'cloudflare-ai/@cf/meta/llama-3.3-70b-instruct-fp8-fast':{code:1,review:2,research:2,creative:2,plan:2},
  'cloudflare-ai/@cf/mistralai/mistral-small-3.1-24b-instruct':{code:2,review:2,research:2,creative:3,plan:3},
@@ -153,12 +156,12 @@ const WORK_AFFINITY=Object.freeze({
  'cloudflare-ai/@cf/openai/gpt-oss-120b':{code:3,review:3,research:3,creative:3,plan:3},
  'cloudflare-ai/@cf/ibm-granite/granite-4.0-h-micro':{code:0,review:1,research:1,creative:1,plan:2},
  'cloudflare-ai/@cf/meta/llama-4-scout-17b-16e-instruct':{code:1,review:2,research:2,creative:3,plan:2},
- 'cloudflare-ai/@cf/aisingapore/gemma-sea-lion-v4-27b-it':{code:1,review:2,research:2,creative:3,plan:2},
+ 'cloudflare-ai/@cf/aisingapore/gemma-sea-lion-v4-27b-it':{code:0,review:2,research:2,creative:3,plan:2},
  // Qwen costs substantially more shared Cloudflare output neurons; keep
  // it competitive for specialist work, below economical routine routes.
  'cloudflare-ai/@cf/qwen/qwen3.8-27b':{code:3,review:3,research:1,creative:1,plan:1},
 
- [BOOTSTRAP_ROUTE]:{code:1,review:2,research:2,creative:3,plan:2},
+ [BOOTSTRAP_ROUTE]:{code:0,review:2,research:2,creative:3,plan:2},
  [OPENROUTER_GLM_ROUTE]:{code:3,review:3,research:3,creative:2,plan:3},
  'openrouter/prime-intellect/intellect-4:free':{code:3,review:2,research:3,creative:2,plan:3},
  // The already account-bound, exact zero-cost Bazaar route is a legitimate
@@ -167,7 +170,7 @@ const WORK_AFFINITY=Object.freeze({
  [BAZAAR_ROUTE]:{code:0,review:0,research:2,creative:3,plan:3},
  [KILO_ROUTE]:{code:0,review:0,research:3,creative:3,plan:3},
  [REQUESTY_ROUTE]:{code:0,review:0,research:3,creative:3,plan:3},
- [CLOD_ROUTE]:{code:2,review:3,research:3,creative:3,plan:3},
+ [CLOD_ROUTE]:{code:0,review:3,research:3,creative:3,plan:3},
  ...Object.fromEntries(ORCA_ROUTES.map(r=>[r,{code:3,review:3,research:0,creative:0,plan:0}])),
  'gemini/gemma-4-26b-a4b-it':{code:0,review:0,research:2,creative:3,plan:3},
  'gemini/gemma-4-31b-it':{code:0,review:0,research:2,creative:3,plan:3},
@@ -213,9 +216,25 @@ function geminiRoutineHeadroom(route,job){
  return route.provider==='gemini'&&TOKEN.test(route.project_sha256||'')&&typeof job?.prompt==='string'&&
    new TextEncoder().encode(job.prompt).length<=12000?GEMINI_ROUTINE_HEADROOM[route.route]??null:null;
 }
+// Capability is a dispatch prerequisite, not a ranking score. An exact
+// verified but unrated text route is eligible only for routine text.
+function hostedTaskKind(job){
+ return job?.employee==='Walter'&&job?.id?.startsWith('wr-')?'review':
+  job?.kind==='code_review'||job?.employee==='Mike'?'code':
+  ['Jane','Jesse','Gale','Saul'].includes(job?.employee)?'creative':
+  job?.kind==='research'?'research':'plan';
+}
+const routineHostedKind=kind=>['research','creative','plan'].includes(kind);
+const hostedFit=(route,kind)=>WORK_AFFINITY[route]?.[kind]??(routineHostedKind(kind)?2:0);
+const capabilityTaggedRoutes=routes=>routes.map(r=>({...r,capability_kinds:['code','review','research','creative','plan'].filter(kind=>hostedFit(r.route,kind)>0)}));
+export function hostedTaskRouteCapability(job,route){
+ return !!job&&typeof route?.route==='string'&&hostedFit(route.route,hostedTaskKind(job))>0;
+}
 export function chooseHostedTaskRoute(job,routes,priorProvider=null,verifiedReviewRoutes=null,recentInvalidReviewRoutes=null,dispatches=null,recentInvalidTextRoutes=null){
  if(!Array.isArray(routes)||!routes.length)return null;
- const reviewer=job?.employee==='Walter'&&job?.id?.startsWith('wr-');
+ routes=routes.filter(r=>hostedTaskRouteCapability(job,r));
+ if(!routes.length)return null;
+ const reviewer=hostedTaskKind(job)==='review';
  // A real independent reviewer should prefer a different admitted provider
  // when possible; if none is available, retain the only valid free route.
  const independent=reviewer&&priorProvider?routes.filter(r=>r.provider!==priorProvider):[];
@@ -230,19 +249,11 @@ export function chooseHostedTaskRoute(job,routes,priorProvider=null,verifiedRevi
  // (ACCEPT or ESCALATE), not a guessed capability or agreement with Mike.
  // Never remove the last eligible route or sacrifice provider independence.
  const proven=reviewer&&verifiedReviewRoutes instanceof Set?available.filter(r=>verifiedReviewRoutes.has(r.route)):[];
- const kind=reviewer?'review':job?.kind==='code_review'||job?.employee==='Mike'?'code':
-  job?.employee==='Jane'||job?.employee==='Jesse'||job?.employee==='Gale'||job?.employee==='Saul'?'creative':
-  job?.kind==='research'?'research':'plan';
- const routine=['research','creative','plan'].includes(kind);
+ const kind=hostedTaskKind(job),routine=routineHostedKind(kind);
  const first=proven.length?proven:available;
  const healthy=routine&&recentInvalidTextRoutes instanceof Set?first.filter(r=>!recentInvalidTextRoutes.has(r.route)):[];
  const candidates=healthy.length?healthy:first;
- const known=candidates.filter(r=>Object.hasOwn(WORK_AFFINITY,r.route));
- if(!routine&&known.length<2)return candidates[0];
- // A newly admitted exact chat model should not need a bespoke code deploy
- // before it can contribute to routine text. This is a conservative affinity,
- // NOT admission, a claim about quality, or entitlement to use a paid model.
- const affinity=r=>WORK_AFFINITY[r.route]?.[kind]??(routine?2:0);
+ const affinity=r=>hostedFit(r.route,kind);
  let best=candidates[0],score=affinity(best);
  for(const r of candidates.slice(1)){
   const next=affinity(r);
@@ -612,32 +623,38 @@ export async function preferPublicReviewSibling(db,job,routes,selected,priorProv
 // distinct, already-approved public campaign file, with exact direct $0
 // output and independent acceptance by the same model through CLōD. A prior
 // failed/unknown direct review is not replayed or treated as capability proof.
-export async function preferGemmaPublicReview(db,job,routes,selected,priorProvider,counts,recentInvalid,now){
- if(!selected||selected.provider!=='groq'||!priorProvider||priorProvider==='gemini'||job?.employee!=='Walter'||!publicCampaignReviewId(job.id)||!(counts instanceof Map)||!n(now))return selected;
- const route=routes.find(r=>r.provider==='gemini'&&r.route==='gemini/gemma-4-31b-it'&&r.actual_model==='gemma-4-31b-it'&&TOKEN.test(r.project_sha256||'')&&!(recentInvalid instanceof Set&&recentInvalid.has(r.route)));
- if(!route||(counts.get(selected.route)??0)-(counts.get(route.route)??0)<8)return selected;
+const publicGemmaRoute=r=>r?.provider==='gemini'&&r.route==='gemini/gemma-4-31b-it'&&r.actual_model==='gemma-4-31b-it'&&TOKEN.test(r.project_sha256||'');
+async function publicGemmaReviewProof(db,job,route,priorProvider,now,lease=null){
+ if(!publicGemmaRoute(route)||!priorProvider||priorProvider==='gemini'||job?.employee!=='Walter'||!publicCampaignReviewId(job.id)||!n(now))return false;
  try{
   // Do not substitute a Gemma reviewer for a Gemma-authored file even if
   // the two providers are distinct. Existing exact scope/independence gates
   // remain mandatory; this only ranks routes supplied by current admission.
   const scope=await db.prepare(`SELECT 1 FROM hud_supervisor_reviews sr JOIN hud_hosted_workforce_usage u ON u.job_id=sr.parent_job_id AND u.output_sha256=sr.parent_output_sha256 AND u.provider=sr.parent_provider
-   WHERE sr.reviewer_id=? AND u.provider=? AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs pending WHERE pending.id=sr.reviewer_id AND pending.state='queued') AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0 AND lower(u.actual_model) NOT LIKE '%gemma%' AND ${publicCampaignReviewScopeSql('sr.reviewer_id')} LIMIT 1`).bind(job.id,priorProvider).first();
-  if(!scope)return selected;
+   WHERE sr.reviewer_id=? AND u.provider=? AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs pending WHERE pending.id=sr.reviewer_id AND ${lease?"pending.state='running' AND EXISTS(SELECT 1 FROM hud_hosted_workforce_claims h WHERE h.job_id=pending.id AND h.lease_digest=? AND h.route=? AND h.connection_id=? AND h.authorized_at IS NULL AND h.expires_at>?)":"pending.state='queued'"}) AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0 AND lower(u.actual_model) NOT LIKE '%gemma%' AND ${publicCampaignReviewScopeSql('sr.reviewer_id')} LIMIT 1`).bind(job.id,priorProvider,...(lease?[lease.lease_digest,route.route,route.connection_id,now]:[])).first();
+  if(!scope)return false;
   const direct=await db.prepare(`SELECT 1 FROM hud_hosted_workforce_usage u JOIN hud_cloud_workforce_jobs j ON j.id=u.job_id AND j.output_sha256=u.output_sha256 AND j.actual_model=u.actual_model AND j.finished_at=u.recorded_at
    JOIN hud_hosted_workforce_claims c ON c.job_id=j.id AND c.route=u.requested_model AND c.provider=u.provider AND c.actual_model=u.actual_model AND c.authorized_at BETWEEN 1 AND u.recorded_at
    WHERE u.provider='gemini' AND u.requested_model=? AND u.actual_model=? AND c.connection_id=? AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0 AND j.state='needs_review' AND j.employee<>'Walter' AND u.recorded_at BETWEEN ? AND ? LIMIT 1`).bind(route.route,route.actual_model,route.connection_id,now-30*DAY,now).first();
-  if(!direct)return selected;
+  if(!direct)return false;
   const prior=await db.prepare(`SELECT j.id,CASE WHEN EXISTS(SELECT 1 FROM hud_supervisor_reviews sr WHERE sr.reviewer_id=j.id AND ${publicCampaignReviewScopeSql('sr.reviewer_id')} AND ${supervisorReviewProofSql('sr')} AND (j.error_code='walter_escalated' OR NOT ${supervisorRequiresCorrectionSql('sr','j')})) THEN 1 ELSE 0 END AS proven
    FROM hud_hosted_workforce_claims c JOIN hud_cloud_workforce_jobs j ON j.id=c.job_id
    WHERE c.route=? AND c.provider='gemini' AND c.actual_model=? AND c.connection_id=? AND c.authorized_at BETWEEN 1 AND ? AND j.employee='Walter' AND j.id LIKE 'wr-%' ORDER BY c.authorized_at DESC LIMIT 1`).bind(route.route,route.actual_model,route.connection_id,now).first();
-  if(prior)return prior.proven===1?route:selected;
+  if(prior)return prior.proven===1;
   const comparable=await db.prepare(`SELECT 1 FROM hud_supervisor_reviews sr JOIN hud_cloud_workforce_jobs w ON w.id=sr.reviewer_id AND w.error_code='walter_accepted'
    JOIN hud_hosted_workforce_usage u ON u.job_id=w.id AND u.output_sha256=w.output_sha256 AND u.actual_model=w.actual_model AND u.recorded_at=w.finished_at
    WHERE u.requested_model=? AND u.provider=? AND u.actual_model='clod/gemma-4-31b-it' AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0 AND u.recorded_at BETWEEN ? AND ?
    AND ${publicCampaignReviewScopeSql('sr.reviewer_id')} AND ${supervisorReviewProofSql('sr')} AND NOT ${supervisorRequiresCorrectionSql('sr','w')} LIMIT 1`).bind(CLOD_ROUTE,CLOD_PROVIDER,now-30*DAY,now).first();
-  if(comparable)return route;
+  if(comparable)return true;
  }catch{/* Evidence unavailable: retain the proven admitted reviewer. */}
- return selected;
+ return false;
+}
+
+export async function preferGemmaPublicReview(db,job,routes,selected,priorProvider,counts,recentInvalid,now){
+ if(!selected||selected.provider!=='groq'||!priorProvider||priorProvider==='gemini'||job?.employee!=='Walter'||!publicCampaignReviewId(job.id)||!(counts instanceof Map)||!n(now))return selected;
+ const route=routes.find(r=>publicGemmaRoute(r)&&!(recentInvalid instanceof Set&&recentInvalid.has(r.route)));
+ if(!route||(counts.get(selected.route)??0)-(counts.get(route.route)??0)<8)return selected;
+ return await publicGemmaReviewProof(db,job,route,priorProvider,now)?route:selected;
 }
 // Reviews can carry a positive zero-cost receipt yet be unusable because
 // the model ignored the required two-line verdict. Use the actual digest
@@ -672,7 +689,7 @@ export async function preferVerifiedReviewYield(db,job,routes,selected,priorProv
    if(recentInvalid instanceof Set&&recentInvalid.has(r.route))return false;
    const x=forRoute(r);return x.good>=4&&x.bad*5<=x.good+x.bad;
   });
-  return healthy.length?chooseHostedTaskRoute(job,healthy,priorProvider,null,recentInvalid,dispatches):selected;
+  return healthy.length?(chooseHostedTaskRoute(job,healthy,priorProvider,null,recentInvalid,dispatches)??selected):selected;
  }catch{return selected;}
 }
 // A closed unknown transport outcome is route health evidence even when a
@@ -884,20 +901,47 @@ export async function preferUnusedOrcaPublicSource(db,job,routes,now){
  }catch{/* Unknown history is not absence of prior use. Preserve existing ranking. */}
  return null;
 }
-async function chooseVerifiedJobRoute(db,id,routes,now){
- const job=await db.prepare('SELECT id,employee,kind,task_id,prompt FROM hud_cloud_workforce_jobs WHERE id=?').bind(id).first();
- if(isStaticNativePythonJob(job))return preferStaticNativePythonRoute(db,job,routes,now);
- if(NATIVE_PYTHON_JOB.test(job?.id||'')||NATIVE_TERMINAL_JOB.test(job?.id||'')||DIRECT_NATIVE_JOB.test(job?.id||'')||job?.id===NATIVE_TOOL_JOB_ID||job?.id?.startsWith('gc-patch-src-')&&job.prompt.includes('\"native_tool_call\":'))return routes.find(r=>r.route==='groq/openai/gpt-oss-20b')??null;
- let priorProvider=null;
- if(job?.employee==='Walter'&&job.id.startsWith('wr-')){
-  const parent=await db.prepare(`SELECT u.provider FROM hud_hosted_workforce_usage u JOIN hud_cloud_workforce_jobs j ON j.id=u.job_id
+const nativeCapabilityJob=job=>NATIVE_PYTHON_JOB.test(job?.id||'')||NATIVE_TERMINAL_JOB.test(job?.id||'')||DIRECT_NATIVE_JOB.test(job?.id||'')||job?.id===NATIVE_TOOL_JOB_ID||job?.id?.startsWith('gc-patch-src-')&&job.prompt?.includes('"native_tool_call":');
+function baseRouteCapability(job,route){
+ if(!job||!route)return false;
+ if(isStaticNativePythonJob(job))return nativePythonRouteAllowed(job,route);
+ if(nativeCapabilityJob(job))return route.route==='groq/openai/gpt-oss-20b';
+ return hostedTaskRouteCapability(job,route);
+}
+const loadRouteJob=(db,id)=>db.prepare('SELECT id,employee,kind,task_id,prompt FROM hud_cloud_workforce_jobs WHERE id=?').bind(id).first();
+async function priorReviewProvider(db,job){
+ if(job?.employee!=='Walter'||!job.id?.startsWith('wr-'))return null;
+ const parent=await db.prepare(`SELECT u.provider FROM hud_hosted_workforce_usage u JOIN hud_cloud_workforce_jobs j ON j.id=u.job_id
    WHERE j.id=? AND j.output_sha256=u.output_sha256 AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0`).bind(job.task_id).first();
-  if(PROVIDERS.has(parent?.provider))priorProvider=parent.provider;
- }
- if(job?.employee==='Walter'&&job.id.startsWith('wr-')&&(job.id.startsWith('wr-gc-patch-src-')||await db.prepare('SELECT 1 WHERE '+supervisorReviewJobSql('?')).bind(id).first()||await db.prepare('SELECT 1 FROM hud_repo_worktrees WHERE job_id=?').bind(job.task_id).first())){
+ return PROVIDERS.has(parent?.provider)?parent.provider:null;
+}
+async function strictIndependentReviewer(db,job){
+ return !!(job?.employee==='Walter'&&job.id?.startsWith('wr-')&&(job.id.startsWith('wr-gc-patch-src-')||await db.prepare('SELECT 1 WHERE '+supervisorReviewJobSql('?')).bind(job.id).first()||await db.prepare('SELECT 1 FROM hud_repo_worktrees WHERE job_id=?').bind(job.task_id).first()));
+}
+async function exactJobRouteCapability(db,job,route,now,lease=null){
+ if(!job||!route)return false;
+ const strict=await strictIndependentReviewer(db,job);
+ const prior=strict||publicGemmaRoute(route)?await priorReviewProvider(db,job):null;
+ if(strict&&(!prior||route.provider===prior))return false;
+ if(baseRouteCapability(job,route))return true;
+ if(!publicGemmaRoute(route)||!publicCampaignReviewId(job.id))return false;
+ return publicGemmaReviewProof(db,job,route,prior,now,lease);
+}
+async function chooseVerifiedJobRoute(db,id,routes,now){
+ const job=await loadRouteJob(db,id);
+ if(!job)return null;
+ if(isStaticNativePythonJob(job))return preferStaticNativePythonRoute(db,job,routes,now);
+ if(nativeCapabilityJob(job))return routes.find(r=>baseRouteCapability(job,r))??null;
+ const priorProvider=await priorReviewProvider(db,job);
+ if(await strictIndependentReviewer(db,job)){
   if(!priorProvider)return null;
   routes=routes.filter(r=>r.provider!==priorProvider);if(!routes.length)return null;
  }
+ const scopedGemma=publicCampaignReviewId(job.id)&&priorProvider&&priorProvider!=='gemini'?routes.filter(publicGemmaRoute):[];
+ routes=routes.filter(r=>baseRouteCapability(job,r));
+ if(!routes.length)return null;
+ // Keep the generic capable set independent of the optional scoped review
+ // exception; a chat-only sibling must never remove the last capable route.
  routes=await preferRecentlyResponsiveRoutes(db,routes,now);
  routes=await preferRecentlyRateResponsiveRoutes(db,routes,now);
  routes=await preferRecentlyDefinitiveResponsiveRoutes(db,routes,now);
@@ -912,7 +956,7 @@ async function chooseVerifiedJobRoute(db,id,routes,now){
   routes=await preferDirectCorrectiveAuthor(db,id,routes,now);
   routes=await preferPatchRoute(db,routes,now);
  }
- const evidence=job?.employee==='Walter'&&job.id.startsWith('wr-')&&routes.length>1?await verifiedReviewRouteEvidence(db,now):null;
+ const evidence=job?.employee==='Walter'&&job.id.startsWith('wr-')&&(routes.length+scopedGemma.length)>1?await verifiedReviewRouteEvidence(db,now):null;
  if(routes.length>1&&['gc-biz-client-operations-intake-v1','gc-biz-client-operations-delivery-v1'].includes(id)){
   const previous=(await db.prepare('SELECT DISTINCT provider FROM hud_hosted_retry_history WHERE job_id=?').bind(id).all()).results||[];
   const alternatives=routes.filter(r=>!previous.some(p=>p.provider===r.provider));
@@ -920,12 +964,13 @@ async function chooseVerifiedJobRoute(db,id,routes,now){
  }
  const ordinary=job?.kind!=='code_review'&&job?.employee!=='Mike'&&!(job?.employee==='Walter'&&id.startsWith('wr-'));
  routes=await preferRecentlyResponsiveAccounts(db,job,routes,now);
- const [dispatches,invalidText]=routes.length>1?await Promise.all([hostedProviderDispatches(db,now,true),ordinary?recentInvalidTextReceiptRoutes(db,now):null]):[null,null];
+ const [dispatches,invalidText]=routes.length+scopedGemma.length>1?await Promise.all([hostedProviderDispatches(db,now,true),ordinary?recentInvalidTextReceiptRoutes(db,now):null]):[null,null];
  const selected=chooseHostedTaskRoute(job,routes,priorProvider,evidence?.proven,evidence?.recentInvalid,dispatches,invalidText);
- const efficient=await preferGemmaPublicReview(db,job,routes,selected,priorProvider,dispatches,evidence?.recentInvalid,now);
+ const efficient=await preferGemmaPublicReview(db,job,[...routes,...scopedGemma.filter(r=>!highInvalid?.has(r.route))],selected,priorProvider,dispatches,evidence?.recentInvalid,now);
  const sibling=await preferPublicReviewSibling(db,job,routes,efficient,priorProvider,dispatches,evidence?.recentInvalid,now);
  const final=await preferVerifiedReviewYield(db,job,routes,sibling,priorProvider,dispatches,evidence?.recentInvalid,now);
- return preferLearnedOrdinaryTextRoute(db,job,routes,final,dispatches,invalidText,now);
+ const chosen=await preferLearnedOrdinaryTextRoute(db,job,routes,final,dispatches,invalidText,now);
+ return await exactJobRouteCapability(db,job,chosen,now)?chosen:null;
 }
 async function availableRoutes(db,env,proofs,now,jobId=null){
  // Read independent current evidence together; every actual claim and
@@ -956,6 +1001,47 @@ export async function hostedSourceModes(env,now){
   return {native:routes.some(p=>p.route==='groq/openai/gpt-oss-20b'),ordinary:publicReady||routes.length>0,alternative:publicReady||routes.some(p=>p.route!=='groq/openai/gpt-oss-20b')};
  }catch{return {native:false,ordinary:false,alternative:false};}
 }
+// Read-only, conservative readiness for an ordinary registered public source
+// author. Native tools and pinned-only Orca require job-specific proof and
+// are deliberately not generic standing capacity.
+export async function hostedStandingCodeAvailability(env,now){
+ const unavailable={eligible:false,next_eligible_at:null};
+ if(!Number.isSafeInteger(now)||now<1)return unavailable;
+ try{
+  const db=env.DB;
+  if(!await bootstrapMode(db)||!await gate(db))return unavailable;
+  const [raw,policies,paused,held,clodLive,extraReady]=await Promise.all([
+   db.prepare('SELECT updated_at,models FROM hud_hosted_chat_presence WHERE id=1').first(),
+   effectivePolicies(env,now),pausedProviders(db),
+   db.prepare(`SELECT connection_id,route,cooldown_until FROM hud_hosted_workforce_rejections WHERE cooldown_until>?
+    UNION ALL SELECT connection_id,route,cooldown_until FROM hud_hosted_chat_holds WHERE cooldown_until>?`).bind(now,now).all(),
+   db.prepare('SELECT connection_id,marker,observed_at FROM hud_hosted_clod_readiness WHERE id=1').first(),
+   openRouterExtraReadiness(db,now)
+  ]);
+  let models=[];
+  if(raw&&Number.isSafeInteger(raw.updated_at)&&raw.updated_at<=now&&now-raw.updated_at<=45000){
+   const v=JSON.parse(raw.models);
+   if(!Array.isArray(v)||v.length>100||v.some(m=>typeof m!=='string'||!MODEL.test(m)))return unavailable;
+   models=v;
+  }
+  if(!Array.isArray(held?.results)||held.results.some(r=>!Number.isSafeInteger(r.cooldown_until)||r.cooldown_until<=now||!MODEL.test(r.route||'')||!CONNECTION.test(r.connection_id||'')))return unavailable;
+  let next=null,ready=false;
+  const job={employee:'Mike',kind:'code_review'};
+  for(const p of policies){
+   if(!hostedTaskRouteCapability(job,p)||paused.has(p.provider)||p.provider===ORCA_PROVIDER||p.provider===KILO_PROVIDER||p.provider===REQUESTY_PROVIDER||p.route===OPENROUTER_GLM_ROUTE)continue;
+   // Workforce-only routes are intentionally absent from chat presence;
+   // only independently verified, fresh exact readiness can substitute.
+   const observed=p.provider===CLOD_PROVIDER?p.route===CLOD_ROUTE&&p.connection_id===clodLive?.connection_id&&p.connection_key_marker_sha256===clodLive?.marker&&n(clodLive?.observed_at)&&clodLive.observed_at<=now&&now-clodLive.observed_at<=90000:
+    isOpenRouterExtraRoute(p.route)?openRouterReady(extraReady,p):models.includes(p.route);
+   if(!observed)continue;
+   const until=held.results.reduce((at,r)=>r.connection_id===p.connection_id||r.route===p.route?Math.max(at,r.cooldown_until):at,now);
+   if(until===now){ready=true;break;}
+   next=next===null?until:Math.min(next,until);
+  }
+  if(!await gate(db))return unavailable;
+  return ready?{eligible:true,next_eligible_at:null}:{eligible:false,next_eligible_at:next};
+ }catch{return unavailable;}
+}
 // The wake is permitted only if the current catalog and exact zero-cost
 // policy show another independent, unheld ordinary route. Actual admission
 // still requires the same live worker proof and independent provider checks.
@@ -964,7 +1050,7 @@ export async function hasSourceReviewAlternate(env,now,authorProvider,failedProv
   const db=env.DB;if(!PROVIDERS.has(authorProvider)||!PROVIDERS.has(failedProvider)||authorProvider===failedProvider||!await bootstrapMode(db)||!await gate(db))return false;
   const [catalog,policies,paused,held]=await Promise.all([hostedChatCatalog(db,now),effectivePolicies(env,now),pausedProviders(db),db.prepare(`SELECT connection_id,route FROM hud_hosted_workforce_rejections WHERE cooldown_until>? UNION ALL SELECT connection_id,route FROM hud_hosted_chat_holds WHERE cooldown_until>?`).bind(now,now).all()]);
   if(!catalog.online||!n(catalog.last_seen_at)||catalog.last_seen_at>now||now-catalog.last_seen_at>45000)return false;
-  return policies.some(p=>p.provider!==authorProvider&&p.provider!==failedProvider&&p.provider!==KILO_PROVIDER&&p.provider!==REQUESTY_PROVIDER&&p.provider!==CLOD_PROVIDER&&p.provider!==ORCA_PROVIDER&&p.route!==OPENROUTER_GLM_ROUTE&&!isOpenRouterExtraRoute(p.route)&&catalog.models.includes(p.route)&&!paused.has(p.provider)&&!(held.results||[]).some(r=>r.connection_id===p.connection_id||r.route===p.route));
+  return policies.some(p=>hostedFit(p.route,'review')>0&&p.provider!==authorProvider&&p.provider!==failedProvider&&p.provider!==KILO_PROVIDER&&p.provider!==REQUESTY_PROVIDER&&p.provider!==CLOD_PROVIDER&&p.provider!==ORCA_PROVIDER&&p.route!==OPENROUTER_GLM_ROUTE&&!isOpenRouterExtraRoute(p.route)&&catalog.models.includes(p.route)&&!paused.has(p.provider)&&!(held.results||[]).some(r=>r.connection_id===p.connection_id||r.route===p.route));
  }catch{return false;}
 }
 export async function verifiedHostedChatRoutes(env,proofs,now){
@@ -1028,7 +1114,7 @@ async function parallelDemand(env,now,routes){
      !!await db.prepare("SELECT 1 WHERE "+objectiveDispatchSql("'gc-objective-pilot'",now)).first()&&
      /^[a-f0-9]{40}$/.test(env.ROVOR_HUD_RELEASE_SHA||'');
   }
-  const picked=await selectPreflightJob(db,plan,now,async()=>({state:'unavailable'}),MAX_DAILY,eligible,PRIORITY_DAILY,false,false,false,false,env.ROVOR_HUD_RELEASE_SHA||'',true);
+  const picked=await selectPreflightJob(db,plan,now,async()=>({state:'unavailable'}),MAX_DAILY,capabilityTaggedRoutes(eligible),PRIORITY_DAILY,false,false,false,false,env.ROVOR_HUD_RELEASE_SHA||'',true);
   return !!picked.next&&!picked.blocked;
  }catch{return false;}
 }
@@ -1244,7 +1330,7 @@ export async function claimHosted(env,body,now=Date.now(),send=fetch){
    eligible=distinctParallelRoutes(await availableRoutes(db,env,body?.proofs,now),primary);
    if(!eligible.length)return value(200,{job:null,state:'no_verified_free_route'});
   }
-  const picked=await selectPreflightJob(db,plan,now,taskId=>verifyDiscoveryJobFreshness(env,taskId,now,send),MAX_DAILY,eligible,PRIORITY_DAILY,body?.native_tool_contract==='rovor.native_tool_call.v1',body?.native_direct_contract==='rovor.native_direct_source.v2',body?.native_terminal_contract===NATIVE_TERMINAL_FORMAT,body?.native_python_contract===NATIVE_PYTHON_FORMAT&&body?.native_python_image===PYTHON_IMAGE,env.ROVOR_HUD_RELEASE_SHA||'',secondary);
+  const picked=await selectPreflightJob(db,plan,now,taskId=>verifyDiscoveryJobFreshness(env,taskId,now,send),MAX_DAILY,capabilityTaggedRoutes(eligible),PRIORITY_DAILY,body?.native_tool_contract==='rovor.native_tool_call.v1',body?.native_direct_contract==='rovor.native_direct_source.v2',body?.native_terminal_contract===NATIVE_TERMINAL_FORMAT,body?.native_python_contract===NATIVE_PYTHON_FORMAT&&body?.native_python_image===PYTHON_IMAGE,env.ROVOR_HUD_RELEASE_SHA||'',secondary);
   if(picked.blocked)return value(200,{job:null,state:picked.blocked.state});
   phase='job_route';
   const id=picked.next.id,jobDaily=await hostedPriorityJob(db,id)?PRIORITY_DAILY:MAX_DAILY;
@@ -1253,7 +1339,8 @@ export async function claimHosted(env,body,now=Date.now(),send=fetch){
   // rather than consuming a job that authorizeHosted will reject.
   const allJobRoutes=await availableRoutes(db,env,body?.proofs,now,id);
   const p=await chooseVerifiedJobRoute(db,id,secondary?distinctParallelRoutes(allJobRoutes,primary):allJobRoutes,now);
-  if(!p)return value(200,{job:null,state:'no_verified_free_route_for_job'});
+  const capJob=await loadRouteJob(db,id);
+  if(!p||!await exactJobRouteCapability(db,capJob,p,now))return value(200,{job:null,state:'no_verified_free_route_for_job'});
   phase='prepare_claim';
   const leaseToken=token(),digest=await hash(leaseToken),expires=now+LEASE;
   // D1 rejects the full SQL expression (including a CTE rewrite) in
@@ -1276,6 +1363,9 @@ export async function claimHosted(env,body,now=Date.now(),send=fetch){
   ];
   const checks=predicates.map((condition,index)=>db.prepare(`INSERT INTO hud_hosted_workforce_batch_checks(batch_id,gate_no)
    SELECT ?,? FROM hud_cloud_workforce_jobs candidate_job WHERE candidate_job.id=? AND (${condition})`).bind(digest,index,id));
+  checks.push(db.prepare(`INSERT INTO hud_hosted_workforce_batch_checks(batch_id,gate_no)
+   SELECT ?,? FROM hud_cloud_workforce_jobs candidate_job WHERE candidate_job.id=? AND candidate_job.employee=? AND candidate_job.kind=? AND candidate_job.task_id=? AND candidate_job.prompt=?`)
+   .bind(digest,checks.length,id,capJob.employee,capJob.kind,capJob.task_id,capJob.prompt));
   if(p.provider===REQUESTY_PROVIDER)checks.push(db.prepare(`INSERT INTO hud_hosted_workforce_batch_checks(batch_id,gate_no)
    SELECT ?,? FROM hud_cloud_workforce_jobs candidate_job WHERE candidate_job.id=? ${requestyAuthorizeSqlFor('candidate_job.id')}`)
    .bind(digest,checks.length,id,...requestyAuthorizeArgs(p,now)));
@@ -1338,7 +1428,8 @@ export async function authorizeHosted(env,body,now=Date.now()){
   const db=env.DB,c=await findLease(db,body,now);
   if(!c||c.authorized_at!==null)return value(409,{authorized:false,error:'lease_expired_or_authorized'});
   const p=(await availableRoutes(db,env,[body.proof],now,c.job_id)).find(p=>p.route===c.route&&p.connection_id===c.connection_id);
-  if((env.ROVOR_HOSTED_WORKFORCE!=='1'&&!await bootstrapMode(db))||!await gate(db)||!p){
+  const capJob=await loadRouteJob(db,c.job_id);
+  if((env.ROVOR_HOSTED_WORKFORCE!=='1'&&!await bootstrapMode(db))||!await gate(db)||!p||!await exactJobRouteCapability(db,capJob,p,now,c)){
    await db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='failed',finished_at=?,error_code='stopped_or_admission_revoked'
     WHERE id=? AND state='running' AND EXISTS(SELECT 1 FROM hud_hosted_workforce_claims
      WHERE job_id=? AND lease_digest=? AND authorized_at IS NULL)`).bind(now,c.job_id,c.job_id,c.lease_digest).run();
@@ -1370,6 +1461,11 @@ export async function authorizeHosted(env,body,now=Date.now()){
    SELECT ?,? FROM hud_hosted_workforce_claims candidate_claim
    WHERE candidate_claim.job_id=? AND candidate_claim.lease_digest=? AND candidate_claim.authorized_at IS NULL
    AND candidate_claim.expires_at>? AND (${condition})`).bind(batchId,index,c.job_id,c.lease_digest,now));
+  checks.push(db.prepare(`INSERT INTO hud_hosted_workforce_batch_checks(batch_id,gate_no)
+   SELECT ?,? FROM hud_hosted_workforce_claims candidate_claim JOIN hud_cloud_workforce_jobs candidate_job ON candidate_job.id=candidate_claim.job_id
+   WHERE candidate_claim.job_id=? AND candidate_claim.lease_digest=? AND candidate_claim.authorized_at IS NULL AND candidate_claim.expires_at>?
+   AND candidate_job.employee=? AND candidate_job.kind=? AND candidate_job.task_id=? AND candidate_job.prompt=?`)
+   .bind(batchId,checks.length,c.job_id,c.lease_digest,now,capJob.employee,capJob.kind,capJob.task_id,capJob.prompt));
   if(p.provider===REQUESTY_PROVIDER)checks.push(db.prepare(`INSERT INTO hud_hosted_workforce_batch_checks(batch_id,gate_no)
    SELECT ?,? FROM hud_hosted_workforce_claims candidate_claim WHERE candidate_claim.job_id=? AND candidate_claim.lease_digest=?
    AND candidate_claim.authorized_at IS NULL AND candidate_claim.expires_at>? ${requestyAuthorizeSql}`)
@@ -1585,9 +1681,9 @@ const scopedRetryPredicates=(now,release)=>[
  objectiveAdmissionSql('j.id',now,release||''),objectiveDispatchSql('j.id',now),
  `(NOT ${campaignRetrySql('j')} OR (${supervisorAdmissionSql('j.id',now)} AND ${supervisorDispatchSql('j.id',now)}))`
 ];
-export async function findDueScopedRejection(db,now,approvedAt,release=null){
+export async function findDueScopedRejection(db,now,approvedAt,release=null,canUse=null){
  if(!Number.isSafeInteger(approvedAt))return null;
- const candidates=(await db.prepare(`SELECT j.id,j.prompt,c.lease_digest,c.route,c.provider,c.connection_id,(SELECT parent_provider FROM hud_supervisor_reviews sr WHERE sr.reviewer_id=j.id) AS parent_provider FROM hud_cloud_workforce_jobs j
+ const candidates=(await db.prepare(`SELECT j.id,j.prompt,j.employee,j.kind,j.task_id,c.lease_digest,c.route,c.provider,c.connection_id,(SELECT parent_provider FROM hud_supervisor_reviews sr WHERE sr.reviewer_id=j.id) AS parent_provider FROM hud_cloud_workforce_jobs j
  JOIN hud_hosted_workforce_claims c ON c.job_id=j.id
  JOIN hud_hosted_workforce_rejections r ON r.job_id=j.id AND r.route=c.route
  WHERE (j.id LIKE 'gc-patch-src-%' OR j.id LIKE 'wr-gc-patch-src-%' OR (j.id LIKE 'gc-native-src-%' AND EXISTS(SELECT 1 FROM hud_native_direct_source_stages n JOIN hud_direct_source_requests a ON a.id=n.request_id AND a.job_id=j.id AND a.state='queued' WHERE n.stage_job_id=j.id AND n.continuation_job_id IS NULL AND a.expires_at>?)) OR j.id IN ('gc-biz-client-operations-intake-v1','gc-biz-client-operations-delivery-v1') OR ((j.id LIKE 'gc-objective-%' OR ${campaignRetrySql('j')})
@@ -1617,7 +1713,7 @@ export async function findDueScopedRejection(db,now,approvedAt,release=null){
   for(const predicate of scopedRetryPredicates(now,release)){
    if(!await db.prepare('SELECT 1 FROM hud_cloud_workforce_jobs j WHERE j.id=? AND ('+predicate+')').bind(candidate.id).first()){allowed=false;break;}
   }
-  if(allowed)return candidate;
+  if(allowed&&(!canUse||await canUse(candidate)))return candidate;
  }
  return null;
 }
@@ -1626,18 +1722,26 @@ export async function retryScopedRejection(db,now,approvedAt,eligible,release=nu
  // after removing this specific expired terminal rejection. Keep all earlier
  // rotated rejections and other active account holds. No new provider proof.
  if(!Array.isArray(eligible)||!eligible.length)return;
- const prior=await findDueScopedRejection(db,now,approvedAt,release);
- if(!prior)return;
- const {id,lease_digest:key}=prior;
- const rows=(await db.prepare(`SELECT job_id,route,provider,connection_id FROM hud_hosted_workforce_rejections
+ // A cooling/incapable first historical assignment must not prevent a
+ // later independently runnable exact rejected job from recovering.
+ let ready=null;
+ const prior=await findDueScopedRejection(db,now,approvedAt,release,async prior=>{
+  const id=prior.id;
+  const rows=(await db.prepare(`SELECT job_id,route,provider,connection_id FROM hud_hosted_workforce_rejections
   WHERE (cooldown_until>? OR job_id=?) AND NOT (job_id=? AND route=? AND rerouted=0 AND cooldown_until<=?)
   UNION ALL SELECT '' AS job_id,route,provider,connection_id FROM hud_hosted_chat_holds WHERE cooldown_until>?`)
   .bind(now,id,id,prior.route,now,now).all()).results||[];
  const nativeDirect=NATIVE_PYTHON_JOB.test(id)||NATIVE_TERMINAL_JOB.test(id)||DIRECT_NATIVE_JOB.test(id)||id.startsWith('gc-patch-src-')&&prior.prompt.includes('\"native_direct_source_v2\":true');
  const publicReview=publicCampaignReviewId(id)&&!!await db.prepare('SELECT 1 WHERE '+publicCampaignReviewScopeSql('?')).bind(id).first();
  const orcaEligible=eligible.some(p=>p.provider===ORCA_PROVIDER)&&orcaPublicJob(id)&&!!await db.prepare('SELECT 1 FROM hud_cloud_workforce_jobs j WHERE j.id=? AND '+orcaPinnedSourceJobSql('j.id')).bind(id).first();
- const ready=eligible.find(p=>(p.route!==OPENROUTER_GLM_ROUTE||publicReview)&&(!prior.parent_provider||p.provider!==prior.parent_provider)&&(p.provider!==KILO_PROVIDER||kiloPublicJob(id))&&(p.provider!==REQUESTY_PROVIDER||requestyPublicJob(id))&&(p.provider!==ORCA_PROVIDER||orcaEligible)&&(p.provider!==CLOD_PROVIDER&&!isOpenRouterExtraRoute(p.route)||clodPublicJob(id)||isPublicCampaignNativeJobId(id)||publicReview)&&(!nativeDirect||p.route==='groq/openai/gpt-oss-20b'||isStaticNativePythonJob({id,prompt:prior.prompt})&&nativePythonRouteAllowed({id,prompt:prior.prompt},p))&&!rows.some(r=>r.connection_id===p.connection_id||r.route===p.route||(r.job_id===id&&r.provider===p.provider)));
- if(!ready)return;
+ const strict=await strictIndependentReviewer(db,prior),parentProvider=strict?await priorReviewProvider(db,prior):prior.parent_provider;
+ if(strict&&!parentProvider)return false;
+ ready=eligible.find(p=>baseRouteCapability(prior,p)&&(p.route!==OPENROUTER_GLM_ROUTE||publicReview)&&(!parentProvider||p.provider!==parentProvider)&&(p.provider!==KILO_PROVIDER||kiloPublicJob(id))&&(p.provider!==REQUESTY_PROVIDER||requestyPublicJob(id))&&(p.provider!==ORCA_PROVIDER||orcaEligible)&&(p.provider!==CLOD_PROVIDER&&!isOpenRouterExtraRoute(p.route)||clodPublicJob(id)||isPublicCampaignNativeJobId(id)||publicReview)&&(!nativeDirect||p.route==='groq/openai/gpt-oss-20b'||isStaticNativePythonJob({id,prompt:prior.prompt})&&nativePythonRouteAllowed({id,prompt:prior.prompt},p))&&!rows.some(r=>r.connection_id===p.connection_id||r.route===p.route||(r.job_id===id&&r.provider===p.provider)));
+
+  return !!ready;
+ });
+ if(!prior||!ready)return;
+ const {id,lease_digest:key}=prior;
  const batchId=token(),predicates=scopedRetryPredicates(now,release);
  const gates=predicates.map((condition,index)=>db.prepare(`INSERT INTO hud_hosted_workforce_batch_checks(batch_id,gate_no)
   SELECT ?,? FROM hud_cloud_workforce_jobs j JOIN hud_hosted_workforce_claims c ON c.job_id=j.id

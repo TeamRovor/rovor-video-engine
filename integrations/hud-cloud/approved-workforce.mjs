@@ -1055,7 +1055,9 @@ export async function selectPreflightJob(db,plan,now,checkFreshness,daily=MAX_DA
  // Only the hosted caller supplies already verified server-side route identities.
  // Keep direct Gemini selection unchanged and preserve review priority among
  // runnable jobs. A blocked job stays queued rather than consuming an attempt.
- const routeJSON=hostedRoutes===null?null:JSON.stringify(hostedRoutes.map(({route,provider,connection_id})=>({route,provider,connection_id})));
+ const capabilityAware=hostedRoutes!==null&&hostedRoutes.every(r=>Array.isArray(r.capability_kinds));
+ const routeJSON=hostedRoutes===null?null:JSON.stringify(hostedRoutes.map(({route,provider,connection_id,capability_kinds})=>({route,provider,connection_id,capability_kinds})));
+ const taskKindSql=`CASE WHEN j.employee='Walter' AND j.id LIKE 'wr-%' THEN 'review' WHEN j.kind='code_review' OR j.employee='Mike' THEN 'code' WHEN j.employee IN ('Jane','Jesse','Gale','Saul') THEN 'creative' WHEN j.kind='research' THEN 'research' ELSE 'plan' END`;
  const budgetLimit=routeJSON===null?'?':`(CASE WHEN ${hostedPriorityJobSql('j.id')} THEN ? ELSE ? END)`;
  const requiresDirect="(j.id LIKE 'gc-native-src-%' OR (j.id LIKE 'gc-patch-src-%' AND instr(j.prompt,'\"native_direct_source_v2\":true')>0))";
  const requiresNative="(j.id LIKE 'gc-native-python-%' OR j.id LIKE 'gc-native-terminal-%' OR j.id LIKE 'gc-native-src-%' OR j.id='gc-agent-code-tool-v1' OR (j.id LIKE 'gc-patch-src-%' AND instr(j.prompt,'\"native_tool_call\":')>0))";
@@ -1086,6 +1088,9 @@ export async function selectPreflightJob(db,plan,now,checkFreshness,daily=MAX_DA
     AND ${routeJSON!==null&&priorityDaily-daily===24?attemptCount(hostedPriorityJobSql('j.id')):`((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))`}<${budgetLimit}`;
  const routeFilter=` AND EXISTS(SELECT 1 FROM json_each(?) AS candidate_route
     WHERE (NOT ${requiresNative} OR json_extract(candidate_route.value,'$.route')='groq/openai/gpt-oss-20b' OR (${nativeStaticJobSql('j')} AND ${nativeStaticAlternativeRouteSql("json_extract(candidate_route.value,'$.route')",nativeBazaarJobSql("j"),campaignNativeJobSql("j"))}))
+    ${capabilityAware?`AND (${requiresNative} OR EXISTS(SELECT 1 FROM json_each(json_extract(candidate_route.value,'$.capability_kinds')) WHERE value=(${taskKindSql})))
+    AND (NOT (j.employee='Walter' AND j.id LIKE 'wr-%' AND (j.id LIKE 'wr-gc-patch-src-%' OR EXISTS(SELECT 1 FROM hud_repo_worktrees ow WHERE ow.job_id=j.task_id)))
+      OR EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u JOIN hud_cloud_workforce_jobs parent ON parent.id=u.job_id WHERE parent.id=j.task_id AND parent.output_sha256=u.output_sha256 AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0 AND u.provider<>json_extract(candidate_route.value,'$.provider')))` :''}
     AND ((json_extract(candidate_route.value,'$.provider')<>'${CLOD_PROVIDER}' AND json_extract(candidate_route.value,'$.route') NOT IN (${OPENROUTER_EXTRA_SQL})) OR (json_extract(candidate_route.value,'$.route')<>'${OPENROUTER_GLM_ROUTE}' AND (${clodPublicJobSql('j.id')} OR ${campaignNativeJobSql('j')})) OR ${publicCampaignReviewScopeSql('j.id')})
      ${hostedRoutes?.some(r=>r.provider===ORCA_PROVIDER)?`AND (json_extract(candidate_route.value,'$.provider')<>'${ORCA_PROVIDER}' OR ${orcaPinnedSourceJobSql('j.id')})`:''}
     AND ${websiteQualityIndependentSql('j.id',"json_extract(candidate_route.value,'$.provider')")}

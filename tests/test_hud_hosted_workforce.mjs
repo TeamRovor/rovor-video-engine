@@ -17,8 +17,12 @@ const writer='w'.repeat(48),reader='r'.repeat(48),key='k'.repeat(48),password='p
 const marker='test****1234',markerHash=createHash('sha256').update(marker).digest('hex');
 const rule={connection_key_marker_sha256:markerHash,route:'groq/openai/gpt-oss-20b',provider:'groq',actual_model:'openai/gpt-oss-20b',connection_id:'test-connection',hard_zero_cost:true,production_terms_verified:true,restricted_connection:true,no_fallback:true};
 const rule2={connection_key_marker_sha256:markerHash,route:'cloudflare-ai/@cf/example',provider:'cloudflare-ai',actual_model:'@cf/example',connection_id:'test-connection-2',hard_zero_cost:true,production_terms_verified:true,restricted_connection:true,no_fallback:true};
+// Exact specialist-capable alternate for review/source fixtures. The
+// deliberately unrated rule2 remains valid for routine-only admission tests.
+const reviewRule={...rule2,route:'cloudflare-ai/@cf/zai-org/glm-4.7-flash',actual_model:'@cf/zai-org/glm-4.7-flash',account_sha256:'e'.repeat(64),verified_at:NOW};
+const configureKnownReviewer=f=>{f.sqlite.prepare('INSERT INTO hud_hosted_cf_bootstrap_route VALUES(1,?,?,?,?,?,?)').run(reviewRule.connection_id,markerHash,reviewRule.account_sha256,NOW,NOW,'fixture-review-key');return f;};
 const prompt='Draft a bounded public engineering research plan.';
-const proof=(r=rule,now=NOW)=>({route:r.route,connection_id:r.connection_id,connection_key_marker_sha256:markerHash,observed_at:now});
+const proof=(r=rule,now=NOW)=>({route:r.route,connection_id:r.connection_id,connection_key_marker_sha256:markerHash,observed_at:r===reviewRule?NOW:now,...(r===reviewRule?{account_sha256:r.account_sha256,evidence:'cloudflare_default_free_no_subscriptions_v1'}:{})});
 function setup(){
  const sqlite=new DatabaseSync(':memory:');sqlite.exec(fs.readFileSync(new URL('../integrations/hud-cloud/schema.sql',import.meta.url),'utf8'));
  const DB={prepare(q){const stmt=sqlite.prepare(q);let args=[];const b={bind(...a){args=a;return b;},async first(){return stmt.get(...args)??null;},async all(){return{results:stmt.all(...args)};},async run(){return{meta:{changes:Number(stmt.run(...args).changes)}};}};return b;},async batch(stmts){sqlite.exec('BEGIN');try{const out=[];for(const stmt of stmts)out.push(await stmt.run());sqlite.exec('COMMIT');return out;}catch(e){sqlite.exec('ROLLBACK');throw e;}}};
@@ -414,18 +418,18 @@ test('scoped requeue waits for a usable independently admitted route, preserving
  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run('a'.repeat(40),NOW,NOW+86400000);
  db.prepare('UPDATE hud_cloud_workforce_control SET enabled=1').run();
  db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,started_at,finished_at,error_code) VALUES(?,?,'Mike','code_review','CSS','Current review',?,'v2',?,'failed',?,?,'chat_rate_limited')").run(id,id,'a'.repeat(40),NOW,NOW,NOW+10);
- db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(id,'b'.repeat(64),NOW+120000,rule2.route,rule2.provider,rule2.actual_model,rule2.connection_id,NOW);
+ db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(id,'b'.repeat(64),NOW+120000,reviewRule.route,reviewRule.provider,reviewRule.actual_model,reviewRule.connection_id,NOW);
  db.prepare('INSERT INTO hud_hosted_workforce_rejections VALUES(?,?,?,?,?,?,1)').run(id,rule.route,rule.provider,rule.connection_id,NOW+1,NOW+120001);
- db.prepare('INSERT INTO hud_hosted_workforce_rejections VALUES(?,?,?,?,?,?,0)').run(id,rule2.route,rule2.provider,rule2.connection_id,NOW+10,NOW+120010);
+ db.prepare('INSERT INTO hud_hosted_workforce_rejections VALUES(?,?,?,?,?,?,0)').run(id,reviewRule.route,reviewRule.provider,reviewRule.connection_id,NOW+10,NOW+120010);
  db.prepare("INSERT INTO hud_hosted_rate_limit_evidence VALUES(?,?,?,'unknown',NULL,NULL)").run(id,'a'.repeat(64),NOW+1);
  db.prepare("INSERT INTO hud_hosted_rate_limit_evidence VALUES(?,?,?,'unknown',NULL,NULL)").run(id,'b'.repeat(64),NOW+10);
  await retryScopedRejection(f.DB,at,NOW,[rule]);
  assert.equal(db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(id).state,'failed');
  assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_hosted_retry_history').get().n,0);
- await retryScopedRejection(f.DB,at,NOW,[rule,rule2]);
+ await retryScopedRejection(f.DB,at,NOW,[rule,reviewRule]);
  assert.equal(db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(id).state,'queued');
  assert.equal(db.prepare('SELECT route FROM hud_hosted_workforce_rejections WHERE job_id=?').get(id).route,rule.route);
- assert.equal(db.prepare('SELECT route FROM hud_hosted_retry_history WHERE job_id=?').get(id).route,rule2.route);
+ assert.equal(db.prepare('SELECT route FROM hud_hosted_retry_history WHERE job_id=?').get(id).route,reviewRule.route);
  assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_hosted_rate_limit_evidence WHERE job_id=?').get(id).n,2);
  assert.deepEqual(f.posts,[]);
 });
@@ -1387,9 +1391,9 @@ test('Walter can review a complete long public objective and releases only settl
  const {maintainSupervisorReviews}=await import('../integrations/hud-cloud/supervisor.mjs');
  const {workforcePromptAllowed}=await import('../integrations/hud-cloud/supervisor-policy.mjs');
  const {projectCapacityLinksSql,archivedObjectiveLinkSql,settledObjectiveLinkSql}=await import('../integrations/hud-cloud/project-link-capacity.mjs');
- const f=objectiveFixture(),d=f.sqlite;
+ const f=configureKnownReviewer(objectiveFixture()),d=f.sqlite;
  f.packet.cloud_inference.prompt='Create the final public concept copy. '+ 'Use the supplied public stock study facts, without customer claims or publication. '.repeat(20);
- d.prepare('INSERT INTO hud_hosted_chat_presence VALUES(1,0,?,?)').run(NOW,JSON.stringify([rule.route,rule2.route]));
+ d.prepare('INSERT INTO hud_hosted_chat_presence VALUES(1,0,?,?)').run(NOW,JSON.stringify([rule.route,reviewRule.route]));
  assert.equal((await maintainObjectiveWork(f.env,NOW,24,f.send)).state,'objective_queued');
  const parent=d.prepare('SELECT id,created_at FROM hud_cloud_workforce_jobs WHERE task_id=?').get(f.packet.id),at=Math.max(NOW+100,parent.created_at+1);
  const job=(await claimObjective(f.env,{proofs:[proof(rule,at)]},at)).body.job;assert.equal(job.id,parent.id);
@@ -1401,9 +1405,9 @@ test('Walter can review a complete long public objective and releases only settl
  assert.equal((await maintainSupervisorReviews(f.env,at+3)).state,'walter_review_queued');
  const review=d.prepare('SELECT id,employee,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get('wr-'+parent.id);
  assert(review.prompt.length>4000);assert(workforcePromptAllowed(review));assert(!workforcePromptAllowed({...review,id:'wr-ordinary'}));assert(!workforcePromptAllowed({...review,employee:'Mike'}));
- const rr=(await claimObjective(f.env,{proofs:[proof(rule2,at+4)]},at+4)).body.job;assert.equal(rr.id,review.id);
- assert.equal((await authorizeObjective(f.env,{job_id:rr.id,lease_token:rr.lease_token,proof:proof(rule2,at+4)},at+5)).body.authorized,true);
- assert.equal((await finishObjective(f.env,{job_id:rr.id,lease_token:rr.lease_token,state:'complete',provider:rule2.provider,requested_model:rule2.route,actual_model:rule2.actual_model,tokens_input:800,tokens_output:12,cost_usd:0,request_id:'long-public-review',output:'ACCEPT\nUsable original study copy without client claims.'},at+6)).body.accepted,true);
+ const rr=(await claimObjective(f.env,{proofs:[proof(reviewRule,at+4)]},at+4)).body.job;assert.equal(rr.id,review.id);
+ assert.equal((await authorizeObjective(f.env,{job_id:rr.id,lease_token:rr.lease_token,proof:proof(reviewRule,at+4)},at+5)).body.authorized,true);
+ assert.equal((await finishObjective(f.env,{job_id:rr.id,lease_token:rr.lease_token,state:'complete',provider:reviewRule.provider,requested_model:reviewRule.route,actual_model:reviewRule.actual_model,tokens_input:800,tokens_output:12,cost_usd:0,request_id:'long-public-review',output:'ACCEPT\nUsable original study copy without client claims.'},at+6)).body.accepted,true);
  assert.equal(count(),0,'exact independent acceptance releases the current slot');
  assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_project_assignment_links WHERE project_id=?').get(objectiveProject).n,1,'accepted file remains linked');
  const status=d.prepare('SELECT '+settledObjectiveLinkSql('l')+' AS settled,'+archivedObjectiveLinkSql('l')+' AS rejected FROM hud_project_assignment_links l WHERE l.job_id=?').get(parent.id);
@@ -1489,13 +1493,13 @@ for(const correctionOutcome of ['review_rejected','upstream_failed','all_named_g
  const {claimNativePython,finishNativePython,readNativePython}=await import('../integrations/hud-cloud/native-python.mjs');
  const {maintainSupervisorReviews}=await import('../integrations/hud-cloud/supervisor.mjs');
  const {changeProjectModelMemory}=await import('../integrations/hud-cloud/project-model-memory.mjs');
- const f=objectiveFixture(),d=f.sqlite,H=s=>createHash('sha256').update(s).digest('hex');
+ const f=configureKnownReviewer(objectiveFixture()),d=f.sqlite,H=s=>createHash('sha256').update(s).digest('hex');
  const prepare=f.DB.prepare.bind(f.DB);f.DB.prepare=sql=>Object.assign(prepare(sql),{read:/^\s*SELECT\b/i.test(sql)||/^\s*WITH\b/i.test(sql)&&!(/\b(?:UPDATE|INSERT INTO|DELETE FROM)\s+hud_/i.test(sql))});
  f.DB.batch=async stmts=>{d.exec('BEGIN');try{const out=[];for(const stmt of stmts)out.push(await(stmt.read?stmt.all():stmt.run()));d.exec('COMMIT');return out;}catch(e){d.exec('ROLLBACK');throw e;}};
  const creative='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1';
  d.prepare("INSERT INTO hud_project_revisions(id,revision,request_id,title,objective,next_action,priority,stage,milestones,updated_at) VALUES(?,2,?,'Creative Production Operations','PRIVATE CUSTOMER OBJECTIVE','PRIVATE NEXT','high','active',?,?)").run(creative,creative,JSON.stringify([{title:'PRIVATE MILESTONE',done:false}]),NOW);
  d.prepare('INSERT INTO hud_native_python_contact VALUES(1,?)').run(NOW);
- d.prepare('INSERT INTO hud_hosted_chat_presence VALUES(1,0,?,?)').run(NOW,JSON.stringify([rule.route,rule2.route]));
+ d.prepare('INSERT INTO hud_hosted_chat_presence VALUES(1,0,?,?)').run(NOW,JSON.stringify([rule.route,reviewRule.route]));
  const packet={...f.packet,id:'creative-accepted-source',title:'Produce editable public creative scope intake',cloud_inference:{...f.packet.cloud_inference,employee:'Gus',prompt:'Produce an editable CSV scope intake; leave unknown values blank.'}};
  const tasks={tasks:[packet]},routing={tasks:{[packet.id]:{lane:'delivery',requires:[],objective:'develop-content-engine',project:'creative_delivery',artifact_type:'csv'}}};
  const send=async url=>Response.json(url.endsWith('/tasks.json')?tasks:routing);
@@ -1524,9 +1528,9 @@ for(const correctionOutcome of ['review_rejected','upstream_failed','all_named_g
  assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_walter_continuations').get().n,0);
  assert.equal((await maintainSupervisorReviews(f.env,NOW+6)).state,'walter_review_queued');
  const review=d.prepare('SELECT reviewer_id FROM hud_supervisor_reviews WHERE parent_job_id=?').get(source.id).reviewer_id;
- const rc=(await claimObjective(f.env,{proofs:[proof(rule2,NOW+7)]},NOW+7)).body.job;assert.equal(rc?.id,review);
- assert.equal((await authorizeObjective(f.env,{job_id:review,lease_token:rc.lease_token,proof:proof(rule2,NOW+7)},NOW+8)).body.authorized,true);
- assert.equal((await finishObjective(f.env,{job_id:review,lease_token:rc.lease_token,state:'complete',output:'ACCEPT\nUsable editable intake with blank unknown values.',provider:rule2.provider,requested_model:rule2.route,actual_model:rule2.actual_model,tokens_input:7,tokens_output:5,cost_usd:0,request_id:'accepted-canonical'},NOW+9)).body.accepted,true);
+ const rc=(await claimObjective(f.env,{proofs:[proof(reviewRule,NOW+7)]},NOW+7)).body.job;assert.equal(rc?.id,review);
+ assert.equal((await authorizeObjective(f.env,{job_id:review,lease_token:rc.lease_token,proof:proof(reviewRule,NOW+7)},NOW+8)).body.authorized,true);
+ assert.equal((await finishObjective(f.env,{job_id:review,lease_token:rc.lease_token,state:'complete',output:'ACCEPT\nUsable editable intake with blank unknown values.',provider:reviewRule.provider,requested_model:reviewRule.route,actual_model:reviewRule.actual_model,tokens_input:7,tokens_output:5,cost_usd:0,request_id:'accepted-canonical'},NOW+9)).body.accepted,true);
  if(correctionOutcome==='all_named_gaps_occupied'){
   const {nativePythonPrompt,parseNativePythonPrompt}=await import('../integrations/hud-cloud/native-python-tools.mjs');
   for(const title of ['Media relink and version integrity register','Asset provenance and rights evidence register','Moho and Blender interchange preflight','Moho and Blender connection readiness checklist']){
@@ -1575,9 +1579,9 @@ for(const correctionOutcome of ['review_rejected','upstream_failed','all_named_g
  assert.equal((await maintainSupervisorReviews(f.env,NOW+18)).state,'walter_review_queued');
  assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_supervisor_reviews WHERE parent_job_id=?').get(j.id).n,1);
  const nextReview=d.prepare('SELECT reviewer_id FROM hud_supervisor_reviews WHERE parent_job_id=?').get(j.id).reviewer_id;
- const nr=(await claimObjective(f.env,{proofs:[proof(rule2,NOW+19)]},NOW+19)).body.job;assert.equal(nr?.id,nextReview);
- assert.equal((await authorizeObjective(f.env,{job_id:nextReview,lease_token:nr.lease_token,proof:proof(rule2,NOW+19)},NOW+20)).body.authorized,true);
- assert.equal((await finishObjective(f.env,{job_id:nextReview,lease_token:nr.lease_token,state:'complete',output:'ESCALATE\nThe file lacks the operational checks required by the requested worksheet.',provider:rule2.provider,requested_model:rule2.route,actual_model:rule2.actual_model,tokens_input:7,tokens_output:5,cost_usd:0,request_id:'rejected-continuation'},NOW+21)).body.accepted,true);
+ const nr=(await claimObjective(f.env,{proofs:[proof(reviewRule,NOW+19)]},NOW+19)).body.job;assert.equal(nr?.id,nextReview);
+ assert.equal((await authorizeObjective(f.env,{job_id:nextReview,lease_token:nr.lease_token,proof:proof(reviewRule,NOW+19)},NOW+20)).body.authorized,true);
+ assert.equal((await finishObjective(f.env,{job_id:nextReview,lease_token:nr.lease_token,state:'complete',output:'ESCALATE\nThe file lacks the operational checks required by the requested worksheet.',provider:reviewRule.provider,requested_model:reviewRule.route,actual_model:reviewRule.actual_model,tokens_input:7,tokens_output:5,cost_usd:0,request_id:'rejected-continuation'},NOW+21)).body.accepted,true);
  // This project has eleven existing links, exactly like the live
  // stalled project. A verified rejected artifact is not a usable file.
  const {projectCapacityLinksSql}=await import('../integrations/hud-cloud/project-link-capacity.mjs');
@@ -1601,9 +1605,9 @@ for(const correctionOutcome of ['review_rejected','upstream_failed','all_named_g
  assert.equal((await maintainObjectiveWork(f.env,NOW+28,24,send)).state,'already_attempted');
  assert.equal((await maintainSupervisorReviews(f.env,NOW+29)).state,'walter_review_queued');
  const cr=d.prepare('SELECT reviewer_id FROM hud_supervisor_reviews WHERE parent_job_id=?').get(correction.id).reviewer_id;
- const cc=(await claimObjective(f.env,{proofs:[proof(rule2,NOW+30)]},NOW+30)).body.job;assert.equal(cc?.id,cr);
- assert.equal((await authorizeObjective(f.env,{job_id:cr,lease_token:cc.lease_token,proof:proof(rule2,NOW+30)},NOW+31)).body.authorized,true);
- assert.equal((await finishObjective(f.env,{job_id:cr,lease_token:cc.lease_token,state:'complete',output:'ACCEPT\nUsable relink register with unresolved facts blank.',provider:rule2.provider,requested_model:rule2.route,actual_model:rule2.actual_model,tokens_input:7,tokens_output:5,cost_usd:0,request_id:'accepted-repaired-gap'},NOW+32)).body.accepted,true);
+ const cc=(await claimObjective(f.env,{proofs:[proof(reviewRule,NOW+30)]},NOW+30)).body.job;assert.equal(cc?.id,cr);
+ assert.equal((await authorizeObjective(f.env,{job_id:cr,lease_token:cc.lease_token,proof:proof(reviewRule,NOW+30)},NOW+31)).body.authorized,true);
+ assert.equal((await finishObjective(f.env,{job_id:cr,lease_token:cc.lease_token,state:'complete',output:'ACCEPT\nUsable relink register with unresolved facts blank.',provider:reviewRule.provider,requested_model:reviewRule.route,actual_model:reviewRule.actual_model,tokens_input:7,tokens_output:5,cost_usd:0,request_id:'accepted-repaired-gap'},NOW+32)).body.accepted,true);
  const resumed=await maintainObjectiveWork(f.env,NOW+33,24,send);assert.deepEqual(resumed,{state:'objective_queued',queued:true});
  const subsequent=d.prepare('SELECT wc.*,j.prompt FROM hud_walter_continuations wc JOIN hud_cloud_workforce_jobs j ON j.id=wc.job_id WHERE wc.anchor_job_id=?').get(correction.id);
  assert(subsequent);assert.equal(subsequent.artifact_sha256,H(correctedFile));assert.match(subsequent.prompt,/Asset provenance and rights evidence register/);assert(!subsequent.prompt.includes('Build the Media relink'));
@@ -1613,9 +1617,9 @@ for(const correctionOutcome of ['review_rejected','upstream_failed','all_named_g
  const reviewAgainst=async(parent,base,verdict,requestId)=>{
   assert.equal((await maintainSupervisorReviews(f.env,base)).state,'walter_review_queued');
   const reviewId=d.prepare('SELECT reviewer_id FROM hud_supervisor_reviews WHERE parent_job_id=?').get(parent.id).reviewer_id;
-  const lease=(await claimObjective(f.env,{proofs:[proof(rule2,base+1)]},base+1)).body.job;assert.equal(lease?.id,reviewId);
-  assert.equal((await authorizeObjective(f.env,{job_id:reviewId,lease_token:lease.lease_token,proof:proof(rule2,base+1)},base+2)).body.authorized,true);
-  assert.equal((await finishObjective(f.env,{job_id:reviewId,lease_token:lease.lease_token,state:'complete',output:verdict,provider:rule2.provider,requested_model:rule2.route,actual_model:rule2.actual_model,tokens_input:7,tokens_output:5,cost_usd:0,request_id:requestId},base+3)).body.accepted,true);
+  const lease=(await claimObjective(f.env,{proofs:[proof(reviewRule,base+1)]},base+1)).body.job;assert.equal(lease?.id,reviewId);
+  assert.equal((await authorizeObjective(f.env,{job_id:reviewId,lease_token:lease.lease_token,proof:proof(reviewRule,base+1)},base+2)).body.authorized,true);
+  assert.equal((await finishObjective(f.env,{job_id:reviewId,lease_token:lease.lease_token,state:'complete',output:verdict,provider:reviewRule.provider,requested_model:reviewRule.route,actual_model:reviewRule.actual_model,tokens_input:7,tokens_output:5,cost_usd:0,request_id:requestId},base+3)).body.accepted,true);
   return reviewId;
  };
  const rightsJob=d.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE id=?').get(subsequent.job_id);
@@ -1711,11 +1715,11 @@ test('connection-readiness review rejects guessed Moho command-line access or ex
 test('exact longer approved public business draft receives a complete independent review without expanding owner chat scope',async()=>{
  const {maintainSupervisorReviews}=await import('../integrations/hud-cloud/supervisor.mjs');
  const {workforcePromptAllowed,supervisorAdmissionSql,supervisorReviewProofSql,publicBusinessReviewParent}=await import('../integrations/hud-cloud/supervisor-policy.mjs');
- const f=objectiveFixture(),d=f.sqlite,id='gc-biz-local-website-seo-kit-v1',reviewId='wr-'+id,at=NOW+100;
+ const f=configureKnownReviewer(objectiveFixture()),d=f.sqlite,id='gc-biz-local-website-seo-kit-v1',reviewId='wr-'+id,at=NOW+100;
  const prompt='Prepare a publicly reusable local website launch checklist. '+ 'Use only public service information and leave all client details blank. '.repeat(45);
  const output='Reusable public website launch checklist. '+ 'Compare the approved public service wording to the private draft and record the actual review result before launch. '.repeat(45);
  assert(prompt.length>2800&&prompt.length<4000&&output.length>4000&&output.length<9000);
- d.prepare('INSERT INTO hud_hosted_chat_presence VALUES(1,0,?,?)').run(NOW,JSON.stringify([rule.route,rule2.route]));
+ d.prepare('INSERT INTO hud_hosted_chat_presence VALUES(1,0,?,?)').run(NOW,JSON.stringify([rule.route,reviewRule.route]));
  d.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review) VALUES(?,?,'Gus','research','Public website launch kit',?,?,'v2',?,'queued','not_recorded')").run(id,id,prompt,objectiveCommit,NOW);
  d.prepare('INSERT INTO hud_project_assignment_links(project_id,job_id,linked_at) VALUES(?,?,?)').run(objectiveProject,id,NOW);
  assert(publicBusinessReviewParent({id,project_id:objectiveProject}));assert(!publicBusinessReviewParent({id,project_id:'1cefd927-4346-4b7e-8fe0-0c84b77a51a1'}));
@@ -1728,9 +1732,9 @@ test('exact longer approved public business draft receives a complete independen
  assert(review.prompt.length>4000);assert(workforcePromptAllowed(review));assert(!workforcePromptAllowed({...review,id:'wr-gc-chat-task-'+'a'.repeat(40)}));assert(!workforcePromptAllowed({...review,id:'wr-gc-biz-unapproved'}));assert(!workforcePromptAllowed({...review,employee:'Mike'}));
  assert(review.prompt.includes(output),'review sees the complete saved output, never a truncated approximation');
  assert.equal(d.prepare('SELECT '+supervisorAdmissionSql("'"+reviewId+"'",at+4)+' ok').get().ok,1);
- const rr=(await claimObjective(f.env,{proofs:[proof(rule2,at+4)]},at+4)).body.job;assert(rr);assert.equal(rr.id,reviewId);
- assert.equal((await authorizeObjective(f.env,{job_id:reviewId,lease_token:rr.lease_token,proof:proof(rule2,at+4)},at+5)).body.authorized,true);
- assert.equal((await finishObjective(f.env,{job_id:reviewId,lease_token:rr.lease_token,state:'complete',provider:rule2.provider,requested_model:rule2.route,actual_model:rule2.actual_model,tokens_input:700,tokens_output:20,cost_usd:0,request_id:'public-business-review',output:'ACCEPT\nReusable public checklist with no invented approval.'},at+6)).body.accepted,true);
+ const rr=(await claimObjective(f.env,{proofs:[proof(reviewRule,at+4)]},at+4)).body.job;assert(rr);assert.equal(rr.id,reviewId);
+ assert.equal((await authorizeObjective(f.env,{job_id:reviewId,lease_token:rr.lease_token,proof:proof(reviewRule,at+4)},at+5)).body.authorized,true);
+ assert.equal((await finishObjective(f.env,{job_id:reviewId,lease_token:rr.lease_token,state:'complete',provider:reviewRule.provider,requested_model:reviewRule.route,actual_model:reviewRule.actual_model,tokens_input:700,tokens_output:20,cost_usd:0,request_id:'public-business-review',output:'ACCEPT\nReusable public checklist with no invented approval.'},at+6)).body.accepted,true);
  assert.equal(d.prepare('SELECT '+supervisorReviewProofSql('sr')+' ok FROM hud_supervisor_reviews sr WHERE sr.reviewer_id=?').get(reviewId).ok,1);
  assert.equal(d.prepare('SELECT human_review FROM hud_cloud_workforce_jobs WHERE id=?').get(id).human_review,'not_recorded','internal acceptance is not client or owner approval');
 });
@@ -1738,13 +1742,13 @@ test('exact longer approved public business draft receives a complete independen
 test('Walter corrects the exact escalated public client intake once, then obtains a distinct independent review',async()=>{
  const {maintainSupervisorReviews,supervisorStatus}=await import('../integrations/hud-cloud/supervisor.mjs');
  const {PUBLIC_INTAKE_JOB:id,PUBLIC_INTAKE_PROJECT:project,PUBLIC_INTAKE_CORRECTION:correction,workforcePromptAllowed,parseIntakeCorrectionPrompt,supervisorAdmissionSql,supervisorReviewProofSql}=await import('../integrations/hud-cloud/supervisor-policy.mjs');
- const f=objectiveFixture(),d=f.sqlite,at=NOW+100,reviewId='wr-'+id,correctionReview='wr-'+correction;
+ const f=configureKnownReviewer(objectiveFixture()),d=f.sqlite,at=NOW+100,reviewId='wr-'+id,correctionReview='wr-'+correction;
  const objective='Create the complete reusable public client intake instructions. Leave unverified client or pricing fields blank. '+ 'Include a clear scope, asset collection and approval process. '.repeat(46);
  const draft='Private reusable draft, no real client facts. '+ 'Record the agreed scope and input assets in the editable worksheet. '.repeat(80);
  const reason='ESCALATE\nInclude a separate change-request approval and an open client decision field.';
  assert(objective.length>2800&&objective.length<4000&&draft.length>4000&&draft.length<9000);
  d.prepare("INSERT INTO hud_project_revisions(id,revision,request_id,title,objective,next_action,priority,stage,milestones,updated_at) VALUES(?,1,?,'Client','PRIVATE PROJECT DETAIL NOT IN MODEL PROMPT','Keep working','high','active','[]',?)").run(project,'1cefd927-4346-4b7e-8fe0-0c84b77a51a2',NOW);
- d.prepare('INSERT INTO hud_hosted_chat_presence VALUES(1,0,?,?)').run(NOW,JSON.stringify([rule.route,rule2.route]));
+ d.prepare('INSERT INTO hud_hosted_chat_presence VALUES(1,0,?,?)').run(NOW,JSON.stringify([rule.route,reviewRule.route]));
  d.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review) VALUES(?,?,'Gus','plan','Public client intake',?,?,'v2',?,'queued','not_recorded')").run(id,id,objective,objectiveCommit,NOW);
  d.prepare('INSERT INTO hud_project_assignment_links(project_id,job_id,linked_at) VALUES(?,?,?)').run(project,id,NOW);
  const scope=(job,when=at)=>d.prepare("SELECT "+supervisorAdmissionSql("'"+job+"'",when)+' ok').get().ok;
@@ -1760,7 +1764,7 @@ test('Walter corrects the exact escalated public client intake once, then obtain
  // The original brief may exceed the ordinary review cap but not the authorized business bound.
  await complete(id,rule,at,draft,'intake-original');
  assert.equal((await maintainSupervisorReviews(f.env,at+3)).state,'walter_review_queued');
- await complete(reviewId,rule2,at+4,reason,'intake-review');
+ await complete(reviewId,reviewRule,at+4,reason,'intake-review');
  assert.equal((await maintainSupervisorReviews(f.env,at+7)).state,'correction_queued');
  const job=d.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE id=?').get(correction),parsed=parseIntakeCorrectionPrompt(job.prompt);
  assert(parsed);assert.equal(parsed.objective,objective);assert.equal(parsed.artifact,draft);assert.equal(parsed.feedback,reason);assert(job.prompt.length>4000);
@@ -1779,7 +1783,7 @@ test('Walter corrects the exact escalated public client intake once, then obtain
  const reviewData=JSON.parse(review.prompt.slice(review.prompt.indexOf('\n')+1));assert(reviewData.objective.includes('Correction to verify: '));assert.equal(reviewData.artifact,fixed);assert(!review.prompt.includes('PRIVATE PROJECT DETAIL'));
  assert.equal(scope(correctionReview,at+12),1);
  const same=(await claimObjective(f.env,{proofs:[proof(rule,at+12)]},at+12)).body.job;assert.equal(same,null,'review cannot use the correction provider');
- await complete(correctionReview,rule2,at+13,'ACCEPT\nThe correction now includes the missing decision and scope-change fields.','intake-correction-review');
+ await complete(correctionReview,reviewRule,at+13,'ACCEPT\nThe correction now includes the missing decision and scope-change fields.','intake-correction-review');
  assert.equal(d.prepare('SELECT '+supervisorReviewProofSql('sr')+' ok FROM hud_supervisor_reviews sr WHERE sr.reviewer_id=?').get(correctionReview).ok,1);
  const current=await supervisorStatus(f.DB);assert.equal(current.accepted,1);assert.equal(current.resolved_earlier_reviews,1);assert.equal(current.needs_revision,0);
  const {projectReviewedBusinessFiles,reviewedBusinessDocument}=await import('../integrations/hud-cloud/supervisor.mjs');
@@ -1808,11 +1812,11 @@ test('Walter continues Client Delivery from verified unused native evidence desp
  const {claimNativePython,finishNativePython}=await import('../integrations/hud-cloud/native-python.mjs');
  const {maintainSupervisorReviews}=await import('../integrations/hud-cloud/supervisor.mjs');
  const {nextOperationalGap}=await import('../integrations/hud-cloud/walter-continuation.mjs');
- const f=objectiveFixture(),d=f.sqlite,H=s=>createHash('sha256').update(s).digest('hex'),client='1cefd927-4346-4b7e-8fe0-0c84b77a51a1';
+ const f=configureKnownReviewer(objectiveFixture()),d=f.sqlite,H=s=>createHash('sha256').update(s).digest('hex'),client='1cefd927-4346-4b7e-8fe0-0c84b77a51a1';
  const prepare=f.DB.prepare.bind(f.DB);f.DB.prepare=sql=>Object.assign(prepare(sql),{read:/^\s*SELECT\b/i.test(sql)||/^\s*WITH\b/i.test(sql)&&!(/\b(?:UPDATE|INSERT INTO|DELETE FROM)\s+hud_/i.test(sql))});
  f.DB.batch=async stmts=>{d.exec('BEGIN');try{const out=[];for(const stmt of stmts)out.push(await(stmt.read?stmt.all():stmt.run()));d.exec('COMMIT');return out;}catch(e){d.exec('ROLLBACK');throw e;}};
  d.prepare("INSERT INTO hud_project_revisions(id,revision,request_id,title,objective,next_action,priority,stage,milestones,updated_at) VALUES(?,3,?,'Client Delivery Operations','PRIVATE CUSTOMER OBJECTIVE','PRIVATE NEXT','high','active',?,?)").run(client,client,JSON.stringify([{title:'PRIVATE MILESTONE',done:false}]),NOW);
- d.prepare('INSERT INTO hud_native_python_contact VALUES(1,?)').run(NOW);d.prepare('INSERT INTO hud_hosted_chat_presence VALUES(1,0,?,?)').run(NOW,JSON.stringify([rule.route,rule2.route]));
+ d.prepare('INSERT INTO hud_native_python_contact VALUES(1,?)').run(NOW);d.prepare('INSERT INTO hud_hosted_chat_presence VALUES(1,0,?,?)').run(NOW,JSON.stringify([rule.route,reviewRule.route]));
  const packet={...f.packet,id:'client-accepted-native-qc',title:'Create an editable video export quality-control worksheet',cloud_inference:{...f.packet.cloud_inference,employee:'Gus',prompt:'Create the reusable video export CSV checks. Leave actual observations unknown.'}};
  // The Business project's eleven unresolved links reserve its last file slot
  // for the owner. Its separately approved canonical artifact remains valid
@@ -1838,9 +1842,9 @@ test('Walter continues Client Delivery from verified unused native evidence desp
  const run=(await claimNativePython(f.env,{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE},NOW+3)).body.job;
  assert.equal((await finishNativePython(f.env,{job_id:run.job_id,lease_token:run.lease_token,result:{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,job_id:run.job_id,code_sha256:run.code_sha256,artifact_type:'csv',state:'complete',bytes:file.length,sha256:H(file),content_b64:file.toString('base64')}},NOW+4)).body.accepted,true);
  assert.equal((await maintainSupervisorReviews(f.env,NOW+6)).state,'walter_review_queued');
- const review=d.prepare('SELECT reviewer_id FROM hud_supervisor_reviews WHERE parent_job_id=?').get(source.id).reviewer_id,rc=(await claimObjective(f.env,{proofs:[proof(rule2,NOW+7)]},NOW+7)).body.job;assert.equal(rc.id,review);
- assert.equal((await authorizeObjective(f.env,{job_id:review,lease_token:rc.lease_token,proof:proof(rule2,NOW+7)},NOW+8)).body.authorized,true);
- assert.equal((await finishObjective(f.env,{job_id:review,lease_token:rc.lease_token,state:'complete',output:'ACCEPT\nUsable editable worksheet.',provider:rule2.provider,requested_model:rule2.route,actual_model:rule2.actual_model,tokens_input:7,tokens_output:5,cost_usd:0,request_id:'accepted-client-anchor'},NOW+9)).body.accepted,true);
+ const review=d.prepare('SELECT reviewer_id FROM hud_supervisor_reviews WHERE parent_job_id=?').get(source.id).reviewer_id,rc=(await claimObjective(f.env,{proofs:[proof(reviewRule,NOW+7)]},NOW+7)).body.job;assert.equal(rc.id,review);
+ assert.equal((await authorizeObjective(f.env,{job_id:review,lease_token:rc.lease_token,proof:proof(reviewRule,NOW+7)},NOW+8)).body.authorized,true);
+ assert.equal((await finishObjective(f.env,{job_id:review,lease_token:rc.lease_token,state:'complete',output:'ACCEPT\nUsable editable worksheet.',provider:reviewRule.provider,requested_model:reviewRule.route,actual_model:reviewRule.actual_model,tokens_input:7,tokens_output:5,cost_usd:0,request_id:'accepted-client-anchor'},NOW+9)).body.accepted,true);
  for(let i=0;i<7;i++){const id='existing-client-history-'+i;d.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,output) VALUES(?,?, 'Gus','plan',?,'PRIVATE LONG PROMPT',?,'v2',?,'needs_review','private source')").run(id,id,'Private old file title '+i+' '+('unrelated metadata '.repeat(7)),objectiveCommit,NOW);d.prepare('INSERT INTO hud_project_assignment_links VALUES(?,?,?)').run(client,id,NOW);}
  const next=await maintainObjectiveWork(f.env,NOW+10,24,send);assert.deepEqual(next,{state:'objective_queued',queued:true});
  const row=d.prepare('SELECT * FROM hud_walter_continuations').get(),j=d.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE id=?').get(row.job_id);
@@ -1865,13 +1869,13 @@ test('Walter uses independently accepted public canonical copy for a distinct bu
  const {maintainSupervisorReviews}=await import('../integrations/hud-cloud/supervisor.mjs');
  const {parseNativePythonPrompt}=await import('../integrations/hud-cloud/native-python-tools.mjs');
  const {walterContinuationAdmissionSql,revalidateWalterContinuation}=await import('../integrations/hud-cloud/walter-continuation.mjs');
- const f=objectiveFixture(),d=f.sqlite;
+ const f=configureKnownReviewer(objectiveFixture()),d=f.sqlite;
  const prepare=f.DB.prepare.bind(f.DB);f.DB.prepare=sql=>Object.assign(prepare(sql),{read:/^\s*SELECT\b/i.test(sql)||/^\s*WITH\b/i.test(sql)&&!(/\b(?:UPDATE|INSERT INTO|DELETE FROM)\s+hud_/i.test(sql))});
  f.DB.batch=async stmts=>{d.exec('BEGIN');try{const out=[];for(const stmt of stmts)out.push(await(stmt.read?stmt.all():stmt.run()));d.exec('COMMIT');return out;}catch(e){d.exec('ROLLBACK');throw e;}};
  f.packet.title='Write copy-ready website-service FAQ';
  d.prepare('UPDATE hud_project_revisions SET milestones=? WHERE id=?').run(JSON.stringify([{title:'Unfinished authorized business objective',done:false}]),objectiveProject);
  d.prepare('INSERT INTO hud_native_python_contact VALUES(1,?)').run(NOW);
- d.prepare('INSERT INTO hud_hosted_chat_presence VALUES(1,0,?,?)').run(NOW,JSON.stringify([rule.route,rule2.route]));
+ d.prepare('INSERT INTO hud_hosted_chat_presence VALUES(1,0,?,?)').run(NOW,JSON.stringify([rule.route,reviewRule.route]));
  assert.equal((await maintainObjectiveWork(f.env,NOW,24,f.send)).state,'objective_queued');
  const parent=d.prepare('SELECT id,created_at FROM hud_cloud_workforce_jobs WHERE task_id=?').get(f.packet.id),at=Math.max(NOW+100,parent.created_at+1);
  const job=(await claimObjective(f.env,{proofs:[proof(rule,at)]},at)).body.job;assert.equal(job.id,parent.id);
@@ -1879,9 +1883,9 @@ test('Walter uses independently accepted public canonical copy for a distinct bu
  const output='Accepted public FAQ draft: confirm supplied assets and scope before website production.';
  assert.equal((await finishObjective(f.env,{job_id:job.id,lease_token:job.lease_token,state:'complete',provider:rule.provider,requested_model:rule.route,actual_model:rule.actual_model,tokens_input:7,tokens_output:15,cost_usd:0,request_id:'approved-public-copy-anchor',output},at+2)).body.accepted,true);
  assert.equal((await maintainSupervisorReviews(f.env,at+3)).state,'walter_review_queued');
- const review=(await claimObjective(f.env,{proofs:[proof(rule2,at+4)]},at+4)).body.job;assert.equal(review.id,'wr-'+parent.id);
- assert.equal((await authorizeObjective(f.env,{job_id:review.id,lease_token:review.lease_token,proof:proof(rule2,at+4)},at+5)).body.authorized,true);
- assert.equal((await finishObjective(f.env,{job_id:review.id,lease_token:review.lease_token,state:'complete',provider:rule2.provider,requested_model:rule2.route,actual_model:rule2.actual_model,tokens_input:15,tokens_output:8,cost_usd:0,request_id:'independent-public-copy-anchor',output:'ACCEPT\nUseful public FAQ.'},at+6)).body.accepted,true);
+ const review=(await claimObjective(f.env,{proofs:[proof(reviewRule,at+4)]},at+4)).body.job;assert.equal(review.id,'wr-'+parent.id);
+ assert.equal((await authorizeObjective(f.env,{job_id:review.id,lease_token:review.lease_token,proof:proof(reviewRule,at+4)},at+5)).body.authorized,true);
+ assert.equal((await finishObjective(f.env,{job_id:review.id,lease_token:review.lease_token,state:'complete',provider:reviewRule.provider,requested_model:reviewRule.route,actual_model:reviewRule.actual_model,tokens_input:15,tokens_output:8,cost_usd:0,request_id:'independent-public-copy-anchor',output:'ACCEPT\nUseful public FAQ.'},at+6)).body.accepted,true);
  d.prepare('UPDATE hud_hosted_chat_presence SET models=?,updated_at=? WHERE id=1').run(JSON.stringify(['openrouter/google/gemma-4-31b-it:free']),at+6);
  assert.equal((await maintainObjectiveWork(f.env,at+7,24,f.send)).state,'objective_queued');
  const next=d.prepare('SELECT wc.*,j.title,j.prompt FROM hud_walter_continuations wc JOIN hud_cloud_workforce_jobs j ON j.id=wc.job_id').get();
@@ -1913,9 +1917,9 @@ test('Walter uses independently accepted public canonical copy for a distinct bu
  const bytes=Buffer.from(html),digest=createHash('sha256').update(bytes).digest('hex');
  assert.equal((await finishNativePython(f.env,{job_id:run.job_id,lease_token:run.lease_token,result:{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,job_id:run.job_id,code_sha256:run.code_sha256,artifact_type:'html',state:'complete',bytes:bytes.length,sha256:digest,content_b64:bytes.toString('base64')}},at+13)).status,200);
  assert.equal((await maintainSupervisorReviews(f.env,at+14)).state,'walter_review_queued');
- const r2=(await claimObjective(f.env,{proofs:[proof(rule2,at+15)]},at+15)).body.job;assert.equal(r2.id,'wr-'+native.id);
- assert.equal((await authorizeObjective(f.env,{job_id:r2.id,lease_token:r2.lease_token,proof:proof(rule2,at+15)},at+16)).body.authorized,true);
- assert.equal((await finishObjective(f.env,{job_id:r2.id,lease_token:r2.lease_token,state:'complete',provider:rule2.provider,requested_model:rule2.route,actual_model:rule2.actual_model,tokens_input:15,tokens_output:8,cost_usd:0,request_id:'guide-review',output:'ACCEPT\nUseful public guide.'},at+17)).body.accepted,true);
+ const r2=(await claimObjective(f.env,{proofs:[proof(reviewRule,at+15)]},at+15)).body.job;assert.equal(r2.id,'wr-'+native.id);
+ assert.equal((await authorizeObjective(f.env,{job_id:r2.id,lease_token:r2.lease_token,proof:proof(reviewRule,at+15)},at+16)).body.authorized,true);
+ assert.equal((await finishObjective(f.env,{job_id:r2.id,lease_token:r2.lease_token,state:'complete',provider:reviewRule.provider,requested_model:reviewRule.route,actual_model:reviewRule.actual_model,tokens_input:15,tokens_output:8,cost_usd:0,request_id:'guide-review',output:'ACCEPT\nUseful public guide.'},at+17)).body.accepted,true);
  assert.equal((await maintainSupervisorReviews(f.env,at+18)).state,'correction_queued');
  assert.equal(d.prepare('SELECT rule FROM hud_supervisor_quality_findings WHERE reviewer_id=? AND artifact_sha256=?').get(r2.id,digest).rule,'template_structure');
  const correction=d.prepare('SELECT j.id,j.prompt FROM hud_supervisor_corrections c JOIN hud_cloud_workforce_jobs j ON j.id=c.job_id WHERE c.reviewer_id=?').get(r2.id);
@@ -1931,9 +1935,9 @@ test('Walter uses independently accepted public canonical copy for a distinct bu
  const fixedBytes=Buffer.from(good),fixedDigest=createHash('sha256').update(fixedBytes).digest('hex');
  assert.equal((await finishNativePython(f.env,{job_id:fixedRun.job_id,lease_token:fixedRun.lease_token,result:{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,job_id:fixedRun.job_id,code_sha256:fixedRun.code_sha256,artifact_type:'html',state:'complete',bytes:fixedBytes.length,sha256:fixedDigest,content_b64:fixedBytes.toString('base64')}},at+24)).status,200);
  assert.equal((await maintainSupervisorReviews(f.env,at+25)).state,'walter_review_queued');
- const r3=(await claimObjective(f.env,{proofs:[proof(rule2,at+26)]},at+26)).body.job;assert.equal(r3.id,'wr-'+fixed.id);
- assert.equal((await authorizeObjective(f.env,{job_id:r3.id,lease_token:r3.lease_token,proof:proof(rule2,at+26)},at+27)).body.authorized,true);
- assert.equal((await finishObjective(f.env,{job_id:r3.id,lease_token:r3.lease_token,state:'complete',provider:rule2.provider,requested_model:rule2.route,actual_model:rule2.actual_model,tokens_input:15,tokens_output:8,cost_usd:0,request_id:'corrected-guide-review',output:'ACCEPT\nClear customer onboarding resource.'},at+28)).body.accepted,true);
+ const r3=(await claimObjective(f.env,{proofs:[proof(reviewRule,at+26)]},at+26)).body.job;assert.equal(r3.id,'wr-'+fixed.id);
+ assert.equal((await authorizeObjective(f.env,{job_id:r3.id,lease_token:r3.lease_token,proof:proof(reviewRule,at+26)},at+27)).body.authorized,true);
+ assert.equal((await finishObjective(f.env,{job_id:r3.id,lease_token:r3.lease_token,state:'complete',provider:reviewRule.provider,requested_model:reviewRule.route,actual_model:reviewRule.actual_model,tokens_input:15,tokens_output:8,cost_usd:0,request_id:'corrected-guide-review',output:'ACCEPT\nClear customer onboarding resource.'},at+28)).body.accepted,true);
  // Production accounts for real SQLite/GitHub elapsed time during selection.
  // Anchor the next simulated timestamp to the earlier durable queue time so
  // slower CI cannot make the later objective appear older than its parent.
@@ -2037,13 +2041,13 @@ test('accepted public onboarding guide autonomously unlocks a distinct website c
  const {claimNativePython,finishNativePython}=await import('../integrations/hud-cloud/native-python.mjs');
  const {walterContinuationAdmissionSql,revalidateWalterContinuation}=await import('../integrations/hud-cloud/walter-continuation.mjs');
  const {clientHtmlQualityRule}=await import('../integrations/hud-cloud/supervisor-quality.mjs');
- const H=s=>createHash('sha256').update(s).digest('hex'),f=objectiveFixture(),d=f.sqlite;
+ const H=s=>createHash('sha256').update(s).digest('hex'),f=configureKnownReviewer(objectiveFixture()),d=f.sqlite;
  const prepare=f.DB.prepare.bind(f.DB);f.DB.prepare=sql=>Object.assign(prepare(sql),{read:/^\s*SELECT\b/i.test(sql)||/^\s*WITH\b/i.test(sql)&&!(/\b(?:UPDATE|INSERT INTO|DELETE FROM)\s+hud_/i.test(sql))});
  f.DB.batch=async stmts=>{d.exec('BEGIN');try{const out=[];for(const stmt of stmts)out.push(await(stmt.read?stmt.all():stmt.run()));d.exec('COMMIT');return out;}catch(e){d.exec('ROLLBACK');throw e;}};
  f.packet.title='Write copy-ready website-service FAQ';
  d.prepare('UPDATE hud_project_revisions SET milestones=? WHERE id=?').run(JSON.stringify([{title:'PRIVATE unfinished milestone',done:false}]),objectiveProject);
  d.prepare('INSERT INTO hud_native_python_contact VALUES(1,?)').run(NOW);
- d.prepare('INSERT INTO hud_hosted_chat_presence VALUES(1,0,?,?)').run(NOW,JSON.stringify([rule.route,rule2.route]));
+ d.prepare('INSERT INTO hud_hosted_chat_presence VALUES(1,0,?,?)').run(NOW,JSON.stringify([rule.route,reviewRule.route]));
  assert.equal((await maintainObjectiveWork(f.env,NOW,24,f.send)).state,'objective_queued');
  const root=d.prepare('SELECT id,created_at FROM hud_cloud_workforce_jobs WHERE task_id=?').get(f.packet.id),at=Math.max(NOW+100,root.created_at+5);
  async function textWork(route,t,output,request){
@@ -2055,7 +2059,7 @@ test('accepted public onboarding guide autonomously unlocks a distinct website c
  const faq='Exact original public FAQ copy, intentionally not forwarded.';
  assert.equal((await textWork(rule,at,faq,'copy-root')).id,root.id);
  assert.equal((await maintainSupervisorReviews(f.env,at+3)).state,'walter_review_queued');
- assert.equal((await textWork(rule2,at+4,'ACCEPT\nUseful public FAQ.','copy-root-qa')).id,'wr-'+root.id);
+ assert.equal((await textWork(reviewRule,at+4,'ACCEPT\nUseful public FAQ.','copy-root-qa')).id,'wr-'+root.id);
  assert.equal((await maintainObjectiveWork(f.env,at+7,24,f.send)).state,'objective_queued');
  const guide=d.prepare('SELECT wc.*,j.title,j.prompt FROM hud_walter_continuations wc JOIN hud_cloud_workforce_jobs j ON j.id=wc.job_id').get();
  assert.equal(guide.anchor_job_id,root.id);assert.match(guide.title,/Website client onboarding guide/);
@@ -2070,7 +2074,7 @@ test('accepted public onboarding guide autonomously unlocks a distinct website c
  const bytes=Buffer.from(guideHtml),digest=H(bytes);
  assert.equal((await finishNativePython(f.env,{job_id:run.job_id,lease_token:run.lease_token,result:{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,job_id:run.job_id,code_sha256:run.code_sha256,artifact_type:'html',state:'complete',bytes:bytes.length,sha256:digest,content_b64:bytes.toString('base64')}},at+13)).status,200);
  assert.equal((await maintainSupervisorReviews(f.env,at+14)).state,'walter_review_queued');
- assert.equal((await textWork(rule2,at+15,'ACCEPT\nUseful client discovery guide.','copy-guide-qa')).id,'wr-'+guide.job_id);
+ assert.equal((await textWork(reviewRule,at+15,'ACCEPT\nUseful client discovery guide.','copy-guide-qa')).id,'wr-'+guide.job_id);
  const result=await maintainObjectiveWork(f.env,at+18,24,f.send);assert.deepEqual(result,{state:'objective_queued',queued:true});
  const next=d.prepare('SELECT wc.*,j.title,j.prompt,j.task_id FROM hud_walter_continuations wc JOIN hud_cloud_workforce_jobs j ON j.id=wc.job_id WHERE wc.anchor_job_id=?').get(guide.job_id);
  assert(next);assert.equal(next.artifact_sha256,digest);assert.equal(next.reviewer_id,'wr-'+guide.job_id);
@@ -2827,4 +2831,98 @@ test('two different immutable sibling transport unknowns softly prefer a compara
  assert.deepEqual(await preferRecentlyResponsiveAccounts(f.DB,discovery,[sibling,alt],at),[sibling,alt],'later exact positive zero-cost sibling receipt restores account preference');
  assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_hosted_uncertain_closures').get().n,7,'preference does not mutate immutable history');
  assert.equal(f.posts.length,0);
+});
+
+test('strict capability excludes known zero and unrated specialist routes before history while ordinary exact text remains eligible',()=>{
+ const mike={id:'m',employee:'Mike',kind:'code_review'},jane={id:'j',employee:'Jane',kind:'code_review'},walter={id:'wr-x',employee:'Walter',kind:'checklist'},gus={id:'g',employee:'Gus',kind:'research'};
+ const route=(r)=>({route:r,provider:r.split('/')[0],actual_model:r.slice(r.indexOf('/')+1)});
+ const gemma=route('gemini/gemma-4-31b-it'),bazaar=route('bazaarlink/qwen/qwen3.7-flash:free'),kilo=route('kilo/prime-intellect/intellect-4:free'),requesty=route('requesty/google/gemma-4-31b-it'),orca=route('orcafree/z-ai/glm-5.3-flash-free');
+ for(const job of [mike,jane,walter])for(const bad of [gemma,bazaar,kilo,requesty,rule2]){
+  assert.equal(chooseHostedTaskRoute(job,[bad]),null,bad.route);
+  assert.equal(chooseHostedTaskRoute(job,[bad,rule],null,new Set([bad.route]),new Set([rule.route])),rule);
+ }
+ for(const good of [rule,reviewRule,route('gemini/gemini-3.5-flash-lite'),route('gemini/gemini-3.6-flash')])assert.equal(chooseHostedTaskRoute(mike,[good]),good);
+ for(const model of ['cloudflare-ai/@cf/google/gemma-4-26b-a4b-it','cloudflare-ai/@cf/aisingapore/gemma-sea-lion-v4-27b-it','openrouter/google/gemma-4-31b-it:free','clodfree/clod/gemma-4-31b-it']){const r=route(model);assert.equal(chooseHostedTaskRoute(mike,[r]),null,model);assert.equal(chooseHostedTaskRoute(walter,[r]),r,'review capability remains distinct');assert.equal(chooseHostedTaskRoute(gus,[r]),r,'routine capability remains distinct');}
+ assert.equal(chooseHostedTaskRoute(gus,[orca]),null);
+ assert.equal(chooseHostedTaskRoute(gus,[orca,rule2]),rule2);
+ assert.equal(chooseHostedTaskRoute(gus,[gemma]),gemma);
+ assert.equal(chooseHostedTaskRoute(walter,[rule,reviewRule],'groq'),reviewRule);
+});
+test('actual hosted worker skips an older incapable specialist without leasing it, authorizes a real routine job, and never retries specialist through unrated text',async()=>{
+ const f=setup(),code=await f.enqueue(1),routine=await f.enqueue(2),d=f.sqlite;
+ d.prepare("UPDATE hud_cloud_workforce_jobs SET employee='Mike',kind='code_review',created_at=? WHERE id=?").run(NOW-1000,code);
+ await control(f.DB,true,null,NOW);
+ const req=(op,body)=>f.request(path+op,body).then(r=>r.json());
+ const picked=await req('claim',{proofs:[proof(rule2)]});
+ assert.equal(picked.job?.id,routine);assert.equal(picked.job.route.route,rule2.route);
+ assert.deepEqual({...d.prepare('SELECT state,started_at FROM hud_cloud_workforce_jobs WHERE id=?').get(code)},{state:'queued',started_at:null});
+ assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_claims WHERE job_id=?').get(code).n,0);
+ const lease={job_id:routine,lease_token:picked.job.lease_token};
+ assert.equal((await req('authorize',{...lease,proof:proof(rule2)})).authorized,true);
+ assert.equal((await req('result',{...lease,state:'complete',provider:rule2.provider,requested_model:rule2.route,actual_model:rule2.actual_model,tokens_input:8,tokens_output:6,cost_usd:0,request_id:'strict-routine',output:'Usable public draft'})).accepted,true);
+ const unavailable=await req('claim',{proofs:[proof(rule2)]});
+ assert.equal(unavailable.state,'no_verified_free_route_for_job');assert.equal(unavailable.job,null);
+ const allowed=await req('claim',{proofs:[proof(rule)]});assert.equal(allowed.job?.id,code);
+ const current={job_id:code,lease_token:allowed.job.lease_token};
+ assert.equal((await req('authorize',{...current,proof:proof(rule)})).authorized,true);
+ const denied=await req('retry',{...current,http_status:429,error:'chat_rate_limited',proofs:[proof(rule2)]});
+ assert.equal(denied.job,null);assert.equal(d.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(code).state,'failed');
+ assert.equal(d.prepare('SELECT rerouted FROM hud_hosted_workforce_rejections WHERE job_id=?').get(code).rerouted,0);
+ assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_hosted_retry_history WHERE job_id=?').get(code).n,0);
+ assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage WHERE job_id=?').get(code).n,0);
+ assert.deepEqual(f.posts,[]);
+});
+test('authorization rechecks capability on the exact still-unstarted lease',async()=>{
+ const f=setup(),id=await f.enqueue(1),d=f.sqlite;await control(f.DB,true,null,NOW);
+ const job=(await(await f.request(path+'claim',{proofs:[proof(rule2)]})).json()).job;assert.equal(job?.id,id);
+ d.prepare("UPDATE hud_cloud_workforce_jobs SET employee='Mike',kind='code_review' WHERE id=?").run(id);
+ const result=await(await f.request(path+'authorize',{job_id:id,lease_token:job.lease_token,proof:proof(rule2)})).json();
+ assert.equal(result.authorized,false);assert.equal(d.prepare('SELECT authorized_at FROM hud_hosted_workforce_claims WHERE job_id=?').get(id).authorized_at,null);
+ assert.deepEqual(f.posts,[]);
+});
+test('actual bound standing code readiness reports exact cooldown and excludes chat-only, stale, paused and stopped routes',async()=>{
+ const {hostedStandingCodeAvailability}=await import('../integrations/hud-cloud/hosted-workforce.mjs');
+ const f=configureKnownReviewer(objectiveFixture()),d=f.sqlite;
+ const no={eligible:false,next_eligible_at:null},yes={eligible:true,next_eligible_at:null};
+ const catalog=(models,at=NOW)=>d.prepare('INSERT INTO hud_hosted_chat_presence VALUES(1,0,?,?) ON CONFLICT(id) DO UPDATE SET updated_at=excluded.updated_at,models=excluded.models').run(at,JSON.stringify(models));
+ const read=()=>hostedStandingCodeAvailability(f.env,NOW);
+ catalog([rule2.route]);assert.deepEqual(await read(),no);
+ f.env.ROVOR_HOSTED_CF_EXTRA_MODELS='1';catalog(['cloudflare-ai/@cf/google/gemma-4-26b-a4b-it']);assert.deepEqual(await read(),no,'actual account-bound Gemma review/routine proof does not establish source author capability');
+ catalog([rule.route,reviewRule.route,rule2.route]);assert.deepEqual(await read(),yes);
+ const id=await f.enqueue(9001);
+ d.prepare("INSERT INTO hud_hosted_workforce_rejections VALUES(?,?,?,?,?,?,0)").run(id,rule.route,rule.provider,rule.connection_id,NOW-1,NOW+4000);
+ d.prepare("INSERT INTO hud_hosted_chat_holds VALUES(?,?,?,?)").run(rule.connection_id,'groq/openai/gpt-oss-120b','groq',NOW+7000);
+ catalog([rule.route,rule2.route]);assert.deepEqual(await read(),{eligible:false,next_eligible_at:NOW+7000});
+ catalog([rule.route,reviewRule.route,rule2.route]);assert.deepEqual(await read(),yes);
+ d.prepare("INSERT INTO hud_hosted_chat_holds VALUES(?,?,?,?)").run(reviewRule.connection_id,reviewRule.route,reviewRule.provider,NOW+5000);
+ assert.deepEqual(await read(),{eligible:false,next_eligible_at:NOW+5000});
+ d.prepare("INSERT INTO hud_hosted_provider_pauses VALUES('cloudflare-ai',?)").run(NOW);
+ assert.deepEqual(await read(),{eligible:false,next_eligible_at:NOW+7000});
+ catalog([rule.route],NOW-45001);assert.deepEqual(await read(),no);
+ catalog([rule.route,reviewRule.route],NOW+1);assert.deepEqual(await read(),no);
+ catalog([rule.route],NOW);d.exec('UPDATE hud_cloud_workforce_control SET enabled=0');assert.deepEqual(await read(),no);
+ assert.deepEqual(f.posts,[]);assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_claims').get().n,0);
+});
+
+test('a due failed specialist without capable recovery cannot block a later independently runnable rejected assignment',async()=>{
+ const {retryScopedRejection}=await import('../integrations/hud-cloud/hosted-workforce.mjs');
+ const f=setup(),d=f.sqlite,at=NOW+950000,first='gc-patch-src-incapable-retry',second='gc-patch-src-capable-retry';
+ d.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run('a'.repeat(40),NOW,NOW+86400000);
+ d.exec('UPDATE hud_cloud_workforce_control SET enabled=1');
+ const insert=d.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,started_at,finished_at,error_code) VALUES(?,?,'Mike','code_review','CSS','Current review',?,'v2',?,'failed',?,?,'chat_rate_limited')");
+ for(const [id,offset,digest] of [[first,10,'b'.repeat(64)],[second,20,'d'.repeat(64)]]){
+  insert.run(id,id,'a'.repeat(40),NOW,NOW,NOW+offset);
+  d.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(id,digest,NOW+120000,rule2.route,rule2.provider,rule2.actual_model,rule2.connection_id,NOW);
+  d.prepare('INSERT INTO hud_hosted_workforce_rejections VALUES(?,?,?,?,?,?,0)').run(id,rule2.route,rule2.provider,rule2.connection_id,NOW+offset,NOW+120000+offset);
+  d.prepare("INSERT INTO hud_hosted_rate_limit_evidence VALUES(?,?,?,'unknown',NULL,NULL)").run(id,digest,NOW+offset);
+ }
+ // First job may never rotate back to the exact previously rejected code route.
+ d.prepare('INSERT INTO hud_hosted_workforce_rejections VALUES(?,?,?,?,?,?,1)').run(first,rule.route,rule.provider,rule.connection_id,NOW+1,NOW+120001);
+ d.prepare("INSERT INTO hud_hosted_rate_limit_evidence VALUES(?,?,?,'unknown',NULL,NULL)").run(first,'a'.repeat(64),NOW+1);
+ await retryScopedRejection(f.DB,at,NOW,[rule,rule2]);
+ assert.equal(d.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(first).state,'failed');
+ assert.equal(d.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(second).state,'queued');
+ assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_hosted_retry_history WHERE job_id=?').get(first).n,0);
+ assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_hosted_retry_history WHERE job_id=?').get(second).n,1);
+ assert.deepEqual(f.posts,[]);
 });
