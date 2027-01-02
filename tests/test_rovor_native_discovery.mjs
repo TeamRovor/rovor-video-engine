@@ -725,3 +725,128 @@ test('adaptive cooldown never accelerates unconfirmed, unproductive, blocked or 
   assert.equal(result.state,reason==='stop'?'stopped':'interval_not_due',reason);assert.equal(calls,0,reason);
  }
 });
+
+test('durable stale PR cursor advances after a new DB wrapper in the same productive clock bucket',async()=>{
+ const {env,sqlite}=setup();arm(sqlite);
+ const tick=5*60000,early=2*60000,at=Math.ceil(NOW/(8*tick))*8*tick;
+ enableHostedIdle(sqlite,at);
+ const repo='https://api.github.com/repos/TeamRovor/rovor-video-engine',old=new Date(NOW-8*86400000).toISOString();
+ const pages=[],calls=[],base=upstream(calls);
+ const send=async(url,init)=>{
+  if(url.includes('/search/issues?')){const page=Number(new URL(url).searchParams.get('page'));pages.push(page);const number=1800+page;
+   return Response.json({total_count:64,incomplete_results:false,items:[{number,state:'open',assignees:[],updated_at:old,pull_request:{url:repo+'/pulls/'+number},repository_url:repo}]});}
+  if(url.includes('/pulls?')||url.includes('/issues?'))return Response.json([]);
+  if(url.includes('/actions/runs?'))return Response.json({workflow_runs:[]});
+  const m=url.match(/\/pulls\/(\d+)$/);if(m)return Response.json({number:Number(m[1]),title:'Current real PR',state:'open',draft:false,assignees:[],updated_at:old});
+  return base(url,init);
+ };
+ const cursor=()=>({...sqlite.prepare('SELECT last_stale_page,stale_page_count FROM hud_native_discovery_clock').get()});
+ const first=await nativeDiscoveryTick(env,at,send);
+ assert.equal(first.assignment_queued,true);
+ assert.equal(first.discovery_key,'pr-1801');
+ const settled=sqlite.prepare('SELECT finished_at FROM hud_native_discovery_clock').get().finished_at;
+ sqlite.prepare("UPDATE hud_cloud_workforce_jobs SET state='running',started_at=? WHERE state='queued'").run(at+1);
+ const due=settled+early;sqlite.prepare('UPDATE hud_hosted_worker_contact SET observed_at=? WHERE id=1').run(due);
+ // A VPS restart/fresh D1 binding shares SQLite state but not object identity.
+ const second=await nativeDiscoveryTick({...env,DB:{...env.DB}},due,send);
+ assert.equal(second.state,'owner_review_draft_queued');
+ assert.equal(second.discovery_key,'pr-1802');
+ assert.deepEqual(pages,[1,2]);
+ assert.deepEqual(cursor(),{last_stale_page:2,stale_page_count:8});
+ assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,1);
+ assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_claims').get().n,0);
+});
+
+test('durable stale PR cursor handles a shrinking page count and preserves actual prior window on read failure or STOP',async()=>{
+ const {env,sqlite}=setup();arm(sqlite);enableHostedIdle(sqlite,NOW);
+ sqlite.prepare("INSERT INTO hud_native_discovery_clock(id,started_at,finished_at,result_state,last_stale_page,stale_page_count) VALUES(1,?,?,'no_new_evidence_backed_work',7,8)").run(NOW-300000,NOW-300000);
+ const pages=[],calls=[],base=upstream(calls);
+ const send=async(url,init)=>{
+  if(url.includes('/search/issues?')){const page=Number(new URL(url).searchParams.get('page'));pages.push(page);
+   if(pages.length===2)return new Response(null,{status:503,headers:{'Retry-After':'1'}});
+   return Response.json({total_count:32,incomplete_results:false,items:[]});}
+  if(url.includes('/pulls?')||url.includes('/issues?'))return Response.json([]);
+  if(url.includes('/actions/runs?'))return Response.json({workflow_runs:[]});
+  return base(url,init);
+ };
+ const cursor=()=>({...sqlite.prepare('SELECT last_stale_page,stale_page_count FROM hud_native_discovery_clock').get()});
+ assert.equal((await nativeDiscoveryTick({...env,DB:{...env.DB}},NOW,send)).state,'no_new_evidence_backed_work');
+ assert.deepEqual(pages,[8]);assert.deepEqual(cursor(),{last_stale_page:8,stale_page_count:4});
+ const due=NOW+300000;sqlite.prepare('UPDATE hud_hosted_worker_contact SET observed_at=? WHERE id=1').run(due);
+ assert.equal((await nativeDiscoveryTick({...env,DB:{...env.DB}},due,send)).state,'github_read_unavailable');
+ assert.deepEqual(pages,[8,1]);assert.deepEqual(cursor(),{last_stale_page:8,stale_page_count:4});
+ sqlite.prepare('UPDATE hud_hosted_worker_contact SET observed_at=? WHERE id=1').run(due+300000);
+ assert.equal((await nativeDiscoveryTick({...env,DB:{...env.DB}},due+300000,send)).state,'no_new_evidence_backed_work');
+ assert.deepEqual(pages,[8,1,1]);assert.deepEqual(cursor(),{last_stale_page:1,stale_page_count:4});
+ sqlite.exec('UPDATE hud_cloud_workforce_control SET enabled=0');
+ assert.equal((await nativeDiscoveryTick({...env,DB:{...env.DB}},due+600000,send)).state,'stopped');
+ assert.deepEqual(cursor(),{last_stale_page:1,stale_page_count:4});
+});
+
+test('durable stale PR cursor cannot overwrite a newer clock fence',async()=>{
+ const {env,sqlite}=setup();arm(sqlite);enableHostedIdle(sqlite,NOW);
+ const calls=[],base=upstream(calls);
+ const send=async(url,init)=>{
+  if(url.includes('/search/issues?')){
+   // Model a newer legitimate lease winning while this old read is in flight.
+   sqlite.prepare("UPDATE hud_native_discovery_clock SET started_at=?,finished_at=?,result_state='no_new_evidence_backed_work',last_stale_page=3,stale_page_count=4 WHERE id=1").run(NOW+1,NOW+1);
+   return Response.json({total_count:32,incomplete_results:false,items:[]});
+  }
+  if(url.includes('/pulls?')||url.includes('/issues?'))return Response.json([]);
+  if(url.includes('/actions/runs?'))return Response.json({workflow_runs:[]});
+  return base(url,init);
+ };
+ await assert.rejects(nativeDiscoveryTick(env,NOW,send),/native_discovery_receipt_unconfirmed/);
+ assert.deepEqual({...sqlite.prepare('SELECT started_at,last_stale_page,stale_page_count FROM hud_native_discovery_clock').get()},
+  {started_at:NOW+1,last_stale_page:3,stale_page_count:4});
+});
+
+test('durable stale PR cursor uses UTC fallback for either missing independent field',async()=>{
+ for(const [page,count] of [[null,4],[7,null]]){
+  const {env,sqlite}=setup();arm(sqlite);enableHostedIdle(sqlite,NOW);
+  sqlite.prepare("INSERT INTO hud_native_discovery_clock(id,started_at,finished_at,result_state,last_stale_page,stale_page_count) VALUES(1,?,?,'no_new_evidence_backed_work',?,?)").run(NOW-300000,NOW-300000,page,count);
+  const pages=[],calls=[],base=upstream(calls);
+  const send=async(url,init)=>{
+   if(url.includes('/search/issues?')){pages.push(Number(new URL(url).searchParams.get('page')));return Response.json({total_count:64,incomplete_results:false,items:[]});}
+   if(url.includes('/pulls?')||url.includes('/issues?'))return Response.json([]);
+   if(url.includes('/actions/runs?'))return Response.json({workflow_runs:[]});
+   return base(url,init);
+  };
+  assert.equal((await nativeDiscoveryTick(env,NOW,send)).state,'no_new_evidence_backed_work');
+  assert.deepEqual(pages,[stalePullPage(NOW)]);
+  assert.deepEqual({...sqlite.prepare('SELECT last_stale_page,stale_page_count FROM hud_native_discovery_clock').get()},
+   {last_stale_page:stalePullPage(NOW),stale_page_count:8});
+ }
+});
+
+test('durable stale PR cursor preserves the prior examined page if STOP interrupts a search or precedes it',async()=>{
+ const {env,sqlite}=setup();arm(sqlite);enableHostedIdle(sqlite,NOW);
+ sqlite.prepare("INSERT INTO hud_native_discovery_clock(id,started_at,finished_at,result_state,last_stale_page,stale_page_count) VALUES(1,?,?,'no_new_evidence_backed_work',2,8)").run(NOW-300000,NOW-300000);
+ const pages=[],calls=[],base=upstream(calls);
+ let stopAt='search';
+ const send=async(url,init)=>{
+  if(url.includes('/search/issues?')){
+   pages.push(Number(new URL(url).searchParams.get('page')));
+   if(stopAt==='search')sqlite.exec('UPDATE hud_cloud_workforce_control SET enabled=0');
+   return Response.json({total_count:64,incomplete_results:false,items:[]});
+  }
+  if(url.includes('/pulls?')||url.includes('/issues?'))return Response.json([]);
+  if(url.includes('/actions/runs?')){
+   if(stopAt==='list')sqlite.exec('UPDATE hud_cloud_workforce_control SET enabled=0');
+   return Response.json({workflow_runs:[]});
+  }
+  return base(url,init);
+ };
+ const cursor=()=>({...sqlite.prepare('SELECT last_stale_page,stale_page_count FROM hud_native_discovery_clock').get()});
+ assert.equal((await nativeDiscoveryTick(env,NOW,send)).state,'stopped');
+ assert.deepEqual(pages,[3]);assert.deepEqual(cursor(),{last_stale_page:2,stale_page_count:8});
+ stopAt=null;sqlite.exec('UPDATE hud_cloud_workforce_control SET enabled=1');
+ sqlite.prepare('UPDATE hud_hosted_worker_contact SET observed_at=? WHERE id=1').run(NOW+300000);
+ assert.equal((await nativeDiscoveryTick({...env,DB:{...env.DB}},NOW+300000,send)).state,'no_new_evidence_backed_work');
+ assert.deepEqual(pages,[3,3]);assert.deepEqual(cursor(),{last_stale_page:3,stale_page_count:8});
+ stopAt='list';sqlite.prepare('UPDATE hud_hosted_worker_contact SET observed_at=? WHERE id=1').run(NOW+600000);
+ assert.equal((await nativeDiscoveryTick(env,NOW+600000,send)).state,'stopped');
+ assert.deepEqual(pages,[3,3]);assert.deepEqual(cursor(),{last_stale_page:3,stale_page_count:8});
+ assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,0);
+ assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_claims').get().n,0);
+});
