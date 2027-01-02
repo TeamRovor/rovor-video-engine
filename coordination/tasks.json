@@ -11349,6 +11349,27 @@
       "links": [
         "https://github.com/TeamRovor/rovor-video-engine/pull/1704"
       ]
+    },
+    {
+      "id": "employee-verified-source-learning-20270102",
+      "title": "Improve bounded source-author learning from verified operational evidence",
+      "priority": 2,
+      "status": "active",
+      "owner": "ROVOR / Dot employee intelligence 20270102",
+      "branch": "fix/evidence-based-source-skill-learning-20270102",
+      "scopes": [
+        "integrations/hud-cloud/source-skill-lessons.mjs",
+        "tests/test_source_skill_lessons.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2027-01-02T09:10:34.813Z",
+      "next_update": "After priority-zero source/capability rollout; publish focused exact evidence and protected test result.",
+      "next_action": "Owner 03:09 CT permanent employee intelligence directive: extend only the existing source-skill lesson helper using immutable exact receipt/artifact evidence to improve employee-specific compact coaching, failure fingerprinting, verified historical examples and bounded corrective context. No second service, store, model fine-tuning, paid provider call, or arbitrary historical text. Keep existing gateway API compatible and strict STOP/$0. Preserve all active native-code-tools, model-operating-profile, workforce-receipt-learning, approved/hosted-workforce and Claude handbook scopes; coordinate with owners. Do not delay #1712/#1717 or interrupt production; source rollout only after priority gate.",
+      "acceptance": "Actual focused SQLite/Node regression demonstrates specific evidence-backed improvement in coaching relevance/context overhead or bounded correction behavior, with immutable receipt verification, no duplicate uncertainty replay, no unverified capability claims, no changed external routing. Source remains existing production helper. Independent protected CI and live readback required; report measurable first-pass/verified artifact or token-waste observations after activation, not test-only progress.",
+      "links": [
+        "https://github.com/TeamRovor/rovor-video-engine/pull/1715",
+        "https://github.com/TeamRovor/rovor-video-engine/pull/1717"
+      ]
     }
   ]
 }
