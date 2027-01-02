@@ -2112,6 +2112,15 @@
         "hosted-ci"
       ],
       "objective": "reduce-repeat-work"
+    },
+    "ask-independent-web-evidence-failure-20270102": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci",
+        "local-exec"
+      ]
     }
   }
 }
