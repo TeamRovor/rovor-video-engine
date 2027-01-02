@@ -618,7 +618,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  actionPanel.append(head,evidence);attention.append(actionPanel);
  const homeControls=addWorkforceControls();homeControls.classList.add('rw-home-controls');homeControls.setAttribute('role','group');homeControls.setAttribute('aria-label','Workforce controls');overview.append(homeControls,command,attention);
  const readout=make(doc,'section','rw-readout');readout.setAttribute('aria-label','At a glance');
- const readContact=metric(doc,'Cloud worker'),readAI=metric(doc,'Ask ROVOR chat models'),readSuccess=metric(doc,'Verified recent outputs');
+ const readContact=metric(doc,'Cloud worker'),readAI=metric(doc,'Ask ROVOR chat models'),readSuccess=metric(doc,'Verified model outputs');
  const readContactSub=make(doc,'small','rw-readout-note','Checking…'),readAISub=make(doc,'small','rw-readout-note','Checking…'),readSuccessSub=make(doc,'small','rw-readout-note','Checking…');
  readContact.root.append(readContactSub);readAI.root.append(readAISub);readSuccess.root.append(readSuccessSub,button(doc,'Open files',()=>navigate('files')));
  let homeRouteLastDemandAt=null;

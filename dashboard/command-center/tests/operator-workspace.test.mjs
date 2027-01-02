@@ -733,14 +733,16 @@ test('verified native source, terminal and Python tool calls are not owner decis
 });
 
 
-test('owner command center prioritizes actual idle or waiting work over historical review counts',async()=>{
+test('owner command center distinguishes idle findings from executable work and historical reviews',async()=>{
  const {ownerWorkforceNext}=await import('../native-v8-9/workforce-job-detail.mjs');
  const model={enabled:true,recurring:true,transport:'hosted_omniroute',contact:'fresh',running:0,queued:0,reviews:15,reviewsRecent:2,reviewsOlder:13,
   pendingPublications:0,publicationEvidence:'verified',sourceWaiting:0,typedWaiting:0,nativeWriter:{queued:0},discoveries:0};
  const idle=ownerWorkforceNext(model);
  assert.match(idle.title,/Workforce idle/);assert.match(idle.detail,/no new assignment is ready/);
  assert.equal(idle.href,'#workspace=work');assert.match(idle.detail,/do not need to approve/);
- assert.match(ownerWorkforceNext({...model,discoveries:2}).title,/Work ready/);
+ const findings=ownerWorkforceNext({...model,discoveries:2});
+ assert.match(findings.title,/Workforce idle · findings only/);assert.match(findings.detail,/2 discovery findings are recorded, not executable assignments/);
+ assert.doesNotMatch(findings.title,/ready|pickup/);
  assert.match(ownerWorkforceNext({...model,queued:1}).title,/Tasks queued/);
  assert.match(ownerWorkforceNext({...model,pendingPublications:1}).title,/awaiting publication/);
  assert.match(ownerWorkforceNext({...model,contact:'stale'}).title,/contact not current/);
