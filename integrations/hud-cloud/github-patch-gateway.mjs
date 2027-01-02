@@ -1304,6 +1304,59 @@ async function processWebsiteSourceRequest(env,row,series,now,send){
   return reply;
  }catch(e){return result(409,{error:['patch_source_scope_invalid','patch_source_not_public_safe','hud_repair_target_unclear'].includes(e?.message)?e.message:'patch_source_unavailable'});}
 }
+// Registered standing requests occupy one capacity slot until the existing
+// publishing path proves the exact output deployed, or bounded recovery
+// explicitly stops the request. A review/model receipt alone never clears it.
+// A failed native release can still be eligible for prewrite recovery
+// (release_unconfirmed); only the atomic terminal disposition of its request
+// exits waiting/queued, never the failed release receipt alone.
+// JSON membership keeps the fixed registry independent of D1's bind ceiling.
+const standingSourceExactDeploymentSql=()=>`r.state='merged' AND r.finished_at IS NOT NULL
+ AND r.head_sha=p.commit_sha AND r.pr_number=p.pr_number
+ AND r.deployed_at BETWEEN r.finished_at AND ? AND r.deployment_run_id>0
+ AND (EXISTS(SELECT 1 FROM hud_github_patch_applied_sources x
+   WHERE x.job_id=j.id AND x.output_sha256=j.output_sha256 AND x.commit_sha=r.merge_sha
+   AND x.observed_at<=r.deployed_at)
+  OR EXISTS(SELECT 1 FROM hud_github_direct_release_observations x
+   WHERE x.job_id=r.job_id AND x.head_sha=r.head_sha AND x.pr_number=r.pr_number
+   AND x.merge_sha=r.merge_sha AND x.deployed_at BETWEEN x.observed_at AND ?
+   AND x.deployment_run_id=r.deployment_run_id))`;
+export const standingSourceCapacitySql=()=>`(SELECT COUNT(DISTINCT a.session_sha256)
+ FROM hud_direct_source_requests a LEFT JOIN hud_cloud_workforce_jobs j ON j.id=a.job_id
+ WHERE a.series_approved_at=? AND a.expires_at>? AND a.target='repository_source_v1'
+ AND a.session_sha256 IN (SELECT value FROM json_each(?))
+ AND a.state IN ('waiting','queued')
+ AND NOT EXISTS(SELECT 1 FROM hud_github_native_releases r
+  JOIN hud_github_patch_jobs p ON p.job_id=r.job_id AND p.output_sha256=j.output_sha256
+  WHERE r.job_id=j.id AND ${standingSourceExactDeploymentSql()})
+ )<2`;
+// Derive a durable but bounded admission delay from actual terminal source
+// implementation failures. Provider errors, unavailable routes, review
+// transport failures, raw receipts and unresolved attempts do not enter it.
+// An exact verified deployed improvement resets the sequence.
+const standingSourceBackoffSql=()=>`(WITH registered AS (
+ SELECT a.id,a.job_id,a.state FROM hud_direct_source_requests a
+ WHERE a.series_approved_at=? AND a.expires_at>? AND a.target='repository_source_v1'
+ AND a.session_sha256 IN (SELECT value FROM json_each(?))),
+ last_success AS (
+ SELECT COALESCE(MAX(r.deployed_at),0) at FROM registered a
+ JOIN hud_cloud_workforce_jobs j ON j.id=a.job_id
+ JOIN hud_github_patch_jobs p ON p.job_id=j.id AND p.output_sha256=j.output_sha256
+ JOIN hud_github_native_releases r ON r.job_id=j.id
+ WHERE ${standingSourceExactDeploymentSql()}),
+ failures AS (
+ SELECT a.id,o.observed_at at FROM registered a JOIN hud_direct_source_attempt_outcomes o ON o.request_id=a.id
+ WHERE a.state='blocked' AND o.reason IN ('source_proposal_invalid','independent_review_escalated')
+ UNION ALL
+ SELECT a.id,c.observed_at at FROM registered a JOIN hud_github_native_ci_failures c ON c.job_id=a.job_id
+ WHERE a.state='blocked'),
+ terminal AS (SELECT id,MAX(at) at FROM failures GROUP BY id)
+ SELECT CASE WHEN COUNT(*)=0 THEN 1 ELSE
+  MAX(at)+CASE COUNT(*) WHEN 1 THEN 900000 WHEN 2 THEN 1800000 ELSE 3600000 END<=? END
+ FROM terminal WHERE at>(SELECT at FROM last_success) AND at<=?)=1`;
+async function standingSourceSessionHashes(){
+ return Promise.all(STANDING_PRODUCT_RULES.map(rule=>digest(rule.id)));
+}
 export async function queueDirectHudRepair(env,body,session,now=Date.now(),send=fetch,standingSnapshot=null,queueOnly=false){
  const website=websiteRepairTarget(body?.text);
  if(website===false)return result(409,{error:'hud_repair_target_unclear'});
@@ -1325,13 +1378,26 @@ export async function queueDirectHudRepair(env,body,session,now=Date.now(),send=
   const existing=await directSourceRequest(db,id,session);
   if(existing)return result(200,directRequestReceipt(existing));
   const row={id,request_text,target:target.id,session_sha256:session};
+  const standing=!!standingSnapshot;
+  if(standing&&!await exactAutomaticStandingRule(row,target))return result(409,{error:'patch_source_scope_invalid'});
+  // The existing internal standing scanner is the only caller with an
+  // immutable standing snapshot. Keep ordinary owner requests unaffected.
+  const scopeArgs=standing?[series.approved_at,now,JSON.stringify(await standingSourceSessionHashes()),now,now]:[];
+  const capArgs=standing?[session,...scopeArgs,...scopeArgs,now,now]:[];
+  // One exact standing finding is admitted at most once across source-line
+  // shifts, concurrent scans and approval renewals. The stable rule digest
+  // is the fingerprint, not the request text or approval-window-dependent ID.
   const inserted=await db.prepare(`INSERT OR IGNORE INTO hud_direct_source_requests(id,session_sha256,request_text,target,series_approved_at,created_at,expires_at,state)
    SELECT ?,?,?,?,?,?,?,'waiting' WHERE (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
    AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND approved_at=? AND expires_at>?)
-   AND (SELECT COUNT(*) FROM hud_direct_source_requests WHERE state='waiting' AND series_approved_at=? AND expires_at>?)<12`)
-   .bind(id,session,request_text,target.id,series.approved_at,now,series.expires_at,series.approved_at,now,series.approved_at,now).run();
+   AND (SELECT COUNT(*) FROM hud_direct_source_requests WHERE state='waiting' AND series_approved_at=? AND expires_at>?)<12
+   ${standing?'AND NOT EXISTS(SELECT 1 FROM hud_direct_source_requests WHERE session_sha256=?) AND '+standingSourceCapacitySql()+' AND '+standingSourceBackoffSql():''}`)
+   .bind(id,session,request_text,target.id,series.approved_at,now,series.expires_at,series.approved_at,now,series.approved_at,now,...capArgs).run();
   if(inserted.meta?.changes!==1){
-   const prior=await directSourceRequest(db,id,session);return prior?result(200,directRequestReceipt(prior)):result(409,{error:'source_request_capacity_unavailable'});
+   const prior=await directSourceRequest(db,id,session);
+   if(prior)return result(200,directRequestReceipt(prior));
+   if(standing&&await db.prepare('SELECT 1 found FROM hud_direct_source_requests WHERE session_sha256=? LIMIT 1').bind(session).first())return result(409,{error:'matching_source_already_attempted'});
+   return result(409,{error:'source_request_capacity_unavailable'});
   }
   const duplicate=await coalesceDirectSourceRequest(db,id,session,series,now);if(duplicate)return result(200,duplicate);
   // The signed-in HTTP path can acknowledge the committed row immediately.
@@ -1988,6 +2054,11 @@ export function reviewedProductRules(findings){
  return rules;
 }
 const STANDING_PRODUCT_RULES=Object.freeze([
+ // Reproduced dangling output link: Path.exists() is false when its target
+ // is missing, so the current guard can write outside the requested folder.
+ {id:'standing-product-marketing-audio-output-link-v1',path:'tools/rovor_marketing_audio.py',
+  find:' if any((out/n).exists() for n in names):raise SystemExit("Refusing to overwrite existing audio output")',
+  objective:'Reject every preexisting or dangling-symlink audio output before generation. Add (out/n).is_symlink() to the existing any(...) guard for all names. Preserve the refusal message and all ordinary empty-directory behavior; no new imports.'},
  // Reproduced with current decoder metadata: stream duration is valid,
  // container duration missing, but Python eagerly evaluates dict.get default.
  {id:'standing-product-video-stream-duration-v1',path:'tools/video_version_delta_qa.py',
@@ -2144,7 +2215,7 @@ const STANDING_PRODUCT_RULES=Object.freeze([
 // scalars. No request text, IDs, digests, provider prompts or outputs leave
 // the database. This explains why a still-present finding was not admitted.
 const FINDING_STATES=new Set(['waiting','queued','blocked','expired']);
-const FINDING_ERRORS=new Set(['patch_source_scope_invalid','patch_source_not_public_safe','hud_repair_target_unclear','patch_source_packet_too_large','matching_source_already_attempted','source_retry_budget_exhausted','matching_request_reused','standing_authorization_inactive','source_scope_invalidated','patch_stopped_or_expired','patch_prewrite_failed','source_proposal_invalid','source_review_preflight_failed','independent_review_escalated','review_attempt_failed','worker_attempt_failed','source_pr_protected_ci_failed','source_repin_required','patch_source_unavailable','native_source_attempt_unconfirmed','source_pr_closed_unmerged']);
+const FINDING_ERRORS=new Set(['standing_unpublished_timeout','patch_duplicate_or_superseded','patch_source_scope_invalid','patch_source_not_public_safe','hud_repair_target_unclear','patch_source_packet_too_large','matching_source_already_attempted','source_retry_budget_exhausted','matching_request_reused','standing_authorization_inactive','source_scope_invalidated','patch_stopped_or_expired','patch_prewrite_failed','source_proposal_invalid','source_review_preflight_failed','independent_review_escalated','review_attempt_failed','worker_attempt_failed','source_pr_protected_ci_failed','source_repin_required','patch_source_unavailable','native_source_attempt_unconfirmed','source_pr_closed_unmerged']);
 const FINDING_ATTEMPT_REASONS=new Set(['worker_attempt_failed','source_proposal_invalid','source_review_preflight_failed','independent_review_escalated','review_attempt_failed']);
 const FINDING_ATTEMPT_ERRORS=new Set(['invalid_receipt','chat_rate_limited','chat_upstream_failed','chat_upstream_unavailable','walter_closed_unknown_result','response_too_large','model_not_available','invalid_request','walter_escalated','walter_accepted']);
 const FINDING_ATTEMPT_PROVIDERS=new Set(['gemini','groq','openrouter','cloudflare-ai','bazaarlink','kilo','requesty','clodfree','orcafree','nvidia','mistral','cohere','sambanova','huggingface']);
@@ -2369,7 +2440,7 @@ export async function maintainRepositoryStandingProduct(env,now=Date.now(),send=
    if(standingProductTrustedPrerequisite(rule)){trustedRequired=true;continue;}
    if(await db.prepare('SELECT id FROM hud_direct_source_requests WHERE session_sha256=? LIMIT 1').bind(session).first())continue;
    const outcome=await queueDirectHudRepair(env,{confirm:'assign_public_hud_source_v1',text:standingProductRequest(rule,range.start,range.end)},session,now,send,snapshot);
-   if(outcome.status!==202&&outcome.body?.error==='source_retry_budget_exhausted')continue;
+   if(outcome.status!==202&&['source_retry_budget_exhausted','matching_source_already_attempted'].includes(outcome.body?.error))continue;
    observe(outcome.status===202?(outcome.body?.job_id?'assignment_queued':outcome.body?.state==='blocked'?'request_blocked':'request_waiting'):'request_not_admitted');
    return outcome;
   }
@@ -2749,6 +2820,7 @@ export async function githubPatchTick(env,now=Date.now(),send=fetch){
   try{await maintainDirectHudRequests(env,now,send);}catch{console.warn('direct_source_request_maintenance_failed');}
   try{await settleExpiredRepositoryWriter(env,now);}catch{console.warn('expired_repository_writer_reconciliation_failed');}
   try{await settleFailedRepositoryPrewrite(env,now,send);}catch{console.warn('failed_repository_prewrite_reconciliation_failed');}
+  try{await settleUnpublishedStandingSource(env,now,send);}catch{console.warn('standing_unpublished_reconciliation_failed');}
   try{await maintainDirectCodeDrafts(env,now);}catch{console.warn('direct_code_draft_maintenance_failed');}
   try{await maintainRepositoryStandingProduct(env,now,send);}catch{console.warn('repository_standing_product_maintenance_failed');}
   try{await maintainMultiPatchDrafts(env,now);}catch{console.warn('repo_worktree_draft_maintenance_failed');}
@@ -3481,6 +3553,174 @@ async function acceptedDirectCodeDraft(env,job,now){
  if(!row||walterVerdict(row.output)!=='walter_accepted'||await digest(row.output)!==row.output_sha256)return false;
  let packet;try{packet=JSON.parse(row.prompt.slice(row.prompt.indexOf('\n')+1));}catch{return false;}
  return (row.target==='repository_source_v1'?repositoryWideEnabled(env)&&repositorySourceChange(c,packet)&&singleSourceAuthorMatches(packet,row.employee,c.path):row.employee==='Mike'&&(safeDirectHudCodeDraft(c)||approvedContinuousCommandAlias(c,packet)))&&packet.objective===row.request_text&&packet.base_commit===job.source_commit&&packet.path===c.path&&packet.blob_sha===c.blob_sha&&packet.source_excerpt===row.snippet&&row.snippet.split(c.before).length===2;
+}
+// An exact independently accepted standing result may have never reached
+// publication. Retire a proven never-started external write, a definitive
+// duplicate/superseded prewrite failure with no external mutation evidence,
+// or an exact settled opened draft with terminal activity, after three hours
+// since Walter accepted it. Active/uncertain leases or unknown remote
+// activity remain owned by existing release reconciliation.
+const STANDING_UNPUBLISHED_TTL=3*60*60000,STANDING_FAILED_WRITER_GRACE=15*60000;
+const standingUnpublishedRowsSql=()=>`FROM hud_direct_source_requests a
+ JOIN hud_cloud_workforce_jobs j ON j.id=a.job_id
+ JOIN hud_github_patch_task_sources s ON s.job_id=j.id AND s.base_commit=j.source_commit
+ JOIN hud_cloud_workforce_jobs w ON w.id='wr-'||j.id AND w.task_id=j.id AND w.revision=j.output_sha256
+ JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.cost_usd=0
+ JOIN hud_hosted_workforce_usage v ON v.job_id=w.id AND v.output_sha256=w.output_sha256 AND v.cost_usd=0 AND v.provider<>u.provider
+ LEFT JOIN hud_github_patch_jobs p ON p.job_id=j.id
+ WHERE a.target='repository_source_v1' AND a.state='queued' AND a.series_approved_at=? AND a.expires_at>?
+ AND a.session_sha256 IN (SELECT value FROM json_each(?))
+ AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
+ AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series z WHERE z.id=1 AND z.active=1
+  AND z.approved_at=a.series_approved_at AND z.source_commit=? AND z.expires_at>?)
+ AND j.id LIKE 'gc-patch-src-%' AND j.state='needs_review' AND j.human_review='not_recorded'
+ AND w.employee='Walter' AND w.state='needs_review' AND w.error_code='walter_accepted' AND w.human_review='not_recorded'
+ AND j.finished_at BETWEEN a.created_at AND w.finished_at AND w.finished_at BETWEEN j.finished_at AND ?
+ AND u.tokens_input>0 AND u.tokens_output>0 AND v.tokens_input>0 AND v.tokens_output>0
+ AND u.recorded_at BETWEEN j.created_at AND w.finished_at AND v.recorded_at BETWEEN w.created_at AND w.finished_at
+ AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_claims c WHERE c.job_id IN (j.id,w.id) AND c.expires_at>?)
+ AND (p.job_id IS NULL OR (p.output_sha256=j.output_sha256 AND p.path=s.path AND (
+  (p.state='queued' AND p.started_at IS NULL AND p.finished_at IS NULL AND p.commit_sha IS NULL AND p.pr_number IS NULL)
+  OR (p.state='failed' AND p.error_code='patch_duplicate_or_superseded' AND p.base_commit=s.base_commit
+   AND p.started_at>=p.authorized_at AND p.finished_at>=p.started_at AND p.finished_at<=?
+   AND p.commit_sha IS NULL AND p.pr_number IS NULL)
+  OR (p.state='opened' AND p.started_at>=p.authorized_at AND p.finished_at>=p.started_at AND p.finished_at<=?
+   AND p.commit_sha IS NOT NULL AND p.pr_number>0
+   AND (SELECT COUNT(*) FROM hud_github_patch_events e WHERE e.job_id=j.id)=4
+   AND EXISTS(SELECT 1 FROM hud_github_patch_events e WHERE e.job_id=j.id AND e.step='tree' AND length(e.reference)=40)
+   AND EXISTS(SELECT 1 FROM hud_github_patch_events e WHERE e.job_id=j.id AND e.step='commit' AND e.reference=p.commit_sha)
+   AND EXISTS(SELECT 1 FROM hud_github_patch_events e WHERE e.job_id=j.id AND e.step='branch' AND e.reference=p.branch)
+   AND EXISTS(SELECT 1 FROM hud_github_patch_events e WHERE e.job_id=j.id AND e.step='draft_pr' AND e.reference=CAST(p.pr_number AS TEXT))))))
+ AND (p.state='opened' OR NOT EXISTS(SELECT 1 FROM hud_github_patch_events e WHERE e.job_id=j.id))
+ AND NOT EXISTS(SELECT 1 FROM hud_github_native_releases r WHERE r.job_id=j.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_github_direct_release_observations r WHERE r.job_id=j.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_github_patch_applied_sources r WHERE r.job_id=j.id
+  UNION ALL SELECT 1 FROM hud_github_all_superseded_sources r WHERE r.job_id=j.id
+  UNION ALL SELECT 1 FROM hud_direct_source_attempt_outcomes r WHERE r.job_id=j.id)`;
+const TERMINAL_WORKFLOW_RESULTS=new Set(['success','failure','cancelled','skipped','neutral','timed_out','stale','startup_failure']);
+const TERMINAL_CHECK_RESULTS=new Set(['SUCCESS','FAILURE','CANCELLED','SKIPPED','NEUTRAL','TIMED_OUT','STALE','STARTUP_FAILURE']);
+const UNUSED_DEPLOYMENT_STATES=new Set(['FAILURE','ERROR','INACTIVE','ABANDONED','DESTROYED']);
+const completeGraphConnection=(c,max)=>!!c&&c.pageInfo?.hasNextPage===false&&Number.isSafeInteger(c.totalCount)&&c.totalCount>=0&&c.totalCount<=max&&Array.isArray(c.nodes)&&c.nodes.length===c.totalCount;
+function terminalCommitActivity(c){
+ if(!SHA.test(c?.oid||'')||!completeGraphConnection(c.checkSuites,50)||!completeGraphConnection(c.deployments,25)||
+  c.checkSuites.nodes.some(x=>x?.status!=='COMPLETED'||!TERMINAL_CHECK_RESULTS.has(x.conclusion))||
+  c.deployments.nodes.some(x=>!UNUSED_DEPLOYMENT_STATES.has(x?.state)))return false;
+ const roll=c.statusCheckRollup;
+ if(roll===null)return c.checkSuites.totalCount===0;
+ return !!roll&&['SUCCESS','FAILURE','ERROR'].includes(roll.state)&&completeGraphConnection(roll.contexts,75)&&
+  roll.contexts.nodes.every(x=>x?.__typename==='CheckRun'?x.status==='COMPLETED'&&TERMINAL_CHECK_RESULTS.has(x.conclusion):
+   x?.__typename==='StatusContext'&&['SUCCESS','FAILURE','ERROR'].includes(x.state));
+}
+// Read-only GraphQL query, deliberately no mutations or elevated permission.
+// The REST PR response does not reliably prove merge-queue absence.
+async function abandonedOpenedStandingPr(read,token,send,row,refs,pulls,now){
+ const quiet=now-300000,head=row.commit_sha,number=row.pr_number;
+ if(!SHA.test(head||'')||!Number.isSafeInteger(number)||number<1||!Array.isArray(refs)||refs.length!==1||
+  refs[0].ref!=='refs/heads/'+row.branch||refs[0].object?.type!=='commit'||refs[0].object?.sha!==head||
+  !Array.isArray(pulls)||pulls.length!==1||pulls[0].number!==number||pulls[0].head?.sha!==head||pulls[0].head?.ref!==row.branch)return false;
+ const pr=await read('/pulls/'+number);
+ if(!exactNativePr(pr,row)||pr.user?.login!=='rovor-cloud-workforce[bot]'||pr.merged_at!==null||
+  pr.auto_merge!==null||typeof pr.node_id!=='string'||!pr.node_id||!Number.isSafeInteger(Date.parse(pr.updated_at))||
+  Date.parse(pr.updated_at)>quiet)return false;
+ const runs=await read('/actions/runs?head_sha='+head+'&per_page=25');
+ if(!Number.isSafeInteger(runs?.total_count)||runs.total_count<1||runs.total_count>25||!Array.isArray(runs.workflow_runs)||
+  runs.workflow_runs.length!==runs.total_count||runs.workflow_runs.some(r=>r.head_sha!==head||!Number.isSafeInteger(r.id)||r.id<1||
+   !Number.isSafeInteger(r.workflow_id)||r.workflow_id<1||r.status!=='completed'||!TERMINAL_WORKFLOW_RESULTS.has(r.conclusion)||
+   !Number.isSafeInteger(Date.parse(r.updated_at))||Date.parse(r.updated_at)>quiet))return false;
+ const comparable=runs.workflow_runs.filter(r=>r.event==='pull_request'&&r.head_branch===row.branch&&
+  Array.isArray(r.pull_requests)&&r.pull_requests.length===1&&r.pull_requests[0].number===number&&
+  r.pull_requests[0].head?.sha===head&&r.pull_requests[0].base?.sha===pr.base.sha&&r.pull_requests[0].base?.ref==='main');
+ const latest=latestNativeReleaseRuns({total_count:comparable.length,workflow_runs:comparable},head,'pull_request',row.branch);
+ const onBranch=runs.workflow_runs.filter(r=>r.event==='pull_request'&&r.head_branch===row.branch);
+ const required=HUD_BROWSER_PATHS.has(row.path)?NATIVE_REQUIRED_PR_CHECKS:[PRIVATE_HUD_CHECK_ID];
+ if(!latest||!required.every(id=>latest.has(id)&&!onBranch.some(r=>r.workflow_id===id&&r.id>latest.get(id).id)))return false;
+ const activity='oid checkSuites(first:50){totalCount pageInfo{hasNextPage} nodes{status conclusion}} deployments(first:25){totalCount pageInfo{hasNextPage} nodes{state}} statusCheckRollup{state contexts(first:75){totalCount pageInfo{hasNextPage} nodes{__typename ... on CheckRun{status conclusion} ... on StatusContext{state}}}}';
+ const response=await send('https://api.github.com/graphql',{method:'POST',redirect:'manual',signal:AbortSignal.timeout(12000),
+  headers:{Authorization:'Bearer '+token,Accept:'application/json','Content-Type':'application/json','User-Agent':'ROVOR-Cloud-Executor'},
+  body:JSON.stringify({query:'query StandingPrActivity($number:Int!){repository(owner:"TeamRovor",name:"rovor-video-engine"){pullRequest(number:$number){id number state merged mergedAt isDraft headRefOid baseRefOid baseRefName autoMergeRequest{enabledAt} mergeQueueEntry{id} commits(last:1){nodes{commit{'+activity+'}}} potentialMergeCommit{'+activity+'}}}}',variables:{number}})});
+ if(response.status!==200){await response.body?.cancel();return false;}
+ const graph=await bounded(response,100000),p=graph?.data?.repository?.pullRequest;
+ if(graph.errors?.length||p?.id!==pr.node_id||p.number!==number||p.state!=='OPEN'||p.merged!==false||p.mergedAt!==null||
+  p.isDraft!==pr.draft||p.headRefOid!==head||p.baseRefOid!==pr.base.sha||p.baseRefName!=='main'||
+  p.autoMergeRequest!==null||p.mergeQueueEntry!==null||p.commits?.nodes?.length!==1||
+  p.commits.nodes[0]?.commit?.oid!==head||!terminalCommitActivity(p.commits.nodes[0].commit)||
+  !terminalCommitActivity(p.potentialMergeCommit))return false;
+ // A fresh actual merge/deploy/check after the TTL keeps its normal path.
+ // Re-read the exact PR after the activity query; no state may have changed.
+ const final=await read('/pulls/'+number);
+ return exactNativePr(final,row)&&final.node_id===pr.node_id&&final.draft===pr.draft&&final.merged_at===null&&
+  final.auto_merge===null&&final.updated_at===pr.updated_at&&final.base.sha===pr.base.sha;
+}
+export async function settleUnpublishedStandingSource(env,now,send=fetch){
+ const db=env?.DB;
+ if(!repositoryWideEnabled(env)||!ready(env)||!await gate(db)||!await bootstrapMode(db))return false;
+ const series=await db.prepare('SELECT active,source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1').first();
+ if(!validDirectRequestSeries(series,now))return false;
+ const sessionHashes=JSON.stringify(await standingSourceSessionHashes());
+ const args=[series.approved_at,now,sessionHashes,series.source_commit,now,now-STANDING_UNPUBLISHED_TTL,now,now-STANDING_FAILED_WRITER_GRACE,now-300000];
+ const exact=standingUnpublishedRowsSql();
+ const rows=(await db.prepare(`SELECT a.id,a.session_sha256,a.request_text,j.id job_id,j.output,j.output_sha256,
+  w.output reviewer_output,w.output_sha256 reviewer_sha256,w.finished_at accepted_at,s.path,p.branch,p.state writer_state,p.commit_sha,p.pr_number
+  ${exact} ORDER BY w.finished_at,a.id LIMIT 8`).bind(...args).all()).results||[];
+ for(const row of rows){
+  const target=repositorySourceTarget(row.request_text);
+  if(!target||target.path!==row.path||!await exactAutomaticStandingRule(row,target)||!DIGEST.test(row.output_sha256||'')||
+   !DIGEST.test(row.reviewer_sha256||'')||typeof row.output!=='string'||typeof row.reviewer_output!=='string'||
+   await digest(row.output)!==row.output_sha256||await digest(row.reviewer_output)!==row.reviewer_sha256||
+   walterVerdict(row.reviewer_output)!=='walter_accepted')continue;
+  const branch='rovor/patch-'+(await digest(row.job_id)).slice(0,24);
+  if(row.branch!==null&&row.branch!==branch)continue;
+  try{
+   const token=await mintGithubReadToken(env,now,send),read=client(token,send),repo=await read('');
+   if(repo.full_name!==REPO||repo.private!==false||repo.visibility!=='public')continue;
+   const refs=await read('/git/matching-refs/heads/'+branch);
+   const pulls=await read('/pulls?state=all&head='+encodeURIComponent('TeamRovor:'+branch)+'&per_page=2');
+   const opened=row.writer_state==='opened';
+   if(opened?!await abandonedOpenedStandingPr(read,token,send,row,refs,pulls,now):
+    !Array.isArray(refs)||refs.length!==0||!Array.isArray(pulls)||pulls.length!==0)continue;
+   if(row.writer_state==='failed'){
+    // Even a deleted remote ref could once have triggered a branch run.
+    // Require a complete zero-run readback, not simply absent branch/PR,
+    // before closing this exact failed-before-write fingerprint.
+    const runs=await read('/actions/runs?branch='+encodeURIComponent(branch)+'&per_page=25');
+    if(runs?.total_count!==0||!Array.isArray(runs.workflow_runs)||runs.workflow_runs.length!==0)continue;
+   }
+   const at=Math.max(now,Date.now()),currentArgs=[series.approved_at,at,sessionHashes,series.source_commit,at,at-STANDING_UNPUBLISHED_TTL,at,at-STANDING_FAILED_WRITER_GRACE,at-300000];
+   const predicate=`EXISTS(SELECT 1 ${exact} AND a.id=? AND a.job_id=? AND j.output_sha256=?
+    AND w.output_sha256=? AND w.finished_at=? AND p.branch IS ? AND p.state IS ? AND p.commit_sha IS ? AND p.pr_number IS ?)`;
+   const values=[...currentArgs,row.id,row.job_id,row.output_sha256,row.reviewer_sha256,row.accepted_at,row.branch,row.writer_state,row.commit_sha,row.pr_number];
+   if(opened){
+    // Fence the exact release job transactionally before relinquishing its
+    // slot. The original opened writer and all GitHub artifacts remain.
+    const result=await db.batch([
+     db.prepare(`INSERT OR IGNORE INTO hud_github_native_releases(job_id,head_sha,pr_number,started_at,state,finished_at,error_code)
+      SELECT ?,?,?,?,'failed',?,'standing_unpublished_timeout' WHERE ${predicate}
+      AND NOT EXISTS(SELECT 1 FROM hud_github_native_releases WHERE state IN ('claimed','uncertain'))`)
+      .bind(row.job_id,row.commit_sha,row.pr_number,at,at,...values),
+     db.prepare(`UPDATE hud_direct_source_requests SET state='blocked',error_code='standing_unpublished_timeout'
+      WHERE id=? AND job_id=? AND state='queued' AND changes()=1`).bind(row.id,row.job_id)
+    ]);
+    if(result.every(x=>x.meta?.changes===1))return true;
+   }else if(row.branch!==null&&row.writer_state!=='failed'){
+    const result=await db.batch([
+     db.prepare(`UPDATE hud_github_patch_jobs SET state='failed',error_code='standing_unpublished_timeout',finished_at=?
+      WHERE job_id=? AND ${predicate}`).bind(at,row.job_id,...values),
+     db.prepare(`UPDATE hud_direct_source_requests SET state='blocked',error_code='standing_unpublished_timeout'
+      WHERE id=? AND job_id=? AND state='queued' AND changes()=1`).bind(row.id,row.job_id)
+    ]);
+    if(result.every(x=>x.meta?.changes===1))return true;
+   }else{
+    // A definitively failed prewrite is already terminal. Preserve its
+    // original error, timestamps and immutable output; retire only the
+    // unresolved standing request after exact remote absence and CAS proof.
+    const terminalReason=row.writer_state==='failed'?'patch_duplicate_or_superseded':'standing_unpublished_timeout';
+    const result=await db.prepare(`UPDATE hud_direct_source_requests SET state='blocked',error_code=?
+     WHERE id=? AND job_id=? AND state='queued' AND ${predicate}`).bind(terminalReason,row.id,row.job_id,...values).run();
+    if(result.meta?.changes===1)return true;
+   }
+  }catch{} // Unavailable or ambiguous GitHub readback is never terminal proof.
+ }
+ return false;
 }
 // Close only expired, never-started repository writer authorizations. A
 // queued row can never be claimed after its expiry, but previously kept its
