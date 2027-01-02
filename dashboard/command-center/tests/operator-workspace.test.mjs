@@ -204,17 +204,17 @@ test('hosted employee output counts require actual matching receipts and separat
  const t=workforceTimeline(timelineDoc([exact,{...exact,id:'gc-applied',applied_commit:'b'.repeat(40),applied_at:now-300},
   {...exact,id:'gc-bad-applied',applied_commit:'c'.repeat(40),applied_at:now-1200},
   {...exact,id:'gc-direct',transport:'direct_gemini'},{...exact,id:'gc-wrong',requested_model:'groq/other'}]),now);
- assert.deepEqual(t.hostedOutputs,{count:3,applied:1,visibleJobs:5});
+ assert.deepEqual(t.hostedOutputs,{count:3,applied:1,visibleJobs:5,lastAt:exact.finished_at});
  assert.equal(t.rows.find(x=>x.id==='gc-applied').verifiedHosted,true);
  assert.equal(t.rows.find(x=>x.id==='gc-bad-applied').label,'Needs your decision');
  assert.equal(t.rows.find(x=>x.id==='gc-wrong').verifiedHosted,false);
- assert.deepEqual(workforceTimeline(timelineDoc([]),now).hostedOutputs,{count:0,applied:0,visibleJobs:0});
+ assert.deepEqual(workforceTimeline(timelineDoc([]),now).hostedOutputs,{count:0,applied:0,visibleJobs:0,lastAt:0});
 });
 
 test('independent source repair never counts a nonconforming model output as applied',()=>{
  const result={...draftJob,provider:'groq',transport:'hosted_omniroute',actual_model:'openai/gpt-oss-20b',requested_model:'groq/openai/gpt-oss-20b',superseded_commit:'a'.repeat(40),superseded_at:now-300,superseded_reason:'independent_header_repair'};
  const view=workforceTimeline(timelineDoc([result]),now);
- assert.deepEqual(view.hostedOutputs,{count:1,applied:0,visibleJobs:1});
+ assert.deepEqual(view.hostedOutputs,{count:1,applied:0,visibleJobs:1,lastAt:result.finished_at});
  assert.equal(view.rows[0].label,'Independent fix · model output not applied');
  assert.equal(workforceTimeline(timelineDoc([{...result,superseded_at:now-1200}]),now).rows[0].label,'Needs your decision');
 });
@@ -730,4 +730,21 @@ test('verified native source, terminal and Python tool calls are not owner decis
   assert.equal(row.toolStage,true);assert.equal(row.saved,false);assert.equal(row.digest,null);assert.match(row.label,/no owner decision/);assert.notEqual(row.category,'review');
  }
  assert.equal(workforceTimeline(timelineDoc([{...exact,id:'gc-ordinary'}]),now).rows[0].label,'Needs your decision');
+});
+
+
+test('owner command center distinguishes idle findings from executable work and historical reviews',async()=>{
+ const {ownerWorkforceNext}=await import('../native-v8-9/workforce-job-detail.mjs');
+ const model={enabled:true,recurring:true,transport:'hosted_omniroute',contact:'fresh',running:0,queued:0,reviews:15,reviewsRecent:2,reviewsOlder:13,
+  pendingPublications:0,publicationEvidence:'verified',sourceWaiting:0,typedWaiting:0,nativeWriter:{queued:0},discoveries:0};
+ const idle=ownerWorkforceNext(model);
+ assert.match(idle.title,/Workforce idle/);assert.match(idle.detail,/no new assignment is ready/);
+ assert.equal(idle.href,'#workspace=work');assert.match(idle.detail,/do not need to approve/);
+ const findings=ownerWorkforceNext({...model,discoveries:2});
+ assert.match(findings.title,/Workforce idle · findings only/);assert.match(findings.detail,/2 discovery findings are recorded, not executable assignments/);
+ assert.doesNotMatch(findings.title,/ready|pickup/);
+ assert.match(ownerWorkforceNext({...model,queued:1}).title,/Tasks queued/);
+ assert.match(ownerWorkforceNext({...model,pendingPublications:1}).title,/awaiting publication/);
+ assert.match(ownerWorkforceNext({...model,contact:'stale'}).title,/contact not current/);
+ assert.doesNotMatch(ownerWorkforceNext({...model,discoveries:null}).title,/no ready assignments/);
 });

@@ -1,9 +1,7 @@
 import {mountNativeAppLibrary} from './native-app-preview.mjs';
 import {renderOwnerExecutionStep,mountPremiumChatStyle} from './chat-autonomy.mjs';
 import {mountProjectTerminalFiles,projectZipIntent,bindMotionPreview,projectProgress,projectListLabel,mountProjectLayout,focusProjectHeading,markProjectSelection} from './project-terminal-files.mjs';
-/** Native private operator workspace. No secondary scheduler, inference trigger,
- *  credentials, arbitrary destinations, or simulated status. Existing private
- *  actions and validated authenticated readbacks are injected by the host. */
+/** Private operator workspace; verified readbacks and existing actions only. */
 import {providerCards,providerLabels,deriveHostedAtlas,mountAtlas,mountHomeRouteReadiness,hostedRouteEvidence,groupLiveProviderRoutes,measuredHostedLimits,directOpenRouterAllowance,boundGeminiProjectLimits,boundGeminiProjectSampleInfo,hostedRefreshSummary,showCount,hostedAdmissionEvidence,appendEmployeeUsage} from './mission-atlas.mjs';
 import {runWebsitePathTool,mountWebsiteLinkChecker,websiteMaintenanceLabel,mountToolReportLibrary,toolReportTitle,toolReportPage} from './studio-web-links.mjs';
 import {mountChatActions,mountWorkforceJobInspector,savedResultProof,sourceWriteEvidence,workforceEvidence,runtimeEvidence,workforceNext,ownerWorkforceNext,workforceAutonomyText,workforceBadgeText,confirmedWorkforceControl,ownerJobTitle,ownerJobState,ownerRoleMark,ownerJobOrder} from './workforce-job-detail.mjs';
@@ -144,7 +142,7 @@ export function verifiedHostedWorkforceReceipt(row,now=Date.now()){
 function nativeToolStage(x){return x?.state==='needs_review'&&x.error_code==='native_tool_call_recorded'&&activityHash.test(x.output_sha256||'')&&(x.id==='gc-agent-code-tool-v1'||/^gc-native-src-[a-f0-9]{40}$/.test(x.id)||/^gc-native-(?:terminal|python)-[a-f0-9]{32}$/.test(x.id));}
 export function workforceTimeline(doc,now=Date.now()){
  if(!workforceEvidence(doc,now)||!observedTime(doc.admission.observed_at,now)||!Array.isArray(doc.items)||doc.items.length>50)return null;
- const seen=new Set(),rows=[],linkedWalter=new Set();let hostedCount=0,hostedApplied=0;
+ const seen=new Set(),rows=[],linkedWalter=new Set();let hostedCount=0,hostedApplied=0,lastHostedAt=0;
  for(const x of doc.items){
   if(!x||typeof x.id!=='string'||!activityId.test(x.id)||seen.has(x.id)||typeof x.title!=='string'||!x.title.trim()||x.title.length>180||
    typeof x.employee!=='string'||!x.employee.trim()||x.employee.length>50||!activityStates.has(x.state)||
@@ -160,7 +158,7 @@ export function workforceTimeline(doc,now=Date.now()){
   const sourceSuperseded=saved&&['independent_header_repair','independent_functional_repair'].includes(x.superseded_reason)&&/^[a-f0-9]{40}$/.test(x.superseded_commit||'')&&observedTime(x.superseded_at,now)&&
    observedTime(x.finished_at,now)&&x.superseded_at>=x.finished_at;
   const verifiedHosted=verifiedHostedWorkforceReceipt(x,now),toolStage=verifiedHosted&&nativeToolStage(x);
-  if(verifiedHosted){hostedCount++;if(sourceApplied)hostedApplied++;}
+  if(verifiedHosted){hostedCount++;lastHostedAt=Math.max(lastHostedAt,x.finished_at);if(sourceApplied)hostedApplied++;}
   // Completed Walter jobs are deliberately omitted from the bounded ledger,
   // but the exact linked review and positive token receipt remain on each author.
   if(verifiedHosted&&x.employee!=='Walter'&&x.walter_id==='wr-'+x.id&&activityId.test(x.walter_id)&&
@@ -202,7 +200,7 @@ export function workforceTimeline(doc,now=Date.now()){
    at:Math.max(x.created_at,x.started_at||0,x.finished_at||0,x.reviewed_at||0)});
  }
  const supervisor=doc.supervisor?.source==='walter_internal_supervisor'&&['accepted','needs_revision','reviewing','unconfirmed'].every(k=>numeric(doc.supervisor[k]))?doc.supervisor:null;
- return {supervisor,observedAt:doc.admission.observed_at,hostedOutputs:{count:hostedCount,applied:hostedApplied,visibleJobs:rows.length},linkedWalterChecks:linkedWalter.size,truncated:doc.status_items_truncated===true,rows:rows.sort((a,b)=>b.at-a.at||a.id.localeCompare(b.id))};
+ return {supervisor,observedAt:doc.admission.observed_at,hostedOutputs:{count:hostedCount,applied:hostedApplied,visibleJobs:rows.length,lastAt:lastHostedAt},linkedWalterChecks:linkedWalter.size,truncated:doc.status_items_truncated===true,rows:rows.sort((a,b)=>b.at-a.at||a.id.localeCompare(b.id))};
 }
 
 // Validate authenticated index and exact immutable file paths.
@@ -620,9 +618,9 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  actionPanel.append(head,evidence);attention.append(actionPanel);
  const homeControls=addWorkforceControls();homeControls.classList.add('rw-home-controls');homeControls.setAttribute('role','group');homeControls.setAttribute('aria-label','Workforce controls');overview.append(homeControls,command,attention);
  const readout=make(doc,'section','rw-readout');readout.setAttribute('aria-label','At a glance');
- const readContact=metric(doc,'Cloud worker'),readAI=metric(doc,'Ask ROVOR chat models'),readSuccess=metric(doc,'Hosted employee outputs');
+ const readContact=metric(doc,'Cloud worker'),readAI=metric(doc,'Ask ROVOR chat models'),readSuccess=metric(doc,'Verified model outputs');
  const readContactSub=make(doc,'small','rw-readout-note','Checking…'),readAISub=make(doc,'small','rw-readout-note','Checking…'),readSuccessSub=make(doc,'small','rw-readout-note','Checking…');
- readContact.root.append(readContactSub);readAI.root.append(readAISub);readSuccess.root.append(readSuccessSub);
+ readContact.root.append(readContactSub);readAI.root.append(readAISub);readSuccess.root.append(readSuccessSub,button(doc,'Open files',()=>navigate('files')));
  let homeRouteLastDemandAt=null;
  const homeModels=mountHomeRouteReadiness({doc,win,now,active:()=>!destroyed&&current==='overview',ledger:()=>latestLedger,
   readRoutes:readChatRoutes,requestRoutes:requestChatRoutes,parseRoutes:hostedRouteEvidence,value:readAI.value,note:readAISub,onDemand:at=>{homeRouteLastDemandAt=at;}});
@@ -1807,7 +1805,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   lastTimeline=model;if(model)lastVerifiedTimeline=model;if(current==='ai'){paintInbox();return;}
   const outputs=(model||lastVerifiedTimeline)?.hostedOutputs;
   readSuccess.value.textContent=showCount(outputs?.count??null);
-  readSuccessSub.textContent=outputs?(model?'':'Last verified '+time(lastVerifiedTimeline.observedAt)+' · ')+outputs.applied+' applied on main · latest '+outputs.visibleJobs+' jobs':'Workforce evidence unavailable';
+  readSuccessSub.textContent=outputs?(model?'':'Dated · ')+(outputs.lastAt?'Last output '+time(outputs.lastAt):'No verified recent output')+' · '+outputs.applied+' applied on main':'Workforce evidence unavailable';
   const rows=(model?.rows||[]).map(ownerTimelineRow),sup=model?.supervisor;
   counters[2].value.textContent=showCount(outputs?.count??null);
   if(sup&&!filter.dataset.supervisorReady){filter.dataset.supervisorReady='1';filter.value='summary';}
