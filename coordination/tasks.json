@@ -2,6 +2,26 @@
   "version": 1,
   "tasks": [
     {
+      "id": "dot-1712-temporary-fixture-handoff-20270102",
+      "title": "Apply owner-authorized #1712 fixture corrections only",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Dot temporary fixture handoff 20270102",
+      "branch": "fix/stop-numeric-discovery-plan-inference-20270102",
+      "scopes": [
+        "tests/test_replenishment_boost.mjs",
+        "tests/test_hud_cloud_stale_discovery.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2027-01-02T09:43:31Z",
+      "next_update": "Immediately after canonical handoff integration and exact #1712 protected CI; hand back both tests to original owners afterward.",
+      "next_action": "Amar explicitly approved the narrow temporary transfer on 2027-01-02 03:41 CT. Apply only the two previously validated exact patches from #1712 comments 8303748275 and 8303761410, preserving all other ownership, source, STOP, $0 and no-replay safeguards. Coordinate with Evan existing #1712 source owner; no source edit until canonical handoff, no bypass of independent review or protected CI.",
+      "acceptance": "Exact current #1712 branch tests 18/18 pass with both fixtures, preserve real metadata, stale/unavailable, STOP, no inference, uncertain acknowledgement and no replay. Require independent exact-head review and protected workflows before deployment; restore original fixture ownership after protected release.",
+      "links": [
+        "https://github.com/TeamRovor/rovor-video-engine/pull/1712"
+      ]
+    },
+    {
       "id": "hud-google-business-readonly-20270102",
       "title": "Connect authorized business Google services to the existing private HUD",
       "priority": 1,
@@ -2826,13 +2846,12 @@
       "owner": "Evan / ChatGPT Priority Zero 20270102-0254Z",
       "branch": "evan/walter-idle-discovery-no-blind-replay-20270102",
       "scopes": [
-        "integrations/hud-cloud/replenishment-boost.mjs",
-        "tests/test_replenishment_boost.mjs"
+        "integrations/hud-cloud/replenishment-boost.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2027-01-02T03:03:00+00:00",
-      "next_update": "After current #1654 protected activation and canonical claim integration; focused offline regression, then exact protected PR checks",
-      "next_action": "Fix real nativeAfterProjects same-wake retry after boostReplenishmentWhenIdle throws: offline fixture provokes error in native discovery control read, verifies a second native invocation masks it as stopped. No blind duplicate when mutation acknowledgement is uncertain; fixed diagnostic, next separate scheduler wake uses existing gates. Do not add main churn during #1654 production activation, new scheduler, native discovery implementation, provider or STOP changes.",
+      "updated_at": "2027-01-02T09:43:31Z",
+      "next_update": "After #1712 fixture handback; all other existing work continues.",
+      "next_action": "Fix real nativeAfterProjects same-wake retry after boostReplenishmentWhenIdle throws: offline fixture provokes error in native discovery control read, verifies a second native invocation masks it as stopped. No blind duplicate when mutation acknowledgement is uncertain; fixed diagnostic, next separate scheduler wake uses existing gates. Do not add main churn during #1654 production activation, new scheduler, native discovery implementation, provider or STOP changes. Owner Amar explicitly authorized temporary handoff of tests/test_replenishment_boost.mjs only to Dot for #1712 on 2027-01-02 03:41 CT; all other scope and ownership retained. Return this fixture ownership after protected release or explicit handback.",
       "acceptance": "Exact fixture confirms failed eligible boost invokes native discovery once, preserves fixed unconfirmed diagnostic (no raw exceptions), never claims a new job on error, and a separately authorized later wake can succeed through unchanged native gates. Busy/stopped/inactive/normal discovery and existing exact assignment evidence unchanged. Focused Node 24 tests and protected release checks before activation."
     },
     {
@@ -8449,16 +8468,15 @@
       "priority": 1,
       "status": "active",
       "owner": "Amar / ChatGPT production work 20261227-0837",
-      "updated_at": "2026-12-27T09:29:58.066Z",
-      "next_update": "After independent owner-authorized release review; no deploy yet.",
+      "updated_at": "2027-01-02T09:43:31Z",
+      "next_update": "After #1712 fixture handback; all other existing work continues.",
       "branch": "fix/discovery-superseded-failure-20261227",
       "scopes": [
         "integrations/hud-cloud/discovery-preflight.mjs",
-        "tests/test_hud_cloud_stale_discovery.mjs",
         "tests/test_hud_discovery_inbox.mjs"
       ],
       "depends_on": [],
-      "next_action": "PR #978 exact head 6d93708e6ff3ab13131e34cb1797856cc4ca2e8f passed all three hosted checks: protected private HUD full safety suite 52084116309, workforce and STOP 52084116295, persistent telemetry 52084116312. Local 64/64 passed; initial obsolete classifier assertion was corrected. Ready for independent release review, not merged or deployed.",
+      "next_action": "PR #978 exact head 6d93708e6ff3ab13131e34cb1797856cc4ca2e8f passed all three hosted checks: protected private HUD full safety suite 52084116309, workforce and STOP 52084116295, persistent telemetry 52084116312. Local 64/64 passed; initial obsolete classifier assertion was corrected. Ready for independent release review, not merged or deployed. Owner Amar explicitly authorized temporary handoff of tests/test_hud_cloud_stale_discovery.mjs only to Dot for #1712 on 2027-01-02 03:41 CT; all other scope and ownership retained. Return this fixture ownership after protected release or explicit handback.",
       "acceptance": "The latest failed push remains actionable; a verified newer failed push makes only the old record stale; missing/invalid successor evidence is unavailable, same-run and manual dispatch evidence remains unchanged; no inference, retries or STOP changes.",
       "evidence": [
         {
