@@ -2778,6 +2778,23 @@
       ]
     },
     {
+      "id": "walter-idle-discovery-no-blind-replay-20270102",
+      "title": "Prevent same-wake blind discovery replay after an unconfirmed idle boost",
+      "priority": 1,
+      "status": "active",
+      "owner": "Evan / ChatGPT Priority Zero 20270102-0254Z",
+      "branch": "evan/walter-idle-discovery-no-blind-replay-20270102",
+      "scopes": [
+        "integrations/hud-cloud/replenishment-boost.mjs",
+        "tests/test_replenishment_boost.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2027-01-02T03:03:00+00:00",
+      "next_update": "After current #1654 protected activation and canonical claim integration; focused offline regression, then exact protected PR checks",
+      "next_action": "Fix real nativeAfterProjects same-wake retry after boostReplenishmentWhenIdle throws: offline fixture provokes error in native discovery control read, verifies a second native invocation masks it as stopped. No blind duplicate when mutation acknowledgement is uncertain; fixed diagnostic, next separate scheduler wake uses existing gates. Do not add main churn during #1654 production activation, new scheduler, native discovery implementation, provider or STOP changes.",
+      "acceptance": "Exact fixture confirms failed eligible boost invokes native discovery once, preserves fixed unconfirmed diagnostic (no raw exceptions), never claims a new job on error, and a separately authorized later wake can succeed through unchanged native gates. Busy/stopped/inactive/normal discovery and existing exact assignment evidence unchanged. Focused Node 24 tests and protected release checks before activation."
+    },
+    {
       "id": "omniroute-direct-api-receipt-containment",
       "title": "Guard imported OmniRoute model drafts against public-checkout output paths",
       "priority": 1,
