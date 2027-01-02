@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {artifactDocx} from '../integrations/hud-cloud/artifact-docx.mjs';
-import {observePrivateHud} from '../tools/rovor-private-live-readback.mjs';
+import {observePrivateHud,privateReadbackDiagnostic} from '../tools/rovor-private-live-readback.mjs';
 const now=Date.parse('2026-12-24T14:05:00Z'),token='private-reader-'+ 'x'.repeat(40),release='a'.repeat(40),image=Buffer.from('private original image bytes'),digest=createHash('sha256').update(image).digest('hex');
 const privateId='11111111-1111-4111-8111-111111111111',href='/api/hud/tools/concept-image/'+privateId+'/'+digest;
 const providers=['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface'];
@@ -338,7 +338,9 @@ test('runtime-only watchdog keeps exact status while avoiding redundant private 
  assert.equal(result.document_export_sample_verified,null);assert.equal(result.terminal.archive_sample_verified,null);
  assert.equal(result.projects.initial_link_verified,null);assert.equal(f.calls.length,24);
  assert.equal(f.calls.includes(href),false);assert.equal(f.calls.filter(x=>x==='/api/hud/release').length,4);
- await assert.rejects(()=>observePrivateHud({token,send,clock:()=>now}),/optional artifact endpoint temporarily unavailable/,'full observation still requires exact media bytes');
+ await assert.rejects(()=>observePrivateHud({token,send,clock:()=>now}),error=>{
+  assert.deepEqual(privateReadbackDiagnostic(error),{code:'unexpected_readback_failure',stage:'artwork_sample',kind:'other'});return true;
+ },'full observation still requires exact media bytes');
  await assert.rejects(()=>observePrivateHud({token,send,clock:()=>now,runtimeOnly:true,expectedRelease:release}),/readback_scope_invalid/);
  const denied=fixture({expose:'/api/hud/workforce/status'});
  await assert.rejects(()=>observePrivateHud({token,send:denied.send,clock:()=>now,runtimeOnly:true}),/anonymous_access_not_denied/);
@@ -347,4 +349,46 @@ test('runtime-only watchdog keeps exact status while avoiding redundant private 
 test('protected readback reports exact publication count independently from running inference',async()=>{
  const f=fixture();f.work.admission.source_publications_pending=2;const result=await observePrivateHud({token,send:f.send,clock:()=>now});assert.equal(result.workforce.publication_pending,2);assert.equal(result.workforce.running_or_uncertain,0);
  f.work.admission.source_publications_pending=1001;assert.equal((await observePrivateHud({token,send:f.send,clock:()=>now})).workforce.publication_pending,null);
+});
+
+
+test('unclassified full-readback failures retain a fixed stage but never raw private exception data',async()=>{
+ const f=fixture(),secret='Bearer '+token+' '+href+' private payload';
+ let sampleReads=0;
+ const send=async(url,init)=>{
+  if(new URL(url).pathname===href&&init.headers.Authorization){
+   sampleReads++;
+   throw new TypeError(secret);
+  }
+  return f.send(url,init);
+ };
+ await assert.rejects(()=>observePrivateHud({token,send,clock:()=>now}),error=>{
+  assert.deepEqual(privateReadbackDiagnostic(error),{code:'unexpected_readback_failure',stage:'artwork_sample',kind:'type_error'});
+  assert(!String(error.stack).includes(secret));
+  assert(!JSON.stringify(error).includes(secret));
+  return true;
+ });
+ assert.equal(sampleReads,1);
+ const checked=await observePrivateHud({token,send,clock:()=>now,runtimeOnly:true});
+ assert.equal(checked.artwork.original_sample_verified,null);
+ assert.equal(sampleReads,1);
+});
+
+test('unknown malformed status fails with bounded diagnostic; known rejections retain their code',async()=>{
+ const f=fixture(),send=async(url,init)=>{
+  if(new URL(url).pathname==='/api/hud/tools/terminal-summary'&&init.headers.Authorization){
+   return Response.json({source:'private_terminal_summary',items:[null]});
+  }
+  return f.send(url,init);
+ };
+ await assert.rejects(()=>observePrivateHud({token,send,clock:()=>now,runtimeOnly:true}),error=>{
+  assert.deepEqual(privateReadbackDiagnostic(error),{code:'unexpected_readback_failure',stage:'terminal_summary',kind:'type_error'});
+  return true;
+ });
+ await assert.rejects(()=>observePrivateHud({token:'short',send,clock:()=>now}),error=>{
+  assert.deepEqual(privateReadbackDiagnostic(error),{code:'reader_missing'});
+  return true;
+ });
+ assert.deepEqual(privateReadbackDiagnostic(Error('terminal_preview_invalid')),{code:'terminal_preview_invalid'});
+ assert.deepEqual(privateReadbackDiagnostic(new Error(token)),{code:'unexpected_readback_failure',stage:'output_serialization',kind:'other'});
 });

@@ -195,8 +195,24 @@ export function verifyProjectPacket(bytes,detail){
 class PrivateReadFailure extends Error {
  constructor(code,route,status,request_id){super(code);this.diagnostic={code,route,status,request_id};}
 }
+// Never print arbitrary exception messages, stacks, causes or response bodies.
+const knownReadbackCodes=new Set(["private_project_packet_unverified","release_expectation_invalid","readback_scope_invalid","reader_missing","route_invalid","private_evidence_invalid","expected_release_not_observed","private_project_evidence_invalid","private_terminal_summary_invalid","anonymous_terminal_archive_exposed","terminal_archive_unverified","anonymous_terminal_package_exposed","terminal_package_unverified","terminal_preview_reference_invalid","anonymous_terminal_preview_exposed","terminal_preview_unverified","private_client_project_detail_invalid","anonymous_project_packet_exposed","private_client_project_packet_unverified","private_project_detail_invalid","social_website_preview_reference_invalid","anonymous_social_website_preview_exposed","social_website_preview_unverified","landing_receipt_invalid","landing_artifact_invalid","anonymous_landing_preview_exposed","landing_preview_unverified","project_website_preview_reference_invalid","anonymous_project_website_preview_exposed","project_website_preview_unverified","anonymous_document_exposed","document_export_unverified","release_changed_during_observation","private_hosted_usage_evidence_invalid","private_provider_catalog_evidence_invalid","private_hosted_refresh_evidence_invalid","patch_evidence_invalid","art_evidence_invalid","website_evidence_invalid","discovery_evidence_invalid","art_saved_evidence_invalid","anonymous_art_file_exposed","art_original_invalid","terminal_preview_invalid"]);
+class PrivateObservationFailure extends Error {
+ constructor(stage,error){
+  super('unexpected_readback_failure');
+  const kind=error instanceof TypeError?'type_error':error instanceof RangeError?'range_error':error instanceof SyntaxError?'syntax_error':'other';
+  this.diagnostic={code:'unexpected_readback_failure',stage,kind};
+ }
+}
+export function privateReadbackDiagnostic(error){
+ if(error instanceof PrivateReadFailure||error instanceof PrivateObservationFailure)return error.diagnostic;
+ if(knownReadbackCodes.has(error?.message))return {code:error.message};
+ return new PrivateObservationFailure('output_serialization',error).diagnostic;
+}
 const imagePath=/^\/api\/hud\/tools\/concept-image\/[a-f0-9-]{36}\/[a-f0-9]{64}$/;
 export async function observePrivateHud({token,send=fetch,clock=Date.now,expectedRelease=null,pause=delay,runtimeOnly=false}={}){
+ let stage='configuration';
+ try{
  if(typeof runtimeOnly!=='boolean'||runtimeOnly&&expectedRelease!==null)throw Error('readback_scope_invalid');
  if(expectedRelease!==null&&!SHA.test(expectedRelease))throw Error('release_expectation_invalid');
  if(typeof token!=='string'||token.length<32||/[\r\n]/.test(token))throw Error('reader_missing');
@@ -231,25 +247,31 @@ export async function observePrivateHud({token,send=fetch,clock=Date.now,expecte
  // Establish the release before sampling any other endpoint. A concurrent
  // old-isolate read cannot be labeled with a new deployment marker just
  // because marker propagation eventually caught up. Check again at the end.
+ stage='initial_release';
  const release=await releaseRead();
+ stage='fixed_status_routes';
  const [work,route,patch,art,web,discovery,usage,catalog,projects,terminal]=await Promise.all([...paths].filter(path=>path!=='/api/hud/release').map(path=>read(path,path.endsWith('/artwork')?100000:60000)));
  if(projects?.source!=='private_d1_project_library'||!Array.isArray(projects.items)||projects.items.length>100)throw Error('private_project_evidence_invalid');
  if(terminal?.source!=='private_terminal_summary'||!Array.isArray(terminal.items)||terminal.items.length>12)throw Error('private_terminal_summary_invalid');
+ stage='terminal_summary';
  const terminalDeliverables=terminal.items.filter(t=>['brand_asset_kit','website_starter_kit','brand_motion_clip','brand_raster_kit','blender_studio_scene'].includes(t.operation)&&t.state==='complete'&&typeof t.run_url==='string'&&/^https:\/\/github\.com\/TeamRovor\/rovor-video-engine\/actions\/runs\/[1-9][0-9]*$/.test(t.run_url)&&typeof t.artifact_url==='string'&&t.artifact_url.startsWith(t.run_url+'/artifacts/')&&/^[1-9][0-9]*$/.test(t.artifact_url.slice((t.run_url+'/artifacts/').length))&&num(t.artifact_bytes)&&t.artifact_bytes>0&&Number.isSafeInteger(t.expires_at)&&t.expires_at>clock()).map(t=>({operation:t.operation,artifact_url:t.artifact_url,artifact_bytes:t.artifact_bytes,expires_at:t.expires_at}));
  const savedTerminals=terminal.items.filter(t=>['brand_asset_kit','website_starter_kit','brand_motion_clip','brand_raster_kit'].includes(t.operation)&&t.state==='complete'&&archivePath.test(t.archive_url||'')&&num(t.artifact_bytes)&&t.artifact_bytes>=22&&t.artifact_bytes<=131072);
  let archiveSampleVerified=runtimeOnly?null:false,previewSampleVerified=runtimeOnly?null:false,packageSampleVerified=runtimeOnly?null:false;
  if(!runtimeOnly&&savedTerminals[0]){
+  stage='terminal_archive';
   const sample=savedTerminals[0],denied=await get(sample.archive_url,false);if(denied.status!==401)throw Error('anonymous_terminal_archive_exposed');await denied.body?.cancel().catch(()=>{});
   const reply=await get(sample.archive_url,true),bytes=Buffer.from(await reply.arrayBuffer()),sha=sample.archive_url.split('/').at(-1);
   if(reply.status!==200||reply.headers.get('Content-Type')!=='application/zip'||reply.headers.get('X-ROVOR-Artifact-SHA256')!==sha||bytes.length!==sample.artifact_bytes||createHash('sha256').update(bytes).digest('hex')!==sha)throw Error('terminal_archive_unverified');
   archiveSampleVerified=true;
   // The actual saved outer receipt bounds the one-tap inner package bytes.
+  stage='terminal_package';
   const packageHref=sample.archive_url.replace('/terminal-file/','/terminal-package/');
   const deniedPackage=await get(packageHref,false);if(deniedPackage.status!==401)throw Error('anonymous_terminal_package_exposed');await deniedPackage.body?.cancel().catch(()=>{});
   const kit=await get(packageHref,true),delivered=Buffer.from(await kit.arrayBuffer());
   const nested=sample.operation+'.zip',outer=await readTerminalZip(bytes,{[nested]:131072,'receipt.json':8192}),receipt=JSON.parse(Buffer.from(outer.get('receipt.json')).toString('utf8')),expected=Buffer.from(outer.get(nested)),innerSha=createHash('sha256').update(expected).digest('hex');
   if(kit.status!==200||kit.headers.get('Content-Type')!=='application/zip'||kit.headers.get('X-ROVOR-Outer-Artifact-SHA256')!==sha||kit.headers.get('X-ROVOR-Artifact-SHA256')!==innerSha||receipt.archive_sha256!==innerSha||!delivered.equals(expected))throw Error('terminal_package_unverified');
   packageSampleVerified=true;
+  stage='terminal_preview';
   if(sample.preview_url!==sample.archive_url.replace('/terminal-file/','/terminal-preview/'))throw Error('terminal_preview_reference_invalid');
   const deniedPreview=await get(sample.preview_url,false);if(deniedPreview.status!==401)throw Error('anonymous_terminal_preview_exposed');await deniedPreview.body?.cancel().catch(()=>{});
   const view=await get(sample.preview_url,true),rendered=Buffer.from(await view.arrayBuffer());
@@ -264,6 +286,7 @@ export async function observePrivateHud({token,send=fetch,clock=Date.now,expecte
  // is printed, and the reader never requests owner-only attached documents.
  const starter=savedTerminals.find(t=>t.operation==='website_starter_kit');
  if(!runtimeOnly&&projects.items.some(p=>p.id===clientProject)){
+  stage='client_project_packet';
   const d=await read(clientDetail);
   if(d?.source!=='private_d1_project_library'||d.project?.id!==clientProject||!Array.isArray(d.assignments))throw Error('private_client_project_detail_invalid');
   const file=starter&&d.terminal_files?.find(t=>t.operation==='website_starter_kit'&&t.href===starter.archive_url&&t.sha256===starter.archive_url.split('/').at(-1)&&t.bytes===starter.artifact_bytes);
@@ -280,6 +303,7 @@ export async function observePrivateHud({token,send=fetch,clock=Date.now,expecte
  }
  let linkedProjectVerified=runtimeOnly?null:false,documentSampleVerified=runtimeOnly?null:false,businessProject=null,projectPacket=null,inquiryKit=null,landingDraft=null,socialContentPage=null;
  if(!runtimeOnly&&projects.items.some(p=>p.id==='a8c81b20-2dd6-4cf6-a839-881339d22901')){
+  stage='business_project_packet';
   const detail=await read(projectDetail);
   if(detail?.source!=='private_d1_project_library'||!Array.isArray(detail.assignments)||detail.project?.id!=='a8c81b20-2dd6-4cf6-a839-881339d22901')throw Error('private_project_detail_invalid');
   linkedProjectVerified=detail.assignments.some(j=>j.id===detail.project.artifact?.id&&j.output_sha256===detail.project.artifact?.sha256&&j.state==='needs_review'&&DIGEST.test(j.output_sha256||''));
@@ -315,6 +339,7 @@ export async function observePrivateHud({token,send=fetch,clock=Date.now,expecte
     socialContentPage.independent_review={state:review.state,verified:independent,verdict:independent?social.walter_verdict:null,...(independent?{provider:review.provider,tokens_input:review.tokens_input,tokens_output:review.tokens_output}:{})};
    }
    if(socialContentPage.packet_verified){
+    stage='social_website_preview';
     const href='/api/hud/projects/website-preview/'+detail.project.id+'/'+SOCIAL_CONTENT_COPY_JOB+'/'+social.output_sha256;
     const v=detail.social_content_preview;if(v?.job_id!==SOCIAL_CONTENT_COPY_JOB||v.sha256!==social.output_sha256||v.href!==href)throw Error('social_website_preview_reference_invalid');
     const denied=await get(href,false);if(denied.status!==401)throw Error('anonymous_social_website_preview_exposed');await denied.body?.cancel();
@@ -325,6 +350,7 @@ export async function observePrivateHud({token,send=fetch,clock=Date.now,expecte
   }
   // Observe only this exact one-time project assignment. Never create an
   // inference merely to probe the website workflow or print private HTML.
+  stage='landing_artifact';
   const landing=detail.assignments.find(j=>j.id===BUSINESS_LANDING_JOB),landingFile=detail.python_files?.find(f=>f.id===BUSINESS_LANDING_ID);
   if(landing||landingFile){
    const r=await read(landingReceiptPath);
@@ -350,6 +376,7 @@ export async function observePrivateHud({token,send=fetch,clock=Date.now,expecte
    }
   }
 
+  stage='business_website_preview';
   if(businessProject?.creative_followup?.positive_zero_cost_receipt&&detail.website_preview){
    const v=detail.website_preview,previewJob=work.items.find(j=>j.id===v.job_id&&['gc-biz-client-website-copy-v1','gc-biz-client-website-copy-schema-v1'].includes(j.id)&&verifiedHostedWorkforceReceipt(j,clock()));
    // The workforce summary is deliberately bounded to recent rows. A valid
@@ -364,6 +391,7 @@ export async function observePrivateHud({token,send=fetch,clock=Date.now,expecte
    businessProject.creative_followup.preview_verified=true;
   }
  }
+ stage='document_export';
  if(expectedRelease){
   const sample=work.items.find(j=>verifiedHostedWorkforceReceipt(j,clock())&&/^[a-z0-9][a-z0-9-]{0,149}$/.test(j.id||'')&&DIGEST.test(j.output_sha256||''));
   if(sample){
@@ -374,8 +402,10 @@ export async function observePrivateHud({token,send=fetch,clock=Date.now,expecte
    documentSampleVerified=true;
   }
  }
+ stage='confirm_release';
  const confirmedRelease=await read('/api/hud/release');
  if(confirmedRelease?.source!=='private_hud_release'||confirmedRelease.release_sha!==release.release_sha)throw Error('release_changed_during_observation');
+ stage='workforce_and_provider_evidence';
  const nativeCode=patch?.native_code_agent;
  const nativeCodeAgent=nativeCode&&typeof nativeCode.worker_contract_current==='boolean'&&typeof nativeCode.native_tool_call_verified==='boolean'&&typeof nativeCode.source_read_verified==='boolean'&&typeof nativeCode.tool_result_inference_verified==='boolean'&&typeof nativeCode.deployment_verified==='boolean'?{worker_contract_current:nativeCode.worker_contract_current,initial_state:['queued','running','uncertain','failed','needs_review'].includes(nativeCode.initial_state)?nativeCode.initial_state:null,native_tool_call_verified:nativeCode.native_tool_call_verified,source_read_verified:nativeCode.source_read_verified,continuation_state:['queued','running','uncertain','failed','needs_review'].includes(nativeCode.continuation_state)?nativeCode.continuation_state:null,tool_result_inference_verified:nativeCode.tool_result_inference_verified,
   proposal_projection:['exact_functional_replacement','not_exact_functional_replacement','schema_or_source_mismatch','unsafe_metadata'].includes(nativeCode.proposal_projection)?nativeCode.proposal_projection:null,
@@ -433,6 +463,7 @@ export async function observePrivateHud({token,send=fetch,clock=Date.now,expecte
  if(!search)throw Error('discovery_evidence_invalid');
  const saved=art.items.filter(x=>x?.state==='saved');
  if(saved.some(x=>!validArtworkProvenance({...x,mime:x.image_mime,feedback_category:x.feedback_category??undefined})||!DIGEST.test(x.image_sha256||'')||!imagePath.test(x.href||'')||!x.href.endsWith('/'+x.image_sha256)||!num(x.size)||!x.size||x.size>512000))throw Error('art_saved_evidence_invalid');
+ stage='artwork_sample';
  let sampleVerified=runtimeOnly?null:false;
  const sample=saved[0];
  if(!runtimeOnly&&sample){
@@ -443,6 +474,7 @@ export async function observePrivateHud({token,send=fetch,clock=Date.now,expecte
  }
  // These public PR numbers and fixed public objective names are safe. Never
  // print model prose, private assignment names/IDs, image paths or digests.
+ stage='evidence_projection';
  const releases=patch.native_releases.filter(r=>Number.isSafeInteger(r.pr_number)&&r.pr_number>0&&r.state==='merged'&&SHA.test(r.merge_sha||'')).map(r=>({pr_number:r.pr_number,merge_sha:r.merge_sha,deployment_verified:at(r.deployed_at,now)&&Number.isSafeInteger(r.deployment_run_id)&&r.deployment_run_id>0}));
  const native=work.items.filter(x=>nativeAreas.has(x.title)&&x.employee==='Mike'&&verifiedHostedWorkforceReceipt(x,now)).map(x=>({area:nativeAreas.get(x.title),positive_zero_cost_receipt:true,independent_review:['walter_accepted','walter_escalated'].includes(x.walter_verdict)?x.walter_verdict:null,source_write_state:['queued','running','opened','failed','uncertain'].includes(x.source_write_state)?x.source_write_state:null,source_continuation:['same_blob','retained','unconfirmed'].includes(x.source_continuation_state)?x.source_continuation_state:null,source_write_pr:Number.isSafeInteger(x.source_write_pr)&&x.source_write_pr>0?x.source_write_pr:null,applied_commit:SHA.test(x.applied_commit||'')?x.applied_commit:null}));
  // Fixed public objective, not arbitrary private assignment titles. Track
@@ -504,7 +536,11 @@ export async function observePrivateHud({token,send=fetch,clock=Date.now,expecte
   website_link:{in_progress:web.in_progress,actor:link?web.receipt.actor:null,state:link?.state??null,http_status:link?.status??null,observed_at:link?.observedAt??null},
   search_discovery:{in_progress:search.inProgress,actor:search.receipt?.actor??null,observed_at:search.receipt?.observedAt??null,files:search.receipt?.files.map(f=>({kind:f.kind,state:f.state,http_status:f.http_status,...(f.kind==="robots"&&f.state==="observed_robots"?{declares_site_sitemap:f.declares_site_sitemap,root_disallow_directive:f.root_disallow_directive}:{}),...(f.kind==="sitemap"&&f.state==="observed_sitemap"?{homepage_listed:f.homepage_listed,location_elements:f.location_elements}:{})}))??[]},
   artwork:{recent_rejection_categories:feedbackCategories,recent_image_formats:mimeCounts,artwork_count:art.artwork_count,recent_saved:saved.length,recent_reviewed:saved.filter(x=>['shortlisted','rejected'].includes(x.review_state)).length,shortlisted:art.shortlisted_count,attempt_count:art.review_attempt_count,format_failures:art.review_format_failures,recovered_count:art.review_recovered_count,latest_recovered_at:at(art.latest_review_recovered_at,now)?art.latest_review_recovered_at:null,unresolved_content_diagnosis:diagnostics.includes(art.unresolved_content_review_diagnosis)?art.unresolved_content_review_diagnosis:null,latest_review_envelope_diagnosis:ARTWORK_ENVELOPE_CODES.includes(art.latest_review_envelope_diagnosis)?art.latest_review_envelope_diagnosis:null,reservation_estimate:art.reserved_neuron_estimate_today,original_sample_verified:sampleVerified,last_tick_state:artStates.includes(art.last_tick?.state)?art.last_tick.state:null,last_tick_at:at(art.last_tick?.observed_at,now)?art.last_tick.observed_at:null}};
+ }catch(error){
+  if(error instanceof PrivateReadFailure||knownReadbackCodes.has(error?.message))throw error;
+  throw new PrivateObservationFailure(stage,error);
+ }
 }
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
- try{console.log(JSON.stringify(await observePrivateHud({token:process.env.ROVOR_HUD_READER_TOKEN,expectedRelease:process.env.ROVOR_EXPECTED_RELEASE_SHA||null,runtimeOnly:process.env.ROVOR_RUNTIME_ONLY==='true'})));}catch(error){console.error('private_live_readback_failed');if(error instanceof PrivateReadFailure)console.error(JSON.stringify(error.diagnostic));else if(["private_project_packet_unverified","release_expectation_invalid","readback_scope_invalid","reader_missing","route_invalid","private_evidence_invalid","expected_release_not_observed","private_project_evidence_invalid","private_terminal_summary_invalid","anonymous_terminal_archive_exposed","terminal_archive_unverified","anonymous_terminal_package_exposed","terminal_package_unverified","terminal_preview_reference_invalid","anonymous_terminal_preview_exposed","terminal_preview_unverified","private_client_project_detail_invalid","anonymous_project_packet_exposed","private_client_project_packet_unverified","private_project_detail_invalid","social_website_preview_reference_invalid","anonymous_social_website_preview_exposed","social_website_preview_unverified","landing_receipt_invalid","landing_artifact_invalid","anonymous_landing_preview_exposed","landing_preview_unverified","project_website_preview_reference_invalid","anonymous_project_website_preview_exposed","project_website_preview_unverified","anonymous_document_exposed","document_export_unverified","release_changed_during_observation","private_hosted_usage_evidence_invalid","private_provider_catalog_evidence_invalid","private_hosted_refresh_evidence_invalid","patch_evidence_invalid","art_evidence_invalid","website_evidence_invalid","discovery_evidence_invalid","art_saved_evidence_invalid","anonymous_art_file_exposed","art_original_invalid"].includes(error?.message))console.error(JSON.stringify({code:error.message}));process.exitCode=1;}
+ try{console.log(JSON.stringify(await observePrivateHud({token:process.env.ROVOR_HUD_READER_TOKEN,expectedRelease:process.env.ROVOR_EXPECTED_RELEASE_SHA||null,runtimeOnly:process.env.ROVOR_RUNTIME_ONLY==='true'})));}catch(error){console.error('private_live_readback_failed');console.error(JSON.stringify(privateReadbackDiagnostic(error)));process.exitCode=1;}
 }
