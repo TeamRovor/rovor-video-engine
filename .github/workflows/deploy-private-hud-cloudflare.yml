@@ -189,7 +189,7 @@ jobs:
           python3 -m py_compile tools/rovor_marketing_studio.py tools/rovor_marketing_audio.py tools/rovor_marketing_media.py tools/rovor_audio_lite.py tools/build_rovor_2d_scout.py
           python3 tests/test_rovor_marketing_studio.py
           node --test --test-name-pattern='original audio recipe' tests/test_hud_terminal_preview.mjs
-          node --test tests/test_hud_cloud.mjs tests/test_hud_native_inference_proof.mjs tests/test_hud_cloud_gemini.mjs tests/test_hud_gemini_coverage_workflow.mjs tests/test_hud_gemini_key_activation.mjs tests/test_hud_live_gemini_catalog.mjs tests/test_hud_github_deployment.mjs tests/test_hud_ios_quota_rings.mjs tests/test_hud_provider_overview_layout.cjs tests/test_hud_gemini_project_quota.mjs tests/test_hud_cloud_chat.mjs tests/test_hud_cloud_workforce.mjs tests/test_hud_cloud_stale_discovery.mjs tests/test_hud_mobile_drawer_stability.mjs tests/test_hud_private_review_page.mjs tests/test_hud_omniroute_relay.mjs tests/test_hud_chat_mobile.mjs tests/test_rovor_native_app_preview.mjs tests/test_hud_omniroute_chat_relay.mjs tests/test_hud_gemini_activation_workflow.mjs tests/test_hud_repo_context.mjs tests/test_hud_groq_cloud.mjs tests/test_hud_groq_quota.mjs tests/test_hud_groq_key_probe.mjs tests/test_hud_idea_inbox.mjs tests/test_hud_discovery_inbox.mjs tests/test_hud_repo_source_cloud.mjs tests/test_rovor_native_discovery.mjs tests/test_replenishment_boost.mjs tests/test_rovor_github_patch.mjs tests/test_hud_cloud_provider_catalog_bridge.mjs tests/test_rovor_owner_control.mjs tests/test_rovor_github_app_verification.mjs tests/test_rovor_review_evidence.mjs tests/test_hud_cloud_scheduled_lanes.mjs tests/test_rovor_artwork_lane.mjs
+          node --test tests/test_hud_cloud.mjs tests/test_hud_native_inference_proof.mjs tests/test_hud_cloud_gemini.mjs tests/test_hud_gemini_coverage_workflow.mjs tests/test_hud_gemini_key_activation.mjs tests/test_hud_live_gemini_catalog.mjs tests/test_hud_github_deployment.mjs tests/test_hud_ios_quota_rings.mjs tests/test_hud_provider_overview_layout.cjs tests/test_hud_gemini_project_quota.mjs tests/test_hud_cloud_chat.mjs tests/test_hud_cloud_workforce.mjs tests/test_hud_cloud_stale_discovery.mjs tests/test_hud_mobile_drawer_stability.mjs tests/test_hud_private_review_page.mjs tests/test_hud_omniroute_relay.mjs tests/test_hud_chat_mobile.mjs tests/test_rovor_native_app_preview.mjs tests/test_hud_omniroute_chat_relay.mjs tests/test_hud_gemini_activation_workflow.mjs tests/test_hud_repo_context.mjs tests/test_hud_groq_cloud.mjs tests/test_hud_groq_quota.mjs tests/test_hud_groq_key_probe.mjs tests/test_hud_idea_inbox.mjs tests/test_hud_discovery_inbox.mjs tests/test_hud_repo_source_cloud.mjs tests/test_rovor_native_discovery.mjs tests/test_rovor_discovery_history_fairness.mjs tests/test_walter_review_feedback.mjs tests/test_replenishment_boost.mjs tests/test_rovor_github_patch.mjs tests/test_hud_cloud_provider_catalog_bridge.mjs tests/test_rovor_owner_control.mjs tests/test_rovor_github_app_verification.mjs tests/test_rovor_review_evidence.mjs tests/test_hud_cloud_scheduled_lanes.mjs tests/test_rovor_artwork_lane.mjs
 
       - name: Verify fixed creative recipe admission and portrait playback contract
         run: |
@@ -324,8 +324,48 @@ jobs:
       - name: Install Wrangler (Cloudflare-owned hosting, no ChatGPT Site publisher)
         run: npm install --global wrangler@4.177.0
       - name: Ensure only the existing private telemetry tables exist in the assigned D1
+        shell: bash
         run: |
+          set -euo pipefail
           wrangler d1 execute DB --remote --file=schema.sql --config wrangler.github.jsonc
+          # CREATE IF NOT EXISTS does not add cursor columns to existing D1.
+          # Only migrate the two nullable fields of the same durable clock.
+          clock_missing_columns() {
+            local schema_json
+            schema_json="$(wrangler d1 execute DB --remote --config wrangler.github.jsonc --json --command="SELECT sql FROM sqlite_schema WHERE type='table' AND name='hud_native_discovery_clock'")"
+            wrangler d1 execute DB --remote --config wrangler.github.jsonc --json --command='PRAGMA table_info(hud_native_discovery_clock)' |
+              node -e '
+                const read=raw=>{const report=JSON.parse(raw);if(!Array.isArray(report)||report.length!==1||report[0].success!==true||!Array.isArray(report[0].results))throw Error("discovery_clock_schema_unconfirmed");return report[0].results;};
+                const rows=read(require("node:fs").readFileSync(0,"utf8")),stored=read(process.argv[1]);
+                const base=["id","started_at","finished_at","result_state","discovery_key"],cursor=["last_stale_page","stale_page_count"];
+                if(rows.length<5||rows.length>7||rows.some((r,i)=>r.cid!==i||(i<5?r.name!==base[i]:!cursor.includes(r.name)||r.type.toUpperCase()!=="INTEGER"||r.notnull!==0||r.dflt_value!==null||r.pk!==0))||new Set(rows.map(r=>r.name)).size!==rows.length||stored.length!==1||typeof stored[0].sql!=="string")throw Error("discovery_clock_cursor_shape_invalid");
+                const quote=String.fromCharCode(39);
+                const normalize=sql=>sql.split(quote).map((part,i)=>i%2?part:part.replace(/\s+/g,"").toLowerCase()).join(quote);
+                const declarations=["id INTEGER PRIMARY KEY CHECK(id=1)","started_at INTEGER NOT NULL","finished_at INTEGER","result_state TEXT NOT NULL","discovery_key TEXT"];
+                for(const r of rows.slice(5)){const n=r.name;declarations.push(n+" INTEGER CHECK("+n+" IS NULL OR (typeof("+n+")="+quote+"integer"+quote+" AND "+n+" BETWEEN 1 AND 125))");}
+                if(normalize(stored[0].sql)!==normalize("CREATE TABLE hud_native_discovery_clock ("+declarations.join(",")+")"))throw Error("discovery_clock_cursor_shape_invalid");
+                for(const name of cursor)if(!rows.some(r=>r.name===name))console.log(name);' "$schema_json"
+          }
+          clock_verify_values() {
+            local column="$1"
+            case "$column" in last_stale_page|stale_page_count) ;; *) exit 1 ;; esac
+            wrangler d1 execute DB --remote --config wrangler.github.jsonc --json --command="SELECT COUNT(*) AS invalid_count FROM hud_native_discovery_clock WHERE ${column} IS NOT NULL AND (typeof(${column})<>'integer' OR ${column} NOT BETWEEN 1 AND 125)" |
+              node -e 'const r=JSON.parse(require("node:fs").readFileSync(0,"utf8"));if(!Array.isArray(r)||r.length!==1||r[0].success!==true||!Array.isArray(r[0].results)||r[0].results.length!==1||r[0].results[0].invalid_count!==0)throw Error("discovery_clock_cursor_value_invalid");'
+          }
+          missing="$(clock_missing_columns)"
+          # Reject an incompatible existing partial schema or value before any
+          # cursor mutation; column order can legitimately differ after retry.
+          for column in last_stale_page stale_page_count; do
+            if ! grep -Fxq "$column" <<< "$missing"; then clock_verify_values "$column"; fi
+          done
+          for column in $missing; do
+            case "$column" in last_stale_page|stale_page_count) ;; *) exit 1 ;; esac
+            wrangler d1 execute DB --remote --config wrangler.github.jsonc --command="ALTER TABLE hud_native_discovery_clock ADD COLUMN ${column} INTEGER CHECK(${column} IS NULL OR (typeof(${column})='integer' AND ${column} BETWEEN 1 AND 125))"
+          done
+          remaining="$(clock_missing_columns)"
+          test -z "$remaining"
+          clock_verify_values last_stale_page
+          clock_verify_values stale_page_count
       - name: Publish original HUD and existing private secrets as one Worker version
         shell: bash
         run: |
