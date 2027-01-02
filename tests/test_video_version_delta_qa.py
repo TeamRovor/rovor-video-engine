@@ -9,6 +9,7 @@ import hashlib
 import json
 import io
 import sys
+import os
 import wave
 import contextlib
 from types import SimpleNamespace
@@ -406,7 +407,7 @@ class DeltaQaTests(unittest.TestCase):
             after.write_bytes(b'original-after')
             sym,hard=root/'symbolic.json',root/'hard.json'
             sym.symlink_to(before)
-            hard.hardlink_to(after)
+            os.link(after,hard)
             for out in (before,after,sym,hard):
                 with self.subTest(out=out),patch.object(video,'run') as run:
                     with self.assertRaisesRegex(ValueError,'aliases a video input'):
