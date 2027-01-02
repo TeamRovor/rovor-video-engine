@@ -138,7 +138,11 @@ export function installChatViewport(host,panel,win=host.ownerDocument.defaultVie
   if(win.parent!==win)win.parent.postMessage({type:MESSAGE,request:true},PARENT);
   schedule();
  };
- const orientation=()=>{closedHeight=0;lastWidth=0;keyboard=false;parentKeyboard=null;resume();};
+ // Rotation invalidates local geometry, not the trusted parent identity.
+ // Keep the last parent keyboard bit until its requested refresh arrives;
+ // falling back to the child VisualViewport would shrink an already sized
+ // iframe a second time and jump the composer during the handshake.
+ const orientation=()=>{closedHeight=0;lastWidth=0;keyboard=false;resume();};
  const observer=new win.MutationObserver(schedule);
  observer.observe(root,{attributes:true,attributeFilter:['data-rw-view']});
  observer.observe(panel,{attributes:true,attributeFilter:['data-open','data-workspace']});
