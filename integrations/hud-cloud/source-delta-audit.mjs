@@ -112,17 +112,31 @@ const ROOT_RULES=Object.freeze([
 const allRules=Object.freeze([...RULES,...ROOT_RULES]);
 const byPath=new Map();
 for(const rule of allRules){const rows=byPath.get(rule.path)||[];rows.push(rule);byPath.set(rule.path,rows);}
-// Only these exact new registered objectives require the exact whole-line
-// pre-mkdir guard. Do not relax other source proposal validation.
+// Only these exact new registered objectives permit equivalent formatting
+// of the one reviewed guard statement. Enumerate a bounded set of ASCII
+// spaces after its colon or a strictly deeper one-statement suite. All
+// other text (assignment, condition, message, mkdir, order, indentation)
+// must match the pinned canonical replacement byte for byte.
+function rootGuardReplacementMatches(rule,projected){
+ if(projected===rule.requiredAfter)return true;
+ const guard=rule.requiredAfter.split('\n').find(line=>line.trimStart().startsWith('if out.is_symlink():raise SystemExit('));
+ if(!guard)return false;
+ const indent=guard.length-guard.trimStart().length;
+ for(let n=1;n<=8;n++){
+  if(projected===rule.requiredAfter.replace(':raise SystemExit',':'+ ' '.repeat(n)+'raise SystemExit')||
+     projected===rule.requiredAfter.replace(':raise SystemExit',':\n'+' '.repeat(indent+n)+'raise SystemExit'))return true;
+ }
+ return false;
+}
 export function rootDirectorySourceGuardInvalid(change,packet){
  const rule=ROOT_RULES.find(r=>r.path===change?.path&&typeof packet?.objective==='string'&&packet.objective.endsWith(': '+r.objective));
  if(!rule)return false;
  return packet.blob_sha!==rule.reviewedBlob||packet.source_excerpt!==rule.before||typeof change.before!=='string'||!change.before||
   typeof change.after!=='string'||packet.source_excerpt.split(change.before).length!==2||
-  packet.source_excerpt.replace(change.before,()=>change.after)!==rule.requiredAfter;
+  !rootGuardReplacementMatches(rule,packet.source_excerpt.replace(change.before,()=>change.after));
 }
 export function rootDirectorySourceGuardHint(change,packet){
- return rootDirectorySourceGuardInvalid(change,packet)?ROOT_RULES.find(r=>r.path===change.path&&packet.objective.endsWith(': '+r.objective)).objective:null;
+ return rootDirectorySourceGuardInvalid(change,packet)?ROOT_RULES.find(r=>r.path===change.path&&packet.objective.endsWith(': '+r.objective)).objective+' Use the exact guard as one line or a single properly indented raise block; do not add or reorder statements.':null;
 }
 const standingId=rule=>rule.legacy_rule_id||'reviewed-product-finding-v1:'+JSON.stringify([rule.path,rule.before]);
 // Fixed descriptors support existing durable session membership/history only.
