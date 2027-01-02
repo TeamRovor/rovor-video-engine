@@ -6922,14 +6922,10 @@
       "branch": "feat/private-worker-bootstrap-20261222",
       "scopes": [
         "integrations/hud-cloud/railway-worker.mjs",
-        "integrations/hud-cloud/hosted-workforce.mjs",
         "integrations/hud-cloud/objective-work.mjs",
         "integrations/hud-cloud/worker.mjs",
-        "integrations/hud-cloud/approved-workforce.mjs",
         "integrations/hud-cloud/schema.sql",
         "dashboard/command-center/native-v8-9/workforce-review.js",
-        "tests/test_hud_hosted_workforce.mjs",
-        "tests/test_hud_cloud_workforce.mjs",
         "integrations/hud-cloud/build-sites.mjs",
         "integrations/hud-cloud/github-patch-gateway.mjs",
         "tests/test_rovor_github_patch.mjs",
@@ -6964,9 +6960,9 @@
       "depends_on": [
         "hud-hosted-exact-model-usage-20261222"
       ],
-      "updated_at": "2026-12-27T01:52:30Z",
+      "updated_at": "2027-01-02T03:23:41.291Z",
       "next_update": "After the next independently verified production capability, useful employee result, or free-route admission change.",
-      "next_action": "Continue the canonical Mac-independent ROVOR OS, not a dashboard prototype. One existing signed-in HUD session is sufficient for ordinary Ask ROVOR, provider and workforce controls, and scoped source requests. Do not require another role login or task category selector. Keep one private VPS companion and D1 queue, STOP, exact account/model proof and hard $0 inference. Public releases #756, #763, #849–860 add scoped editing, trusted release, conversational work, recovery, direct saved results and responsive chat. They do not prove all providers or employees are working continuously. Prioritize additional account-specific free production routes, useful independently verified employee outputs and real user chat responsiveness. Coordinate source claims; use only the existing approved paths. Infrastructure or credential changes require their own scoped authorization. Keep the full roadmap open; a heartbeat, catalog, proposal, or passing test is not a completed assignment.",
+      "next_action": "Continue the canonical Mac-independent ROVOR OS, not a dashboard prototype. One existing signed-in HUD session is sufficient for ordinary Ask ROVOR, provider and workforce controls, and scoped source requests. Do not require another role login or task category selector. Keep one private VPS companion and D1 queue, STOP, exact account/model proof and hard $0 inference. Public releases #756, #763, #849–860 add scoped editing, trusted release, conversational work, recovery, direct saved results and responsive chat. They do not prove all providers or employees are working continuously. Prioritize additional account-specific free production routes, useful independently verified employee outputs and real user chat responsiveness. Coordinate source claims; use only the existing approved paths. Infrastructure or credential changes require their own scoped authorization. Keep the full roadmap open; a heartbeat, catalog, proposal, or passing test is not a completed assignment. Exact four-file server scheduling scope transferred to Evan Dot under bounded-hosted-two-lane-20270102 per TeamRovor #1646 handoff 8297651213; retain companion railway-worker.mjs and existing runtime/provider ownership, coordinate pilot wire contract before integration.",
       "acceptance": "No hourly manual manifest; fresh quota refreshed automatically, no unknown or paid fallback, STOP rechecked immediately before one inference, exact model/token/cost receipt, one immutable employee claim, no credential values in repo.",
       "evidence": {
         "draft562_followup_review": {
@@ -8078,7 +8074,10 @@
         "updated_at": "2026-12-31T21:34:01.649Z",
         "acceptance": "The existing single VPS lane automatically queues distinct source-backed improvements for saved app refresh, same-query Files resilience and measured audio QA CPU efficiency. Exact unique start and end anchors, safe bounded public excerpt, pinned re-read, duplicate, STOP and all existing gates; no new scheduler or fabricated tasks.",
         "next_update": "453 focused gateway, native worker, scheduled lanes, chat, workflow factory and Hank checks passed; exact tested source hashes; protected release pending."
-      }
+      },
+      "links": [
+        "https://github.com/TeamRovor/rovor-video-engine/issues/1646#issuecomment-8297651213"
+      ]
     },
     {
       "id": "discovery-current-failure-20261223",
@@ -10511,15 +10510,16 @@
       "owner": "Amar / ChatGPT provider-independent GitHub execution 20261230",
       "branch": "fix/prioritize-real-workforce-objectives-20261231",
       "scopes": [
-        "integrations/hud-cloud/business-autonomy.mjs",
-        "integrations/hud-cloud/project-actions.mjs",
-        "tests/test_project_actions.mjs"
+        "integrations/hud-cloud/project-actions.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2026-12-31T07:48:24.373Z",
+      "updated_at": "2027-01-02T03:24:54.487Z",
       "next_update": "After focused order regression and protected release readback",
-      "next_action": "Maintain explicit ready-action precedence, discovery recovery and Walter independent reviews; prioritize real canonical objective admission above unprioritized legacy followups and media recovery. Verify fallback priority order and each lane still runs once with unchanged durable admission.",
-      "acceptance": "Exact active project action order, recovery and review stay ahead of ordinary objective admission; replenishment now precedes idle legacy business producers, expensive media/template recovery, and reconciliation; fallback uses same useful order. All other stages still run and durable STOP/free/source/owner controls remain unchanged."
+      "next_action": "Maintain explicit ready-action precedence, discovery recovery and Walter independent reviews; prioritize real canonical objective admission above unprioritized legacy followups and media recovery. Verify fallback priority order and each lane still runs once with unchanged durable admission. Same-wake discovery recovery scope (business-autonomy.mjs + tests/test_project_actions.mjs) explicitly transferred to Evan Dot per TeamRovor handoff 8297738920; project-actions.mjs stays with the existing owner. Coordinate #1659 wrapper separately.",
+      "acceptance": "Exact active project action order, recovery and review stay ahead of ordinary objective admission; replenishment now precedes idle legacy business producers, expensive media/template recovery, and reconciliation; fallback uses same useful order. All other stages still run and durable STOP/free/source/owner controls remain unchanged.",
+      "links": [
+        "https://github.com/TeamRovor/rovor-video-engine/issues/1646#issuecomment-8297738920"
+      ]
     },
     {
       "id": "ask-rovor-app-preview-finish-20261231",
@@ -11062,6 +11062,51 @@
           "result": "both success; protected safety pending",
           "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/53236780315"
         }
+      ]
+    },
+    {
+      "id": "bounded-hosted-two-lane-20270102",
+      "title": "Enable a bounded, exact-reservation two-lane public-text employee pilot",
+      "priority": 1,
+      "status": "active",
+      "owner": "Evan / Dot Priority Zero server concurrency 20270102",
+      "branch": "fix/bounded-hosted-two-lane-20270102",
+      "scopes": [
+        "integrations/hud-cloud/approved-workforce.mjs",
+        "integrations/hud-cloud/hosted-workforce.mjs",
+        "tests/test_hud_hosted_workforce.mjs",
+        "tests/test_hud_cloud_workforce.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2027-01-02T03:23:41.292Z",
+      "next_update": "After canonical split integration, server-side mixed-lease tests and worker counterpart review.",
+      "next_action": "Verified single-lane gates in hostedDemand, selectPreflightJob, refillDiscovery, claimHosted and worker execution. TeamRovor explicitly transfers four server files and retains railway-worker runtime counterpart. Implement explicit negotiated employee_parallel_limit:2 and parallel_work_demand, parallel_slot secondary claim, returned job kind/slot; use actual second public-safe ordinary text only with separate provider AND connection, atomic exact reservations at claim and authorization, no active uncertain or unsafe job type. Preserve old worker serial behavior, owner foreground priority, per-provider admission/STOP/standing/budgets/reconciliation and no replay. No source edit until canonical paired split integrates.",
+      "acceptance": "Two genuinely distinct ordinary public text jobs may obtain concurrent durable exact authorized leases on independent verified free providers/accounts; second claim and authorization atomically reject same provider/connection, active uncertainty, expired/STOP/standing/budget, owner chat reservation and source writer/native tool/independent review work. Old clients and missing worker capability remain serial. Secondary work comes from existing evidence-backed queue, not invented assignments. Runtime counterpart and server tests green; demonstrate real positive free receipts and safe completion/replenishment with actual measured capacity before expanding.",
+      "links": [
+        "https://github.com/TeamRovor/rovor-video-engine/issues/1646#issuecomment-8297651213",
+        "https://github.com/TeamRovor/rovor-video-engine/issues/1486",
+        "https://github.com/TeamRovor/rovor-video-engine/issues/1653"
+      ]
+    },
+    {
+      "id": "priority-zero-same-wake-discovery-recovery-20270102",
+      "title": "Replenish distinct discovery work immediately after safe unknown-outcome reconciliation",
+      "priority": 1,
+      "status": "active",
+      "owner": "Evan / Dot Priority Zero recovery 20270102",
+      "branch": "fix/same-wake-discovery-recovery-20270102",
+      "scopes": [
+        "integrations/hud-cloud/business-autonomy.mjs",
+        "tests/test_project_actions.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2027-01-02T03:24:54.487Z",
+      "next_update": "After paired scope integration, reproduce exact same-wake promotion and submit focused source PR.",
+      "next_action": "Existing maintainBusinessLanes discovery_recovery returns true on exact bounded quarantine, but only positive afterReceipt triggers nativeAfterProjects. A successful scheduled-maintenance unknown closure can leave fresh actionable discovery until another scheduler wake. Invoke existing native fallback once after exact closure only; preserve requestBusinessWork callers' single continuation invocation, occupied-queue checks, explicit owner priority, STOP, standing, exact source, free cap and no replay. Coordinate original Evan #1659 wrapper without changing it.",
+      "acceptance": "A scheduled maintenance pass that safely closes an exact expired unknown discovery lease and leaves fresh distinct verified work can promote one eligible new assignment in the same wake; no new attempt on old job, no duplicate fallback on owner request or positive receipt, no promotion on false/failed closure or STOP/occupied/standing failure. Focused actual SQLite/native scheduler regression and protected review before release; no fabricated activity.",
+      "links": [
+        "https://github.com/TeamRovor/rovor-video-engine/issues/1646#issuecomment-8297738920",
+        "https://github.com/TeamRovor/rovor-video-engine/issues/1486"
       ]
     }
   ]
