@@ -2094,6 +2094,14 @@
         "local-exec"
       ],
       "objective": "reduce-repeat-work"
+    },
+    "rovor-compact-source-review-context-20270101": {
+      "lane": "efficiency",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci"
+      ]
     }
   }
 }

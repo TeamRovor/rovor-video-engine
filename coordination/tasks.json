@@ -10797,7 +10797,7 @@
       "id": "rovor-source-review-reject-malformed-20270101",
       "title": "Avoid spending free model allowance on malformed source-review envelopes",
       "priority": 1,
-      "status": "active",
+      "status": "done",
       "owner": "Amar / ChatGPT source coaching efficiency 20270101-2358",
       "branch": "fix/source-review-reject-malformed-20270101",
       "scopes": [
@@ -10805,9 +10805,9 @@
         "tests/test_hud_native_code_tools.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2027-01-02T00:25:04.846Z",
-      "next_update": "After automatic protected VPS release 53222568454 readback",
-      "next_action": "Merged PR #1634 (a3f19eb52f6fe0b845736d2c261545300e4cba87) after protected safety CI passed; automatic production workflow 53222568454 running. Verify exact activation or verified healthy live descendant; no paid inference. Live read showed 7 selectable providers, 20 routes, 840 verified stored free outputs, fresh worker contact, no queued/running work and 13 pending reviews; current replenishment already_attempted remains with the existing production owners.",
+      "updated_at": "2027-01-02T00:45:35.941Z",
+      "next_update": "After real source review evidence becomes available",
+      "next_action": "Protected VPS deploy job 164817704407 completed successfully; 2027-01-02T00:39:45Z readback verified healthy live descendant includes approved a3f19eb52 release. Bounded malformed review transport and deployment scope complete. No inference probe.",
       "acceptance": "A malformed canonical wr-gc-patch-src review cannot send a provider request; valid single/multi legacy and projected review prompts retain exact bytes and current route-specific budgets; unrelated drafts/reviews unchanged.",
       "evidence": [
         {
@@ -10830,8 +10830,34 @@
           "check": "PR #1634 protected safety-tests",
           "result": "Passed and merged; automatic main release pending",
           "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/53222195570"
+        },
+        {
+          "commit": "a3f19eb52f6fe0b845736d2c261545300e4cba87",
+          "platform": "Protected VPS live production",
+          "check": "deploy-vps readback 164817704407",
+          "result": "Success; verified healthy descendant includes approved release",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/53222568454/job/164817704407"
         }
       ]
+    },
+    {
+      "id": "rovor-compact-source-review-context-20270101",
+      "title": "Reduce independent source-review prompt overhead under existing free Orca transport cap",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / ChatGPT source coaching efficiency 20270101-2358",
+      "branch": "fix/compact-source-review-context-20270101",
+      "scopes": [
+        "integrations/hud-cloud/native-code-tools.mjs",
+        "tests/test_hud_native_code_tools.mjs"
+      ],
+      "depends_on": [
+        "rovor-source-review-reject-malformed-20270101"
+      ],
+      "updated_at": "2027-01-02T00:45:35.942Z",
+      "next_update": "After local real transport tests and protected CI",
+      "next_action": "Condense the fixed source reviewer conditioning across existing admitted text routes. Preserve all exact user packet bytes, acceptance, independence, safety and budget rules; prove a valid projected source review can fit within the existing 6000-byte Orca bound.",
+      "acceptance": "New fixed reviewer system is about 20% shorter without losing explicit verdict, source scope, exact examples, conditional guards, read-only bindings or safety instructions. Existing native worker suite and bounded large-packet regression pass. No change to price proofs, request cap, token output budgets, STOP, dispatch or admission."
     }
   ]
 }
