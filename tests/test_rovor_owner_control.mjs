@@ -1,3 +1,4 @@
+import './test_hud_google_business_access.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
@@ -225,4 +226,23 @@ test('continuous owner grant requires an explicit recognized confirmation and ex
  assert.equal((await act(ongoing)).status,409);
  passed(s);
  const r=await act(ongoing);assert.equal(r.status,200);assert.equal((await r.json()).continuous_until_stop,true);
+});
+
+test('Google Workspace business status is owner-browser-only, read-only and fails closed without credentials',async()=>{
+ const s=setup(),owner=await login(s),viewer=await login(s,R);
+ const path='/api/hud/owner/google-business/status';
+ let calls=0;const fetcher=async()=>{calls++;throw Error('unexpected upstream request');};
+ const get=(options={},target=path)=>handle(s.req(target,options),s.env,now,fetcher);
+ assert.equal((await get({cookie:viewer.cookie})).status,403);
+ assert.equal((await get({token:R})).status,403);
+ assert.equal((await get({token:W})).status,401);
+ assert.equal((await get()).status,401);
+ const cross=s.req(path,{cookie:owner.cookie});cross.headers.set('Sec-Fetch-Site','cross-site');
+ assert.equal((await handle(cross,s.env,now,fetcher)).status,403);
+ const result=await get({cookie:owner.cookie});
+ assert.equal(result.status,200);assert.equal(result.headers.get('Cache-Control'),'no-store');
+ const body=await result.json();assert.equal(body.state,'authorization_required');assert.equal(body.account_verified,false);
+ assert.equal(body.services.length,8);assert(body.services.every(x=>x.state==='authorization_required'));
+ assert.equal((await get({cookie:owner.cookie},path+'?scope=full')).status,400);
+ assert.equal(calls,0);
 });

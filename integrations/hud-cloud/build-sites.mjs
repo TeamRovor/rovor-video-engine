@@ -29,6 +29,10 @@ export function bundleSitesWorker(core, adapter, html, quotaJS = '') {
   const consoleImport="import {usageScreen,hostedUsageSnapshot,requestCounts,scheduledHostedUsage,launch as launchConsole,channel as consoleChannel,authenticateConsoleWorker} from './omniroute-access.mjs';";
   if(core.split(consoleImport).length!==2)throw Error('Unexpected private console import');
   const noConsole="const usageScreen=()=>new Response(null,{status:404}),hostedUsageSnapshot=()=>null,requestCounts=usageScreen,scheduledHostedUsage=()=>null,launchConsole=usageScreen,consoleChannel=usageScreen,authenticateConsoleWorker=()=>false;\n";
+  const businessImport="import {googleBusinessStatus} from './google-business-access.mjs';";
+  if(core.split(businessImport).length!==2)throw Error('Unexpected Google business import');
+  // The legacy Site has no authority to read ROVOR's private business data.
+  core=core.replace(businessImport,"const googleBusinessStatus=async()=>({source:'rovor_google_business_readonly',state:'authorization_required',account_verified:false,services:[]});");
   const monitorImport = "import {readGoogleGeminiQuota} from './gemini-cloud-monitoring.mjs';";
   const catalogBridgeImport = "import {catalogBridgeStatus,refreshCatalogBridge,refreshOpenRouterAccountQuota} from './cloud-provider-catalog-bridge.mjs';";
   if(core.split(catalogBridgeImport).length!==2)throw Error('Unexpected cloud catalog bridge import');
