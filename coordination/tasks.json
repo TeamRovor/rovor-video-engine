@@ -10931,12 +10931,31 @@
         "tests/test_rovor_private_live_readback.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2027-01-02T02:16:13.915Z",
-      "next_update": "Focused fixture regression and isolated review PR with exact CI evidence.",
-      "next_action": "Repeated Hank observe failure at runs 53232268220 and earlier; audit passes but CLI logs only private_live_readback_failed, leaving the failing observation unidentifiable. Preserve error privacy and fail-closed gates while adding fixed stage/code for uncaught transport/validation errors; verify through mocked observer.",
+      "updated_at": "2027-01-02T02:19:10.778Z",
+      "next_update": "After exact protected PR checks and review; TeamRovor owns any production observer rollout/readback.",
+      "next_action": "PR #1648 opened; focused local observer regression and Hank watchdog pass, hosted Hank QA and HUD telemetry green. Protected HUD safety CI pending. Request independent review, then TeamRovor verifies protected authenticated readback after approved merge; no assertion of underlying production repair. Evan Dot now focuses separate Ask ROVOR track.",
       "acceptance": "Every unexpected failed private readback emits one fixed stage and bounded error category without raw URLs, identifiers, response body, message, stack, token, or credential; expected errors retain existing codes and fail; no added requests, no inference, no production writes. Focused existing observer regression passes.",
       "links": [
-        "https://github.com/TeamRovor/rovor-video-engine/actions/runs/53232268220"
+        "https://github.com/TeamRovor/rovor-video-engine/actions/runs/53232268220",
+        "https://github.com/TeamRovor/rovor-video-engine/pull/1648",
+        "https://github.com/TeamRovor/rovor-video-engine/actions/runs/53234810899",
+        "https://github.com/TeamRovor/rovor-video-engine/actions/runs/53234810953"
+      ],
+      "evidence": [
+        {
+          "commit": "b9d1c0456c03e02ebe7619fd781b833b5ff5c721",
+          "platform": "Linux Node 24.24.0 / Python 3.12.16",
+          "check": "node --test tests/test_rovor_private_live_readback.mjs; python -m unittest discover -s tests -p test_hank_cloud_watchdog.py -q; git diff --check",
+          "result": "23/23 observer and 18/18 watchdog pass; missing reader CLI exits 1 with fixed code; no live private readback",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1648"
+        },
+        {
+          "commit": "b9d1c0456c03e02ebe7619fd781b833b5ff5c721",
+          "platform": "GitHub Actions",
+          "check": "Hank unattended QA and HUD persistent telemetry PR workflows",
+          "result": "success; protected HUD safety pending",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/53234810899"
+        }
       ]
     },
     {
@@ -10951,7 +10970,7 @@
         "tests/test_ask_web_evidence_failure.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2027-01-02T02:18:06.725134+00:00",
+      "updated_at": "2027-01-02T02:24:55.212749+00:00",
       "next_update": "After focused Node 24 regression and exact protected PR checks",
       "next_action": "Fix source-reproduced Ask ROVOR STOP/unreachable web receipt false completion; suppress staging discovery prompts with no HTTP observation. Preserve partial and real HTTP evidence, receipt identity, privacy and existing no-retry execution. No model or production requests.",
       "acceptance": "Exact actual publicWebToolSummary marks stopped/unreachable no-response home and two unavailable discovery files as unavailable while showing receipt facts. publicWebsitePrompt returns null with zero discovery HTTP evidence; partial real HTTP observations and valid success remain available. Focused offline Node 24 checks; protected PR review before deployment."
