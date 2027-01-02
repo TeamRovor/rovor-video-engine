@@ -2,6 +2,25 @@
   "version": 1,
   "tasks": [
     {
+      "id": "lipsync-input-receipt-integrity-20270102",
+      "title": "Bind offline lip-sync receipt and editable Scout inputs to verified bytes",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Dot direct engineering 20270102",
+      "branch": "fix/lipsync-input-receipt-integrity-20270102",
+      "scopes": [
+        "tools/rovor_lipsync.py",
+        "tools/build_rovor_scout_lipsync.py",
+        "tools/rovor_lipsync_integrity.py",
+        "tests/test_rovor_lipsync_integrity.py"
+      ],
+      "depends_on": [],
+      "updated_at": "2027-01-02T12:24:09Z",
+      "next_update": "Independent source review and exact no-media regression before protected release.",
+      "next_action": "Current source blobs independently reproduced speech digest drift after decode and tampered Moho DAT accepted after initial scene mutation. Implement bounded private regular-file snapshots, original-versus-decoded byte binding, and receipt-file/timing validation before Blender mutation; reject dangling output links. Existing timing fixture path remains separately owned by direct-media-output-safety-20270102. No runtime provider or inference changes, no new external access.",
+      "acceptance": "With fake decode/cue and scene adapters, original or dialogue mutation aborts publish; symlink, oversized or changed source and dangling output fail closed; receipt hashes bind private exact source/artifacts; all three verified builder inputs and timing pass before any scene mutation, and copied bytes remain unchanged by original path replacement. Temporary snapshots clean up. Existing timing tests preserve valid and invalid cases. No real media synthesis, render or paid inference in protected acceptance."
+    },
+    {
       "id": "marketing-audio-root-directory-link-20270102",
       "title": "Reject supplied marketing audio directory symlink before mkdir",
       "priority": 1,
