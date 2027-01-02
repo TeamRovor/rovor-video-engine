@@ -1304,6 +1304,58 @@ async function processWebsiteSourceRequest(env,row,series,now,send){
   return reply;
  }catch(e){return result(409,{error:['patch_source_scope_invalid','patch_source_not_public_safe','hud_repair_target_unclear'].includes(e?.message)?e.message:'patch_source_unavailable'});}
 }
+// Registered standing requests occupy one capacity slot until the existing
+// publishing path proves the exact output deployed, or bounded recovery
+// explicitly stops the request. A review/model receipt alone never clears it.
+// JSON membership keeps the fixed registry independent of D1's bind ceiling.
+const standingSourceExactDeploymentSql=()=>`r.state='merged' AND r.finished_at IS NOT NULL
+ AND r.head_sha=p.commit_sha AND r.pr_number=p.pr_number
+ AND r.deployed_at BETWEEN r.finished_at AND ? AND r.deployment_run_id>0
+ AND (EXISTS(SELECT 1 FROM hud_github_patch_applied_sources x
+   WHERE x.job_id=j.id AND x.output_sha256=j.output_sha256 AND x.commit_sha=r.merge_sha
+   AND x.observed_at<=r.deployed_at)
+  OR EXISTS(SELECT 1 FROM hud_github_direct_release_observations x
+   WHERE x.job_id=r.job_id AND x.head_sha=r.head_sha AND x.pr_number=r.pr_number
+   AND x.merge_sha=r.merge_sha AND x.deployed_at BETWEEN x.observed_at AND ?
+   AND x.deployment_run_id=r.deployment_run_id))`;
+export const standingSourceCapacitySql=()=>`(SELECT COUNT(DISTINCT a.session_sha256)
+ FROM hud_direct_source_requests a LEFT JOIN hud_cloud_workforce_jobs j ON j.id=a.job_id
+ WHERE a.series_approved_at=? AND a.expires_at>? AND a.target='repository_source_v1'
+ AND a.session_sha256 IN (SELECT value FROM json_each(?))
+ AND a.state IN ('waiting','queued')
+ AND NOT EXISTS(SELECT 1 FROM hud_github_native_releases r
+  JOIN hud_github_patch_jobs p ON p.job_id=r.job_id AND p.output_sha256=j.output_sha256
+  WHERE r.job_id=j.id AND ${standingSourceExactDeploymentSql()})
+ AND NOT EXISTS(SELECT 1 FROM hud_github_native_releases r WHERE r.job_id=j.id
+  AND r.state='failed' AND r.finished_at IS NOT NULL AND r.merge_sha IS NULL)
+ )<2`;
+// Derive a durable but bounded admission delay from actual terminal source
+// implementation failures. Provider errors, unavailable routes, review
+// transport failures, raw receipts and unresolved attempts do not enter it.
+// An exact verified deployed improvement resets the sequence.
+const standingSourceBackoffSql=()=>`(WITH registered AS (
+ SELECT a.id,a.job_id,a.state FROM hud_direct_source_requests a
+ WHERE a.series_approved_at=? AND a.expires_at>? AND a.target='repository_source_v1'
+ AND a.session_sha256 IN (SELECT value FROM json_each(?))),
+ last_success AS (
+ SELECT COALESCE(MAX(r.deployed_at),0) at FROM registered a
+ JOIN hud_cloud_workforce_jobs j ON j.id=a.job_id
+ JOIN hud_github_patch_jobs p ON p.job_id=j.id AND p.output_sha256=j.output_sha256
+ JOIN hud_github_native_releases r ON r.job_id=j.id
+ WHERE ${standingSourceExactDeploymentSql()}),
+ failures AS (
+ SELECT a.id,o.observed_at at FROM registered a JOIN hud_direct_source_attempt_outcomes o ON o.request_id=a.id
+ WHERE a.state='blocked' AND o.reason IN ('source_proposal_invalid','independent_review_escalated')
+ UNION ALL
+ SELECT a.id,c.observed_at at FROM registered a JOIN hud_github_native_ci_failures c ON c.job_id=a.job_id
+ WHERE a.state='blocked'),
+ terminal AS (SELECT id,MAX(at) at FROM failures GROUP BY id)
+ SELECT CASE WHEN COUNT(*)=0 THEN 1 ELSE
+  MAX(at)+CASE COUNT(*) WHEN 1 THEN 900000 WHEN 2 THEN 1800000 ELSE 3600000 END<=? END
+ FROM terminal WHERE at>(SELECT at FROM last_success) AND at<=?)=1`;
+async function standingSourceSessionHashes(){
+ return Promise.all(STANDING_PRODUCT_RULES.map(rule=>digest(rule.id)));
+}
 export async function queueDirectHudRepair(env,body,session,now=Date.now(),send=fetch,standingSnapshot=null,queueOnly=false){
  const website=websiteRepairTarget(body?.text);
  if(website===false)return result(409,{error:'hud_repair_target_unclear'});
@@ -1325,11 +1377,18 @@ export async function queueDirectHudRepair(env,body,session,now=Date.now(),send=
   const existing=await directSourceRequest(db,id,session);
   if(existing)return result(200,directRequestReceipt(existing));
   const row={id,request_text,target:target.id,session_sha256:session};
+  const standing=!!standingSnapshot;
+  if(standing&&!await exactAutomaticStandingRule(row,target))return result(409,{error:'patch_source_scope_invalid'});
+  // The existing internal standing scanner is the only caller with an
+  // immutable standing snapshot. Keep ordinary owner requests unaffected.
+  const scopeArgs=standing?[series.approved_at,now,JSON.stringify(await standingSourceSessionHashes()),now,now]:[];
+  const capArgs=standing?[...scopeArgs,...scopeArgs,now,now]:[];
   const inserted=await db.prepare(`INSERT OR IGNORE INTO hud_direct_source_requests(id,session_sha256,request_text,target,series_approved_at,created_at,expires_at,state)
    SELECT ?,?,?,?,?,?,?,'waiting' WHERE (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
    AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND approved_at=? AND expires_at>?)
-   AND (SELECT COUNT(*) FROM hud_direct_source_requests WHERE state='waiting' AND series_approved_at=? AND expires_at>?)<12`)
-   .bind(id,session,request_text,target.id,series.approved_at,now,series.expires_at,series.approved_at,now,series.approved_at,now).run();
+   AND (SELECT COUNT(*) FROM hud_direct_source_requests WHERE state='waiting' AND series_approved_at=? AND expires_at>?)<12
+   ${standing?'AND '+standingSourceCapacitySql()+' AND '+standingSourceBackoffSql():''}`)
+   .bind(id,session,request_text,target.id,series.approved_at,now,series.expires_at,series.approved_at,now,series.approved_at,now,...capArgs).run();
   if(inserted.meta?.changes!==1){
    const prior=await directSourceRequest(db,id,session);return prior?result(200,directRequestReceipt(prior)):result(409,{error:'source_request_capacity_unavailable'});
   }
@@ -1988,6 +2047,11 @@ export function reviewedProductRules(findings){
  return rules;
 }
 const STANDING_PRODUCT_RULES=Object.freeze([
+ // Reproduced dangling output link: Path.exists() is false when its target
+ // is missing, so the current guard can write outside the requested folder.
+ {id:'standing-product-marketing-audio-output-link-v1',path:'tools/rovor_marketing_audio.py',
+  find:' if any((out/n).exists() for n in names):raise SystemExit("Refusing to overwrite existing audio output")',
+  objective:'Reject every preexisting or dangling-symlink audio output before generation. Add (out/n).is_symlink() to the existing any(...) guard for all names. Preserve the refusal message and all ordinary empty-directory behavior; no new imports.'},
  // Reproduced with current decoder metadata: stream duration is valid,
  // container duration missing, but Python eagerly evaluates dict.get default.
  {id:'standing-product-video-stream-duration-v1',path:'tools/video_version_delta_qa.py',

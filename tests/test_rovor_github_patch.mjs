@@ -5158,3 +5158,63 @@ test('workforce admission counts exact pending publications, not historical or f
  assert.equal(await pendingSourcePublications(s.env.DB,approved,NOW),0);
  assert.equal(await pendingSourcePublications(s.env.DB,approved-1,NOW),0);
 });
+
+
+test('registered standing admission atomically caps two unresolved requests until exact deployed artifact or terminal settlement',async()=>{
+ const {queueDirectHudRepair,reviewedProductRules}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const s=setup(),db=s.sqlite;enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
+ const {VERIFIED_SOURCE_FINDINGS}=await import('../integrations/hud-cloud/verified-source-findings.mjs');
+ const unique=new Map();for(const r of reviewedProductRules(VERIFIED_SOURCE_FINDINGS))if(!unique.has(r.path))unique.set(r.path,r);
+ const rules=[...unique.values()].slice(0,5);assert.equal(rules.length,5);
+ const enqueue=(r,at=NOW,snapshot={},session=digest(r.id))=>queueDirectHudRepair(s.env,{confirm:'assign_public_hud_source_v1',text:'Fix repository file '+r.path+':1: '+r.objective},session,at,()=>{throw Error('unexpected network');},snapshot,true);
+ assert.equal((await enqueue(rules[0],NOW,{},digest('unregistered snapshot'))).status,409,'internal snapshot fails closed');
+ assert.equal((await enqueue(rules[0])).status,202);
+ assert.equal((await enqueue(rules[1],NOW+1)).status,202);
+ assert.equal((await enqueue(rules[2],NOW+2)).status,409);
+ // Ordinary requests remain outside this internal automation capacity.
+ assert.equal((await enqueue(rules[4],NOW+3,null,digest('owner fixture'))).status,202);
+ const existing=s.body.job_id,hash=s.body.output_sha256;
+ db.prepare("UPDATE hud_direct_source_requests SET state='queued',job_id=? WHERE session_sha256=?").run(existing,digest(rules[0].id));
+ db.prepare("INSERT INTO hud_github_patch_jobs(job_id,output_sha256,base_commit,path,branch,authorized_at,expires_at,state,commit_sha,pr_number) VALUES(?,?,?,?,?,?,?,'opened',?,99)").run(existing,hash,base,path,'fixture',NOW,NOW+60000,commit);
+ db.prepare("INSERT INTO hud_github_native_releases(job_id,head_sha,pr_number,started_at,state,finished_at,merge_sha) VALUES(?,?,99,?,'merged',?,?)").run(existing,commit,NOW,NOW+4,ahead);
+ assert.equal((await enqueue(rules[2],NOW+5)).status,409,'merge is not deployment');
+ db.prepare("UPDATE hud_github_native_releases SET deployed_at=?,deployment_run_id=10 WHERE job_id=?").run(NOW+6,existing);
+ assert.equal((await enqueue(rules[2],NOW+7)).status,409,'deployment alone does not prove exact output');
+ db.prepare('INSERT INTO hud_github_patch_applied_sources VALUES(?,?,?,?,?)').run(existing,hash,ahead,blob,NOW+5);
+ assert.equal((await enqueue(rules[2],NOW+8)).status,202,'exact matched deployment opens one slot');
+ assert.equal((await enqueue(rules[3],NOW+9)).status,409);
+ db.prepare("UPDATE hud_direct_source_requests SET state='blocked',error_code='source_retry_budget_exhausted' WHERE session_sha256=?").run(digest(rules[1].id));
+ assert.equal((await enqueue(rules[3],NOW+10)).status,202,'bounded terminal failure releases the slot');
+ db.close();
+});
+
+
+test('standing source terminal implementation cooldown persists at 15 30 and 60 minutes without throttling provider failure',async()=>{
+ const {queueDirectHudRepair,reviewedProductRules}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const {VERIFIED_SOURCE_FINDINGS}=await import('../integrations/hud-cloud/verified-source-findings.mjs');
+ const s=setup(),db=s.sqlite;enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
+ const unique=new Map();for(const r of reviewedProductRules(VERIFIED_SOURCE_FINDINGS))if(!unique.has(r.path))unique.set(r.path,r);
+ const rules=[...unique.values()].slice(0,5);
+ const enqueue=(r,at)=>queueDirectHudRepair(s.env,{confirm:'assign_public_hud_source_v1',text:'Fix repository file '+r.path+':1: '+r.objective},digest(r.id),at,()=>{throw Error('unexpected network');},{},true);
+ const terminal=(r,at,reason,index)=>{
+  const id='fixture-attempt-'+index,request=db.prepare('SELECT id FROM hud_direct_source_requests WHERE session_sha256=?').get(digest(r.id)).id;
+  db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,finished_at) VALUES(?,?,'Mike','code_review','Fixture','Fixture',?,? ,?,'failed',?)").run(id,id,base,'fixture',at,at);
+  db.prepare('INSERT INTO hud_direct_source_attempt_outcomes VALUES(?,?,NULL,?,?)').run(id,request,at,reason);
+  db.prepare("UPDATE hud_direct_source_requests SET state='blocked',error_code=? WHERE id=?").run(reason,request);
+ };
+ let at=NOW;
+ assert.equal((await enqueue(rules[0],at)).status,202);
+ terminal(rules[0],++at,'worker_attempt_failed',0);
+ assert.equal((await enqueue(rules[1],++at)).status,202,'provider failure is not implementation backoff');
+ for(const [i,minutes] of [[1,15],[2,30],[3,60]]){
+  terminal(rules[i],++at,i===3?'independent_review_escalated':'source_proposal_invalid',i);
+  assert.equal((await enqueue(rules[i+1],at+minutes*60000-1)).status,409);
+  at+=minutes*60000;
+  assert.equal((await enqueue(rules[i+1],at)).status,202);
+ }
+ db.close();
+});
