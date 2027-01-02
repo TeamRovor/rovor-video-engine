@@ -58,6 +58,29 @@ function fakeFetch(db,requests=[],drop=false){
   return m&&await nativeAppDescriptorFile(db,m[1],m[2])||new Response('missing',{status:404});
  };
 }
+test('bare lead tracker aliases resolve only to the fixed private lead descriptor',async()=>{
+ for(const text of ['Build a lead tracker','Create a sales lead tracker','Make a prospect tracker','Build a sales pipeline tracker','Design a leads tracker','Develop a prospects tracker','Please create a lead tracker app'])
+  assert.deepEqual(nativeAppIntent(text),{kind:'leads'},text);
+ for(const text of ['Build a lead tracker that connects to CRM','Build a prospect tracker with login','Build a sales pipeline tracker for customer data','Do not build a lead tracker','How to build a prospect tracker'])
+  assert.equal(nativeAppIntent(text),null,text);
+ assert.deepEqual(nativeAppIntent('Build a lead tracker app with API integration'),{kind:'unsupported'});
+ assert.deepEqual(nativeAppIntent('Build a project tracker'),{kind:'tasks'});
+ assert.deepEqual(nativeAppIntent('Build an inventory tracker'),{kind:'inventory'});
+ assert.deepEqual(nativeAppIntent('Make a quote calculator'),{kind:'quote'});
+ const {sql,db}=appDatabase(),requests=[];
+ try{
+  const result=await createNativeAppPreview(nativeAppIntent('Build a lead tracker'),id,fakeFetch(db,requests));
+  assert.equal(requests.length,1);assert.equal(requests[0][0],'/api/hud/tools/app-preview');
+  assert.equal(requests[0][1].credentials,'same-origin');assert.equal(requests[0][1].method,'POST');
+  assert.deepEqual(JSON.parse(requests[0][1].body),{id,kind:'leads'});
+  assert.equal(result.receipt.saved,true);assert.equal(result.receipt.kind,'leads');
+  const file=await nativeAppDescriptorFile(db,id,result.receipt.sha256);
+  assert.equal(file.status,200);
+  assert.deepEqual(JSON.parse(await file.text()),{format:'rovor.app.preview.v1',kind:'leads',title:'ROVOR Lead Tracker'});
+  assert.equal(sql.prepare('SELECT count(*) AS n FROM hud_native_app_previews').get().n,1);
+  assert.equal(sql.prepare('SELECT count(*) AS n FROM hud_owner_documents').get().n,0);
+ }finally{sql.close();}
+});
 test('private cloud app save routes only id and enum to dedicated ledger; receipt reopens exact descriptor',async()=>{
  const {sql,db}=appDatabase(),requests=[],result=await createNativeAppPreview({kind:'tasks'},id,fakeFetch(db,requests));
  assert.equal(requests.length,1);assert.equal(requests[0][0],'/api/hud/tools/app-preview');
