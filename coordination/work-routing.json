@@ -2208,6 +2208,15 @@
         "hosted-ci",
         "local-exec"
       ]
+    },
+    "real-multifile-worktree-capacity-20270102": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci",
+        "local-exec"
+      ]
     }
   }
 }

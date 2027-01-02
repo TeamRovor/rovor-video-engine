@@ -11202,6 +11202,29 @@
       "next_update": "After exact focused Node 24 regression and protected review; verify normal protected release",
       "next_action": "Exact current source 9a6e1128ac1bd9dad014329c6b0f319a631e4a1d classifies ESCALATE followed by redo, ACCEPT the deliverable, or 801 characters as explicit escalation, unlike identical single-line forms. supervisor.mjs uses this classifier to authorize correction staging. Share one bounded reason validation across both transport forms; preserve valid verdicts, immutable hashes, STOP, correct dependency and $0 admission. No changes to Dot or Evan discovery, scheduler, review gateway or runtime claims.",
       "acceptance": "Node 24 exact source regression demonstrates malformed two-line and single-line feedback both remain escalated but cannot authorize explicit correction staging; valid concrete feedback including CRLF and whitespace remains normalized; acceptance semantics remain unchanged. Focused existing tests and protected CI, then release readback."
+    },
+    {
+      "id": "real-multifile-worktree-capacity-20270102",
+      "title": "Restore real two-file code upgrades for the grown Ask ROVOR application",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / ChatGPT real engineering upgrades 20270102",
+      "branch": "fix/real-multifile-worktree-capacity-20270102",
+      "scopes": [
+        "integrations/hud-cloud/repo-worktree.mjs",
+        "integrations/hud-cloud/vps-sandbox/repo-worktree.py",
+        "integrations/hud-cloud/vps-sandbox/runner.py",
+        "tests/test_vps_python_sandbox.py",
+        "tests/test_rovor_repo_worktree_capacity.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2027-01-02T05:25:35.366Z",
+      "next_update": "After baseline reproduction and exact cross-runtime byte/hash parity tests; then protected CI and existing VPS sandbox release.",
+      "next_action": "Current authenticated GitHub main tree shows hud-chat.js 301203 bytes above independent 300000 worktree verifier ceilings. Align only the already-authorized chat path to the gateway's established 400000 maximum in JavaScript, isolated Python, and fixed repo-specific file size ulimit; preserve two-file exact hash/anchor validation, 900000 wire ceiling, sandbox isolation and all other file/permission limits. Regression uses actual current chat and workspace source; exercise cap/oversize cases in both runtimes. Coordinate with gateway owner, do not edit claimed admission/merge paths.",
+      "acceptance": "Current actual chat and workspace files pass two-file worktree validation end-to-end with identical Git blob/SHA256 receipts in JS/Python. Reject mismatched source, non-chat oversize and chat >400000 bytes, unchanged request/patch/path limits; sandbox launch has matching bounded 400000-byte fsize only for trusted worktree. Focused tests, protected CI, existing rollout; no paid inference or new scheduler.",
+      "links": [
+        "https://github.com/TeamRovor/rovor-video-engine/issues/1646#issuecomment-8299741589"
+      ]
     }
   ]
 }
