@@ -10970,13 +10970,23 @@
         "tests/test_ask_rovor_viewport_stability.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2027-01-02T02:25:05.664Z",
-      "next_update": "After deterministic embedded rotation regression and protected PR checks.",
-      "next_action": "Source inspection: orientation resets parentKeyboard=null after a verified parent keyboard message, making the embedded child use its own already-shrunk VisualViewport until a fresh parent reply; reproduce and preserve trusted parent geometry through the asynchronous handshake.",
+      "updated_at": "2027-01-02T02:26:26.697Z",
+      "next_update": "Exact protected PR CI, independent review and real embedded iPhone/Safari rotation verification after approved release.",
+      "next_action": "PR #1649 fixes source-reproduced rotation double shrink (240px vs allocated 520px); 217 local focused tests pass. Wait for protected CI and independent review. Do not claim live or real iPhone validation yet.",
       "acceptance": "After trusted parent signal, rotating an embedded chat uses physically allocated iframe height before the next parent reply, retains correct scroll behavior, requests fresh keyboard state and still rejects spoofed/untrusted parent messages. Standalone visual viewport and zoom behavior remain intact. No added provider calls, network requests or infrastructure.",
       "links": [
         "https://github.com/TeamRovor/rovor-video-engine/issues/309",
-        "https://github.com/TeamRovor/rovor-video-engine/issues/1646"
+        "https://github.com/TeamRovor/rovor-video-engine/issues/1646",
+        "https://github.com/TeamRovor/rovor-video-engine/pull/1649"
+      ],
+      "evidence": [
+        {
+          "commit": "d754a9389b85ffd8c5edb847f69ac261b53fb22a",
+          "platform": "Linux Node 24",
+          "check": "new embedded orientation fixture before and after; node --test tests/test_ask_rovor_viewport_stability.mjs tests/test_chat_continuity.mjs tests/test_hud_chat_mobile.mjs; git diff --check",
+          "result": "baseline new fixture failed 240 vs 520 px; fixed 217/217 pass; no real phone or deployment verified",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1649"
+        }
       ]
     }
   ]
