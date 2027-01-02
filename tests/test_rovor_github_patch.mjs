@@ -3961,7 +3961,10 @@ test('accepted same-file source draft fences new authoring until merge while dis
  const distinct=await maintainRepositoryStandingProduct(s.env,NOW+2,response(video.before,video.path));assert.equal(distinct?.status,202,JSON.stringify(distinct?.body));assert.equal(distinct.body.employee,'Jane');
  db.prepare("INSERT INTO hud_github_patch_jobs(job_id,output_sha256,base_commit,path,branch,authorized_at,expires_at,state,commit_sha,pr_number) VALUES(?,?,?,?,?,?,?,'opened',?,99)").run(job,hash,base,path,'fixture-draft',NOW,NOW+60000,commit);
  db.prepare("INSERT INTO hud_github_native_releases(job_id,head_sha,pr_number,started_at,state,finished_at,merge_sha) VALUES(?,?,99,?,'merged',?,?)").run(job,commit,NOW,NOW+3,commit);
- const later=await maintainRepositoryStandingProduct(s.env,NOW+4,response('const alreadyApplied=true;\n'+second,path));assert.equal(later?.status,202,JSON.stringify(later?.body));assert.equal(later.body.employee,'Gus');
+ const pending=await maintainRepositoryStandingProduct(s.env,NOW+4,response('const alreadyApplied=true;\n'+second,path));assert.equal(pending?.status,409,'bare merge does not free outstanding standing capacity');
+ db.prepare('INSERT INTO hud_github_patch_applied_sources VALUES(?,?,?,?,?)').run(job,hash,commit,blob,NOW+4);
+ db.prepare('UPDATE hud_github_native_releases SET deployed_at=?,deployment_run_id=10 WHERE job_id=?').run(NOW+5,job);
+ const later=await maintainRepositoryStandingProduct(s.env,NOW+6,response('const alreadyApplied=true;\n'+second,path));assert.equal(later?.status,202,JSON.stringify(later?.body));assert.equal(later.body.employee,'Gus');
  assert.equal(db.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE state='queued'").get().n,2);
  assert(!calls.some(x=>x.method==='POST'&&!x.url.endsWith('/access_tokens')));db.close();
 });
@@ -4385,7 +4388,8 @@ test('accepted repository source refused by deterministic writer preflight does 
  assert.equal(db.prepare('SELECT output FROM hud_cloud_workforce_jobs WHERE id=?').get(id).output,output);
  assert.equal(db.prepare('SELECT output FROM hud_cloud_workforce_jobs WHERE id=?').get('wr-'+id).output,verdict);
  assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_github_patch_jobs WHERE job_id=?').get(id).n,0);
- const next=await maintainRepositoryStandingProduct(s.env,NOW+3,response(first+'\n'+second));assert.equal(next?.status,202);assert.notEqual(next.body.job_id,id);
+ const cooldown=await maintainRepositoryStandingProduct(s.env,NOW+3,response(first+'\n'+second));assert.equal(cooldown?.status,409,'actual invalid source failure backs off before another admission');
+ const next=await maintainRepositoryStandingProduct(s.env,NOW+2+900000,response(first+'\n'+second));assert.equal(next?.status,202);assert.notEqual(next.body.job_id,id);
  assert(!calls.some(x=>x.method==='POST'&&!x.url.endsWith('/access_tokens')));db.close();
 });
 
