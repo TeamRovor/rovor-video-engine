@@ -119,3 +119,21 @@ test('protected registry anchor uses exactly the gateway ledger identity (fixtur
  f.source.path=rule.path;f.standing.path=rule.path;replaceSource(f,entry.before+'\n');
  const out=await candidate(f);assert.equal(out.session_sha256,session(rule));assert.equal(out.path,entry.path);
 });
+test('actual authorized HUD chat source uses existing path-specific byte cap; other paths do not',async()=>{
+ const {readFileSync}=await import('node:fs');
+ const path='dashboard/command-center/native-v8-9/hud-chat.js';
+ const actual=readFileSync(new URL('../'+path,import.meta.url),'utf8');
+ // Fixture-only registration of an exact unique current source line; no claim
+ // that this line is defective or a real workflow supports this mapping.
+ const before=actual.split('\n').find(line=>/^\s*(?:import|const) /.test(line)&&line.length>15&&line.length<1000&&actual.split(line).length===2);
+ assert(before,'exact single-line source fixture');
+ const rule={...buildRule(before),id:'reviewed-product-finding-v1:'+JSON.stringify([path,before]),path};
+ const f=fixture();f.rules=[rule];f.registrations[0].rule_session_sha256=session(rule);
+ f.attempts.queried_session_sha256=session(rule);f.source.path=path;f.standing.path=path;replaceSource(f,actual);
+ assert.equal((await candidate(f))?.blob_sha,blob(actual),'actual authorized source is not excluded by generic cap');
+ const bytes=Buffer.byteLength(actual);assert(bytes<=400000);
+ const atCap=actual+' '.repeat(400000-bytes);replaceSource(f,atCap);assert.equal((await candidate(f))?.blob_sha,blob(atCap));
+ replaceSource(f,atCap+' ');assert.equal(await candidate(f),null,'400001 bytes rejected for chat');
+ const other=fixture(),nonChat=other.source.content+' '.repeat(300001-Buffer.byteLength(other.source.content));
+ replaceSource(other,nonChat);assert.equal(await candidate(other),null,'generic 300001 byte source remains rejected');
+});
