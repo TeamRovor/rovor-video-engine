@@ -296,7 +296,9 @@ CREATE TABLE IF NOT EXISTS hud_native_discovery_clock (
  started_at INTEGER NOT NULL,
  finished_at INTEGER,
  result_state TEXT NOT NULL,
- discovery_key TEXT
+ discovery_key TEXT,
+ last_stale_page INTEGER CHECK(last_stale_page IS NULL OR (typeof(last_stale_page)='integer' AND last_stale_page BETWEEN 1 AND 125)),
+ stale_page_count INTEGER CHECK(stale_page_count IS NULL OR (typeof(stale_page_count)='integer' AND stale_page_count BETWEEN 1 AND 125))
 );
 
 -- Separate owner-authorized tool attempts. One immutable model output may

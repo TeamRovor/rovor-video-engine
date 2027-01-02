@@ -2,7 +2,12 @@ import test from 'node:test';
 import {privateSecretFailureField,buildHudSecretPayload} from '../integrations/hud-cloud/private-worker-secret-payload.mjs';
 import {directCatalogSetupBlocker,directProviderCatalog} from '../integrations/hud-cloud/direct-provider-catalog.mjs';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {readFileSync,mkdtempSync,writeFileSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {spawnSync} from 'node:child_process';
+import {DatabaseSync} from 'node:sqlite';
 import {
   validateDeploymentSecrets, prepareConfig, assertGithubReleaseContext
 } from '../integrations/hud-cloud/prepare-github-deploy.mjs';
@@ -599,4 +604,57 @@ test('private chat release waits for exact current bytes but never tolerates exp
  let denied=0;
  await assert.rejects(()=>verifyPrivateChatAsset(async(_,authorized)=>authorized?new Response('old authenticated version'):new Response(null,{status:++denied===1?401:200}),expected,{attempts:2,pause:async()=>{}}),/anonymous_chat_asset_was_not_denied/);
  assert.equal(denied,2);
+});
+
+
+test('protected D1 discovery clock migration is idempotent, supports a partial migration, and rejects incompatible cursor shape',()=>{
+ const workflow=readFileSync(new URL('../.github/workflows/deploy-private-hud-cloudflare.yml',import.meta.url),'utf8');
+ const section=workflow.split('      - name: Ensure only the existing private telemetry tables exist in the assigned D1\n')[1].split('      - name: Publish original HUD')[0];
+ const script=section.split('        run: |\n')[1].split('\n').map(l=>l.slice(10)).join('\n');
+ const tmp=mkdtempSync(join(tmpdir(),'rovor-clock-migration-'));
+ try{
+  // Exercise the exact workflow shell with a local SQLite stand-in for the
+  // serialized remote D1 command envelope. No credentials or requests.
+  writeFileSync(join(tmp,'wrangler'),`#!/usr/bin/env node
+const {DatabaseSync}=require('node:sqlite'),fs=require('node:fs');
+const db=new DatabaseSync(process.env.TEST_D1_FILE),args=process.argv.slice(2);
+const file=args.find(x=>x.startsWith('--file=')),cmd=args.find(x=>x.startsWith('--command='));
+if(file)db.exec(fs.readFileSync(file.slice(7),'utf8'));
+else if(args.includes('--json'))console.log(JSON.stringify([{success:true,results:db.prepare(cmd.slice(10)).all()}]));
+else {db.exec(cmd.slice(10));fs.appendFileSync(process.env.TEST_D1_LOG,cmd.slice(10)+'\\n');}
+db.close();
+`,{mode:0o700});
+  const cwd=fileURLToPath(new URL('../integrations/hud-cloud/',import.meta.url));
+  const spec="INTEGER CHECK(last_stale_page IS NULL OR (typeof(last_stale_page)='integer' AND last_stale_page BETWEEN 1 AND 125))";
+  for(const mode of ['fresh','legacy','partial','reverse-partial','invalid','unchecked','comment-spoof','invalid-old-value']){
+   const file=join(tmp,mode+'.db'),log=join(tmp,mode+'.log');
+   const old=new DatabaseSync(file);
+   if(mode!=='fresh'){
+    const extra=mode==='partial'||mode==='invalid-old-value'?',last_stale_page '+spec:mode==='reverse-partial'?',stale_page_count '+spec.replaceAll('last_stale_page','stale_page_count'):mode==='invalid'?',last_stale_page TEXT':mode==='unchecked'?',last_stale_page INTEGER':mode==='comment-spoof'?',last_stale_page INTEGER /* '+spec+' */':'';
+    old.exec("CREATE TABLE hud_native_discovery_clock(id INTEGER PRIMARY KEY CHECK(id=1),started_at INTEGER NOT NULL,finished_at INTEGER,result_state TEXT NOT NULL,discovery_key TEXT"+extra+"); INSERT INTO hud_native_discovery_clock(id,started_at,finished_at,result_state,discovery_key) VALUES (1,100,120,'owner_review_draft_queued','pr-123')");
+    if(mode==='partial')old.exec('UPDATE hud_native_discovery_clock SET last_stale_page=8');
+    if(mode==='reverse-partial')old.exec('UPDATE hud_native_discovery_clock SET stale_page_count=4');
+    if(mode==='invalid-old-value')old.exec('PRAGMA ignore_check_constraints=ON; UPDATE hud_native_discovery_clock SET last_stale_page=126; PRAGMA ignore_check_constraints=OFF');
+   }
+   old.close();
+   const run=()=>spawnSync('bash',['-c',script],{cwd,encoding:'utf8',env:{...process.env,PATH:tmp+':'+process.env.PATH,TEST_D1_FILE:file,TEST_D1_LOG:log}});
+   const first=run();
+   if(['invalid','unchecked','comment-spoof','invalid-old-value'].includes(mode)){assert.notEqual(first.status,0,mode);assert.match(first.stderr,/discovery_clock_cursor_shape_invalid|discovery_clock_cursor_value_invalid/);const invalidDb=new DatabaseSync(file);try{assert.equal(invalidDb.prepare('PRAGMA table_info(hud_native_discovery_clock)').all().some(r=>r.name==='stale_page_count'),false,'invalid preexisting cursor cannot trigger a partial migration');}finally{invalidDb.close();}continue;}
+   assert.equal(first.status,0,first.stderr);
+   const second=run();assert.equal(second.status,0,second.stderr);
+   const db=new DatabaseSync(file);
+   try{
+    for(const name of ['last_stale_page','stale_page_count']){
+     assert.equal(db.prepare('PRAGMA table_info(hud_native_discovery_clock)').all().filter(r=>r.name===name).length,1);
+    }
+    if(mode==='fresh')db.exec("INSERT INTO hud_native_discovery_clock(id,started_at,finished_at,result_state,discovery_key) VALUES (1,100,120,'owner_review_draft_queued','pr-123')");
+    const unchanged=db.prepare('SELECT started_at,finished_at,result_state,discovery_key,last_stale_page,stale_page_count FROM hud_native_discovery_clock').get();
+    assert.deepEqual({...unchanged},{started_at:100,finished_at:120,result_state:'owner_review_draft_queued',discovery_key:'pr-123',last_stale_page:mode==='partial'?8:null,stale_page_count:mode==='reverse-partial'?4:null});
+    db.exec('UPDATE hud_native_discovery_clock SET last_stale_page=8,stale_page_count=4');
+    for(const value of [0,126,1.5,'bad'])for(const name of ['last_stale_page','stale_page_count'])assert.throws(()=>db.prepare('UPDATE hud_native_discovery_clock SET '+name+'=?').run(value),/CHECK constraint failed/);
+    let alters='';try{alters=readFileSync(log,'utf8');}catch(e){if(e.code!=='ENOENT')throw e;}
+    assert.equal(alters.trim().split('\n').filter(Boolean).length,mode==='legacy'?2:['partial','reverse-partial'].includes(mode)?1:0);
+   }finally{db.close();}
+  }
+ }finally{rmSync(tmp,{recursive:true,force:true});}
 });
