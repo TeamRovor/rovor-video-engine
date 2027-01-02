@@ -85,23 +85,63 @@ scene.frame_set(32);scene.render.filepath=str(out/'scout-poster.png');bpy.ops.re
   acceptance:'Either preexisting output or dangling symlink aborts before save/render, leaves link and target unchanged; ordinary fresh output still preserves editable .blend and poster render paths.'
  })
 ]);
-const byPath=new Map(RULES.map(rule=>[rule.path,rule]));
+// Independently reproduced root-directory defects are distinct from the
+// historical child-output guards. Require the exact already-repaired child
+// guard and full surrounding contract. An arbitrary symlink check elsewhere
+// must not turn a source shape into an assignment.
+const AUDIO_CHILD_FIXED=' if any((out/n).exists() or (out/n).is_symlink() for n in names):raise SystemExit("Refusing to overwrite existing audio output")';
+const SCOUT_CHILD_FIXED="if (out/'ROVOR-Studio-Scout-2D.blend').exists() or (out/'scout-poster.png').exists() or (out/'ROVOR-Studio-Scout-2D.blend').is_symlink() or (out/'scout-poster.png').is_symlink():raise SystemExit('Use a fresh output directory')";
+const ROOT_RULES=Object.freeze([
+ Object.freeze({
+  ...RULES[0],id:'marketing-audio-output-directory-link-v1',legacy_rule_id:undefined,
+  before:' out=a.output;out.mkdir(parents=True,exist_ok=True)',reviewedBlob:'a7ea4fbf5ac23c7671d89da2d75d179665a57622',
+  siblingGuard:AUDIO_CHILD_FIXED,context:RULES[0].context.replace(audioBefore,AUDIO_CHILD_FIXED),
+  requiredAfter:' out=a.output\n if out.is_symlink():raise SystemExit("Refusing to overwrite existing audio output")\n out.mkdir(parents=True,exist_ok=True)',
+  objective:'Reject a symlink supplied as the marketing-audio output directory before mkdir. Split the existing assignment and mkdir, add if out.is_symlink():raise SystemExit("Refusing to overwrite existing audio output") between them. Preserve the existing child-output guard and ordinary directory behavior; no imports.',
+  acceptance:'A supplied directory symlink to an existing empty or missing target aborts before mkdir; ordinary directories retain the existing child-output guard and normal behavior.'
+ }),
+ Object.freeze({
+  ...RULES[2],id:'scout-2d-output-directory-link-v1',
+  before:'out.mkdir(parents=True,exist_ok=True)',reviewedBlob:'4867936c32b0078600ddbb046810035871e3608c',
+  siblingGuard:SCOUT_CHILD_FIXED,context:RULES[2].context.replace(scoutBefore,SCOUT_CHILD_FIXED),
+  requiredAfter:"if out.is_symlink():raise SystemExit('Use a fresh output directory')\nout.mkdir(parents=True,exist_ok=True)",
+  objective:"Reject a symlink supplied as the Scout 2D output directory before mkdir. Add if out.is_symlink():raise SystemExit('Use a fresh output directory') immediately before the existing out.mkdir call. Preserve the existing child-output guard, render settings and ordinary directory behavior; no imports.",
+  acceptance:'A supplied directory symlink to an existing empty or missing target aborts before mkdir; ordinary directories retain the existing child-output guard and normal behavior.'
+ })
+]);
+const allRules=Object.freeze([...RULES,...ROOT_RULES]);
+const byPath=new Map();
+for(const rule of allRules){const rows=byPath.get(rule.path)||[];rows.push(rule);byPath.set(rule.path,rows);}
+// Only these exact new registered objectives require the exact whole-line
+// pre-mkdir guard. Do not relax other source proposal validation.
+export function rootDirectorySourceGuardInvalid(change,packet){
+ const rule=ROOT_RULES.find(r=>r.path===change?.path&&typeof packet?.objective==='string'&&packet.objective.endsWith(': '+r.objective));
+ if(!rule)return false;
+ return packet.blob_sha!==rule.reviewedBlob||packet.source_excerpt!==rule.before||typeof change.before!=='string'||!change.before||
+  typeof change.after!=='string'||packet.source_excerpt.split(change.before).length!==2||
+  packet.source_excerpt.replace(change.before,()=>change.after)!==rule.requiredAfter;
+}
+export function rootDirectorySourceGuardHint(change,packet){
+ return rootDirectorySourceGuardInvalid(change,packet)?ROOT_RULES.find(r=>r.path===change.path&&packet.objective.endsWith(': '+r.objective)).objective:null;
+}
 const standingId=rule=>rule.legacy_rule_id||'reviewed-product-finding-v1:'+JSON.stringify([rule.path,rule.before]);
 // Fixed descriptors support existing durable session membership/history only.
 // They are not new-intake evidence; new candidates must come from the exact
 // verified delta audit below (and the existing source admission gate).
-const standingRules=Object.freeze(RULES.map(rule=>Object.freeze({
+const standingRules=Object.freeze(allRules.map(rule=>Object.freeze({
  id:standingId(rule),check:rule.id,path:rule.path,find:rule.before,expectedBefore:rule.before,
  objective:rule.objective,acceptance_check:rule.acceptance
 })));
 export function sourceDeltaStandingRules(){return standingRules;}
-export const SOURCE_DELTA_AUDIT_PATHS=Object.freeze(RULES.map(r=>r.path));
+export const SOURCE_DELTA_AUDIT_PATHS=Object.freeze([...byPath.keys()]);
 
 function matches(rule,text){
  // Do not recognize a dormant or duplicated snippet, multiline-string
  // insertion, ambiguous alternate guard, or unfamiliar entry control flow.
  if(text.includes('\r')||text.includes('\0')||count(text,'"""')!==rule.tripleQuotes||text.includes("'''"))return false;
- if(/\b(?:is_symlink|lexists|lstat|readlink)\b|\bO_NOFOLLOW\b/.test(text))return false;
+ const guardFree=rule.siblingGuard?text.replace(rule.siblingGuard,''):text;
+ if(rule.siblingGuard&&count(text,rule.siblingGuard)!==1)return false;
+ if(/\b(?:is_symlink|lexists|lstat|readlink)\b|\bO_NOFOLLOW\b/.test(guardFree))return false;
  if(count(text,rule.entry)!==1||count(text,rule.context)!==1||count(text,rule.before)!==1||
     (rule.terminal&&(count(text,rule.terminal)!==1||text.indexOf(rule.terminal)<text.indexOf(rule.context))))return false;
  const lines=text.split('\n');
@@ -122,8 +162,8 @@ export async function auditChangedCreativeSources(input){
  if(typeof commit!=='string'||!SHA.test(commit)||!Array.isArray(files)||files.length>MAX_FILES)return [];
  const seen=new Set(),duplicates=new Set();let bytesTotal=0;const candidates=[];
  for(const file of files){
-  const path=file?.path,rule=byPath.get(path);
-  if(!rule)continue;
+  const path=file?.path,rules=byPath.get(path);
+  if(!rules)continue;
   if(seen.has(path))duplicates.add(path);
   seen.add(path);
   if(typeof file.content!=='string'||!file.content.length||file.content.length>MAX_FILE_BYTES||
@@ -132,7 +172,9 @@ export async function auditChangedCreativeSources(input){
     (Object.hasOwn(file,'previous_blob_sha')&&(typeof file.previous_blob_sha!=='string'||!SHA.test(file.previous_blob_sha)||file.previous_blob_sha===file.blob_sha)))continue;
   const bytes=encoder.encode(file.content);bytesTotal+=bytes.length;
   if(bytesTotal>MAX_BATCH_BYTES)return [];
-  if(bytes.length>MAX_FILE_BYTES||new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes)!==file.content||await gitBlobSha(bytes)!==file.blob_sha||!matches(rule,file.content))continue;
+  if(bytes.length>MAX_FILE_BYTES||new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes)!==file.content||await gitBlobSha(bytes)!==file.blob_sha)continue;
+  for(const rule of rules){
+   if(rule.reviewedBlob&&rule.reviewedBlob!==file.blob_sha||!matches(rule,file.content))continue;
   const start_line=file.content.slice(0,file.content.indexOf(rule.before)).split('\n').length;
   const defect_fingerprint=await sha256(JSON.stringify([SOURCE_TYPE,rule.path,rule.id,rule.before]));
   const candidate_fingerprint=await sha256(JSON.stringify([SOURCE_TYPE,rule.path,rule.id,file.blob_sha]));
@@ -140,6 +182,7 @@ export async function auditChangedCreativeSources(input){
    start_line,end_line:start_line,before:rule.before,snippet_sha256:await sha256(rule.before),
    objective:rule.objective,acceptance_check:rule.acceptance,candidate_fingerprint,defect_fingerprint,
    ...(rule.legacy_rule_id?{legacy_rule_id:rule.legacy_rule_id}:{})});
+  }
  }
  return candidates.filter(c=>!duplicates.has(c.path)).sort((a,b)=>a.path.localeCompare(b.path));
 }

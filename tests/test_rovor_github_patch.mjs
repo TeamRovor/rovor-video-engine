@@ -5635,3 +5635,18 @@ test('direct worker wake without an injected clock observes the latest waiting s
  assert.equal(calls.filter(x=>x.method!=='GET'&&!x.url.endsWith('/access_tokens')).length,0);
  db.close();
 });
+
+test('exact new directory-root source gate requires the original path check before mkdir while preserving child guard',async()=>{
+ const {directPresentationReleaseChange}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const {sourceDeltaStandingRules}=await import('../integrations/hud-cloud/source-delta-audit.mjs');
+ for(const rule of sourceDeltaStandingRules().filter(r=>['marketing-audio-output-directory-link-v1','scout-2d-output-directory-link-v1'].includes(r.check))){
+  const path=rule.path,before=rule.expectedBefore,audio=path.includes('marketing_audio');
+  const good=audio?' out=a.output\n if out.is_symlink():raise SystemExit("Refusing to overwrite existing audio output")\n out.mkdir(parents=True,exist_ok=True)':"if out.is_symlink():raise SystemExit('Use a fresh output directory')\nout.mkdir(parents=True,exist_ok=True)";
+  const pin=audio?'a7ea4fbf5ac23c7671d89da2d75d179665a57622':'4867936c32b0078600ddbb046810035871e3608c';
+  const packet={repository_source_v1:true,path,blob_sha:pin,source_excerpt:before,objective:'Fix repository file '+path+':1: '+rule.objective};
+  assert.equal(directPresentationReleaseChange({path,blob_sha:pin,before,after:good},packet),true);
+  assert.equal(directPresentationReleaseChange({path,blob_sha:blob,before,after:good},{...packet,blob_sha:blob}),false);
+  for(const after of [before,good.replace('out.is_symlink()','out.resolve().is_symlink()'),good.replace('out.is_symlink()','not out.is_symlink()'),good.replace(/\n ?out.mkdir[^\n]*$/,''),good+'\n# unrelated'])assert.equal(directPresentationReleaseChange({path,blob_sha:pin,before,after},packet),false);
+
+ }
+});

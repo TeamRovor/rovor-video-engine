@@ -7,7 +7,7 @@ import {nativeDirectInitialPrompt,parseNativeDirectInitial,parseNativeDirectRece
 import {walterVerdict} from './walter-review-format.mjs';
 import {sourceCorrectionLesson,learnedSourceLessons,withSourceLessons,withoutSourceLessons,sourceCoachingFits,learnedMergedSourceExample,withMergedSourceExample} from './source-skill-lessons.mjs';
 import {VERIFIED_SOURCE_FINDINGS} from './verified-source-findings.mjs';
-import {auditChangedCreativeSources,sourceDeltaStandingRules,SOURCE_DELTA_AUDIT_PATHS} from './source-delta-audit.mjs';
+import {auditChangedCreativeSources,sourceDeltaStandingRules,SOURCE_DELTA_AUDIT_PATHS,rootDirectorySourceGuardInvalid,rootDirectorySourceGuardHint} from './source-delta-audit.mjs';
 import {NATIVE_TOOL_JOB_ID,NATIVE_TOOL_PATH,NATIVE_CODE_INITIAL,parseNativeToolCall,sourceReviewPrefix,GROUNDED_WORK_READ_CONTEXT,GROUNDED_WORK_PATH,ARTIFACT_LIBRARY_PATH,ARTIFACT_LIBRARY_VIEW_CONTEXT,ARTIFACT_LIBRARY_SQL_CONTEXT,ARTIFACT_LIBRARY_READ_CONTEXT,WORKSPACE_ROUTE_PATH,WORKSPACE_ROUTE_BINDINGS,WORKSPACE_ROUTE_READ_CONTEXT,validSourceReadContext} from './native-code-tools.mjs';
 // ROVOR's first real independent write tool. A model may propose an exact
 // one-file text replacement; only separately authorized, human-PASS'd output
@@ -476,6 +476,7 @@ function repositorySourceChange(c,p){
  !reviewGuidanceFieldsInvalid(c,p)&&
  !providerLimitedScopeInvalid(c,p)&&
  !studioOutputSymlinkInvalid(c,p)&&
+ !rootDirectorySourceGuardInvalid(c,p)&&
  // Do not permit a source proposal to introduce external calls, dynamic code,
  // access-control mutations or a credential/security bypass into the branch.
  !/(?:\beval\s*\(|\bnew\s+Function\s*\(|\bchild_process\b|\bprocess\.env\b|\b(?:curl|wget)\s+https?:|\b(?:disable|bypass)\s+(?:STOP|auth|security|review|quota)|-----BEGIN)/i.test(c.after)&&
@@ -1178,6 +1179,8 @@ function deltaOnlyStandingRules(){const curated=new Set(STANDING_PRODUCT_RULES.m
 // future rules or unknown source. Their exact curated-compatible IDs cannot
 // match a changed guard. Audio already belongs to the ordinary registry.
 const VERIFIED_DELTA_SEEDS=new Set([
+ 'reviewed-product-finding-v1:'+JSON.stringify(['tools/rovor_marketing_audio.py',' out=a.output;out.mkdir(parents=True,exist_ok=True)']),
+ 'reviewed-product-finding-v1:'+JSON.stringify(['tools/build_rovor_2d_scout.py','out.mkdir(parents=True,exist_ok=True)']),
  'reviewed-product-finding-v1:'+JSON.stringify(['tools/rovor_marketing_studio.py',' if out.exists() and any(out.iterdir()):raise SystemExit("Refusing to overwrite a nonempty campaign directory")']),
  'reviewed-product-finding-v1:'+JSON.stringify(['tools/build_rovor_2d_scout.py',"if (out/'ROVOR-Studio-Scout-2D.blend').exists() or (out/'scout-poster.png').exists():raise SystemExit('Use a fresh output directory')"])
 ]);
@@ -1899,6 +1902,7 @@ export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch,{c
        else if(reviewGuidanceFieldsInvalid(prior.change,{source_excerpt:scope.snippet,objective:body.brief}))correctionFeedback=reviewGuidanceFieldsHint;
        else if(providerLimitedScopeInvalid(prior.change,{source_excerpt:scope.snippet,objective:body.brief}))correctionFeedback=providerLimitedScopeHint;
        else if(studioOutputSymlinkInvalid(prior.change,{source_excerpt:scope.snippet,objective:body.brief}))correctionFeedback=studioOutputSymlinkHint;
+       else if(rootDirectorySourceGuardInvalid(prior.change,{source_excerpt:scope.snippet,objective:body.brief}))correctionFeedback=rootDirectorySourceGuardHint(prior.change,{source_excerpt:scope.snippet,objective:body.brief});
        else if(pythonLocalImportInvalid(prior.change))correctionFeedback=pythonLocalImportHint;
        else if(repositorySourceRestrictedCallsChanged(prior.change))correctionFeedback='The exact prior proposal changed the restricted call signature. Keep existing calls unchanged; use .test() instead of a new regex .exec() for boolean predicates. Preserve original behavior and complete the stated objective without new restricted calls.';
        sourcePreflightFeedback=!!correctionFeedback;
