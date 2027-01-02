@@ -2759,3 +2759,49 @@ test('worker demand never reconciles unrelated, changed, stopped or receipt-bear
   assert.equal(f.posts.length,0,condition);
  }
 });
+
+test('two different immutable sibling transport unknowns softly prefer a comparable different provider for new ordinary or discovery work',async()=>{
+ const {preferRecentlyResponsiveAccounts,preferRecentlyResponsiveRoutes}=await import('../integrations/hud-cloud/hosted-workforce.mjs');
+ const f=setup(),d=f.sqlite,gem=(actual_model,connection_id='gem-account')=>({route:'gemini/'+actual_model,provider:'gemini',actual_model,connection_id});
+ const a=gem('gemini-3.8-flash'),b=gem('gemini-3.6-flash'),sibling=gem('gemini-helium'),other=gem('gemini-helium','other-account');
+ const alt={route:'groq/openai/gpt-oss-20b',provider:'groq',actual_model:'openai/gpt-oss-20b',connection_id:'groq-account'};
+ const weak={route:'kilo/qwen3-coder:free',provider:'kilo',actual_model:'qwen3-coder:free',connection_id:'kilo-account'};
+ const discovery={id:'gc-rec-'+'c'.repeat(48),employee:'Mike',kind:'code_review'};
+ const ordinary={id:'gc-objective-'+'d'.repeat(40),employee:'Gus',kind:'research'};
+ const record=(id,route,closed,closure=true,error='chat_upstream_unavailable',output=null)=>{
+  const auth=closed-150000,finished=closed-30000;
+  d.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,error_code,output,human_review) VALUES(?,?,'Mike','code_review','Public review','Exact public source',?,'v2',?,?,?, ?,?,?, 'not_recorded')").run(id,id,'a'.repeat(40),auth-10,auth,finished,closure?'failed':'uncertain',closure?'walter_closed_unknown_result':error,output);
+  d.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(id,'x'.repeat(64),closed-30000,route.route,route.provider,route.actual_model,route.connection_id,auth);
+  if(closure)d.prepare('INSERT INTO hud_hosted_uncertain_closures VALUES(?,?,?,?,?,?)').run(id,closed,'uncertain',error,finished,auth);
+ };
+ const old='family-unknown-a',second='family-unknown-b',recent=NOW-1000;
+ record(old,a,NOW-120000);
+ assert.deepEqual(await preferRecentlyResponsiveAccounts(f.DB,discovery,[sibling,alt],NOW),[sibling,alt],'one actual closure is not account-family evidence');
+ record('family-same-model',a,NOW-60000);
+ assert.deepEqual(await preferRecentlyResponsiveAccounts(f.DB,discovery,[sibling,alt],NOW),[sibling,alt],'two attempts on the same model are insufficient');
+ record('family-other-account',gem('gemini-3.6-flash','other-account'),NOW-40000);
+ assert.deepEqual(await preferRecentlyResponsiveAccounts(f.DB,discovery,[sibling,alt],NOW),[sibling,alt],'independent accounts never combine');
+ record('family-not-closed',b,NOW-30000,false);
+ record('family-rate-limited',b,NOW-20000,true,'chat_rate_limited');
+ record('family-invalid-receipt',b,NOW-10000,true,'invalid_receipt');
+ record('family-output-present',b,NOW-5000,true,'chat_upstream_unavailable','claimed output');
+ assert.deepEqual(await preferRecentlyResponsiveAccounts(f.DB,discovery,[sibling,alt],NOW),[sibling,alt],'unclosed, different error or result-bearing records do not trigger');
+ record(second,b,recent);
+ assert.deepEqual(await preferRecentlyResponsiveRoutes(f.DB,[sibling,other,alt],NOW),[sibling,other,alt],'original exact-route preference alone leaves unaffected sibling selectable');
+ assert.deepEqual(await preferRecentlyResponsiveAccounts(f.DB,discovery,[sibling,other,alt],NOW),[other,alt],'prefer different comparable provider, preserving independent sibling account');
+ assert.deepEqual(await preferRecentlyResponsiveAccounts(f.DB,ordinary,[sibling,alt],NOW),[alt],'same evidence benefits ordinary authorized public objective work');
+ assert.deepEqual(await preferRecentlyResponsiveAccounts(f.DB,discovery,[sibling,other],NOW),[sibling,other],'do not suppress when only same-provider options exist');
+ assert.deepEqual(await preferRecentlyResponsiveAccounts(f.DB,discovery,[sibling,weak],NOW),[sibling,weak],'do not suppress a capable code route for a noncomparable alternative');
+ assert.deepEqual(await preferRecentlyResponsiveAccounts(f.DB,discovery,[sibling,alt],NOW+3600001),[sibling,alt],'family preference expires without owner action');
+ assert.deepEqual(await preferRecentlyResponsiveAccounts(f.DB,{...discovery,id:'wr-gc-patch-src-review',employee:'Walter'},[sibling,alt],NOW),[sibling,alt],'independent review ranking stays separate');
+ assert.deepEqual(await preferRecentlyResponsiveAccounts(f.DB,{...discovery,id:'gc-patch-src-repair'},[sibling,alt],NOW),[sibling,alt],'special source-repair ranking stays separate');
+ assert.deepEqual(await preferRecentlyResponsiveAccounts(f.DB,{...ordinary,kind:'native_tool_call'},[sibling,alt],NOW),[sibling,alt],'native capability never enters account-family ranking');
+ assert.deepEqual(await preferRecentlyResponsiveAccounts({prepare(){throw Error('unavailable');}},discovery,[sibling,alt],NOW),[sibling,alt],'unknown evidence never changes routing');
+ const success='family-account-positive',auth=NOW+1,at=NOW+3,hash='c'.repeat(64);
+ d.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,actual_model,output,output_sha256,human_review) VALUES(?,?,'Gus','research','Public result','Authorized work',?,'v2',?,?,?,'needs_review',?,?,?,'not_recorded')").run(success,success,'a'.repeat(40),auth-1,auth,at,sibling.actual_model,'exact result',hash);
+ d.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(success,'d'.repeat(64),at+120000,sibling.route,sibling.provider,sibling.actual_model,sibling.connection_id,auth);
+ d.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,?)').run(success,hash,sibling.provider,sibling.route,sibling.actual_model,12,33,at,'positive-account-receipt',0);
+ assert.deepEqual(await preferRecentlyResponsiveAccounts(f.DB,discovery,[sibling,alt],at),[sibling,alt],'later exact positive zero-cost sibling receipt restores account preference');
+ assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_hosted_uncertain_closures').get().n,7,'preference does not mutate immutable history');
+ assert.equal(f.posts.length,0);
+});
