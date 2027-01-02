@@ -10585,17 +10585,22 @@
       "title": "Prevent idle workforce starvation by filling verified discovery pipeline",
       "priority": 1,
       "status": "active",
-      "owner": "Amar / ChatGPT production workforce repair 20261231",
-      "branch": "fix/native-workforce-continuous-replenishment-20261231",
+      "owner": "Evan / Dot Priority Zero discovery 20270102",
+      "branch": "fix/expired-discovery-mixed-window-20270102",
       "scopes": [
         "integrations/hud-cloud/native-github-discovery.mjs",
         "tests/test_rovor_native_discovery.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2026-12-31T19:09:00Z",
-      "next_update": "After native discovery regression, protected release and authenticated readback",
-      "next_action": "Implement bounded multiple-candidate hosted evidence admissions and prompt idle rediscovery using existing clock; preserve STOP, explicit work priority, dedup and free-only policy.",
-      "acceptance": "One hosted scan buffers verified distinct objectives within existing cap and admits one real queued job; idle scheduler checks each five-minute tick with fresh worker contact, no provider spend or paid fallback; deploy and read production status. Issue #1486."
+      "updated_at": "2027-01-02T03:01:47.934Z",
+      "next_update": "Independent focused regression and protected PR; current #1654 release first.",
+      "next_action": "Transferred exact two-file discovery scope from Amar / ChatGPT production workforce repair 20261231 via verified TeamRovor handoff #1646 comment 8297360971. Following #1654 merge 15149361fb1a7d3eb39f5799d41ab33378699829, correct mixed-capacity rotation: with 5 current picks and 12 expired keys fixed six-step windows revisit only 2/12. Preserve original approval, STOP, dedup, current source checks and six total scan bound. Keep current protected deployment intact.",
+      "acceptance": "One hosted scan buffers verified distinct objectives within existing cap and admits one real queued job; idle scheduler checks each five-minute tick with fresh worker contact, no provider spend or paid fallback; deploy and read production status. Issue #1486. Additionally, repeated idle scans with mixed current and expired candidates visit every expired key with available scan capacity (e.g. 5 current picks, 12 expired keys, 12 scans); closed/assigned/stale/unavailable/already-attempted sources never queue, no additional model calls or write replay.",
+      "links": [
+        "https://github.com/TeamRovor/rovor-video-engine/issues/1646#issuecomment-8297360971",
+        "https://github.com/TeamRovor/rovor-video-engine/pull/1654",
+        "https://github.com/TeamRovor/rovor-video-engine/issues/1486"
+      ]
     },
     {
       "id": "employee-entrance-recovery-20261231",
