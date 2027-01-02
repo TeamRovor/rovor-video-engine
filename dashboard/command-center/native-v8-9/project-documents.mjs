@@ -158,7 +158,13 @@ export function mountProjectDocumentLinks({doc,win,make,button,linked,readOwnerD
    if(!matches(p,c))return;paint(data,p);
    const result=links.find(y=>y.id===x.id);if(action==='link'?result?.sha256!==x.sha256:!!result)throw Error('unconfirmed');
    select.hidden=attach.hidden=true;notice.textContent=action==='link'?'Private file attached.':'Reference removed; original file remains in Files.';
-  }catch(e){if(matches(p,c))notice.textContent=e.message==='owner_access_required'?'Existing owner access is needed.':'Reference not confirmed. Reopen the project to refresh.';}
+  }catch(e){if(matches(p,c)){
+   // A lost or mismatched POST response does not prove that the reference
+   // is unchanged. Withdraw stale selections and controls; only the
+   // existing explicit read-only refresh may establish the current links.
+   closePreview();ready=false;links=[];candidates=[];rows.replaceChildren();select.replaceChildren();select.hidden=attach.hidden=true;
+   notice.textContent=e.message==='owner_access_required'?'Existing owner access is needed. Refresh attachments when access is restored.':'Reference not confirmed. Use Refresh attachments before making another change.';
+  }}
   finally{win.clearTimeout(t);if(matches(p,c)){busy=false;state();}}
  }
  return {box,load,clear,isBusy:()=>busy};

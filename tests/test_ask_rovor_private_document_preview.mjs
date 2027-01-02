@@ -76,3 +76,43 @@ test('project attachment preview makes no file read before explicit action and d
  links.clear();assert.equal(preview.querySelector('.rw-archive-thread'),null);
  assert.ok(calls.slice(1).every(([url,opts])=>url===f.href&&opts.method==='GET'&&opts.credentials==='same-origin'));
 });
+
+test('an unconfirmed unlink hides stale references and requires read-only reconciliation before another write',async()=>{
+ const h=setup(),f=await documentFor(),calls=[];
+ let serverItems=[f],postCount=0;
+ const payload=()=>({source:'private_d1_project_documents',project_id:pid,project_revision:1,items:serverItems});
+ const win={crypto:webcrypto,setTimeout:()=>1,clearTimeout(){},fetch:async(path,opts)=>{
+  calls.push([path,opts]);
+  if(opts.method==='POST'){
+   postCount++;
+   const change=JSON.parse(opts.body);
+   assert.deepEqual(change,{action:postCount===1?'unlink':'link',project_id:pid,project_revision:1,document_id:f.id,sha256:f.sha256});
+   if(postCount===1){serverItems=[];throw Error('connection dropped');} // Applied, response lost.
+   serverItems=[f];return Response.json(payload());
+  }
+  assert.match(path,/\/api\/hud\/projects\/documents\?/);return Response.json(payload());
+ }};
+ const links=mountProjectDocumentLinks({...h,win,readOwnerDocuments:async()=>({source:'private_d1_owner_documents',items:[f]}),canWrite:()=>true});
+ await links.load({id:pid,revision:1});
+ const staleUnlink=links.box.querySelector('.rw-assignment-row').children[1].children[2];
+ staleUnlink.onclick();
+ await waitFor(()=>links.box.textContent.includes('Reference not confirmed'));
+ assert.equal(postCount,1);
+ assert.equal(links.box.querySelector('.rw-assignment-row'),null,'unverified stale attachment rows must not remain actionable');
+ staleUnlink.onclick();await flush();
+ assert.equal(postCount,1,'uncertain prior write must not be replayed');
+ assert.match(links.box.textContent,/Refresh attachments/);
+ const refresh=links.box.children.find(x=>x.tag==='button'&&x.textContent==='Refresh attachments');
+ refresh.onclick();
+ await waitFor(()=>links.box.textContent.includes('No private documents attached.'));
+ assert.equal(postCount,1);assert.equal(calls.filter(([,opts])=>opts.method!=='POST').length,2);
+ const find=links.box.children.find(x=>x.tag==='button'&&x.textContent==='Find private documents');
+ assert.equal(find.disabled,false);find.onclick();
+ await waitFor(()=>links.box.textContent.includes('Choose a document, then attach it.'));
+ const select=links.box.querySelector('select');select.value='0';
+ links.box.children.find(x=>x.tag==='button'&&x.textContent==='Attach document').onclick();
+ await waitFor(()=>links.box.textContent.includes('Private file attached.'));
+ assert.equal(postCount,2,'only a new explicit selection after refresh permits another write');
+ assert.ok(links.box.querySelector('.rw-assignment-row'));
+ links.clear();
+});
