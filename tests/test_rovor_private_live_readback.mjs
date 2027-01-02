@@ -66,6 +66,16 @@ test('protected readback distinguishes fresh source discovery and release states
  const trusted=await observePrivateHud({token,send:withLanes({state:'trusted_source_prerequisite_required',observed_at:now-1000,private_code:'never expose'},null),clock:()=>now});
  assert.deepEqual(trusted.standing_product_discovery,{state:'trusted_source_prerequisite_required',observed_at:now-1000,fresh:true});
  assert(!JSON.stringify(trusted).includes('never expose'));
+ const unavailable=await observePrivateHud({token,send:withLanes({state:'standing_code_route_unavailable',observed_at:now,next_eligible_at:now+60000,private_code:'never expose'},null),clock:()=>now});
+ assert.deepEqual(unavailable.standing_product_discovery,{state:'standing_code_route_unavailable',observed_at:now,fresh:true});
+ assert(!JSON.stringify(unavailable).includes('never expose'));
+ const cooldown=await observePrivateHud({token,send:withLanes({state:'standing_code_route_cooldown',observed_at:now-10,next_eligible_at:now+60000,private_code:'never expose'},null),clock:()=>now});
+ assert.deepEqual(cooldown.standing_product_discovery,{state:'standing_code_route_cooldown',observed_at:now-10,fresh:true,next_eligible_at:now+60000});
+ assert(!JSON.stringify(cooldown).includes('never expose'));
+ for(const bad of [now,now-1,String(now+60000),now+0.5,Number.MAX_SAFE_INTEGER,now+367*86400000]){
+  const rejected=await observePrivateHud({token,send:withLanes({state:'standing_code_route_cooldown',observed_at:now,next_eligible_at:bad},null),clock:()=>now});
+  assert.deepEqual(rejected.standing_product_discovery,{state:'standing_code_route_cooldown',observed_at:now,fresh:true});
+ }
  const unknown=await observePrivateHud({token,send:withLanes(
   {state:'arbitrary private error',observed_at:now},{state:'source_repin_queued',observed_at:now+6000}),clock:()=>now});
  assert.equal(unknown.standing_product_discovery,null);assert.equal(unknown.native_release_observation,null);
