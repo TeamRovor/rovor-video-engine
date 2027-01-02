@@ -66,7 +66,7 @@ def main():
  if not math.isfinite(a.seconds) or not 3<=a.seconds<=30 or not 0<=a.seed<2**32:raise SystemExit("Use 3–30 seconds and an unsigned 32-bit seed")
  out=a.output;out.mkdir(parents=True,exist_ok=True)
  names=["ROVOR-Original-Backdrop.wav"]+["ROVOR-SFX-"+k+".wav" for k in ("whoosh","sparkle","impact","click","rise")]+["audio-lite-manifest.json"]
- if any((out/n).exists() for n in names):raise SystemExit("Refusing to overwrite audio output")
+ if any((out/n).is_symlink() or (out/n).exists() for n in names):raise SystemExit("Refusing to overwrite audio output")
  wav(out/names[0],a.seconds,score(a.style,a.seconds,a.seed))
  for i,k in enumerate(("whoosh","sparkle","impact","click","rise")):
   d,f=sfx(k,a.seed+i+17);wav(out/("ROVOR-SFX-"+k+".wav"),d,f)
