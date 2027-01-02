@@ -2,6 +2,26 @@
   "version": 1,
   "tasks": [
     {
+      "id": "employee-verified-context-packet-20270102",
+      "title": "Assemble verified compact employee GitHub context without widening source authority",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Dot employee intelligence Phase 1 20270102",
+      "branch": "fix/employee-verified-context-packet-20270102",
+      "scopes": [
+        "integrations/hud-cloud/verified-work-context.mjs",
+        "tests/test_hud_verified_work_context.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2027-01-02T09:19:40Z",
+      "next_update": "After bounded helper regression and independent scope coordination; priority zero releases remain first.",
+      "next_action": "Implement a pure context helper from existing immutable verified repository catch-up metadata and canonical role profile; integrate through separately held source owners after scope confirmation. Never mutate source packet, add pollers, store, route admission or expand data/authority.",
+      "acceptance": "Verify exact main HEAD matching pinned authorized source and fresh observed_at, bounded metadata allowlists, role identity and prompt-injection boundaries, fail closed on invalid/stale metadata, no secrets or private bytes, no source truncation, conservative byte budget within 3500-token ceiling, deterministic offline tests. No production claims until exact existing runtime integration and protected deployment.",
+      "links": [
+        "https://github.com/TeamRovor/rovor-video-engine/issues/1646"
+      ]
+    },
+    {
       "id": "hud-google-business-readonly-20270102",
       "title": "Connect authorized business Google services to the existing private HUD",
       "priority": 1,
