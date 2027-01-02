@@ -11005,6 +11005,27 @@
           "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1649"
         }
       ]
+    },
+    {
+      "id": "ask-private-attachment-reconcile-20270102",
+      "title": "Require fresh project references after an unconfirmed private attachment change",
+      "priority": 1,
+      "status": "active",
+      "owner": "Evan / Dot Ask ROVOR execution 20270102",
+      "branch": "fix/ask-private-attachment-reconcile-20270102",
+      "scopes": [
+        "dashboard/command-center/native-v8-9/project-documents.mjs",
+        "tests/test_ask_rovor_private_document_preview.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2027-01-02T02:35:19.392Z",
+      "next_update": "Reproduce lost-response unlink and submit isolated protected PR.",
+      "next_action": "Current attachment mutation catch leaves ready and existing links/candidates intact even when POST might already have succeeded. Reproduce a dropped response after an unlink, invalidate stale mutation controls and expose explicit read-only refresh before allowing additional changes.",
+      "acceptance": "A lost or unverified attachment POST never leaves usable stale reference controls or permits replay; existing project and original file remain unchanged locally, read-only Refresh attachments reconciles exact owner-scoped references, then normal mutation is allowed. No automatic retry, model calls, extra writes or access changes.",
+      "links": [
+        "https://github.com/TeamRovor/rovor-video-engine/issues/309",
+        "https://github.com/TeamRovor/rovor-video-engine/issues/1646"
+      ]
     }
   ]
 }

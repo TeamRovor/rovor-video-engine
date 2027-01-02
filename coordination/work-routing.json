@@ -2139,6 +2139,15 @@
         "hosted-ci",
         "local-exec"
       ]
+    },
+    "ask-private-attachment-reconcile-20270102": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci",
+        "local-exec"
+      ]
     }
   }
 }
