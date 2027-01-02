@@ -613,7 +613,11 @@ async function main(){
     assert.equal(await evaluate('return document.querySelector(".rw-heading h1").textContent'),"Command Center");
     assert(await evaluate('return document.querySelector(".rw-readout").textContent.includes("Connected") && document.querySelector(".rw-readout").textContent.includes("Account limits verified")'));
     assert(await evaluate('const t=[...document.querySelectorAll(".rw-readout .rw-metric")].find(x=>x.textContent.includes("Ask ROVOR chat models"));return t?.querySelector("strong")?.textContent==="Paused"'),'home explicitly distinguishes STOP and model readiness from account limits');
-    assert(await evaluate('const tile=[...document.querySelectorAll(".rw-readout .rw-metric")].find(x=>x.textContent.includes("Hosted employee outputs"));return tile?.querySelector("strong")?.textContent==="1" && tile.textContent.includes("0 applied on main")'));
+    assert(await evaluate('const tile=[...document.querySelectorAll(".rw-readout .rw-metric")].find(x=>x.textContent.includes("Verified recent outputs"));return tile?.querySelector("strong")?.textContent==="1" && tile.textContent.includes("Last output") && tile.textContent.includes("0 applied on main")'));
+    await evaluate('const tile=[...document.querySelectorAll(".rw-readout .rw-metric")].find(x=>x.textContent.includes("Verified recent outputs"));tile.querySelector("button").click();return true');
+    await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="files"'),'direct saved-file shortcut');
+    await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("overview");return true');
+    assert.equal(submits,0,'home file shortcut never sends inference');
     assert(await evaluate('return [...document.querySelectorAll(".rw-job-usage")].some(x=>x.textContent==="Verified · $0")'));
     assert.equal(await evaluate('return document.querySelector(".rw-priority-status").textContent'),"STOP active");
     assert.equal(await evaluate('return document.querySelectorAll(".rw-quick").length'),7);
