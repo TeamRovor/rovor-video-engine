@@ -2214,7 +2214,7 @@ const STANDING_PRODUCT_RULES=Object.freeze([
 // scalars. No request text, IDs, digests, provider prompts or outputs leave
 // the database. This explains why a still-present finding was not admitted.
 const FINDING_STATES=new Set(['waiting','queued','blocked','expired']);
-const FINDING_ERRORS=new Set(['standing_unpublished_timeout','patch_source_scope_invalid','patch_source_not_public_safe','hud_repair_target_unclear','patch_source_packet_too_large','matching_source_already_attempted','source_retry_budget_exhausted','matching_request_reused','standing_authorization_inactive','source_scope_invalidated','patch_stopped_or_expired','patch_prewrite_failed','source_proposal_invalid','source_review_preflight_failed','independent_review_escalated','review_attempt_failed','worker_attempt_failed','source_pr_protected_ci_failed','source_repin_required','patch_source_unavailable','native_source_attempt_unconfirmed','source_pr_closed_unmerged']);
+const FINDING_ERRORS=new Set(['standing_unpublished_timeout','patch_duplicate_or_superseded','patch_source_scope_invalid','patch_source_not_public_safe','hud_repair_target_unclear','patch_source_packet_too_large','matching_source_already_attempted','source_retry_budget_exhausted','matching_request_reused','standing_authorization_inactive','source_scope_invalidated','patch_stopped_or_expired','patch_prewrite_failed','source_proposal_invalid','source_review_preflight_failed','independent_review_escalated','review_attempt_failed','worker_attempt_failed','source_pr_protected_ci_failed','source_repin_required','patch_source_unavailable','native_source_attempt_unconfirmed','source_pr_closed_unmerged']);
 const FINDING_ATTEMPT_REASONS=new Set(['worker_attempt_failed','source_proposal_invalid','source_review_preflight_failed','independent_review_escalated','review_attempt_failed']);
 const FINDING_ATTEMPT_ERRORS=new Set(['invalid_receipt','chat_rate_limited','chat_upstream_failed','chat_upstream_unavailable','walter_closed_unknown_result','response_too_large','model_not_available','invalid_request','walter_escalated','walter_accepted']);
 const FINDING_ATTEMPT_PROVIDERS=new Set(['gemini','groq','openrouter','cloudflare-ai','bazaarlink','kilo','requesty','clodfree','orcafree','nvidia','mistral','cohere','sambanova','huggingface']);
@@ -3554,11 +3554,12 @@ async function acceptedDirectCodeDraft(env,job,now){
  return (row.target==='repository_source_v1'?repositoryWideEnabled(env)&&repositorySourceChange(c,packet)&&singleSourceAuthorMatches(packet,row.employee,c.path):row.employee==='Mike'&&(safeDirectHudCodeDraft(c)||approvedContinuousCommandAlias(c,packet)))&&packet.objective===row.request_text&&packet.base_commit===job.source_commit&&packet.path===c.path&&packet.blob_sha===c.blob_sha&&packet.source_excerpt===row.snippet&&row.snippet.split(c.before).length===2;
 }
 // An exact independently accepted standing result may have never reached
-// publication. Retire a proven never-started external write, or an exact
-// settled opened draft with terminal protected activity, after three hours
+// publication. Retire a proven never-started external write, a definitive
+// duplicate/superseded prewrite failure with no external mutation evidence,
+// or an exact settled opened draft with terminal activity, after three hours
 // since Walter accepted it. Active/uncertain leases or unknown remote
 // activity remain owned by existing release reconciliation.
-const STANDING_UNPUBLISHED_TTL=3*60*60000;
+const STANDING_UNPUBLISHED_TTL=3*60*60000,STANDING_FAILED_WRITER_GRACE=15*60000;
 const standingUnpublishedRowsSql=()=>`FROM hud_direct_source_requests a
  JOIN hud_cloud_workforce_jobs j ON j.id=a.job_id
  JOIN hud_github_patch_task_sources s ON s.job_id=j.id AND s.base_commit=j.source_commit
@@ -3579,6 +3580,9 @@ const standingUnpublishedRowsSql=()=>`FROM hud_direct_source_requests a
  AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_claims c WHERE c.job_id IN (j.id,w.id) AND c.expires_at>?)
  AND (p.job_id IS NULL OR (p.output_sha256=j.output_sha256 AND p.path=s.path AND (
   (p.state='queued' AND p.started_at IS NULL AND p.finished_at IS NULL AND p.commit_sha IS NULL AND p.pr_number IS NULL)
+  OR (p.state='failed' AND p.error_code='patch_duplicate_or_superseded' AND p.base_commit=s.base_commit
+   AND p.started_at>=p.authorized_at AND p.finished_at>=p.started_at AND p.finished_at<=?
+   AND p.commit_sha IS NULL AND p.pr_number IS NULL)
   OR (p.state='opened' AND p.started_at>=p.authorized_at AND p.finished_at>=p.started_at AND p.finished_at<=?
    AND p.commit_sha IS NOT NULL AND p.pr_number>0
    AND (SELECT COUNT(*) FROM hud_github_patch_events e WHERE e.job_id=j.id)=4
@@ -3652,7 +3656,7 @@ export async function settleUnpublishedStandingSource(env,now,send=fetch){
  const series=await db.prepare('SELECT active,source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1').first();
  if(!validDirectRequestSeries(series,now))return false;
  const sessionHashes=JSON.stringify(await standingSourceSessionHashes());
- const args=[series.approved_at,now,sessionHashes,series.source_commit,now,now-STANDING_UNPUBLISHED_TTL,now,now-300000];
+ const args=[series.approved_at,now,sessionHashes,series.source_commit,now,now-STANDING_UNPUBLISHED_TTL,now,now-STANDING_FAILED_WRITER_GRACE,now-300000];
  const exact=standingUnpublishedRowsSql();
  const rows=(await db.prepare(`SELECT a.id,a.session_sha256,a.request_text,j.id job_id,j.output,j.output_sha256,
   w.output reviewer_output,w.output_sha256 reviewer_sha256,w.finished_at accepted_at,s.path,p.branch,p.state writer_state,p.commit_sha,p.pr_number
@@ -3673,7 +3677,14 @@ export async function settleUnpublishedStandingSource(env,now,send=fetch){
    const opened=row.writer_state==='opened';
    if(opened?!await abandonedOpenedStandingPr(read,token,send,row,refs,pulls,now):
     !Array.isArray(refs)||refs.length!==0||!Array.isArray(pulls)||pulls.length!==0)continue;
-   const at=Math.max(now,Date.now()),currentArgs=[series.approved_at,at,sessionHashes,series.source_commit,at,at-STANDING_UNPUBLISHED_TTL,at,at-300000];
+   if(row.writer_state==='failed'){
+    // Even a deleted remote ref could once have triggered a branch run.
+    // Require a complete zero-run readback, not simply absent branch/PR,
+    // before closing this exact failed-before-write fingerprint.
+    const runs=await read('/actions/runs?branch='+encodeURIComponent(branch)+'&per_page=25');
+    if(runs?.total_count!==0||!Array.isArray(runs.workflow_runs)||runs.workflow_runs.length!==0)continue;
+   }
+   const at=Math.max(now,Date.now()),currentArgs=[series.approved_at,at,sessionHashes,series.source_commit,at,at-STANDING_UNPUBLISHED_TTL,at,at-STANDING_FAILED_WRITER_GRACE,at-300000];
    const predicate=`EXISTS(SELECT 1 ${exact} AND a.id=? AND a.job_id=? AND j.output_sha256=?
     AND w.output_sha256=? AND w.finished_at=? AND p.branch IS ? AND p.state IS ? AND p.commit_sha IS ? AND p.pr_number IS ?)`;
    const values=[...currentArgs,row.id,row.job_id,row.output_sha256,row.reviewer_sha256,row.accepted_at,row.branch,row.writer_state,row.commit_sha,row.pr_number];
@@ -3689,7 +3700,7 @@ export async function settleUnpublishedStandingSource(env,now,send=fetch){
       WHERE id=? AND job_id=? AND state='queued' AND changes()=1`).bind(row.id,row.job_id)
     ]);
     if(result.every(x=>x.meta?.changes===1))return true;
-   }else if(row.branch!==null){
+   }else if(row.branch!==null&&row.writer_state!=='failed'){
     const result=await db.batch([
      db.prepare(`UPDATE hud_github_patch_jobs SET state='failed',error_code='standing_unpublished_timeout',finished_at=?
       WHERE job_id=? AND ${predicate}`).bind(at,row.job_id,...values),
@@ -3698,8 +3709,12 @@ export async function settleUnpublishedStandingSource(env,now,send=fetch){
     ]);
     if(result.every(x=>x.meta?.changes===1))return true;
    }else{
-    const result=await db.prepare(`UPDATE hud_direct_source_requests SET state='blocked',error_code='standing_unpublished_timeout'
-     WHERE id=? AND job_id=? AND state='queued' AND ${predicate}`).bind(row.id,row.job_id,...values).run();
+    // A definitively failed prewrite is already terminal. Preserve its
+    // original error, timestamps and immutable output; retire only the
+    // unresolved standing request after exact remote absence and CAS proof.
+    const terminalReason=row.writer_state==='failed'?'patch_duplicate_or_superseded':'standing_unpublished_timeout';
+    const result=await db.prepare(`UPDATE hud_direct_source_requests SET state='blocked',error_code=?
+     WHERE id=? AND job_id=? AND state='queued' AND ${predicate}`).bind(terminalReason,row.id,row.job_id,...values).run();
     if(result.meta?.changes===1)return true;
    }
   }catch{} // Unavailable or ambiguous GitHub readback is never terminal proof.
