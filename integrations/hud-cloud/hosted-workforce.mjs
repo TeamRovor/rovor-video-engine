@@ -704,6 +704,50 @@ export async function preferRecentlyResponsiveRoutes(db,routes,now){
   return healthy.length?healthy:routes;
  }catch{return routes;}
 }
+// Distinct sibling-model transport failures on the same exact account can
+// indicate a shared upstream outage. Only ordinary public objectives and
+// numeric discovery reviews use this temporary preference, after the existing
+// route admission and exact-model recovery checks. Do not conflate an account
+// failure with quota, retry the unknown, affect owner/tool/reviewer routes,
+// or remove the last comparable eligible route.
+export async function preferRecentlyResponsiveAccounts(db,job,routes,now){
+ const discovery=job?.employee==='Mike'&&job.kind==='code_review'&&/^gc-rec-[a-f0-9]{48}$/.test(job.id||'');
+ const ordinary=/^gc-objective-[a-f0-9]{40}$/.test(job?.id||'')&&['Jane','Jesse','Gale','Gus','Saul','Hank'].includes(job.employee)&&['research','plan','checklist'].includes(job.kind);
+ if((!discovery&&!ordinary)||!Array.isArray(routes)||routes.length<2||!n(now)||new Set(routes.map(r=>r.provider)).size<2)return routes;
+ try{
+  const {results=[]}=await db.prepare(`SELECT c.provider,c.connection_id
+   FROM hud_hosted_uncertain_closures q JOIN hud_cloud_workforce_jobs j ON j.id=q.job_id
+   JOIN hud_hosted_workforce_claims c ON c.job_id=j.id
+   WHERE q.original_state='uncertain' AND q.original_error_code='chat_upstream_unavailable'
+    AND q.original_finished_at=j.finished_at AND q.original_authorized_at=c.authorized_at
+    AND c.authorized_at>0 AND c.authorized_at BETWEEN j.started_at AND j.finished_at
+    AND c.expires_at<=q.closed_at AND j.finished_at<=q.closed_at AND c.route=c.provider||'/'||c.actual_model
+    AND j.state='failed' AND j.error_code='walter_closed_unknown_result'
+    AND j.actual_model IS NULL AND j.output IS NULL AND j.output_sha256 IS NULL
+    AND q.closed_at BETWEEN ? AND ?
+    AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u WHERE u.job_id=j.id)
+    AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_usage u WHERE u.job_id=j.id)
+    AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u JOIN hud_hosted_workforce_claims next ON next.job_id=u.job_id
+     JOIN hud_cloud_workforce_jobs completed ON completed.id=u.job_id AND completed.output_sha256=u.output_sha256
+      AND completed.actual_model=u.actual_model AND completed.finished_at=u.recorded_at
+      AND completed.output IS NOT NULL AND length(u.output_sha256)=64
+     WHERE next.connection_id=c.connection_id AND next.provider=c.provider
+      AND next.route=next.provider||'/'||next.actual_model AND u.provider=next.provider
+      AND u.requested_model=next.route AND u.actual_model=next.actual_model
+      AND next.authorized_at BETWEEN q.closed_at AND u.recorded_at AND u.recorded_at>q.closed_at AND u.recorded_at<=?
+      AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0 AND length(u.request_id)>0)
+   GROUP BY c.provider,c.connection_id HAVING COUNT(DISTINCT j.id)>=2 AND COUNT(DISTINCT c.route)>=2 LIMIT 100`).bind(now-3600000,now,now).all();
+  const affected=r=>results.some(x=>x.provider===r.provider&&x.connection_id===r.connection_id);
+  const alternatives=routes.filter(r=>!affected(r));
+  const kind=discovery?'code':job.employee==='Jane'||job.employee==='Jesse'||job.employee==='Gale'||job.employee==='Saul'?'creative':job.kind==='research'?'research':'plan';
+  const affinity=r=>WORK_AFFINITY[r.route]?.[kind]??(ordinary?2:0);
+  // An independently eligible but materially lower-affinity provider does
+  // not justify suppressing the capable account. Keep the same provider's
+  // other connections, and retain the complete set if no comparable option.
+  const preferred=routes.filter(r=>!affected(r)||!alternatives.some(a=>a.provider!==r.provider&&affinity(a)>=Math.max(2,affinity(r)-1)));
+  return preferred.length?preferred:routes;
+ }catch{return routes;}
+}
 // Repeated definitive upstream 429s can affect native files and source
 // work as well as text. Respect the existing provider hold, then prefer a
 // different exact eligible route for an hour after the last refusal when
@@ -875,6 +919,7 @@ async function chooseVerifiedJobRoute(db,id,routes,now){
   if(alternatives.length)routes=alternatives;
  }
  const ordinary=job?.kind!=='code_review'&&job?.employee!=='Mike'&&!(job?.employee==='Walter'&&id.startsWith('wr-'));
+ routes=await preferRecentlyResponsiveAccounts(db,job,routes,now);
  const [dispatches,invalidText]=routes.length>1?await Promise.all([hostedProviderDispatches(db,now,true),ordinary?recentInvalidTextReceiptRoutes(db,now):null]):[null,null];
  const selected=chooseHostedTaskRoute(job,routes,priorProvider,evidence?.proven,evidence?.recentInvalid,dispatches,invalidText);
  const efficient=await preferGemmaPublicReview(db,job,routes,selected,priorProvider,dispatches,evidence?.recentInvalid,now);
