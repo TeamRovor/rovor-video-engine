@@ -2502,3 +2502,33 @@ test('repeated exact upstream failures and invalid receipts prefer productive al
  assert.deepEqual(await preferRecentlyDefinitiveResponsiveRoutes(f.DB,[route,alt,other],NOW+2000),[alt,other],'two invalid receipts without a usable result defer only the exact account');
  assert.deepEqual(await preferRecentlyDefinitiveResponsiveRoutes(f.DB,[route],NOW+2000),[route],'last admitted route remains available even after invalid receipts');
 });
+
+test('static native artifact claims redistribute away from a repeated definitive gateway failure on an exact route',async()=>{
+ const {preferStaticNativePythonRoute}=await import('../integrations/hud-cloud/hosted-workforce.mjs');
+ const {nativePythonPrompt}=await import('../integrations/hud-cloud/native-python-tools.mjs');
+ const {CF_ROUTE,CF_MODEL}=await import('../integrations/hud-cloud/hosted-cloudflare-proof.mjs');
+ const f=setup(),d=f.sqlite,cf={...rule2,route:CF_ROUTE,actual_model:CF_MODEL,connection_id:'exact-cf-static'},groq=rule;
+ const job={id:'gc-native-python-'+'f'.repeat(32),prompt:nativePythonPrompt('html','Walter: create a distinct HTML companion for ROVOR business operations. Save a useful file.')};
+ const pick=(routes=[cf,groq],now=NOW)=>preferStaticNativePythonRoute(f.DB,job,routes,now);
+ function fail(id,at,error='chat_upstream_failed',connection=cf.connection_id){
+  d.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,error_code,human_review) VALUES(?,?,'Mike','code_review','Actual source decision','Public source',?,'v2',?,?,?,'failed',?,'not_recorded')").run(id,id,'a'.repeat(40),at-2000,at-1000,at,error);
+  d.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(id,createHash('sha256').update(id).digest('hex'),at+60000,cf.route,cf.provider,cf.actual_model,connection,at-1000);
+ }
+ const at=NOW-120000;
+ assert.equal((await pick()).route,cf.route);
+ fail('gc-patch-src-'+'1'.repeat(40),at);
+ assert.equal((await pick()).route,cf.route,'one failure does not change the next artifact preference');
+ fail('gc-patch-src-'+'2'.repeat(40),at+1000);
+ assert.equal((await pick()).route,groq.route,'repeat definitive transport failure across job types must redistribute');
+ assert.equal((await pick([cf])).route,cf.route,'only admitted route remains usable');
+ assert.equal((await pick([{...cf,connection_id:'other-cf'},groq])).route,cf.route,'different account is not penalized');
+ assert.equal((await pick([cf,groq],at+1000+3600001)).route,cf.route,'temporary preference expires');
+ const success='gc-patch-src-'+'3'.repeat(40),stamp=NOW-5,sha='d'.repeat(64);
+ fail(success,stamp);
+ d.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',error_code=NULL,actual_model=?,output='saved',output_sha256=? WHERE id=?").run(cf.actual_model,sha,success);
+ d.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,?)').run(success,sha,cf.provider,cf.route,cf.actual_model,10,20,stamp,'recovery-receipt',0);
+ assert.equal((await pick()).route,cf.route,'new valid exact free receipt restores preference');
+ fail('gc-patch-src-'+'4'.repeat(40),NOW+1000,'invalid_receipt');
+ fail('gc-patch-src-'+'5'.repeat(40),NOW+2000,'invalid_receipt');
+ assert.equal((await pick([cf,groq],NOW+2000)).route,cf.route,'source-format invalid receipts alone do not veto another artifact class');
+});
