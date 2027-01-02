@@ -2189,6 +2189,15 @@
         "hosted-ci",
         "local-exec"
       ]
+    },
+    "walter-correction-feedback-boundary-20270102": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci",
+        "local-exec"
+      ]
     }
   }
 }
