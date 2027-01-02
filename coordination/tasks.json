@@ -2,6 +2,27 @@
   "version": 1,
   "tasks": [
     {
+      "id": "live-repo-catchup-number-integrity-20270101",
+      "title": "Preserve actual issue and PR identities in native workforce catch-up",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / ChatGPT 24-hour continuity 20270101",
+      "branch": "fix/live-repo-catchup-number-integrity-20270101",
+      "scopes": [
+        "integrations/hud-cloud/repo-catchup.mjs",
+        "tests/test_rovor_repo_catchup.mjs",
+        "tests/test_hud_repo_source_cloud.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2027-01-02T00:51:13.809Z",
+      "next_update": "Exact local regression and protected CI; verify authority snapshot after release.",
+      "next_action": "Live authenticated repo-catchup at 00:39 UTC reported database IDs 7439822522 / 7439807845 in open_issue_numbers rather than #1635 / #1633; current native discovery completed no_new_evidence_backed_work despite actual GitHub issue feed. Fix exact metadata mapping and malformed issue/pr rows, preserving workflow run IDs and bounded read-only behavior. This delivers correct identifiers; it does not by itself establish queue replenishment.",
+      "acceptance": "Persist real positive safe GitHub issue and PR numbers (not opaque database IDs); run IDs retain exact id. Filter missing/malformed numeric identifiers and PRs in issue collection, deduplicate, keep 8 per field, preserve last-good catch-up receipts and no model/queue/repository writes. Add focused regression to existing protected repo-source test.",
+      "links": [
+        "https://github.com/TeamRovor/rovor-video-engine/issues/1633"
+      ]
+    },
+    {
       "id": "vps-bound-poststage-deferral-20270101",
       "title": "Bound the post-staging VPS release coalescing wait",
       "priority": 1,
@@ -13,10 +34,26 @@
         "tests/test_vps_release_ancestry.py"
       ],
       "depends_on": [],
-      "updated_at": "2027-01-02T00:26:10.078Z",
-      "next_update": "Focused exact ancestry/release suite results and protected PR checks",
-      "next_action": "Test and repair the post-staging verified-tip deferral which currently applies even after the bounded coalescing grace and during an unhealthy live release. Preserve exact protected run and current main/live ancestry, active work preservation, minimum interval, rollback and STOP.",
-      "acceptance": "If a newer verified descendant arrives during stage, prefer it only within the existing healthy coalescing grace. After expiry or an unhealthy live release, the already verified staged ancestor may activate subject to existing activation eligibility and active-work guard. Cover in-grace, expired-grace and unhealthy cases."
+      "updated_at": "2027-01-02T00:51:13.809Z",
+      "next_update": "Exact protected release of 8639ddf or verified healthy descendant.",
+      "next_action": "PR #1636 merged at 8639ddfd813bf38dca6263b3caa08ca8cd242c0f following successful protected safety-tests and telemetry. Trusted automatic main VPS readback still required; no claim of deployment or uninterrupted activity.",
+      "acceptance": "If a newer verified descendant arrives during stage, prefer it only within the existing healthy coalescing grace. After expiry or an unhealthy live release, the already verified staged ancestor may activate subject to existing activation eligibility and active-work guard. Cover in-grace, expired-grace and unhealthy cases.",
+      "evidence": [
+        {
+          "commit": "a7324d5101541a02b5c86078180092334b0ffd9f",
+          "platform": "Python 3.12 / hosted protected CI",
+          "check": "21 release regression tests, py_compile, exact protected full safety and telemetry checks",
+          "result": "all passed; expired grace, crossing grace, unhealthy recovery and healthy deferral covered",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1636"
+        },
+        {
+          "commit": "8639ddfd813bf38dca6263b3caa08ca8cd242c0f",
+          "platform": "GitHub main",
+          "check": "squash merged after protected checks",
+          "result": "merged; release evidence pending",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1636"
+        }
+      ]
     },
     {
       "id": "grounded-provider-controls-20270101",
