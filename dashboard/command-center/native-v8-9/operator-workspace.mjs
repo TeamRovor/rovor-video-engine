@@ -2718,7 +2718,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   live.dataset.state=model&&!historical?model.enabled?'enabled':'stopped':'unknown';box.append(live);
   const values=make(doc,'div','rw-metrics');
   const unknown=model?.unknownJobs?.length||0;
-  for(const [key,label] of [['queued','Queued'],['running',unknown?(unknown===model.running?'Unknown outcome':'Active / unknown'):model?.unknownJobs?'Running':'In flight*'],['reviews','Internal checks']]){
+  for(const [key,label] of [['queued','Queued'],['running',unknown?(unknown===model.running?'Unknown outcome':'Active / unknown'):model?.unknownJobs?'Running':'In flight*'],['reviews', model?.reviewsRecent === 0 && model?.reviewsOlder > 0 ? 'Older internal checks' : 'Internal checks']]){
    const m=metric(doc,(historical?'Last ':'')+label);m.value.textContent=showCount(model?.[key]??null);values.append(m.root);
   }
   box.append(values);
