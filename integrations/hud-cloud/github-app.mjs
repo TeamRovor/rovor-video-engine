@@ -248,7 +248,7 @@ const hasDiscoveryIssueEvidence=row=>hasDefectLabel(row)||titlePriority(row?.tit
 async function getEvidenceJSON(token,route,send){
  return readMetadataJSON(token,route,send,10000,'github_evidence_unavailable');
 }
-export async function readGithubReviewEvidence(token,key,send=fetch,now=Date.now()){
+export async function readGithubReviewEvidence(token,key,send=fetch,now=Date.now(),strictStalePull=false){
  const parsed=evidenceKey.exec(key||'');
  if(!parsed||typeof token!=='string'||token.length<20)throw Error('github_evidence_invalid');
  const [,kind,num]=parsed,id=Number(num);
@@ -281,6 +281,12 @@ export async function readGithubReviewEvidence(token,key,send=fetch,now=Date.now
   Array.isArray(row.assignees)&&row.assignees.length?'issue_assigned':
   !hasDiscoveryIssueEvidence(row)?'issue_no_longer_labeled':'issue_open',title,related_id:null};
  const updated=Date.parse(row.updated_at||'');
+ // A stale search result can lag the exact PR endpoint. On the new
+ // backlog path require explicit current unassigned/non-draft fields and
+ // age bounds; legacy discovery classifications remain unchanged.
+ if(strictStalePull&&(row.draft!==false||!Array.isArray(row.assignees)||row.assignees.length!==0||
+   !Number.isFinite(updated)||updated>now-5*STALE_PULL_DAY||updated<now-180*STALE_PULL_DAY))
+  return {state:'pull_freshness_unverified',title,related_id:null};
  const fresh=Number.isFinite(updated)&&updated<=now&&now-updated<5*86400000;
  return {state:row.merged===true?'pull_merged':row.state==='closed'?'pull_closed':
    row.draft===true?'pull_now_draft':

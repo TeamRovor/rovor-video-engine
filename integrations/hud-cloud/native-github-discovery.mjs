@@ -107,7 +107,7 @@ export async function nativeDiscoveryTick(env,now=Date.now(),send=fetch){
    // Check each exact source before intake; the shared six-slot probe budget
    // and immutable attempt ledger are unchanged.
    let rejectedBacklogProbes=0,backlogUnavailable=false;
-   const verifiedBacklog=new Map();
+   const verifiedBacklog=new Map(),examinedBacklog=new Set();
    if(hostedPending&&!draftBudgetReached&&(idle||lowBuffer)&&record.body.fresh_unattempted<2&&picks.length===0){
     const page=stalePullPage(now,stalePullPages.get(db)||8);
     let window;
@@ -117,7 +117,8 @@ export async function nativeDiscoveryTick(env,now=Date.now(),send=fetch){
      const extra=await currentDiscoveryCandidates({runs:[],successes:[],issues:[],pulls:window.pulls},now,seen,async()=>null);
      for(const pick of extra.slice(0,6)){
       if(await stopped(db,Math.max(now,Date.now())))break;
-      let evidence;try{evidence=await readGithubReviewEvidence(token,pick.key,send,now);}catch{}
+      examinedBacklog.add(pick.key);
+      let evidence;try{evidence=await readGithubReviewEvidence(token,pick.key,send,now,true);}catch{}
       if(evidence?.state!=='pull_open'){rejectedBacklogProbes++;continue;}
       verifiedBacklog.set(pick.key,evidence);
       picks.push(pick);
@@ -130,7 +131,7 @@ export async function nativeDiscoveryTick(env,now=Date.now(),send=fetch){
    // Never invent a candidate body or create a new inbox row for these keys.
    if(hostedPending&&!draftBudgetReached&&picks.length+rejectedBacklogProbes<6){
     const selected=new Set(picks.map(p=>p.key));
-    const expired=record.body.expired_unattempted_keys.filter(k=>!selected.has(k));
+    const expired=record.body.expired_unattempted_keys.filter(k=>!selected.has(k)&&!examinedBacklog.has(k));
     // The available slots bound this scan but do not change its rotation.
     for(const key of expiredDiscoveryWindow(expired,now,6-picks.length-rejectedBacklogProbes))picks.push({key,revalidateOnly:true});
    }

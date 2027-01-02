@@ -626,3 +626,34 @@ test('stale backlog replenishes below low-water while an authorized assignment i
  assert.equal((await nativeDiscoveryTick(env,at,send)).state,'interval_not_due','healthy buffer does not cause extra scan');
  assert.equal(search,1);
 });
+
+test('stale search evidence cannot admit a PR whose exact response omits current eligibility or has aged out, including expired ledger overlap',async()=>{
+ const {env,sqlite}=setup();arm(sqlite);enableHostedIdle(sqlite);
+ const repo='https://api.github.com/repos/TeamRovor/rovor-video-engine',old=new Date(NOW-8*86400000).toISOString(),tooOld=new Date(NOW-181*86400000).toISOString(),base=upstream([]);
+ const keys=[860,861,862,863,864,865];
+ sqlite.prepare("INSERT INTO hud_auto_discovery_inbox(id,discovery_key,day_id,created_at,content,priority,state) VALUES(?,?,?,?,?,?,'pending_review')").run(crypto.randomUUID(),'pr-860',Math.floor((NOW-37*86400000)/86400000),NOW-37*86400000,'[ROVOR-DISCOVERY:pr-860] Old unattempted record',42);
+ let exact=[];
+ const send=async(url,init)=>{
+  if(url.includes('/search/issues?'))return Response.json({total_count:64,incomplete_results:false,items:keys.map(number=>({number,state:'open',assignees:[],updated_at:old,pull_request:{url:repo+'/pulls/'+number},repository_url:repo}))});
+  if(url.includes('/pulls?')||url.includes('/issues?'))return Response.json([]);
+  if(url.includes('/actions/runs?'))return Response.json({workflow_runs:[]});
+  const m=url.match(/\/pulls\/(\d+)$/);if(m){
+   const n=Number(m[1]);exact.push(n);
+   const row={number:n,title:'PR current source',state:'open',draft:false,assignees:[],updated_at:old};
+   if(n===860)delete row.draft;
+   if(n===861)delete row.assignees;
+   if(n===862)row.updated_at=tooOld;
+   if(n===863)row.draft=true;
+   if(n===864)row.assignees=[{id:1}];
+   if(n===865)row.updated_at=new Date(NOW-1000).toISOString();
+   return Response.json(row);
+  }
+  return base(url,init);
+ };
+ const result=await nativeDiscoveryTick(env,NOW,send);
+ assert.equal(result.state,'no_new_evidence_backed_work');
+ assert.deepEqual(exact,keys);
+ assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_auto_discovery_inbox').get().n,1);
+ assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_auto_discovery_revalidations').get().n,0);
+ assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,0);
+});
