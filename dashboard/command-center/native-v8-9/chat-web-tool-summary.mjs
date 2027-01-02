@@ -1,6 +1,9 @@
 // A model sees only predefined observations from the public home page or
 // two public discovery files. Exclude page title/text, arbitrary URLs,
 // receipt/actor identifiers, private reports and all user data.
+// The discovery validator admits only an HTTP status or null, so a saved
+// attempt alone cannot establish externally observed website evidence.
+const hasDiscoveryHttpEvidence=files=>files.some(file=>file.http_status!==null);
 export function buildPublicWebsitePrompt(kind,value,now,searchDiscoveryEvidence){
  const parts=['ROVOR Digital — publicly observable website evidence, not a deployment or indexing claim.'];
  if(kind==='website'){
@@ -21,7 +24,7 @@ export function buildPublicWebsitePrompt(kind,value,now,searchDiscoveryEvidence)
   parts.push('Do not infer visual accessibility, link validity, SEO rank or whole-page contents from a limited/static observation.');
  }else if(kind==='search-discovery'){
   const report=searchDiscoveryEvidence(value,now);
-  if(!report?.receipt||report.receipt.observedAt<=0)return null;
+  if(!report?.receipt||report.receipt.observedAt<=0||!hasDiscoveryHttpEvidence(report.receipt.files))return null;
   parts.push('Observed: '+new Date(report.receipt.observedAt).toISOString());
   for(const x of report.receipt.files){
    parts.push(x.url+' · '+(x.http_status===null?'no HTTP response':'HTTP '+x.http_status)+' · '+x.state);
@@ -49,12 +52,14 @@ export function summarizePublicWebTool(kind,value,now,{publicWebsitePrompt,searc
  const stamp=new Date(r.observed_at).toLocaleString();
  const lead=value.in_progress?'A newer check is in progress. Last completed observation: '+stamp+'.':value.reused===true?'Reused the saved check from '+stamp+'.':'Checked at '+stamp+'.';
  const pieces=[lead];
+ let unavailable=false;
  const status=x=>x===null?'no HTTP response':'HTTP '+x;
  if(kind==='website'){
   const urlOk=['https://rovordigital.com/','https://www.rovordigital.com/'].includes(r.final_url);
   const states={inspected:'HTML retrieved',inspected_prefix:'bounded HTML sample retrieved',redirect_rejected:'redirect not followed outside the allowed company homepage',http_error:'HTTP error',not_html:'response was not HTML',unavailable:'website read unavailable',stopped_before_fetch:'stopped before fetching'};
   if(r.source!=='rovor_public_website_tool'||r.tool!=='website.inspect_home'||!urlOk||(r.requested_url!==undefined&&!['https://rovordigital.com/','https://www.rovordigital.com/'].includes(r.requested_url))||!Object.hasOwn(states,r.state)||
      !(r.http_status===null||Number.isInteger(r.http_status)&&r.http_status>=100&&r.http_status<=599))return null;
+  unavailable=r.http_status===null||r.state==='stopped_before_fetch';
   pieces.push('ROVOR homepage: '+status(r.http_status)+' · '+states[r.state]+'.');
   if(['inspected','inspected_prefix'].includes(r.state)){
    if(!publicWebsitePrompt('website',value,now))return null;
@@ -69,12 +74,14 @@ export function summarizePublicWebTool(kind,value,now,{publicWebsitePrompt,searc
   }
  }else{
   const proof=searchDiscoveryEvidence(value,now);if(!proof?.receipt)return null;
+  unavailable=!hasDiscoveryHttpEvidence(proof.receipt.files);
   for(const f of proof.receipt.files){
    if(f.kind==='robots'&&f.state==='observed_robots')pieces.push('robots.txt: '+status(f.http_status)+' · wildcard user agent '+(f.wildcard_agent?'found':'not observed')+'; root disallow '+(f.root_disallow_directive?'observed':'not observed')+'; sitemap declaration '+(f.declares_site_sitemap?'found':'not observed')+'.');
    else if(f.kind==='sitemap'&&f.state==='observed_sitemap')pieces.push('sitemap.xml: '+status(f.http_status)+' · '+f.location_elements+' location'+(f.location_elements===1?'':'s')+'; homepage '+(f.homepage_listed===null?'not checked':f.homepage_listed?'listed':'not listed')+'.');
    else pieces.push((f.kind==='robots'?'robots.txt':'sitemap.xml')+': '+status(f.http_status)+' · '+f.state.replaceAll('_',' ')+'.');
   }
-  pieces.push('This checks the two public discovery files, not Google indexing or child sitemap contents.');
+  pieces.push(unavailable?'No HTTP observation of either discovery file was confirmed.':'This checks the two public discovery files, not Google indexing or child sitemap contents.');
  }
- return {text:pieces.join('\n\n'),unavailable:false};
+ if(unavailable)pieces[0]=value.in_progress?'A newer check is in progress. Last recorded attempt: '+stamp+'.':value.reused===true?'Reused the saved attempt from '+stamp+'.':'Attempt recorded at '+stamp+'.';
+ return {text:pieces.join('\n\n'),unavailable};
 }
