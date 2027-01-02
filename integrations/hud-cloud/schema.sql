@@ -144,6 +144,19 @@ CREATE INDEX IF NOT EXISTS hud_auto_discovery_day
 CREATE INDEX IF NOT EXISTS hud_auto_discovery_recent
   ON hud_auto_discovery_inbox(created_at DESC);
 
+-- Independent fresh GitHub evidence for an expired, never-attempted finding.
+-- Keep the original proposal immutable; these are evidence receipts, not jobs.
+CREATE TABLE IF NOT EXISTS hud_auto_discovery_revalidations (
+  discovery_key TEXT NOT NULL REFERENCES hud_auto_discovery_inbox(discovery_key),
+  observed_at INTEGER NOT NULL CHECK(observed_at>0),
+  evidence_state TEXT NOT NULL CHECK(evidence_state IN ('check_failed','issue_open','pull_open')),
+  PRIMARY KEY(discovery_key,observed_at)
+);
+CREATE TRIGGER IF NOT EXISTS hud_discovery_revalidation_immutable BEFORE UPDATE ON hud_auto_discovery_revalidations
+ BEGIN SELECT RAISE(ABORT,'discovery_revalidation_immutable'); END;
+CREATE TRIGGER IF NOT EXISTS hud_discovery_revalidation_retain BEFORE DELETE ON hud_auto_discovery_revalidations
+ BEGIN SELECT RAISE(ABORT,'discovery_revalidation_immutable'); END;
+
 
 -- Separate Mac-independent, owner-approved Gemini pilot lane. Never shares
 -- the ChatGPT Site's private D1 or claims to sync its owner PASS/FAIL ledger.

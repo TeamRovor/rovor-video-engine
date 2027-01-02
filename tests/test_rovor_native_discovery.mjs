@@ -311,3 +311,109 @@ test('explicit keep-working request promotes genuine repository evidence before 
  assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_claims').get().n,0);
  const again=await requestBusinessWork(env,body,NOW+2);assert.equal(again.body.state,'already_working');assert.equal(again.body.active_jobs,1);
 });
+
+test('native discovery revalidates expired never-attempted evidence exactly once without replay',async()=>{
+ const {env,sqlite}=setup();arm(sqlite);enableHostedIdle(sqlite);
+ const old=NOW-37*3600000,key='issue-981',id=crypto.randomUUID();
+ sqlite.prepare("INSERT INTO hud_auto_discovery_inbox(id,discovery_key,day_id,created_at,content,priority,state) VALUES(?,?,?,?,?,?,'pending_review')").run(id,key,Math.floor(old/86400000),old,'[ROVOR-DISCOVERY:'+key+'] Original immutable report',90);
+ const candidate={number:981,state:'open',title:'P0: actual reproducible repair',updated_at:new Date(NOW).toISOString(),assignees:[],labels:[]};
+ const calls=[],base=upstream(calls);let proofReads=0;
+ const send=async(url,init)=>{
+  if(url.includes('/issues?'))return Response.json([candidate]);
+  if(url.endsWith('/issues/981')){proofReads++;return Response.json(candidate);}
+  if(url.includes('/actions/runs?'))return Response.json({workflow_runs:[]});
+  return base(url,init);
+ };
+ const result=await nativeDiscoveryTick(env,NOW,send);
+ assert.equal(result.assignment_queued,true);assert.equal(result.discovery_key,key);assert.equal(proofReads,1);
+ assert.equal(sqlite.prepare('SELECT created_at FROM hud_auto_discovery_inbox WHERE id=?').get(id).created_at,old);
+ assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_auto_discovery_inbox').get().n,1);
+ const proof=sqlite.prepare('SELECT * FROM hud_auto_discovery_revalidations').get();
+ assert.equal(proof.discovery_key,key);assert.equal(proof.evidence_state,'issue_open');assert(proof.observed_at>=NOW);
+ assert.throws(()=>sqlite.exec("UPDATE hud_auto_discovery_revalidations SET observed_at=observed_at+1"),/discovery_revalidation_immutable/);
+ assert.throws(()=>sqlite.exec("DELETE FROM hud_auto_discovery_revalidations"),/discovery_revalidation_immutable/);
+ assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE task_id=?").get('cloud-discovery-'+key).n,1);
+ assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_claims').get().n,0);
+ sqlite.exec("UPDATE hud_cloud_workforce_jobs SET state='failed' WHERE state='queued'");
+ sqlite.prepare('UPDATE hud_hosted_worker_contact SET observed_at=? WHERE id=1').run(NOW+38*3600000);
+ await nativeDiscoveryTick(env,NOW+38*3600000,send);
+ assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE task_id=?").get('cloud-discovery-'+key).n,1);
+});
+
+test('expired discovery revalidation fails closed on changed evidence, STOP, or prior attempt',async()=>{
+ for(const scenario of ['closed','assigned','unavailable','stopped','attempted','legacy']){
+  const {env,sqlite}=setup();arm(sqlite);if(scenario!=='legacy')enableHostedIdle(sqlite);
+  const old=NOW-37*3600000,key='issue-982';
+  sqlite.prepare("INSERT INTO hud_auto_discovery_inbox(id,discovery_key,day_id,created_at,content,priority,state) VALUES(?,?,?,?,?,?,'pending_review')").run(crypto.randomUUID(),key,Math.floor(old/86400000),old,'Original immutable report',90);
+  if(scenario==='attempted')sqlite.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review) VALUES(?,?,'Mike','code_review','Old','Old',?,'v2',?,'failed','not_recorded')").run('prior-attempt','cloud-discovery-'+key,'a'.repeat(40),old);
+  const candidate={number:982,state:'open',title:'P0: actual defect',updated_at:new Date(NOW).toISOString(),assignees:[],labels:[]};
+  const base=upstream([]);let reads=0;
+  const send=async(url,init)=>{
+   if(url.includes('/issues?'))return Response.json([candidate]);
+   if(url.endsWith('/issues/982')){
+    reads++;
+    if(scenario==='unavailable')return new Response(null,{status:503});
+    if(scenario==='stopped')sqlite.exec('UPDATE hud_cloud_workforce_control SET enabled=0');
+    return Response.json({...candidate,...(scenario==='closed'?{state:'closed'}:scenario==='assigned'?{assignees:[{login:'active-owner'}]}:{})});
+   }
+   if(url.includes('/actions/runs?'))return Response.json({workflow_runs:[]});
+   return base(url,init);
+  };
+  await nativeDiscoveryTick(env,NOW,send);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_auto_discovery_revalidations').get().n,0,scenario);
+  assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE state='queued'").get().n,0,scenario);
+  assert.equal(sqlite.prepare('SELECT created_at FROM hud_auto_discovery_inbox WHERE discovery_key=?').get(key).created_at,old,scenario);
+  if(scenario==='attempted'||scenario==='legacy')assert.equal(reads,0,scenario);
+ }
+});
+
+test('revalidated evidence consumes the same atomic hosted pending capacity, without rewriting originals',async()=>{
+ const {env,sqlite}=setup();arm(sqlite);enableHostedIdle(sqlite);
+ const {recordDiscoveryRevalidation,discoveryStatus}=await import('../integrations/hud-cloud/discovery-inbox.mjs');
+ const old=NOW-37*3600000,insert=sqlite.prepare("INSERT INTO hud_auto_discovery_inbox(id,discovery_key,day_id,created_at,content,priority,state) VALUES(?,?,?,?,?,?,'pending_review')");
+ for(let i=0;i<12;i++)insert.run(crypto.randomUUID(),'issue-'+(1000+i),Math.floor((i<5?NOW:old)/86400000),i<5?NOW:old,'Original',90);
+ const attempts=await Promise.all(Array.from({length:7},(_,i)=>recordDiscoveryRevalidation(env.DB,'issue-'+(1005+i),'issue_open',NOW)));
+ assert.equal(attempts.filter(x=>x.status===202).length,1);
+ assert.equal((await discoveryStatus(env.DB,NOW)).body.fresh_unattempted,6);
+ assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_auto_discovery_revalidations').get().n,1);
+ assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_auto_discovery_inbox WHERE created_at=?').get(old).n,7);
+});
+
+test('expired never-attempted PR outside current GitHub listings is independently revalidated',async()=>{
+ const {env,sqlite}=setup();arm(sqlite);enableHostedIdle(sqlite);
+ const old=NOW-40*86400000,key='pr-515';
+ sqlite.prepare("INSERT INTO hud_auto_discovery_inbox(id,discovery_key,day_id,created_at,content,priority,state) VALUES(?,?,?,?,?,?,'pending_review')").run(crypto.randomUUID(),key,Math.floor(old/86400000),old,'Original stale PR review',42);
+ const base=upstream([]);let direct=0;
+ const send=async(url,init)=>{
+  if(url.includes('/issues?')||url.includes('/pulls?'))return Response.json([]);
+  if(url.includes('/actions/runs?'))return Response.json({workflow_runs:[]});
+  if(url.endsWith('/pulls/515')){direct++;return Response.json({number:515,state:'open',draft:false,merged:false,assignees:[],title:'Existing unresolved pull',updated_at:new Date(old).toISOString()});}
+  return base(url,init);
+ };
+ const result=await nativeDiscoveryTick(env,NOW,send);
+ assert.equal(direct,1);assert.equal(result.assignment_queued,true);
+ assert.equal(result.discovery_key,key);
+ assert.equal(sqlite.prepare("SELECT task_id FROM hud_cloud_workforce_jobs WHERE state='queued'").get().task_id,'cloud-discovery-'+key);
+ assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_auto_discovery_revalidations').get().n,1);
+ assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_auto_discovery_inbox').get().n,1);
+});
+
+test('targeted expired window is bounded and rotates past stale findings',async()=>{
+ const {env,sqlite}=setup();arm(sqlite);enableHostedIdle(sqlite);
+ const old=NOW-40*86400000,ins=sqlite.prepare("INSERT INTO hud_auto_discovery_inbox(id,discovery_key,day_id,created_at,content,priority,state) VALUES(?,?,?,?,?,?,'pending_review')");
+ for(let i=0;i<12;i++)ins.run(crypto.randomUUID(),'pr-'+(700+i),Math.floor(old/86400000),old-i,'Original stale PR',42);
+ const checked=[],base=upstream([]);
+ const send=async(url,init)=>{
+  if(url.includes('/issues?')||url.includes('/pulls?'))return Response.json([]);
+  if(url.includes('/actions/runs?'))return Response.json({workflow_runs:[]});
+  const match=url.match(/\/pulls\/(\d+)$/);
+  if(match){checked.push(Number(match[1]));return Response.json({number:Number(match[1]),state:'closed',merged:true,title:'Superseded',updated_at:new Date(old).toISOString()});}
+  return base(url,init);
+ };
+ await nativeDiscoveryTick(env,NOW,send);
+ assert.equal(checked.length,6);assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_auto_discovery_revalidations').get().n,0);
+ sqlite.prepare('UPDATE hud_hosted_worker_contact SET observed_at=? WHERE id=1').run(NOW+5*60000);
+ await nativeDiscoveryTick(env,NOW+5*60000,send);
+ assert.equal(checked.length,12);assert.equal(new Set(checked).size,12);
+ assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,0);
+});

@@ -3,7 +3,7 @@
 import {githubAppConfigured,mintGithubReadToken,readGithubDiscovery,readGithubReviewEvidence} from './github-app.mjs';
 import {currentDiscoveryCandidates} from './discovery-candidates.mjs';
 import {recordRepoCatchup} from './repo-catchup.mjs';
-import {submitDiscovery,discoveryStatus,DAILY_AUTOMATED_LIMIT,HOSTED_PENDING_DISCOVERY_LIMIT} from './discovery-inbox.mjs';
+import {submitDiscovery,discoveryStatus,canRevalidateDiscovery,recordDiscoveryRevalidation,DAILY_AUTOMATED_LIMIT,HOSTED_PENDING_DISCOVERY_LIMIT} from './discovery-inbox.mjs';
 import {bootstrapMode} from './hosted-bootstrap.mjs';
 import {freshDiscovery,refillDiscovery,HOSTED_BACKGROUND_DAILY,HOSTED_PROVIDER_LIMITED} from './approved-workforce.mjs';
 const HOUR=3600000,IDLE_SCAN=5*60000,DAY=86400000;
@@ -69,16 +69,39 @@ export async function nativeDiscoveryTick(env,now=Date.now(),send=fetch){
    if(!await stopped(db,Math.max(now,Date.now())))await recordRepoCatchup(db,token,data,now,send);
    stage='candidate_evidence';
    const seen=new Set(record.body.recent_keys);
+   // Never retry attempted work. Only expired, unattempted keys may be
+   // considered again, and even those require a new exact GitHub read.
+   if(hostedPending)for(const key of record.body.expired_unattempted_keys)seen.delete(key);
    const picks=draftBudgetReached?[]:(await currentDiscoveryCandidates(data,now,seen,async key=>{
     if(await stopped(db,Math.max(now,Date.now())))return null;
     return readGithubReviewEvidence(token,key,send,now);
    })).slice(0,6);
+   // An old finding can fall off the bounded GitHub list even while its
+   // exact PR/check remains actionable. Revisit a rotating window under the
+   // existing clock, using the unused slots of this same six-finding scan.
+   // Never invent a candidate body or create a new inbox row for these keys.
+   if(hostedPending&&!draftBudgetReached&&picks.length<6){
+    const selected=new Set(picks.map(p=>p.key));
+    const expired=record.body.expired_unattempted_keys.filter(k=>!selected.has(k));
+    const windows=Math.ceil(expired.length/6);
+    const offset=windows>1?(Math.floor(now/IDLE_SCAN)%windows)*6:0;
+    for(const key of expired.slice(offset,offset+6-picks.length))picks.push({key,revalidateOnly:true});
+   }
    state=draftBudgetReached?full:'no_new_evidence_backed_work';
    stage='discovery_intake';
    for(const pick of picks){
     if(await stopped(db,Math.max(now,Date.now()))){state='stopped';break;}
-    const result=await submitDiscovery(db,pick,now,undefined,hostedPending);
-    if(result.status===409)continue;
+    let result=pick.revalidateOnly?null:await submitDiscovery(db,pick,now,undefined,hostedPending);
+    if((pick.revalidateOnly||result?.status===409)&&hostedPending&&await canRevalidateDiscovery(db,pick.key,now)){
+     let evidence;try{evidence=await readGithubReviewEvidence(token,pick.key,send,now);}catch{continue;}
+     if(await stopped(db,Math.max(now,Date.now()))){state='stopped';break;}
+     const expected=pick.key.startsWith('issue-')?'issue_open':pick.key.startsWith('pr-')?'pull_open':'check_failed';
+     if(evidence?.state!==expected)continue;
+     // Use the same conservative scan timestamp as new proposals for capacity;
+     // the standing gate is independently checked against the actual clock.
+     result=await recordDiscoveryRevalidation(db,pick.key,expected,now,Math.max(now,Date.now()));
+    }
+    if(!result||result.status===409)continue;
     // The atomic inbox capacity is authoritative even if another writer
     // admitted work while GitHub evidence was being read.
     if(result.status===429){if(key===null)state=full;break;}
