@@ -27,17 +27,17 @@
       "title": "Bound the post-staging VPS release coalescing wait",
       "priority": 1,
       "status": "active",
-      "owner": "Amar / ChatGPT 24-hour continuity 20270101",
-      "branch": "fix/vps-bound-poststage-deferral-20270101",
+      "owner": "Amar / Dot Priority Zero VPS infrastructure 20270102",
+      "branch": "fix/independent-omniroute-host-health-20270102",
       "scopes": [
         "integrations/hud-cloud/vps-runtime/deploy-reviewed-release.py",
         "tests/test_vps_release_ancestry.py"
       ],
       "depends_on": [],
-      "updated_at": "2027-01-02T00:51:13.809Z",
-      "next_update": "Exact protected release of 8639ddf or verified healthy descendant.",
-      "next_action": "PR #1636 merged at 8639ddfd813bf38dca6263b3caa08ca8cd242c0f following successful protected safety-tests and telemetry. Trusted automatic main VPS readback still required; no claim of deployment or uninterrupted activity.",
-      "acceptance": "If a newer verified descendant arrives during stage, prefer it only within the existing healthy coalescing grace. After expiry or an unhealthy live release, the already verified staged ancestor may activate subject to existing activation eligibility and active-work guard. Cover in-grace, expired-grace and unhealthy cases.",
+      "updated_at": "2027-01-02T04:08:00.000Z",
+      "next_update": "Focused host guard regression and protected VPS activation; verify actual Docker health/readback.",
+      "next_action": "PR #1636 merged at 8639ddfd813bf38dca6263b3caa08ca8cd242c0f following successful protected safety-tests and telemetry. Trusted automatic main VPS readback still required; no claim of deployment or uninterrupted activity. Under Amar permanent infrastructure directive and TeamRovor handoff 8298480284, root takes this exact existing two-file scope for deterministic OmniRoute health recovery through already self-installed protected VPS deployer invocation. Preserve previous deploy interval, active-work, rollback, STOP and provider constraints; no new scheduler, DB, service, inference, credentials or healthy restart.",
+      "acceptance": "If a newer verified descendant arrives during stage, prefer it only within the existing healthy coalescing grace. After expiry or an unhealthy live release, the already verified staged ancestor may activate subject to existing activation eligibility and active-work guard. Cover in-grace, expired-grace and unhealthy cases. Existing host invocation checks only the exact running OmniRoute container and attempts a controlled recovery only after sustained unhealthy same-generation proof and bounded cooldown. Unknown, stopped, starting or healthy states never restart; recovery guard cannot prevent ordinary protected deployment. Existing direct host drop-in, if loaded, is not duplicated; real live verification is separate.",
       "evidence": [
         {
           "commit": "a7324d5101541a02b5c86078180092334b0ffd9f",
@@ -53,6 +53,9 @@
           "result": "merged; release evidence pending",
           "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1636"
         }
+      ],
+      "links": [
+        "https://github.com/TeamRovor/rovor-video-engine/issues/1646#issuecomment-8298480284"
       ]
     },
     {
