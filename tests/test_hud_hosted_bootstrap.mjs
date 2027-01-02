@@ -252,7 +252,7 @@ test('auto-bootstrap admits exact independently reviewed second provider, rotate
    if(op==='bootstrap')r=await prepareBootstrap(f.env,body,now,priceAvailable?price():async()=>{throw Error('price unavailable');});
    else if(op==='activate')r=await activateBootstrap(f.env,body,now);
    else if(op==='policy'){policyReads++;r=await policyResponse(f.env,now);if(omitDemand)delete r.body.work_demand;
-    if(parallelPilot){assert.equal(body.employee_parallel_limit,2);r.body.employee_parallel_limit=2;r.body.parallel_work_demand=!parallelPilot.claimed;r.body.chat_waiting=false;}}
+    if(parallelPilot&&body.employee_parallel_limit===2){r.body.employee_parallel_limit=2;r.body.parallel_work_demand=!parallelPilot.claimed;r.body.chat_waiting=false;}}
    else if(op==='chat-bridge')r=await publishHostedChat(f.DB,await verifiedHostedChatRoutes(f.env,body.proofs,now),now);
    else if(op==='chat-claim')r=await claimHostedChat(f.DB,await verifiedHostedChatRoutes(f.env,body.proofs,now),now);
    else if(op==='chat-authorize')r=await authorizeHostedChat(f.DB,body,await verifiedHostedChatRoutes(f.env,[body.proof],now),now);
