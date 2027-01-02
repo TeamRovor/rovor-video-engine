@@ -10701,10 +10701,26 @@
         "tests/test_source_skill_lessons.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2027-01-02T00:01:13.721Z",
-      "next_update": "After focused local regression checks and protected PR CI",
-      "next_action": "Deduplicate failure evidence by exact job and source request per lesson, suppress repeated coaching text, and test bounded ranking without new inference.",
-      "acceptance": "Duplicate job/outcome rows and retry copies of the same request cannot inflate cross-task lesson confidence; specialized recent verified lessons still rank, coaching preserves prompt transport and existing source authorization. Focused Node tests pass."
+      "updated_at": "2027-01-02T00:04:24.633Z",
+      "next_update": "After PR #1631 protected safety CI and exact deployed release readback",
+      "next_action": "Implemented distinct verified request/job lesson evidence and unique two-lesson coaching. PR #1631 is open; local regression checks passed. Merge after protected safety CI succeeds, then verify the deployed commit and subsequent real workforce outputs without inference probes. Production was live with 8 selectable providers and 31 routes, but 0 queued/running and 13 pending reviews at observation. Dispatcher and receipt learning scopes remain with their existing owners.",
+      "acceptance": "Duplicate job/outcome rows and retry copies of the same request cannot inflate cross-task lesson confidence; specialized recent verified lessons still rank, coaching preserves prompt transport and existing source authorization. Focused Node tests pass.",
+      "evidence": [
+        {
+          "commit": "542478fcd186e9396f5e7ce4d3a917ed89f7612a",
+          "platform": "macOS Node 24.22.0",
+          "check": "node --test tests/test_source_skill_lessons.mjs",
+          "result": "3 passed; duplicate/retry receipt suppression, digest verification, distinct lessons, prompt budget and payload roundtrip; no inference",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1631"
+        },
+        {
+          "commit": "366ab31ec59fcad8b85af1b47fd361305aec128f",
+          "platform": "macOS Python 3.9.6",
+          "check": "python3 tools/project_loop.py check; python3 tools/task_routing_pair.py paired dry-run",
+          "result": "Valid 295-task claim/routing pair; no overlapping claim on re-read",
+          "reference": "coordination/tasks.json"
+        }
+      ]
     },
     {
       "id": "vps-coalesce-overdue-workforce-wakes-20270101",
