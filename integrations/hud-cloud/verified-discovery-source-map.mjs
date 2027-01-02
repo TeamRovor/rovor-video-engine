@@ -1,3 +1,4 @@
+import {repoSourceByteLimit} from './repo-source.mjs';
 // Pure adapter from trusted, current Actions metadata and protected registry
 // to an existing reviewed-product session. The gateway must independently
 // re-read source, standing scope, attempt history and authorize any request.
@@ -6,7 +7,7 @@ const REPO='TeamRovor/rovor-video-engine',MAIN='main';
 const SHA=/^[a-f0-9]{40}$/,DIGEST=/^[a-f0-9]{64}$/,KEY=/^[a-z0-9-]{1,80}$/;
 const EVENTS=new Set(['push','workflow_dispatch','workflow_run','schedule']);
 const MAX_OBSERVATION_AGE=120000,MAX_FAILURE_AGE=36*3600000;
-const MAX_SOURCE_BYTES=300000,MAX_RULES=256;
+const MAX_RULES=256;
 const encoder=new TextEncoder();
 const object=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
 const match=(v,re)=>typeof v==='string'&&re.test(v);
@@ -95,13 +96,13 @@ export async function verifiedDiscoverySourceCandidate(input){
  if(mapped.length!==1||!match(mapped[0].rule_check,KEY)||!match(mapped[0].rule_session_sha256,DIGEST))return null;
  const [registration]=mapped,selected=rules.filter(rule=>object(rule)&&rule.check===registration.rule_check);
  if(selected.length!==1||!validRule(selected[0]))return null;
- const [rule]=selected;
+ const [rule]=selected,sourceLimit=repoSourceByteLimit(rule.path);
  if(rules.filter(r=>object(r)&&r.id===rule.id).length!==1||
    !validStanding(standing,rule.path,o.head_sha,now)||
    !object(source)||!fixedRepo(source)||source.commit_sha!==o.head_sha||source.path!==rule.path||
-   !match(source.blob_sha,SHA)||typeof source.content!=='string'||source.content.length>MAX_SOURCE_BYTES)return null;
+   !match(source.blob_sha,SHA)||typeof source.content!=='string'||source.content.length>sourceLimit)return null;
  const bytes=encoder.encode(source.content);
- if(bytes.length>MAX_SOURCE_BYTES||!exactOriginal(rule,source.content))return null;
+ if(bytes.length>sourceLimit||!exactOriginal(rule,source.content))return null;
  const identity=await sessionFor(rule);
  if(identity!==registration.rule_session_sha256||attempts.queried_session_sha256!==identity||attempts.session_present||
    await blobFor(bytes)!==source.blob_sha)return null;
