@@ -5,7 +5,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {mintGithubReadToken} from '../integrations/hud-cloud/github-app.mjs';
 import {repoCatchupStatus} from '../integrations/hud-cloud/repo-catchup.mjs';
-import {nativeDiscoveryTick,nativeDiscoveryStatus,expiredDiscoveryWindow} from '../integrations/hud-cloud/native-github-discovery.mjs';
+import {nativeDiscoveryTick,nativeDiscoveryStatus,expiredDiscoveryWindow,stalePullPage} from '../integrations/hud-cloud/native-github-discovery.mjs';
 import {handle} from '../integrations/hud-cloud/worker.mjs';
 const NOW=Date.now(),R='r'.repeat(40),W='w'.repeat(40);
 const pair=generateKeyPairSync('rsa',{modulusLength:2048});
@@ -506,4 +506,154 @@ test('active buffering keeps STOP, uncertain isolation, fresh contact and low-wa
   let calls=0;const result=await nativeDiscoveryTick(env,at,async()=>{calls++;throw Error('no expected network');});
   assert.equal(result.state,reason==='stop'?'stopped':'interval_not_due',reason);assert.equal(calls,0,reason);
  }
+});
+
+test('idle discovery sees genuinely stale unassigned PR evidence hidden behind eight new PRs, with current exact rechecks',async()=>{
+ const {env,sqlite}=setup();arm(sqlite);const at=NOW+((8-(Math.floor(NOW/(5*60000))%8))%8)*5*60000;enableHostedIdle(sqlite,at);
+ const old=new Date(NOW-8*86400000).toISOString(),recent=new Date(NOW-1000).toISOString(),repo='https://api.github.com/repos/TeamRovor/rovor-video-engine';
+ const newest=Array.from({length:8},(_,i)=>({number:1000+i,state:'open',draft:false,assignees:[],updated_at:recent}));
+ const candidates=[777,778,779,780,781,782].map(number=>({number,state:'open',assignees:[],updated_at:old,pull_request:{url:repo+'/pulls/'+number},repository_url:repo}));
+ // Real immutable prior attempt must not be re-admitted or re-read.
+ sqlite.prepare("INSERT INTO hud_auto_discovery_inbox(id,discovery_key,day_id,created_at,content,priority,state) VALUES(?,?,?,?,?,?,'pending_review')").run(crypto.randomUUID(),'pr-781',Math.floor(NOW/86400000),NOW-1000,'Previously attempted exact evidence',42);
+ sqlite.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state) VALUES(?,?,'Mike','code_review','Prior public investigation','Public evidence',?,'v2',?,'failed')").run('prior-job','cloud-discovery-pr-781','a'.repeat(40),NOW-1000);
+ const pages=[],exact=[],calls=[],base=upstream(calls);
+ const send=async(url,init)=>{
+  if(url.includes('/search/issues?')){
+   const p=new URL(url).searchParams;assert.match(p.get('q'),/repo:TeamRovor\/rovor-video-engine is:pr is:open no:assignee draft:false updated:/);assert.equal(p.get('per_page'),'8');assert.equal(init.method,'GET');assert.equal(init.redirect,'manual');
+   pages.push(Number(p.get('page')));return Response.json({total_count:52,incomplete_results:false,items:candidates.map(x=>x.number===782?{...x,repository_url:'https://api.github.com/repos/other/repo'}:x)});
+  }
+  if(url.includes('/pulls?'))return Response.json(newest);
+  if(url.includes('/issues?')||url.includes('/actions/runs?'))return Response.json(url.includes('/actions/')?{workflow_runs:[]}:[]);
+  const m=url.match(/\/pulls\/(\d+)$/);
+  if(m){const n=Number(m[1]);exact.push(n);return Response.json({number:n,title:'Actual public PR',state:n===778?'closed':'open',draft:n===779,assignees:[],updated_at:n===780?recent:old});}
+  return base(url,init);
+ };
+ const result=await nativeDiscoveryTick(env,at,send);
+ assert.equal(result.assignment_queued,true);assert.equal(result.discovery_key,'pr-777');
+ assert.deepEqual(pages,[1]);assert.deepEqual(exact,[777,778,779,780]);
+ assert.deepEqual(sqlite.prepare("SELECT discovery_key FROM hud_auto_discovery_inbox ORDER BY discovery_key").all().map(x=>x.discovery_key),['pr-777','pr-781']);
+ assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE state='queued'").get().n,1);
+ assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_claims').get().n,0);
+});
+
+test('depleted discovery rotates one bounded stale PR window across all known pages without fake admissions',async()=>{
+ const {env,sqlite}=setup();arm(sqlite);enableHostedIdle(sqlite);
+ const pages=[],repo='https://api.github.com/repos/TeamRovor/rovor-video-engine',old=new Date(NOW-12*86400000).toISOString(),base=upstream([]);
+ const send=async(url,init)=>{
+  if(url.includes('/search/issues?')){
+   const page=Number(new URL(url).searchParams.get('page'));pages.push(page);
+   return Response.json({total_count:52,incomplete_results:false,items:page>7?[]:[{number:900+page,state:'open',assignees:[],updated_at:old,pull_request:{url:repo+'/pulls/'+(900+page)},repository_url:repo}]});
+  }
+  if(url.includes('/pulls?')||url.includes('/issues?'))return Response.json([]);
+  if(url.includes('/actions/runs?'))return Response.json({workflow_runs:[]});
+  const m=url.match(/\/pulls\/(\d+)$/);if(m)return Response.json({number:Number(m[1]),title:'Superseded real PR',state:'closed',merged:true,updated_at:old});
+  return base(url,init);
+ };
+ for(let step=0;step<8;step++){
+  const at=NOW+step*5*60000;sqlite.prepare('UPDATE hud_hosted_worker_contact SET observed_at=? WHERE id=1').run(at);
+  assert.equal((await nativeDiscoveryTick(env,at,send)).state,'no_new_evidence_backed_work');
+ }
+ assert.equal(pages[0],stalePullPage(NOW));
+ assert.deepEqual([...new Set(pages.slice(1))].sort((a,b)=>a-b),[1,2,3,4,5,6,7]);
+ assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_auto_discovery_inbox').get().n,0);
+ assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,0);
+});
+
+test('optional stale backlog search fails closed, preserves independently verified old evidence, and never writes after STOP',async()=>{
+ const repo='https://api.github.com/repos/TeamRovor/rovor-video-engine',old=new Date(NOW-8*86400000).toISOString();
+ for(const reason of ['denied','incomplete','stop','expired-proof']){
+  const {env,sqlite}=setup();arm(sqlite);enableHostedIdle(sqlite);
+  if(reason==='expired-proof')sqlite.prepare("INSERT INTO hud_auto_discovery_inbox(id,discovery_key,day_id,created_at,content,priority,state) VALUES(?,?,?,?,?,?,'pending_review')").run(crypto.randomUUID(),'pr-850',Math.floor((NOW-37*3600000)/86400000),NOW-37*3600000,'[ROVOR-DISCOVERY:pr-850] Existing immutable report',42);
+  let exact=0,posts=0,searches=0;const base=upstream([]);
+  const send=async(url,init)=>{
+   if(url.includes('/search/issues?')){
+    searches++;
+    if(reason==='denied'||reason==='expired-proof')return new Response('',{status:403});
+    if(reason==='stop')sqlite.exec('UPDATE hud_cloud_workforce_control SET enabled=0');
+    return Response.json({total_count:1,incomplete_results:reason==='incomplete',items:[{number:849,state:'open',assignees:[],updated_at:old,pull_request:{url:repo+'/pulls/849'},repository_url:repo}]});
+   }
+   if(url.includes('/pulls?')||url.includes('/issues?'))return Response.json([]);
+   if(url.includes('/actions/runs?'))return Response.json({workflow_runs:[]});
+   const m=url.match(/\/pulls\/(\d+)$/);if(m){exact++;return Response.json({number:Number(m[1]),state:'open',title:'Existing stale public PR',draft:false,assignees:[],updated_at:old});}
+   if(init.method==='POST')posts++;
+   return base(url,init);
+  };
+  const result=await nativeDiscoveryTick(env,NOW,send);
+  assert.equal(searches,1,reason);assert.equal(posts,1,reason);
+  if(reason==='expired-proof'){
+   assert.equal(result.assignment_queued,true);assert.equal(exact,1);assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM hud_auto_discovery_revalidations WHERE discovery_key='pr-850'").get().n,1);
+  }else{
+   assert.equal(result.state,reason==='stop'?'stopped':'github_read_unavailable',reason);
+   assert.equal(exact,0,reason);assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_auto_discovery_inbox').get().n,0,reason);
+   assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,0,reason);
+  }
+ }
+});
+
+
+test('older PR page selection does not restart at page one during repeated VPS cold starts',()=>{
+ const tick=5*60000;
+ for(let pages=1;pages<=125;pages++){
+  const seen=new Set(Array.from({length:pages},(_,i)=>stalePullPage(NOW+i*tick,pages)));
+  assert.equal(seen.size,pages);
+ }
+ const coldStarts=new Set(Array.from({length:8},(_,i)=>stalePullPage(NOW+i*tick)));
+ assert.deepEqual([...coldStarts].sort((a,b)=>a-b),[1,2,3,4,5,6,7,8]);
+ assert.equal(stalePullPage(-1),1);assert.equal(stalePullPage(NOW,126),1);
+});
+
+test('stale backlog replenishes below low-water while an authorized assignment is still running, without second admission',async()=>{
+ const {env,sqlite}=setup();arm(sqlite);enableHostedIdle(sqlite);
+ sqlite.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,state,human_review) VALUES(?,?,'Mike','code_review','Existing real investigation','Public evidence',?,'v2',?,?,'running','not_recorded')").run('running-work','actual-work','a'.repeat(40),NOW-1000,NOW);
+ sqlite.prepare("INSERT INTO hud_auto_discovery_inbox(id,discovery_key,day_id,created_at,content,priority,state) VALUES(?,?,?,?,?,?,'pending_review')").run(crypto.randomUUID(),'issue-832',Math.floor(NOW/86400000),NOW,'Existing verified independent evidence',90);
+ const repo='https://api.github.com/repos/TeamRovor/rovor-video-engine',old=new Date(NOW-6*86400000).toISOString(),base=upstream([]);
+ let search=0,exact=0;
+ const send=async(url,init)=>{
+  if(url.includes('/search/issues?')){search++;return Response.json({total_count:64,incomplete_results:false,items:[{number:833,state:'open',assignees:[],updated_at:old,pull_request:{url:repo+'/pulls/833'},repository_url:repo}]});}
+  if(url.includes('/pulls?')||url.includes('/issues?'))return Response.json([]);
+  if(url.includes('/actions/runs?'))return Response.json({workflow_runs:[]});
+  if(url.endsWith('/pulls/833')){exact++;return Response.json({number:833,state:'open',title:'Genuine stale independent PR',draft:false,assignees:[],updated_at:old});}
+  return base(url,init);
+ };
+ const result=await nativeDiscoveryTick(env,NOW,send);
+ assert.equal(result.state,'owner_review_draft_queued');assert.notEqual(result.assignment_queued,true);
+ assert.equal(search,1);assert.equal(exact,1);
+ assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_auto_discovery_inbox').get().n,2);
+ assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE state='running'").get().n,1);
+ assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,1);
+ assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_claims').get().n,0);
+ const at=NOW+5*60000;sqlite.prepare('UPDATE hud_hosted_worker_contact SET observed_at=? WHERE id=1').run(at);
+ assert.equal((await nativeDiscoveryTick(env,at,send)).state,'interval_not_due','healthy buffer does not cause extra scan');
+ assert.equal(search,1);
+});
+
+test('stale search evidence cannot admit a PR whose exact response omits current eligibility or has aged out, including expired ledger overlap',async()=>{
+ const {env,sqlite}=setup();arm(sqlite);enableHostedIdle(sqlite);
+ const repo='https://api.github.com/repos/TeamRovor/rovor-video-engine',old=new Date(NOW-8*86400000).toISOString(),tooOld=new Date(NOW-181*86400000).toISOString(),base=upstream([]);
+ const keys=[860,861,862,863,864,865];
+ sqlite.prepare("INSERT INTO hud_auto_discovery_inbox(id,discovery_key,day_id,created_at,content,priority,state) VALUES(?,?,?,?,?,?,'pending_review')").run(crypto.randomUUID(),'pr-860',Math.floor((NOW-37*86400000)/86400000),NOW-37*86400000,'[ROVOR-DISCOVERY:pr-860] Old unattempted record',42);
+ let exact=[];
+ const send=async(url,init)=>{
+  if(url.includes('/search/issues?'))return Response.json({total_count:64,incomplete_results:false,items:keys.map(number=>({number,state:'open',assignees:[],updated_at:old,pull_request:{url:repo+'/pulls/'+number},repository_url:repo}))});
+  if(url.includes('/pulls?')||url.includes('/issues?'))return Response.json([]);
+  if(url.includes('/actions/runs?'))return Response.json({workflow_runs:[]});
+  const m=url.match(/\/pulls\/(\d+)$/);if(m){
+   const n=Number(m[1]);exact.push(n);
+   const row={number:n,title:'PR current source',state:'open',draft:false,assignees:[],updated_at:old};
+   if(n===860)delete row.draft;
+   if(n===861)delete row.assignees;
+   if(n===862)row.updated_at=tooOld;
+   if(n===863)row.draft=true;
+   if(n===864)row.assignees=[{id:1}];
+   if(n===865)row.updated_at=new Date(NOW-1000).toISOString();
+   return Response.json(row);
+  }
+  return base(url,init);
+ };
+ const result=await nativeDiscoveryTick(env,NOW,send);
+ assert.equal(result.state,'no_new_evidence_backed_work');
+ assert.deepEqual(exact,keys);
+ assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_auto_discovery_inbox').get().n,1);
+ assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_auto_discovery_revalidations').get().n,0);
+ assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,0);
 });

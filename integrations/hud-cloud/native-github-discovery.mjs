@@ -1,12 +1,21 @@
 // Existing native Cloudflare clock -> private D1 inbox. No Actions runner,
 // ChatGPT task, local Mac, model call, or new cron is needed for discovery.
-import {githubAppConfigured,mintGithubReadToken,readGithubDiscovery,readGithubReviewEvidence} from './github-app.mjs';
+import {githubAppConfigured,mintGithubReadToken,readGithubDiscovery,readGithubStalePullWindow,readGithubReviewEvidence} from './github-app.mjs';
 import {currentDiscoveryCandidates} from './discovery-candidates.mjs';
 import {recordRepoCatchup} from './repo-catchup.mjs';
 import {submitDiscovery,discoveryStatus,canRevalidateDiscovery,recordDiscoveryRevalidation,DAILY_AUTOMATED_LIMIT,HOSTED_PENDING_DISCOVERY_LIMIT} from './discovery-inbox.mjs';
 import {bootstrapMode} from './hosted-bootstrap.mjs';
 import {freshDiscovery,refillDiscovery,HOSTED_BACKGROUND_DAILY,HOSTED_PROVIDER_LIMITED} from './approved-workforce.mjs';
 const HOUR=3600000,IDLE_SCAN=5*60000,DAY=86400000;
+// Cache only the bounded page count. The UTC scan index chooses the page,
+// rather than restarting a cursor at page one after every VPS deployment.
+// A cold process starts with an eight-page estimate, then adapts to the
+// exact source count; the durable inbox still owns dedup across restarts.
+const stalePullPages=new WeakMap();
+export function stalePullPage(now,pages=8){
+ if(!Number.isSafeInteger(now)||now<0||!Number.isSafeInteger(pages)||pages<1||pages>125)return 1;
+ return Math.floor(now/IDLE_SCAN)%pages+1;
+}
 // The rotation start must not depend on the number of current findings.
 // A stride coprime to the fixed eligible-key count visits every start
 // within one full cycle, even when the remaining scan capacity varies.
@@ -92,23 +101,47 @@ export async function nativeDiscoveryTick(env,now=Date.now(),send=fetch){
     if(await stopped(db,Math.max(now,Date.now())))return null;
     return readGithubReviewEvidence(token,key,send,now);
    })).slice(0,6);
+   // The recent PR page is intentionally small and may contain only new
+   // activity. When that scan has no usable new evidence and the actual
+   // hosted buffer is below the existing low-water mark, inspect one bounded older page.
+   // Check each exact source before intake; the shared six-slot probe budget
+   // and immutable attempt ledger are unchanged.
+   let rejectedBacklogProbes=0,backlogUnavailable=false;
+   const verifiedBacklog=new Map(),examinedBacklog=new Set();
+   if(hostedPending&&!draftBudgetReached&&(idle||lowBuffer)&&record.body.fresh_unattempted<2&&picks.length===0){
+    const page=stalePullPage(now,stalePullPages.get(db)||8);
+    let window;
+    try{window=await readGithubStalePullWindow(token,now,page,send);}catch{backlogUnavailable=true;}
+    if(window){
+     stalePullPages.set(db,window.pages);
+     const extra=await currentDiscoveryCandidates({runs:[],successes:[],issues:[],pulls:window.pulls},now,seen,async()=>null);
+     for(const pick of extra.slice(0,6)){
+      if(await stopped(db,Math.max(now,Date.now())))break;
+      examinedBacklog.add(pick.key);
+      let evidence;try{evidence=await readGithubReviewEvidence(token,pick.key,send,now,true);}catch{}
+      if(evidence?.state!=='pull_open'){rejectedBacklogProbes++;continue;}
+      verifiedBacklog.set(pick.key,evidence);
+      picks.push(pick);
+     }
+    }else backlogUnavailable=true;
+   }
    // An old finding can fall off the bounded GitHub list even while its
    // exact PR/check remains actionable. Revisit a rotating window under the
    // existing clock, using the unused slots of this same six-finding scan.
    // Never invent a candidate body or create a new inbox row for these keys.
-   if(hostedPending&&!draftBudgetReached&&picks.length<6){
+   if(hostedPending&&!draftBudgetReached&&picks.length+rejectedBacklogProbes<6){
     const selected=new Set(picks.map(p=>p.key));
-    const expired=record.body.expired_unattempted_keys.filter(k=>!selected.has(k));
+    const expired=record.body.expired_unattempted_keys.filter(k=>!selected.has(k)&&!examinedBacklog.has(k));
     // The available slots bound this scan but do not change its rotation.
-    for(const key of expiredDiscoveryWindow(expired,now,6-picks.length))picks.push({key,revalidateOnly:true});
+    for(const key of expiredDiscoveryWindow(expired,now,6-picks.length-rejectedBacklogProbes))picks.push({key,revalidateOnly:true});
    }
-   state=draftBudgetReached?full:'no_new_evidence_backed_work';
+   state=await stopped(db,Math.max(now,Date.now()))?'stopped':draftBudgetReached?full:backlogUnavailable?'github_read_unavailable':'no_new_evidence_backed_work';
    stage='discovery_intake';
    for(const pick of picks){
     if(await stopped(db,Math.max(now,Date.now()))){state='stopped';break;}
     let result=pick.revalidateOnly?null:await submitDiscovery(db,pick,now,undefined,hostedPending);
     if((pick.revalidateOnly||result?.status===409)&&hostedPending&&await canRevalidateDiscovery(db,pick.key,now)){
-     let evidence;try{evidence=await readGithubReviewEvidence(token,pick.key,send,now);}catch{continue;}
+     let evidence=verifiedBacklog.get(pick.key);if(!evidence)try{evidence=await readGithubReviewEvidence(token,pick.key,send,now);}catch{continue;}
      if(await stopped(db,Math.max(now,Date.now()))){state='stopped';break;}
      const expected=pick.key.startsWith('issue-')?'issue_open':pick.key.startsWith('pr-')?'pull_open':'check_failed';
      if(evidence?.state!==expected)continue;
