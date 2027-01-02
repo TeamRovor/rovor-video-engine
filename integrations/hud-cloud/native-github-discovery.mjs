@@ -7,15 +7,28 @@ import {submitDiscovery,discoveryStatus,canRevalidateDiscovery,recordDiscoveryRe
 import {bootstrapMode} from './hosted-bootstrap.mjs';
 import {freshDiscovery,refillDiscovery,HOSTED_BACKGROUND_DAILY,HOSTED_PROVIDER_LIMITED} from './approved-workforce.mjs';
 const HOUR=3600000,IDLE_SCAN=5*60000,DAY=86400000;
+// The rotation start must not depend on the number of current findings.
+// A stride coprime to the fixed eligible-key count visits every start
+// within one full cycle, even when the remaining scan capacity varies.
+// Prefer a stride near the six-finding cap to avoid excessive overlapping
+// reads when there is a full window. The returned window may wrap once.
+export function expiredDiscoveryWindow(keys,now,available){
+ if(!Array.isArray(keys)||!keys.length||!Number.isSafeInteger(now)||now<0||!Number.isSafeInteger(available)||available<1||available>6)return [];
+ const count=keys.length;
+ const gcd=(a,b)=>{while(b){[a,b]=[b,a%b];}return a;};
+ let stride=Math.min(6,count);while(gcd(stride,count)!==1)stride--;
+ const start=(Math.floor(now/IDLE_SCAN)%count*stride)%count;
+ return Array.from({length:Math.min(available,count)},(_,i)=>keys[(start+i)%count]);
+}
 // A connected, genuinely empty hosted queue should not wait an hour to find
 // a new approved task. Polling is read-only; discovery and attempt caps remain.
-async function idleHostedSeries(db,now){
+async function idleHostedSeries(db,now,bufferOnly=false){
  if(!await bootstrapMode(db))return null;
  return db.prepare(`SELECT s.active,s.source_commit,s.approved_at,s.expires_at FROM hud_cloud_workforce_series s
    JOIN hud_cloud_workforce_control g ON g.id=1 AND g.enabled=1
    JOIN hud_hosted_worker_contact c ON c.id=1 AND c.observed_at BETWEEN ? AND ?
    WHERE s.id=1 AND s.active=1 AND s.approved_at<=? AND s.expires_at>?
-   AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain'))
+   AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN (${bufferOnly?"'uncertain'":"'queued','running','uncertain'"}))
    AND NOT EXISTS(SELECT 1 FROM hud_pending_typed_work WHERE state='waiting' AND series_approved_at=s.approved_at AND expires_at>?)
    AND NOT EXISTS(SELECT 1 FROM hud_direct_source_requests WHERE state='waiting' AND series_approved_at=s.approved_at AND expires_at>?)
    AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<?`).bind(now-120000,now,now,now,now,now,now-DAY,now-DAY,HOSTED_BACKGROUND_DAILY).first();
@@ -53,10 +66,13 @@ export async function nativeDiscoveryTick(env,now=Date.now(),send=fetch){
  // if the GitHub metadata clock is not due. This never authorizes inference.
  if(await promoteHostedDiscovery(db,now))return {state:'hosted_assignment_queued',discovery_key:null,assignment_queued:true};
  const idle= !draftBudgetReached&&!!await idleHostedSeries(db,now);
+ // Keep a small evidence buffer while productive work is active, without
+ // admitting another job or relaxing the existing STOP/standing/budget gates.
+ const lowBuffer=!idle&&!draftBudgetReached&&hostedPending&&record.body.fresh_unattempted<2&&!!await idleHostedSeries(db,now,true);
  const lease=await db.prepare(`INSERT INTO hud_native_discovery_clock(id,started_at,result_state)
   VALUES(1,?,'checking') ON CONFLICT(id) DO UPDATE SET started_at=excluded.started_at,
   finished_at=NULL,result_state='checking',discovery_key=NULL
-  WHERE hud_native_discovery_clock.started_at<=? RETURNING id`).bind(now,now-(idle?IDLE_SCAN:HOUR)).first();
+  WHERE hud_native_discovery_clock.started_at<=? RETURNING id`).bind(now,now-((idle||lowBuffer)?IDLE_SCAN:HOUR)).first();
  if(!lease)return {state:'interval_not_due'};
  let state='github_read_unavailable',key=null,assignmentQueued=false,stage='read_token';
  try{
@@ -83,9 +99,8 @@ export async function nativeDiscoveryTick(env,now=Date.now(),send=fetch){
    if(hostedPending&&!draftBudgetReached&&picks.length<6){
     const selected=new Set(picks.map(p=>p.key));
     const expired=record.body.expired_unattempted_keys.filter(k=>!selected.has(k));
-    const windows=Math.ceil(expired.length/6);
-    const offset=windows>1?(Math.floor(now/IDLE_SCAN)%windows)*6:0;
-    for(const key of expired.slice(offset,offset+6-picks.length))picks.push({key,revalidateOnly:true});
+    // The available slots bound this scan but do not change its rotation.
+    for(const key of expiredDiscoveryWindow(expired,now,6-picks.length))picks.push({key,revalidateOnly:true});
    }
    state=draftBudgetReached?full:'no_new_evidence_backed_work';
    stage='discovery_intake';

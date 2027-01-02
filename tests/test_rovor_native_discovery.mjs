@@ -5,7 +5,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {mintGithubReadToken} from '../integrations/hud-cloud/github-app.mjs';
 import {repoCatchupStatus} from '../integrations/hud-cloud/repo-catchup.mjs';
-import {nativeDiscoveryTick,nativeDiscoveryStatus} from '../integrations/hud-cloud/native-github-discovery.mjs';
+import {nativeDiscoveryTick,nativeDiscoveryStatus,expiredDiscoveryWindow} from '../integrations/hud-cloud/native-github-discovery.mjs';
 import {handle} from '../integrations/hud-cloud/worker.mjs';
 const NOW=Date.now(),R='r'.repeat(40),W='w'.repeat(40);
 const pair=generateKeyPairSync('rsa',{modulusLength:2048});
@@ -414,6 +414,96 @@ test('targeted expired window is bounded and rotates past stale findings',async(
  assert.equal(checked.length,6);assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_auto_discovery_revalidations').get().n,0);
  sqlite.prepare('UPDATE hud_hosted_worker_contact SET observed_at=? WHERE id=1').run(NOW+5*60000);
  await nativeDiscoveryTick(env,NOW+5*60000,send);
- assert.equal(checked.length,12);assert.equal(new Set(checked).size,12);
+ assert.equal(checked.length,12);
+ // The independent coprime stride deliberately overlaps at most part of
+ // a full window to guarantee coverage even when the next capacity changes.
+ sqlite.prepare('UPDATE hud_hosted_worker_contact SET observed_at=? WHERE id=1').run(NOW+10*60000);
+ await nativeDiscoveryTick(env,NOW+10*60000,send);
+ assert.equal(checked.length,18);assert.equal(new Set(checked).size,12);
  assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,0);
+});
+
+test('mixed current candidates cannot permanently skip expired discovery keys',async()=>{
+ const {env,sqlite}=setup();arm(sqlite);enableHostedIdle(sqlite);
+ const old=NOW-37*3600000,insert=sqlite.prepare("INSERT INTO hud_auto_discovery_inbox(id,discovery_key,day_id,created_at,content,priority,state) VALUES(?,?,?,?,?,?,'pending_review')");
+ // The five current list entries are already expired proposals. Their
+ // independent exact reads say closed; they consume scan slots but cannot
+ // refresh evidence. Twelve other expired PRs are outside the live listing.
+ const current=Array.from({length:5},(_,i)=>({number:900+i,state:'open',title:'P0: stale list entry',updated_at:new Date(NOW).toISOString(),assignees:[],labels:[]}));
+ for(const issue of current)insert.run(crypto.randomUUID(),'issue-'+issue.number,Math.floor(old/86400000),old,'Original immutable issue proposal',90);
+ for(let i=0;i<12;i++)insert.run(crypto.randomUUID(),'pr-'+(700+i),Math.floor(old/86400000),old-i,'Original immutable PR proposal',42);
+ const expiredReads=[],base=upstream([]);let currentReads=0;
+ const send=async(url,init)=>{
+  if(url.includes('/issues?'))return Response.json(current);
+  if(url.includes('/pulls?'))return Response.json([]);
+  if(url.includes('/actions/runs?'))return Response.json({workflow_runs:[]});
+  const issue=url.match(/\/issues\/(\d+)$/);
+  if(issue){currentReads++;return Response.json({...current.find(x=>x.number===Number(issue[1])),state:'closed'});}
+  const pr=url.match(/\/pulls\/(\d+)$/);
+  if(pr){expiredReads.push(Number(pr[1]));return Response.json({number:Number(pr[1]),state:'closed',merged:true,title:'Superseded',updated_at:new Date(old).toISOString()});}
+  return base(url,init);
+ };
+ for(let step=0;step<12;step++){
+  const at=NOW+step*5*60000;
+  sqlite.prepare('UPDATE hud_hosted_worker_contact SET observed_at=? WHERE id=1').run(at);
+  const before=expiredReads.length,previousCurrent=currentReads;
+  await nativeDiscoveryTick(env,at,send);
+  assert.equal(currentReads-previousCurrent,5);
+  assert.equal(expiredReads.length-before,1,'use only the one remaining slot in this six-finding scan');
+ }
+ assert.equal(new Set(expiredReads).size,12,'every expired key must get a fresh exact eligibility check');
+ assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_auto_discovery_revalidations').get().n,0);
+ assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,0);
+ assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_auto_discovery_inbox').get().n,17);
+});
+
+
+test('expired-window rotation is independent of variable available slots',()=>{
+ const tickMs=5*60000;
+ for(let count=1;count<=50;count++){
+  const keys=Array.from({length:count},(_,i)=>'pr-'+(700+i)),seen=new Set();
+  for(let tick=0;tick<count;tick++){
+   const available=tick%2===0?1:6;
+   const window=expiredDiscoveryWindow(keys,tick*tickMs,available);
+   assert.equal(window.length,Math.min(available,count));
+   assert.equal(new Set(window).size,window.length,'one scan never duplicates a key');
+   for(const key of window){assert(keys.includes(key));seen.add(key);}
+  }
+  assert.equal(seen.size,count,'variable capacity must not permanently skip a fixed eligible key');
+ }
+ assert.deepEqual(expiredDiscoveryWindow([],NOW,1),[]);
+ assert.deepEqual(expiredDiscoveryWindow(['pr-1'],NOW,0),[]);
+});
+
+test('low hosted evidence buffer replenishes while a real assignment is running without admitting a second job',async()=>{
+ const {env,sqlite}=setup();arm(sqlite);enableHostedIdle(sqlite);
+ sqlite.prepare("INSERT INTO hud_native_discovery_clock(id,started_at,finished_at,result_state) VALUES(1,?,?,'no_new_evidence_backed_work')").run(NOW,NOW);
+ sqlite.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,state,human_review) VALUES(?,?,'Mike','code_review','Distinct running investigation','Public work',?,'v2',?,?,'running','not_recorded')").run('running-job','existing-work','a'.repeat(40),NOW-1000,NOW);
+ const at=NOW+5*60000;
+ sqlite.prepare('UPDATE hud_hosted_worker_contact SET observed_at=? WHERE id=1').run(at);
+ const calls=[],base=upstream(calls);
+ const send=async(url,init)=>url.includes('/issues?')?Response.json([{number:979,state:'open',title:'P0: genuine fresh defect',updated_at:new Date(at).toISOString(),assignees:[]}]) : url.includes('/actions/runs?')?Response.json({workflow_runs:[]}):base(url,init);
+ const result=await nativeDiscoveryTick(env,at,send);
+ assert.equal(result.state,'owner_review_draft_queued','existing idle-period clock should also fill a depleted evidence buffer while work is active');
+ assert.notEqual(result.assignment_queued,true,'buffering evidence does not admit a second assignment');
+ assert.equal(sqlite.prepare('SELECT discovery_key FROM hud_auto_discovery_inbox').get().discovery_key,'issue-979');
+ assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,1);
+ assert.equal(sqlite.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get('running-job').state,'running');
+ assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_claims').get().n,0);
+ assert.equal(calls.filter(c=>c.method==='POST').length,1,'only scoped GitHub installation-token mint; no model request');
+});
+
+test('active buffering keeps STOP, uncertain isolation, fresh contact and low-water guard',async()=>{
+ const at=NOW+5*60000;
+ for(const reason of ['stop','uncertain','stale','healthy-buffer','owner-waiting']){
+  const {env,sqlite}=setup();arm(sqlite);enableHostedIdle(sqlite);
+  sqlite.prepare("INSERT INTO hud_native_discovery_clock(id,started_at,finished_at,result_state) VALUES(1,?,?,'no_new_evidence_backed_work')").run(NOW,NOW);
+  sqlite.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,state,human_review) VALUES(?,?,'Mike','code_review','Existing investigation','Public work',?,'v2',?,?,?,'not_recorded')").run('active-job','existing-work','a'.repeat(40),NOW-1000,NOW,reason==='uncertain'?'uncertain':'running');
+  if(reason!=='stale')sqlite.prepare('UPDATE hud_hosted_worker_contact SET observed_at=? WHERE id=1').run(at);
+  if(reason==='stop')sqlite.exec('UPDATE hud_cloud_workforce_control SET enabled=0');
+  if(reason==='healthy-buffer')for(let i=0;i<2;i++)sqlite.prepare("INSERT INTO hud_auto_discovery_inbox(id,discovery_key,day_id,created_at,content,priority,state) VALUES(?,?,?,?,?,?,'pending_review')").run(crypto.randomUUID(),'issue-'+(990+i),Math.floor(NOW/86400000),NOW,'Verified prior proposal',90);
+  if(reason==='owner-waiting')sqlite.prepare("INSERT INTO hud_pending_typed_work(id,job_id,session_sha256,request_text,employee,kind,series_approved_at,source_commit,created_at,expires_at,state) VALUES(?,?,?,?,?,?,?,?,?,?,'waiting')").run('d'.repeat(64),'gc-chat-task-'+'a'.repeat(40),'e'.repeat(64),'Real owner assignment','Mike','code_review',NOW-1000,'a'.repeat(40),NOW,at+60000);
+  let calls=0;const result=await nativeDiscoveryTick(env,at,async()=>{calls++;throw Error('no expected network');});
+  assert.equal(result.state,reason==='stop'?'stopped':'interval_not_due',reason);assert.equal(calls,0,reason);
+ }
 });
