@@ -2180,6 +2180,16 @@
         "hosted-ci",
         "local-exec"
       ]
+    },
+    "vps-native-discovery-cursor-migration-20270102": {
+      "lane": "operations",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci",
+        "local-exec"
+      ],
+      "objective": "reduce-repeat-work"
     }
   }
 }
