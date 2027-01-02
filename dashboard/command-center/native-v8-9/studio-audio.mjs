@@ -196,7 +196,9 @@ export function mountVoiceStudio({doc,win,creative,group,make,button,linked,isAc
  function stop(){if(poll!==null){win.clearTimeout(poll);poll=null;}}
  function show(result){
   ready=result.ready===true;const j=result.job;busy=j?.state==='queued'||j?.state==='running';
-  if(j?.state==='complete'&&/^[a-f0-9]{32}$/.test(j.id)&&/^[a-f0-9]{64}$/.test(j.sha256)){
+  const verified=j?.state==='complete'&&typeof j.id==='string'&&typeof j.sha256==='string'&&/^[a-f0-9]{32}$/.test(j.id)&&/^[a-f0-9]{64}$/.test(j.sha256);
+  if(!verified){if(player.getAttribute('src')){player.pause();player.removeAttribute('src');player.load();}player.hidden=true;download.hidden=true;download.href='#';download.download='';}
+  if(verified){
    const p='/api/hud/tools/voice-preview/'+j.id+'/'+j.sha256,d='/api/hud/tools/voice-file/'+j.id+'/'+j.sha256;
    if(player.getAttribute('src')!==p)player.src=p;player.hidden=false;download.href=d;download.download='rovor-narration.wav';download.hidden=false;status.textContent='Narration saved · '+j.voice+' · $0 provider spend.';
   }else if(busy){player.hidden=true;download.hidden=true;status.textContent=j.state==='queued'?'Queued on the VPS; waits for the creative execution lane.':'Recording original narration on the VPS…';}
