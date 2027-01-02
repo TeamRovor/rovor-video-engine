@@ -11268,6 +11268,26 @@
       "links": [
         "https://github.com/TeamRovor/rovor-video-engine/issues/1646#issuecomment-8299741589"
       ]
+    },
+    {
+      "id": "walter-coalesce-project-maintenance-wakes-20270102",
+      "title": "Preserve a fresh project replenishment wake behind slow scheduled maintenance",
+      "priority": 1,
+      "status": "active",
+      "owner": "Evan / ChatGPT Priority Zero 20270102-0254Z",
+      "branch": "evan/walter-coalesce-project-maintenance-wakes-20270102",
+      "scopes": [
+        "integrations/hud-cloud/scheduled-lanes.mjs",
+        "tests/test_hud_cloud_scheduled_lanes.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2027-01-02T05:34:13.117443+00:00",
+      "next_update": "After protected paired claim integration, exact focused Node regression and independent source review; coordinate with ongoing VPS release.",
+      "next_action": "At 9a213d345360c82b36972176b3e49b5c9ee15fa7, held scheduled maintain pass followed by distinct cron wakes 2/3 then settlement records only [1], not latest [1,3]. Maintenance contains actual objective work and supervisor review. Reuse existing per-lane pending-wake coalescing for maintenance only; no change to business stages, scheduler, STOP, free eligibility or worker clock. Do not repeat finished operations; no extra pass without a distinct wake.",
+      "acceptance": "Exact regression with blocked maintenance confirms one latest distinct wake runs after settling, no overlap, no old wake replay, fresh callback, failure code preserved and no duplicate on ordinary pass, other lanes remain independent. Existing bounded tests and protected independent review/deployment before activation.",
+      "links": [
+        "https://github.com/TeamRovor/rovor-video-engine/issues/1646#issuecomment-8299889991"
+      ]
     }
   ]
 }
