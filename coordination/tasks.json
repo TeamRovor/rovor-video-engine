@@ -6922,7 +6922,6 @@
       "branch": "feat/private-worker-bootstrap-20261222",
       "scopes": [
         "integrations/hud-cloud/railway-worker.mjs",
-        "integrations/hud-cloud/objective-work.mjs",
         "integrations/hud-cloud/worker.mjs",
         "integrations/hud-cloud/schema.sql",
         "dashboard/command-center/native-v8-9/workforce-review.js",
@@ -6960,9 +6959,9 @@
       "depends_on": [
         "hud-hosted-exact-model-usage-20261222"
       ],
-      "updated_at": "2027-01-02T03:23:41.291Z",
+      "updated_at": "2027-01-02T03:42:00.000Z",
       "next_update": "After the next independently verified production capability, useful employee result, or free-route admission change.",
-      "next_action": "Continue the canonical Mac-independent ROVOR OS, not a dashboard prototype. One existing signed-in HUD session is sufficient for ordinary Ask ROVOR, provider and workforce controls, and scoped source requests. Do not require another role login or task category selector. Keep one private VPS companion and D1 queue, STOP, exact account/model proof and hard $0 inference. Public releases #756, #763, #849–860 add scoped editing, trusted release, conversational work, recovery, direct saved results and responsive chat. They do not prove all providers or employees are working continuously. Prioritize additional account-specific free production routes, useful independently verified employee outputs and real user chat responsiveness. Coordinate source claims; use only the existing approved paths. Infrastructure or credential changes require their own scoped authorization. Keep the full roadmap open; a heartbeat, catalog, proposal, or passing test is not a completed assignment. Exact four-file server scheduling scope transferred to Evan Dot under bounded-hosted-two-lane-20270102 per TeamRovor #1646 handoff 8297651213; retain companion railway-worker.mjs and existing runtime/provider ownership, coordinate pilot wire contract before integration.",
+      "next_action": "Continue the canonical Mac-independent ROVOR OS, not a dashboard prototype. One existing signed-in HUD session is sufficient for ordinary Ask ROVOR, provider and workforce controls, and scoped source requests. Do not require another role login or task category selector. Keep one private VPS companion and D1 queue, STOP, exact account/model proof and hard $0 inference. Public releases #756, #763, #849–860 add scoped editing, trusted release, conversational work, recovery, direct saved results and responsive chat. They do not prove all providers or employees are working continuously. Prioritize additional account-specific free production routes, useful independently verified employee outputs and real user chat responsiveness. Coordinate source claims; use only the existing approved paths. Infrastructure or credential changes require their own scoped authorization. Keep the full roadmap open; a heartbeat, catalog, proposal, or passing test is not a completed assignment. Exact four-file server scheduling scope transferred to Evan Dot under bounded-hosted-two-lane-20270102 per TeamRovor #1646 handoff 8297651213; retain companion railway-worker.mjs and existing runtime/provider ownership, coordinate pilot wire contract before integration. Additional exact objective-work.mjs scope transferred to Evan Dot for bounded existing-producer concurrency per #1646 handoff 8298004955; retain all other runtime/provider scopes.",
       "acceptance": "No hourly manual manifest; fresh quota refreshed automatically, no unknown or paid fallback, STOP rechecked immediately before one inference, exact model/token/cost receipt, one immutable employee claim, no credential values in repo.",
       "evidence": {
         "draft562_followup_review": {
@@ -8076,7 +8075,8 @@
         "next_update": "453 focused gateway, native worker, scheduled lanes, chat, workflow factory and Hank checks passed; exact tested source hashes; protected release pending."
       },
       "links": [
-        "https://github.com/TeamRovor/rovor-video-engine/issues/1646#issuecomment-8297651213"
+        "https://github.com/TeamRovor/rovor-video-engine/issues/1646#issuecomment-8297651213",
+        "https://github.com/TeamRovor/rovor-video-engine/issues/1646#issuecomment-8298004955"
       ]
     },
     {
@@ -11075,17 +11075,20 @@
         "integrations/hud-cloud/approved-workforce.mjs",
         "integrations/hud-cloud/hosted-workforce.mjs",
         "tests/test_hud_hosted_workforce.mjs",
-        "tests/test_hud_cloud_workforce.mjs"
+        "tests/test_hud_cloud_workforce.mjs",
+        "integrations/hud-cloud/objective-work.mjs",
+        "tests/test_hud_native_python.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2027-01-02T03:23:41.292Z",
+      "updated_at": "2027-01-02T03:42:00.000Z",
       "next_update": "After canonical split integration, server-side mixed-lease tests and worker counterpart review.",
-      "next_action": "Verified single-lane gates in hostedDemand, selectPreflightJob, refillDiscovery, claimHosted and worker execution. TeamRovor explicitly transfers four server files and retains railway-worker runtime counterpart. Implement explicit negotiated employee_parallel_limit:2 and parallel_work_demand, parallel_slot secondary claim, returned job kind/slot; use actual second public-safe ordinary text only with separate provider AND connection, atomic exact reservations at claim and authorization, no active uncertain or unsafe job type. Preserve old worker serial behavior, owner foreground priority, per-provider admission/STOP/standing/budgets/reconciliation and no replay. No source edit until canonical paired split integrates.",
+      "next_action": "Verified single-lane gates in hostedDemand, selectPreflightJob, refillDiscovery, claimHosted and worker execution. TeamRovor explicitly transfers four server files and retains railway-worker runtime counterpart. Implement explicit negotiated employee_parallel_limit:2 and parallel_work_demand, parallel_slot secondary claim, returned job kind/slot; use actual second public-safe ordinary text only with separate provider AND connection, atomic exact reservations at claim and authorization, no active uncertain or unsafe job type. Preserve old worker serial behavior, owner foreground priority, per-provider admission/STOP/standing/budgets/reconciliation and no replay. No source edit until canonical paired split integrates. The already-integrated server claim now includes exactly objective-work.mjs and tests/test_hud_native_python.mjs per TeamRovor handoff 8298004955. Producer must populate at most one distinct ordinary public objective behind an actually authorized eligible primary, only when negotiated worker and separate eligible free routes are available. Preserve STOP, standing, owner priority, project/dependency validity and exact atomic capacity; no native/tool/media/review or paid work. No edit of those newly transferred files until this transfer is on main.",
       "acceptance": "Two genuinely distinct ordinary public text jobs may obtain concurrent durable exact authorized leases on independent verified free providers/accounts; second claim and authorization atomically reject same provider/connection, active uncertainty, expired/STOP/standing/budget, owner chat reservation and source writer/native tool/independent review work. Old clients and missing worker capability remain serial. Secondary work comes from existing evidence-backed queue, not invented assignments. Runtime counterpart and server tests green; demonstrate real positive free receipts and safe completion/replenishment with actual measured capacity before expanding.",
       "links": [
         "https://github.com/TeamRovor/rovor-video-engine/issues/1646#issuecomment-8297651213",
         "https://github.com/TeamRovor/rovor-video-engine/issues/1486",
-        "https://github.com/TeamRovor/rovor-video-engine/issues/1653"
+        "https://github.com/TeamRovor/rovor-video-engine/issues/1653",
+        "https://github.com/TeamRovor/rovor-video-engine/issues/1646#issuecomment-8298004955"
       ]
     },
     {
