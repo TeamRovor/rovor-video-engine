@@ -1,6 +1,11 @@
 {
   "version": 1,
   "tasks": {
+    "marketing-audio-root-directory-link-20270102": {
+      "lane": "operations",
+      "requires": ["github-read", "github-write", "hosted-ci", "local-exec"],
+      "objective": "reduce-repeat-work"
+    },
     "marketing-studio-unresolved-output-link-20270102": {
       "lane": "operations",
       "requires": ["github-read", "github-write", "hosted-ci", "local-exec"],
