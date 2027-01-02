@@ -175,10 +175,18 @@ export async function learnedSourceLessons(db,{requestId,path,employee,now},pref
  try{
   const {results}=await db.prepare(failures+` AND o.request_id<>? AND o.observed_at BETWEEN ? AND ? ORDER BY o.observed_at DESC,o.job_id LIMIT ${SAMPLE}`)
    .bind(requestId,now-WINDOW,now).all();
-  const seen=[];
+  const seen=[],requests=new Set(),jobs=new Set();
   for(const row of results||[]){
+   if(typeof row.request_id!=='string'||!row.request_id||typeof row.job_id!=='string'||!row.job_id)continue;
    const id=await lessonOf(row,preflight);
-   if(id)seen.push({id,path:row.path,employee:row.employee,at:row.observed_at});
+   if(!id)continue;
+   // One request (including its correction attempt) is one independent
+   // observation per lesson. Duplicate joined receipts or retry rows must
+   // not turn a single failure into a recurring cross-task weakness.
+   const request=JSON.stringify([id,row.request_id]),job=JSON.stringify([id,row.job_id]);
+   if(requests.has(request)||jobs.has(job))continue;
+   requests.add(request);jobs.add(job);
+   seen.push({id,path:row.path,employee:row.employee,at:row.observed_at});
   }
   return rankSourceLessons(seen,{path,employee});
  }catch{return [];}
@@ -192,9 +200,10 @@ export function withSourceLessons(prompt,ids){
  if(at<0||!ids?.length)return prompt;
  const chosen=[];
  const build=list=>prompt.slice(0,at)+OPEN+list.join(' ')+CLOSE+prompt.slice(at);
- for(const id of ids){
+ for(const id of new Set(ids)){
   const lesson=sourceLesson(id);
   if(lesson&&fits(prompt,build([...chosen,lesson])))chosen.push(lesson);
+  if(chosen.length===MAX_LESSONS)break;
  }
  return chosen.length?build(chosen):prompt;
 }
