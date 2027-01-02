@@ -5,7 +5,12 @@ import {validateIdea} from './idea-inbox.mjs';
 export const DAILY_AUTOMATED_LIMIT=6;
 export const HOSTED_PENDING_DISCOVERY_LIMIT=6;
 const FRESH=36*3600000;
-const freshUnattempted=`d.created_at BETWEEN ? AND ? AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j WHERE j.task_id='cloud-discovery-'||d.discovery_key)`;
+// The original receipt is immutable; use a separately recorded exact proof.
+export const discoveryEvidenceAt=`COALESCE((SELECT MAX(v.observed_at) FROM hud_auto_discovery_revalidations v
+ WHERE v.discovery_key=d.discovery_key AND v.observed_at>d.created_at),d.created_at)`;
+const unattempted=`NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j WHERE j.task_id='cloud-discovery-'||d.discovery_key)`;
+const freshUnattempted=`${discoveryEvidenceAt} BETWEEN ? AND ? AND ${unattempted}`;
+const expiredUnattempted=`${discoveryEvidenceAt}<? AND ${unattempted}`;
 const DAY=86400000;
 const KEY=/^(run|issue|pr)-[1-9][0-9]{0,11}$/;
 const denied=(status,error)=>({status,body:{error}});
@@ -49,18 +54,43 @@ export async function submitDiscovery(db,request,now=Date.now(),uuid=()=>crypto.
       owner_review_required:true,execution_authorized:false,mac_required:false}};
   }catch{return denied(503,'discovery_store_unavailable');}
 }
+// Internal native discovery only: the caller must first verify current GitHub
+// metadata for this exact key. The original public writer API cannot call this.
+export async function canRevalidateDiscovery(db,key,now){
+ if(typeof key!=='string'||!KEY.test(key)||!Number.isSafeInteger(now)||now<1)return false;
+ return !!await db.prepare(`SELECT 1 FROM hud_auto_discovery_inbox d WHERE d.discovery_key=? AND ${expiredUnattempted}`)
+  .bind(key,now-FRESH).first();
+}
+export async function recordDiscoveryRevalidation(db,key,evidenceState,now,gateAt=now){
+ if(typeof key!=='string'||!KEY.test(key)||!Number.isSafeInteger(now)||now<1||!Number.isSafeInteger(gateAt)||gateAt<now||gateAt-now>5*60000)return denied(400,'invalid_discovery_revalidation');
+ const expected=key.startsWith('issue-')?'issue_open':key.startsWith('pr-')?'pull_open':'check_failed';
+ if(evidenceState!==expected)return denied(400,'invalid_discovery_revalidation');
+ try{
+  const receipt=await db.prepare(`INSERT INTO hud_auto_discovery_revalidations(discovery_key,observed_at,evidence_state)
+   SELECT d.discovery_key,?,? FROM hud_auto_discovery_inbox d
+   JOIN hud_cloud_workforce_control c ON c.id=1 AND c.enabled=1
+   JOIN hud_cloud_workforce_series s ON s.id=1 AND s.active=1 AND s.approved_at<=? AND s.expires_at>?
+   WHERE d.discovery_key=? AND ${expiredUnattempted}
+   AND (SELECT COUNT(*) FROM hud_auto_discovery_inbox d WHERE ${freshUnattempted})<?
+   ON CONFLICT(discovery_key,observed_at) DO NOTHING RETURNING discovery_key`)
+   .bind(now,evidenceState,gateAt,gateAt,key,now-FRESH,now-FRESH,now,HOSTED_PENDING_DISCOVERY_LIMIT).first();
+  if(!receipt)return {status:409,body:{state:'already_recorded',queued:false,execution_authorized:false}};
+  return {status:202,body:{state:'revalidated',queued:true,model_call_started:false,execution_authorized:false}};
+ }catch{return denied(503,'discovery_store_unavailable');}
+}
 export async function discoveryStatus(db,now=Date.now()){
   try{
     const day=Math.floor(now/DAY);
     const count=await db.prepare(`SELECT COUNT(*) AS n FROM hud_auto_discovery_inbox
       WHERE day_id=?`).bind(day).first();
     const fresh=await db.prepare(`SELECT COUNT(*) AS n FROM hud_auto_discovery_inbox d WHERE ${freshUnattempted}`).bind(now-FRESH,now).first();
-    const recent=await db.prepare(`SELECT discovery_key FROM hud_auto_discovery_inbox
-      ORDER BY created_at DESC LIMIT 500`).bind().all();
+    const recent=await db.prepare(`SELECT discovery_key,CASE WHEN ${expiredUnattempted} THEN 1 ELSE 0 END AS expired_unattempted
+      FROM hud_auto_discovery_inbox d ORDER BY created_at DESC LIMIT 500`).bind(now-FRESH).all();
     if(!Number.isSafeInteger(count?.n)||count.n<0||!Number.isSafeInteger(fresh?.n)||fresh.n<0)return denied(503,'discovery_store_unavailable');
     return {status:200,body:{source:'private_rovor_discovery',
       execution_authorized:false,mac_required:false,submitted_today:count.n,
       daily_limit:DAILY_AUTOMATED_LIMIT,fresh_unattempted:fresh.n,hosted_pending_limit:HOSTED_PENDING_DISCOVERY_LIMIT,
-      recent_keys:(recent.results||[]).map(x=>x.discovery_key).filter(x=>KEY.test(x)).slice(0,500)}};
+      recent_keys:(recent.results||[]).map(x=>x.discovery_key).filter(x=>KEY.test(x)).slice(0,500),
+      expired_unattempted_keys:(recent.results||[]).filter(x=>x.expired_unattempted===1).map(x=>x.discovery_key).filter(x=>KEY.test(x)).slice(0,500)}};
   }catch{return denied(503,'discovery_store_unavailable');}
 }

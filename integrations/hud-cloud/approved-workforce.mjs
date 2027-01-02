@@ -23,6 +23,7 @@ import {prepareWalterReview,patchResolvedSql,nativeWriterBudget} from './github-
 import {validateJob} from '../ghost-cloud/runtime.mjs';
 import {cloudGeminiChat,geminiModelEvidence} from './cloud-gemini-chat.mjs';
 import {verifyDiscoveryJobFreshness} from './discovery-preflight.mjs';
+import {discoveryEvidenceAt} from './discovery-inbox.mjs';
 import {businessTemplateContext} from './business-template-context.mjs';
 import {selectPublicResearchTopic,collectPublicResearch,publicResearchPrompt} from './public-research.mjs';
 import {hostedPresence,bootstrapMode} from './hosted-bootstrap.mjs';
@@ -607,7 +608,7 @@ export async function quarantineExpiredDiscoveryReport(db,now){
   JOIN hud_hosted_workforce_claims c ON c.job_id=j.id
   WHERE j.id LIKE 'gc-rec-%' AND length(j.id)=55 AND j.employee='Mike' AND j.kind='code_review' AND j.revision='v2'
   AND j.state='uncertain' AND j.error_code IN ('chat_upstream_unavailable','hosted_claim_expired')
-  AND j.created_at>=z.approved_at AND d.created_at BETWEEN j.created_at-${DISCOVERY_MAX_AGE} AND j.created_at
+  AND j.created_at>=z.approved_at AND ${discoveryEvidenceAt} BETWEEN j.created_at-${DISCOVERY_MAX_AGE} AND j.created_at
   AND j.human_review='not_recorded' AND j.reviewed_at IS NULL AND j.output IS NULL AND j.output_sha256 IS NULL AND j.actual_model IS NULL
   AND c.authorized_at>0 AND c.authorized_at>=j.started_at AND j.finished_at>=c.authorized_at AND j.finished_at<=?
   AND c.expires_at<=? AND z.approved_at<=? AND z.expires_at>?
@@ -642,11 +643,11 @@ export async function quarantineExpiredDiscoveryReport(db,now){
 }
 export async function freshDiscovery(db,now){
  return db.prepare(`SELECT discovery_key,priority FROM hud_auto_discovery_inbox d
-   WHERE created_at>=? AND created_at<=?
+   WHERE ${discoveryEvidenceAt}>=? AND ${discoveryEvidenceAt}<=?
    AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j
      WHERE j.task_id='cloud-discovery-'||d.discovery_key)
    ORDER BY CASE WHEN discovery_key LIKE 'run-%' OR discovery_key LIKE 'issue-%' THEN 0 ELSE 1 END,
-     priority DESC,created_at DESC,discovery_key LIMIT 1`)
+     priority DESC,${discoveryEvidenceAt} DESC,discovery_key LIMIT 1`)
   .bind(now-DISCOVERY_MAX_AGE,now).first();
 }
 export async function refillDiscovery(db,series,now,daily=MAX_DAILY){
@@ -673,13 +674,14 @@ export async function refillDiscovery(db,series,now,daily=MAX_DAILY){
      AND active=1 AND approved_at=? AND source_commit=? AND expires_at>?)
    AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain'))
    AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE task_id=?)
+   AND EXISTS(SELECT 1 FROM hud_auto_discovery_inbox d WHERE d.discovery_key=? AND d.priority=? AND ${discoveryEvidenceAt} BETWEEN ? AND ?)
    AND NOT EXISTS(SELECT 1 FROM hud_pending_typed_work a JOIN hud_cloud_workforce_series z ON z.id=1 AND z.approved_at=a.series_approved_at WHERE a.state='waiting' AND a.expires_at>?)
    AND NOT EXISTS(SELECT 1 FROM hud_direct_source_requests a JOIN hud_cloud_workforce_series z ON z.id=1 AND z.approved_at=a.series_approved_at WHERE a.state='waiting' AND a.expires_at>?)
    AND (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='needs_review'
       AND human_review='not_recorded' AND id NOT LIKE 'wr-%' AND NOT ${patchResolvedSql} AND NOT ${businessResolvedSql} AND NOT ((id='gc-agent-code-tool-v1' OR id LIKE 'gc-native-src-%' OR id LIKE 'gc-native-terminal-%' OR id LIKE 'gc-native-python-%') AND error_code='native_tool_call_recorded'))<?
    AND ${daily>MAX_DAILY?attemptCount():`((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))`}<?`)
   .bind(job.id,job.task_id,job.employee,job.kind,job.title,job.prompt,job.source_commit,'v2',now,
-   series.approved_at,series.source_commit,now,job.task_id,now,now,daily>MAX_DAILY?2147483647:MAX_PENDING_REVIEWS,now-DAY,now-DAY,daily).run();
+   series.approved_at,series.source_commit,now,job.task_id,key,row.priority,now-DISCOVERY_MAX_AGE,now,now,now,daily>MAX_DAILY?2147483647:MAX_PENDING_REVIEWS,now-DAY,now-DAY,daily).run();
  return {queued:saved.meta.changes===1,reason:saved.meta.changes===1?'fresh_discovery_queued':'queue_or_review_limit'};
 }
 
@@ -792,7 +794,7 @@ export async function status(db,now=Date.now(),hosted=false,focusEnv={}){
   counts.rolling_attempts+=retry.n;
   if(Number.isSafeInteger(retry.oldest))counts.oldest_attempt=Number.isSafeInteger(counts.oldest_attempt)?Math.min(counts.oldest_attempt,retry.oldest):retry.oldest;
   const fresh=await db.prepare(`SELECT COUNT(*) n FROM hud_auto_discovery_inbox d
-    WHERE d.created_at>=? AND d.created_at<=?
+    WHERE ${discoveryEvidenceAt}>=? AND ${discoveryEvidenceAt}<=?
     AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j
       WHERE j.task_id='cloud-discovery-'||d.discovery_key)`).bind(now-DISCOVERY_MAX_AGE,now).first();
   // This read is the actual standing authorization prerequisite, not an
