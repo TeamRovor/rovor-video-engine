@@ -10741,10 +10741,26 @@
         "tests/test_hud_cloud_scheduled_lanes.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2027-01-02T00:02:13.217Z",
-      "next_update": "After focused Node regressions and exact protected CI",
-      "next_action": "Keep one latest pending workforce or discovery wake while that lane is occupied, then run it under the same lease on settlement. No replay, new clock, concurrency, provider admission or STOP changes.",
-      "acceptance": "When an independent scheduled workforce or discovery wake arrives during a held pass, no effect overlaps and only the latest distinct wake executes immediately once the previous pass settles. Preserve exact receipt pairing, original error and stateless ordering."
+      "updated_at": "2027-01-02T00:15:56.812Z",
+      "next_update": "Exact protected VPS readback for merged afb5c92 or independently verified descendant, then live continuity and queue observation.",
+      "next_action": "PR #1632 merged afb5c9274480fd3830858b5ce4ec804567e45e76 after exact PR safety/telemetry and main safety checks passed. VPS release run 53220899630 awaiting exact activation. At 2027-01-02T00:15:33Z authoritative provider status live: 8 providers, 21 routes, 839 saved $0 outputs (30 days), fresh contact, STOP open, queue/running 0, fresh discoveries 0. No inference canaries; do not label the patch deployed or 24/7 complete until protected readback. Continue finding independently verified useful source opportunities through existing standing intake.",
+      "acceptance": "When an independent scheduled workforce or discovery wake arrives during a held pass, no effect overlaps and only the latest distinct wake executes immediately once the previous pass settles. Preserve exact receipt pairing, original error and stateless ordering.",
+      "evidence": [
+        {
+          "commit": "b3b124a810f6b159a202da80e1dbeacded4a6e9c",
+          "platform": "Linux Node 24.24.0 / GitHub protected CI",
+          "check": "13 focused Node scheduler tests; protected full PR safety and telemetry checks",
+          "result": "Passed; exact pending wake coalesces after active pass/failure with distinct receipt, no overlap. Full-worker integration left to protected CI due partial local checkout; protected checks passed.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1632"
+        },
+        {
+          "commit": "afb5c9274480fd3830858b5ce4ec804567e45e76",
+          "platform": "GitHub protected VPS release",
+          "check": "Exact main safety suite and trusted VPS activation state",
+          "result": "Main safety passed; VPS activation still pending at 00:15 UTC. Current live continuity not established.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/53220899630"
+        }
+      ]
     }
   ]
 }
