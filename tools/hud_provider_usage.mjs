@@ -48,8 +48,15 @@ function projectCallLog(row) {
   const input = integer(row?.tokens?.in ?? row?.tokensIn ?? row?.tokens_input ?? row?.promptTokens);
   const output = integer(row?.tokens?.out ?? row?.tokensOut ?? row?.tokens_output ?? row?.completionTokens);
   const retry = row?.retryAfter ?? row?.retry_after;
-  const retryNumber = typeof retry === 'number' ? retry : typeof retry === 'string' && /^\d+(?:\.\d+)?$/.test(retry) ? Number(retry) : null;
-  const retryAfter = retryNumber !== null ? (retryNumber < 1e9 ? timestamp + retryNumber * 1000 : retryNumber < 1e11 ? retryNumber * 1000 : retryNumber) : safeTime(retry);
+  const retryNumber = typeof retry === 'number' ? retry :
+    typeof retry === 'string' && retry.length <= 24 && /^\d+(?:\.\d+)?$/.test(retry) ? Number(retry) : null;
+  const candidate = retryNumber !== null ?
+    (retryNumber < 1e9 ? timestamp + retryNumber * 1000 : retryNumber < 1e11 ? retryNumber * 1000 : retryNumber) :
+    safeTime(retry);
+  // Provider metadata is untrusted. Invalid dates must not crash usage reporting
+  // or manufacture a future account cooldown.
+  const retryAfter = Number.isFinite(candidate) && candidate >= timestamp &&
+    candidate <= Date.UTC(2100, 0, 1) ? candidate : null;
   return {id, timestamp, provider, model, status, input, output, retryAfter};
 }
 
@@ -101,7 +108,8 @@ export function reduceCallLogs(connections, events, {now = Date.now(), freshness
     const total = blankCounters(), unique = new Set();
     for (const raw of rows) {
       const event = typeof raw?.timestamp === 'number' ? raw : projectCallLog(raw);
-      if (!event || event.provider !== provider || event.timestamp < start || event.timestamp > now || unique.has(event.id)) continue;
+      // Rolling limits span Pacific midnight even when the day counter resets.
+      if (!event || event.provider !== provider || event.timestamp < Math.min(start, hourStart) || event.timestamp > now || unique.has(event.id)) continue;
       unique.add(event.id);
       const daily = event.timestamp >= start;
       const periods = [
@@ -136,29 +144,37 @@ function rowsFrom(document) {
 }
 
 export function createCallLogCollector(read, {clock = Date.now, pageSize = 200, maxPages = 100, cacheMs = 5000} = {}) {
-  let events = new Map(), fetchedAt = 0, lastSuccessAt = 0, coverage = 'unavailable', dayStart = null, pending = null;
+  let events = new Map(), fetchedAt = 0, lastSuccessAt = 0, lastFullScanAt = 0, coverage = 'unavailable', dayStart = null, pending = null;
   return async connections => {
     const now = clock(), day = pacificDay(now);
     if (pending) { try { await pending; } catch {} }
     if (!lastSuccessAt || now - fetchedAt >= cacheMs || day.start !== dayStart) {
       pending = (async () => {
-        const since = day.start !== dayStart || !lastSuccessAt ? day.start : Math.max(day.start, fetchedAt - 300000);
-        const next = day.start === dayStart ? events : new Map();
-        let nextCoverage = 'complete', offset = 0;
+        // Keep enough history for the rolling hour across a Pacific-day rollover.
+        const lookbackStart = Math.min(day.start, now - 3600000);
+        const fullScan = day.start !== dayStart || !lastSuccessAt ||
+          (coverage === 'partial' && now - lastFullScanAt >= 60000);
+        const since = fullScan ? lookbackStart : Math.max(lookbackStart, fetchedAt - 300000);
+        // A successful overlap cannot repair an older coverage gap. Rebuild the
+        // full window at most once per minute while partial, and stage writes
+        // so a failed read cannot mutate the last published snapshot.
+        const next = fullScan ? new Map() : new Map(events);
+        let nextCoverage = fullScan ? 'complete' : coverage, offset = 0;
         for (let page = 0; page < maxPages; page++) {
           const query = new URLSearchParams({limit: String(pageSize), offset: String(offset), since: new Date(since).toISOString()});
           const rows = rowsFrom(await read('/api/usage/call-logs?' + query));
           for (const raw of rows) {
             const event = projectCallLog(raw);
             if (!event) { nextCoverage = 'partial'; continue; }
-            if (event.timestamp >= day.start && event.timestamp <= now) next.set(event.id, event);
+            if (event.timestamp >= lookbackStart && event.timestamp <= now) next.set(event.id, event);
           }
           offset += rows.length;
           if (rows.length < pageSize) break;
           if (page === maxPages - 1) nextCoverage = 'partial';
         }
-        for (const [id, event] of next) if (event.timestamp < day.start) next.delete(id);
+        for (const [id, event] of next) if (event.timestamp < lookbackStart) next.delete(id);
         events = next; coverage = nextCoverage; dayStart = day.start; fetchedAt = clock(); lastSuccessAt = fetchedAt;
+        if (fullScan) lastFullScanAt = fetchedAt;
       })();
       try { await pending; } catch { if (!lastSuccessAt) coverage = 'unavailable'; }
       finally { pending = null; }
