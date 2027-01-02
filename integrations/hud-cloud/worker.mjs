@@ -2292,9 +2292,9 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
       let result;
       // The auxiliary hosted worker poll negotiates the bounded two-lane
       // capability. No general request-body fields grant scheduling authority.
-      if(operation==='policy')result=await policyResponse(env,now,body?.employee_parallel_limit===2?{employee_parallel_limit:2}:{},fetcher);
+      if(operation==='policy')result=await policyResponse(env,now,body?.employee_parallel_limit===2?{employee_parallel_limit:2,...(body.parallel_direct_author_v1===true?{parallel_direct_author_v1:true}:{})}:{},fetcher);
       else if(operation==='claim')result=await claimHosted(env,body,now,fetcher);
-      else if(operation==='authorize')result=await authorizeHosted(env,body,now);
+      else if(operation==='authorize')result=await authorizeHosted(env,body,now,fetcher);
       else if(operation==='retry')result=await retryHosted(env,body,now);
       else if(operation==='result'){
         result=await finishHosted(env,body,now);
