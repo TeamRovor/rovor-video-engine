@@ -11122,6 +11122,28 @@
         "https://github.com/TeamRovor/rovor-video-engine/issues/1646#issuecomment-8297738920",
         "https://github.com/TeamRovor/rovor-video-engine/issues/1486"
       ]
+    },
+    {
+      "id": "renewable-discovery-history-fairness-20270102",
+      "title": "Prevent unattempted discovery evidence aging out of the bounded history view",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / ChatGPT renewable discovery 20270102",
+      "branch": "fix/renewable-discovery-history-fairness-20270102",
+      "scopes": [
+        "integrations/hud-cloud/discovery-inbox.mjs",
+        "tests/test_rovor_discovery_history_fairness.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2027-01-02T05:10:48.914Z",
+      "next_update": "After exact focused Node SQLite regression and protected CI; verify current live discovery reserve",
+      "next_action": "Separate expired unattempted evidence selection from newest-500 receipt history; provide bounded deterministic rotation so unrelated historic receipts cannot conceal actionable source evidence. Coordinate with Evan #1675; no edits to native discovery, shared candidate ranking or GitHub app. Preserve immutable attempts, revalidation proof and six pending cap.",
+      "acceptance": "With more than 500 newer attempted discovery receipts, an older unattempted key remains visible for existing exact GitHub revalidation; larger expired queues rotate within a bounded independent window; attempted keys remain excluded; recent_keys and fresh count preserve API and cap; no scheduler, provider or STOP changes. Focused SQLite regression and protected CI.",
+      "links": [
+        "https://github.com/TeamRovor/rovor-video-engine/issues/1646#issuecomment-8299511162",
+        "https://github.com/TeamRovor/rovor-video-engine/pull/1675#issuecomment-8299500233",
+        "https://github.com/TeamRovor/rovor-video-engine/issues/1486"
+      ]
     }
   ]
 }
