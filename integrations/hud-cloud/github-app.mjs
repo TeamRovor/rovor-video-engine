@@ -320,12 +320,22 @@ async function latestExecutedObservation(token,run,target,send,now,knownOriginal
  // This original exact attempt must be present in the bounded current list;
  // an absent or replaced attempt cannot attest that no newer result exists.
  if(latestIndex<0)throw invalidEvidence();
- for(const candidate of rows.slice(0,latestIndex)){
+ const original=knownOriginal===undefined?await executedObservation(token,run,target,send,now):knownOriginal;
+ if(!original)return {run,observation:null};
+ let latest={run,observation:original};
+ // A rerun retains the original creation time. Order comparable executed
+ // observations by completed step time, not workflow creation order.
+ // Run updated_at is only an upper bound for pruning, never a success proof.
+ const contenders=rows.filter(r=>r.id!==run.id&&Date.parse(r.updated_at)>=original.completed_at)
+  .sort((a,b)=>Date.parse(b.updated_at)-Date.parse(a.updated_at)||b.id-a.id);
+ for(const candidate of contenders){
+  if(Date.parse(candidate.updated_at)<latest.observation.completed_at)break;
   const observation=await executedObservation(token,candidate,target,send,now);
-  if(observation)return {run:candidate,observation};
+  if(!observation)continue;
+  if(observation.completed_at===latest.observation.completed_at)throw invalidEvidence();
+  if(observation.completed_at>latest.observation.completed_at)latest={run:candidate,observation};
  }
- const observation=knownOriginal===undefined?await executedObservation(token,run,target,send,now):knownOriginal;
- return {run,observation};
+ return latest;
 }
 async function reviewRecurringFailure(token,run,send,now){
  const target=knownRecurringTarget(run.event),title=titleOf(run.name);
