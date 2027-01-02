@@ -1,3 +1,4 @@
+import {googleBusinessStatus} from './google-business-access.mjs';
 import {COMMERCIAL_RECIPE,recordCommercialCapability,queueCommercial,readCommercial} from './native-commercial.mjs';
 import {queueBackgroundMusic,readBackgroundMusic,backgroundMusicFile} from './background-music.mjs';
 import {MEDIA_FORMAT,MEDIA_IMAGE,MEDIA_MAX_BODY,GRAPHICS_FORMAT,GRAPHICS_IMAGE,GRAPHICS_MAX_BODY,nativeMediaDemand,claimNativeMedia,finishNativeMedia,nativeGraphicsDemand,claimNativeGraphics,finishNativeGraphics,nativeMediaFile,saveGraphicsRevision} from './native-media.mjs';
@@ -1848,6 +1849,11 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
         selected=await queueOwnerCanonicalAssignment(env,request,body,now,fetcher);
       }else return response(405,{error:'method_not_allowed'});
       return response(selected.status,selected.body);
+    }
+    if(url.pathname==='/api/hud/owner/google-business/status'){
+      if(request.method!=='GET'||url.search)return response(400,{error:'invalid_request'});
+      if(!await ownerSession(request,env,now)||!await chatBrowser(request,env))return response(403,{error:'owner_device_access_required'});
+      return response(200,await googleBusinessStatus(env,fetcher));
     }
     if(request.method==='GET'&&url.pathname==='/api/hud/owner/session'){
       const authenticated=await ownerSession(request,env,now);

@@ -2265,12 +2265,53 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  website.append(button(doc,'Open saved website reports',()=>navigate('files')));
  webTools.append(button(doc,'Request website change',()=>{navigate('ai');const input=aiMount.querySelector('#rvc form textarea');if(input&&!input.disabled&&!input.value.trim()){input.value='Update the ROVOR website: ';input.dispatchEvent(new win.Event('input',{bubbles:true}));input.focus({preventScroll:true});}},'rw-button rw-primary'));
  website.append(webTools,group(doc,'PUBLISH','Netlify','Preview and publish access have not been verified. No deployment action is exposed.'));
- const google=views.get('google'),googleTools=group(doc,'COMPANY ACCOUNT','Google authorization','Persistent cloud OAuth is not verified. Company tools require an authorized scoped connection.');
- const googleRows=make(doc,'div','rw-tool-list');
- for(const label of ['Gmail','Drive','Docs','Sheets','Calendar','People','Analytics','Search Console']){
-  const row=make(doc,'div','rw-tool-row');row.append(make(doc,'strong','',label),make(doc,'small','','Not connected'));googleRows.append(row);
+ const google=views.get('google'),googleTools=group(doc,'COMPANY ACCOUNT','Google Workspace','Private, read-only connections to ROVOR business services. No email or file contents are copied into AI.');
+ const googleRows=make(doc,'div','rw-tool-list'),googleState=make(doc,'p','rw-source','Connection not checked.'),googleNodes=new Map();
+ googleState.setAttribute('role','status');
+ const googleLabels={authorization_required:'Google authorization required',authorization_unconfirmed:'Authorization unconfirmed',authorization_scope_invalid:'Authorization scope invalid',account_mismatch:'Account not verified',access_denied:'Access denied',temporarily_limited:'Temporarily limited',unavailable:'Unavailable',scope_required:'Additional read-only permission required',property_required:'Property configuration required',unconfirmed_response:'Service response unconfirmed',verified_readonly:'Verified read-only',partial:'Some services verified'};
+ const googleServices={gmail:'Gmail',drive:'Drive',docs:'Docs',sheets:'Sheets',calendar:'Calendar',people:'Contacts',analytics:'Analytics',search_console:'Search Console'};
+ for(const [key,label] of Object.entries(googleServices)){
+  const row=make(doc,'div','rw-tool-row'),state=make(doc,'small','','Not checked');row.append(make(doc,'strong','',label),state);googleRows.append(row);googleNodes.set(key,state);
  }
- googleTools.append(googleRows);google.append(googleTools);
+ let googleCtl=null;
+ function clearGoogleBusiness(){
+  googleCtl?.abort();googleCtl=null;googleState.textContent='Connection not checked.';
+  for(const node of googleNodes.values())node.textContent='Not checked';
+  googleCheck.disabled=false;
+ }
+ const googleNumber=n=>Number.isSafeInteger(n)&&n>=0?n.toLocaleString():null;
+ function paintGoogleBusiness(value){
+  if(value?.source!=='rovor_google_business_readonly'||!Array.isArray(value.services))throw Error('invalid_response');
+  googleState.textContent=googleLabels[value.state]||'Connection unconfirmed';
+  for(const node of googleNodes.values())node.textContent='Not confirmed';
+  for(const entry of value.services){
+   const node=googleNodes.get(entry?.service);if(!node)continue;
+   let label=googleLabels[entry.state]||'Not confirmed';
+   if(entry.state==='verified_readonly'){
+    if(value.account_verified!==true){node.textContent='Account not verified';continue;}
+    if(entry.service==='gmail'&&googleNumber(entry.unread)!==null)label+=' · '+googleNumber(entry.unread)+' unread';
+    if(entry.service==='people'&&googleNumber(entry.contacts)!==null)label+=' · '+googleNumber(entry.contacts)+' contacts';
+    if(entry.service==='analytics'&&entry.window_days===7&&[entry.active_users,entry.views,entry.sessions].every(n=>googleNumber(n)!==null))label+=' · 7 days: '+googleNumber(entry.active_users)+' users, '+googleNumber(entry.views)+' views, '+googleNumber(entry.sessions)+' sessions';
+    if(['drive','docs','sheets'].includes(entry.service))label+=' · metadata only';
+   }
+   node.textContent=label;
+  }
+ }
+ async function loadGoogleBusiness(){
+  if(googleCtl||destroyed||current!=='google'||typeof win.fetch!=='function')return;
+  const ctl=new AbortController();googleCtl=ctl;googleCheck.disabled=true;googleState.textContent='Checking company account…';
+  const timer=win.setTimeout(()=>ctl.abort(),45000);
+  try{
+   const response=await win.fetch('/api/hud/owner/google-business/status',{method:'GET',credentials:'same-origin',cache:'no-store',signal:ctl.signal});
+   if(googleCtl!==ctl||destroyed||current!=='google')return;
+   if(response.status===401||response.status===403){googleState.textContent='Activate owner access to view business services.';for(const node of googleNodes.values())node.textContent='Owner access required';return;}
+   if(!response.ok)throw Error('unavailable');
+   const value=await response.json();if(googleCtl===ctl&&!destroyed&&current==='google')paintGoogleBusiness(value);
+  }catch{if(googleCtl===ctl&&!destroyed&&current==='google'){googleState.textContent='Connection unavailable. No access is assumed.';for(const node of googleNodes.values())node.textContent='Not confirmed';}}
+  finally{win.clearTimeout(timer);if(googleCtl===ctl){googleCtl=null;googleCheck.disabled=false;}}
+ }
+ const googleCheck=button(doc,'Check connections',()=>void loadGoogleBusiness(),'rw-button rw-primary');
+ googleTools.append(googleCheck,googleState,googleRows);google.append(googleTools);
  function showSystem(level){
   management.hidden=level!=='management';devSection.hidden=level!=='developer';
   managerMode.setAttribute('aria-pressed',String(level==='management'));developerMode.setAttribute('aria-pressed',String(level==='developer'));
@@ -2690,6 +2731,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   if(current==='ai'&&id!=='ai'){leaveFocusedChat();aiPromptNotice.hidden=true;aiPromptNotice.textContent='';}
   if(current==='projects'&&id!=='projects'&&sourceCtl)resetSource();
   if(current==='website'&&id!=='website')websiteLink.clear();
+  if(current==='google'&&id!=='google')clearGoogleBusiness();
   if(current==='creative'&&id!=='creative'){conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();selectedConcept=null;mediaTools.clear();}
   if(current==='files'&&id!=='files'){ownerArchiveMode=false;ownerDocumentIntent=null;ownerCtl?.abort();ownerCtl=null;ownerRows.replaceChildren();ownerReady=false;closeOwnerPreview();ownerFormState();toolFiles.clear();appFiles.clear();fileController?.abort();fileController=null;win.clearTimeout(fileTimer);closePreview();}
   current=id;root.dataset.rwView=id;for(const [name,section] of views)section.hidden=name!==id;
@@ -2711,6 +2753,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   if(id==='overview'){homeModels.paint();void homeModels.refresh();}
   if(id==='network'){paintAdmission(admissionView);void loadLiveRoutes();void loadAdmission();void loadDirectAllowance();void refresh();}
   if(id==='website'){void loadWebsite();void loadDiscovery();void websiteLink.load();}
+  if(id==='google')void loadGoogleBusiness();
   if(id==='projects'){renderEngineering();void loadProjects();}
   if(id==='creative'){
    mediaTools.load();conceptStack=[null];void loadConcepts();
@@ -2903,6 +2946,6 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  }
  const showStep=renderOwnerExecutionStep;
  return {navigate,chatAction,showStep,conversationStart,projectZipIntent,setAppearance,readAppearance,runPublicWebsiteTool,refresh,updateUsage,getView:()=>current,canReloadForUpdate:()=>current==='files'&&!projectDirty&&!ownerMutation&&!pendingOwnerFile&&!ownerTitle.value&&!ownerText.value&&!ownerPreviewId&&preview.hidden,destroy(){
-   destroyed=true;homeModels.clear();closeActions();revisions.clear();docLinks.clear();jobInspector.clear();resultCtrl?.abort();controlCtl?.abort();assignCtrl?.abort();assignCtrl=null;clearLiveRoutes();clearAdmission();clearDirectAllowance();providerPauseCtl?.abort();usageRefreshCtl?.abort();ownerCtl?.abort();ownerMutation?.abort();closeOwnerPreview();pendingOwnerFile=null;pendingOwnerText=null;reportCtl?.abort();toolFiles.clear();appFiles.clear();discoveryCtl?.abort();sourceCtl?.abort();leaveFocusedChat();pending?.abort();websiteController?.abort();websiteLink.clear();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);win.clearTimeout(conceptRequestTimer);clearConceptPreview();mediaTools.clear();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);win.removeEventListener('focus',visible);win.removeEventListener('popstate',followWorkspaceLocation);win.removeEventListener('hashchange',followWorkspaceLocation);win.removeEventListener('rovor:open-model-directory',openModelDirectory);root.remove();
+   destroyed=true;clearGoogleBusiness();homeModels.clear();closeActions();revisions.clear();docLinks.clear();jobInspector.clear();resultCtrl?.abort();controlCtl?.abort();assignCtrl?.abort();assignCtrl=null;clearLiveRoutes();clearAdmission();clearDirectAllowance();providerPauseCtl?.abort();usageRefreshCtl?.abort();ownerCtl?.abort();ownerMutation?.abort();closeOwnerPreview();pendingOwnerFile=null;pendingOwnerText=null;reportCtl?.abort();toolFiles.clear();appFiles.clear();discoveryCtl?.abort();sourceCtl?.abort();leaveFocusedChat();pending?.abort();websiteController?.abort();websiteLink.clear();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);win.clearTimeout(conceptRequestTimer);clearConceptPreview();mediaTools.clear();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);win.removeEventListener('focus',visible);win.removeEventListener('popstate',followWorkspaceLocation);win.removeEventListener('hashchange',followWorkspaceLocation);win.removeEventListener('rovor:open-model-directory',openModelDirectory);root.remove();
  }};
 }
