@@ -103,12 +103,12 @@ export async function nativeDiscoveryTick(env,now=Date.now(),send=fetch){
    })).slice(0,6);
    // The recent PR page is intentionally small and may contain only new
    // activity. When that scan has no usable new evidence and the actual
-   // hosted buffer is empty, inspect one independently bounded older page.
+   // hosted buffer is below the existing low-water mark, inspect one bounded older page.
    // Check each exact source before intake; the shared six-slot probe budget
    // and immutable attempt ledger are unchanged.
    let rejectedBacklogProbes=0,backlogUnavailable=false;
    const verifiedBacklog=new Map();
-   if(hostedPending&&!draftBudgetReached&&(idle||lowBuffer)&&record.body.fresh_unattempted===0&&picks.length===0){
+   if(hostedPending&&!draftBudgetReached&&(idle||lowBuffer)&&record.body.fresh_unattempted<2&&picks.length===0){
     const page=stalePullPage(now,stalePullPages.get(db)||8);
     let window;
     try{window=await readGithubStalePullWindow(token,now,page,send);}catch{backlogUnavailable=true;}

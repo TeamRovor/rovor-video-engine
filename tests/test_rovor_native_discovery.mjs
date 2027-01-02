@@ -601,3 +601,28 @@ test('older PR page selection does not restart at page one during repeated VPS c
  assert.deepEqual([...coldStarts].sort((a,b)=>a-b),[1,2,3,4,5,6,7,8]);
  assert.equal(stalePullPage(-1),1);assert.equal(stalePullPage(NOW,126),1);
 });
+
+test('stale backlog replenishes below low-water while an authorized assignment is still running, without second admission',async()=>{
+ const {env,sqlite}=setup();arm(sqlite);enableHostedIdle(sqlite);
+ sqlite.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,state,human_review) VALUES(?,?,'Mike','code_review','Existing real investigation','Public evidence',?,'v2',?,?,'running','not_recorded')").run('running-work','actual-work','a'.repeat(40),NOW-1000,NOW);
+ sqlite.prepare("INSERT INTO hud_auto_discovery_inbox(id,discovery_key,day_id,created_at,content,priority,state) VALUES(?,?,?,?,?,?,'pending_review')").run(crypto.randomUUID(),'issue-832',Math.floor(NOW/86400000),NOW,'Existing verified independent evidence',90);
+ const repo='https://api.github.com/repos/TeamRovor/rovor-video-engine',old=new Date(NOW-6*86400000).toISOString(),base=upstream([]);
+ let search=0,exact=0;
+ const send=async(url,init)=>{
+  if(url.includes('/search/issues?')){search++;return Response.json({total_count:64,incomplete_results:false,items:[{number:833,state:'open',assignees:[],updated_at:old,pull_request:{url:repo+'/pulls/833'},repository_url:repo}]});}
+  if(url.includes('/pulls?')||url.includes('/issues?'))return Response.json([]);
+  if(url.includes('/actions/runs?'))return Response.json({workflow_runs:[]});
+  if(url.endsWith('/pulls/833')){exact++;return Response.json({number:833,state:'open',title:'Genuine stale independent PR',draft:false,assignees:[],updated_at:old});}
+  return base(url,init);
+ };
+ const result=await nativeDiscoveryTick(env,NOW,send);
+ assert.equal(result.state,'owner_review_draft_queued');assert.notEqual(result.assignment_queued,true);
+ assert.equal(search,1);assert.equal(exact,1);
+ assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_auto_discovery_inbox').get().n,2);
+ assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE state='running'").get().n,1);
+ assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,1);
+ assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_claims').get().n,0);
+ const at=NOW+5*60000;sqlite.prepare('UPDATE hud_hosted_worker_contact SET observed_at=? WHERE id=1').run(at);
+ assert.equal((await nativeDiscoveryTick(env,at,send)).state,'interval_not_due','healthy buffer does not cause extra scan');
+ assert.equal(search,1);
+});
