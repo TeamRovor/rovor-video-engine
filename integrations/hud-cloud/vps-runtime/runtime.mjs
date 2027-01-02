@@ -25,13 +25,35 @@ export function validateHudModuleSyntax(source){
  if(checked.status===0)return true;
  return checked.status===1&&typeof checked.stderr==='string'&&checked.stderr.includes('SyntaxError:')?false:null;
 }
+// Plain .js/.cjs files may be classic scripts, ES modules or CommonJS. Reject
+// only a replacement that parses as none of them. Nothing is executed.
+export function validateHudScriptSyntax(source){
+ if(typeof source!=='string'||!source.length)return false;
+ try{new Script(source);return true;}catch(error){if(!(error instanceof SyntaxError))throw error;}
+ const module=validateHudModuleSyntax(source);
+ if(module!==false)return module;
+ const checked=spawnSync(process.execPath,['--check','--input-type=commonjs'],{input:source,encoding:'utf8',timeout:3000,maxBuffer:1_000_000,env:{},stdio:['pipe','ignore','pipe']});
+ if(checked.error||checked.signal)return null;
+ if(checked.status===0)return true;
+ return checked.status===1&&checked.stderr.includes('SyntaxError:')?false:null;
+}
+// compile() builds bytecode only; isolated mode ignores local modules and env.
+export function validateHudPythonSyntax(source){
+ if(typeof source!=='string'||!source.length||Buffer.byteLength(source)>400000)return false;
+ const checked=spawnSync('python3',['-I','-c','import sys;compile(sys.stdin.buffer.read(),"proposal.py","exec")'],{input:source,encoding:'utf8',timeout:3000,maxBuffer:1_000_000,env:{PATH:process.env.PATH||''},stdio:['pipe','ignore','pipe']});
+ if(checked.error||checked.signal)return null;
+ if(checked.status===0)return true;
+ return checked.status===1&&/(?:SyntaxError|IndentationError|TabError):/.test(checked.stderr)?false:null;
+}
 export function createVpsHudRuntime({application,environment,filename,edgeSecret,clock=Date.now}){
  if(typeof application?.fetch!=='function')throw Error('hud_application_missing');
  // The authoritative VPS migration retained the approved GitHub App but
  // omitted its former Worker discovery flag. Restore read-only discovery on
  // this single scheduler if configuration is present; explicit false wins.
  const discovery=environment?.ROVOR_NATIVE_DISCOVERY_ENABLED===undefined&&githubAppConfigured(environment)?{ROVOR_NATIVE_DISCOVERY_ENABLED:'true'}:{};
- const verify=createEdgeVerifier(edgeSecret,{clock}),DB=openHudDatabase(filename),env={...environment,...discovery,DB,ROVOR_VPS_PACKET_CAPACITY:true,ROVOR_VPS_SCRIPT_SYNTAX_CHECK:validateHudClassicScript,ROVOR_VPS_MODULE_SYNTAX_CHECK:validateHudModuleSyntax};
+ const verify=createEdgeVerifier(edgeSecret,{clock}),DB=openHudDatabase(filename),env={...environment,...discovery,DB,ROVOR_VPS_PACKET_CAPACITY:true,ROVOR_VPS_SCRIPT_SYNTAX_CHECK:validateHudClassicScript,ROVOR_VPS_JS_SYNTAX_CHECK:validateHudScriptSyntax,
+  // Register Python only when it runs: an always-unavailable check would hold reviews.
+  ...(validateHudPythonSyntax('pass\n')===true?{ROVOR_VPS_PYTHON_SYNTAX_CHECK:validateHudPythonSyntax}:{}),ROVOR_VPS_MODULE_SYNTAX_CHECK:validateHudModuleSyntax};
  const bridge=environment?.ROVOR_ARTWORK_ENABLED==='1'?createVpsArtworkBridge({account:environment.ROVOR_ARTWORK_ACCOUNT_SHA256,secret:edgeSecret,clock}):null;
  if(bridge){env.AI=bridge;env.ROVOR_VPS_ARTWORK_BRIDGE=true;}
  let closed=false;const pending=new Set();
