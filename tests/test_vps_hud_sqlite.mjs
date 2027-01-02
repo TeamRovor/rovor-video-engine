@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
+import {mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {openHudDatabase} from '../integrations/hud-cloud/vps-runtime/sqlite-d1.mjs';
@@ -116,4 +116,61 @@ test('protected migration preserves existing independent reviewer recovery recei
  assert.throws(()=>insert(r2,p2,'chat_upstream_unavailable'),'uncertain outcomes never qualify');
  insert(r2,p2,'chat_upstream_failed');assert.equal(db.prepare('SELECT prior_error_code FROM hud_source_review_recoveries WHERE reviewer_id=?').get(r2).prior_error_code,'chat_upstream_failed');
  assert.equal(db.prepare('PRAGMA foreign_key_check').get(),undefined);db.close();
+});
+
+test('protected discovery cursor migration preserves clock receipts and supports old, partial, repeated and malformed schemas',async t=>{
+ const {DatabaseSync}=await import('node:sqlite'),{schemaUpdate}=await import('../integrations/hud-cloud/vps-runtime/release-tools.mjs');
+ const dir=mkdtempSync(join(tmpdir(),'hud-discovery-cursor-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const table='hud_native_discovery_clock',names=['last_stale_page','stale_page_count'];
+ const spec=name=>name+" INTEGER CHECK("+name+" IS NULL OR (typeof("+name+")='integer' AND "+name+" BETWEEN 1 AND 125))";
+ const oldClock="CREATE TABLE IF NOT EXISTS "+table+" (\n id INTEGER PRIMARY KEY CHECK(id=1),\n started_at INTEGER NOT NULL,\n finished_at INTEGER,\n result_state TEXT NOT NULL,\n discovery_key TEXT\n);";
+ const clock=(fields)=>oldClock.replace(/\n\);$/,fields.length?',\n '+fields.join(',\n ')+'\n);':'\n);');
+ const mask=/CREATE TABLE IF NOT EXISTS hud_native_discovery_clock \([\s\S]*?\n\);/;
+ assert.match(schema,mask);
+ const target=join(dir,'target.sql'),legacyTarget=join(dir,'legacy-target.sql');
+ writeFileSync(target,schema.replace(mask,clock(names.map(spec))));
+ writeFileSync(legacyTarget,schema.replace(mask,oldClock));
+ const projection='id,started_at,finished_at,result_state,discovery_key';
+ const modes=[
+  ['legacy',[],[]],['partial-page',[spec(names[0])],[names[0]]],['partial-count',[spec(names[1])],[names[1]]],
+  ['current',names.map(spec),names],['reverse',names.slice().reverse().map(spec),names.slice().reverse()],
+  ['empty',[],[]],['bad-type',[names[0]+' TEXT'],[]],['no-check',names.map(n=>n+' INTEGER'),[]],
+  ['comment-spoof',[names[0]+' INTEGER /* '+spec(names[0])+' */'],[]],['wrong-literal',[spec(names[0]).replace("'integer'","'inte ger'")],[]],['bad-value',names.map(spec),names]
+ ];
+ for(const [mode,columns,present] of modes){
+  const file=join(dir,mode+'.db');let db=new DatabaseSync(file);db.exec(schema.replace(mask,clock(columns)));
+  if(mode!=='empty')db.exec("INSERT INTO "+table+"(id,started_at,finished_at,result_state,discovery_key) VALUES(1,100,120,'owner_review_draft_queued','pr-123')");
+  for(const name of present)db.prepare('UPDATE '+table+' SET '+name+'=?').run(name===names[0]?8:4);
+  if(mode==='bad-value')db.exec('PRAGMA ignore_check_constraints=ON; UPDATE '+table+' SET last_stale_page=1.5; PRAGMA ignore_check_constraints=OFF');
+  const before=db.prepare('SELECT * FROM '+table).all(),clockSql=db.prepare("SELECT sql FROM sqlite_schema WHERE type='table' AND name=?").get(table).sql;
+  db.close();
+  if(['bad-type','no-check','comment-spoof','wrong-literal','bad-value'].includes(mode)){
+   assert.throws(()=>schemaUpdate(file,target),/discovery_clock_cursor_(schema_not_recognized|values_invalid)/,mode);
+   db=new DatabaseSync(file);assert.deepEqual(db.prepare('SELECT * FROM '+table).all(),before);
+   assert.equal(db.prepare("SELECT sql FROM sqlite_schema WHERE type='table' AND name=?").get(table).sql,clockSql);
+   assert.equal(db.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').get().enabled,0);db.close();continue;
+  }
+  // Old source remains deployable while the compatible schema is coordinated.
+  schemaUpdate(file,legacyTarget);
+  schemaUpdate(file,target);schemaUpdate(file,target);
+  db=new DatabaseSync(file);
+  assert.equal(db.prepare('PRAGMA table_info(hud_native_discovery_clock)').all().filter(r=>names.includes(r.name)).length,2,mode);
+  const stable=db.prepare('SELECT '+projection+' FROM '+table).all();
+  assert.deepEqual(stable.map(r=>({...r})),before.map(r=>Object.fromEntries(projection.split(',').map(k=>[k,r[k]]))),mode);
+  if(before.length){
+   assert.deepEqual({...db.prepare('SELECT '+names.join(',')+' FROM '+table).get()},{last_stale_page:present.includes(names[0])?8:null,stale_page_count:present.includes(names[1])?4:null},mode);
+   // A page count can shrink; independent valid values remain permitted.
+   db.exec('UPDATE '+table+' SET last_stale_page=8,stale_page_count=4');
+   for(const name of names)for(const value of [0,126,1.5,'bad'])assert.throws(()=>db.prepare('UPDATE '+table+' SET '+name+'=?').run(value),/CHECK constraint failed/,mode);
+   db.exec('UPDATE '+table+' SET last_stale_page=NULL,stale_page_count=NULL');
+  }
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  assert.equal(db.prepare('PRAGMA foreign_key_check').get(),undefined);db.close();
+ }
+ const malformedTarget=join(dir,'malformed-target.sql'),oldFile=join(dir,'malformed-target.db');
+ writeFileSync(malformedTarget,schema.replace(mask,clock(names.map(n=>n+' INTEGER'))));
+ let db=new DatabaseSync(oldFile);db.exec(schema.replace(mask,oldClock));db.close();
+ assert.throws(()=>schemaUpdate(oldFile,malformedTarget),/discovery_clock_cursor_schema_not_recognized/);
+ db=new DatabaseSync(oldFile);assert.equal(db.prepare('PRAGMA table_info(hud_native_discovery_clock)').all().filter(r=>names.includes(r.name)).length,0);db.close();
+
 });
