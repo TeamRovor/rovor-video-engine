@@ -10639,6 +10639,27 @@
       ]
     },
     {
+      "id": "verified-discovery-source-map-20270102",
+      "title": "Map trusted failing checks to already registered exact source repairs",
+      "priority": 1,
+      "status": "active",
+      "owner": "Evan / Dot Priority Zero verified source conversion 20270102",
+      "branch": "fix/verified-discovery-source-map-20270102",
+      "scopes": [
+        "integrations/hud-cloud/verified-discovery-source-map.mjs",
+        "tests/test_rovor_verified_discovery_source_map.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2027-01-02T05:36:00.000Z",
+      "next_update": "After canonical claim approval; implement pure deterministic proof adapter and regression, then root-owned gateway integration.",
+      "next_action": "Root handoff #1646 comment8299839993: implement new pure helper/test only, accepting trusted current exact failed main workflow/check proof plus maintainer-registered mapping/rule and exact current commit/blob/path/unique original anchor within already-authorized current owner scope. Input only bounded trusted proof and registered source rule, not raw issue/log text, model-generated instruction, arbitrary filename, or new permission. Keep existing reviewedProductRules/standingProductRange/queueDirectHudRepair/immutable attempts authoritative; root owns actual gateway integration and other existing readers/writers unchanged. No source edit before canonical paired claim merges.",
+      "acceptance": "Reject no/mismatched/ambiguous/unverified/stale/superseded/future check evidence, wrong repo or current revision/blob/path, missing or changed standing scope, unregistered or ambiguous mapping, missing/nonunique/resolved exact anchor, unknown or already attempted/uncertain identity. Identity stable across failed-run IDs and unrelated commit/blob changes; only new maintainer-registered changed exact anchor revision can qualify, same-anchor reintroduction requires separate verified resolution proof via existing gateway (do not infer). Return bounded typed candidate with no source/issue/log body or execution authority; no I/O/model/scheduler/database, paid/STOP bypass, or duplicate queue. Focused real source-bound test before root consumer; no live claim until gateway exact authorized integration, actual deployable result and protected release.",
+      "links": [
+        "https://github.com/TeamRovor/rovor-video-engine/issues/1646#issuecomment-8299839993",
+        "https://github.com/TeamRovor/rovor-video-engine/issues/1646#issuecomment-8299755008"
+      ]
+    },
+    {
       "id": "native-workforce-continuous-replenishment-20261231",
       "title": "Prevent idle workforce starvation by filling verified discovery pipeline",
       "priority": 1,
