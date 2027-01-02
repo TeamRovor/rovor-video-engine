@@ -2693,3 +2693,69 @@ test('secondary producer preserves exact atomic primary, STOP and foreground gua
   assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_claims').get().n,1,condition);
  }
 });
+
+// Model-free regression for the production race: a transport timeout is
+// reported before the two-minute claim expires, after the scheduled lane has
+// already run. The existing worker poll must recover the exact unknown and
+// discover another authorized job without waiting five minutes or replaying it.
+async function uncertainExactDiscoveryFixture(){
+ const f=setup(),d=f.sqlite,now=NOW,plan={active:1,source_commit:'a'.repeat(40),approved_at:now-1000,expires_at:now+86400000};
+ const {refillDiscovery,HOSTED_BACKGROUND_DAILY}=await import('../integrations/hud-cloud/approved-workforce.mjs');
+ d.prepare("INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)").run('bootstrap-connection','b'.repeat(64),now,now,'key-id');
+ d.prepare('INSERT INTO hud_hosted_worker_contact VALUES(1,?)').run(now);
+ d.exec('UPDATE hud_cloud_workforce_control SET enabled=1');
+ d.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=?').run(plan.source_commit,plan.approved_at,plan.expires_at);
+ const add=(key,at)=>d.prepare("INSERT INTO hud_auto_discovery_inbox(id,discovery_key,day_id,created_at,content,priority,state) VALUES(?,?,?,?,?,90,'pending_review')").run(crypto.randomUUID(),key,Math.floor(at/86400000),at,'[ROVOR-DISCOVERY:'+key+'] Verified public defect');
+ add('pr-1901',now);
+ assert.equal((await refillDiscovery(f.DB,plan,now,HOSTED_BACKGROUND_DAILY)).queued,true);
+ const id=d.prepare("SELECT id FROM hud_cloud_workforce_jobs WHERE task_id='cloud-discovery-pr-1901'").get().id;
+ const started=now+100,authorized=now+200,finished=now+92000,expiry=authorized+120000;
+ d.prepare("UPDATE hud_cloud_workforce_jobs SET state='uncertain',started_at=?,finished_at=?,error_code='chat_upstream_unavailable' WHERE id=?").run(started,finished,id);
+ d.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(id,'b'.repeat(64),expiry,rule.route,rule.provider,rule.actual_model,rule.connection_id,authorized);
+ add('pr-1902',now+1000);
+ return {f,d,plan,id,expiry,authorized,finished};
+}
+
+test('expired exact discovery uncertainty wakes existing worker reconcile and preserves the distinct successor without route proof',async()=>{
+ const {f,d,plan,id,expiry,authorized,finished}=await uncertainExactDiscoveryFixture();
+ const {hostedDemand,claimHosted}=await import('../integrations/hud-cloud/hosted-workforce.mjs');
+ const {selectPreflightJob,HOSTED_BACKGROUND_DAILY}=await import('../integrations/hud-cloud/approved-workforce.mjs');
+ assert.equal(await hostedDemand(f.DB,expiry-1),'idle','never close an in-flight authorized call early');
+ assert.equal(await hostedDemand(f.DB,expiry),'reconcile','the next worker poll can recover exact expired uncertainty');
+ assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_hosted_uncertain_closures').get().n,0,'hint is read-only');
+ d.prepare('UPDATE hud_hosted_worker_contact SET observed_at=? WHERE id=1').run(expiry);
+ const result=await claimHosted(f.env,{proofs:[]},expiry,async()=>{throw Error('no provider or metadata call is authorized');});
+ assert.equal(result.status,200);assert.equal(result.body.state,'no_verified_free_route');assert.equal(result.body.job,null);
+ const old=d.prepare('SELECT state,error_code FROM hud_cloud_workforce_jobs WHERE id=?').get(id);
+ assert.deepEqual({...old},{state:'failed',error_code:'walter_closed_unknown_result'});
+ const receipt=d.prepare('SELECT original_state,original_error_code,original_authorized_at,original_finished_at FROM hud_hosted_uncertain_closures WHERE job_id=?').get(id);
+ assert.deepEqual({...receipt},{original_state:'uncertain',original_error_code:'chat_upstream_unavailable',original_authorized_at:authorized,original_finished_at:finished});
+ assert.equal(await hostedDemand(f.DB,expiry+1),'pending','distinct fresh evidence makes the ordinary worker poll productive again');
+ let checked=[];
+ const picked=await selectPreflightJob(f.DB,plan,expiry+1,async key=>{checked.push(key);return {state:'actionable'};},HOSTED_BACKGROUND_DAILY,[rule],HOSTED_BACKGROUND_DAILY+24);
+ assert.equal(picked.next?.task_id,'cloud-discovery-pr-1902');assert.deepEqual(checked,['cloud-discovery-pr-1902']);assert.notEqual(picked.next.id,id);
+ assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_hosted_uncertain_closures').get().n,1);
+ assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage').get().n,0);
+ assert.equal(f.posts.length,0);
+});
+
+test('worker demand never reconciles unrelated, changed, stopped or receipt-bearing uncertainty',async()=>{
+ const {hostedDemand,claimHosted}=await import('../integrations/hud-cloud/hosted-workforce.mjs');
+ for(const condition of ['wrong-prompt','wrong-id-kind','non-discovery','standing-inactive','stop','output-present','future-lease','unconfirmed-authorization','legacy']){
+  const {f,d,id,expiry}=await uncertainExactDiscoveryFixture();
+  if(condition==='wrong-prompt')d.prepare("UPDATE hud_cloud_workforce_jobs SET prompt='Different prompt' WHERE id=?").run(id);
+  if(condition==='wrong-id-kind')d.prepare("UPDATE hud_cloud_workforce_jobs SET kind='research' WHERE id=?").run(id);
+  if(condition==='non-discovery')d.prepare("UPDATE hud_cloud_workforce_jobs SET task_id='not-discovery' WHERE id=?").run(id);
+  if(condition==='standing-inactive')d.exec('UPDATE hud_cloud_workforce_series SET active=0');
+  if(condition==='stop')d.exec('UPDATE hud_cloud_workforce_control SET enabled=0');
+  if(condition==='output-present')d.prepare("UPDATE hud_cloud_workforce_jobs SET output='Unconfirmed output' WHERE id=?").run(id);
+  if(condition==='future-lease')d.prepare('UPDATE hud_hosted_workforce_claims SET expires_at=? WHERE job_id=?').run(expiry+1000,id);
+  if(condition==='unconfirmed-authorization')d.prepare('UPDATE hud_hosted_workforce_claims SET authorized_at=NULL WHERE job_id=?').run(id);
+  if(condition==='legacy')d.exec('DELETE FROM hud_hosted_bootstrap_route');
+  assert.equal(await hostedDemand(f.DB,expiry),'idle',condition);
+  await claimHosted(f.env,{proofs:[]},expiry,async()=>{throw Error('no provider or metadata call');});
+  assert.equal(d.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(id).state,'uncertain',condition);
+  assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_hosted_uncertain_closures').get().n,0,condition);
+  assert.equal(f.posts.length,0,condition);
+ }
+});
