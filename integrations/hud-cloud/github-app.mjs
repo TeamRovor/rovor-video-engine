@@ -115,11 +115,11 @@ export const mintGithubTerminalReadToken=async(env,now=Date.now(),send=fetch)=>(
 // Only fixed repository metadata GETs may retry one transient transport
 // failure. Keep the existing scoped read token, redirect denial and body
 // bounds; never retry an auth/rate refusal or any installation-token POST.
-async function readMetadataJSON(token,path,send,timeout,errorCode,max=400000){
+async function readMetadataJSON(token,path,send,timeout,errorCode,max=400000,exactSearch=false){
  for(let attempt=0;attempt<2;attempt++){
   let res;
   try{
-   const url=path===DISCOVERY_ISSUE_SEARCH?API+DISCOVERY_ISSUE_SEARCH:API+'/repos/'+REPO+path;
+   const url=path===DISCOVERY_ISSUE_SEARCH||exactSearch===true?API+path:API+'/repos/'+REPO+path;
    res=await send(url,{method:'GET',redirect:'manual',headers:headers(token),signal:AbortSignal.timeout(timeout)});
    if(res.status===200)return await boundedJson(res,max);
   }catch(e){
@@ -168,6 +168,34 @@ export async function readGithubDiscovery(token,send=fetch){
  const discovery=Object.fromEntries(result);
  discovery.issues=await restoreIssueDiscovery(token,discovery.issues,send);
  return discovery;
+}
+
+// Only the existing native discovery lane requests this optional fallback.
+// Fixed repository, no arbitrary search terms, bounded one-page metadata read.
+// The exact individual PR endpoint is independently checked before intake.
+const STALE_PULL_MAX_PAGE=125,STALE_PULL_DAY=86400000;
+export async function readGithubStalePullWindow(token,now,page=1,send=fetch){
+ if(typeof token!=='string'||token.length<20||!Number.isSafeInteger(now)||now<180*STALE_PULL_DAY||
+   !Number.isSafeInteger(page)||page<1||page>STALE_PULL_MAX_PAGE)return null;
+ const date=at=>new Date(at).toISOString().slice(0,10);
+ try{
+  const range=date(now-180*STALE_PULL_DAY)+'..'+date(now-5*STALE_PULL_DAY);
+  const query='repo:'+REPO+' is:pr is:open no:assignee draft:false updated:'+range;
+  const path='/search/issues?q='+encodeURIComponent(query)+'&sort=updated&order=desc&per_page='+DISCOVERY_PAGE+'&page='+page;
+  const data=await readMetadataJSON(token,path,send,12000,'github_discovery_stale_pull_search_unavailable',400000,true);
+  if(data?.incomplete_results!==false||!Number.isSafeInteger(data.total_count)||data.total_count<0||
+    !Array.isArray(data.items)||data.items.length>DISCOVERY_PAGE||data.items.length>data.total_count)return null;
+  const exactRepo=API+'/repos/'+REPO,pulls=new Map();
+  for(const row of data.items){
+   const at=Date.parse(row?.updated_at||'');
+   if(!Number.isSafeInteger(row?.number)||row.number<1||row.number>999999999999||row.repository_url!==exactRepo||
+     row.pull_request?.url!==exactRepo+'/pulls/'+row.number||row.state!=='open'||row.draft===true||
+     !Array.isArray(row.assignees)||row.assignees.length!==0||!Number.isFinite(at)||
+     at>now-5*STALE_PULL_DAY||at<now-180*STALE_PULL_DAY)continue;
+   pulls.set(row.number,{number:row.number,state:'open',draft:false,assignees:[],updated_at:new Date(at).toISOString()});
+  }
+  return {pulls:[...pulls.values()],pages:Math.max(1,Math.min(STALE_PULL_MAX_PAGE,Math.ceil(data.total_count/DISCOVERY_PAGE)))};
+ }catch{return null;}
 }
 
 // Bounded current-main catch-up: never return commit messages, issue bodies,
