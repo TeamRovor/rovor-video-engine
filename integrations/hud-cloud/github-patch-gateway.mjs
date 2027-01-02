@@ -3092,7 +3092,16 @@ export async function githubPatchTick(env,now=Date.now(),send=fetch,clock=Date.n
   try{await settleFailedRepositoryPrewrite(env,now,send);}catch{console.warn('failed_repository_prewrite_reconciliation_failed');}
   try{await settleUnpublishedStandingSource(env,now,send);}catch{console.warn('standing_unpublished_reconciliation_failed');}
   try{await maintainDirectCodeDrafts(env,now);}catch{console.warn('direct_code_draft_maintenance_failed');}
-  try{await maintainRepositoryStandingProduct(env,fresh(),send,fresh);}catch{console.warn('repository_standing_product_maintenance_failed');}
+  try{
+   const first=await maintainRepositoryStandingProduct(env,fresh(),send,fresh);
+   // The existing durable two-slot cap is authoritative. If this wake
+   // actually queued an exact source author, allow one distinct natural
+   // scan to fill the other slot without waiting for the next wake. Never
+   // scan again for a waiting, deferred, failed or unconfirmed result.
+   if(first?.status===202&&first.body?.state==='queued'&&ID.test(first.body.job_id||'')&&first.body.job_id.startsWith('gc-patch-src-')&&
+      first.body.provider_called===false&&first.body.github_written===false&&SHA.test(first.body.source_commit||'')&&DIGEST.test(first.body.snippet_sha256||''))
+    await maintainRepositoryStandingProduct(env,fresh(),send,fresh);
+  }catch{console.warn('repository_standing_product_maintenance_failed');}
   try{await maintainMultiPatchDrafts(env,now);}catch{console.warn('repo_worktree_draft_maintenance_failed');}
   try{await maintainFunctionalDraft(env,now,send);}catch{console.warn('functional_draft_maintenance_failed');}
   try{await observeDirectCodeReleases(env,now,send);}catch{console.warn('direct_release_observation_failed');}
