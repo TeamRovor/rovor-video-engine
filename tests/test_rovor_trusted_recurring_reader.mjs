@@ -135,3 +135,13 @@ test('attempt-specific route remains authoritative if documented job payload omi
  j.jobs[0].run_attempt=2;
  await assert.rejects(evidence(fixture({original,jobOverrides:{100:j}})),/github_evidence_invalid/);
 });
+
+test('latest actual completed observation handles an older-created rerun and refuses equal-time ambiguity',async()=>{
+ const original=run(100);
+ const rerun={...run(99,{age:-120000,attempt:2,conclusion:'success'}),updated_at:time(-10000)};
+ const f=fixture({original,list:{total_count:2,workflow_runs:[original,rerun]},newer:[rerun],newerOutcomes:['success']});
+ const result=await evidence(f);assert.equal(result.state,'newer_check_passed');assert.equal(result.related_id,99);
+ const tied={...rerun,updated_at:original.updated_at};
+ const tie=fixture({original,list:{total_count:2,workflow_runs:[original,tied]},newer:[tied],newerOutcomes:['success']});
+ await assert.rejects(evidence(tie),/github_evidence_invalid/);
+});
