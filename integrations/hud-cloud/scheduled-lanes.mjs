@@ -17,15 +17,36 @@ const safeFailure={
 // callers keep the original stateless behavior. Never time out and replay
 // an outstanding side effect. Release a lease only when its promise settles.
 let active=null;
+// A distinct cron wake that lands behind a busy workforce or discovery pass
+// must not disappear until the next five-minute interval. Keep only the
+// latest pending wake per lane; execute it under the existing lease once
+// the active pass settles, with its own fresh clock and persistent guards.
+const pendingWakes=new Map();
 export function enableVpsLaneIsolation(){active??=new Set();}
 async function runLane(name,execute){
  if(!active)return execute();
- if(active.has(name))return 'scheduled_'+name+'_still_running';
+ if(active.has(name)){
+  if(name==='workforce'||name==='discovery')pendingWakes.set(name,execute);
+  return 'scheduled_'+name+'_still_running';
+ }
  active.add(name);
  const started=Date.now();
- try{return await execute();}
+ let next=execute,problem=null,thrown=false,failure;
+ try{
+  while(next){
+   try{
+    const outcome=await next();
+    if(problem===null)problem=outcome;
+   }catch(error){if(!thrown){thrown=true;failure=error;}}
+   // Only a newly observed wake is eligible. Never retry the settled pass.
+   next=pendingWakes.get(name);pendingWakes.delete(name);
+  }
+  if(thrown)throw failure;
+  return problem;
+ }
  finally{
   active.delete(name);
+  pendingWakes.delete(name);
   const ms=Math.max(0,Date.now()-started);
   console.log(JSON.stringify({event:'hud_scheduled_lane',lane:name,ms}));
  }
