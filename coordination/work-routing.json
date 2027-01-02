@@ -490,6 +490,15 @@
         "hosted-ci"
       ]
     },
+    "ask-creative-handoff-exact-fields-20270102": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci",
+        "local-exec"
+      ]
+    },
     "omniroute-direct-api-receipt-containment": {
       "lane": "operations",
       "requires": [
