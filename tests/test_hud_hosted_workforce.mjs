@@ -2934,21 +2934,22 @@ test('two distinct exact metered malformed source proposals yield to a currently
  const alt={route:'gemini/gemini-3.1-flash-lite',provider:'gemini',actual_model:'gemini-3.1-flash-lite',connection_id:'gem-bound'};
  const fresh={...bad,connection_id:'cf-rebound'},unknown={...alt,actual_model:'not-the-bound-model'};
  const routes=[bad,alt],base=NOW-120000;
- function add(letter,r,at,{request=letter,outcome=null,deploy=false,writer=false,authorMeter=true,reviewMeter=true}={}){
+ function add(letter,r,at,{request=letter,outcome=null,deploy=false,writer=false,authorMeter=true,reviewMeter=true,scope=true,knownBad=false,earlyDeploy=false,sameBlob=false}={}){
   const id='gc-patch-src-'+letter.repeat(40),auth=at-1000,hash=letter.repeat(64),rid=request.repeat(64);
   d.prepare("INSERT OR IGNORE INTO hud_direct_source_requests VALUES(?,?,?,'repository_source_v1',?,?,?,'waiting',NULL,NULL)").run(rid,rid,'Public safe source',NOW-86400000,NOW-7200000,NOW+86400000);
   d.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,actual_model,output,output_sha256,human_review) VALUES(?,?,'Mike','code_review','Source improvement','Public source',?,'v2',?,?,?,'needs_review',?,?,?,'not_recorded')").run(id,id,'a'.repeat(40),auth-10,auth,at,r.actual_model,'fixture',hash);
   d.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(id,'c'.repeat(64),at+1000,r.route,r.provider,r.actual_model,r.connection_id,auth);
+  if(scope)d.prepare('INSERT INTO hud_github_patch_task_sources VALUES(?,?,?,?,?,?,?,?,?)').run(id,'tools/public.py','a'.repeat(40),'b'.repeat(40),hash,'pinned source',1,1,auth-10);
   if(authorMeter)d.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,?)').run(id,hash,r.provider,r.route,r.actual_model,743,250,at,'author-'+letter,0);
   if(outcome)d.prepare('INSERT INTO hud_direct_source_attempt_outcomes VALUES(?,?,?,?,?)').run(id,rid,hash,at+1,outcome);
   if(writer||deploy){
-   const wid='wr-'+id,wHash='f'.repeat(64),reviewAt=at+100,pr=parseInt(letter,16)+200,merge='9'.repeat(40),head='8'.repeat(40),reviewProvider=r.provider==='gemini'?'groq':'gemini',reviewRoute=reviewProvider==='groq'?'groq/openai/gpt-oss-20b':'gemini/gemini-3.1-flash-lite',reviewModel=reviewRoute.slice(reviewProvider.length+1);
+   const wid='wr-'+id,wHash='f'.repeat(64),reviewAt=at+100,pr=knownBad?1727:parseInt(letter,16)+200,merge=knownBad?'caa49199f50ac45e3dadac47e979924ca8d07d71':'9'.repeat(40),head=knownBad?'01998bd653c0cb61f7669ffc666fb8d83403125c':'8'.repeat(40),reviewProvider=r.provider==='gemini'?'groq':'gemini',reviewRoute=reviewProvider==='groq'?'groq/openai/gpt-oss-20b':'gemini/gemini-3.1-flash-lite',reviewModel=reviewRoute.slice(reviewProvider.length+1);
    d.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,actual_model,output,output_sha256,error_code,human_review) VALUES(?,?,'Walter','code_review','Independent review','Public source',?,?,?, ?,?,'needs_review',?,?,?,'walter_accepted','not_recorded')").run(wid,id,'a'.repeat(40),hash,at+1,at+2,reviewAt,reviewModel,'ACCEPT',wHash);
    d.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(wid,'a'.repeat(64),reviewAt+1,reviewRoute,reviewProvider,reviewModel,'review-bound',at+2);
    if(reviewMeter)d.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,?)').run(wid,wHash,reviewProvider,reviewRoute,reviewModel,30,10,reviewAt,'review-'+letter,0);
-   d.prepare("INSERT INTO hud_github_patch_jobs(job_id,output_sha256,base_commit,path,branch,authorized_at,expires_at,state,commit_sha,pr_number) VALUES(?,?,?,?,?,?,?,'opened',?,?)").run(id,hash,'a'.repeat(40),'tools/public.py','fixture-'+letter,reviewAt,reviewAt+5000,head,pr);
-   d.prepare("INSERT INTO hud_github_native_releases(job_id,head_sha,pr_number,started_at,state,finished_at,merge_sha,deployed_at,deployment_run_id) VALUES(?,?,?,?,'merged',?,?,?,?)").run(id,head,pr,reviewAt+1,reviewAt+2,merge,deploy?reviewAt+100:null,deploy?800+pr:null);
-   d.prepare('INSERT INTO hud_github_patch_applied_sources VALUES(?,?,?,?,?)').run(id,hash,merge,'d'.repeat(40),reviewAt+3);
+   d.prepare("INSERT INTO hud_github_patch_jobs(job_id,output_sha256,base_commit,path,branch,authorized_at,expires_at,started_at,finished_at,state,commit_sha,pr_number) VALUES(?,?,?,?,?,?,?,?,?,'opened',?,?)").run(id,hash,'a'.repeat(40),'tools/public.py','fixture-'+letter,reviewAt,reviewAt+5000,reviewAt+1,reviewAt+2,head,pr);
+   d.prepare("INSERT INTO hud_github_native_releases(job_id,head_sha,pr_number,started_at,state,finished_at,merge_sha,deployed_at,deployment_run_id) VALUES(?,?,?,?,'merged',?,?,?,?)").run(id,head,pr,reviewAt+3,reviewAt+4,merge,deploy?(earlyDeploy?reviewAt+3:reviewAt+100):null,deploy?800+pr:null);
+   d.prepare('INSERT INTO hud_github_patch_applied_sources VALUES(?,?,?,?,?)').run(id,hash,merge,(sameBlob?'b':'d').repeat(40),earlyDeploy?reviewAt+2:reviewAt+5);
   }
   return id;
  }
@@ -2963,6 +2964,14 @@ test('two distinct exact metered malformed source proposals yield to a currently
  assert.deepEqual(await preferVerifiedSourceAuthorAfterRepeatedInvalid(f.DB,routes,NOW),routes,'no proven protected alternate yet');
  add('6',alt,base+400,{deploy:true,reviewMeter:false});
  assert.deepEqual(await preferVerifiedSourceAuthorAfterRepeatedInvalid(f.DB,routes,NOW),routes,'unmetered review cannot prove alternate');
+ add('a',alt,base+410,{deploy:true,scope:false});
+ assert.deepEqual(await preferVerifiedSourceAuthorAfterRepeatedInvalid(f.DB,routes,NOW),routes,'missing exact source scope cannot count');
+ add('b',alt,base+420,{deploy:true,earlyDeploy:true});
+ assert.deepEqual(await preferVerifiedSourceAuthorAfterRepeatedInvalid(f.DB,routes,NOW),routes,'deployment before merge finish is not proof');
+ add('c',alt,base+430,{deploy:true,sameBlob:true});
+ assert.deepEqual(await preferVerifiedSourceAuthorAfterRepeatedInvalid(f.DB,routes,NOW),routes,'unchanged original source blob is not delivered improvement');
+ add('d',alt,base+440,{deploy:true,knownBad:true});
+ assert.deepEqual(await preferVerifiedSourceAuthorAfterRepeatedInvalid(f.DB,routes,NOW),routes,'known erroneous #1727 exact publication cannot qualify as alternate');
  add('7',alt,base+500,{deploy:true});
  assert.deepEqual(await preferVerifiedSourceAuthorAfterRepeatedInvalid(f.DB,routes,NOW),[alt]);
  assert.deepEqual(await preferPatchRoute(f.DB,routes,NOW),[alt],'lower static code affinity can win on measured production quality');
@@ -2971,6 +2980,8 @@ test('two distinct exact metered malformed source proposals yield to a currently
  assert.deepEqual(await preferVerifiedSourceAuthorAfterRepeatedInvalid(f.DB,[fresh,alt],NOW),[fresh,alt],'old connection cannot penalize rebound account');
  assert.deepEqual(await preferVerifiedSourceAuthorAfterRepeatedInvalid(f.DB,[bad,fresh,alt],NOW),[fresh,alt]);
  assert.deepEqual(await preferVerifiedSourceAuthorAfterRepeatedInvalid(f.DB,routes,NOW+3600001),routes,'definitive failure preference expires after one hour');
+ add('e',bad,base+550,{deploy:true,knownBad:true});
+ assert.deepEqual(await preferVerifiedSourceAuthorAfterRepeatedInvalid(f.DB,routes,NOW),[alt],'known erroneous exact publication cannot restore preference');
  const earlier=add('9',bad,base-1500,{deploy:true});
  d.prepare('UPDATE hud_github_native_releases SET deployed_at=? WHERE job_id=?').run(NOW-100,earlier);
  assert.deepEqual(await preferVerifiedSourceAuthorAfterRepeatedInvalid(f.DB,routes,NOW),[alt],'late deployment of old author output cannot erase more recent malformed author receipts');

@@ -365,26 +365,39 @@ export async function preferVerifiedSourceAuthorAfterRepeatedInvalid(db,routes,n
    SELECT json_extract(value,'$.route') AS route,json_extract(value,'$.provider') AS provider,
     json_extract(value,'$.actual_model') AS model,json_extract(value,'$.connection_id') AS connection_id FROM json_each(?)
   ), receipt AS (
-   SELECT j.id,c.route,c.provider,c.actual_model,c.connection_id,u.output_sha256,u.recorded_at
+   SELECT j.id,c.route,c.provider,c.actual_model,c.connection_id,u.output_sha256,u.recorded_at,z.path,z.base_commit,z.blob_sha AS original_blob
    FROM current k JOIN hud_hosted_workforce_claims c ON c.route=k.route AND c.provider=k.provider AND c.actual_model=k.model AND c.connection_id=k.connection_id
    JOIN hud_cloud_workforce_jobs j ON j.id=c.job_id AND j.kind='code_review' AND j.state='needs_review' AND j.employee IN ('Mike','Jane','Saul','Gus','Hank','Gale','Jesse')
+   JOIN hud_github_patch_task_sources z ON z.job_id=j.id AND z.base_commit=j.source_commit AND length(z.base_commit)=40 AND z.base_commit NOT GLOB '*[^a-f0-9]*'
+    AND length(z.blob_sha)=40 AND z.blob_sha NOT GLOB '*[^a-f0-9]*' AND length(z.snippet_sha256)=64 AND z.snippet_sha256 NOT GLOB '*[^a-f0-9]*'
+    AND length(z.path) BETWEEN 1 AND 180 AND length(z.snippet)>0 AND z.start_line>=1 AND z.end_line>=z.start_line AND z.authorized_at BETWEEN 1 AND j.started_at
    JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.provider=c.provider AND u.requested_model=c.route AND u.actual_model=c.actual_model
     AND u.actual_model=j.actual_model AND u.output_sha256=j.output_sha256 AND u.recorded_at=j.finished_at
     AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0 AND length(u.request_id)>0
    WHERE j.id LIKE 'gc-patch-src-%' AND length(j.id)=53 AND substr(j.id,14) NOT GLOB '*[^a-f0-9]*'
-    AND c.authorized_at BETWEEN 1 AND u.recorded_at AND u.recorded_at BETWEEN ? AND ?
+    AND j.created_at BETWEEN 1 AND j.started_at AND c.authorized_at BETWEEN j.started_at AND u.recorded_at AND u.recorded_at BETWEEN ? AND ?
   ), deployed AS (
    SELECT t.route,t.provider,t.actual_model,t.connection_id,MAX(t.recorded_at) AS last_verified_author_at
    FROM receipt t JOIN hud_github_patch_jobs p ON p.job_id=t.id AND p.output_sha256=t.output_sha256 AND p.state='opened'
+    AND p.path=t.path AND p.base_commit=t.base_commit AND p.authorized_at>=t.recorded_at
+    AND p.started_at>=p.authorized_at AND p.finished_at>=p.started_at AND p.pr_number>0
+    AND length(p.commit_sha)=40 AND p.commit_sha NOT GLOB '*[^a-f0-9]*'
    JOIN hud_github_native_releases f ON f.job_id=p.job_id AND f.head_sha=p.commit_sha AND f.pr_number=p.pr_number AND f.state='merged'
-    AND f.deployed_at BETWEEN t.recorded_at AND ? AND f.deployment_run_id>0
-   JOIN hud_github_patch_applied_sources a ON a.job_id=t.id AND a.output_sha256=t.output_sha256 AND a.commit_sha=f.merge_sha AND a.observed_at BETWEEN t.recorded_at AND ?
-   WHERE NOT EXISTS(SELECT 1 FROM hud_direct_source_attempt_outcomes o WHERE o.job_id=t.id)
+    AND f.started_at>=p.finished_at AND f.finished_at>=f.started_at AND f.deployed_at BETWEEN f.finished_at AND ? AND f.deployment_run_id>0
+    AND length(f.merge_sha)=40 AND f.merge_sha NOT GLOB '*[^a-f0-9]*'
+   JOIN hud_github_patch_applied_sources a ON a.job_id=t.id AND a.output_sha256=t.output_sha256 AND a.commit_sha=f.merge_sha
+    AND a.blob_sha<>t.original_blob AND length(a.blob_sha)=40 AND a.blob_sha NOT GLOB '*[^a-f0-9]*'
+    AND a.observed_at BETWEEN p.authorized_at AND ? AND a.observed_at<=f.deployed_at
+   -- Exact independently disproved studio #1727 publication was erroneously
+   -- accepted and deployed before the corrective gate. It is not positive
+   -- evidence; this one immutable identity is excluded, not the model/account.
+   WHERE NOT (f.pr_number=1727 AND f.head_sha='01998bd653c0cb61f7669ffc666fb8d83403125c' AND f.merge_sha='caa49199f50ac45e3dadac47e979924ca8d07d71')
+    AND NOT EXISTS(SELECT 1 FROM hud_direct_source_attempt_outcomes o WHERE o.job_id=t.id)
     AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs w
       JOIN hud_hosted_workforce_usage v ON v.job_id=w.id AND v.output_sha256=w.output_sha256 AND v.actual_model=w.actual_model AND v.recorded_at=w.finished_at
        AND v.provider<>t.provider AND v.cost_usd=0 AND v.tokens_input>0 AND v.tokens_output>0 AND length(v.request_id)>0
-      JOIN hud_hosted_workforce_claims q ON q.job_id=w.id AND q.provider=v.provider AND q.route=v.requested_model AND q.actual_model=v.actual_model AND q.authorized_at BETWEEN 1 AND v.recorded_at
-      WHERE w.id='wr-'||t.id AND w.employee='Walter' AND w.task_id=t.id AND w.revision=t.output_sha256 AND w.state='needs_review' AND w.error_code='walter_accepted' AND v.recorded_at BETWEEN t.recorded_at AND f.deployed_at)
+      JOIN hud_hosted_workforce_claims q ON q.job_id=w.id AND q.provider=v.provider AND q.route=v.requested_model AND q.actual_model=v.actual_model AND q.authorized_at BETWEEN w.started_at AND v.recorded_at
+      WHERE w.created_at BETWEEN t.recorded_at AND w.started_at AND w.started_at<=v.recorded_at AND w.id='wr-'||t.id AND w.employee='Walter' AND w.task_id=t.id AND w.revision=t.output_sha256 AND w.state='needs_review' AND w.error_code='walter_accepted' AND v.recorded_at BETWEEN t.recorded_at AND p.authorized_at)
    GROUP BY t.route,t.provider,t.actual_model,t.connection_id
   ), invalid AS (
    SELECT t.route,t.provider,t.actual_model,t.connection_id,COUNT(DISTINCT o.request_id) AS failures

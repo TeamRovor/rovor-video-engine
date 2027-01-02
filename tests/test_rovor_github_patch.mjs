@@ -1163,6 +1163,7 @@ for(const variant of ['valid','unrelated_byte','not_deployed','wrong_protected_r
   const route=url.split('/rovor-video-engine')[1];
   if(url.endsWith('/access_tokens'))return originalUpstream(url,init);
   if(url==='https://api.github.com/graphql'){draftFlag=false;return json({data:{markPullRequestReadyForReview:{pullRequest:{id:'PR_fixture123',number:99,isDraft:false,headRefOid:commit,baseRefName:'main'}}}});}
+  if(route==='/pulls/99/reviews?per_page=100')return Response.json([]);
   if(route==='/pulls/99')return json({node_id:'PR_fixture123',number:99,state:'open',merged:false,draft:draftFlag,mergeable:true,changed_files:1,commits:1,head:{sha:commit,ref:patch.branch,repo:{full_name:'TeamRovor/rovor-video-engine'}},base:{sha:ahead,ref:'main',repo:{full_name:'TeamRovor/rovor-video-engine'}}});
   if(route==='/actions/runs?event=pull_request&head_sha='+commit+'&per_page=25')return json({total_count:3,workflow_runs:[398705089,393717671,393727147].map((workflow_id,i)=>({id:2000+i,workflow_id,head_sha:commit,head_branch:patch.branch,event:'pull_request',status:'completed',conclusion:'success'}))});
   if(route==='/actions/runs?event=push&head_sha='+finalSha+'&per_page=25')return json({total_count:1,workflow_runs:[{id:3001,workflow_id:398705089,head_sha:finalSha,head_branch:'main',event:'push',status:'completed',conclusion:'success'}]});
@@ -1179,7 +1180,7 @@ for(const variant of ['valid','unrelated_byte','not_deployed','wrong_protected_r
  assert.equal(db.prepare('SELECT commit_sha FROM hud_github_patch_applied_sources WHERE job_id=?').get(id).commit_sha,finalSha);
  assert.equal(db.prepare('SELECT output_sha256 FROM hud_cloud_workforce_jobs WHERE id=?').get(id).output_sha256,hash);
 });
-for(const rebased of [false,true])test('trusted native publisher promotes only exact reviewed CSS after protected CI and records actual merge and deploy (same-blob rebase '+rebased+')',async()=>{
+for(const [rebased,reviewVariant] of [[false,'clear'],[true,'clear'],[true,'rebased_veto'],[true,'rebased_approval'],[false,'preclaim_changes'],[false,'premark_changes'],[false,'late_changes'],[false,'late_unavailable']])test('trusted native publisher protects exact reviewed CSS and rechecks human review (same-blob rebase '+rebased+', '+reviewVariant+')',async()=>{
  const nativePath='dashboard/command-center/native-v8-9/operator-workspace.css',source='.rw .rw-app-status{font-size:12px;color:#abc}\n',before=source.trim(),after=nativeStandingCandidate(before).after,expected=source.replace(before,after);
  const s=setup(),db=s.sqlite;enable(s);s.env.ROVOR_GITHUB_PATCH_PATHS=JSON.stringify([nativePath]);
  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
@@ -1197,7 +1198,7 @@ for(const rebased of [false,true])test('trusted native publisher promotes only e
  const opened=(await workforceStatus(s.env.DB,NOW,true)).body.items.find(x=>x.id===id);assert.equal(opened.source_write_state,'opened');assert.equal(opened.source_write_pr,99);assert.equal(opened.applied_commit,null);
  db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
  const row=db.prepare('SELECT * FROM hud_github_patch_jobs WHERE job_id=?').get(id);
- let draftFlag=true,merged=false,green=false,tampered=false,oldTampered=false;const calls=[];
+ let draftFlag=true,merged=false,green=false,tampered=false,oldTampered=false,reviewMode='clear',reviewReads=0;const calls=[];
  const finalSha='9'.repeat(40),finalTree='8'.repeat(40),headBlob='7'.repeat(40),protectedId=398705089,head=rebased?'6'.repeat(40):commit,headTree=rebased?'5'.repeat(40):newTree;
  const doc=(value,state=200)=>Response.json(value,{status:state});
  const send=async(url,init)=>{
@@ -1208,6 +1209,14 @@ for(const rebased of [false,true])test('trusted native publisher promotes only e
    return doc({data:{markPullRequestReadyForReview:{pullRequest:{id:'PR_fixture123',number:99,isDraft:false,headRefOid:head,baseRefName:'main'}}}});
   }
   const route=url.split('/rovor-video-engine')[1];
+  if(route==='/pulls/99/reviews?per_page=100'){
+   assert.equal(init.method,'GET');reviewReads++;
+   if(reviewMode==='rebased_veto'||reviewMode==='rebased_approval'){const prior={id:501,state:'CHANGES_REQUESTED',commit_id:commit,author_association:'OWNER',user:{id:700,login:'fixture-maintainer',type:'User'},submitted_at:new Date(NOW-100).toISOString()};return doc(reviewMode==='rebased_veto'?[prior]:[prior,{...prior,id:502,state:'APPROVED',commit_id:head,submitted_at:new Date(NOW-50).toISOString()}]);}
+   if((reviewMode==='preclaim_changes'&&reviewReads===2)||(reviewMode==='premark_changes'&&reviewReads===3))return doc([{id:501,state:'CHANGES_REQUESTED',commit_id:head,author_association:'OWNER',user:{id:700,login:'fixture-maintainer',type:'User'},submitted_at:new Date(NOW-100).toISOString()}]);
+   if(reviewMode==='unavailable'||reviewMode==='late_unavailable'&&!draftFlag)return doc({},503);
+   if(reviewMode==='changes'||reviewMode==='late_changes'&&!draftFlag)return doc([{id:501,state:'CHANGES_REQUESTED',commit_id:head,author_association:'OWNER',user:{id:700,login:'fixture-maintainer',type:'User'},submitted_at:new Date(NOW-100).toISOString()}]);
+   return doc([]);
+  }
   if(route==='/pulls/99')return doc({node_id:'PR_fixture123',number:99,state:'open',merged:false,draft:draftFlag,mergeable:true,changed_files:1,commits:1,head:{sha:head,ref:row.branch,repo:{full_name:'TeamRovor/rovor-video-engine'}},base:{sha:base,ref:'main',repo:{full_name:'TeamRovor/rovor-video-engine'}}});
   if(route==='/actions/runs?event=pull_request&head_sha='+head+'&per_page=25')return doc({total_count:3,workflow_runs:[protectedId,393717671,393727147].map((workflow_id,i)=>({id:1001+i,workflow_id,head_sha:head,head_branch:row.branch,event:'pull_request',status:green?'completed':'in_progress',conclusion:green?'success':null}))});
   if(route==='/actions/runs?event=push&head_sha='+finalSha+'&per_page=25')return doc({total_count:1,workflow_runs:[{id:1002,workflow_id:protectedId,head_sha:finalSha,head_branch:'main',event:'push',status:'completed',conclusion:'success'}]});
@@ -1223,14 +1232,31 @@ for(const rebased of [false,true])test('trusted native publisher promotes only e
   if(route==='/pulls/99/merge'){assert.equal(init.method,'PUT');assert.deepEqual(JSON.parse(init.body),{sha:head,merge_method:'squash',commit_title:'ROVOR scoped native HUD improvement (#99)'});assert(!draftFlag);merged=true;return doc({merged:true,sha:finalSha});}
   throw Error('unexpected release route '+route);
  };
- assert.equal((await releaseNativeHudDraft(s.env,NOW+1,send)).state,'exact_ci_not_green');
+ reviewMode='changes';assert.equal((await releaseNativeHudDraft(s.env,NOW+1,send)).state,'external_review_changes_requested');
+ reviewMode='unavailable';assert.equal((await releaseNativeHudDraft(s.env,NOW+1,send)).state,'external_review_unavailable');
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_github_native_releases').get().n,0);
+ assert(!calls.some(x=>x.url.endsWith('/merge')||x.url.endsWith('/graphql')));
+ reviewMode='clear';assert.equal((await releaseNativeHudDraft(s.env,NOW+1,send)).state,'exact_ci_not_green');
  assert(!calls.some(x=>x.url.endsWith('/merge')||x.url.endsWith('/graphql')));
  green=true;tampered=true;
  assert.equal((await releaseNativeHudDraft(s.env,NOW+2,send)).state,'pr_blob_mismatch');
  assert(!calls.some(x=>x.url.endsWith('/merge')||x.url.endsWith('/graphql')));
  tampered=false;
  if(rebased){oldTampered=true;assert.equal((await releaseNativeHudDraft(s.env,NOW+2,send)).state,'pr_blob_mismatch');assert(!calls.some(x=>x.url.endsWith('/merge')||x.url.endsWith('/graphql')));oldTampered=false;}
+ reviewMode=reviewVariant;reviewReads=0;
+ const readsBefore=calls.filter(x=>x.url.endsWith('/reviews?per_page=100')).length;
  const result=await releaseNativeHudDraft(s.env,NOW+3,send);
+ if(['rebased_veto','preclaim_changes'].includes(reviewVariant)){assert.equal(result.state,'external_review_changes_requested');assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_github_native_releases').get().n,0);assert(!calls.some(x=>x.url.endsWith('/merge')||x.url.endsWith('/graphql')));return;}
+ if(reviewVariant==='premark_changes'){assert.equal(result.state,'release_not_completed');assert.equal(db.prepare('SELECT state FROM hud_github_native_releases WHERE job_id=?').get(id).state,'failed');assert(!calls.some(x=>x.url.endsWith('/merge')||x.url.endsWith('/graphql')));return;}
+ assert(calls.filter(x=>x.url.endsWith('/reviews?per_page=100')).length>=readsBefore+4,'review read before reservation, mark and merge');
+ if(!['clear','rebased_approval'].includes(reviewVariant)){
+  assert.equal(result.state,'release_reconciliation_required');assert.equal(calls.filter(x=>x.url.endsWith('/merge')).length,0);
+  assert.equal(calls.filter(x=>x.url.endsWith('/graphql')).length,1);
+  const saved=db.prepare('SELECT state,merge_sha,finished_at FROM hud_github_native_releases WHERE job_id=?').get(id);
+  assert.equal(saved.state,'uncertain');assert.equal(saved.merge_sha,null);
+  assert.equal((await releaseNativeHudDraft(s.env,saved.finished_at+1,send)).state,'release_reconciliation_required');
+  assert.equal(calls.filter(x=>x.url.endsWith('/merge')).length,0);return;
+ }
  assert.equal(result.state,'merged_pending_protected_deploy');assert.equal(result.merge_sha,finalSha);
  const saved=db.prepare('SELECT * FROM hud_github_native_releases WHERE job_id=?').get(id);
  assert.equal(saved.state,'merged');assert.equal(saved.head_sha,head);assert.equal(db.prepare('SELECT commit_sha FROM hud_github_patch_jobs WHERE job_id=?').get(id).commit_sha,commit);assert.equal(saved.deployed_at,null);
@@ -1284,6 +1310,7 @@ test('worker detects and publishes the exact cold-model local-command functional
    return doc({data:{markPullRequestReadyForReview:{pullRequest:{id:'PR_fixture123',number:99,isDraft:false,headRefOid:rebasedHead,baseRefName:'main'}}}});
   }
   const route=url.split('/rovor-video-engine')[1];
+  if(route==='/pulls/99/reviews?per_page=100')return Response.json([]);
   if(route==='/pulls/99')return doc({node_id:'PR_fixture123',number:99,state:'open',merged:false,draft:draftFlag,mergeable:true,changed_files:1,commits:1,head:{sha:rebasedHead,ref:row.branch,repo:{full_name:'TeamRovor/rovor-video-engine'}},base:{sha:base,ref:'main',repo:{full_name:'TeamRovor/rovor-video-engine'}}});
   if(route==='/actions/runs?event=pull_request&head_sha='+rebasedHead+'&per_page=25')return doc({total_count:4,workflow_runs:[{id:999,workflow_id:protectedId,head_sha:rebasedHead,head_branch:row.branch,event:"pull_request",status:"completed",conclusion:"failure"},...[protectedId,393717671,393727147].map((workflow_id,i)=>({id:1001+i,workflow_id,head_sha:rebasedHead,head_branch:row.branch,event:'pull_request',status:green?'completed':'in_progress',conclusion:green?'success':null}))]});
   if(route==='/actions/runs?event=push&head_sha='+finalSha+'&per_page=25')return doc({total_count:1,workflow_runs:[{id:1002,workflow_id:protectedId,head_sha:finalSha,head_branch:'main',event:'push',status:'completed',conclusion:'success'}]});
@@ -1348,6 +1375,7 @@ test('normal-key visual edit is published automatically after independent review
    return doc({data:{markPullRequestReadyForReview:{pullRequest:{id:'PR_fixture123',number:99,isDraft:false,headRefOid:commit,baseRefName:'main'}}}});
   }
   const route=url.split('/rovor-video-engine')[1];
+  if(route==='/pulls/99/reviews?per_page=100')return Response.json([]);
   if(route==='/pulls/99')return doc({node_id:'PR_fixture123',number:99,state:'open',merged:false,draft:draftFlag,mergeable:true,changed_files:1,commits:1,head:{sha:commit,ref:row.branch,repo:{full_name:'TeamRovor/rovor-video-engine'}},base:{sha:base,ref:'main',repo:{full_name:'TeamRovor/rovor-video-engine'}}});
   if(route==='/actions/runs?event=pull_request&head_sha='+commit+'&per_page=25')return doc({total_count:3,workflow_runs:[protectedId,393717671,393727147].map((workflow_id,i)=>({id:1001+i,workflow_id,head_sha:commit,head_branch:row.branch,event:'pull_request',status:green?'completed':'in_progress',conclusion:green?'success':null}))});
   if(route==='/actions/runs?event=push&head_sha='+finalSha+'&per_page=25')return doc({total_count:1,workflow_runs:[{id:1002,workflow_id:protectedId,head_sha:finalSha,head_branch:'main',event:'push',status:'completed',conclusion:'success'}]});
@@ -1416,6 +1444,7 @@ test('durable natural-key visual edit publishes after exact checks even when unr
    return doc({data:{markPullRequestReadyForReview:{pullRequest:{id:'PR_fixture123',number:99,isDraft:false,headRefOid:commit,baseRefName:'main'}}}});
   }
   const route=url.split('/rovor-video-engine')[1];
+  if(route==='/pulls/99/reviews?per_page=100')return Response.json([]);
   if(route==='/pulls/99')return doc({node_id:'PR_fixture123',number:99,state:'open',merged:false,draft:draftFlag,mergeable:true,changed_files:1,commits:1,head:{sha:commit,ref:row.branch,repo:{full_name:'TeamRovor/rovor-video-engine'}},base:{sha:base,ref:'main',repo:{full_name:'TeamRovor/rovor-video-engine'}}});
   if(route==='/actions/runs?event=pull_request&head_sha='+commit+'&per_page=25')return doc({total_count:3,workflow_runs:[protectedId,393717671,393727147].map((workflow_id,i)=>({id:1001+i,workflow_id,head_sha:commit,head_branch:row.branch,event:'pull_request',status:green?'completed':'in_progress',conclusion:green?'success':null}))});
   if(route==='/actions/runs?event=push&head_sha='+finalSha+'&per_page=25')return doc({total_count:1,workflow_runs:[{id:1002,workflow_id:protectedId,head_sha:finalSha,head_branch:'main',event:'push',status:'completed',conclusion:'success'}]});
@@ -1979,6 +2008,7 @@ for(const mobile of [false,true])test((mobile?'explicit safe mobile visual':'exp
   if(url.endsWith('/access_tokens'))return fixture(url,init);
   if(url==='https://api.github.com/graphql'){assert(green&&!tampered);assert(draftFlag);draftFlag=false;return doc({data:{markPullRequestReadyForReview:{pullRequest:{id:'PR_fixture123',number:99,isDraft:false,headRefOid:commit,baseRefName:'main'}}}});}
   const route=url.split('/rovor-video-engine')[1];
+  if(route==='/pulls/99/reviews?per_page=100')return Response.json([]);
   if(route==='/pulls/99')return doc({node_id:'PR_fixture123',number:99,state:'open',merged:false,draft:draftFlag,mergeable:true,changed_files:1,commits:1,head:{sha:commit,ref:row.branch,repo:{full_name:'TeamRovor/rovor-video-engine'}},base:{sha:base,ref:'main',repo:{full_name:'TeamRovor/rovor-video-engine'}}});
   if(route==='/actions/runs?event=pull_request&head_sha='+commit+'&per_page=25')return doc({total_count:3,workflow_runs:[protectedId,393717671,393727147].map((workflow_id,i)=>({id:1001+i,workflow_id,head_sha:commit,head_branch:row.branch,event:'pull_request',status:green?'completed':'in_progress',conclusion:green?'success':null}))});
   if(route==='/actions/runs?event=push&head_sha='+finalSha+'&per_page=25')return doc({total_count:1,workflow_runs:[{id:1002,workflow_id:protectedId,head_sha:finalSha,head_branch:'main',event:'push',status:'completed',conclusion:'success'}]});
@@ -2507,10 +2537,11 @@ test('one model-normalized coordinated request durably resolves two exact static
  const input='Fix the HUD together:\n1. Improve the chat welcome heading size.\n2. Improve the worker resource display.';
  const sources=[{path:'dashboard/command-center/native-v8-9/operator-workspace.css',content:'body.rw-active #rvc[data-workspace=true] .rvc-welcome h2{font-size:18px}'},{path:'dashboard/command-center/native-v8-9/operator-workspace.mjs',content:" function renderRuntime(model){\n  state.textContent='Unknown';\n }"}];
  for(const x of sources)x.blob_sha=await gitBlobSha(x.content);
- s.env.ROVOR_GITHUB_PATCH_PATHS=JSON.stringify(sources.map(x=>x.path));const calls=[];let branch,releaseReceipt,draft=true,merged=false,allowCi=false;
+ s.env.ROVOR_GITHUB_PATCH_PATHS=JSON.stringify(sources.map(x=>x.path));const calls=[];let branch,releaseReceipt,draft=true,merged=false,allowCi=false,scopedReview=false;
  const send=async(url,init)=>{
   const route=url.split('/rovor-video-engine')[1],body=init.body?JSON.parse(init.body):null;calls.push({route,method:init.method});
   if(url==='https://api.github.com/graphql'){assert(draft);draft=false;return Response.json({data:{markPullRequestReadyForReview:{pullRequest:{id:'PR_MULTI_99',number:99,isDraft:false,headRefOid:commit,baseRefName:'main'}}}});}
+  if(route==='/pulls/99/reviews?per_page=100')return Response.json(scopedReview?[{id:502,state:'CHANGES_REQUESTED',commit_id:commit,author_association:'COLLABORATOR',user:{id:701,login:'fixture-scoped-reviewer',type:'User'},submitted_at:new Date(NOW).toISOString()}]:[]);
   if(route==='/pulls/99')return Response.json({number:99,node_id:'PR_MULTI_99',state:merged?'closed':'open',merged,draft,mergeable:true,head:{sha:commit,ref:branch,repo:{full_name:'TeamRovor/rovor-video-engine'}},base:{sha:base,ref:'main',repo:{full_name:'TeamRovor/rovor-video-engine'}},changed_files:2,commits:1});
   if(route==='/pulls/99/files?per_page=3')return Response.json(releaseReceipt.changes.map(x=>({filename:x.path,status:'modified',sha:x.new_blob_sha})));
   if(route==='/actions/runs?event=pull_request&head_sha='+commit+'&per_page=25')return Response.json({total_count:3,workflow_runs:[398705089,393717671,393727147].map((workflow_id,i)=>({head_sha:commit,event:'pull_request',head_branch:branch,id:100+i,workflow_id,status:'completed',conclusion:!allowCi&&i===1?'failure':'success'}))});
@@ -2581,7 +2612,9 @@ test('one model-normalized coordinated request durably resolves two exact static
  assert.equal((await finishRepoWorktree(s.env,{job_id:job,lease_token:j.lease_token,result:releaseReceipt},NOW+11)).body.state,'complete');
  assert.equal((await queueGithubPatch(s.env,{job_id:job,output_sha256:hash},NOW+12)).status,202);
  assert.equal((await githubPatchTick(s.env,NOW+13,send)).state,'opened');
- assert.equal((await releaseScopedWorktreeDraft(s.env,NOW+14,send)).state,'exact_ci_not_green');
+ scopedReview=true;assert.equal((await releaseScopedWorktreeDraft(s.env,NOW+14,send)).state,'external_review_changes_requested');
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_github_native_releases').get().n,0);assert(!calls.some(c=>c.route?.endsWith('/merge')));
+ scopedReview=false;assert.equal((await releaseScopedWorktreeDraft(s.env,NOW+14,send)).state,'exact_ci_not_green');
  allowCi=true;
  const published=await releaseScopedWorktreeDraft(s.env,NOW+15,send);
  assert.equal(published.state,'merged_pending_protected_deploy',JSON.stringify(published));assert.equal(published.pr_number,99);
@@ -2610,6 +2643,7 @@ test('one explicit public website repair uses exact website root, independent re
   if(url==='https://api.github.com/graphql'){
    assert(draft);draft=false;return Response.json({data:{markPullRequestReadyForReview:{pullRequest:{id:'PR_TEST_99',number:99,isDraft:false,headRefOid:commit,baseRefName:'main'}}}});
   }
+  if(route==='/pulls/99/reviews?per_page=100')return Response.json([]);
   if(!merged&&route==='/pulls/99')return Response.json({number:99,node_id:'PR_TEST_99',state:'open',merged:false,draft,mergeable:true,head:{sha:commit,ref:branch,repo:{full_name:'TeamRovor/rovor-video-engine'}},base:{sha:base,ref:'main',repo:{full_name:'TeamRovor/rovor-video-engine'}},changed_files:1,commits:1});
   if(route==='/pulls/99/files?per_page=2')return Response.json([{filename:wrongFile?'website/public/_headers':path,status:'modified',sha:siteReceipt.changes[0].new_blob_sha}]);
   if(route==='/actions/runs?event=pull_request&head_sha='+commit+'&per_page=25')return Response.json({total_count:1,workflow_runs:[{head_sha:commit,event:'pull_request',head_branch:branch,id:99,workflow_id:471142205,status:'completed',conclusion:ciGreen?'success':'failure'}]});
@@ -2849,6 +2883,7 @@ for(const prewriteFailure of [false,true,'first-merge','first-unverified','known
   if(route==='')return doc({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'});
   if(route.startsWith('/pulls?state=open&head='))return doc([{number:99}]);
   if(route==='/git/ref/heads/'+row.branch)return doc({ref:'refs/heads/'+row.branch,object:{sha:commit}});
+  if(route==='/pulls/99/reviews?per_page=100')return Response.json([]);
   if(route==='/pulls/99')return doc({user:{login:'rovor-cloud-workforce[bot]'},node_id:'PR_fixture123',number:99,state:merged?'closed':'open',merged,merge_commit_sha:merged?finalSha:null,draft:draftFlag,mergeable:true,changed_files:1,commits:1,head:{sha:differentHead?'5'.repeat(40):commit,ref:row.branch,repo:{full_name:'TeamRovor/rovor-video-engine'}},base:{sha:base,ref:'main',repo:{full_name:'TeamRovor/rovor-video-engine'}}});
   if(route==='/actions/runs?event=pull_request&head_sha='+commit+'&per_page=25')return doc({total_count:1,workflow_runs:[{id:1001,workflow_id:protectedId,head_sha:commit,head_branch:row.branch,event:'pull_request',status:green?'completed':'in_progress',conclusion:green?'success':null}]});
   if(route==='/actions/runs?event=push&head_sha='+finalSha+'&per_page=25')return doc({total_count:1,workflow_runs:[{id:1002,workflow_id:protectedId,head_sha:finalSha,head_branch:'main',event:'push',status:'completed',conclusion:'success'}]});
@@ -4974,6 +5009,7 @@ test('an exact CI-blocked repository draft does not delay an independently green
   if(url.endsWith('/access_tokens'))return first.upstream0(url,init);
   if(url==='https://api.github.com/graphql'){writes.push('ready');assert.equal(mode,'green');draft=false;return doc({data:{markPullRequestReadyForReview:{pullRequest:{id:'PR_second123',number:second.number,isDraft:false,headRefOid:second.head,baseRefName:'main'}}}});}
   if(route==='')return doc({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'});
+  if(rows.some(x=>route==='/pulls/'+x.number+'/reviews?per_page=100'))return Response.json([]);
   const row=rows.find(x=>route==='/pulls/'+x.number);
   if(row){if(row===first)readFirst.push(row.number);return doc({user:{login:'rovor-cloud-workforce[bot]'},node_id:row===first?'PR_first123':'PR_second123',number:row.number,state:row===second&&merged?'closed':'open',merged:row===second&&merged,merge_commit_sha:row===second&&merged?finalSha:null,draft:row===first?true:draft,mergeable:true,changed_files:1,commits:1,head:{sha:row.head,ref:row.branch,repo:{full_name:'TeamRovor/rovor-video-engine'}},base:{sha:base,ref:'main',repo:{full_name:'TeamRovor/rovor-video-engine'}}});}
   const checkRow=rows.find(x=>route==='/actions/runs?event=pull_request&head_sha='+x.head+'&per_page=25');
@@ -5458,4 +5494,42 @@ test('standing replenishment defers only matching code route cooldown without sp
  db.exec('UPDATE hud_cloud_workforce_control SET enabled=0');
  assert.equal((await auto(cooled+3)).body.error,'workforce_stopped');
  assert.equal(attemptCount(),0);db.close();
+});
+
+
+test('external review veto persists across heads for trusted humans; only exact current approval by same reviewer clears it',async()=>{
+ const {nativeExternalReviewDecision}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const review=(id,state,overrides={})=>({id,state,commit_id:commit,author_association:'OWNER',user:{id:42,type:'User',login:'owner'},submitted_at:new Date(NOW+id).toISOString(),...overrides});
+ const blocked=review(1,'CHANGES_REQUESTED'),clear=reviews=>nativeExternalReviewDecision(reviews,commit);
+ assert.equal(clear([]),'clear');assert.equal(clear([blocked]),'external_review_changes_requested');
+ assert.equal(clear([blocked,review(2,'APPROVED',{commit_id:base})]),'external_review_changes_requested');
+ assert.equal(clear([blocked,review(2,'APPROVED',{user:{id:43,type:'User',login:'other'}})]),'external_review_changes_requested');
+ assert.equal(clear([blocked,review(2,'COMMENTED')]),'external_review_changes_requested');
+ assert.equal(clear([blocked,review(2,'DISMISSED')]),'external_review_changes_requested');
+ assert.equal(clear([blocked,review(2,'APPROVED')]),'clear');assert.equal(clear([review(1,'DISMISSED')]),'clear');
+ assert.equal(clear([review(1,'CHANGES_REQUESTED',{commit_id:base})]),'external_review_changes_requested');
+ assert.equal(clear([review(1,'CHANGES_REQUESTED',{commit_id:base}),review(2,'APPROVED')]),'clear');
+ assert.equal(clear([review(1,'APPROVED'),review(2,'CHANGES_REQUESTED',{commit_id:base})]),'external_review_changes_requested');
+ assert.equal(clear([review(1,'CHANGES_REQUESTED',{user:{id:42,type:'Bot',login:'automation'}})]),'clear');
+ assert.equal(clear([review(1,'CHANGES_REQUESTED',{author_association:'NONE'})]),'clear');
+ assert.equal(clear([blocked,review(2,'APPROVED',{user:{id:42,type:'Bot',login:'automation'}})]),'external_review_changes_requested');
+ for(const invalid of [null,{},[blocked,blocked],[review(1,'CHANGES_REQUESTED',{user:null})],[review(1,'CHANGES_REQUESTED',{author_association:'unknown'})],Array.from({length:100},(_,i)=>review(i+1,'COMMENTED'))])assert.equal(clear(invalid),'external_review_unavailable');
+});
+
+test('marketing studio source gate rejects testing resolved out and accepts only the original Path symlink guard',async()=>{
+ const {directPresentationReleaseChange}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const path='tools/rovor_marketing_studio.py',before=' if out.exists() and any(out.iterdir()):raise SystemExit("Refusing to overwrite a nonempty campaign directory")',bad=' if out.is_symlink() or (out.exists() and any(out.iterdir())):raise SystemExit("Refusing to overwrite a nonempty campaign directory")',good=bad.replace('out.is_symlink()','args.output.is_symlink()');
+ const packet={repository_source_v1:true,path,blob_sha:blob,source_excerpt:before,objective:'Fix repository file '+path+':125: Reject a symlink supplied as the marketing-studio output directory. Preserve the nonempty-directory refusal.'};
+ assert.equal(directPresentationReleaseChange({path,blob_sha:blob,before,after:bad},packet),false);
+ assert.equal(directPresentationReleaseChange({path,blob_sha:blob,before,after:good},packet),true);
+ assert.equal(directPresentationReleaseChange({path,blob_sha:blob,before,after:good.replace(' or ',' and ')},packet),false);
+ assert.equal(directPresentationReleaseChange({path,blob_sha:blob,before:bad,after:good},{...packet,source_excerpt:bad}),true);
+ const f=await sourceLessonFixture(path,before);
+ const first=await f.ask('Reject a symlink supplied as the marketing-studio output directory. Preserve the nonempty-directory refusal.');
+ assert.equal(first.status,202);const id=first.body.job_id,out=f.draft({after:bad});f.finish(id,out,NOW+1);
+ assert.equal(await f.api.prepareWalterReview(f.s.env,id,out,digest(out),NOW+1),null);
+ const retry=await f.tick(NOW+2);assert.equal(retry.status,202,JSON.stringify(retry?.body));
+ assert.equal(f.db.prepare('SELECT reason FROM hud_direct_source_attempt_outcomes WHERE job_id=?').get(id).reason,'source_review_preflight_failed');
+ assert.match(f.job(retry.body.job_id).prompt,/ORIGINAL args\.output\.is_symlink\(\)/);
+ assert.equal(f.job('wr-'+id),undefined);f.db.close();
 });
