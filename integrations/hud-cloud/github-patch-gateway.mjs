@@ -1995,6 +1995,13 @@ const STANDING_PRODUCT_RULES=Object.freeze([
   find:'    a=p.parse_args(argv)',endFind:'    result=run(a.before,a.after,threshold=a.threshold,audio=not a.skip_audio)',
   expectedBefore:'    a=p.parse_args(argv)\n    result=run(a.before,a.after,threshold=a.threshold,audio=not a.skip_audio)',
   objective:"Protect original videos before run. If a.out is set and for either src in (a.before,a.after), a.out.resolve()==src.resolve() or (a.out.exists() and src.exists() and a.out.samefile(src)), raise ValueError('output aliases input'). Reject identical, symlink and hardlink aliases, fail closed on errors. No new imports or changes to normal output."},
+ // Actual audio-lite CLI accepted a dangling named output symlink and
+ // created a WAV outside the selected directory. Refuse the existing
+ // filesystem entry, even when its symlink target does not exist.
+ {id:'standing-product-audio-output-symlink-v1',path:'tools/rovor_audio_lite.py',
+  find:' if any((out/n).exists() for n in names):raise SystemExit("Refusing to overwrite audio output")',
+  expectedBefore:' if any((out/n).exists() for n in names):raise SystemExit("Refusing to overwrite audio output")',
+  objective:"Protect the seven fixed audio output paths: use any((out/n).is_symlink() or (out/n).exists() for n in names). Reject dangling and existing symlinks before synthesis, keep the existing refusal text and ordinary fresh-directory output. No imports, new paths or changes to audio generation."},
  // Reproduced with current decoder metadata: stream duration is valid,
  // container duration missing, but Python eagerly evaluates dict.get default.
  {id:'standing-product-video-stream-duration-v1',path:'tools/video_version_delta_qa.py',

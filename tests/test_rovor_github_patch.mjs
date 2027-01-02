@@ -5191,3 +5191,22 @@ test('standing discovery admits genuine exact video QA original-file protection,
  assert.equal(fixedDb.prepare('SELECT COUNT(*) n FROM hud_direct_source_requests WHERE session_sha256=?').get(request.session_sha256).n,0);
  fixedDb.close();
 });
+
+
+test('real video original protection and distinct audio symlink protection feed separate existing source author requests',async()=>{
+ const {maintainRepositoryStandingProduct}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const firstPath='tools/video_version_delta_qa.py',secondPath='tools/rovor_audio_lite.py';
+ const first=readFileSync(new URL('../'+firstPath,import.meta.url),'utf8'),second=readFileSync(new URL('../'+secondPath,import.meta.url),'utf8');
+ assert.equal(second.split(' if any((out/n).exists() for n in names):raise SystemExit("Refusing to overwrite audio output")').length,2);
+ const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
+ const response=(source,sourcePath)=>{const read=upstream(s,calls,{source,sourcePath});return (url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):read(url,init);};
+ const firstResult=await maintainRepositoryStandingProduct(s.env,NOW,response(first,firstPath));assert.equal(firstResult?.status,202);
+ const secondResult=await maintainRepositoryStandingProduct(s.env,NOW+1,response(second,secondPath));assert.equal(secondResult?.status,202,JSON.stringify(secondResult?.body));
+ const rows=db.prepare('SELECT request_text,session_sha256 FROM hud_direct_source_requests ORDER BY created_at').all();
+ assert.equal(rows.length,2);assert.match(rows[0].request_text,/video_version_delta_qa.py/);assert.match(rows[1].request_text,/rovor_audio_lite.py.*is_symlink/);
+ assert.notEqual(rows[0].session_sha256,rows[1].session_sha256);
+ assert(!calls.some(x=>x.method==='POST'&&!x.url.endsWith('/access_tokens')));
+ db.close();
+});
