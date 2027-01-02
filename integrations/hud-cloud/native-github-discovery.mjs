@@ -121,7 +121,7 @@ export async function nativeDiscoveryTick(env,now=Date.now(),send=fetch){
    // and immutable attempt ledger are unchanged.
    let rejectedBacklogProbes=0,backlogUnavailable=false;
    const verifiedBacklog=new Map(),examinedBacklog=new Set();
-   if(hostedPending&&!draftBudgetReached&&(idle||lowBuffer)&&record.body.fresh_unattempted<2&&picks.length===0){
+   if(hostedPending&&!draftBudgetReached&&(idle||lowBuffer)&&record.body.fresh_unattempted<2&&picks.length===0&&!await stopped(db,Math.max(now,Date.now()))){
     const page=validStalePage(lease.last_stale_page)&&validStalePage(lease.stale_page_count)?
      lease.last_stale_page%lease.stale_page_count+1:stalePullPage(now);
     let window;
@@ -130,7 +130,7 @@ export async function nativeDiscoveryTick(env,now=Date.now(),send=fetch){
      lastStalePage=page;stalePageCount=window.pages;
      const extra=await currentDiscoveryCandidates({runs:[],successes:[],issues:[],pulls:window.pulls},now,seen,async()=>null);
      for(const pick of extra.slice(0,6)){
-      if(await stopped(db,Math.max(now,Date.now())))break;
+      if(await stopped(db,Math.max(now,Date.now()))){lastStalePage=null;stalePageCount=null;break;}
       examinedBacklog.add(pick.key);
       let evidence;try{evidence=await readGithubReviewEvidence(token,pick.key,send,now,true);}catch{}
       if(evidence?.state!=='pull_open'){rejectedBacklogProbes++;continue;}
@@ -190,7 +190,7 @@ export async function nativeDiscoveryTick(env,now=Date.now(),send=fetch){
   SET finished_at=?,result_state=?,discovery_key=?,
    last_stale_page=COALESCE(?,last_stale_page),stale_page_count=COALESCE(?,stale_page_count)
   WHERE id=1 AND started_at=?`)
-  .bind(Math.max(now,Date.now()),state,key,lastStalePage,stalePageCount,now).run();
+  .bind(Math.max(now,Date.now()),state,key,state==='stopped'?null:lastStalePage,state==='stopped'?null:stalePageCount,now).run();
  if(receipt.meta?.changes!==1)throw Error('native_discovery_receipt_unconfirmed');
  return {state,discovery_key:key,...(assignmentQueued?{assignment_queued:true}:{})};
 }
