@@ -2,6 +2,23 @@
   "version": 1,
   "tasks": [
     {
+      "id": "hud-google-business-readonly-20270102",
+      "title": "Connect authorized business Google services to the existing private HUD",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Dot business integrations 20270102",
+      "branch": "feat/hud-google-business-readonly-20270102",
+      "scopes": [
+        "integrations/hud-cloud/google-business-access.mjs",
+        "tests/test_hud_google_business_access.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2027-01-02T05:28:00Z",
+      "next_update": "After exact owner-only connection implementation and verification of independently provisioned Google authorization.",
+      "next_action": "Use root-owned existing Worker and Google Workspace UI integration points, with a dedicated server-side read-only module and focused tests. Verify granted account identity and exact scopes; one bounded metadata or aggregate API read per supported service, no Gmail body/file/contact contents, mutation, worker inference, paid resources, new database or credential in source. Persistent refresh secret remains in authorized private runtime configuration. Google OAuth client provisioning is separate and currently unverified; fail closed until actual access.",
+      "acceptance": "Owner-only authenticated status demonstrates separately verified read access for Google Gmail, Drive, Docs/Sheets metadata, Analytics, Calendar, People and Search Console when individually scoped; missing or denied permissions and account mismatch are explicit, no fabricated connected state. Protected checks and exact live API readback required."
+    },
+    {
       "id": "vps-native-discovery-cursor-migration-20270102",
       "title": "Preserve Walter’s native discovery page cursor through protected VPS SQLite releases",
       "priority": 1,
