@@ -99,7 +99,7 @@ def compare(a: list[bytes], b: list[bytes], *, threshold=0.1) -> dict:
         raise ValueError("sample counts differ; review timeline before treating as unchanged")
     if not 0 < threshold < 255:
         raise ValueError("threshold must be positive and below 255")
-    diffs = [round(frame_mae(x,y), 5) for x,y in zip(a,b)]
+    diffs = [frame_mae(x,y) for x,y in zip(a,b)]
     changed = [i for i,d in enumerate(diffs) if d >= threshold]
     groups=[]
     for i in changed:
@@ -112,7 +112,7 @@ def compare(a: list[bytes], b: list[bytes], *, threshold=0.1) -> dict:
             "fraction_near_identical":round((len(a)-len(changed))/len(a),4),
             "changed_seconds":changed,
             "changed_intervals_inclusive":[[g[0],g[-1]] for g in groups],
-            "max_pixel_mae":max(diffs) if diffs else None}
+            "max_pixel_mae":round(max(diffs), 5) if diffs else None}
 
 
 def decoded_audio_hash(path:Path) -> dict:

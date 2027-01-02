@@ -834,6 +834,15 @@
       ],
       "objective": "reduce-repeat-work"
     },
+    "ask-independent-web-evidence-failure-20270102": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci",
+        "local-exec"
+      ]
+    },
     "walter-admission-nested-scope-guard-20261024": {
       "lane": "operations",
       "requires": [
@@ -2122,7 +2131,7 @@
         "local-exec"
       ]
     },
-    "ask-independent-web-evidence-failure-20270102": {
+    "ask-mobile-embedded-rotation-20270102": {
       "lane": "integration",
       "requires": [
         "github-read",
