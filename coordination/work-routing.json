@@ -1,6 +1,16 @@
 {
   "version": 1,
   "tasks": {
+    "hud-google-business-readonly-20270102": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci",
+        "local-exec"
+      ],
+      "objective": "reduce-repeat-work"
+    },
     "vps-native-discovery-cursor-migration-20270102": {
       "lane": "operations",
       "requires": [
