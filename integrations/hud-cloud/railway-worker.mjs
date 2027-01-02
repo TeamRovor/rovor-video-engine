@@ -497,6 +497,13 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
   // re-admitted once; the quota refresh itself never requires manual edits.
   return typeof c?.apiKey==='string'&&c.apiKey.includes('****')&&await sha(c.apiKey)===route.connection_key_marker_sha256;
  }
+ // Shared inventory and restricted-key reads must still fail closed. A
+ // connection-specific metadata interruption, however, must only withhold
+ // that candidate rather than empty the independently verified route pool.
+ async function routeBindingAvailable(route,connections){
+  try{return await boundConnection(route,connections);}
+  catch{safeLog('route_binding_unconfirmed');return false;}
+ }
  async function keyPolicy(policy,exact=false){
   const k=await management('/api/keys/'+encodeURIComponent(config.keyId));
   const core=policy.filter(r=>r.provider!==REQUESTY_PROVIDER&&r.provider!==ORCA_PROVIDER);
@@ -900,7 +907,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
   for(const r of proposed){
    if(!r||seen.has(r.route)||(!config.usePolicy&&!config.routes.has(r.route))||!PROVIDERS.has(r.provider)||!ID.test(r.route)||
       !CONNECTION.test(r.connection_id||'')||!TOKEN.test(r.connection_key_marker_sha256||'')||
-      r.route!==r.provider+'/'+r.actual_model||!listedCandidate(r)||!await boundConnection(r,connections))continue;
+      r.route!==r.provider+'/'+r.actual_model||!listedCandidate(r)||!await routeBindingAvailable(r,connections))continue;
    pool.push(r);seen.add(r.route);
   }
   if(!pool.length)throw bootstrapFailure||Error('restricted_key_route_not_listed');
@@ -1031,7 +1038,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
     if(r.provider===REQUESTY_PROVIDER||r.provider===ORCA_PROVIDER)continue;
     if((!config.usePolicy&&!config.routes.has(r?.route))||!PROVIDERS.has(r.provider)||!CONNECTION.test(r.connection_id||'')||!/^[A-Za-z0-9@][A-Za-z0-9._:/+@-]{0,199}$/.test(r.actual_model||'')||
       !r.route.startsWith(r.provider+'/')||(cooldown.get(r.route)||0)>now||policy.blocked_connections?.includes(r.connection_id))continue;
-    if(!restrictions.allowedModels.includes(r.route)||!restrictions.allowedConnections.includes(r.connection_id)||!await boundConnection(r,connections))continue;
+    if(!restrictions.allowedModels.includes(r.route)||!restrictions.allowedConnections.includes(r.connection_id)||!await routeBindingAvailable(r,connections))continue;
     const listed=data.filter(m=>nativeModelMatch(m,r,connections));
     if(listed.length!==1)continue;
     try{const proof=await connectionProof(r,connections);if(proof)routes.set(r.route,{...r,...(r.route===KILO_ROUTE?{native_provider:connections.find(c=>c.id===r.connection_id)?.provider}:{}),proof,catalog_verified_at:now});}catch{}

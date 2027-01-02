@@ -843,3 +843,35 @@ test('OmniRoute protected management health projects its actual Node heap and ev
  assert.deepEqual(validHostedRuntime({...sample,gateway_process:exact}).gateway_process,exact);
  assert.equal(validHostedRuntime({...sample,gateway_process:{...exact,pid:123}}),null);
 });
+
+test('a failed CLōD connection-specific proxy read withholds only that route and preserves verified core capacity',async()=>{
+ const {CLOD_ROUTE,CLOD_MODEL,CLOD_PROVIDER,CLOD_BASE}=await import('../integrations/hud-cloud/hosted-clod-free.mjs');
+ const core={route:'groq/openai/gpt-oss-20b',provider:'groq',actual_model:'openai/gpt-oss-20b',connection_id:'fixture-groq',connection_key_marker_sha256:marker};
+ const clod={route:CLOD_ROUTE,provider:CLOD_PROVIDER,actual_model:CLOD_MODEL,connection_id:'fixture-clod',connection_key_marker_sha256:marker,native_provider:'openai-compatible-chat-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'};
+ const routes=[core,clod],connections=[{id:core.connection_id,provider:core.provider,isActive:true,apiKey:mask},{id:clod.connection_id,provider:clod.native_provider,isActive:true,apiKey:mask,authType:'apikey',providerSpecificData:{baseUrl:CLOD_BASE,validationModelId:CLOD_MODEL}}];
+ for(const bootstrap of [false,true]){
+  const conf=readConfig(bootstrap?{ROVOR_AUTO_BOOTSTRAP:'1',WORKER_CONSOLE_SECRET:'c'.repeat(64),WORKER_CONSOLE_ORIGIN:'https://omni.rovordigital.com',ROVOR_WORKER_INSTANCE_ID:'fixture-vps',OMNIROUTE_MANAGEMENT_PASSWORD:'p'.repeat(64),ALLOWED_ROUTES:'policy'}:{HUD_WRITER_TOKEN:'w'.repeat(48),OMNIROUTE_API_KEY:key,OMNIROUTE_MANAGEMENT_PASSWORD:'p'.repeat(64),OMNIROUTE_API_KEY_ID:id,ALLOWED_ROUTES:'policy'});
+  let allowed=bootstrap?[]:routes.map(r=>r.route),bound=bootstrap?[]:routes.map(r=>r.connection_id),proxyReads=0,posts=0,keyReadFails=false,proxyFails=true,now=NOW;
+  const send=async(url,opt)=>{
+   if(url.endsWith('/policy'))return Response.json({enabled:true,stop_open:true,routes});
+   if(url.endsWith('/api/auth/login'))return new Response('{}',{status:200,headers:{'Set-Cookie':'auth_token=fixture; Path=/'}});
+   if(url.endsWith('/api/providers'))return Response.json({connections});
+   if(url.endsWith('/api/models/catalog?configuredOnly=1&prefix=canonical'))return Response.json({catalog:{groq:{models:[{id:core.route,type:'chat'}]},[CLOD_PROVIDER]:{models:[{id:CLOD_ROUTE,type:'chat'}]}}});
+   if(url.includes('/api/settings/proxy?resolve=')){assert(url.endsWith(clod.connection_id));proxyReads++;return proxyFails?new Response('',{status:503}):Response.json({level:'direct',proxy:null});}
+   if(url.endsWith('/api/keys')&&opt.method==='POST'){const b=JSON.parse(opt.body);allowed=b.allowedModels;bound=b.allowedConnections;assert.deepEqual(allowed,proxyFails?[core.route]:[core.route,clod.route]);return Response.json({key,id});}
+   if(url.endsWith('/api/keys/'+id)&&opt.method==='PATCH')return Response.json({});
+   if(url.endsWith('/api/keys/'+id)&&opt.method==='GET'){if(keyReadFails)return new Response('',{status:503});return Response.json({key:key.slice(0,8)+'****'+key.slice(-4),isActive:true,isBanned:false,modelAccessMode:'restricted',allowedModels:allowed,allowedConnections:bound,allowAutoCombos:false,autoResolve:false,allowedCombos:[],forcedModel:null,scopes:['inference']});}
+   if(url.endsWith('/v1/models?prefix=canonical'))return Response.json({data:routes.filter(r=>allowed.includes(r.route)).map(r=>({id:r.route,owned_by:r.native_provider||r.provider}))});
+   if(url.endsWith('/v1/chat/completions'))posts++;
+   throw Error('unexpected operation; no inference permitted');
+  };
+  const worker=createWorker(conf,{send,clock:()=>now,log:()=>{}});
+  assert.deepEqual(await worker.listEligible(),[core.route],bootstrap?'bootstrap retains healthy subset':'refresh retains healthy subset');
+  assert(proxyReads>0);assert.equal(posts,0);
+  proxyFails=false;now+=241000;
+  assert.deepEqual(await worker.listEligible(),[core.route,clod.route],'connection becomes eligible after fresh exact binding and restricted key readback');
+  keyReadFails=true;
+  assert.deepEqual(await worker.listEligible(),[],'shared key proof failure must still fail closed');
+  assert.equal(posts,0);
+ }
+});
