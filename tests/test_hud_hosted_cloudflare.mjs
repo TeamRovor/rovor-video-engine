@@ -70,7 +70,7 @@ test('exact extra Cloudflare models inherit only the same current free account p
  assert.deepEqual((await bootstrapPolicy(f.DB,NOW,{})).map(r=>r.route),[CF_ROUTE]);
 });
 test('real D1 integration: CF alone can bind exact restricted key; fresh proof is checked immediately before inference; no calls while STOP closed',async()=>{
- const f=db();let now=NOW,paid=false,created=false,patched=false,billing=0,inferences=0,claims=0,logs=[];
+ const f=db();let now=NOW,idleHint=false,paid=false,created=false,patched=false,billing=0,inferences=0,claims=0,logs=[];
  const cfg=readConfig({ROVOR_AUTO_BOOTSTRAP:'1',WORKER_CONSOLE_SECRET:'d'.repeat(64),WORKER_CONSOLE_ORIGIN:'https://fixture.up.railway.app',OMNIROUTE_MANAGEMENT_PASSWORD:'p'.repeat(64),ALLOWED_ROUTES:'policy',RAILWAY_SERVICE_ID:'fixture-service-123',ROVOR_CF_ACCOUNT_ID:account,ROVOR_CF_BILLING_READ_TOKEN:token});
  let allowedModels=[],allowedConnections=[];
  const send=async(url,o)=>{
@@ -80,7 +80,7 @@ test('real D1 integration: CF alone can bind exact restricted key; fresh proof i
    assert.equal(o.headers.Authorization,'Bearer '+cfg.writer);
    if(op==='cf-bootstrap')out=await prepareCloudflareBootstrap(f.env,body,now);
    else if(op==='cf-activate')out=await activateCloudflareBootstrap(f.env,body,now);
-   else if(op==='policy'){out=await policyResponse(f.env,now);out.body.contact_recorded=true;}
+   else if(op==='policy'){out=await policyResponse(f.env,now);out.body.contact_recorded=true;if(idleHint){out.body.work_demand='idle';out.body.chat_demand=false;}}
    else if(op==='chat-bridge')out=await publishHostedChat(f.DB,await verifiedHostedChatRoutes(f.env,body.proofs,now),now);
    else if(op==='chat-claim')out=await claimHostedChat(f.DB,await verifiedHostedChatRoutes(f.env,body.proofs,now),now);
    else if(op==='claim'){claims++;out=await claimHosted(f.env,body,now);}
@@ -123,6 +123,30 @@ test('real D1 integration: CF alone can bind exact restricted key; fresh proof i
  assert.equal(f.sqlite.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(blocked).state,'failed');
  now+=61000;
  assert.deepEqual(await w.listEligible(),[]);assert.equal(inferences,1);
+ // A genuinely idle worker must renew the enrolled, short-lived free
+ // account metadata without acquiring another key or calling a model.
+ paid=false;idleHint=true;const idleStart=now,readyBilling=billing,readyClaims=claims;
+ for(let i=1;i<=3;i++){
+  now=idleStart+i*45000;
+  assert.equal((await w.runOnce()).state,'idle_no_demand');
+  assert.equal(billing,readyBilling+i);
+  assert.deepEqual((await cloudflarePolicy(f.DB,now)).map(r=>r.route),[CF_ROUTE]);
+  assert.equal(f.sqlite.prepare('SELECT verified_at FROM hud_hosted_cf_bootstrap_route WHERE id=1').get().verified_at,now);
+  assert.equal(inferences,1);assert.equal(claims,readyClaims);
+ }
+ now+=1000;assert.equal((await w.runOnce()).state,'idle_no_demand');assert.equal(billing,readyBilling+3);
+ const lastFree=idleStart+3*45000;
+ paid=true;now=lastFree+45000;
+ assert.equal((await w.runOnce()).state,'idle_no_demand');assert.equal(billing,readyBilling+4);
+ assert.equal(f.sqlite.prepare('SELECT verified_at FROM hud_hosted_cf_bootstrap_route WHERE id=1').get().verified_at,lastFree);
+ now=lastFree+90001;
+ assert.equal((await w.runOnce()).state,'idle_no_demand');assert.equal(billing,readyBilling+5);
+ assert.deepEqual(await cloudflarePolicy(f.DB,now),[],'failed paid/ambiguous check cannot extend old proof');
+ f.sqlite.prepare('UPDATE hud_cloud_workforce_control SET enabled=0 WHERE id=1').run();
+ now+=45000;assert.equal((await w.runOnce()).state,'stopped_or_disabled');assert.equal(billing,readyBilling+5);
+ assert.equal(inferences,1);assert.equal(claims,readyClaims);
+
+
 });
 
 async function enrolledCF(){

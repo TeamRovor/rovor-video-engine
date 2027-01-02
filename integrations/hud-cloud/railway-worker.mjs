@@ -401,7 +401,7 @@ export function gatewayProcessFromHealth(value,observedAt){
   uptime_seconds:Math.floor(uptime),event_loop_stalls:hasStall?stall.count:null,max_stall_ms:hasStall?Math.round(stall.maxMs):null});
 }
 export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sampleRuntime=makeRuntimeSampler(),sandboxCall=sandboxRPC}={}){
- let pythonAvailable=false,pythonRepairAvailable=false,repoWorktreeAvailable=false,repoRetryAt=0,cfBootstrapVerified=false,cfProofCache=null,chatDemand=false,workDemand=null,preferChat=false;
+ let pythonAvailable=false,pythonRepairAvailable=false,repoWorktreeAvailable=false,repoRetryAt=0,cfBootstrapVerified=false,cfProofCache=null,idleCfAttemptAt=null,chatDemand=false,workDemand=null,preferChat=false;
  let routes=new Map(),lastRefresh=0,cookie='',cookieAt=0,rotation=0,busy=false,heldUntil=0,bootstrapAt=0,keyExpires=0,lastBootstrapAttempt=0,stopIdle=null,contactState=null,demandIdle=false;
  const cooldown=new Map();let runtimeRecordedAt=null;
  // One process; at most one independently authorized foreground chat while
@@ -1502,6 +1502,17 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
      if(config.cfAccount&&!cfBootstrapVerified&&(!lastBootstrapAttempt||clock()-lastBootstrapAttempt>=60000)){
       await refresh(false);
       routes.clear();lastRefresh=0;
+     }
+     else if(config.cfAccount&&cfBootstrapVerified&&!policy.paused_providers?.includes('cloudflare-ai')){
+      // Keep the already-enrolled account proof current while no work is
+      // queued. Its 90-second lifetime is shorter than a normal idle period.
+      // This is metadata only: no bootstrap/key rotation, claim or inference.
+      const at=clock();
+      if((idleCfAttemptAt===null||at-idleCfAttemptAt>=45000)&&(!cfProofCache||at-cfProofCache.observed_at>=45000)){
+       idleCfAttemptAt=at;
+       const proof=await freshCloudflare();
+       safeLog(proof?'cloudflare_idle_proof_refreshed':'cloudflare_idle_proof_unavailable');
+      }
      }
      if(!demandIdle)safeLog('worker_idle_no_demand');
      demandIdle=true;return {state:'idle_no_demand'};
