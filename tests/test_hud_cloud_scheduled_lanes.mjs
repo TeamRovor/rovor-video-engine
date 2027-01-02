@@ -137,11 +137,12 @@ test('VPS lets independent work advance across blocked wakes without retrying in
   assert.equal(calls.workforce,['workforce','record'].includes(blocked)?1:4);
   assert.equal(calls.record||0,blocked==='workforce'?0:blocked==='record'?1:4);
   gate.resolve();await first;
-  assert.equal(calls[blocked],blocked==='patch'?2:1,'only pending patch wakes coalesce after the active pass');
+  const coalesced=['patch','workforce','record','discover'].includes(blocked);
+  assert.equal(calls[blocked],coalesced?2:1,'only pending productive wakes coalesce after the active pass');
   await run(f);
-  assert.equal(calls[blocked],blocked==='patch'?3:2);
-  assert.equal(calls.discover,blocked==='discover'?2:5);
-  assert.equal(calls.workforce,['workforce','record'].includes(blocked)?2:5);
+  assert.equal(calls[blocked],coalesced?3:2);
+  assert.equal(calls.discover,blocked==='discover'?3:5);
+  assert.equal(calls.workforce,['workforce','record'].includes(blocked)?3:5);
   assert.equal(calls.record,calls.workforce);
  }
 });
@@ -166,10 +167,40 @@ test('VPS records workforce wakes during one unresolved GitHub discovery, then r
   assert.equal(discoveries,1);
   assert.deepEqual(receipts.map(r=>r.result.body.tick),[1,2]);
  }finally{held.reject(Error('private upstream error'));await firstFailure;}
+ assert.equal(discoveries,2,'the latest waiting discovery runs immediately after failure');
  assert.deepEqual(await run(f),{status:'completed'});
- assert.equal(discoveries,2);
+ assert.equal(discoveries,3);
  assert.deepEqual(receipts.map(r=>r.result.body.tick),[1,2,3]);
  assert(receipts.every(r=>r.result.status===200&&r.result.body.dispatched===0&&r.start===1000&&r.finish===1000));
+});
+test('VPS workforce coalesces only the latest distinct wake and saves its own receipt after a failed pass',async()=>{
+ const {enableVpsLaneIsolation,runCloudScheduledLanes:run}=await import('../integrations/hud-cloud/scheduled-lanes.mjs?workforce-coalesced');
+ enableVpsLaneIsolation();
+ const gate=Promise.withResolvers(),entered=Promise.withResolvers();
+ const running=[],receipts=[];
+ let inFlight=0;
+ const make=(id,hold=false)=>({...defaultFns(),clock:()=>id*1000,
+  workforce:async(start)=>{
+   assert.equal(++inFlight,1,'no overlapping workforce tick');
+   running.push([id,start]);
+   try{if(hold){entered.resolve();await gate.promise;throw Error('private fixture');}
+    return {status:200,body:{dispatched:0,id}};
+   }finally{inFlight--;}
+  },record:async(start,finish,result)=>{receipts.push({id,start,finish,status:result.status});}
+ });
+ const first=run(make(1,true));
+ const failed=assert.rejects(first,/scheduled_workforce_tick_failed/);
+ await entered.promise;
+ await new Promise(resolve=>setImmediate(resolve));
+ await assert.rejects(run(make(2)),/scheduled_workforce_still_running/);
+ await assert.rejects(run(make(3)),/scheduled_workforce_still_running/);
+ assert.deepEqual(running,[[1,1000]]);
+ assert.deepEqual(receipts,[]);
+ gate.resolve();await failed;
+ assert.deepEqual(running,[[1,1000],[3,3000]]);
+ assert.deepEqual(receipts,[{id:1,start:1000,finish:1000,status:503},{id:3,start:3000,finish:3000,status:200}]);
+ await run(make(4));
+ assert.deepEqual(running,[[1,1000],[3,3000],[4,4000]]);
 });
 test('a failed VPS operation releases only its own lock',async()=>{
  const {enableVpsLaneIsolation,runCloudScheduledLanes:run}=await import('../integrations/hud-cloud/scheduled-lanes.mjs?recovery');
