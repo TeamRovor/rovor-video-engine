@@ -147,6 +147,9 @@ jobs:
           node --check integrations/hud-cloud/github-app.mjs
           node --check integrations/hud-cloud/review-evidence.mjs
           node --check integrations/hud-cloud/github-patch-gateway.mjs
+          node --check integrations/hud-cloud/source-delta-audit.mjs
+          node --input-type=module -e "import assert from 'node:assert/strict'; import {hostedStandingCodeAvailability} from './integrations/hud-cloud/hosted-workforce.mjs'; assert.equal(typeof hostedStandingCodeAvailability,'function')"
+          node --test tests/test_hud_source_delta_audit.mjs
           node --check integrations/hud-cloud/native-github-discovery.mjs
           node --check integrations/hud-cloud/repo-catchup.mjs
           node --check integrations/hud-cloud/repo-source.mjs
@@ -180,6 +183,8 @@ jobs:
           node --check integrations/hud-cloud/verify-cloud-gemini.mjs
           node --check integrations/hud-cloud/verify-cloudflare-free-account.mjs
           node --test tests/test_ask_rovor_reference_latency.mjs tests/test_hud_cloudflare_free_account.mjs tests/test_hud_hosted_bazaarlink.mjs tests/test_hosted_bazaarlink_proof.mjs tests/test_hud_hosted_cloudflare.mjs tests/test_hud_hosted_chat.mjs tests/test_hud_hosted_bootstrap.mjs tests/test_hud_hosted_workforce.mjs tests/test_hud_orca_free.mjs
+          node --check integrations/hud-cloud/hosted-direct-vision.mjs
+          node --test tests/test_hud_direct_vision.mjs tests/test_rovor_trusted_recurring_reader.mjs
           node --check integrations/hud-cloud/verify-live-gemini-catalog.mjs
           node --check integrations/hud-cloud/private-worker-secret-payload.mjs
           node --check integrations/hud-cloud/prepare-github-deploy.mjs
@@ -198,6 +203,7 @@ jobs:
             sudo apt-get install --yes --no-install-recommends ffmpeg
           fi
           python3 tests/test_video_version_delta_qa.py
+          node --test tests/test_vps_media_ffmpeg_job.mjs
           node --test --test-name-pattern='creative project automatically fills|product_motion.*validates|portrait video' tests/test_hud_public_terminal.mjs tests/test_hud_terminal_preview.mjs tests/test_ask_direct_delivery.mjs
 
       - name: Verify interactive Ask ROVOR on phone, tablet and desktop Chromium viewports

@@ -27,6 +27,24 @@ function setup(p=proposal){
  return {env,sqlite,body:{job_id:job,output_sha256:hash}};
 }
 function enable(s){s.sqlite.exec('UPDATE hud_cloud_workforce_control SET enabled=1');}
+// Historical standing gateway regressions exercise source identity, STOP,
+// publication and queue behavior independently of capacity. Supply an exact
+// current verified code-route fixture to these cases, not a mocked helper.
+// The separate cooldown/staleness tests manipulate their own real ledger.
+function seedStandingCode(s,at){
+ const code={route:'groq/openai/gpt-oss-20b',provider:'groq',actual_model:'openai/gpt-oss-20b',connection_id:'standing-code-fixture',connection_key_marker_sha256:digest('standing-code-fixture'),hard_zero_cost:true,production_terms_verified:true,restricted_connection:true,no_fallback:true};
+ s.env.ROVOR_HOSTED_WORKFORCE='1';
+ s.env.ROVOR_HOSTED_ROUTE_POLICY=JSON.stringify([code]);
+ s.sqlite.prepare('INSERT INTO hud_hosted_chat_presence(id,demand_until,updated_at,models) VALUES(1,?,?,?) ON CONFLICT(id) DO UPDATE SET demand_until=excluded.demand_until,updated_at=excluded.updated_at,models=excluded.models').run(at+60000,at,JSON.stringify([code.route]));
+}
+async function verifiedStandingProduct(s,at,send){
+ seedStandingCode(s,at);
+ return (await import('../integrations/hud-cloud/github-patch-gateway.mjs')).maintainRepositoryStandingProduct(s.env,at,send);
+}
+async function verifiedStandingIntake(s,body,session,at,send,snapshot,queueOnly){
+ if(snapshot)seedStandingCode(s,at);
+ return (await import('../integrations/hud-cloud/github-patch-gateway.mjs')).queueDirectHudRepair(s.env,body,session,at,send,snapshot,queueOnly);
+}
 function upstream(s,calls,{stale=false,rebase=false,divergent=false,shiftBeforeWrite=false,stopOnBranch=false,failPr=false,source=original,expectedSource='.x { color: white; }',sourcePath=path}={}){
  let branch=null,mainReads=0;
  const moved=stale||rebase||divergent||shiftBeforeWrite;
@@ -2981,9 +2999,9 @@ test('standing workforce discovers the actual hidden Files Play button and assig
  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
  const srcPath='dashboard/command-center/native-v8-9/project-terminal-files.mjs',src='// public video library\n.rv-library-compact .rv-video-actions .rw-video-play{display:none}\n';
  const upstream0=upstream(s,calls,{source:src,sourcePath:srcPath});const send=(url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):upstream0(url,init);
- const created=await maintainRepositoryStandingProduct(s.env,NOW,send);assert.equal(created.status,202,JSON.stringify(created.body));assert.equal(created.body.employee,'Jane');
+ const created=await verifiedStandingProduct(s,NOW,send);assert.equal(created.status,202,JSON.stringify(created.body));assert.equal(created.body.employee,'Jane');
  const job=db.prepare('SELECT employee,state,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(created.body.job_id);assert.equal(job.employee,'Jane');assert.equal(job.state,'queued');assert.match(job.prompt,/display:none/);assert.match(job.prompt,/display:inline-flex/);
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,send),null);assert.equal(db.prepare("SELECT count(*) n FROM hud_direct_source_requests WHERE target='repository_source_v1'").get().n,1);
+ assert.equal(await verifiedStandingProduct(s,NOW+1,send),null);assert.equal(db.prepare("SELECT count(*) n FROM hud_direct_source_requests WHERE target='repository_source_v1'").get().n,1);
 });
 
 test('standing discovery assigns the actual enabled-is-not-working chat status defect',async()=>{
@@ -2994,10 +3012,10 @@ test('standing discovery assigns the actual enabled-is-not-working chat status d
  const srcPath='dashboard/command-center/native-v8-9/chat-private-read-tools.mjs',rule="const header=(data.enabled?'Workforce enabled':'STOP active')+'; '+contact+'. '+jobs;";
  const response=source=>{const u=upstream(s,calls,{source,sourcePath:srcPath});return (url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):u(url,init);};
  const fixed=rule.replace("data.enabled?'Workforce enabled':'STOP active'","!data.enabled?'STOP active':!online?'Workforce status unknown':a.running_or_uncertain>0?'Workforce active or unconfirmed':a.queued_jobs>0?'Workforce queued':'Workforce idle'");
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,response('// fixed\n'+fixed+'\n')),null);
- const created=await maintainRepositoryStandingProduct(s.env,NOW,response('// current selected status text\n'+rule+'\n'));assert.equal(created.status,202,JSON.stringify(created.body));assert.equal(created.body.employee,'Mike');
+ assert.equal(await verifiedStandingProduct(s,NOW,response('// fixed\n'+fixed+'\n')),null);
+ const created=await verifiedStandingProduct(s,NOW,response('// current selected status text\n'+rule+'\n'));assert.equal(created.status,202,JSON.stringify(created.body));assert.equal(created.body.employee,'Mike');
  const job=db.prepare('SELECT state,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(created.body.job_id);assert.equal(job.state,'queued');assert.match(job.prompt,/Workforce idle/);assert.match(job.prompt,/Workforce active or unconfirmed/);
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,response('// current selected status text\n'+rule+'\n')),null);
+ assert.equal(await verifiedStandingProduct(s,NOW+1,response('// current selected status text\n'+rule+'\n')),null);
 });
 
 test('standing discovery assigns conventional saved-commercial playback phrases to the video specialist',async()=>{
@@ -3007,9 +3025,9 @@ test('standing discovery assigns conventional saved-commercial playback phrases 
  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
  const srcPath='dashboard/command-center/native-v8-9/chat-read-intents.mjs',rule="if(naturalVideo&&(naturalVideo[1]||naturalVideo[2]))return {kind:'files',query:'motion clip',videos:true,latest:true};";
  const response=source=>{const u=upstream(s,calls,{source,sourcePath:srcPath});return (url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):u(url,init);};
- const created=await maintainRepositoryStandingProduct(s.env,NOW,response('// real playback intent\n'+rule+'\n'));assert.equal(created.status,202,JSON.stringify(created.body));
+ const created=await verifiedStandingProduct(s,NOW,response('// real playback intent\n'+rule+'\n'));assert.equal(created.status,202,JSON.stringify(created.body));
  const job=db.prepare('SELECT state,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(created.body.job_id);assert.equal(job.state,'queued');assert.match(job.prompt,/Route Play the ROVOR commercial/);
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,response('// real playback intent\n'+rule+'\n')),null);
+ assert.equal(await verifiedStandingProduct(s,NOW+1,response('// real playback intent\n'+rule+'\n')),null);
 });
 
 test('standing discovery assigns the actual missing chat commercial registry entry to Jane',async()=>{
@@ -3020,10 +3038,10 @@ test('standing discovery assigns the actual missing chat commercial registry ent
  const srcPath='dashboard/command-center/native-v8-9/chat-private-read-tools.mjs',rule="const mediaVideoLabels=Object.freeze({'Original product animation with soundtrack':'product animation with soundtrack','Original ROVOR studio motion ident':'ROVOR studio motion ident','Revised ROVOR studio motion ident':'ROVOR studio motion revision'});";
  const response=source=>{const u=upstream(s,calls,{source,sourcePath:srcPath});return (url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):u(url,init);};
  const fixed=rule.replace("});",",'ROVOR Digital connected presence commercial':'ROVOR Digital commercial'});");
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,response('// fixed\n'+fixed+'\n')),null);
- const created=await maintainRepositoryStandingProduct(s.env,NOW,response('// actual media registry\n'+rule+'\n'));assert.equal(created.status,202,JSON.stringify(created.body));assert.equal(created.body.employee,'Jane');
+ assert.equal(await verifiedStandingProduct(s,NOW,response('// fixed\n'+fixed+'\n')),null);
+ const created=await verifiedStandingProduct(s,NOW,response('// actual media registry\n'+rule+'\n'));assert.equal(created.status,202,JSON.stringify(created.body));assert.equal(created.body.employee,'Jane');
  const job=db.prepare('SELECT state,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(created.body.job_id);assert.equal(job.state,'queued');assert.match(job.prompt,/Include the actual saved commercial/);assert.match(job.prompt,/digest and byte validation/);
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,response('// actual media registry\n'+rule+'\n')),null);
+ assert.equal(await verifiedStandingProduct(s,NOW+1,response('// actual media registry\n'+rule+'\n')),null);
 });
 
 test('standing discovery queues read-only workforce status routing once from the exact mutation path',async()=>{
@@ -3034,11 +3052,11 @@ test('standing discovery queues read-only workforce status routing once from the
  const srcPath='dashboard/command-center/native-v8-9/hud-chat.js',rule="if(projectContext?.delegationIntent(text,history))return ['work-evolve','Send'];";
  const response=source=>{const u=upstream(s,calls,{source,sourcePath:srcPath});return (url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):u(url,init);};
  const fixed="if(/^are you working[?]?$/i.test(text))return ['grounded-read','Read workspace',{kind:'workforce',employee:null}];if(projectContext?.delegationIntent(text,history)){return ['work-evolve','Send'];}";
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,response('// fixed\n'+fixed+'\n')),null);
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,response('// ambiguous\n'+rule+'\n'+rule+'\n')),null);
- const created=await maintainRepositoryStandingProduct(s.env,NOW,response('// current public chat intent\n'+rule+'\n'));assert.equal(created.status,202,JSON.stringify(created.body));assert.equal(created.body.employee,'Mike');
+ assert.equal(await verifiedStandingProduct(s,NOW,response('// fixed\n'+fixed+'\n')),null);
+ assert.equal(await verifiedStandingProduct(s,NOW,response('// ambiguous\n'+rule+'\n'+rule+'\n')),null);
+ const created=await verifiedStandingProduct(s,NOW,response('// current public chat intent\n'+rule+'\n'));assert.equal(created.status,202,JSON.stringify(created.body));assert.equal(created.body.employee,'Mike');
  const job=db.prepare('SELECT state,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(created.body.job_id);assert.equal(job.state,'queued');assert.match(job.prompt,/Make simple workforce status questions read-only/);assert.match(job.prompt,/grounded-read/);
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,response('// current public chat intent\n'+rule+'\n')),null);
+ assert.equal(await verifiedStandingProduct(s,NOW+1,response('// current public chat intent\n'+rule+'\n')),null);
 });
 
 test('standing discovery queues the actual missed status questions before delegation once',async()=>{
@@ -3049,11 +3067,11 @@ test('standing discovery queues the actual missed status questions before delega
  const path="dashboard/command-center/native-v8-9/hud-chat.js",before="if(/^\\s*(?:are you (?:still |actually |currently )?working|what are you working on|is the workforce working)[.!? ]*$/i.test(text))return ['grounded-read','Read workspace',{kind:'workforce',employee:null}];";
  const after="if(/^\\s*(?:are you (?:still |actually |currently )?(?:working|busy)|what are you working on|is (?:the workforce|walter) working|what are the employees doing)(?: (?:right )?now)?[.!? ]*$/i.test(text)){const read=groundedIntent(text);return ['grounded-read','Read workspace',read?.kind==='workforce'?read:{kind:'workforce',employee:null}];}";
  const reply=source=>{const u=upstream(s,calls,{source,sourcePath:path});return (url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):u(url,init);};
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,reply(after)),null);
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,reply(before+'\n'+before)),null);
- const created=await maintainRepositoryStandingProduct(s.env,NOW,reply(before));assert.equal(created.status,202,JSON.stringify(created.body));assert.equal(created.body.employee,'Mike');
+ assert.equal(await verifiedStandingProduct(s,NOW,reply(after)),null);
+ assert.equal(await verifiedStandingProduct(s,NOW,reply(before+'\n'+before)),null);
+ const created=await verifiedStandingProduct(s,NOW,reply(before));assert.equal(created.status,202,JSON.stringify(created.body));assert.equal(created.body.employee,'Mike');
  const job=db.prepare('SELECT state,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(created.body.job_id);assert.equal(job.state,'queued');assert.match(job.prompt,/Keep ordinary workforce status questions read-only/);assert.match(job.prompt,/Are you actually working right now/);
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,reply(before)),null);
+ assert.equal(await verifiedStandingProduct(s,NOW+1,reply(before)),null);
 });
 
 test('standing product discovery advances to the next real mobile attachment defect without repeating completed video work',async()=>{
@@ -3063,11 +3081,11 @@ test('standing product discovery advances to the next real mobile attachment def
  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
  const srcPath='dashboard/command-center/native-v8-9/ask-interactions.css',rule='body.rw-active #rvc .ask-image-preview .ask-image-consent{grid-column:1/-1;grid-row:2;display:flex;align-items:center;gap:8px;min-height:32px}';
  const response=source=>{const u=upstream(s,calls,{source,sourcePath:srcPath});return (url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):u(url,init);};
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,response('// fixed\n'+rule.replace('32px','44px')+'\n')),null);
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,response('// ambiguous\n'+rule+'\n'+rule+'\n')),null);
- const created=await maintainRepositoryStandingProduct(s.env,NOW,response('// current public attachment styles\n'+rule+'\n'));assert.equal(created.status,202,JSON.stringify(created.body));assert.equal(created.body.employee,'Mike');
+ assert.equal(await verifiedStandingProduct(s,NOW,response('// fixed\n'+rule.replace('32px','44px')+'\n')),null);
+ assert.equal(await verifiedStandingProduct(s,NOW,response('// ambiguous\n'+rule+'\n'+rule+'\n')),null);
+ const created=await verifiedStandingProduct(s,NOW,response('// current public attachment styles\n'+rule+'\n'));assert.equal(created.status,202,JSON.stringify(created.body));assert.equal(created.body.employee,'Mike');
  const job=db.prepare('SELECT state,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(created.body.job_id);assert.equal(job.state,'queued');assert.match(job.prompt,/min-height from 32px to 44px/);assert.match(job.prompt,/explicit confirmation/);
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,response('// current public attachment styles\n'+rule+'\n')),null);
+ assert.equal(await verifiedStandingProduct(s,NOW+1,response('// current public attachment styles\n'+rule+'\n')),null);
  assert.equal(db.prepare("SELECT count(*) n FROM hud_direct_source_requests WHERE target='repository_source_v1'").get().n,1);
 });
 
@@ -3078,10 +3096,10 @@ test('standing discovery assigns only the exact residual freshness defect after 
  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
  const path='dashboard/command-center/native-v8-9/operator-workspace.mjs',rule="reviewBadge.textContent=!ledger||ledgerAuthLost?'Workforce status unknown':ledger.enabled===false?'STOP active':ledger.running>0?'Workforce working':ledger.queued>0?'Workforce queued':'Workforce idle';";
  const response=source=>{const u=upstream(s,calls,{source,sourcePath:path});return (url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):u(url,init);};
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,response('// fixed\n'+rule.replace('ledgerAuthLost',"ledgerAuthLost||ledger.contact!=='fresh'")+'\n')),null);
- const created=await maintainRepositoryStandingProduct(s.env,NOW,response('// actual merged source\n'+rule+'\n'));assert.equal(created.status,202,JSON.stringify(created.body));assert.equal(created.body.employee,'Mike');
+ assert.equal(await verifiedStandingProduct(s,NOW,response('// fixed\n'+rule.replace('ledgerAuthLost',"ledgerAuthLost||ledger.contact!=='fresh'")+'\n')),null);
+ const created=await verifiedStandingProduct(s,NOW,response('// actual merged source\n'+rule+'\n'));assert.equal(created.status,202,JSON.stringify(created.body));assert.equal(created.body.employee,'Mike');
  const job=db.prepare('SELECT state,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(created.body.job_id);assert.equal(job.state,'queued');assert.match(job.prompt,/Make workforce status freshness truthful/);assert.match(job.prompt,/ledger.contact!=='fresh'/);
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,response('// actual merged source\n'+rule+'\n')),null);
+ assert.equal(await verifiedStandingProduct(s,NOW+1,response('// actual merged source\n'+rule+'\n')),null);
 });
 
 test('workforce freshness contract rejects the accepted-but-stale badge and neighboring edits before independent review',async()=>{
@@ -3102,12 +3120,12 @@ test('distinct verified standing source files may author concurrently but duplic
  const response=(path,source)=>{const u=upstream(s,calls,{source,sourcePath:path});return (url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):u(url,init);};
  const badgePath='dashboard/command-center/native-v8-9/operator-workspace.mjs',badge="reviewBadge.textContent=ledger?(ledger.enabled?'Workforce enabled':'STOP active'):'Workforce / STOP';";
  const commercialPath='dashboard/command-center/native-v8-9/project-terminal-files.mjs',commercial="f.media?(f.title==='Revised ROVOR studio motion ident'?'Revised ROVOR studio motion ident':";
- const first=await maintainRepositoryStandingProduct(s.env,NOW,response(badgePath,badge+'\n'));assert.equal(first.status,202,JSON.stringify(first.body));
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,response(badgePath,badge+'\n')),null);
- const second=await maintainRepositoryStandingProduct(s.env,NOW+2,response(commercialPath,commercial+'\n'));assert.equal(second.status,202,JSON.stringify(second.body));assert.notEqual(first.body.job_id,second.body.job_id);
+ const first=await verifiedStandingProduct(s,NOW,response(badgePath,badge+'\n'));assert.equal(first.status,202,JSON.stringify(first.body));
+ assert.equal(await verifiedStandingProduct(s,NOW+1,response(badgePath,badge+'\n')),null);
+ const second=await verifiedStandingProduct(s,NOW+2,response(commercialPath,commercial+'\n'));assert.equal(second.status,202,JSON.stringify(second.body));assert.notEqual(first.body.job_id,second.body.job_id);
  assert.deepEqual(db.prepare("SELECT path FROM hud_github_patch_task_sources WHERE job_id IN (?,?) ORDER BY path").all(first.body.job_id,second.body.job_id).map(x=>x.path),[badgePath,commercialPath]);
  const third='body.rw-active #rvc .ask-image-preview .ask-image-consent{grid-column:1/-1;grid-row:2;display:flex;align-items:center;gap:8px;min-height:32px}';
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+3,response('dashboard/command-center/native-v8-9/ask-interactions.css',third+'\n')),null);
+ assert.equal(await verifiedStandingProduct(s,NOW+3,response('dashboard/command-center/native-v8-9/ask-interactions.css',third+'\n')),null);
  assert.equal(db.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE id LIKE 'gc-patch-src-%' AND state='queued'").get().n,2);
  assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_github_native_releases').get().n,0);
 });
@@ -3119,11 +3137,11 @@ test('standing discovery assigns the actual commercial video label defect once',
  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
  const path='dashboard/command-center/native-v8-9/project-terminal-files.mjs',rule="f.media?(f.title==='Revised ROVOR studio motion ident'?'Revised ROVOR studio motion ident':";
  const response=source=>{const u=upstream(s,calls,{source,sourcePath:path});return (url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):u(url,init);};
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,response('// fixed\n'+rule.replace('f.media?(','f.media?(commercial?commercial:')+'\n')),null);
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,response(rule+'\n'+rule+'\n')),null);
- const created=await maintainRepositoryStandingProduct(s.env,NOW,response('// actual public video caption\n'+rule+'\n'));assert.equal(created.status,202,JSON.stringify(created.body));
+ assert.equal(await verifiedStandingProduct(s,NOW,response('// fixed\n'+rule.replace('f.media?(','f.media?(commercial?commercial:')+'\n')),null);
+ assert.equal(await verifiedStandingProduct(s,NOW,response(rule+'\n'+rule+'\n')),null);
+ const created=await verifiedStandingProduct(s,NOW,response('// actual public video caption\n'+rule+'\n'));assert.equal(created.status,202,JSON.stringify(created.body));
  const job=db.prepare('SELECT state,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(created.body.job_id);assert.equal(job.state,'queued');assert.match(job.prompt,/actual ROVOR commercial as Product animation/);assert.match(job.prompt,/Preserve existing video titles, playback and download/);
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,response('// actual public video caption\n'+rule+'\n')),null);
+ assert.equal(await verifiedStandingProduct(s,NOW+1,response('// actual public video caption\n'+rule+'\n')),null);
  assert.equal(db.prepare("SELECT count(*) n FROM hud_direct_source_requests WHERE target='repository_source_v1'").get().n,1);
 });
 
@@ -3134,11 +3152,11 @@ test('standing discovery assigns the real misleading workforce badge once, not i
  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
  const path='dashboard/command-center/native-v8-9/operator-workspace.mjs',rule="reviewBadge.textContent=ledger?(ledger.enabled?'Workforce enabled':'STOP active'):'Workforce / STOP';";
  const response=source=>{const u=upstream(s,calls,{source,sourcePath:path});return (url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):u(url,init);};
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,response('// fixed\n'+rule.replace('Workforce enabled','Workforce idle')+'\n')),null);
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,response(rule+'\n'+rule+'\n')),null);
- const created=await maintainRepositoryStandingProduct(s.env,NOW,response('// actual public header\n'+rule+'\n'));assert.equal(created.status,202,JSON.stringify(created.body));assert.equal(created.body.employee,'Mike');
+ assert.equal(await verifiedStandingProduct(s,NOW,response('// fixed\n'+rule.replace('Workforce enabled','Workforce idle')+'\n')),null);
+ assert.equal(await verifiedStandingProduct(s,NOW,response(rule+'\n'+rule+'\n')),null);
+ const created=await verifiedStandingProduct(s,NOW,response('// actual public header\n'+rule+'\n'));assert.equal(created.status,202,JSON.stringify(created.body));assert.equal(created.body.employee,'Mike');
  const job=db.prepare('SELECT state,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(created.body.job_id);assert.equal(job.state,'queued');assert.match(job.prompt,/real workforce activity/);assert.match(job.prompt,/STOP active/);assert.match(job.prompt,/Workforce idle/);
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,response('// actual public header\n'+rule+'\n')),null);
+ assert.equal(await verifiedStandingProduct(s,NOW+1,response('// actual public header\n'+rule+'\n')),null);
  assert.equal(db.prepare("SELECT count(*) n FROM hud_direct_source_requests WHERE target='repository_source_v1'").get().n,1);
 });
 
@@ -3149,11 +3167,11 @@ test('standing discovery assigns Mike the exact destructive project-list refresh
  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
  const path='dashboard/command-center/native-v8-9/operator-workspace.mjs',rule="  }catch{if(projectListController===ctl&&!destroyed){projectStatus.textContent='Private project library unavailable.';projectRows.replaceChildren();}}";
  const response=source=>{const u=upstream(s,calls,{source,sourcePath:path});return (url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):u(url,init);};
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,response('// fixed\n'+rule.replace('projectRows.replaceChildren();','')+'\n')),null);
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,response('// ambiguous\n'+rule+'\n'+rule+'\n')),null);
- const created=await maintainRepositoryStandingProduct(s.env,NOW,response('// public project list\n'+rule+'\n'));assert.equal(created.status,202,JSON.stringify(created.body));assert.equal(created.body.employee,'Mike');
+ assert.equal(await verifiedStandingProduct(s,NOW,response('// fixed\n'+rule.replace('projectRows.replaceChildren();','')+'\n')),null);
+ assert.equal(await verifiedStandingProduct(s,NOW,response('// ambiguous\n'+rule+'\n'+rule+'\n')),null);
+ const created=await verifiedStandingProduct(s,NOW,response('// public project list\n'+rule+'\n'));assert.equal(created.status,202,JSON.stringify(created.body));assert.equal(created.body.employee,'Mike');
  const job=db.prepare('SELECT state,employee,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(created.body.job_id);assert.equal(job.state,'queued');assert.match(job.prompt,/previously verified project rows/);assert.match(job.prompt,/Never show stale rows as current/);
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,response('// public project list\n'+rule+'\n')),null);
+ assert.equal(await verifiedStandingProduct(s,NOW+1,response('// public project list\n'+rule+'\n')),null);
  assert.equal(db.prepare("SELECT count(*) n FROM hud_direct_source_requests WHERE target='repository_source_v1'").get().n,1);
 });
 
@@ -3164,11 +3182,11 @@ test('standing discovery assigns the actual native-file search mismatch once',as
  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
  const path='dashboard/command-center/native-v8-9/operator-workspace.mjs',rule="navigate('files');void openPreview({id:j.id,title:j.title,bytes:j.file_bytes,digest:j.file_sha,href:'/api/hud/workforce/artifact/'+j.id+'/'+j.file_sha},null);";
  const response=source=>{const u=upstream(s,calls,{source,sourcePath:path});return (url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):u(url,init);};
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,response('// fixed\n'+rule.replace("navigate('files');","navigate('files');if(j.id.startsWith('gc-native-python-'))return;")+'\n')),null);
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,response('// ambiguous\n'+rule+'\n'+rule+'\n')),null);
- const created=await maintainRepositoryStandingProduct(s.env,NOW,response('// current public source\n'+rule+'\n'));assert.equal(created.status,202,JSON.stringify(created.body));assert.equal(created.body.employee,'Mike');
+ assert.equal(await verifiedStandingProduct(s,NOW,response('// fixed\n'+rule.replace("navigate('files');","navigate('files');if(j.id.startsWith('gc-native-python-'))return;")+'\n')),null);
+ assert.equal(await verifiedStandingProduct(s,NOW,response('// ambiguous\n'+rule+'\n'+rule+'\n')),null);
+ const created=await verifiedStandingProduct(s,NOW,response('// current public source\n'+rule+'\n'));assert.equal(created.status,202,JSON.stringify(created.body));assert.equal(created.body.employee,'Mike');
  const job=db.prepare('SELECT state,employee,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(created.body.job_id);assert.equal(job.state,'queued');assert.match(job.prompt,/native artwork, worksheets and pages/);assert.match(job.prompt,/Preserve the ordinary text file direct preview/);
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,response('// current public source\n'+rule+'\n')),null);
+ assert.equal(await verifiedStandingProduct(s,NOW+1,response('// current public source\n'+rule+'\n')),null);
  assert.equal(db.prepare("SELECT count(*) n FROM hud_direct_source_requests WHERE target='repository_source_v1'").get().n,1);
 });
 test('standing discovery assigns Gus the reproduced high-utilization dashboard rejection',async()=>{
@@ -3178,9 +3196,9 @@ test('standing discovery assigns Gus the reproduced high-utilization dashboard r
  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
  const path='dashboard/command-center/native-v8-9/mission-atlas.mjs',rule="  if(Object.hasOwn(r||{},'dispatch_count_24h')&&(!validCount(dispatchCount)||dispatchCount>1000))return null;",source='// public provider data validation\n'+rule+'\n';
  const upstream0=upstream(s,calls,{source,sourcePath:path});const send=(url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):upstream0(url,init);
- const created=await maintainRepositoryStandingProduct(s.env,NOW,send);assert.equal(created.status,202,JSON.stringify(created.body));assert.equal(created.body.employee,'Gus');
+ const created=await verifiedStandingProduct(s,NOW,send);assert.equal(created.status,202,JSON.stringify(created.body));assert.equal(created.body.employee,'Gus');
  const job=db.prepare('SELECT state,employee,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(created.body.job_id);assert.equal(job.state,'queued');assert.match(job.prompt,/provider utilization visible/);assert.match(job.prompt,/safe nonnegative bounded integer/);
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,send),null);
+ assert.equal(await verifiedStandingProduct(s,NOW+1,send),null);
 });
 
 test('standing discovery assigns Jane the actual silent-video QA crash once',async()=>{
@@ -3190,9 +3208,9 @@ test('standing discovery assigns Jane the actual silent-video QA crash once',asy
  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
  const path='tools/video_version_delta_qa.py',source='def decoded_audio_hash(path:Path) -> dict:\n    pcm=_execute(["ffmpeg","-nostdin","-v","error","-i",str(path),\n    "-map","0:a:0","-ac","1","-ar","16000","-f","s16le","pipe:1"])\n';
  const upstream0=upstream(s,calls,{source,sourcePath:path});const send=(url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):upstream0(url,init);
- const created=await maintainRepositoryStandingProduct(s.env,NOW,send);assert.equal(created.status,202,JSON.stringify(created.body));assert.equal(created.body.employee,'Jane');
+ const created=await verifiedStandingProduct(s,NOW,send);assert.equal(created.status,202,JSON.stringify(created.body));assert.equal(created.body.employee,'Jane');
  const job=db.prepare('SELECT state,employee,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(created.body.job_id);assert.equal(job.state,'queued');assert.match(job.prompt,/silent clips/);assert.match(job.prompt,/Preserve decoder failures/);
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,send),null);
+ assert.equal(await verifiedStandingProduct(s,NOW+1,send),null);
 });
 
 test('standing discovery gives Hank the reproduced WebM metadata problem while another role is working',async()=>{
@@ -3204,14 +3222,14 @@ test('standing discovery gives Hank the reproduced WebM metadata problem while a
  const path='tools/video_version_delta_qa.py',rule="            \"average_fps\":vs['avg_frame_rate'],\"frames\":int(vs['nb_frames']),";
  const actual="#!/usr/bin/env python3\n"+'"""Read-only video QA fixture."""\n'+"def inspect(path):\n    return {\n"+rule+"\n    }\n";
  const upstream0=upstream(s,calls,{source:actual,sourcePath:path});const send=(url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):upstream0(url,init);
- const failed=await maintainRepositoryStandingProduct(s.env,NOW,async()=>{throw Error('fixture source unavailable');});assert.equal(failed,null);
+ const failed=await verifiedStandingProduct(s,NOW,async()=>{throw Error('fixture source unavailable');});assert.equal(failed,null);
  assert.equal((await githubPatchStatus(s.env)).standing_product_discovery.state,'github_read_token_unavailable');
- const created=await maintainRepositoryStandingProduct(s.env,NOW,send);assert.equal(created.status,202,JSON.stringify(created.body));assert.equal(created.body.employee,'Hank');
+ const created=await verifiedStandingProduct(s,NOW,send);assert.equal(created.status,202,JSON.stringify(created.body));assert.equal(created.body.employee,'Hank');
  assert.equal((await githubPatchStatus(s.env)).standing_product_discovery.state,'assignment_queued');
  assert.equal(calls.filter(x=>x.url?.endsWith('/git/ref/heads/main')).length,2);
  const job=db.prepare('SELECT state,employee,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(created.body.job_id);assert.equal(job.state,'queued');assert.equal(job.employee,'Hank');assert.match(job.prompt,/unknown frame counts/);
  assert.equal(db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(s.body.job_id).state,'running');
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,send),null);
+ assert.equal(await verifiedStandingProduct(s,NOW+1,send),null);
  assert.equal(db.prepare("SELECT count(*) n FROM hud_direct_source_requests WHERE target='repository_source_v1'").get().n,1);
 });
 
@@ -3244,7 +3262,10 @@ test('expired prompt-only discovery report is closed from exact evidence and nev
  const key='run-52883120264',id='gc-rec-'+digest('rovor-discovery-v2:'+key).slice(0,48),prompt=discoveryPrompt(key,95);
  const ins=db.prepare("INSERT INTO hud_auto_discovery_inbox(id,discovery_key,day_id,created_at,content,priority,state) VALUES(?,?,?,?,?,?,'pending_review')");
  ins.run('fixture-discovery',key,Math.floor(NOW/86400000),NOW-2,'verified public record',95);
- assert.equal((await refillDiscovery(s.env.DB,series,NOW)).queued,true);
+ assert.equal((await refillDiscovery(s.env.DB,series,NOW)).queued,false,'current discovery never creates numeric plan-only inference');
+ assert.equal(db.prepare('SELECT id FROM hud_cloud_workforce_jobs WHERE id=?').get(id),undefined);
+ // Exact previously authorized legacy report; retain closure coverage.
+ db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state) VALUES(?,?,'Mike','code_review',?,?,?,'v2',?,'queued')").run(id,'cloud-discovery-'+key,'Investigate verified GitHub discovery '+key,prompt,base,NOW);
  assert.equal(db.prepare('SELECT prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(id).prompt,prompt);
  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='uncertain',started_at=?,finished_at=?,error_code='chat_upstream_unavailable' WHERE id=?").run(NOW+1,NOW+10,id);
  db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(id,'a'.repeat(64),NOW+30,'gemini/model','gemini','model','fixture',NOW+2);
@@ -3300,7 +3321,7 @@ test('public-source discovery can recover a transient read-token outage without 
    if(route==='/git/blobs/'+blob)return Response.json({sha:blob,encoding:'base64',size:Buffer.byteLength(source),content:Buffer.from(source).toString('base64')});
    throw Error('unexpected route');
   };
-  const r=await maintainRepositoryStandingProduct(s.env,NOW,send);
+  const r=await verifiedStandingProduct(s,NOW,send);
   if(failure==='transport'){
    assert.equal(r?.status,202,JSON.stringify(r?.body));assert.equal(r.body.employee,'Hank');
    assert.equal((await githubPatchStatus(s.env)).standing_product_discovery.state,'assignment_queued');
@@ -3319,12 +3340,12 @@ test('standing workforce discovery targets readable engineering titles, not gene
  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
  const path='dashboard/command-center/native-v8-9/workforce-job-detail.mjs',rule="if(/^Investigate verified GitHub discovery run-\\d+$/i.test(t)||['patch','code_review'].includes(job?.kind))return 'Engineering maintenance';";
  const response=source=>{const u=upstream(s,calls,{source,sourcePath:path});return (url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):u(url,init);};
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,response('// fixed\n'+rule.replace("||['patch','code_review'].includes(job?.kind)",'')+'\n')),null);
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,response(rule+'\n'+rule+'\n')),null);
- const created=await maintainRepositoryStandingProduct(s.env,NOW,response('// verified source\n'+rule+'\n'));assert.equal(created.status,202,JSON.stringify(created.body));assert.equal(created.body.employee,'Mike');
+ assert.equal(await verifiedStandingProduct(s,NOW,response('// fixed\n'+rule.replace("||['patch','code_review'].includes(job?.kind)",'')+'\n')),null);
+ assert.equal(await verifiedStandingProduct(s,NOW,response(rule+'\n'+rule+'\n')),null);
+ const created=await verifiedStandingProduct(s,NOW,response('// verified source\n'+rule+'\n'));assert.equal(created.status,202,JSON.stringify(created.body));assert.equal(created.body.employee,'Mike');
  const job=db.prepare('SELECT state,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(created.body.job_id);
  assert.equal(job.state,'queued');assert.match(job.prompt,/engineering assignment titles understandable/);assert.match(job.prompt,/Preserve all other sanitizers and states/);
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,response('// verified source\n'+rule+'\n')),null);
+ assert.equal(await verifiedStandingProduct(s,NOW+1,response('// verified source\n'+rule+'\n')),null);
  assert.equal(db.prepare("SELECT count(*) n FROM hud_direct_source_requests WHERE target='repository_source_v1'").get().n,1);
 });
 
@@ -3335,11 +3356,11 @@ test('standing discovery assigns native search metadata defect without replaying
  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
  const path='integrations/hud-cloud/workspace-search.mjs',rule=".map(x=>typeof x.file_sha==='string'&&SHA.test(x.file_sha)&&Number.isSafeInteger(x.file_bytes)&&x.file_bytes>0&&x.file_bytes<=120000?x:{...x,file_sha:null,file_bytes:null});";
  const response=source=>{const u=upstream(s,calls,{source,sourcePath:path});return (url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):u(url,init);};
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,response(rule+'\n'+rule)),null);
- const created=await maintainRepositoryStandingProduct(s.env,NOW,response('// verified public search source\n'+rule+'\n'));assert.equal(created.status,202,JSON.stringify(created.body));
+ assert.equal(await verifiedStandingProduct(s,NOW,response(rule+'\n'+rule)),null);
+ const created=await verifiedStandingProduct(s,NOW,response('// verified public search source\n'+rule+'\n'));assert.equal(created.status,202,JSON.stringify(created.body));
  const job=db.prepare('SELECT state,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(created.body.job_id);
  assert.equal(job.state,'queued');assert.match(job.prompt,/unsaved native artwork/);assert.match(job.prompt,/matching exact saved artifact metadata/);
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,response(rule+'\n')),null);
+ assert.equal(await verifiedStandingProduct(s,NOW+1,response(rule+'\n')),null);
 });
 
 test('standing discovery targets one-tap verified artwork preview after the File search repair',async()=>{
@@ -3349,9 +3370,9 @@ test('standing discovery targets one-tap verified artwork preview after the File
  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
  const path='dashboard/command-center/native-v8-9/operator-workspace.mjs',rule="if(fileController===controller&&!destroyed&&current==='files')paintFiles(artifactPage(data,query,now(),view));";
  const response=source=>{const u=upstream(s,calls,{source,sourcePath:path});return (url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):u(url,init);};
- const created=await maintainRepositoryStandingProduct(s.env,NOW,response('// verified public artwork preview source\n'+rule+'\n'));assert.equal(created.status,202,JSON.stringify(created.body));
+ const created=await verifiedStandingProduct(s,NOW,response('// verified public artwork preview source\n'+rule+'\n'));assert.equal(created.status,202,JSON.stringify(created.body));
  const job=db.prepare('SELECT state,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(created.body.job_id);
- assert.equal(job.state,'queued');assert.match(job.prompt,/single Find File click/);assert.match(job.prompt,/exact id===query/);assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,response(rule+'\n')),null);
+ assert.equal(job.state,'queued');assert.match(job.prompt,/single Find File click/);assert.match(job.prompt,/exact id===query/);assert.equal(await verifiedStandingProduct(s,NOW+1,response(rule+'\n')),null);
 });
 
 for(const failure of ['invalid_receipt','chat_upstream_failed'])test('definitive independent source review '+failure+' preserves author output and archives one exact reviewer lease',async()=>{
@@ -3399,9 +3420,9 @@ test('standing product discovery restores Files after exact native search naviga
  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
  const path='dashboard/command-center/native-v8-9/operator-workspace.mjs',rule="const b=button(doc,label,()=>navigate(id),'rw-nav-button');b.dataset.nav=id;b.setAttribute('aria-label',label);";
  const response=source=>{const u=upstream(s,calls,{source,sourcePath:path});return (url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):u(url,init);};
- const created=await maintainRepositoryStandingProduct(s.env,NOW,response('// verified source\n'+rule+'\n'));assert.equal(created.status,202,JSON.stringify(created.body));
+ const created=await verifiedStandingProduct(s,NOW,response('// verified source\n'+rule+'\n'));assert.equal(created.status,202,JSON.stringify(created.body));
  const job=db.prepare('SELECT state,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(created.body.job_id);assert.equal(job.state,'queued');assert.match(job.prompt,/Restore the full Files library/);assert.match(job.prompt,/Preserve other typed filters/);
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,response(rule+'\n')),null);
+ assert.equal(await verifiedStandingProduct(s,NOW+1,response(rule+'\n')),null);
 });
 
 for(const [name,rule] of [
@@ -3414,9 +3435,9 @@ for(const [name,rule] of [
  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
  const path='dashboard/command-center/native-v8-9/operator-workspace-start.mjs';
  const response=source=>{const u=upstream(s,calls,{source,sourcePath:path});return (url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):u(url,init);};
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,response('// already fixed\n')),null);
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,response(rule+'\n'+rule+'\n')),null);
- const created=await maintainRepositoryStandingProduct(s.env,NOW,response('// current public source\n'+rule+'\n'));assert.equal(created.status,202,JSON.stringify(created.body));
+ assert.equal(await verifiedStandingProduct(s,NOW,response('// already fixed\n')),null);
+ assert.equal(await verifiedStandingProduct(s,NOW,response(rule+'\n'+rule+'\n')),null);
+ const created=await verifiedStandingProduct(s,NOW,response('// current public source\n'+rule+'\n'));assert.equal(created.status,202,JSON.stringify(created.body));
  const job=db.prepare('SELECT state,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(created.body.job_id);
  assert.equal(job.state,'queued');assert.match(job.prompt,/retry read once only if error.status is 502, 503 or 504/);assert.match(job.prompt,/Never retry 401\/403/);assert.match(job.prompt,/No direct fetch, new URL or inference/);
  const pin=db.prepare('SELECT blob_sha,snippet FROM hud_github_patch_task_sources WHERE job_id=?').get(created.body.job_id);
@@ -3428,7 +3449,7 @@ for(const [name,rule] of [
  const unsafe=JSON.stringify({...JSON.parse(proposal),change:{...JSON.parse(proposal).change,after:after.replace('read(path,signal)','fetch(path,{signal})')}});
  assert.equal(await prepareWalterReview(s.env,created.body.job_id,unsafe,digest(unsafe),NOW),null,'new arbitrary fetch remains blocked');
 
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,response(rule+'\n')),null);
+ assert.equal(await verifiedStandingProduct(s,NOW+1,response(rule+'\n')),null);
  assert.equal(db.prepare("SELECT count(*) n FROM hud_direct_source_requests WHERE target='repository_source_v1'").get().n,1);
 });
 
@@ -3461,11 +3482,11 @@ test('standing product discovery assigns Mike the actual applied-result ordering
  const after="const rank=j=>j.category==='active'?0:j.label==='Applied on main'?1:!j.ownerTechnical&&/^(Walter accepted|Walter reviewed|Accepted result)$/.test(j.label)?2:!j.ownerTechnical&&j.saved?3:!j.ownerTechnical?4:5;";
  const source=rank=>'export function ownerJobOrder(a,b){\n '+rank+'\n return rank(a)-rank(b)||b.at-a.at;\n}\n';
  const reply=rank=>{const u=upstream(s,calls,{source:source(rank),sourcePath:path});return (url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):u(url,init);};
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,reply(after)),null,'the actual corrected line must not be rediscovered');
- const send=reply(before),job=await maintainRepositoryStandingProduct(s.env,NOW,send);assert.equal(job.status,202,JSON.stringify(job.body));
+ assert.equal(await verifiedStandingProduct(s,NOW,reply(after)),null,'the actual corrected line must not be rediscovered');
+ const send=reply(before),job=await verifiedStandingProduct(s,NOW,send);assert.equal(job.status,202,JSON.stringify(job.body));
  const row=db.prepare('SELECT employee,state,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(job.body.job_id);
  assert.equal(row.employee,'Mike');assert.equal(row.state,'queued');assert.match(row.prompt,/prioritize actual source improvements/);
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,send),null);
+ assert.equal(await verifiedStandingProduct(s,NOW+1,send),null);
 });
 test('standing product discovery queues the actual service catalog inline digest mismatch exactly once',async()=>{
  const {maintainRepositoryStandingProduct,prepareWalterReview}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
@@ -3474,16 +3495,16 @@ test('standing product discovery queues the actual service catalog inline digest
  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
  const path='dashboard/command-center/native-v8-9/ask-context.mjs',rule="  if(reference.kind==='website'){";
  const reply=source=>{const u=upstream(s,calls,{source,sourcePath:path});return (url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):u(url,init);};
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,reply('// fixed source\n')),null);
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,reply(rule+'\n'+rule+'\n')),null);
- const created=await maintainRepositoryStandingProduct(s.env,NOW,reply('// actual saved-preview source\n'+rule+'\n'));assert.equal(created.status,202,JSON.stringify(created.body));
+ assert.equal(await verifiedStandingProduct(s,NOW,reply('// fixed source\n')),null);
+ assert.equal(await verifiedStandingProduct(s,NOW,reply(rule+'\n'+rule+'\n')),null);
+ const created=await verifiedStandingProduct(s,NOW,reply('// actual saved-preview source\n'+rule+'\n'));assert.equal(created.status,202,JSON.stringify(created.body));
  const job=db.prepare('SELECT prompt,state FROM hud_cloud_workforce_jobs WHERE id=?').get(created.body.job_id);
  assert.equal(job.state,'queued');assert.match(job.prompt,/Show the verified saved service catalog inside Ask ROVOR/);assert.match(job.prompt,/existing byte SHA-256 validation branch/);
  const pin=db.prepare('SELECT blob_sha,snippet FROM hud_github_patch_task_sources WHERE job_id=?').get(created.body.job_id);
  const after="  if(reference.kind==='website'&&ordinary.key!=='service-catalog-v1-'+reference.sha.slice(0,32)+reference.sha){";
  const proposal=JSON.stringify({version:1,base_commit:base,title:'Show verified service catalog inline',summary:'Verify exact catalog bytes while preserving ordinary website headers.',change:{path,blob_sha:pin.blob_sha,before:rule,after}});
  assert(await prepareWalterReview(s.env,created.body.job_id,proposal,digest(proposal),NOW),'specific byte digest recovery can reach independent verification');
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,reply(rule+'\n')),null);
+ assert.equal(await verifiedStandingProduct(s,NOW+1,reply(rule+'\n')),null);
  assert.equal(db.prepare("SELECT count(*) n FROM hud_direct_source_requests WHERE target='repository_source_v1'").get().n,1);
 });
 
@@ -3891,9 +3912,9 @@ test('protected evidence findings use exact source, stable dedup and cannot gran
  db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
  const response=source=>{const u=upstream(s,calls,{source,sourcePath:record.path});return (url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):u(url,init);};
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,response(record.before.replace('View work','View model usage'))),null);
- const created=await maintainRepositoryStandingProduct(s.env,NOW,response(record.before));assert.equal(created.status,202,JSON.stringify(created.body));assert.equal(created.body.employee,'Gus');
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,response(record.before)),null);
+ assert.equal(await verifiedStandingProduct(s,NOW,response(record.before.replace('View work','View model usage'))),null);
+ const created=await verifiedStandingProduct(s,NOW,response(record.before));assert.equal(created.status,202,JSON.stringify(created.body));assert.equal(created.body.employee,'Gus');
+ assert.equal(await verifiedStandingProduct(s,NOW+1,response(record.before)),null);
  assert.equal(db.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE id LIKE 'gc-patch-src-%'").get().n,1);
  assert(!calls.some(x=>x.method==='POST'&&!x.url.endsWith('/access_tokens')));db.close();
 });
@@ -3909,13 +3930,13 @@ test('standing discovery queues distinct reproduced product defects for the appr
   db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
   db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
   const response=source=>{const u=upstream(s,calls,{source,sourcePath:fixture.path});return (url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):u(url,init);};
-  assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,response(fixture.fixed)),null);
-  assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,response(fixture.before+'\n'+fixture.before)),null);
-  const created=await maintainRepositoryStandingProduct(s.env,NOW,response(fixture.before));
+  assert.equal(await verifiedStandingProduct(s,NOW,response(fixture.fixed)),null);
+  assert.equal(await verifiedStandingProduct(s,NOW,response(fixture.before+'\n'+fixture.before)),null);
+  const created=await verifiedStandingProduct(s,NOW,response(fixture.before));
   assert.equal(created.status,202,JSON.stringify(created.body));assert.equal(created.body.employee,fixture.employee);
   const j=db.prepare('SELECT state,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(created.body.job_id);
   assert.equal(j.state,'queued');assert.match(j.prompt,fixture.objective);
-  assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,response(fixture.before)),null);
+  assert.equal(await verifiedStandingProduct(s,NOW+1,response(fixture.before)),null);
   assert(!calls.some(x=>x.method==='POST'&&!x.url.endsWith('/access_tokens')));
   db.close();
  }
@@ -3933,10 +3954,10 @@ test('inactive-series waiting source receipts cannot block current discovery or 
  const currentId=digest('current');row.run(currentId,digest('current-session'),'Current pending request',approved,NOW-100,NOW+60000);
  const rule=VERIFIED_SOURCE_FINDINGS[0],sender=upstream(s,calls,{source:rule.before,sourcePath:rule.path});
  const send=(url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):sender(url,init);
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,send),null);
+ assert.equal(await verifiedStandingProduct(s,NOW,send),null);
  assert.equal((await githubPatchStatus(s.env)).standing_product_discovery.state,'earlier_source_request');
  db.prepare("UPDATE hud_direct_source_requests SET state='blocked' WHERE id=?").run(currentId);
- const created=await maintainRepositoryStandingProduct(s.env,NOW+1,send);assert.equal(created?.status,202,JSON.stringify(created?.body));assert.ok(created.body.job_id);
+ const created=await verifiedStandingProduct(s,NOW+1,send);assert.equal(created?.status,202,JSON.stringify(created?.body));assert.ok(created.body.job_id);
  assert.equal(db.prepare("SELECT COUNT(*) n FROM hud_direct_source_requests WHERE state='waiting' AND series_approved_at=?").get(approved-1000).n,12);
  assert(!calls.some(x=>x.method==='POST'&&!x.url.endsWith('/access_tokens')));db.close();
 });
@@ -3951,20 +3972,20 @@ test('accepted same-file source draft fences new authoring until merge while dis
  db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
  const response=(source,sourcePath)=>{const u=upstream(s,calls,{source,sourcePath});return (url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):u(url,init);};
- const initial=await maintainRepositoryStandingProduct(s.env,NOW,response(first+'\n'+second,path));assert.equal(initial?.status,202,JSON.stringify(initial?.body));const job=initial.body.job_id;
+ const initial=await verifiedStandingProduct(s,NOW,response(first+'\n'+second,path));assert.equal(initial?.status,202,JSON.stringify(initial?.body));const job=initial.body.job_id;
  const output='fixture independently accepted proposal',hash=digest(output),verdict='ACCEPT\nExact fixture acceptance.',whash=digest(verdict);
  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=? WHERE id=?").run(output,hash,job);
  db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,output,output_sha256,error_code) VALUES(?,?,'Walter','code_review','Review','review',?,?,?,'needs_review',?,?,'walter_accepted')").run('wr-'+job,job,base,hash,NOW,verdict,whash);
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,response(first+'\n'+second,path)),null,'same file must not spend another author attempt before the accepted draft merges');
+ assert.equal(await verifiedStandingProduct(s,NOW+1,response(first+'\n'+second,path)),null,'same file must not spend another author attempt before the accepted draft merges');
  const blocked=(await githubPatchStatus(s.env)).standing_product_discovery.source_author_fence;assert.ok(blocked.file_blocked>0);assert.equal(blocked.author_blocked,0);assert.equal(blocked.outstanding,0);
  assert.deepEqual(blocked.file_details,[{path,patch_state:'no_writer',patch_expired:null,pr_number:null,patch_error:null,release_state:null,has_events:false}]);
- const distinct=await maintainRepositoryStandingProduct(s.env,NOW+2,response(video.before,video.path));assert.equal(distinct?.status,202,JSON.stringify(distinct?.body));assert.equal(distinct.body.employee,'Jane');
+ const distinct=await verifiedStandingProduct(s,NOW+2,response(video.before,video.path));assert.equal(distinct?.status,202,JSON.stringify(distinct?.body));assert.equal(distinct.body.employee,'Jane');
  db.prepare("INSERT INTO hud_github_patch_jobs(job_id,output_sha256,base_commit,path,branch,authorized_at,expires_at,state,commit_sha,pr_number) VALUES(?,?,?,?,?,?,?,'opened',?,99)").run(job,hash,base,path,'fixture-draft',NOW,NOW+60000,commit);
  db.prepare("INSERT INTO hud_github_native_releases(job_id,head_sha,pr_number,started_at,state,finished_at,merge_sha) VALUES(?,?,99,?,'merged',?,?)").run(job,commit,NOW,NOW+3,commit);
- const pending=await maintainRepositoryStandingProduct(s.env,NOW+4,response('const alreadyApplied=true;\n'+second,path));assert.equal(pending?.status,409,'bare merge does not free outstanding standing capacity');
+ const pending=await verifiedStandingProduct(s,NOW+4,response('const alreadyApplied=true;\n'+second,path));assert.equal(pending?.status,409,'bare merge does not free outstanding standing capacity');
  db.prepare('INSERT INTO hud_github_patch_applied_sources VALUES(?,?,?,?,?)').run(job,hash,commit,blob,NOW+4);
  db.prepare('UPDATE hud_github_native_releases SET deployed_at=?,deployment_run_id=10 WHERE job_id=?').run(NOW+5,job);
- const later=await maintainRepositoryStandingProduct(s.env,NOW+6,response('const alreadyApplied=true;\n'+second,path));assert.equal(later?.status,202,JSON.stringify(later?.body));assert.equal(later.body.employee,'Gus');
+ const later=await verifiedStandingProduct(s,NOW+6,response('const alreadyApplied=true;\n'+second,path));assert.equal(later?.status,202,JSON.stringify(later?.body));assert.equal(later.body.employee,'Gus');
  assert.equal(db.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE state='queued'").get().n,2);
  assert(!calls.some(x=>x.method==='POST'&&!x.url.endsWith('/access_tokens')));db.close();
 });
@@ -3979,7 +4000,7 @@ test('accepted same-file fence releases only terminal exact evidence without an 
   db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
   db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
   const response=source=>{const u=upstream(s,calls,{source,sourcePath:path});return (url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):u(url,init);};
-  const initial=await maintainRepositoryStandingProduct(s.env,NOW,response(first+'\n'+second));assert.equal(initial?.status,202,kind);
+  const initial=await verifiedStandingProduct(s,NOW,response(first+'\n'+second));assert.equal(initial?.status,202,kind);
   const id=initial.body.job_id,output='independently accepted fixture',hash=digest(output),verdict='ACCEPT\nExact fixture acceptance.',whash=digest(verdict);
   db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=? WHERE id=?").run(output,hash,id);
   db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,output,output_sha256,error_code) VALUES(?,?,'Walter','code_review','Review','review',?,?,?,'needs_review',?,?,'walter_accepted')").run('wr-'+id,id,base,hash,NOW,verdict,whash);
@@ -3990,7 +4011,7 @@ test('accepted same-file fence releases only terminal exact evidence without an 
    db.prepare("INSERT INTO hud_github_patch_jobs(job_id,output_sha256,base_commit,path,branch,authorized_at,expires_at,started_at,finished_at,state,error_code,commit_sha,pr_number) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)").run(id,hash,base,path,'fixture-draft',NOW,NOW+60000,NOW,NOW+1,state,state==='failed'?'patch_blob_mismatch':null,state==='opened'?commit:null,state==='opened'?99:null);
    if(kind==='failed_with_event')db.prepare("INSERT INTO hud_github_patch_events VALUES(?,'tree',?,?)").run(id,commit,NOW+1);
   }
-  const next=await maintainRepositoryStandingProduct(s.env,NOW+2,response(first+'\n'+second));
+  const next=await verifiedStandingProduct(s,NOW+2,response(first+'\n'+second));
   const shouldRelease=['applied','superseded','definitive_before_write'].includes(kind);
   if(shouldRelease){assert.equal(next?.status,202,kind);assert.notEqual(next.body.job_id,id);assert.equal(next.body.employee,'Gus');}
   else{assert.equal(next,null,kind);assert.equal(db.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE state='queued'").get().n,0,kind);}
@@ -4021,9 +4042,9 @@ test('standing source discovery pins bounded exact multi-line real product findi
  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
  const response=(text,path)=>{const u=upstream(s,calls,{source:text,sourcePath:path});return (url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):u(url,init);};
  const videoPath='tools/video_version_delta_qa.py',appPath='dashboard/command-center/native-v8-9/native-app-preview.mjs';
- const video=await maintainRepositoryStandingProduct(s.env,NOW,response(source,videoPath));assert.equal(video.status,202,JSON.stringify(video.body));assert.equal(video.body.employee,'Jane');
+ const video=await verifiedStandingProduct(s,NOW,response(source,videoPath));assert.equal(video.status,202,JSON.stringify(video.body));assert.equal(video.body.employee,'Jane');
  const first=db.prepare('SELECT snippet FROM hud_github_patch_task_sources WHERE job_id=?').get(video.body.job_id);
- assert.equal(first.snippet,source.split('\n').slice(1,5).join('\n'));assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,response(source,videoPath)),null,'no identical replay');
+ assert.equal(first.snippet,source.split('\n').slice(1,5).join('\n'));assert.equal(await verifiedStandingProduct(s,NOW+1,response(source,videoPath)),null,'no identical replay');
  const appSource=` let generation=0;
  const current=g=>g===generation&&isActive()&&host.isConnected;
  async function load(){
@@ -4037,7 +4058,7 @@ test('standing source discovery pins bounded exact multi-line real product findi
    if(refs.some(x=>!x)||new Set(refs.map(x=>x.id)).size!==refs.length)throw Error('app_index_unverified');
    if(!current(g))return;
    notice.textContent=refs.length?refs.length+' saved private app designs · app entries remain device-local.':'No saved app designs yet. Build an app in Ask ROVOR.';`;
- const app=await maintainRepositoryStandingProduct(s.env,NOW+2,response(appSource,appPath));assert.equal(app.status,202,JSON.stringify(app.body));assert.equal(app.body.employee,'Mike');
+ const app=await verifiedStandingProduct(s,NOW+2,response(appSource,appPath));assert.equal(app.status,202,JSON.stringify(app.body));assert.equal(app.body.employee,'Mike');
  assert.equal(db.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE state='queued' AND id IN (?,?)").get(video.body.job_id,app.body.job_id).n,2);
  assert.equal(db.prepare("SELECT COUNT(*) n FROM hud_direct_source_requests WHERE target='repository_source_v1'").get().n,2);
  assert(!calls.some(x=>x.method==='POST'&&!x.url.endsWith('/access_tokens')));
@@ -4052,13 +4073,13 @@ test('standing source discovery uses the reproduced natural first-duration video
  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
  const path='dashboard/command-center/native-v8-9/ask-context.mjs',rule="  if(trim)return {kind:'video',action:'trim',start:Number(trim[1]),end:Number(trim[2])};";
  const response=source=>{const u=upstream(s,calls,{source,sourcePath:path});return (url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):u(url,init);};
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,response('// different source\n')),null);
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,response(rule+'\n'+rule+'\n')),null);
- const created=await maintainRepositoryStandingProduct(s.env,NOW,response('// actual pinned source\n'+rule+'\n'));assert.equal(created.status,202,JSON.stringify(created.body));
+ assert.equal(await verifiedStandingProduct(s,NOW,response('// different source\n')),null);
+ assert.equal(await verifiedStandingProduct(s,NOW,response(rule+'\n'+rule+'\n')),null);
+ const created=await verifiedStandingProduct(s,NOW,response('// actual pinned source\n'+rule+'\n'));assert.equal(created.status,202,JSON.stringify(created.body));
  assert.equal(created.body.employee,'Jane');
  const job=db.prepare('SELECT state,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(created.body.job_id);
  assert.equal(job.state,'queued');assert.match(job.prompt,/keep the first 5 seconds/);assert.match(job.prompt,/text.match anchored first-duration regex/);assert.match(job.prompt,/Preserve from\/to, frame and unsupported removal/);
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,response(rule+'\n')),null);
+ assert.equal(await verifiedStandingProduct(s,NOW+1,response(rule+'\n')),null);
  assert.equal(db.prepare("SELECT count(*) n FROM hud_direct_source_requests WHERE target='repository_source_v1'").get().n,1);
  db.close();
 });
@@ -4375,11 +4396,11 @@ test('accepted repository source refused by deterministic writer preflight does 
  db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
  const response=source=>{const u=upstream(s,calls,{source,sourcePath:path});return (url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):u(url,init);};
- const initial=await maintainRepositoryStandingProduct(s.env,NOW,response(first+'\n'+second));assert.equal(initial?.status,202);
+ const initial=await verifiedStandingProduct(s,NOW,response(first+'\n'+second));assert.equal(initial?.status,202);
  const id=initial.body.job_id,output='unverified proposal',hash=digest(output),verdict='ACCEPT\nUnverified fixture.',whash=digest(verdict);
  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=? WHERE id=?").run(output,hash,id);
  db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,output,output_sha256,error_code) VALUES(?,?,'Walter','code_review','Review','review',?,?,?,'needs_review',?,?,'walter_accepted')").run('wr-'+id,id,base,hash,NOW,verdict,whash);
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,response(first+'\n'+second)),null);
+ assert.equal(await verifiedStandingProduct(s,NOW+1,response(first+'\n'+second)),null);
  assert.ok((await githubPatchStatus(s.env)).standing_product_discovery.source_author_fence.file_blocked>0);
  await maintainDirectCodeDrafts(s.env,NOW+2);
  const outcome=db.prepare('SELECT reason,output_sha256 FROM hud_direct_source_attempt_outcomes WHERE job_id=?').get(id);
@@ -4388,8 +4409,8 @@ test('accepted repository source refused by deterministic writer preflight does 
  assert.equal(db.prepare('SELECT output FROM hud_cloud_workforce_jobs WHERE id=?').get(id).output,output);
  assert.equal(db.prepare('SELECT output FROM hud_cloud_workforce_jobs WHERE id=?').get('wr-'+id).output,verdict);
  assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_github_patch_jobs WHERE job_id=?').get(id).n,0);
- const cooldown=await maintainRepositoryStandingProduct(s.env,NOW+3,response(first+'\n'+second));assert.equal(cooldown?.status,409,'actual invalid source failure backs off before another admission');
- const next=await maintainRepositoryStandingProduct(s.env,NOW+2+900000,response(first+'\n'+second));assert.equal(next?.status,202);assert.notEqual(next.body.job_id,id);
+ const cooldown=await verifiedStandingProduct(s,NOW+3,response(first+'\n'+second));assert.equal(cooldown?.status,409,'actual invalid source failure backs off before another admission');
+ const next=await verifiedStandingProduct(s,NOW+2+900000,response(first+'\n'+second));assert.equal(next?.status,202);assert.notEqual(next.body.job_id,id);
  assert(!calls.some(x=>x.method==='POST'&&!x.url.endsWith('/access_tokens')));db.close();
 });
 
@@ -4403,7 +4424,7 @@ test('expired never-started repository writers settle without replay; uncertain 
   db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
   db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
   const response=source=>{const u=upstream(s,calls,{source,sourcePath:path});return (url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):u(url,init);};
-  const initial=await maintainRepositoryStandingProduct(s.env,NOW,response(first+'\n'+second));assert.equal(initial?.status,202,kind);
+  const initial=await verifiedStandingProduct(s,NOW,response(first+'\n'+second));assert.equal(initial?.status,202,kind);
   const id=initial.body.job_id,output='fixture independently accepted proposal',hash=digest(output),verdict='ACCEPT\nExact fixture acceptance.',whash=digest(verdict);
   db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=? WHERE id=?").run(output,hash,id);
   db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,output,output_sha256,error_code) VALUES(?,?,'Walter','code_review','Review','review',?,?,?,'needs_review',?,?,'walter_accepted')").run('wr-'+id,id,base,hash,NOW,verdict,whash);
@@ -4419,7 +4440,7 @@ test('expired never-started repository writers settle without replay; uncertain 
   if(kind==='expired'){
    assert.equal(after.state,'failed');assert.equal(after.error_code,'patch_stopped_or_expired');assert.equal(after.started_at,null);assert.equal(after.finished_at,NOW+2);
    assert.equal(db.prepare('SELECT state FROM hud_direct_source_requests WHERE job_id=?').get(id).state,'blocked');
-   const next=await maintainRepositoryStandingProduct(s.env,NOW+3,response(first+'\n'+second));assert.equal(next?.status,202);assert.notEqual(next.body.job_id,id);
+   const next=await verifiedStandingProduct(s,NOW+3,response(first+'\n'+second));assert.equal(next?.status,202);assert.notEqual(next.body.job_id,id);
   }else assert.deepEqual(after,beforeState,kind);
   assert(!calls.some(x=>x.method==='POST'&&!x.url.endsWith('/access_tokens')));db.close();
  }
@@ -4434,16 +4455,16 @@ test('same-file observer reports the exact public writer disposition, not stale 
  db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
  const response=source=>{const u=upstream(s,calls,{source,sourcePath:path});return (url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):u(url,init);};
- const initial=await maintainRepositoryStandingProduct(s.env,NOW,response(first+'\n'+second));assert.equal(initial?.status,202);
+ const initial=await verifiedStandingProduct(s,NOW,response(first+'\n'+second));assert.equal(initial?.status,202);
  const id=initial.body.job_id,output='fixture independent proposal',hash=digest(output),verdict='ACCEPT\nExact fixture acceptance.',whash=digest(verdict);
  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=? WHERE id=?").run(output,hash,id);
  db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,output,output_sha256,error_code) VALUES(?,?,'Walter','code_review','Review','review',?,?,?,'needs_review',?,?,'walter_accepted')").run('wr-'+id,id,base,hash,NOW,verdict,whash);
  db.prepare("INSERT INTO hud_github_patch_jobs(job_id,output_sha256,base_commit,path,branch,authorized_at,expires_at,state,commit_sha,pr_number) VALUES(?,?,?,?,?,?,?,'opened',?,99)").run(id,hash,base,path,'fixture-draft',NOW,NOW+1,commit);
  db.prepare("INSERT INTO hud_github_patch_events VALUES(?,'draft_pr','99',?)").run(id,NOW+1);
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+2,response(first+'\n'+second)),null);
+ assert.equal(await verifiedStandingProduct(s,NOW+2,response(first+'\n'+second)),null);
  let d=(await githubPatchStatus(s.env)).standing_product_discovery.source_author_fence;
  assert.deepEqual(d.file_details,[{path,patch_state:'opened',patch_expired:true,pr_number:99,patch_error:null,release_state:null,has_events:true}]);
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+3,response('const alreadyFixed=true;')),null);
+ assert.equal(await verifiedStandingProduct(s,NOW+3,response('const alreadyFixed=true;')),null);
  d=(await githubPatchStatus(s.env)).standing_product_discovery;
  assert.equal(d.source_author_fence,undefined,'a known absent anchor is not an outstanding assignment');
  assert.equal(db.prepare("SELECT state FROM hud_github_patch_jobs WHERE job_id=?").get(id).state,'opened','never modifies the prior draft');
@@ -4460,7 +4481,7 @@ test('failed generic prewrite receipt releases only its exact source after absen
   db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
   db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
   const response=source=>{const u=upstream(s,calls,{source,sourcePath:path});return (url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):u(url,init);};
-  const initial=await maintainRepositoryStandingProduct(s.env,NOW,response(first+'\n'+second));assert.equal(initial?.status,202,kind);
+  const initial=await verifiedStandingProduct(s,NOW,response(first+'\n'+second));assert.equal(initial?.status,202,kind);
   const id=initial.body.job_id,output='fixture independently accepted proposal',hash=digest(output),verdict='ACCEPT\nExact fixture acceptance.',whash=digest(verdict),expectedBranch='rovor/patch-'+digest(id).slice(0,24);
   db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=? WHERE id=?").run(output,hash,id);
   db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,output,output_sha256,error_code) VALUES(?,?,'Walter','code_review','Review','review',?,?,?,'needs_review',?,?,'walter_accepted')").run('wr-'+id,id,base,hash,NOW,verdict,whash);
@@ -4485,7 +4506,7 @@ test('failed generic prewrite receipt releases only its exact source after absen
   assert.equal(db.prepare('SELECT output FROM hud_cloud_workforce_jobs WHERE id=?').get('wr-'+id).output,verdict);
   if(kind==='absent'){
    assert.equal(await settleFailedRepositoryPrewrite(s.env,NOW+4,send),false,'immutable old failure cannot replay');
-   const next=await maintainRepositoryStandingProduct(s.env,NOW+5,response(first+'\n'+second));assert.equal(next?.status,202);assert.notEqual(next.body.job_id,id);
+   const next=await verifiedStandingProduct(s,NOW+5,response(first+'\n'+second));assert.equal(next?.status,202);assert.notEqual(next.body.job_id,id);
   }
   assert(!calls.some(x=>x.method==='POST'&&!x.url.endsWith('/access_tokens')));db.close();
  }
@@ -4518,7 +4539,7 @@ for(const checks of [['bare-provider-official-names-v1','audio-mp3-source-sample
  let i=0;const jobs=[];
  for(const check of checks){
   const finding=VERIFIED_SOURCE_FINDINGS.find(r=>r.check===check);assert.ok(finding);
-  const result=await maintainRepositoryStandingProduct(s.env,NOW+i++,response(finding.before,finding.path));
+  const result=await verifiedStandingProduct(s,NOW+i++,response(finding.before,finding.path));
   assert.equal(result?.status,202,JSON.stringify(result?.body));
   const job=db.prepare('SELECT state,prompt,employee FROM hud_cloud_workforce_jobs WHERE id=?').get(result.body.job_id);
   const scoped=db.prepare('SELECT path,snippet FROM hud_github_patch_task_sources WHERE job_id=?').get(result.body.job_id);
@@ -4552,7 +4573,7 @@ for(const checks of [['bare-provider-official-names-v1','audio-mp3-source-sample
   if(check==='possessive-api-usage-read-v1')assert.equal(job.employee,'Gus');
   assert.deepEqual({...scoped},{path:finding.path,snippet:finding.before});
   jobs.push(result.body.job_id);
-  assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+i++,response(finding.before,finding.path)),null,'identical finding does not replay');
+  assert.equal(await verifiedStandingProduct(s,NOW+i++,response(finding.before,finding.path)),null,'identical finding does not replay');
  }
  assert.equal(new Set(jobs).size,2);assert.equal(db.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE state='queued' AND id IN (?,?)").get(...jobs).n,2);
  assert(!calls.some(x=>x.method==='POST'&&!x.url.endsWith('/access_tokens')));db.close();
@@ -4569,11 +4590,11 @@ test('exact restricted-dependency findings are recognized without spending an im
   db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
   db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
   const response=(f)=>{const u=upstream(s,calls,{source:f.before,sourcePath:f.path});return (url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):u(url,init);};
-  assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,response(finding)),null);
+  assert.equal(await verifiedStandingProduct(s,NOW,response(finding)),null);
   assert.equal(db.prepare("SELECT COUNT(*) n FROM hud_direct_source_requests").get().n,0,'known impossible dependency must not reserve a source request');
   assert.equal((await githubPatchStatus(s.env)).standing_product_discovery.state,'trusted_source_prerequisite_required');
   const next=VERIFIED_SOURCE_FINDINGS.find(r=>r.check==='voice-new-job-stale-playback-v1');
-  const admitted=await maintainRepositoryStandingProduct(s.env,NOW+1,response(next));
+  const admitted=await verifiedStandingProduct(s,NOW+1,response(next));
   assert.equal(admitted?.status,202,'unrelated supported role can still work');
   assert.equal(db.prepare('SELECT employee FROM hud_cloud_workforce_jobs WHERE id=?').get(admitted.body.job_id).employee,'Hank');
   assert(!calls.some(x=>x.method==='POST'&&!x.url.endsWith('/access_tokens')));
@@ -4600,7 +4621,7 @@ test('orphaned writer reconciles only exact reviewed branch known superseded on 
    if(lostBranch&&url.endsWith('/git/refs')&&init.method==='POST')throw Error('branch POST response lost after creation');
    return response;
   };
-  const q=await maintainRepositoryStandingProduct(s.env,NOW,send);assert.equal(q?.status,202,scenario);
+  const q=await verifiedStandingProduct(s,NOW,send);assert.equal(q?.status,202,scenario);
   const id=q.body.job_id,output=JSON.stringify({version:1,base_commit:base,title:'Improve stored audio search',summary:'Make saved audio available by its requested kind.',change:{path:srcPath,blob_sha:blob,before:finding.before,after:after.trimEnd()}}),hash=digest(output);
   db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,finished_at=?,actual_model='model' WHERE id=?").run(output,hash,NOW+2,id);
   db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'groq','groq/model','model',4,5,?,?,0)").run(id,hash,NOW+2,'repo-author');
@@ -4684,7 +4705,7 @@ test('standing product scan reads the exact registered public range even after a
  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
  const raw=upstream(s,calls,{source,sourcePath:path});
  const send=async(url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'}):raw(url,init);
- const result=await maintainRepositoryStandingProduct(s.env,NOW,send);
+ const result=await verifiedStandingProduct(s,NOW,send);
  assert.equal(result?.status,202);
  const job=db.prepare('SELECT prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(result.body.job_id);
  const packet=JSON.parse(job.prompt.slice(job.prompt.indexOf('\n')+1));
@@ -4705,7 +4726,7 @@ test('standing product scan reads the exact registered public range even after a
    if(url.endsWith('/git/blobs/'+blob)&&['wrong_blob','oversized_blob'].includes(kind)){const r=await raw(url,init),d=await r.json();return Response.json({...d,...(kind==='wrong_blob'?{sha:commit}:{size:500000})});}
    return raw(url,init);
   };
-  assert.equal(await maintainRepositoryStandingProduct(f.env,NOW,send),null,kind);
+  assert.equal(await verifiedStandingProduct(f,NOW,send),null,kind);
   assert.equal(db.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE id LIKE 'gc-patch-src-%'").get().n,0,kind);
   assert(!requests.some(x=>x.method==='POST'&&!x.url.endsWith('/access_tokens')));db.close();
  }
@@ -4737,12 +4758,12 @@ test('idle standing discovery reads each unchanged public file once per immutabl
   const value=Reflect.get(target,key);return typeof value==='function'?value.bind(target):value;
  }});
  const quiet=[];
- assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,scan('const unrelatedSource = true;',quiet)),null);
+ assert.equal(await verifiedStandingProduct(s,NOW,scan('const unrelatedSource = true;',quiet)),null);
  assert.equal(count(quiet),1,'repeated missing rules in the same current file do not download its full blob again');
  assert(sqlCounts.batches.length>0&&sqlCounts.batches.every(n=>n>0&&n<=48));
  assert.equal(sqlCounts.exact,0,'no per-rule exact DB queries for an unchanged scan');
  sqlCounts.batches=[];const next=[];
- const q=await maintainRepositoryStandingProduct(s.env,NOW+1,scan(rule.before,next));
+ const q=await verifiedStandingProduct(s,NOW+1,scan(rule.before,next));
  assert.equal(q?.status,202,'a new scan must freshly read the file and admit the actual finding');
  assert(count(next)>=2,'intake independently verifies the scoped source after the scan');
  assert.equal(sqlCounts.exact,1,'only the live matching evidence rechecks exact session before intake');
@@ -4759,7 +4780,7 @@ test('idle standing discovery reads each unchanged public file once per immutabl
   if(url.endsWith('/git/blobs/'+blob)&&++reads===1){const r=await raw(url,init),d=await r.json();return Response.json({...d,sha:commit});}
   return raw(url,init);
  };
- assert.equal((await maintainRepositoryStandingProduct(f.env,NOW,retry))?.status,202,'a failed read cannot poison follow-on rules for the same file');
+ assert.equal((await verifiedStandingProduct(f,NOW,retry))?.status,202,'a failed read cannot poison follow-on rules for the same file');
  assert(reads>=3,'failed read, successful scan, independent intake');
  fr.close();
 });
@@ -4794,7 +4815,7 @@ test('prebranch writer reconciles only superseded protected source with exact ze
    if(init.method==='POST'&&url.endsWith(lostTree?'/git/trees':'/git/commits'))throw Error('immutable Git object response lost');
    return response;
   };
-  const q=await maintainRepositoryStandingProduct(s.env,NOW,send);assert.equal(q?.status,202,scenario);
+  const q=await verifiedStandingProduct(s,NOW,send);assert.equal(q?.status,202,scenario);
   const id=q.body.job_id,output=JSON.stringify({version:1,base_commit:base,title:'Retrieve saved commercial',summary:'Use the existing commercial video read.',change:{path,blob_sha:blob,before:finding.before,after:after.trimEnd()}}),hash=digest(output);
   db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,finished_at=?,actual_model='model' WHERE id=?").run(output,hash,NOW+2,id);
   db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'groq','groq/model','model',4,5,?,?,0)").run(id,hash,NOW+2,'repo-author');
@@ -4861,7 +4882,7 @@ test('a verified lost branch acknowledgment permits only the first unattempted P
    if(url.endsWith('/git/refs')&&init.method==='POST')throw Error('branch POST acknowledgement lost');
    return response;
   };
-  const q=await maintainRepositoryStandingProduct(s.env,NOW,send);assert.equal(q?.status,202,scenario);
+  const q=await verifiedStandingProduct(s,NOW,send);assert.equal(q?.status,202,scenario);
   const id=q.body.job_id,output=JSON.stringify({version:1,base_commit:base,title:'Retrieve saved artwork',summary:'Use the exact saved-artwork read.',change:{path,blob_sha:blob,before:f.before,after:after.trimEnd()}}),hash=digest(output);
   db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,finished_at=?,actual_model='model' WHERE id=?").run(output,hash,NOW+2,id);
   db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'groq','groq/model','model',4,5,?,?,0)").run(id,hash,NOW+2,'repo-author');
@@ -4994,7 +5015,7 @@ test('registered source diagnosis retains the last exact failed attempt after a 
  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
  const up=upstream(s,[],{source:finding.before+'\n',sourcePath:finding.path});
  const send=(url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):up(url,init);
- const q=await maintainRepositoryStandingProduct(s.env,NOW,send);assert.equal(q?.status,202);const id=q.body.job_id;
+ const q=await verifiedStandingProduct(s,NOW,send);assert.equal(q?.status,202);const id=q.body.job_id;
  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed',finished_at=?,error_code='invalid_receipt' WHERE id=?").run(NOW+2,id);
  db.prepare("INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)").run(id,'a'.repeat(64),NOW+5000,'groq/model','groq','model','fixture private connection',NOW+1);
  await reconcileDirectSourceAttempts(s.env,NOW+3,send);
@@ -5172,7 +5193,7 @@ test('registered standing admission atomically caps two unresolved requests unti
  const {VERIFIED_SOURCE_FINDINGS}=await import('../integrations/hud-cloud/verified-source-findings.mjs');
  const unique=new Map();for(const r of reviewedProductRules(VERIFIED_SOURCE_FINDINGS))if(!unique.has(r.path))unique.set(r.path,r);
  const rules=[...unique.values()].slice(0,5);assert.equal(rules.length,5);
- const enqueue=(r,at=NOW,snapshot={},session=digest(r.id))=>queueDirectHudRepair(s.env,{confirm:'assign_public_hud_source_v1',text:'Fix repository file '+r.path+':1: '+r.objective},session,at,()=>{throw Error('unexpected network');},snapshot,true);
+ const enqueue=(r,at=NOW,snapshot={},session=digest(r.id))=>verifiedStandingIntake(s,{confirm:'assign_public_hud_source_v1',text:'Fix repository file '+r.path+':1: '+r.objective},session,at,()=>{throw Error('unexpected network');},snapshot,true);
  assert.equal((await enqueue(rules[0],NOW,{},digest('unregistered snapshot'))).status,409,'internal snapshot fails closed');
  assert.equal((await enqueue(rules[0])).status,202);
  assert.equal((await enqueue(rules[1],NOW+1)).status,202);
@@ -5203,7 +5224,7 @@ test('standing source terminal implementation cooldown persists at 15 30 and 60 
  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
  const unique=new Map();for(const r of reviewedProductRules(VERIFIED_SOURCE_FINDINGS))if(!unique.has(r.path))unique.set(r.path,r);
  const rules=[...unique.values()].slice(0,5);
- const enqueue=(r,at)=>queueDirectHudRepair(s.env,{confirm:'assign_public_hud_source_v1',text:'Fix repository file '+r.path+':1: '+r.objective},digest(r.id),at,()=>{throw Error('unexpected network');},{},true);
+ const enqueue=(r,at)=>verifiedStandingIntake(s,{confirm:'assign_public_hud_source_v1',text:'Fix repository file '+r.path+':1: '+r.objective},digest(r.id),at,()=>{throw Error('unexpected network');},{},true);
  const terminal=(r,at,reason,index)=>{
   const id='fixture-attempt-'+index,request=db.prepare('SELECT id FROM hud_direct_source_requests WHERE session_sha256=?').get(digest(r.id)).id;
   db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,finished_at) VALUES(?,?,'Mike','code_review','Fixture','Fixture',?,? ,?,'failed',?)").run(id,id,base,'fixture',at,at);
@@ -5275,7 +5296,7 @@ async function standingUnpublishedScenarios(scenarios){
    }
    return remote(url,init);
   };
-  const initial=await maintainRepositoryStandingProduct(s.env,NOW,send);assert.equal(initial?.status,202,scenario);const job=initial.body.job_id,review='wr-'+job;observedJob=job;
+  const initial=await verifiedStandingProduct(s,NOW,send);assert.equal(initial?.status,202,scenario);const job=initial.body.job_id,review='wr-'+job;observedJob=job;
   db.prepare('UPDATE hud_direct_source_requests SET created_at=? WHERE job_id=?').run(old,job);
   db.prepare('UPDATE hud_cloud_workforce_jobs SET created_at=? WHERE id=?').run(old,job);
   const output='exact accepted saved fixture',hash=digest(output),verdict='ACCEPT\nExact fixture acceptance.',whash=digest(verdict);
@@ -5321,7 +5342,7 @@ async function standingUnpublishedScenarios(scenarios){
   if(scenario==='owner_starvation')assert.equal(db.prepare("SELECT COUNT(*) n FROM hud_direct_source_requests WHERE job_id LIKE 'gc-patch-src-owner-%' AND state='queued'").get().n,9,'older owner requests remain untouched and cannot starve exact standing TTL');
   if(shouldRetire){
    assert.equal(db.prepare('SELECT error_code FROM hud_direct_source_requests WHERE job_id=?').get(job).error_code,scenario.startsWith('failed_prewrite_')?'patch_duplicate_or_superseded':'standing_unpublished_timeout');
-   assert.equal(await maintainRepositoryStandingProduct(s.env,NOW+1,send),null,'retired exact session is never replayed');
+   assert.equal(await verifiedStandingProduct(s,NOW+1,send),null,'retired exact session is never replayed');
    if(scenario==='queued_writer')assert.equal(db.prepare('SELECT state FROM hud_github_patch_jobs WHERE job_id=?').get(job).state,'failed');
    if(scenario.startsWith('failed_prewrite_')){
     const writer=db.prepare('SELECT state,error_code,started_at,finished_at,commit_sha,pr_number FROM hud_github_patch_jobs WHERE job_id=?').get(job);
@@ -5329,7 +5350,7 @@ async function standingUnpublishedScenarios(scenarios){
     assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_github_native_releases WHERE job_id=?').get(job).n,0);
     const distinct=new Map();for(const r of reviewedProductRules(VERIFIED_SOURCE_FINDINGS))if(r.path!==f.path&&!distinct.has(r.path))distinct.set(r.path,r);
     const next=[...distinct.values()].slice(0,3);
-    const enqueue=r=>queueDirectHudRepair(s.env,{confirm:'assign_public_hud_source_v1',text:'Fix repository file '+r.path+':1: '+r.objective},digest(r.id),NOW+2,()=>{throw Error('unexpected network');},{},true);
+    const enqueue=r=>verifiedStandingIntake(s,{confirm:'assign_public_hud_source_v1',text:'Fix repository file '+r.path+':1: '+r.objective},digest(r.id),NOW+2,()=>{throw Error('unexpected network');},{},true);
     assert.equal((await enqueue(next[0])).status,202,'old terminal fingerprint does not occupy first slot');
     assert.equal((await enqueue(next[1])).status,202,'second independent slot remains available');
     assert.equal((await enqueue(next[2])).status,409,'two-slot cap is still enforced');
@@ -5358,7 +5379,7 @@ test('standing intake atomically deduplicates a finding across changed source ra
   const s=setup(),db=s.sqlite;enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
   db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
   db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
-  const enqueue=(rule,line,at)=>queueDirectHudRepair(s.env,{confirm:'assign_public_hud_source_v1',text:'Fix repository file '+rule.path+':'+line+': '+rule.objective},digest(rule.id),at,()=>{throw Error('unexpected network');},{},true);
+  const enqueue=(rule,line,at)=>verifiedStandingIntake(s,{confirm:'assign_public_hud_source_v1',text:'Fix repository file '+rule.path+':'+line+': '+rule.objective},digest(rule.id),at,()=>{throw Error('unexpected network');},{},true);
   assert.equal((await enqueue(r,1,NOW)).status,202);
   db.prepare('UPDATE hud_direct_source_requests SET state=? WHERE session_sha256=?').run(state,digest(r.id));
   // Same rule in two independently pinned ranges: IDs differ, fingerprint does not.
@@ -5382,7 +5403,7 @@ test('recoverable or inconsistent failed publication cannot free a registered st
   db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,approval,253402214399999);
   const distinct=new Map();for(const r of reviewedProductRules(VERIFIED_SOURCE_FINDINGS))if(!distinct.has(r.path))distinct.set(r.path,r);
   const rules=[...distinct.values()].slice(0,3);
-  const enqueue=(r,at)=>queueDirectHudRepair(s.env,{confirm:'assign_public_hud_source_v1',text:'Fix repository file '+r.path+':1: '+r.objective},digest(r.id),at,()=>{throw Error('unexpected network');},{},true);
+  const enqueue=(r,at)=>verifiedStandingIntake(s,{confirm:'assign_public_hud_source_v1',text:'Fix repository file '+r.path+':1: '+r.objective},digest(r.id),at,()=>{throw Error('unexpected network');},{},true);
   assert.equal((await enqueue(rules[0],NOW)).status,202);
   assert.equal((await enqueue(rules[1],NOW+1)).status,202);
   const id=s.body.job_id,hash=s.body.output_sha256;
@@ -5398,4 +5419,43 @@ test('recoverable or inconsistent failed publication cannot free a registered st
   assert.equal((await enqueue(rules[2],recoveryAt+1)).status,202,'definitive blocked request releases exactly one slot');
   db.close();
  }
+});
+
+
+test('standing replenishment defers only matching code route cooldown without spending a slot or implementation attempt',async()=>{
+ const {queueDirectHudRepair,maintainRepositoryStandingProduct,maintainDirectHudRequests,reviewedProductRules,githubPatchStatus}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const {VERIFIED_SOURCE_FINDINGS}=await import('../integrations/hud-cloud/verified-source-findings.mjs');
+ const s=setup(),db=s.sqlite;enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
+ const rule=reviewedProductRules(VERIFIED_SOURCE_FINDINGS)[0];
+ const fixturePolicy=(route,connection_id)=>({route,provider:route.split('/')[0],actual_model:route.slice(route.indexOf('/')+1),connection_id,connection_key_marker_sha256:digest(connection_id),hard_zero_cost:true,production_terms_verified:true,restricted_connection:true,no_fallback:true});
+ const code=fixturePolicy('groq/openai/gpt-oss-20b','code-fixture'),routine=fixturePolicy('mistral/routine-fixture','routine-fixture');
+ s.env.ROVOR_HOSTED_WORKFORCE='1';s.env.ROVOR_HOSTED_ROUTE_POLICY=JSON.stringify([code,routine]);
+ db.prepare('INSERT INTO hud_hosted_chat_presence VALUES(1,?,?,?)').run(NOW+60000,NOW,JSON.stringify([code.route,routine.route]));
+ const cooled=NOW+120000;db.prepare('INSERT INTO hud_hosted_chat_holds VALUES(?,?,?,?)').run(code.connection_id,code.route,code.provider,cooled);
+ const request={confirm:'assign_public_hud_source_v1',text:'Fix repository file '+rule.path+':1: '+rule.objective};
+ const noNetwork=()=>{throw Error('cooldown must not read GitHub or send inference');};
+ const auto=at=>queueDirectHudRepair(s.env,request,digest(rule.id),at,noNetwork,{},true);
+ const attemptCount=()=>db.prepare('SELECT COUNT(*) n FROM hud_direct_source_attempt_outcomes').get().n;
+ assert.deepEqual((await auto(NOW)).body,{error:'standing_code_route_cooldown',next_eligible_at:cooled});
+ assert.equal(await maintainRepositoryStandingProduct(s.env,NOW,noNetwork),null);
+ assert.equal((await githubPatchStatus(s.env)).standing_product_discovery.state,'standing_code_route_cooldown');
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_direct_source_requests').get().n,0);
+ assert.equal(attemptCount(),0);
+ db.prepare('UPDATE hud_hosted_chat_presence SET updated_at=?,demand_until=?').run(cooled,cooled+60000);
+ assert.equal((await auto(cooled)).status,202,'same exact free route becomes eligible automatically when hold expires');
+ db.prepare('UPDATE hud_hosted_chat_holds SET cooldown_until=?').run(cooled+120000);
+ const deferred=await maintainDirectHudRequests(s.env,cooled+1,noNetwork);
+ assert.equal(deferred.body.error,'standing_code_route_cooldown');
+ assert.equal(db.prepare('SELECT state FROM hud_direct_source_requests WHERE session_sha256=?').get(digest(rule.id)).state,'waiting');
+ assert.equal(attemptCount(),0);
+ // Identical owner request coalesces with the existing exact standing
+ // request; a truly distinct owner request still enters despite the hold.
+ assert.equal((await queueDirectHudRepair(s.env,request,digest('explicit owner same'),cooled+2,noNetwork,null,true)).status,200);
+ const ownerRequest={confirm:'assign_public_hud_source_v1',text:'Fix repository file tools/video_version_delta_qa.py:1: Improve exact video metadata handling.'};
+ assert.equal((await queueDirectHudRepair(s.env,ownerRequest,digest('explicit owner'),cooled+2,noNetwork,null,true)).status,202,'distinct ordinary owner intake is not rejected by automatic gate');
+ db.exec('UPDATE hud_cloud_workforce_control SET enabled=0');
+ assert.equal((await auto(cooled+3)).body.error,'workforce_stopped');
+ assert.equal(attemptCount(),0);db.close();
 });

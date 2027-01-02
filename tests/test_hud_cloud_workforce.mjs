@@ -304,7 +304,7 @@ test('GitHub owner pilot form pre-fills only a new unapproved candidate and neve
 });
 
 
-test('standing plan requires separate owner PASS, then native ticks refill fresh GitHub work without manual launches',async()=>{
+test('standing plan requires separate owner PASS but fresh numeric metadata never spends inference',async()=>{
  const s=setup(),commit='b'.repeat(40);
  approved(s);
  // A writer cannot arm a recurring plan using a one-shot permit alone.
@@ -335,65 +335,22 @@ test('standing plan requires separate owner PASS, then native ticks refill fresh
   'private data must never be copied',75);
  insert.run('disc-stale','run-9999',Math.floor(now/86400000)-3,now-3*86400000,
   'stale evidence',100);
- const calls=[],githubCalls=[];
- const pem=generateKeyPairSync('rsa',{modulusLength:2048}).privateKey.export({type:'pkcs1',format:'pem'});
- Object.assign(s.env,{ROVOR_GITHUB_APP_ID:'123',ROVOR_GITHUB_INSTALLATION_ID:'456',
-  ROVOR_GITHUB_APP_PRIVATE_KEY:pem});
- const send=async(url,options)=>{
-   if(url.startsWith('https://api.github.com/')){
-    githubCalls.push(url);assert.equal(options.redirect,'manual');
-    if(url.endsWith('/access_tokens'))return Response.json({
-     token:'test-scoped-installation-token-123456789',
-     permissions:{contents:'read',issues:'read',pull_requests:'read',actions:'read',metadata:'read'},
-     expires_at:new Date(now+1800000).toISOString()
-    },{status:201});
-    assert.equal(options.method,'GET');
-    if(url.endsWith('/actions/runs/1234'))return Response.json({
-     id:1234,name:'Expected CI',head_branch:'main',event:'workflow_dispatch',
-     conclusion:'failure',status:'completed',created_at:new Date(now-1000).toISOString()
-    });
-    if(url.endsWith('/issues/1235'))return Response.json({
-     number:1235,state:'open',labels:[{name:'bug'}],assignees:[],title:'Bounded issue'
-    });
-    throw Error('unexpected GitHub fetch');
-   }
-   if(options.method==='POST'){
-    assert(!options.body.includes('NEVER SEND TO MODEL'));
-    assert(!options.body.includes('private data must never be copied'));
-    assert.match(options.body,/ROVOR verified GitHub discovery/);
-    assert.match(options.body,/You cannot browse this URL/);
-   }
-   return google(calls)(url,options);
- };
+ const send=async()=>{throw Error('no network for plan-only discovery');};
  const first=await tick(s.env,now+61000,send);
- assert.equal(first.body.state,'needs_review');
- assert.match(first.body.id,/^gc-rec-[a-f0-9]{48}$/);
- const saved=s.db.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE id=?').get(first.body.id);
- assert.equal(saved.task_id,'cloud-discovery-run-1234');
- assert.equal(saved.employee,'Mike');
- assert.equal(saved.source_commit,commit);
- assert.equal(saved.human_review,'not_recorded');
- assert.match(saved.prompt,/actions\/runs\/1234/);
- assert(!saved.prompt.includes('NEVER SEND TO MODEL'));
+ assert.equal(first.body.dispatched,0);
  const next=await tick(s.env,now+121000,send);
- assert.equal(next.body.state,'needs_review');
- assert.notEqual(next.body.id,first.body.id);
- assert.equal(s.db.prepare('SELECT task_id FROM hud_cloud_workforce_jobs WHERE id=?').get(next.body.id).task_id,
-  'cloud-discovery-issue-1235');
- const noMore=await tick(s.env,now+181000,send);
- assert.equal(noMore.body.dispatched,0);
- assert.equal(calls.filter(c=>c.method==='POST').length,2);
- assert.equal(githubCalls.length,4,'each discovery uses one scoped token and one fixed metadata read');
- assert.equal(s.db.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE id LIKE 'gc-rec-%'").get().n,2);
- // STOP disarms standing approval; new discoveries cannot run on a transient
- // one-shot permit. The consumed discovery keys remain immutable.
+ assert.equal(next.body.dispatched,0);
+ assert.equal(s.db.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE id LIKE 'gc-rec-%'").get().n,0);
+ assert.equal((await status(s.DB,now+121000)).body.admission.fresh_unattempted_discoveries,2);
+ // STOP disarms standing approval; metadata is preserved, not converted to jobs.
  await control(s.DB,false);
  assert.equal(s.db.prepare('SELECT active FROM hud_cloud_workforce_series WHERE id=1').get().active,0);
  insert.run('disc-3','pr-2345',Math.floor(now/86400000),now+180000,'new evidence',55);
  await control(s.DB,true);
  const stoppedSeries=await tick(s.env,now+241000,send);
  assert.equal(stoppedSeries.body.dispatched,0);
- assert.equal(s.db.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE id LIKE 'gc-rec-%'").get().n,2);
+ assert.equal(s.db.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE id LIKE 'gc-rec-%'").get().n,0);
+ assert.equal(s.db.prepare("SELECT COUNT(*) n FROM hud_auto_discovery_inbox").get().n,4);
 });
 
 test('expired standing plan automatically closes STOP gate before dispatch',async()=>{
@@ -566,37 +523,26 @@ test('hosted status records actual attempts without an artificial daily ceiling'
  assert.equal(a.earliest_rolling_slot_at,null);assert.equal(a.earliest_background_slot_at,null);
 });
 
-test('stale GitHub issue is discarded before any Gemini tokens, remains consumed after START',async()=>{
+test('exact queued numeric plan retires before any inference or metadata call; immutable evidence remains',async()=>{
  const s=setup();approved(s);await control(s.DB,true);
- s.db.prepare(`INSERT INTO hud_cloud_workforce_jobs
-  (id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review)
-  VALUES(?,?,?,?,?,?,?,?,?,'queued','not_recorded')`)
-  .run('gc-rec-stale-issue','cloud-discovery-issue-2345','Mike','code_review',
-  'Old issue investigation','Only numeric issue context','a'.repeat(40),'v2',now);
- const pem=generateKeyPairSync('rsa',{modulusLength:2048}).privateKey.export({type:'pkcs1',format:'pem'});
- Object.assign(s.env,{ROVOR_GITHUB_APP_ID:'123',ROVOR_GITHUB_INSTALLATION_ID:'456',ROVOR_GITHUB_APP_PRIVATE_KEY:pem});
- let github=0,provider=0;
- const send=async(url,options)=>{
-  if(url.startsWith('https://generativelanguage.googleapis.com')){provider++;throw Error('stale work must not infer');}
-  github++;
-  if(url.endsWith('/access_tokens'))return Response.json({
-   token:'mock-installation-token-safely-scoped',expires_at:new Date(now+3600000).toISOString(),
-   permissions:{contents:'read',issues:'read',pull_requests:'read',actions:'read',metadata:'read'}
-  },{status:201});
-  assert(url.endsWith('/issues/2345'));
-  assert.equal(options.method,'GET');
-  return Response.json({number:2345,title:'Closed issue',state:'closed'});
- };
- const checked=await tick(s.env,now+1000,send);
- assert.equal(checked.body.state,'discovery_no_longer_actionable');assert.equal(checked.body.dispatched,0);
- assert.equal(checked.body.inference_completed,false);
- assert.equal(provider,0);assert.equal(github,2);
- const receipt=s.db.prepare("SELECT state,started_at,error_code FROM hud_cloud_workforce_jobs WHERE id='gc-rec-stale-issue'").get();
- assert.equal(receipt.state,'failed');assert.equal(receipt.started_at,null);
- assert.equal(receipt.error_code,'discovery_no_longer_actionable');
- assert.equal((await tick(s.env,now+2000,async()=>{throw Error('never replay');})).body.state,'idle_or_safety_limited');
+ const {discoveryPrompt,hasQueuedDiscoveryPlan,retireQueuedDiscoveryPlans}=await import('../integrations/hud-cloud/approved-workforce.mjs');
+ const key='issue-2345',id='gc-rec-'+createHash('sha256').update('rovor-discovery-v2:'+key).digest('hex').slice(0,48);
+ s.db.prepare("INSERT INTO hud_auto_discovery_inbox(id,discovery_key,day_id,created_at,content,priority,state) VALUES(?,?,?,?,?,90,'pending_review')")
+  .run('disc-legacy',key,Math.floor(now/86400000),now,'Verified issue');
+ s.db.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review)
+  VALUES(?,?,'Mike','code_review',?,?,'a','v2',?,'queued','not_recorded')`)
+  .run(id,'cloud-discovery-'+key,'Investigate verified GitHub discovery '+key,discoveryPrompt(key,90),now);
+ assert.equal(await hasQueuedDiscoveryPlan(s.DB,now),true);
+ assert.equal(s.db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(id).state,'queued','hint is read-only');
+ const checked=await tick(s.env,now+1000,async()=>{throw Error('plan-only work must not infer or preflight');});
+ assert.equal(checked.body.dispatched,0);
+ const receipt=s.db.prepare('SELECT state,started_at,error_code FROM hud_cloud_workforce_jobs WHERE id=?').get(id);
+ assert.deepEqual({...receipt},{state:'failed',started_at:null,error_code:'owner_focus_plan_only'});
+ assert.equal(await retireQueuedDiscoveryPlans(s.DB,now+2000),0);
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_auto_discovery_inbox WHERE discovery_key=?').get(key).n,1);
 });
-test('GitHub timeout or missing App leaves the queued job and daily inference budget intact',async()=>{
+
+test('unconfirmed legacy numeric row is never dispatched or arbitrarily retired',async()=>{
  const s=setup();approved(s);await control(s.DB,true);
  s.db.prepare(`INSERT INTO hud_cloud_workforce_jobs
   (id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review)
@@ -604,18 +550,16 @@ test('GitHub timeout or missing App leaves the queued job and daily inference bu
   .run('gc-rec-unverified-issue','cloud-discovery-issue-2346','Mike','code_review',
   'Issue review','Only numeric issue context','a'.repeat(40),'v2',now);
  let network=0;
- const missing=await tick(s.env,now+1000,async()=>{network++;throw Error('never call without app');});
- assert.equal(missing.body.state,'discovery_source_unverified');
+ const checked=await tick(s.env,now+1000,async()=>{network++;throw Error('unconfirmed record must not infer');});
+ assert.equal(checked.body.dispatched,0);
  assert.equal(network,0);
- const pem=generateKeyPairSync('rsa',{modulusLength:2048}).privateKey.export({type:'pkcs1',format:'pem'});
- Object.assign(s.env,{ROVOR_GITHUB_APP_ID:'123',ROVOR_GITHUB_INSTALLATION_ID:'456',ROVOR_GITHUB_APP_PRIVATE_KEY:pem});
- const outage=await tick(s.env,now+2000,async(url)=>{network++;throw Error('simulated GitHub network outage');});
- assert.equal(outage.body.state,'discovery_source_unverified');
- assert.equal(outage.body.dispatched,0);assert.equal(outage.body.inference_completed,false);
- assert.equal(network,1);
  const row=s.db.prepare("SELECT state,started_at,finished_at FROM hud_cloud_workforce_jobs WHERE id='gc-rec-unverified-issue'").get();
  assert.equal(row.state,'queued');assert.equal(row.started_at,null);assert.equal(row.finished_at,null);
  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE started_at IS NOT NULL').get().n,0);
+ // An unrelated explicit assignment remains eligible despite the malformed numeric row.
+ await intake(s.DB,packet,now+2000);
+ assert.equal((await tick(s.env,now+3000,google([]))).body.state,'needs_review');
+ assert.equal(s.db.prepare("SELECT state FROM hud_cloud_workforce_jobs WHERE id='gc-rec-unverified-issue'").get().state,'queued');
 });
 
 test('approved documentation receives one bounded Walter review and keeps human verdict separate',async()=>{

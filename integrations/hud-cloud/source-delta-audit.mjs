@@ -1,0 +1,145 @@
+// Deterministic recognition only. The caller must first verify the private
+// GitHub repository's immutable commit/tree, recent changed path membership,
+// public-safe path authority and ordinary blob mode. This module does not fetch,
+// execute source, admit assignments, or read/write persistent state.
+const SHA=/^[a-f0-9]{40}$/;
+const SOURCE_TYPE='deterministic_source_delta_v1';
+const MAX_FILES=12, MAX_FILE_BYTES=65536, MAX_BATCH_BYTES=196608;
+const encoder=new TextEncoder();
+const count=(text,needle)=>text.split(needle).length-1;
+const hash=async(algorithm,bytes)=>Array.from(new Uint8Array(await crypto.subtle.digest(algorithm,bytes)),v=>v.toString(16).padStart(2,'0')).join('');
+const sha256=async(text)=>hash('SHA-256',encoder.encode(text));
+async function gitBlobSha(bytes){
+ const header=encoder.encode(`blob ${bytes.length}\0`),input=new Uint8Array(header.length+bytes.length);
+ input.set(header);input.set(bytes,header.length);
+ return hash('SHA-1',input);
+}
+
+// Three explicitly reviewed creative adapters. Matching the entire known
+// preflight-to-first-write contract prevents an isolated exists() expression
+// in unrelated code from becoming a task. Unknown or newly guarded forms are
+// intentionally not findings; a new shape requires another reviewed rule.
+const audioBefore=' if any((out/n).exists() for n in names):raise SystemExit("Refusing to overwrite existing audio output")';
+const studioBefore=' if out.exists() and any(out.iterdir()):raise SystemExit("Refusing to overwrite a nonempty campaign directory")';
+const scoutBefore="if (out/'ROVOR-Studio-Scout-2D.blend').exists() or (out/'scout-poster.png').exists():raise SystemExit('Use a fresh output directory')";
+const RULES=Object.freeze([
+ Object.freeze({
+  id:'marketing-audio-dangling-output-link-v1',path:'tools/rovor_marketing_audio.py',before:audioBefore,
+  legacy_rule_id:'standing-product-marketing-audio-output-link-v1',tripleQuotes:2,
+  entry:'from pathlib import Path',terminal:'if __name__=="__main__":main()',
+  context:`def main():
+ p=argparse.ArgumentParser(description="ROVOR original sample-free music and effects")
+ p.add_argument("--output",type=Path,required=True);p.add_argument("--seed",type=int,default=42)
+ p.add_argument("--style",choices=STYLES,default="studio");p.add_argument("--seconds",type=float,default=10)
+ p.add_argument("--mp3",action="store_true")
+ a=p.parse_args()
+ if not 0<=a.seed<2**32 or not math.isfinite(a.seconds) or not 3<=a.seconds<=60:raise SystemExit("Use a 32-bit unsigned seed and 3–60-second clip")
+ out=a.output;out.mkdir(parents=True,exist_ok=True)
+ names=["ROVOR-Original-Backdrop.wav","ROVOR-Scout-SFX.wav","ROVOR-Scout-Original-Mix.wav","audio-manifest.json"]+["ROVOR-SFX-"+k+".wav" for k in ("whoosh","sparkle","impact","click","rise")]
+ if a.mp3:names.append("ROVOR-Original-Backdrop.mp3")
+${audioBefore}
+ if a.mp3 and not shutil.which("ffmpeg"):raise SystemExit("MP3 export requires FFmpeg")
+ rng=np.random.default_rng(a.seed)
+ music=wave_write(out/names[0],build_bed(a.style,a.seconds,rng),.70)`,
+  objective:'Reject every preexisting or dangling-symlink audio output before generation. Add (out/n).is_symlink() to the existing any(...) guard for all names. Preserve the refusal message and all ordinary empty-directory behavior; no new imports.',
+  acceptance:'For each preexisting file or dangling symlink among named outputs (including optional MP3), abort before writing, leave target absent and link unchanged; a fresh ordinary directory still passes preflight.'
+ }),
+ Object.freeze({
+  id:'marketing-studio-output-directory-link-v1',path:'tools/rovor_marketing_studio.py',before:studioBefore,tripleQuotes:4,
+  entry:'from pathlib import Path',terminal:'if __name__=="__main__":main()',
+  context:`def main():
+ p=argparse.ArgumentParser(description="ROVOR offline marketing studio")
+ p.add_argument("--brief",type=Path,default=ROOT/"rovor-marketing-brief.json")
+ p.add_argument("--output",type=Path)
+ p.add_argument("--motion",action="store_true")
+ p.add_argument("--editable-only",action="store_true")
+ p.add_argument("--audio-seed",type=int,default=42)
+ p.add_argument("--audio-style",choices=["studio","ambient","cinematic","upbeat"],default="studio")
+ p.add_argument("--doctor",action="store_true")
+ args=p.parse_args()
+ if args.doctor:
+  print(json.dumps(doctor(),indent=2));return
+ if args.output is None:raise SystemExit("Provide a fresh --output directory")
+ if args.editable_only and args.motion:raise SystemExit("Motion requires the full renderer")
+ required=([] if args.editable_only else ["inkscape"])+(["ffmpeg","ffprobe"] if args.motion else [])
+ if any(not shutil.which(c) for c in required):raise SystemExit("Required creative tool missing: "+", ".join(c for c in required if not shutil.which(c)))
+ b=load_brief(args.brief);out=args.output.resolve()
+${studioBefore}
+ out.mkdir(parents=True,exist_ok=True)
+ for fmt,size in FORMATS.items():
+  if args.editable_only:
+   (out/f"ROVOR-{fmt}.svg").write_text(svg_for(b,fmt));continue`,
+  objective:'Reject a symlink supplied as the marketing-studio output directory before creating or writing files. Extend the exact existing guard to args.output.is_symlink() or (out.exists() and any(out.iterdir())). Preserve the refusal message, brief validation and ordinary output behavior. No new imports.',
+  acceptance:'An output symlink to an empty or missing directory is refused before mkdir or writes; the target stays unchanged or absent. Existing nonempty-folder refusal, --doctor and ordinary empty-directory export remain valid.'
+ }),
+ Object.freeze({
+  id:'scout-2d-dangling-output-link-v1',path:'tools/build_rovor_2d_scout.py',before:scoutBefore,tripleQuotes:2,
+  entry:'out=Path(sys.argv[sys.argv.index("--")+1])',
+  context:`scene['ROVOR proof']='Original hand-drawn vector character; 11 editable Grease Pencil parts, independent motion controls; no external assets or audio.'
+out.mkdir(parents=True,exist_ok=True)
+${scoutBefore}
+scene.frame_set(1);scene.render.filepath='//frames/scout_'
+bpy.ops.wm.save_as_mainfile(filepath=str(out/'ROVOR-Studio-Scout-2D.blend'))
+scene.frame_set(32);scene.render.filepath=str(out/'scout-poster.png');bpy.ops.render.render(write_still=True)`,
+  objective:'Reject both existing and dangling-symlink Scout outputs before saving or rendering. Extend the exact two-path guard with is_symlink() checks for both the .blend and poster .png. Keep the refusal message, relative frame path, native editable scene and render settings unchanged; no new imports.',
+  acceptance:'Either preexisting output or dangling symlink aborts before save/render, leaves link and target unchanged; ordinary fresh output still preserves editable .blend and poster render paths.'
+ })
+]);
+const byPath=new Map(RULES.map(rule=>[rule.path,rule]));
+const standingId=rule=>rule.legacy_rule_id||'reviewed-product-finding-v1:'+JSON.stringify([rule.path,rule.before]);
+// Fixed descriptors support existing durable session membership/history only.
+// They are not new-intake evidence; new candidates must come from the exact
+// verified delta audit below (and the existing source admission gate).
+const standingRules=Object.freeze(RULES.map(rule=>Object.freeze({
+ id:standingId(rule),check:rule.id,path:rule.path,find:rule.before,expectedBefore:rule.before,
+ objective:rule.objective,acceptance_check:rule.acceptance
+})));
+export function sourceDeltaStandingRules(){return standingRules;}
+export const SOURCE_DELTA_AUDIT_PATHS=Object.freeze(RULES.map(r=>r.path));
+
+function matches(rule,text){
+ // Do not recognize a dormant or duplicated snippet, multiline-string
+ // insertion, ambiguous alternate guard, or unfamiliar entry control flow.
+ if(text.includes('\r')||text.includes('\0')||count(text,'"""')!==rule.tripleQuotes||text.includes("'''"))return false;
+ if(/\b(?:is_symlink|lexists|lstat|readlink)\b|\bO_NOFOLLOW\b/.test(text))return false;
+ if(count(text,rule.entry)!==1||count(text,rule.context)!==1||count(text,rule.before)!==1||
+    (rule.terminal&&(count(text,rule.terminal)!==1||text.indexOf(rule.terminal)<text.indexOf(rule.context))))return false;
+ const lines=text.split('\n');
+ if(lines.filter(line=>line===rule.before).length!==1)return false;
+ const start=text.indexOf(rule.context);
+ if(start!==0&&text[start-1]!=='\n')return false;
+ const end=start+rule.context.length;
+ return end===text.length||text[end]==='\n';
+}
+
+// files are already authorized changed-path records, not caller-provided
+// HUD parameters or GitHub issue contents. Optional tree/compare metadata is
+// checked when supplied as an additional defense. A candidate is evidence,
+// not admission authority: existing protected range/pin/STOP gates re-read it.
+export async function auditChangedCreativeSources(input){
+ if(!input||typeof input!=='object'||Array.isArray(input))return [];
+ const {commit,files}=input;
+ if(typeof commit!=='string'||!SHA.test(commit)||!Array.isArray(files)||files.length>MAX_FILES)return [];
+ const seen=new Set(),duplicates=new Set();let bytesTotal=0;const candidates=[];
+ for(const file of files){
+  const path=file?.path,rule=byPath.get(path);
+  if(!rule)continue;
+  if(seen.has(path))duplicates.add(path);
+  seen.add(path);
+  if(typeof file.content!=='string'||!file.content.length||file.content.length>MAX_FILE_BYTES||
+    typeof file.blob_sha!=='string'||!SHA.test(file.blob_sha)||
+    (Object.hasOwn(file,'mode')&&file.mode!=='100644')||
+    (Object.hasOwn(file,'previous_blob_sha')&&(typeof file.previous_blob_sha!=='string'||!SHA.test(file.previous_blob_sha)||file.previous_blob_sha===file.blob_sha)))continue;
+  const bytes=encoder.encode(file.content);bytesTotal+=bytes.length;
+  if(bytesTotal>MAX_BATCH_BYTES)return [];
+  if(bytes.length>MAX_FILE_BYTES||new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes)!==file.content||await gitBlobSha(bytes)!==file.blob_sha||!matches(rule,file.content))continue;
+  const start_line=file.content.slice(0,file.content.indexOf(rule.before)).split('\n').length;
+  const defect_fingerprint=await sha256(JSON.stringify([SOURCE_TYPE,rule.path,rule.id,rule.before]));
+  const candidate_fingerprint=await sha256(JSON.stringify([SOURCE_TYPE,rule.path,rule.id,file.blob_sha]));
+  candidates.push({source_type:SOURCE_TYPE,rule_id:rule.id,standing_rule_id:standingId(rule),path,base_commit:commit,blob_sha:file.blob_sha,
+   start_line,end_line:start_line,before:rule.before,snippet_sha256:await sha256(rule.before),
+   objective:rule.objective,acceptance_check:rule.acceptance,candidate_fingerprint,defect_fingerprint,
+   ...(rule.legacy_rule_id?{legacy_rule_id:rule.legacy_rule_id}:{})});
+ }
+ return candidates.filter(c=>!duplicates.has(c.path)).sort((a,b)=>a.path.localeCompare(b.path));
+}

@@ -177,6 +177,10 @@ export function bundleSitesWorker(core, adapter, html, quotaJS = '') {
   // This historical self-contained Site cannot submit hosted private images.
   // Its existing 32 KiB intake limit is retained.
   core=core.replace(visionImport,'const VISION_BODY_MAX=32768;\n');
+  const directVisionImport="import {hostedVisionLease,directHostedVision,directVisionClaim} from './hosted-direct-vision.mjs';";
+  if(core.split(directVisionImport).length!==2)throw Error('Unexpected direct hosted vision import');
+  // The legacy Site owns no production vision binding or provider key.
+  core=core.replace(directVisionImport,'const hostedVisionLease=async()=>false,directHostedVision=__cloudflareOnlyWorkforce,directVisionClaim=result=>result;\n');
   const hostedChatImport="import {hostedChatCatalog,readyHostedChat,publishHostedChat,enqueueHostedChat,claimHostedChat,authorizeHostedChat,finishHostedChat,statusHostedChat,acknowledgeHostedReply,cancelHostedChat,expireHostedChat,recordHostedChatTransition,hostedChatIntakeStage,pruneHostedChatTransitions,pruneHostedChatUsage} from './hosted-chat-relay.mjs';";
   if(core.split(hostedChatImport).length!==2)throw Error('Unexpected hosted chat import');
   const hostedChatUnavailable='const hostedChatCatalog=__cloudflareOnlyWorkforce,readyHostedChat=__cloudflareOnlyWorkforce,publishHostedChat=__cloudflareOnlyWorkforce,enqueueHostedChat=__cloudflareOnlyWorkforce,claimHostedChat=__cloudflareOnlyWorkforce,authorizeHostedChat=__cloudflareOnlyWorkforce,finishHostedChat=__cloudflareOnlyWorkforce,statusHostedChat=__cloudflareOnlyWorkforce,acknowledgeHostedReply=__cloudflareOnlyWorkforce,cancelHostedChat=__cloudflareOnlyWorkforce,expireHostedChat=()=>{},recordHostedChatTransition=()=>{},hostedChatIntakeStage=()=>\'submit_unconfirmed\',pruneHostedChatTransitions=()=>{},pruneHostedChatUsage=()=>{};\n';
