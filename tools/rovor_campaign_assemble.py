@@ -50,7 +50,7 @@ def main():
   with wave.open(str(n),'rb') as w:
    if (w.getnchannels(),w.getsampwidth(),w.getframerate())!=(1,2,RATE):raise ValueError('narration must be 24kHz mono PCM16 WAV')
    data=w.readframes(w.getnframes());count=w.getnframes()
-  if not RATE*.5<=count<=RATE*15:raise ValueError('invalid narration duration')
+  if not RATE*.5<=count<=RATE*15 or len(data)!=count*2:raise ValueError('invalid narration duration or incomplete PCM data')
   frames=math.ceil(count/FRAME_SAMPLES)+6;valid.append((s,v,data,frames))
  out.parent.mkdir(parents=True,exist_ok=True)
  with tempfile.TemporaryDirectory(prefix='.rovor-campaign-',dir=out.parent) as tmp:
