@@ -473,4 +473,17 @@ export const VERIFIED_SOURCE_FINDINGS=Object.freeze([
     "before": "  `${hosted?admission.pending_reviews+' reviews waiting (review target '+admission.pending_review_limit+')':admission.pending_reviews+' of '+admission.pending_review_limit+' reviews waiting'}; ${admission.queued_jobs} jobs queued; `+",
     "objective": "Quality assurance: hosted review guidance should show recent/older counts only if both pass validTokens and sum to pending_reviews. For a verified pair display total reviews waiting plus X recent (24h), Y older. Preserve review target, legacy unknown-age wording and nonhosted cap."
   }
+,
+  {
+    "check": "provider-governed-attempt-guidance-v1",
+    "path": "dashboard/command-center/native-v8-9/workforce-review.js",
+    "before": " const parts=[`Latest workforce check: ${admission.rolling_day_attempts} of ${admission.rolling_day_limit} attempts in the last 24 hours; `+",
+    "objective": "Provider efficiency: hosted admission.provider_limited===true uses provider limits rather than the internal numeric sentinel. Display actual rolling_day_attempts and “attempts in the last 24 hours (provider limits apply)” without “of” or rolling_day_limit. Preserve ordinary limits, observed constraints and no inference."
+  },
+  {
+    "check": "creative-capability-cloud-availability-v1",
+    "path": "dashboard/command-center/native-v8-9/operator-workspace.mjs",
+    "before": "detail:'Free concept images, local photo/audio/video tools; cloud media rendering unconnected.'",
+    "objective": "Improve Creative Studio accuracy: replace the obsolete blanket unconnected claim with 'Free concept images and local photo/audio/video tools; cloud rendering availability is checked for each request.' Keep the existing tool_installed state and action; do not claim cloud rendering is available without evidence or call inference."
+  }
 ]);

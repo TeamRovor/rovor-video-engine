@@ -250,5 +250,37 @@ test('developer review guidance distinguishes recent and older results only when
  const fn=s=>vm.runInNewContext(s.slice(s.indexOf('function admissionGuidance('),s.indexOf('\nconst githubDiscoveryState='))+'\nadmissionGuidance',{validTokens:n=>Number.isSafeInteger(n)&&n>=0,formatTime:n=>new Date(n).toISOString()});
  if(matching)assert.doesNotMatch(fn(source)(a,now,true),/13 older/);
  const bounded=rule.before.replace("admission.pending_reviews+' reviews waiting (review target '+admission.pending_review_limit+')'","admission.pending_reviews+' reviews waiting (review target '+admission.pending_review_limit+')'+(validTokens(admission.pending_reviews_recent)&&validTokens(admission.pending_reviews_older)&&admission.pending_reviews_recent+admission.pending_reviews_older===admission.pending_reviews?' · '+admission.pending_reviews_recent+' recent (24h), '+admission.pending_reviews_older+' older':'')");
- const tested=fn(matching?source.replace(rule.before,bounded):source);assert.match(tested(a,now,true),/0 recent \(24h\), 13 older/);assert.doesNotMatch(tested({...a,pending_reviews_older:12},now,true),/older/);assert.doesNotMatch(tested(a,now,false),/older/);
+ const tested=fn(matching?source.replace(rule.before,bounded):source);assert.match(tested(a,now,true),/0 recent \(24h\), 13 older/);assert.doesNotMatch(tested({...a,pending_reviews_older:12},now,true),/older/);assert.doesNotMatch(tested({...a,pending_reviews_recent:-1,pending_reviews_older:14},now,true),/older/);assert.doesNotMatch(tested({...a,pending_reviews_recent:null,pending_reviews_older:13},now,true),/older/);assert.doesNotMatch(tested(a,now,false),/older/);
+});
+
+
+test('visible linked Walter decisions prevent false no-work display without asserting complete activity',async()=>{
+ const {workforceTimeline,roleWorkSummary}=await import('../dashboard/command-center/native-v8-9/operator-workspace.mjs');
+ const now=Date.now(),id='gc-patch-src-'+'a'.repeat(40),other='gc-patch-src-'+'b'.repeat(40);
+ const item={id,title:'Improve provider usage',employee:'Hank',state:'needs_review',human_review:'not_recorded',created_at:now-5000,started_at:now-4000,finished_at:now-3000,output_sha256:'c'.repeat(64),transport:'hosted_omniroute',provider:'gemini',actual_model:'gemma-4-31b-it',requested_model:'gemini/gemma-4-31b-it',tokens_input:800,tokens_output:50,walter_id:'wr-'+id,walter_state:'needs_review',walter_verdict:'walter_accepted',walter_model:'deepseek',walter_input:700,walter_output:30};
+ const doc={source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,enabled:true,admission:{source:'read_only_private_D1',observed_at:now,queued_jobs:0,running_or_uncertain:0,pending_reviews:13},status_items_truncated:true};
+ const model=workforceTimeline({...doc,items:[item,{...item,id:other,walter_id:'wr-'+other,walter_verdict:'walter_escalated'}]},now);
+ assert.equal(model.linkedWalterChecks,2);assert.equal(roleWorkSummary(model,'Walter'),'2 checks linked to visible work');
+ assert.equal(roleWorkSummary(model,'Mike'),'Not shown in current activity');
+ const invalid=workforceTimeline({...doc,items:[{...item,walter_output:0},{...item,id:other,walter_id:'wr-'+id}]},now);
+ assert.equal(invalid.linkedWalterChecks,0);assert.equal(roleWorkSummary(invalid,'Walter'),'No checks shown in this view');
+ assert.equal(roleWorkSummary({...model,rows:[{employee:'Walter',category:'active'}]},'Walter'),'1 active or queued');
+ assert.equal(roleWorkSummary({...model,truncated:false},'Mike'),'No recent work recorded');
+});
+
+
+test('provider-governed guidance reports actual attempts without an artificial allowance',async()=>{
+ const {rule,source,matching}=await readFinding('provider-governed-attempt-guidance-v1');const now=Date.now(),a={source:'read_only_private_D1',provider_admission_verified_by_this_read:false,observed_at:now,queued_jobs:0,running_or_uncertain:0,pending_reviews:13,rolling_day_attempts:204,rolling_day_limit:2147483647,pending_review_limit:3,fresh_unattempted_discoveries:0,observed_constraints:[],provider_limited:true};
+ const fn=s=>vm.runInNewContext(s.slice(s.indexOf('function admissionGuidance('),s.indexOf('\nconst githubDiscoveryState='))+'\nadmissionGuidance',{validTokens:n=>Number.isSafeInteger(n)&&n>=0,formatTime:n=>new Date(n).toISOString()});
+ if(matching)assert.match(fn(source)(a,now,true),/of 2147483647 attempts/);
+ const corrected=rule.before.replace('${admission.rolling_day_attempts} of ${admission.rolling_day_limit} attempts in the last 24 hours',"${hosted&&admission.provider_limited===true?admission.rolling_day_attempts+' attempts in the last 24 hours (provider limits apply)':admission.rolling_day_attempts+' of '+admission.rolling_day_limit+' attempts in the last 24 hours'}");
+ const tested=fn(matching?source.replace(rule.before,corrected):source);assert.match(tested(a,now,true),/204 attempts in the last 24 hours \(provider limits apply\)/);assert.doesNotMatch(tested(a,now,true),/of 2147483647/);assert.match(tested({...a,provider_limited:false},now,true),/204 of 2147483647 attempts/);assert.match(tested(a,now,false),/204 of 2147483647 attempts/);
+});
+
+test('creative capability does not falsely assert cloud rendering is disconnected or guaranteed',async()=>{
+ const {rule,source,matching}=await readFinding('creative-capability-cloud-availability-v1');
+ const current=source=>vm.runInNewContext(source.slice(source.indexOf('export function workspaceCapabilities('),source.indexOf('\nconst capabilityLabels=')).replace('export function','function')+'\nworkspaceCapabilities',{numeric:n=>Number.isSafeInteger(n)&&n>=0});
+ if(matching)assert.match(current(source)().find(x=>x.id==='creative').detail,/unconnected/);
+ const corrected=rule.before.replace('Free concept images, local photo/audio/video tools; cloud media rendering unconnected.','Free concept images and local photo/audio/video tools; cloud rendering availability is checked for each request.');
+ const item=current(matching?source.replace(rule.before,corrected):source)().find(x=>x.id==='creative');assert.match(item.detail,/cloud rendering availability is checked for each request/);assert.equal(item.state,'tool_installed');assert.equal(item.action,'creative');
 });

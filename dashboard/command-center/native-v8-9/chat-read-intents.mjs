@@ -148,6 +148,7 @@ export function groundedIntent(text,previous=null){
     return {kind:'capacity',providers:capacityProviderIds(q)};
   }
   if(namedModels){const provider=capacityProviderIds(q)?.[0];if(provider)return {kind:'providers',provider:provider==='cloudflare'?'cloudflare-ai':provider};}
+  if(/^(?:how many free routes are selectable|which free routes are available)$/.test(q))return {kind:'providers'};
   // A named employee's saved deliverables are actual private files, not a
   // generic workforce status or a new task. Follow-up names keep the file context.
   const resultEmployee=q.match(/\b(walter|mike|jane|jesse|gale|gus|saul|hank)\b/)?.[1];
