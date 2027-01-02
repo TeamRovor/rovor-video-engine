@@ -304,6 +304,13 @@ export function ownerWorkforceNext(model){
  if(!model)return {...n,...work};
  if(model.unknownJobs?.length)return {title:'Execution outcome unconfirmed',detail:'The existing attempt is preserved. No result or retry is assumed; internal recovery is a workforce responsibility.',...work};
  if(n.title==='Review queue full')return {title:'Internal quality checks waiting',detail:'The recorded internal review capacity is full. The workforce must resolve it; no owner code review is requested.',...work};
+ // A historical review pile cannot make an authorized, idle workforce
+ // look productive. Show the actionable live bottleneck above saved files.
+ if(model.enabled&&model.recurring===true&&model.contact==='fresh'&&model.running===0&&model.queued===0&&
+   model.pendingPublications===0&&model.sourceWaiting===0&&model.typedWaiting===0&&['Results ready for review','No tasks running'].includes(n.title)){
+  if(model.discoveries===0)return {title:'Workforce idle · no ready assignments',detail:'The cloud worker is connected, but no new assignment is ready. Historical results are not current work. The workforce must replenish the queue; you do not need to approve drafts.',...work};
+  if(model.discoveries>0)return {title:'Workforce idle · findings only',detail:model.discoveries+' discovery finding'+(model.discoveries===1?' is':'s are')+' recorded, not executable assignments. No work is queued or running.',...work};
+ }
  if(n.title==='Results ready for review'&&model.reviewsRecent===0&&model.reviewsOlder>0)return {title:'No current assignment',detail:'No new review is waiting from the past 24 hours. '+model.reviewsOlder+' older result'+(model.reviewsOlder===1?' remains':'s remain')+' awaiting internal decisions; Walter must find the next useful assignment, no owner action is needed.',action:'Open files',href:'#workspace=files'};
  if(n.title==='Results ready for review')return {title:'Results recorded',detail:'Walter handles technical review, corrections and next-work selection. Browse verified deliverables when available.',action:'Open files',href:'#workspace=files'};
  if(n.action==='Open START / STOP'||/^Review [0-9]+ results?$/.test(n.action))return {...n,detail:model.enabled?'Technical decisions stay with the workforce.':'STOP is active. Check the existing authorization status and controls.',...work};
