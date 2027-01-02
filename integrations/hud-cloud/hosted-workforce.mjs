@@ -387,7 +387,7 @@ export async function preferVerifiedSourceAuthorAfterRepeatedInvalid(db,routes,n
     AND length(f.merge_sha)=40 AND f.merge_sha NOT GLOB '*[^a-f0-9]*'
    JOIN hud_github_patch_applied_sources a ON a.job_id=t.id AND a.output_sha256=t.output_sha256 AND a.commit_sha=f.merge_sha
     AND a.blob_sha<>t.original_blob AND length(a.blob_sha)=40 AND a.blob_sha NOT GLOB '*[^a-f0-9]*'
-    AND a.observed_at BETWEEN p.authorized_at AND ? AND a.observed_at<=f.deployed_at
+    AND a.observed_at BETWEEN p.finished_at AND ? AND a.observed_at<=f.deployed_at
    -- Exact independently disproved studio #1727 publication was erroneously
    -- accepted and deployed before the corrective gate. It is not positive
    -- evidence; this one immutable identity is excluded, not the model/account.

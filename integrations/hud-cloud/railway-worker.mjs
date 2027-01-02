@@ -97,33 +97,90 @@ export function readConfig(env) {
 // Only supported text chat and JSON function/tool envelopes may cross
 // the private gateway inference boundary. No multimodal parts or media
 // modalities, attachments, binary buffers or base64 media data URIs.
-const GATEWAY_FIELDS=new Set(['model','messages','stream','max_tokens','temperature','tools','tool_choice','parallel_tool_calls','reasoning_effort','response_format','provider']);
+const GATEWAY_FIELDS=new Set(['model','messages','stream','max_tokens','temperature','tools','tool_choice','parallel_tool_calls','reasoning_effort','reasoning','response_format','provider']);
 const MEDIA_DATA=/data:(?:(?:image|audio|video)\/[a-zA-Z0-9.+-]+|application\/octet-stream)(?:;[^;,]{1,100})*;base64,\s*[a-zA-Z0-9+/]{16,}/i;
 const MEDIA_MAGIC=/(?:^|[^A-Za-z0-9+/])(?:\/9j\/|iVBORw0KGgo|R0lGOD|UklGR|SUQz|T2dnUw)[A-Za-z0-9+/]{60,}/;
 const OPAQUE_BASE64=/(?:^|[^A-Za-z0-9+/])[A-Za-z0-9+/]{256,}={0,2}(?:$|[^A-Za-z0-9+/])/;
 const textValue=v=>typeof v==='string'&&!MEDIA_DATA.test(v)&&!MEDIA_MAGIC.test(v)&&!OPAQUE_BASE64.test(v);
 const record=v=>v&&typeof v==='object'&&!Array.isArray(v)&&[Object.prototype,null].includes(Object.getPrototypeOf(v));
-function textTree(v,depth=0){
- if(depth>32)return false;
+// Both native source readers emit canonical JSON objects containing only a
+// bounded public excerpt and its identity. Apply the existing tree guard to
+// decoded tool envelopes too, without parsing ordinary user/source strings.
+const TOOL_JSON_BYTES=6000,TOOL_JSON_NODES=1024;
+const toolPath=v=>typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9_./-]{0,179}$/.test(v)&&!v.split('/').some(p=>!p||p.startsWith('.'));
+const TOOL_SHA=/^[a-f0-9]{40}$/,TOOL_DIGEST=/^[a-f0-9]{64}$/;
+function toolEnvelopeShape(v,kind){
+ if(!record(v)||!toolPath(v.path))return false;
+ const names=Object.keys(v).sort().join(',');
+ if(kind==='arguments')return names==='path';
+ if(kind!=='result')return false;
+ // The v1 reader returns five primitive fields. The v2 reader adds the
+ // previously authorized line range; no other tool/result shape exists.
+ const range=names==='base_commit,blob_sha,end_line,path,snippet_sha256,source_excerpt,start_line';
+ if(!range&&names!=='base_commit,blob_sha,path,snippet_sha256,source_excerpt')return false;
+ return typeof v.base_commit==='string'&&TOOL_SHA.test(v.base_commit)&&typeof v.blob_sha==='string'&&TOOL_SHA.test(v.blob_sha)&&
+  typeof v.snippet_sha256==='string'&&TOOL_DIGEST.test(v.snippet_sha256)&&typeof v.source_excerpt==='string'&&v.source_excerpt.length<=1800&&!!v.source_excerpt.trim()&&
+  !/[\x00-\x08\x0b-\x1f\x7f]/.test(v.source_excerpt)&&createHash('sha256').update(v.source_excerpt,'utf8').digest('hex')===v.snippet_sha256&&
+  (!range||Number.isSafeInteger(v.start_line)&&Number.isSafeInteger(v.end_line)&&v.start_line>=1&&v.end_line>=v.start_line&&v.end_line<=10000&&v.end_line-v.start_line<60);
+}
+function textTree(v,depth=0,budget=null){
+ if(depth>32||budget&&--budget.nodes<0)return false;
  if(typeof v==='string')return textValue(v);
  if(v===null||typeof v==='boolean'||typeof v==='number'&&Number.isFinite(v))return true;
- if(Array.isArray(v))return !(v.length>=32&&v.every(x=>Number.isInteger(x)&&x>=0&&x<=255))&&v.every(x=>textTree(x,depth+1));
- return !!record(v)&&Object.entries(v).every(([k,x])=>textValue(k)&&textTree(x,depth+1));
+ if(Array.isArray(v))return !(v.length>=32&&v.every(x=>Number.isInteger(x)&&x>=0&&x<=255))&&v.every(x=>textTree(x,depth+1,budget));
+ return !!record(v)&&Object.entries(v).every(([k,x])=>textValue(k)&&textTree(x,depth+1,budget));
+}
+function toolJSON(v,budget,kind){
+ // Bound characters first, then UTF-8 byte length, BEFORE JSON.parse.
+ if(typeof v!=='string'||v.length>budget.bytes)return false;
+ const bytes=Buffer.byteLength(v,'utf8');
+ if(bytes>budget.bytes||!textValue(v))return false;
+ budget.bytes-=bytes;
+ try{
+  const parsed=JSON.parse(v);
+  // The only actual tool producers serialize with JSON.stringify. Require
+  // that same representation so duplicate/alternate keys cannot disappear
+  // during validation while their raw bytes still cross the gateway.
+  return toolEnvelopeShape(parsed,kind)&&textTree(parsed,0,budget)&&JSON.stringify(parsed)===v;
+ }catch{return false;}
+}
+// All real function schemas use string enums/required names. Only the two
+// fixed Groq source-patch schemas have a numeric array: their exact [1] or
+// [2] protocol-version enum. Other numeric arrays can conceal chunked bytes.
+const patchVersionEnumPath=['json_schema','schema','properties','version','enum'];
+function schemaArraysSafe(v,version,budget,path=[],depth=0){
+ if(depth>32||--budget.nodes<0)return false;
+ if(Array.isArray(v)){
+  if(v.some(x=>typeof x==='number'))return version!==null&&v.length===1&&v[0]===version&&
+   path.length===patchVersionEnumPath.length&&path.every((key,i)=>key===patchVersionEnumPath[i]);
+  return v.every(x=>schemaArraysSafe(x,version,budget,[...path,0],depth+1));
+ }
+ return !record(v)||Object.entries(v).every(([k,x])=>schemaArraysSafe(x,version,budget,[...path,k],depth+1));
+}
+function allowedPatchSchemaVersion(response){
+ if(response?.type!=='json_schema'||response.json_schema?.strict!==true)return null;
+ const schema=response.json_schema,name=schema.name,version=schema.schema?.properties?.version;
+ if(!record(version)||Object.keys(version).sort().join(',')!=='enum,type'||version.type!=='integer')return null;
+ return name==='rovor_public_source_patch'?1:name==='rovor_public_worktree_patch'?2:null;
 }
 export function omniTextOnly(body){
  if(!record(body)||Object.keys(body).some(k=>!GATEWAY_FIELDS.has(k))||!textValue(body.model)||body.stream!==false||
+    Object.hasOwn(body,'reasoning')&&(body.model!=='openrouter/prime-intellect/intellect-4:free'||!record(body.reasoning)||Object.keys(body.reasoning).join(',')!=='effort'||body.reasoning.effort!=='low')||
     !Array.isArray(body.messages)||!body.messages.length||
     Object.entries(body).some(([k,v])=>k!=='messages'&&!textTree(v))||
     body.tools!==undefined&&(!Array.isArray(body.tools)||body.tools.some(t=>!record(t)||t.type!=='function'||!record(t.function)))||
     body.response_format!==undefined&&(!record(body.response_format)||!['text','json_object','json_schema'].includes(body.response_format.type)))return false;
+ const schemaBudget={nodes:TOOL_JSON_NODES};
+ if(Object.entries(body).some(([k,v])=>k!=='messages'&&!schemaArraysSafe(v,k==='response_format'?allowedPatchSchemaVersion(v):null,schemaBudget)))return false;
+ const toolBudget={bytes:TOOL_JSON_BYTES,nodes:TOOL_JSON_NODES};
  return body.messages.every(m=>{
   if(!record(m)||!['system','user','assistant','tool'].includes(m.role)||Object.keys(m).some(k=>!['role','content','tool_calls','tool_call_id'].includes(k)))return false;
   if(m.role==='assistant'&&m.tool_calls!==undefined){
    return !Object.hasOwn(m,'tool_call_id')&&(m.content===null||textValue(m.content))&&Array.isArray(m.tool_calls)&&m.tool_calls.length>0&&m.tool_calls.every(c=>
     record(c)&&Object.keys(c).every(k=>['id','type','function'].includes(k))&&c.type==='function'&&textValue(c.id)&&record(c.function)&&
-    Object.keys(c.function).every(k=>['name','arguments'].includes(k))&&textValue(c.function.name)&&textValue(c.function.arguments));
+    Object.keys(c.function).every(k=>['name','arguments'].includes(k))&&c.function.name==='read_repo_excerpt'&&toolJSON(c.function.arguments,toolBudget,'arguments'));
   }
-  return textValue(m.content)&&m.tool_calls===undefined&&(m.role==='tool'?textValue(m.tool_call_id):m.tool_call_id===undefined);
+  return m.tool_calls===undefined&&(m.role==='tool'?textValue(m.tool_call_id)&&toolJSON(m.content,toolBudget,'result'):m.tool_call_id===undefined&&textValue(m.content));
  });
 }
 async function json(r,max=1024*1024){

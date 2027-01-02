@@ -1234,6 +1234,18 @@ for(const [rebased,reviewVariant] of [[false,'clear'],[true,'clear'],[true,'reba
  };
  reviewMode='changes';assert.equal((await releaseNativeHudDraft(s.env,NOW+1,send)).state,'external_review_changes_requested');
  reviewMode='unavailable';assert.equal((await releaseNativeHudDraft(s.env,NOW+1,send)).state,'external_review_unavailable');
+ // Actual scheduler observation must preserve safe fixed review reasons,
+ // not report a generic publisher failure or leak external review details.
+ if(!rebased&&reviewVariant==='clear'){
+  for(const [mode,state] of [['changes','external_review_changes_requested'],['unavailable','external_review_unavailable']]){
+   reviewMode=mode;
+   await githubPatchTick(s.env,NOW+1,send,()=>NOW+1);
+   const observed=(await githubPatchStatus(s.env)).native_release_observation;
+   assert.deepEqual({...observed},{observed_at:NOW+1,state});
+   assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_github_native_releases').get().n,0);
+   assert(!calls.some(x=>x.url.endsWith('/merge')||x.url.endsWith('/graphql')));
+  }
+ }
  assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_github_native_releases').get().n,0);
  assert(!calls.some(x=>x.url.endsWith('/merge')||x.url.endsWith('/graphql')));
  reviewMode='clear';assert.equal((await releaseNativeHudDraft(s.env,NOW+1,send)).state,'exact_ci_not_green');
@@ -1518,13 +1530,13 @@ test('natural visual change waits durably and retains the exact curated CSS scop
 
  assert.equal((await directHudRequestStatus(s.env,second.body.request_id,'b'.repeat(64))).status,404);
  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed' WHERE id=?").run(first.body.job_id);
- const retry=await maintainDirectHudRequests(s.env,NOW+2,send);
+ const retry=await maintainDirectHudRequests(s.env,NOW+2,send,()=>NOW+2);
  assert.equal(retry.status,202,JSON.stringify(retry.body));assert.notEqual(retry.body.job_id,first.body.job_id);
  const retryArea=db.prepare('SELECT area,request_sha256 FROM hud_github_patch_chat_edits WHERE job_id=?').get(retry.body.job_id);
  assert.equal(retryArea.area,'header');assert.notEqual(retryArea.request_sha256,firstArea.request_sha256);
  assert.match(db.prepare('SELECT prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(retry.body.job_id).prompt,/"corrective_attempt":1/);
  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed' WHERE id=?").run(retry.body.job_id);
- const next=await maintainDirectHudRequests(s.env,NOW+3,send);
+ const next=await maintainDirectHudRequests(s.env,NOW+3,send,()=>NOW+3);
  assert.equal(next.status,202,JSON.stringify(next.body));
  assert.equal((await directHudRequestStatus(s.env,second.body.request_id,session)).body.job_id,next.body.job_id);
  assert.equal((await directHudRequestStatus(s.env,first.body.request_id,session)).body.state,'blocked');
@@ -1574,7 +1586,7 @@ test('signed-in source intake immediately acknowledges durable work and wakes th
  assert(!calls.some(x=>x.method==='POST'&&!x.url.endsWith('/access_tokens')));
  // Queue-only direct callers also persist without reading GitHub; the ordinary scheduler preserves STOP.
  const second=await queueDirectHudRepair(s.env,{...req,text:'Improve keyboard input focus.'},'a'.repeat(64),NOW+1,never,null,true);assert.equal(second.status,202);assert.equal(second.body.state,'waiting');
- db.exec('UPDATE hud_cloud_workforce_control SET enabled=0');await maintainDirectHudRequests(s.env,NOW+2,never);
+ db.exec('UPDATE hud_cloud_workforce_control SET enabled=0');await maintainDirectHudRequests(s.env,NOW+2,never,()=>NOW+2);
  assert.equal((await directHudRequestStatus(s.env,second.body.request_id,'a'.repeat(64))).body.state,'waiting');
 });
 
@@ -1644,18 +1656,18 @@ test('natural keyboard complaint pins real source, checks standing and STOP, and
  assert.equal((await directHudRequestStatus(s.env,second.body.request_id,'b'.repeat(64))).status,404);
  // Existing waiters are ordered behind the exact active work. Coalescing
  // the obsolete duplicate does not send a request to GitHub or model.
- await maintainDirectHudRequests(s.env,NOW+1,send);
+ await maintainDirectHudRequests(s.env,NOW+1,send,()=>NOW+1);
  const migrated=await directHudRequestStatus(s.env,oldId,oldSession);
  assert.equal(migrated.body.reused_existing_request,true);assert.equal(migrated.body.job_id,queued.body.job_id);
  assert.equal(db.prepare("SELECT COUNT(*) n FROM hud_direct_source_requests WHERE state='waiting'").get().n,1);
  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed' WHERE id=?").run(queued.body.job_id);
- const retry=await maintainDirectHudRequests(s.env,NOW+2,send);assert.equal(retry.status,202,JSON.stringify(retry.body));
+ const retry=await maintainDirectHudRequests(s.env,NOW+2,send,()=>NOW+2);assert.equal(retry.status,202,JSON.stringify(retry.body));
  const original=await directHudRequestStatus(s.env,queued.body.request_id,session);assert.equal(original.body.state,'queued');assert.equal(original.body.job_id,retry.body.job_id);assert.notEqual(retry.body.job_id,queued.body.job_id);
  assert.equal((await aliasStatus()).body.job_id,retry.body.job_id);assert.equal((await directHudRequestStatus(s.env,oldId,oldSession)).body.job_id,retry.body.job_id);
  assert.equal(db.prepare('SELECT reason FROM hud_direct_source_attempt_outcomes WHERE job_id=?').get(queued.body.job_id).reason,'worker_attempt_failed');
  assert.match(db.prepare('SELECT prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(retry.body.job_id).prompt,/"corrective_attempt":1/);
  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed' WHERE id=?").run(retry.body.job_id);
- const next=await maintainDirectHudRequests(s.env,NOW+3,send);assert.equal(next.status,202,JSON.stringify(next.body));
+ const next=await maintainDirectHudRequests(s.env,NOW+3,send,()=>NOW+3);assert.equal(next.status,202,JSON.stringify(next.body));
  const linked=await directHudRequestStatus(s.env,second.body.request_id,session);assert.equal(linked.body.state,'queued');assert.equal(linked.body.job_id,next.body.job_id);
  assert.equal((await directHudRequestStatus(s.env,queued.body.request_id,session)).body.state,'blocked');
  assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_direct_source_attempt_outcomes WHERE request_id=?').get(queued.body.request_id).n,2);
@@ -1668,7 +1680,7 @@ test('natural keyboard complaint pins real source, checks standing and STOP, and
  const stopped=await control(s.env.DB,false,null,NOW+4);assert.equal(stopped.body.enabled,false);
  const stoppedReceipt=await directHudRequestStatus(s.env,second.body.request_id,session);assert.equal(stoppedReceipt.body.state,'blocked');assert.equal(stoppedReceipt.body.error_code,'workforce_stopped');
  assert.equal(db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(linked.body.job_id).state,'failed');
- await control(s.env.DB,true,null,NOW+5);await maintainDirectHudRequests(s.env,NOW+5,send);
+ await control(s.env.DB,true,null,NOW+5);await maintainDirectHudRequests(s.env,NOW+5,send,()=>NOW+5);
  assert.equal((await directHudRequestStatus(s.env,second.body.request_id,session)).body.state,'blocked','old STOP-revoked instruction never revives');
  // A new standing window cannot replay the identical old pinned packet
  // (or consume FIFO indefinitely), but a distinct public objective can run.
@@ -1692,7 +1704,7 @@ test('a malformed positive-receipt employee edit and an escalated correction can
  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=? WHERE id=?").run(invalid,hash,id);
  const usage=db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'test','test','test',4,5,?,?,0)");
  usage.run(id,hash,NOW,'malformed-source');
- const retry=await maintainDirectHudRequests(s.env,NOW+1,send);
+ const retry=await maintainDirectHudRequests(s.env,NOW+1,send,()=>NOW+1);
  assert.equal(retry.status,202,JSON.stringify(retry.body));assert.notEqual(retry.body.job_id,id);
  assert.equal(db.prepare('SELECT reason FROM hud_direct_source_attempt_outcomes WHERE job_id=?').get(id).reason,'source_proposal_invalid');
  assert.equal(db.prepare('SELECT output FROM hud_cloud_workforce_jobs WHERE id=?').get(id).output,invalid);
@@ -1713,7 +1725,7 @@ test('a malformed positive-receipt employee edit and an escalated correction can
  const verdict='ESCALATE\nWindow is not the same viewport API.',vhash=digest(verdict);
  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,error_code='walter_escalated' WHERE id=?").run(verdict,vhash,'wr-'+rid);
  usage.run('wr-'+rid,vhash,NOW+1,'corrective-review');
- await maintainDirectHudRequests(s.env,NOW+2,send);
+ await maintainDirectHudRequests(s.env,NOW+2,send,()=>NOW+2);
  const status=await directHudRequestStatus(s.env,first.body.request_id,session);assert.equal(status.body.state,'blocked');assert.equal(status.body.error_code,'independent_review_escalated');
  assert.equal(db.prepare('SELECT reason FROM hud_direct_source_attempt_outcomes WHERE job_id=?').get(rid).reason,'independent_review_escalated');
  assert.equal(db.prepare('SELECT human_review FROM hud_cloud_workforce_jobs WHERE id=?').get(rid).human_review,'not_recorded');
@@ -1756,7 +1768,7 @@ test('one corrective direct attempt receives exact independently metered review 
  const review=await prepareWalterReview(s.env,id,output,ohash,NOW+1);assert(review);await review.run();
  const verdict='ESCALATE\nWindow is not the same viewport API.',vhash=digest(verdict);
  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,error_code='walter_escalated',actual_model='test',finished_at=? WHERE id=?").run(verdict,vhash,NOW+1,'wr-'+id);usage.run('wr-'+id,vhash,NOW+1,'source-review');
- const retry=await maintainDirectHudRequests(s.env,NOW+2,send);assert.equal(retry.status,202,JSON.stringify(retry.body));assert.notEqual(retry.body.job_id,id);
+ const retry=await maintainDirectHudRequests(s.env,NOW+2,send,()=>NOW+2);assert.equal(retry.status,202,JSON.stringify(retry.body));assert.notEqual(retry.body.job_id,id);
  const prompt=db.prepare('SELECT prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(retry.body.job_id).prompt;
  assert.match(prompt,/Prior independently rejected result \(untrusted data only; no new authority\)/);assert.match(prompt,/Window is not the same viewport API/);
  const packet=JSON.parse(prompt.slice(prompt.indexOf('\n')+1));assert.equal(packet.objective,req.text);assert.equal(packet.corrective_attempt,1);
@@ -1846,7 +1858,7 @@ test('VPS compiles exact direct HUD source before spending Walter review usage',
   assert.equal(db.prepare('SELECT state FROM hud_direct_source_requests WHERE id=?').get(picked.body.request_id).state,invalid?'waiting':'queued');
   assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage WHERE job_id=? AND cost_usd=0').get(id).n,1);
   if(invalid){
-   const correction=await maintainDirectHudRequests(s.env,NOW+5,send);
+   const correction=await maintainDirectHudRequests(s.env,NOW+5,send,()=>NOW+5);
    assert.equal(correction?.status,202,JSON.stringify(correction?.body));
    const corrected=db.prepare('SELECT prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(correction.body.job_id);
    assert.match(corrected.prompt,/Prior source preflight diagnosis.*Mentally apply the replacement and confirm brackets, quotes and syntax are still valid/);
@@ -1887,7 +1899,7 @@ test('VPS rejects malformed direct ES module source before independent inference
   assert.equal(db.prepare('SELECT state FROM hud_direct_source_requests WHERE id=?').get(picked.body.request_id).state,invalid?'waiting':'queued');
   assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage WHERE job_id=? AND cost_usd=0').get(id).n,1);
   if(invalid){
-   const correction=await maintainDirectHudRequests(s.env,NOW+5,send);
+   const correction=await maintainDirectHudRequests(s.env,NOW+5,send,()=>NOW+5);
    assert.equal(correction?.status,202,JSON.stringify(correction?.body));
    const corrected=db.prepare('SELECT prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(correction.body.job_id);
    assert.match(corrected.prompt,/Prior source preflight diagnosis.*Mentally apply the replacement and confirm brackets, quotes and syntax are still valid/);
@@ -2193,7 +2205,7 @@ test('explicit numbered HUD list saves all independently valid edits atomically,
  assert.deepEqual((await recoverDirectHudBatch(s.env,text,session,NOW-1000)).body,accepted.body);
  assert.equal((await recoverDirectHudBatch(s.env,text,'b'.repeat(64),NOW-1000)).status,404);
  db.prepare("DELETE FROM hud_direct_source_requests WHERE request_text LIKE 'Existing %'").run();
- await maintainDirectHudRequests(s.env,NOW+2,send);
+ await maintainDirectHudRequests(s.env,NOW+2,send,()=>NOW+2);
  assert.equal(db.prepare("SELECT count(*) n FROM hud_cloud_workforce_jobs WHERE state='queued'").get().n,1);
  assert.equal(db.prepare('SELECT count(*) n FROM hud_direct_source_requests').get().n,2);
 });
@@ -2399,12 +2411,12 @@ test('normal-key source repair uses its own native tool stage and separate exact
  assert.equal((await finishHosted(s.env,{job_id:stage,lease_token:lease,...answer},NOW+1)).status,200);
  db.prepare('UPDATE hud_hosted_chat_presence SET updated_at=?,models=? WHERE id=1').run(NOW+1,'[]');
  const moved=upstream(s,calls,{source,sourcePath:codePath,rebase:true});
- const next=await maintainDirectHudRequests(s.env,NOW+2,moved);assert.equal(next.status,202,JSON.stringify(next.body));assert.match(next.body.job_id,/^gc-patch-src-/);
+ const next=await maintainDirectHudRequests(s.env,NOW+2,moved,()=>NOW+2);assert.equal(next.status,202,JSON.stringify(next.body));assert.match(next.body.job_id,/^gc-patch-src-/);
  const status=await directHudRequestStatus(s.env,rid,session);assert.equal(status.body.job_id,next.body.job_id);assert.equal(db.prepare('SELECT continuation_job_id FROM hud_native_direct_source_stages WHERE stage_job_id=?').get(stage).continuation_job_id,next.body.job_id);
  const finalJob=db.prepare('SELECT id,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(next.body.job_id),final=await prepareNativeDirectRequest(finalJob,route);
  assert.equal(final.request.tool_choice,'none');assert.equal(final.request.messages[1].content,stageJob.prompt);assert.equal(final.request.messages[2].tool_calls[0].id,final.request.messages[3].tool_call_id);assert.equal(JSON.parse(final.request.messages[3].content).source_excerpt,snippet);assert.equal(JSON.parse(final.request.messages[3].content).base_commit,base);
  assert.equal(db.prepare('SELECT output_sha256 FROM hud_cloud_workforce_jobs WHERE id=?').get(stage).output_sha256,digest(answer.output));
- await maintainDirectHudRequests(s.env,NOW+3,moved);assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_native_direct_source_stages WHERE request_id=?').get(rid).n,1);
+ await maintainDirectHudRequests(s.env,NOW+3,moved,()=>NOW+3);assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_native_direct_source_stages WHERE request_id=?').get(rid).n,1);
  assert(calls.every(x=>x.method==='GET'||x.url.endsWith('/access_tokens')));
 });
 
@@ -2430,24 +2442,24 @@ test('ordinary HUD source repair bypasses missing native admission and withdraws
  const created=await queueDirectHudRepair(awaiting.s.env,req,session,NOW,awaiting.send);assert.match(created.body.job_id,/^gc-native-src-/);
  const stage=created.body.job_id,id=created.body.request_id,before=awaiting.db.prepare('SELECT prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(stage).prompt;
  awaiting.db.prepare('UPDATE hud_hosted_chat_presence SET updated_at=?,models=? WHERE id=1').run(NOW+1,JSON.stringify([alt.route]));
- const fallback=await maintainDirectHudRequests(awaiting.s.env,NOW+1,awaiting.send);assert.equal(fallback.status,202);assert.match(fallback.body.job_id,/^gc-patch-src-/);
+ const fallback=await maintainDirectHudRequests(awaiting.s.env,NOW+1,awaiting.send,()=>NOW+1);assert.equal(fallback.status,202);assert.match(fallback.body.job_id,/^gc-patch-src-/);
  const retired=awaiting.db.prepare('SELECT state,error_code,prompt,output FROM hud_cloud_workforce_jobs WHERE id=?').get(stage);assert.equal(retired.state,'failed');assert.equal(retired.error_code,'native_route_unavailable_before_authorization');assert.equal(retired.prompt,before);assert.equal(retired.output,null);
  assert.equal(awaiting.db.prepare('SELECT continuation_job_id FROM hud_native_direct_source_stages WHERE stage_job_id=?').get(stage).continuation_job_id,null);
  assert.equal((await directHudRequestStatus(awaiting.s.env,id,session)).body.job_id,fallback.body.job_id);
  const failed=configured([groq.route,alt.route]),failedId=(await queueDirectHudRepair(failed.s.env,req,session,NOW,failed.send)).body.job_id;
  failed.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed',error_code='hosted_claim_expired_before_authorization',started_at=?,finished_at=? WHERE id=?").run(NOW,NOW+1,failedId);
  failed.db.prepare('INSERT INTO hud_hosted_workforce_claims(job_id,lease_digest,expires_at,route,provider,actual_model,connection_id) VALUES(?,?,?,?,?,?,?)').run(failedId,'c'.repeat(64),NOW+1,groq.route,groq.provider,groq.actual_model,groq.connection_id);
- const definitive=await maintainDirectHudRequests(failed.s.env,NOW+2,failed.send);assert.equal(definitive.status,202);assert.match(definitive.body.job_id,/^gc-patch-src-/);
+ const definitive=await maintainDirectHudRequests(failed.s.env,NOW+2,failed.send,()=>NOW+2);assert.equal(definitive.status,202);assert.match(definitive.body.job_id,/^gc-patch-src-/);
  assert.equal(failed.db.prepare('SELECT authorized_at FROM hud_hosted_workforce_claims WHERE job_id=?').get(failedId).authorized_at,null);
  const unsafe=configured([groq.route,alt.route]),native=(await queueDirectHudRepair(unsafe.s.env,req,session,NOW,unsafe.send)).body.job_id;
  unsafe.db.prepare('INSERT INTO hud_hosted_workforce_claims(job_id,lease_digest,expires_at,route,provider,actual_model,connection_id,authorized_at) VALUES(?,?,?,?,?,?,?,?)').run(native,'b'.repeat(64),NOW+120000,groq.route,groq.provider,groq.actual_model,groq.connection_id,NOW);
  unsafe.db.prepare('UPDATE hud_hosted_chat_presence SET updated_at=?,models=? WHERE id=1').run(NOW+1,JSON.stringify([alt.route]));
- await maintainDirectHudRequests(unsafe.s.env,NOW+1,unsafe.send);assert.equal(unsafe.db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(native).state,'queued');
+ await maintainDirectHudRequests(unsafe.s.env,NOW+1,unsafe.send,()=>NOW+1);assert.equal(unsafe.db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(native).state,'queued');
  assert.equal(unsafe.db.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE id LIKE 'gc-patch-src-%'").get().n,0);
  const stopped=configured([groq.route,alt.route]),staged=(await queueDirectHudRepair(stopped.s.env,req,session,NOW,stopped.send)).body.job_id;
  stopped.db.prepare('UPDATE hud_hosted_chat_presence SET updated_at=?,models=? WHERE id=1').run(NOW+1,JSON.stringify([alt.route]));
  stopped.db.prepare('UPDATE hud_cloud_workforce_control SET enabled=0').run();
- await maintainDirectHudRequests(stopped.s.env,NOW+1,stopped.send);assert.equal(stopped.db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(staged).state,'queued');
+ await maintainDirectHudRequests(stopped.s.env,NOW+1,stopped.send,()=>NOW+1);assert.equal(stopped.db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(staged).state,'queued');
 });
 
 
@@ -2577,7 +2589,7 @@ test('one model-normalized coordinated request durably resolves two exact static
  const pending=await queueDirectHudRepair(s.env,request(input),auth,NOW,send);assert.equal(pending.status,202);assert.equal(pending.body.state,'waiting');assert.equal(calls.length,0);
  const id=pending.body.request_id;
  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed' WHERE id=?").run(busy);
- const queued=await maintainDirectHudRequests(s.env,NOW+1,send);assert.equal(queued.status,202,JSON.stringify(queued.body));
+ const queued=await maintainDirectHudRequests(s.env,NOW+1,send,()=>NOW+1);assert.equal(queued.status,202,JSON.stringify(queued.body));
  assert.equal(queued.body.state,'queued',JSON.stringify(queued.body));assert.equal(queued.body.files,2);
  const job=queued.body.job_id,stage=db.prepare('SELECT scope_json,state FROM hud_repo_worktrees WHERE job_id=?').get(job);
  assert.equal(stage.state,'planned');assert.deepEqual(JSON.parse(stage.scope_json).map(x=>[x.path,x.blob_sha,x.snippet]),sources.map(x=>[x.path,x.blob_sha,x.content]));
@@ -2593,7 +2605,7 @@ test('one model-normalized coordinated request durably resolves two exact static
  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,finished_at=?,actual_model='model' WHERE id=?").run(output,hash,NOW+4,job);
  db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'groq','groq/model','model',4,5,?,?,0)").run(job,hash,NOW+4,'coordinated-mike');
  db.prepare("INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)").run(job,'1'.repeat(64),NOW+60000,'groq/model','groq','model','fixture',NOW+3);
- await maintainDirectHudRequests(s.env,NOW+5,send);
+ await maintainDirectHudRequests(s.env,NOW+5,send,()=>NOW+5);
  assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_direct_source_attempt_outcomes WHERE job_id=?').get(job).n,0);
  assert.equal((await directHudRequestStatus(s.env,id,auth)).body.state,'queued');
  await githubPatchTick(s.env,NOW+6,send);
@@ -2681,7 +2693,7 @@ test('one explicit public website repair uses exact website root, independent re
  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,finished_at=?,actual_model='model' WHERE id=?").run(output,hash,NOW+2,job);
  db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'groq','groq/model','model',4,5,?,?,0)").run(job,hash,NOW+2,'website-mike');
  db.prepare("INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)").run(job,'1'.repeat(64),NOW+60000,'groq/model','groq','model','fixture',NOW+1);
- await maintainDirectHudRequests(s.env,NOW+3,send);
+ await maintainDirectHudRequests(s.env,NOW+3,send,()=>NOW+3);
  assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_direct_source_attempt_outcomes WHERE job_id=?').get(job).n,0);
  await githubPatchTick(s.env,NOW+4,send);
  assert.equal(db.prepare('SELECT revision FROM hud_cloud_workforce_jobs WHERE id=?').get('wr-'+job).revision,hash);
@@ -3864,7 +3876,7 @@ test('real restricted-call preflight failure preserves security and supplies exa
  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,finished_at=?,actual_model='model' WHERE id=?").run(prior,hash,NOW+1,id);
  db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'groq','groq/model','model',4,5,?,?,0)").run(id,hash,NOW+1,'actual-source-receipt');
  assert.equal(await prepareWalterReview(s.env,id,prior,hash,NOW+1),null,'new exec call remains prohibited');
- const retry=await maintainDirectHudRequests(s.env,NOW+2,send);assert.equal(retry.status,202,JSON.stringify(retry.body));assert.notEqual(retry.body.job_id,id);
+ const retry=await maintainDirectHudRequests(s.env,NOW+2,send,()=>NOW+2);assert.equal(retry.status,202,JSON.stringify(retry.body));assert.notEqual(retry.body.job_id,id);
  assert.equal(db.prepare('SELECT reason FROM hud_direct_source_attempt_outcomes WHERE job_id=?').get(id).reason,'source_review_preflight_failed');
  const prompt=db.prepare('SELECT prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(retry.body.job_id).prompt;
  assert.match(prompt,/Prior source preflight diagnosis/);assert.match(prompt,/restricted call signature/);assert.match(prompt,/use \.test\(\) instead of a new regex \.exec\(\)/);
@@ -3895,7 +3907,7 @@ test('actual rejected narration reset is stopped before consuming Walter review 
  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,finished_at=?,actual_model='model' WHERE id=?").run(prior,hash,NOW+1,id);
  db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'groq','groq/model','model',4,5,?,?,0)").run(id,hash,NOW+1,'actual-source-receipt');
  assert.equal(await prepareWalterReview(s.env,id,prior,hash,NOW+1),null,'invented hide() must fail preflight, not burn review');
- const retry=await maintainDirectHudRequests(s.env,NOW+2,send);assert.equal(retry.status,202);assert.notEqual(retry.body.job_id,id);
+ const retry=await maintainDirectHudRequests(s.env,NOW+2,send,()=>NOW+2);assert.equal(retry.status,202);assert.notEqual(retry.body.job_id,id);
  assert.equal(db.prepare('SELECT reason FROM hud_direct_source_attempt_outcomes WHERE job_id=?').get(id).reason,'source_review_preflight_failed');
  const prompt=db.prepare('SELECT prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(retry.body.job_id).prompt;
  assert.match(prompt,/hide\(\) does not exist/);assert.match(prompt,/player.hidden=true/);
@@ -3921,7 +3933,7 @@ test('Python multiline source proposal preserves the full original indentation a
  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,finished_at=?,actual_model='model' WHERE id=?").run(prior,hash,NOW+1,id);
  db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'groq','groq/model','model',4,5,?,?,0)").run(id,hash,NOW+1,'actual-source-receipt');
  assert.equal(await prepareWalterReview(s.env,id,prior,hash,NOW+1),null,'partial-line expansion must not waste a reviewer call');
- const retry=await maintainDirectHudRequests(s.env,NOW+2,send);assert.equal(retry.status,202,JSON.stringify(retry.body));
+ const retry=await maintainDirectHudRequests(s.env,NOW+2,send,()=>NOW+2);assert.equal(retry.status,202,JSON.stringify(retry.body));
  const prompt=db.prepare('SELECT prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(retry.body.job_id).prompt;
  assert.match(prompt,/Prior source preflight diagnosis/);assert.match(prompt,/full original return or statement including its leading spaces/);
  const fix=JSON.stringify({...JSON.parse(prior),change:{path:srcPath,blob_sha:src.blob_sha,before:full,after:'    if not pcm or len(pcm)%2:\n        raise ValueError("Invalid PCM")\n'+full}}),fhash=digest(fix);
@@ -4257,7 +4269,7 @@ async function sourceLessonFixture(srcPath,before){
  const draft=(change={},top={})=>JSON.stringify({version:1,base_commit:base,title:'Adjust playback',summary:'Adjust the playback rule.',...top,change:{path:srcPath,blob_sha:blob,before,after:before+' ',...change}});
  const finish=(id,output,at,code=null)=>{db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,finished_at=?,actual_model='model',error_code=? WHERE id=?").run(output,digest(output),at,code,id);
   db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'groq','groq/model','model',4,5,?,?,0)").run(id,digest(output),at,'lesson-receipt-'+(++n));};
- const tick=at=>api.maintainDirectHudRequests(s.env,at,send);
+ const tick=at=>api.maintainDirectHudRequests(s.env,at,send,()=>at);
  return {api,s,db,ask,job,draft,finish,tick};
 }
 
@@ -5056,7 +5068,7 @@ test('registered source diagnosis retains the last exact failed attempt after a 
  db.prepare("INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)").run(id,'a'.repeat(64),NOW+5000,'groq/model','groq','model','fixture private connection',NOW+1);
  await reconcileDirectSourceAttempts(s.env,NOW+3,send);
  const attempt=db.prepare('SELECT reason FROM hud_direct_source_attempt_outcomes WHERE job_id=?').get(id);assert.equal(attempt.reason,'worker_attempt_failed');
- await maintainDirectHudRequests(s.env,NOW+4,send);
+ await maintainDirectHudRequests(s.env,NOW+4,send,()=>NOW+4);
  const read=(await githubPatchStatus(s.env)).standing_finding_outcomes.find(x=>x.check===finding.check);
  assert.equal(read.failed_attempts,1);assert.equal(read.state,'queued');assert.equal(read.error_code,null);assert.equal(read.job_state,'queued');
  assert.deepEqual(read.last_attempt,{reason:'worker_attempt_failed',error_code:'invalid_receipt',provider:'groq'});
@@ -5482,17 +5494,33 @@ test('standing replenishment defers only matching code route cooldown without sp
  db.prepare('UPDATE hud_hosted_chat_presence SET updated_at=?,demand_until=?').run(cooled,cooled+60000);
  assert.equal((await auto(cooled)).status,202,'same exact free route becomes eligible automatically when hold expires');
  db.prepare('UPDATE hud_hosted_chat_holds SET cooldown_until=?').run(cooled+120000);
- const deferred=await maintainDirectHudRequests(s.env,cooled+1,noNetwork);
+ const deferred=await maintainDirectHudRequests(s.env,cooled+1,noNetwork,()=>cooled+1);
  assert.equal(deferred.body.error,'standing_code_route_cooldown');
+ assert.equal(await maintainRepositoryStandingProduct(s.env,cooled+100,noNetwork,()=>cooled+101),null);
+ const observed=(await githubPatchStatus(s.env)).standing_product_discovery;
+ assert.equal(observed.state,'standing_code_route_cooldown');
+ assert.equal(observed.next_eligible_at,cooled+120000);
+ // An expired hold is not sticky. The next scan uses current presence and
+ // reports the waiting row, rather than the previous wake's cooldown.
+ db.prepare('UPDATE hud_hosted_chat_holds SET cooldown_until=?').run(cooled+102);
+ db.prepare('UPDATE hud_hosted_chat_presence SET updated_at=?,demand_until=?').run(cooled+103,cooled+60103);
+ assert.equal(await maintainRepositoryStandingProduct(s.env,cooled+103,noNetwork,()=>cooled+104),null);
+ const recovered=(await githubPatchStatus(s.env)).standing_product_discovery;
+ assert.equal(recovered.state,'earlier_source_request');assert(!Object.hasOwn(recovered,'next_eligible_at'));
+ db.prepare('UPDATE hud_hosted_chat_holds SET cooldown_until=?').run(cooled+120000);
  assert.equal(db.prepare('SELECT state FROM hud_direct_source_requests WHERE session_sha256=?').get(digest(rule.id)).state,'waiting');
  assert.equal(attemptCount(),0);
  // Identical owner request coalesces with the existing exact standing
  // request; a truly distinct owner request still enters despite the hold.
- assert.equal((await queueDirectHudRepair(s.env,request,digest('explicit owner same'),cooled+2,noNetwork,null,true)).status,200);
+ assert.equal((await queueDirectHudRepair(s.env,request,digest('explicit owner same'),cooled+105,noNetwork,null,true)).status,200);
  const ownerRequest={confirm:'assign_public_hud_source_v1',text:'Fix repository file tools/video_version_delta_qa.py:1: Improve exact video metadata handling.'};
- assert.equal((await queueDirectHudRepair(s.env,ownerRequest,digest('explicit owner'),cooled+2,noNetwork,null,true)).status,202,'distinct ordinary owner intake is not rejected by automatic gate');
+ assert.equal((await queueDirectHudRepair(s.env,ownerRequest,digest('explicit owner'),cooled+105,noNetwork,null,true)).status,202,'distinct ordinary owner intake is not rejected by automatic gate');
+ assert.equal(await maintainRepositoryStandingProduct(s.env,cooled+106,noNetwork,()=>cooled+107),null);
+ assert.equal((await githubPatchStatus(s.env)).standing_product_discovery.state,'earlier_source_request');
  db.exec('UPDATE hud_cloud_workforce_control SET enabled=0');
- assert.equal((await auto(cooled+3)).body.error,'workforce_stopped');
+ assert.equal(await maintainRepositoryStandingProduct(s.env,cooled+108,noNetwork,()=>cooled+109),null);
+ assert.equal((await githubPatchStatus(s.env)).standing_product_discovery.state,'disabled_or_stopped');
+ assert.equal((await auto(cooled+110)).body.error,'workforce_stopped');
  assert.equal(attemptCount(),0);db.close();
 });
 
@@ -5532,4 +5560,78 @@ test('marketing studio source gate rejects testing resolved out and accepts only
  assert.equal(f.db.prepare('SELECT reason FROM hud_direct_source_attempt_outcomes WHERE job_id=?').get(id).reason,'source_review_preflight_failed');
  assert.match(f.job(retry.body.job_id).prompt,/ORIGINAL args\.output\.is_symlink\(\)/);
  assert.equal(f.job('wr-'+id),undefined);f.db.close();
+});
+
+test('standing admission samples a fresh clock after maintenance and public source reads without relaxing route freshness',async()=>{
+ const {maintainRepositoryStandingProduct}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ for(const variant of ['maintenance','source','future','stale','stop','expired']){
+  const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
+  db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,variant==='expired'?NOW+30000:253402214399999);
+  seedStandingCode(s,NOW);
+  let at=NOW,refreshed=false;
+  const refresh=()=>{
+   if(refreshed)return;
+   refreshed=true;at=NOW+60000;
+   if(variant==='future')seedStandingCode(s,at+1);
+   else if(variant!=='stale')seedStandingCode(s,at);
+   if(variant==='stop')db.exec('UPDATE hud_cloud_workforce_control SET enabled=0');
+  };
+  const srcPath='dashboard/command-center/native-v8-9/project-terminal-files.mjs',src='// public video library\n.rv-library-compact .rv-video-actions .rw-video-play{display:none}\n';
+  const upstream0=upstream(s,calls,{source:src,sourcePath:srcPath});
+  const send=async(url,init)=>{
+   if(url==='https://api.github.com/repos/TeamRovor/rovor-video-engine')return Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'});
+   if(variant!=='maintenance'&&url.endsWith('/git/blobs/'+blob))refresh();
+   return upstream0(url,init);
+  };
+  if(variant==='maintenance'){
+   // Simulate another hosted heartbeat during the earlier awaited D1 work
+   // before the standing lane starts; no model or GitHub mutation occurs.
+   const prepare=s.env.DB.prepare;
+   s.env.DB.prepare=function(sql){
+    const stmt=prepare.call(this,sql);
+    if(sql.includes('SELECT active,source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1')){
+     const first=stmt.first;stmt.first=async()=>{const row=await first();refresh();return row;};
+    }
+    return stmt;
+   };
+   await githubPatchTick(s.env,NOW,send,()=>at);
+  }else await maintainRepositoryStandingProduct(s.env,NOW,send,()=>at);
+  const jobs=db.prepare("SELECT state,created_at FROM hud_cloud_workforce_jobs WHERE id LIKE 'gc-patch-src-%'").all();
+  if(['maintenance','source'].includes(variant)){
+   assert.equal(jobs.length,1,variant);assert.equal(jobs[0].state,'queued');assert.equal(jobs[0].created_at,at);
+  }else{
+   assert.equal(jobs.length,0,variant);
+   assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_direct_source_requests').get().n,0,variant);
+  }
+  assert.equal(calls.filter(x=>x.method!=='GET'&&!x.url.endsWith('/access_tokens')).length,0,variant);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_direct_source_attempt_outcomes').get().n,0,variant);
+  db.close();
+ }
+});
+
+test('direct worker wake without an injected clock observes the latest waiting standing route and never retries or bypasses STOP',async(t)=>{
+ const {queueDirectHudRepair,maintainDirectHudRequests,reviewedProductRules}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const {VERIFIED_SOURCE_FINDINGS}=await import('../integrations/hud-cloud/verified-source-findings.mjs');
+ const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
+ seedStandingCode(s,NOW);
+ const rule=reviewedProductRules(VERIFIED_SOURCE_FINDINGS).find(x=>x.check==='project-back-focus-selected-v1');
+ const request={confirm:'assign_public_hud_source_v1',text:'Fix repository file '+rule.path+':1: '+rule.objective};
+ const admitted=await queueDirectHudRepair(s.env,request,digest(rule.id),NOW,()=>{throw Error('queue-only');},{},true);
+ assert.equal(admitted.status,202);
+ const src=rule.find+'\n',upstream0=upstream(s,calls,{source:src,sourcePath:rule.path});
+ const send=(url,init)=>url==='https://api.github.com/repos/TeamRovor/rovor-video-engine'?Promise.resolve(Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'})):upstream0(url,init);
+ let at=NOW+60000;t.mock.method(Date,'now',()=>at);seedStandingCode(s,at);
+ const created=await maintainDirectHudRequests(s.env,NOW,send);
+ assert.equal(created?.status,202,JSON.stringify(created?.body));
+ const job=db.prepare('SELECT state,created_at FROM hud_cloud_workforce_jobs WHERE id=?').get(created.body.job_id);
+ assert.deepEqual({...job},{state:'queued',created_at:at});
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_direct_source_attempt_outcomes').get().n,0);
+ db.exec('UPDATE hud_cloud_workforce_control SET enabled=0');
+ assert.equal(await maintainDirectHudRequests(s.env,NOW,send),undefined);
+ assert.equal(db.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE id LIKE 'gc-patch-src-%'").get().n,1);
+ assert.equal(calls.filter(x=>x.method!=='GET'&&!x.url.endsWith('/access_tokens')).length,0);
+ db.close();
 });
