@@ -12,6 +12,11 @@ FORMAT = "rovor.repo_worktree.v1"
 SHA = re.compile(r"^[a-f0-9]{40}$")
 HASH = re.compile(r"^[a-f0-9]{64}$")
 WEBSITE_ROOT = 'website/public/index.html'
+CHAT_SOURCE = 'dashboard/command-center/native-v8-9/hud-chat.js'
+# Match repoSourceByteLimit in the gateway: only the fixed chat path has
+# additional headroom. Other paths and the aggregate wire budget stay fixed.
+CHAT_SOURCE_LIMIT = 400000
+SOURCE_LIMIT = 300000
 PATH = re.compile(r"^(?:website/public/index\.html|dashboard/command-center/native-v8-9/(?:hud-chat\.js|operator-workspace\.mjs|workforce-job-detail\.mjs|hud-mobile\.css|workload-popup\.css|operator-workspace\.css)|(?:architecture|business|design)/[A-Za-z0-9_./-]+\.md|evan-engine/[A-Za-z0-9_./-]+\.(?:py|mjs|js|ts|md))$")
 def blob(data):
     return hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
@@ -35,7 +40,8 @@ def worktree(request):
             if not isinstance(path, str) or not PATH.fullmatch(path) or any(x in ("", ".", "..") or x.startswith(".") for x in path.split("/")) or path in seen:
                 raise ValueError("scope")
             seen.add(path)
-            if not text(f["content"], 300000) or not text(f["before"], 2000) or not text(f["after"], 2000) or f["before"] == f["after"]:
+            cap = CHAT_SOURCE_LIMIT if path == CHAT_SOURCE else SOURCE_LIMIT
+            if not text(f["content"], cap) or not text(f["before"], 2000) or not text(f["after"], 2000) or f["before"] == f["after"]:
                 raise ValueError("content")
             original = f["content"].encode("utf-8")
             before = f["before"].encode("utf-8")
@@ -48,7 +54,7 @@ def worktree(request):
             if blob(dest.read_bytes()) != f["blob_sha"]:
                 raise ValueError("source")
             updated = dest.read_bytes().replace(before, after, 1)
-            if not 0 < len(updated) <= 300000:
+            if not 0 < len(updated) <= cap:
                 raise ValueError("content")
             dest.write_bytes(updated)
             saved = dest.read_bytes()

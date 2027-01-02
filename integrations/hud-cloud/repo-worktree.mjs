@@ -1,4 +1,5 @@
 import {WEBSITE_ROOT_PATH} from './website-source-tools.mjs';
+import {repoSourceByteLimit} from './repo-source.mjs';
 // Exact scoped multi-file worktree contract; no shell, token or model supplied path.
 export const REPO_WORKTREE_FORMAT='rovor.repo_worktree.v1';
 export const REPO_WORKTREE_BYTES=900000;
@@ -34,9 +35,12 @@ export async function worktreeExpected(request){
  if(!own(request,'base_commit,files,format,job_id')||request.format!==REPO_WORKTREE_FORMAT||!sha.test(request.base_commit)||!hash.test(request.job_id)||!scopedCount(request.files)||encoder.encode(JSON.stringify(request)).length>REPO_WORKTREE_BYTES)throw Error('worktree_input_invalid');
  const changes=[];
  for(const f of request.files){
-  if(!own(f,'after,before,blob_sha,content,path')||!text(f.content,300000)||!text(f.before,2000)||!text(f.after,2000)||f.before===f.after||await gitBlobSha(f.content)!==f.blob_sha||f.content.split(f.before).length!==2)throw Error('worktree_input_invalid');
+  // The existing gateway allows a larger exact chat source, not arbitrary
+  // large files. Use the same bounded per-path byte policy for both sides.
+  const cap=repoSourceByteLimit(f.path);
+  if(!own(f,'after,before,blob_sha,content,path')||!text(f.content,cap)||!text(f.before,2000)||!text(f.after,2000)||f.before===f.after||await gitBlobSha(f.content)!==f.blob_sha||f.content.split(f.before).length!==2)throw Error('worktree_input_invalid');
   const next=f.content.replace(f.before,()=>f.after);
-  if(!text(next,300000))throw Error('worktree_input_invalid');
+  if(!text(next,cap))throw Error('worktree_input_invalid');
   changes.push({path:f.path,blob_sha:f.blob_sha,new_blob_sha:await gitBlobSha(next),sha256:await sha256(next)});
  }
  return {format:REPO_WORKTREE_FORMAT,job_id:request.job_id,base_commit:request.base_commit,changes};
