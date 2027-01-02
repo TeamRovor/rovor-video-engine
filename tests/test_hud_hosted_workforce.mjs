@@ -2700,15 +2700,18 @@ test('secondary producer preserves exact atomic primary, STOP and foreground gua
 // discover another authorized job without waiting five minutes or replaying it.
 async function uncertainExactDiscoveryFixture(){
  const f=setup(),d=f.sqlite,now=NOW,plan={active:1,source_commit:'a'.repeat(40),approved_at:now-1000,expires_at:now+86400000};
- const {refillDiscovery,HOSTED_BACKGROUND_DAILY}=await import('../integrations/hud-cloud/approved-workforce.mjs');
+ const {discoveryPrompt}=await import('../integrations/hud-cloud/approved-workforce.mjs');
  d.prepare("INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)").run('bootstrap-connection','b'.repeat(64),now,now,'key-id');
  d.prepare('INSERT INTO hud_hosted_worker_contact VALUES(1,?)').run(now);
  d.exec('UPDATE hud_cloud_workforce_control SET enabled=1');
  d.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=?').run(plan.source_commit,plan.approved_at,plan.expires_at);
  const add=(key,at)=>d.prepare("INSERT INTO hud_auto_discovery_inbox(id,discovery_key,day_id,created_at,content,priority,state) VALUES(?,?,?,?,?,90,'pending_review')").run(crypto.randomUUID(),key,Math.floor(at/86400000),at,'[ROVOR-DISCOVERY:'+key+'] Verified public defect');
  add('pr-1901',now);
- assert.equal((await refillDiscovery(f.DB,plan,now,HOSTED_BACKGROUND_DAILY)).queued,true);
- const id=d.prepare("SELECT id FROM hud_cloud_workforce_jobs WHERE task_id='cloud-discovery-pr-1901'").get().id;
+ // Historical legacy job already existed before the owner retired reports.
+ const id='gc-rec-'+createHash('sha256').update('rovor-discovery-v2:pr-1901').digest('hex').slice(0,48);
+ d.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review)
+  VALUES(?,'cloud-discovery-pr-1901','Mike','code_review','Investigate verified GitHub discovery pr-1901',?,?,'v2',?,'queued','not_recorded')`)
+  .run(id,discoveryPrompt('pr-1901',90),plan.source_commit,now);
  const started=now+100,authorized=now+200,finished=now+92000,expiry=authorized+120000;
  d.prepare("UPDATE hud_cloud_workforce_jobs SET state='uncertain',started_at=?,finished_at=?,error_code='chat_upstream_unavailable' WHERE id=?").run(started,finished,id);
  d.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(id,'b'.repeat(64),expiry,rule.route,rule.provider,rule.actual_model,rule.connection_id,authorized);
@@ -2716,7 +2719,7 @@ async function uncertainExactDiscoveryFixture(){
  return {f,d,plan,id,expiry,authorized,finished};
 }
 
-test('expired exact discovery uncertainty wakes existing worker reconcile and preserves the distinct successor without route proof',async()=>{
+test('expired exact discovery uncertainty reconciles without route proof and never promotes another numeric report',async()=>{
  const {f,d,plan,id,expiry,authorized,finished}=await uncertainExactDiscoveryFixture();
  const {hostedDemand,claimHosted}=await import('../integrations/hud-cloud/hosted-workforce.mjs');
  const {selectPreflightJob,HOSTED_BACKGROUND_DAILY}=await import('../integrations/hud-cloud/approved-workforce.mjs');
@@ -2730,12 +2733,32 @@ test('expired exact discovery uncertainty wakes existing worker reconcile and pr
  assert.deepEqual({...old},{state:'failed',error_code:'walter_closed_unknown_result'});
  const receipt=d.prepare('SELECT original_state,original_error_code,original_authorized_at,original_finished_at FROM hud_hosted_uncertain_closures WHERE job_id=?').get(id);
  assert.deepEqual({...receipt},{original_state:'uncertain',original_error_code:'chat_upstream_unavailable',original_authorized_at:authorized,original_finished_at:finished});
- assert.equal(await hostedDemand(f.DB,expiry+1),'pending','distinct fresh evidence makes the ordinary worker poll productive again');
+ assert.equal(await hostedDemand(f.DB,expiry+1),'idle','numeric metadata never wakes model inference');
  let checked=[];
  const picked=await selectPreflightJob(f.DB,plan,expiry+1,async key=>{checked.push(key);return {state:'actionable'};},HOSTED_BACKGROUND_DAILY,[rule],HOSTED_BACKGROUND_DAILY+24);
- assert.equal(picked.next?.task_id,'cloud-discovery-pr-1902');assert.deepEqual(checked,['cloud-discovery-pr-1902']);assert.notEqual(picked.next.id,id);
+ assert.equal(picked.next,null);assert.deepEqual(checked,[]);
+ assert.equal(d.prepare("SELECT COUNT(*) n FROM hud_auto_discovery_inbox WHERE discovery_key='pr-1902'").get().n,1);
  assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_hosted_uncertain_closures').get().n,1);
  assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage').get().n,0);
+ assert.equal(f.posts.length,0);
+});
+
+test('worker retires an exact unstarted legacy numeric report before route proof, while metadata remains readable',async()=>{
+ const {f,d,id,expiry}=await uncertainExactDiscoveryFixture();
+ const {hostedDemand,claimHosted}=await import('../integrations/hud-cloud/hosted-workforce.mjs');
+ // A distinct historical fixture starts queued before any lease; remove the
+ // synthetic claim and timing metadata created by the shared fixture.
+ d.prepare('DELETE FROM hud_hosted_workforce_claims WHERE job_id=?').run(id);
+ d.prepare("UPDATE hud_cloud_workforce_jobs SET state='queued',started_at=NULL,finished_at=NULL,error_code=NULL WHERE id=?").run(id);
+ assert.equal(await hostedDemand(f.DB,expiry),'reconcile');
+ assert.equal(d.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(id).state,'queued');
+ const r=await claimHosted(f.env,{proofs:[]},expiry,async()=>{throw Error('no network for plan-only retirement');});
+ assert.equal(r.status,200);assert.equal(r.body.job,null);assert.equal(r.body.state,'no_verified_free_route');
+ assert.deepEqual({...d.prepare('SELECT state,started_at,error_code FROM hud_cloud_workforce_jobs WHERE id=?').get(id)},
+  {state:'failed',started_at:null,error_code:'owner_focus_plan_only'});
+ assert.equal(d.prepare("SELECT COUNT(*) n FROM hud_auto_discovery_inbox").get().n,2);
+ assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_claims').get().n,0);
+ assert.equal(await hostedDemand(f.DB,expiry+1),'idle');
  assert.equal(f.posts.length,0);
 });
 
