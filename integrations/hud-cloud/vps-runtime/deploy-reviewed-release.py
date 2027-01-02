@@ -472,10 +472,14 @@ def main():
                 # queued, independently verified descendant before restarting.
                 try:latest=head() if live else sha
                 except (Wait,Fail):raise Wait('github_head_unavailable')
-                if verified_tip_pending(sha,latest):
-                    status(sha,rid,'waiting_idle','newer_verified_release_pending')
-                    return
-                if live and healthy_grace and in_coalesce_grace() and sha!=latest:
+                # Only coalesce within the bounded healthy grace. Otherwise
+                # a stream of verified newer commits could starve every staged
+                # ancestor (or an unhealthy live HUD) indefinitely. Activation
+                # still rechecks main/live ancestry and active-work preservation.
+                if healthy_grace and in_coalesce_grace() and sha!=latest:
+                    if verified_tip_pending(sha,latest):
+                        status(sha,rid,'waiting_idle','newer_verified_release_pending')
+                        return
                     raise Wait('coalescing_newer_main')
                 activate(release,sha,rid)
             status(sha,rid,'complete');path.unlink();return
@@ -501,4 +505,3 @@ def main():
     if waiting:return
 
 if __name__=='__main__': main()
-

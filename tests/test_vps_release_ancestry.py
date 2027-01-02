@@ -235,21 +235,40 @@ class TestReleaseQueue(unittest.TestCase):
             (pending/(older+'.json')).write_text(json.dumps({'sha':older,'run_id':11}))
             with patch.object(release,'ROOT',root),patch.object(release,'SPOOL',spool),patch.object(release,'retain'),patch.object(release,'refresh_installed_deployer'),patch.object(release,'health',return_value=True),patch.object(release,'head',return_value=tip),patch.object(release,'verify'),patch.object(release,'prepare',return_value=root),patch.object(release,'status'),patch.object(release,'activate') as activate,patch.object(release.time,'time',return_value=1000+release.MIN_DEPLOY_INTERVAL+release.COALESCE_GRACE+1):
                 release.main();activate.assert_called_once_with(root,older,11)
-    def test_newly_verified_tip_arriving_during_staging_prevents_old_activation(self):
+    def test_newly_verified_tip_arriving_during_staging_respects_bounded_grace(self):
         from unittest.mock import patch
         live,older,tip=('a'*40,'b'*40,'c'*40)
-        with tempfile.TemporaryDirectory() as tmp:
-            root=Path(tmp)/'root';root.mkdir();(root/'current-hud-release').write_text(live)
-            (root/release.LAST_ACTIVATION).write_text('1000')
-            spool=Path(tmp)/'spool';pending=spool/'pending';pending.mkdir(parents=True)
-            old_path=pending/(older+'.json');old_path.write_text(json.dumps({'sha':older,'run_id':11}))
-            def stage(sha,rid):
-                (pending/(tip+'.json')).write_text(json.dumps({'sha':tip,'run_id':12}));return root
-            statuses=[]
-            with patch.object(release,'ROOT',root),patch.object(release,'SPOOL',spool),patch.object(release,'retain'),patch.object(release,'refresh_installed_deployer'),patch.object(release,'head',side_effect=[older,tip]),patch.object(release,'ancestor',return_value=True),patch.object(release,'verify'),patch.object(release,'prepare',side_effect=stage),patch.object(release,'activate') as activate,patch.object(release,'status',side_effect=lambda sha,rid,state,reason=None:statuses.append((sha,state,reason))),patch.object(release.time,'time',return_value=1000+release.MIN_DEPLOY_INTERVAL+release.COALESCE_GRACE+1):
-                release.main();activate.assert_not_called()
-                self.assertIn((older,'waiting_idle','newer_verified_release_pending'),statuses)
-                self.assertTrue(old_path.is_file())
+        grace_start=1000+release.MIN_DEPLOY_INTERVAL
+        grace_end=grace_start+release.COALESCE_GRACE
+        for name, healthy, start, staged, defer in (
+            ('healthy within grace', True, grace_start, grace_start, True),
+            ('healthy after grace', True, grace_end+1, grace_end+1, False),
+            ('grace expires during staging', True, grace_start, grace_end+1, False),
+            ('unhealthy within grace', False, grace_start, grace_start, False),
+        ):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                root=Path(tmp)/'root';root.mkdir();(root/'current-hud-release').write_text(live)
+                (root/release.LAST_ACTIVATION).write_text('1000')
+                spool=Path(tmp)/'spool';pending=spool/'pending';pending.mkdir(parents=True)
+                old_path=pending/(older+'.json');old_path.write_text(json.dumps({'sha':older,'run_id':11}))
+                new_path=pending/(tip+'.json')
+                clock=[start]
+                def stage(sha,rid):
+                    new_path.write_text(json.dumps({'sha':tip,'run_id':12}))
+                    clock[0]=staged
+                    return root
+                statuses=[]
+                with patch.object(release,'ROOT',root),patch.object(release,'SPOOL',spool),patch.object(release,'retain'),patch.object(release,'refresh_installed_deployer'),patch.object(release,'health',return_value=healthy),patch.object(release,'head',side_effect=[older,tip]),patch.object(release,'ancestor',return_value=True),patch.object(release,'verify'),patch.object(release,'prepare',side_effect=stage),patch.object(release,'activate') as activate,patch.object(release,'status',side_effect=lambda sha,rid,state,reason=None:statuses.append((sha,state,reason))),patch.object(release.time,'time',side_effect=lambda:clock[0]):
+                    release.main()
+                    if defer:
+                        activate.assert_not_called()
+                        self.assertIn((older,'waiting_idle','newer_verified_release_pending'),statuses)
+                        self.assertTrue(old_path.is_file())
+                    else:
+                        activate.assert_called_once_with(root,older,11)
+                        self.assertIn((older,'complete',None),statuses)
+                        self.assertFalse(old_path.is_file())
+                    self.assertTrue(new_path.is_file())
     def test_healthy_descendant_coalesces_only_independently_verified_older_request(self):
         from unittest.mock import patch
         old,live,newer,unknown=('a'*40,'b'*40,'c'*40,'d'*40)
@@ -436,4 +455,3 @@ class TestReleaseReceiver(unittest.TestCase):
             file.write_text(json.dumps({'sha':sha,'run_id':10,'state':'complete'}));pending.unlink();self.assertEqual(status()['state'],'complete')
 
 if __name__=='__main__':unittest.main()
-
