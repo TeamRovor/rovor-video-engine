@@ -10774,10 +10774,26 @@
         "tests/test_hud_native_code_tools.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2027-01-02T00:17:48.399Z",
-      "next_update": "After targeted regression and protected CI",
-      "next_action": "Keep exact valid source review conditioning; reject malformed canonical source-review identities before inference instead of falling through to generic author work. Verify legacy valid review packets and unrelated tasks remain intact.",
-      "acceptance": "A malformed canonical wr-gc-patch-src review cannot send a provider request; valid single/multi legacy and projected review prompts retain exact bytes and current route-specific budgets; unrelated drafts/reviews unchanged."
+      "updated_at": "2027-01-02T00:21:25.254Z",
+      "next_update": "After PR #1634 protected CI",
+      "next_action": "PR #1634 open. Exact canonical malformed review now returns invalid_receipt without provider inference; all valid contracts preserved. 15/15 native code tools tests, 16 direct assertions passed. Merge after protected safety CI; inspect release readback and real review receipts.",
+      "acceptance": "A malformed canonical wr-gc-patch-src review cannot send a provider request; valid single/multi legacy and projected review prompts retain exact bytes and current route-specific budgets; unrelated drafts/reviews unchanged.",
+      "evidence": [
+        {
+          "commit": "bc03477e7e69f16e733c1357362b0ecec3968da3",
+          "platform": "macOS Node 24.22.0",
+          "check": "node --test tests/test_hud_native_code_tools.mjs",
+          "result": "15 passed; actual worker refused malformed canonical exact source review with 0 provider requests; 16 additional direct assertions passed using pinned dependencies",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/1634"
+        },
+        {
+          "commit": "4528b02c316911bf9b83c5f4b0b976aca5ed4f31",
+          "platform": "macOS Python 3.9.6",
+          "check": "project_loop.py check and task_routing_pair.py",
+          "result": "297-task pair valid; independent claim re-read",
+          "reference": "coordination/tasks.json"
+        }
+      ]
     }
   ]
 }
