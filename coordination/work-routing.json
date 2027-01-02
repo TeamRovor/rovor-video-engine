@@ -2006,6 +2006,16 @@
         "local-exec"
       ]
     },
+    "verified-discovery-source-map-20270102": {
+      "lane": "operations",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci",
+        "local-exec"
+      ],
+      "objective": "reduce-repeat-work"
+    },
     "native-workforce-continuous-replenishment-20261231": {
       "lane": "operations",
       "requires": [
