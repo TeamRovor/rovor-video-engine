@@ -17,16 +17,17 @@ const safeFailure={
 // callers keep the original stateless behavior. Never time out and replay
 // an outstanding side effect. Release a lease only when its promise settles.
 let active=null;
-// A distinct cron wake that lands behind a busy workforce or discovery pass
-// must not disappear until the next five-minute interval. Keep only the
-// latest pending wake per lane; execute it under the existing lease once
-// the active pass settles, with its own fresh clock and persistent guards.
+// A distinct cron wake behind busy workforce, discovery, or business
+// maintenance must not disappear until the next five-minute interval. The
+// maintenance pass includes objective replenishment and supervisor review.
+// Keep only the latest pending wake per lane; execute it under the existing
+// lease once the active pass settles, with its own fresh clock and guards.
 const pendingWakes=new Map();
 export function enableVpsLaneIsolation(){active??=new Set();}
 async function runLane(name,execute){
  if(!active)return execute();
  if(active.has(name)){
-  if(name==='workforce'||name==='discovery')pendingWakes.set(name,execute);
+  if(name==='workforce'||name==='discovery'||name==='maintenance')pendingWakes.set(name,execute);
   return 'scheduled_'+name+'_still_running';
  }
  active.add(name);
