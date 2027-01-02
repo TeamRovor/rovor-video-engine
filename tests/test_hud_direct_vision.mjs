@@ -49,6 +49,12 @@ test('gateway inference accepts text/tool JSON but fails closed on multimodal pa
   {...plain,tools:[{type:'function',function:{name:'test',parameters:{payload:image.base64}}}]},
   {...plain,messages:[{role:'user',content:'A'.repeat(500)}]}
  ])assert.equal(omniTextOnly(bad),false);
+ // Only the tool-result role can carry a tool_call_id; the assistant
+ // invocation branch must not let an unchecked field hide raw media bytes.
+ const assistant={role:'assistant',content:null,tool_calls:[{id:'fixture',type:'function',function:{name:'read_source',arguments:'{}'}}]};
+ assert(omniTextOnly({...plain,messages:[...plain.messages,assistant]}));
+ for(const tool_call_id of [{bytes:Array.from({length:64},(_,i)=>i)},Buffer.from('raw media'),image.base64,'fixture',null,undefined])
+  assert.equal(omniTextOnly({...plain,messages:[...plain.messages,{...assistant,tool_call_id}]}),false);
  assert.equal(hostedRpcTimeout('/api/hud/hosted-worker/chat-vision'),45000);
 });
 test('real private image claim projection withholds image and prompt from companion',async()=>{

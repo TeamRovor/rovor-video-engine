@@ -119,7 +119,7 @@ export function omniTextOnly(body){
  return body.messages.every(m=>{
   if(!record(m)||!['system','user','assistant','tool'].includes(m.role)||Object.keys(m).some(k=>!['role','content','tool_calls','tool_call_id'].includes(k)))return false;
   if(m.role==='assistant'&&m.tool_calls!==undefined){
-   return (m.content===null||textValue(m.content))&&Array.isArray(m.tool_calls)&&m.tool_calls.length>0&&m.tool_calls.every(c=>
+   return !Object.hasOwn(m,'tool_call_id')&&(m.content===null||textValue(m.content))&&Array.isArray(m.tool_calls)&&m.tool_calls.length>0&&m.tool_calls.every(c=>
     record(c)&&Object.keys(c).every(k=>['id','type','function'].includes(k))&&c.type==='function'&&textValue(c.id)&&record(c.function)&&
     Object.keys(c.function).every(k=>['name','arguments'].includes(k))&&textValue(c.function.name)&&textValue(c.function.arguments));
   }
