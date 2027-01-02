@@ -30,10 +30,10 @@ const standingDiscoveryStates=new Set(['disabled_or_stopped','standing_inactive'
  'github_read_token_unavailable','github_read_token_auth_denied','github_read_token_rate_limited','github_read_token_scope_invalid',
  'github_public_read_unavailable','github_main_ref_unavailable','github_main_commit_unavailable','github_main_tree_unavailable',
  'github_snapshot_unavailable','assignment_queued','request_blocked','request_waiting','request_not_admitted',
- 'source_read_unavailable','trusted_source_prerequisite_required','no_matching_source','all_rules_attempted','discovery_unavailable']);
+ 'source_read_unavailable','trusted_source_prerequisite_required','standing_code_route_unavailable','standing_code_route_cooldown','no_matching_source','all_rules_attempted','discovery_unavailable']);
 const orphanedWriterStates=new Set(['local_receipt','local_writer_identity','local_event_prefix','local_event_time','independent_review','registry_scope','remote_pr','remote_branch','remote_source','remote_diff','live_ancestry','protected_run','live_source','current_source','final_snapshot','atomic_disposition','settled']);
 const nativeReleaseStates=new Set(['disabled_or_stopped','standing_inactive','release_reconciliation_required','no_eligible_draft',
- 'exact_review_required','exact_native_scope_required','pr_not_exact_or_mergeable','exact_ci_not_green','source_changed','source_repin_queued',
+ 'exact_review_required','external_review_changes_requested','external_review_unavailable','exact_native_scope_required','pr_not_exact_or_mergeable','exact_ci_not_green','source_changed','source_repin_queued',
  'source_scope_invalidated','source_pr_closed_unmerged','pr_file_scope_invalid','pr_blob_invalid','pr_blob_mismatch','pr_head_invalid',
  'pr_tree_invalid','stopped_or_expired','release_already_claimed','merged_pending_protected_deploy','release_not_completed','publisher_unconfirmed']);
 function orphanedWriterReading(value,now){
@@ -59,7 +59,8 @@ function laneObservation(value,states,now){
     path:d.path,patch_state:d.patch_state,patch_expired:d.patch_expired,pr_number:d.pr_number,patch_error:d.patch_error,release_state:d.release_state,has_events:d.has_events}));
   if(details.length)fence.file_details=details;
  }
- return {state:value.state,observed_at:value.observed_at,fresh:now-value.observed_at<=360000,...(fence?{source_author_fence:fence}:{})};
+ const next=value.state==='standing_code_route_cooldown'&&Number.isSafeInteger(value.next_eligible_at)&&value.next_eligible_at>Math.max(now,value.observed_at)&&value.next_eligible_at<=now+366*86400000?value.next_eligible_at:null;
+ return {state:value.state,observed_at:value.observed_at,fresh:now-value.observed_at<=360000,...(fence?{source_author_fence:fence}:{}),...(next!==null?{next_eligible_at:next}:{})};
 }
 
 // Recent writer rows are already delivered by the authenticated GET. Keep
