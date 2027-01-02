@@ -10510,15 +10510,16 @@
       "owner": "Amar / ChatGPT provider-independent GitHub execution 20261230",
       "branch": "fix/prioritize-real-workforce-objectives-20261231",
       "scopes": [
-        "integrations/hud-cloud/business-autonomy.mjs",
-        "integrations/hud-cloud/project-actions.mjs",
-        "tests/test_project_actions.mjs"
+        "integrations/hud-cloud/project-actions.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2026-12-31T07:48:24.373Z",
+      "updated_at": "2027-01-02T03:24:54.487Z",
       "next_update": "After focused order regression and protected release readback",
-      "next_action": "Maintain explicit ready-action precedence, discovery recovery and Walter independent reviews; prioritize real canonical objective admission above unprioritized legacy followups and media recovery. Verify fallback priority order and each lane still runs once with unchanged durable admission.",
-      "acceptance": "Exact active project action order, recovery and review stay ahead of ordinary objective admission; replenishment now precedes idle legacy business producers, expensive media/template recovery, and reconciliation; fallback uses same useful order. All other stages still run and durable STOP/free/source/owner controls remain unchanged."
+      "next_action": "Maintain explicit ready-action precedence, discovery recovery and Walter independent reviews; prioritize real canonical objective admission above unprioritized legacy followups and media recovery. Verify fallback priority order and each lane still runs once with unchanged durable admission. Same-wake discovery recovery scope (business-autonomy.mjs + tests/test_project_actions.mjs) explicitly transferred to Evan Dot per TeamRovor handoff 8297738920; project-actions.mjs stays with the existing owner. Coordinate #1659 wrapper separately.",
+      "acceptance": "Exact active project action order, recovery and review stay ahead of ordinary objective admission; replenishment now precedes idle legacy business producers, expensive media/template recovery, and reconciliation; fallback uses same useful order. All other stages still run and durable STOP/free/source/owner controls remain unchanged.",
+      "links": [
+        "https://github.com/TeamRovor/rovor-video-engine/issues/1646#issuecomment-8297738920"
+      ]
     },
     {
       "id": "ask-rovor-app-preview-finish-20261231",
@@ -11085,6 +11086,27 @@
         "https://github.com/TeamRovor/rovor-video-engine/issues/1646#issuecomment-8297651213",
         "https://github.com/TeamRovor/rovor-video-engine/issues/1486",
         "https://github.com/TeamRovor/rovor-video-engine/issues/1653"
+      ]
+    },
+    {
+      "id": "priority-zero-same-wake-discovery-recovery-20270102",
+      "title": "Replenish distinct discovery work immediately after safe unknown-outcome reconciliation",
+      "priority": 1,
+      "status": "active",
+      "owner": "Evan / Dot Priority Zero recovery 20270102",
+      "branch": "fix/same-wake-discovery-recovery-20270102",
+      "scopes": [
+        "integrations/hud-cloud/business-autonomy.mjs",
+        "tests/test_project_actions.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2027-01-02T03:24:54.487Z",
+      "next_update": "After paired scope integration, reproduce exact same-wake promotion and submit focused source PR.",
+      "next_action": "Existing maintainBusinessLanes discovery_recovery returns true on exact bounded quarantine, but only positive afterReceipt triggers nativeAfterProjects. A successful scheduled-maintenance unknown closure can leave fresh actionable discovery until another scheduler wake. Invoke existing native fallback once after exact closure only; preserve requestBusinessWork callers' single continuation invocation, occupied-queue checks, explicit owner priority, STOP, standing, exact source, free cap and no replay. Coordinate original Evan #1659 wrapper without changing it.",
+      "acceptance": "A scheduled maintenance pass that safely closes an exact expired unknown discovery lease and leaves fresh distinct verified work can promote one eligible new assignment in the same wake; no new attempt on old job, no duplicate fallback on owner request or positive receipt, no promotion on false/failed closure or STOP/occupied/standing failure. Focused actual SQLite/native scheduler regression and protected review before release; no fabricated activity.",
+      "links": [
+        "https://github.com/TeamRovor/rovor-video-engine/issues/1646#issuecomment-8297738920",
+        "https://github.com/TeamRovor/rovor-video-engine/issues/1486"
       ]
     }
   ]
