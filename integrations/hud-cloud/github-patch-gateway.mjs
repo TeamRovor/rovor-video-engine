@@ -438,6 +438,23 @@ function providerLimitedScopeInvalid(c,p){
  return /\$\{\s*(?:hosted\s*&&\s*)?admission\.provider_limited\s*\?/.test(c.after)||/\$\{\s*admission\.provider_limited\s*===\s*true\s*\?/.test(c.after);
 }
 const providerLimitedScopeHint='Use the existing hosted flag AND admission.provider_limited===true together. Only that case omits the internal rolling_day_limit sentinel; preserve the ordinary count/limit wording in all other cases.';
+// The marketing studio resolves args.output before testing the existing
+// nonempty-directory guard. Path.resolve() dereferences the original link.
+// This exact reviewed contract must inspect the original args.output, not
+// the resolved out path. Preserve the existing guard and refusal message.
+const STUDIO_OUTPUT_GUARD='if out.exists() and any(out.iterdir()):raise SystemExit("Refusing to overwrite a nonempty campaign directory")';
+const STUDIO_RESOLVED_LINK_GUARD='if out.is_symlink() or (out.exists() and any(out.iterdir())):raise SystemExit("Refusing to overwrite a nonempty campaign directory")';
+const STUDIO_ORIGINAL_LINK_GUARD='if args.output.is_symlink() or (out.exists() and any(out.iterdir())):raise SystemExit("Refusing to overwrite a nonempty campaign directory")';
+const studioOutputSymlinkHint='out was already assigned args.output.resolve(), which dereferences links. Check the ORIGINAL args.output.is_symlink() in the existing guard, OR (out.exists() and any(out.iterdir())); keep the refusal message exactly.';
+function studioOutputSymlinkInvalid(c,p){
+ if(c?.path!=='tools/rovor_marketing_studio.py'||typeof p?.source_excerpt!=='string'||typeof c.before!=='string'||typeof c.after!=='string'||p.source_excerpt.split(c.before).length!==2)return false;
+ const prior=p.source_excerpt.split('\n').find(line=>[STUDIO_OUTPUT_GUARD,STUDIO_RESOLVED_LINK_GUARD].includes(line.trim()));
+ if(!prior)return false;
+ const projected=p.source_excerpt.replace(c.before,()=>c.after);
+ // Do not change an unrelated authorized edit elsewhere in the excerpt.
+ if(projected.split('\n').includes(prior)&&!/\bsymlink\b|\bsymlinked\b/i.test(p.objective||''))return false;
+ return projected.split('\n').filter(line=>line.trim()===STUDIO_ORIGINAL_LINK_GUARD).length!==1||projected.split('\n').some(line=>[STUDIO_OUTPUT_GUARD,STUDIO_RESOLVED_LINK_GUARD].includes(line.trim()));
+}
 function repositorySourceChange(c,p){
  const target=repositorySourceTarget(p?.objective);
  return p?.repository_source_v1===true&&!!target&&!!c&&target.path===c.path&&p.path===c.path&&p.blob_sha===c.blob_sha&&
@@ -458,6 +475,7 @@ function repositorySourceChange(c,p){
  !liveSourceTitleSentinelInvalid(c,p)&&
  !reviewGuidanceFieldsInvalid(c,p)&&
  !providerLimitedScopeInvalid(c,p)&&
+ !studioOutputSymlinkInvalid(c,p)&&
  // Do not permit a source proposal to introduce external calls, dynamic code,
  // access-control mutations or a credential/security bypass into the branch.
  !/(?:\beval\s*\(|\bnew\s+Function\s*\(|\bchild_process\b|\bprocess\.env\b|\b(?:curl|wget)\s+https?:|\b(?:disable|bypass)\s+(?:STOP|auth|security|review|quota)|-----BEGIN)/i.test(c.after)&&
@@ -1872,6 +1890,7 @@ export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch,{c
        else if(liveSourceTitleSentinelInvalid(prior.change,{source_excerpt:scope.snippet,objective:body.brief}))correctionFeedback=liveSourceTitleSentinelHint;
        else if(reviewGuidanceFieldsInvalid(prior.change,{source_excerpt:scope.snippet,objective:body.brief}))correctionFeedback=reviewGuidanceFieldsHint;
        else if(providerLimitedScopeInvalid(prior.change,{source_excerpt:scope.snippet,objective:body.brief}))correctionFeedback=providerLimitedScopeHint;
+       else if(studioOutputSymlinkInvalid(prior.change,{source_excerpt:scope.snippet,objective:body.brief}))correctionFeedback=studioOutputSymlinkHint;
        else if(pythonLocalImportInvalid(prior.change))correctionFeedback=pythonLocalImportHint;
        else if(repositorySourceRestrictedCallsChanged(prior.change))correctionFeedback='The exact prior proposal changed the restricted call signature. Keep existing calls unchanged; use .test() instead of a new regex .exec() for boolean predicates. Preserve original behavior and complete the stated objective without new restricted calls.';
        sourcePreflightFeedback=!!correctionFeedback;
@@ -4333,6 +4352,35 @@ export async function verifiedWebsiteRelease(merged,change,send=fetch){
  return exact(marker,'bytes,commit,root_blob_sha,root_sha256,source')&&marker.source==='rovor_netlify_public_website'&&marker.commit===merged&&marker.root_blob_sha===change.new_blob_sha&&marker.root_sha256===change.sha256&&Number.isSafeInteger(marker.bytes)&&marker.bytes>0&&marker.bytes<=300000;
  }catch{return false;}
 }
+// GitHub review decision is a separate veto in addition to the existing
+// independently verified native worker review. Only trusted human reviews
+// can veto across rebases, and a stale or another user's
+// approval cannot erase a current request for changes. Bounded list only;
+// a malformed, full (possibly truncated), or unavailable read fails closed.
+export function nativeExternalReviewDecision(reviews,head){
+ if(!SHA.test(head||'')||!Array.isArray(reviews)||reviews.length>=100)return 'external_review_unavailable';
+ const trusted=new Set(['OWNER','MEMBER','COLLABORATOR']),associations=new Set([...trusted,'CONTRIBUTOR','FIRST_TIMER','FIRST_TIME_CONTRIBUTOR','NONE','MANNEQUIN']),decisions=new Map(),ids=new Set();
+ for(const r of reviews){
+  if(!r||!Number.isSafeInteger(r.id)||r.id<=0||ids.has(r.id)||!['APPROVED','CHANGES_REQUESTED','COMMENTED','DISMISSED','PENDING'].includes(r.state))return 'external_review_unavailable';
+  ids.add(r.id);
+  // Dismissal is a state on the review itself, not an approval that can
+  // erase a separate unresolved changes request from the same reviewer.
+  if(['PENDING','COMMENTED','DISMISSED'].includes(r.state))continue;
+  if(!SHA.test(r.commit_id||'')||!associations.has(r.author_association))return 'external_review_unavailable';
+  if(!trusted.has(r.author_association)||r.state==='APPROVED'&&r.commit_id!==head)continue;
+  if(!r.user||typeof r.user.type!=='string')return 'external_review_unavailable';
+  if(r.user.type==='Bot')continue;
+  if(r.user.type!=='User'||!Number.isSafeInteger(r.user.id)||r.user.id<=0||typeof r.user.login!=='string'||!r.user.login)return 'external_review_unavailable';
+  const at=Date.parse(r.submitted_at||'');if(!Number.isSafeInteger(at)||at<=0)return 'external_review_unavailable';
+  const prior=decisions.get(r.user.id);
+  if(!prior||at>prior.at||at===prior.at&&r.id>prior.id)decisions.set(r.user.id,{id:r.id,at,state:r.state});
+ }
+ return [...decisions.values()].some(r=>r.state==='CHANGES_REQUESTED')?'external_review_changes_requested':'clear';
+}
+async function readNativeExternalReview(read,number,head){
+ if(!Number.isSafeInteger(number)||number<=0||!SHA.test(head||''))return 'external_review_unavailable';
+ try{return nativeExternalReviewDecision(await read('/pulls/'+number+'/reviews?per_page=100'),head);}catch{return 'external_review_unavailable';}
+}
 // Publish only a previously owner-directed, independently reviewed and
 // actually executed isolated worktree. Do not accept generic source worktrees,
 // unrelated main advances, rebases, or unobserved external writes.
@@ -4378,6 +4426,7 @@ export async function releaseScopedWorktreeDraft(env,now=Date.now(),send=fetch){
   const exactPr=p=>p?.number===row.pr_number&&p.state==='open'&&p.merged===false&&typeof p.draft==='boolean'&&p.mergeable===true&&p.changed_files===scopes.length&&p.commits===1&&p.head?.sha===row.commit_sha&&p.head?.ref===row.branch&&p.head?.repo?.full_name===REPO&&p.base?.sha===base&&p.base?.ref==='main'&&p.base?.repo?.full_name===REPO;
   const pr=await read('/pulls/'+row.pr_number);
   if(!exactPr(pr))return {state:'pr_not_exact_or_mergeable'};
+  const externalReview=await readNativeExternalReview(read,row.pr_number,row.commit_sha);if(externalReview!=='clear')return {state:externalReview};
   const check=nativeReleaseCheck(await read('/actions/runs?event=pull_request&head_sha='+row.commit_sha+'&per_page=25'),row.commit_sha,'pull_request',row.branch,website?[PUBLIC_WEBSITE_CHECK_ID]:NATIVE_REQUIRED_PR_CHECKS,website?PUBLIC_WEBSITE_CHECK_ID:PRIVATE_HUD_CHECK_ID);
   if(!check)return {state:'exact_ci_not_green'};
   const files=await read('/pulls/'+row.pr_number+'/files?per_page='+(scopes.length+1));
@@ -4409,6 +4458,8 @@ export async function releaseScopedWorktreeDraft(env,now=Date.now(),send=fetch){
   };
   if(!await active())return {state:'stopped_or_expired'};
   const writeToken=await mintGithubPatchToken(env,now,send),write=client(writeToken,send);
+  const preclaimReview=await readNativeExternalReview(read,row.pr_number,row.commit_sha);if(preclaimReview!=='clear')return {state:preclaimReview};
+  if(!await active())return {state:'stopped_or_expired'};
   const inserted=await db.prepare(`INSERT OR IGNORE INTO hud_github_native_releases(job_id,head_sha,pr_number,started_at,state)
    SELECT ?,?,?,?,'claimed' WHERE (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
    AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND approved_at=? AND source_commit=? AND expires_at>?)
@@ -4419,11 +4470,16 @@ export async function releaseScopedWorktreeDraft(env,now=Date.now(),send=fetch){
   if(!await active())throw Error('native_release_stopped');
   const latest=await read('/pulls/'+row.pr_number);
   if(!exactPr(latest))throw Error('native_release_pr_changed');
-  if(latest.draft){wrote=true;await markNativeReady(writeToken,latest,send);}
+  if(latest.draft){
+   if(await readNativeExternalReview(read,row.pr_number,row.commit_sha)!=='clear')throw Error('native_release_external_review_changed');
+   if(!await active())throw Error('native_release_stopped');
+   wrote=true;await markNativeReady(writeToken,latest,send);
+  }
   if(!await active())throw Error('native_release_stopped');
   const final=await read('/pulls/'+row.pr_number),main=await read('/git/ref/heads/main');
   if(!exactPr(final)||final.draft!==false||main.object?.sha!==base)throw Error('native_release_pr_changed');
   if(!nativeReleaseCheck(await read('/actions/runs?event=pull_request&head_sha='+row.commit_sha+'&per_page=25'),row.commit_sha,'pull_request',row.branch,website?[PUBLIC_WEBSITE_CHECK_ID]:NATIVE_REQUIRED_PR_CHECKS,website?PUBLIC_WEBSITE_CHECK_ID:PRIVATE_HUD_CHECK_ID))throw Error('native_release_pr_changed');
+  if(await readNativeExternalReview(read,row.pr_number,row.commit_sha)!=='clear')throw Error('native_release_external_review_changed');
   if(!await active())throw Error('native_release_stopped');
   wrote=true;
   const merged=await write('/pulls/'+row.pr_number+'/merge','PUT',{sha:row.commit_sha,merge_method:'squash',commit_title:'ROVOR reviewed scoped improvement (#'+row.pr_number+')'});
@@ -4865,6 +4921,7 @@ async function releaseNativeHudDraftAttempt(env,now,send,previous){
    row={...row,commit_sha:pr.head.sha};
   }
   if(!exactNativePr(pr,row))return {state:'pr_not_exact_or_mergeable'};
+  const externalReview=await readNativeExternalReview(read,row.pr_number,row.commit_sha);if(externalReview!=='clear')return {state:externalReview};
   const runs=await read('/actions/runs?event=pull_request&head_sha='+row.commit_sha+'&per_page=25');
   const required=packet.repository_source_v1===true&&!HUD_BROWSER_PATHS.has(row.path)?[PRIVATE_HUD_CHECK_ID]:NATIVE_REQUIRED_PR_CHECKS;
   const check=nativeReleaseCheck(runs,row.commit_sha,'pull_request',row.branch,required);
@@ -4911,6 +4968,8 @@ async function releaseNativeHudDraftAttempt(env,now,send,previous){
   if(tree.sha!==head.tree.sha||tree.truncated!==false||!Array.isArray(tree.tree)||!tree.tree.some(x=>x.path===row.path&&x.mode==='100644'&&x.type==='blob'&&x.sha===files[0].sha))return {state:'pr_tree_invalid'};
   if(!await active()||!await requestActive())return {state:'stopped_or_expired'};
   const writeToken=await mintGithubPatchToken(env,now,send),write=client(writeToken,send);
+  const preclaimReview=await readNativeExternalReview(read,row.pr_number,row.commit_sha);if(preclaimReview!=='clear')return {state:preclaimReview};
+  if(!await active()||!await requestActive())return {state:'stopped_or_expired'};
   if(recovery){
    // Archive the original release receipt and reclaim the same exact job once.
    // Only a proved before-write failure can mark the original draft ready.
@@ -4943,10 +5002,15 @@ async function releaseNativeHudDraftAttempt(env,now,send,previous){
   if(!await active()||!await requestActive())throw Error('native_release_stopped');
   const latest=await read('/pulls/'+row.pr_number);
   if(!exactNativePr(latest,row)||!baseStillCompatible(latest)||recovery&&(latest.draft!==beforeWrite||latest.user?.login!=='rovor-cloud-workforce[bot]'))throw Error('native_release_pr_changed');
-  if(latest.draft){wrote=true;await markNativeReady(writeToken,latest,send);}
+  if(latest.draft){
+   if(await readNativeExternalReview(read,row.pr_number,row.commit_sha)!=='clear')throw Error('native_release_external_review_changed');
+   if(!await active()||!await requestActive())throw Error('native_release_stopped');
+   wrote=true;await markNativeReady(writeToken,latest,send);
+  }
   if(!await active()||!await requestActive())throw Error('native_release_stopped');
   const final=await read('/pulls/'+row.pr_number),main=await read('/git/ref/heads/main');
   if(!exactNativePr(final,row)||final.draft!==false||!baseStillCompatible(final)||main.object?.sha!==source.base_commit)throw Error('native_release_pr_changed');
+  if(await readNativeExternalReview(read,row.pr_number,row.commit_sha)!=='clear')throw Error('native_release_external_review_changed');
   if(!await active()||!await requestActive())throw Error('native_release_stopped');
   wrote=true;
   // Capture the exact reviewed read proof only for this first actual merge.
