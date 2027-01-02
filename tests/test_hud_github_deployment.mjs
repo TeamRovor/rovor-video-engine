@@ -12,7 +12,7 @@ import {
   validateDeploymentSecrets, prepareConfig, assertGithubReleaseContext
 } from '../integrations/hud-cloud/prepare-github-deploy.mjs';
 import {verifyGithubHud, verifyPrivateReleaseMarker, verifyPrivateChatAsset, verifyPrivateWorkspaceAssets, verifyPinnedRepoSource, verifyAnonymousTelemetry, verifyAdvancingReports, verifiedOrigin, hasNineProviderMeterAsset, summarizeGroqKeyCatalog} from '../integrations/hud-cloud/verify-github-deploy.mjs';
-import {handle} from '../integrations/hud-cloud/worker.mjs';
+import {handle,recheckEarlyScheduledDiscovery} from '../integrations/hud-cloud/worker.mjs';
 import {verifyMobileHud} from '../integrations/hud-cloud/verify-mobile-hud.mjs';
 
 test('authenticated release marker retries only valid older SHA and never accepts stale or exposed data',async()=>{
@@ -657,4 +657,37 @@ db.close();
    }finally{db.close();}
   }
  }finally{rmSync(tmp,{recursive:true,force:true});}
+});
+
+
+test('existing scheduled discovery rechecks only a completed five-minute lease that is 1–250ms early',async()=>{
+ const start=1798870713803,due=start+300000,original={state:'interval_not_due'};
+ const sql=new DatabaseSync(':memory:');
+ sql.exec('CREATE TABLE hud_native_discovery_clock(id INTEGER PRIMARY KEY, started_at INTEGER, finished_at INTEGER)');
+ sql.prepare('INSERT INTO hud_native_discovery_clock VALUES(1,?,?)').run(start,start+43571);
+ const env={DB:{prepare(q){assert.equal(q,'SELECT started_at,finished_at FROM hud_native_discovery_clock WHERE id=1');return {async first(){return sql.prepare(q).get();}};}}};
+ let at=due-1,waits=[],calls=[];
+ const run=(scheduledAt,result=original)=>recheckEarlyScheduledDiscovery(env,scheduledAt,result,{
+  clock:()=>at,wait:async ms=>{waits.push(ms);at+=ms;},discover:async(e,now)=>{assert.equal(e,env);calls.push(now);return {state:'stopped'};}
+ });
+ assert.deepEqual(await run(due-1),{state:'stopped'},'native gate is rechecked and its actual STOP result returned');
+ assert.deepEqual(waits,[1]);assert.deepEqual(calls,[due]);
+ at=due+20;waits=[];calls=[];assert.deepEqual(await run(due-2),{state:'stopped'},'deadline crossed during initial DB checks');
+ assert.deepEqual(waits,[]);assert.deepEqual(calls,[due+20]);
+ for(const scheduledAt of [due-251,due,due+1,undefined]){calls=[];assert.equal(await run(scheduledAt),original);assert.deepEqual(calls,[]);}
+ calls=[];assert.deepEqual(await run(due-1,{state:'stopped'}),{state:'stopped'});assert.deepEqual(calls,[]);
+ at=due+2001;assert.equal(await run(due-1),original);assert.deepEqual(calls,[]);
+ at=due-1;sql.exec('UPDATE hud_native_discovery_clock SET finished_at=NULL');assert.equal(await run(due-1),original);assert.deepEqual(calls,[]);
+ sql.prepare('UPDATE hud_native_discovery_clock SET started_at=?,finished_at=?').run(due-2,due-2);
+ assert.equal(await run(due-1),original,'a newer lease is nowhere near its deadline');assert.deepEqual(calls,[]);
+ sql.close();
+});
+test('early scheduled discovery never repeats an interval-not-due result or relies on a fabricated clock',async()=>{
+ const due=1798871013803,result={state:'interval_not_due'},env={DB:{prepare:()=>({first:async()=>({started_at:due-300000,finished_at:due-1000})})}};
+ let now=due-1,invocations=0;
+ const invoke=()=>recheckEarlyScheduledDiscovery(env,due-1,result,{clock:()=>now,wait:async()=>{},discover:async()=>{invocations++;return result;}});
+ assert.equal(await invoke(),result);assert.equal(invocations,0,'a timer that did not reach the boundary cannot admit');
+ now=due;assert.equal(await invoke(),result);assert.equal(invocations,1,'one bounded same-wake attempt, no recursive call');
+ const unavailable={DB:{prepare(){throw Error('read failed');}}};
+ assert.equal(await recheckEarlyScheduledDiscovery(unavailable,due-1,result,{clock:()=>due,discover:async()=>assert.fail('unconfirmed lease')}),result);
 });

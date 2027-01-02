@@ -2463,6 +2463,29 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
   } catch { return response(503, {error: 'telemetry_store_unavailable'}); }
 }
 
+// Native discovery can miss an entire existing cron interval when the
+// next scheduled wake is milliseconds before the previous completed lease's
+// five-minute deadline. Keep the first exact call; only a confirmed narrow
+// boundary gets one same-wake recheck. No clock advance or new scheduler.
+export async function recheckEarlyScheduledDiscovery(env,scheduledAt,result,{
+  clock=Date.now,wait=ms=>new Promise(resolve=>setTimeout(resolve,ms)),discover=nativeDiscoveryTick
+}={}){
+  if(result?.state!=='interval_not_due'||!Number.isSafeInteger(scheduledAt)||scheduledAt<=0||!env?.DB)return result;
+  let prior;
+  try{prior=await env.DB.prepare('SELECT started_at,finished_at FROM hud_native_discovery_clock WHERE id=1').first();}catch{return result;}
+  const started=prior?.started_at,finished=prior?.finished_at;
+  if(!Number.isSafeInteger(started)||started<=0||!Number.isSafeInteger(finished)||finished<started||finished>scheduledAt)return result;
+  const due=started+300000,early=due-scheduledAt;
+  if(!Number.isSafeInteger(due)||early<1||early>250)return result;
+  let now=clock();
+  if(!Number.isSafeInteger(now)||now<scheduledAt||now>due+2000)return result;
+  if(now<due){await wait(due-now);now=clock();}
+  if(!Number.isSafeInteger(now)||now<due||now>due+2000)return result;
+  // This is another attempt at the existing atomic discovery lease, not a
+  // replay of a read or assignment. All native STOP, standing, contact,
+  // capacity, cooldown and receipt fences are independently rechecked.
+  return discover(env,now);
+}
 export default {
   fetch(request, env, ctx) { return handle(request, env, Date.now(), fetch, undefined, typeof ctx?.waitUntil==='function'?promise=>ctx.waitUntil(promise):null); },
   // Reuse the EXISTING Cloudflare 5-minute cron. Workforce STOP starts
@@ -2484,7 +2507,7 @@ export default {
         }
         try{await env.DB.prepare('DELETE FROM hud_owner_device_activation WHERE expires_at<=?').bind(now).run();}catch{}
       },
-      discover:()=>nativeDiscoveryTick(env,Date.now()),
+      discover:()=>nativeDiscoveryTick(env,Date.now()).then(result=>recheckEarlyScheduledDiscovery(env,event?.scheduledTime,result)),
       workforce:startedAt=>workforceTick(env,startedAt),
       record:(startedAt,finishedAt,result)=>
         Number.isSafeInteger(event?.scheduledTime)&&event.scheduledTime>0?
