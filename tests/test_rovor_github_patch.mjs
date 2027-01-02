@@ -5323,3 +5323,26 @@ test('standing unpublished TTL is anchored to exact independent Walter acceptanc
   db.close();
  }
 });
+
+
+test('standing intake atomically deduplicates a finding across changed source ranges and approval renewals',async()=>{
+ const {queueDirectHudRepair,reviewedProductRules}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const {VERIFIED_SOURCE_FINDINGS}=await import('../integrations/hud-cloud/verified-source-findings.mjs');
+ const rules=reviewedProductRules(VERIFIED_SOURCE_FINDINGS),r=rules[0],other=rules.find(x=>x.path!==r.path);
+ for(const state of ['waiting','queued','blocked','expired']){
+  const s=setup(),db=s.sqlite;enable(s);s.env.ROVOR_GITHUB_REPO_WIDE='true';
+  db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,253402214399999);
+  const enqueue=(rule,line,at)=>queueDirectHudRepair(s.env,{confirm:'assign_public_hud_source_v1',text:'Fix repository file '+rule.path+':'+line+': '+rule.objective},digest(rule.id),at,()=>{throw Error('unexpected network');},{},true);
+  assert.equal((await enqueue(r,1,NOW)).status,202);
+  db.prepare('UPDATE hud_direct_source_requests SET state=? WHERE session_sha256=?').run(state,digest(r.id));
+  // Same rule in two independently pinned ranges: IDs differ, fingerprint does not.
+  const duplicate=await enqueue(r,2,NOW+1);assert.equal(duplicate.status,409,state);assert.equal(duplicate.body.error,'matching_source_already_attempted');
+  db.prepare('UPDATE hud_cloud_workforce_series SET approved_at=? WHERE id=1').run(NOW+2);
+  const renewed=await enqueue(r,3,NOW+3);assert.equal(renewed.status,409,state);assert.equal(renewed.body.error,'matching_source_already_attempted');
+  assert.equal((await enqueue(other,1,NOW+4)).status,202,'a distinct finding still replenishes');
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_direct_source_requests WHERE session_sha256=?').get(digest(r.id)).n,1);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE state='queued'").get().n,0);
+  db.close();
+ }
+});

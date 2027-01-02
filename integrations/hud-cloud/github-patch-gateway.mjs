@@ -1382,15 +1382,21 @@ export async function queueDirectHudRepair(env,body,session,now=Date.now(),send=
   // The existing internal standing scanner is the only caller with an
   // immutable standing snapshot. Keep ordinary owner requests unaffected.
   const scopeArgs=standing?[series.approved_at,now,JSON.stringify(await standingSourceSessionHashes()),now,now]:[];
-  const capArgs=standing?[...scopeArgs,...scopeArgs,now,now]:[];
+  const capArgs=standing?[session,...scopeArgs,...scopeArgs,now,now]:[];
+  // One exact standing finding is admitted at most once across source-line
+  // shifts, concurrent scans and approval renewals. The stable rule digest
+  // is the fingerprint, not the request text or approval-window-dependent ID.
   const inserted=await db.prepare(`INSERT OR IGNORE INTO hud_direct_source_requests(id,session_sha256,request_text,target,series_approved_at,created_at,expires_at,state)
    SELECT ?,?,?,?,?,?,?,'waiting' WHERE (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
    AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND approved_at=? AND expires_at>?)
    AND (SELECT COUNT(*) FROM hud_direct_source_requests WHERE state='waiting' AND series_approved_at=? AND expires_at>?)<12
-   ${standing?'AND '+standingSourceCapacitySql()+' AND '+standingSourceBackoffSql():''}`)
+   ${standing?'AND NOT EXISTS(SELECT 1 FROM hud_direct_source_requests WHERE session_sha256=?) AND '+standingSourceCapacitySql()+' AND '+standingSourceBackoffSql():''}`)
    .bind(id,session,request_text,target.id,series.approved_at,now,series.expires_at,series.approved_at,now,series.approved_at,now,...capArgs).run();
   if(inserted.meta?.changes!==1){
-   const prior=await directSourceRequest(db,id,session);return prior?result(200,directRequestReceipt(prior)):result(409,{error:'source_request_capacity_unavailable'});
+   const prior=await directSourceRequest(db,id,session);
+   if(prior)return result(200,directRequestReceipt(prior));
+   if(standing&&await db.prepare('SELECT 1 found FROM hud_direct_source_requests WHERE session_sha256=? LIMIT 1').bind(session).first())return result(409,{error:'matching_source_already_attempted'});
+   return result(409,{error:'source_request_capacity_unavailable'});
   }
   const duplicate=await coalesceDirectSourceRequest(db,id,session,series,now);if(duplicate)return result(200,duplicate);
   // The signed-in HTTP path can acknowledge the committed row immediately.
@@ -2433,7 +2439,7 @@ export async function maintainRepositoryStandingProduct(env,now=Date.now(),send=
    if(standingProductTrustedPrerequisite(rule)){trustedRequired=true;continue;}
    if(await db.prepare('SELECT id FROM hud_direct_source_requests WHERE session_sha256=? LIMIT 1').bind(session).first())continue;
    const outcome=await queueDirectHudRepair(env,{confirm:'assign_public_hud_source_v1',text:standingProductRequest(rule,range.start,range.end)},session,now,send,snapshot);
-   if(outcome.status!==202&&outcome.body?.error==='source_retry_budget_exhausted')continue;
+   if(outcome.status!==202&&['source_retry_budget_exhausted','matching_source_already_attempted'].includes(outcome.body?.error))continue;
    observe(outcome.status===202?(outcome.body?.job_id?'assignment_queued':outcome.body?.state==='blocked'?'request_blocked':'request_waiting'):'request_not_admitted');
    return outcome;
   }
