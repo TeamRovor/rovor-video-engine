@@ -134,7 +134,7 @@ function admissionGuidance(admission,now=Date.now(),hosted=false){
  };
  if(admission.observed_constraints.some(k=>!Object.hasOwn(reasons,k)))return unavailable;
  const parts=[`Latest workforce check: ${admission.rolling_day_attempts} of ${admission.rolling_day_limit} attempts in the last 24 hours; `+
-  `${hosted?admission.pending_reviews+' reviews waiting (review target '+admission.pending_review_limit+')':admission.pending_reviews+' of '+admission.pending_review_limit+' reviews waiting'}; ${admission.queued_jobs} jobs queued; `+
+  `${hosted?admission.pending_reviews+' reviews waiting'+(Number.isInteger(admission.recent_count)&&Number.isInteger(admission.older_count)&&admission.recent_count+admission.older_count===admission.pending_reviews?' ('+admission.recent_count+' recent (24h), '+admission.older_count+' older)':'')+' (review target '+admission.pending_review_limit+')':admission.pending_reviews+' of '+admission.pending_review_limit+' reviews waiting'}; ${admission.queued_jobs} jobs queued; `+
   `${admission.fresh_unattempted_discoveries} fresh discoveries.`];
  parts.push(...admission.observed_constraints.map(k=>reasons[k]));
  if(admission.observed_constraints.includes('rolling_day_attempt_limit')){
