@@ -133,7 +133,7 @@ function admissionGuidance(admission,now=Date.now(),hosted=false){
   no_fresh_unattempted_discovery:'No fresh, unattempted discovery is recorded.'
  };
  if(admission.observed_constraints.some(k=>!Object.hasOwn(reasons,k)))return unavailable;
- const parts=[`Latest workforce check: ${admission.rolling_day_attempts} of ${admission.rolling_day_limit} attempts in the last 24 hours; `+
+ const parts=[`Latest workforce check: ${admission.rolling_day_attempts}${admission.provider_limited ? " attempts in the last 24 hours (provider limits apply)" : " of " + admission.rolling_day_limit + " attempts in the last 24 hours"}; `+
   `${hosted?admission.pending_reviews+' reviews waiting (review target '+admission.pending_review_limit+')'+(validTokens(admission.pending_reviews_recent)&&validTokens(admission.pending_reviews_older)&&admission.pending_reviews_recent+admission.pending_reviews_older===admission.pending_reviews?' · '+admission.pending_reviews_recent+' recent (24h), '+admission.pending_reviews_older+' older':''):admission.pending_reviews+' of '+admission.pending_review_limit+' reviews waiting'}; ${admission.queued_jobs} jobs queued; `+
   `${admission.fresh_unattempted_discoveries} fresh discoveries.`];
  parts.push(...admission.observed_constraints.map(k=>reasons[k]));
