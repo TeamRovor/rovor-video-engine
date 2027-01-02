@@ -2151,6 +2151,16 @@
         "hosted-ci",
         "local-exec"
       ]
+    },
+    "bounded-hosted-two-lane-20270102": {
+      "lane": "operations",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci",
+        "local-exec"
+      ],
+      "objective": "reduce-repeat-work"
     }
   }
 }
