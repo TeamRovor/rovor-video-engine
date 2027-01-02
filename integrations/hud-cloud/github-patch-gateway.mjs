@@ -1416,7 +1416,7 @@ export async function sourceReviewRecoveryPending(db,j,now){
 }
 // Compile exact public direct source before spending independent review
 // usage. The VPS callbacks parse only; they never execute model-authored code.
-const syntaxCheckFor=path=>path.endsWith('.mjs')?'ROVOR_VPS_MODULE_SYNTAX_CHECK':/\.c?js$/.test(path)?'ROVOR_VPS_JS_SYNTAX_CHECK':path.endsWith('.py')?'ROVOR_VPS_PYTHON_SYNTAX_CHECK':null;
+const syntaxCheckFor=path=>path.endsWith('.mjs')?'ROVOR_VPS_MODULE_SYNTAX_CHECK':/\.c?js$/.test(path)?'ROVOR_VPS_JS_SYNTAX_CHECK':null;
 const sourceSyntaxCheck=(env,path)=>{
  if(path===CHAT_CODE&&typeof env.ROVOR_VPS_SCRIPT_SYNTAX_CHECK==='function')return env.ROVOR_VPS_SCRIPT_SYNTAX_CHECK;
  const check=repositorySourcePath(path)?env[syntaxCheckFor(path)]:null;
