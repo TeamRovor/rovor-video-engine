@@ -406,7 +406,15 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
  const cooldown=new Map();let runtimeRecordedAt=null;
  // One process; at most one independently authorized foreground chat while
  // an employee's separate provider is actually executing.
- let activeEmployee=null,foregroundTask=null,foregroundReservedProvider=null;
+ let activeEmployee=null,activeEmployeeIdentity=null,foregroundTask=null,foregroundReservedProvider=null;
+ // The existing auxiliary poll can service one isolated second employee
+ // only when the protected controller explicitly advertises the pilot.
+ // No new worker, timer, provider authorization or persistent queue.
+ let secondaryActive=false,secondaryReservedProvider=null,secondaryReservedConnections=new Set(),parallelRotation=0;
+ const parallelCapability=config.bootstrap?{employee_parallel_limit:2}:{};
+ const parallelJobAllowed=(job,primary)=>job?.parallel_slot===true&&
+  /^gc-objective-[a-f0-9]{40}$/.test(job.id||'')&&['research','plan','checklist'].includes(job.kind)&&
+  typeof job.employee==='string'&&job.employee!==primary&&!['Walter','Mike'].includes(job.employee);
  const safeLog=(event,num)=>log({event,...(count(num)?{count:num}:{})});
  const gatewayHeartbeat=createIdleGatewayHeartbeat({send,clock,log,credential:()=>config.key&&keyExpires>clock()+60000?config.key:null});
  let lastGatewayProcessRead=null,gatewayProcessPending=false,gatewayProcess=null,gatewayRefreshFollowupAt=null;
@@ -1164,20 +1172,25 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
    return answer;
   }catch{log({event:'upstream_outcome_unknown',provider:route.provider,phase});return {state:'uncertain',error:'chat_upstream_unavailable'};}
  }
- async function employee(){
-  const options=[...routes.values()];
+ async function employee({eligible=routes,secondary=false,primaryIdentity=null}={}){
+  const options=[...eligible.values()];
+  let offered=new Map(options.map(r=>[r.route,r]));
   if(!options.length)return 'idle';
   const start=config.rotate?rotation%options.length:0;
   const order=[...options.slice(start),...options.slice(0,start)];
   let result;
-  try{result=await rpc(PREFIX+'claim',{proofs:order.map(r=>r.proof),...(config.bootstrap&&config.consoleOrigin==='https://omni.rovordigital.com'?{native_tool_contract:NATIVE_CODE_FORMAT,native_direct_contract:DIRECT_NATIVE_FORMAT,native_terminal_contract:NATIVE_TERMINAL_FORMAT,...(pythonAvailable?{native_python_contract:NATIVE_PYTHON_FORMAT,native_python_image:PYTHON_IMAGE,...(pythonRepairAvailable?{native_python_correction:'csv_stdlib_v1'}:{}),...(repoWorktreeAvailable?{repo_worktree_contract:'rovor.repo_worktree.v1'}:{})}:{})}:{})});}catch{claimDiagnostic('employee_claim_unconfirmed');heldUntil=clock()+120000;return 'employee_claim_unconfirmed';}
+  try{result=await rpc(PREFIX+'claim',{proofs:order.map(r=>r.proof),...parallelCapability,...(secondary?{parallel_slot:true}:{}),...(!secondary&&config.bootstrap&&config.consoleOrigin==='https://omni.rovordigital.com'?{native_tool_contract:NATIVE_CODE_FORMAT,native_direct_contract:DIRECT_NATIVE_FORMAT,native_terminal_contract:NATIVE_TERMINAL_FORMAT,...(pythonAvailable?{native_python_contract:NATIVE_PYTHON_FORMAT,native_python_image:PYTHON_IMAGE,...(pythonRepairAvailable?{native_python_correction:'csv_stdlib_v1'}:{}),...(repoWorktreeAvailable?{repo_worktree_contract:'rovor.repo_worktree.v1'}:{})}:{})}:{})});}catch{claimDiagnostic('employee_claim_unconfirmed');heldUntil=clock()+120000;return 'employee_claim_unconfirmed';}
   if(result?.job===null){claimDiagnostic(result.state,result);return result.state;}
   claimDiagnostic('claimed');
   // Each 429 yields a fresh durable lease and is distinct from an uncertain
   // request. It never retries the same connection or bypasses STOP.
   for(let attempt=0;attempt<PROVIDERS.size;attempt++){
-   const j=result?.job,r=routes.get(j?.route?.route);
-   if(!JOB.test(j?.id||'')||!TOKEN.test(j?.lease_token||'')||!r||r.connection_id!==j.route.connection_id||!workforcePromptAllowed(j)){heldUntil=clock()+120000;return 'employee_claim_unconfirmed';}
+   const j=result?.job,r=routes.get(j?.route?.route),allowed=offered.get(j?.route?.route);
+   if(!JOB.test(j?.id||'')||!TOKEN.test(j?.lease_token||'')||!r||!allowed||r.connection_id!==allowed.connection_id||r.connection_id!==j.route.connection_id||!workforcePromptAllowed(j)||
+      secondary&&!parallelJobAllowed(j,primaryIdentity)){heldUntil=clock()+120000;return 'employee_claim_unconfirmed';}
+   // The primary lane must never accept a rerouted lease on the provider
+   // reserved for its auxiliary employee while that claim/result is open.
+   if(!secondary&&(r.provider===secondaryReservedProvider||secondaryReservedConnections.has(r.connection_id))){heldUntil=clock()+120000;return 'employee_claim_unconfirmed';}
    const lease={job_id:j.id,lease_token:j.lease_token};
    let proof=null;try{proof=await connectionProof(r);}catch{}
    const authorizationStarted=clock();
@@ -1189,20 +1202,26 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
    if(budget<1000)safeLog('employee_lease_budget_exhausted');
    let answer;
    if(budget>=1000&&prepared&&(!orcaRoute(r.route)||orcaPublicJob(j.id)&&prepared.mode===null)&&(r.route!==KILO_ROUTE||kiloPublicJob(j.id)&&(prepared.mode===null||isCampaignNativePythonJob(j)&&prepared.mode?.kind==='native_python_text'&&prepared.mode.artifact_type==='html'))&&(r.route!==REQUESTY_ROUTE||requestyPublicJob(j.id)&&(prepared.mode===null||isCampaignNativePythonJob(j)&&prepared.mode?.kind==='native_python_text'&&prepared.mode.artifact_type==='html'))&&(r.route!==CLOD_ROUTE&&!isOpenRouterExtraRoute(r.route)||((clodPublicJob(j.id)||publicCampaignReviewId(j.id))&&prepared.mode===null||isCampaignNativePythonJob(j)&&prepared.mode?.kind==='native_python_text'&&prepared.mode.artifact_type==='html'))){
-    activeEmployee=r;
-    try{answer=await execute(r,prepared.request,budget,prepared.mode);}
-    finally{activeEmployee=null;}
+    if(secondary&&prepared.mode!==null)answer=failure('invalid_receipt');
+    else{
+     if(!secondary){activeEmployee=r;activeEmployeeIdentity=j.employee;}
+     try{answer=await execute(r,prepared.request,budget,prepared.mode);}
+     finally{if(!secondary){activeEmployee=null;activeEmployeeIdentity=null;}}
+    }
    }else answer=failure(prepared?'chat_upstream_failed':'invalid_receipt');
    rotation++;
-   if(answer.http_status===429&&config.rotate){
+   if(answer.http_status===429&&config.rotate&&!secondary){
     // A definitive 429 must be persisted before the authorized lease expires.
     // Existing proofs may rotate only within the server's 90s freshness bound
     // minus the 15s result RPC. Never run a multi-request catalog/bootstrap
     // refresh while holding an authorized lease: a slow refresh could turn a
     // known refusal into an unknown result that stops the entire queue.
     const at=clock();
-    const proofs=[...routes.values()].filter(p=>p.provider!==r.provider&&p.connection_id!==r.connection_id&&p.provider!==foregroundReservedProvider&&
-     count(p.proof?.observed_at)&&p.proof.observed_at<=at&&at-p.proof.observed_at<=75000).map(p=>p.proof);
+    const retryOptions=[...routes.values()].filter(p=>p.provider!==r.provider&&p.connection_id!==r.connection_id&&p.provider!==foregroundReservedProvider&&
+     p.provider!==secondaryReservedProvider&&!secondaryReservedConnections.has(p.connection_id)&&
+     count(p.proof?.observed_at)&&p.proof.observed_at<=at&&at-p.proof.observed_at<=75000);
+    offered=new Map(retryOptions.map(p=>[p.route,p]));
+    const proofs=retryOptions.map(p=>p.proof);
     lastRefresh=0;
     try{result=await rpc(PREFIX+'retry',{...lease,http_status:429,error:'chat_rate_limited',rate_limit:answer.rate_limit,proofs});}
     catch{heldUntil=clock()+120000;return 'employee_rate_limit_unconfirmed';}
@@ -1251,13 +1270,44 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
  // Foreground polling never starts a second worker, a new employee, or a
  // provider request without an existing owner chat lease. Restrict it to
  // the oldest eligible queued model on a different provider/connection.
+ const runSecondaryEmployee=employee;
  function serviceForeground(){
   if(!config.bootstrap||!activeEmployee||foregroundTask||clock()<heldUntil)return Promise.resolve('idle');
   const employee=activeEmployee;
   const work=(async()=>{
    try{
-    const policy=await rpc(PREFIX+'policy',{});
-    if(activeEmployee!==employee||clock()<heldUntil||policy.enabled!==true||policy.stop_open!==true||policy.chat_demand!==true||policy.chat_waiting!==true||typeof policy.chat_waiting_model!=='string')return 'idle';
+    const primaryIdentity=activeEmployeeIdentity;
+    const policy=await rpc(PREFIX+'policy',parallelCapability);
+    if(activeEmployee!==employee||clock()<heldUntil||policy.enabled!==true||policy.stop_open!==true)return 'idle';
+    if(policy.chat_waiting===false&&policy.employee_parallel_limit===2&&policy.parallel_work_demand===true){
+     const at=clock();
+     if(!primaryIdentity||!config.key||keyExpires<=at+600000||!Array.isArray(policy.routes)||!Array.isArray(policy.blocked_connections)||!Array.isArray(policy.paused_providers))return 'idle';
+     // Only existing core routes with a fresh exact key/catalog/account proof;
+     // optional workforce-specific providers are excluded from the first pilot.
+     const candidates=[...routes.values()].filter(r=>r.provider!==employee.provider&&r.connection_id!==employee.connection_id&&
+      r.workforce_only!==true&&![KILO_PROVIDER,REQUESTY_PROVIDER,CLOD_PROVIDER,ORCA_PROVIDER].includes(r.provider)&&!isOpenRouterExtraRoute(r.route)&&
+      !policy.blocked_connections.includes(r.connection_id)&&!policy.paused_providers.includes(r.provider)&&
+      count(r.proof?.observed_at)&&r.proof.observed_at<=at&&at-r.proof.observed_at<=60000&&
+      count(r.catalog_verified_at)&&r.catalog_verified_at<=at&&at-r.catalog_verified_at<=60000&&
+      policy.routes.some(p=>p.route===r.route&&p.provider===r.provider&&p.actual_model===r.actual_model&&p.connection_id===r.connection_id&&p.connection_key_marker_sha256===r.connection_key_marker_sha256));
+     if(!candidates.length)return 'idle';
+     const restriction=await keyPolicy(policy.routes);
+     if(activeEmployee!==employee||clock()<heldUntil||!restriction)return 'idle';
+     const groups=new Map();
+     for(const r of candidates)if(restriction.allowedModels.includes(r.route)&&restriction.allowedConnections.includes(r.connection_id)){
+      if(!groups.has(r.provider))groups.set(r.provider,new Map());
+      groups.get(r.provider).set(r.route,r);
+     }
+     if(!groups.size)return 'idle';
+     const provider=[...groups.keys()][parallelRotation++%groups.size],eligible=groups.get(provider);
+     // Reserve the exact candidate provider BEFORE the secondary claim;
+     // the primary's definitive 429 rotation excludes this entire group.
+     secondaryReservedProvider=provider;secondaryReservedConnections=new Set([...eligible.values()].map(r=>r.connection_id));secondaryActive=true;
+     const result=await runSecondaryEmployee({eligible,secondary:true,primaryIdentity});
+     if(result!=='idle')safeLog('secondary_employee_serviced');
+     return result;
+    }
+    if(policy.chat_demand!==true||policy.chat_waiting!==true||typeof policy.chat_waiting_model!=='string')return 'idle';
     const r=routes.get(policy.chat_waiting_model),at=clock();
     if(!r||r.provider===employee.provider||r.connection_id===employee.connection_id||!config.key||keyExpires<=at+600000||
        !Array.isArray(policy.routes)||!Array.isArray(policy.blocked_connections)||!Array.isArray(policy.paused_providers)||
@@ -1275,7 +1325,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
     if(result!=='idle')safeLog('foreground_chat_serviced');
     return result;
    }catch{return 'idle';}
-   finally{foregroundReservedProvider=null;}
+   finally{foregroundReservedProvider=null;secondaryActive=false;secondaryReservedProvider=null;secondaryReservedConnections=new Set();}
   })();
   foregroundTask=work;
   void work.finally(()=>{if(foregroundTask===work)foregroundTask=null;});
@@ -1333,7 +1383,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
     pythonAvailable=sandboxCaps.ready;pythonRepairAvailable=sandboxCaps.repair;repoWorktreeAvailable=sandboxCaps.worktree===true;
     const timestamp=clock(),sample=runtimeRecordedAt===null||timestamp-runtimeRecordedAt>=60000?sampleRuntime():null;
     const runtime=sample?{...sample,...(gatewayHeartbeat.receipt?{gateway_heartbeat:gatewayHeartbeat.receipt}:{}),...(gatewayProcess?{gateway_process:gatewayProcess}:{})}:null;
-    const policyBody={...(runtime?{runtime}:{}),...(config.consoleOrigin==='https://omni.rovordigital.com'?{native_tool_contract:NATIVE_CODE_FORMAT,native_direct_contract:DIRECT_NATIVE_FORMAT,native_terminal_contract:NATIVE_TERMINAL_FORMAT,...(pythonAvailable?{native_python_contract:NATIVE_PYTHON_FORMAT,native_python_image:PYTHON_IMAGE,...(pythonRepairAvailable?{native_python_correction:'csv_stdlib_v1'}:{}),...(repoWorktreeAvailable?{repo_worktree_contract:'rovor.repo_worktree.v1'}:{}),...(sandboxCaps.voice===true?{native_voice_contract:VOICE_FORMAT}:{}),...(sandboxCaps.media===MEDIA_IMAGE?{native_media_contract:MEDIA_FORMAT,native_media_image:MEDIA_IMAGE}:{}),...(sandboxCaps.graphics===GRAPHICS_IMAGE?{native_graphics_contract:GRAPHICS_FORMAT,native_graphics_image:GRAPHICS_IMAGE,...(sandboxCaps.commercial===true?{native_commercial_contract:COMMERCIAL_RECIPE}:{})}:{})}:{})}:{})};
+    const policyBody={...parallelCapability,...(runtime?{runtime}:{}),...(config.consoleOrigin==='https://omni.rovordigital.com'?{native_tool_contract:NATIVE_CODE_FORMAT,native_direct_contract:DIRECT_NATIVE_FORMAT,native_terminal_contract:NATIVE_TERMINAL_FORMAT,...(pythonAvailable?{native_python_contract:NATIVE_PYTHON_FORMAT,native_python_image:PYTHON_IMAGE,...(pythonRepairAvailable?{native_python_correction:'csv_stdlib_v1'}:{}),...(repoWorktreeAvailable?{repo_worktree_contract:'rovor.repo_worktree.v1'}:{}),...(sandboxCaps.voice===true?{native_voice_contract:VOICE_FORMAT}:{}),...(sandboxCaps.media===MEDIA_IMAGE?{native_media_contract:MEDIA_FORMAT,native_media_image:MEDIA_IMAGE}:{}),...(sandboxCaps.graphics===GRAPHICS_IMAGE?{native_graphics_contract:GRAPHICS_FORMAT,native_graphics_image:GRAPHICS_IMAGE,...(sandboxCaps.commercial===true?{native_commercial_contract:COMMERCIAL_RECIPE}:{})}:{})}:{})}:{})};
     // Retry only the STOP/policy read. A failed sandbox probe must not hide a
     // verified policy, and an unverified STOP still fails closed.
     for(let attempt=0;attempt<3;attempt++){
@@ -1525,7 +1575,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
    // another turn or rotate the restricted key until an already-claimed
    // foreground chat has also saved its exact result. Pending read-only
    // policy checks cannot claim once activeEmployee is cleared.
-   if(foregroundReservedProvider&&foregroundTask)await foregroundTask;
+   if((foregroundReservedProvider||secondaryActive)&&foregroundTask)await foregroundTask;
    // A pending source request can make the scheduler call this turn
    // 'pending' even when both queues have no executable job. Pulse after
    // the verified turn, not only on the narrow idle-demand branch.

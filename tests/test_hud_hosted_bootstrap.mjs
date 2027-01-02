@@ -243,7 +243,7 @@ test('auto-bootstrap admits exact independently reviewed second provider, rotate
  const second={route:'groq/openai/gpt-oss-20b',provider:'groq',actual_model:'openai/gpt-oss-20b',connection_id:'groq-fixture',connection_key_marker_sha256:secondMarker,
  hard_zero_cost:true,production_terms_verified:true,restricted_connection:true,no_fallback:true};
  f.env.ROVOR_HOSTED_WORKFORCE='1';f.env.ROVOR_HOSTED_ROUTE_POLICY=JSON.stringify([second]);
- let now=NOW,priceAvailable=true,posts=[],keys=new Map(),created=[],retired=[],nativeReads=0,catalogReads=0,policyReads=0,omitDemand=false,parallel=null;
+ let now=NOW,priceAvailable=true,posts=[],keys=new Map(),created=[],retired=[],nativeReads=0,catalogReads=0,policyReads=0,omitDemand=false,parallel=null,parallelPilot=null;
  const conf=readConfig({ROVOR_AUTO_BOOTSTRAP:'1',WORKER_CONSOLE_SECRET:'c'.repeat(64),WORKER_CONSOLE_ORIGIN:'https://fixture.up.railway.app',OMNIROUTE_MANAGEMENT_PASSWORD:'p'.repeat(64),ALLOWED_ROUTES:'policy',RAILWAY_SERVICE_ID:'fixture-service-123'});
  const all=[{id:BOOTSTRAP_ROUTE,owned_by:'openrouter'},{id:second.route,owned_by:second.provider},{id:'groq/not-approved',owned_by:'groq'}];
  const send=async(url,opt)=>{
@@ -251,11 +251,26 @@ test('auto-bootstrap admits exact independently reviewed second provider, rotate
    const op=url.split('/').at(-1),body=JSON.parse(opt.body);let r;
    if(op==='bootstrap')r=await prepareBootstrap(f.env,body,now,priceAvailable?price():async()=>{throw Error('price unavailable');});
    else if(op==='activate')r=await activateBootstrap(f.env,body,now);
-   else if(op==='policy'){policyReads++;r=await policyResponse(f.env,now);if(omitDemand)delete r.body.work_demand;}
+   else if(op==='policy'){policyReads++;r=await policyResponse(f.env,now);if(omitDemand)delete r.body.work_demand;
+    if(parallelPilot){assert.equal(body.employee_parallel_limit,2);r.body.employee_parallel_limit=2;r.body.parallel_work_demand=!parallelPilot.claimed;r.body.chat_waiting=false;}}
    else if(op==='chat-bridge')r=await publishHostedChat(f.DB,await verifiedHostedChatRoutes(f.env,body.proofs,now),now);
    else if(op==='chat-claim')r=await claimHostedChat(f.DB,await verifiedHostedChatRoutes(f.env,body.proofs,now),now);
    else if(op==='chat-authorize')r=await authorizeHostedChat(f.DB,body,await verifiedHostedChatRoutes(f.env,[body.proof],now),now);
    else if(op==='chat-result')r=await finishHostedChat(f.DB,body,now);
+   else if(op==='claim'&&body.parallel_slot===true){
+    assert(parallelPilot&&!parallelPilot.claimed);assert.equal(body.employee_parallel_limit,2);
+    assert(body.proofs.length>0);assert(!Object.hasOwn(body,'native_tool_contract'));
+    const distinct=parallel.active===second.route?{route:BOOTSTRAP_ROUTE,provider:'openrouter',actual_model:MODEL,connection_id:connection}:second;
+    assert(body.proofs.every(p=>p.route===distinct.route&&p.connection_id===distinct.connection_id));
+    parallelPilot.claimed=true;parallelPilot.selected=distinct;
+    r={status:200,body:{state:'claimed',job:{id:parallelPilot.id,employee:'Gus',kind:'plan',parallel_slot:true,prompt:'Prepare a concise public engineering plan.',lease_token:parallelPilot.lease,route:distinct,expires_at:now+120000}}};
+   }
+   else if(op==='authorize'&&parallelPilot&&body.job_id===parallelPilot.id){
+    assert.equal(body.lease_token,parallelPilot.lease);assert.equal(body.proof.route,parallelPilot.selected.route);parallelPilot.authorized=true;r={status:200,body:{authorized:true}};
+   }
+   else if(op==='result'&&parallelPilot&&body.job_id===parallelPilot.id){
+    assert(parallelPilot.authorized);assert.equal(body.lease_token,parallelPilot.lease);assert.equal(body.state,'complete');assert.equal(body.provider,parallelPilot.selected.provider);assert.equal(body.cost_usd,0);assert(body.tokens_input>0&&body.tokens_output>0);parallelPilot.receipt=body;r={status:200,body:{accepted:true}};
+   }
    else if(op==='claim')r=await claimHosted(f.env,body,now);
    else if(op==='authorize')r=await authorizeHosted(f.env,body,now);
    else if(op==='retry')r=await retryHosted(f.env,body,now);
@@ -373,6 +388,24 @@ test('auto-bootstrap admits exact independently reviewed second provider, rotate
   assert.equal(f.sqlite.prepare('SELECT state FROM hud_hosted_chat_jobs WHERE id=?').get(same.body.job_id).state,'complete');
  }finally{release();}
  assert.equal(posts.length,6,'three previous calls plus exactly one employee and two explicit chat requests');
+ // The production controller must explicitly opt in to the second ordinary
+ // employee lane. This fixture isolates the wire contract; the separate
+ // server tests verify atomic dual-lease admission and real reservation.
+ now+=26000;assert.deepEqual(await worker.listEligible(),[BOOTSTRAP_ROUTE,second.route]);
+ const nextPrimary='gc-parallel-primary-fixture';
+ f.sqlite.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review) VALUES(?,?,?,?,?,?,?,?,?,'queued','not_recorded')").run(nextPrimary,'parallel-primary','Hank','research','Public work','Draft the public review.','a'.repeat(40),'v2',now);
+ let start2,release2;const began2=new Promise(resolve=>{start2=resolve;}),gate2=new Promise(resolve=>{release2=resolve;});
+ parallel={active:null,started:start2,release:gate2};parallelPilot={id:'gc-objective-'+'a'.repeat(40),lease:'b'.repeat(64),claimed:false,authorized:false,receipt:null};
+ const turn2=worker.runOnce();
+ try{
+  const active=await Promise.race([began2,turn2.then(result=>{throw Error('primary never started: '+result.state);})]);
+  now+=1000;assert.equal(await worker.serviceForeground(),'employee_complete');
+  assert(parallelPilot.receipt);assert.notEqual(parallelPilot.selected.route,active);
+  assert.equal(f.sqlite.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(nextPrimary).state,'running','second receipt saved while primary still running');
+  assert.equal(await worker.serviceForeground(),'idle','controller withdrawal keeps one auxiliary claim only');
+  release2();assert.equal((await turn2).state,'employee_complete');
+ }finally{release2();parallelPilot=null;}
+ assert.equal(posts.length,8,'exactly two independent employee inference requests in the opt-in pilot');
 });
 
 test('registered worker runtime samples are exact, bounded, throttled and read back during STOP',async()=>{
