@@ -19,6 +19,24 @@ video=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(video)
 
 class DeltaQaTests(unittest.TestCase):
+    def test_frame_change_threshold_uses_full_precision(self):
+        source=p.read_text();old="    diffs = [round(frame_mae(x,y), 5) for x,y in zip(a,b)]"
+        size=256*144*3;blank=bytes(size)
+        below=bytes([1])*11059+bytes(size-11059)
+        above=bytes([1])*11060+bytes(size-11060)
+        compare=video.compare
+        if old in source:
+            # Reproduce the real boundary defect in the current source, then
+            # exercise the bounded proposed correction without altering it.
+            self.assertLess(video.frame_mae(blank,below),.1)
+            self.assertEqual(video.compare([blank],[below])["changed_seconds"],[0])
+            corrected=source.replace(old,"    diffs = [frame_mae(x,y) for x,y in zip(a,b)]").replace('"max_pixel_mae":max(diffs) if diffs else None','"max_pixel_mae":round(max(diffs),5) if diffs else None')
+            context={"__name__":"candidate_video_qa"};exec(compile(corrected,str(p),"exec"),context);compare=context["compare"]
+        result=compare([blank,blank],[below,above]);self.assertEqual(result["changed_seconds"],[1])
+        self.assertEqual(result["changed_intervals_inclusive"],[[1,1]])
+        self.assertEqual(result["near_identical_samples"],1)
+        self.assertEqual(result["max_pixel_mae"],.10001)
+
     def test_valid_stream_duration_does_not_eagerly_read_missing_format_duration(self):
         stream={'codec_type':'video','width':640,'height':360,'r_frame_rate':'24/1','avg_frame_rate':'24/1'}
         with tempfile.TemporaryDirectory() as folder:

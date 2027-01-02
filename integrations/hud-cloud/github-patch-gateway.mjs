@@ -420,6 +420,23 @@ function liveSourceTitleSentinelInvalid(c,p){
  return !/['"]Project assignment['"]/.test(projected);
 }
 const liveSourceTitleSentinelHint="Keep the existing Project assignment fallback sentinel exactly; callers use it to reject unverified artifact labels. Add a separate anchored Fix repository file prefix check returning Repository improvement, without changing the ordinary fallback.";
+// Protected PRs 1640 and 1642 were independently accepted but failed the
+// exact review guidance regressions. Recognize the known bad shapes only on
+// their own objectives; do not interpret arbitrary source or broaden scope.
+function reviewGuidanceFieldsInvalid(c,p){
+ if(c?.path!=='dashboard/command-center/native-v8-9/workforce-review.js'||!p?.objective?.includes('hosted review guidance should show recent/older counts')||
+    typeof p.source_excerpt!=='string'||typeof c.before!=='string'||typeof c.after!=='string'||p.source_excerpt.split(c.before).length!==2)return false;
+ return /\badmission\.(?:recent_count|older_count)\b/.test(c.after);
+}
+const reviewGuidanceFieldsHint='Use the exact existing admission.pending_reviews_recent and admission.pending_reviews_older fields, not guessed recent_count or older_count. Require validTokens for both and their exact sum to pending_reviews; preserve unknown and nonhosted behavior.';
+function providerLimitedScopeInvalid(c,p){
+ if(c?.path!=='dashboard/command-center/native-v8-9/workforce-review.js'||!p?.objective?.includes('hosted admission.provider_limited===true')||
+    typeof p.source_excerpt!=='string'||typeof c.before!=='string'||typeof c.after!=='string'||p.source_excerpt.split(c.before).length!==2)return false;
+ // Exact interpolation from failed PR 1642 lacks hosted and strict-true.
+ // Also refuse the same incomplete guard with only one of them restored.
+ return /\$\{\s*(?:hosted\s*&&\s*)?admission\.provider_limited\s*\?/.test(c.after)||/\$\{\s*admission\.provider_limited\s*===\s*true\s*\?/.test(c.after);
+}
+const providerLimitedScopeHint='Use the existing hosted flag AND admission.provider_limited===true together. Only that case omits the internal rolling_day_limit sentinel; preserve the ordinary count/limit wording in all other cases.';
 function repositorySourceChange(c,p){
  const target=repositorySourceTarget(p?.objective);
  return p?.repository_source_v1===true&&!!target&&!!c&&target.path===c.path&&p.path===c.path&&p.blob_sha===c.blob_sha&&
@@ -438,6 +455,8 @@ function repositorySourceChange(c,p){
  !bareApiSeparatorInvalid(c,p)&&
  !continuityUncertainCountInvalid(c,p)&&
  !liveSourceTitleSentinelInvalid(c,p)&&
+ !reviewGuidanceFieldsInvalid(c,p)&&
+ !providerLimitedScopeInvalid(c,p)&&
  // Do not permit a source proposal to introduce external calls, dynamic code,
  // access-control mutations or a credential/security bypass into the branch.
  !/(?:\beval\s*\(|\bnew\s+Function\s*\(|\bchild_process\b|\bprocess\.env\b|\b(?:curl|wget)\s+https?:|\b(?:disable|bypass)\s+(?:STOP|auth|security|review|quota)|-----BEGIN)/i.test(c.after)&&
@@ -1709,6 +1728,8 @@ export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch,{c
        else if(bareApiSeparatorInvalid(prior.change,{source_excerpt:scope.snippet,objective:body.brief}))correctionFeedback=bareApiSeparatorHint;
        else if(continuityUncertainCountInvalid(prior.change,{source_excerpt:scope.snippet,objective:body.brief}))correctionFeedback=continuityUncertainCountHint;
        else if(liveSourceTitleSentinelInvalid(prior.change,{source_excerpt:scope.snippet,objective:body.brief}))correctionFeedback=liveSourceTitleSentinelHint;
+       else if(reviewGuidanceFieldsInvalid(prior.change,{source_excerpt:scope.snippet,objective:body.brief}))correctionFeedback=reviewGuidanceFieldsHint;
+       else if(providerLimitedScopeInvalid(prior.change,{source_excerpt:scope.snippet,objective:body.brief}))correctionFeedback=providerLimitedScopeHint;
        else if(pythonLocalImportInvalid(prior.change))correctionFeedback=pythonLocalImportHint;
        else if(repositorySourceRestrictedCallsChanged(prior.change))correctionFeedback='The exact prior proposal changed the restricted call signature. Keep existing calls unchanged; use .test() instead of a new regex .exec() for boolean predicates. Preserve original behavior and complete the stated objective without new restricted calls.';
        sourcePreflightFeedback=!!correctionFeedback;
@@ -2967,6 +2988,8 @@ const sourcePreflightLesson=env=>(row,packet)=>{
  if(bareApiSeparatorInvalid(c,packet))return 'regex_optional_separator';
  if(continuityUncertainCountInvalid(c,packet))return 'continuity_uncertain_count';
  if(liveSourceTitleSentinelInvalid(c,packet))return 'title_fallback_sentinel';
+ if(reviewGuidanceFieldsInvalid(c,packet))return 'review_age_field_contract';
+ if(providerLimitedScopeInvalid(c,packet))return 'provider_limit_scope';
  if(repositorySourceRestrictedCallsChanged(c))return 'restricted_call';
  return repositorySourceChange(c,packet)&&!safeText(walterSourceReviewPrompt(row,packet,c),4000)?'oversized':null;
 };
