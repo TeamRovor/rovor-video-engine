@@ -28,7 +28,8 @@ function fixture({original=run(100),newer=[],originalOutcome='failure',newerOutc
   assert.equal(init.headers.Authorization,'Bearer '+TOKEN);assert(url.startsWith(API+'/'));
   const path=url.slice(API.length);calls.push(path);
   if(path==='/actions/runs/'+original.id)return Response.json(original);
-  if(path==='/actions/workflows/'+original.workflow_id+'/runs?branch=main&event='+original.event+'&status=completed&per_page=8')
+  const listPath='/actions/workflows/'+original.workflow_id+'/runs?branch=main&event='+original.event+'&status=completed&per_page=8';
+  if(path===listPath||path===listPath+'&head_sha='+original.head_sha)
    return Response.json(list??{total_count:newer.length+1,workflow_runs:[...newer,original]});
   if(path==='/git/ref/heads/main')return Response.json({ref:'refs/heads/main',object:{type:'commit',sha:mainSha}});
   const m=path.match(/^\/actions\/runs\/(\d+)\/attempts\/(\d+)\/jobs\?per_page=8$/);
@@ -144,4 +145,26 @@ test('latest actual completed observation handles an older-created rerun and ref
  const tied={...rerun,updated_at:original.updated_at};
  const tie=fixture({original,list:{total_count:2,workflow_runs:[original,tied]},newer:[tied],newerOutcomes:['success']});
  await assert.rejects(evidence(tie),/github_evidence_invalid/);
+});
+
+test('executable proof rejects a full first page with an omitted older-created rerun; review-only remains bounded',async()=>{
+ const original=proofFixture().original;
+ const older=Array.from({length:7},(_,i)=>run(99-i,{event:REG.event,workflow_id:REG.workflow_id,workflow_path:REG.workflow_path,age:-120000-i*1000,conclusion:'success'}));
+ const f=proofFixture({newer:older,newerOutcomes:older.map(()=> 'success'),list:{total_count:9,workflow_runs:[original,...older]}});
+ assert.equal(await reader.readTrustedMainCheckFailure(TOKEN,'run-100',REG,f.send,NOW),null);
+ assert(f.calls.includes('/actions/workflows/42/runs?branch=main&event=push&status=completed&per_page=8&head_sha='+SHA));
+ assert.equal(f.calls.filter(x=>x.includes('/jobs?')).length,0,'overflow fails before job reads');
+ const h=run(100),historic=Array.from({length:7},(_,i)=>run(99-i,{age:-120000-i*1000,conclusion:'success'}));
+ const review=fixture({original:h,newer:historic,newerOutcomes:historic.map(()=> 'success'),list:{total_count:9,workflow_runs:[h,...historic]}});
+ assert.equal((await evidence(review)).state,'check_failed','historical review-only comparison stays bounded');
+});
+test('executable complete comparison verifies exact head on every returned row and reads current ref last',async()=>{
+ const original=proofFixture().original,older=run(99,{event:REG.event,workflow_id:REG.workflow_id,workflow_path:REG.workflow_path,age:-120000,conclusion:'success'});
+ const complete=proofFixture({newer:[older],newerOutcomes:['success'],list:{total_count:2,workflow_runs:[original,older]}});
+ assert(await reader.readTrustedMainCheckFailure(TOKEN,'run-100',REG,complete.send,NOW));
+ assert(complete.calls.includes('/actions/workflows/42/runs?branch=main&event=push&status=completed&per_page=8&head_sha='+SHA));
+ assert.equal(complete.calls.at(-1),'/git/ref/heads/main');
+ const crossHead={...older,head_sha:'c'.repeat(40)};
+ const mixed=proofFixture({newer:[crossHead],newerOutcomes:['success'],list:{total_count:2,workflow_runs:[original,crossHead]}});
+ assert.equal(await reader.readTrustedMainCheckFailure(TOKEN,'run-100',REG,mixed.send,NOW),null);
 });
