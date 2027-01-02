@@ -46,3 +46,26 @@ test('Existing ACCEPT normalization and fail-closed contradictions retain their 
   assert.equal(walterReviewReason(raw),null);
  }
 });
+
+test('Both escalation transports enforce the same correction feedback boundary',()=>{
+ const invalid=['redo','ACCEPT the deliverable','x'.repeat(801),'Fix the\tmissing field.','Use \x60\x60\x60 to fence the result.'];
+ for(const reason of invalid){
+  for(const raw of ['ESCALATE: '+reason,'ESCALATE\n'+reason,'ESCALATE\r\n'+reason]){
+   assert.equal(walterVerdict(raw),'walter_escalated');
+   assert.equal(walterReviewFormat(raw),'escalation_format_invalid',JSON.stringify(raw));
+   assert.equal(walterReviewReason(raw),null);
+   assert.equal(parseIntakeCorrectionPrompt(prompt(raw)),null);
+   assert.equal(workforcePromptAllowed({id:PUBLIC_INTAKE_CORRECTION,employee:'Gus',prompt:prompt(raw)}),false);
+  }
+ }
+ for(const reason of ['Fix it now.','Leave the observed result blank until verified.','x'.repeat(800)]){
+  for(const raw of ['ESCALATE: '+reason,'ESCALATE\n'+reason,'ESCALATE\r\n'+reason]){
+   assert.equal(walterVerdict(raw),'walter_escalated');
+   assert.equal(walterReviewFormat(raw),'explicit_escalation');
+   assert.equal(walterReviewReason(raw),reason);
+   const parsed=parseIntakeCorrectionPrompt(prompt(raw));
+   assert.equal(Boolean(parsed),reason.length<=350);
+   if(parsed){assert.equal(parsed.feedback,raw);assert.equal(parsed.review_sha256,digest(raw));}
+  }
+ }
+});
