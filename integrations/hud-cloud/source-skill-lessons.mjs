@@ -49,6 +49,8 @@ const LESSONS={
  regex_optional_separator:[['js'],1,'For optional words in a regular expression, include their separating space inside the optional group. Keep independent optional words outside any optional provider or subject group so the bare phrase still matches.'],
  continuity_uncertain_count:[['js'],1,'When a status count may exceed one, render the actual number with plural wording. Preserve the singular message at one and report simultaneous nonzero states, rather than treating the count as a boolean.'],
  title_fallback_sentinel:[['js'],1,'Preserve an existing fallback sentinel compared by other callers; add a separate conditional for the new label rather than changing the generic fallback.'],
+ review_age_field_contract:[['js'],1,'Use exact existing payload field names (pending_reviews_recent and pending_reviews_older for review ages), validate both and reconcile their sum; do not invent new field names.'],
+ provider_limit_scope:[['js'],1,'Use the hosted flag AND provider_limited===true for hosted-only provider-limit wording. Preserve ordinary limit wording in every other mode.'],
  format_scope:[CODE,1,'When the objective applies to only one format or mode, guard the new behavior with the existing format or mode selector. Preserve explicitly allowed behavior for other formats.'],
  restricted_call:[CODE,1,'Add or remove no fetch, require, import, exec, spawn, open, readFile, writeFile or subprocess call; reuse existing helpers and use .test() for regex checks.'],
  undeclared:[CODE,2,'Declare every new variable before use and reference only names visible in source_excerpt.'],

@@ -274,7 +274,7 @@ test('provider-governed guidance reports actual attempts without an artificial a
  const fn=s=>vm.runInNewContext(s.slice(s.indexOf('function admissionGuidance('),s.indexOf('\nconst githubDiscoveryState='))+'\nadmissionGuidance',{validTokens:n=>Number.isSafeInteger(n)&&n>=0,formatTime:n=>new Date(n).toISOString()});
  if(matching)assert.match(fn(source)(a,now,true),/of 2147483647 attempts/);
  const corrected=rule.before.replace('${admission.rolling_day_attempts} of ${admission.rolling_day_limit} attempts in the last 24 hours',"${hosted&&admission.provider_limited===true?admission.rolling_day_attempts+' attempts in the last 24 hours (provider limits apply)':admission.rolling_day_attempts+' of '+admission.rolling_day_limit+' attempts in the last 24 hours'}");
- const tested=fn(matching?source.replace(rule.before,corrected):source);assert.match(tested(a,now,true),/204 attempts in the last 24 hours \(provider limits apply\)/);assert.doesNotMatch(tested(a,now,true),/of 2147483647/);assert.match(tested({...a,provider_limited:false},now,true),/204 of 2147483647 attempts/);assert.match(tested(a,now,false),/204 of 2147483647 attempts/);
+ const tested=fn(matching?source.replace(rule.before,corrected):source);assert.match(tested(a,now,true),/204 attempts in the last 24 hours \(provider limits apply\)/);assert.doesNotMatch(tested(a,now,true),/of 2147483647/);assert.match(tested({...a,provider_limited:false},now,true),/204 of 2147483647 attempts/);assert.match(tested(a,now,false),/204 of 2147483647 attempts/);assert.match(tested({...a,provider_limited:'true'},now,true),/204 of 2147483647 attempts/);
 });
 
 test('creative capability does not falsely assert cloud rendering is disconnected or guaranteed',async()=>{
@@ -283,4 +283,28 @@ test('creative capability does not falsely assert cloud rendering is disconnecte
  if(matching)assert.match(current(source)().find(x=>x.id==='creative').detail,/unconnected/);
  const corrected=rule.before.replace('Free concept images, local photo/audio/video tools; cloud media rendering unconnected.','Free concept images and local photo/audio/video tools; cloud rendering availability is checked for each request.');
  const item=current(matching?source.replace(rule.before,corrected):source)().find(x=>x.id==='creative');assert.match(item.detail,/cloud rendering availability is checked for each request/);assert.equal(item.state,'tool_installed');assert.equal(item.action,'creative');
+});
+
+test('exact CI-rejected review age and provider-limit proposals stop before another independent model review',async()=>{
+ const {directPresentationReleaseChange}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const {sourceLesson,rankSourceLessons}=await import('../integrations/hud-cloud/source-skill-lessons.mjs');
+ const age=(await readFinding('review-desk-age-breakdown-v1')).rule,cap=(await readFinding('provider-governed-attempt-guidance-v1')).rule,blob='a'.repeat(40);
+ const check=(rule,after,objective=rule.objective)=>directPresentationReleaseChange({path:rule.path,blob_sha:blob,before:rule.before,after},{repository_source_v1:true,objective:'Fix repository file '+rule.path+':136: '+objective,path:rule.path,blob_sha:blob,source_excerpt:rule.before});
+ const needle="admission.pending_reviews+' reviews waiting (review target '+admission.pending_review_limit+')'";
+ const ageBad=age.before.replace(needle,"admission.pending_reviews+' reviews waiting'+(Number.isInteger(admission.recent_count)&&Number.isInteger(admission.older_count)&&admission.recent_count+admission.older_count===admission.pending_reviews?' ('+admission.recent_count+' recent (24h), '+admission.older_count+' older)':'')+' (review target '+admission.pending_review_limit+')'");
+ const ageGood=age.before.replace(needle,needle+"+(validTokens(admission.pending_reviews_recent)&&validTokens(admission.pending_reviews_older)&&admission.pending_reviews_recent+admission.pending_reviews_older===admission.pending_reviews?' · '+admission.pending_reviews_recent+' recent (24h), '+admission.pending_reviews_older+' older':'')");
+ assert.equal(check(age,ageBad),false);assert.equal(check(age,ageGood),true);assert.equal(check(age,ageBad,'Reword a different guidance string.'),true);
+ const capBad=cap.before.replace('${admission.rolling_day_attempts} of ${admission.rolling_day_limit} attempts in the last 24 hours','${admission.rolling_day_attempts}${admission.provider_limited ? " attempts in the last 24 hours (provider limits apply)" : " of " + admission.rolling_day_limit + " attempts in the last 24 hours"}');
+ const capGood=capBad.replace('admission.provider_limited ?','hosted&&admission.provider_limited===true ?');
+ assert.equal(check(cap,capBad),false);assert.equal(check(cap,capBad.replace('admission.provider_limited ?','hosted&&admission.provider_limited ?')),false);assert.equal(check(cap,capBad.replace('admission.provider_limited ?','admission.provider_limited===true ?')),false);
+ assert.equal(check(cap,capGood),true);assert.equal(check(cap,capBad,'Reword the text for all provider modes.'),true);
+ assert.match(sourceLesson('review_age_field_contract'),/pending_reviews_recent and pending_reviews_older/);assert.match(sourceLesson('provider_limit_scope'),/hosted flag AND provider_limited===true/);
+ assert.deepEqual(rankSourceLessons([{id:'provider_limit_scope',path:cap.path,employee:'Hank',at:2}],{path:cap.path,employee:'Hank'}),['provider_limit_scope']);
+});
+
+
+test('every remaining exact registered finding has an admissible complete source range',async()=>{
+ const {reviewedProductRules,standingProductRange}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const rules=reviewedProductRules(VERIFIED_SOURCE_FINDINGS);assert.equal(rules.length,VERIFIED_SOURCE_FINDINGS.length);
+ for(const rule of rules){const source=await readFile(new URL('../'+rule.path,import.meta.url),'utf8');if(source.split(rule.expectedBefore).length!==2)continue;assert.ok(standingProductRange(rule,source),rule.check+' evidence must pin an exact complete line range, not a substring');}
 });

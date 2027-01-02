@@ -483,7 +483,14 @@ export const VERIFIED_SOURCE_FINDINGS=Object.freeze([
   {
     "check": "creative-capability-cloud-availability-v1",
     "path": "dashboard/command-center/native-v8-9/operator-workspace.mjs",
-    "before": "detail:'Free concept images, local photo/audio/video tools; cloud media rendering unconnected.'",
+    "before": "  {id:'creative',name:'Creative Studio',group:'management',state:'tool_installed',detail:'Free concept images, local photo/audio/video tools; cloud media rendering unconnected.',action:'creative'},",
     "objective": "Improve Creative Studio accuracy: replace the obsolete blanket unconnected claim with 'Free concept images and local photo/audio/video tools; cloud rendering availability is checked for each request.' Keep the existing tool_installed state and action; do not claim cloud rendering is available without evidence or call inference."
+  }
+,
+  {
+    "check": "video-qa-unrounded-threshold-v1",
+    "path": "tools/video_version_delta_qa.py",
+    "before": "    diffs = [round(frame_mae(x,y), 5) for x,y in zip(a,b)]\n    changed = [i for i,d in enumerate(diffs) if d >= threshold]\n    groups=[]\n    for i in changed:\n        if groups and i==groups[-1][-1]+1:\n            groups[-1].append(i)\n        else:\n            groups.append([i])\n    return {\"samples_at_1fps\":len(a), \"threshold_mae_8bit\":threshold,\n            \"near_identical_samples\":len(a)-len(changed),\n            \"fraction_near_identical\":round((len(a)-len(changed))/len(a),4),\n            \"changed_seconds\":changed,\n            \"changed_intervals_inclusive\":[[g[0],g[-1]] for g in groups],\n            \"max_pixel_mae\":max(diffs) if diffs else None}",
+    "objective": "Video quality: classify changes with unrounded frame_mae; 11059 unit differences in 110592 RGB bytes must stay below threshold 0.1, 11060 above it. Compute diffs once without round, round only reported max_pixel_mae to 5 decimals. Preserve intervals, thresholds, report schema, and no extra decoding."
   }
 ]);
