@@ -210,3 +210,28 @@ test('continuity reports real output gaps and independently deployed source rece
  f.sql.prepare('UPDATE hud_github_native_releases SET deployment_run_id=NULL WHERE job_id=?').run(a.id);
  const zero=(await readWorkerContinuity(f.db,NOW)).body;assert.equal(zero.verified_source_deployments,0,'a merge or unverified deployment is not live output evidence');assert.equal(zero.largest_source_deployment_gap_ms,20*60000);
 });
+
+test('source-edit learning never credits a different route or stale patch as an exact free result',async()=>{
+ const {readSourceEditLearning}=await import('../integrations/hud-cloud/workforce-receipt-learning.mjs');
+ const f=fixture(),base='a'.repeat(40),commit='c'.repeat(40),blob='b'.repeat(40);
+ const cases=[
+  ['exact',null,null],['wrong-provider',"UPDATE hud_hosted_workforce_usage SET provider='gemini' WHERE job_id=?",null],
+  ['wrong-route',"UPDATE hud_hosted_workforce_usage SET requested_model='groq/other-model' WHERE job_id=?",null],
+  ['blank-receipt',"UPDATE hud_hosted_workforce_usage SET request_id=' ' WHERE job_id=?",null],
+  ['no-receipt','DELETE FROM hud_hosted_workforce_usage WHERE job_id=?',null],
+  ['stale-patch',null,hash('old output')]
+ ];
+ for(const [i,[suffix,alter,oldDigest]] of cases.entries()){
+  const id='gc-patch-src-'+hash(suffix).slice(0,40),j=f.job(id,{employee:'Mike',kind:'code_review',model:suffix});
+  if(alter)f.sql.prepare(alter).run(id);
+  f.sql.prepare("INSERT INTO hud_github_patch_jobs(job_id,output_sha256,base_commit,path,branch,authorized_at,expires_at,state,commit_sha,pr_number) VALUES(?,?,?,?,?,?,?,'opened',?,?)").run(id,oldDigest||j.h,base,'public.mjs','branch-'+suffix,AT+100,NOW+1000,commit,200+i);
+  f.sql.prepare('INSERT INTO hud_github_patch_applied_sources VALUES(?,?,?,?,?)').run(id,oldDigest||j.h,commit,blob,AT+400);
+ }
+ const report=await readSourceEditLearning(f.db,NOW),get=model=>report.models.find(x=>x.actual_model===model);
+ const counts=model=>{const s=get(model);return [s.claims,s.completions,s.opened,s.merged];};
+ assert.deepEqual(counts('exact'),[1,1,1,1]);
+ for(const name of ['wrong-provider','wrong-route','blank-receipt','no-receipt'])assert.deepEqual(counts(name),[1,0,0,0],name);
+ assert.deepEqual(counts('stale-patch'),[1,1,0,0]);
+ assert.equal(report.route_admission,false);
+ f.sql.close();
+});

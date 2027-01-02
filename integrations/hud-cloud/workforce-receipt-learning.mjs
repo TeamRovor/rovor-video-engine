@@ -140,14 +140,15 @@ export function preferReceiptLearnedRoute({report,employee,kind,format,candidate
 const SOURCE_WINDOW=7*DAY, SOURCE_LIMIT=256;
 const sourceEditQuery=`SELECT c.route,c.provider,c.actual_model,c.connection_id,j.id,j.state,j.error_code,j.finished_at,
  CASE WHEN u.job_id IS NOT NULL THEN 1 ELSE 0 END AS completed,
- CASE WHEN p.pr_number IS NOT NULL AND p.pr_number>0 AND NOT EXISTS(SELECT 1 FROM hud_github_native_releases f WHERE f.job_id=j.id AND f.state='failed') THEN 1 ELSE 0 END AS opened,
- CASE WHEN a.job_id IS NOT NULL THEN 1 ELSE 0 END AS merged
+ CASE WHEN u.job_id IS NOT NULL AND p.pr_number IS NOT NULL AND p.pr_number>0 AND NOT EXISTS(SELECT 1 FROM hud_github_native_releases f WHERE f.job_id=j.id AND f.state='failed') THEN 1 ELSE 0 END AS opened,
+ CASE WHEN u.job_id IS NOT NULL AND a.job_id IS NOT NULL THEN 1 ELSE 0 END AS merged
  FROM hud_hosted_workforce_claims c
  JOIN hud_cloud_workforce_jobs j ON j.id=c.job_id
  LEFT JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256
+  AND u.provider=c.provider AND u.requested_model=c.route AND u.actual_model=c.actual_model
   AND u.actual_model=j.actual_model AND u.recorded_at=j.finished_at AND u.cost_usd=0
-  AND u.tokens_input>0 AND u.tokens_output>0
- LEFT JOIN hud_github_patch_jobs p ON p.job_id=j.id
+  AND u.tokens_input>0 AND u.tokens_output>0 AND length(trim(u.request_id))>0
+ LEFT JOIN hud_github_patch_jobs p ON p.job_id=j.id AND p.output_sha256=j.output_sha256
  LEFT JOIN hud_github_patch_applied_sources a ON a.job_id=j.id AND a.output_sha256=j.output_sha256
  WHERE j.id LIKE 'gc-patch-src-%' AND c.authorized_at>0 AND c.authorized_at<=j.finished_at
   AND j.finished_at BETWEEN ? AND ?
