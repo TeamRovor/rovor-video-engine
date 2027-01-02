@@ -2337,7 +2337,7 @@ const STANDING_PRODUCT_RULES=Object.freeze([
 // scalars. No request text, IDs, digests, provider prompts or outputs leave
 // the database. This explains why a still-present finding was not admitted.
 const FINDING_STATES=new Set(['waiting','queued','blocked','expired']);
-const FINDING_ERRORS=new Set(['standing_unpublished_timeout','patch_duplicate_or_superseded','patch_source_scope_invalid','patch_source_not_public_safe','hud_repair_target_unclear','patch_source_packet_too_large','matching_source_already_attempted','source_retry_budget_exhausted','matching_request_reused','standing_authorization_inactive','source_scope_invalidated','patch_stopped_or_expired','patch_prewrite_failed','source_proposal_invalid','source_review_preflight_failed','independent_review_escalated','review_attempt_failed','worker_attempt_failed','source_pr_protected_ci_failed','source_repin_required','patch_source_unavailable','native_source_attempt_unconfirmed','source_pr_closed_unmerged']);
+const FINDING_ERRORS=new Set(['standing_unpublished_timeout','patch_duplicate_or_superseded','patch_source_scope_invalid','patch_source_not_public_safe','hud_repair_target_unclear','patch_source_packet_too_large','matching_source_already_attempted','source_retry_budget_exhausted','matching_request_reused','standing_authorization_inactive','source_scope_invalidated','patch_stopped_or_expired','patch_prewrite_failed','patch_prebranch_unconfirmed','source_proposal_invalid','source_review_preflight_failed','independent_review_escalated','review_attempt_failed','worker_attempt_failed','source_pr_protected_ci_failed','source_repin_required','patch_source_unavailable','native_source_attempt_unconfirmed','source_pr_closed_unmerged']);
 const FINDING_ATTEMPT_REASONS=new Set(['worker_attempt_failed','source_proposal_invalid','source_review_preflight_failed','independent_review_escalated','review_attempt_failed']);
 const FINDING_ATTEMPT_ERRORS=new Set(['invalid_receipt','chat_rate_limited','chat_upstream_failed','chat_upstream_unavailable','walter_closed_unknown_result','response_too_large','model_not_available','invalid_request','walter_escalated','walter_accepted']);
 const FINDING_ATTEMPT_PROVIDERS=new Set(['gemini','groq','openrouter','cloudflare-ai','bazaarlink','kilo','requesty','clodfree','orcafree','nvidia','mistral','cohere','sambanova','huggingface']);
@@ -2994,13 +2994,15 @@ const orphanedWriterObservations=new WeakMap();
 // An acknowledged terminal catch with no commit SHA can only precede
 // branch creation in githubPatchTick. A lost immutable Git object response
 // is not a lost mutable ref acknowledgement. Require the exact zero/tree
-// prefix, independent review, superseding protected live source and two
-// positive absent branch/all-state PR reads; never replay or fabricate events.
+// prefix, independent review, protected live source and two positive
+// absent branch/all-state PR reads; never replay or fabricate events.
+// A still-unmodified exact protected-delta source may be retired as failed
+// (not applied): an orphaned immutable object is not a branch or PR.
 export async function settleSupersededPrebranchWriter(env,now=Date.now(),send=fetch){
  if(!repositoryWideEnabled(env)||!ready(env)||!await gate(env.DB))return false;
  const db=env.DB;
  const observe=state=>{orphanedWriterObservations.set(db,{state,observed_at:now});return false;};
- const row=await db.prepare(`SELECT p.*,a.id request_id,a.series_approved_at,a.request_text,a.session_sha256
+ const row=await db.prepare(`SELECT p.*,a.id request_id,a.series_approved_at,a.request_text,a.session_sha256,a.created_at request_created_at,a.expires_at request_expires_at,z.source_commit series_source_commit,z.expires_at series_expires_at
   FROM hud_github_patch_jobs p JOIN hud_direct_source_requests a ON a.job_id=p.job_id
   JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at=a.series_approved_at AND z.expires_at>?
   WHERE p.state='uncertain' AND p.error_code='patch_execution_unconfirmed' AND p.commit_sha IS NULL AND p.pr_number IS NULL
@@ -3022,9 +3024,19 @@ export async function settleSupersededPrebranchWriter(env,now=Date.now(),send=fe
  await verifyApprovedSourceScope(db,job.id,proposal);
  const matches=[];
  for(const rule of reviewedProductRules(VERIFIED_SOURCE_FINDINGS))if(rule.path===c.path&&await digest(rule.id)===row.session_sha256)matches.push(rule);
- const rule=matches.length===1?matches[0]:null;if(!rule)return false;
+ const delta=matches.length===0?await deltaRuleBySession(row.session_sha256):null;
+ const rule=delta??(matches.length===1?matches[0]:null);if(!rule||rule.path!==c.path)return false;
+ const pin=delta?await db.prepare('SELECT * FROM hud_github_patch_task_sources WHERE job_id=?').bind(row.job_id).first():null;
+ const author=delta?await db.prepare("SELECT prompt,employee FROM hud_cloud_workforce_jobs WHERE id=?").bind(row.job_id).first():null;
+ const review=delta?await db.prepare("SELECT prompt,employee,human_review,output,output_sha256,finished_at FROM hud_cloud_workforce_jobs WHERE id=? AND task_id=? AND revision=? AND state='needs_review' AND error_code='walter_accepted'").bind('wr-'+row.job_id,row.job_id,row.output_sha256).first():null;
+ const lease=async(at)=>db.prepare("SELECT 1 FROM hud_hosted_workforce_claims WHERE job_id IN (?,?) AND expires_at>?").bind(row.job_id,'wr-'+row.job_id,at).first();
+ if(delta&&(!pin||!author||typeof author.prompt!=='string'||!review||typeof review.prompt!=='string'||!SHA.test(row.series_source_commit||'')||!Number.isSafeInteger(pin.authorized_at)||pin.authorized_at>row.authorized_at||!Number.isSafeInteger(review.finished_at)||review.finished_at>row.authorized_at||!await bootstrapMode(db)||await lease(now)))return false;
+ // One total deadline for this additional protected-delta recovery path.
+ // Existing curated supersession retains its previous network behavior.
+ const began=performance.now(),deadline=delta?AbortSignal.timeout(30000):null;
+ const boundedSend=delta?(url,init={})=>send(url,{...init,signal:AbortSignal.any([deadline,...(init.signal?[init.signal]:[])])}):send;
  observe('registry_scope');
- const read=client(await mintGithubReadToken(env,now,send),send),repo=await read('');
+ const read=client(await mintGithubReadToken(env,now,boundedSend),boundedSend),repo=await read('');
  if(repo.full_name!==REPO||repo.private!==false||repo.visibility!=='public')return false;
  const absent=async()=>{
   const refs=await read('/git/matching-refs/heads/'+row.branch);
@@ -3032,14 +3044,28 @@ export async function settleSupersededPrebranchWriter(env,now=Date.now(),send=fe
   return Array.isArray(refs)&&refs.length===0&&Array.isArray(prs)&&prs.length===0;
  };
  observe('remote_branch');if(!await absent())return false;
+ const firstAbsentAt=performance.now();
  observe('remote_source');
  if(!await exactGithubSourceBlob(read,row.base_commit,c.path,c.blob_sha))return false;
  const original=await exactGithubText(read,c.blob_sha,c.path),range=standingProductRange(rule,original);
  if(!range||standingProductRequest(rule,range.start,range.end)!==row.request_text)return false;
+ if(delta){
+  const found=await auditChangedCreativeSources({commit:row.base_commit,files:[{path:c.path,mode:'100644',blob_sha:c.blob_sha,content:original}]});
+  if(!found.some(x=>x.standing_rule_id===rule.id&&x.blob_sha===pin.blob_sha&&x.start_line===pin.start_line&&x.end_line===pin.end_line&&x.snippet_sha256===pin.snippet_sha256)||
+     pin.path!==c.path||pin.base_commit!==row.base_commit||pin.snippet!==original.split('\n').slice(range.start-1,range.end).join('\n'))return false;
+ }
  const leaf=t=>t?.truncated===false&&Array.isArray(t.tree)&&t.tree.filter(x=>x.path===c.path).length===1?t.tree.find(x=>x.path===c.path&&x.type==='blob'&&x.mode==='100644'&&SHA.test(x.sha||'')):null;
  if(treeSha){
   const tree=await read('/git/trees/'+treeSha+'?recursive=1'),changed=tree.sha===treeSha&&leaf(tree);
-  if(!changed||await exactGithubText(read,changed.sha,c.path)!==replaceExact(original,c.before,c.after,c.path))return false;
+  if(!changed)return false;
+  const changedText=await exactGithubText(read,changed.sha,c.path);
+  if(changedText!==replaceExact(original,c.before,c.after,c.path))return false;
+  if(delta){
+   const bytes=utf8.encode(changedText),header=utf8.encode('blob '+bytes.length+'\0'),input=new Uint8Array(header.length+bytes.length);
+   input.set(header);input.set(bytes,header.length);
+   const sha=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-1',input)),b=>b.toString(16).padStart(2,'0')).join('');
+   if(sha!==changed.sha)return false;
+  }
  }
  observe('live_ancestry');
  const live=env.ROVOR_HUD_RELEASE_SHA,mainSha=(await read('/git/ref/heads/main')).object?.sha;
@@ -3051,34 +3077,75 @@ export async function settleSupersededPrebranchWriter(env,now=Date.now(),send=fe
  const liveHead=await read('/git/commits/'+live);
  if(liveHead.sha!==live||!SHA.test(liveHead.tree?.sha))return false;
  const liveTree=await read('/git/trees/'+liveHead.tree.sha+'?recursive=1'),current=liveTree.sha===liveHead.tree.sha&&leaf(liveTree);
- if(!current||current.sha===c.blob_sha)return false;
+ if(!current||(delta?current.sha!==c.blob_sha:current.sha===c.blob_sha))return false;
  const liveSource=await exactGithubText(read,current.sha,c.path);
- if(liveSource.includes(rule.expectedBefore)||standingProductRange(rule,liveSource))return false;
+ if(delta?liveSource!==original:liveSource.includes(rule.expectedBefore)||standingProductRange(rule,liveSource))return false;
  observe('current_source');
  if(mainSha!==live&&!await exactGithubSourceBlob(read,mainSha,c.path,current.sha))return false;
  observe('final_snapshot');
- if((await read('/git/ref/heads/main')).object?.sha!==mainSha||!await absent())return false;
+ if(delta){
+  const firstSnapshot=await readSourceSnapshot(env,Math.max(now,Date.now()),boundedSend,read);
+  if(firstSnapshot.baseCommit!==mainSha)return false;
+  const claims=await readDeltaClaimBlocks(firstSnapshot);
+  if(claims===null||claims.includes(c.path))return false;
+  // Positive observations are separated in real monotonic time; do not
+  // mistake two immediate HTTP responses for independent absence evidence.
+  // Timers may wake before their requested duration. Re-measure the
+  // monotonic elapsed time after each wait, never read early or overrun
+  // the existing bounded reconciliation deadline.
+  for(;;){
+   const elapsed=performance.now()-began;
+   if(deadline.aborted||elapsed>=30000)return false;
+   const remaining=1000-(performance.now()-firstAbsentAt);
+   if(remaining<=0)break;
+   await new Promise(resolve=>setTimeout(resolve,Math.max(1,Math.ceil(Math.min(remaining,30000-elapsed)))));
+  }
+  if(deadline.aborted||performance.now()-began>=30000||!await absent())return false;
+  const finalSnapshot=await readSourceSnapshot(env,Math.max(now,Date.now()),boundedSend,read);
+  if(finalSnapshot.baseCommit!==mainSha)return false;
+  const finalSource=await readStandingProductSource(env,c.path,finalSnapshot),finalClaims=await readDeltaClaimBlocks(finalSnapshot);
+  if(finalSource.blob_sha!==c.blob_sha||finalSource.content!==original||finalClaims===null||finalClaims.includes(c.path)||
+     (await read('/git/ref/heads/main')).object?.sha!==mainSha||deadline.aborted||performance.now()-began>=30000||
+     await lease(Math.max(now,Date.now()))||!await acceptedDirectCodeDraft(env,job,Math.max(now,Date.now())))return false;
+ }else if((await read('/git/ref/heads/main')).object?.sha!==mainSha||!await absent())return false;
  const at=Math.max(now,Date.now());
+ if(delta&&(deadline.aborted||performance.now()-began>=30000||env.ROVOR_HUD_RELEASE_SHA!==live))return false;
+ const deltaGuard=delta?`AND p.path=? AND p.base_commit=? AND p.authorized_at=? AND p.expires_at=? AND a.series_approved_at=? AND a.created_at=? AND a.expires_at=? AND z.source_commit=? AND z.expires_at=?
+   AND EXISTS(SELECT 1 FROM hud_github_patch_task_sources s WHERE s.job_id=p.job_id AND s.path=? AND s.base_commit=? AND s.blob_sha=? AND s.snippet_sha256=? AND s.snippet=? AND s.start_line=? AND s.end_line=? AND s.authorized_at=?)
+   AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j JOIN hud_cloud_workforce_jobs w ON w.id='wr-'||j.id AND w.task_id=j.id AND w.revision=j.output_sha256
+    JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.cost_usd=0
+    JOIN hud_hosted_workforce_usage v ON v.job_id=w.id AND v.output_sha256=w.output_sha256 AND v.cost_usd=0 AND v.provider<>u.provider
+    WHERE j.id=p.job_id AND j.state='needs_review' AND j.human_review='not_recorded' AND j.source_commit=p.base_commit AND j.output_sha256=p.output_sha256 AND j.output=? AND j.prompt=? AND j.employee=? AND j.employee IN ('Mike','Jane','Saul','Gus','Hank','Gale','Jesse')
+    AND w.employee='Walter' AND w.employee=? AND w.prompt=? AND w.human_review=? AND w.state='needs_review' AND w.error_code='walter_accepted' AND w.human_review!='failed' AND w.output_sha256=? AND w.output=? AND w.finished_at=?
+    AND u.tokens_input>0 AND u.tokens_output>0 AND v.tokens_input>0 AND v.tokens_output>0)
+   AND NOT EXISTS(SELECT 1 FROM hud_direct_source_attempt_outcomes o WHERE o.job_id=p.job_id UNION ALL SELECT 1 FROM hud_functional_repair_rejections o WHERE o.job_id=p.job_id)
+   AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_claims l WHERE l.job_id IN (p.job_id,'wr-'||p.job_id) AND l.expires_at>?)
+   AND NOT EXISTS(SELECT 1 FROM hud_github_patch_events e WHERE e.job_id=p.job_id AND e.recorded_at IS NOT ?)
+   AND NOT EXISTS(SELECT 1 FROM hud_github_patch_jobs r WHERE r.state='running')
+   AND NOT EXISTS(SELECT 1 FROM hud_github_native_releases r WHERE r.state IN ('claimed','uncertain'))
+   `:''; 
  const guard=`EXISTS(SELECT 1 FROM hud_github_patch_jobs p JOIN hud_direct_source_requests a ON a.job_id=p.job_id
   JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at=a.series_approved_at
   WHERE p.job_id=? AND p.output_sha256=? AND p.state='uncertain' AND p.error_code='patch_execution_unconfirmed'
    AND p.commit_sha IS NULL AND p.pr_number IS NULL AND p.started_at=? AND p.finished_at=? AND p.expires_at>?
    AND p.branch=? AND a.id=? AND a.state='queued' AND a.target='repository_source_v1' AND a.expires_at>? AND z.expires_at>?
    AND a.request_text=? AND a.session_sha256=?
+   ${deltaGuard}
    AND NOT EXISTS(SELECT 1 FROM hud_github_native_releases r WHERE r.job_id=p.job_id)
    AND NOT EXISTS(SELECT 1 FROM hud_github_patch_applied_sources r WHERE r.job_id=p.job_id UNION ALL SELECT 1 FROM hud_github_all_superseded_sources r WHERE r.job_id=p.job_id)
    AND (SELECT COUNT(*) FROM hud_github_patch_events e WHERE e.job_id=p.job_id)=?
    AND NOT EXISTS(SELECT 1 FROM hud_github_patch_events e WHERE e.job_id=p.job_id AND (e.step<>'tree' OR e.reference IS NOT ? OR e.recorded_at<p.started_at OR e.recorded_at>p.finished_at)))
    AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1`;
- const args=[row.job_id,row.output_sha256,row.started_at,row.finished_at,at,row.branch,row.request_id,at,at,row.request_text,row.session_sha256,events.length,treeSha];
+ const args=[row.job_id,row.output_sha256,row.started_at,row.finished_at,at,row.branch,row.request_id,at,at,row.request_text,row.session_sha256,...(delta?[row.path,row.base_commit,row.authorized_at,row.expires_at,row.series_approved_at,row.request_created_at,row.request_expires_at,row.series_source_commit,row.series_expires_at,pin.path,pin.base_commit,pin.blob_sha,pin.snippet_sha256,pin.snippet,pin.start_line,pin.end_line,pin.authorized_at,job.output,author.prompt,author.employee,review.employee,review.prompt,review.human_review,review.output_sha256,review.output,review.finished_at,at,events[0]?.recorded_at??null]:[]),events.length,treeSha];
+ const terminalReason=delta?'patch_prebranch_unconfirmed':'source_scope_invalidated';
  observe('atomic_disposition');
  const result=await db.batch([
   db.prepare(`INSERT OR IGNORE INTO hud_github_prebranch_writer_dispositions(job_id,output_sha256,original_error,original_finished_at,tree_sha,event_count,live_commit,live_blob,protected_run_id,observed_at)
   SELECT ?,?,'patch_execution_unconfirmed',?,?,?,?,?,?,? WHERE ${guard}`).bind(row.job_id,row.output_sha256,row.finished_at,treeSha,events.length,live,current.sha,release.id,at,...args),
-  db.prepare(`UPDATE hud_github_patch_jobs SET state='failed',error_code='source_scope_invalidated'
-  WHERE job_id=? AND changes()=1 AND ${guard} AND EXISTS(SELECT 1 FROM hud_github_prebranch_writer_dispositions d WHERE d.job_id=? AND d.observed_at=?)`).bind(row.job_id,...args,row.job_id,at),
-  db.prepare(`UPDATE hud_direct_source_requests SET state='blocked',error_code='source_scope_invalidated'
-   WHERE id=? AND job_id=? AND state='queued' AND changes()=1`).bind(row.request_id,row.job_id)
+  db.prepare(`UPDATE hud_github_patch_jobs SET state='failed',error_code=?
+  WHERE job_id=? AND changes()=1 AND ${guard} AND EXISTS(SELECT 1 FROM hud_github_prebranch_writer_dispositions d WHERE d.job_id=? AND d.observed_at=?)`).bind(delta?'patch_execution_unconfirmed':terminalReason,row.job_id,...args,row.job_id,at),
+  db.prepare(`UPDATE hud_direct_source_requests SET state='blocked',error_code=?
+   WHERE id=? AND job_id=? AND state='queued' AND changes()=1`).bind(terminalReason,row.request_id,row.job_id)
  ]);
  if(!result[0]?.meta?.changes)return false;
  if(result.some(r=>r.meta?.changes!==1))throw Error('prebranch_writer_disposition_unconfirmed');

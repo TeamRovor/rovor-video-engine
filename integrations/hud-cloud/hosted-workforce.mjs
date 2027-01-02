@@ -1167,6 +1167,10 @@ export async function hostedDemand(db,now,release=null){
 // provider/account claim are the reservation. The hint never grants authority.
 const parallelCoreRoute=r=>r?.workforce_only!==true&&ORIGINAL_PROVIDERS.includes(r?.provider)&&!isOpenRouterExtraRoute(r?.route)&&r?.route!==OPENROUTER_GLM_ROUTE;
 const distinctParallelRoutes=(routes,primary)=>primary?routes.filter(r=>parallelCoreRoute(r)&&r.provider!==primary.provider&&r.connection_id!==primary.connection_id):[];
+async function directPrimaryCoreStillCurrent(env,primary,now){
+ if(!parallelCoreRoute(primary))return false;
+ return (await effectivePolicies(env,now)).some(r=>parallelCoreRoute(r)&&r.route===primary.route&&r.provider===primary.provider&&r.connection_id===primary.connection_id&&r.actual_model===primary.actual_model);
+}
 // An opt-in claim may wake one bounded read-only scan behind a real primary.
 // Coalesce repeated auxiliary polls per primary in the existing process;
 // the durable D1 insert still fences duplicate callers and restarts.
@@ -1450,8 +1454,13 @@ export async function claimHosted(env,body,now=Date.now(),send=fetch){
    now=clock();
    if(directAuthority&&!directAuthorityFresh(directAuthority,now))directAuthority=null;
    if(directSecondary&&(!directAuthority||directAuthority.primary.provider===p.provider||directAuthority.primary.connection_id===p.connection_id))return value(200,{job:null,state:'idle_or_safety_limited'});
+   const routeCheckWall=Date.now();
    const stillVerified=(await availableRoutes(db,env,body?.proofs,now,id)).find(r=>r.route===p.route&&r.provider===p.provider&&r.connection_id===p.connection_id&&r.actual_model===p.actual_model);
    if(!stillVerified||!await exactJobRouteCapability(db,capJob,stillVerified,now))return value(200,{job:null,state:'no_verified_free_route_for_job'});
+   if(directAuthority&&(!parallelCoreRoute(stillVerified)||directSecondary&&!await directPrimaryCoreStillCurrent(env,directAuthority.primary,now)))directAuthority=null;
+   now+=Math.max(0,Date.now()-routeCheckWall);
+   if(directAuthority&&!directAuthorityFresh(directAuthority,now))directAuthority=null;
+   if(directSecondary&&!directAuthority)return value(200,{job:null,state:'idle_or_safety_limited'});
   }
   const leaseToken=token(),digest=await (directSecondary?directSecondaryLeaseDigest(leaseToken):hash(leaseToken)),expires=now+LEASE;
   // D1 rejects the full SQL expression (including a CTE rewrite) in
@@ -1575,10 +1584,14 @@ export async function authorizeHosted(env,body,now=Date.now(),send=fetch){
     now=clock();
     if(directAuthority&&(!directAuthorityFresh(directAuthority,now)||directAuthority.candidate.lease_digest!==c.lease_digest||directAuthority.candidate.route!==p.route||directAuthority.candidate.connection_id!==p.connection_id))directAuthority=null;
    }
+   const routeCheckWall=Date.now();
    const stillVerified=(await availableRoutes(db,env,[body.proof],now,c.job_id)).find(r=>r.route===p.route&&r.provider===p.provider&&r.connection_id===p.connection_id&&r.actual_model===p.actual_model);
    if(!stillVerified||!await exactJobRouteCapability(db,capJob,stillVerified,now,c))return denyDirectUnstarted(db,c,now);
+   if(directAuthority&&(!parallelCoreRoute(stillVerified)||directSecondary&&!await directPrimaryCoreStillCurrent(env,directAuthority.primary,now)))directAuthority=null;
+   now+=Math.max(0,Date.now()-routeCheckWall);
+   if(directAuthority&&!directAuthorityFresh(directAuthority,now))directAuthority=null;
   }
-  if(directSecondary&&(!directAuthority||directAuthority.primary.provider===p.provider||directAuthority.primary.connection_id===p.connection_id))return denyDirectUnstarted(db,c,now);
+  if(directSecondary&&(!directAuthority||!directAuthorityFresh(directAuthority,now)||directAuthority.primary.provider===p.provider||directAuthority.primary.connection_id===p.connection_id))return denyDirectUnstarted(db,c,now);
   const batchId=await hash(token());
   const predicates=[
    ...((p.provider===CLOD_PROVIDER||isOpenRouterExtraRoute(p.route))&&publicCampaignReviewId(c.job_id)?[publicCampaignReviewScopeSql('candidate_claim.job_id')]:[]),
