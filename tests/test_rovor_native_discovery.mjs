@@ -209,37 +209,35 @@ function enableHostedIdle(sqlite,at=NOW){
  sqlite.prepare("INSERT INTO hud_hosted_bootstrap_route(id,connection_id,marker,verified_at,activated_at) VALUES(1,?,?,?,?)").run('fixture-route','c'.repeat(64),at,at);
  sqlite.prepare("INSERT INTO hud_hosted_worker_contact(id,observed_at) VALUES(1,?)").run(at);
 }
-test('idle hosted discovery makes a real queued job without a manual action or model call',async()=>{
+test('idle hosted discovery records verified metadata without a queued model report',async()=>{
  const {env,sqlite}=setup();arm(sqlite);enableHostedIdle(sqlite);
  const calls=[];const result=await nativeDiscoveryTick(env,NOW,upstream(calls));
  assert.equal(result.state,'owner_review_draft_queued');
- assert.equal(result.assignment_queued,true);
- const job=sqlite.prepare("SELECT id,task_id,state,started_at,output FROM hud_cloud_workforce_jobs").get();
- assert.equal(job.task_id,'cloud-discovery-run-123456');assert.equal(job.state,'queued');
- assert.equal(job.started_at,null);assert.equal(job.output,null);
+ assert.notEqual(result.assignment_queued,true);
+ assert.equal(sqlite.prepare('SELECT discovery_key FROM hud_auto_discovery_inbox').get().discovery_key,'run-123456');
+ assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,0);
  assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_claims').get().n,0);
  assert.equal((await nativeDiscoveryTick(env,NOW+1000,upstream(calls))).state,'interval_not_due');
- assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,1);
+ assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,0);
 });
-test('one hosted discovery scan buffers six real objectives and promotes exactly one assignment',async()=>{
+test('one hosted discovery scan buffers six verified findings but never promotes plan-only work',async()=>{
  const {env,sqlite}=setup();arm(sqlite);enableHostedIdle(sqlite);
  const calls=[],base=upstream(calls);
  const issues=Array.from({length:8},(_,i)=>({number:940+i,state:'open',title:'P0: verified repair '+i,updated_at:new Date(NOW).toISOString(),assignees:[]}));
  const send=async(url,init)=>url.includes('/issues?')?Response.json(issues):url.includes('/actions/runs?')?Response.json({workflow_runs:[]}):base(url,init);
  const result=await nativeDiscoveryTick(env,NOW,send);
  assert.equal(result.state,'owner_review_draft_queued');
- assert.equal(result.assignment_queued,true);
+ assert.notEqual(result.assignment_queued,true);
  assert.equal(result.discovery_key,'issue-940');
  assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_auto_discovery_inbox').get().n,6);
- assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE state='queued'").get().n,1);
- assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM hud_auto_discovery_inbox d WHERE NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j WHERE j.task_id='cloud-discovery-'||d.discovery_key)").get().n,5);
+ assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE state='queued'").get().n,0);
+ assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM hud_auto_discovery_inbox d WHERE NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j WHERE j.task_id='cloud-discovery-'||d.discovery_key)").get().n,6);
  assert.equal((await nativeDiscoveryTick(env,NOW+1000,send)).state,'interval_not_due');
  assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_auto_discovery_inbox').get().n,6);
- sqlite.exec("UPDATE hud_cloud_workforce_jobs SET state='failed' WHERE state='queued'");
  sqlite.prepare('UPDATE hud_hosted_worker_contact SET observed_at=? WHERE id=1').run(NOW+2000);
- const next=await nativeDiscoveryTick(env,NOW+2000,async()=>{throw Error('buffered objective must not depend on GitHub');});
- assert.equal(next.state,'hosted_assignment_queued');
- assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE state='queued'").get().n,1);
+ const next=await nativeDiscoveryTick(env,NOW+2000,async()=>{throw Error('metadata only must not cause inference');});
+ assert.equal(next.state,'interval_not_due');
+ assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE state='queued'").get().n,0);
 });
 test('legacy discovery still admits only one candidate per scan',async()=>{
  const {env,sqlite}=setup();arm(sqlite);
@@ -251,7 +249,7 @@ test('legacy discovery still admits only one candidate per scan',async()=>{
  assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_auto_discovery_inbox').get().n,1);
  assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,0);
 });
-test('existing fresh discovery refills idle hosted queue before the next GitHub scan and respects STOP',async()=>{
+test('existing fresh metadata never refills idle hosted model queue and respects STOP',async()=>{
  const {env,sqlite}=setup();arm(sqlite);enableHostedIdle(sqlite);
  sqlite.prepare("INSERT INTO hud_native_discovery_clock(id,started_at,finished_at,result_state) VALUES(1,?,?,'no_new_evidence_backed_work')").run(NOW,NOW);
  sqlite.prepare("INSERT INTO hud_auto_discovery_inbox(id,discovery_key,day_id,created_at,content,priority,state) VALUES(?,?,?,?,?,?,'pending_review')").run(crypto.randomUUID(),'issue-939',Math.floor(NOW/86400000),NOW,'[ROVOR-DISCOVERY:issue-939] Real public issue',90);
@@ -260,8 +258,8 @@ test('existing fresh discovery refills idle hosted queue before the next GitHub 
  assert.equal((await nativeDiscoveryTick(env,NOW+1,send)).state,'stopped');
  assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,0);
  sqlite.exec("UPDATE hud_cloud_workforce_control SET enabled=1");
- assert.equal((await nativeDiscoveryTick(env,NOW+2,send)).state,'hosted_assignment_queued');
- assert.equal(calls,0);assert.equal(sqlite.prepare("SELECT task_id FROM hud_cloud_workforce_jobs WHERE state='queued'").get().task_id,'cloud-discovery-issue-939');
+ assert.equal((await nativeDiscoveryTick(env,NOW+2,send)).state,'interval_not_due');
+ assert.equal(calls,0);assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE state='queued'").get().n,0);
  assert.equal((await nativeDiscoveryTick(env,NOW+3,send)).state,'interval_not_due');assert.equal(calls,0);
 });
 test('only a connected idle queue with unused budget scans before the normal hour',async()=>{
@@ -271,7 +269,8 @@ test('only a connected idle queue with unused budget scans before the normal hou
  sqlite.prepare('UPDATE hud_hosted_worker_contact SET observed_at=? WHERE id=1').run(NOW+5*60000);
  const send=async(url,init)=>url.includes('/issues?')?Response.json([{number:939,state:'open',title:'P0: actual workforce repair',updated_at:new Date(NOW+5*60000).toISOString(),assignees:[]}]) : url.includes('/actions/runs?')?Response.json({workflow_runs:[]}):upstream(calls)(url,init);
  const result=await nativeDiscoveryTick(env,NOW+5*60000,send);
- assert.equal(result.assignment_queued,true);assert.equal(sqlite.prepare("SELECT task_id FROM hud_cloud_workforce_jobs WHERE state='queued'").get().task_id,'cloud-discovery-issue-939');
+ assert.notEqual(result.assignment_queued,true);assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE state='queued'").get().n,0);
+ assert.equal(sqlite.prepare('SELECT discovery_key FROM hud_auto_discovery_inbox').get().discovery_key,'issue-939');
 });
 test('idle replenishment cannot jump ahead of a saved explicit request',async()=>{
  const {env,sqlite}=setup();arm(sqlite);enableHostedIdle(sqlite);
@@ -284,7 +283,7 @@ test('idle replenishment cannot jump ahead of a saved explicit request',async()=
  assert.equal((await refillDiscovery(env.DB,series,NOW+2,HOSTED_BACKGROUND_DAILY)).queued,false);
  assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,0);
  sqlite.exec("UPDATE hud_pending_typed_work SET state='expired'");
- assert.equal((await nativeDiscoveryTick(env,NOW+3,upstream(calls))).state,'hosted_assignment_queued');
+ assert.equal((await nativeDiscoveryTick(env,NOW+3,upstream(calls))).state,'interval_not_due');
 });
 
 test('hosted discovery continues after six already attempted drafts on the same UTC day',async()=>{
@@ -294,22 +293,25 @@ test('hosted discovery continues after six already attempted drafts on the same 
   const key='issue-'+i;insert.run(crypto.randomUUID(),key,Math.floor(NOW/86400000),NOW-1000,'Prior verified discovery',50);
   sqlite.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review) VALUES(?,?,'Mike','code_review','Previous investigation','Already attempted',?,'v2',?,'failed','not_recorded')").run('prior-'+i,'cloud-discovery-'+key,'a'.repeat(40),NOW-1000);
  }
- const result=await nativeDiscoveryTick(env,NOW,upstream([]));assert.equal(result.state,'owner_review_draft_queued');assert.equal(result.assignment_queued,true);
+ const result=await nativeDiscoveryTick(env,NOW,upstream([]));assert.equal(result.state,'owner_review_draft_queued');assert.notEqual(result.assignment_queued,true);
  assert.equal(sqlite.prepare('SELECT count(*) n FROM hud_auto_discovery_inbox').get().n,7);
- assert.equal(sqlite.prepare("SELECT task_id FROM hud_cloud_workforce_jobs WHERE state='queued'").get().task_id,'cloud-discovery-run-123456');
+ assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE state='queued'").get().n,0);
 });
 
-test('explicit keep-working request promotes genuine repository evidence before cron and reports actual non-project queue',async()=>{
+test('explicit keep-working request reports actual queue rather than numeric findings',async()=>{
  const {requestBusinessWork}=await import('../integrations/hud-cloud/business-autonomy.mjs');
  const {env,sqlite}=setup();arm(sqlite);enableHostedIdle(sqlite);
  sqlite.prepare("INSERT INTO hud_native_discovery_clock(id,started_at,finished_at,result_state) VALUES(1,?,?,'no_new_evidence_backed_work')").run(NOW,NOW);
  sqlite.prepare("INSERT INTO hud_auto_discovery_inbox(id,discovery_key,day_id,created_at,content,priority,state) VALUES(?,?,?,?,?,?,'pending_review')").run(crypto.randomUUID(),'issue-942',Math.floor(NOW/86400000),NOW,'[ROVOR-DISCOVERY:issue-942] Real open public issue',90);
  const body={confirm:'continue_public_business_work_v1'};
  const first=await requestBusinessWork(env,body,NOW+1);
- assert.equal(first.status,200,JSON.stringify(first.body));assert.equal(first.body.state,'queued');assert.equal(first.body.native_discovery_state,'hosted_assignment_queued');assert.equal(first.body.active_jobs,1);assert.equal(first.body.queued_project_jobs,0);assert.equal(first.body.work_counts.queued,1);assert.equal(first.body.inference_started,false);
- assert.equal(sqlite.prepare("SELECT task_id FROM hud_cloud_workforce_jobs WHERE state='queued'").get().task_id,'cloud-discovery-issue-942');
+ assert.equal(first.status,200,JSON.stringify(first.body));assert.notEqual(first.body.native_discovery_state,'hosted_assignment_queued');assert.equal(first.body.inference_started,false);
+ assert.equal(first.body.active_jobs,sqlite.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain')").get().n);
+ assert.equal(first.body.work_counts.queued,sqlite.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE state='queued'").get().n);
+ assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE task_id='cloud-discovery-issue-942'").get().n,0);
  assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_claims').get().n,0);
- const again=await requestBusinessWork(env,body,NOW+2);assert.equal(again.body.state,'already_working');assert.equal(again.body.active_jobs,1);
+ const again=await requestBusinessWork(env,body,NOW+2);assert.equal(again.status,200);
+ assert.equal(again.body.active_jobs,sqlite.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain')").get().n);
 });
 
 test('native discovery revalidates expired never-attempted evidence exactly once without replay',async()=>{
@@ -325,19 +327,19 @@ test('native discovery revalidates expired never-attempted evidence exactly once
   return base(url,init);
  };
  const result=await nativeDiscoveryTick(env,NOW,send);
- assert.equal(result.assignment_queued,true);assert.equal(result.discovery_key,key);assert.equal(proofReads,1);
+ assert.notEqual(result.assignment_queued,true);assert.equal(result.discovery_key,key);assert.equal(proofReads,1);
  assert.equal(sqlite.prepare('SELECT created_at FROM hud_auto_discovery_inbox WHERE id=?').get(id).created_at,old);
  assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_auto_discovery_inbox').get().n,1);
  const proof=sqlite.prepare('SELECT * FROM hud_auto_discovery_revalidations').get();
  assert.equal(proof.discovery_key,key);assert.equal(proof.evidence_state,'issue_open');assert(proof.observed_at>=NOW);
  assert.throws(()=>sqlite.exec("UPDATE hud_auto_discovery_revalidations SET observed_at=observed_at+1"),/discovery_revalidation_immutable/);
  assert.throws(()=>sqlite.exec("DELETE FROM hud_auto_discovery_revalidations"),/discovery_revalidation_immutable/);
- assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE task_id=?").get('cloud-discovery-'+key).n,1);
+ assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE task_id=?").get('cloud-discovery-'+key).n,0);
  assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_claims').get().n,0);
  sqlite.exec("UPDATE hud_cloud_workforce_jobs SET state='failed' WHERE state='queued'");
  sqlite.prepare('UPDATE hud_hosted_worker_contact SET observed_at=? WHERE id=1').run(NOW+38*3600000);
  await nativeDiscoveryTick(env,NOW+38*3600000,send);
- assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE task_id=?").get('cloud-discovery-'+key).n,1);
+ assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE task_id=?").get('cloud-discovery-'+key).n,0);
 });
 
 test('expired discovery revalidation fails closed on changed evidence, STOP, or prior attempt',async()=>{
@@ -391,9 +393,9 @@ test('expired never-attempted PR outside current GitHub listings is independentl
   return base(url,init);
  };
  const result=await nativeDiscoveryTick(env,NOW,send);
- assert.equal(direct,1);assert.equal(result.assignment_queued,true);
+ assert.equal(direct,1);assert.notEqual(result.assignment_queued,true);
  assert.equal(result.discovery_key,key);
- assert.equal(sqlite.prepare("SELECT task_id FROM hud_cloud_workforce_jobs WHERE state='queued'").get().task_id,'cloud-discovery-'+key);
+ assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE state='queued'").get().n,0);
  assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_auto_discovery_revalidations').get().n,1);
  assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_auto_discovery_inbox').get().n,1);
 });
@@ -529,10 +531,10 @@ test('idle discovery sees genuinely stale unassigned PR evidence hidden behind e
   return base(url,init);
  };
  const result=await nativeDiscoveryTick(env,at,send);
- assert.equal(result.assignment_queued,true);assert.equal(result.discovery_key,'pr-777');
+ assert.notEqual(result.assignment_queued,true);assert.equal(result.discovery_key,'pr-777');
  assert.deepEqual(pages,[1]);assert.deepEqual(exact,[777,778,779,780]);
  assert.deepEqual(sqlite.prepare("SELECT discovery_key FROM hud_auto_discovery_inbox ORDER BY discovery_key").all().map(x=>x.discovery_key),['pr-777','pr-781']);
- assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE state='queued'").get().n,1);
+ assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE state='queued'").get().n,0);
  assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_claims').get().n,0);
 });
 
@@ -581,7 +583,7 @@ test('optional stale backlog search fails closed, preserves independently verifi
   const result=await nativeDiscoveryTick(env,NOW,send);
   assert.equal(searches,1,reason);assert.equal(posts,1,reason);
   if(reason==='expired-proof'){
-   assert.equal(result.assignment_queued,true);assert.equal(exact,1);assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM hud_auto_discovery_revalidations WHERE discovery_key='pr-850'").get().n,1);
+   assert.notEqual(result.assignment_queued,true);assert.equal(exact,1);assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM hud_auto_discovery_revalidations WHERE discovery_key='pr-850'").get().n,1);
   }else{
    assert.equal(result.state,reason==='stop'?'stopped':'github_read_unavailable',reason);
    assert.equal(exact,0,reason);assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_auto_discovery_inbox').get().n,0,reason);
@@ -673,9 +675,9 @@ test('productive hosted low-water reopens its existing lease after two minutes a
   return base(url,init);
  };
  const first=await nativeDiscoveryTick(env,at,send);
- assert.equal(first.assignment_queued,true);assert.equal(first.discovery_key,'pr-1701');
+ assert.notEqual(first.assignment_queued,true);assert.equal(first.discovery_key,'pr-1701');
  const settled=sqlite.prepare('SELECT finished_at FROM hud_native_discovery_clock').get().finished_at;
- sqlite.prepare("UPDATE hud_cloud_workforce_jobs SET state='running',started_at=? WHERE state='queued'").run(at+1);
+ sqlite.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,state,human_review) VALUES(?,?,'Jane','research','Real authorized assignment','Public deliverable',?,'v2',?,?,'running','not_recorded')").run('active-real-job','real-owner-assignment','a'.repeat(40),at,at+1);
  const before=settled+early-1;sqlite.prepare('UPDATE hud_hosted_worker_contact SET observed_at=? WHERE id=1').run(before);
  assert.equal((await nativeDiscoveryTick(env,before,send)).state,'interval_not_due');assert.deepEqual(pages,[1]);
  const due=settled+early;sqlite.prepare('UPDATE hud_hosted_worker_contact SET observed_at=? WHERE id=1').run(due);
@@ -690,7 +692,7 @@ test('productive hosted low-water reopens its existing lease after two minutes a
  assert.equal(calls.filter(c=>c.method==='POST').length,2,'one scoped read-token mint per admitted evidence scan, no model call');
  sqlite.exec("UPDATE hud_cloud_workforce_jobs SET state='failed' WHERE state='running'");
  sqlite.prepare('UPDATE hud_hosted_worker_contact SET observed_at=? WHERE id=1').run(due+1);
- assert.equal((await nativeDiscoveryTick(env,due+1,async()=>{throw Error('buffered promotion uses existing evidence, not network');})).state,'hosted_assignment_queued');
+ assert.equal((await nativeDiscoveryTick(env,due+1,async()=>{throw Error('metadata must not cause model promotion');})).state,'interval_not_due');
 });
 
 test('an early productive attempt that finds no work restores the existing five-minute backoff',async()=>{
@@ -742,10 +744,10 @@ test('durable stale PR cursor advances after a new DB wrapper in the same produc
  };
  const cursor=()=>({...sqlite.prepare('SELECT last_stale_page,stale_page_count FROM hud_native_discovery_clock').get()});
  const first=await nativeDiscoveryTick(env,at,send);
- assert.equal(first.assignment_queued,true);
+ assert.notEqual(first.assignment_queued,true);
  assert.equal(first.discovery_key,'pr-1801');
  const settled=sqlite.prepare('SELECT finished_at FROM hud_native_discovery_clock').get().finished_at;
- sqlite.prepare("UPDATE hud_cloud_workforce_jobs SET state='running',started_at=? WHERE state='queued'").run(at+1);
+ sqlite.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,state,human_review) VALUES(?,?,'Jane','research','Real authorized assignment','Public deliverable',?,'v2',?,?,'running','not_recorded')").run('active-real-job','real-owner-assignment','a'.repeat(40),at,at+1);
  const due=settled+early;sqlite.prepare('UPDATE hud_hosted_worker_contact SET observed_at=? WHERE id=1').run(due);
  // A VPS restart/fresh D1 binding shares SQLite state but not object identity.
  const second=await nativeDiscoveryTick({...env,DB:{...env.DB}},due,send);

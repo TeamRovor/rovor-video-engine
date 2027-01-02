@@ -3244,7 +3244,11 @@ test('expired prompt-only discovery report is closed from exact evidence and nev
  const key='run-52883120264',id='gc-rec-'+digest('rovor-discovery-v2:'+key).slice(0,48),prompt=discoveryPrompt(key,95);
  const ins=db.prepare("INSERT INTO hud_auto_discovery_inbox(id,discovery_key,day_id,created_at,content,priority,state) VALUES(?,?,?,?,?,?,'pending_review')");
  ins.run('fixture-discovery',key,Math.floor(NOW/86400000),NOW-2,'verified public record',95);
- assert.equal((await refillDiscovery(s.env.DB,series,NOW)).queued,true);
+ assert.equal((await refillDiscovery(s.env.DB,series,NOW)).queued,false,'current discovery never creates numeric plan-only inference');
+ assert.equal(db.prepare('SELECT id FROM hud_cloud_workforce_jobs WHERE id=?').get(id),undefined);
+ // Exact previously authorized legacy report: retain recovery coverage
+ // without depending on the intentionally retired numeric admission path.
+ db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state) VALUES(?,?,'Mike','code_review',?,?,?,'v2',?,'queued')").run(id,'cloud-discovery-'+key,'Investigate verified GitHub discovery '+key,prompt,base,NOW);
  assert.equal(db.prepare('SELECT prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(id).prompt,prompt);
  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='uncertain',started_at=?,finished_at=?,error_code='chat_upstream_unavailable' WHERE id=?").run(NOW+1,NOW+10,id);
  db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(id,'a'.repeat(64),NOW+30,'gemini/model','gemini','model','fixture',NOW+2);
