@@ -63,6 +63,7 @@ import {prepareKilo,activateKilo,revokeKilo} from './hosted-kilo-free.mjs';
 import {policyResponse,claimHosted,authorizeHosted,retryHosted,finishHosted,closeHostedUncertain,verifiedHostedChatRoutes,hostedRouteAdmissionSummary,readHostedProviderPause,changeHostedProviderPause} from './hosted-workforce.mjs';
 import {hostedChatCatalog,readyHostedChat,publishHostedChat,enqueueHostedChat,claimHostedChat,authorizeHostedChat,finishHostedChat,statusHostedChat,acknowledgeHostedReply,cancelHostedChat,expireHostedChat,recordHostedChatTransition,hostedChatIntakeStage,pruneHostedChatTransitions,pruneHostedChatUsage} from './hosted-chat-relay.mjs';
 import {maintainHostedActions,hostedActionHealth} from './hosted-chat-actions.mjs';
+import {hostedVisionLease,directHostedVision,directVisionClaim} from './hosted-direct-vision.mjs';
 import {catalog as relayCatalog, publishCatalog, enqueue as enqueueChat, claim as claimChat, finish as finishChat, status as chatStatus, cancel as cancelChat, expire as expireChat} from './omniroute-chat-relay.mjs';
 // Private telemetry only: no inference, job dispatch, or Mac control.
 const PERIODS = new Set(['1m', '1h', '24h', '7d']);
@@ -1441,16 +1442,24 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
       }
       // Only explicitly sent browser chat messages under dedicated short-lived leases.
       // This does not grant arbitrary reader/writer access to private records.
-      if(['chat-bridge','chat-claim','chat-authorize','chat-result'].includes(op)){
+      if(['chat-bridge','chat-claim','chat-authorize','chat-vision','chat-result'].includes(op)){
         if(!await bootstrapMode(env.DB))return response(409,{error:'hosted_chat_unavailable'});
         // An always-ready companion polls its private queue even when no
         // browser is open. Empty polls need no policy/proof or cleanup writes;
         // a real queued message still reaches the exact existing lease gate.
         if(op==='chat-claim'&&!await env.DB.prepare("SELECT 1 pending FROM hud_hosted_chat_jobs WHERE state='queued' LIMIT 1").first())
           return response(200,{job:null});
-        const routes=op==='chat-result'?[]:await verifiedHostedChatRoutes(env,op==='chat-authorize'?[body?.proof]:body?.proofs,now);
+        const routes=op==='chat-result'?[]:await verifiedHostedChatRoutes(env,['chat-authorize','chat-vision'].includes(op)?[body?.proof]:body?.proofs,now);
+        if(op==='chat-vision'){
+          const result=await directHostedVision(env,body,routes,now,fetcher);
+          return response(result.status,result.body);
+        }
+        if(op==='chat-authorize'&&await hostedVisionLease(env.DB,body,now)){
+          const result=await authorizeHostedChat(env.DB,body,[],now);
+          return response(result.status,result.body);
+        }
         const result=op==='chat-bridge'?await publishHostedChat(env.DB,routes,now):
-          op==='chat-claim'?await withHostedPublicBusinessReference(env,request,await claimHostedChat(env.DB,routes,now)):
+          op==='chat-claim'?directVisionClaim(await withHostedPublicBusinessReference(env,request,await claimHostedChat(env.DB,routes,now))):
           op==='chat-authorize'?await authorizeHostedChat(env.DB,body,routes,now):await finishHostedChat(env.DB,body,now);
         if(op==='chat-bridge'&&result.status===200&&result.body?.accepted===true&&result.body.count>0)wakeNativeSupervisorReview(env,now,defer);
         if(op==='chat-result'&&result.body?.action_pending===true){
