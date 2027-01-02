@@ -44,6 +44,9 @@ GRAPHICS_SOURCE=Path(__file__).with_name('studio-motion-job.py')
 GRAPHICS_MARK=Path(__file__).with_name('rovor-mark.png')
 GRAPHICS_MARK_SHA='b010769ac489461f83e0f16f5db53fefe56c77e4bc0312644d1e0a846eea1314'
 REPO_FORMAT = 'rovor.repo_worktree.v1'
+# Bounded to the already authorized chat source limit; the generic Python
+# formatter and other sandbox profiles retain their own smaller limits.
+REPO_WORKTREE_FSIZE = 400000
 VOICE_FORMAT = 'rovor.voice.v1'
 VOICE_ROOT = Path('/opt/rovor/voice-runtime-v1')
 VOICE_REPLY = 800000
@@ -301,7 +304,7 @@ def run_repo_docker(image, job, request, runtime):
                   "--cap-drop=ALL", "--security-opt=no-new-privileges=true",
                   "--memory=96m", "--memory-swap=96m", "--cpus=0.5", "--pids-limit=16",
                   "--ulimit=cpu=6:6", "--ulimit=nofile=32:32", "--ulimit=core=0:0",
-                  "--ulimit=fsize=320000:320000", "--log-driver=none", "--no-healthcheck",
+                  f"--ulimit=fsize={REPO_WORKTREE_FSIZE}:{REPO_WORKTREE_FSIZE}", "--log-driver=none", "--no-healthcheck",
                   "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=4m,mode=1777",
                   "--mount=type=bind,source="+str(input_path)+",target=/request.json,readonly",
                   "--mount=type=bind,source="+str(code_path)+",target=/repo-worktree.py,readonly",

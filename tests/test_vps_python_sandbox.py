@@ -122,6 +122,38 @@ class SandboxTests(unittest.TestCase):
             self.assertEqual(calls,["a"*64])
             bot.db.close()
 
+    def test_grown_chat_source_worktree_matches_existing_authorized_capacity(self):
+        spec=importlib.util.spec_from_file_location("repo_worktree",ROOT/"integrations/hud-cloud/vps-sandbox/repo-worktree.py")
+        worktree=importlib.util.module_from_spec(spec);spec.loader.exec_module(worktree)
+        prefix="dashboard/command-center/native-v8-9/"
+        chat,workspace=prefix+"hud-chat.js",prefix+"operator-workspace.mjs"
+        def entry(path,content,before,after):
+            return {"path":path,"blob_sha":worktree.blob(content.encode()),"content":content,"before":before,"after":after}
+        actual=[]
+        for path in (chat,workspace):
+            content=(ROOT/path).read_bytes().decode("utf-8")
+            anchor=next(line for line in content.split("\n") if 20<=len(line.strip())<500 and content.count(line)==1)
+            actual.append(entry(path,content,anchor,anchor+"\n// isolated verification only"))
+        request={"format":worktree.FORMAT,"job_id":"a"*64,"base_commit":"b"*40,"files":actual}
+        self.assertEqual(len(worktree.worktree(request)["changes"]),2)
+        other=entry("business/notes.md","old","old","new")
+        def bounded(path,size,after="UPDATE"):
+            return entry(path,"x"*(size-6)+"MARKER","MARKER",after)
+        self.assertEqual(len(worktree.worktree({**request,"files":[bounded(chat,400000),other]})["changes"]),2)
+        for file in (bounded(chat,400001),bounded(chat,400000,"UPDATE!"),bounded(workspace,300001),bounded(workspace,300000,"UPDATE!")):
+            with self.assertRaises(ValueError):
+                worktree.worktree({**request,"files":[file,other]})
+
+    def test_worktree_launch_reserves_authorized_chat_file_size_only_in_repo_sandbox(self):
+        with tempfile.TemporaryDirectory() as d:
+            with mock.patch.object(runner.subprocess,"run",return_value=mock.Mock(returncode=0,stdout=b"{}",stderr=b"")) as call:
+                self.assertEqual(runner.run_repo_docker(IMAGE,"a"*64,{},d),{})
+                args=call.call_args_list[0].args[0]
+                self.assertIn("--ulimit=fsize=400000:400000",args)
+                self.assertIn("--network=none",args)
+                self.assertIn("--read-only",args)
+                self.assertIn("--cap-drop=ALL",args)
+
     def test_exact_single_public_root_worktree(self):
         spec=importlib.util.spec_from_file_location("repo_worktree",ROOT/"integrations/hud-cloud/vps-sandbox/repo-worktree.py")
         worktree=importlib.util.module_from_spec(spec);spec.loader.exec_module(worktree)
