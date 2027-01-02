@@ -230,3 +230,25 @@ test('exact portrait ratios produce exact full-HD still dimensions',async()=>{
  for(const k of [120,149,151,176,199,235,256])assert.deepEqual(tested.videoFrameGeometry(k*9,k*16),{width:1080,height:1920});
  assert.deepEqual(tested.videoFrameGeometry(640,360),{width:640,height:360});assert.equal(tested.videoFrameGeometry(4097,4096),null);
 });
+
+
+test('explicit selectable free-route questions read the verified provider directory',async()=>{
+ const {rule,source,matching}=await readFinding('selectable-free-routes-read-v1');const qs=['How many free routes are selectable?','Which free routes are available?'];
+ if(matching)for(const q of qs)assert.notEqual(groundedIntent(q)?.kind,'providers',q);
+ const bounded=rule.before.replace("\n  // A named employee", "\n  if(/^(?:how many free routes are selectable|which free routes are available)$/.test(q))return {kind:'providers'};\n  // A named employee");const tested=matching?await loadModule(source.replace(rule.before,bounded)):await loadModule(source);
+ for(const q of qs)assert.deepEqual(tested.groundedIntent(q),{kind:'providers'},q);for(const q of ['How do I select free routes?','Recommend free routes','Refresh API usage'])assert.notEqual(tested.groundedIntent(q)?.kind,'providers',q);
+});
+
+test('ledger distinguishes historical review count without changing totals',async()=>{
+ const {rule,source,matching}=await readFinding('older-review-ledger-label-v1');const labels=s=>{const line=s.split('\n').find(x=>x.includes('for(const [key,label] of')&&x.includes('Internal checks'));assert(line);return vm.runInNewContext(line.trim().slice('for(const [key,label] of '.length,-2),{model:{reviewsRecent:0,reviewsOlder:13,unknownJobs:[],running:0},unknown:0});};
+ if(matching)assert.equal(labels(source)[2][1],'Internal checks');const bounded=rule.before.replace("['reviews','Internal checks']","['reviews',model?.reviewsRecent===0&&model?.reviewsOlder>0?'Older internal checks':'Internal checks']");const tested=matching?source.replace(rule.before,bounded):source;
+ assert.equal(labels(tested)[2][1],'Older internal checks');assert.equal(labels(tested)[2][0],'reviews');
+});
+
+test('developer review guidance distinguishes recent and older results only when totals reconcile',async()=>{
+ const {rule,source,matching}=await readFinding('review-desk-age-breakdown-v1');const now=Date.now(),a={source:'read_only_private_D1',provider_admission_verified_by_this_read:false,observed_at:now,queued_jobs:0,running_or_uncertain:0,pending_reviews:13,pending_reviews_recent:0,pending_reviews_older:13,rolling_day_attempts:2,rolling_day_limit:3,pending_review_limit:3,fresh_unattempted_discoveries:0,observed_constraints:[]};
+ const fn=s=>vm.runInNewContext(s.slice(s.indexOf('function admissionGuidance('),s.indexOf('\nconst githubDiscoveryState='))+'\nadmissionGuidance',{validTokens:n=>Number.isSafeInteger(n)&&n>=0,formatTime:n=>new Date(n).toISOString()});
+ if(matching)assert.doesNotMatch(fn(source)(a,now,true),/13 older/);
+ const bounded=rule.before.replace("admission.pending_reviews+' reviews waiting (review target '+admission.pending_review_limit+')'","admission.pending_reviews+' reviews waiting (review target '+admission.pending_review_limit+')'+(validTokens(admission.pending_reviews_recent)&&validTokens(admission.pending_reviews_older)&&admission.pending_reviews_recent+admission.pending_reviews_older===admission.pending_reviews?' · '+admission.pending_reviews_recent+' recent (24h), '+admission.pending_reviews_older+' older':'')");
+ const tested=fn(matching?source.replace(rule.before,bounded):source);assert.match(tested(a,now,true),/0 recent \(24h\), 13 older/);assert.doesNotMatch(tested({...a,pending_reviews_older:12},now,true),/older/);assert.doesNotMatch(tested(a,now,false),/older/);
+});

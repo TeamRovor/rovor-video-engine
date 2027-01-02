@@ -230,7 +230,8 @@ export function workforceEvidence(doc,now=Date.now()){
  const readiness=r?.source==='read_only_private_D1'&&r.observed_at===a.observed_at&&
   readinessKeys.every(k=>typeof r[k]==='boolean')&&r.stopped===!doc.enabled?r:null;
  const pendingPublications=numeric(a.source_publications_pending)&&a.source_publications_pending<=1000?a.source_publications_pending:null;
- return {enabled:doc.enabled,observedAt:a.observed_at,queued:a.queued_jobs,running:a.running_or_uncertain,reviews:a.pending_reviews,
+ const reviewAgeKnown=[a.pending_reviews_recent,a.pending_reviews_older].every(numeric)&&a.pending_reviews_recent+a.pending_reviews_older===a.pending_reviews;
+ return {enabled:doc.enabled,observedAt:a.observed_at,queued:a.queued_jobs,running:a.running_or_uncertain,reviews:a.pending_reviews,reviewsRecent:reviewAgeKnown?a.pending_reviews_recent:null,reviewsOlder:reviewAgeKnown?a.pending_reviews_older:null,
   unknownJobs,activeJobs,queuedJobs,sourceWaiting,typedWaiting,nativeWriter,pendingPublications,publicationEvidence:Object.hasOwn(a,'source_publications_pending')?(pendingPublications===null?'unknown':'verified'):'not_reported',
   reviewLimit:numeric(a.pending_review_limit)&&a.pending_review_limit>0?a.pending_review_limit:null,
   recurring:typeof doc.recurring_execution_authorized==='boolean'?doc.recurring_execution_authorized:null,
@@ -303,6 +304,7 @@ export function ownerWorkforceNext(model){
  if(!model)return {...n,...work};
  if(model.unknownJobs?.length)return {title:'Execution outcome unconfirmed',detail:'The existing attempt is preserved. No result or retry is assumed; internal recovery is a workforce responsibility.',...work};
  if(n.title==='Review queue full')return {title:'Internal quality checks waiting',detail:'The recorded internal review capacity is full. The workforce must resolve it; no owner code review is requested.',...work};
+ if(n.title==='Results ready for review'&&model.reviewsRecent===0&&model.reviewsOlder>0)return {title:'No current assignment',detail:'No new review is waiting from the past 24 hours. '+model.reviewsOlder+' older result'+(model.reviewsOlder===1?' remains':'s remain')+' awaiting internal decisions; Walter must find the next useful assignment, no owner action is needed.',action:'Open files',href:'#workspace=files'};
  if(n.title==='Results ready for review')return {title:'Results recorded',detail:'Walter handles technical review, corrections and next-work selection. Browse verified deliverables when available.',action:'Open files',href:'#workspace=files'};
  if(n.action==='Open START / STOP'||/^Review [0-9]+ results?$/.test(n.action))return {...n,detail:model.enabled?'Technical decisions stay with the workforce.':'STOP is active. Check the existing authorization status and controls.',...work};
  if(n.title==='Reviewed source waiting for publication')return {title:'Change awaiting publication',detail:'The workforce handles the remaining checks. Live publication has not yet been verified.'+(Number.isSafeInteger(model.nativeWriter?.next_at)?' The next available writer slot is '+time(model.nativeWriter.next_at)+'.':'')+'',...work};

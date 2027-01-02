@@ -770,14 +770,23 @@ export async function status(db,now=Date.now(),hosted=false,focusEnv={}){
   const ticks=await db.prepare(`SELECT scheduled_at,started_at,finished_at,result_state,
    http_status,dispatch_reported,job_id,inference_completed
    FROM hud_cloud_workforce_native_ticks ORDER BY started_at DESC,id DESC LIMIT 12`).all();
-  const counts=await db.prepare(`SELECT
+  const pendingReview=`state='needs_review' AND human_review='not_recorded' AND id NOT LIKE 'wr-%' ${hosted?"AND id NOT LIKE 'gc-rec-%' AND NOT "+supervisorManagedSql('hud_cloud_workforce_jobs.id'):''} AND NOT ${patchResolvedSql} AND NOT ${businessResolvedSql} AND ${catalogFocusAdmissionSql(focusEnv,'hud_cloud_workforce_jobs.id')} AND NOT ((id='gc-agent-code-tool-v1' OR id LIKE 'gc-native-src-%' OR id LIKE 'gc-native-terminal-%' OR id LIKE 'gc-native-python-%') AND error_code='native_tool_call_recorded')`;
+  const counts=await db.prepare(`WITH pending_review_stats AS (
+    SELECT COUNT(*) pending_review,
+     COALESCE(SUM(CASE WHEN finished_at BETWEEN ? AND ? THEN 1 ELSE 0 END),0) pending_review_recent,
+     COALESCE(SUM(CASE WHEN finished_at>0 AND finished_at<? THEN 1 ELSE 0 END),0) pending_review_older
+    FROM hud_cloud_workforce_jobs WHERE ${pendingReview})
+   SELECT
     COALESCE(SUM(CASE WHEN state='queued' THEN 1 ELSE 0 END),0) queued,
     COALESCE(SUM(CASE WHEN state='queued' AND ${hostedPriorityJobSql('hud_cloud_workforce_jobs.id')} THEN 1 ELSE 0 END),0) priority_queued,
     COALESCE(SUM(CASE WHEN state IN ('running','uncertain') THEN 1 ELSE 0 END),0) in_flight,
-    COALESCE(SUM(CASE WHEN state='needs_review' AND human_review='not_recorded' AND id NOT LIKE 'wr-%' ${hosted?"AND id NOT LIKE 'gc-rec-%' AND NOT "+supervisorManagedSql('hud_cloud_workforce_jobs.id'):''} AND NOT ${patchResolvedSql} AND NOT ${businessResolvedSql} AND ${catalogFocusAdmissionSql(focusEnv,'hud_cloud_workforce_jobs.id')} AND NOT ((id='gc-agent-code-tool-v1' OR id LIKE 'gc-native-src-%' OR id LIKE 'gc-native-terminal-%' OR id LIKE 'gc-native-python-%') AND error_code='native_tool_call_recorded') THEN 1 ELSE 0 END),0) pending_review,
+    (SELECT pending_review FROM pending_review_stats) pending_review,
+    (SELECT pending_review_recent FROM pending_review_stats) pending_review_recent,
+    (SELECT pending_review_older FROM pending_review_stats) pending_review_older,
     COALESCE(SUM(CASE WHEN started_at>=? THEN 1 ELSE 0 END),0) rolling_attempts,
     MIN(CASE WHEN started_at>=? THEN started_at ELSE NULL END) oldest_attempt
-    FROM hud_cloud_workforce_jobs`).bind(now-DAY,now-DAY).first();
+    FROM hud_cloud_workforce_jobs`).bind(now-DAY,now,now-DAY,now-DAY,now-DAY).first();
+  const reviewAgeKnown=[counts.pending_review,counts.pending_review_recent,counts.pending_review_older].every(n=>Number.isSafeInteger(n)&&n>=0)&&counts.pending_review_recent+counts.pending_review_older===counts.pending_review;
   // Each authorized 429 rotation is an additional bounded attempt.
   const retry=await db.prepare('SELECT COUNT(*) AS n,MIN(rejected_at) oldest FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?').bind(now-DAY).first();
   counts.rolling_attempts+=retry.n;
@@ -913,7 +922,7 @@ export async function status(db,now=Date.now(),hosted=false,focusEnv={}){
 
     admission:{source:'read_only_private_D1',observed_at:now,
       queued_jobs:counts.queued,running_or_uncertain:counts.in_flight,
-      pending_reviews:counts.pending_review,source_publications_pending:publicationWaiting,rolling_day_attempts:counts.rolling_attempts,
+      pending_reviews:counts.pending_review,pending_reviews_recent:reviewAgeKnown?counts.pending_review_recent:null,pending_reviews_older:reviewAgeKnown?counts.pending_review_older:null,source_publications_pending:publicationWaiting,rolling_day_attempts:counts.rolling_attempts,
       rolling_day_limit:daily,...(hosted?{provider_limited:HOSTED_PROVIDER_LIMITED,background_attempt_limit:HOSTED_BACKGROUND_DAILY,priority_attempt_limit:HOSTED_PRIORITY_DAILY,background_attempts:backgroundAttempts,priority_reserve_active:backgroundAttempts>=HOSTED_BACKGROUND_DAILY&&counts.rolling_attempts<HOSTED_PRIORITY_DAILY,priority_queued_jobs:counts.priority_queued,background_queued_jobs:counts.queued-counts.priority_queued,earliest_background_slot_at:backgroundSlot,source_requests_waiting:sourceWaiting.n,oldest_source_request_at:sourceWaiting.oldest,typed_requests_waiting:typedWaiting.n,oldest_typed_request_at:typedWaiting.oldest}:{}),pending_review_limit:MAX_PENDING_REVIEWS,
       fresh_unattempted_discoveries:fresh.n,
       earliest_rolling_slot_at:nextSlot,
