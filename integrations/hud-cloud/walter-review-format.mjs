@@ -3,12 +3,11 @@
 // independent. Never infer ACCEPT from prose or a contradictory verdict.
 const reviewLines=value=>value.trim().split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
 function escalationReason(lines){
- if(lines[0]==='ESCALATE'&&lines.length===2)return lines[1];
+ // Both transport forms must satisfy the same bounded reason contract.
  // Some free providers collapse the required two lines to a single label.
- // Accept only an explicit, bounded reason; never turn it into ACCEPT.
- if(lines.length!==1)return null;
- const match=/^ESCALATE[ \t]*:[ \t]+(.+)$/u.exec(lines[0]);
- const reason=match?.[1]?.trim();
+ // Neither form can authorize a correction with an invalid reason.
+ const reason=lines[0]==='ESCALATE'&&lines.length===2?lines[1]:
+  lines.length===1?/^ESCALATE[ \t]*:[ \t]+(.+)$/u.exec(lines[0])?.[1]?.trim():null;
  return reason&&reason.length>=8&&reason.length<=800&&!/[\x00-\x1f\x7f]|\x60{3}/u.test(reason)&&!/^ACCEPT\b/u.test(reason)?reason:null;
 }
 function acceptReason(lines){
