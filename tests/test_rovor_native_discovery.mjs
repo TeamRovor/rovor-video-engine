@@ -417,3 +417,37 @@ test('targeted expired window is bounded and rotates past stale findings',async(
  assert.equal(checked.length,12);assert.equal(new Set(checked).size,12);
  assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,0);
 });
+
+test('mixed current candidates cannot permanently skip expired discovery keys',async()=>{
+ const {env,sqlite}=setup();arm(sqlite);enableHostedIdle(sqlite);
+ const old=NOW-37*3600000,insert=sqlite.prepare("INSERT INTO hud_auto_discovery_inbox(id,discovery_key,day_id,created_at,content,priority,state) VALUES(?,?,?,?,?,?,'pending_review')");
+ // The five current list entries are already expired proposals. Their
+ // independent exact reads say closed; they consume scan slots but cannot
+ // refresh evidence. Twelve other expired PRs are outside the live listing.
+ const current=Array.from({length:5},(_,i)=>({number:900+i,state:'open',title:'P0: stale list entry',updated_at:new Date(NOW).toISOString(),assignees:[],labels:[]}));
+ for(const issue of current)insert.run(crypto.randomUUID(),'issue-'+issue.number,Math.floor(old/86400000),old,'Original immutable issue proposal',90);
+ for(let i=0;i<12;i++)insert.run(crypto.randomUUID(),'pr-'+(700+i),Math.floor(old/86400000),old-i,'Original immutable PR proposal',42);
+ const expiredReads=[],base=upstream([]);let currentReads=0;
+ const send=async(url,init)=>{
+  if(url.includes('/issues?'))return Response.json(current);
+  if(url.includes('/pulls?'))return Response.json([]);
+  if(url.includes('/actions/runs?'))return Response.json({workflow_runs:[]});
+  const issue=url.match(/\/issues\/(\d+)$/);
+  if(issue){currentReads++;return Response.json({...current.find(x=>x.number===Number(issue[1])),state:'closed'});}
+  const pr=url.match(/\/pulls\/(\d+)$/);
+  if(pr){expiredReads.push(Number(pr[1]));return Response.json({number:Number(pr[1]),state:'closed',merged:true,title:'Superseded',updated_at:new Date(old).toISOString()});}
+  return base(url,init);
+ };
+ for(let step=0;step<12;step++){
+  const at=NOW+step*5*60000;
+  sqlite.prepare('UPDATE hud_hosted_worker_contact SET observed_at=? WHERE id=1').run(at);
+  const before=expiredReads.length,previousCurrent=currentReads;
+  await nativeDiscoveryTick(env,at,send);
+  assert.equal(currentReads-previousCurrent,5);
+  assert.equal(expiredReads.length-before,1,'use only the one remaining slot in this six-finding scan');
+ }
+ assert.equal(new Set(expiredReads).size,12,'every expired key must get a fresh exact eligibility check');
+ assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_auto_discovery_revalidations').get().n,0);
+ assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,0);
+ assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_auto_discovery_inbox').get().n,17);
+});

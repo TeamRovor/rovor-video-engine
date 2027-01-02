@@ -83,9 +83,12 @@ export async function nativeDiscoveryTick(env,now=Date.now(),send=fetch){
    if(hostedPending&&!draftBudgetReached&&picks.length<6){
     const selected=new Set(picks.map(p=>p.key));
     const expired=record.body.expired_unattempted_keys.filter(k=>!selected.has(k));
-    const windows=Math.ceil(expired.length/6);
-    const offset=windows>1?(Math.floor(now/IDLE_SCAN)%windows)*6:0;
-    for(const key of expired.slice(offset,offset+6-picks.length))picks.push({key,revalidateOnly:true});
+    // Advance by the actual remaining capacity, not the full scan cap.
+    // Otherwise mixed current/expired scans can repeatedly skip most keys.
+    const available=6-picks.length;
+    const windows=Math.ceil(expired.length/available);
+    const offset=windows>1?(Math.floor(now/IDLE_SCAN)%windows)*available:0;
+    for(const key of expired.slice(offset,offset+available))picks.push({key,revalidateOnly:true});
    }
    state=draftBudgetReached?full:'no_new_evidence_backed_work';
    stage='discovery_intake';
