@@ -2690,6 +2690,8 @@ test('top workforce badge and owner summary distinguish pending publication from
  assert.equal(workforceBadgeText({...ledger,contact:'stale'}),'Workforce status unknown');
  assert.equal(workforceBadgeText(ledger,true),'Workforce status unknown');
  assert.equal(workforceBadgeText({...ledger,pendingPublications:0}),'Workforce idle');
+ const older=workforceEvidence({...doc,admission:{...doc.admission,source_publications_pending:0,pending_reviews_recent:0,pending_reviews_older:13}},now);const oldAction=ownerWorkforceNext(older);assert.match(oldAction.title,/No current assignment/);assert.match(oldAction.detail,/13 older results/);assert.match(oldAction.detail,/No new review/);assert.match(oldAction.detail,/no owner action/i);
+ const brokenAge=workforceEvidence({...doc,admission:{...doc.admission,source_publications_pending:0,pending_reviews_recent:0,pending_reviews_older:12}},now);assert.doesNotMatch(ownerWorkforceNext(brokenAge).detail,/No new review/);
  const invalid=workforceEvidence({...doc,admission:{...doc.admission,source_publications_pending:1001}},now);assert.equal(invalid.pendingPublications,null);assert.equal(workforceBadgeText(invalid),'Publication status unknown');assert.equal(ownerWorkforceNext(invalid).title,'Publication status unknown');
  const owner=privateReadTools.groundedWork(doc,{kind:'overview'},now,true);assert.match(owner.ownerBrief,/2 changes awaiting publication confirmation/);
  const work=privateReadTools.groundedWork(doc,{kind:'workforce'},now,true);assert.match(work.brief,/^Publication pending;/);

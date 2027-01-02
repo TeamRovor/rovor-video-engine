@@ -454,4 +454,23 @@ export const VERIFIED_SOURCE_FINDINGS=Object.freeze([
     "before": " return {width:Math.max(1,Math.floor(width*scale)),height:Math.max(1,Math.floor(height*scale))};",
     "objective": "Video quality: 1341x2384 (exact 9:16) video still exports 1080x1919 due floating-point floor. In this return only change both Math.floor calls to Math.round. Preserve scale, orientation bounds and no upscaling."
   }
+,
+  {
+    "check": "selectable-free-routes-read-v1",
+    "path": "dashboard/command-center/native-v8-9/chat-read-intents.mjs",
+    "before": "  if(namedModels){const provider=capacityProviderIds(q)?.[0];if(provider)return {kind:'providers',provider:provider==='cloudflare'?'cloudflare-ai':provider};}\n  // A named employee's saved deliverables are actual private files, not a",
+    "objective": "Provider utilization: How many free routes are selectable? and Which free routes are available? should use the existing private providers read. Add an anchored condition to return {kind:'providers'} after namedModels before the next comment; preserve namedModels, general advice, quota intent and refresh commands."
+  },
+  {
+    "check": "older-review-ledger-label-v1",
+    "path": "dashboard/command-center/native-v8-9/operator-workspace.mjs",
+    "before": "  for(const [key,label] of [['queued','Queued'],['running',unknown?(unknown===model.running?'Unknown outcome':'Active / unknown'):model?.unknownJobs?'Running':'In flight*'],['reviews','Internal checks']]){",
+    "objective": "Quality assurance: the HUD total of 13 old checks is not current work. In the reviews label only, use Older internal checks if model?.reviewsRecent===0 and model?.reviewsOlder>0; otherwise retain Internal checks. Preserve total count, active/unknown labels, historical reading and no new calls."
+  },
+  {
+    "check": "review-desk-age-breakdown-v1",
+    "path": "dashboard/command-center/native-v8-9/workforce-review.js",
+    "before": "  `${hosted?admission.pending_reviews+' reviews waiting (review target '+admission.pending_review_limit+')':admission.pending_reviews+' of '+admission.pending_review_limit+' reviews waiting'}; ${admission.queued_jobs} jobs queued; `+",
+    "objective": "Quality assurance: hosted review guidance should show recent/older counts only if both pass validTokens and sum to pending_reviews. For a verified pair display total reviews waiting plus X recent (24h), Y older. Preserve review target, legacy unknown-age wording and nonhosted cap."
+  }
 ]);

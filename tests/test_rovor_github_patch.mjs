@@ -130,6 +130,14 @@ test('a lost branch POST acknowledgement can continue the original writer only w
   s.sqlite.close();
  }
 });
+test('historical pending review counts remain preserved but distinguish recent work',async()=>{
+ const s=setup();enable(s);const insert=s.sqlite.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,actual_model,output,output_sha256,human_review,finished_at) VALUES(?,?,?,?,?,?,?,?,?,'needs_review','fixture','fixture',?,'not_recorded',?)`);
+ insert.run('gc-review-age-recent','review-recent','Hank','plan','Recent','fixture',base,'v1',NOW-60000,digest('recent'),NOW-1000);
+ insert.run('gc-review-age-old','review-old','Jane','plan','Old','fixture',base,'v1',NOW-2*86400000,digest('old'),NOW-86400001);
+ const a=(await workforceStatus(s.env.DB,NOW,true)).body.admission;assert.equal(a.pending_reviews,2);assert.equal(a.pending_reviews_recent,1);assert.equal(a.pending_reviews_older,1);
+ insert.run('gc-review-age-unknown','review-unknown','Walter','plan','Unknown','fixture',base,'v1',NOW-60000,digest('unknown'),null);
+ const b=(await workforceStatus(s.env.DB,NOW,true)).body.admission;assert.equal(b.pending_reviews,3);assert.equal(b.pending_reviews_recent,null);assert.equal(b.pending_reviews_older,null);s.sqlite.close();
+});
 test('deny nonreviewed output, wrong digest, protected paths and nonunique anchor',async()=>{
  const s=setup();enable(s);
  assert.equal((await queueGithubPatch(s.env,{...s.body,output_sha256:'f'.repeat(64)},NOW)).status,409);
