@@ -22,13 +22,13 @@ export function expiredDiscoveryWindow(keys,now,available){
 }
 // A connected, genuinely empty hosted queue should not wait an hour to find
 // a new approved task. Polling is read-only; discovery and attempt caps remain.
-async function idleHostedSeries(db,now){
+async function idleHostedSeries(db,now,bufferOnly=false){
  if(!await bootstrapMode(db))return null;
  return db.prepare(`SELECT s.active,s.source_commit,s.approved_at,s.expires_at FROM hud_cloud_workforce_series s
    JOIN hud_cloud_workforce_control g ON g.id=1 AND g.enabled=1
    JOIN hud_hosted_worker_contact c ON c.id=1 AND c.observed_at BETWEEN ? AND ?
    WHERE s.id=1 AND s.active=1 AND s.approved_at<=? AND s.expires_at>?
-   AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain'))
+   AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN (${bufferOnly?"'uncertain'":"'queued','running','uncertain'"}))
    AND NOT EXISTS(SELECT 1 FROM hud_pending_typed_work WHERE state='waiting' AND series_approved_at=s.approved_at AND expires_at>?)
    AND NOT EXISTS(SELECT 1 FROM hud_direct_source_requests WHERE state='waiting' AND series_approved_at=s.approved_at AND expires_at>?)
    AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<?`).bind(now-120000,now,now,now,now,now,now-DAY,now-DAY,HOSTED_BACKGROUND_DAILY).first();
@@ -66,10 +66,13 @@ export async function nativeDiscoveryTick(env,now=Date.now(),send=fetch){
  // if the GitHub metadata clock is not due. This never authorizes inference.
  if(await promoteHostedDiscovery(db,now))return {state:'hosted_assignment_queued',discovery_key:null,assignment_queued:true};
  const idle= !draftBudgetReached&&!!await idleHostedSeries(db,now);
+ // Keep a small evidence buffer while productive work is active, without
+ // admitting another job or relaxing the existing STOP/standing/budget gates.
+ const lowBuffer=!idle&&!draftBudgetReached&&hostedPending&&record.body.fresh_unattempted<2&&!!await idleHostedSeries(db,now,true);
  const lease=await db.prepare(`INSERT INTO hud_native_discovery_clock(id,started_at,result_state)
   VALUES(1,?,'checking') ON CONFLICT(id) DO UPDATE SET started_at=excluded.started_at,
   finished_at=NULL,result_state='checking',discovery_key=NULL
-  WHERE hud_native_discovery_clock.started_at<=? RETURNING id`).bind(now,now-(idle?IDLE_SCAN:HOUR)).first();
+  WHERE hud_native_discovery_clock.started_at<=? RETURNING id`).bind(now,now-((idle||lowBuffer)?IDLE_SCAN:HOUR)).first();
  if(!lease)return {state:'interval_not_due'};
  let state='github_read_unavailable',key=null,assignmentQueued=false,stage='read_token';
  try{

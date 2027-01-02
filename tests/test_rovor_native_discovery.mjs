@@ -474,3 +474,36 @@ test('expired-window rotation is independent of variable available slots',()=>{
  assert.deepEqual(expiredDiscoveryWindow([],NOW,1),[]);
  assert.deepEqual(expiredDiscoveryWindow(['pr-1'],NOW,0),[]);
 });
+
+test('low hosted evidence buffer replenishes while a real assignment is running without admitting a second job',async()=>{
+ const {env,sqlite}=setup();arm(sqlite);enableHostedIdle(sqlite);
+ sqlite.prepare("INSERT INTO hud_native_discovery_clock(id,started_at,finished_at,result_state) VALUES(1,?,?,'no_new_evidence_backed_work')").run(NOW,NOW);
+ sqlite.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,state,human_review) VALUES(?,?,'Mike','code_review','Distinct running investigation','Public work',?,'v2',?,?,'running','not_recorded')").run('running-job','existing-work','a'.repeat(40),NOW-1000,NOW);
+ const at=NOW+5*60000;
+ sqlite.prepare('UPDATE hud_hosted_worker_contact SET observed_at=? WHERE id=1').run(at);
+ const calls=[],base=upstream(calls);
+ const send=async(url,init)=>url.includes('/issues?')?Response.json([{number:979,state:'open',title:'P0: genuine fresh defect',updated_at:new Date(at).toISOString(),assignees:[]}]) : url.includes('/actions/runs?')?Response.json({workflow_runs:[]}):base(url,init);
+ const result=await nativeDiscoveryTick(env,at,send);
+ assert.equal(result.state,'owner_review_draft_queued','existing idle-period clock should also fill a depleted evidence buffer while work is active');
+ assert.notEqual(result.assignment_queued,true,'buffering evidence does not admit a second assignment');
+ assert.equal(sqlite.prepare('SELECT discovery_key FROM hud_auto_discovery_inbox').get().discovery_key,'issue-979');
+ assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,1);
+ assert.equal(sqlite.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get('running-job').state,'running');
+ assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_claims').get().n,0);
+ assert.equal(calls.filter(c=>c.method==='POST').length,1,'only scoped GitHub installation-token mint; no model request');
+});
+
+test('active buffering keeps STOP, uncertain isolation, fresh contact and low-water guard',async()=>{
+ const at=NOW+5*60000;
+ for(const reason of ['stop','uncertain','stale','healthy-buffer','owner-waiting']){
+  const {env,sqlite}=setup();arm(sqlite);enableHostedIdle(sqlite);
+  sqlite.prepare("INSERT INTO hud_native_discovery_clock(id,started_at,finished_at,result_state) VALUES(1,?,?,'no_new_evidence_backed_work')").run(NOW,NOW);
+  sqlite.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,state,human_review) VALUES(?,?,'Mike','code_review','Existing investigation','Public work',?,'v2',?,?,?,'not_recorded')").run('active-job','existing-work','a'.repeat(40),NOW-1000,NOW,reason==='uncertain'?'uncertain':'running');
+  if(reason!=='stale')sqlite.prepare('UPDATE hud_hosted_worker_contact SET observed_at=? WHERE id=1').run(at);
+  if(reason==='stop')sqlite.exec('UPDATE hud_cloud_workforce_control SET enabled=0');
+  if(reason==='healthy-buffer')for(let i=0;i<2;i++)sqlite.prepare("INSERT INTO hud_auto_discovery_inbox(id,discovery_key,day_id,created_at,content,priority,state) VALUES(?,?,?,?,?,?,'pending_review')").run(crypto.randomUUID(),'issue-'+(990+i),Math.floor(NOW/86400000),NOW,'Verified prior proposal',90);
+  if(reason==='owner-waiting')sqlite.prepare("INSERT INTO hud_pending_typed_work(id,job_id,session_sha256,request_text,employee,kind,series_approved_at,source_commit,created_at,expires_at,state) VALUES(?,?,?,?,?,?,?,?,?,?,'waiting')").run('d'.repeat(64),'gc-chat-task-'+'a'.repeat(40),'e'.repeat(64),'Real owner assignment','Mike','code_review',NOW-1000,'a'.repeat(40),NOW,at+60000);
+  let calls=0;const result=await nativeDiscoveryTick(env,at,async()=>{calls++;throw Error('no expected network');});
+  assert.equal(result.state,reason==='stop'?'stopped':'interval_not_due',reason);assert.equal(calls,0,reason);
+ }
+});
