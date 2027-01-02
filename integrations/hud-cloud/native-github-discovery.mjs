@@ -7,11 +7,12 @@ import {submitDiscovery,discoveryStatus,canRevalidateDiscovery,recordDiscoveryRe
 import {bootstrapMode} from './hosted-bootstrap.mjs';
 import {freshDiscovery,refillDiscovery,HOSTED_BACKGROUND_DAILY,HOSTED_PROVIDER_LIMITED} from './approved-workforce.mjs';
 const HOUR=3600000,IDLE_SCAN=5*60000,PRODUCTIVE_SCAN=2*60000,DAY=86400000;
-// Cache only the bounded page count and last examined page. A cold process
-// starts at a UTC-rotated eight-page estimate, not page one after every VPS
-// deployment. Each successful window advances even inside a five-minute UTC
-// bucket; the durable inbox still owns immutable dedup across restarts.
-const stalePullWindows=new WeakMap();
+// The existing atomic discovery clock now durably owns the last verified
+// stale-PR window. A cold or incomplete cursor falls back to UTC rotation;
+// an actual verified page advances across process/DB-wrapper replacement.
+// Page and count are independent: a shrinking search can verify an empty
+// requested page beyond its new count, and the next read wraps safely.
+const validStalePage=n=>Number.isSafeInteger(n)&&n>=1&&n<=125;
 export function stalePullPage(now,pages=8){
  if(!Number.isSafeInteger(now)||now<0||!Number.isSafeInteger(pages)||pages<1||pages>125)return 1;
  return Math.floor(now/IDLE_SCAN)%pages+1;
@@ -91,10 +92,11 @@ export async function nativeDiscoveryTick(env,now=Date.now(),send=fetch){
    AND hud_native_discovery_clock.result_state='owner_review_draft_queued'
    AND hud_native_discovery_clock.discovery_key IS NOT NULL
    AND hud_native_discovery_clock.finished_at>=hud_native_discovery_clock.started_at
-   AND hud_native_discovery_clock.finished_at<=?) RETURNING id`)
+   AND hud_native_discovery_clock.finished_at<=?) RETURNING id,last_stale_page,stale_page_count`)
   .bind(now,now-((idle||lowBuffer)?IDLE_SCAN:HOUR),productiveLowWater?1:0,now-PRODUCTIVE_SCAN).first();
  if(!lease)return {state:'interval_not_due'};
  let state='github_read_unavailable',key=null,assignmentQueued=false,stage='read_token';
+ let lastStalePage=null,stalePageCount=null;
  try{
   const token=await mintGithubReadToken(env,now,send);
   if(await stopped(db,Math.max(now,Date.now())))state='stopped';
@@ -120,12 +122,12 @@ export async function nativeDiscoveryTick(env,now=Date.now(),send=fetch){
    let rejectedBacklogProbes=0,backlogUnavailable=false;
    const verifiedBacklog=new Map(),examinedBacklog=new Set();
    if(hostedPending&&!draftBudgetReached&&(idle||lowBuffer)&&record.body.fresh_unattempted<2&&picks.length===0){
-    const prior=stalePullWindows.get(db);
-    const page=prior?prior.lastPage%prior.pages+1:stalePullPage(now);
+    const page=validStalePage(lease.last_stale_page)&&validStalePage(lease.stale_page_count)?
+     lease.last_stale_page%lease.stale_page_count+1:stalePullPage(now);
     let window;
     try{window=await readGithubStalePullWindow(token,now,page,send);}catch{backlogUnavailable=true;}
-    if(window){
-     stalePullWindows.set(db,{pages:window.pages,lastPage:page});
+    if(window&&validStalePage(window.pages)&&Array.isArray(window.pulls)){
+     lastStalePage=page;stalePageCount=window.pages;
      const extra=await currentDiscoveryCandidates({runs:[],successes:[],issues:[],pulls:window.pulls},now,seen,async()=>null);
      for(const pick of extra.slice(0,6)){
       if(await stopped(db,Math.max(now,Date.now())))break;
@@ -185,8 +187,10 @@ export async function nativeDiscoveryTick(env,now=Date.now(),send=fetch){
   console.warn('native_discovery_unavailable:'+stage+':'+category);
  }
  const receipt=await db.prepare(`UPDATE hud_native_discovery_clock
-  SET finished_at=?,result_state=?,discovery_key=? WHERE id=1 AND started_at=?`)
-  .bind(Math.max(now,Date.now()),state,key,now).run();
+  SET finished_at=?,result_state=?,discovery_key=?,
+   last_stale_page=COALESCE(?,last_stale_page),stale_page_count=COALESCE(?,stale_page_count)
+  WHERE id=1 AND started_at=?`)
+  .bind(Math.max(now,Date.now()),state,key,lastStalePage,stalePageCount,now).run();
  if(receipt.meta?.changes!==1)throw Error('native_discovery_receipt_unconfirmed');
  return {state,discovery_key:key,...(assignmentQueued?{assignment_queued:true}:{})};
 }
