@@ -90,6 +90,7 @@ for o in (root,arm,eyeL,eyeR,spark):
  for fc in getattr(action,"fcurves",[]):
   for k in fc.keyframe_points:k.interpolation='BEZIER';k.handle_left_type='AUTO_CLAMPED';k.handle_right_type='AUTO_CLAMPED'
 scene['ROVOR proof']='Original hand-drawn vector character; 11 editable Grease Pencil parts, independent motion controls; no external assets or audio.'
+if out.is_symlink():raise SystemExit('Use a fresh output directory')
 out.mkdir(parents=True,exist_ok=True)
 if (out/'ROVOR-Studio-Scout-2D.blend').exists() or (out/'scout-poster.png').exists() or (out/'ROVOR-Studio-Scout-2D.blend').is_symlink() or (out/'scout-poster.png').is_symlink():raise SystemExit('Use a fresh output directory')
 scene.frame_set(1);scene.render.filepath='//frames/scout_'
