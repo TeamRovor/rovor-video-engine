@@ -5,7 +5,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {mintGithubReadToken} from '../integrations/hud-cloud/github-app.mjs';
 import {repoCatchupStatus} from '../integrations/hud-cloud/repo-catchup.mjs';
-import {nativeDiscoveryTick,nativeDiscoveryStatus} from '../integrations/hud-cloud/native-github-discovery.mjs';
+import {nativeDiscoveryTick,nativeDiscoveryStatus,expiredDiscoveryWindow} from '../integrations/hud-cloud/native-github-discovery.mjs';
 import {handle} from '../integrations/hud-cloud/worker.mjs';
 const NOW=Date.now(),R='r'.repeat(40),W='w'.repeat(40);
 const pair=generateKeyPairSync('rsa',{modulusLength:2048});
@@ -414,7 +414,12 @@ test('targeted expired window is bounded and rotates past stale findings',async(
  assert.equal(checked.length,6);assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_auto_discovery_revalidations').get().n,0);
  sqlite.prepare('UPDATE hud_hosted_worker_contact SET observed_at=? WHERE id=1').run(NOW+5*60000);
  await nativeDiscoveryTick(env,NOW+5*60000,send);
- assert.equal(checked.length,12);assert.equal(new Set(checked).size,12);
+ assert.equal(checked.length,12);
+ // The independent coprime stride deliberately overlaps at most part of
+ // a full window to guarantee coverage even when the next capacity changes.
+ sqlite.prepare('UPDATE hud_hosted_worker_contact SET observed_at=? WHERE id=1').run(NOW+10*60000);
+ await nativeDiscoveryTick(env,NOW+10*60000,send);
+ assert.equal(checked.length,18);assert.equal(new Set(checked).size,12);
  assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,0);
 });
 
@@ -450,4 +455,22 @@ test('mixed current candidates cannot permanently skip expired discovery keys',a
  assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_auto_discovery_revalidations').get().n,0);
  assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,0);
  assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_auto_discovery_inbox').get().n,17);
+});
+
+
+test('expired-window rotation is independent of variable available slots',()=>{
+ const tickMs=5*60000;
+ for(let count=1;count<=50;count++){
+  const keys=Array.from({length:count},(_,i)=>'pr-'+(700+i)),seen=new Set();
+  for(let tick=0;tick<count;tick++){
+   const available=tick%2===0?1:6;
+   const window=expiredDiscoveryWindow(keys,tick*tickMs,available);
+   assert.equal(window.length,Math.min(available,count));
+   assert.equal(new Set(window).size,window.length,'one scan never duplicates a key');
+   for(const key of window){assert(keys.includes(key));seen.add(key);}
+  }
+  assert.equal(seen.size,count,'variable capacity must not permanently skip a fixed eligible key');
+ }
+ assert.deepEqual(expiredDiscoveryWindow([],NOW,1),[]);
+ assert.deepEqual(expiredDiscoveryWindow(['pr-1'],NOW,0),[]);
 });

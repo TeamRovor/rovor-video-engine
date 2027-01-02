@@ -7,6 +7,19 @@ import {submitDiscovery,discoveryStatus,canRevalidateDiscovery,recordDiscoveryRe
 import {bootstrapMode} from './hosted-bootstrap.mjs';
 import {freshDiscovery,refillDiscovery,HOSTED_BACKGROUND_DAILY,HOSTED_PROVIDER_LIMITED} from './approved-workforce.mjs';
 const HOUR=3600000,IDLE_SCAN=5*60000,DAY=86400000;
+// The rotation start must not depend on the number of current findings.
+// A stride coprime to the fixed eligible-key count visits every start
+// within one full cycle, even when the remaining scan capacity varies.
+// Prefer a stride near the six-finding cap to avoid excessive overlapping
+// reads when there is a full window. The returned window may wrap once.
+export function expiredDiscoveryWindow(keys,now,available){
+ if(!Array.isArray(keys)||!keys.length||!Number.isSafeInteger(now)||now<0||!Number.isSafeInteger(available)||available<1||available>6)return [];
+ const count=keys.length;
+ const gcd=(a,b)=>{while(b){[a,b]=[b,a%b];}return a;};
+ let stride=Math.min(6,count);while(gcd(stride,count)!==1)stride--;
+ const start=(Math.floor(now/IDLE_SCAN)%count*stride)%count;
+ return Array.from({length:Math.min(available,count)},(_,i)=>keys[(start+i)%count]);
+}
 // A connected, genuinely empty hosted queue should not wait an hour to find
 // a new approved task. Polling is read-only; discovery and attempt caps remain.
 async function idleHostedSeries(db,now){
@@ -83,12 +96,8 @@ export async function nativeDiscoveryTick(env,now=Date.now(),send=fetch){
    if(hostedPending&&!draftBudgetReached&&picks.length<6){
     const selected=new Set(picks.map(p=>p.key));
     const expired=record.body.expired_unattempted_keys.filter(k=>!selected.has(k));
-    // Advance by the actual remaining capacity, not the full scan cap.
-    // Otherwise mixed current/expired scans can repeatedly skip most keys.
-    const available=6-picks.length;
-    const windows=Math.ceil(expired.length/available);
-    const offset=windows>1?(Math.floor(now/IDLE_SCAN)%windows)*available:0;
-    for(const key of expired.slice(offset,offset+available))picks.push({key,revalidateOnly:true});
+    // The available slots bound this scan but do not change its rotation.
+    for(const key of expiredDiscoveryWindow(expired,now,6-picks.length))picks.push({key,revalidateOnly:true});
    }
    state=draftBudgetReached?full:'no_new_evidence_backed_work';
    stage='discovery_intake';
