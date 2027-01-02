@@ -7,9 +7,15 @@ import {submitDiscovery,discoveryStatus,canRevalidateDiscovery,recordDiscoveryRe
 import {bootstrapMode} from './hosted-bootstrap.mjs';
 import {freshDiscovery,refillDiscovery,HOSTED_BACKGROUND_DAILY,HOSTED_PROVIDER_LIMITED} from './approved-workforce.mjs';
 const HOUR=3600000,IDLE_SCAN=5*60000,DAY=86400000;
-// A bounded read-only cursor in the existing process. Durable inbox dedup
-// remains authoritative across restarts; a restart begins again at page one.
+// Cache only the bounded page count. The UTC scan index chooses the page,
+// rather than restarting a cursor at page one after every VPS deployment.
+// A cold process starts with an eight-page estimate, then adapts to the
+// exact source count; the durable inbox still owns dedup across restarts.
 const stalePullPages=new WeakMap();
+export function stalePullPage(now,pages=8){
+ if(!Number.isSafeInteger(now)||now<0||!Number.isSafeInteger(pages)||pages<1||pages>125)return 1;
+ return Math.floor(now/IDLE_SCAN)%pages+1;
+}
 // The rotation start must not depend on the number of current findings.
 // A stride coprime to the fixed eligible-key count visits every start
 // within one full cycle, even when the remaining scan capacity varies.
@@ -103,11 +109,11 @@ export async function nativeDiscoveryTick(env,now=Date.now(),send=fetch){
    let rejectedBacklogProbes=0,backlogUnavailable=false;
    const verifiedBacklog=new Map();
    if(hostedPending&&!draftBudgetReached&&(idle||lowBuffer)&&record.body.fresh_unattempted===0&&picks.length===0){
-    const page=stalePullPages.get(db)||1;
+    const page=stalePullPage(now,stalePullPages.get(db)||8);
     let window;
     try{window=await readGithubStalePullWindow(token,now,page,send);}catch{backlogUnavailable=true;}
     if(window){
-     stalePullPages.set(db,window.pages>page?page+1:1);
+     stalePullPages.set(db,window.pages);
      const extra=await currentDiscoveryCandidates({runs:[],successes:[],issues:[],pulls:window.pulls},now,seen,async()=>null);
      for(const pick of extra.slice(0,6)){
       if(await stopped(db,Math.max(now,Date.now())))break;

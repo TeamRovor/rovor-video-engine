@@ -185,6 +185,8 @@ export async function readGithubStalePullWindow(token,now,page=1,send=fetch){
   const data=await readMetadataJSON(token,path,send,12000,'github_discovery_stale_pull_search_unavailable',400000,true);
   if(data?.incomplete_results!==false||!Number.isSafeInteger(data.total_count)||data.total_count<0||
     !Array.isArray(data.items)||data.items.length>DISCOVERY_PAGE||data.items.length>data.total_count)return null;
+  const pages=Math.max(1,Math.min(STALE_PULL_MAX_PAGE,Math.ceil(data.total_count/DISCOVERY_PAGE)));
+  if(page>pages&&data.items.length)return null;
   const exactRepo=API+'/repos/'+REPO,pulls=new Map();
   for(const row of data.items){
    const at=Date.parse(row?.updated_at||'');
@@ -194,7 +196,7 @@ export async function readGithubStalePullWindow(token,now,page=1,send=fetch){
      at>now-5*STALE_PULL_DAY||at<now-180*STALE_PULL_DAY)continue;
    pulls.set(row.number,{number:row.number,state:'open',draft:false,assignees:[],updated_at:new Date(at).toISOString()});
   }
-  return {pulls:[...pulls.values()],pages:Math.max(1,Math.min(STALE_PULL_MAX_PAGE,Math.ceil(data.total_count/DISCOVERY_PAGE)))};
+  return {pulls:[...pulls.values()],pages};
  }catch{return null;}
 }
 

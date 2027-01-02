@@ -5,7 +5,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {mintGithubReadToken} from '../integrations/hud-cloud/github-app.mjs';
 import {repoCatchupStatus} from '../integrations/hud-cloud/repo-catchup.mjs';
-import {nativeDiscoveryTick,nativeDiscoveryStatus,expiredDiscoveryWindow} from '../integrations/hud-cloud/native-github-discovery.mjs';
+import {nativeDiscoveryTick,nativeDiscoveryStatus,expiredDiscoveryWindow,stalePullPage} from '../integrations/hud-cloud/native-github-discovery.mjs';
 import {handle} from '../integrations/hud-cloud/worker.mjs';
 const NOW=Date.now(),R='r'.repeat(40),W='w'.repeat(40);
 const pair=generateKeyPairSync('rsa',{modulusLength:2048});
@@ -509,7 +509,7 @@ test('active buffering keeps STOP, uncertain isolation, fresh contact and low-wa
 });
 
 test('idle discovery sees genuinely stale unassigned PR evidence hidden behind eight new PRs, with current exact rechecks',async()=>{
- const {env,sqlite}=setup();arm(sqlite);enableHostedIdle(sqlite);
+ const {env,sqlite}=setup();arm(sqlite);const at=NOW+((8-(Math.floor(NOW/(5*60000))%8))%8)*5*60000;enableHostedIdle(sqlite,at);
  const old=new Date(NOW-8*86400000).toISOString(),recent=new Date(NOW-1000).toISOString(),repo='https://api.github.com/repos/TeamRovor/rovor-video-engine';
  const newest=Array.from({length:8},(_,i)=>({number:1000+i,state:'open',draft:false,assignees:[],updated_at:recent}));
  const candidates=[777,778,779,780,781,782].map(number=>({number,state:'open',assignees:[],updated_at:old,pull_request:{url:repo+'/pulls/'+number},repository_url:repo}));
@@ -528,7 +528,7 @@ test('idle discovery sees genuinely stale unassigned PR evidence hidden behind e
   if(m){const n=Number(m[1]);exact.push(n);return Response.json({number:n,title:'Actual public PR',state:n===778?'closed':'open',draft:n===779,assignees:[],updated_at:n===780?recent:old});}
   return base(url,init);
  };
- const result=await nativeDiscoveryTick(env,NOW,send);
+ const result=await nativeDiscoveryTick(env,at,send);
  assert.equal(result.assignment_queued,true);assert.equal(result.discovery_key,'pr-777');
  assert.deepEqual(pages,[1]);assert.deepEqual(exact,[777,778,779,780]);
  assert.deepEqual(sqlite.prepare("SELECT discovery_key FROM hud_auto_discovery_inbox ORDER BY discovery_key").all().map(x=>x.discovery_key),['pr-777','pr-781']);
@@ -542,7 +542,7 @@ test('depleted discovery rotates one bounded stale PR window across all known pa
  const send=async(url,init)=>{
   if(url.includes('/search/issues?')){
    const page=Number(new URL(url).searchParams.get('page'));pages.push(page);
-   return Response.json({total_count:52,incomplete_results:false,items:[{number:900+page,state:'open',assignees:[],updated_at:old,pull_request:{url:repo+'/pulls/'+(900+page)},repository_url:repo}]});
+   return Response.json({total_count:52,incomplete_results:false,items:page>7?[]:[{number:900+page,state:'open',assignees:[],updated_at:old,pull_request:{url:repo+'/pulls/'+(900+page)},repository_url:repo}]});
   }
   if(url.includes('/pulls?')||url.includes('/issues?'))return Response.json([]);
   if(url.includes('/actions/runs?'))return Response.json({workflow_runs:[]});
@@ -553,7 +553,8 @@ test('depleted discovery rotates one bounded stale PR window across all known pa
   const at=NOW+step*5*60000;sqlite.prepare('UPDATE hud_hosted_worker_contact SET observed_at=? WHERE id=1').run(at);
   assert.equal((await nativeDiscoveryTick(env,at,send)).state,'no_new_evidence_backed_work');
  }
- assert.deepEqual(pages,[1,2,3,4,5,6,7,1]);
+ assert.equal(pages[0],stalePullPage(NOW));
+ assert.deepEqual([...new Set(pages.slice(1))].sort((a,b)=>a-b),[1,2,3,4,5,6,7]);
  assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_auto_discovery_inbox').get().n,0);
  assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,0);
 });
@@ -587,4 +588,16 @@ test('optional stale backlog search fails closed, preserves independently verifi
    assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,0,reason);
   }
  }
+});
+
+
+test('older PR page selection does not restart at page one during repeated VPS cold starts',()=>{
+ const tick=5*60000;
+ for(let pages=1;pages<=125;pages++){
+  const seen=new Set(Array.from({length:pages},(_,i)=>stalePullPage(NOW+i*tick,pages)));
+  assert.equal(seen.size,pages);
+ }
+ const coldStarts=new Set(Array.from({length:8},(_,i)=>stalePullPage(NOW+i*tick)));
+ assert.deepEqual([...coldStarts].sort((a,b)=>a-b),[1,2,3,4,5,6,7,8]);
+ assert.equal(stalePullPage(-1),1);assert.equal(stalePullPage(NOW,126),1);
 });
