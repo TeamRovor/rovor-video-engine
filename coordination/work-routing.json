@@ -2066,6 +2066,16 @@
         "hosted-ci",
         "local-exec"
       ]
+    },
+    "vps-coalesce-overdue-workforce-wakes-20270101": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci",
+        "local-exec"
+      ],
+      "objective": "reduce-repeat-work"
     }
   }
 }
