@@ -5645,8 +5645,13 @@ test('exact new directory-root source gate requires the original path check befo
   const pin=audio?'a7ea4fbf5ac23c7671d89da2d75d179665a57622':'4867936c32b0078600ddbb046810035871e3608c';
   const packet={repository_source_v1:true,path,blob_sha:pin,source_excerpt:before,objective:'Fix repository file '+path+':1: '+rule.objective};
   assert.equal(directPresentationReleaseChange({path,blob_sha:pin,before,after:good},packet),true);
+  // Exact live #1734 candidate formatting from Mike and Saul. Neither
+  // changes the AST or adds a call; both must survive this gate.
+  const live=audio?good.replace(':raise SystemExit',': raise SystemExit'):good.replace(':raise SystemExit',':\n    raise SystemExit');
+  assert.equal(directPresentationReleaseChange({path,blob_sha:pin,before,after:live},packet),true);
+
   assert.equal(directPresentationReleaseChange({path,blob_sha:blob,before,after:good},{...packet,blob_sha:blob}),false);
-  for(const after of [before,good.replace('out.is_symlink()','out.resolve().is_symlink()'),good.replace('out.is_symlink()','not out.is_symlink()'),good.replace(/\n ?out.mkdir[^\n]*$/,''),good+'\n# unrelated'])assert.equal(directPresentationReleaseChange({path,blob_sha:pin,before,after},packet),false);
+  for(const after of [before,good.replace('out.is_symlink()','out.resolve().is_symlink()'),good.replace('out.is_symlink()','not out.is_symlink()'),good.replace('out.is_symlink()','a.output.is_symlink()'),good.replace(/\n ?out.mkdir[^\n]*$/,''),good+'\n# unrelated',good.replace(':raise SystemExit',':\n'+' '.repeat(audio?1:0)+'raise SystemExit'),good.replace(':raise SystemExit',':\n\traise SystemExit'),good.replace(':raise SystemExit',': raise SystemExit').replace('SystemExit(', 'RuntimeError('),good.replace('SystemExit(', 'SystemExit (') ,good.replace(audio?'Refusing to overwrite existing audio output':'Use a fresh output directory','different message'),good.replace(audio?' out=a.output':'if out.is_symlink()',audio?' out=a.output.resolve()':'if out.resolve().is_symlink()'),good.replace(':raise SystemExit',': pass;raise SystemExit'),good.replace(':raise SystemExit',':\n'+' '.repeat(audio?2:4)+'pass\n'+' '.repeat(audio?2:4)+'raise SystemExit')])assert.equal(directPresentationReleaseChange({path,blob_sha:pin,before,after},packet),false);
 
  }
 });

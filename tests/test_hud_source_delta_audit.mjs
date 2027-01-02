@@ -283,16 +283,16 @@ test('distinct independently reproduced root directory symlink defects retain re
 
 });
 
-function mockRootGitHub(contents,claims=clearClaims){
- const files=Object.entries(contents).map(([path,content])=>file(path,content)),claimsSha=blob(claims),tree='6'.repeat(40),calls=[];
+function mockRootGitHub(contents,claims=clearClaims,{head=COMMIT,tree='6'.repeat(40)}={}){
+ const files=Object.entries(contents).map(([path,content])=>file(path,content)),claimsSha=blob(claims),calls=[];
  const payload=(text,sha)=>({sha,encoding:'base64',content:Buffer.from(text).toString('base64'),size:Buffer.byteLength(text)});
  const send=async(url,init)=>{
   calls.push({url,method:init.method});
   if(url.endsWith('/access_tokens'))return Response.json({token:'fixture-read-token-123456789',expires_at:new Date(NOW+3600000).toISOString(),permissions:{contents:'read',issues:'read',pull_requests:'read',actions:'read',metadata:'read'}},{status:201});
   assert.equal(init.method,'GET');const api='https://api.github.com/repos/TeamRovor/rovor-video-engine';assert(url.startsWith(api));const route=url.slice(api.length);
   if(route==='')return Response.json({full_name:'TeamRovor/rovor-video-engine',private:false,visibility:'public'});
-  if(route==='/git/ref/heads/main')return Response.json({object:{sha:COMMIT}});
-  if(route==='/git/commits/'+COMMIT)return Response.json({sha:COMMIT,tree:{sha:tree}});
+  if(route==='/git/ref/heads/main')return Response.json({object:{sha:head}});
+  if(route==='/git/commits/'+head)return Response.json({sha:head,tree:{sha:tree}});
   if(route==='/git/trees/'+tree+'?recursive=1')return Response.json({sha:tree,truncated:false,tree:[...files.map(f=>({path:f.path,type:'blob',mode:'100644',sha:f.blob_sha})),{path:'coordination/tasks.json',type:'blob',mode:'100644',sha:claimsSha}]});
   if(route==='/git/blobs/'+claimsSha)return Response.json(payload(claims,claimsSha));
   const found=files.find(f=>route==='/git/blobs/'+f.blob_sha);if(found)return Response.json(payload(found.content,found.blob_sha));
@@ -331,10 +331,89 @@ test('actual standing scanner independently queues both new root findings under 
      f.sqlite.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,finished_at=?,actual_model='model' WHERE id=?").run(output,hash,NOW+3,row.job_id);
      assert.equal(await prepareWalterReview(f.env,row.job_id,output,hash,NOW+3,true),null);
      assert(f.sqlite.prepare('SELECT id FROM hud_cloud_workforce_jobs WHERE id=?').get('wr-'+row.job_id)===undefined);
-     const corrected=proposal(good);
-     assert(await prepareWalterReview(f.env,row.job_id,corrected,sha('sha256',corrected),NOW+4,true),'exact pinned proposal accepted by deterministic pre-Walter gate');
+     const live=pin.path===AUDIO?good.replace(':raise SystemExit',': raise SystemExit'):good.replace(':raise SystemExit',':\n    raise SystemExit');
+     const corrected=proposal(live),correctedHash=sha('sha256',corrected);
+     f.sqlite.prepare("UPDATE hud_cloud_workforce_jobs SET output=?,output_sha256=?,finished_at=? WHERE id=?").run(corrected,correctedHash,NOW+4,row.job_id);
+     const reviewer=await prepareWalterReview(f.env,row.job_id,corrected,correctedHash,NOW+4,true);
+     assert(reviewer,'exact observed safe pinned proposal accepted by deterministic pre-Walter gate');
+     assert.equal((await reviewer.run()).meta.changes,1);
+     assert.deepEqual({...f.sqlite.prepare('SELECT employee,state,revision FROM hud_cloud_workforce_jobs WHERE id=?').get('wr-'+row.job_id)},{employee:'Walter',state:'queued',revision:correctedHash});
     }
    }else assert.equal(f.deltaRows().length,0,scenario);
+   assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_claims').get().n,0);
+   assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_direct_source_attempt_outcomes').get().n,0);
+   assert(!mock.calls.some(c=>c.method!=='GET'&&!c.url.endsWith('/access_tokens')));
+  }finally{f.sqlite.close();}
+ }
+});
+
+test('one existing gateway wake fills at most two real independent standing slots with fresh capacity and owner/STOP fences',async()=>{
+ const {githubPatchTick}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ for(const scenario of ['both','stale','stop','owner','claimed','first-no-capacity','first-waiting']){
+  const f=await gatewayFixture({rootOnly:true});try{
+   const mock=mockRootGitHub(rootFixtures);
+   let at=NOW,firstCommitted=false;
+   const batch=f.env.DB.batch;
+   if(scenario==='first-no-capacity')f.sqlite.exec('DELETE FROM hud_hosted_chat_presence');
+   if(scenario==='first-waiting'){
+    const prepare=f.env.DB.prepare;
+    let ownerInserted=false;
+    f.env.DB.prepare=function(sql){
+     const stmt=prepare.call(this,sql);
+     if(sql.includes('INSERT OR IGNORE INTO hud_direct_source_requests')){
+      const run=stmt.run;stmt.run=async()=>{
+       const result=await run();
+       if(!ownerInserted&&result.meta?.changes===1){
+        ownerInserted=true;
+        f.sqlite.prepare("INSERT INTO hud_direct_source_requests(id,session_sha256,request_text,target,series_approved_at,created_at,expires_at,state) VALUES(?,?,?,?,?,?,?,'waiting')").run(sha('sha256','concurrent-earlier-owner'),sha('sha256','owner-session'),'Fix repository file tools/video_version_delta_qa.py:1: Improve exact video metadata handling.','repository_source_v1',NOW-1000,NOW-1,NOW+3600000);
+       }
+       return result;
+      };
+     }
+     return stmt;
+    };
+   }
+   f.env.DB.batch=async statements=>{
+    const results=await batch.call(f.env.DB,statements);
+    if(!firstCommitted&&f.sqlite.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE id LIKE 'gc-patch-src-%'").get().n===1){
+     firstCommitted=true;at=NOW+60000;
+     if(scenario!=='stale')f.sqlite.prepare('UPDATE hud_hosted_chat_presence SET updated_at=?,demand_until=?').run(at,at+60000);
+     if(scenario==='stop')f.sqlite.exec('UPDATE hud_cloud_workforce_control SET enabled=0');
+     if(scenario==='owner'){
+      const ownerSession=sha('sha256','exact-existing-owner-scope');
+      f.sqlite.prepare("INSERT INTO hud_direct_source_requests(id,session_sha256,request_text,target,series_approved_at,created_at,expires_at,state) VALUES(?,?,?,?,?,?,?,'waiting')").run(sha('sha256','owner-source'),ownerSession,'Fix repository file tools/video_version_delta_qa.py:1: Improve exact video metadata handling.','repository_source_v1',NOW-1000,at,NOW+3600000);
+     }
+    }
+    return results;
+   };
+   const send=async(url,init)=>{
+    // After the first real atomic job reservation, a fresh snapshot can
+    // observe a newly claimed second path, not reuse the first snapshot.
+    if(scenario==='claimed'&&firstCommitted){
+     const blocked=JSON.stringify({version:1,tasks:[{status:'active',scopes:[AUDIO,SCOUT]}]});
+     return mockRootGitHub(rootFixtures,blocked,{head:'7'.repeat(40),tree:'8'.repeat(40)}).send(url,init);
+    }
+    return mock.send(url,init);
+   };
+   await githubPatchTick(f.env,NOW,send,()=>at);
+   const rows=f.deltaRows();
+   if(['first-no-capacity','first-waiting'].includes(scenario)){
+    assert.equal(firstCommitted,false);
+    assert.equal(rows.length,scenario==='first-waiting'?1:0);
+    assert(rows.every(r=>r.state==='waiting'));
+    const {githubPatchStatus}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+    assert.equal((await githubPatchStatus(f.env)).standing_product_discovery.state,scenario==='first-waiting'?'request_waiting':'standing_code_route_unavailable');
+    continue;
+   }
+   assert(firstCommitted,scenario);
+   if(scenario==='both'){
+    assert.equal(rows.length,2,'single wake must admit both distinct real jobs');
+    assert(rows.every(x=>x.state==='queued'));assert.equal(new Set(rows.map(x=>x.session_sha256)).size,2);
+    const times=f.sqlite.prepare("SELECT created_at FROM hud_cloud_workforce_jobs WHERE id LIKE 'gc-patch-src-%' ORDER BY created_at").all().map(x=>x.created_at);
+    assert.deepEqual(times,[NOW,at]);
+    await githubPatchTick(f.env,at,send,()=>at);
+    assert.equal(f.deltaRows().length,2,'persistent cap and fingerprint stop replay');
+   }else assert.equal(rows.length,1,scenario);
    assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_claims').get().n,0);
    assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_direct_source_attempt_outcomes').get().n,0);
    assert(!mock.calls.some(c=>c.method!=='GET'&&!c.url.endsWith('/access_tokens')));
