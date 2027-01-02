@@ -2966,7 +2966,16 @@ export async function settleSupersededPrebranchWriter(env,now=Date.now(),send=fe
   if(claims===null||claims.includes(c.path))return false;
   // Positive observations are separated in real monotonic time; do not
   // mistake two immediate HTTP responses for independent absence evidence.
-  const wait=1000-(performance.now()-firstAbsentAt);if(wait>0)await new Promise(resolve=>setTimeout(resolve,Math.ceil(wait)));
+  // Timers may wake before their requested duration. Re-measure the
+  // monotonic elapsed time after each wait, never read early or overrun
+  // the existing bounded reconciliation deadline.
+  for(;;){
+   const elapsed=performance.now()-began;
+   if(deadline.aborted||elapsed>=30000)return false;
+   const remaining=1000-(performance.now()-firstAbsentAt);
+   if(remaining<=0)break;
+   await new Promise(resolve=>setTimeout(resolve,Math.max(1,Math.ceil(Math.min(remaining,30000-elapsed)))));
+  }
   if(deadline.aborted||performance.now()-began>=30000||!await absent())return false;
   const finalSnapshot=await readSourceSnapshot(env,Math.max(now,Date.now()),boundedSend,read);
   if(finalSnapshot.baseCommit!==mainSha)return false;

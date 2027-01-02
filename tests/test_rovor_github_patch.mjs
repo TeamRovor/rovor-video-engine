@@ -5686,8 +5686,8 @@ test('protected delta prebranch recovery retires only an immutable-object loss, 
     if(route==='/git/trees/'+tree+'?recursive=1')return doc({sha:tree,truncated:false,tree:[{path,type:'blob',mode:'100644',sha:current},{path:'coordination/tasks.json',type:'blob',mode:'100644',sha:claimsSha}]});
     if(route==='/git/trees/'+newTree+'?recursive=1')return doc({sha:newTree,truncated:false,tree:[{path,type:'blob',mode:'100644',sha:recovering&&scenario==='wrong_tree_hash'?changedBlob:changedPin}]});
     if(route?.startsWith('/git/blobs/')){const sha=route.split('/').at(-1),content=sha===pin?source:(sha===changedPin||sha===changedBlob&&recovering&&scenario==='wrong_tree_hash')?(recovering&&scenario==='wrong_tree'?'wrong':changed):sha===claimsSha?claims:null;assert.notEqual(content,null);return doc({sha,encoding:'base64',size:Buffer.byteLength(content),content:Buffer.from(content).toString('base64')});}
-    if(route?.startsWith('/git/matching-refs/heads/')){if(recovering){refs++;if(refs===1)firstAt=performance.now();if(refs===2){secondAt=performance.now();if(scenario==='late_branch')return doc([{ref:branch,object:{sha:commit}}]);if(scenario==='read_failed')return new Response('',{status:403});}}return doc([]);}
-    if(route?.startsWith('/pulls?state=all&head=')){if(recovering){prs++;if(prs===2){
+    if(route?.startsWith('/git/matching-refs/heads/')){if(recovering){refs++;if(refs===2){secondAt=performance.now();if(scenario==='late_branch')return doc([{ref:branch,object:{sha:commit}}]);if(scenario==='read_failed')return new Response('',{status:403});}}return doc([]);}
+    if(route?.startsWith('/pulls?state=all&head=')){if(recovering){prs++;if(prs===1)firstAt=performance.now();if(prs===2){
      if(scenario==='late_pr')return doc([{number:99}]);
      if(scenario==='late_lease')activeLease();
      if(scenario==='late_pin')db.prepare('UPDATE hud_github_patch_task_sources SET authorized_at=authorized_at+1 WHERE job_id=?').run(id);
