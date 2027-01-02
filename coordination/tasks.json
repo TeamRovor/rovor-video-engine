@@ -10701,9 +10701,9 @@
         "tests/test_source_skill_lessons.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2027-01-02T00:04:24.633Z",
-      "next_update": "After PR #1631 protected safety CI and exact deployed release readback",
-      "next_action": "Implemented distinct verified request/job lesson evidence and unique two-lesson coaching. PR #1631 is open; local regression checks passed. Merge after protected safety CI succeeds, then verify the deployed commit and subsequent real workforce outputs without inference probes. Production was live with 8 selectable providers and 31 routes, but 0 queued/running and 13 pending reviews at observation. Dispatcher and receipt learning scopes remain with their existing owners.",
+      "updated_at": "2027-01-02T00:13:28.101Z",
+      "next_update": "After exact protected VPS release readback and evidence of subsequent real source jobs",
+      "next_action": "Merged PR #1631 (97018aa8ff496164a8af94751077d11aa3178983); PR and post-merge production safety CI passed. VPS release run 53220722393 deploy-vps in_progress. Inspect exact release readback; only then mark deployed. Continue real receipt-driven coaching and route utilization, no synthetic inference or duplicate dispatch.",
       "acceptance": "Duplicate job/outcome rows and retry copies of the same request cannot inflate cross-task lesson confidence; specialized recent verified lessons still rank, coaching preserves prompt transport and existing source authorization. Focused Node tests pass.",
       "evidence": [
         {
@@ -10719,6 +10719,13 @@
           "check": "python3 tools/project_loop.py check; python3 tools/task_routing_pair.py paired dry-run",
           "result": "Valid 295-task claim/routing pair; no overlapping claim on re-read",
           "reference": "coordination/tasks.json"
+        },
+        {
+          "commit": "97018aa8ff496164a8af94751077d11aa3178983",
+          "platform": "GitHub Actions",
+          "check": "Protected PR and post-merge safety-tests",
+          "result": "Both passed; PR #1631 merged; VPS release readback pending",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/53220722393"
         }
       ]
     },
