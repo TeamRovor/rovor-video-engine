@@ -2,6 +2,23 @@
   "version": 1,
   "tasks": [
     {
+      "id": "vps-bound-poststage-deferral-20270101",
+      "title": "Bound the post-staging VPS release coalescing wait",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / ChatGPT 24-hour continuity 20270101",
+      "branch": "fix/vps-bound-poststage-deferral-20270101",
+      "scopes": [
+        "integrations/hud-cloud/vps-runtime/deploy-reviewed-release.py",
+        "tests/test_vps_release_ancestry.py"
+      ],
+      "depends_on": [],
+      "updated_at": "2027-01-02T00:26:10.078Z",
+      "next_update": "Focused exact ancestry/release suite results and protected PR checks",
+      "next_action": "Test and repair the post-staging verified-tip deferral which currently applies even after the bounded coalescing grace and during an unhealthy live release. Preserve exact protected run and current main/live ancestry, active work preservation, minimum interval, rollback and STOP.",
+      "acceptance": "If a newer verified descendant arrives during stage, prefer it only within the existing healthy coalescing grace. After expiry or an unhealthy live release, the already verified staged ancestor may activate subject to existing activation eligibility and active-work guard. Cover in-grace, expired-grace and unhealthy cases."
+    },
+    {
       "id": "grounded-provider-controls-20270101",
       "title": "Route named provider reads and explicit allowance refreshes through the authenticated HUD",
       "priority": 1,
@@ -10740,7 +10757,7 @@
       "id": "vps-coalesce-overdue-workforce-wakes-20270101",
       "title": "Resume one overdue workforce and discovery wake immediately after a busy VPS lane settles",
       "priority": 1,
-      "status": "active",
+      "status": "done",
       "owner": "Amar / ChatGPT 24-hour continuity 20270101",
       "branch": "fix/vps-coalesced-workforce-wakes-20270101",
       "scopes": [
@@ -10748,9 +10765,9 @@
         "tests/test_hud_cloud_scheduled_lanes.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2027-01-02T00:15:56.812Z",
-      "next_update": "Exact protected VPS readback for merged afb5c92 or independently verified descendant, then live continuity and queue observation.",
-      "next_action": "PR #1632 merged afb5c9274480fd3830858b5ce4ec804567e45e76 after exact PR safety/telemetry and main safety checks passed. VPS release run 53220899630 awaiting exact activation. At 2027-01-02T00:15:33Z authoritative provider status live: 8 providers, 21 routes, 839 saved $0 outputs (30 days), fresh contact, STOP open, queue/running 0, fresh discoveries 0. No inference canaries; do not label the patch deployed or 24/7 complete until protected readback. Continue finding independently verified useful source opportunities through existing standing intake.",
+      "updated_at": "2027-01-02T00:26:10.078Z",
+      "next_update": "Protected release succeeded; ongoing queue work belongs to the existing native intake and separate runtime lanes.",
+      "next_action": "Verified protected VPS release run 53220899630 completed success, including its exact trusted-main request and real readback, at 00:24:09Z. Feature acceptance passed; no claim of uninterrupted 24/7 operation. Authoritative HUD still had no queued/running/fresh discoveries; two reproduced verified opportunities opened as #1633 and #1635, not yet observed dispatched.",
       "acceptance": "When an independent scheduled workforce or discovery wake arrives during a held pass, no effect overlaps and only the latest distinct wake executes immediately once the previous pass settles. Preserve exact receipt pairing, original error and stateless ordering.",
       "evidence": [
         {
@@ -10765,6 +10782,13 @@
           "platform": "GitHub protected VPS release",
           "check": "Exact main safety suite and trusted VPS activation state",
           "result": "Main safety passed; VPS activation still pending at 00:15 UTC. Current live continuity not established.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/53220899630"
+        },
+        {
+          "commit": "afb5c9274480fd3830858b5ce4ec804567e45e76",
+          "platform": "GitHub protected VPS release",
+          "check": "safety-tests and deploy-vps exact trusted-main request and real readback steps",
+          "result": "success at 00:24:09 UTC; current production workforce empty, no claim of continuous work",
           "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/53220899630"
         }
       ]

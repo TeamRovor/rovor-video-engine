@@ -2084,6 +2084,16 @@
         "github-write",
         "hosted-ci"
       ]
+    },
+    "vps-bound-poststage-deferral-20270101": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci",
+        "local-exec"
+      ],
+      "objective": "reduce-repeat-work"
     }
   }
 }
