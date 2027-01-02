@@ -12,6 +12,10 @@ const unattempted=`NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j WHERE j.t
 const freshUnattempted=`${discoveryEvidenceAt} BETWEEN ? AND ? AND ${unattempted}`;
 const expiredUnattempted=`${discoveryEvidenceAt}<? AND ${unattempted}`;
 const DAY=86400000;
+const HISTORY_LIMIT=500,EXPIRED_WINDOW=500;
+// Match the native five-minute rotation cadence. Keep a page stable for a
+// full rotation even when only one expired evidence probe is available.
+const EXPIRED_PAGE_INTERVAL=EXPIRED_WINDOW*5*60000;
 const KEY=/^(run|issue|pr)-[1-9][0-9]{0,11}$/;
 const denied=(status,error)=>({status,body:{error}});
 export function validateDiscovery(value){
@@ -84,13 +88,26 @@ export async function discoveryStatus(db,now=Date.now()){
     const count=await db.prepare(`SELECT COUNT(*) AS n FROM hud_auto_discovery_inbox
       WHERE day_id=?`).bind(day).first();
     const fresh=await db.prepare(`SELECT COUNT(*) AS n FROM hud_auto_discovery_inbox d WHERE ${freshUnattempted}`).bind(now-FRESH,now).first();
-    const recent=await db.prepare(`SELECT discovery_key,CASE WHEN ${expiredUnattempted} THEN 1 ELSE 0 END AS expired_unattempted
-      FROM hud_auto_discovery_inbox d ORDER BY created_at DESC LIMIT 500`).bind(now-FRESH).all();
-    if(!Number.isSafeInteger(count?.n)||count.n<0||!Number.isSafeInteger(fresh?.n)||fresh.n<0)return denied(503,'discovery_store_unavailable');
+    // Receipt history and unattempted evidence are independent. Otherwise
+    // 500 newer receipts can permanently hide an older unattempted source.
+    const recent=await db.prepare(`SELECT discovery_key FROM hud_auto_discovery_inbox d
+      ORDER BY created_at DESC,discovery_key ASC LIMIT ?`).bind(HISTORY_LIMIT).all();
+    const expiredCount=await db.prepare(`SELECT COUNT(*) AS n FROM hud_auto_discovery_inbox d
+      WHERE ${expiredUnattempted}`).bind(now-FRESH).first();
+    if(!Number.isSafeInteger(count?.n)||count.n<0||!Number.isSafeInteger(fresh?.n)||fresh.n<0||
+       !Number.isSafeInteger(expiredCount?.n)||expiredCount.n<0)return denied(503,'discovery_store_unavailable');
+    const pages=Math.max(1,Math.ceil(expiredCount.n/EXPIRED_WINDOW));
+    const offset=(Math.floor(now/EXPIRED_PAGE_INTERVAL)%pages)*EXPIRED_WINDOW;
+    const readExpired=offset=>db.prepare(`SELECT discovery_key FROM hud_auto_discovery_inbox d
+      WHERE ${expiredUnattempted} ORDER BY created_at ASC,discovery_key ASC LIMIT ? OFFSET ?`)
+      .bind(now-FRESH,EXPIRED_WINDOW,offset).all();
+    let expired=await readExpired(offset);
+    // A concurrent attempt may have emptied the selected final page.
+    if(offset>0&&!expired.results?.length)expired=await readExpired(0);
     return {status:200,body:{source:'private_rovor_discovery',
       execution_authorized:false,mac_required:false,submitted_today:count.n,
       daily_limit:DAILY_AUTOMATED_LIMIT,fresh_unattempted:fresh.n,hosted_pending_limit:HOSTED_PENDING_DISCOVERY_LIMIT,
-      recent_keys:(recent.results||[]).map(x=>x.discovery_key).filter(x=>KEY.test(x)).slice(0,500),
-      expired_unattempted_keys:(recent.results||[]).filter(x=>x.expired_unattempted===1).map(x=>x.discovery_key).filter(x=>KEY.test(x)).slice(0,500)}};
+      recent_keys:(recent.results||[]).map(x=>x.discovery_key).filter(x=>KEY.test(x)).slice(0,HISTORY_LIMIT),
+      expired_unattempted_keys:(expired.results||[]).map(x=>x.discovery_key).filter(x=>KEY.test(x)).slice(0,EXPIRED_WINDOW)}};
   }catch{return denied(503,'discovery_store_unavailable');}
 }
