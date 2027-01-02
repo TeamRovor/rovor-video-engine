@@ -6092,3 +6092,60 @@ test('combined direct source pairing requires both exact primary core authority 
   }finally{f.db.close();}
  }
 });
+
+
+test('combined direct source authorization rechecks bootstrap epoch and both dynamic CF account bindings at atomic claim and authorize',async()=>{
+ for(const stage of ['claim','authorize'])for(const placement of ['primary','secondary'])for(const mutation of ['all_bootstrap_revoked','cf_revoked','cf_epoch_changed','cf_marker_changed','cf_account_changed','cf_connection_changed','cf_verified_changed']){
+  const f=await combinedDirectFixture();try{
+   const {env,db,at,hosted,cap,proof,groq,cf}=f,first=placement==='primary'?cf:groq,second=placement==='primary'?groq:cf;
+   const a=(await hosted.claimHosted(env,{...cap,proofs:[proof(first,at)]},at,f.send)).body.job;assert(a?.parallel_direct_author_v1);
+   const primaryAuth=await hosted.authorizeHosted(env,{job_id:a.id,lease_token:a.lease_token,proof:proof(first,at+1000),parallel_direct_author_v1:true},at+1000,f.send);
+   assert.equal(primaryAuth.body.parallel_direct_author_v1,true);
+   const body={...cap,parallel_slot:true,proofs:[proof(second,at+2000)]};
+   let b=null;if(stage==='authorize'){b=(await hosted.claimHosted(env,body,at+2000,f.send)).body.job;assert(b?.parallel_direct_author_v1);}
+   const context=stage+' CF '+placement+' '+mutation;let armed=false,mutated=false;
+   f.resetRefReads();f.setMutation(()=>{armed=true;});
+   const originalBatch=env.DB.batch;
+   env.DB.batch=async statements=>{
+    if(armed){armed=false;mutated=true;
+     if(mutation==='all_bootstrap_revoked'){db.exec('UPDATE hud_hosted_bootstrap_route SET activated_at=NULL; UPDATE hud_hosted_cf_bootstrap_route SET activated_at=NULL');}
+     if(mutation==='cf_revoked')db.exec('UPDATE hud_hosted_cf_bootstrap_route SET activated_at=NULL');
+     if(mutation==='cf_epoch_changed')db.exec('UPDATE hud_hosted_cf_bootstrap_route SET activated_at=activated_at+1');
+     if(mutation==='cf_marker_changed')db.prepare('UPDATE hud_hosted_cf_bootstrap_route SET marker=?').run(digest('changed fixture marker'));
+     if(mutation==='cf_account_changed')db.prepare('UPDATE hud_hosted_cf_bootstrap_route SET account_sha256=?').run(digest('changed fixture account'));
+     if(mutation==='cf_connection_changed')db.prepare('UPDATE hud_hosted_cf_bootstrap_route SET connection_id=?').run('changed-fixture-connection');
+     if(mutation==='cf_verified_changed')db.exec('UPDATE hud_hosted_cf_bootstrap_route SET verified_at=verified_at+1');
+    }
+    return originalBatch(statements);
+   };
+   if(stage==='claim'){
+    const r=await hosted.claimHosted(env,body,at+2000,f.send);assert(mutated,context+' post-proof mutation required');assert.equal(r.body.job,null,context+' '+JSON.stringify(r));
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_claims WHERE job_id=?').get(f.ids[1]).n,0,context);
+    assert.equal(db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(f.ids[1]).state,'queued',context);
+   }else{
+    const r=await hosted.authorizeHosted(env,{job_id:b.id,lease_token:b.lease_token,proof:proof(second,at+3000),parallel_slot:true,parallel_direct_author_v1:true},at+3000,f.send);
+    assert(mutated,context+' post-proof mutation required');assert.equal(r.body.authorized,false,context+' '+JSON.stringify(r));
+    assert.equal(db.prepare('SELECT authorized_at FROM hud_hosted_workforce_claims WHERE job_id=?').get(b.id).authorized_at,null,context);
+   }
+   if(mutation!=='all_bootstrap_revoked')assert(db.prepare('SELECT activated_at FROM hud_hosted_bootstrap_route WHERE id=1').get().activated_at>0,context+' OpenRouter must remain active');
+   assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_batch_checks').get().n,0,context);
+   assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage').get().n,0,context);
+  }finally{f.db.close();}
+ }
+});
+test('combined direct optional primary bootstrap revocation removes attestation but preserves valid static serial path',async()=>{
+ for(const stage of ['claim','authorize']){
+  const f=await combinedDirectFixture();try{
+   const {env,db,at,hosted,cap,proof,groq}=f;
+   let a=null;if(stage==='authorize'){a=(await hosted.claimHosted(env,{...cap,proofs:[proof(groq,at)]},at,f.send)).body.job;assert(a?.parallel_direct_author_v1);}
+   let armed=false,mutated=false;f.resetRefReads();f.setMutation(()=>{armed=true;});
+   const originalBatch=env.DB.batch;env.DB.batch=async statements=>{if(armed){armed=false;mutated=true;db.exec('UPDATE hud_hosted_bootstrap_route SET activated_at=NULL; UPDATE hud_hosted_cf_bootstrap_route SET activated_at=NULL');}return originalBatch(statements);};
+   if(stage==='claim'){
+    const r=await hosted.claimHosted(env,{...cap,proofs:[proof(groq,at)]},at,f.send);assert(mutated);assert.equal(r.body.job?.id,f.ids[0],JSON.stringify(r));assert.equal(r.body.job.parallel_direct_author_v1,undefined);assert.equal(db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(f.ids[0]).state,'running');
+   }else{
+    const r=await hosted.authorizeHosted(env,{job_id:a.id,lease_token:a.lease_token,proof:proof(groq,at+1000),parallel_direct_author_v1:true},at+1000,f.send);assert(mutated);assert.equal(r.body.authorized,true,JSON.stringify(r));assert.equal(r.body.parallel_direct_author_v1,undefined);
+   }
+   assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_batch_checks').get().n,0);
+  }finally{f.db.close();}
+ }
+});

@@ -582,11 +582,17 @@ export function directAuthorExclusiveSql(a){
  AND NOT EXISTS(SELECT 1 FROM hud_native_terminal_requests_v2 x WHERE x.job_id=${a}.id)
  AND NOT EXISTS(SELECT 1 FROM hud_supervisor_reviews x WHERE x.reviewer_id=${a}.id)`;
 }
-export function directAuthorityBatchChecks(db,batchId,start,proof,now,{expected={},secondary=false,phase='claim'}={}){
+export function directAuthorityBatchChecks(db,batchId,start,proof,now,{expected={},secondary=false,phase='claim',routeChecks=[]}={}){
+ if(!Array.isArray(routeChecks)||routeChecks.length!==(secondary?2:1)||routeChecks.some(g=>!g||typeof g.sql!=='string'||!Array.isArray(g.args)))throw Error('parallel_direct_route_authority_invalid');
  const checks=[];
  function add(sql,args){checks.push(db.prepare('INSERT INTO hud_hosted_workforce_batch_checks(batch_id,gate_no) SELECT ?,? '+sql).bind(batchId,start+checks.length,...args));}
  const current=directCurrentGate(proof,now);
  add('WHERE '+current.sql,current.args);
+ // Bootstrap is the durable registration authority. Match bootstrapMode
+ // in this same atomic batch, rather than inheriting its earlier read.
+ add(`WHERE EXISTS(SELECT 1 FROM hud_hosted_bootstrap_route b WHERE b.id=1 AND typeof(b.activated_at)='integer' AND b.activated_at BETWEEN 1 AND 9007199254740991)
+  OR EXISTS(SELECT 1 FROM hud_hosted_cf_bootstrap_route b WHERE b.id=1 AND typeof(b.activated_at)='integer' AND b.activated_at BETWEEN 1 AND 9007199254740991)`,[]);
+ for(const gate of routeChecks)add('WHERE '+gate.sql,gate.args);
  const currentRunning=secondary?(phase==='authorize'?2:1):1;
  add(`WHERE (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1 AND (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='running')=? AND ${directPairIdleSql} AND EXISTS(SELECT 1 FROM hud_hosted_worker_contact WHERE id=1 AND observed_at BETWEEN ? AND ?)`,[currentRunning,now,now,now-120000,now]);
  const rows=[['candidate_job',proof.candidate,expected],...(secondary?[['primary_job',proof.primary,{}]]:[])];

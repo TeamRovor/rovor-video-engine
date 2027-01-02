@@ -1168,8 +1168,53 @@ export async function hostedDemand(db,now,release=null){
 const parallelCoreRoute=r=>r?.workforce_only!==true&&ORIGINAL_PROVIDERS.includes(r?.provider)&&!isOpenRouterExtraRoute(r?.route)&&r?.route!==OPENROUTER_GLM_ROUTE;
 const distinctParallelRoutes=(routes,primary)=>primary?routes.filter(r=>parallelCoreRoute(r)&&r.provider!==primary.provider&&r.connection_id!==primary.connection_id):[];
 async function directPrimaryCoreStillCurrent(env,primary,now){
- if(!parallelCoreRoute(primary))return false;
- return (await effectivePolicies(env,now)).some(r=>parallelCoreRoute(r)&&r.route===primary.route&&r.provider===primary.provider&&r.connection_id===primary.connection_id&&r.actual_model===primary.actual_model);
+ if(!parallelCoreRoute(primary))return null;
+ return (await effectivePolicies(env,now)).find(r=>parallelCoreRoute(r)&&r.route===primary.route&&r.provider===primary.provider&&r.connection_id===primary.connection_id&&r.actual_model===primary.actual_model)??null;
+}
+// Materialize current trusted dynamic account/activation proof for each
+// independently authorized route; no raw credentials, no provider call.
+// The snapshot is then rechecked in the same batch as the source claim.
+async function captureDirectCoreRoute(db,r,now){
+ if(!r||!parallelCoreRoute(r))return null;
+ if(cfAccountRoute(r.route)){
+  if(!TOKEN.test(r.account_sha256||'')||!TOKEN.test(r.connection_key_marker_sha256||'')||!Number.isSafeInteger(r.verified_at)||r.verified_at<=0||r.verified_at>now)return null;
+  const row=await db.prepare(`SELECT activated_at FROM hud_hosted_cf_bootstrap_route WHERE id=1 AND connection_id=? AND marker=? AND account_sha256=? AND verified_at=?`)
+   .bind(r.connection_id,r.connection_key_marker_sha256,r.account_sha256,r.verified_at).first();
+  if(!Number.isSafeInteger(row?.activated_at)||row.activated_at<=0)return null;
+  return {route:r,activated_at:row.activated_at};
+ }
+ if(r.route===GEMINI_ROUTE||GEMINI_ALL_EXTRA_ROUTES.includes(r.route)){
+  if(!TOKEN.test(r.project_sha256||'')||!TOKEN.test(r.connection_key_marker_sha256||'')||!Number.isSafeInteger(r.verified_at)||r.verified_at<=0||r.verified_at>now)return null;
+  return {route:r};
+ }
+ if(r.route===BOOTSTRAP_ROUTE){
+  const row=await db.prepare(`SELECT activated_at,verified_at FROM hud_hosted_bootstrap_route WHERE id=1 AND connection_id=? AND marker=?`)
+   .bind(r.connection_id,r.connection_key_marker_sha256).first();
+  // Existing bootstrapPolicy uses this exact 300s free-price window.
+  if(!Number.isSafeInteger(row?.activated_at)||row.activated_at<=0||!Number.isSafeInteger(row.verified_at)||row.verified_at<=0||row.verified_at>now||now-row.verified_at>300000)return null;
+  return {route:r,activated_at:row.activated_at,verified_at:row.verified_at};
+ }
+ return {route:r};
+}
+function directCoreRouteBatchGate(snapshot,now){
+ const r=snapshot.route;
+ const pause='NOT EXISTS(SELECT 1 FROM hud_hosted_provider_pause_state p WHERE p.provider=?)';
+ if(cfAccountRoute(r.route))return {sql:pause+cloudflareAuthorizeSql+
+  ' AND EXISTS(SELECT 1 FROM hud_hosted_cf_bootstrap_route cf WHERE cf.id=1 AND cf.activated_at=?)',
+  args:[r.provider,...cloudflareAuthorizeArgs(r,now),snapshot.activated_at]};
+ if(r.route===GEMINI_ROUTE||GEMINI_ALL_EXTRA_ROUTES.includes(r.route))return {sql:pause+geminiAuthorizeSql,args:[r.provider,...geminiAuthorizeArgs(r,now)]};
+ if(r.route===BOOTSTRAP_ROUTE)return {sql:pause+
+  ' AND EXISTS(SELECT 1 FROM hud_hosted_bootstrap_route b WHERE b.id=1 AND b.activated_at=? AND b.connection_id=? AND b.marker=? AND b.verified_at=? AND b.verified_at BETWEEN ? AND ?)',
+  args:[r.provider,snapshot.activated_at,r.connection_id,r.connection_key_marker_sha256,snapshot.verified_at,now-300000,now]};
+ return {sql:pause,args:[r.provider]};
+}
+async function materializeDirectCoreRoutes(env,secondary,primary,route,now){
+ try{
+  const primaryPolicy=secondary?await directPrimaryCoreStillCurrent(env,primary,now):null;
+  if(secondary&&!primaryPolicy)return null;
+  const snapshots=await Promise.all([route,...(secondary?[primaryPolicy]:[])].map(r=>captureDirectCoreRoute(env.DB,r,now)));
+  return snapshots.every(Boolean)?snapshots:null;
+ }catch{return null;}
 }
 // An opt-in claim may wake one bounded read-only scan behind a real primary.
 // Coalesce repeated auxiliary polls per primary in the existing process;
@@ -1447,7 +1492,7 @@ export async function claimHosted(env,body,now=Date.now(),send=fetch){
   const capJob=await loadRouteJob(db,id);
   if(!p||!await exactJobRouteCapability(db,capJob,p,now))return value(200,{job:null,state:'no_verified_free_route_for_job'});
   phase='prepare_claim';
-  let directAuthority=null;
+  let directAuthority=null,directCoreSnapshots=null,directRouteChecks=[];
   if(directSupport&&(directSecondary||/^gc-patch-src-[a-f0-9]{40}$/.test(id))){
    const start=now,wall=Date.now(),clock=()=>start+Math.max(0,Date.now()-wall);
    directAuthority=await readDirectAuthority(env,directSecondary?'claim':'primary_claim',directSecondary?directHint.primaryId:null,id,now,send,clock);
@@ -1457,9 +1502,10 @@ export async function claimHosted(env,body,now=Date.now(),send=fetch){
    const routeCheckWall=Date.now();
    const stillVerified=(await availableRoutes(db,env,body?.proofs,now,id)).find(r=>r.route===p.route&&r.provider===p.provider&&r.connection_id===p.connection_id&&r.actual_model===p.actual_model);
    if(!stillVerified||!await exactJobRouteCapability(db,capJob,stillVerified,now))return value(200,{job:null,state:'no_verified_free_route_for_job'});
-   if(directAuthority&&(!parallelCoreRoute(stillVerified)||directSecondary&&!await directPrimaryCoreStillCurrent(env,directAuthority.primary,now)))directAuthority=null;
+   if(directAuthority){directCoreSnapshots=await materializeDirectCoreRoutes(env,directSecondary,directAuthority.primary,stillVerified,now);if(!directCoreSnapshots)directAuthority=null;}
    now+=Math.max(0,Date.now()-routeCheckWall);
    if(directAuthority&&!directAuthorityFresh(directAuthority,now))directAuthority=null;
+   if(directAuthority)directRouteChecks=directCoreSnapshots.map(r=>directCoreRouteBatchGate(r,now));
    if(directSecondary&&!directAuthority)return value(200,{job:null,state:'idle_or_safety_limited'});
   }
   const leaseToken=token(),digest=await (directSecondary?directSecondaryLeaseDigest(leaseToken):hash(leaseToken)),expires=now+LEASE;
@@ -1489,7 +1535,7 @@ export async function claimHosted(env,body,now=Date.now(),send=fetch){
   if(p.provider===REQUESTY_PROVIDER)checks.push(db.prepare(`INSERT INTO hud_hosted_workforce_batch_checks(batch_id,gate_no)
    SELECT ?,? FROM hud_cloud_workforce_jobs candidate_job WHERE candidate_job.id=? ${requestyAuthorizeSqlFor('candidate_job.id')}`)
    .bind(digest,checks.length,id,...requestyAuthorizeArgs(p,now)));
-  if(directSecondary)checks.push(...directAuthorityBatchChecks(db,digest,checks.length,directAuthority,now,{secondary:true,phase:'claim'}));
+  if(directSecondary)checks.push(...directAuthorityBatchChecks(db,digest,checks.length,directAuthority,now,{secondary:true,phase:'claim',routeChecks:directRouteChecks}));
   if(secondary&&!directSecondary)checks.push(db.prepare(`INSERT INTO hud_hosted_workforce_batch_checks(batch_id,gate_no)
    SELECT ?,? FROM hud_cloud_workforce_jobs candidate_job WHERE candidate_job.id=? AND ${parallelObjectiveSql('candidate_job')}
    AND ${parallelUnknownFreeSql} AND ${parallelChatFreeSql}
@@ -1524,7 +1570,7 @@ export async function claimHosted(env,body,now=Date.now(),send=fetch){
    WHERE id=? AND state='running' AND started_at=? AND changes()=1 AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_claims WHERE job_id=?)`)
    .bind(digest,expires,p.route,p.provider,p.actual_model,p.connection_id,id,now,id);
   phase='claim_write';
-  const optionalDirect=directAuthority&&!directSecondary?directAuthorityBatchChecks(db,digest,checks.length,directAuthority,now,{expected:{job_state:'running',job_started_at:now,lease_digest:digest,lease_expires_at:expires,authorized_at:null,route:p.route,provider:p.provider,connection_id:p.connection_id,actual_model:p.actual_model}}):[];
+  const optionalDirect=directAuthority&&!directSecondary?directAuthorityBatchChecks(db,digest,checks.length,directAuthority,now,{routeChecks:directRouteChecks,expected:{job_state:'running',job_started_at:now,lease_digest:digest,lease_expires_at:expires,authorized_at:null,route:p.route,provider:p.provider,connection_id:p.connection_id,actual_model:p.actual_model}}):[];
   const results=await db.batch([...checks,a,b,...optionalDirect,db.prepare('DELETE FROM hud_hosted_workforce_batch_checks WHERE batch_id=?').bind(digest)]);
   const directAttested=directSecondary||optionalDirect.length>0&&optionalDirect.every((_,i)=>results[checks.length+2+i]?.meta?.changes===1);
   if(results[checks.length].meta?.changes!==1||results[checks.length+1].meta?.changes!==1)return value(200,{job:null,state:'idle_or_safety_limited'});
@@ -1575,7 +1621,7 @@ export async function authorizeHosted(env,body,now=Date.now(),send=fetch){
   const directSupport=body?.parallel_direct_author_v1===true;
   const directSecondary=directSupport&&body?.parallel_slot===true;
   if(c.parallel_direct_lease!==directSecondary)return denyDirectUnstarted(db,c,now);
-  let directAuthority=null;
+  let directAuthority=null,directCoreSnapshots=null,directRouteChecks=[];
   if(directSupport&&/^gc-patch-src-[a-f0-9]{40}$/.test(c.job_id)){
    const hint=directSecondary?await directParallelHint(db,now,'authorize',c.job_id):null;
    if(!directSecondary||hint){
@@ -1587,9 +1633,10 @@ export async function authorizeHosted(env,body,now=Date.now(),send=fetch){
    const routeCheckWall=Date.now();
    const stillVerified=(await availableRoutes(db,env,[body.proof],now,c.job_id)).find(r=>r.route===p.route&&r.provider===p.provider&&r.connection_id===p.connection_id&&r.actual_model===p.actual_model);
    if(!stillVerified||!await exactJobRouteCapability(db,capJob,stillVerified,now,c))return denyDirectUnstarted(db,c,now);
-   if(directAuthority&&(!parallelCoreRoute(stillVerified)||directSecondary&&!await directPrimaryCoreStillCurrent(env,directAuthority.primary,now)))directAuthority=null;
+   if(directAuthority){directCoreSnapshots=await materializeDirectCoreRoutes(env,directSecondary,directAuthority.primary,stillVerified,now);if(!directCoreSnapshots)directAuthority=null;}
    now+=Math.max(0,Date.now()-routeCheckWall);
    if(directAuthority&&!directAuthorityFresh(directAuthority,now))directAuthority=null;
+   if(directAuthority)directRouteChecks=directCoreSnapshots.map(r=>directCoreRouteBatchGate(r,now));
   }
   if(directSecondary&&(!directAuthority||!directAuthorityFresh(directAuthority,now)||directAuthority.primary.provider===p.provider||directAuthority.primary.connection_id===p.connection_id))return denyDirectUnstarted(db,c,now);
   const batchId=await hash(token());
@@ -1620,7 +1667,7 @@ export async function authorizeHosted(env,body,now=Date.now(),send=fetch){
    SELECT ?,? FROM hud_hosted_workforce_claims candidate_claim WHERE candidate_claim.job_id=? AND candidate_claim.lease_digest=?
    AND candidate_claim.authorized_at IS NULL AND candidate_claim.expires_at>? ${requestyAuthorizeSql}`)
    .bind(batchId,checks.length,c.job_id,c.lease_digest,now,...requestyAuthorizeArgs(p,now)));
-  if(directSecondary)checks.push(...directAuthorityBatchChecks(db,batchId,checks.length,directAuthority,now,{secondary:true,phase:'authorize'}));
+  if(directSecondary)checks.push(...directAuthorityBatchChecks(db,batchId,checks.length,directAuthority,now,{secondary:true,phase:'authorize',routeChecks:directRouteChecks}));
   else checks.push(db.prepare(`INSERT INTO hud_hosted_workforce_batch_checks(batch_id,gate_no)
    SELECT ?,? FROM hud_hosted_workforce_claims candidate_claim JOIN hud_cloud_workforce_jobs candidate_job ON candidate_job.id=candidate_claim.job_id
    WHERE candidate_claim.job_id=? AND candidate_claim.lease_digest=? AND candidate_claim.authorized_at IS NULL AND candidate_claim.expires_at>?
@@ -1651,7 +1698,7 @@ export async function authorizeHosted(env,body,now=Date.now(),send=fetch){
     ${bazaarAuthorizeSql}
     ${kiloAuthorizeSql}`)
     .bind(now,now+LEASE,c.job_id,c.provider,c.lease_digest,now,batchId,checks.length,c.job_id,c.connection_id,now,now,now,now,now,...geminiAuthorizeArgs(p,now),...cloudflareAuthorizeArgs(p,now),...bazaarAuthorizeArgs(p,now),...kiloAuthorizeArgs(p,now));
-  const optionalDirect=directAuthority&&!directSecondary?directAuthorityBatchChecks(db,batchId,checks.length,directAuthority,now,{expected:{authorized_at:now,lease_expires_at:now+LEASE}}):[];
+  const optionalDirect=directAuthority&&!directSecondary?directAuthorityBatchChecks(db,batchId,checks.length,directAuthority,now,{routeChecks:directRouteChecks,expected:{authorized_at:now,lease_expires_at:now+LEASE}}):[];
   const result=await db.batch([...checks,authorize,...optionalDirect,db.prepare('DELETE FROM hud_hosted_workforce_batch_checks WHERE batch_id=?').bind(batchId)]);
   const directAttested=directSecondary||optionalDirect.length>0&&optionalDirect.every((_,i)=>result[checks.length+1+i]?.meta?.changes===1);
   if(result[checks.length].meta?.changes===1)return value(200,{authorized:true,...(directAttested?{parallel_direct_author_v1:true,parallel_direct_author_proof:directAuthorAttestation(directAuthority.candidate)}:{})});
