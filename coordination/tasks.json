@@ -10761,6 +10761,23 @@
           "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/53220899630"
         }
       ]
+    },
+    {
+      "id": "rovor-source-review-reject-malformed-20270101",
+      "title": "Avoid spending free model allowance on malformed source-review envelopes",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / ChatGPT source coaching efficiency 20270101-2358",
+      "branch": "fix/source-review-reject-malformed-20270101",
+      "scopes": [
+        "integrations/hud-cloud/native-code-tools.mjs",
+        "tests/test_hud_native_code_tools.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2027-01-02T00:17:48.399Z",
+      "next_update": "After targeted regression and protected CI",
+      "next_action": "Keep exact valid source review conditioning; reject malformed canonical source-review identities before inference instead of falling through to generic author work. Verify legacy valid review packets and unrelated tasks remain intact.",
+      "acceptance": "A malformed canonical wr-gc-patch-src review cannot send a provider request; valid single/multi legacy and projected review prompts retain exact bytes and current route-specific budgets; unrelated drafts/reviews unchanged."
     }
   ]
 }

@@ -2076,6 +2076,14 @@
         "local-exec"
       ],
       "objective": "reduce-repeat-work"
+    },
+    "rovor-source-review-reject-malformed-20270101": {
+      "lane": "efficiency",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci"
+      ]
     }
   }
 }
