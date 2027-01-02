@@ -10957,6 +10957,27 @@
           "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/53234810899"
         }
       ]
+    },
+    {
+      "id": "ask-mobile-embedded-rotation-20270102",
+      "title": "Keep verified parent viewport geometry through mobile rotation",
+      "priority": 1,
+      "status": "active",
+      "owner": "Evan / Dot Ask ROVOR execution 20270102",
+      "branch": "fix/ask-mobile-embedded-rotation-20270102",
+      "scopes": [
+        "dashboard/command-center/native-v8-9/chat-viewport.mjs",
+        "tests/test_ask_rovor_viewport_stability.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2027-01-02T02:25:05.664Z",
+      "next_update": "After deterministic embedded rotation regression and protected PR checks.",
+      "next_action": "Source inspection: orientation resets parentKeyboard=null after a verified parent keyboard message, making the embedded child use its own already-shrunk VisualViewport until a fresh parent reply; reproduce and preserve trusted parent geometry through the asynchronous handshake.",
+      "acceptance": "After trusted parent signal, rotating an embedded chat uses physically allocated iframe height before the next parent reply, retains correct scroll behavior, requests fresh keyboard state and still rejects spoofed/untrusted parent messages. Standalone visual viewport and zoom behavior remain intact. No added provider calls, network requests or infrastructure.",
+      "links": [
+        "https://github.com/TeamRovor/rovor-video-engine/issues/309",
+        "https://github.com/TeamRovor/rovor-video-engine/issues/1646"
+      ]
     }
   ]
 }

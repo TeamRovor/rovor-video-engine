@@ -2121,6 +2121,15 @@
         "hosted-ci",
         "local-exec"
       ]
+    },
+    "ask-mobile-embedded-rotation-20270102": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci",
+        "local-exec"
+      ]
     }
   }
 }
