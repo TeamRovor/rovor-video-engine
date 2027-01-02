@@ -46,12 +46,44 @@ function widenSourceReviewRecovery(db,ddl){
     db.prepare('SELECT '+list+' FROM '+recoveryTable+' EXCEPT SELECT '+list+' FROM '+recoveryTemp+' LIMIT 1').get())throw Error('receipt_loss');
  db.exec('DROP TABLE '+recoveryTable+'; ALTER TABLE '+recoveryTemp+' RENAME TO '+recoveryTable);
 }
+// The protected release already owns the write drain, snapshot and SQLite
+// transaction. Add only the two compatible cursor fields on that transaction;
+// CREATE TABLE IF NOT EXISTS alone cannot upgrade an existing clock.
+const discoveryClock='hud_native_discovery_clock';
+const discoveryBase=['id INTEGER PRIMARY KEY CHECK(id=1)','started_at INTEGER NOT NULL','finished_at INTEGER','result_state TEXT NOT NULL','discovery_key TEXT'];
+const discoveryFields=['last_stale_page','stale_page_count'];
+const discoveryColumn=name=>name+" INTEGER CHECK("+name+" IS NULL OR (typeof("+name+")='integer' AND "+name+" BETWEEN 1 AND 125))";
+const discoveryDefinition=fields=>'CREATE TABLE '+discoveryClock+'('+[...discoveryBase,...fields.map(discoveryColumn)].join(',')+')';
+// Compare the whole known definition rather than PRAGMA type affinity or a
+// CHECK substring, which can be absent, incorrect, or hidden in a comment.
+// Whitespace is immaterial; preserve case of the string literal 'integer'.
+const normalizeDiscoveryDefinition=sql=>sql.replace(/'[^']*'|\s+/g,part=>part.startsWith("'")?part:'').replace(/^CREATETABLEIFNOTEXISTS/,'CREATETABLE').replace(/;$/,'');
+function migrateDiscoveryCursor(db,ddl){
+ const target=ddl.match(/CREATE TABLE IF NOT EXISTS hud_native_discovery_clock \([\s\S]*?\n\);/)?.[0];
+ if(!target){if(ddl.includes(discoveryClock)&&discoveryFields.some(name=>ddl.includes(name)))throw Error('discovery_clock_cursor_schema_not_recognized');return;}
+ if(normalizeDiscoveryDefinition(target)===normalizeDiscoveryDefinition(discoveryDefinition([])))return;
+ if(normalizeDiscoveryDefinition(target)!==normalizeDiscoveryDefinition(discoveryDefinition(discoveryFields)))throw Error('discovery_clock_cursor_schema_not_recognized');
+ const inspect=()=>{
+  const actual=db.prepare("SELECT sql FROM sqlite_schema WHERE type='table' AND name=?").get(discoveryClock)?.sql;
+  const columns=db.prepare('PRAGMA table_info(hud_native_discovery_clock)').all().map(r=>r.name);
+  const fields=columns.slice(discoveryBase.length);
+  if(typeof actual!=='string'||fields.some(name=>!discoveryFields.includes(name))||new Set(fields).size!==fields.length||
+    normalizeDiscoveryDefinition(actual)!==normalizeDiscoveryDefinition(discoveryDefinition(fields)))throw Error('discovery_clock_cursor_schema_not_recognized');
+  for(const name of fields)if(db.prepare('SELECT 1 FROM '+discoveryClock+' WHERE '+name+" IS NOT NULL AND (typeof("+name+")<>'integer' OR "+name+' NOT BETWEEN 1 AND 125)').get())throw Error('discovery_clock_cursor_values_invalid');
+  return fields;
+ };
+ const fields=inspect();
+ const projection=['id','started_at','finished_at','result_state','discovery_key',...fields].join(',');
+ const before=db.prepare('SELECT '+projection+' FROM '+discoveryClock).all();
+ for(const name of discoveryFields)if(!fields.includes(name))db.exec('ALTER TABLE '+discoveryClock+' ADD COLUMN '+discoveryColumn(name));
+ if(inspect().length!==discoveryFields.length||JSON.stringify(db.prepare('SELECT '+projection+' FROM '+discoveryClock).all())!==JSON.stringify(before))throw Error('discovery_clock_cursor_receipt_loss');
+}
 export function schemaUpdate(file,schema){const db=new DatabaseSync(file);try{
  const ddl=readFileSync(schema,'utf8');
  const oldSql=db.prepare("SELECT sql FROM sqlite_schema WHERE type='table' AND name=?").get(pythonTable)?.sql;
  db.exec('PRAGMA foreign_keys='+((oldSql&&!oldSql.includes("'Jane','Jesse','Gale'"))?'OFF':'ON')+'; PRAGMA busy_timeout=5000');
  const old=tables.map(t=>scalar(db,'SELECT count(*) n FROM '+t));
- db.exec('BEGIN IMMEDIATE');try{widenCreativeRoles(db,ddl);widenSourceReviewRecovery(db,ddl);db.exec(ddl);integrity(db);if(tables.some((t,i)=>scalar(db,'SELECT count(*) n FROM '+t)<old[i]))throw Error('receipt_loss');db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');throw e;}
+ db.exec('BEGIN IMMEDIATE');try{widenCreativeRoles(db,ddl);widenSourceReviewRecovery(db,ddl);db.exec(ddl);migrateDiscoveryCursor(db,ddl);integrity(db);if(tables.some((t,i)=>scalar(db,'SELECT count(*) n FROM '+t)<old[i]))throw Error('receipt_loss');db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');throw e;}
  db.exec('PRAGMA foreign_keys=ON');integrity(db);
  }finally{db.close();}}
 export function activeCount(file){const db=new DatabaseSync(file,{readOnly:true});try{
